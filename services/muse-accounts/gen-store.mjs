@@ -90,16 +90,16 @@ export async function openGenStore(file,{now=Date.now}={}){
    return insert.run(...COLUMNS.map(column=>row[column])).changes===1;
   },
   /**
-   * Discard a staged video job after the ledger refused its hold.
+   * Discard a staged generation job after the ledger refused its hold.
    * @param {string} id Generation job id.
    * @returns {boolean} Whether the staged job was removed.
    */
-  discardClipAdmission(id){
-   live();return db.prepare("DELETE FROM generations WHERE id=? AND kind='video' AND status='failed' AND json_extract(params_json,'$.clip_admission_pending')=1").run(id).changes===1;
+  discardAdmission(id){
+   live();return db.prepare("DELETE FROM generations WHERE id=? AND status='failed' AND CASE WHEN json_valid(params_json) THEN json_extract(params_json,'$.admission_pending')=1 OR (kind='video' AND json_extract(params_json,'$.clip_admission_pending')=1) ELSE 0 END").run(id).changes===1;
   },
-  /** @returns {object[]} Staged video jobs whose holds may need to be released on startup. */
-  pendingClipAdmissions(){
-   live();return db.prepare("SELECT * FROM generations WHERE kind='video' AND status='failed' AND CASE WHEN json_valid(params_json) THEN json_extract(params_json,'$.clip_admission_pending')=1 ELSE 0 END").all();
+  /** @returns {object[]} Staged generation jobs, including older video admissions, whose holds may need release on startup. */
+  pendingAdmissions(){
+   live();return db.prepare("SELECT * FROM generations WHERE status='failed' AND CASE WHEN json_valid(params_json) THEN json_extract(params_json,'$.admission_pending')=1 OR (kind='video' AND json_extract(params_json,'$.clip_admission_pending')=1) ELSE 0 END").all();
   },
   /** @param {string} id Job id. @returns {object|undefined} Row. */
   get(id){live();return byId.get(id);},

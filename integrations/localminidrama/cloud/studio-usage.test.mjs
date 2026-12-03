@@ -134,6 +134,27 @@ test('all production sources share one account view without duplicating native d
  reserve('tts','invalid-currency',{currency:''});await assert.rejects(f.reader.query(alice,window),{code:'studio_usage_corrupt'});
 });
 
+test('the usage view preserves released reservations without adding them to current holds or settled charges',{skip:!available},async t=>{
+ const f=await fixture(t),a=await f.tenant(alice,{instrumented:false});
+ const budget=createRequire(import.meta.url)('../extensions/muse-budget.cjs');budget.schema(a.db);
+ const insert=a.db.prepare(`INSERT INTO muse_budget_entries(entry_id,source,operation_id,project_id,request_sha256,spec_json,profile_json,profile_revision,quantity,reserved_minor,settled_minor,outcome,revision,created_at,updated_at)
+  VALUES(?,'libtv',?,1,'fixture','{}','{"currency":"CNY"}','fixture',1,?,?,?,2,'2026-11-12T00:00:00Z','2026-11-12T00:00:00Z')`);
+ insert.run('original-released','released-operation',60,null,'failed');
+ insert.run('original-unknown','unknown-operation',40,null,'unknown');
+ insert.run('original-invoice','settled-operation',80,15,'completed');
+ a.db.prepare('INSERT INTO muse_budget_releases VALUES(?,?,?)').run('original-released','libtv_retired_before_dispatch','2026-11-12T01:00:00Z');
+ const before=await readFile(a.path),reply=await f.reader.query(alice,window),total=reply.summary.budgetTotals[0];
+ assert.equal(reply.summary.operations,3);
+ assert.deepEqual({entries:total.entries,unsettled:total.unsettledEntries,settled:total.settledEntries,released:total.releasedEntries,
+  reserved:total.reservedMinor,held:total.heldMinor,invoiced:total.settledMinor},
+ {entries:3,unsettled:1,settled:1,released:1,reserved:180,held:40,invoiced:15});
+ const released=reply.items.find(item=>item.operationId==='released-operation');
+ assert.equal(released.budgetTotals[0].reservedMinor,60);
+ assert.equal(released.budgetTotals[0].heldMinor,0);
+ assert.equal(released.budgetTotals[0].settledMinor,null);
+ assert.deepEqual(await readFile(a.path),before);
+});
+
 test('repeated real video poll snapshots replace the original resource usage instead of accumulating copies',{skip:!available},async t=>{
  const f=await fixture(t),a=await f.tenant(alice);a.operation({id:'video-operation',kind:'video'});a.resource('video-operation','video','42');
  assert.equal(f.service.recordResourceUsage(a.db,'video',42,{usage:{completion_tokens:12,total_tokens:12}},'fixture-provider-task'),true);

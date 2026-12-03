@@ -24,7 +24,7 @@ test('APK retries keep native work for the same gateway and rebuild after a chan
     mkdirSync(directory, { recursive: true })
   }
   assert.equal(spawnSync('git', ['init', '--quiet', root]).status, 0)
-  for (const file of ['app.config.js', 'app.json', 'package.json', 'package-lock.json']) {
+  for (const file of ['app.config.js', 'app.json', 'muse-gateway.json', 'package.json', 'package-lock.json']) {
     copyFileSync(join(source, '..', 'mobile', file), join(mobile, file))
   }
   copyFileSync(join(source, 'build-apk.sh'), join(scripts, 'build-apk.sh'))

@@ -25,8 +25,15 @@ export declare function androidPublishPlan(facts: { version: string; releasedAt:
 export declare function certificateDigests(output: string): string[]
 
 /**
- * The version name `aapt2 dump badging` reports.
- * @param output The tool's standard output.
- * @returns The version name, or null when the output names none.
+ * Read the Android package, numeric version code and release name from aapt2's package line.
+ * @param output The output of aapt2 dump badging.
+ * @returns The package identity, or null if it is missing.
  */
-export declare function versionNameOf(output: string): string | null
+export declare function apkIdentityOf(output: string): { applicationId: string; versionCode: number; versionName: string } | null
+
+/**
+ * Read the signed gateway origin from aapt2's application-level metadata.
+ * @param output The output of aapt2 dump xmltree for AndroidManifest.xml.
+ * @returns The gateway when it was declared exactly once on the application.
+ */
+export declare function apkGatewayOf(output: string): string | null

@@ -12,7 +12,7 @@
 import { readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { JubianError, type JubianClient, type JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { publishImageAsset, type AssetPublication, type AssetPublishOptions } from './asset-publish.ts'
+import { publishImageAsset, selectImageAssetVersion, type AssetPublication, type AssetPublishOptions } from './asset-publish.ts'
 import { registerImageAsset, type AssetRegistrationScanOptions } from './asset-register.ts'
 import { requireAssetNameLength, type AssetNameLimit } from './naming.ts'
 import { uploadReferenceBytes, type ReferenceUploadDeps } from './reference.ts'
@@ -60,6 +60,20 @@ export interface AssetSyncRegisterRequest {
 /** One uploaded image to publish: as `AssetSyncRegisterRequest`, plus the existing asset it becomes a version of. */
 export interface AssetSyncPublishRequest extends AssetSyncRegisterRequest {
   readonly parentAssetId?: number | undefined
+  readonly scriptId?: number | undefined
+  readonly castingKey?: string | undefined
+  readonly signal?: AbortSignal | undefined
+}
+
+/** One exact previously published image and this selection's stable casting key. */
+export interface AssetSyncSelectionRequest {
+  readonly projectDir: string
+  readonly kind: AssetSyncKind
+  readonly scriptId: number
+  readonly assetId: number
+  readonly materialId: number
+  readonly url: string
+  readonly castingKey: string
   readonly signal?: AbortSignal | undefined
 }
 
@@ -88,6 +102,13 @@ export interface JubianAssetSync {
    *   cannot be reached.
    */
   publish(request: AssetSyncPublishRequest): Promise<AssetPublication>
+  /**
+   * Confirm a saved published material as the version in use and read it back.
+   * @param request - The bound project folder, exact material and this selection's stable casting key.
+   * @returns The version's current state in 剧变.
+   * @throws {JubianError} The project binding changed or the saved material identity cannot be verified.
+   */
+  selectVersion(request: AssetSyncSelectionRequest): Promise<AssetPublication>
 }
 
 /** What the service writes and reads with. */
@@ -152,14 +173,21 @@ export function jubianAssetSync(deps: AssetSyncDeps): JubianAssetSync {
       return { status: typeof result['status'] === 'string' ? result['status'] : 'unconfirmed', scriptId: project.scriptId,
         assetId: typeof assetId === 'string' || typeof assetId === 'number' ? String(assetId) : null }
     },
-    async publish({ projectDir, kind, name, url, key, parentAssetId, signal }) {
+    async publish({ projectDir, kind, name, url, key, parentAssetId, scriptId, castingKey, signal }) {
       const project = await scriptIdOf(projectDir, signal)
       if (project === undefined) throw new JubianError('INVALID_ARGUMENT', '项目没有 project_config.json 的 jubian_script_id，不能发布到剧变')
+      if (scriptId !== undefined && project.scriptId !== scriptId) throw new JubianError('INVALID_ARGUMENT', '剧变项目已改变，请核对原发布回执')
       requireAssetNameLength(name, deps.nameLimit, 'asset_name')
       return await (deps.steps?.publish ?? publishImageAsset)(deps.client, deps.ledger, { scriptId: project.scriptId,
-        assetType: ASSET_SYNC_TYPES[kind], name, url, key, ...(parentAssetId === undefined ? {} : { parentAssetId }) },
-      { ...deps.publish, scan: deps.scan, ...(signal === undefined ? {} : { signal }),
-        ...(deps.steps === undefined ? {} : { register: deps.steps.register }) })
+        assetType: ASSET_SYNC_TYPES[kind], name, url, key, parentAssetId },
+      { ...deps.publish, scan: deps.scan, signal, castingKey, ...(deps.steps === undefined ? {} : { register: deps.steps.register }) })
+    },
+    async selectVersion({ projectDir, kind, scriptId, assetId, materialId, url, castingKey, signal }) {
+      const project = await scriptIdOf(projectDir, signal)
+      if (project?.scriptId !== scriptId) throw new JubianError('INVALID_ARGUMENT', '剧变项目已改变，请核对原版本回执')
+      return await selectImageAssetVersion(deps.client, deps.ledger, {
+        scriptId, assetType: ASSET_SYNC_TYPES[kind], assetId, materialId, url, castingKey,
+      }, { ...deps.publish, scan: deps.scan, signal })
     },
   }
 }

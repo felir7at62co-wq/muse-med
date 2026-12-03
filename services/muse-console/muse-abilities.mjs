@@ -140,7 +140,7 @@ export const PLANNED_ABILITIES=Object.freeze([
 ]);
 
 /** HTTP status of each failure. */
-export const STATUS={signin:401,invalid:400,forbidden:403,not_found:404,conflict:409,rate_limited:429,unavailable:502};
+export const STATUS={signin:401,invalid:400,forbidden:403,not_found:404,conflict:409,assignee_disabled:409,rate_limited:429,unavailable:502};
 
 /** Longest reply the inbox keeps. */
 export const REPLY_MAX=2000;
@@ -424,8 +424,7 @@ add({name:'scripts.assign',kind:'change',title:'剧本：改派给谁',asker:'ow
   const found=dramaOf(ctx,args.id);
   if(!scriptActions.mayAssignClaims(ctx))throw fail('forbidden');
   const to=typeof args.person==='string'?personOf(ctx,args.person):typeof args.to==='string'&&args.to?args.to:null;
-  const allowed=scriptActions.claimAssignees(ctx).map(([id])=>id);
-  if(to!==null&&!allowed.includes(to))throw fail('forbidden');
+  scriptActions.checkClaimTarget(ctx,to);
   return {do:'scripts.assign',id:found.script.id,to,card:[`改派剧本：${found.script.title}`,
    `现在是 ${found.script.claim?ctx.names.nameOf(found.script.claim.account):'没人认领'} → ${to===null?'没人认领':ctx.names.nameOf(to)}`,
    ...(to===null?['收回以后 30 天内没人认领会归档。']:[])].join('\n')};
@@ -935,6 +934,7 @@ export function failureOf(error){
  }
  const code=error?.code;
  if(typeof code==='string'&&Object.hasOwn(STATUS,code))return {error:code};
+ if(error?.message==='assignee_disabled')return {error:'assignee_disabled'};
  // The page data functions refuse with their own code and an HTTP status (`administrator_required` 403, `not_allowed`
  // 403, `not_found` 404); Muse reports what that status means instead of an unexplained failure.
  const byStatus={401:'signin',403:'forbidden',404:'not_found',409:'conflict',429:'rate_limited',502:'unavailable'}[error?.status];

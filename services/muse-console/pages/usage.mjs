@@ -108,10 +108,12 @@ function dayChart(series){
 // 已花 is the chosen window's settled money (`spent.mjs`), the same figure the 额度 page prints for the same row and
 // range; 剩, 占着 and 收到 are wallet balances and no range moves them.
 const ledgerStats=(wallet,spent,company=false,ranges=null,range=null)=>{
- const cells=[['剩',wallet.left,' big'],['已花',spent?.actual??0,''],['占着',wallet.held,''],['收到',company?null:wallet.received,'']].filter(([,value])=>value!==null&&value!==undefined);
- const lines=spent?`<span class="sub">${SPEND_LINES.made} ${ledgerFen(spent.made)} · ${SPEND_LINES.chat} ${ledgerFen(spent.chat)}（${escape(ROUNDING)}）</span>`:'';
+ const cells=[['剩',wallet.left,' big'],['已花',spent?.actual??0,''],['占着',wallet.held,''],['收到',company?null:wallet.received,'']].filter(([name,value])=>name==='已花'||value!==null&&value!==undefined);
+ // 制作 is generation plus speech and search; 聊天 is chat. The three-way split stays in the service table below.
+ const made=spent?spent.generation+spent.other:null,chat=spent?.chat??null;
+ const lines=spent?`<span class="sub">${SPEND_LINES.made} ${ledgerFen(made)} · ${SPEND_LINES.chat} ${ledgerFen(chat)}（${escape(ROUNDING)}）</span>`:'';
  const windowName=range&&ranges?ranges.find(item=>item.id===range)?.label??'':'';
- return `<div class="stats">${cells.map(([label,value,size])=>`<div class="stat"><span class="sl">${label}${label==='已花'&&windowName?` · ${escape(windowName)}`:''}</span><span class="sv${size}${label==='剩'&&value<=0?' bad':''}">${ledgerFen(value)}</span>${label==='已花'?lines:''}</div>`).join('')}</div>`;
+ return `<div class="stats">${cells.map(([name,value,big])=>`<div class="stat"><span class="sl">${name}${name==='已花'&&windowName?` · ${escape(windowName)}`:''}</span><span class="sv${big}${name==='剩'&&value<=0?' bad':''}">${ledgerFen(value)}</span>${name==='已花'?lines:''}</div>`).join('')}</div>`;
 };
 const serviceTable=data=>ledgerTable('服务',data.services,{label:item=>`<span class="leg"><span class="sw" style="background:${KIND_COLOR[item.key]??'var(--ink2)'}"></span>${escape(item.label)}</span>`,tokens:data.tokens});
 const breakdowns=(data,span)=>`<div class="cgrid">${serviceTable(data)}${ledgerTable('模型',data.models,{kind:'model',tokens:data.tokens})}${ledgerTable('机器人',data.bots)}</div>${dayChart(daySeries(span,data.days))}`;

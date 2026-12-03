@@ -218,7 +218,12 @@ export interface TranscriptCoverageResult {
   episodes: TranscriptCoverageEpisode[]
   /** With two or more consecutive episodes: places where one episode hands over to the next. */
   episode_boundaries?: EpisodeBoundary[]
-  output: { complete: boolean; omitted: Record<Category, number>; limit_reasons: 'output_chars_limit'[] }
+  output: {
+    complete: boolean
+    /** Omitted finding counts. `episode_boundaries` counts whole omitted handoffs when the output is truncated. */
+    omitted: Record<Category, number> & { episode_boundaries?: number }
+    limit_reasons: 'output_chars_limit'[]
+  }
   notice: string
 }
 
@@ -351,7 +356,6 @@ function voiceConflicts(dialogue: readonly Dialogue[], asr: readonly Segment[], 
   return groups.size
 }
 
-const CAST_LINE = /^(?:出场)?人物\s*[:：]\s*(.*)$/u
 /** How many opening and closing dialogue lines the boundary check compares. */
 const BOUNDARY_LINES = 3
 
@@ -371,9 +375,8 @@ function sceneCasts(lines: readonly DraftLine[]): { casts: SceneCast[]; castOf: 
   let current: SceneCast | undefined
   for (const line of lines) {
     if (line.line.kind === 'scene_heading' || line.line.kind === 'episode_heading') current = undefined
-    const match = CAST_LINE.exec(line.text.trim().replace(/^(?:#{1,6}\s+|[-*+]\s+)/u, '').normalize('NFKC'))
-    if (match !== null) {
-      current = { line: line.number, cast: (match[1] ?? '').split(/[、，,；;\s]+/u).map(castName).filter(name => name.length > 0) }
+    if (line.line.kind === 'metadata' && line.line.cast !== undefined) {
+      current = { line: line.number, cast: line.line.cast.split(/[、，,；;\s]+/u).map(castName).filter(name => name.length > 0) }
       casts.push(current)
     }
     if (line.line.kind === 'dialogue' && current !== undefined) castOf.set(line.number, current)
@@ -726,21 +729,32 @@ export async function measureTranscriptCoverage(sources: TranscriptSources, tabl
   // The fixed part is sized with every finding counted as omitted, so the final JSON cannot exceed the budget.
   const available = zeroCounts()
   const fixed = all.map(episode => withFindings(episode, (findings, category) => { available[category] += findings.length; return [] }))
-  let used = characters({ ...result, episodes: fixed, output: { complete: false, omitted: available, limit_reasons: ['output_chars_limit'] } })
+  const fixedBoundaries = boundaries === undefined ? {} : { episode_boundaries: [] }
+  const maxOmitted = boundaries?.length ? { ...available, episode_boundaries: boundaries.length } : available
+  let used = characters({ ...result, ...fixedBoundaries, episodes: fixed,
+    output: { complete: false, omitted: maxOmitted, limit_reasons: ['output_chars_limit'] } })
   if (used > budget) {
     throw Error(`MANUSCRIPT_TRANSCRIPT_OUTPUT: ${all.length}集的计数部分共${used}字符，超出${budget}字符输出上限；`
       + `请每次不超过${Math.max(1, Math.floor(all.length * budget / used))}集。`)
   }
-  const omitted = zeroCounts()
-  const episodes = all.map(episode => withFindings(episode, <T>(findings: T[], category: Category) => {
+  const keepWithinBudget = <T>(findings: T[]): T[] => {
     const kept: T[] = []
     for (const finding of findings) {
       signal.throwIfAborted()
       const cost = characters(finding) + (kept.length ? 1 : 0)
       if (used + cost <= budget) { kept.push(finding); used += cost }
-      else omitted[category]++
     }
     return kept
+  }
+  const keptBoundaries = boundaries === undefined ? undefined : keepWithinBudget(boundaries)
+  const omittedBoundaries = (boundaries?.length ?? 0) - (keptBoundaries?.length ?? 0)
+  const omitted = zeroCounts()
+  const episodes = all.map(episode => withFindings(episode, <T>(findings: T[], category: Category) => {
+    const kept = keepWithinBudget(findings)
+    omitted[category] += findings.length - kept.length
+    return kept
   }))
-  return { ...result, episodes, output: { complete: false, omitted, limit_reasons: ['output_chars_limit'] } }
+  return { ...result, episodes, ...keptBoundaries === undefined ? {} : { episode_boundaries: keptBoundaries },
+    output: { complete: false, omitted: { ...omitted, ...omittedBoundaries ? { episode_boundaries: omittedBoundaries } : {} },
+      limit_reasons: ['output_chars_limit'] } }
 }

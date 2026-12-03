@@ -586,6 +586,25 @@ test('file-download sends a presented file back to the phone, and disambiguates 
   assert.deepEqual([unowned.ok, unowned.error.code], [false, 'bot/not-found'])
 })
 
+test('a project card result exposes an openable link in the phone chat without its call on the page', async (t) => {
+  const { call, history, stop } = start()
+  t.after(stop)
+  const { chief } = await team(call)
+  const sessionId = (await call('state', {})).value.bots.find(bot => bot.id === chief).sessionId
+  const result = (seq, url) => ({ seq, time: 200 + seq, type: 'tool/result', data: {
+    turn: 1, message: { toolCallId: `call-${seq}`, isError: false, content: [] },
+    meta: { kind: 'muse_console_card', board: 'project', title: '我的[项目]', url },
+  } })
+  history[sessionId] = [
+    { seq: 1, time: 200, type: 'turn/start', data: { turn: 1 } },
+    result(2, 'https://fixture.test/console/project?p=test'),
+    result(3, 'javascript:invalid'),
+  ]
+  const page = await call('chat', { botId: chief })
+  assert.equal(page.ok, true)
+  assert.deepEqual(page.value.items.map(item => item.text), ['[我的\\[项目\\]](<https://fixture.test/console/project?p=test>)'])
+})
+
 test('file-download sends a file attachment and refuses an unknown session or attachment', async (t) => {
   const { call, ctx, history, stop } = start()
   t.after(stop)

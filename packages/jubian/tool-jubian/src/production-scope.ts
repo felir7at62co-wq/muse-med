@@ -17,6 +17,8 @@ declare module '@deepseek-ai/cordis' {
 const interval = z.tuple([z.number().int().positive(), z.number().int().positive()])
 const schema = z.object({ ranges: z.array(interval).nullable(), paused: z.boolean() })
 type Scope = z.infer<typeof schema>
+const stateSchema = schema.extend({ humanTurn: z.boolean() })
+type State = z.infer<typeof stateSchema>
 type Range = z.infer<typeof interval>
 const numerals = '0-9零〇一二两三四五六七八九十百千'
 const digits: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
@@ -61,24 +63,28 @@ function restrictRanges(current: Range[] | null, incoming: Range[] | null): Rang
 function nextScope(state: Scope, message: UserMessage): Scope {
   if (message.source.kind !== 'user') return state
   const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').normalize('NFKC')
-  const clauses = text.split(/[。；;，\n（）()]|\.\s+/u)
-  const pause = new RegExp(/^\s*(?:(?:请|麻烦|先|现在|立即|全部|都|给我)\s*)*/u.source
+  const clauses = text.replace(new RegExp(`([${numerals}])\\s*,\\s*(?=第?\\s*[${numerals}])`, 'gu'), '$1、')
+    .split(/[。；;,\n（）()]|\.\s+/u)
+  const episodePrefix = `(?:第?\\s*[${numerals}]+(?:\\s*[-–—~～至到、]\\s*第?\\s*[${numerals}]+)*\\s*集|episodes?\\s+[0-9]+)\\s*[:：,]?\\s*`
+  const pause = new RegExp(`^\\s*(?:${episodePrefix})?(?:(?:请|麻烦|先|暂时|现在|立即|全部|都|给我)\\s*)*`
     + '(?:' + /暂停(?:$|\s|一下|制作|生成|提交|全部|任务|吧)|停止|叫停|停(?:$|下|一|吧|住|了)|等一下|等我|先别|不用继续/u.source
     + '|' + /取消(?:$|任务|制作|生成|提交|全部)|不要继续|别继续/u.source
-    + '|' + /别(?:再)?(?:做|生成|提交)|不要(?:再)?(?:做|生成|提交)|只(?:看|预览)|先(?:看|预览)|(?:pause|stop|cancel)\b|preview\s+only/u.source + ')', 'iu')
+    + '|' + /(?:别|不要|不用|不许|禁止)(?:再)?(?:制作|做|生成|提交)|只(?:看|预览)|先(?:看|预览)|(?:pause|stop|cancel)\b|preview\s+only|(?:do\s+not|don.t)\s+(?:generate|produce|make|submit)\b/u.source + ')', 'iu')
   if (clauses.some(clause => pause.test(clause))) {
     return { ...state, paused: true }
   }
   // Quoted instructions and questions cannot widen production authority.
   if (/["“”「」]|例如|比如|假如|如果|引用|他说|她说|\b(?:example|suppose|quote|if)\b/iu.test(text)) return state
-  const resume = /继续|恢复|全部提交|开始(?:做|生成|制作)|\b(?:resume|continue)\b/iu.test(text)
+  const question = /[?？]|是否|能否|[吗么]\s*$|可以吗|\b(?:can|could|should|would|may)\b/iu
+  const resume = clauses.some(clause => !question.test(clause)
+    && /继续|恢复|全部提交|开始(?:做|生成|制作)|\b(?:resume|continue)\b/iu.test(clause))
   const ranges: Range[] = []
   let episodeRequest = false
   for (const clause of clauses) {
     const bareRange = new RegExp(`^\\s*第?[${numerals}]+\\s*[-–—~～至到]\\s*第?[${numerals}]+\\s*集\\s*$`, 'u').test(clause)
     const action = bareRange || /制作|生成|抽卡|出片|提交|做|继续|恢复|追加|加上|加做|另加|扩到|范围|只限|限定|指的是|只要|先要|我要|^\s*要/u.test(clause)
       || /\b(?:make|produce|generate|submit|add)\b/iu.test(clause)
-    if (!action || /[?？]|是否|能否|可以吗|已经|已完成|做过|历史/iu.test(clause)) continue
+    if (!action || question.test(clause) || /已经|已完成|做过|历史/u.test(clause)) continue
     episodeRequest ||= new RegExp(`(?:[${numerals}]+|这些|那几|前几|后几)\\s*集|\\bepisodes?\\s+[0-9]|\\b[0-9]+\\s+episodes\\b`, 'iu').test(clause)
     const pattern = new RegExp(`第?\\s*([${numerals}]+)\\s*(?:[-–—~～至到]\\s*第?\\s*([${numerals}]+)\\s*)?集`, 'gu')
     for (const match of clause.matchAll(pattern)) {
@@ -116,26 +122,29 @@ function nextScope(state: Scope, message: UserMessage): Scope {
 /** Runtime restrictions keep delegated generation within root limits without supplying payment approval. */
 export class JubianProductionScope extends Service {
   static inject = ['agents', 'sessions', 'sessionProjections']
-  private projection!: ProjectionHandle<Scope>
+  private projection!: ProjectionHandle<State>
 
   constructor(ctx: Context) { super(ctx, 'jubianProductionScope') }
 
   protected async [Service.init](): Promise<void> {
     this.projection = await this.ctx.sessionProjections.register({
-      key: 'jubianProductionScope', stateSchema: schema, stateVersion: 1,
-      init: () => ({ ranges: null, paused: false }),
+      key: 'jubianProductionScope', stateSchema, stateVersion: 2,
+      init: () => ({ ranges: null, paused: false, humanTurn: false }),
       apply: (state, event) => {
+        if (event.type === 'turn/start') return { ...state, humanTurn: false }
         if (event.type === 'turn/end' && event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'user') return { ...state, paused: true }
         if (event.type === 'goal/change' && event.data.operation === 'pause') return { ...state, paused: true }
         if (event.type === 'goal/change' && event.data.operation === 'resume') return { ...state, paused: false }
-        return event.type === 'user/message' ? nextScope(state, event.data) : state
+        if (event.type !== 'user/message' || event.data.source.kind !== 'user') return state
+        return { ...nextScope(state, event.data), humanTurn: true }
       },
     })
     this.ctx.on('agent/pre-step', async (input, next) => {
       const decision = await next()
       if (decision.kind !== 'enter') return decision
       if (input.agent.session.header.origin !== 'subagent'
-        && decision.messages.some(message => message.source.kind === 'user')) return decision
+        && (decision.messages.some(message => message.source.kind === 'user')
+          || this.projection.stateOf(input.agent.session).humanTurn)) return decision
       const state = this.state(input.agent)
       return state.paused ? { kind: 'reject' } : decision
     })
@@ -157,7 +166,7 @@ export class JubianProductionScope extends Service {
 
   private state(agent: Agent): Scope {
     const root = this.root(agent)
-    let state = this.projection.stateOf(root)
+    let state: Scope = this.projection.stateOf(root)
     const owner = this.ctx.agents.get(root.id)
     for (const message of [...owner?.inbox.nextStep ?? [], ...owner?.inbox.nextTurn ?? []]) {
       const pending = nextScope(state, message)

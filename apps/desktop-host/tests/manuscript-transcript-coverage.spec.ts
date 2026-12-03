@@ -229,6 +229,23 @@ it('omits whole findings beyond the output budget, counts them, and keeps comple
     .rejects.toThrow('MANUSCRIPT_TRANSCRIPT_OUTPUT')
 })
 
+it('omits complete handoff findings within the output budget and preserves episode summaries', async () => {
+  const quote = '都是为了让你明白真相'.repeat(220)
+  const files = Object.fromEntries([1, 2, 3].map(episode => [`ep${episode}.md`, `第${episode}集\n甲：${quote}`]))
+  const root = await workspace(files)
+  const sources = parse(Object.keys(files).map(path => ({ path })))
+  const full = await measureTranscriptCoverage(sources, undefined, root, limits, signal)
+  expect(full.episode_boundaries).toHaveLength(2)
+  const budget = 7000
+  const bounded = await measureTranscriptCoverage(sources, undefined, root, { ...limits, transcriptMaxOutputChars: budget }, signal)
+  expect(Array.from(JSON.stringify(bounded)).length).toBeLessThanOrEqual(budget)
+  expect(bounded.output).toMatchObject({ complete: false, limit_reasons: ['output_chars_limit'] })
+  expect(bounded.output.omitted.episode_boundaries).toBeGreaterThan(0)
+  expect((bounded.episode_boundaries?.length ?? 0) + (bounded.output.omitted.episode_boundaries ?? 0)).toBe(2)
+  expect(bounded.episodes.map(episode => episode.summary)).toEqual(full.episodes.map(episode => episode.summary))
+  expect(bounded.totals).toEqual(full.totals)
+})
+
 it('reports an episode beyond the edit budget as not measured and still measures the next one', async () => {
   const root = await workspace({ 'ep1.md': episodeOne, 'ep1.json': asrOne, 'ep5.md': '第5集\n甲：一模一样。', 'ep5.json': asr([[0, 1, '一模一样']]) })
   const result = await measureTranscriptCoverage(parse([{ path: 'ep1.md', asr_path: 'ep1.json' }, { path: 'ep5.md', asr_path: 'ep5.json' }]),
@@ -247,6 +264,15 @@ it('observes cancellation and returns byte-identical results for the same input'
   expect(JSON.stringify(await measureTranscriptCoverage(sources, undefined, root, limits, signal)))
     .toBe(JSON.stringify(await measureTranscriptCoverage(sources, undefined, root, limits, signal)))
 })
+
+it.each(['人物：甲、乙', '**人物：甲、乙**', '__人物：甲、乙__', '> 人物：甲、乙'])(
+  'checks the speaker against the cast in %s', async (cast) => {
+    const root = await workspace({ 'ep1.md': ['第1集', '1-1 办公室 日 内', cast, '丙：你是来找谁的？'].join('\n') })
+    const result = await measureTranscriptCoverage(parse([{ path: 'ep1.md' }]), undefined, root, limits, signal)
+    expect(result.episodes[0]?.speakers_not_in_scene_cast).toEqual([
+      { line: 4, quote: '丙：你是来找谁的？', speaker: '丙', cast_line: 3, cast: ['甲', '乙'] },
+    ])
+  })
 
 it('lists speakers missing from their scene cast, and repeats and one-person cast swaps where an episode hands over', async () => {
   const merged = ['第179集', '179-2 录影棚 夜 内', '人物：叶寻知、林冉冉', '林冉冉：（咳了两声）我没事。', '叶寻知：准备好了吗？',

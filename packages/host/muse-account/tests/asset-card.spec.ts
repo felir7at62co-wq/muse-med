@@ -209,6 +209,9 @@ function fakeSync() {
   return {
     upload: vi.fn<AssetSyncService['upload']>(async request => ({ state: 'uploaded' as const, url: `https://media.example/${encodeURIComponent(request.file)}` })),
     register: vi.fn<AssetSyncService['register']>(),
+    selectVersion: vi.fn<AssetSyncService['selectVersion']>(async request => ({
+      state: 'matchable', scriptId: request.scriptId, assetId: request.assetId, materialId: request.materialId, hsAssetId: `hs-${request.materialId}`,
+    })),
     publish: vi.fn<AssetSyncService['publish']>(async (request) => {
       materials += 1
       return { state: 'matchable' as const, scriptId: 2708, assetId: request.parentAssetId ?? 41, materialId: materials, hsAssetId: `hs-${materials}` }
@@ -246,16 +249,81 @@ it('publishes the version in use of characters, scenes and props into 剧变, an
   await f.until(async () => (await f.card()).items[0]?.versions[1]?.jubian?.state === 'done')
   expect(sync.publish).toHaveBeenLastCalledWith(expect.objectContaining({ name: '全剧｜角色｜陈山', parentAssetId: 41 }))
   expect((await f.card()).items[0]?.versions[1]?.jubian).toMatchObject({ asset_id: '41', material_id: 902 })
+  const revisit = await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })
+  expect(revisit.status).toBe(200)
+  const pending = ((await revisit.json()) as { card: AssetCard }).card.items[0]
+  expect(pending?.versions[0]?.jubian).toMatchObject({ state: 'syncing', status: 'hosting' })
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
+  expect(sync.selectVersion.mock.calls[0]?.[0]).toMatchObject({
+    assetId: 41, materialId: 901, castingKey: pending?.casting_key, url: first?.jubian?.url,
+  })
+  expect(pending?.casting_key).not.toBe(sync.publish.mock.calls[1]?.[0].castingKey)
+  expect(sync.publish).toHaveBeenCalledTimes(2)
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })).status).toBe(200)
+  expect((await f.card()).items[0]?.casting_key).toBe(pending?.casting_key)
+  expect(sync.selectVersion).toHaveBeenCalledTimes(1)
   expect(await f.call('muse_asset_card', { project: 'drama' })).toMatchObject({ items: [{ id: 'a1', jubian_asset_id: '41' }, {}, {}] })
+})
+
+it('publishes under the new category and keeps the old publication receipt', async () => {
+  const sync = fakeSync()
+  sync.publish.mockImplementation(async ({ kind, parentAssetId }) => {
+    const assetId = kind === 'character' ? 41 : 52
+    if (parentAssetId !== undefined && parentAssetId !== assetId) throw new Error('wrong category')
+    return { state: 'matchable', scriptId: 2708, assetId, materialId: 900, hsAssetId: 'hs-900' }
+  })
+  const f = await fixture('yes', sync)
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
+  const saved = await f.card()
+  const at = new Date().toISOString()
+  await writeFile(join(f.project, 'assets', 'asset-card.json'), JSON.stringify({ ...saved, items: saved.items.map(item => ({
+    ...item, picked: 1, versions: [
+      { n: 1, state: 'done', at, quote_fen: 60, file: 'assets/角色/陈山-v1.png' },
+      { n: 2, state: 'done', at, quote_fen: 60, file: 'assets/角色/陈山-v2.png' },
+    ],
+  })) }))
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
+  await f.call('muse_asset_card', { project: 'drama', items: [{ id: 'a1', category: 'scene', name: '山神庙', prompt: '山神庙' }] })
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.asset_id === '52')
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 2 } })).status).toBe(200)
+  await f.until(async () => (await f.card()).items[0]?.versions[1]?.jubian?.state === 'done')
+  expect((await f.card()).items[0]).toMatchObject({ picked: 2, category: 'scene', versions: [
+    { jubian_history: { character: { asset_id: '41', state: 'done' } } },
+    { jubian: { asset_id: '52', state: 'done' } },
+  ] })
+  const sceneCalls = sync.publish.mock.calls.filter(([request]) => request.kind === 'scene')
+  expect(sceneCalls[0]?.[0].parentAssetId).toBeUndefined()
+  expect(sceneCalls[0]?.[0].key).not.toBe(sync.publish.mock.calls[0]?.[0].key)
+  expect(sceneCalls[1]?.[0]).toMatchObject({ parentAssetId: 52 })
+
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })).status).toBe(200)
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
+  await f.call('muse_asset_card', { project: 'drama', items: [{ id: 'a1', category: 'character', name: '陈山新名', prompt: '陈山' }] })
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
+  const cast = sync.selectVersion.mock.calls.map(args => args[0])
+  expect(cast.map(({ assetId, kind }) => ({ assetId, kind }))).toEqual([
+    { assetId: 52, kind: 'scene' }, { assetId: 41, kind: 'character' },
+  ])
+  expect(cast[0]?.castingKey).not.toBe(cast[1]?.castingKey)
+  expect(sync.publish).toHaveBeenCalledTimes(3)
 })
 
 it('keeps the uploaded image after a failed publication and publishes it again under the same key when picked again', async () => {
   const sync = fakeSync()
-  sync.publish.mockRejectedValueOnce(new Error('剧变暂时连不上'))
+  const reply = Promise.withResolvers<undefined>()
+  sync.publish.mockImplementationOnce(async () => {
+    await reply.promise
+    throw new Error('剧变暂时连不上')
+  })
   const f = await fixture('yes', sync)
   await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
   await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-k1' })
   f.jobs.set('job-1', job('job-1', 'done'))
+  try {
+    await f.until(async () => sync.publish.mock.calls.length === 1)
+    expect((await f.card()).items[0]?.versions[0]?.jubian?.state).toBe('syncing')
+    await f.call('muse_asset_card', { project: 'drama', items: [{ id: 'a1', category: 'character', name: '改名陈山', prompt: '新描述' }] })
+  } finally { reply.resolve(undefined) }
   await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'failed')
   const failed = (await f.card()).items[0]?.versions[0]?.jubian
   expect(failed).toMatchObject({ state: 'failed', reason: '剧变暂时连不上' })
@@ -267,7 +335,10 @@ it('keeps the uploaded image after a failed publication and publishes it again u
   await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })
   await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
   expect(sync.upload).toHaveBeenCalledTimes(1)
-  expect(sync.publish.mock.calls[1]?.[0].key).toEqual(sync.publish.mock.calls[0]?.[0].key)
+  expect(sync.publish.mock.calls[1]?.[0]).toMatchObject({
+    key: sync.publish.mock.calls[0]?.[0].key, name: '全剧｜角色｜陈山', kind: 'character',
+    castingKey: sync.publish.mock.calls[0]?.[0].castingKey,
+  })
 })
 
 it('retries a publication under its first parent and key even when another version reached 剧变 meanwhile', async () => {
@@ -280,9 +351,10 @@ it('retries a publication under its first parent and key even when another versi
   const at = new Date().toISOString()
   saved.items[0] = { ...saved.items[0], picked: 2, versions: [
     { n: 1, state: 'done', at, quote_fen: 60, file: 'assets/角色/陈山-v1.png',
-      jubian: { state: 'failed', url: 'https://media.example/first.png', publish_key: key, parent_asset_id: null, reason: '剧变暂时连不上' } },
+      jubian: { state: 'failed', url: 'https://media.example/first.png', publish_key: key, parent_asset_id: null,
+        publish_name: '全剧｜角色｜陈山', publish_category: 'character', reason: '剧变暂时连不上' } },
     { n: 2, state: 'done', at, quote_fen: 60, file: 'assets/角色/陈山-v2.png',
-      jubian: { state: 'done', status: 'matchable', url: 'https://media.example/second.png', asset_id: '77', material_id: 5 } }] }
+      jubian: { state: 'done', status: 'matchable', url: 'https://media.example/second.png', script_id: 2708, asset_id: '77', material_id: 5 } }] }
   await writeFile(path, JSON.stringify(saved))
   expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })).status).toBe(200)
   await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
@@ -291,6 +363,27 @@ it('retries a publication under its first parent and key even when another versi
   expect(sync.publish.mock.calls[0]?.[0]).toMatchObject({ url: 'https://media.example/first.png', key })
   expect(sync.publish.mock.calls[0]?.[0].parentAssetId).toBeUndefined()
   expect((await f.card()).items[0]?.versions[0]?.jubian).toMatchObject({ publish_key: key, parent_asset_id: null })
+})
+
+it('leaves a legacy unresolved publication pending when its first request cannot be recovered', async () => {
+  const sync = fakeSync()
+  const f = await fixture('yes', sync)
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
+  const saved = await f.card()
+  const receipt = { state: 'failed', url: 'https://media.example/original.png', parent_asset_id: null, publish_key: 'original-publish-key' }
+  const versions = [{ n: 1, state: 'done', at: new Date().toISOString(), quote_fen: 60, file: 'assets/角色/陈山-v1.png', jubian: receipt }]
+  await writeFile(join(f.project, 'assets', 'asset-card.json'), JSON.stringify({
+    ...saved, items: saved.items.map(item => ({ ...item, picked: 1, versions })),
+  }))
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })).status).toBe(200)
+  const card = await f.card()
+  expect(card.items[0]?.versions[0]?.jubian).toMatchObject({
+    publish_key: receipt.publish_key, parent_asset_id: null, state: 'syncing', status: 'hosting',
+    reason: '旧发布回执缺少原请求或精确版本编号，请先在剧变核对，保留原发布记录',
+  })
+  expect(sync.upload).not.toHaveBeenCalled()
+  expect(sync.publish).not.toHaveBeenCalled()
+  expect(sync.selectVersion).not.toHaveBeenCalled()
 })
 
 it('stays syncing while 剧变 reviews the image, and records a refusal or a review that takes too long as failed', async () => {
@@ -322,7 +415,7 @@ it('stays syncing while 剧变 reviews the image, and records a refusal or a rev
   await g.call('muse_asset_generate', { project: 'drama', request_id: 'asset-k1' })
   g.jobs.set('job-1', job('job-1', 'done'))
   await g.until(async () => (await g.card()).items[0]?.versions[0]?.jubian?.state === 'failed')
-  expect((await g.card()).items[0]?.versions[0]?.jubian?.reason).toContain('还没审核完')
+  expect((await g.card()).items[0]?.versions[0]?.jubian?.reason).toContain('还没确认')
 })
 
 it('continues a publication a restart left syncing', async () => {
@@ -331,12 +424,17 @@ it('continues a publication a restart left syncing', async () => {
   await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
   const path = join(f.project, 'assets', 'asset-card.json')
   const saved = JSON.parse(await readFile(path, 'utf8')) as { items: Array<Record<string, unknown>> }
-  saved.items[0] = { ...saved.items[0], picked: 1, versions: [{ n: 1, state: 'done', at: new Date().toISOString(), quote_fen: 60,
-    file: 'assets/角色/陈山-v1.png', jubian: { state: 'syncing', url: 'https://media.example/kept.png', status: 'hosting' } }] }
+  saved.items[0] = { ...saved.items[0], picked: 1, casting_key: 'saved-casting-key',
+    versions: [{ n: 1, state: 'done', at: new Date().toISOString(), quote_fen: 60, file: 'assets/角色/陈山-v1.png',
+      jubian: { state: 'syncing', url: 'https://media.example/kept.png', status: 'hosting', publish_key: 'saved-publication-key',
+        publish_name: '全剧｜角色｜陈山', publish_category: 'character', parent_asset_id: null } }] }
   await writeFile(path, JSON.stringify(saved))
   await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
   expect(sync.upload).not.toHaveBeenCalled()
-  expect(sync.publish).toHaveBeenCalledWith(expect.objectContaining({ url: 'https://media.example/kept.png' }))
+  expect(sync.publish.mock.calls[0]?.[0]).toMatchObject({
+    url: 'https://media.example/kept.png', key: 'saved-publication-key', castingKey: 'saved-casting-key',
+    name: '全剧｜角色｜陈山', kind: 'character',
+  })
 })
 
 it('says when the project names no 剧变 project', async () => {

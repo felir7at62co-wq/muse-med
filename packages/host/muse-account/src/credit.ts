@@ -10,12 +10,12 @@
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseAccountJson, sendMuseAccountJson } from './account-details.ts'
-import { readMuseSession } from './session.ts'
+import { museSessionIdentity, readMuseSession } from './session.ts'
 import type { MuseCreditMe, MuseCreditSummary, MuseCreditTransferResult, MuseCreditTransfers, MuseCreditWallets } from './types.ts'
 
 /** Fixed failures; response bodies and the login never reach a result. */
 export type MuseCreditFailure =
-  | 'sign-in-required' | 'forbidden' | 'not-enough' | 'conflict' | 'invalid' | 'rate-limited' | 'not-configured'
+  | 'sign-in-required' | 'login-changed' | 'forbidden' | 'not-enough' | 'conflict' | 'invalid' | 'rate-limited' | 'not-configured'
   | 'invalid-response' | 'unavailable' | 'uncertain'
 
 /** Coded money-ledger failure; `reason` is the gateway's own short Chinese sentence where it gave one. */
@@ -85,6 +85,8 @@ export interface MuseCreditTransferRequest {
   readonly to: string
   readonly fen: number
   readonly reason?: string
+  /** Private identifier of the login that authorized the transfer. */
+  readonly expectedLogin: string
 }
 
 /**
@@ -172,12 +174,13 @@ export class MuseCreditClient {
    * The newest transfers into or out of one wallet the person may read.
    * @param wallet - Wallet id; omission reads the person's own.
    * @param signal - Caller cancellation.
+   * @param expectedLogin - Original login identifier when recovering a transfer receipt.
    * @returns Up to 50 transfers, newest first.
    */
-  async transfers(wallet: string | undefined, signal?: AbortSignal): Promise<MuseCreditTransfers> {
+  async transfers(wallet: string | undefined, signal?: AbortSignal, expectedLogin?: string): Promise<MuseCreditTransfers> {
     if (wallet !== undefined && !WALLET.test(wallet)) throw new MuseCreditError('invalid')
     const query = wallet === undefined ? '' : `?${new URLSearchParams({ wallet })}`
-    const answer = await this.request('GET', `/api/muse/credit/transfers${query}`, undefined, transfersAnswer, signal)
+    const answer = await this.request('GET', `/api/muse/credit/transfers${query}`, undefined, transfersAnswer, signal, expectedLogin)
     return { wallet: answer.wallet, items: answer.items.map(item => ({ request_key: item.requestKey, from: item.from, to: item.to,
       fen: item.fen, actor: item.actor_name ?? null, via: item.via, reason: item.reason ?? null, at: item.at })) }
   }
@@ -185,7 +188,7 @@ export class MuseCreditClient {
   /**
    * Move money between two wallets within the person's reach, booked as done through Muse. Sent once: a lost answer is
    * `uncertain` and the caller reads the transfers before anything else.
-   * @param request - Request id, wallets, whole fen and an optional reason.
+   * @param request - Request id, original login, wallets, whole fen and an optional reason.
    * @param signal - Caller cancellation.
    * @returns The legs booked and both wallets afterwards; `repeated` when the request id was already used for this transfer.
    * @throws {MuseCreditError} `uncertain` when the gateway may have booked it; other codes when it did not.
@@ -195,43 +198,51 @@ export class MuseCreditClient {
       || !Number.isSafeInteger(request.fen) || request.fen <= 0) throw new MuseCreditError('invalid')
     const body = { request_id: request.requestId, from: request.from, to: request.to, fen: request.fen, via: 'muse',
       ...(request.reason === undefined ? {} : { reason: request.reason.slice(0, 200) }) }
-    return await this.request('POST', '/api/muse/credit/transfer', body, transferAnswer, signal, true)
+    return await this.request('POST', '/api/muse/credit/transfer', body, transferAnswer, signal, request.expectedLogin)
   }
 
   /**
-   * @param moves - A transfer: a transport failure after sending, an unnamed server failure and an answer that cannot be
-   *   read leave it unknown.
+   * A POST may book a transfer before cancellation, an unclassified server failure or an unreadable success.
+   * @param expectedLogin - The request may use only the credentials from this saved login.
    */
   private async request<T>(method: 'GET' | 'POST', path: string, body: object | undefined, schema: z.ZodType<T>,
-    signal: AbortSignal | undefined, moves = false): Promise<T> {
+    signal: AbortSignal | undefined, expectedLogin?: string): Promise<T> {
     signal?.throwIfAborted()
     const session = await readMuseSession(this.options.sessionFile, this.origin)
     signal?.throwIfAborted()
     if (session === null) throw new MuseCreditError('sign-in-required')
+    const moves = method === 'POST'
+    if ((moves || expectedLogin !== undefined) && expectedLogin !== museSessionIdentity(session)) {
+      throw new MuseCreditError('login-changed')
+    }
     const ceiling = AbortSignal.timeout(this.options.requestTimeoutMs)
     const requestSignal = AbortSignal.any([ceiling, this.stop.signal, ...(signal === undefined ? [] : [signal])])
+    requestSignal.throwIfAborted()
     let response: Response
     try {
       response = await sendMuseAccountJson(this.options.fetcher ?? fetch, new URL(path, this.origin),
         { method, signal: requestSignal, cookie: session.cookie, origin: this.origin, body })
     } catch (_error) {
+      if (moves) throw new MuseCreditError('uncertain')
       signal?.throwIfAborted()
-      throw new MuseCreditError(moves ? 'uncertain' : 'unavailable')
+      throw new MuseCreditError('unavailable')
     }
     let value: unknown
     try { value = await readMuseAccountJson(response) }
     catch (_error) {
-      signal?.throwIfAborted()
       // A transfer the gateway answered without a readable body may have been booked.
       if (moves && (response.ok || response.status >= 500)) throw new MuseCreditError('uncertain')
+      signal?.throwIfAborted()
       throw new MuseCreditError(response.ok ? 'invalid-response' : failureOf(response.status, undefined))
     }
     if (!response.ok) {
       const code: unknown = typeof value === 'object' && value !== null ? Reflect.get(value, 'code') : undefined
       const reason: unknown = typeof value === 'object' && value !== null ? Reflect.get(value, 'reason') : undefined
       const failure = failureOf(response.status, typeof code === 'string' ? code : undefined)
-      // Only a refusal the gateway named proves a transfer was not booked.
-      if (moves && response.status >= 500 && typeof code !== 'string') throw new MuseCreditError('uncertain')
+      // The gateway can fail while preparing the receipt after it has already booked a transfer.
+      if (moves && response.status >= 500 && !(response.status === 503 && code === 'credit_not_configured')) {
+        throw new MuseCreditError('uncertain')
+      }
       throw new MuseCreditError(failure, typeof reason === 'string' && reason.length > 0 ? reason.slice(0, REASON_MAX_CHARS) : undefined)
     }
     const parsed = schema.safeParse(value)

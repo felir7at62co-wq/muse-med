@@ -8,9 +8,9 @@ export const WALLETS=Object.freeze([
  wallet('company',0,0,0,0),
  wallet('d:d0',1_000_000,800_000,0,0),
  wallet('g:u2',300_000,250_000,0,0),
- wallet('p:u2',100_000,0,30_000,5_000,{name:'组长乙',group:'g:u2',dept:'d:d0'}),
- wallet('p:u3',150_000,0,140_000,0,{name:'<丙>',group:'g:u2',dept:'d:d0'}),
- wallet('p:u4',500_000,0,1_200,0,{name:'丁',group:null,dept:'d:d0'}),
+ wallet('p:u2',100_000,0,30_000,5_000,{name:'组长乙',group:'u2',dept:'d0'}),
+ wallet('p:u3',150_000,0,140_000,0,{name:'<丙>',group:'u2',dept:'d0'}),
+ wallet('p:u4',500_000,0,1_200,0,{name:'丁',group:null,dept:'d0'}),
 ]);
 
 /** Charges the fake answers for any account: an exact image, a quoted video, an unpriced search and a chat (the times sit in the days before the tests' `now`, see `AT`). */

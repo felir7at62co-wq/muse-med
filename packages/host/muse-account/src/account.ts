@@ -1,7 +1,6 @@
 /** Account operations shared by the Desktop Remote service and status-only MCP child. */
 
-import { createHash } from 'node:crypto'
-import { clearMuseSessionIfUnchanged, readMuseSession, writeMuseSession, type MuseStoredSession } from './session.ts'
+import { clearMuseSessionIfUnchanged, museSessionIdentity, readMuseSession, writeMuseSession, type MuseStoredSession } from './session.ts'
 import { museAccountAllowed } from './account-pin.ts'
 import { MuseGatewayError, type MuseAccountGateway, type MuseAccountIdentity } from './gateway.ts'
 import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
@@ -162,7 +161,7 @@ export class MuseAccountController {
   async loginIdentity(): Promise<string> {
     const stored = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
     if (stored === null) throw new MuseGatewayError('invalid-credentials')
-    return createHash('sha256').update(JSON.stringify([this.options.baseUrl, stored.cookie, stored.revision])).digest('hex')
+    return museSessionIdentity(stored)
   }
 
   /**

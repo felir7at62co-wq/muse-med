@@ -283,7 +283,8 @@ export class MuseGenerationClient {
    */
   async quote<K extends MuseGenerationKind>(operation: K, body: MuseGenerationRequests[K],
     signal?: AbortSignal): Promise<MuseGenerationQuote> {
-    return await this.request('POST', `/api/muse/gen/${operation}/quote`, body, quote, signal)
+    const quotedBody = operation === 'video' ? { ...body, expected_quote_fen: undefined } : body
+    return await this.request('POST', `/api/muse/gen/${operation}/quote`, quotedBody, quote, signal)
   }
 
   /**

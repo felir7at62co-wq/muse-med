@@ -16,7 +16,7 @@
 // (time-context.js), so the model sees nothing the Session log does not hold. The money is read at most every
 // `quotaReadMs` in the background; a step never waits for it.
 import { createHash } from 'node:crypto'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { companyRefusal, whoAsked } from './company.js'
 import { output } from './tools.js'
@@ -34,6 +34,7 @@ const HISTORY_SCAN_MAX = 2_000
 
 const yuanOf = fen => yuanText(Math.max(0, fen) / 100)
 const json = value => JSON.stringify(value)
+const changedAccount = Object.freeze({ state: 'refused', reason: 'The signed-in Muse account changed. Check the current account before trying again.' })
 
 // The Bot a Session speaks for: its own chat or a group Session (and their earlier segments), or a background task.
 function botOfSession(rt, sessionId) {
@@ -102,25 +103,60 @@ export function install(rt) {
     return typeof service?.credit === 'function' && typeof service?.creditTransfer === 'function' ? service : undefined
   }
 
-  // The person's money as last read; a step uses it and asks for a fresh read in the background.
+  // A step can use the last balance only while the login that read it still applies.
+  let login = new AbortController()
   let latest
   let readAt = 0
+  let revision = 0
   let reading
   let disposed = false
-  const refresh = () => {
-    const service = account()
-    if (service === undefined || reading !== undefined || disposed) return
-    reading = Promise.resolve().then(() => service.credit()).then((me) => {
-      if (!disposed && me && typeof me === 'object' && typeof me.total_fen === 'number') latest = me
-    }, () => { /* A failed read keeps the last one; the next step asks again after readMs. */ })
-      .finally(() => { readAt = Date.now(); reading = undefined })
+  const background = new Set()
+  async function readCredit(service, signIn) {
+    const read = ++revision
+    try {
+      const me = await service.credit()
+      if (signIn.aborted) return undefined
+      if (read === revision) latest = me
+      return me
+    } catch (error) {
+      if (read === revision && error?.code === 'muse-credit/sign-in-required') latest = undefined
+      throw error
+    } finally {
+      if (!signIn.aborted && read === revision) readAt = Date.now()
+    }
   }
+  const refresh = () => {
+    if (reading !== undefined || disposed) return
+    const service = account()
+    if (service === undefined) return
+    const request = readCredit(service, login.signal)
+    reading = request
+    background.add(request)
+    const settled = () => {
+      background.delete(request)
+      if (reading === request) reading = undefined
+    }
+    void request.then(settled, settled)
+  }
+  ctx.on('muse-account/session-changed', () => {
+    const previous = login
+    login = new AbortController()
+    latest = undefined
+    readAt = 0
+    reading = undefined
+    previous.abort()
+  })
   const current = () => {
     if (Date.now() - readAt >= readMs) refresh()
     return latest
   }
   rt.quota = { current, refresh, line: quotaLine }
-  ctx.effect(() => () => { disposed = true }, 'ds-bot: money reads')
+  ctx.effect(() => async () => {
+    disposed = true
+    latest = undefined
+    login.abort()
+    await Promise.allSettled(background)
+  }, 'ds-bot: money reads')
 
   // The level each chat last saw, read back from its log once per process.
   const seen = new Map()
@@ -147,11 +183,12 @@ export function install(rt) {
     // A Bot's own chat only: a group or a chat a chat app shares never hears the person's money.
     if (rt.chatOwners?.get(sessionId) === undefined || rt.groupOwners?.has(sessionId)
       || rt.imSharesChat?.(sessionId) === true || rt.imOriginOf?.(sessionId) !== undefined) return decision
+    const signIn = login.signal
     const me = current()
     if (me === undefined || me.mode === 'off' || signal.aborted) return decision
     const level = quotaLevel(me, percents)
     const before = await lastLevel(sessionId, signal)
-    if (signal.aborted || level === before || (before === undefined && level === 0)) return decision
+    if (signIn.aborted || signal.aborted || level === before || (before === undefined && level === 0)) return decision
     seen.set(sessionId, level)
     const text = quotaLine(me)
     return {
@@ -194,25 +231,29 @@ export function install(rt) {
       const service = account()
       if (service === undefined) return failure({ code: 'not-configured' })
       const who = whoAsked(rt, exec)
+      const signIn = login.signal
+      const signal = exec.signal === undefined ? signIn : AbortSignal.any([signIn, exec.signal])
       if (args.action !== 'transfer') {
         if (who !== 'owner' && who !== 'own-schedule' && who !== 'account') {
           return json({ state: 'refused', reason: 'Money is read only for the person\'s own turns in this chat, not for a chat app, a group or another person.' })
         }
-        try { return json(await read(service, args, exec.signal)) } catch (error) { return failure(error) }
+        try {
+          const result = await read(service, args, signal, signIn)
+          return json(signIn.aborted ? changedAccount : result)
+        } catch (error) { return signIn.aborted ? json(changedAccount) : failure(error) }
       }
       const refusal = companyRefusal(rt, exec, 'money')
       if (refusal !== undefined || who !== 'owner') {
         return json({ state: 'refused', reason: refusal ?? 'Money moves only for a message the owner typed in this chat in Muse.' })
       }
-      return await move(service, args, exec)
+      return await move(service, args, exec, signal, signIn)
     },
   }))
 
-  async function read(service, args, signal) {
+  async function read(service, args, signal, signIn) {
     if (args.action === 'me') {
-      const me = await service.credit()
-      latest = me
-      readAt = Date.now()
+      const me = await readCredit(service, signIn)
+      if (me === undefined) return changedAccount
       return { state: 'done', line: quotaLine(me), mode: me.mode, total_yuan: me.total_fen / 100, used_yuan: me.used_fen / 100,
         left_yuan: me.left_fen / 100, lead_name: me.lead_name, group_wallet: me.group, dept_wallet: me.dept, dept_name: me.dept_name,
         by_kind: me.by_kind.map(row => ({ kind: row.kind, calls: row.calls, yuan: row.fen / 100 })),
@@ -241,7 +282,7 @@ export function install(rt) {
     return { state: 'refused', reason: 'Unknown action.' }
   }
 
-  async function move(service, args, exec) {
+  async function move(service, args, exec, signal, signIn) {
     const from = String(args.from ?? '')
     const to = String(args.to ?? '')
     const fen = fenOf(args.yuan)
@@ -251,28 +292,50 @@ export function install(rt) {
     const reason = typeof args.reason === 'string' && args.reason.trim() !== '' ? args.reason.trim().slice(0, 200) : undefined
     // One request id per call: the same call sent again gives the money once; another call is another transfer.
     const requestId = `mq-${createHash('sha256').update(`${exec.agent?.id ?? ''}\n${exec.callId ?? ''}`).digest('hex').slice(0, 40)}`
-    if (args.ask_owner === true) {
+    let expectedLogin
+    try { expectedLogin = await service.loginIdentity() }
+    catch (error) {
+      if (signIn.aborted) return json(changedAccount)
+      return failure({ code: error?.code === 'invalid-credentials' ? 'sign-in-required' : 'unavailable' })
+    }
+    if (args.ask_owner === true && !signal.aborted) {
       const card = [`把 ${yuanOf(fen)} 从 ${from} 转到 ${to}`, reason ? `原因：${reason}` : undefined].filter(Boolean).join('\n')
       const answer = await rt.spend?.ask?.({ exec, tool: QUOTA_TOOL, reason: card, nothing: '没有转钱' })
       if (answer?.go !== true) return json({ state: answer?.state ?? 'refused', reason: answer?.reason ?? '这里不能弹出确认，没有转钱。' })
-      if (exec.signal?.aborted) return json({ state: 'refused', reason: '已停止，没有转钱。' })
     }
+    if (signIn.aborted) return json(changedAccount)
+    if (signal.aborted) return json({ state: 'refused', reason: '已停止，没有转钱。' })
+    const details = { request_id: requestId, yuan: fen / 100, from, to }
+    let receipt
     try {
-      const done = await service.creditTransfer({ requestId, from, to, fen, ...(reason === undefined ? {} : { reason }) }, exec.signal)
-      return json({ state: 'done', request_id: requestId, repeated: done.repeated, yuan: fen / 100, from, to,
+      const done = await service.creditTransfer({ requestId, expectedLogin, from, to, fen, ...(reason === undefined ? {} : { reason }) }, signal)
+      receipt = { state: 'done', ...details, repeated: done.repeated,
         ...(done.from ? { from_left_yuan: done.from.left_fen === null ? null : done.from.left_fen / 100 } : {}),
-        ...(done.to ? { to_left_yuan: done.to.left_fen === null ? null : done.to.left_fen / 100 } : {}) })
+        ...(done.to ? { to_left_yuan: done.to.left_fen === null ? null : done.to.left_fen / 100 } : {}) }
     } catch (error) {
-      if (error?.code !== 'uncertain') return failure(error)
-      // The answer was lost: read the from wallet's transfers once. Nothing is sent again here.
-      try {
-        const answer = await service.creditTransfers(from, exec.signal)
-        if (answer.items.some(item => item.request_key.endsWith(`:${requestId}`))) {
-          return json({ state: 'done', request_id: requestId, yuan: fen / 100, from, to, note: 'The answer was lost, and the transfers show it was booked.' })
-        }
-      } catch { /* The read-back failed too; the outcome stays unknown. */ }
-      return json({ state: 'unknown', request_id: requestId, yuan: fen / 100, from, to,
-        guidance: `The gateway may or may not have booked it. Do not send it again: read "transfers" of ${from} and look for request_id ${requestId}; if it is not there after a minute, tell the owner it did not go through.` })
+      if (error?.code !== 'uncertain') return signIn.aborted || error?.code === 'login-changed' ? json(changedAccount) : failure(error)
+      receipt = await recoverTransfer(service, signal, details, expectedLogin)
     }
+    // A normal return would become a bare ABORTED result and hide the receipt.
+    if (exec.signal?.aborted) {
+      const message = receipt.state === 'done' ? 'The transfer was booked before the turn stopped.'
+        : 'The turn stopped after sending the transfer. Its outcome is still unknown.'
+      throw new HarnessError(`${message} ${json(receipt)}`, 'MUSE_CREDIT_TRANSFER_STOPPED')
+    }
+    return json(receipt)
+  }
+
+  async function recoverTransfer(service, signal, details, expectedLogin) {
+    const { from, request_id: requestId } = details
+    let answer
+    if (!signal.aborted) {
+      try { answer = await service.creditTransfers(from, signal, expectedLogin) }
+      catch (_error) { /* A failed receipt read leaves booking unknown. */ }
+    }
+    if (!signal.aborted && answer?.items.some(item => item.request_key.endsWith(`:${requestId}`))) {
+      return { state: 'done', ...details, note: 'The answer was lost, and the transfers show it was booked.' }
+    }
+    return { state: 'unknown', ...details,
+      guidance: `The gateway may have booked it. Do not send it again. Check "transfers" of ${from} in the original account for request_id ${requestId}. If there is no matching entry, tell the owner the outcome is still unknown.` }
   }
 }

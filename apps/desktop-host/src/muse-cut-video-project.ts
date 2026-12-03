@@ -26,6 +26,7 @@ const projectId = z.string().regex(/^pj_[0-9a-f]{16}$/u)
 const clipSummary = z.object({
   id: z.string().regex(/^cl_[0-9a-f]{16}$/u), shots: z.array(z.string()), state: z.enum(['queued', 'running', 'done', 'failed', 'uncertain']),
   reason: z.string().nullable().optional(),
+  shot_seconds: z.array(z.number().positive()).optional(),
 })
 const shotRow = z.object({
   id: z.string().regex(/^sh_[0-9a-f]{16}$/u), seconds: z.number().positive(),
@@ -70,12 +71,17 @@ function coverOf(shot: Shot): Clip | null {
 
 const STATUS: Record<Clip['state'], PackageStatus> = { queued: 'queued', running: 'making', done: 'ready', failed: 'failed', uncertain: 'unconfirmed' }
 
-/** Group consecutive shots covered by the same clip; a shot with no clip is its own waiting package. */
+/** Group adjacent shots only when they are also adjacent in the source clip and in the same order. */
 export function packagesOfShots(shots: readonly Shot[]): { cover: Clip | null; shots: Shot[] }[] {
   const groups: { cover: Clip | null; shots: Shot[] }[] = []
   for (const shot of shots) {
     const cover = coverOf(shot), last = groups.at(-1)
-    if (cover !== null && last?.cover?.id === cover.id) last.shots.push(shot)
+    const index = cover?.shots.indexOf(shot.id) ?? -1
+    const previous = last?.shots.at(-1), timing = cover?.shot_seconds
+    const keepsWeights = cover?.state !== 'done' || timing === undefined
+      || (timing[index - 1] === previous?.seconds && timing[index] === shot.seconds)
+    const followsSource = index > 0 && previous?.id === cover?.shots[index - 1]
+    if (cover !== null && last?.cover?.id === cover.id && followsSource && keepsWeights) last.shots.push(shot)
     else groups.push({ cover, shots: [shot] })
   }
   return groups
@@ -89,20 +95,22 @@ export type ClipCopier = (url: string, path: string, signal?: AbortSignal) => Pr
  * planned lengths.
  * @param cover - The clip.
  * @param shots - The shots of the group it covers here.
- * @param planned - Planned milliseconds of the episode's shots.
  * @param measured - The clip's measured length.
- * @returns The clip's length and the group's stretch of it, or undefined when the clip covers exactly these shots.
+ * @returns The clip's length and the group's stretch, undefined for the whole clip, or null if the range cannot be read.
  */
-export function partOf(cover: Clip, shots: readonly Shot[], planned: ReadonlyMap<string, number>, measured: number | undefined):
-  { ms: number; part: { fromMs: number; ms: number } } | undefined {
+export function partOf(cover: Clip, shots: readonly Shot[], measured: number | undefined):
+  { ms: number; part: { fromMs: number; ms: number } } | undefined | null {
   const ids = shots.map(shot => shot.id)
   const at = cover.shots.indexOf(ids[0] ?? '')
-  if (at < 0 || (cover.shots.length === ids.length && at === 0)) return undefined
-  const share = (list: readonly string[]): number => list.reduce((sum, id) => sum + (planned.get(id) ?? 0), 0)
-  const total = share(cover.shots)
-  if (total <= 0) return undefined
+  if (at < 0 || !ids.every((id, index) => id === cover.shots[at + index])) return null
+  if (at === 0 && cover.shots.length === ids.length) return undefined
+  if (cover.shot_seconds?.length !== cover.shots.length) return null
+  const lengths = cover.shot_seconds.map(seconds => seconds * 1000)
+  const share = (end: number): number => lengths.slice(0, end).reduce((sum, length) => sum + length, 0)
+  const total = share(lengths.length)
   const ms = measured ?? total, scale = ms / total
-  return { ms, part: { fromMs: Math.round(share(cover.shots.slice(0, at)) * scale), ms: Math.round(share(ids) * scale) } }
+  const fromMs = Math.round(share(at) * scale), toMs = Math.round(share(at + ids.length) * scale)
+  return toMs > fromMs ? { ms, part: { fromMs, ms: toMs - fromMs } } : null
 }
 
 /** Options of a linked listing. */
@@ -124,6 +132,7 @@ export interface LinkedListing {
 export async function linkedEpisodes(project: string, id: string, options: LinkedListing): Promise<EpisodeView[]> {
   const { reader, signal } = options
   const summary = projectRow.parse(await reader.project(id, signal))
+  if (summary.id !== id) throw new Error('网关返回了其他视频项目')
   const episodes: EpisodeView[] = []
   for (const item of summary.episodes.toSorted((a, b) => a.number - b.number)) {
     signal?.throwIfAborted()
@@ -132,7 +141,6 @@ export async function linkedEpisodes(project: string, id: string, options: Linke
     try {
       const episode = episodeRow.parse(await reader.episode(item.id, signal))
       const packages: EpisodePackage[] = []
-      const planned = new Map(episode.shots.map(shot => [shot.id, shot.seconds * 1000]))
       let next = 1
       for (const [index, group] of packagesOfShots(episode.shots).entries()) {
         const number = index + 1
@@ -142,17 +150,26 @@ export async function linkedEpisodes(project: string, id: string, options: Linke
         const name = first === last ? `镜头 ${String(first)}` : `镜头 ${String(first)}–${String(last)}`
         const cover = group.cover
         if (cover === null) { packages.push({ package: number, name, shots, status: 'waiting' }); continue }
-        let status = STATUS[cover.state], video: string | undefined
+        let status = STATUS[cover.state], video: string | undefined, reason = cover.reason ?? undefined
         if (cover.state === 'done') {
           video = await clipFile(project, item.number, cover.id, options).catch(() => undefined)
-          if (video === undefined) status = 'making'
+          signal?.throwIfAborted()
+          if (video === undefined) {
+            status = 'media-unavailable'
+            reason = '成片已完成，暂未取得可播放文件'
+          }
         }
         const measured = video === undefined ? undefined : await options.measure?.(video)
-        const stretch = video === undefined ? undefined : partOf(cover, group.shots, planned, measured)
+        const stretch = video === undefined ? undefined : partOf(cover, group.shots, measured)
+        if (stretch === null) {
+          video = undefined
+          status = 'media-unavailable'
+          reason = '成片缺少对应镜头的时间信息'
+        }
         const ms = stretch?.ms ?? measured
-        packages.push({ package: number, name, shots, status, ...cover.reason ? { reason: cover.reason } : {},
+        packages.push({ package: number, name, shots, status, ...reason ? { reason } : {},
           ...video === undefined ? {} : { video }, ...ms === undefined ? {} : { ms },
-          ...stretch === undefined ? {} : { part: stretch.part } })
+          ...stretch == null ? {} : { part: stretch.part } })
       }
       const cut = await loadCut(cutFilePath(project, item.number))
       episodes.push({ ...empty, shots: packages.flatMap(pkg => pkg.shots), packages, cut })

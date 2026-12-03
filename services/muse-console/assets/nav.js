@@ -1,12 +1,12 @@
 // Muse console navigation (the shell in html.mjs). At 760px and narrower the sidebar becomes one row: the page name and
 // a 菜单 button that opens the drawer, which starts on the entries read most. This folds and unfolds each group on both
-// widths, remembers what the reader chose, brings the current page's group and row into view, opens and closes the
-// drawer on the button, Escape and an outside click, and returns focus to the button. Without this script every group
-// shows unfolded (the shell's noscript style), and the desktop sidebar keeps its own layout.
+// widths, remembers what the reader chose and brings the current page into view. Escape and the menu button close the
+// drawer and return focus to the button. An outside click closes the drawer. Without this script every group shows
+// unfolded (the shell's noscript style).
 (()=>{
  'use strict';
- const button=document.querySelector('.navbtn'),panel=document.getElementById('console-drawer');
- if(!button||!panel||button.getAttribute('aria-controls')!==panel.id)return;
+ const button=document.querySelector('.navbtn'),panel=document.getElementById('console-drawer'),sidebar=document.getElementById('console-nav');
+ if(!button||!panel||!sidebar||button.getAttribute('aria-controls')!==panel.id)return;
  const groups=[...document.querySelectorAll('.navg')];
  const KEY='muse.nav.group.';
  // Storage can be refused (private windows, blocked site data): the page keeps the server's default then.
@@ -28,25 +28,31 @@
   for(const copy of each(group.dataset.group))setOpen(copy,open,false);
   write(group.dataset.group,open);
  });
- const current=()=>panel.querySelector('[aria-current="page"]')??panel.querySelector('a');
- const reveal=()=>{
-  const item=current();
+ const current=nav=>nav.querySelector('[aria-current="page"]')??nav.querySelector('a');
+ const reveal=item=>{
   if(!item)return;
   const group=item.closest('.navg');
   if(group?.hasAttribute('data-collapsed'))for(const copy of each(group.dataset.group))setOpen(copy,true,false);
   item.scrollIntoView({block:'nearest'});
  };
  // On a page inside a folded group, that group opens so the marker and its neighbours show where the reader is.
- const here=document.querySelector('#console-nav [aria-current="page"]')?.closest('.navg');
+ const here=sidebar.querySelector('[aria-current="page"]')?.closest('.navg');
  if(here?.hasAttribute('data-collapsed'))for(const copy of each(here.dataset.group))setOpen(copy,true,false);
+ const inMobileNav=element=>button.contains(element)||panel.contains(element);
+ let mobileNavFocused=false;
+ document.addEventListener('focusin',event=>{
+  if(event.target!==document.body)mobileNavFocused=inMobileNav(event.target);
+ });
  const open=()=>{
   panel.toggleAttribute('data-open',true);
   button.setAttribute('aria-expanded','true');
   button.setAttribute('aria-label','关闭导航菜单');
-  reveal();
-  current()?.focus({preventScroll:true});
+  const item=current(panel);
+  reveal(item);
+  item?.focus({preventScroll:true});
  };
  const close=focus=>{
+  mobileNavFocused=false;
   panel.toggleAttribute('data-open',false);
   button.setAttribute('aria-expanded','false');
   button.setAttribute('aria-label','打开导航菜单');
@@ -57,14 +63,21 @@
   if(event.key==='Escape'&&panel.hasAttribute('data-open')){event.preventDefault();close(true);}
  });
  document.addEventListener('click',event=>{
-  if(panel.hasAttribute('data-open')&&!panel.contains(event.target)&&!button.contains(event.target))close(false);
+  if(inMobileNav(event.target))return;
+  if(panel.hasAttribute('data-open'))close(false);
+  else mobileNavFocused=false;
  });
- // Widening past the breakpoint returns to the sidebar: a reader whose focus was in the drawer keeps it on the current entry.
- const wide=window.matchMedia('(min-width:761px)');
- wide.addEventListener?.('change',event=>{
-  if(!event.matches||!panel.hasAttribute('data-open'))return;
-  const inside=panel.contains(document.activeElement)||document.activeElement===button;
-  close(false);
-  if(inside)current()?.focus();
+ const narrow=window.matchMedia('(max-width:760px)');
+ narrow.addEventListener?.('change',event=>{
+  if(event.matches)return;
+  const active=document.activeElement;
+  // The browser can move focus to the body as soon as the mobile controls are hidden.
+  const handoff=inMobileNav(active)||active===document.body&&mobileNavFocused;
+  if(panel.hasAttribute('data-open'))close(false);
+  if(handoff){
+   const item=current(sidebar);
+   reveal(item);
+   item?.focus({preventScroll:true});
+  }
  });
 })();

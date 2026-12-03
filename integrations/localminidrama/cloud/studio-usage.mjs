@@ -84,8 +84,13 @@ function addBudget(totals,row){
  if(typeof row.currency!=='string'||!/^[A-Z]{3}$/.test(row.currency)||!count(row.reserved_minor)||row.settled_minor!==null&&!count(row.settled_minor))corrupt();
  let total=totals.find(value=>value.currency===row.currency);
  if(!total){total={currency:row.currency,entries:0,unsettledEntries:0,settledEntries:0,reservedMinor:0,heldMinor:0,settledMinor:null,overflow:false,overflows:{reservedMinor:false,heldMinor:false,settledMinor:false}};totals.push(total);}
- total.entries++;total.unsettledEntries+=row.settled_minor===null?1:0;total.settledEntries+=row.settled_minor===null?0:1;
- for(const [field,value]of [['reservedMinor',row.reserved_minor],['heldMinor',row.settled_minor===null?row.reserved_minor:0],...row.settled_minor===null?[]:[['settledMinor',row.settled_minor]]]){
+ if(row.released!==0&&(row.released!==1||row.settled_minor!==null))corrupt();
+ const held=row.settled_minor===null&&row.released===0;
+ total.entries++;
+ if(held)total.unsettledEntries++;
+ if(row.settled_minor!==null)total.settledEntries++;
+ if(row.released===1)total.releasedEntries=(total.releasedEntries??0)+1;
+ for(const [field,value]of [['reservedMinor',row.reserved_minor],['heldMinor',held?row.reserved_minor:0],...row.settled_minor===null?[]:[['settledMinor',row.settled_minor]]]){
   if(total.overflows[field])continue;
   const sum=(total[field]??0)+value;if(!count(sum)){total[field]=null;total.overflow=true;total.overflows[field]=true;}else total[field]=sum;
  }
@@ -114,7 +119,9 @@ function readSnapshot(db,accountId,q){
  const selected=db.prepare(`${relation} SELECT o.* FROM operations o WHERE ${where}${q.before===null?'':' AND (o.created_at,o.source,o.sequence,o.operation_id)<(?,?,?,?)'} ORDER BY o.created_at DESC,o.source DESC,o.sequence DESC,o.operation_id DESC LIMIT ?`).all(...params,...q.before===null?[]:q.before,q.limit+1);
  const usageStatement=saved.native?db.prepare('SELECT usage_json FROM muse_native_supplier_usage WHERE operation_id=? ORDER BY call_id'):null;
  const resourcesStatement=db.prepare(`WITH resources AS (${saved.resourcesSql}) SELECT kind,COUNT(DISTINCT resource_id) AS count FROM resources WHERE source=? AND operation_id=? GROUP BY kind`);
- const budgetSql=saved.budget?"SELECT json_extract(profile_json,'$.currency') AS currency,reserved_minor,settled_minor FROM muse_budget_entries WHERE source=? AND COALESCE(CASE WHEN source='native' THEN parent_operation_id END,operation_id)=?":null;
+ const released=saved.budgetReleases?'EXISTS(SELECT 1 FROM muse_budget_releases r WHERE r.entry_id=b.entry_id)':'0';
+ const budgetColumns=`json_extract(b.profile_json,'$.currency') AS currency,b.reserved_minor,b.settled_minor,${released} AS released`;
+ const budgetSql=saved.budget?`SELECT ${budgetColumns} FROM muse_budget_entries b WHERE b.source=? AND COALESCE(CASE WHEN b.source='native' THEN b.parent_operation_id END,b.operation_id)=?`:null;
  const budgetStatement=budgetSql?db.prepare(budgetSql):null;
  for(const row of selected.slice(0,q.limit)){
   const item=rowMetadata(row),totals=emptySummary();
@@ -125,7 +132,7 @@ function readSnapshot(db,accountId,q){
   if(budgetStatement)for(const entry of budgetStatement.iterate(row.source,row.operation_id))addBudget(item.budgetTotals,entry);
   response.items.push(item);
  }
- if(saved.budget)for(const row of db.prepare(`${relation} SELECT json_extract(b.profile_json,'$.currency') AS currency,b.reserved_minor,b.settled_minor FROM muse_budget_entries b JOIN operations o ON o.source=b.source AND o.operation_id=COALESCE(CASE WHEN b.source='native' THEN b.parent_operation_id END,b.operation_id) WHERE ${where}`).iterate(...params))addBudget(summary.budgetTotals,row);
+ if(saved.budget)for(const row of db.prepare(`${relation} SELECT ${budgetColumns} FROM muse_budget_entries b JOIN operations o ON o.source=b.source AND o.operation_id=COALESCE(CASE WHEN b.source='native' THEN b.parent_operation_id END,b.operation_id) WHERE ${where}`).iterate(...params))addBudget(summary.budgetTotals,row);
  if(selected.length>q.limit){const last=selected[q.limit-1];response.nextCursor=Buffer.from(JSON.stringify([2,accountId,q.from,q.to,last.created_at,last.source,last.sequence,last.operation_id])).toString('base64url');}
  if(summary.usageErrorOperations||Object.values(summary.tokenCoverage).some(value=>value.overflow)||summary.budgetTotals.some(value=>value.overflow))response.health.state='degraded';
  return response;

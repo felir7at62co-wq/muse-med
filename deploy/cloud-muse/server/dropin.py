@@ -7,7 +7,7 @@ The live drop-in is copied with its release directory replaced, as before. The n
 on-signal diagnostic report, so the minute check can ask a stuck Muse what it is doing (`kill -USR2`) before it pulls
 it: `--report-on-signal --report-signal=SIGUSR2`, always together with `--report-exclude-env` (a report would
 otherwise copy every environment variable, keys included, to disk), `--report-exclude-network` and
-`--report-directory`. Flags the live line already has are kept, never repeated. A report also records the command
+`--report-directory`. The health check requires SIGUSR2. An incompatible signal stops preparation. A report also records the command
 line, so a command line that carries anything shaped like a key, token, secret or password stops the release.
 
 It also sets `MUSE_JOURNAL_LOG=info` when the live drop-in names no MUSE_JOURNAL_LOG, which mounts the masked journal
@@ -43,13 +43,27 @@ def with_report_flags(line: str, script: str) -> str:
     """The ExecStart line with every report flag present before the script, adding only the missing ones."""
     if '"' in line or "'" in line:
         raise DropinError('the node ExecStart is quoted; add the report flags by hand')
-    words = line.split(' ')
+    words = line.split()
     index = next((i for i, word in enumerate(words) if word == script), -1)
     if index <= 0:
         raise DropinError('the node ExecStart does not run the release script')
-    present = {flag_name(word) for word in words[:index]}
+    # A final -- belongs between Node's options and the entry point.
+    option_end = index - 1 if words[index - 1] == '--' else index
+    options = iter(words[1:option_end])
+    kept = [words[0]]
+    for option in options:
+        name, separator, value = option.partition('=')
+        if name.replace('_', '-') == '--report-signal':
+            signal_name = value if separator else next(options, '')
+            if signal_name != 'SIGUSR2':
+                raise DropinError('the health check requires --report-signal=SIGUSR2')
+        elif option == '--':
+            raise DropinError('the Node option terminator must immediately precede the release script')
+        else:
+            kept.append(option)
+    present = {flag_name(word) for word in kept}
     missing = [flag for flag in REPORT_FLAGS if flag_name(flag) not in present]
-    out = ' '.join(words[:index] + missing + words[index:])
+    out = ' '.join(kept + missing + words[option_end:])
     names = {flag_name(word) for word in out.split(' ')}
     if '--report-on-signal' in names and '--report-exclude-env' not in names:
         raise DropinError('signal reports without --report-exclude-env would copy the environment to disk')

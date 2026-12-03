@@ -55,7 +55,7 @@ node "$here/scripts/sync-ds-bot.mjs" --check
 cd "$here/mobile"
 # A retry can keep native build work only after a successful prebuild with these inputs.
 native_assets=$(find assets plugins -type f)
-native_files=$({ printf '%s\n' app.config.js app.json package.json package-lock.json; printf '%s' "$native_assets"; } | LC_ALL=C sort)
+native_files=$({ printf '%s\n' app.config.js app.json muse-gateway.json package.json package-lock.json; printf '%s' "$native_assets"; } | LC_ALL=C sort)
 native_hashes=$(printf '%s\n' "$native_files" | sed 's#^#third_party/muse-android/mobile/#' |
   git -C "$repo" hash-object --no-filters --stdin-paths)
 native_key=$(printf '%s\n' "$gateway_origin" "$native_files" "$native_hashes" | git hash-object --stdin)

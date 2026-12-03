@@ -6,3 +6,4 @@ recording: authored
 header:
   class: muse-lean-craft-skills
   pin: true
+writerOutput: true

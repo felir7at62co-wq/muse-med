@@ -53,7 +53,9 @@ test('configuration is optional, private, complete and cannot mix shared source 
 test('cloud routes reject helper, tenant selection and local file escapes while preserving user prose',()=>{
  for(const path of ['/api/v1/agent/chat','/API/V1/AGENT/history','/api/v1/cloud/export','/api/v1/dramas?accountId=bob','/static/%2e%2e/tenant.json','//other/'])assert.throws(()=>workerPath(path));
  assert.equal(workerPath('/api/v1/dramas?keyword=hello'),'/api/v1/dramas?keyword=hello');
- for(const name of ['budget','libtv','libtv-cli','migration','edit','audio','postproduction','packages','revisions','admission','production-plans','studio'])assert.equal(workerPath('/api/v1/muse/'+name+'/fixture'),'/api/v1/muse/'+name+'/fixture');
+ for(const name of ['budget','migration','edit','audio','postproduction','packages','revisions','admission','production-plans','studio'])assert.equal(workerPath('/api/v1/muse/'+name+'/fixture'),'/api/v1/muse/'+name+'/fixture');
+ for(const name of ['libtv','libtv-cli','libtv-postproduction','company-cli'])
+  assert.throws(()=>workerPath('/api/v1/muse/'+name+'/fixture'),{code:'studio_route_unavailable',status:404});
  assert.throws(()=>workerPath('/api/v1/muse/production-plans-other/fixture'));
  assert.throws(()=>workerPath('/api/v1/muse/studio-other/fixture'));
  for(const path of ['../bob/private.png','/etc/passwd','C:\\private.png','file:///private.png','%2e%2e/bob.png'])assert.throws(()=>validateLocalMedia({local_path:path}));

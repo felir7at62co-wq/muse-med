@@ -6,12 +6,11 @@
  *
  * An amount is an estimate (估) while its charge is in state `estimated` (not yet checked against the supplier's bill, which
  * every charge is until reconciliation) or its basis is `ratio`, `estimate` or `quote` (the other bases are `hold`, `list`,
- * `configured`, `unpriced`, `released`, `unrecorded`). `/summary` does not carry the basis, so a person's rows are read from their charges (the newest `CHARGE_CAP`
- * in the range) and a group's, department's or company's rows are marked when any of their charges is in state
- * `estimated`. A charge whose basis is `unpriced` is 未定价, never ¥0.
+ * `configured`, `unpriced`, `released`, `unrecorded`). `/summary` groups settled and held amounts, pricing counts and
+ * service units. The newest `CHARGE_CAP` personal charges supplement model and Bot units. Unpriced charges display 未定价.
  */
 import {serviceName,SERVICES,UNITS,buildTree,deptNameOf,taken,ACCOUNT,walletId} from './credit-data.mjs';
-import {spentQuery,spentByAccount,whoFor} from './spent.mjs';
+import {spentQuery,spentByRow,whoFor} from './spent.mjs';
 
 const DAY=86_400_000,PAGE=200,CHARGE_CAP=1000;
 const q=encodeURIComponent;
@@ -25,15 +24,17 @@ const isEstimate=charge=>charge.state==='estimated'||['ratio','estimate','quote'
  * @returns {Promise<{items:object[],partial:boolean}>} Charges; `partial` when older ones in the range were not read.
  */
 async function chargesIn(read,account,from,to){
- const items=[];let before=to;
+ const items=[];let before=to,key=null;
  for(;;){
-  const answer=await taken(read,'/api/muse/credit/charges?who='+q(account)+'&limit='+PAGE+'&before='+before);
+  const limit=Math.min(PAGE,CHARGE_CAP-items.length);
+  const query=new URLSearchParams({who:account,limit:String(limit),before:String(before),...key?{before_key:key}:{}});
+  const answer=await taken(read,'/api/muse/credit/charges?'+query);
   const page=answer.items??[];
   for(const item of page)if(item.created_at>=from&&item.created_at<to)items.push(item);
   const older=page.length&&page.at(-1).created_at<from;
-  if(!answer.next||older||!page.length)return {items,partial:false};
-  if(items.length>=CHARGE_CAP)return {items,partial:true};
-  before=answer.next;
+  if(answer.next==null||older||!page.length)return {items,partial:false};
+  if(items.length>=CHARGE_CAP||answer.next===before&&(answer.next_key??null)===key)return {items,partial:true};
+  before=answer.next;key=answer.next_key??null;
  }
 }
 
@@ -54,12 +55,29 @@ function addCharge(map,key,charge){
 
 /** Summary rows as figures; `extra` carries what the charges say about the same key. */
 const figures=(rows,extra,{partial=false}={})=>(rows??[]).map(row=>{
- const more=extra?.get(row.key);
+ const more=extra?.get(row.key),unpriced=row.unpriced??more?.unpriced??0,priced=row.priced??more?.priced??0;
+ const units=Number.isFinite(row.units)&&UNITS[row.key]?[{kind:row.key,value:row.units,partial:false}]
+  :more?[...more.units].map(([kind,value])=>({kind,value,partial})):[];
  return {key:row.key,calls:row.calls,fen:row.fen,held:row.held_fen,
-  estimated:more&&!partial?more.estimated:row.estimated>0,
-  unpriced:more?more.unpriced>0&&more.priced===0:false,someUnpriced:more?more.unpriced>0&&more.priced>0:false,
-  units:more?[...more.units].map(([kind,value])=>({kind,value,partial})):[]};
+  estimated:row.estimated>0||more?.estimated===true,unpriced:unpriced>0&&priced===0,someUnpriced:unpriced>0&&priced>0,units};
 });
+// Pool balances track allocations. Spending and holds belong to the visible people's wallets.
+function usageRows(items,rows){
+ const wallets=new Map(items.map(item=>[item.id,item])),totals=new Map();
+ for(const person of rows.filter(row=>row.kind==='person')){
+  const wallet=wallets.get(person.id);
+  const spent=Number.isFinite(wallet.spent_micros)?wallet.spent_micros:wallet.spent_fen*10_000;
+  const held=Number.isFinite(wallet.held_micros)?wallet.held_micros:wallet.held_fen*10_000;
+  for(const id of ['company',person.dept,person.group].filter(Boolean)){
+   const sum=totals.get(id)??{spent:0,held:0};
+   sum.spent+=spent;sum.held+=held;totals.set(id,sum);
+  }
+ }
+ return rows.map(row=>{
+  const sum=totals.get(row.id);
+  return sum?{...row,wallet:{...row.wallet,spent:sum.spent/10_000,held:sum.held/10_000}}:row;
+ });
+}
 const byKindOrder=(a,b)=>{const at=kind=>{const i=SERVICES.findIndex(([id])=>id===kind);return i<0?99:i;};return at(a.key)-at(b.key)||b.fen-a.fen;};
 
 /**
@@ -74,10 +92,9 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  try{wallets=await taken(read,'/api/muse/credit/wallets');}
  catch(error){if(error.reason||error.status===502)return {error:error.reason?error.message:'额度服务连不上，请稍后再试',rows:[],focus:null,services:[],models:[],bots:[],days:[],tokens:null};throw error;}
  const items=wallets.items??[];
- // A 停用 account stays out of the tree until the 已停用 filter asks for it, exactly as on 额度 and 账号.
+ // A 停用 account stays out of the tree until the 已停用 filter asks for it, as on 额度 and 账号.
  const retired=new Set((names.members??[]).filter(member=>member.disabled).map(member=>member.id));
- const showRetired=params.get('state')==='disabled';
- const rows=buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired});
+ const rows=usageRows(items,buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired:params.get('state')==='disabled'}));
  const asked=focusAccount&&ACCOUNT.test(focusAccount)?focusAccount:ACCOUNT.test(params.get('who')??'')?params.get('who'):null;
  const wallet=walletId(params.get('wallet'))?params.get('wallet'):null;
  const focus=(asked?rows.find(row=>row.id==='p:'+asked):wallet?rows.find(row=>row.id===wallet):null)??(asked||wallet?null:rows[0]??null);
@@ -86,13 +103,11 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  let failure=null;
  const quiet=async path=>{try{return await taken(read,path);}catch(error){failure??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;}};
  // The settled money of this window through the same query the 额度 page uses, so the two pages print one figure.
- const spent=await spentQuery(read,{who,from,to}).catch(error=>{failure??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;});
- // Every tree row's 已花 is the same window's settled money the 额度 page prints, not the wallet's lifetime spent.
- const pools=rows.filter(item=>item.kind!=='person');
- const [byAccount,...pooled]=await Promise.all([spentByAccount(read,span).catch(()=>null),
-  ...pools.map(item=>spentQuery(read,{who:whoFor(item),from,to}).catch(()=>null))]);
- const poolSpent=new Map(pools.map((item,at)=>[item.id,pooled[at]?.actual??null]));
- for(const item of rows)item.spentFen=item.kind==='person'?byAccount?.get(item.account)?.actual??null:poolSpent.get(item.id)??null;
+ const unavailable=error=>{failure??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;};
+ const [spent,spendOfRow]=await Promise.all([
+  spentQuery(read,{who,from,to}).catch(unavailable),spentByRow(read,span,rows).catch(unavailable),
+ ]);
+ for(const row of rows)row.spentFen=spendOfRow?.get(row.id)??null;
  const summary=by=>quiet('/api/muse/credit/summary?by='+by+'&who='+q(who)+'&from='+from+'&to='+to);
  const person=focus.kind==='person';
  const [models,bots,days,charged]=await Promise.all([summary('model'),summary('bot'),summary('day'),
@@ -105,7 +120,7 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  const use=person&&charged;
  const accounts=focus.kind==='company'?null:person?[focus.account]:rows.filter(row=>row.kind==='person'&&(focus.kind==='dept'?row.dept===focus.id:row.group===focus.id)).map(row=>row.account);
  const tokens=chatTokens(accounts);
- return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,retired:showRetired,retiredCount:retired.size,
+ return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,
   services:figures(spent?.byKind,use?maps.kind:null,{partial:charged?.partial}).sort(byKindOrder).map(item=>({...item,label:serviceName(item.key)})),
   models:figures(models?.rows,use?maps.model:null,{partial:charged?.partial}),bots:figures(bots?.rows,use?maps.bot:null,{partial:charged?.partial}),
   days:(days?.rows??[]).map(row=>({key:row.key,fen:row.fen,calls:row.calls})),tokens};

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createCreditStore} from '../../muse-accounts/credit-store.mjs';
 import {createCreditHttp} from '../../muse-accounts/credit-http.mjs';
-import {creditData} from '../credit-data.mjs';
+import {creditData,personCreditData} from '../credit-data.mjs';
 import {usageLedger} from '../usage-data.mjs';
 import {creditBody} from '../pages/credit.mjs';
 import {usageBody} from '../pages/usage.mjs';
@@ -81,14 +81,10 @@ test('额度 已花 and 用量 合计 are one number for every row and every ran
   assert.equal(dept.spentFen,usage.spent.actual,`部门 row agrees on ${range}`);
   const byAccount=await spentByAccount(read,spanOf(range,NOW));
   const ann=page.rows.find(row=>row.account==='ann'),ben=page.rows.find(row=>row.account==='ben');
-  assert.equal(ann.spentFen,byAccount.get('ann')?.actual??0,`安 agrees on ${range}`);
-  assert.equal(ben.spentFen,byAccount.get('ben')?.actual??0,`本 agrees on ${range}`);
-  // The two lines add up to 已花 on the row itself, and match the same account's map entry.
-  for(const [row,key] of [[ann,'ann'],[ben,'ben']]){
-   const split=byAccount.get(key)??{made:0,chat:0};
-   assert.equal(row.splitFen.made+row.splitFen.chat,row.spentFen,`${key}'s 制作 + 聊天 is 已花 on ${range}`);
-   assert.deepEqual(row.splitFen,{made:split.made,chat:split.chat},`${key}'s split matches the map on ${range}`);
-  }
+  assert.equal(ann.spentFen,byAccount.get('ann')??0,`安 agrees on ${range}`);
+  assert.equal(ben.spentFen,byAccount.get('ben')??0,`本 agrees on ${range}`);
+  // The two lines add up to 已花 wherever they are shown: 制作 = generation + other, 聊天 = chat.
+  assert.equal(usage.spent.made+usage.spent.chat,usage.spent.actual,`制作 + 聊天 is 合计 on ${range}`);
  }
 });
 
@@ -103,7 +99,7 @@ test('settled money is the window\'s charges plus its refunds, never the running
  assert.equal(spent.chat,300,'chat is 900 − 600');
  assert.equal(spent.made+spent.chat,spent.actual,'the two lines add up to 已花');
  const kinds=new Map(spent.byKind.map(row=>[row.key,row]));
- assert.equal(kinds.get('image').unpriced,true,'an unpriced kind says so');
+ assert.equal(kinds.get('image').unpriced,1,'the unpriced count is preserved');
  assert.equal(kinds.get('video').fen,2_600,'a re-priced charge counts its new amount');
  // Someone with no charge in this window has no row, which reads as 0 on the page.
 });
@@ -124,11 +120,11 @@ test('both rendered pages print the same settled money, so breaking either body 
  // 实收 2,900 fen: the company's 已花 cell on 额度 and the 已花 card on 用量 are one string.
  let n=0;const credit=creditBody({base:'/console',csrf:'t',data:page,newId:()=>'id'+(n++).toString().padStart(8,'0')});
  assert.ok(credit.includes(yuan(2_900)),'额度 已花 column prints the settled money');
- assert.ok(credit.includes('制作')&&credit.includes('聊天'),'额度 splits 已花 into 制作 and 聊天');
+ assert.ok(credit.includes('制作')&&credit.includes('聊天'),'额度 explains that 制作 and 聊天 make 已花');
  const usageHtml=usageBody({base:'/console',range:'month',ranges:SPEND_RANGES,span,data:usage});
  assert.ok(usageHtml.includes(`${yuan(2_900)}`),'用量 已花 card prints the same money');
  assert.ok(usageHtml.includes('制作')&&usageHtml.includes('聊天'),'用量 splits 已花 into 制作 and 聊天');
- assert.ok(usageHtml.includes('向下取整到分'),'用量 says how the figure is rounded');
+ assert.ok(usageHtml.includes('四舍五入到分'),'用量 says how the figure is rounded');
  // Both pages offer the same time switch, so the reader can put them on one window.
  assert.ok(credit.includes('aria-label="时间"'),'额度 offers the range switch');
  assert.ok(usageHtml.includes('aria-label="时间"'),'用量 offers the range switch');
@@ -154,4 +150,92 @@ test('a summary grouped by account keeps every account, not the first five hundr
  assert.equal(answer.body.rows.length,520,'every account with a charge is listed');
  const spent=await spentByAccount(read,{from:EARLIEST,to:NOW+1});
  assert.equal(spent.size,520,'and the page reads all of them');
+});
+
+test('a person with fractional-fen charges in two services has one displayed total',async()=>{
+ const store=shelf();
+ for(const kind of ['chat','image'])store.settle({key:'fraction:'+kind,account:'ann',kind,micros:4_900,state:'exact',labels:{basis:'list'}});
+ const {read}=gateway(store),params=new URLSearchParams({range:'month',who:'ann'}),span=spanOf('month',NOW);
+ const quota=await creditData({read,params,names,viewer:{id:'owner',admin:true},now:NOW});
+ const usage=await usageLedger({read,params,names,span,chatTokens:()=>({total:0,models:new Map()})});
+ assert.equal(quota.rows.find(row=>row.account==='ann').spentFen,2_601);
+ assert.equal(usage.spent.actual,2_601,'round the complete 2600.98 fen once');
+});
+
+test('range and row links keep the selected person or pool and time range',async()=>{
+ const {read}=gateway(shelf());
+ for(const selection of [{who:'ann'},{wallet:'d:d1'}]){
+  const data=await creditData({read,params:new URLSearchParams({range:'7d',...selection}),names,viewer:{id:'owner',admin:true},now:NOW});
+  const html=creditBody({base:'/console',csrf:'t',data,newId:()=> 'id12345678'});
+  const links=[...html.matchAll(/href="([^"]+)"/g)].map(match=>new URL(match[1].replaceAll('&amp;','&'),'http://console'));
+  for(const {id} of SPEND_RANGES)assert.ok(links.some(link=>link.searchParams.get('range')===id&&Object.entries(selection).every(([key,value])=>link.searchParams.get(key)===value)),id+' preserves the selected row');
+  assert.ok(links.some(link=>link.pathname==='/console/quota'&&link.searchParams.get('who')==='ben'&&link.searchParams.get('range')==='7d'),'changing rows preserves the range');
+ }
+});
+
+test('an unavailable selected-window total is reported instead of displayed as zero',async()=>{
+ const source=gateway(shelf()),span=spanOf('month',NOW);
+ const read=path=>{
+  const url=new URL(path,'http://gateway');
+  if(url.pathname.endsWith('/summary')&&Number(url.searchParams.get('from'))===span.from)throw Object.assign(new Error('summary unavailable'),{status:502});
+  return source.read(path);
+ };
+ const page=await creditData({read,params:new URLSearchParams({range:'month'}),names,viewer:{id:'owner',admin:true},now:NOW});
+ assert.ok(page.error,'the primary total could not be read');
+ const html=creditBody({base:'/console',csrf:'t',data:page,newId:()=> 'id12345678'});
+ assert.ok(html.includes('role="alert"'));
+ assert.ok(!html.includes('class="row crow company'),'no unverified company total');
+});
+
+test('every grouping includes a refund in its booking window exactly once',async()=>{
+ let clock=Date.UTC(2026,10,15);
+ const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>clock});
+ store.settle({key:'chat:ann:prior',account:'ann',kind:'chat',micros:600_000,state:'exact',labels:{basis:'list',model_requested:'deepseek'}});
+ clock=NOW;
+ store.correct({correctionId:'later-refund',chargeKey:'chat:ann:prior',micros:-400_000,reason:'supplier correction'});
+ const {read}=gateway(store);
+ for(const by of ['account','kind','model','bot','day','group_id','dept_id']){
+  for(const [range,expected] of [['month',-40],['last',60]]){
+   const span=spanOf(range,NOW),answer=await read('/api/muse/credit/summary?'+new URLSearchParams({by,who:'all',from:String(span.from),to:String(span.to)}));
+   assert.equal(answer.body.rows.reduce((sum,row)=>sum+row.fen,0),expected,by+' '+range);
+  }
+ }
+});
+
+test('the usage table shows the chosen window rather than lifetime spending',async()=>{
+ const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>Date.UTC(2026,10,15)});
+ store.transfer({requestKey:'open:ann',legs:[{from:'company',to:'p:ann',micros:fen(100)}],actor:'system',via:'opening'});
+ store.settle({key:'chat:prior',account:'ann',kind:'chat',micros:fen(60),state:'exact'});
+ const {read}=gateway(store),span=spanOf('month',NOW);
+ const data=await usageLedger({read,params:new URLSearchParams(),names,span,chatTokens:()=>({total:0,models:new Map()})});
+ const html=usageBody({base:'/console',range:'month',ranges:SPEND_RANGES,span,data});
+ const row=[...html.matchAll(/<div class="row urow person[^>]*>([\s\S]*?)<\/div>/g)].find(match=>match[1].includes('id=ann'));
+ assert.ok(row,'the visible person row');
+ const amounts=[...row[1].matchAll(/<span class="num[^"]*">([^<]*)<\/span>/g)].map(match=>match[1]);
+ assert.equal(amounts[1],'¥0.00','this month has no settled calls');
+ assert.equal(store.wallet('p:ann').spent,fen(60),'the lifetime wallet is retained');
+});
+
+
+test('pool navigation opens people with the same explicit range',async()=>{
+ const {page}=await runBoth(shelf(),'last');
+ const body=creditBody({base:'/console',csrf:'t',data:page,newId:()=> 'navigation-fixture',query:new URLSearchParams('view=pools&range=last')});
+ const link=[...body.matchAll(/<a[^>]+href="([^"]+)"[^>]*>人员额度<\/a>/g)][0]?.[1];
+ assert.ok(link,'people navigation is available from pools');
+ const url=new URL(link.replaceAll('&amp;','&'),'http://console.test');
+ assert.equal(url.searchParams.get('view'),'people');
+ assert.equal(url.searchParams.get('range'),'last');
+});
+
+
+test('personal detail service amounts use the selected month',async()=>{
+ let time=Date.UTC(2026,10,29);
+ const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>time});
+ store.settle({key:'chat:ann:prior-detail',account:'ann',kind:'chat',micros:fen(60),state:'exact'});
+ time=NOW;
+ store.settle({key:'gen:ann:current-detail',account:'ann',kind:'video',micros:fen(100),state:'exact'});
+ const {read}=gateway(store),row={id:'p:ann',account:'ann',label:'安'};
+ const detail=await personCreditData({read,row,now:NOW,range:'last'});
+ assert.equal(detail.kinds.find(row=>row.key==='chat')?.fen,60);
+ assert.equal(detail.kinds.find(row=>row.key==='video'),undefined);
 });

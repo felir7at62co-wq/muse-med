@@ -84,7 +84,7 @@ test('the body shows each row\'s money, says nobody is stopped in record mode, e
  assert.match(html,/&lt;丙&gt;/);assert.doesNotMatch(html,/<丙>/);
  assert.match(html,/语言模型 ¥0\.1250/);assert.match(html,/生图 ¥0\.8000/);
  for(const word of ['发出','冻结中','剩','能撑'])assert.match(html,new RegExp('>'+word+'<'));
- assert.match(html,/>已花 · 本月</);assert.match(html,/制作 ¥[\d.,]+<br>聊天 ¥[\d.,]+/);
+ assert.match(html,/>已花 · 本月</);assert.match(html,/制作和聊天两行|分制作和聊天/);
  assert.doesNotMatch(html,/name="quick"|name="give_from"/);assert.match(html,/name="take_to" value="d:d0"/);
  assert.match(html,/主人 · 开局/);assert.match(html,/aria-current="true"/);
  assert.doesNotMatch(html,/按月|本月额度/);
@@ -98,6 +98,6 @@ test('the body shows each row\'s money, says nobody is stopped in record mode, e
 test('a department wallet that only passed money through is hidden, and departments carry the gateway\'s name',()=>{
  const w=(id,extra={})=>({id,received_fen:0,given_fen:0,spent_fen:0,held_fen:0,left_fen:0,...extra});
  const rows=buildTree([w('company',{left_fen:null}),w('d:hz',{received_fen:1000000,given_fen:1000000,name:'杭州'}),w('d:mk',{name:'AIGC制作部（国内）'}),
-  w('p:x',{name:'甲',dept:'d:mk',received_fen:500000,left_fen:500000})],{deptName:id=>id,nameOf:id=>id});
+  w('p:x',{name:'甲',dept:'mk',received_fen:500000,left_fen:500000})],{deptName:id=>id,nameOf:id=>id});
  assert.deepEqual(rows.map(row=>row.label),['公司','AIGC制作部（国内）','甲']);
 });

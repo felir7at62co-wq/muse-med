@@ -123,6 +123,7 @@ it('asks the spending rule once with the whole batch price and submits each item
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ kind: 'spend', fen: 100, nothing: '没有提交' })
   expect(f.client.submit.mock.calls.map(call => [call[0], call[1], call[3]])).toEqual([['image', 'props-1', true], ['image', 'props-2', true]])
   expect(f.client.submit.mock.calls[1]![2]).toMatchObject({ prompt: '火车票，白底', ratio: '3:4', count: 2 })
+  expect(f.client.submit.mock.calls.every(call => !('expected_quote_fen' in call[2]))).toBe(true)
   expect(result).toMatchObject({ state: 'submitted', fen: 100, carded: true, jobs: [{ index: 1, job_id: 'job-1' }, { index: 2, job_id: 'job-2' }] })
   expect(result.summary).toBe('共 2 条；受理 2 条，报价 ¥1.00；2 条还在出')
 })

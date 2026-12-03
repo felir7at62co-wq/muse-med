@@ -1,11 +1,9 @@
 /**
  * The money-tree file the gateway's money ledger reads (`parseMoneyTree` in services/muse-accounts/credit.mjs): who leads
- * which group and who heads which first-level Feishu department, so the gateway knows who may move whose money.
+ * which group and who heads each department, so the gateway knows who may move whose money.
  *
- * A department's heads are the leads of the groups that sit in it (owner 12-01: 「新来的人由他那个部门的组长加，部门没钱了才是
- * 管理员」). A group sits in the first-level department (the first entry of a department path, under the Feishu root) that holds
- * a department assigned to the group on the quota page; its 部门 follows the gateway's rule (nearest 「…部」 below the city, else
- * the first level below the city); the group's current lead is the head, whoever it started from.
+ * A group's current lead heads the department that contains its assigned Feishu node. The department follows the gateway's
+ * rule: the nearest 「…部」 below the city, otherwise the first node below the city. A direct city assignment stays at the city.
  */
 import {leadAssignments} from './access.mjs';
 
@@ -26,7 +24,7 @@ export function moneyTreeDocument({people,assignments,org,owner,now}){
    const path=full[0]?.id==='0'?full.slice(1):full,at=path.findIndex(node=>node.id===department);
    if(at<0)continue;
    for(let step=at;step>=1;step--)if(String(path[step]?.name??'').endsWith('部'))return path[step].id;
-   return (path[1]??path[0])?.id??null;
+   return path[Math.min(at,1)].id;
   }
   return null;
  };

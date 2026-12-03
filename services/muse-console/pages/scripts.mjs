@@ -7,7 +7,7 @@
  * 上线平台 and 授权 are archived: kept and still read by the JSON answers, not shown.
  */
 import {escape,number,time,day,seg,icon,ICONS,pill,chip,pager} from '../html.mjs';
-import {whoReader} from '../who.mjs';
+import {MUSE,whoReader} from '../who.mjs';
 import {LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,OFFICIAL_KINDS,SOURCES,METHOD_CODES} from '../scripts.mjs';
 import {TAG_KIND_LABELS,SYSTEM,CHOICE_LABELS,valueLabel,SEGMENT_KIND,SEGMENT_LABEL,LINEAGE_LABELS} from '../script-origins.mjs';
 
@@ -193,7 +193,7 @@ const rowWho=(who,row)=>who.version({source:row.source,submitted_by:row.submitte
 // 剧壳导入 and 剧变 are where an import came from, not a Bot.
 const IMPORTS=new Set(['剧壳导入','剧变']);
 
-function originCard({base,here,origin,facts,canEdit,csrf,nameOf,who=whoReader({nameOf}),disabledOf=()=>false,methods=[],kind=null}){
+function originCard({base,here,origin,initialVersion,facts,canEdit,csrf,nameOf,who=whoReader({nameOf}),disabledOf=()=>false,methods=[],kind=null}){
  const rows=[];
  const add=(label,html)=>{if(html)rows.push(`<span>${label}</span><span>${html}</span>`);};
  const by=mark=>mark?` <span class="sys">${escape(byText(mark,nameOf))}</span>`:'';
@@ -211,7 +211,9 @@ function originCard({base,here,origin,facts,canEdit,csrf,nameOf,who=whoReader({n
  add('原剧视频',origin?.video_url?`<a href="${escape(origin.video_url)}" target="_blank" rel="noopener noreferrer">平台页面</a>`:'');
  add('原剧消耗',typeof origin?.spend_fen==='number'?escape(yuanText(origin.spend_fen/100))+(origin.spend_through?` <span class="note">截至 ${escape(origin.spend_through)}</span>`:''):'');
  add('热度',origin?.heat_rank||typeof origin?.heat_value==='number'?[origin.heat_rank?'#'+number(origin.heat_rank):'',typeof origin.heat_value==='number'?number(origin.heat_value):'',origin.heat_fetched_at?`<span class="note">${escape(day(origin.heat_fetched_at))}</span>`:''].filter(Boolean).join(' · '):'');
- const bot=origin?.made_by_bot??null,madeBy=origin?.made_by_account??null;
+ const startedWithMuse=initialVersion?.source==='muse'&&initialVersion.account&&initialVersion.account===origin?.made_by_account;
+ const bot=origin?.made_by_bot??(startedWithMuse?(initialVersion.bot??MUSE):null);
+ const madeBy=origin?.made_by_account??null;
  add('谁做的',IMPORTS.has(bot)?escape(bot):madeBy||bot?escape(who.of({account:madeBy,bot,cloud:!madeBy&&kind==='transcribe'}))+(madeBy&&disabledOf(madeBy)?' '+STOPPED:''):'');
  add('组',origin?.group_name?escape(origin.group_name):'');
  const own=facts?.source?.value??'';
@@ -341,7 +343,7 @@ ${withdraw}${finalForm}${feishuScheduleHref?`<a class="btn dark" href="${escape(
 ${confirmBox}
 ${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${kept}
 <div class="reader"><details class="fold rinfo" open><summary class="btn ghost sm">剧本信息</summary><div class="rcol">${factLine}
-${claimCard}${lineageCard({base,here,script,lineage,children,facts,lineageOf})}${originCard({base,here,origin,facts,canEdit,csrf:hidden,nameOf,who,disabledOf,methods,kind:script.kind})}${tagsCard({here,tags,tagLog,canEdit,csrf:hidden,nameOf,audiences})}${transcriptions}${versionCard}</div></details>
+${claimCard}${lineageCard({base,here,script,lineage,children,facts,lineageOf})}${originCard({base,here,origin,initialVersion:versions.at(-1),facts,canEdit,csrf:hidden,nameOf,who,disabledOf,methods,kind:script.kind})}${tagsCard({here,tags,tagLog,canEdit,csrf:hidden,nameOf,audiences})}${transcriptions}${versionCard}</div></details>
 <details class="fold rnav" open><summary class="btn ghost sm">集数</summary><nav class="rlist" aria-label="集数"><span class="ind" hidden></span>${listItems.join('')}</nav></details>
 <div class="rtext">${lines.length?lines.join(''):'<p class="note">没有分集</p>'}
 ${next?`<div class="more"><a class="btn" href="${escape(here+'?version='+version+'&from='+next)}">更多</a></div>`:''}</div></div>

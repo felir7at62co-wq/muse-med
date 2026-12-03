@@ -201,10 +201,10 @@ export function FailureCell({ node, sessionId, useRoster, useTurnClock, actions 
   const muse = isManagedRoute(provider)
   const text = failureText(data.code, { name: bot?.name ?? t('This Bot'), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse, message: data.message })
   const facts = failureFacts(data, blocked)
-  // A money refusal changes what the account usage bar should show; it reads the money again once.
+  // Opening archived failures should not trigger an account lookup for each turn.
   const refused = data.code === 'MUSE_QUOTA_EXHAUSTED'
-  useEffect(() => { if (refused) actions.refreshCredit?.() }, [refused])
   const current = bot !== undefined && currentPart(bot) === sessionId && !later
+  useEffect(() => { if (refused && current) actions.refreshCredit?.() }, [refused, current])
   // The key route never takes the account's credential, so a sign-in alone leaves the Bot
   // failing; it moves onto the account route. With no account model listed yet, the
   // user picks one.

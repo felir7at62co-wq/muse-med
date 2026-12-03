@@ -50,8 +50,10 @@ test('retired LibTV routes never reach a tenant worker',async t=>{
  for(const path of ['/studio/api/v1/muse/libtv/tasks','/studio/api/v1/muse/libtv-cli/operations',
   '/studio/api/v1/muse/company-cli/capabilities','/studio/api/v1/muse/libtv-postproduction/sources/1/inspect',
   '/studio/API/v1/muse/libtv-postproduction/internal/imports','/studio/api/v1/muse/libtv-postproduction%2Finternal/imports']){
-  const response=await f.call(path);
-  assert.equal(response.status,404);assert.equal((await response.json()).error.code,'studio_route_unavailable');
+  for(const method of ['GET','POST']){
+   const response=await f.call(path,{method,headers:{origin}});
+   assert.equal(response.status,404);assert.equal((await response.json()).error.code,'studio_route_unavailable');
+  }
  }
  assert.equal(f.acquires(),0);assert.equal(f.received.length,0);
 });

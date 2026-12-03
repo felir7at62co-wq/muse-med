@@ -69,9 +69,13 @@ export function buildEpisodePlan(document: ManuscriptMaterialsDocument): Episode
   return plan
 }
 
+function matchesDocument(evidence: EpisodeCheckEvidence, document: ManuscriptMaterialsDocument): boolean {
+  return evidence.role === document.role && evidence.path === document.path && evidence.file_sha256 === document.file_sha256
+    && evidence.text_sha256 === document.text_sha256
+}
+
 function belongs(evidence: EpisodeCheckEvidence, document: ManuscriptMaterialsDocument, episode: number): boolean {
-  if (evidence.role !== document.role || evidence.path !== document.path || evidence.file_sha256 !== document.file_sha256
-    || evidence.text_sha256 !== document.text_sha256) return false
+  if (!matchesDocument(evidence, document)) return false
   const section = document.episode_index.episodes.find(value => value.episode === episode)
   if (section === undefined || evidence.line < section.start || evidence.line > section.end) return false
   const line = document.lines.find(value => value.number === evidence.line)
@@ -107,8 +111,10 @@ export function validateEpisodeChecks(checks: unknown, plan: EpisodePlan, docume
     for (const evidence of check.evidence) {
       const left = belongs(evidence, document, check.from_episode), right = belongs(evidence, document, check.to_episode)
       if (!left && !right) {
-        return `An episode quotation is not from the assessed boundary ${check.from_episode}→${check.to_episode} and supplied file version: `
-          + `${describeReviewEvidence(evidence, document.lines.find(line => line.number === evidence.line)?.text)}.`
+        const location = matchesDocument(evidence, document)
+          ? describeReviewEvidence(evidence, document.lines.find(line => line.number === evidence.line)?.text)
+          : `${evidence.path} line ${evidence.line} does not identify the assessed file version`
+        return `An episode quotation is not from the assessed boundary ${check.from_episode}→${check.to_episode} and supplied file version: ${location}.`
       }
       from ||= left; to ||= right
     }

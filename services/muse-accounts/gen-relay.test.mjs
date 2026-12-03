@@ -512,6 +512,107 @@ test('a clip named while video projects are off is refused before anything is ch
  assert.equal(s.jubian.calls.length,0);
 });
 
+test('a rejected generation write restores the balance and the same request can be retried',async t=>{
+ const ledger=createCreditStore(new DatabaseSync(':memory:'));
+ const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
+ credit.transfer({actor:'acct',requestId:'fund-write-test',from:'company',to:'p:acct',fen:10000,via:'console'});
+ const s=await setup(t,{credit,limits:{imageTotal:0}});
+ t.after(()=>ledger.close());
+ const raw=new DatabaseSync(join(s.root,'generations','generations.sqlite'));
+ try{
+  raw.exec("CREATE TRIGGER fail_insert BEFORE INSERT ON generations BEGIN SELECT RAISE(ABORT,'fixture'); END");
+  const body={request_id:'gen-write',prompt:PROMPT,carded:false};
+  const send=()=>s.call('POST','/api/muse/gen/image',{body});
+  assert.equal((await send()).status,500);
+  assert.equal(ledger.wallet('p:acct').held,0);
+  assert.equal(ledger.charge('gen:acct:gen-write'),null);
+  assert.equal(s.store.byRequest('acct','gen-write'),undefined);
+  assert.equal(s.jubian.calls.length,0);
+  raw.exec('DROP TRIGGER fail_insert');
+  const receipt=await send();
+  assert.equal(receipt.status,202);
+  assert.equal(s.store.get(receipt.body.job_id).status,'queued');
+  assert.ok(ledger.wallet('p:acct').held>0);
+  assert.equal(ledger.charge('gen:acct:gen-write').state,'held');
+ }finally{raw.close();}
+});
+
+test('concurrent generation requests cannot release the winning request hold',async t=>{
+ for(const conflict of [false,true])await t.test(conflict?'different parameters':'same parameters',async child=>{
+  const ledger=createCreditStore(new DatabaseSync(':memory:'));
+  const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
+  credit.transfer({actor:'acct',requestId:'fund-race',from:'company',to:'p:acct',fen:10000,via:'console'});
+  const gates=[Promise.withResolvers(),Promise.withResolvers()],entered=Promise.withResolvers();let checked=0;
+  const stopList={check(){const i=checked++;if(checked===2)entered.resolve();return gates[i].promise;}};
+  const s=await setup(child,{credit,stopList,limits:{imageTotal:0}});
+  child.after(()=>ledger.close());
+  const body={request_id:'same-request',prompt:PROMPT,carded:false};
+  const requests=[s.call('POST','/api/muse/gen/image',{body}),s.call('POST','/api/muse/gen/image',{body:{...body,...conflict?{prompt:'另一个镜头'}:{}}})];
+  const first=Promise.race(requests);
+  try{
+   await entered.promise;gates[0].resolve(null);
+   const accepted=await first;assert.equal(accepted.status,202);
+   const held=ledger.wallet('p:acct');assert.ok(held.held>0);
+   gates[1].resolve(null);
+   const answers=await Promise.all(requests);
+   assert.deepEqual(answers.map(answer=>answer.status).sort(),conflict?[202,409]:[202,202]);
+   assert.deepEqual(ledger.wallet('p:acct'),held);
+   assert.equal(ledger.charge('gen:acct:same-request').state,'held');
+   if(!conflict)assert.equal(answers[0].body.job_id,answers[1].body.job_id);
+   assert.equal(s.jubian.calls.length,0);
+  }finally{for(const gate of gates)gate.resolve(null);await Promise.allSettled(requests);}
+ });
+});
+
+test('a non-clip job that cannot enter the queue refunds only its own hold',async t=>{
+ const ledger=createCreditStore(new DatabaseSync(':memory:'));
+ const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
+ credit.transfer({actor:'acct',requestId:'fund-queue',from:'company',to:'p:acct',fen:10000,via:'console'});
+ const s=await setup(t,{credit,limits:{imageTotal:0}});
+ t.after(()=>ledger.close());
+ const original=await s.call('POST','/api/muse/gen/image',{body:{request_id:'original',prompt:PROMPT,carded:false}});
+ assert.equal(original.status,202);
+ const held=ledger.wallet('p:acct'),raw=new DatabaseSync(join(s.root,'generations','generations.sqlite'));
+ try{
+  raw.exec("CREATE TRIGGER fail_queue BEFORE UPDATE ON generations WHEN NEW.status='queued' BEGIN SELECT RAISE(ABORT,'fixture'); END");
+  const body={request_id:'queue-write',prompt:PROMPT,carded:false};
+  const answer=await s.call('POST','/api/muse/gen/image',{body});
+  assert.equal(answer.status,500);assert.equal(answer.body.code,'job_not_recorded');
+  assert.deepEqual(ledger.wallet('p:acct'),held);
+  assert.equal(ledger.charge('gen:acct:original').state,'held');
+  assert.equal(ledger.charge('gen:acct:queue-write').state,'released');
+  const row=s.store.byRequest('acct','queue-write');
+  assert.equal(row.status,'failed');assert.equal(row.cost_fen,0);
+  const repeated=await s.call('POST','/api/muse/gen/image',{body});
+  assert.equal(repeated.status,202);assert.equal(repeated.body.job_id,row.id);
+  assert.deepEqual(ledger.wallet('p:acct'),held);
+  assert.equal(s.jubian.calls.length,0);
+ }finally{raw.close();}
+});
+
+test('startup releases a staged non-clip hold and a refused hold leaves the request reusable',async t=>{
+ const ledger=createCreditStore(new DatabaseSync(':memory:'));
+ const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
+ const s=await setup(t,{credit,start:false,limits:{imageTotal:0}});
+ t.after(()=>ledger.close());
+ const body={request_id:'unfunded',prompt:PROMPT,carded:false};
+ assert.equal((await s.call('POST','/api/muse/gen/image',{body})).status,402);
+ assert.equal(s.store.byRequest('acct','unfunded'),undefined);
+ credit.transfer({actor:'acct',requestId:'fund-pending',from:'company',to:'p:acct',fen:10000,via:'console'});
+ const row={id:'gj_'+'9'.repeat(24),account_id:'acct',request_id:'pending-image',kind:'image',model:'muse-image',provider:'jubian',params_hash:'fixture',
+  status:'failed',error_kind:'interrupted',quote_fen:97,cost_fen:0,cost_state:'exact',carded:0,units_json:'{}',
+  params_json:'{"admission_pending":true}',outputs_json:'[]',attempts_json:'[]',created_at:Date.now()};
+ assert.equal(s.store.insert(row),true);
+ assert.equal(credit.genHold({account:'acct',requestId:row.request_id,kind:row.kind,model:row.model,quoteFen:97}),null);
+ assert.ok(ledger.wallet('p:acct').held>0);
+ s.relay.start();
+ assert.equal(ledger.wallet('p:acct').held,0);
+ assert.equal(ledger.charge('gen:acct:pending-image').state,'released');
+ assert.deepEqual(s.store.pendingAdmissions(),[]);
+ assert.equal((await s.call('POST','/api/muse/gen/image',{body})).status,202);
+ assert.equal(s.jubian.calls.length,0);
+});
+
 test('a refused hold leaves no job or clip, and failed writes leave the enforced wallet untouched',async t=>{
  const jubian=fakeJubian({images:success(),submit:async()=>({taskId:'cgt-x'}),status:async()=>({state:'running'})});
  const projectDb=new DatabaseSync(':memory:');
@@ -581,6 +682,6 @@ test('startup releases the hold left by an interrupted video admission without s
  assert.equal(ledger.charge('gen:acct:staged').state,'released');
  assert.deepEqual(ledger.wallet('p:acct'),wallet);
  assert.equal(s.store.get(id).status,'failed');
- assert.deepEqual(s.store.pendingClipAdmissions(),[]);
+ assert.deepEqual(s.store.pendingAdmissions(),[]);
  assert.equal(s.jubian.calls.length,0);
 });

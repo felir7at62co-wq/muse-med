@@ -58,6 +58,23 @@ async function setup(t,options={}){
  return {store,db,sync,root,upstream,logs,replace,tick:ms=>{clock+=ms;},now};
 }
 
+test('closing 剧变 sync drains admitted reads and rejects later rounds',async t=>{
+ const f=await setup(t),entered=Promise.withResolvers(),resume=Promise.withResolvers();
+ f.upstream.state.beforeReply=async url=>{if(url.endsWith('/getInfo')){entered.resolve();await resume.promise;}};
+ const round=f.sync.people();await entered.promise;
+ let drained=false;
+ let closing;
+ try{
+  closing=f.sync.close().then(()=>{drained=true;});
+  assert.equal(f.sync.close(),f.sync.close());
+  assert.equal((await f.sync.people()).result,'closed');
+  assert.deepEqual(f.sync.refresh(A),{started:false,reason:'closed'});
+  assert.equal(drained,false);
+ }finally{resume.resolve();await round;await closing;}
+ assert.equal(drained,true);
+ assert.ok(f.db.prepare('SELECT account_id FROM jubian_people WHERE account_id=?').get(A));
+});
+
 test('a people round reads each person with their own token, using only allowed GETs', async t=>{
  const {db,sync,upstream,store}=await setup(t);
  assert.deepEqual((await sync.people()).outcomes,['ok','ok']);

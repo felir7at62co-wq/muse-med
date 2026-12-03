@@ -33,14 +33,9 @@ const revOf=(body,params)=>{const rev=body.rev??(params.has('rev')?Number(params
  * @returns {{handle(req:object,res:object,context:{path:string,session:{id:string}}):Promise<boolean>}} Handler; false for paths it does not own.
  */
 export function createVideoProjectsHttp({store,viewers,presign,jubianLink}){
- async function mayRead(project,viewer){
-  if(project.owner===viewer||(project.members??[]).includes(viewer))return true;
-  return !!viewers&&await viewers.canSee(viewer,project.owner);
- }
  async function readable(projectId,viewer){
-  const project=store.getProject(projectId);
-  if(!await mayRead(project,viewer))throw refuse('not_found','没有这个项目',404);
-  return project;
+  const project=store.projectRow(projectId);
+  if(!store.mayWrite(project,viewer)&&!await viewers?.canSee(viewer,project.owner))throw refuse('not_found','没有这个项目',404);
  }
  function writable(projectId,viewer){
   const row=store.projectRow(projectId);
@@ -64,11 +59,15 @@ export function createVideoProjectsHttp({store,viewers,presign,jubianLink}){
    if(method==='POST'){const body=only(await readJson(req),['name','ratio','style','defaults','jubian_script_id','members']);return reply(res,201,store.createProject({...body,owner:viewer}));}
   }
   if(kind==='projects'&&id&&!action){
-   if(method==='GET')return reply(res,200,await readable(id,viewer));
+   if(method==='GET'){await readable(id,viewer);return reply(res,200,store.getProject(id));}
    if(method==='PATCH'){const body=only(await readJson(req),['rev','name','ratio','style','defaults','jubian_script_id','members']);writable(id,viewer);const {rev,...fields}=body;return reply(res,200,store.updateProject(id,revOf({rev},params),fields));}
    if(method==='DELETE'){const row=store.projectRow(id);if(row.owner!==viewer)throw refuse('forbidden','只有项目的主人能删项目',403);return reply(res,200,store.deleteProject(id,revOf(await readJson(req),params)));}
   }
   if(kind==='episodes'&&!id&&method==='POST'){const body=only(await readJson(req),['project_id','number','title','script']);writable(body.project_id,viewer);return reply(res,201,store.createEpisode(body));}
+  if(kind==='episodes'&&id&&action==='shots'&&method==='GET'){
+   await readable(projectOfEpisode(id),viewer);
+   return reply(res,200,store.listEpisodeShots(id,{cursor:params.get('cursor')??undefined,limit:params.has('limit')?Number(params.get('limit')):undefined}));
+  }
   if(kind==='episodes'&&id&&!action){
    if(method==='GET'){await readable(projectOfEpisode(id),viewer);return reply(res,200,store.getEpisode(id));}
    if(method==='PATCH'){const body=only(await readJson(req),['rev','number','title','script','shot_order']);writable(projectOfEpisode(id),viewer);const {rev,...fields}=body;return reply(res,200,store.updateEpisode(id,revOf({rev},params),fields));}

@@ -26,7 +26,8 @@ import {SourceError} from './sources.mjs';
 import {handIn,addVersion,claimOfScript,getScript} from './scripts.mjs';
 import {backfillOrigins,guessAll} from './script-origins.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
-import {createTask,saveTask,getTask} from './tasks.mjs';
+import {createTask,saveTask,getTask,deleteTask} from './tasks.mjs';
+import {reconcileDisabledMembers} from './deactivate.mjs';
 import {saveCandidates} from './candidates.mjs';
 import {createFakeLedger,CREDIT_PEOPLE} from './test/credit-fake.mjs';
 
@@ -149,6 +150,9 @@ test('公司图 opens first for everyone, draws the company, and shows money onl
   assert.deepEqual(asked,[],'nor is the ledger asked anything for a member');
   assert.equal(member.data.nodes.length,owner.data.nodes.length,'the rest of the graph is the same for everyone');
   assert.doesNotMatch(member.page,/<script type="application\/json" id="graph-data">[^]*?<\/script[^>]*>[^]*<script type="application\/json"/,'one data block');
+  assert.equal((await app.post('own','/console/admin/people',{op:'group',to:'none',pick:'u3'})).status,303);
+  assert.equal((await app.get('lead','/console/usage/person?id=u3')).status,403);
+  assert.equal(node((await graphOf('lead')).data,'person:u3').fen,undefined,'a lead with the same role no longer receives the removed member\'s amount');
   const script=await app.get('c','/console/assets/graph.js');assert.equal(script.status,200);
   const kit=await app.get('c','/console/assets/vendor/graph-kit.js');assert.equal(kit.status,200);assert.match(await kit.text(),/MuseGraphKit/);
  }finally{await app.close();}
@@ -820,6 +824,7 @@ test('whoever made a script, their lead and administrators edit an episode on th
   const here='/console/scripts/'+mine.id;
   const own=await page('c',here);
   assert.match(own,/改这一集/);assert.match(own,new RegExp(`<form method="post" action="${here}/final">`));assert.match(own,/改编中/);
+  assert.match(own,/<span>谁做的<\/span><span>&lt;丙&gt; · Muse<\/span>/);
   for(const who of ['lead','adm'])assert.match(await page(who,here),/改这一集/,who+' may change it');
   const other=await page('d',here);
   assert.doesNotMatch(other,/改这一集|\/final"/,'someone else only reads and downloads');
@@ -835,6 +840,7 @@ test('whoever made a script, their lead and administrators edit an episode on th
   assert.equal(saved.status,303);assert.equal(saved.headers.get('location'),here+'#e2');
   const after=await page('c',here);
   assert.match(after,/v2<\/a>/);assert.match(after,/&lt;丙&gt; · 网页 · 第 2 集/);assert.ok(after.includes(long.slice(0,70)));
+  assert.match(after,/<span>谁做的<\/span><span>&lt;丙&gt; · Muse<\/span>/);
   // Saving over a version that moved on shows the form again with what was typed, not an error page, even when the
   // edited episode is past the first page of episodes.
   const stale=await app.post('lead',here+'/episodes/1',{content:'组长改的第一集',version:'1',from:'21'});
@@ -1690,7 +1696,12 @@ test('the download page is public, runs only its own scripts and stays out of se
  writeFileSync(join(root,'assets','app-1234.js'),'console.log(1)');
  const entry={schemaVersion:1,target:'win-x64',version:'1.3.3',releasedAt:'2026-11-25T10:03:26.746Z',name:'muse-med-1.3.3-win-x64.exe',
   size:695243081,sha256:'a'.repeat(64),url:'https://muse.tos-cn-beijing.volces.com/releases/1.3.3/win-x64/muse-med-1.3.3-win-x64.exe'};
- const download={read:async()=>({releases:{'win-x64':entry},stale:false,readAt:'2026-11-29T00:00:00.000Z'})};
+ const targets=[];
+ const download={read:async target=>{
+  targets.push(target);
+  if(target==='android')return {releases:{},unavailable:['android'],stale:false,readAt:null};
+  return {releases:{'win-x64':entry},stale:false,readAt:'2026-11-29T00:00:00.000Z'};
+ }};
  const app=await serve({downloadRoot:root,download});
  try{
   const page=await app.get(null,'/console/download');
@@ -1706,6 +1717,12 @@ test('the download page is public, runs only its own scripts and stays out of se
   assert.equal(data.status,200);
   assert.match(data.headers.get('x-robots-tag'),/noindex/);
   assert.equal((await data.json()).releases['win-x64'].version,'1.3.3');
+  const android=await app.get(null,'/console/download/data.json?target=android');
+  assert.equal(android.status,200);
+  assert.deepEqual(await android.json(),{releases:{},unavailable:['android'],stale:false,readAt:null});
+  const desktop=await app.get(null,'/console/download/data.json?target=desktop');
+  assert.equal((await desktop.json()).releases['win-x64'].version,'1.3.3');
+  assert.deepEqual(targets,['all','android','desktop']);
   const asset=await app.get(null,'/console/download/assets/app-1234.js');
   assert.equal(asset.status,200);
   assert.match(asset.headers.get('content-type'),/javascript/);
@@ -2000,6 +2017,13 @@ test('knowledge revisions and pending Muse suggestions are separate, with curren
   const pending=await propose('经人工采纳的正文',2);
   assert.equal(pending.state,'pending');
   assert.deepEqual((await propose('经人工采纳的正文',2)),pending);
+  const alreadyPrepared=async body=>{
+   const prepared=await muse('c','prepare',{ability:'knowledge.suggest',page:'rule-quality',revision:2,body});
+   assert.equal(prepared.status,200);
+   return (await prepared.json()).token;
+  };
+  const sameSuggestion=await alreadyPrepared('经人工采纳的正文');
+  const anotherSuggestion=await alreadyPrepared('另一条待提交的建议');
   const readOnly=await (await app.get('c',path)).text();
   assert.doesNotMatch(readOnly,/经人工采纳的正文|Muse 建议/);
   assert.match(readOnly,/新的正文 &lt;脚本&gt;/);
@@ -2007,6 +2031,10 @@ test('knowledge revisions and pending Muse suggestions are separate, with curren
   assert.match(admin,/已过期/);assert.match(admin,/当前正文/);assert.match(admin,/建议正文/);
   assert.equal((await app.post('lead',path,{action:'adopt',expected:2,suggestion:pending.id})).status,403);
   assert.equal((await app.post('own',path,{action:'adopt',expected:2,suggestion:pending.id})).status,303);
+  const repeated=await muse('c','commit',{token:sameSuggestion});
+  assert.equal(repeated.status,200);
+  assert.deepEqual((await repeated.json()).result,{...pending,state:'adopted',adopted:3});
+  assert.equal((await muse('c','commit',{token:anotherSuggestion})).status,409);
   assert.equal((await read()).result.body,'经人工采纳的正文');
   assert.equal((await read()).result.revision,3);
   assert.deepEqual((await read()).result.references,['rule-platform']);
@@ -2093,18 +2121,128 @@ test('the script library header says what each figure covers and shows 样本不
  }finally{await app.close();}
 });
 
+test('a stopped assignment target is refused for a web dispatch and a previously prepared Muse dispatch',async()=>{
+ const app=await serve();
+ const muse=(path,body)=>app.get(null,'/console/api/muse/'+path,{method:'POST',headers:{'x-muse-account-token':'lead','content-type':'application/json'},body:JSON.stringify(body)});
+ try{
+  const at=Date.now(),id=addVersion(app.state,{scriptKey:'stopped:dispatch',meta:{title:'待改派的剧',kind:'transcribe'},
+   episodes:[{order:1,title:'',content:'第一集'}],submittedBy:'转写',submittedAt:at,source:'folder'}).id;
+  const path='/console/scripts/'+id;
+  const prepared=await muse('prepare',{ability:'scripts.assign',id,to:'u3'});
+  assert.equal(prepared.status,200);
+  const {token}=await prepared.json();
+  const openedBeforeStop=ownerCtx(app);
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},at);
+  const before=changes(app.state,{kinds:['script']});
+
+  const refused=await app.post('lead',path+'/assign',{to:'u3'});
+  assert.equal(refused.status,409);
+  const html=await refused.text();
+  assert.match(html,/账号已停用/);
+  const options=html.match(/<select name="to"[^>]*>[\s\S]*?<\/select>/)?.[0];
+  assert.ok(options);
+  assert.doesNotMatch(options,/<option value="u3"/);
+  const confirmed=await muse('commit',{token});
+  assert.equal(confirmed.status,409);
+  assert.equal((await confirmed.json()).error,'assignee_disabled');
+  assert.equal((await app.post('c',path+'/claim',{})).status,409,'a cached viewer cannot claim work for a stopped account');
+  assert.throws(()=>assignDrama(openedBeforeStop,{id,to:'u3'}),{code:'assignee_disabled',status:409,message:'assignee_disabled'});
+  assert.equal(claimOfScript(app.state,id),null);
+  assert.deepEqual(changes(app.state,{kinds:['script']}),before);
+  assert.equal(app.state.prepare('SELECT count(*) n FROM tasks WHERE script_id=?').get(id).n,0);
+
+  assert.equal((await app.post('own',path+'/assign',{to:'u4'})).status,303);
+  assert.equal(claimOfScript(app.state,id)?.account,'u4');
+ }finally{await app.close();}
+});
+
+test('a stopped assignment target is refused for task edits and creation without writing tasks, tags or history',async()=>{
+ const app=await serve();
+ const muse=(path,body)=>app.get(null,'/console/api/muse/'+path,{method:'POST',headers:{'x-muse-account-token':'lead','content-type':'application/json'},body:JSON.stringify(body)});
+ try{
+  const at=Date.now(),{id}=createTask(app.state,{actor:'u2',fields:{title:'待分派的任务',group:'u2',editor:'u2',gens:['u2']},now:at-1000});
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},at);
+  const snapshot=()=>({
+   tasks:app.state.prepare('SELECT * FROM tasks ORDER BY id').all(),
+   tags:app.state.prepare('SELECT * FROM task_tags ORDER BY id').all(),
+   log:app.state.prepare('SELECT * FROM task_log ORDER BY seq').all(),
+  });
+  const before=snapshot(),version=getTask(app.state,id).version;
+  for(const [who,field] of [['lead','editor'],['lead','gens'],['own','asset']]){
+   const response=await app.post(who,'/console/tasks/'+id,{version,title:'这次不应保存',[field]:'u3',new_style:'这次不应建的标签'});
+   assert.equal(response.status,409);
+   assert.match(await response.text(),/账号已停用/);
+   assert.deepEqual(snapshot(),before);
+  }
+  const prepared=await muse('prepare',{ability:'tasks.create',fields:{title:'这次不应新建的任务',asset:'u3'}});
+  assert.equal(prepared.status,200);
+  const response=await muse('commit',{token:(await prepared.json()).token});
+  assert.equal(response.status,409);
+  assert.equal((await response.json()).error,'assignee_disabled');
+  assert.deepEqual(snapshot(),before);
+
+  const picker=await (await app.get('lead',`/console/tasks?view=table&open=${id}`)).text();
+  assert.match(picker,/<input type="radio" name="editor" value="u2" checked/);
+  assert.doesNotMatch(picker,/name="(?:editor|gens|asset)" value="u3"/);
+  const saved=await app.post('lead','/console/tasks/'+id,{version:getTask(app.state,id).version,title:'正常保存',editor:'u2',gens:'u2'});
+  assert.equal(saved.status,303);assert.equal(getTask(app.state,id).title,'正常保存');
+ }finally{await app.close();}
+});
+
+test('a stopped assignment target stays readable in task history and cannot return through restore or undo',async()=>{
+ const app=await serve();
+ try{
+  const at=Date.now();
+  const create=(title,crew)=>createTask(app.state,{actor:'u2',fields:{title,group:'u2',...crew},now:at-4000});
+  const active=create('停用后仍保留的任务',{editor:'u3',asset:'u3',gens:['u2','u3']});
+  const edited=create('已有新分派的任务',{editor:'u3',gens:['u2','u3']});
+  const moved=saveTask(app.state,{id:edited.id,version:1,actor:'u2',changes:{editor:'u2',gens:['u2']},now:at-3000});
+  const deleted=create('停用前已删除的任务',{asset:'u3'});
+  const gone=deleteTask(app.state,{id:deleted.id,actor:'u2',now:at-2000});
+  const ordinary=create('可正常撤回的任务',{});
+  const changed=saveTask(app.state,{id:ordinary.id,version:1,actor:'u2',changes:{title:'新名字'},now:at+1000});
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},at);
+  reconcileDisabledMembers({state:app.state,org:app.org,now:at});
+  assert.equal(getTask(app.state,active.id).editor,null);
+  assert.deepEqual(getTask(app.state,active.id).gens,['u2']);
+  const snapshot=()=>({
+   tasks:app.state.prepare('SELECT * FROM tasks ORDER BY id').all(),
+   log:app.state.prepare('SELECT * FROM task_log ORDER BY seq').all(),
+  });
+  const before=snapshot(),back='/console/tasks?rail=log&rf='+active.id;
+  for(const [action,fields] of [
+   ['restore',{task:active.id,batch:active.batch}],
+   ['undo',{batches:[moved.batch,changed.batch].join(',')}],
+   ['undo',{batches:String(gone.batch)}],
+  ]){
+   const refused=await app.post('lead','/console/tasks/'+action,{...fields,back});
+   assert.equal(refused.status,409,action);
+   const html=await refused.text();assert.match(html,/账号已停用/);assert.match(html,/返回任务表/);
+   assert.deepEqual(snapshot(),before,action+' is atomic');
+  }
+  const history=await (await app.get('lead',back)).text();
+  assert.match(history,/账号停用，退回组里/);
+  assert.match(history,/&lt;丙&gt;/);
+  assert.match(history,/恢复到这时/,'the old point is still available to read');
+  const preview=await (await app.get('lead',back+'&peek='+active.batch)).text();
+  assert.match(preview,/<div class="pk">[^]*?&lt;丙&gt;/);
+  assert.equal((await app.post('lead','/console/tasks/undo',{batches:String(changed.batch)})).status,303);
+  assert.equal(getTask(app.state,ordinary.id).title,'可正常撤回的任务');
+ }finally{await app.close();}
+});
+
 test('a disabled account keeps its name on old work, marked 已停用 in the script library, the feedback box and generation records',async()=>{
  const at=Date.now();
  const feedbackItems=[{id:'a'.repeat(32),ownerId:'u3',status:'new',category:'bug',title:'停用者提的意见',body:'x',createdAt:new Date(at-1000).toISOString(),revision:1,username:'c',attachments:[],history:[]},
   {id:'b'.repeat(32),ownerId:'u4',status:'new',category:'bug',title:'正常人的意见',body:'y',createdAt:new Date(at-2000).toISOString(),revision:1,username:'d',attachments:[],history:[]}];
  const app=await serve({feedbackItems});
  try{
-  // The organization copy switches u3 off; its name, work and amounts stay.
-  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},at);
   const stopped=addVersion(app.state,{scriptKey:'stopped:one',meta:{title:'停用者的剧',status:'checking',kind:'adapt'},episodes:[{order:1,title:'',content:'第一集'}],submittedBy:'丙',account:'u3',submittedAt:at,source:'muse'});
   const live=addVersion(app.state,{scriptKey:'live:one',meta:{title:'正常人的剧',status:'checking',kind:'adapt'},episodes:[{order:1,title:'',content:'第一集'}],submittedBy:'丁',account:'u4',submittedAt:at,source:'muse'});
   assert.equal((await app.post('c','/console/scripts/'+stopped.id+'/claim',{})).status,303);
   assert.equal((await app.post('d','/console/scripts/'+live.id+'/claim',{})).status,303);
+  // The organization copy switches u3 off; its name, work and amounts stay.
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},at);
   const tag='<span class="tag">已停用</span>';
 
   // 剧本库: the claimant's and the signature's names carry the mark; a live account's row does not.

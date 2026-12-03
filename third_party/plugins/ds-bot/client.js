@@ -40923,7 +40923,9 @@ function openItem(item, actions) {
     else if (item.kind === "approval" || item.kind === "computer") actions.openApproval?.(item.roomId);
     else if (item.kind === "goal") actions.openGoal?.(item.roomId);
   } else if (item.botId !== void 0) {
-    actions.openSession(item.botId);
+    const questionSession = item.kind === "question" && item.taskId === void 0 ? item.sessionId : void 0;
+    if (questionSession === void 0) actions.openSession(item.botId);
+    else actions.openSession(questionSession, { exact: true });
     actions.closeInbox?.();
     if (item.taskId !== void 0) actions.openTaskDeck?.(item.botId, item.taskId);
     else if (item.kind === "question") jumpToQuestion(item.ref);
@@ -60519,10 +60521,8 @@ var ASSET_CARD_CSS = `
 }
 `;
 
-// src/client/console-card-model.js
+// src/shared/console-page.js
 var CONSOLE_TOOL = "muse_console_card";
-var CONSOLE_WORKSPACE = "muse-console";
-var CONSOLE_LIVE_MAX = 3;
 function consolePageOf(meta) {
   if (meta?.kind !== CONSOLE_TOOL || typeof meta.url !== "string") return void 0;
   let url;
@@ -60542,6 +60542,10 @@ function consolePageOf(meta) {
     ...figures === void 0 ? {} : { figures }
   };
 }
+
+// src/client/console-card-model.js
+var CONSOLE_WORKSPACE = "muse-console";
+var CONSOLE_LIVE_MAX = 3;
 function embeddedUrl(url) {
   const next = new URL(url);
   next.searchParams.set("embed", "card");
@@ -61085,10 +61089,10 @@ function FailureCell({ node, sessionId, useRoster, useTurnClock, actions }) {
   const text = failureText2(data.code, { name: bot?.name ?? t("This Bot"), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse, message: data.message });
   const facts = failureFacts(data, blocked);
   const refused = data.code === "MUSE_QUOTA_EXHAUSTED";
-  (0, import_react92.useEffect)(() => {
-    if (refused) actions.refreshCredit?.();
-  }, [refused]);
   const current2 = bot !== void 0 && currentPart(bot) === sessionId && !later;
+  (0, import_react92.useEffect)(() => {
+    if (refused && current2) actions.refreshCredit?.();
+  }, [refused, current2]);
   const moveToAccount = () => {
     const model = accountModel(roster);
     if (model === void 0) {
@@ -61216,6 +61220,40 @@ var TURN_ERROR_CSS = `
 .bt-fail-copy{display:inline-flex;align-items:center;gap:4px}
 .bt-fail-copy svg{width:13px;height:13px}
 `;
+
+// src/client/account-credit.js
+function watchCredit(remote, intervalMs, publish, onError) {
+  let active = true;
+  let revision2 = 0;
+  const refresh = () => {
+    if (!active || typeof remote.museAccount?.credit !== "function") return;
+    const read = ++revision2;
+    void remote.museAccount.credit().then(
+      (result) => {
+        if (active && read === revision2) publish(result.ok ? result.value : null);
+      },
+      (error) => {
+        if (!active || read !== revision2) return;
+        publish(null);
+        onError(error);
+      }
+    );
+  };
+  const off = remote.$on("muse-account/session-changed", () => {
+    revision2 += 1;
+    publish(null);
+    refresh();
+  });
+  const timer = setInterval(refresh, intervalMs);
+  refresh();
+  return { refresh, dispose() {
+    if (!active) return;
+    active = false;
+    clearInterval(timer);
+    off();
+    publish(null);
+  } };
+}
 
 // src/client/palette.js
 var import_react93 = require("react");
@@ -65887,10 +65925,10 @@ function apply(ctx) {
     learningAnswer: (id, approve) => after(call("learning-answer", { id, approve })),
     // The full-pane overlays sit above the conversation, so opening one must dismiss them
     // or the click appears to do nothing.
-    openSession: (id) => {
+    openSession: (id, { exact = false } = {}) => {
       const fromInbox = ui.getSnapshot().inbox === true;
       ui.set((state) => state.newChat || state.exchange || state.menu || state.palette || state.groupSearch || state.inbox || state.inboxTarget ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, inbox: false, inboxTarget: fromInbox ? id : null } : state);
-      const target = partFor(id);
+      const target = exact ? id : partFor(id);
       show2(target);
     },
     // `last` is the Bot conversation the view held before it cleared: when that part
@@ -66051,10 +66089,12 @@ function apply(ctx) {
     let live2 = true;
     museAccount = scope.remote.museAccount;
     let expiryAnnounced = false;
+    let userRead = 0;
     const read = () => {
+      const revision2 = ++userRead;
       void scope.remote.museAccount.status({}).then(
         (result) => {
-          if (!live2) return;
+          if (!live2 || revision2 !== userRead) return;
           const name = result.ok && result.value.state === "signed-in" ? result.value.username : "";
           const expiry = signInExpiry(result, expiryAnnounced);
           expiryAnnounced = expiry.announced;
@@ -66068,30 +66108,27 @@ function apply(ctx) {
       );
     };
     read();
-    const off = scope.remote.$on("muse-account/session-changed", read);
+    const off = scope.remote.$on("muse-account/session-changed", () => {
+      ui.set((state) => state.museUser ? { ...state, museUser: "" } : state);
+      read();
+    });
     scope.effect(() => () => {
       live2 = false;
       museAccount = null;
       off();
     }, "ds-bot: muse account name");
-    const readCredit = () => {
-      if (typeof scope.remote.museAccount.credit !== "function") return;
-      void scope.remote.museAccount.credit().then(
-        (result) => {
-          if (live2) ui.set((state) => ({ ...state, museCredit: result.ok ? result.value : null }));
-        },
+    scope.effect(() => {
+      const watch = watchCredit(
+        scope.remote,
+        CREDIT_READ_MS,
+        (museCredit) => ui.set((state) => ({ ...state, museCredit })),
         quietly("muse money")
       );
-    };
-    readCredit();
-    const creditTimer = setInterval(readCredit, CREDIT_READ_MS);
-    const offCredit = scope.remote.$on("muse-account/session-changed", readCredit);
-    actions.refreshCredit = readCredit;
-    scope.effect(() => () => {
-      clearInterval(creditTimer);
-      offCredit();
-      if (actions.refreshCredit === readCredit) actions.refreshCredit = void 0;
-      ui.set((state) => ({ ...state, museCredit: null }));
+      actions.refreshCredit = watch.refresh;
+      return () => {
+        if (actions.refreshCredit === watch.refresh) actions.refreshCredit = void 0;
+        watch.dispose();
+      };
     }, "ds-bot: muse money");
   });
   actions.notePendingApproval = (pending) => {

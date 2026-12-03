@@ -7,10 +7,11 @@ import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
+import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import GoalService from '@deepseek-ai/dsh-goal'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { JubianProductionScope, productionEpisodeNumber } from '../src/production-scope.ts'
 
 async function harness(script = [textResponse('已暂停，可查询已有结果。'), textResponse('在原范围内继续。')] as ConstructorParameters<typeof MockAdapter>[0]) {
@@ -161,4 +162,66 @@ it('pauses an automatic notice before a model request but still answers a real u
   expect(scope.isPaused(agent)).toBe(true)
   await send('继续，全部提交。', { kind: 'user' })
   expect(scope.isPaused(agent)).toBe(false)
+})
+
+
+it.each(['第十集先不要生成', '第十集不用做了', '暂时不要生成第十集', 'Do not generate episode 10', "Episode 10: don't generate it"])(
+  'keeps a production refusal from authorizing its episode: %s', async (instruction) => {
+    const { scope, agent } = await harness()
+    append(agent.session, '制作第6–15集。')
+    append(agent.session, instruction)
+    expect(() => { scope.assertAllowed(agent, 10) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
+    const restored = Session.create(agent.id, agent.session.snapshotEvents(), agent.session.header)
+    expect(scope.isPaused({ ...agent, session: restored })).toBe(true)
+  })
+
+it.each(['继续吗？', '继续吗', '可以恢复么', '是否恢复制作？', 'Continue?', 'Can we resume?'])(
+  'requires a resume instruction rather than a question: %s', async (question) => {
+    const { scope, agent } = await harness()
+    append(agent.session, '制作第6–15集。')
+    append(agent.session, '暂停。')
+    append(agent.session, question)
+    expect(() => { scope.assertAllowed(agent, 6) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
+  })
+
+
+it('separates a current range from history after a normalized Chinese comma', async () => {
+  const { scope, agent } = await harness()
+  append(agent.session, '做第6–10集，之前第11–30集已经完成。')
+  expect(() => { scope.assertAllowed(agent, 6) }).not.toThrow()
+  expect(() => { scope.assertAllowed(agent, 16) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_SCOPE_EXCEEDED' }))
+})
+
+it('keeps an episode-first refusal in a later comma-separated clause', async () => {
+  const { scope, agent } = await harness()
+  append(agent.session, '制作第6–15集，第十集先不要生成。')
+  expect(() => { scope.assertAllowed(agent, 10) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
+})
+
+it.each(['只做第2,4,8集', '只做第2，4，8集'])('retains a numbered list through comma normalization: %s', async (instruction) => {
+  const { scope, agent } = await harness()
+  append(agent.session, instruction)
+  for (const number of [2, 4, 8]) expect(() => { scope.assertAllowed(agent, number) }).not.toThrow()
+  expect(() => { scope.assertAllowed(agent, 3) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_SCOPE_EXCEEDED' }))
+})
+
+
+it('finishes a human query after a tool read while keeping the following notice paused', async () => {
+  const { ctx, agent, scope, adapter } = await harness([
+    toolCallResponse('read-paused-state', 'read_state', {}), textResponse('制作仍暂停，已有任务已完成。'),
+  ])
+  const read = vi.fn(async () => [{ type: 'text' as const, text: 'Existing task complete' }])
+  ctx.tools.register(defineContentToolFixture({ name: 'read_state', description: '', parameters: {}, execute: read }))
+  append(agent.session, '制作第6–15集。')
+  append(agent.session, '暂停。')
+  agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '查一下已有任务状态。' }] }))
+  await agent.whenIdle()
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(adapter.requests).toHaveLength(2)
+  expect(agent.session.deriveMessages().at(-1)?.content).toEqual([{ type: 'text', text: '制作仍暂停，已有任务已完成。' }])
+  expect(scope.isPaused(agent)).toBe(true)
+  agent.followup(createUserMessage({ source: { kind: 'jubian-generation-watch', form: 'notice', summary: '完成' },
+    content: [{ type: 'text', text: '已有任务完成，继续制作。' }] }))
+  await agent.whenIdle()
+  expect(adapter.requests).toHaveLength(2)
 })

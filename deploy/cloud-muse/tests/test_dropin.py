@@ -64,6 +64,23 @@ def test_a_second_release_adds_nothing_twice():
     assert sorted(words) == sorted(set(words))
 
 
+@pytest.mark.parametrize('flags', ['--report-signal=SIGINT', '--report-signal SIGINT', '--report_signal=SIGINT', '--report-signal'])
+def test_conflicting_or_missing_report_signal_stops_preparation(flags):
+    module = load()
+    with pytest.raises(module.DropinError, match='SIGUSR2'):
+        module.next_dropin(live(flags), OLD, NEW, 'release.conf')
+
+
+def test_report_options_precede_the_node_terminator_and_leave_app_arguments_alone():
+    args = '--conditions production --report_signal SIGUSR2 --'
+    original = live(args).replace('web --profile muse-cloud', 'web --report-signal=SIGINT')
+    words = exec_line(load().next_dropin(original, OLD, NEW, 'release.conf'))
+    options = words[:words.index('--')]
+    assert '--report-signal=SIGUSR2' in options and '--report-on-signal' in options
+    assert options[1:3] == ['--conditions', 'production']
+    assert words[words.index('--') + 1:] == [f'{NEW}/apps/cli/lib/bin.js', 'web', '--report-signal=SIGINT']
+
+
 def test_an_existing_report_directory_is_not_replaced():
     words = exec_line(load().next_dropin(live('--report-directory=/srv/reports'), OLD, NEW, 'release.conf'))
     assert [word for word in words if word.startswith('--report-directory')] == ['--report-directory=/srv/reports']

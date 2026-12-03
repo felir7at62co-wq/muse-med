@@ -214,8 +214,9 @@ function Ring({ percent, size = 16 }: { percent: number; size?: number }): React
 }
 
 /** The word for where a package stands. */
-const STATUS_WORDS: Readonly<Record<PackageStatus, 'Not started' | 'Queued' | 'Generating' | 'Failed' | 'Needs a check' | 'Arrived'>> = {
+const STATUS_WORDS: Readonly<Record<PackageStatus, 'Not started' | 'Queued' | 'Generating' | 'Failed' | 'Needs a check' | 'Arrived' | 'Video unavailable'>> = {
   waiting: 'Not started', queued: 'Queued', making: 'Generating', failed: 'Failed', unconfirmed: 'Needs a check', ready: 'Arrived',
+  'media-unavailable': 'Video unavailable',
 }
 
 /** Where a watermark can sit: its bottom right corner as fractions of the picture, the delivery standard first. */
@@ -555,7 +556,7 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     if (episode.byShot !== true) return waitingPackage(item)
     const number = segmentPackages.get(segmentOfClip(item))
     const status = (episode.packages ?? []).find(pkg => pkg.package === number)?.status
-    return waitingPackage(item) !== undefined || status === 'queued' || status === 'making' || status === 'unconfirmed' ? number : undefined
+    return waitingPackage(item) !== undefined || status === 'queued' || status === 'making' || status === 'unconfirmed' || status === 'media-unavailable' ? number : undefined
   }
   const packageLabel = (number: number): { name: string; status: string; state: PackageStatus; reason?: string } => {
     const found = (episode.packages ?? []).find(item => item.package === number)

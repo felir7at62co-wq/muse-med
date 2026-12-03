@@ -2,19 +2,18 @@
 import {randomBytes} from 'node:crypto';
 import {manages} from './access.mjs';
 import {creditData,fenOfYuan,personCreditData,walletId} from './credit-data.mjs';
-import {spentByAccount} from './spent.mjs';
-import {spanOf} from './views.mjs';
 import {formToken,readForm} from './forms.mjs';
 import {yuan} from './html.mjs';
 import {creditBody} from './pages/credit.mjs';
 import {quotaBody} from './pages/quota.mjs';
 import {readQuota,signQuota} from './quota-confirm.mjs';
-import {quotaPeople,quotaQuery} from './quota-people.mjs';
+import {quotaPeople,quotaQuery,quotaRange,quotaSpend} from './quota-people.mjs';
 
 const FAILED='额度服务没有回答，请稍后再试';
 const OUT_OF_SCOPE='你不能动这笔钱（只能分你管得着的额度）';
 const INVALID_AMOUNT='请输入大于 0 且不超过 ¥1,000,000 的金额，最多两位小数';
 const UNCERTAIN='发放结果待核对。请先查看流水，或使用同一请求核对';
+const CHANGED='收款人或资金来源已变化，请先核对原请求流水';
 const newId=()=>randomBytes(16).toString('hex');
 const failure=(code,status)=>Object.assign(Error(code),{status});
 const allow=ctx=>{if(ctx.scope.role==='member')throw failure('administrator_required',403);};
@@ -23,6 +22,18 @@ const amountText=fen=>(fen/100).toFixed(2);
 // Only the identity and balances displayed during review travel on the signed grant.
 function reviewedPerson({account,label,username,department,team,deptId,groupId,source,wallet}){
  return {account,label,username,department,team,deptId,groupId,source,wallet:wallet?{left:wallet.left}:null};
+}
+
+async function recordedGrant(read,actor,{person,requestId,fen}){
+ const wallet='p:'+person.account,key='tx:'+actor+':'+requestId;
+ const from=person.source.id==='company'&&person.deptId?'d:'+person.deptId:person.source.id;
+ try{
+  const query=new URLSearchParams({wallet,request_id:requestId,limit:'200'});
+  const answer=await read('/api/muse/credit/transfers?'+query),items=answer.body?.items;
+  if(answer.status!==200||!Array.isArray(items))return null;
+  if(items.some(item=>item.requestKey===key&&item.actor===actor&&item.via==='console'&&item.from===from&&item.to===wallet&&item.fen===fen))return true;
+  return items.length<200?false:null;
+ }catch(error){if(error?.status!==502)throw error;return null;}
 }
 
 /**
@@ -47,36 +58,34 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
   // A member opening the ledger page is sent to their own 用量: the same 剩, 占着 and 已花 with their own charges, not a refusal.
   if(ctx.scope.role==='member'){redirect(res,base+'/usage/person');return;}
   const query=quotaQuery(params),completed=opened(ctx,'receipt',params.get('receipt'));
-  // A 停用 account stays out of the list until the 已停用 filter asks for it; the pools view does the same in `creditData`.
+  // A 停用 account stays out of the list until the 已停用 filter asks for it; a direct link to the person still opens.
   const retired=new Set((ctx.names.members??[]).filter(member=>member.disabled).map(member=>member.id));
   const showRetired=params.get('state')==='disabled';
-  const poolView=params.get('view')==='pools'||params.has('wallet');
+  const range=quotaRange(query),view=query.get('view');
+  // The existing pool range links may carry just `range` or `range` and `wallet`.
+  const poolView=view==='pools'||params.has('wallet')||(!view&&query.has('range')&&!params.has('who')&&!params.has('grant'));
+  query.set('view','people');
   if(poolView){
-   const poolParams=new URLSearchParams();
-   for(const key of ['wallet','state','q','range'])if(params.has(key))poolParams.set(key,params.get(key));
-   const pooled=await creditData({...inputs(ctx),params:poolParams});
+   const ledgerParams=new URLSearchParams({range});
+   for(const key of ['wallet','state','q'])if(params.has(key))ledgerParams.set(key,params.get(key));
+   const pooled=await creditData({...inputs(ctx),params:ledgerParams});
    const done=completed?{op:completed.op,yuan:amountText(completed.fen)}:null;
-   const body=creditBody({base,csrf:csrf(ctx),data:{...pooled,rows:pooled.rows.filter(row=>row.kind!=='person')},notice,values,done,newId,query,isDisabled:id=>ctx.names.isDisabled?.(id)===true});
+   const body=creditBody({base,csrf:csrf(ctx),data:{...pooled,rows:pooled.rows.filter(row=>row.kind!=='person')},notice,values,done,newId,query});
    render(res,ctx,body,pooled.error&&code===200?502:code);return;
   }
-  data??=await quotaPeople(inputs(ctx));
+  data??=await quotaPeople({...inputs(ctx),recovery:true});
   const everyone=data.rows??[];
   if(!data.error&&!showRetired)data={...data,rows:everyone.filter(row=>!retired.has(row.account))};
-  // 已花 on every person row is the same window figure 额度, 用量 and 账号 print, not the wallet's lifetime spent.
-  const spent=await spentByAccount(reader(ctx),spanOf('month',ctx.now)).catch(()=>null);
-  if(!data.error)data={...data,rows:data.rows.map(row=>{
-   const money=spent?.get(row.account);
-   return {...row,disabled:retired.has(row.account),spentFen:money?.actual??0,splitFen:money?{made:money.made,chat:money.chat}:null};
-  })};
-  if(!data.error)data={...data,retired:showRetired,retiredCount:retired.size};
+  if(!data.error)data={...data,rows:(data.rows??[]).map(row=>({...row,disabled:retired.has(row.account)})),retired:showRetired,retiredCount:retired.size};
+  const spending=data.error?{spent:null}:await quotaSpend({...inputs(ctx),range});
   let detail=null;
   if(!data.error&&!grant){
    const edit=params.get('grant'),who=params.get('who');
    // A link to a 停用 person still opens their ledger row: the list hides them, the link does not.
-   const row=data.rows.find(item=>item.account===(edit??who))??(who&&retired.has(who)?everyone.find(item=>item.account===who):null);
+   const row=data.rows.find(item=>item.account===(edit??who))??(who&&retired.has(who)?everyone.find(item=>item.account===who&&!data.rows.some(row=>row.account===who)):null);
    if(edit&&row?.source)grant={stage:'edit',person:row,...values};
    else if(who&&!edit&&row){
-    const full=await personCreditData({read:reader(ctx),row,now:ctx.now});
+    const full=await personCreditData({read:reader(ctx),row,now:ctx.now,range});
     const firstDay=new Date(ctx.now-6*86_400_000+8*3_600_000).toISOString().slice(0,10);
     const weekFen=full.error?null:full.days.filter(day=>day.key>=firstDay).reduce((sum,day)=>sum+day.fen,0);
     detail={...full,row,values,weekFen};
@@ -84,12 +93,13 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
   }
   const recipient=completed?.account?data.rows?.find(row=>row.account===completed.account):null;
   const done=completed?`${completed.op==='take'?'已收回':'已加额度'} ${yuan(completed.fen/100)}${recipient?' · '+recipient.label:''}`:null;
-  render(res,ctx,quotaBody({base,csrf:csrf(ctx),data,query,notice,done,detail,grant,newId}),data.error&&code===200?502:code);
+  render(res,ctx,quotaBody({base,csrf:csrf(ctx),data:{...data,...spending},query,range,notice,done,detail,grant,newId}),data.error&&code===200?502:code);
  }
 
  async function grantPost(req,res,ctx){
   allow(ctx);
   const form=await postForm(req,ctx),params=quotaQuery(new URLSearchParams(form.get('at')??'')),stage=form.get('stage');
+  params.set('view','people');
   if(!['review','edit','confirm'].includes(stage))throw failure('invalid_transfer',400);
   const ticket=form.get('ticket'),saved=stage==='review'?null:opened(ctx,'grant',ticket);
   if(stage!=='review'&&!saved)throw failure('invalid_transfer',400);
@@ -99,10 +109,23 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
   const amount=saved?amountText(saved.fen):(form.get('yuan')??'').slice(0,20);
   const show=(grant,code=200,notice=null)=>page(res,ctx,{params,data,grant,code,notice});
   const edit=(error=null,code=200)=>show({stage:'edit',person:current,amount,reason,error},code);
-  const uncertain=()=>show({...saved,stage:'confirm',ticket,error:UNCERTAIN,uncertain:true},503);
-  if(data.error)return saved&&stage==='confirm'?uncertain():show(null,502);
+  const uncertain=(error=UNCERTAIN,code=503)=>show({...saved,stage:'confirm',ticket,error,uncertain:true},code);
+  const done=()=>redirect(res,receipt(ctx,params,{op:'give',fen:saved.fen,account}));
+  const findReceipt=()=>recordedGrant(reader(ctx),ctx.me.id,saved);
+  if(data.error){
+   if(stage!=='confirm')return show(null,502);
+   return await findReceipt()?done():uncertain();
+  }
+  if(stage==='confirm'&&(!current?.source||person.source.id!==current.source.id||person.deptId!==current.deptId||person.groupId!==current.groupId||
+     person.username!==current.username||person.label!==current.label)){
+   if(await findReceipt())return done();
+   return current?.source?uncertain(CHANGED,409):show(null,403,OUT_OF_SCOPE);
+  }
   if(!current?.source)return show(null,403,OUT_OF_SCOPE);
-  if(stage==='edit')return edit();
+  if(stage==='edit'){
+   const previous=await findReceipt();
+   return previous===true?done():previous===null?uncertain():edit();
+  }
   if(stage==='review'){
    const fen=fenOfYuan(amount);
    if(fen===null)return edit(INVALID_AMOUNT,400);
@@ -110,14 +133,13 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
    const proposal={person:reviewedPerson(person),fen,reason,requestId:newId()};
    return show({...proposal,stage:'confirm',ticket:signed(ctx,'grant',proposal)});
   }
-  if(person.source.id!==current.source.id||person.deptId!==current.deptId||person.groupId!==current.groupId||
-     person.username!==current.username||person.label!==current.label)return edit('收款人或资金来源已变化，请重新核对',409);
   let result;
   try{
    result=await gateway.credit(ctx.viewer.session,'/api/muse/credit/transfer',{method:'POST',body:{request_id:saved.requestId,
     from:person.source.id,to:'p:'+person.account,expected_dept:person.deptId,fen:saved.fen,...reason?{reason}:{},via:'console'}});
   }catch(error){if(error?.status===502)return uncertain();throw error;}
-  if(result.status===200||result.status===201){redirect(res,receipt(ctx,params,{op:'give',fen:saved.fen,account}));return;}
+  if(result.status===200||result.status===201){done();return;}
+  if(['placement_changed','recipient_unavailable','forbidden'].includes(result.body?.code))return await findReceipt()?done():uncertain(CHANGED,result.status);
   if(result.status<400||result.status>=500||result.body?.code==='request_conflict')return uncertain();
   return edit(result.body?.reason??FAILED,result.status);
  }
@@ -132,10 +154,11 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
   const values={yuan:(form.get('quick')??form.get('yuan')??'').slice(0,20),reason:(form.get('reason')??'').trim().slice(0,100)};
   if(to.startsWith('p:')){
    if(op!=='give')throw failure('invalid_transfer',400);
+   params.set('view','people');
    params.set('grant',to.slice(2));
    await page(res,ctx,{params,values:{amount:values.yuan,reason:values.reason,error:'请先核对收款人和金额，再确认发放'},code:409});return;
   }
-  if(op==='take'&&from.startsWith('p:'))params.set('who',from.slice(2));
+  if(op==='take'&&from.startsWith('p:')){params.set('view','people');params.set('who',from.slice(2));}
   else{params.set('view','pools');const wallet=op==='give'?to:from;if(wallet!=='company')params.set('wallet',wallet);}
   if(fen===null){await page(res,ctx,{params,notice:INVALID_AMOUNT,values,code:400});return;}
   const result=await gateway.credit(ctx.viewer.session,'/api/muse/credit/transfer',{method:'POST',body:{request_id:requestId,from,to,fen,...values.reason?{reason:values.reason}:{},via:'console'}});

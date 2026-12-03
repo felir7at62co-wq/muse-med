@@ -178,10 +178,10 @@ export function planKnowledgeSuggestion(ctx,{page:id,revision,body,references}){
 export function submitKnowledgeSuggestion(ctx,plan){
  return transaction(ctx.state,()=>{
   const page=readKnowledge(ctx,plan.page);
-  checkRevision(page,plan.expected);
   const refs=JSON.stringify(plan.references);
   const existing=result(ctx.state,'SELECT id,adopted FROM knowledge_suggestions WHERE page=? AND expected=? AND body=? AND "references"=? AND author=?',
    plan.page,plan.expected,plan.body,refs,ctx.me.id);
+  if(!page||!existing?.adopted)checkRevision(page,plan.expected);
   if(existing)return {id:existing.id,state:existing.adopted?'adopted':'pending',adopted:existing.adopted,href:page.href};
   if(result(ctx.state,'SELECT count(*) AS total FROM knowledge_suggestions WHERE page=? AND author=? AND expected=? AND adopted IS NULL',plan.page,ctx.me.id,plan.expected).total>=10)
    throw fail('本页当前版本已有 10 条待采用建议。',429);

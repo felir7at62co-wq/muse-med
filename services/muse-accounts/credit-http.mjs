@@ -61,26 +61,22 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
   }
   if(path==='/api/muse/credit/summary'&&req.method==='GET'){
    const by=params.get('by')??'kind',who=people(viewer,params.get('who')),{from,to}=range(params);
-   // A correction moves the wallet's spent money without changing its charge row, so a summary that adds only charges
-   // understates anyone refunded or re-priced. Corrections group by account, so they fold in for `account` and `kind`,
-   // the two groupings a spent total is read by; the other groupings add nothing.
    const rows=store.totals({accounts:who,by,from,to});
-   if(by==='account'||by==='kind'){
-    const corrections=new Map(store.correctionsTotal({accounts:who,by,from,to}).map(row=>[row.key,row.micros]));
-    for(const row of rows)row.micros+=corrections.get(row.key)??0;
-    for(const [key,micros] of corrections)if(!rows.some(row=>row.key===key))rows.push({key,calls:0,micros,held:0,estimated:0});
-   }
    const names=by==='account'?Object.fromEntries(rows.map(row=>[row.key,credit.nameOf(row.key)])):undefined;
-   // Whole fen, rounded down, plus the exact micro-yuan, so a caller that sums several rows reaches the same total the
-   // gateway would: rounding each row first must not drift from rounding the sum.
-   reply(res,200,{by,from,to,rows:rows.map(row=>({key:row.key,...names?{name:names[row.key]}:{},calls:row.calls,micros:row.micros,fen:Math.floor(row.micros/FEN),held_fen:Math.floor(row.held/FEN),estimated:row.estimated}))});return;
+   // The exact micro-yuan stays alongside the fractional fen and the priced/unpriced counts, so a caller can sum
+   // several rows at full precision and round once; `spent.mjs` does the rounding.
+   reply(res,200,{by,from,to,rows:rows.map(row=>({key:row.key,...names?{name:names[row.key]}:{},calls:row.calls,micros:row.micros,fen:row.micros/FEN,held_fen:row.held/FEN,
+    estimated:row.estimated,priced:row.priced,unpriced:row.unpriced,...row.units===undefined?{}:{units:row.units}}))});return;
   }
   if(path==='/api/muse/credit/charges'&&req.method==='GET'){
    const who=params.get('who')??'me',[account]=people(viewer,who==='all'?'me':who)??[viewer];
-   const kind=params.get('kind');if(kind&&!CHARGE_KINDS.includes(kind))throw fail('invalid_kind');
-   const before=params.has('before')?Number(params.get('before')):undefined,limit=Math.min(Math.max(Number(params.get('limit')??50)||50,1),200);
-   const rows=store.charges({account,limit:kind?200:limit,...Number.isSafeInteger(before)?{before}:{}}).filter(row=>!kind||row.kind===kind).slice(0,limit);
-   reply(res,200,{account,items:rows.map(chargeView),next:rows.length===limit?rows.at(-1).createdAt:null});return;
+   const kind=params.get('kind')||undefined;if(kind&&!CHARGE_KINDS.includes(kind))throw fail('invalid_kind');
+   const before=params.has('before')?Number(params.get('before')):undefined,beforeKey=params.get('before_key')??undefined;
+   if(beforeKey!==undefined&&!Number.isSafeInteger(before))throw fail('invalid_cursor');
+   const limit=Math.min(Math.max(Math.trunc(Number(params.get('limit')??50)||50),1),200);
+   const rows=store.charges({account,kind,limit,before:Number.isSafeInteger(before)?before:undefined,beforeKey});
+   const tail=rows.length===limit?rows.at(-1):null;
+   reply(res,200,{account,items:rows.map(chargeView),next:tail?.createdAt??null,next_key:tail?.key??null});return;
   }
   if(path==='/api/muse/credit/recipients'&&req.method==='GET'){
    const scope=credit.scope(viewer),sources=[...scope.wallets];
@@ -96,11 +92,16 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
    const scope=credit.scope(viewer);
    const list=scope.all?['company',...store.wallets('d:'),...store.wallets('g:'),...store.wallets('p:')].map(item=>typeof item==='string'?store.wallet(item):item).filter(Boolean)
     :[...scope.wallets,...[...scope.accounts].map(id=>'p:'+id)].map(id=>store.wallet(id)).filter(Boolean);
-   reply(res,200,{mode:credit.mode(),items:list.map(wallet=>({...walletView(wallet),...wallet.id.startsWith('p:')?{name:credit.nameOf(wallet.id.slice(2)),group:credit.groupOf(wallet.id.slice(2))??null,dept:credit.deptOf(wallet.id.slice(2))??null}:wallet.id.startsWith('d:')?{name:credit.deptName(wallet.id.slice(2))}:{}}))});return;
+   reply(res,200,{mode:credit.mode(),items:list.map(wallet=>({...walletView(wallet),...wallet.id.startsWith('p:')?{name:credit.nameOf(wallet.id.slice(2)),
+    group:credit.groupOf(wallet.id.slice(2))??null,dept:credit.deptOf(wallet.id.slice(2))??null,spent_micros:wallet.spent,held_micros:wallet.held}
+    :wallet.id.startsWith('d:')?{name:credit.deptName(wallet.id.slice(2))}:{}}))});return;
   }
   if(path==='/api/muse/credit/transfers'&&req.method==='GET'){
    const wallet=params.get('wallet')??'p:'+viewer;if(!mayReadWallet(viewer,wallet))throw fail('forbidden',403);
-   reply(res,200,{wallet,items:store.transfers({wallet,limit:Number(params.get('limit')??50)||50}).map(item=>({...item,fen:item.micros/FEN,micros:undefined,actor_name:item.actor==='system'?'系统':credit.nameOf(item.actor)}))});return;
+   const requestId=params.get('request_id');
+   if(requestId!==null&&!/^[A-Za-z0-9_-]{8,64}$/.test(requestId))throw fail('invalid_request_id');
+   const requestKey=requestId===null?undefined:'tx:'+viewer+':'+requestId;
+   reply(res,200,{wallet,items:store.transfers({wallet,limit:Number(params.get('limit')??50)||50,requestKey}).map(item=>({...item,fen:item.micros/FEN,micros:undefined,actor_name:item.actor==='system'?'系统':credit.nameOf(item.actor)}))});return;
   }
   if(path==='/api/muse/credit/corrections'&&req.method==='GET'){
    const [account]=people(viewer,params.get('who')??'me')??[viewer];

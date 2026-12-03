@@ -74,6 +74,26 @@ test('an approval waits in the inbox until it is answered; a DSH Agent one is no
   assert.equal(rt.inboxView().items.some(item => item.kind === 'approval'), false)
 })
 
+test('keeps the full spending explanation in the phone state and the inbox', async (t) => {
+  const { ctx, rt, call } = openHost(t)
+  await rt.load()
+  const chain = ctx.listeners.get('approval/request')
+  const request = (req, i = 0) => i < chain.length ? chain[i](req, () => request(req, i + 1)) : new Promise(() => {})
+  const reason = [...Array.from({ length: 26 }, (_, i) => `镜头 ${i + 1} 会生成一条新视频，沿用项目配置和原素材`), '合计 ¥18.70'].join('\n')
+  const outcome = request({ agent: { id: 'writer', session: { id: 'writer' } }, toolName: 'video_generate', reason,
+    callId: 'fee-total', money: true, signal: new AbortController().signal })
+  await new Promise(resolve => setImmediate(resolve))
+  const [approval] = rt.approvalsView()
+  const state = await call('state', {})
+  try {
+    assert.equal(approval.reason, reason)
+    assert.equal(state.value.inbox.items.find(item => item.ref === approval.id).text, reason)
+  } finally {
+    await call('approval-answer', { id: approval.id, choice: 'reject' })
+    await outcome
+  }
+})
+
 test('a money approval in a Bot\'s own chat races DSH\'s card, and only the owner\'s own Muse answers it', async (t) => {
   const { ctx, rt, call } = openHost(t)
   await rt.load()

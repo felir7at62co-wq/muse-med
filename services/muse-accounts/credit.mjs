@@ -13,6 +13,7 @@
  * - Who may move what: the owner and administrators anything; a department head (named in the console's money-tree file)
  *   from the department's wallet to its groups and people; a group lead from the group's wallet to the group's people.
  */
+import {createHash} from 'node:crypto';
 import {readFileSync,statSync} from 'node:fs';
 import {MICROS_PER_YUAN,CreditError} from './credit-store.mjs';
 
@@ -209,7 +210,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   const carried=Object.fromEntries(CARRIED.filter(name=>charge[name]!==null&&charge[name]!==undefined).map(name=>[name,charge[name]]));
   attempts.forEach((attempt,index)=>{
    const status=attempt?.upstream_status;
-   if(!attempt?.usage||typeof attempt.usage!=='object'||Number.isInteger(status)&&(status<200||status>=300))return;
+   if(attempt?.code!=='empty_answer'||!attempt.usage||!Number.isInteger(status)||status<200||status>=300)return;
    const {input,output,cached}=tokensOf(attempt.usage);
    if(!Number.isSafeInteger(input)&&!Number.isSafeInteger(output))return;
    const model=typeof attempt.model==='string'&&attempt.model?attempt.model:charge.model_requested;
@@ -284,14 +285,15 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    if(Number.isInteger(status)&&(status<200||status>=300)){store.release(key);return;}
    // A supplier that reported an error and produced no output charges nothing either. No output without a normal finish
    // is still charged until 剧变's own per-call charge says otherwise.
-   if(record?.upstream_error&&!(output>0)){store.release(key);return;}
+   if((record?.upstream_error||record?.upstream_answer_error)&&!(output>0)&&!record?.upstream_answer_output){store.release(key);return;}
    if(Number.isSafeInteger(input)||Number.isSafeInteger(output)){
     const price=chatYuan(priceModel,{input:input??0,cached,output:output??0});
     const micros=price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN);
     store.settle({key,micros,state:'estimated',units:{input:input??0,cached,output:output??0},labels:{...labels,price_version:price?.version??undefined,basis:basisOf(price)}});
    }else if(record?.upstream_status===200||record?.client_status===200){
     const price=chatYuan(priceModel,{input:Math.ceil(Math.max(0,bytes)/3),cached:0,output:0});
-    store.settle({key,micros:price?.yuan?Math.ceil(price.yuan*MICROS_PER_YUAN):0,state:'estimated',units:{},labels:{...labels,basis:'quote'}});
+    const priced=price?.yuan!==null&&price?.yuan!==undefined;
+    store.settle({key,micros:priced?Math.ceil(price.yuan*MICROS_PER_YUAN):0,state:'estimated',units:{},labels:{...labels,basis:priced?'quote':'unpriced'}});
    }else{store.release(key);return;}
    remind(charge.account);
   },
@@ -318,6 +320,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   /**
    * Settle held generation charges from their recorded terminal jobs before generation resumes.
    * Missing jobs and queued, running or uncertain outcomes retain their holds. Payer, request and operation must match.
+   * An old unusable supplier answer may still carry its quote in `cost_fen`. Its charge is unpriced.
    * @param {(account:string,requestId:string)=>object|undefined} findJob Recovered job lookup.
    * @returns {void}
    * @throws {Error} A ledger read or write fails. The caller must keep generation stopped until recovery succeeds.
@@ -331,13 +334,16 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
      console.error('[muse-credit] generation recovery skipped a mismatched job');
      continue;
     }
-    if(['done','failed','canceled'].includes(job.status))settleGeneration(job,job);
+    if(!['done','failed','canceled'].includes(job.status))continue;
+    const legacyUnpriced=job.status==='failed'&&job.error_kind==='upstream_failed'&&job.error_text==='供应商回了结果，但没有成品'
+     &&job.cost_state==='estimated'&&job.cost_fen===job.quote_fen;
+    settleGeneration(job,legacyUnpriced?{...job,cost_fen:null,cost_state:'unpriced'}:job);
    }
   },
   /**
    * Apply correction runs once each (owner 12-02 11:26: refunds as append-only corrections with a reason). A run names its
-   * rule; `dryRun` only reports what it would do. Rules: `chat-zero-output` refunds in full every estimated chat charge
-   * with no output tokens written before `before` (ISO time).
+   * rule; `dryRun` only reports the amounts. `chat-zero-output` refunds the remaining amount of estimated chat charges
+   * without output tokens before `before` (ISO time). Each write checks the remaining amount inside its transaction.
    * @param {Array<{id:string,rule:string,before?:string,reason:string,dryRun?:boolean}>} runs Correction runs.
    * @returns {Array<{id:string,applied:boolean,dryRun:boolean,charges:number,micros:number,people:Array<{account:string,charges:number,micros:number}>}>} What each run did or would do (skipped runs are left out).
    */
@@ -347,14 +353,22 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
     if(!run||typeof run.id!=='string'||store.meta('correction:'+run.id)!==null)continue;
     if(run.rule!=='chat-zero-output')throw new CreditError('unknown_correction_rule');
     const before=Date.parse(run.before??'');if(!Number.isFinite(before))throw new CreditError('invalid_correction_before');
-    const targets=store.zeroOutputChats({before}),people=new Map();
-    let micros=0;
-    for(const charge of targets){
-     if(!run.dryRun)store.correct({correctionId:run.id,chargeKey:charge.key,micros:-charge.micros,reason:run.reason});
-     micros-=charge.micros;const person=people.get(charge.account)??{account:charge.account,charges:0,micros:0};person.charges++;person.micros-=charge.micros;people.set(charge.account,person);
+    const people=new Map();
+    let micros=0,charges=0,after='';
+    for(;;){
+     const targets=store.zeroOutputChats({before,after});
+     if(!targets.length)break;
+     for(const charge of targets){
+      const moved=run.dryRun?-charge.micros:store.refundZeroOutput({correctionId:run.id,chargeKey:charge.key,before,reason:run.reason});
+      if(!moved)continue;
+      const person=people.get(charge.account)??{account:charge.account,charges:0,micros:0};
+      person.charges++;person.micros+=moved;people.set(charge.account,person);
+      charges++;micros+=moved;
+     }
+     after=targets.at(-1).key;
     }
     if(!run.dryRun)store.meta('correction:'+run.id,new Date(now()).toISOString());
-    out.push({id:run.id,applied:!run.dryRun,dryRun:!!run.dryRun,charges:targets.length,micros,people:[...people.values()].sort((a,b)=>a.micros-b.micros)});
+    out.push({id:run.id,applied:!run.dryRun,dryRun:!!run.dryRun,charges,micros,people:[...people.values()].sort((a,b)=>a.micros-b.micros)});
    }
    return out;
   },
@@ -404,7 +418,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    return {all:false,accounts:accountsSeen,wallets};
   },
   /**
-   * Move money as `actor`. A grant from the company to a person or a group is booked through the receiver's department.
+   * Move money as `actor`. An authorized replay returns the original transfer. A new company grant is booked through the receiver's department.
    * @param {object} input `{actor, requestId, from, to, fen, reason?, via:'console'|'muse', expectedDept?}`. A confirmed personal grant carries the expected department id, or null for an unassigned recipient.
    * @returns {object} Transfer result plus `from`, `to` money after it.
    * @throws {CreditError} `forbidden` (403), `not_enough` (409), `request_conflict` (409) or invalid input (400).
@@ -414,6 +428,23 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    if(via!=='console'&&via!=='muse')throw new CreditError('invalid_via');
    const micros=fen*FEN;
    if(!allowed(actor,from,to))throw new CreditError('forbidden',403);
+   const requestKey='tx:'+actor+':'+requestId;
+   const requestHash=createHash('sha256').update(JSON.stringify({from,to,fen,via,reason,expectedDept})).digest('hex');
+   const receipt=store.transferReceipt({requestKey,actor,via,reason});
+   if(receipt){
+    if(receipt.requestHash!==null){
+     if(receipt.requestHash!==requestHash)throw new CreditError('request_conflict',409);
+    }else{
+     const first=receipt.legs[0],last=receipt.legs.at(-1);
+     if(first.from!==from||last.to!==to||receipt.legs.some(leg=>leg.micros!==micros))throw new CreditError('request_conflict',409);
+     if(expectedDept!==undefined){
+      // Older company transfers carry the original department in their legs. Other old transfers have no placement receipt.
+      const dept=from==='company'?(receipt.legs.length===2&&first.to.startsWith('d:')?first.to.slice(2):null):deptOf(to.slice(2))??null;
+      if(dept!==expectedDept)throw new CreditError('request_conflict',409);
+     }
+    }
+    return {repeated:true,legs:receipt.legs};
+   }
    const receiverDept=to.startsWith('p:')?deptOf(to.slice(2)):to.startsWith('g:')?deptOf(to.slice(2)):undefined;
    if(expectedDept!==undefined){
     const recipient=to.startsWith('p:')?account(to.slice(2)):null;
@@ -421,7 +452,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
     if((receiverDept??null)!==expectedDept)throw new CreditError('placement_changed',409);
    }
    const legs=from==='company'&&receiverDept&&!to.startsWith('d:')?[{from,to:'d:'+receiverDept,micros},{from:'d:'+receiverDept,to,micros}]:[{from,to,micros}];
-   return store.transfer({requestKey:'tx:'+actor+':'+requestId,legs,actor,via,reason});
+   return store.transfer({requestKey,legs,actor,via,reason,requestHash});
   },
   /**
    * Give every account created before `before` the one-time opening grant, booked through its department. Repeating it

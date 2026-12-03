@@ -74,7 +74,7 @@ import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOP
 import {releasesSchema} from './releases.mjs';
 import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
 import {assetCardsSchema,assetCardsOf,ASSET_KINDS} from './asset-cards.mjs';
-import {createVideoProjectsSource,workbenchData,pickProject,videoJob,shotRefs,assetsByName} from './video-workbench.mjs';
+import {createVideoProjectsSource,workbenchData,videoJob,shotRefs,assetsByName} from './video-workbench.mjs';
 import {workbenchBody,workbenchHref,WORKBENCH_TABS} from './pages/video-workbench.mjs';
 import {assetCardsBody} from './pages/asset-cards.mjs';
 import {loadFeishuSchedule,createFeishuSchedule,openFeishuScheduleJournal} from './feishu-schedule.mjs';
@@ -100,6 +100,7 @@ const TIMELINE=readFileSync(new URL('./assets/timeline.js',import.meta.url)),TIM
 const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
 const FEISHU_TASK_PATH='/tasks/feishu';
+const JUBIAN_PROJECT_ID=/^\d{1,15}$/;
 const SCRIPT_PAGE=50,FEEDBACK_PAGE=60;
 // The gateway's feedback list takes only offset, limit (≤100), status and view; it has no text search. The console reads
 // the whole box once per viewer and searches that copy. 5,000 is the gateway's own ceiling for active entries, and the
@@ -373,9 +374,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // Who a stream subscriber is, for the bus to decide what it may hear.
  const listener=ctx=>({account:ctx.me.id,manager:manages(ctx.scope),sees:account=>canSee(ctx.scope,account)});
  /** Serve the public download page, its files and the manifests the page reads. */
- async function downloadPage(req,res,requested){
+ async function downloadPage(req,res,requested,params){
   if(requested==='/download/data.json'){
-   const answer=await download.read();
+   const target=params.get('target');
+   const answer=await download.read(target==='desktop'||target==='android'?target:'all');
    send(res,200,JSON.stringify(answer),'application/json; charset=utf-8',{'x-robots-tag':'noindex, nofollow','cache-control':'no-store'});
    return;
   }
@@ -658,12 +660,20 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // play from the gateway's signed links, so this page also allows https media. A refusal after a form is kept here for ten
  // minutes for the account that met it and shown once by its key, so no text travels in the address.
  const workbenchNotes=new Map();
- function keepNote(ctx,text){
+ function keepNote(ctx,text,{confirmAgain=false,receiptId=null}={}){
   for(const [key,note] of workbenchNotes)if(ctx.now-note.at>600_000)workbenchNotes.delete(key);
   if(workbenchNotes.size>2000)workbenchNotes.delete(workbenchNotes.keys().next().value);
-  const key=randomBytes(8).toString('hex');workbenchNotes.set(key,{account:ctx.me.id,text:String(text).slice(0,300),at:ctx.now});return key;
+  const key=randomBytes(8).toString('hex');workbenchNotes.set(key,{account:ctx.me.id,text:String(text).slice(0,300),at:ctx.now,confirmAgain,receiptId});return key;
  }
- const noteOf=(ctx,key)=>{const note=typeof key==='string'?workbenchNotes.get(key):undefined;return note&&note.account===ctx.me.id&&ctx.now-note.at<=600_000?note.text:null;};
+ const noteOf=(ctx,key)=>{const note=typeof key==='string'?workbenchNotes.get(key):undefined;return note&&note.account===ctx.me.id&&ctx.now-note.at<=600_000?note:null;};
+ const videoConfirmations=new Map();
+ function keepVideoConfirmation(ctx,confirmation){
+  for(const [id,saved] of videoConfirmations)if(ctx.now-saved.at>600_000)videoConfirmations.delete(id);
+  if(videoConfirmations.size>=2000)videoConfirmations.delete(videoConfirmations.keys().next().value);
+  const id='wb-'+randomBytes(12).toString('hex');
+  videoConfirmations.set(id,{...confirmation,account:ctx.me.id,at:ctx.now,attempted:false});
+  return id;
+ }
  const MEDIA_CSP=HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:; media-src 'self' https:");
  // The workbench re-reads its region every few seconds; a picture keeps the link signed for that viewer for 45 minutes (links
  // last an hour), so a re-read leaves its address alone and the browser does not load it again.
@@ -681,30 +691,39 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const params=url.searchParams,name=(params.get('p')??'').trim().slice(0,100);
   if(!name)throw status('not_found',404);
   const tab=WORKBENCH_TABS.includes(params.get('w'))?params.get('w'):'video',kind=ASSET_KINDS.includes(params.get('kind'))?params.get('kind'):'';
-  const episode=/^\d{1,4}$/.test(params.get('ep')??'')?Number(params.get('ep')):null,confirm=/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
+  const partial=params.has('part'),episode=/^\d{1,4}$/.test(params.get('ep')??'')?Number(params.get('ep')):null;
+  const note=noteOf(ctx,params.get('note')),receiptId=note?.receiptId;
+  const confirm=!partial&&!receiptId&&/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
   const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name,tab,episode,confirm,cards:assetCardsOf(state,{project:name,scope:ctx.scope}),
-   sign:(refs,size)=>workbenchSign(ctx,refs,size),origin:config.publicOrigin,newRequestId:()=>'wb-'+randomBytes(12).toString('hex'),money:!params.has('part')});
-  const body=()=>workbenchBody({...data,base,kind,csrf:formToken(secret,ctx.viewer.session),why:noteOf(ctx,params.get('note')),nameOf:ctx.names.nameOf,now:ctx.now});
+   sign:(refs,size)=>workbenchSign(ctx,refs,size),origin:config.publicOrigin,saveConfirmation:value=>keepVideoConfirmation(ctx,value),money:!partial});
+  const saved=videoConfirmations.get(receiptId);
+  const receipt=!partial&&receiptId?{
+   retry:saved&&saved.account===ctx.me.id&&saved.name===name&&saved.episode===episode&&ctx.now-saved.at<=600_000
+    ?{episode,shot:saved.shot,rev:saved.rev,requestId:receiptId}:null,
+  }:null;
+  const body=()=>workbenchBody({...data,base,kind,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
   // The live region alone: rendered for this viewer only, since its forms carry the viewer's own form token.
   if(params.has('part')){const names=[...new Set((params.get('part')??'').split(','))].filter(item=>/^[a-z]{1,20}$/.test(item)).slice(0,6);send(res,200,regionsOf(body(),names),'text/html; charset=utf-8',{'content-security-policy':MEDIA_CSP});return;}
   send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 工作台',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),
    undefined,{'content-security-policy':MEDIA_CSP});
  }
- // A clip's video: a fresh signed link for this viewer, so the page's address for it stays the same between renderings. A 剧变
- // clip plays from the link 剧变 gives this viewer now; without one it opens the console's page of its 剧变 project.
+ // A clip without a playback URL falls back to the 剧变 project read with the same viewer's cookie.
  async function clipMedia(res,ctx,params){
-  const id=params.get('id')??'';
-  if(!/^cl_[0-9a-f]{16}$/.test(id)||!sources.videoProjects)throw status('not_found',404);
-  let media;
-  try{media=await sources.videoProjects.media(ctx.viewer.session,id);}
-  catch(error){if(error?.name!=='SourceError')throw error;send(res,error.upstream===404||error.upstream===409?404:502,'','text/plain; charset=utf-8');return;}
-  if(!media.url){
-   const clip=await sources.videoProjects.clip(ctx.viewer.session,id).catch(error=>{if(error?.name!=='SourceError')throw error;return null;});
-   const script=/^\d{1,18}$/.test(String(clip?.jubian?.script_id??''))?String(clip.jubian.script_id):null;
-   if(!script){send(res,404,'','text/plain; charset=utf-8');return;}
-   redirect(res,base+'/jubian/project?id='+script);return;
+  const id=params.get('id')??'',source=sources.videoProjects,cookie=ctx.viewer.session;
+  if(!/^cl_[0-9a-f]{16}$/.test(id)||!source)throw status('not_found',404);
+  let media,clip;
+  try{
+   media=await source.media(cookie,id);
+   if(!media.url)clip=await source.clip(cookie,id);
+  }catch(error){
+   if(error?.name!=='SourceError')throw error;
+   const missing=error.upstream===404||error.upstream===409;
+   send(res,missing?404:502,missing?'这条片子暂时无法播放':'暂时查不到这条片子的播放信息，请稍后再试','text/plain; charset=utf-8');return;
   }
-  res.writeHead(302,{...HEADERS,location:media.url,'referrer-policy':'no-referrer'});res.end();
+  if(media.url){res.writeHead(302,{...HEADERS,location:media.url,'referrer-policy':'no-referrer'});res.end();return;}
+  const script=String(clip?.jubian?.script_id??'');
+  if(!JUBIAN_PROJECT_ID.test(script)||Number(script)===0){send(res,404,'剧变暂时没有可播放的链接，也没有可打开的项目页','text/plain; charset=utf-8');return;}
+  redirect(res,base+'/jubian/project?id='+script);
  }
  // 换版本, 改提示词 and 出视频: the gateway checks who may change the project; its Chinese refusal is shown as written.
  async function workbenchPost(req,res,ctx){
@@ -714,6 +733,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const back=(view={})=>workbenchHref(base,name,{ep,...view});
   const cookie=ctx.viewer.session,origin={origin:config.publicOrigin};
   const refused=(error,fallback)=>{if(error?.name!=='SourceError')throw error;return error.reason??(error.code==='conflict'?'别人刚改过，这是现在的样子':fallback);};
+  const confirmAgain=text=>redirect(res,back({confirm:shot,note:keepNote(ctx,text,{confirmAgain:true})})+'#'+shot);
+  let attempted=null;
   try{
    if(op==='choose')await source.choose(cookie,shot,form.get('clip')??'',origin);
    else if(op==='edit'){
@@ -721,21 +742,34 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(!Number.isFinite(seconds)||seconds<=0||seconds>600)throw status('invalid_seconds',400);
     await source.updateShot(cookie,shot,Number(form.get('rev')),{prompt:form.get('prompt')??'',line:line||null,seconds},origin);
    }else{
-    // The job is built again from the records as they are now; the request id from the confirmation makes a second click the same job.
     const requestId=form.get('request_id')??'';
     if(!/^wb-[0-9a-f]{24}$/.test(requestId))throw status('invalid_request',400);
-    const project=pickProject(await source.projects(cookie),{name,viewer:ctx.me.id});
-    if(!project)throw status('not_found',404);
-    const full=await source.project(cookie,project.id),summary=(full.episodes??[]).find(item=>item.number===ep);
-    if(!summary)throw status('not_found',404);
-    const episode=await source.episode(cookie,summary.id),target=episode.shots.find(item=>item.id===shot);
-    if(!target)throw status('not_found',404);
-    if(String(target.rev)!==form.get('rev')){redirect(res,back({confirm:shot,note:keepNote(ctx,'这个镜头刚改过，请看一眼再确认')})+'#'+shot);return;}
-    const assets=assetsByName(assetCardsOf(state,{project:name,scope:ctx.scope}),full.owner);
-    await source.submit(cookie,{...videoJob({project:full,episode,shot:target,refs:shotRefs(target,assets),replaces:target.chosen_clip??target.latest?.id??null}),request_id:requestId},origin);
+    const saved=videoConfirmations.get(requestId);
+    if(!saved||saved.account!==ctx.me.id||saved.shot!==shot||saved.name!==name||saved.episode!==ep||ctx.now-saved.at>600_000){
+     confirmAgain('这份确认已过期，请查看现在的参数和报价');return;
+    }
+    if(String(saved.rev)!==form.get('rev')){confirmAgain('镜头或出片参数刚改过，请查看新的确认单');return;}
+    if(!saved.attempted){
+     const [full,episode]=await Promise.all([source.project(cookie,saved.job.clip.project_id),source.episode(cookie,saved.job.clip.episode_id)]);
+     const target=episode.shots.find(item=>item.id===shot);
+     const assets=assetsByName(assetCardsOf(state,{project:name,scope:ctx.scope}),full.owner);
+     const current=target&&videoJob({project:full,episode,shot:target,refs:shotRefs(target,assets),replaces:target.chosen_clip??target.latest?.id??null});
+     if(!saved.attempted&&(!target||target.rev!==saved.rev||JSON.stringify(current)!==JSON.stringify(saved.job))){
+      confirmAgain('镜头或出片参数刚改过，请查看新的确认单');return;
+     }
+     saved.attempted=true;
+    }
+    attempted={requestId,saved};
+    await source.submit(cookie,{...saved.job,request_id:requestId,expected_quote_fen:saved.quoteFen},origin);
    }
   }catch(error){
    const text=refused(error,op==='generate'?'没能提交，请稍后再试':'没能改，请稍后再试');
+   if(op==='generate'&&error.detail==='quote_changed'){confirmAgain(text);return;}
+   if(attempted&&(error.upstream>=500||['timeout','unreachable','bad_response'].includes(error.code))){
+    attempted.saved.at=ctx.now;
+    const note=keepNote(ctx,'暂时无法确认是否已提交。重试会沿用原单，最多生成一个任务',{receiptId:attempted.requestId});
+    redirect(res,back({note})+'#'+shot);return;
+   }
    redirect(res,back(op==='generate'?{confirm:shot,note:keepNote(ctx,text)}:{note:keepNote(ctx,text)})+'#'+shot);return;
   }
   redirect(res,back()+'#'+shot);
@@ -777,7 +811,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const scripts=state.prepare('SELECT id,title FROM scripts ORDER BY updated_at DESC LIMIT 300').all().map(row=>({id:row.id,title:row.title}));
   const log=st.rail==='log'||st.rail==='tags'&&!rights.tags?visibleLog(ctx,{rights,rf:st.rf,peek:st.peek}):{entries:[],tasksById:new Map()};
   if(st.rail==='tags'&&!rights.tags)st.rail='log';
-  const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,today:todayOf(ctx.now),
+  const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,today:todayOf(ctx.now),
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined}):null,
    mayBuild:manages(ctx.scope),building:candidateBuild!==null,segments,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
@@ -798,6 +832,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
   const back=tasksBack(form.get('back'));
   const done=(anchor='')=>redirect(res,back+anchor);
+  const rejectDisabled=error=>{
+   if(error?.message!=='assignee_disabled')return false;
+   send(res,409,messagePage({title:'没有改成',text:'要分派的人里有账号已停用。这次没有保存，请选择仍在使用的账号。',href:back,label:'返回任务表'}));
+   return true;
+  };
   if(path==='/tasks/new'){
    const fields=Object.fromEntries(['title','group','script','episodes','style','sheet'].filter(key=>form.has(key)).map(key=>[key,form.get(key)]));
    try{const made=createTaskRow(ctx,{fields});redirect(res,base+'/tasks?'+new URLSearchParams([...backParams(back)].filter(([key])=>key!=='new'))+'#t'+made.id);}
@@ -824,11 +863,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    await buildCandidatesNow();
    done();return;
   }
-  if(path==='/tasks/undo'){
-   undoTaskEntries(ctx,{batches:String(form.get('batches')??'').split(',').filter(item=>/^\d{1,9}$/.test(item)).map(Number).slice(0,50)});done();return;
-  }
-  if(path==='/tasks/restore'){
-   restoreTaskEntry(ctx,{batch:Number(form.get('batch')),set:form.get('set')||null,task:form.get('task')});done();return;
+  if(path==='/tasks/undo'||path==='/tasks/restore'){
+   try{
+    if(path==='/tasks/undo')undoTaskEntries(ctx,{batches:String(form.get('batches')??'').split(',').filter(item=>/^\d{1,9}$/.test(item)).map(Number).slice(0,50)});
+    else restoreTaskEntry(ctx,{batch:Number(form.get('batch')),set:form.get('set')||null,task:form.get('task')});
+   }catch(error){if(!rejectDisabled(error))throw error;return;}
+   done();return;
   }
   const tag=/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/.exec(path);
   if(tag){
@@ -844,6 +884,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const newTags=Object.fromEntries(Object.keys(TAG_SETS).map(set=>[set,{name:form.get('new_'+set)??'',color:form.get('new_'+set+'_color')??''}]));
   try{saveTaskRow(ctx,{id,version:Number(form.get('version')),fields,newTags});done('#t'+id);}
   catch(error){
+   if(rejectDisabled(error))return;
    if(error?.status===409&&error.message==='version_changed'){
     const last=state.prepare('SELECT actor FROM task_log WHERE task_id=? AND actor IS NOT NULL ORDER BY seq DESC LIMIT 1').get(id)?.actor;
     tasksPage(res,ctx,backParams(back),{form:{id,values:getTask(state,id)},notice:`刚被${last?ctx.names.nameOf(last):'别人'}改过，下面是现在的样子，你这次改的没有存，请再改一次。`,code:409});return;
@@ -905,7 +946,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',navScript,
    body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
-    claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
+    claim:claimShown(ctx,claim),mayClaim:!claim&&!archived&&!ctx.names.isDisabled(ctx.me.id),archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
     feishuScheduleHref:feishuSchedule&&manages(ctx.scope)&&part.episodes.length&&(version===null||version===part.version)?feishuScheduleHrefForScript(base,found.script,part.version):null,
     origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),...lineageFacts(found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf,who:whoFor(ctx),disabledOf:ctx.names.isDisabled})}));
@@ -997,7 +1038,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      archive:()=>shelveDrama(ctx,{id,archive:true}),restore:()=>shelveDrama(ctx,{id,archive:false})})[claimPath[2]]();
    }catch(error){
     const notice={claimed_by_other:`这份剧本 ${ctx.names.nameOf(error?.claim?.account)} 在做，没有改。要换人，让组长或管理员改。`,archived:'这部剧已经归档。要做，先请组长、管理员或主人恢复。',claimed:'这部剧有人在做，不能归档。',
-     claim_row_not_moved:'任务表这一行刚被别人改过，没能跟着换到新组，这次也没有改。请再试一次。'}[error?.message];
+     claim_row_not_moved:'任务表这一行刚被别人改过，没能跟着换到新组，这次也没有改。请再试一次。',assignee_disabled:'账号已停用，不能接手这份剧本。'}[error?.message];
     if(error?.status!==409||!notice)throw error;
     scriptPage(res,ctx,getScript(state,id),{notice,code:409});return;
    }
@@ -1096,7 +1137,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    const path=url.pathname.slice(base.length)||'/';
    // The installer download page is public: the installers themselves are public, and links travel through Feishu.
-   if(path==='/download'||path.startsWith('/download/')){if(!['GET','HEAD'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}await downloadPage(req,res,path);return;}
+   if(path==='/download'||path.startsWith('/download/')){if(!['GET','HEAD'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}await downloadPage(req,res,path,url.searchParams);return;}
    if(!['GET','HEAD','POST'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD, POST'});return;}
    const viewer=await gateway.viewer(req.headers.cookie);
    if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'用飞书登录主站后再打开管理台。',href:config.loginPath,label:'去登录'}));return;}
@@ -1135,10 +1176,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/graph'){
     // One graph per viewer for five minutes: it reads the board lists and, for those who may, the ledger.
     const key=ctx.me.id+'\n'+ctx.scope.role,hit=graphs.get(key);
-    let built=hit&&ctx.now-hit.at<300_000?hit:null;
+    const audience=ctx.scope.all?null:[...ctx.scope.sees].sort().join('\n');
+    let built=hit&&hit.audience===audience&&ctx.now-hit.at<300_000?hit:null;
     if(!built){
      const input=await graphInput(ctx,{state,records,sources,gateway,scriptOf:scriptsForData()});
-     built={at:ctx.now,graph:buildGraph(input),missing:[...new Set(input.missing)]};
+     built={at:ctx.now,audience,graph:buildGraph(input),missing:[...new Set(input.missing)]};
      graphs.set(key,built);if(graphs.size>300)for(const [entry,item] of graphs)if(ctx.now-item.at>=300_000)graphs.delete(entry);
     }
     page(res,ctx,{active:'graph',title:'公司图',body:graphBody({base,graph:built.graph,spend:built.graph.nodes.some(node=>node.fen!==undefined),missing:built.missing.map(name=>GRAPH_SOURCES[name.split(':')[0]]??name)})});return;
@@ -1198,7 +1240,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,costWord:costWord(ctx),nameOf:ctx.names.nameOf,tabs:jubianConnected(db)?projectTabs(base,'muse'):''})});return;
    }
    if(path==='/jubian/project'){
-    const id=/^\d{1,15}$/.test(params.get('id')??'')?Number(params.get('id')):0,db=ctx.records();
+    const id=JUBIAN_PROJECT_ID.test(params.get('id')??'')?Number(params.get('id')):0,db=ctx.records();
     const body=()=>{const project=jubianProject(db,ctx.scope,id,{now:ctx.now});if(!project)throw status('not_found',404);return jubianProjectBody({base,project,now:ctx.now,nameOf:ctx.names.nameOf});};
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
     const html=body();
