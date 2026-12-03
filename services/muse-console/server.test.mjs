@@ -11,6 +11,7 @@ import {generationsSchema} from './generations.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
 import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
+import {layout} from './html.mjs';
 import {claimDrama,assignDrama,releaseDrama,shelveDrama,withdrawFinal,editScriptEpisode,createTaskRow,changeTag,canEditScript} from './actions.mjs';
 import {createGatewayReader,cookieValue} from './gateway.mjs';
 import {openState,formSecret,changes} from './state.mjs';
@@ -105,6 +106,25 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const post=(who,path,fields,{token=formToken(secret,who),from=PUBLIC}={})=>get(who,path,{method:'POST',headers:{origin:from,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({...fields,...token?{csrf:token}:{}}).toString()});
  return {dir,config,state,org,records,get,post,created,secret,ledger,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
+
+// Titled groups as the sidebar draws them: each one's id, title, fold marker and [label, href] entries, in order.
+const sidebarGroups=html=>{
+ const body=html.slice(html.indexOf('<div class="nav" id="console-nav">'),html.indexOf('<div class="nav navd" id="console-drawer">'));
+ return body.split('<div class="navg"').slice(1).map(chunk=>({
+  id:/data-group="([^"]+)"/.exec(chunk)?.[1],
+  collapsed:chunk.slice(0,chunk.indexOf('>')).includes('data-collapsed'),
+  title:/<\/span>([^<]+)<\/button>/.exec(chunk)?.[1],
+  items:[...chunk.matchAll(/<a href="([^"]+)"[^>]*>[^]*?<\/svg>([^<]+)<\/a>/g)].map(match=>[match[2],match[1]]),
+ }));
+};
+// The phone drawer: the entries it opens on, then the same groups holding the rest.
+const drawerOf=html=>{
+ const body=html.slice(html.indexOf('<div class="nav navd" id="console-drawer">'),html.indexOf('<div class="foot">'));
+ const rest=body.split('<div class="navg"'),head=rest[0];
+ return {quick:[...head.matchAll(/<a href="([^"]+)"[^>]*>[^]*?<\/svg>([^<]+)<\/a>/g)].map(match=>match[2]),
+  groups:rest.slice(1).map(chunk=>({id:/data-group="([^"]+)"/.exec(chunk)?.[1],
+   items:[...chunk.matchAll(/<a href="([^"]+)"[^>]*>[^]*?<\/svg>([^<]+)<\/a>/g)].map(match=>match[2])}))};
+};
 
 test('公司图 opens first for everyone, draws the company, and shows money only to those who may see it',async()=>{
  const app=await serve();
@@ -222,7 +242,7 @@ test('members see only their own usage and records, and none of the management p
   assert.equal((await app.get(null,'/console/usage')).status,401);
   const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/graph','everyone opens on 公司图');
   const own=await (await app.get('c','/console/usage/person')).text();
-  assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/>额度</);assert.match(own,/我的用量/);
+  assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/>额度管理</);assert.match(own,/我的用量/);
   assert.match(own,/<a href="\/computers">[^]*?我的电脑<\/a>/,'without the console page, 我的电脑 is the gateway\'s list');
   assert.equal((await app.get('c','/console/usage/person?id=u4')).status,403);
   for(const path of ['/console/quota','/console/server'])assert.equal((await app.get('c',path)).status,403);
@@ -272,7 +292,7 @@ test('a lead sees the members of assigned departments; administrators see everyo
   assert.equal((await app.get('lead','/console/usage/person?id=u3')).status,200);
   assert.equal((await app.get('lead','/console/usage/person?id=u4')).status,403);
   const admin=await (await app.get('adm','/console/usage?range=today')).text();
-  assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/>额度</);assert.match(admin,/服务器状态/);
+  assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/>额度管理</);assert.match(admin,/服务器状态/);
   const quota=await (await app.get('own','/console/quota')).text();
   assert.match(quota,/class="pill p-off"><i aria-hidden="true"><\/i>只记账</);assert.match(quota,/额度用完也不会拦截/);assert.doesNotMatch(quota,/本月额度|按月/);
  }finally{await app.close();}
@@ -879,33 +899,45 @@ test('every sidebar link stays in the console, 账号 included, so no tab asks f
  }finally{await app.close();}
 });
 
-test('a phone opens every entry from one 菜单 button, names the current page in the bar, and keeps the desktop sidebar',async()=>{
+test('a phone opens one 菜单 button into a drawer: 常看 first, then the groups, 44px rows and the current page in view',async()=>{
  const app=await serve({connectors:{list:async()=>[],calls:async()=>({rows:[]})},computers:{list:async()=>[]}});
  try{
   const pages={c:'/console/usage/person',lead:'/console/usage',own:'/console/usage'};
   for(const [who,path] of Object.entries(pages)){
    const html=await (await app.get(who,path)).text();
-   const panel=/<div class="nav" id="console-nav">([^]*?)<\/div>\s*<div class="foot">/.exec(html)?.[1]??'';
-   const labels=[...panel.matchAll(/<\/svg>([^<]+)</g)].map(match=>match[1]);
-   assert.ok(labels.length>=14,who+': '+labels.join(' '));
-   assert.equal(new Set(labels).size,labels.length,who+': one entry per label');
-   for(const wanted of ['公司图','任务表','意见箱','我的电脑'])assert.ok(labels.includes(wanted),who+' reaches '+wanted);
-   assert.match(html,/<button class="navbtn" type="button" aria-label="打开导航菜单" aria-expanded="false" aria-controls="console-nav">/,'one button opens the menu and names what it opens');
-   assert.match(html,/<span class="here" aria-hidden="true">(我的用量|用量)<\/span>/,'the bar keeps the current page in view');
-   assert.match(panel,/aria-current="page"/,'the panel marks the current page');
-   assert.match(html,/<script src="\/console\/assets\/nav\.js\?v=[0-9a-f]+" defer><\/script>/,'the menu script is the console\'s own');
-   assert.match(html,/<noscript><style>@media \(max-width:760px\)\{\.navbtn\{display:none\}\.nav\{display:grid/,'without the script the panel is a plain list');
+   const drawer=drawerOf(html);
+   assert.deepEqual(drawer.quick,['公司图','剧本库','任务表',...(who==='c'?[]:['额度管理']),'意见箱'],who+' opens on the entries read most');
+   assert.deepEqual(drawer.groups.map(group=>group.id),['work','people','manage'],who+': the rest keeps the three groups');
+   for(const group of drawer.groups)assert.ok(group.items.length,who+': '+group.id+' holds what 常看 did not take');
+   const panel=html.slice(html.indexOf('<div class="nav navd" id="console-drawer">'),html.indexOf('<div class="foot">'));
+   const links=[...panel.matchAll(/<a href="([^"]+)"/g)].map(match=>match[1]);
+   assert.equal(new Set(links).size,links.length,who+': no entry repeats');
+   assert.match(html,/<button class="navbtn" type="button" aria-label="打开导航菜单" aria-expanded="false" aria-controls="console-drawer">/,'one button opens the drawer and names what it opens');
+   assert.match(html,/<span class="here" aria-hidden="true">(我的用量|用量监控)<\/span>/,'the bar keeps the current page in view');
+   assert.match(panel,/aria-current="page"/,'the drawer marks the current page');
+   assert.match(html,/\.navd\{display:none;flex-basis:100%[^}]*max-height:calc\(100dvh - 60px\)[^}]*overflow-y:auto/,'the drawer scrolls rather than the page');
    assert.match(html,/\.nav a\{display:flex;align-items:center;gap:10px;min-height:40px/,'desktop rows stay 40px');
-   assert.match(html,/\}\.nav a\{min-height:44px\}/,'phone rows reach 44px');
+   assert.match(html,/\.nav a\{min-height:44px\}/,'phone rows reach 44px');
+   assert.match(html,/\.navd \.navt\{min-height:44px\}/,'and so does a group title');
    assert.match(html,/\.navbtn\{display:inline-flex;align-items:center;gap:6px;height:44px/,'the phone button is a 44px target');
   }
+  // The drawer's own script unfolds the current page's group, scrolls the row into view and drives the button state.
+  const asset=await app.get('c','/console/assets/nav.js');
+  assert.equal(asset.status,200);assert.match(asset.headers.get('content-type'),/text\/javascript/);
+  const script=await asset.text();
+  assert.match(script,/scrollIntoView/);assert.match(script,/aria-expanded/);assert.match(script,/muse\.nav\.group\./,'the groups remember what the reader chose');
+  assert.match(script,/Escape/);assert.match(script,/button\.focus\(\)/,'Escape closes it and focus returns to the button');
+  // Without the script the drawer is a plain, fully unfolded list.
+  const html=await (await app.get('c','/console/usage/person')).text();
+  assert.match(html,/<noscript><style>\.navg\[data-collapsed\] \.navi\{display:flex\}/,'without the script nothing stays folded');
+  assert.match(html,/<noscript><style>[^]*?@media \(max-width:760px\)\{\.navbtn\{display:none\}\.navd\{display:block/,'and the phone shows the full list');
+  // The desktop sidebar is not a drawer: it is drawn, the drawer stays hidden, and the body keeps one nav copy each.
+  assert.match(html,/<div class="nav" id="console-nav">/);
+  assert.match(html,/\.navpin,\.navd\{display:none\}/,'on a desktop only the sidebar shows');
   const embedded=await (await app.get('c','/console/usage/person?embed=card')).text();
   assert.doesNotMatch(embedded,/class="navbtn"/,'no menu without a sidebar');
   assert.doesNotMatch(embedded,/<div class="nav" id="console-nav">/);
   assert.doesNotMatch(embedded,/assets\/nav\.js/,'and no menu script');
-  const asset=await app.get('c','/console/assets/nav.js');
-  assert.equal(asset.status,200);assert.match(asset.headers.get('content-type'),/text\/javascript/);
-  assert.match(await asset.text(),/aria-expanded/,'the script drives the button state');
  }finally{await app.close();}
 });
 
@@ -1081,7 +1113,7 @@ test('two levels: administrators give a group its amount, the lead shares it out
  const app=await serve();
  try{
   // u2 (组长乙) leads 一组: u2 and u3.
-  assert.match(await (await app.get('lead','/console/usage/person')).text(),/>额度</,'a lead has the quota page');
+  assert.match(await (await app.get('lead','/console/usage/person')).text(),/>额度管理</,'a lead has the quota page');
   assert.equal((await app.post('lead','/console/quota/groups',{pool_u2:'1000'})).status,403,'a lead does not set the group\'s amount');
   assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'1.234'})).status,400);
   assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'100'})).status,303);
@@ -1342,7 +1374,7 @@ test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上�
  const app=await serve();
  try{
   const page=await (await app.get('own','/console/admin')).text();
-  assert.match(page,/href="\/console\/admin"[^>]*aria-current="page"[^]*?账号<\/a>/,'the sidebar marks it');
+  assert.match(page,/href="\/console\/admin"[^>]*aria-current="page"[^]*?用户管理<\/a>/,'the sidebar marks it');
   for(const [name,role] of [['主人','主人'],['管理员甲','管理员'],['组长乙','组长'],['&lt;丙&gt;','组员'],['丁','组员']])
    assert.match(page,new RegExp(`<b class="nm">${name}</b>[^]*?<span class="pill[^"]*">${role}<\\/span>`),`${name} is a ${role}`);
   assert.equal((page.match(/class="row acc"/g)??[]).length,5);
@@ -1374,12 +1406,12 @@ test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上�
  }finally{await app.close();}
 });
 
-test('我的剧本: one person claims a script, the library says who is doing it, and the claim can be handed on',async()=>{
+test('我认领的: one person claims a script, the library says who is doing it, and the claim can be handed on',async()=>{
  const app=await serve();
  try{
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   const list=await (await app.get('c','/console/scripts')).text();
-  assert.match(list,/href="\/console\/scripts\?claimed=me"[^>]*>[^]*?我的剧本<\/a>/,'the sidebar has 我的剧本');
+  assert.match(list,/href="\/console\/scripts\?claimed=me"[^>]*>[^]*?我的剧本<\/a>/,'the sidebar has 我的剧本, its own address unchanged');
   const mine=await (await app.get('c','/console/scripts?claimed=me')).text();
   assert.match(mine,/<h1>我的剧本<\/h1>/);assert.match(mine,/没有剧本/);
   const page=await (await app.get('c','/console/scripts/1')).text();
@@ -1387,7 +1419,7 @@ test('我的剧本: one person claims a script, the library says who is doing it
   const claimed=await app.post('c','/console/scripts/1/claim',{});
   assert.equal(claimed.status,303);
   assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;（你）/);
-  assert.match(await (await app.get('c','/console/scripts?claimed=me')).text(),/<a href="\/console\/scripts\/1">/,'it is in 我的剧本');
+  assert.match(await (await app.get('c','/console/scripts?claimed=me')).text(),/<a href="\/console\/scripts\/1">/,'it is in 我认领的');
   const other=await app.post('d','/console/scripts/1/claim',{});
   assert.equal(other.status,409,'someone else cannot take it');
   assert.match(await (await app.get('d','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;/);
@@ -1730,12 +1762,12 @@ test('every role finds 下载 Muse in the sidebar, opening the page in a new tab
   for(const who of Object.keys(accounts)){
    const html=await (await app.get(who,'/console/records')).text();
    const links=[...html.matchAll(/<a href="\/console\/download"([^>]*)>/g)];
-   assert.equal(links.length,1,who);
-   assert.match(links[0][1],/target="_blank" rel="noopener"/,who);
+   assert.equal(links.length,2,who+': once in the sidebar and once in the phone drawer');
+   for(const [,attributes] of links)assert.match(attributes,/target="_blank" rel="noopener"/,who);
    assert.match(html,/<a href="\/console\/download"[^>]*>.*?下载 Muse<\/a>/,who);
   }
   // Only that entry leaves the window: the console's own pages open where they are.
-  assert.equal([...(await (await app.get('own','/console/records')).text()).matchAll(/target="_blank"/g)].length,1);
+  assert.equal([...(await (await app.get('own','/console/records')).text()).matchAll(/target="_blank"/g)].length,2);
  }finally{await app.close();}
 });
 
@@ -1775,18 +1807,52 @@ test('every page carries the top line when the viewer\'s connector expired, and 
  }finally{await app.close();}
 });
 
-test('the sidebar has three blocks, the work, people and money, and settings, and no two items share an icon',async()=>{
- const connectors={list:async()=>[],calls:async()=>({rows:[]})};
- const app=await serve({connectors,computers:{list:async()=>[]}});
+test('the sidebar folds into 干活, 找人找钱 and 管理, folds what a role cannot use, and keeps every entry once',async()=>{
+ const app=await serve({connectors:{list:async()=>[],calls:async()=>({rows:[]})},computers:{list:async()=>[]},data:{},market:{}});
  try{
   const html=await (await app.get('own','/console/usage')).text();
-  const nav=/<div class="nav" id="console-nav">([^]*?)<\/div>/.exec(html)[1];
-  const blocks=nav.split('<hr>').map(block=>[...block.matchAll(/<svg[^>]*>([^]*?)<\/svg>([^<]+)</g)].map(match=>match[2]));
-  assert.deepEqual(blocks,[['公司图','知识库','剧本库','我的剧本','任务表','项目','资产库','意见箱','放行记录'],['额度','账号','用量','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
-  const icons=[...nav.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
+  const own=sidebarGroups(html);
+  assert.deepEqual(own.map(group=>group.title),['干活','找人找钱','管理']);
+  assert.deepEqual(own.map(group=>group.items.map(item=>item[0])),[
+   ['公司图','任务表','剧本库','我的剧本','意见箱','项目','资产库','生成记录'],
+   ['用户管理','额度管理','用量监控','数据榜'],
+   ['知识库','技能市场','连接器','放行记录','服务器状态','我的电脑','下载 Muse']]);
+  assert.deepEqual(own.map(group=>group.collapsed),[false,false,true],'a manager uses 找人找钱; 管理 starts folded for every role so the open set fits one screen');
+  const desktop=html.slice(html.indexOf('<div class="nav" id="console-nav">'),html.indexOf('<div class="nav navd" id="console-drawer">'));
+  const links=[...desktop.matchAll(/<a href="([^"]+)"/g)].map(match=>match[1]);
+  assert.equal(links.length,19,'every entry stays');
+  assert.equal(new Set(links).size,19,'and only once');
+  const icons=[...desktop.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
   assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
   const member=await (await app.get('c','/console/usage/person')).text();
-  assert.doesNotMatch(member,/>额度</,'a member has no quota page');assert.match(member,/我的用量/);
+  const asMember=sidebarGroups(member);
+  assert.deepEqual(asMember.map(group=>group.items.map(item=>item[0])),[
+   ['公司图','任务表','剧本库','我的剧本','意见箱','项目','资产库','生成记录'],
+   ['我的用量','数据榜'],
+   ['知识库','技能市场','连接器','放行记录','我的电脑','下载 Muse']]);
+  assert.deepEqual(asMember.map(group=>group.collapsed),[false,true,true],'a member folds the groups that only managers fill');  assert.doesNotMatch(member,/>额度管理</,'a member has no quota page');
+  const lead=sidebarGroups(await (await app.get('lead','/console/usage')).text());
+  assert.deepEqual(lead.map(group=>group.items.map(item=>item[0])),[
+   ['公司图','任务表','剧本库','我的剧本','意见箱','项目','资产库','生成记录'],
+   ['额度管理','用量监控','数据榜'],
+   ['知识库','技能市场','连接器','放行记录','我的电脑','下载 Muse']]);
+  assert.deepEqual(lead.map(group=>group.collapsed),[false,true,true],'a lead lacks 用户管理 and 服务器状态, so both groups start folded');
+ }finally{await app.close();}
+});
+
+test('a group with nothing to show draws no title, and the sidebar keeps 我的剧本 beside the library\'s 我认领的',async()=>{
+ const html=layout({active:'scripts',viewer:{id:'u3',name:'丙',role:'member'},title:'我的剧本',body:'',nav:{groups:[
+  {id:'work',title:'干活',items:[{id:'mine',href:'/console/scripts?claimed=me',label:'我的剧本'}],collapsed:false},
+  {id:'spare',title:'空组',items:[],collapsed:false}],pinned:[]}});
+ assert.match(html,/data-group="work"/);
+ assert.doesNotMatch(html,/空组/,'an empty group has no title to click');
+ const app=await serve();
+ try{
+  const library=await (await app.get('c','/console/scripts')).text();
+  assert.match(library,/<a href="\/console\/scripts\?claimed=me"[^>]*><svg[^]*?<\/svg>我的剧本<\/a>/,'the sidebar keeps its own word until the shared-library model lands');
+  assert.match(library,/<a href="\/console\/scripts\?claimed=me"[^>]*>我认领的<\/a>/,'the library keeps the same link and address under 我认领的');
+  const mine=await (await app.get('c','/console/scripts?claimed=me')).text();
+  assert.match(mine,/<h1>我的剧本<\/h1>/);
  }finally{await app.close();}
 });
 

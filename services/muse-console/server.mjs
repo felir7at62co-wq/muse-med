@@ -175,21 +175,49 @@ export function contextOf(viewer,deps){
   return {...claim,name:ctx.names.nameOf(claim.account),mine:claim.account===ctx.me.id,group:path?.at(-1)?.name??null,ours:claim.account!==ctx.me.id&&sharesDepartment(me,holder)};
  }
 
+/**
+ * The navigation one viewer is offered: three titled groups for the sidebar, and the entries the phone drawer opens on.
+ * @param {object} ctx Request context.
+ * @returns {{groups:{id:string,title:string,items:object[],collapsed:boolean}[],pinned:object[]}} The groups in sidebar
+ *  order, each folded by default when the role leaves it out or when it is the settings group, and the phone's most-read
+ *  entries.
+ */
 function navOf(ctx){
- // Console pages live under the base path; a bare `/usage` would leave the console for the gateway, which asks for a computer.
- // Three blocks (owner 11-29): the work, people and money, and settings.
  const base=ctx.config.basePath,admin=manages(ctx.scope),member=ctx.scope.role==='member',item=(id,path,label)=>({id,href:base+path,label});
- return [
+ // Console pages live under the base path; a bare `/usage` would leave the console for the gateway, which asks for a computer.
+ const work=[
   // 公司图 first, and the page the console opens on (owner 12-02).
-  [item('graph','/graph','公司图'),item('knowledge','/knowledge','知识库'),...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),item('projects','/projects','项目'),item('assets','/assets','资产库'),
-   ...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],item('releases','/releases','放行记录'),...ctx.sources.market?[item('skills','/skills','技能市场')]:[]],
-  // 额度 directly above 账号 (owner 12-01).
-  [...member?[]:[item('quota','/quota','额度')],...admin?[item('accounts','/admin','账号')]:[],item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量'),item('records','/records','生成记录')],
-  // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
-  // page is a page of its own, full screen in a new tab, for everyone (owner 11-29).
-  [...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[],ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},
-   ...admin?[item('server','/server','服务器状态')]:[],{...item('download','/download','下载 Muse'),newTab:true}],
+  item('graph','/graph','公司图'),
+  item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),
+  ...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],
+  ...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],
+  item('projects','/projects','项目'),
+  item('assets','/assets','资产库'),
+  item('records','/records','生成记录'),
  ];
+ // 用户管理 above 额度管理: the account list is where money questions start for a manager.
+ const people=[...admin?[item('accounts','/admin','用户管理')]:[],...member?[]:[item('quota','/quota','额度管理')],
+  item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量监控'),...ctx.sources.data?[item('data','/data','数据榜')]:[]];
+ // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
+ // page is a page of its own, full screen in a new tab, for everyone (owner 11-29).
+ const manage=[item('knowledge','/knowledge','知识库'),...ctx.sources.market?[item('skills','/skills','技能市场')]:[],
+  ...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[],item('releases','/releases','放行记录'),
+  ...admin?[item('server','/server','服务器状态')]:[],ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},
+  {...item('download','/download','下载 Muse'),newTab:true}];
+ const all=[...work,...people,...manage];
+ return {
+  groups:[
+   // 干活 holds the day's work, so it starts unfolded for everyone.
+   {id:'work',title:'干活',items:work,collapsed:false},
+   // 账号 belongs to managers: a viewer without it finds the group folded with the entries they do have.
+   {id:'people',title:'找人找钱',items:people,collapsed:!admin},
+   // 管理 is the longest group and holds the settings entries opened least, so it starts folded for every role; the group
+   // that holds the current page opens itself, so a reader on one of these pages still sees where they are.
+   {id:'manage',title:'管理',items:manage,collapsed:true},
+  ],
+  // 常看 (owner 12-02): the entries opened most on a phone, in that order; one a role lacks leaves four, never a stand-in.
+  pinned:['graph','scripts','tasks','quota','feedback'].map(id=>all.find(entry=>entry.id===id)).filter(Boolean),
+ };
 }
 
 /**
@@ -504,7 +532,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    targets:[...place.groups].map(([id,name])=>({id,name})),people:people.filter(person=>!person.disabled).map(person=>({id:person.account,name:person.name})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN')),
    log:peopleLog(state,{limit:30}),nameOf:ctx.names.nameOf});
  }
- const accountsPage=(res,ctx,params,options)=>page(res,ctx,{active:'accounts',title:'账号',code:options?.code,body:accountsBodyOf(ctx,params,options)});
+ const accountsPage=(res,ctx,params,options)=>page(res,ctx,{active:'accounts',title:'用户管理',code:options?.code,body:accountsBodyOf(ctx,params,options)});
  // The selection bar's form: the people ticked one by one, plus everyone shown under a ticked group or department.
  async function accountsPost(req,res,ctx,path){
   if(!mayRegroup(ctx))throw status('administrator_required',403);
@@ -695,7 +723,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
 
  const {page:quotaPage,grantPost,transferPost}=createQuotaRoutes({base,gateway,secret,redirect,
-  render:(res,ctx,body,code)=>page(res,ctx,{active:'quota',title:'额度',body,code})});
+  render:(res,ctx,body,code)=>page(res,ctx,{active:'quota',title:'额度管理',body,code})});
  // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
  async function membersPost(req,res,ctx){
   // Any group's lead, an administrator who leads one included; the owner leads no group. `lead` is the group the viewer
@@ -1163,7 +1191,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/usage'){
     if(ctx.scope.role==='member'){res.writeHead(302,{...HEADERS,location:base+'/usage/person'});res.end();return;}
     const figures=await ledgerUsageData(ctx,params);
-    page(res,ctx,{active:'usage',title:'用量',body:usageBody({base,...figures})});return;
+    page(res,ctx,{active:'usage',title:'用量监控',body:usageBody({base,...figures})});return;
    }
    if(path==='/usage/person'){
     const id=params.get('id')||ctx.me.id;
@@ -1266,7 +1294,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/admin'){
     if(!manages(ctx.scope))throw status('administrator_required',403);
     if(params.has('part')){answerParts(res,ctx,url,()=>accountsBodyOf(ctx,params));return;}
-    page(res,ctx,{active:'accounts',title:'账号',body:accountsBodyOf(ctx,params)});return;
+    page(res,ctx,{active:'accounts',title:'用户管理',body:accountsBodyOf(ctx,params)});return;
    }
    if(path==='/computers'&&sources.computers){page(res,ctx,{active:'computers',title:'我的电脑',body:computersBody({computers:await sources.computers.list(viewer.session)})});return;}
    if(path==='/connectors/calls'&&sources.connectors){
@@ -1333,7 +1361,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const first=listScripts(state,{...query,limit:SCRIPT_PAGE,cursor:String((asked-1)*SCRIPT_PAGE)});
     const shown=pageAt(asked,first.total,SCRIPT_PAGE);
     const listing=shown.offset===first.offset?first:listScripts(state,{...query,limit:SCRIPT_PAGE,cursor:String(shown.offset)});
-    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,claimed,nameOf:ctx.names.nameOf,who:whoFor(ctx),claimOf:claim=>claimShown(ctx,claim),disabledOf:ctx.names.isDisabled,title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})})});return;
+    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,claimed,nameOf:ctx.names.nameOf,who:whoFor(ctx),claimOf:claim=>claimShown(ctx,claim),disabledOf:ctx.names.isDisabled,filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})})});return;
    }
    // 溯源: the whole family of a script as a graph.
    const familyPath=/^\/scripts\/(\d{1,9})\/lineage$/.exec(path);

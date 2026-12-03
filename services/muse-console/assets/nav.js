@@ -1,19 +1,50 @@
-// Muse console phone menu (the shell in html.mjs). At 760px and narrower the sidebar becomes one row: the page name and
-// a 菜单 button. This opens the panel of every entry, moves focus into it, closes it on Escape or an outside click, and
-// returns focus to the button. Without this script the panel is shown as a plain list (the shell's noscript style), and
-// the desktop sidebar keeps its own layout.
+// Muse console navigation (the shell in html.mjs). At 760px and narrower the sidebar becomes one row: the page name and
+// a 菜单 button that opens the drawer, which starts on the entries read most. This folds and unfolds each group on both
+// widths, remembers what the reader chose, brings the current page's group and row into view, opens and closes the
+// drawer on the button, Escape and an outside click, and returns focus to the button. Without this script every group
+// shows unfolded (the shell's noscript style), and the desktop sidebar keeps its own layout.
 (()=>{
  'use strict';
- const button=document.querySelector('.navbtn'),panel=document.getElementById('console-nav');
+ const button=document.querySelector('.navbtn'),panel=document.getElementById('console-drawer');
  if(!button||!panel||button.getAttribute('aria-controls')!==panel.id)return;
+ const groups=[...document.querySelectorAll('.navg')];
+ const KEY='muse.nav.group.';
+ // Storage can be refused (private windows, blocked site data): the page keeps the server's default then.
+ const read=id=>{try{return window.localStorage.getItem(KEY+id);}catch(error){return null;}};
+ const write=(id,open)=>{try{window.localStorage.setItem(KEY+id,String(open));}catch(error){/* Nothing to recover: the choice lasts for this page. */}};
+ const setOpen=(group,open,persist)=>{
+  group.toggleAttribute('data-collapsed',!open);
+  group.querySelector('.navt')?.setAttribute('aria-expanded',String(open));
+  if(persist)write(group.dataset.group,open);
+ };
+ const each=id=>groups.filter(group=>group.dataset.group===id);
+ // The server's default holds until the reader folds or unfolds a group; both copies (sidebar and drawer) agree.
+ for(const group of groups){
+  const remembered=read(group.dataset.group);
+  if(remembered!==null)setOpen(group,remembered==='true',false);
+ }
+ for(const header of document.querySelectorAll('.navt'))header.addEventListener('click',()=>{
+  const group=header.closest('.navg'),open=group.hasAttribute('data-collapsed');
+  for(const copy of each(group.dataset.group))setOpen(copy,open,false);
+  write(group.dataset.group,open);
+ });
  const current=()=>panel.querySelector('[aria-current="page"]')??panel.querySelector('a');
+ const reveal=()=>{
+  const item=current();
+  if(!item)return;
+  const group=item.closest('.navg');
+  if(group?.hasAttribute('data-collapsed'))for(const copy of each(group.dataset.group))setOpen(copy,true,false);
+  item.scrollIntoView({block:'nearest'});
+ };
+ // On a page inside a folded group, that group opens so the marker and its neighbours show where the reader is.
+ const here=document.querySelector('#console-nav [aria-current="page"]')?.closest('.navg');
+ if(here?.hasAttribute('data-collapsed'))for(const copy of each(here.dataset.group))setOpen(copy,true,false);
  const open=()=>{
   panel.toggleAttribute('data-open',true);
   button.setAttribute('aria-expanded','true');
   button.setAttribute('aria-label','关闭导航菜单');
-  const target=current();
-  target?.focus({preventScroll:true});
-  target?.scrollIntoView({block:'nearest'});
+  reveal();
+  current()?.focus({preventScroll:true});
  };
  const close=focus=>{
   panel.toggleAttribute('data-open',false);
@@ -28,7 +59,7 @@
  document.addEventListener('click',event=>{
   if(panel.hasAttribute('data-open')&&!panel.contains(event.target)&&!button.contains(event.target))close(false);
  });
- // Widening past the breakpoint returns to the sidebar: a reader whose focus was in the panel keeps it on the current entry.
+ // Widening past the breakpoint returns to the sidebar: a reader whose focus was in the drawer keeps it on the current entry.
  const wide=window.matchMedia('(min-width:761px)');
  wide.addEventListener?.('change',event=>{
   if(!event.matches||!panel.hasAttribute('data-open'))return;
