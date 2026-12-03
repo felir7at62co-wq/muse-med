@@ -9,7 +9,9 @@
  * - C 线 (换梗): library scripts that can serve as a base (正版 or a transcription), with the original drama's spend and
  *   heat; a base reworked in the last 30 days is left out.
  *
- * Every row says whether the library already has a script of that drama. Spend is the gateway's per-drama total (the
+ * Every row says whether the library already has a script of that drama, and an A 线 row also says whether a candidate of
+ * it was started on any kept list with its task still live. A 线 lists dramas nobody has made yet first: such a made drama
+ * goes after every other drama of its 剧种 (or of its line when the station has no marks) before the PER_LINE cut. Spend is the gateway's per-drama total (the
  * export database's copy of `drama_spend`, with the day it runs through); per-day spend (网关线) is a slot until that line
  * delivers it. 抖音日增 and 在涨 come from the station's daily topic reading (`/api/douyin-topic/latest`, 视频线 第 7 项);
  * a station without it falls back to the difference between two days' readings when the station read the topic again. A missing input is named in `gaps` rather
@@ -101,22 +103,23 @@ export function audienceOf(segments,{title,tags,category=null,platform,observedA
 
 /**
  * Build one day's candidate lists from what the sources answered. Pure: the same inputs give the same rows.
- * @param {{hits:object[]|null,books:object[]|null,library:object[],spend:Map<string,{fen:number,through:string|null}>|null,douyin:Map<string,{hashtagId:string,views:number|null,delta:number|null,date:string}>|null,previous:Map<string,object>,now:number,segments?:object|null}} input
+ * @param {{hits:object[]|null,books:object[]|null,library:object[],spend:Map<string,{fen:number,through:string|null}>|null,douyin:Map<string,{hashtagId:string,views:number|null,delta:number|null,date:string}>|null,previous:Map<string,object>,started?:Map<string,{by:string,at:number,task:number}>,now:number,segments?:object|null}} input
  *   `hits` the 爆款选片 board's items (null when the station did not answer), `books` Fanqie board rows `{position,work}`,
  *   `library` script rows with their origin, `spend` a drama's total spend by `dramaKey` of its title (`spendMap`), `douyin` the daily curve's
- *   latest point by work id, `previous` the last list's rows by key (for 抖音日增 before the curve exists), `segments` the
+ *   latest point by work id, `previous` the last list's rows by key (for 抖音日增 before the curve exists), `started` the
+ *   candidates started on kept lists by key (`startedOf`), `segments` the
  *   audience groups (segments.mjs) every row is placed in. `spend_split` (the share of spend by channel) stays null until
  *   per-channel spend reaches the export database.
  * @returns {{rows:{line:string,key:string,title:string,data:object}[],gaps:string[]}} Rows in each line's order, and what was missing.
  */
-export function buildCandidates({hits,books,library,spend,douyin,previous=new Map(),now,segments=null}){
+export function buildCandidates({hits,books,library,spend,douyin,previous=new Map(),started=new Map(),now,segments=null}){
  const gaps=[],base=libraryIndex(library),rows=[];
  if(!hits)gaps.push('hits');
  if(!books)gaps.push('books');
  if(!spend)gaps.push('spend');
  if(!douyin)gaps.push('douyin');
  const spendOf=title=>spend?.get(norm(title))??null;
- // A 线: the selection program's dramas, qualified first, then by 收藏.
+ // A 线: the selection program's dramas, those nobody has made first, then qualified, Douyin growth and 收藏.
  const dramas=[];
  for(const item of hits??[]){
   const work=item?.work,evaluation=item?.evaluation;
@@ -133,21 +136,22 @@ export function buildCandidates({hits,books,library,spend,douyin,previous=new Ma
    qualified:!!evaluation?.qualified,unmet:(evaluation?.unmet??[]).slice(0,6),fanqieIp:ip,
    douyin:check||curve?{state:check?.state??'pass',hashtagId,topic:hashtagId===(check?.hashtagId??null)?check?.topicName??null:null,
     views:curve?num(curve.views):num(check?.viewCount),delta,checkedAt:check?.checkedAt??null,curve:!!curve,rising:!!curve?.rising}:null,
-   spend:spendOf(work.title),job:item.job?.state??null,base:base(work.id,work.title),
+   spend:spendOf(work.title),job:item.job?.state??null,base:base(work.id,work.title),started:started.get(key)??null,
    ...audienceOf(segments,{title:work.title,tags:work.tags??[],platform:'红果',observedAt:work.observedAt??null,base:base(work.id,work.title)}),
    spend_split:null,spend_split_note:'消耗数据里没有',...formFields(work.tags??[]),marks:marksOf(evaluation?.marks)}});
  }
  for(const drama of dramas)drama.data.dramaGenre=genreOf(drama.data);
  const older=(a,b)=>b.data.qualified-a.data.qualified||(b.data.douyin?.delta??-1)-(a.data.douyin?.delta??-1)||(b.data.collection??-1)-(a.data.collection??-1)||a.title.localeCompare(b.title);
  const toB=drama=>drama.data.marks?.line==='B'||drama.data.fanqieIp==='confirmed';
+ const made=drama=>drama.data.base||drama.data.started?1:0;
  if(dramas.some(drama=>drama.data.marks)){
   // With the station's marks (换梗方案 第 8 项): each 剧种 on its own by the station's score, never compared across 剧种,
-  // up to PER_LINE each; a confirmed Fanqie IP goes to B 线 and is listed after them.
+  // up to PER_LINE each, made dramas after the rest of their 剧种; a confirmed Fanqie IP goes to B 线 and is listed after them.
   const rank=genre=>{const at=GENRES.indexOf(genre);return at>=0?at:GENRES.length;};
-  const ranked=dramas.filter(drama=>!toB(drama)).sort((a,b)=>rank(a.data.dramaGenre)-rank(b.data.dramaGenre)||(b.data.marks?.score??-1)-(a.data.marks?.score??-1)||older(a,b));
+  const ranked=dramas.filter(drama=>!toB(drama)).sort((a,b)=>rank(a.data.dramaGenre)-rank(b.data.dramaGenre)||made(a)-made(b)||(b.data.marks?.score??-1)-(a.data.marks?.score??-1)||older(a,b));
   const taken=new Map();
   rows.push(...ranked.filter(drama=>{const count=taken.get(drama.data.dramaGenre)??0;taken.set(drama.data.dramaGenre,count+1);return count<PER_LINE;}),...dramas.filter(toB).sort(older).slice(0,10));
- }else rows.push(...dramas.sort((a,b)=>toB(a)-toB(b)||older(a,b)).slice(0,PER_LINE));
+ }else rows.push(...dramas.sort((a,b)=>toB(a)-toB(b)||made(a)-made(b)||older(a,b)).slice(0,PER_LINE));
  // B 线: books on any Fanqie board, once each, by 在读人数.
  const seen=new Map();
  for(const item of books??[]){
@@ -206,6 +210,16 @@ export function saveCandidates(db,{day,rows,gaps,now}){
 const candidatesWithTask=`SELECT candidates.*,tasks.id AS active_task FROM candidates
  LEFT JOIN tasks ON tasks.id=candidates.task_id AND tasks.deleted_at IS NULL`;
 const takenOf=row=>row.active_task===null||row.taken_at===null?null:{by:row.taken_by,at:row.taken_at,task:row.active_task};
+
+/**
+ * Candidates started on any kept list (the last KEEP_DAYS days) whose task is still live, by key; the latest start wins.
+ * @param {import('node:sqlite').DatabaseSync} db Console state database.
+ * @returns {Map<string,{by:string,at:number,task:number}>} Who started each, when, and its task.
+ */
+export function startedOf(db){
+ return new Map(db.prepare(candidatesWithTask+' WHERE candidates.taken_at IS NOT NULL AND tasks.id IS NOT NULL ORDER BY candidates.taken_at').all()
+  .map(row=>[row.key,takenOf(row)]));
+}
 
 /**
  * The newest list on or before a day.
@@ -334,7 +348,7 @@ export async function collectCandidates({state,records,data,douyin=null,now,segm
  const curve=daily??(douyin?await quiet('candidates_douyin_failed',douyin):null);
  const last=state.prepare('SELECT day FROM candidate_days WHERE day<? ORDER BY day DESC LIMIT 1').get(day)?.day;
  const previous=new Map(last?state.prepare('SELECT key,data_json FROM candidates WHERE day=?').all(last).map(row=>[row.key,{data:JSON.parse(row.data_json)}]):[]);
- const built=buildCandidates({hits,books,library:libraryRows(state,{heat}),spend,douyin:curve,previous,now,segments});
+ const built=buildCandidates({hits,books,library:libraryRows(state,{heat}),spend,douyin:curve,previous,started:startedOf(state),now,segments});
  if(!station)built.gaps.unshift('station');
  if(station?.douyinClips){
   const dramas=built.rows.filter(row=>row.line==='A'&&typeof row.data.workId==='string');

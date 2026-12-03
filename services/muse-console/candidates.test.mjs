@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {scriptsSchema,handIn,setOrigin} from './scripts.mjs';
 import {originsSchema,setTags} from './script-origins.mjs';
-import {createTask,tasksSchema} from './tasks.mjs';
-import {candidatesSchema,buildCandidates,saveCandidates,candidatesOf,takeCandidate,libraryRows,spendMap,candidatesDue,collectCandidates,dayOf,KEEP_DAYS} from './candidates.mjs';
+import {createTask,deleteTask,tasksSchema} from './tasks.mjs';
+import {candidatesSchema,buildCandidates,saveCandidates,candidatesOf,takeCandidate,libraryRows,spendMap,candidatesDue,collectCandidates,dayOf,KEEP_DAYS,PER_LINE} from './candidates.mjs';
 
 const ep=[{order:1,title:'第1集',content:'正文'}];
 const now=Date.UTC(2026,10,30,1,0);
@@ -179,4 +179,39 @@ test('with the station\'s 主编选题 marks A 线 goes by 剧种, each by its o
  // No marks anywhere: qualified first, then 抖音 growth and 收藏, as before.
  const old=buildCandidates({now:Date.now(),library:[],spend:null,douyin:null,books:[],hits:[hit(8,undefined,{qualified:false}),hit(9,undefined)]}).rows;
  assert.deepEqual(old.map(row=>row.title),['剧9','剧8']);
+});
+
+test('A 线 lists dramas nobody has made first: one the library has or one started on a kept list goes after the rest of its 剧种, before the 30 are cut',()=>{
+ const db=fresh();
+ handIn(db,{body:{title:'剧1',kind:'transcribe',drama:{title:'剧1',platform:'hongguo',workId:'hongguo:1'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
+ const marked=(id,score,genre='真人')=>({work:{id:'hongguo:'+id,title:'剧'+id,tags:[]},evaluation:{qualified:true,collection:{value:1000},marks:{line:'A',genre,score}}});
+ const start={by:'u2',at:now-86_400_000,task:7};
+ const a=hits=>buildCandidates({now,library:libraryRows(db),spend:null,douyin:null,books:[],started:new Map([['A:hongguo:2',start]]),hits}).rows.filter(row=>row.line==='A');
+ const list=a([marked(1,99),marked(2,98),marked(3,5),marked(4,1,'漫剧')]);
+ assert.deepEqual(list.map(row=>row.title),['剧3','剧1','剧2','剧4'],'made 真人 dramas go after the fresh one, still ahead of 漫剧');
+ assert.equal(list[1].data.base.title,'剧1');
+ assert.deepEqual(list.map(row=>row.data.started),[null,null,start,null]);
+ const crowded=a([marked(1,99),marked(2,98),...Array.from({length:PER_LINE},(_,i)=>marked(100+i,10))]);
+ assert.equal(crowded.length,PER_LINE);
+ assert.ok(!crowded.some(row=>row.title==='剧1'||row.title==='剧2'),'fresh dramas take every place');
+ // No marks: made goes after fresh ahead of qualified.
+ const old=buildCandidates({now,library:libraryRows(db),spend:null,douyin:null,books:[],hits:[hit('hongguo:1','剧1',{qualified:true}),hit('w','剧二')]}).rows;
+ assert.deepEqual(old.map(row=>row.title),['剧二','剧1']);
+});
+
+test('a drama started on one day\'s list goes after the fresh ones on the next, and comes back once its task is deleted',async()=>{
+ const db=fresh(),records=()=>new DatabaseSync(':memory:');
+ const data={socket:true,hits:async()=>({items:[hit('w','剧',{qualified:true}),hit('v','剧二')],total:2}),
+  boards:async(_viewer,{platform,board})=>platform==='fanqie'&&!board?{boards:[],view:null}:{view:{items:[]}}};
+ await collectCandidates({state:db,records,data,now});
+ assert.deepEqual(candidatesOf(db).lines.A.map(row=>row.title),['剧','剧二']);
+ const {id:task}=createTask(db,{actor:'u2',fields:{title:'剧'},now});
+ takeCandidate(db,{day:dayOf(now),key:'A:w',actor:'u2',task,now});
+ const next=now+86_400_000;
+ await collectCandidates({state:db,records,data,now:next});
+ assert.deepEqual(candidatesOf(db).lines.A.map(row=>[row.title,row.started,row.taken]),[['剧二',null,null],['剧',{by:'u2',at:now,task},null]],
+  'the new day\'s row is not taken, but says when it was started');
+ deleteTask(db,{id:task,actor:'u2',now:next});
+ await collectCandidates({state:db,records,data,now:next+86_400_000});
+ assert.deepEqual(candidatesOf(db).lines.A.map(row=>[row.title,row.started]),[['剧',null],['剧二',null]]);
 });
