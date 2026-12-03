@@ -1361,7 +1361,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const first=listScripts(state,{...query,limit:SCRIPT_PAGE,cursor:String((asked-1)*SCRIPT_PAGE)});
     const shown=pageAt(asked,first.total,SCRIPT_PAGE);
     const listing=shown.offset===first.offset?first:listScripts(state,{...query,limit:SCRIPT_PAGE,cursor:String(shown.offset)});
-    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,claimed,nameOf:ctx.names.nameOf,who:whoFor(ctx),claimOf:claim=>claimShown(ctx,claim),disabledOf:ctx.names.isDisabled,filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})})});return;
+    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,claimed,title:claimed?'我的剧本':'剧本库',nameOf:ctx.names.nameOf,who:whoFor(ctx),claimOf:claim=>claimShown(ctx,claim),disabledOf:ctx.names.isDisabled,filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})})});return;
    }
    // 溯源: the whole family of a script as a graph.
    const familyPath=/^\/scripts\/(\d{1,9})\/lineage$/.exec(path);
