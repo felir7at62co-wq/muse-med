@@ -1937,3 +1937,73 @@ test('knowledge revisions and pending Muse suggestions are separate, with curren
   assert.equal((await read()).result.body,'新的正文 <脚本>');
  }finally{await app.close();}
 });
+
+test('403 and 404 keep a way back: 回公司图, 上一页, and for 403 who to ask',async()=>{
+ const app=await serve();
+ try{
+  const forbidden=await app.get('c','/console/quota');
+  assert.equal(forbidden.status,403);
+  const html=await forbidden.text();
+  assert.match(html,/href="\/console\/graph"[^>]*>回公司图<\/a>/);
+  assert.match(html,/history\.back\(\)/);assert.match(html,/>上一页<\/a>/);
+  assert.match(html,/找管理员开通/);
+  const missing=await app.get('c','/console/scripts/99999');
+  assert.equal(missing.status,404);
+  const body=await missing.text();
+  assert.match(body,/href="\/console\/graph"[^>]*>回公司图<\/a>/);
+  assert.match(body,/history\.back\(\)/);assert.match(body,/>上一页<\/a>/);
+  assert.doesNotMatch(body,/找管理员开通/);
+ }finally{await app.close();}
+});
+
+test('the top line names the connector, what stops, and where to fix it; several fold into one',async()=>{
+ const connectors={list:async()=>[{id:'nexus',state:'expired'},{id:'drama-shell',state:'failed'},{id:'jubian',state:'ready'}],save:async()=>({}),remove:async()=>{}};
+ const app=await serve({connectors});
+ try{
+  const page=await (await app.get('c','/console/graph')).text();
+  assert.match(page,/消耗连接器过期了/);
+  assert.match(page,/按天读原剧消耗会停，数字停在最后一次读到的结果；出图、出片和转写照常/);
+  assert.match(page,/href="\/console\/connectors\?c=nexus"/);
+  assert.match(page,/去连接器/);
+  assert.match(page,/剧壳连接器连不上/);
+  assert.match(page,/剧壳查剧会停；出图、出片和转写照常/);
+  assert.match(page,/<details[^>]*>/);
+  assert.match(page,/<summary[^>]*>[^]*?2 条告警/);
+ }finally{await app.close();}
+});
+
+test('empty lists say what is missing and offer the next step',async()=>{
+ const connectors={list:async()=>[{id:'nexus',state:'ready'},{id:'drama-shell',state:'ready'}],save:async()=>({}),remove:async()=>{}};
+ const app=await serve({connectors});
+ try{
+  const releases=await (await app.get('c','/console/releases')).text();
+  assert.match(releases,/还没有放行记录/);
+  assert.match(releases,/href="\/console\/scripts"[^>]*>去剧本库/);
+  const filtered=await (await app.get('c','/console/releases?q='+encodeURIComponent('没有这部剧'))).text();
+  assert.match(filtered,/当前筛选下没有放行记录/);
+  assert.match(filtered,/href="\/console\/releases"[^>]*>清除筛选/);
+
+  const calls=await (await app.get('c','/console/connectors/calls?result=unauthorized')).text();
+  assert.match(calls,/当前筛选下没有连接器记录/);
+  assert.match(calls,/href="\/console\/connectors\/calls"[^>]*>清除筛选/);
+
+  const records=await (await app.get('c','/console/records?range=today&model=nothing')).text();
+  assert.match(records,/当前筛选下没有生成记录/);
+  assert.match(records,/href="[^"]*\/console\/records[^"]*"[^>]*>清除筛选/);
+ }finally{await app.close();}
+});
+
+test('the script library header says what each figure covers and shows 样本不足 below three',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'one',meta:{title:'只有一部',status:'final'},episodes:[{order:1,title:'',content:'字'}],submittedAt:1});
+  const thin=await (await app.get('c','/console/scripts')).text();
+  assert.match(thin,/定稿<span class="est">全部剧本内<\/span>/);
+  assert.match(thin,/样本不足/);
+  assert.doesNotMatch(thin,/部偏薄/);
+  for(let index=0;index<3;index++)addVersion(app.state,{scriptKey:'k'+index,meta:{title:'剧 '+index,status:'final',durationSeconds:600},episodes:[{order:1,title:'',content:'字'.repeat(500)}],submittedAt:2+index});
+  const enough=await (await app.get('c','/console/scripts')).text();
+  assert.doesNotMatch(enough,/样本不足/);
+  assert.match(enough,/部偏薄/);
+ }finally{await app.close();}
+});

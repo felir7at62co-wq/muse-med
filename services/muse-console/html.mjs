@@ -215,8 +215,9 @@ export function layout({active,viewer,nav,title,body,css='',logo='/console/asset
  * @returns {string} Complete HTML document.
  */
 export function messagePage({title,text,href,label}){
+ const lost=title==='没有权限'||title==='找不到页面';
  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)}</title><style>${STYLE}</style></head>
-<body><div class="card msg"><h1>${escape(title)}</h1>${text?`<p class="note" style="font-size:13px">${escape(text)}</p>`:''}${href?`<p style="margin:0"><a class="btn" href="${escape(href)}">${escape(label)}</a></p>`:''}</div></body></html>`;
+<body><div class="card msg"><h1>${escape(title)}</h1>${text?`<p class="note" style="font-size:13px">${escape(text)}</p>`:''}${title==='没有权限'?`<p class="note" style="font-size:13px">找管理员开通：把这一页的地址发给管理员，请对方调整你的账号权限</p>`:''}${href?`<p style="margin:0"><a class="btn" href="${escape(href)}">${escape(label)}</a></p>`:''}${lost?`<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="/console/graph" onclick="history.back();return false">上一页</a><a class="btn" href="/console/graph">回公司图</a></div>`:''}</div></body></html>`;
 }
 
 /**
@@ -269,10 +270,11 @@ const yuanOf=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:2
  * request (语言) or per image or video generation job (图片, 视频; 视频 also holds upscale and subtitle-erase jobs).
  * @param {object} data Prepared query results, the page's own filters, link builders, `placeOf` (a person's short
  *  部门 · 组 and full path), `bar` (the shared filter bar given the page's status switch and route and model selects) and
- *  `paging` (the numbered page shown, or null for an older page opened by `before`).
+ *  `paging` (the numbered page shown, or null for an older page opened by `before`) and `filter` (the shared people
+ *  filter, to tell an empty result of a filter from an empty record).
  * @returns {string} Page body.
  */
-export function recordsBody({base,totals,filters,options,rows,next,paging=null,nameOf,placeOf,bar,exportedAt,priceVersion,query}){
+export function recordsBody({base,totals,filters,filter=null,options,rows,next,paging=null,nameOf,placeOf,bar,exportedAt,priceVersion,query}){
  // Live regions: the totals, the rows (new ones come in on top, the shown rows still running are re-read) and the copy time.
  // An older page (`before`) keeps its rows as they are.
  const topic=(filters.kind??'language')==='language'?'requests':'generations';
@@ -319,13 +321,16 @@ ${who(row)}
 ${pill(state,label)}</div>`;
   });
  }
+ const filtered=!!(filters.status||filters.provider||filters.model||filter?.active);
+ const empty=filtered?`<span class="note">当前筛选下没有生成记录，<a class="t" href="${escape(base+'/records?'+query({before:null,status:'',provider:'',model:'',dept:null,group:null,person:null,department:null,page:null}))}">清除筛选</a>看全部</span>`
+  :`<span class="note">还没有生成记录，<a class="t" href="${escape(base+'/projects')}">去项目</a>生成一次后这里会出现</span>`;
  return `<div class="head"><h1>生成记录</h1>${seg(KIND_TABS.map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id,status:'',provider:'',model:''})})),'种类')}<span class="sp"></span>
 <a class="btn" href="${escape(base+'/records.csv?'+query({before:null}))}">${icon(ICONS.download)}导出</a></div>
 <div class="stats" data-live-part="stats" data-live="${topic}" data-live-every="10">${head}</div>
 <div class="bar">${bar({before:seg([['','全部'],['failed','失败'],['active','进行中']].map(([id,label])=>({label,on:filters.status===id,href:link({status:id})})),'状态'),
  extras:select('provider','线路',options.providers.map(value=>[value,value]),filters.provider)+select('model','模型',options.models.map(value=>[value,value]),filters.model)})}</div>
 <div class="card" id="list"><div class="tw">${columns}
-<div class="lvc" data-live-part="rows"${filters.before||paging&&paging.number>1?'':` data-live="${topic}" data-live-mode="merge" data-live-max="300"`}>${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr" data-live-empty><span class="note">没有记录</span></div>'}</div></div>
+<div class="lvc" data-live-part="rows"${filters.before||paging&&paging.number>1?'':` data-live="${topic}" data-live-mode="merge" data-live-max="300"`}>${lines.length?lines.join(''):`<div class="row" style="grid-template-columns:1fr" data-live-empty>${empty}</div>`}</div></div>
 ${paging?pager({page:paging.number,pages:paging.pages,href:number=>base+'/records?'+query({before:null,page:number>1?String(number):null})}):next?`<div class="more"><a class="btn" href="${escape(base+'/records?'+query({before:next.startedAt+'.'+next.id}))}">更早</a></div>`:''}</div>
 <p class="note" data-live-part="at" data-live="${topic}" data-live-every="10">${escape(time(exportedAt))}</p>`;
 }

@@ -73,7 +73,9 @@ ${who}<span class="two"><b>${escape(releaseWho(ctx.names.nameOf,row))}</b><span>
   keep:[['action',action]],extras});
  const head=manager?'<div class="row rl th"><span>时间</span><span>账号</span><span>谁</span><span>剧</span><span>集</span><span>动作</span><span>说明</span></div>'
   :'<div class="row rl own th"><span>时间</span><span>谁</span><span>剧</span><span>集</span><span>动作</span><span>说明</span></div>';
- const empty=`<div class="row" style="grid-template-columns:1fr" data-live-empty><span class="note">没有记录</span></div>`;
+ const filtered=!!(q||ep!==undefined||action||people?.active);
+ const empty=filtered?`<div class="row" style="grid-template-columns:1fr" data-live-empty><span class="note">当前筛选下没有放行记录，<a class="t" href="${escape(base+'/releases')}">清除筛选</a>看全部</span></div>`
+  :`<div class="row" style="grid-template-columns:1fr" data-live-empty><span class="note">还没有放行记录，<a class="t" href="${escape(base+'/scripts')}">去剧本库</a>定稿后这里会出现</span></div>`;
  return `<div class="head"><h1>放行记录</h1>${seg(ACTIONS.map(([id,label])=>({label,on:id===action,href:link({action:id})})),'动作')}</div>
 <div class="bar">${bar}</div>
 <div class="card" id="list"><div class="tw">${head}

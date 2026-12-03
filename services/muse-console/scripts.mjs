@@ -743,14 +743,14 @@ export function familyOf(db,id){
 /**
  * Page header figures over all scripts.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
- * @returns {{final:number,episodes:number,chars:number,medianCpm:number|null,lowDensity:number}} Final count, episode and character totals over all scripts, median chars/min and how many scripts fall under LOW_DENSITY (scripts without duration are left out of both).
+ * @returns {{final:number,episodes:number,chars:number,sample:number,medianCpm:number|null,lowDensity:number}} Final count, episode and character totals over all scripts, how many scripts have a duration, median chars/min and how many of those fall under LOW_DENSITY.
  */
 export function scriptStats(db){
  const rows=db.prepare('SELECT status,episodes,chars,duration_seconds FROM scripts').all();
  const cpms=rows.map(row=>charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds})).filter(value=>value!==null).sort((a,b)=>a-b);
  const mid=cpms.length>>1;
  return {final:rows.filter(row=>row.status==='final').length,episodes:rows.reduce((sum,row)=>sum+row.episodes,0),chars:rows.reduce((sum,row)=>sum+row.chars,0),
-  medianCpm:cpms.length?(cpms.length%2?cpms[mid]:(cpms[mid-1]+cpms[mid])/2):null,lowDensity:cpms.filter(value=>value<LOW_DENSITY).length};
+  sample:cpms.length,medianCpm:cpms.length?(cpms.length%2?cpms[mid]:(cpms[mid-1]+cpms[mid])/2):null,lowDensity:cpms.filter(value=>value<LOW_DENSITY).length};
 }
 
 /**
