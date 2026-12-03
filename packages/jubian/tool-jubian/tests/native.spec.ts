@@ -225,6 +225,21 @@ const putCalls = (provider: FakeProvider): typeof provider.calls =>
 
 describe('selection-only save', () => {
   const selections = [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'guest', asset_id: 83670 }]
+  it('reads the nominated same-scene card before saving costume references, with independent free saves still available', async () => {
+    const rows = SUBJECT_ROWS.map((row, index) => ({ ...row, assetName: index ? '全剧｜角色｜角色甲·家居版' : '全剧｜角色｜角色甲·晚装版' }))
+    const card = { ...STORYBOARD, storyboardMaterialList: [], modelConfig: { ...MODEL_CONFIG, prompt: '@[角色甲](lead)' } }
+    const previous = { ...card, id: 916952, storyboardMaterialList: [MATERIALS[0]] }
+    const provider: FakeProvider = { calls: [], storyboard: card, tasks: [], subtasks: {},
+      storyboards: { '916952': previous, '916953': card }, subjectPage: () => ({ total: rows.length, rows }) }
+    const args = { storyboard_id: 916953, idempotency_key: 'costume', selections: [{ material_key: 'lead', asset_id: 83670 }] }
+    await expect(selectAssetsMethod(clientFor(provider), ledger, { ...args, continuity_storyboard_id: 916952 })).rejects.toThrow('81285')
+    expect(putCalls(provider)).toHaveLength(0)
+    const saved = await selectAssetsMethod(clientFor(provider), ledger, args)
+    expect(saved).toMatchObject({ status: 'applied', costume_review: { status: 'needs_review' }, paid_requests: 0 })
+    expect((await selectAssetsMethod(clientFor(provider), ledger, args)).next).toContain('通名')
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(putCalls(provider)[0]?.body?.isGenerate).toBe(0)
+  })
   it('refuses an empty serialized selection before any PUT', async () => {
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
     await expect(selectAssetsMethod(clientFor(provider), ledger,

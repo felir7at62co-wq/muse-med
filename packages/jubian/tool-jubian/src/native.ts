@@ -20,6 +20,7 @@
  * and that conclusion is what authorizes a paid PUT.
  */
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
+import { reviewCostumeSelection } from './costume-selection.ts'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { promptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
@@ -918,6 +919,7 @@ async function selectionStage<T>(stage: string, recovery: string, run: () => Pro
  */
 export async function selectAssetsMethod(client: JubianClient, ledger: JubianLedger, args: {
   storyboard_id?: number | undefined
+  continuity_storyboard_id?: number | undefined
   selections?: SubjectSelectionRequest[] | undefined
   idempotency_key?: string | undefined
 }, expectedModel?: SelectedVideoOption): Promise<Record<string, unknown>> {
@@ -935,6 +937,10 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   const plan = buildSubjectSelection({ storyboard, selections, subjectRows, parentAssets: parents })
   const rawConfig = plan.payload.modelConfig
   const config = object(typeof rawConfig === 'string' ? JSON.parse(rawConfig) : rawConfig)
+  const continuity = args.continuity_storyboard_id === undefined ? undefined
+    : await storyboardSnapshot(client, positiveInteger(args.continuity_storyboard_id))
+  const review = reviewCostumeSelection(storyboard, selections, subjectRows, String(config.prompt), continuity)
+  const costumeNote = review.costume_review ? ' 已回读素材；通名对应多套造型，付费前核对同场原卡或剧本明确造型。' : ''
   const referenceType = selections.length === 0 ? undefined : referenceVideoModeCorrection(config)
   const auditBeforeSave = () => selectionStage('before_save_task_audit', 'No selection PUT was sent by this call.',
     () => listAllVideoTasks(client, scriptId, { selectionAudit: true }))
@@ -958,11 +964,11 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
     await clearReselection(ledger, scriptId, storyboardId, (typeof storyboard.modelConfig === 'string'
       ? JSON.parse(storyboard.modelConfig) as Record<string, unknown> : object(storyboard.modelConfig)).prompt)
     const modelReadback = selectedModelReadback(storyboard, expectedModel)
-    return { operation: plan.operation, status: 'already_applied', applied: false,
+    return { ...review, operation: plan.operation, status: 'already_applied', applied: false,
       scriptId: plan.scriptId, storyboardId: plan.storyboardId, before: plan.before, after: plan.after,
       verified_readback: verifySubjectSelection(storyboard, plan.after).verified_readback,
       ...(modelReadback === undefined ? {} : { video_model_readback: modelReadback }),
-      next: '分镜已经保存的就是这个选择：没有发送 PUT，也没有收费。'
+      next: '分镜已经保存的就是这个选择：没有发送 PUT，也没有收费。' + costumeNote
         + (referenceType === undefined ? '' : referenceReview)
         + (modelReadback?.status === 'differs_from_session' ? modelMismatch : '') }
   }
@@ -1005,7 +1011,7 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   const nextForVerifiedSelection = referenceType !== undefined && referenceVideoModeCorrection(savedConfig) !== undefined
     ? '选择已保存并回读一致（isGenerate=0，未收费）。' + referenceReview
     : '选择已保存并回读一致（isGenerate=0，未收费）。下一步是 prepare_video。'
-  return { ...result, operation: plan.operation, scriptId, storyboardId,
+  return { ...result, ...review, operation: plan.operation, scriptId, storyboardId,
     before: plan.before, after: plan.after, verification, verified_readback: verification.verified_readback,
     ...(modelReadback === undefined ? {} : { video_model_readback: modelReadback }),
     status: newRelated.length > 0 ? 'billing_safety_violation' : 'applied',
@@ -1015,7 +1021,7 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
         + '不要再调用 prepare_video/submit_video。'
       : modelReadback?.status === 'differs_from_session'
         ? '素材已保存并回读一致（isGenerate=0，未收费）。' + modelMismatch
-        : nextForVerifiedSelection }
+        : nextForVerifiedSelection + costumeNote }
 }
 
 /**

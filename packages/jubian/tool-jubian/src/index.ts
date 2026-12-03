@@ -1364,6 +1364,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       authorization_basis: { type: 'string', description: 'delete_preview 必填：用户对本次精确范围的删除授权；不明确时 ask_user。' },
       include_generated_media: { type: 'boolean', description: 'delete_preview 可选，默认 false；只有用户明确授权删除关联生成媒体时为 true，运行中的任务仍不能删除。' },
       selections: ARGS.selections,
+      continuity_storyboard_id: { type: 'number',
+        description: 'select_assets 可选。剧本明确延续同一场或同一通话时，传同项目已核造型的前卡 ID（可跨集），沿用该角色原选资产。独立场景按本镜要求选；明确换装时在素材标记写完整造型名。' },
       project_dir: { ...ARGS.project_dir,
         description: 'audio_preview / audio_apply 必填；prepare_video / generate 准备阶段必填、submit_video 可选：项目目录须含 project_config.json，且 jubian_script_id 必须等于实时 scriptId。' },
       preview_path: { ...ARGS.preview_path,

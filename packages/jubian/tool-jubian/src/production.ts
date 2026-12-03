@@ -210,6 +210,7 @@ export async function publishProductionCard(client: JubianClient, ledger: Jubian
   const bound = new Set(measured.filter(voice => expectedAudio.some(row => row.materialKey === `voice_${voice.asset_id}`
     && row.materialUrl === voice.url && Number(row.audioDuration) === voice.duration_seconds)).map(voice => voice.asset_id))
   return { status: 'saved', storyboard_id: id, verified_readback: after.card, snapshot_sha256: after.sha256,
+    ...(selection.costume_review ? { costume_review: selection.costume_review } : {}),
     paid_requests: 0, unbound_voice_ids: input.voices.filter(voice => !bound.has(voice.asset_id))
       .map(voice => voice.asset_id),
     next: '卡片已保存并真实回读；这只证明写入结果。Muse对照本镜需求和实际图片／音频复检，再按任务授权prepare_video；未生成。' }

@@ -138,6 +138,17 @@ it('preserves an explicitly absent optional audio name across an exact publicati
   expect(f.state.card.storyboardMaterialList[0]?.materialName).toBeNull()
 })
 
+it('carries a pending costume check from the native write into the batch receipt', async () => {
+  const f = await fixture()
+  const original = commands.run.getMockImplementation()!
+  const costume_review = { status: 'needs_review', candidates: [{ role: '甲', asset_ids: [1, 2] }] }
+  commands.run.mockImplementation(async (...params) => {
+    const result = await original(...params)
+    return params[2].method === 'select_assets' ? { ...result, costume_review } : result
+  })
+  expect(await f.publish()).toMatchObject({ status: 'saved', costume_review })
+})
+
 it.each([
   { name: 'omitted', voices: [], unbound: [] },
   { name: 'unresolved', voices: [{ ...matchingVoice, asset_id: 402, usable: false }], unbound: [402] },
