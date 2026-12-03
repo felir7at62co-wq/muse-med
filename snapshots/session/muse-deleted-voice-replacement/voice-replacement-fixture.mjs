@@ -38,9 +38,12 @@ export async function apply(ctx) {
         if (path === '/aigc/material/selectNoPage') return answer([])
         if (path === '/aigc/storyboard/list') return answer({ total: 0, rows: [] })
       }
-      if (init?.method === 'POST' && path === '/aigc/asset') {
-        const body = JSON.parse(init.body)
+      if (init?.method === 'POST' && path === '/aigc/asset/batchAdd') {
+        const rows = JSON.parse(init.body)
+        assert.ok(Array.isArray(rows)); assert.equal(rows.length, 1)
+        const [body] = rows
         assert.equal(body.scriptId, 2708); assert.equal(body.assetType, 4)
+        assert.ok(typeof body.assetName === 'string' && !body.assetName.includes('⟦muse-voice:'))
         assert.ok(posts.length < 2, 'Original registrations may never be sent again')
         posts.push(body)
         const id = 50 + posts.length
@@ -62,7 +65,8 @@ export async function apply(ctx) {
     const messages = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message)
     const result = id => {
       const message = messages.find(message => message.toolCallId === id)
-      assert.ok(message, `Missing actual result ${id}`); assert.equal(message.isError, false)
+      assert.ok(message, `Missing actual result ${id}`)
+      assert.equal(message.isError, false, `Offline operation ${id} failed: ${JSON.stringify(message.content)}`)
       return JSON.parse(message.content.filter(block => block.type === 'text').map(block => block.text).join('\n'))
     }
     assert.equal(result('call_voice_original').canonical_voice_asset_id, 51)

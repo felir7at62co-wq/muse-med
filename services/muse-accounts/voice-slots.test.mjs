@@ -144,12 +144,15 @@ test('replaces an explicitly deleted ready voice under a new operation and keeps
   assert.equal(replacement.state, 'reserved');
   assert.equal(replacement.replaces_asset_id, 51);
   await assert.rejects(f.request('acquire'), {code: 'operation_retired'});
+  await assert.rejects(f.request('read'), {code: 'operation_retired'});
   const request = {operation_key: 'replacement-key', lease_id: replacement.lease_id};
   assert.equal((await f.request('start', request, 'bob')).started_now, true);
   response = asset(slot, 52);
   assert.equal((await f.request('complete', {...request, asset_id: 52}, 'bob')).asset.asset_id, 52);
   const restarted = f.restart(); await restarted.ready();
   await assert.rejects(restarted.request('alice', 'private-token', {...slot, action: 'acquire'}), {code: 'operation_retired'});
+  const current = await restarted.request('alice', 'private-token', {...slot, action: 'read'});
+  assert.equal(current.asset.asset_id, 52); assert.equal(current.lease_id, undefined);
   assert.equal((await f.request('acquire', {operation_key: 'third-key'}, 'charlie')).asset.asset_id, 52);
 });
 

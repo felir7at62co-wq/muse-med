@@ -206,7 +206,9 @@ export function createVoiceSlots({root, verifyProject, verifyAsset, now = Date.n
         authorize();
         const retired = await history.retired(accountId, request.operation_key);
         authorize();
-        if (retired) fail(409, 'operation_retired', 'The original voice registration is retired; it cannot create another asset');
+        if (retired && (request.action !== 'read' || stored?.state !== 'ready' || stored.asset_id === retired.asset_id)) {
+          fail(409, 'operation_retired', 'The original voice registration is retired; it cannot create another asset');
+        }
         const stamp = now();
         if (!Number.isSafeInteger(stamp) || stamp < 0) throw Error('Invalid voice reservation clock');
         const expired = stored?.state === 'reserved' && stored.lease_expires_at <= stamp;

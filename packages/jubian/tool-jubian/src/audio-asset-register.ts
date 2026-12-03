@@ -317,7 +317,9 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
     : matched.find(asset => asset.asset_id === existingAsset.asset_id)
   const createdId = existingAsset === undefined ? createdAsset?.asset_id ?? null : null
   attempt.createdId = createdId
-  if (scope !== undefined && createdAsset !== undefined) await verifyExistingAsset(client, createdAsset)
+  if (scope !== undefined && createdAsset !== undefined && (ready === undefined || ready.asset_id === createdAsset.asset_id)) {
+    await verifyExistingAsset(client, createdAsset)
+  }
   if (createdAsset !== undefined && scope !== undefined && coordinator !== undefined && coordination?.state === 'submitted'
     && coordination.owner_operation === true && coordination.lease_id !== undefined) {
     try {
