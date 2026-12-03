@@ -111,7 +111,7 @@ python3 transcript_score.py status <id>
 
 `score` 只打印数字，从不输出任何一边的句子、名字或词语。`diff` 把两边文字并排列出，用于原稿已经解禁的学习剧；给了 ASR 分段时，它为每句没对上的台词加上成片时间和一个猜测（转写漏写、成片删了、拍摄时加的），由审阅者回片核对。两个命令都接受一个 `第N集.md` 文件夹，或一个带 `第N集` 标题的文件。
 
-Bot 读不到 `/var/lib/muse-shell-import` 里藏着的原稿。Bot 用 `/var/lib/muse-cloud/workspace/tools/transcript_score.py` 的 `request` 为 `剧本库/<folder>` 排队，加 `--production` 时为 `转写生产/<folder>/episodes`；它往 `.learning-score/requests/` 写一个请求文件并打印编号，加 `--wait` 时打印分数。`muse-learning-score.path` 触发 `muse-learning-score.service`，后者以 root 身份、不联网运行 `serve`，并把每个请求都当作不可信输入：请求必须是不超过 16 KB 的普通文件，编号与文件名一致，剧壳编号是数字，文件夹名不含 `/` 也不以点开头，每个目录都从根逐级打开、不跟随符号链接。每部原稿每个 UTC 日最多打四次分，够考试日两个技能版本各跑两次，这样谁都没法照着考题分数反复改转写。结果只有数字和原因、不含文字，写到 `.learning-score/done/<id>.json`；请求日志和当日计数放在只有 root 能读的 `/var/lib/muse-learning-score`。
+Bot 读不到 `/var/lib/muse-shell-import` 里藏着的原稿。Bot 用 `/var/lib/muse-cloud/workspace/tools/transcript_score.py` 的 `request` 为 `剧本库/<folder>` 排队，加 `--production` 时为 `转写生产/<folder>/episodes`；它往 `.learning-score/requests/` 写一个请求文件并打印编号，加 `--wait` 时打印分数。`muse-learning-score.path` 触发 `muse-learning-score.service`，后者以 root 身份、不联网运行 `serve`，并把每个请求都当作不可信输入：请求必须是不超过 16 KB 的普通文件，编号与文件名一致，剧壳编号是数字，文件夹名不含 `/` 也不以点开头，每个目录都从根逐级打开、不跟随符号链接。每部原稿每个 UTC 日最多打四次分，够考试日两个技能版本各跑两次，这样谁都没法照着考题分数反复改转写；服务以 `serve --scores-per-day ${SCORES_PER_DAY}` 传入这个上限，用设置 `Environment=SCORES_PER_DAY=<n>` 的 drop-in 可以改。结果只有数字和原因、不含文字，写到 `.learning-score/done/<id>.json`；请求日志和当日计数放在只有 root 能读的 `/var/lib/muse-learning-score`。
 
 日志在 `/var/log/muse-learning-score.log`。以 root 运行 [`learning/install.sh`](learning/install.sh) 会把脚本装到 `/opt/muse/learning-score` 和工作区 tools，建好文件夹，启用路径单元，并打印要写进 `tools/MANIFEST.md` 的一行。`install.sh --remove` 移除单元和脚本，保留结果、日志和计数。
 

@@ -6,8 +6,9 @@ import io
 import json
 import os
 import pathlib
+import re
 import time
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 import pytest
 
@@ -289,7 +290,7 @@ def test_a_queued_request_is_scored_with_numbers_only(world):
     rid = buf.getvalue().split('：', 1)[1].split('（', 1)[0]
     assert (world['q'] / 'requests' / f'{rid}.json').exists()
     with redirect_stdout(io.StringIO()):
-        [res] = ts.serve()
+        [res] = ts.serve(4)
     assert res['status'] == 'scored' and res['by'] == '技术管理'
     assert res['result']['total']['missing'] == 1 and res['result']['total']['same'] == 29
     assert not (world['q'] / 'requests' / f'{rid}.json').exists()
@@ -305,20 +306,44 @@ def test_a_queued_request_is_scored_with_numbers_only(world):
 def test_production_requests_read_the_episodes_folder(world):
     rid = ts.submit(dict(shell='7', folder='测试剧-1', source='production'))
     with redirect_stdout(io.StringIO()):
-        ts.serve()
+        ts.serve(4)
     assert done(world, rid)['result']['total']['line_rate'] == 100.0
 
 
-def test_each_original_is_scored_a_limited_number_of_times_a_day(world, monkeypatch):
-    monkeypatch.setattr(ts, 'SCORES_PER_SHELL_PER_DAY', 1)
+def test_each_original_is_scored_a_limited_number_of_times_a_day(world):
     first = ts.submit(dict(shell='7', folder='测试剧'))
     with redirect_stdout(io.StringIO()):
-        ts.serve()
+        ts.serve(1)
     second = ts.submit(dict(shell='7', folder='测试剧'))
     with redirect_stdout(io.StringIO()):
-        ts.serve()
+        ts.serve(1)
     assert done(world, first)['status'] == 'scored'
     assert done(world, second)['status'] == 'rejected' and '今天已经打过' in done(world, second)['reason']
+
+
+def test_a_raised_daily_cap_scores_again(world):
+    with redirect_stdout(io.StringIO()):
+        for _ in range(2):
+            ts.submit(dict(shell='7', folder='测试剧'))
+            ts.serve(1)
+        ts.submit(dict(shell='7', folder='测试剧'))
+        [res] = ts.serve(2)
+    assert res['status'] == 'scored'
+
+
+@pytest.mark.parametrize('cap', ['0', '-1', 'four', ''])
+def test_serve_refuses_a_daily_cap_below_one(cap):
+    with pytest.raises(SystemExit) as stop, redirect_stderr(io.StringIO()):
+        ts.main(['serve', '--scores-per-day', cap])
+    assert stop.value.code == 2
+
+
+def test_the_service_passes_its_daily_cap_from_the_environment():
+    unit = (HERE / 'muse-learning-score.service').read_text(encoding='utf-8')
+    env = dict(re.findall(r'^Environment=(\w+)=(\S*)$', unit, re.M))
+    [command] = re.findall(r'^ExecStart=(.+)$', unit, re.M)
+    words = [re.sub(r'\$\{(\w+)\}', lambda m: env[m.group(1)], w) for w in command.split()]
+    assert words[words.index('serve') + 1:] == ['--scores-per-day', '4']
 
 
 def test_a_symlinked_transcription_folder_is_refused(world, tmp_path):
@@ -326,7 +351,7 @@ def test_a_symlinked_transcription_folder_is_refused(world, tmp_path):
     os.symlink(outside, world['ws'] / '剧本库' / '链接剧')
     rid = ts.submit(dict(shell='7', folder='链接剧'))
     with redirect_stdout(io.StringIO()):
-        ts.serve()
+        ts.serve(4)
     res = done(world, rid)
     assert res['status'] == 'rejected' and '符号链接' in res['reason']
 
@@ -339,7 +364,7 @@ def test_a_symlinked_episode_file_is_refused(world, tmp_path):
     os.symlink(target, folder / '第1集.md')
     rid = ts.submit(dict(shell='7', folder='一集链接'))
     with redirect_stdout(io.StringIO()):
-        ts.serve()
+        ts.serve(4)
     assert done(world, rid)['status'] == 'rejected' and '符号链接' in done(world, rid)['reason']
 
 
@@ -350,14 +375,14 @@ def test_a_symlinked_episode_file_is_refused(world, tmp_path):
 def test_unknown_originals_and_transcriptions_are_rejected(world, body, reason):
     rid = ts.submit(body)
     with redirect_stdout(io.StringIO()):
-        ts.serve()
+        ts.serve(4)
     assert done(world, rid)['status'] == 'rejected' and reason in done(world, rid)['reason']
 
 
 def test_a_request_whose_id_does_not_match_its_file_name_is_rejected(world):
     (world['q'] / 'requests' / 'abc.json').write_text(json.dumps(dict(id='xyz', shell='7', folder='测试剧')), encoding='utf-8')
     with redirect_stdout(io.StringIO()):
-        [res] = ts.serve()
+        [res] = ts.serve(4)
     assert res['status'] == 'rejected' and 'id' in res['reason']
     assert not (world['q'] / 'requests' / 'abc.json').exists()
 
@@ -377,5 +402,5 @@ def test_stale_temp_files_are_cleared_from_the_queue(world):
     tmp.write_text('{}')
     os.utime(tmp, (time.time() - 3600, time.time() - 3600))
     with redirect_stdout(io.StringIO()):
-        assert ts.serve() == []
+        assert ts.serve(4) == []
     assert not tmp.exists()

@@ -4,7 +4,9 @@ Description=Score requested transcriptions against the held original scripts and
 [Service]
 Type=oneshot
 User=root
-ExecStart=/usr/bin/python3 -I /opt/muse/learning-score/transcript_score.py serve
+# Change the daily cap per original with a drop-in (systemctl edit muse-learning-score.service): [Service] Environment=SCORES_PER_DAY=6
+Environment=SCORES_PER_DAY=4
+ExecStart=/usr/bin/python3 -I /opt/muse/learning-score/transcript_score.py serve --scores-per-day ${SCORES_PER_DAY}
 Nice=10
 TimeoutStartSec=30min
 PrivateNetwork=yes

@@ -10,14 +10,14 @@ consecutive lines on either side.
   transcript_score.py diff  <original> <transcription> [--episodes ...] [--aliases ...] [--asr transcript/raw] [--out file.md]
   transcript_score.py request <folder> --shell <剧壳编号> [--production] [--episodes 1-20] [--full] [--by "<Bot>"] [--wait SECONDS]
   transcript_score.py status <id>
-  transcript_score.py serve            (root only: answers queued requests)
+  transcript_score.py serve [--scores-per-day N]   (root only: answers queued requests)
 
 `score` prints numbers only and never a line, name or phrase of either text, so it is safe on held-out exam dramas. `diff` prints
 both texts side by side and is meant for learning dramas whose original has been released. A Bot cannot read the held-out
 originals, so it asks with `request` for 剧本库/<folder> (or 转写生产/<folder>/episodes with `--production`); the root service
 runs `serve`, scores against `/var/lib/muse-shell-import/剧壳-<id>` and writes numbers only to `.learning-score/done/<id>.json`
-in the workspace. Each original is scored at most SCORES_PER_SHELL_PER_DAY times per UTC day, so nobody can tune a transcription
-against the exam's numbers.
+in the workspace. Each original is scored at most `--scores-per-day` times per UTC day (default 4), so nobody can tune a
+transcription against the exam's numbers.
 
 An <original> or <transcription> is a folder of `第N集.md` files (zero padding allowed) or one file with `第N集` headings.
 Exit status: 0 on success, 1 when a request was rejected or failed, 2 on a usage or input error (including an original that is
@@ -35,8 +35,8 @@ MAX_FILES = 400
 MAX_REQUEST_BYTES = 16 << 10
 TEXT_MAX = 200
 SERVE_MAX_REQUESTS = 20
-# An exam day scores each exam drama for two skill versions, twice each.
-SCORES_PER_SHELL_PER_DAY = 4
+# Default for `serve --scores-per-day`: an exam day scores each exam drama for two skill versions, twice each.
+SCORES_PER_DAY_DEFAULT = 4
 STALE_SECONDS = 600
 POLL_SECONDS = 2.0
 ID_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z_-]{0,79}$")
@@ -826,8 +826,9 @@ def load_quota(state_fd, today):
     return {k: v for k, v in data["shells"].items() if isinstance(k, str) and type(v) is int}
 
 
-def serve_one(req_fd, name, used):
-    """Answer one request file; returns the result, which holds numbers and reasons but no text of either side."""
+def serve_one(req_fd, name, used, scores_per_day):
+    """Answer one request file, scoring at most `scores_per_day` times per original per day; returns the result, which holds
+    numbers and reasons but no text of either side."""
     stem = name[:-5]
     rid = stem if ID_RE.match(stem) else "bad-" + hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()[:16]
     out = dict(id=rid)
@@ -840,8 +841,8 @@ def serve_one(req_fd, name, used):
             raise InputError("请求里的 id 和文件名不一致")
         f = fields(req)
         out.update(shell=f["shell"], folder=f["folder"], source=f["source"], by=f["by"], requested_at=f["requested_at"], uid=f["uid"])
-        if used.get(f["shell"], 0) >= SCORES_PER_SHELL_PER_DAY:
-            raise InputError("剧壳-%s 今天已经打过 %d 次分，明天再来（不能照着考题分数反复改）" % (f["shell"], SCORES_PER_SHELL_PER_DAY))
+        if used.get(f["shell"], 0) >= scores_per_day:
+            raise InputError("剧壳-%s 今天已经打过 %d 次分，明天再来（不能照着考题分数反复改）" % (f["shell"], scores_per_day))
         try:
             ref_fd = open_tree(SHELL_ROOT, "剧壳-" + f["shell"])
         except FileNotFoundError:
@@ -883,8 +884,9 @@ def remove_request(req_fd, name, rid):
         log("REQUEST NOT REMOVED", rid, type(e).__name__)
 
 
-def serve(limit=None):
-    """Answer at most `limit` request files, oldest name first; stale non-request files older than 10 minutes are removed."""
+def serve(scores_per_day, limit=None):
+    """Answer at most `limit` request files, oldest name first, scoring each original at most `scores_per_day` times per UTC day;
+    stale non-request files older than 10 minutes are removed."""
     limit = SERVE_MAX_REQUESTS if limit is None else limit
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     results = []
@@ -908,7 +910,7 @@ def serve(limit=None):
                     del e
             used = load_quota(state, today)
             for n in [n for n in names if n.endswith(".json") and not n.startswith(".")][:limit]:
-                res = serve_one(req_fd, n, used)
+                res = serve_one(req_fd, n, used, scores_per_day)
                 try:
                     write_at(done_fd, res["id"] + ".json", (json.dumps(res, ensure_ascii=False, indent=1) + "\n").encode(), 0o644)
                     if res.get("status") == "scored":
@@ -930,6 +932,17 @@ def serve(limit=None):
 
 
 # ---------------------------------------------------------------------------
+
+
+def positive_int(text):
+    """argparse type for a whole number of at least 1; anything else stops with a usage error."""
+    try:
+        n = int(text)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise argparse.ArgumentTypeError("要一个不小于 1 的整数：%r" % text)
+    return n
 
 
 def main(argv=None):
@@ -957,7 +970,8 @@ def main(argv=None):
     p.add_argument("--wait", type=float, default=0)
     p = sub.add_parser("status")
     p.add_argument("id")
-    sub.add_parser("serve")
+    p = sub.add_parser("serve")
+    p.add_argument("--scores-per-day", type=positive_int, default=SCORES_PER_DAY_DEFAULT)
     a = ap.parse_args(argv)
     try:
         if a.cmd in ("score", "diff"):
@@ -997,7 +1011,7 @@ def main(argv=None):
             return status(a.id)
         if os.geteuid() != 0:
             raise InputError("serve 只能由 root 运行")
-        serve()
+        serve(a.scores_per_day)
         return 0
     except (InputError, OSError) as e:
         print("停：%s" % e, file=sys.stderr)
