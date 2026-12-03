@@ -79,11 +79,50 @@
  renderer.on('clickStage',()=>select(null));
  renderer.on('enterNode',()=>{box.style.cursor='pointer';});
  renderer.on('leaveNode',()=>{box.style.cursor='';});
- // Search: matching nodes are lit while typing; Enter opens the first match.
- const search=document.querySelector('[data-graph-search]');
+ // Search: matching nodes are lit while typing; a list under the box takes arrow keys and Enter, so the graph is usable
+ // without a pointer (nodes are drawn on a canvas and cannot take focus).
+ const search=document.querySelector('[data-graph-search]'),suggest=document.querySelector('[data-graph-suggest]');
+ let picked=-1,suggestionIds=[];
+ const matchesOf=query=>{const out=[];graph.forEachNode((id,attrs)=>{if(out.length<8&&!hidden.has(attrs.kind)&&String(attrs.label).includes(query))out.push([id,attrs]);});return out;};
+ const closeSuggest=()=>{
+  if(!suggest||!search)return;
+  suggest.hidden=true;suggest.replaceChildren();search.setAttribute('aria-expanded','false');search.removeAttribute('aria-activedescendant');picked=-1;suggestionIds=[];
+ };
+ const pickAt=index=>{
+  const buttons=[...(suggest?.querySelectorAll('button')??[])];
+  buttons.forEach((button,at)=>button.setAttribute('aria-selected',String(at===index)));
+  picked=buttons[index]?index:-1;
+  if(picked>=0)search?.setAttribute('aria-activedescendant',buttons[picked].id);else search?.removeAttribute('aria-activedescendant');
+ };
+ const showSuggest=()=>{
+  const query=search?.value.trim()??'';
+  if(!suggest||!search||!query){closeSuggest();return;}
+  const found=matchesOf(query);
+  suggestionIds=found.map(([id])=>id);
+  suggest.replaceChildren(...found.map(([id,attrs],index)=>{
+   const item=document.createElement('li'),button=document.createElement('button');
+   button.type='button';button.id='graph-suggest-'+index;button.setAttribute('role','option');button.setAttribute('aria-selected','false');
+   const mark=document.createElement('i');mark.style.background=attrs.late?colors.late:colors[attrs.kind]??colors.person;
+   const name=document.createElement('span');name.textContent=attrs.label;
+   const kind=document.createElement('span');kind.className='k';kind.textContent=kindLabel(attrs.kind);
+   button.append(mark,name,kind);
+   button.addEventListener('mousedown',event=>{event.preventDefault();select(id,{move:true});closeSuggest();});
+   item.append(button);return item;
+  }));
+  suggest.hidden=!found.length;
+  search.setAttribute('aria-expanded',String(found.length>0));
+  pickAt(found.length?0:-1);
+ };
  search?.addEventListener('input',()=>{state.query=search.value.trim();renderer.refresh();});
+ search?.addEventListener('input',showSuggest);
+ search?.addEventListener('blur',()=>setTimeout(closeSuggest,120));
  search?.addEventListener('keydown',event=>{
+  const buttons=[...(suggest?.querySelectorAll('button')??[])];
+  if(event.key==='Escape'){closeSuggest();return;}
+  if(event.key==='ArrowDown'&&buttons.length){event.preventDefault();pickAt((picked+1)%buttons.length);return;}
+  if(event.key==='ArrowUp'&&buttons.length){event.preventDefault();pickAt((picked-1+buttons.length)%buttons.length);return;}
   if(event.key!=='Enter')return;event.preventDefault();
+  if(buttons.length){const id=suggestionIds[picked>=0?picked:0];if(id)select(id,{move:true});closeSuggest();return;}
   const query=search.value.trim();if(!query)return;
   const found=graph.findNode((id,attrs)=>!hidden.has(attrs.kind)&&String(attrs.label).includes(query));
   if(found)select(found,{move:true});
