@@ -59,14 +59,21 @@ node apps/desktop/scripts/publish-muse-android.mjs --restore-feed .artifacts/mob
 
 ## 跟上游 DS Bot 同步
 
-[MUSE_SOURCE.json](MUSE_SOURCE.json) 记着导入的上游版本（`version`、`revision`）和把上游文件原样放进仓库的那次提交（`stagedCommit`）。`git diff <stagedCommit> -- third_party/muse-android/mobile` 列出 Muse 改过的全部地方，代码里 Muse 改的地方用 `Muse:` 注释标出。`ds-bot/` 下的文件不要手改，它们由 [scripts/sync-ds-bot.mjs](scripts/sync-ds-bot.mjs) 从 `third_party/plugins/ds-bot` 复制。
+[MUSE_SOURCE.json](MUSE_SOURCE.json) 记着导入的上游版本（`version`、`revision`）。把上游文件原样放进仓库的那次提交，标题固定是 `chore(muse-android): stage the upstream DS Bot phone app at <version> (<revision 前 10 位>)`。在仓库根目录用下面的命令按标题找到它，从它开始的 diff 列出 Muse 改过的全部地方：
+
+```sh
+staged=$(git log --format=%H -1 --fixed-strings --grep="stage the upstream DS Bot phone app at $(node -p 'require("./third_party/muse-android/MUSE_SOURCE.json").version') (")
+git diff "$staged" -- third_party/muse-android/mobile
+```
+
+代码里 Muse 改的地方用 `Muse:` 注释标出。`ds-bot/` 下的文件不要手改，它们由 [scripts/sync-ds-bot.mjs](scripts/sync-ds-bot.mjs) 从 `third_party/plugins/ds-bot` 复制。
 
 同步一个新的上游版本：
 
-1. 新开一个分支，把 Muse 的改动存成补丁：`git diff <旧 stagedCommit> HEAD -- third_party/muse-android/mobile third_party/muse-android/link > muse-android.patch`。
-2. 用上游新版本的 `mobile/`、`link/src`、`ds-bot/src/client/avatar` 原样替换仓库里的这几处，单独提交一次。这次提交就是新的 `stagedCommit`。
+1. 新开一个分支，用上面的命令得到 `$staged`，把 Muse 的改动存成补丁：`git diff "$staged" HEAD -- third_party/muse-android/mobile third_party/muse-android/link > muse-android.patch`。
+2. 用上游新版本的 `mobile/`、`link/src`、`ds-bot/src/client/avatar` 原样替换仓库里的这几处，单独提交一次，标题照上面的格式写新版本号和新 revision 的前 10 位，以后靠这个标题找到这次提交。
 3. `git apply -3 muse-android.patch` 把 Muse 的改动放回去，逐个解决冲突。
-4. 运行 `node third_party/muse-android/scripts/sync-ds-bot.mjs`，更新 `MUSE_SOURCE.json` 的 `version`、`revision`、`stagedCommit`。
+4. 运行 `node third_party/muse-android/scripts/sync-ds-bot.mjs`，更新 `MUSE_SOURCE.json` 的 `version`、`revision`。
 5. 跑类型检查、测试，构建一个测试包在手机上试过，再按上面的步骤发版。
 
 同步时要保留这些 Muse 自己的改动：
