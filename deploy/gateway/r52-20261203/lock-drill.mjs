@@ -1,9 +1,10 @@
 /**
  * Concurrent ledger writes on a copy of the live ledger, for `r52.py stage-check` and for comparing gateway releases. The
  * gateway role opens the copy the way the gateway does (`{migrate:true}`) and holds and settles chat charges as fast as it
- * can; a second process opens the copy the way the registration-credit worker does (the module's default open) and, in `lock`
- * mode, also holds the write lock 250 ms at a time. Afterwards the gateway role times one department re-stamp of every
- * account, labelled from each account's newest charge before `cut`. Prints one JSON line. Writes only the copy.
+ * can; a second process scans the copy the way the registration-credit worker does (the module's default open, one idempotent
+ * company grant through `transfer`, close) and, in `lock` mode, also holds the write lock 250 ms at a time. Afterwards the
+ * gateway role times one department re-stamp of every account, labelled from each account's newest charge before `cut`, when the
+ * module has `restamp`. Prints one JSON line. Writes only the copy.
  * usage: node lock-drill.mjs <credit-store.mjs> <ledger copy> <seconds> <worker|lock> [cut epoch ms]
  */
 import {fork} from 'node:child_process';
@@ -18,9 +19,13 @@ const until=Date.now()+Number(seconds)*1000,sleep=ms=>new Promise(resolve=>setTi
 const tally=(errors,error)=>{const name=[error?.code,error?.errcode,error?.errstr??error?.message].filter(value=>value!==undefined).join(' ').slice(0,120);errors[name]=(errors[name]??0)+1;};
 
 if(role==='holder'){
- let opens=0,locks=0;const errors={},db=new DatabaseSync(ledger);db.exec('PRAGMA busy_timeout=5000');
+ let scans=0,locks=0;const errors={},db=new DatabaseSync(ledger);db.exec('PRAGMA busy_timeout=5000');
  while(Date.now()<until){
-  try{(await openCreditStore(ledger)).close();opens++;}catch(error){tally(errors,error);}
+  try{
+   const store=await openCreditStore(ledger);
+   try{store.transfer({requestKey:`registration-drill:${process.pid}`,legs:[{from:'company',to:'p:lock-drill',micros:10_000}],actor:'system',via:'system',reason:'lock-drill'});scans++;}
+   finally{store.close();}
+  }catch(error){tally(errors,error);}
   if(mode==='lock'){
    let open=false;
    try{db.exec('BEGIN IMMEDIATE');open=true;db.exec('UPDATE charges SET basis=basis WHERE basis IS NULL');const end=Date.now()+250;while(Date.now()<end);db.exec('COMMIT');open=false;locks++;}
@@ -28,7 +33,7 @@ if(role==='holder'){
   }
   await sleep(200);
  }
- db.close();process.send({opens,locks,errors});
+ db.close();process.send({scans,locks,errors});
 }else{
  let started=Date.now();
  const store=await openCreditStore(ledger,{migrate:true});

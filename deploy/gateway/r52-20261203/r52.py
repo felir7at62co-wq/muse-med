@@ -16,15 +16,17 @@ Root, on the server, except `local-trial`. Modes:
   check          read-only: live unit, r52 release, models-1201, the ledger mode file, drop-ins
   mode [record|enforce|off]   read or set the ledger mode file (no restart; the gateway rereads it within 30 s)
   stage          start muse-r52-staging.service (127.0.0.1:19415, model relay 19416) from the r52b release with its own empty state,
-                 key, ledger folder (mode enforce), a synthetic model directory and two probe accounts; the live registration-credit
-                 worker's own code against it as muse-r52-staging-registration-credit.service (scan every second); then COMMIT's
+                 key, ledger folder (mode enforce), a synthetic model directory, two probe accounts and one Feishu sign-up that
+                 the live registration activity counts; the live registration-credit worker's scan against its files as
+                 muse-r52-staging-registration-credit.service (registration-drill.mjs, every second); then COMMIT's
                  console as muse-r52-console-staging.service (127.0.0.1:29620) with its own folders under
                  /var/lib/muse-console-staging-r52, reaching only the staging gateway (the probe administrator is its owner)
   stage-check    probe staging: r51's checks, the member's video project list, a company grant to the member that the ledger's own
                  answers report alike, the staging worker's scans, the console (its health, which pages answer whom, where the
                  member's grant shows), and lock-drill.mjs on a copy of the live ledger (about 640,000 charges): a second process
-                 opens it like the worker and holds the write lock 250 ms at a time while the gateway's connection holds and
-                 settles; every hold and settle must succeed. The copy is deleted afterwards.
+                 scans it like the worker (opens it without migrating, calls transfer, closes) and holds the write lock 250 ms at
+                 a time while the gateway's connection holds and settles; every hold, settle and scan must succeed. The copy is
+                 deleted afterwards.
   stage-stop     stop the staging units and delete their folders
   console-refresh <commit> <tar>   replace the staging console's app with git archive of <commit>, keeping its state, and restart it
   reset-probe <admin|member>       give one staging probe account a fresh password kept in staging-passwords.json and restart
@@ -36,7 +38,7 @@ Root, on the server, except `local-trial`. Modes:
   undo [--dry-run]  remove the ledger's one-time marks and label it 1, label the video project file 2, remove the r52b drop-in and
                  restart once onto r51 (same ledger rows and settings). The ledger's quick undo needs no restart: `mode record` or
                  `mode off`; the gateway rereads the mode file within 30 s.
-  lock-drill     stage-check's lock drill alone (prints its JSON line)
+  lock-drill [r51]   stage-check's lock drill alone (prints its JSON line); with r51, r51's credit-store.mjs on the same copy
   local-trial <muse-accounts dir> <node>   any machine: run that gateway on a free port in a temporary folder and probe it
 r52 opens the ledger at user_version 1 and moves it to 2, which only adds the meta and corrections tables; r51 refuses to start on a
 ledger above 1, and r52 refuses a ledger labelled 1 that already has those tables. So every way back to r51 sets user_version=1
@@ -64,6 +66,7 @@ LEDGER_MARKS = ('dept_rule', 'basis_backfill')                     # one-time pa
 LEDGER_BACKUPS = Path('/var/backups/muse-credit')                  # activate's copies, one folder per activation
 VIDEO = Path('/var/lib/muse/accounts/video-projects/video-projects.sqlite')
 WORKER_UNIT, WORKER_CONFIG = 'muse-registration-credit-week-20261203.service', Path('/etc/muse/registration-credit-week-20261203.json')
+R52_UNDONE = '2026-12-04T00:56:13+08:00'                           # r52's undo; charges written after it carry r51's department labels
 START_MODE = 'enforce'                                             # staging's own ledger only (enforce, so a video submit without credit answers 402); live keeps its mode file
 MODELS = Path('/var/lib/muse/accounts/jubian-switch-20261120/models-1201')   # make-models-1201.py write
 JUBIAN = ['deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash', 'deepseek-v4-flash', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen']
@@ -215,7 +218,7 @@ def request(port, method, path, *, cookie=None, form=None, timeout=10):
 def login_status(port): return request(port, 'GET', '/login', timeout=3)[0]
 
 
-def probe(port, sub, passwords, log_text):
+def probe(port, sub, passwords, log_text, expected_accounts=2):
     """The r45 checks (r44's, which must keep passing) against a gateway on 127.0.0.1:port started from `sub` with two probe accounts. Returns {step: bool}."""
     steps, notes = {}, {}
     st, _, body = request(port, 'GET', '/login'); page = body.decode('utf-8', 'replace')
@@ -250,7 +253,7 @@ def probe(port, sub, passwords, log_text):
     except ValueError:
         accounts = None
     items = accounts.get('items') if isinstance(accounts, dict) else None
-    steps['account-list-unchanged'] = st == 200 and isinstance(items, list) and len(items) == 2 and all(
+    steps['account-list-unchanged'] = st == 200 and isinstance(items, list) and len(items) == expected_accounts and all(
         any(isinstance(row, dict) and row.get('username') == 'probe' + who for row in items)
         for who in ('admin', 'member')
     )
@@ -291,19 +294,22 @@ def stage_env(state, key, port):
             'MUSE_RETIRED_MODEL_IDS': ','.join(RETIRED)}
 
 
+# With a Feishu application id, also one Feishu sign-up through the store's new-identity branch, which the registration activity
+# for that application counts while it runs.
 ACCOUNTS_JS = "const {openStore}=await import(process.argv[1]);const s=await openStore(process.argv[2]);" \
               "const a=await s.create('probeadmin',process.env.P_ADMIN,{admin:true}),m=await s.create('probemember',process.env.P_MEMBER);" \
-              "console.log(JSON.stringify({admin:a.id,member:m.id}));"
+              "const f=process.argv[3]?await s.resolveFeishuIdentity({appId:process.argv[3],openId:'ou_r52b_staging_signup',name:'r52b staging sign-up'}):null;" \
+              "console.log(JSON.stringify({admin:a.id,member:m.id,...f?{signup:f.id}:{}}));"
 
 
-def make_state(state, node, sub, user=None):
+def make_state(state, node, sub, user=None, feishu_app=None):
     state.mkdir(mode=0o700, parents=True); (state / 'connectors').mkdir(mode=0o700)
     key = state / 'connector.key'; key.write_bytes(secrets.token_bytes(32)); key.chmod(0o600)
     passwords = {'admin': secrets.token_hex(16), 'member': secrets.token_hex(16)}
     if user:
         for p in [state, state / 'connectors', key]: shutil.chown(p, user, user)
     run = (['setpriv', f'--reuid={user}', f'--regid={user}', '--init-groups'] if user else []) + \
-          [node, '--input-type=module', '-e', ACCOUNTS_JS, f'{sub}/store.mjs', f'{state}/accounts.json']
+          [node, '--input-type=module', '-e', ACCOUNTS_JS, f'{sub}/store.mjs', f'{state}/accounts.json', *([feishu_app] if feishu_app else [])]
     out = subprocess.run(run, check=True, capture_output=True, text=True, env={'PATH': '/usr/bin:/bin', 'P_ADMIN': passwords['admin'], 'P_MEMBER': passwords['member']}, cwd=sub).stdout
     return key, passwords, json.loads(out.strip().splitlines()[-1])
 
@@ -425,8 +431,9 @@ def stage():
     P = [p for p in problems_live() if 'drop-in' not in p]
     if not CONSOLE_TAR.is_file(): P.append(f'{CONSOLE_TAR} is missing')
     if P: sys.exit('STOP: ' + '; '.join(P))
+    if not WORKER_CONFIG.is_file(): sys.exit(f'STOP: {WORKER_CONFIG} is missing')
     STAGE_RECORD.unlink(missing_ok=True)
-    key, passwords, ids = make_state(S, NODE, NEW_SUB, user='muse-gateway')
+    key, passwords, ids = make_state(S, NODE, NEW_SUB, user='muse-gateway', feishu_app=json.loads(WORKER_CONFIG.read_text())['activity']['appId'])
     ledger = S / 'credit'; ledger.mkdir(mode=0o700); shutil.chown(ledger, 'muse-gateway', 'muse-gateway')
     m = ledger / 'mode.json'; m.write_text(json.dumps({'mode': START_MODE}) + '\n'); m.chmod(0o600); shutil.chown(m, 'muse-gateway', 'muse-gateway')
     both = ['text', 'image']
@@ -459,16 +466,22 @@ def stage():
 
 
 def start_worker():
-    """The live registration-credit worker's own code against the staging gateway: its config with the staging unit, a status
-    file under S and one scan a second, run like the live unit (gateway user, no network, writes only under S)."""
+    """registration-drill.mjs (beside this file): the live registration-credit worker's scan, from its release, against the
+    staging gateway's account file and ledger once a second, run like the live unit (gateway user, no network, writes only
+    under S). The live worker finds its gateway's files through the gateway's environment, which must also name a Feishu login
+    file; the staging gateway has none, so the drill names the staging files and checks store.mjs against the worker's trusted
+    digests itself. The staging Feishu sign-up qualifies, so every scan calls the ledger's transfer (one grant, then repeats)."""
     m = re.search(r'(/opt/muse/platform/releases/[^ ;]+/registration-credit-worker\.mjs)', show('ExecStart', WORKER_UNIT))
-    if not m or not WORKER_CONFIG.is_file(): sys.exit(f"STOP: {WORKER_UNIT}'s worker script or {WORKER_CONFIG} is missing")
+    if not m: sys.exit(f"STOP: {WORKER_UNIT}'s worker script is missing")
     folder = S / 'registration-credit'; folder.mkdir(mode=0o700); shutil.chown(folder, 'muse-gateway', 'muse-gateway')
     config = {**json.loads(WORKER_CONFIG.read_text()), 'gatewayUnit': SUNIT, 'statusFile': str(folder / 'status.json'), 'reconcileMs': 1000}
     conf = folder / 'config.json'; conf.write_text(json.dumps(config)); conf.chmod(0o600); shutil.chown(conf, 'muse-gateway', 'muse-gateway')
+    script = folder / 'registration-drill.mjs'; shutil.copyfile(Path(__file__).with_name('registration-drill.mjs'), script)
+    script.chmod(0o600); shutil.chown(script, 'muse-gateway', 'muse-gateway')
     props = ['User=muse-gateway', 'Group=muse-gateway', 'ProtectSystem=strict', f'ReadWritePaths={S}', 'ProtectHome=yes', 'PrivateTmp=yes',
              'NoNewPrivileges=yes', 'RestrictAddressFamilies=AF_UNIX', 'MemoryMax=256M', 'UMask=0077']
-    subprocess.run(['systemd-run', '--quiet', '--unit', WUNIT, '--collect', *[f'-p{p}' for p in props], NODE, m.group(1), '--config', str(conf)], check=True)
+    subprocess.run(['systemd-run', '--quiet', '--unit', WUNIT, '--collect', *[f'-p{p}' for p in props], NODE, '--no-warnings', str(script),
+                    m.group(1), str(conf), NEW_SUB, f'{S}/accounts.json', f'{S}/credit/credit.sqlite', show('MainPID', SUNIT)], check=True)
 
 
 def worker_scans():
@@ -476,18 +489,24 @@ def worker_scans():
     if not active(WUNIT): return [], ['the staging worker is not running']
     pid, scans, problems = show('MainPID', SUNIT), [], []
     for line in journal(WUNIT, show('ActiveEnterTimestamp', WUNIT)).splitlines():
-        if line.startswith('{'):
-            try: scan = json.loads(line)
+        m = re.match(r'\[registration-credit\] (\{.*\})$', line)
+        if m:
+            try: scan = json.loads(m.group(1))
             except ValueError: problems.append(clean(line, 160)); continue
             if str(scan.get('gatewayPid')) == pid: scans.append(scan)
         elif re.search(r'error|fail|reject|refus|untrusted|throw', line, re.I): problems.append(clean(line, 160))
     return scans, problems
 
 
-def lock_drill(seconds=20):
-    """lock-drill.mjs (beside this file) with the r52b release's credit-store.mjs on a VACUUM INTO copy of the live ledger in a
-    private folder under /var/tmp, labelled 2 when the live ledger is r51's 1 with r52's tables; the copy is deleted afterwards.
-    Returns the drill's JSON line, or {'error': ...}."""
+def lock_drill(seconds=20, release='r52b'):
+    """lock-drill.mjs (beside this file) with r52b's credit-store.mjs, or r51's for comparison, on a VACUUM INTO copy of the live
+    ledger in a private folder under /var/tmp, labelled 2 for r52b when the live ledger is r51's 1 with r52's tables; the copy is
+    deleted afterwards. r52b's re-stamp labels each account from its newest charge before R52_UNDONE, as r52 left it, so it
+    rewrites what r51 labelled since. Returns the drill's JSON line with the release, or {'error': ...}."""
+    from datetime import datetime
+    if release not in ('r52b', 'r51'): return {'error': 'release is r52b or r51'}
+    if release == 'r51' and ledger_state()[0] != 1: return {'error': 'r51 opens only a ledger labelled 1'}
+    store, cut = f'{NEW_SUB if release == "r52b" else LIVE_SUB}/credit-store.mjs', int(datetime.fromisoformat(R52_UNDONE).timestamp() * 1000)
     folder = Path(tempfile.mkdtemp(prefix='r52b-lock-drill-', dir='/var/tmp'))
     as_gateway = ['setpriv', '--reuid=muse-gateway', '--regid=muse-gateway', '--init-groups']
     try:
@@ -495,10 +514,11 @@ def lock_drill(seconds=20):
         script = folder / 'lock-drill.mjs'; shutil.copyfile(Path(__file__).with_name('lock-drill.mjs'), script); shutil.chown(script, 'muse-gateway', 'muse-gateway')
         copy = folder / 'credit.sqlite'
         if ledger_sql(f"VACUUM INTO '{copy}';", timeout=900) is None: return {'error': 'the ledger copy failed'}
-        if ledger_state() == (1, True): subprocess.run([*as_gateway, 'sqlite3', str(copy), 'PRAGMA user_version=2;'], check=True, capture_output=True, timeout=60)
-        r = subprocess.run([*as_gateway, NODE, '--no-warnings', str(script), f'{NEW_SUB}/credit-store.mjs', str(copy), str(seconds), 'lock'],
+        if release == 'r52b' and ledger_state() == (1, True):
+            subprocess.run([*as_gateway, 'sqlite3', str(copy), 'PRAGMA user_version=2;'], check=True, capture_output=True, timeout=60)
+        r = subprocess.run([*as_gateway, NODE, '--no-warnings', str(script), store, str(copy), str(seconds), 'lock', str(cut)],
                            capture_output=True, text=True, timeout=seconds + 600)
-        try: return json.loads(r.stdout.strip().splitlines()[-1])
+        try: return {'release': release, **json.loads(r.stdout.strip().splitlines()[-1])}
         except (ValueError, IndexError): return {'error': clean(r.stderr or r.stdout or 'no output', 200)}
     finally: shutil.rmtree(folder, ignore_errors=True)
 
@@ -577,7 +597,7 @@ def stage_check():
     STAGE_RECORD.unlink(missing_ok=True)
     saved = json.loads((OPS / 'staging-passwords.json').read_text()); passwords, ids = saved, saved['ids']
     since = show('ActiveEnterTimestamp', SUNIT)
-    steps, notes = probe(SPORT, NEW_SUB, passwords, journal(SUNIT, since))
+    steps, notes = probe(SPORT, NEW_SUB, passwords, journal(SUNIT, since), expected_accounts=len(ids))
     steps['live-untouched'] = cwd(show('MainPID')) == LIVE_SUB
     cookies = {}
     for who in ('admin', 'member'):
@@ -628,15 +648,22 @@ def stage_check():
     steps['one-number'] = isinstance(left_me, (int, float)) and isinstance(row, dict) and row.get('left_fen') == left_me and left_me >= GRANT_FEN
     # The console: up, and which pages answer whom; where the member's ¥100.00 shows is recorded, not required.
     steps['console-up'] = active(CUNIT) and request(CPORT, 'GET', CONSOLE + '/healthz', timeout=5)[0] == 200
-    # The live worker's code scanned the staging gateway every second while the checks above wrote to its ledger.
-    scans, problems = worker_scans()
-    steps['registration-worker'] = len(scans) >= 10 and not problems
-    notes['registrationWorker'] = {'scans': len(scans), 'problems': problems[:3],
-                                   'last': {k: scans[-1].get(k) for k in ('eligible', 'newlyGranted', 'alreadyGranted')} if scans else None}
     drill = lock_drill()
-    steps['lock-drill'] = drill.get('failures') == 0 and drill.get('ops', 0) >= 1000 and (drill.get('holder') or {}).get('locks', 0) >= 20 \
-        and not (drill.get('holder') or {}).get('errors')
+    holder = drill.get('holder') or {}
+    steps['lock-drill'] = drill.get('failures') == 0 and drill.get('ops', 0) >= 1000 and holder.get('locks', 0) >= 20 \
+        and holder.get('scans', 0) >= 20 and not holder.get('errors')
     notes['lockDrill'] = drill
+    # The live worker's scan ran against the staging gateway every second while the checks above wrote to its ledger: it granted
+    # the staging Feishu sign-up once and found that grant on every later scan. It may have started seconds before this check.
+    end = time.monotonic() + 30
+    while True:
+        scans, problems = worker_scans()
+        if len(scans) >= 10 or problems or time.monotonic() > end: break
+        time.sleep(2)
+    steps['registration-worker'] = len(scans) >= 10 and not problems and sum(s.get('newlyGranted', 0) for s in scans) == 1 \
+        and all(s.get('eligible') == 1 and s.get('newlyGranted', 0) + s.get('alreadyGranted', 0) == 1 for s in scans)
+    notes['registrationWorker'] = {'scans': len(scans), 'problems': problems[:3], 'granted': sum(s.get('newlyGranted', 0) for s in scans),
+                                   'last': {k: scans[-1].get(k) for k in ('eligible', 'newlyGranted', 'alreadyGranted')} if scans else None}
     notes['export'] = export_once()
     amount = '¥%s' % format(GRANT_FEN / 100, ',.2f')
     pages = {}
@@ -910,7 +937,7 @@ def main():
     if mode == 'local-trial': return local_trial()
     modes = {'check': check, 'mode': set_mode, 'stage': stage, 'stage-check': stage_check, 'stage-stop': stage_stop, 'set-password': set_password,
              'console-refresh': console_refresh, 'reset-probe': reset_probe,
-             'lock-drill': lambda: print(json.dumps(lock_drill())), 'activate': activate, 'after': after, 'undo': undo}
+             'lock-drill': lambda: print(json.dumps(lock_drill(release=sys.argv[2] if len(sys.argv) > 2 else 'r52b'))), 'activate': activate, 'after': after, 'undo': undo}
     if mode not in modes: sys.exit(__doc__)
     if os.geteuid() != 0: sys.exit('STOP: run as root')
     modes[mode]()
