@@ -1,10 +1,12 @@
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { removeConfirmedDraft } from '../src/jianying-draft-removal.ts'
+import { publishWorkspacePath } from '../src/workspace-owner-lease.ts'
 
 vi.mock('node:fs/promises', { spy: true })
+vi.mock('../src/workspace-owner-lease.ts', { spy: true })
 
 const content = JSON.stringify({ id: 'original-draft', tracks: [], materials: {} })
 const metadata = JSON.stringify({ draft_id: 'original-draft', draft_name: '第一集' })
@@ -212,25 +214,30 @@ it('preserves a draft if its editor library is unregistered while confirmation i
   await expectOriginalDraft(draft)
 })
 
-it('reports the recovery path if the editor changes the moved draft before readback', async () => {
+it.each(['changed', 'unreadable'] as const)('retains both paths for review when moved draft evidence is %s', async (fault) => {
   const { library, draft, controller } = await fixture()
-  const filesystem = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  const actual = await vi.importActual<typeof import('../src/workspace-owner-lease.ts')>('../src/workspace-owner-lease.ts')
   const edit = 'changed after the move'
-  vi.mocked(rename).mockImplementationOnce(async (source, destination) => {
-    await filesystem.rename(source, destination)
-    await writeFile(join(String(destination), 'draft_content.json'), edit)
+  vi.mocked(publishWorkspacePath).mockImplementationOnce(async (source, destination, replace) => {
+    await actual.publishWorkspacePath(source, destination, replace)
+    await writeDraft(source)
+    await writeFile(join(source, 'draft_content.json'), 'a new draft at the original location')
+    if (fault === 'changed') await writeFile(join(destination, 'draft_content.json'), edit)
+    else vi.mocked(lstat).mockRejectedValueOnce(new Error('Recovery path readback is unavailable'))
   })
 
   const result = await removeConfirmedDraft([library], draft, async () => true, controller.signal)
-  expect(result).toMatchObject({ status: 'removed', draft_path: draft, verified: false })
-  if (result.status !== 'removed') throw new Error('Expected recovery details for the moved directory')
-  await expect(lstat(draft)).rejects.toMatchObject({ code: 'ENOENT' })
-  expect(await readFile(join(result.recovery_path, 'draft_content.json'), 'utf8')).toBe(edit)
+  expect(result).toMatchObject({ status: 'recovery_required', draft_path: draft, verified: false })
+  if (result.status !== 'recovery_required') throw new Error('Expected both paths for recovery')
+  expect(result.message).toContain('请勿自动重试、移回、删除或覆盖')
+  expect(await readFile(join(draft, 'draft_content.json'), 'utf8')).toBe('a new draft at the original location')
+  expect(await readFile(join(result.recovery_path, 'draft_content.json'), 'utf8')).toBe(fault === 'changed' ? edit : content)
+  expect(await readFile(join(result.recovery_path, 'media', 'audio.bin'))).toEqual(audio)
 })
 
 it('preserves the draft and releases the empty recovery folder when the system refuses to move it', async () => {
   const { root, library, draft, controller } = await fixture()
-  vi.mocked(rename).mockRejectedValueOnce(Object.assign(new Error('Draft open'), { code: 'EPERM' }))
+  vi.mocked(publishWorkspacePath).mockRejectedValueOnce(Object.assign(new Error('Draft open'), { code: 'EPERM' }))
 
   await expect(removeConfirmedDraft([library], draft, async () => true, controller.signal))
     .resolves.toEqual({ status: 'preserved', draft_path: draft })
@@ -240,16 +247,19 @@ it('preserves the draft and releases the empty recovery folder when the system r
 
 it('keeps files added to the recovery folder if the system refuses the move', async () => {
   const { root, library, draft, controller } = await fixture()
-  vi.mocked(rename).mockImplementationOnce(async (_source, destination) => {
-    await writeFile(join(dirname(String(destination)), 'note.txt'), 'keep')
-    throw Object.assign(new Error('Draft open'), { code: 'EPERM' })
+  const actual = await vi.importActual<typeof import('../src/workspace-owner-lease.ts')>('../src/workspace-owner-lease.ts')
+  vi.mocked(publishWorkspacePath).mockImplementationOnce(async (source, destination, replace) => {
+    expect(replace).toBe(false)
+    await mkdir(destination)
+    await writeFile(join(destination, 'note.txt'), 'keep')
+    await actual.publishWorkspacePath(source, destination, replace)
   })
 
   await expect(removeConfirmedDraft([library], draft, async () => true, controller.signal))
     .resolves.toEqual({ status: 'preserved', draft_path: draft })
   const [recovery] = (await readdir(root)).filter(name => name.startsWith('.muse-removed-draft-'))
   if (recovery === undefined) throw new Error('Expected the recovery folder to retain the added file')
-  expect(await readFile(join(root, recovery, 'note.txt'), 'utf8')).toBe('keep')
+  expect(await readFile(join(root, recovery, '第一集', 'note.txt'), 'utf8')).toBe('keep')
   await expectOriginalDraft(draft)
 })
 

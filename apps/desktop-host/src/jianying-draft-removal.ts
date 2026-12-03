@@ -1,7 +1,8 @@
 /** Retire a confirmed Jianying draft while keeping a recoverable directory. */
 import type { BigIntStats } from 'node:fs'
-import { lstat, mkdtemp, realpath, rename, rmdir } from 'node:fs/promises'
+import { lstat, mkdtemp, realpath, rmdir } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { publishWorkspacePath } from './workspace-owner-lease.ts'
 
 interface DraftEvidence {
   library: BigIntStats
@@ -23,7 +24,12 @@ export type JianyingDraftRemovalResult = {
   status: 'removed'
   draft_path: string
   recovery_path: string
-  verified?: false
+} | {
+  status: 'recovery_required'
+  draft_path: string
+  recovery_path: string
+  verified: false
+  message: string
 }
 
 function usableAbsolute(path: string): boolean {
@@ -147,7 +153,7 @@ export async function removeConfirmedDraft(libraries: LibraryRoots, draftPath: s
     if (destination === undefined || destination.dev !== before.directory.dev
       || !sameDraft(before, finalDraft) || !trustedDraftLocation(finalRoots, library, requested)) return preserved
     signal.throwIfAborted()
-    await rename(draft, recovery)
+    await publishWorkspacePath(draft, recovery, false)
     movedTo = recovery
   } catch {
     return preserved
@@ -160,5 +166,7 @@ export async function removeConfirmedDraft(libraries: LibraryRoots, draftPath: s
   // revision remains comparable, and both entries must keep their original identity.
   const verified = after !== undefined && sameEntry(before.directory, after.directory)
     && before.directory.mtimeNs === after.directory.mtimeNs && sameRevision(before.content, after.content)
-  return { status: 'removed', draft_path: draft, recovery_path: movedTo, ...verified ? {} : { verified: false } }
+  if (verified) return { status: 'removed', draft_path: draft, recovery_path: movedTo }
+  return { status: 'recovery_required', draft_path: draft, recovery_path: movedTo, verified: false,
+    message: '移动后未能核实草稿身份。请保留原位置与恢复位置的全部内容，由用户核对两处后决定如何恢复。请勿自动重试、移回、删除或覆盖。' }
 }

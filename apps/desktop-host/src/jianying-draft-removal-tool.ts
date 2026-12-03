@@ -27,10 +27,11 @@ export function registerDraftRemovalTool(ctx: Context): void {
     },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
-        status: { type: 'string', required: true, enum: ['preserved', 'removed'] },
+        status: { type: 'string', required: true, enum: ['preserved', 'removed', 'recovery_required'] },
         draft_path: { type: 'string', required: true },
         recovery_path: { type: 'string' },
-        verified: { type: 'boolean', description: 'When false, inspect the reported recovery directory before relying on its identity.' },
+        verified: { type: 'boolean', description: 'False when the moved draft needs human verification.' },
+        message: { type: 'string', description: 'Recovery instructions when both paths must be retained for human review.' },
       } },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },

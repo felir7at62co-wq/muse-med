@@ -117,6 +117,16 @@ it.each([
   expect(answer).toHaveBeenCalledOnce()
 })
 
+it('exposes a distinct recovery outcome and both paths to tool callers', async () => {
+  const f = await fixture()
+  expect(f.ctx.tools.get('jianying_draft_remove')?.output.schema).toMatchObject({
+    properties: {
+      status: { enum: ['preserved', 'removed', 'recovery_required'] },
+      draft_path: { type: 'string' }, recovery_path: { type: 'string' }, message: { type: 'string' },
+    },
+  })
+})
+
 it.each([
   ['refusal', { answers: [{ id: 'jianying-draft-removal', selected: ['保留草稿'] }] }],
   ['missing selection', { answers: [] }],
