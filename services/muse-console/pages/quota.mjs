@@ -93,10 +93,10 @@ ${field('csrf',csrf)}${field('at',query)}${confirming?field('ticket',ticket):fie
 
 /**
  * Default quota view, including search and one opened person or reviewed grant.
- * @param {object} options Shared shell data, filtered ledger data and optional dialog state.
+ * @param {object} options Shared shell data, filtered ledger data, disabled-account lookup and optional dialog state.
  * @returns {string} Page body.
  */
-export function quotaBody({base,csrf,data,query,range,notice,done,detail,grant,newId}){
+export function quotaBody({base,csrf,data,query,range,notice,done,detail,grant,newId,isDisabled=()=>false}){
  const href=(changes={})=>{
   const params=new URLSearchParams(query);
   for(const [key,value] of Object.entries(changes)){if(value)params.set(key,value);else params.delete(key);}
@@ -106,6 +106,7 @@ export function quotaBody({base,csrf,data,query,range,notice,done,detail,grant,n
  const filterKeys=['q','dept','group','status','sort'];
  const reset=filterKeys.some(key=>query.has(key))?href(Object.fromEntries(filterKeys.map(key=>[key,null]))):null;
  const ranges=seg(SPEND_RANGES.map(item=>({label:item.label,on:range===item.id,href:href({range:item.id,...detail?{who:detail.row.account}:{}})})),'时间');
+ const retiredLink=data.retiredCount?link(href({state:data.retired?null:'disabled',who:null,grant:null}),data.retired?'看正常账号':'已停用 '+data.retiredCount,'ghost sm'):'';
  const spent=accountId=>data.spent?data.spent.get(accountId)??0:null;
  const overview=filterQuotaPeople(data.rows??[],query);
  const metric=(key,label,value,extra='')=>`<a class="stat" href="${escape(href({status:key}))}"${status===key?' aria-current="true"':''}><span class="sl">${label}</span><span class="sv${key==='attention'?' warn':''}">${number(value)} <small class="sl">人</small></span>${extra?`<span class="sl">${extra}</span>`:''}</a>`;
@@ -122,7 +123,7 @@ ${metric('','在管人员',overview.total)}${metric('attention','需处理',over
 <div class="stat"><span class="sl">发放来源</span><span class="sv pool-name">${escape(pools.map(pool=>pool.label).join(' · ')||'—')}</span>${poolNote?`<span class="sl">${escape(poolNote)}</span>`:''}</div></section>
 ${data.catalog?'':note('额度服务尚未提供完整的人员名单，当前显示已建立的钱包。')}
 <form class="bar fl quota-filters" method="get" action="${escape(base+'/quota')}">
-${field('view','people')}${field('range',range)}
+${field('view','people')}${field('range',range)}${query.get('state')==='disabled'?field('state','disabled'):''}
 <label><span class="quota-sr">姓名或账号</span><input type="search" name="q" placeholder="搜索姓名或账号" value="${escape(query.get('q')??'')}" maxlength="100" autocomplete="off"></label>
 ${select('dept','部门',[['','全部部门'],...overview.departments],query.get('dept')??'')}
 ${select('group','组',[['','全部组'],...overview.groups],query.get('group')??'')}
@@ -136,8 +137,8 @@ ${rows?'':`<div class="quota-empty"><p>没有符合条件的人员</p>${reset?li
  const details=detail?dialog('人员详情',`<div class="quota-dialog-content"><div class="quota-inset">${account(detail.row)}<p class="note">${escape(place(detail.row))}</p></div>
 <dl class="quota-kv quota-inset">${kv('可用余额',money(detail.row.wallet?.left))}${kv('已花',money(spent(detail.row.account)))}${kv('冻结中',money(detail.row.wallet?.held))}${kv('收到',money(detail.row.wallet?.received))}${kv('发出',money(detail.row.wallet?.given))}${kv('近 7 天已花',money(detail.weekFen))}</dl>
 ${detail.row.source?`<div>${link(href({grant:detail.row.account}),'加额度','dark sm')}</div>`:''}
-${creditPanel({base,csrf,focus:detail,row:detail.row,newId:newId(),values:detail.values,at:new URLSearchParams({...Object.fromEntries(query),who:detail.row.account})})}</div>`,href({})+'#'+rowAnchor(detail.row.account),'quota-detail'):'';
- return `<section class="quota-page"><div class="head"><h1>额度管理</h1>${mode?`<div class="quota-mode note">${pill(mode[0],mode[1])}${escape(mode[2])}</div>`:''}<span class="sp"></span>${ranges}${link(href({view:'pools'}),'资金池')}</div>
+${creditPanel({base,csrf,focus:detail,row:detail.row,newId:newId(),values:detail.values,at:new URLSearchParams({...Object.fromEntries(query),who:detail.row.account}),isDisabled})}</div>`,href({})+'#'+rowAnchor(detail.row.account),'quota-detail'):'';
+ return `<section class="quota-page"><div class="head"><h1>额度管理</h1>${mode?`<div class="quota-mode note">${pill(mode[0],mode[1])}${escape(mode[2])}</div>`:''}<span class="sp"></span>${retiredLink}${ranges}${link(href({view:'pools'}),'资金池')}</div>
 ${note(notice)}${note(data.spendError)}${note(data.recoveryError)}${done?`<p class="notice quota-success" role="status">${escape(done)}</p>`:''}${data.error?note(data.error):list}
 ${grant?grantDialog({base,csrf,grant,query,href}):details}</section><script src="${escape(base+'/assets/quota.js')}" defer></script>`;
 }

@@ -24,7 +24,7 @@ export const SPEND_LINES=Object.freeze({made:'制作',chat:'聊天'});
 export const MONEY_LABEL=Object.freeze({today:'今天',d7:'7 天','7d':'7 天',d30:'30 天','30d':'30 天',month:'本月',last:'上月'});
 
 /** How a total is rounded, stated on both pages beside the figure. */
-export const ROUNDING='四舍五入到分';
+export const ROUNDING='四舍五入到分，分项尾差计入制作';
 
 /**
  * Every account's settled money in one window, in one request. Both pages print a person's 已花 from this map, so a
@@ -71,6 +71,19 @@ const CHAT=new Set(['chat']);
 /** Micro-yuan in one fen. */
 const MICROS_PER_FEN=10_000;
 
+const sumFen=(rows,field)=>fenOfMicros(rows.reduce((amount,row)=>amount+Math.round(row[field]*MICROS_PER_FEN),0));
+
+/**
+ * The two displayed spend lines. Chat rounds once; production receives the remaining fen of the rounded total,
+ * so the displayed lines reconcile without changing ledger entries.
+ * @param {Array<{key:string,fen:number}>} rows Kind totals with their fractional fen preserved.
+ * @returns {{actual:number,made:number,chat:number}} Whole fen for the total, non-chat production and chat.
+ */
+export function spendLines(rows){
+ const actual=sumFen(rows,'fen'),chat=sumFen(rows.filter(row=>CHAT.has(row.key)),'fen');
+ return {actual,made:actual-chat,chat};
+}
+
 /**
  * The `who` a tree row reads as: everyone, a department, a group or one account.
  * @param {{kind:string,id:string,lead?:string,account?:string}} row Tree row from `buildTree`.
@@ -82,20 +95,17 @@ export const whoFor=row=>row.kind==='company'?'all':row.kind==='dept'?'dept:'+ro
  * Query one identity range's money for one window. Callers pass the answer straight to their page; nothing is recomputed.
  * @param {(path:string)=>Promise<{status:number,body:any}>} read Gateway read as the viewer.
  * @param {{who:string,from:number,to:number}} input Identity range and window.
- * @returns {Promise<{byKind:Array<{key:string,calls:number,fen:number,held_fen:number,estimated:number,priced:number,unpriced:number,units?:number}>,actual:number,held:number,quote:number,generation:number,chat:number,other:number,total:number}>}
+ * @returns {Promise<{byKind:Array<{key:string,calls:number,fen:number,held_fen:number,estimated:number,priced:number,unpriced:number,units?:number}>,actual:number,held:number,quote:number,generation:number,chat:number,other:number,made:number,total:number}>}
  *  Settled money by kind and the four amounts; `actual` equals `total`.
  */
 export async function spentQuery(read,{who,from,to}){
  const query=encodeURIComponent(who);
  const answer=await taken(read,'/api/muse/credit/summary?by=kind&who='+query+'&from='+from+'&to='+to);
  const rows=answer.rows??[],byKind=rows.map(row=>({...row,fen:roundFen(row.fen),held_fen:roundFen(row.held_fen)}));
- const sum=(items,field)=>fenOfMicros(items.reduce((amount,row)=>amount+Math.round(row[field]*MICROS_PER_FEN),0));
- const held=sum(rows,'held_fen'),total=sum(rows,'fen');
- const sumOf=keys=>sum(rows.filter(row=>keys.has(row.key)),'fen');
- const generation=sumOf(GENERATION),chat=sumOf(CHAT),other=sumOf(OTHER_PAID);
- // 制作 is everything paid except chat (generation plus speech and search); 聊天 is chat. The three-way split stays in
- // `generation` / `chat` / `other` for a detail list, and the two lines add up to `actual`.
- return {byKind,actual:total,held,quote:held,generation,chat,other,made:generation+other,total};
+ const held=sumFen(rows,'held_fen'),{actual:total,made,chat}=spendLines(rows);
+ const sumOf=keys=>sumFen(rows.filter(row=>keys.has(row.key)),'fen');
+ const generation=sumOf(GENERATION),other=sumOf(OTHER_PAID);
+ return {byKind,actual:total,held,quote:held,generation,chat,other,made,total};
 }
 
 /**

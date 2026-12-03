@@ -533,9 +533,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   ]);
   const people=new Map((wallets?.items??[]).filter(item=>item.id.startsWith('p:')).map(item=>{
    const money=spent?.get(item.id.slice(2));
-   return [item.id.slice(2),{left:item.left_fen??null,held:item.held_fen??0,spent:typeof money==='number'?money:null}];
+   return [item.id.slice(2),{left:item.left_fen??null,held:item.held_fen??0,spent:spent?money??0:null}];
   }));
-  return {people,spent:total?.actual??null,unpriced:total?total.byKind.reduce((sum,kind)=>sum+(kind.unpriced?kind.calls:0),0):null};
+  return {people,spent:total?.actual??null,unpriced:total?total.byKind.reduce((sum,kind)=>sum+(kind.unpriced??0),0):null};
  }
  function accountsBodyOf(ctx,params,{notice=null,picked=null,figures=null}={}){
   const view=accountsView(ctx,params),{people,month}=view;
@@ -1189,13 +1189,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/usage'){
     if(ctx.scope.role==='member'){res.writeHead(302,{...HEADERS,location:base+'/usage/person'});res.end();return;}
     const figures=await ledgerUsageData(ctx,params);
-    page(res,ctx,{active:'usage',title:'用量监控',body:usageBody({base,...figures,isDisabled:ctx.names.isDisabled})});return;
+    page(res,ctx,{active:'usage',title:'用量监控',body:usageBody({base,...figures})});return;
    }
    if(path==='/usage/person'){
     const id=params.get('id')||ctx.me.id;
     if(!canSee(ctx.scope,id))throw status('not_allowed',403);
     const figures=await ledgerUsageData(ctx,params,{account:id}),person={id,name:ctx.names.nameOf(id),department:ctx.names.departmentOf(id),disabled:ctx.names.isDisabled(id)};
-    page(res,ctx,{active:'usage',title:person.name,body:personBody({base,...figures,person,projects:personProjects(ctx,id,figures.span),recordsHref:base+'/records?range='+encodeURIComponent(figures.range)+'&person='+encodeURIComponent(id),backHref:ctx.scope.role==='member'?null:base+'/usage'})});return;
+    page(res,ctx,{active:'usage',title:person.name,body:personBody({base,...figures,person,projects:personProjects(ctx,id,figures.span),recordsHref:base+'/records?range='+encodeURIComponent(figures.range)+'&person='+encodeURIComponent(id),backHref:ctx.scope.role==='member'?null:base+'/usage?'+new URLSearchParams({range:figures.range,...figures.data.retired?{state:'disabled'}:{}})})});return;
    }
    if(path==='/records'||path==='/records.csv'){
     if(path==='/records.csv'){

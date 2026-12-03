@@ -4,7 +4,7 @@
  * may see; this file adds names, the per-service split, the days a person's money lasts and which moves the viewer may make.
  * Amounts are fen.
  */
-import {spentByRow,whoFor} from './spent.mjs';
+import {spentByRow,whoFor,spendLines} from './spent.mjs';
 import {SPEND_RANGES,spanOf} from './views.mjs';
 
 const DAY=86_400_000;
@@ -42,8 +42,8 @@ export const taken=async(read,path)=>{const result=await read(path);if(result.st
 /**
  * The tree of the wallets the viewer may see. A parent the viewer cannot see is left out and its children move up.
  * @param {Array<object>} items Wallets from `/wallets`. Person entries carry organization group and department IDs.
- * @param {{deptName:(id:string)=>string,nameOf:(account:string)=>string}} names Department and person names.
- * @returns {Array<object>} Rows in display order: `{id, kind, label, account?, depth, wallet, group?, dept?}`.
+ * @param {{deptName:(id:string)=>string,nameOf:(account:string)=>string,retired?:Set<string>|null,showRetired?:boolean}} names Department and person names and the stopped-account display filter.
+ * @returns {Array<object>} Rows in display order; person rows carry their account, department, group and disabled flag.
  */
 export function buildTree(items,{deptName,nameOf,retired=null,showRetired=false}){
  items=items.map(item=>item.id.startsWith('p:')?{...item,group:walletLink('g',item.group),dept:walletLink('d',item.dept)}:item);
@@ -65,7 +65,7 @@ export function buildTree(items,{deptName,nameOf,retired=null,showRetired=false}
  if(company)out.push(row(company,0));
  const groupsOf=dept=>items.filter(item=>item.id.startsWith('g:')&&(person(item.id.slice(2))?.dept??null)===dept);
  const peopleOf=(group,dept)=>people.filter(item=>(byId.has(item.group)?item.group:null)===group&&(group!==null||item.dept===dept));
- const addPerson=(member,depth)=>out.push(row(member,depth,{account:member.id.slice(2),group:member.group,dept:member.dept}));
+ const addPerson=(member,depth)=>out.push(row(member,depth,{account:member.id.slice(2),group:member.group,dept:member.dept,disabled:retired?.has(member.id.slice(2))??false}));
  const addGroup=(item,depth,dept)=>{
   const lead=item.id.slice(2);
   out.push(row(item,depth,{lead,dept}));
@@ -135,7 +135,8 @@ export async function creditData({read,params,names,viewer,now}){
  // A 停用 account stays out of the list and out of the tree until the 已停用 filter asks for it.
  const retired=new Set((names.members??[]).filter(member=>member.disabled).map(member=>member.id));
  const showRetired=params.get('state')==='disabled';
- const rows=buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired});
+ const allRows=buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired:true});
+ const rows=showRetired?allRows:allRows.filter(row=>row.kind!=='person'||!row.disabled);
  const owned=new Set(items.filter(item=>/^[dg]:/.test(item.id)).map(item=>item.id));
  const to=now+1;
  const quiet=async path=>{try{return await taken(read,path);}catch{return null;}};
@@ -151,10 +152,10 @@ export async function creditData({read,params,names,viewer,now}){
  // Every row's 已花 is this window's settled money from the one query the 用量 page's 合计 uses: same window, same
  // identity range, same rounding. All rows use the visible people's settled amounts; pool wallets record no spent.
  let spendOfRow,failure=null;
- try{spendOfRow=await spentByRow(read,span,rows);}
+ try{spendOfRow=await spentByRow(read,span,allRows);}
  catch(error){if(!error.reason&&error.status!==502)throw error;failure=error.reason?error.message:'花费暂时查不到，请稍后再试';}
  const weekly=new Map((week?.rows??[]).map(entry=>[entry.key,entry.fen]));
- for(const item of rows)if(item.kind==='person'){
+ for(const item of allRows)if(item.kind==='person'){
   const fen=weekly.get(item.account)??0;
   item.daysLeft=fen>0&&item.wallet.left!==null?Math.floor(item.wallet.left/(fen/7)):null;
   item.weekFen=fen;
@@ -162,7 +163,7 @@ export async function creditData({read,params,names,viewer,now}){
  }else item.moves=movesFor(item,{admin:viewer.admin,wallets:owned});
  const who=ACCOUNT.test(params.get('who')??'')?params.get('who'):null,wallet=walletId(params.get('wallet'))&&params.get('wallet')!=='company'?params.get('wallet'):null;
  const focusId=who?'p:'+who:wallet;
- const row=rows.find(item=>item.id===focusId)??null;
+ const row=allRows.find(item=>item.id===focusId)??null;
  let focus=null;
  if(row)focus=await focusData({read,who,wallet,row,deptName,now,span,to,names});
  else if(who||wallet)focus={id:focusId,who,error:'你不能动这笔钱（只能分你管得着的额度）',transfers:[],kinds:[],models:[],bots:[],days:[],charges:[]};
@@ -177,13 +178,13 @@ export async function creditData({read,params,names,viewer,now}){
   for(const item of rows)if(item.kind==='person'&&item.label.includes(q)){keep.add(item.id);if(item.group)keep.add(item.group);if(item.dept)keep.add(item.dept);}
   shown=rows.filter(item=>keep.has(item.id));
  }
- return {mode:wallets.mode??null,rows:shown,q,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total,retired:showRetired,retiredCount:retired.size,...failure?{error:failure}:{}};
+ return {mode:wallets.mode??null,rows:shown,q,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total,retired:showRetired,retiredCount:allRows.filter(row=>row.kind==='person'&&row.disabled).length,...failure?{error:failure}:{}};
 }
 
 /**
  * Read one authorized person's usage and transfers on demand.
  * @param {{read:(path:string)=>Promise<object>,row:object,now:number,range?:string}} input Viewer-bound ledger reader, covered person, current time and selected spend range.
- * @returns {Promise<object>} Personal usage and transfer details.
+ * @returns {Promise<object>} Personal usage and transfer details; `spent` is null when the kind summary is unavailable.
  */
 export async function personCreditData({read,row,now,range='month'}){
  return focusData({read,who:row.account,row,now,span:spanOf(range,now),to:now+1});
@@ -201,5 +202,5 @@ async function focusData({read,who,wallet,row,deptName,now,span,to,names}){
   who?quiet('/api/muse/credit/summary?by=day&who='+q(who)+'&from='+(now-14*DAY)+'&to='+to):null,
   who?quiet('/api/muse/credit/charges?who='+q(who)+'&limit=30'):null,
  ]);
- return {...detail,transfers:transfers?.items??[],kinds:kinds?.rows??[],models:models?.rows??[],bots:bots?.rows??[],days:days?.rows??[],charges:charges?.items??[]};
+ return {...detail,spent:kinds?spendLines(kinds.rows??[]):null,transfers:transfers?.items??[],kinds:kinds?.rows??[],models:models?.rows??[],bots:bots?.rows??[],days:days?.rows??[],charges:charges?.items??[]};
 }

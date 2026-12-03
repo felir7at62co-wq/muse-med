@@ -7,6 +7,7 @@ import {creditData,personCreditData} from '../credit-data.mjs';
 import {usageLedger} from '../usage-data.mjs';
 import {creditBody} from '../pages/credit.mjs';
 import {usageBody} from '../pages/usage.mjs';
+import {yuan} from '../html.mjs';
 import {spentQuery,spentByAccount,AMOUNT_NAMES} from '../spent.mjs';
 import {spanOf,SPEND_RANGES} from '../views.mjs';
 
@@ -162,6 +163,71 @@ test('a person with fractional-fen charges in two services has one displayed tot
  assert.equal(usage.spent.actual,2_601,'round the complete 2600.98 fen once');
 });
 
+for(const {label,entries,expected} of [
+ {label:'two sub-fen charges',entries:[['image',4900],['chat',4900]],expected:{actual:1,made:1,chat:0}},
+ {label:'two independently rounded-up charges',entries:[['image',5100],['chat',5100]],expected:{actual:1,made:0,chat:1}},
+ {label:'generation and speech below a fen',entries:[['image',4900],['asr',4900],['chat',4900]],expected:{actual:1,made:1,chat:0}},
+])test('制作 and 聊天 reconcile on both pages for '+label,async()=>{
+ const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>NOW});
+ store.transfer({requestKey:'opening:round',legs:[{from:'company',to:'p:ann',micros:fen(100)}],actor:'system',via:'opening'});
+ for(const [kind,micros] of entries)store.settle({key:'small:'+kind,account:'ann',kind,micros,state:'exact'});
+ const {page,usage,read,span}=await runBoth(store,'month');
+ assert.equal(usage.spent.actual,expected.actual);
+ assert.equal(usage.spent.made,expected.made);
+ assert.equal(usage.spent.chat,expected.chat);
+ assert.equal(usage.spent.made+usage.spent.chat,usage.spent.actual);
+ const detail=await creditData({read,params:new URLSearchParams({range:'month',who:'ann'}),names,viewer:{id:'owner',admin:true},now:NOW});
+ const quotaHtml=creditBody({base:'/console',csrf:'t',data:detail,newId:()=> 'id12345678'});
+ const usageHtml=usageBody({base:'/console',range:'month',ranges:SPEND_RANGES,span,data:usage});
+ const text=`制作 ${yuan(expected.made/100)} · 聊天 ${yuan(expected.chat/100)}`;
+ assert.ok(quotaHtml.includes(text),'the personal quota detail reconciles its rendered lines');
+ assert.ok(usageHtml.includes(text),'the usage card renders the same allocation');
+ const image=usage.services.find(item=>item.key==='image');
+ if(image.fen===0){
+  const rendered=[...usageHtml.matchAll(/<tr>[^]*?<\/tr>/g)].find(match=>match[0].includes('生图'))?.[0];
+  assert.ok(rendered?.includes('class="n">¥0.00'),'a priced service rounded to zero remains a known zero');
+ }
+ assert.equal(page.rows.find(row=>row.id==='company').spentFen,expected.actual);
+});
+
+test('hiding stopped people preserves company and department history and exposes the filter',async()=>{
+ const store=shelf(),{read}=gateway(store),span=spanOf('month',NOW);
+ const directory={...names,members:[{id:'ann',name:'安'},{id:'ben',name:'本',disabled:true}]};
+ for(const stopped of [false,true]){
+  const params=new URLSearchParams({range:'month',wallet:'d:d1',...stopped?{state:'disabled'}:{}});
+  const page=await creditData({read,params,names:directory,viewer:{id:'owner',admin:true},now:NOW});
+  let tokenAccounts;
+  const usage=await usageLedger({read,params,names:directory,span,chatTokens:accounts=>{tokenAccounts=accounts;return {total:0,models:new Map()};}});
+  for(const id of ['company','d:d1']){
+   assert.equal(page.rows.find(row=>row.id===id).spentFen,2900,'quota history includes the stopped account');
+   assert.equal(usage.rows.find(row=>row.id===id).spentFen,2900,'usage history matches the detail total');
+  }
+  assert.equal(usage.spent.actual,2900);
+  assert.deepEqual(tokenAccounts.sort(),['ann','ben'],'the same historical people contribute tokens and money');
+  assert.equal(usage.rows.some(row=>row.account==='ben'),stopped);
+  assert.equal(usage.retiredCount,1);
+  assert.equal(usage.retired,stopped);
+  const html=usageBody({base:'/console',range:'month',ranges:SPEND_RANGES,span,data:usage});
+  assert.ok(html.includes(stopped?'看正常账号':'已停用 1'),'the user can toggle the hidden accounts');
+  const links=[...html.matchAll(/href="([^"]+)"/g)].map(match=>new URL(match[1].replaceAll('&amp;','&'),'http://console'));
+  const otherRange=links.find(link=>link.pathname==='/console/usage'&&link.searchParams.get('range')==='7d');
+  assert.ok(otherRange);
+  assert.equal(otherRange.searchParams.get('state'),stopped?'disabled':null);
+ }
+});
+
+test('pool range links keep the stopped filter, name search and selected wallet',async()=>{
+ const {read}=gateway(shelf()),params=new URLSearchParams({view:'pools',range:'7d',wallet:'d:d1',state:'disabled',q:'本'});
+ const directory={...names,members:[{id:'ann'},{id:'ben',disabled:true}]};
+ const data=await creditData({read,params,names:directory,viewer:{id:'owner',admin:true},now:NOW});
+ const html=creditBody({base:'/console',csrf:'t',data,query:params,newId:()=> 'id12345678'});
+ const links=[...html.matchAll(/href="([^"]+)"/g)].map(match=>new URL(match[1].replaceAll('&amp;','&'),'http://console'));
+ for(const {id} of SPEND_RANGES){
+  assert.ok(links.some(link=>link.pathname==='/console/quota'&&link.searchParams.get('range')===id&&link.searchParams.get('wallet')==='d:d1'
+   &&link.searchParams.get('state')==='disabled'&&link.searchParams.get('q')==='本'),id+' keeps the selected wallet, stopped filter and search');
+ }
+});
+
 test('range and row links keep the selected person or pool and time range',async()=>{
  const {read}=gateway(shelf());
  for(const selection of [{who:'ann'},{wallet:'d:d1'}]){
@@ -185,6 +251,25 @@ test('an unavailable selected-window total is reported instead of displayed as z
  const html=creditBody({base:'/console',csrf:'t',data:page,newId:()=> 'id12345678'});
  assert.ok(html.includes('role="alert"'));
  assert.ok(!html.includes('class="row crow company'),'no unverified company total');
+});
+
+test('an unavailable kind summary leaves displayed spend unknown on both pages',async()=>{
+ const source=gateway(shelf()),span=spanOf('month',NOW);
+ const read=path=>{
+  const url=new URL(path,'http://gateway');
+  if(url.pathname.endsWith('/summary')&&url.searchParams.get('by')==='kind')throw Object.assign(Error('summary unavailable'),{status:502});
+  return source.read(path);
+ };
+ const params=new URLSearchParams({range:'month',who:'ann'});
+ const page=await creditData({read,params,names,viewer:{id:'owner',admin:true},now:NOW});
+ const usage=await usageLedger({read,params,names,span,chatTokens:()=>({total:0,models:new Map()})});
+ assert.ok(page.focus.error);
+ assert.ok(usage.error);
+ const quotaHtml=creditBody({base:'/console',csrf:'t',data:page,newId:()=> 'id12345678'});
+ assert.ok(!quotaHtml.includes('制作 ¥'),'no fabricated production/chat zeroes');
+ const usageHtml=usageBody({base:'/console',range:'month',ranges:SPEND_RANGES,span,data:usage});
+ const total=usageHtml.match(/<span class="sl">已花[^]*?<span class="sv[^\"]*">([^<]*)<\/span>/)?.[1];
+ assert.equal(total,'—','a failed primary total is visibly unknown');
 });
 
 test('every grouping includes a refund in its booking window exactly once',async()=>{

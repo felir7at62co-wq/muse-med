@@ -27,7 +27,7 @@ a.line,a.who{text-decoration:none;color:inherit}
 .qform .btn{height:30px;padding:0 10px}.state{display:inline-flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}.state.warn{color:var(--amber)}.state.bad{color:var(--danger)}.state.ok{color:var(--ink2)}
 .qf{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px}.qf select,.qf input{height:32px;padding:0 8px;border-radius:8px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
 .log{display:grid;grid-template-columns:110px minmax(0,1fr) minmax(120px,auto);gap:14px;padding:10px 16px;border-top:.5px solid var(--line);font-size:13px}
-.s6{grid-template-columns:1.3fr 1fr 1fr 1fr 1fr 1fr}.stat .sub{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}.sv.warn{color:var(--amber)}
+.s6{grid-template-columns:1.3fr 1fr 1fr 1fr 1fr 1fr}.stat .sub{font-size:12px;line-height:18px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:normal}.sv.warn{color:var(--amber)}
 .ban1{display:flex;align-items:center;gap:10px;padding:12px 16px;color:var(--danger)}.ban1 .dot{flex:none;justify-self:auto}
 .sb{display:flex;gap:2px;height:6px;border-radius:999px;background:var(--hover);overflow:hidden}.sb i{display:block;height:100%}
 .qt{grid-template-columns:minmax(150px,1fr) 130px minmax(160px,1.6fr) 130px;min-width:620px}
@@ -94,7 +94,7 @@ function usedText(item,{kind=null,tokens=null}={}){
 /** The money: 未定价 when nothing was priced, 估 only on an estimate, 占 for money held for calls still running. */
 function moneyText(item){
  if(item.unpriced)return '未定价';
- const base=item.fen||item.held?ledgerFen(item.fen)+(item.estimated?' <small class="est">估</small>':''):'—';
+ const base=ledgerFen(item.fen)+(item.estimated?' <small class="est">估</small>':'');
  return base+(item.held?` <small class="est">占 ${escape(ledgerFen(item.held))}</small>`:'')+(item.someUnpriced?' <small class="est">含未定价</small>':'');
 }
 function ledgerTable(title,list,{label=item=>escape(item.key??'—'),kind=null,tokens=null}={}){
@@ -108,9 +108,8 @@ function dayChart(series){
 // 已花 is the chosen window's settled money (`spent.mjs`), the same figure the 额度 page prints for the same row and
 // range; 剩, 占着 and 收到 are wallet balances and no range moves them.
 const ledgerStats=(wallet,spent,company=false,ranges=null,range=null)=>{
- const cells=[['剩',wallet.left,' big'],['已花',spent?.actual??0,''],['占着',wallet.held,''],['收到',company?null:wallet.received,'']].filter(([name,value])=>name==='已花'||value!==null&&value!==undefined);
- // 制作 is generation plus speech and search; 聊天 is chat. The three-way split stays in the service table below.
- const made=spent?spent.generation+spent.other:null,chat=spent?.chat??null;
+ const cells=[['剩',wallet.left,' big'],['已花',spent?.actual??null,''],['占着',wallet.held,''],['收到',company?null:wallet.received,'']].filter(([name,value])=>name==='已花'||value!==null&&value!==undefined);
+ const made=spent?.made??null,chat=spent?.chat??null;
  const lines=spent?`<span class="sub">${SPEND_LINES.made} ${ledgerFen(made)} · ${SPEND_LINES.chat} ${ledgerFen(chat)}（${escape(ROUNDING)}）</span>`:'';
  const windowName=range&&ranges?ranges.find(item=>item.id===range)?.label??'':'';
  return `<div class="stats">${cells.map(([name,value,big])=>`<div class="stat"><span class="sl">${name}${name==='已花'&&windowName?` · ${escape(windowName)}`:''}</span><span class="sv${big}${name==='剩'&&value<=0?' bad':''}">${ledgerFen(value)}</span>${name==='已花'?lines:''}</div>`).join('')}</div>`;
@@ -126,15 +125,19 @@ const rangeSeg=(ranges,range,link)=>seg(ranges.map(item=>({label:item.label,on:i
  * @param {{base:string,range:string,ranges:object[],span:{from:number,to:number},data:Awaited<ReturnType<import('../usage-data.mjs').usageLedger>>}} input Console base path, range and the ledger figures.
  * @returns {string} Page body.
  */
-export function usageBody({base,range,ranges,span,data,isDisabled=()=>false}){
+export function usageBody({base,range,ranges,span,data}){
  // One constructor for every link on this page, so a 停用 account keeps `state=disabled` wherever it goes.
- const query=changes=>new URLSearchParams({range,...data.retired?{state:'disabled'}:{},...changes}).toString();
+ const query=changes=>{
+  const params=new URLSearchParams({range,...data.retired?{state:'disabled'}:{}});
+  for(const [key,value] of Object.entries(changes))if(value===null)params.delete(key);else params.set(key,value);
+  return params.toString();
+ };
  const href=row=>row.kind==='person'?base+'/usage/person?'+query({id:row.account}):base+'/usage?'+query(row.kind==='company'?{}:{wallet:row.id});
  const link=changes=>base+'/usage?'+query({...data.focus&&data.focus.kind!=='company'?{wallet:data.focus.id}:{},...changes});
  const fenCell=(value,off)=>`<span class="num${value?'':' off'}">${off?'':ledgerFen(value)}</span>`;
  const lines=data.rows.map(row=>{
   const on=data.focus?.id===row.id;
-  return `<div class="row urow ${row.kind}${on?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(href(row))}"${on?' aria-current="true"':''}><b>${escape(row.label)}</b>${row.kind==='person'&&isDisabled(row.account)?' <span class="tag">已停用</span>':''}</a>
+  return `<div class="row urow ${row.kind}${on?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(href(row))}"${on?' aria-current="true"':''}><b>${escape(row.label)}</b>${row.disabled?' <span class="tag">已停用</span>':''}</a>
 <span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${ledgerFen(row.wallet.left)}</span>${fenCell(row.spentFen)}${fenCell(row.wallet.held)}${fenCell(row.wallet.received,row.kind==='company')}</div>`;
  });
  const focus=data.focus;
@@ -153,12 +156,12 @@ ${lines.length?`<div class="card"><div class="tw"><div class="row urow th"><span
  * @returns {string} Page body.
  */
 export function personBody({base,person,range,ranges,span,data,projects=[],recordsHref,backHref,projectHref=name=>base+'/project?p='+encodeURIComponent(name)}){
- const link=changes=>base+'/usage/person?'+new URLSearchParams({id:person.id,range,...changes});
+ const link=changes=>base+'/usage/person?'+new URLSearchParams({id:person.id,range,...data.retired?{state:'disabled'}:{},...changes});
  const top=projects[0]?.totalFen||1;
  const projectLines=projects.map(item=>`<div class="line"><span class="rbody"><span class="rline"><b>${item.project?`<a class="t" href="${escape(projectHref(item.project))}">${escape(item.project)}</a>`:'<span class="note" style="font-weight:500">没归项目</span>'}</b><span>${[item.videoFen?'视频 '+ledgerFen(item.videoFen):'',item.imageFen?'图片 '+ledgerFen(item.imageFen):''].filter(Boolean).join(' · ')}</span></span><span class="sb"><i style="background:var(--k-video);width:${(100*item.videoFen/top).toFixed(1)}%"></i><i style="background:var(--k-image);width:${(100*item.imageFen/top).toFixed(1)}%"></i></span></span><span class="rnum"><b>${(item.unpriced?'至少 ':'')+ledgerFen(item.totalFen)}</b></span></div>`);
  const focus=data.focus;
  return `${backHref?`<a class="note" href="${escape(backHref)}">← 用量监控</a>`:''}
-<div class="head"><span class="av" style="background:${tint(person.id)};width:36px;height:36px" aria-hidden="true">${escape(initial(person.name))}</span><h1>${escape(person.name)}</h1>${person.disabled?' <span class="tag">已停用</span>':''}${person.department?`<span class="tag" title="${escape(person.department)}">${escape(departmentText(person.department))}</span>`:''}<span class="sp"></span>${rangeSeg(ranges,range,link)}</div>
+<div class="head"><span class="av" style="background:${tint(person.id)};width:36px;height:36px" aria-hidden="true">${escape(initial(person.name))}</span><h1>${escape(person.name)}</h1>${person.disabled?'<span class="tag">已停用</span>':''}${person.department?`<span class="tag" title="${escape(person.department)}">${escape(departmentText(person.department))}</span>`:''}<span class="sp"></span>${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
 ${focus?ledgerStats(focus.wallet,data.spent,false,ranges,range):''}
 ${focus?`<div class="card cpanel">${data.services.length||data.models.length?breakdowns(data,span):noData}<div><a class="btn" href="${escape(recordsHref)}">生成记录</a></div></div>`:''}

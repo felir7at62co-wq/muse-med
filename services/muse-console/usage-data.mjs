@@ -95,20 +95,21 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  // A 停用 account stays out of the tree until the 已停用 filter asks for it, as on 额度 and 账号.
  const retired=new Set((names.members??[]).filter(member=>member.disabled).map(member=>member.id));
  const showRetired=params.get('state')==='disabled';
- const rows=usageRows(items,buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired}));
+ const allRows=usageRows(items,buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired:true}));
+ const rows=showRetired?allRows:allRows.filter(row=>row.kind!=='person'||!row.disabled);
+ const retiredCount=allRows.filter(row=>row.kind==='person'&&row.disabled).length;
  // A link straight to one person still opens even when the list hides 停用 accounts; the tree keeps hiding them.
- const allRows=showRetired?rows:usageRows(items,buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired:true}));
  const asked=focusAccount&&ACCOUNT.test(focusAccount)?focusAccount:ACCOUNT.test(params.get('who')??'')?params.get('who'):null;
  const wallet=walletId(params.get('wallet'))?params.get('wallet'):null;
  const focus=(asked?allRows.find(row=>row.id==='p:'+asked):wallet?allRows.find(row=>row.id===wallet):null)??(asked||wallet?null:rows[0]??null);
- if(!focus)return {error:asked||wallet?'这里没有你能看的':null,rows,focus:null,services:[],models:[],bots:[],days:[],tokens:null,hasCompany:items.some(item=>item.id==='company'),retired:showRetired,retiredCount:retired.size};
+ if(!focus)return {error:asked||wallet?'这里没有你能看的':null,rows,focus:null,services:[],models:[],bots:[],days:[],tokens:null,hasCompany:items.some(item=>item.id==='company'),retired:showRetired,retiredCount};
  const who=whoFor(focus),{from,to}=span;
  let failure=null;
  const quiet=async path=>{try{return await taken(read,path);}catch(error){failure??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;}};
  // The settled money of this window through the same query the 额度 page uses, so the two pages print one figure.
  const unavailable=error=>{failure??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;};
  const [spent,spendOfRow]=await Promise.all([
-  spentQuery(read,{who,from,to}).catch(unavailable),spentByRow(read,span,rows).catch(unavailable),
+  spentQuery(read,{who,from,to}).catch(unavailable),spentByRow(read,span,allRows).catch(unavailable),
  ]);
  for(const row of rows)row.spentFen=spendOfRow?.get(row.id)??null;
  const summary=by=>quiet('/api/muse/credit/summary?by='+by+'&who='+q(who)+'&from='+from+'&to='+to);
@@ -121,9 +122,9 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
   addCharge(maps.day,new Date(charge.created_at+28_800_000).toISOString().slice(0,10),charge);
  }
  const use=person&&charged;
- const accounts=focus.kind==='company'?null:person?[focus.account]:rows.filter(row=>row.kind==='person'&&(focus.kind==='dept'?row.dept===focus.id:row.group===focus.id)).map(row=>row.account);
+ const accounts=focus.kind==='company'?null:person?[focus.account]:allRows.filter(row=>row.kind==='person'&&(focus.kind==='dept'?row.dept===focus.id:row.group===focus.id)).map(row=>row.account);
  const tokens=chatTokens(accounts);
- return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,retired:showRetired,retiredCount:retired.size,
+ return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,retired:showRetired,retiredCount,
   services:figures(spent?.byKind,use?maps.kind:null,{partial:charged?.partial}).sort(byKindOrder).map(item=>({...item,label:serviceName(item.key)})),
   models:figures(models?.rows,use?maps.model:null,{partial:charged?.partial}),bots:figures(bots?.rows,use?maps.bot:null,{partial:charged?.partial}),
   days:(days?.rows??[]).map(row=>({key:row.key,fen:row.fen,calls:row.calls})),tokens};

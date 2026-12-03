@@ -29,6 +29,14 @@ test('a 停用 account stays out of the tree until the 已停用 filter asks for
  assert.ok(buildTree([...WALLETS],{deptName:()=>'制作部',nameOf:names.nameOf,retired,showRetired:true}).some(row=>row.account==='u4'));
 });
 
+test('stopped-account counts include only wallets the viewer may see',async()=>{
+ const ledger=createFakeLedger();
+ const data=await creditData({read:path=>ledger.credit('lead',path),params:new URLSearchParams(),
+  names:{...names,members:[{id:'u4',disabled:true}]},viewer:{id:'u2',admin:false},now:NOW});
+ assert.equal(data.retiredCount,0,'a stopped account in another group is outside this count');
+ assert.ok(!data.rows.some(row=>row.account==='u4'));
+});
+
 test('a name search narrows the credit tree to the person and the group and department above them',async()=>{
  const found=(await load('own','q='+encodeURIComponent('丙'))).data;
  assert.deepEqual(found.rows.map(row=>row.label),['制作部','组长乙 组','<丙>']);

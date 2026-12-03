@@ -67,16 +67,16 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
   query.set('view','people');
   if(poolView){
    const ledgerParams=new URLSearchParams({range});
-   for(const key of ['wallet','state','q'])if(params.has(key))ledgerParams.set(key,params.get(key));
+   for(const key of ['wallet','who','state','q'])if(params.has(key))ledgerParams.set(key,params.get(key));
    const pooled=await creditData({...inputs(ctx),params:ledgerParams});
    const done=completed?{op:completed.op,yuan:amountText(completed.fen)}:null;
-   const body=creditBody({base,csrf:csrf(ctx),data:{...pooled,rows:pooled.rows.filter(row=>row.kind!=='person')},notice,values,done,newId,query});
+   const body=creditBody({base,csrf:csrf(ctx),data:{...pooled,rows:pooled.rows.filter(row=>row.kind!=='person')},notice,values,done,newId,query,isDisabled:ctx.names.isDisabled});
    render(res,ctx,body,pooled.error&&code===200?502:code);return;
   }
   data??=await quotaPeople({...inputs(ctx),recovery:true});
   const everyone=data.rows??[];
   if(!data.error&&!showRetired)data={...data,rows:everyone.filter(row=>!retired.has(row.account))};
-  if(!data.error)data={...data,rows:(data.rows??[]).map(row=>({...row,disabled:retired.has(row.account)})),retired:showRetired,retiredCount:retired.size};
+  if(!data.error)data={...data,rows:(data.rows??[]).map(row=>({...row,disabled:retired.has(row.account)})),retired:showRetired,retiredCount:everyone.filter(row=>retired.has(row.account)).length};
   const spending=data.error?{spent:null}:await quotaSpend({...inputs(ctx),range});
   let detail=null;
   if(!data.error&&!grant){
@@ -94,7 +94,7 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
   }
   const recipient=completed?.account?data.rows?.find(row=>row.account===completed.account):null;
   const done=completed?`${completed.op==='take'?'已收回':'已加额度'} ${yuan(completed.fen/100)}${recipient?' · '+recipient.label:''}`:null;
-  render(res,ctx,quotaBody({base,csrf:csrf(ctx),data:{...data,...spending},query,range,notice,done,detail,grant,newId}),data.error&&code===200?502:code);
+  render(res,ctx,quotaBody({base,csrf:csrf(ctx),data:{...data,...spending},query,range,notice,done,detail,grant,newId,isDisabled:ctx.names.isDisabled}),data.error&&code===200?502:code);
  }
 
  async function grantPost(req,res,ctx){

@@ -55,10 +55,10 @@ export function creditPanel({base,csrf,focus,row,newId,values,at,isDisabled=()=>
  if(row?.moves&&row.wallet)parts.push(moveForm({base,csrf,row,newId,values,at}));
  if(focus.error)parts.push(`<p class="note" role="alert">${escape(focus.error)}</p>`);
  if(focus.who){
-  // 制作 is everything paid except chat; the three-way split stays in the 服务 table below.
-  const sumOfKeys=keys=>(focus.kinds??[]).filter(item=>keys.includes(item.key)).reduce((sum,item)=>sum+item.fen,0);
-  const generation=sumOfKeys(['image','video','upscale','erase']),chat=sumOfKeys(['chat']),other=sumOfKeys(['asr','search']);
-  parts.push(`<p class="note">${SPEND_LINES.made} ${fen(generation+other)} · ${SPEND_LINES.chat} ${fen(chat)}（${escape(ROUNDING)}）</p>`);
+  if(focus.spent){
+   const {made,chat}=focus.spent;
+   parts.push(`<p class="note">${SPEND_LINES.made} ${fen(made)} · ${SPEND_LINES.chat} ${fen(chat)}（${escape(ROUNDING)}）</p>`);
+  }
   const by=(title,list,name=key=>escape(key??'—'))=>table(title,['','n'],list.slice(0,12).map(item=>[name(item.key),(item.estimated?'约 ':'')+fen(item.fen)]));
   parts.push(`<div class="cgrid">${[
    by('服务',[...focus.kinds].sort((a,b)=>b.fen-a.fen),key=>escape(serviceName(key))),
@@ -79,7 +79,15 @@ export function creditPanel({base,csrf,focus,row,newId,values,at,isDisabled=()=>
  */
 export function creditBody({base,csrf,data,notice=null,done=null,newId,values=null,query=new URLSearchParams(),isDisabled=()=>false}){
  const [state,label]=MODE[data.mode]??['off','—'];
- const href=row=>{const at=new URLSearchParams(query);at.delete('who');at.delete('wallet');at.set('range',data.range??'month');at.set('view','pools');if(row.account)at.set('who',row.account);else if(row.kind!=='company')at.set('wallet',row.id);return base+'/quota?'+at;};
+ const selected=new URLSearchParams(query);
+ selected.set('range',data.range??'month');selected.set('view','pools');
+ if(data.focus?.who)selected.set('who',data.focus.who);else if(data.focus?.id?.startsWith('d:')||data.focus?.id?.startsWith('g:'))selected.set('wallet',data.focus.id);
+ const poolHref=(changes={})=>{
+  const at=new URLSearchParams(selected);
+  for(const [key,value] of Object.entries(changes))if(value===null)at.delete(key);else at.set(key,value);
+  return base+'/quota?'+at;
+ };
+ const href=row=>poolHref({who:null,wallet:null,...row.account?{who:row.account}:row.kind!=='company'?{wallet:row.id}:{}});
  const people=new URLSearchParams(query);people.set('view','people');
  const peopleHref=base+'/quota'+(people.size?'?'+people:'');
  // 已花 is the window's settled money from `spent.mjs`, the same figure the 用量 page prints as 合计 for the same row
@@ -99,9 +107,9 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
  const message=notice?`<p class="notice" role="alert">${escape(notice)}</p>`:done?`<p class="notice" role="status">${escape(DONE[done.op]??'已办')}${done.yuan?' '+escape(yuan(Number(done.yuan))):''}</p>`:'';
  // The same range switch the 用量 page offers: both pages' 已花 / 合计 cover the window it names.
  const rangeSeg=data.span?seg(data.ranges.map(item=>({label:item.label,on:item.id===data.range,
-  href:base+'/quota?'+new URLSearchParams({view:'pools',range:item.id,...data.focus?.who?{who:data.focus.who}:data.focus?.id?.startsWith('d:')||data.focus?.id?.startsWith('g:')?{wallet:data.focus.id}:{}})})),'时间'):'';
+  href:poolHref({range:item.id})})),'时间'):'';
  // A 停用 account is out of the list unless this asks for it; its row stays open through `who` for whoever follows a link.
- const retiredSeg=data.retiredCount?`<a class="note" href="${escape(base+'/quota?'+new URLSearchParams({view:'pools',...data.range&&data.range!=='month'?{range:data.range}:{},...data.retired?{}:{state:'disabled'}}))}">${data.retired?'看正常账号':'已停用 '+data.retiredCount}</a>`:'';
+ const retiredSeg=data.retiredCount?`<a class="note" href="${escape(poolHref({state:data.retired?null:'disabled'}))}">${data.retired?'看正常账号':'已停用 '+data.retiredCount}</a>`:'';
  // A name search narrows the list to a person and the group and department above them; the range and an opened row stay.
  const searchForm=`<form class="csearch" method="get" action="${escape(base+'/quota')}" role="search"><input type="hidden" name="view" value="pools">${[...query].filter(([key])=>!['q','view'].includes(key)).map(([key,value])=>`<input type="hidden" name="${escape(key)}" value="${escape(value)}">`).join('')}<input type="search" name="q" value="${escape(data.q??'')}" placeholder="搜名字" aria-label="按名字找"></form>`;
  return `<div class="head"><h1>额度管理</h1>${data.mode?pill(state,label):''}<span class="sp"></span>${searchForm}${retiredSeg}${rangeSeg}<a class="btn" href="${escape(peopleHref)}">人员额度</a></div>

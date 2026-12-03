@@ -1379,6 +1379,41 @@ test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上�
  }finally{await app.close();}
 });
 
+test('account spending distinguishes a successful zero from an unavailable summary',async()=>{
+ const ledger=createFakeLedger(),original=ledger.credit;
+ let unavailable=false;
+ ledger.credit=async(...args)=>{
+  const answer=await original(...args),url=new URL(args[1],'http://gateway');
+  if(url.pathname.endsWith('/summary')&&url.searchParams.get('by')==='account'){
+   if(unavailable)throw Object.assign(Error('unavailable'),{status:502});
+   return {...answer,body:{...answer.body,rows:[]}};
+  }
+  return answer;
+ };
+ const app=await serve({ledger});
+ try{
+  const row=async()=>{
+   const html=await (await app.get('own','/console/admin')).text();
+   return html.match(/<div class="row acc" data-key="p:u3"[^]*?<\/div>/)?.[0];
+  };
+  assert.match(await row(),/>¥0<\/span>/,'a wallet with no charge in a successful monthly summary has spent zero');
+  unavailable=true;
+  assert.match(await row(),/>—<\/span>/,'a failed summary remains unknown');
+ }finally{await app.close();}
+});
+
+test('the account unpriced count excludes priced calls in the same kind',async()=>{
+ const ledger=createFakeLedger(),original=ledger.credit;
+ ledger.credit=async(...args)=>{
+  const answer=await original(...args),url=new URL(args[1],'http://gateway');
+  return url.pathname.endsWith('/summary')&&url.searchParams.get('by')==='kind'
+   ?{...answer,body:{...answer.body,rows:[{key:'chat',calls:3,fen:0,held_fen:0,estimated:0,priced:2,unpriced:1}]}}:answer;
+ };
+ const app=await serve({ledger});
+ try{assert.match(await (await app.get('own','/console/admin')).text(),/1 次未定价/);}
+ finally{await app.close();}
+});
+
 test('a 停用 account stays out of 账号, 额度 and 用量 until the 停用 filter asks, and its ledger row still opens by link',async()=>{
  const app=await serve();
  try{
@@ -1386,14 +1421,23 @@ test('a 停用 account stays out of 账号, 额度 and 用量 until the 停用 f
   assert.doesNotMatch(await (await app.get('own','/console/admin')).text(),/data-key="p:u4"/,'账号 leaves it out');
   assert.match(await (await app.get('own','/console/admin?state=disabled')).text(),/data-key="p:u4"/,'the 停用 filter shows it');
   assert.doesNotMatch(await (await app.get('own','/console/admin?q='+encodeURIComponent('丁'))).text(),/data-key="p:u4"/,'a name search leaves it out');
-  assert.doesNotMatch(await (await app.get('own','/console/quota')).text(),/data-account="u4"/,'额度 leaves it out');
+  const quota=await (await app.get('own','/console/quota')).text();
+  assert.doesNotMatch(quota,/data-account="u4"/,'额度 leaves it out');
+  assert.match(quota,/href="\/console\/quota\?[^\"]*state=disabled[^\"]*"[^>]*>已停用 1<\/a>/,'the quota filter is reachable');
   assert.match(await (await app.get('own','/console/quota?state=disabled')).text(),/data-account="u4"/,'and can show it');
-  assert.doesNotMatch(await (await app.get('own','/console/usage')).text(),/id=u4/,'用量 leaves it out');
+  const usage=await (await app.get('own','/console/usage')).text();
+  assert.doesNotMatch(usage,/id=u4/,'用量 leaves it out');
+  assert.match(usage,/href="\/console\/usage\?[^\"]*state=disabled[^\"]*"[^>]*>已停用 1<\/a>/,'the usage filter is reachable');
   assert.match(await (await app.get('own','/console/usage?state=disabled')).text(),/id=u4/,'and can show it');
   assert.equal((await app.get('own','/console/quota?who=u4')).status,200,'a link to the person still opens their ledger row');
   const ownUsage=await app.get('own','/console/usage/person?id=u4');
   assert.equal(ownUsage.status,200,'and their own usage page opens too');
   assert.match(await ownUsage.text(),/丁/);
+  const stoppedUsage=await (await app.get('own','/console/usage/person?id=u4&state=disabled&range=last')).text();
+  assert.match(stoppedUsage,/<h1>丁<\/h1><span class="tag">已停用<\/span>/);
+  const links=[...stoppedUsage.matchAll(/href="([^"]+)"/g)].map(match=>new URL(match[1].replaceAll('&amp;','&'),'http://console'));
+  assert.ok(links.some(link=>link.pathname==='/console/usage'&&link.searchParams.get('range')==='last'&&link.searchParams.get('state')==='disabled'),'back keeps the stopped filter and range');
+  assert.ok(links.some(link=>link.pathname==='/console/usage/person'&&link.searchParams.get('range')==='7d'&&link.searchParams.get('state')==='disabled'),'range changes keep the stopped filter');
   assert.doesNotMatch(await (await app.get('own','/console/tasks?new=1')).text(),/value="u4"/,'the task table does not offer it as a person');
  }finally{await app.close();}
 });

@@ -37,7 +37,7 @@ it('reads the person\'s money with the saved login and keeps only the answer fie
 })
 
 it('asks for a summary with its grouping, whom it covers and its range', async () => {
-  const { client, fetcher } = await fixture(() => Response.json({ by: 'bot', from: 1, to: 2, rows: [{ key: 'b1', calls: 2, fen: 30, held_fen: 0, estimated: 0 }] }))
+  const { client, fetcher } = await fixture(() => Response.json({ by: 'bot', from: 1, to: 2, rows: [{ key: 'b1', calls: 2, micros: 300_000, fen: 30, held_fen: 0, estimated: 0 }] }))
   expect((await client.summary({ by: 'bot', who: 'group:wang', from: 1, to: 2 })).rows).toEqual([{ key: 'b1', calls: 2, fen: 30, held_fen: 0, estimated: 0 }])
   const summaryUrl = fetcher.mock.calls[0]?.[0]
   expect(summaryUrl instanceof URL ? summaryUrl.href : summaryUrl).toBe(`${origin}/api/muse/credit/summary?by=bot&who=group%3Awang&from=1&to=2`)
