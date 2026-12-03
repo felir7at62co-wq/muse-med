@@ -36,8 +36,16 @@ export interface JubianRequest {
   /** Path including its query string, e.g. `/aigc/asset/123`. */
   path: string
   /** JSON body; omitted for a GET and for a POST that carries no body. */
-  body?: Record<string, unknown> | readonly Record<string, unknown>[]
+  body?: Record<string, unknown>
   /** Caller cancellation, combined with the client's own timeout. */
+  signal?: AbortSignal
+}
+
+/** The provider's asset batch endpoint accepts a top-level JSON array. */
+export interface JubianAssetBatchRequest {
+  method: 'POST'
+  path: '/aigc/asset/batchAdd'
+  body: readonly Record<string, unknown>[]
   signal?: AbortSignal
 }
 
@@ -292,7 +300,7 @@ export class JubianClient {
    *   transport detail, or a redacted description of the body's structure. Provider text, URLs,
    *   tokens and original causes are never attached. Failures are not retried.
    */
-  async request(request: JubianRequest): Promise<JubianResponse> {
+  async request(request: JubianRequest | JubianAssetBatchRequest): Promise<JubianResponse> {
     const historyReadOnly = this.isHistoryReadOnly()
     if (historyReadOnly && this.baseUrl !== JUBIAN_DEFAULT_BASE_URL) return refuseJubianHistoryRequest()
     const admitted = historyReadOnly ? historicalJubianRequest(request) : request

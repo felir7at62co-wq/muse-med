@@ -1,5 +1,5 @@
 /** Request forms used to recover existing footage in the isolated historical replay. */
-import type { JubianRequest } from './client.ts'
+import type { JubianAssetBatchRequest, JubianRequest } from './client.ts'
 import { JubianError } from './error.ts'
 
 const IDS = /^[1-9]\d*$/u
@@ -83,7 +83,7 @@ function knownGet(path: string, query: URLSearchParams): boolean {
  * @param request - Original method, path, body and cancellation signal.
  * @returns A detached allowed historical query ready for credential lookup and dispatch.
  */
-export function historicalJubianRequest(request: JubianRequest): JubianRequest {
+export function historicalJubianRequest(request: JubianRequest | JubianAssetBatchRequest): JubianRequest {
   const { method, path, signal } = request
   const body: unknown = request.body
   // Match the raw route sent to the provider. URL normalization would accept aliases and encoded traversal.
