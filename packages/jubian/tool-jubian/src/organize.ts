@@ -100,6 +100,8 @@ interface CategoryMismatch {
 type OrganizeIndex = {
   script_id: number
   project_dir: string
+  /** When the remote assets were read; an asset uploaded afterwards is not in this index. */
+  generated_at: string
   source_manifest: string
   convention: string
   episodes: {
@@ -256,6 +258,7 @@ function renderMarkdown(index: OrganizeIndex): string {
   const series = index.series
   const lines = ['# 资产组织索引', '',
     `- 项目 scriptId：${String(index.script_id)}`,
+    `- 生成时间：${index.generated_at}（这只是那一刻读到的快照；之后上传或改动的资产不在里面，要重新运行才会出现）`,
     `- 素材来源：${index.source_manifest}`,
     `- 命名规范：${index.convention}`, '']
   const section = (title: string, categories: Record<AssetCategory, IndexedAsset[]>): void => {
@@ -342,6 +345,7 @@ export async function organizeMethod(client: JubianClient, args: {
   const scriptId = need(args.script_id, 'script_id')
   const projectRoot = resolve(need(args.project_dir, 'project_dir'))
   const manifest = await readManifest(projectRoot, options.naming.seriesLabel)
+  const readAt = new Date().toISOString()
   const assets = await readAllAssets(client, scriptId)
   const materials = readMaterialList((await client.request({ method: 'GET',
     path: `/aigc/material/list?scriptId=${scriptId}&isUsed=1&pageNum=1&pageSize=${PAGE_SIZE}` })).data)
@@ -439,6 +443,7 @@ export async function organizeMethod(client: JubianClient, args: {
     throw new JubianError('CONTRACT_CHANGED', '索引路径必须落在项目目录内')
   }
   const index = { script_id: scriptId, project_dir: projectRoot,
+    generated_at: readAt,
     source_manifest: join(projectRoot, 'assets_manifest.json'),
     convention: `EP{两位集数}${options.naming.separator}{类别}${options.naming.separator}{名称}`
       + `，跨集母版用 ${options.naming.seriesLabel}`,
@@ -451,7 +456,8 @@ export async function organizeMethod(client: JubianClient, args: {
     video_tasks_total: tasks.total, index_path: indexPath,
     next: '这是只读视图：没有重命名、没有移动、没有改动任何远端资产。'
       + '不符合规范的名字与类别不一致的资产只在这里报告——批量改名或搬家需要用户明确同意，'
-      + `再用 jubian_asset rename / create_folder / move 执行。索引文件已写到 ${indexPath}。` }
+      + `再用 jubian_asset rename / create_folder / move 执行。索引文件已写到 ${indexPath}。`
+      + `这份索引生成于 ${readAt}，只是那一刻的快照：之后上传的素材不在里面，找不到某个资产时先重新运行，不要把旧索引里的「没有」当成「不存在」。` }
   await atomicWriteText(indexPath, renderMarkdown(index))
   return index
 }
