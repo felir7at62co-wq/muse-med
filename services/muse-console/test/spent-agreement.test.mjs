@@ -135,3 +135,53 @@ test('a summary grouped by account keeps every account, not the first five hundr
  const spent=await spentByAccount(read,{from:EARLIEST,to:NOW+1});
  assert.equal(spent.size,520,'and the page reads all of them');
 });
+
+test('a person with fractional-fen charges in two services has one displayed total',async()=>{
+ const store=shelf();
+ for(const kind of ['chat','image'])store.settle({key:'fraction:'+kind,account:'ann',kind,micros:4_900,state:'exact',labels:{basis:'list'}});
+ const {read}=gateway(store),params=new URLSearchParams({range:'month',who:'ann'}),span=spanOf('month',NOW);
+ const quota=await creditData({read,params,names,viewer:{id:'owner',admin:true},now:NOW});
+ const usage=await usageLedger({read,params,names,span,chatTokens:()=>({total:0,models:new Map()})});
+ assert.equal(quota.rows.find(row=>row.account==='ann').spentFen,2_601);
+ assert.equal(usage.spent.actual,2_601,'round the complete 2600.98 fen once');
+});
+
+test('range and row links keep the selected person or pool and time range',async()=>{
+ const {read}=gateway(shelf());
+ for(const selection of [{who:'ann'},{wallet:'d:d1'}]){
+  const data=await creditData({read,params:new URLSearchParams({range:'7d',...selection}),names,viewer:{id:'owner',admin:true},now:NOW});
+  const html=creditBody({base:'/console',csrf:'t',data,newId:()=> 'id12345678'});
+  const links=[...html.matchAll(/href="([^"]+)"/g)].map(match=>new URL(match[1].replaceAll('&amp;','&'),'http://console'));
+  for(const {id} of SPEND_RANGES)assert.ok(links.some(link=>link.searchParams.get('range')===id&&Object.entries(selection).every(([key,value])=>link.searchParams.get(key)===value)),id+' preserves the selected row');
+  assert.ok(links.some(link=>link.pathname==='/console/quota'&&link.searchParams.get('who')==='ben'&&link.searchParams.get('range')==='7d'),'changing rows preserves the range');
+ }
+});
+
+test('an unavailable selected-window total is reported instead of displayed as zero',async()=>{
+ const source=gateway(shelf()),span=spanOf('month',NOW);
+ const read=path=>{
+  const url=new URL(path,'http://gateway');
+  if(url.pathname.endsWith('/summary')&&Number(url.searchParams.get('from'))===span.from)throw Object.assign(new Error('summary unavailable'),{status:502});
+  return source.read(path);
+ };
+ const page=await creditData({read,params:new URLSearchParams({range:'month'}),names,viewer:{id:'owner',admin:true},now:NOW});
+ assert.ok(page.error,'the primary total could not be read');
+ const html=creditBody({base:'/console',csrf:'t',data:page,newId:()=> 'id12345678'});
+ assert.ok(html.includes('role="alert"'));
+ assert.ok(!html.includes('class="row crow company'),'no unverified company total');
+});
+
+test('every grouping includes a refund in its booking window exactly once',async()=>{
+ let clock=Date.UTC(2026,10,15);
+ const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>clock});
+ store.settle({key:'chat:ann:prior',account:'ann',kind:'chat',micros:600_000,state:'exact',labels:{basis:'list',model_requested:'deepseek'}});
+ clock=NOW;
+ store.correct({correctionId:'later-refund',chargeKey:'chat:ann:prior',micros:-400_000,reason:'supplier correction'});
+ const {read}=gateway(store);
+ for(const by of ['account','kind','model','bot','day','group_id','dept_id']){
+  for(const [range,expected] of [['month',-40],['last',60]]){
+   const span=spanOf(range,NOW),answer=await read('/api/muse/credit/summary?'+new URLSearchParams({by,who:'all',from:String(span.from),to:String(span.to)}));
+   assert.equal(answer.body.rows.reduce((sum,row)=>sum+row.fen,0),expected,by+' '+range);
+  }
+ }
+});
