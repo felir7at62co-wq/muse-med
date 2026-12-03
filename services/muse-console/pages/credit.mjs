@@ -17,7 +17,7 @@ export const CREDIT_CSS=`.crow{grid-template-columns:minmax(200px,1.6fr) repeat(
 .cmove input[name=yuan]{width:110px;text-align:right}.cmove input[name=reason]{flex:1 1 160px}.cmove .btn{height:32px;padding:0 12px}
 .cgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
 .ct{width:100%;border-collapse:collapse;font-size:13px}.ct caption{text-align:left;font-size:12px;color:var(--ink2);padding-bottom:4px}.ct td,.ct th{padding:4px 6px 4px 0;text-align:left;font-weight:400;vertical-align:top}.ct td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.ct td.t{color:var(--ink2);white-space:nowrap}
-.cmode{margin:0}`;
+.cmode{margin:0}.csearch input{height:30px;width:130px;padding:0 10px;border-radius:999px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}`;
 
 const fen=value=>value===null||value===undefined?'—':yuan(value/100);
 const hidden=csrf=>`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
@@ -98,11 +98,13 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
   href:base+'/quota?range='+item.id+[...data.focus?.account?['who='+encodeURIComponent(data.focus.account)]:data.focus?.id?.startsWith('d:')||data.focus?.id?.startsWith('g:')?['wallet='+encodeURIComponent(data.focus.id)]:[]].map((part,at)=>at?'&'+part:part).join('')})),'时间'):'';
  // A 停用 account is out of the list unless this asks for it; its row stays open through `who` for whoever follows a link.
  const retiredSeg=data.retiredCount?`<a class="note" href="${escape(base+'/quota?'+new URLSearchParams({...data.range&&data.range!=='month'?{range:data.range}:{},...data.focus?.account?{who:data.focus.account}:data.focus?.id?.startsWith('d:')||data.focus?.id?.startsWith('g:')?{wallet:data.focus.id}:{},...data.retired?{}:{state:'disabled'}}))}">${data.retired?'看正常账号':'已停用 '+data.retiredCount}</a>`:'';
- return `<div class="head"><h1>额度</h1>${data.mode?pill(state,label):''}<span class="sp"></span>${retiredSeg}${rangeSeg}</div>
+ // A name search narrows the list to a person and the group and department above them; the range and an opened row stay.
+ const searchForm=`<form class="csearch" method="get" action="${escape(base+'/quota')}" role="search">${data.range&&data.range!=='month'?`<input type="hidden" name="range" value="${escape(data.range)}">`:''}${data.focus?.account?`<input type="hidden" name="who" value="${escape(data.focus.account)}">`:data.focus?.id?.startsWith('d:')||data.focus?.id?.startsWith('g:')?`<input type="hidden" name="wallet" value="${escape(data.focus.id)}">`:''}${data.retired?`<input type="hidden" name="state" value="disabled">`:''}<input type="search" name="q" value="${escape(data.q??'')}" placeholder="搜名字" aria-label="按名字找"></form>`;
+ return `<div class="head"><h1>额度</h1>${data.mode?pill(state,label):''}<span class="sp"></span>${searchForm}${retiredSeg}${rangeSeg}</div>
 ${MODE_TEXT[data.mode]?`<p class="note cmode">${escape(MODE_TEXT[data.mode])}</p>`:''}
 <p class="note cmode">已花按所选周期结算的钱，${escape(ROUNDING)}；下面分${SPEND_LINES.made}和${SPEND_LINES.chat}两行，两行相加就是已花。剩、占着、收到是钱包余额，不随周期变。</p>
 ${message}
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:`<div class="card"><div class="tw"><div class="row crow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花 · ${MONEY_LABEL[data.range]??''}</span><span class="num">占着</span><span class="num">收到</span><span class="num">发出</span><span class="num">能撑</span></div>
-${lines.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有可看的</span></div>'}</div></div>`}
+${lines.join('')||`<div class="row" style="grid-template-columns:1fr"><span class="note">${data.q?'没有这样的名字':'没有可看的'}</span></div>`}</div></div>`}
 ${orphan}`;
 }

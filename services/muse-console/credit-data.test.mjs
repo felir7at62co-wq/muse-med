@@ -48,6 +48,14 @@ test('the page data: rows with money, the split by service, days left from the l
  assert.equal(data.focus,null);
 });
 
+test('a name search narrows the 额度 list to the person and the group and department above them',async()=>{
+ const whole=(await load('own')).data,found=(await load('own','q='+encodeURIComponent('丙'))).data;
+ assert.deepEqual(found.rows.map(row=>row.label),['制作部','组长乙 组','<丙>']);
+ assert.equal(found.q,'丙');
+ assert.equal(found.total,whole.total,'the totals stay the whole ledger, not the search');
+ assert.deepEqual((await load('own','q='+encodeURIComponent('没有这个人'))).data.rows,[]);
+});
+
 test('a person\'s drill-down reads by service, model, bot and day, who gave them money and their recent charges',async()=>{
  const {data,ledger}=await load('own','who=u3');
  assert.equal(data.focus.id,'p:u3');assert.deepEqual(data.quick,[1000,5000]);

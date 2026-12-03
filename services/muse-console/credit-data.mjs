@@ -181,7 +181,16 @@ export async function creditData({read,params,names,viewer,now}){
   item.splitFen={made:spent?.made??0,chat:spent?.chat??0};
  }
  const total=rows.find(item=>item.id==='company')?.spentFen??rows.reduce((sum,item)=>sum+item.spentFen,0);
- return {mode:wallets.mode??null,rows,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total,retired:showRetired,retiredCount:retired.size};
+ // A name search narrows the list to matching people together with the department and group above them; 剩 and 已花
+ // stay the whole wallet's figures, and an opened row stays open through `who` / `wallet`.
+ const q=(params.get('q')??'').trim().slice(0,50);
+ let shown=rows;
+ if(q){
+  const keep=new Set();
+  for(const item of rows)if(item.kind==='person'&&item.label.includes(q)){keep.add(item.id);if(item.group)keep.add(item.group);if(item.dept)keep.add(item.dept);}
+  shown=rows.filter(item=>keep.has(item.id));
+ }
+ return {mode:wallets.mode??null,rows:shown,q,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total,retired:showRetired,retiredCount:retired.size};
 }
 
 async function focusData({read,who,wallet,row,deptName,now,span,to,names}){
