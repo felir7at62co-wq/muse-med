@@ -319,6 +319,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   /**
    * Settle held generation charges from their recorded terminal jobs before generation resumes.
    * Missing jobs and queued, running or uncertain outcomes retain their holds. Payer, request and operation must match.
+   * An old unusable supplier answer may still carry its quote in `cost_fen`. Its charge is unpriced.
    * @param {(account:string,requestId:string)=>object|undefined} findJob Recovered job lookup.
    * @returns {void}
    * @throws {Error} A ledger read or write fails. The caller must keep generation stopped until recovery succeeds.
@@ -332,7 +333,10 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
      console.error('[muse-credit] generation recovery skipped a mismatched job');
      continue;
     }
-    if(['done','failed','canceled'].includes(job.status))settleGeneration(job,job);
+    if(!['done','failed','canceled'].includes(job.status))continue;
+    const legacyUnpriced=job.status==='failed'&&job.error_kind==='upstream_failed'&&job.error_text==='供应商回了结果，但没有成品'
+     &&job.cost_state==='estimated'&&job.cost_fen===job.quote_fen;
+    settleGeneration(job,legacyUnpriced?{...job,cost_fen:null,cost_state:'unpriced'}:job);
    }
   },
   /**

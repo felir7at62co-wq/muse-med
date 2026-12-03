@@ -112,6 +112,32 @@ test('generation recovery settles only matching final jobs and retains active or
  assert.deepEqual(store.wallet('p:ann'),wallet);
 });
 
+test('generation recovery keeps an old unusable answer unpriced and charges a priced failure at its recorded cost',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',10);
+ const failed={account_id:'ann',kind:'video',model:'seedance',status:'failed',error_kind:'upstream_failed',
+  quote_fen:200,cost_fen:200,cost_state:'estimated',units_json:'{"seconds":5}'};
+ const jobs=new Map([
+  ['legacy',{...failed,request_id:'legacy',error_text:'供应商回了结果，但没有成品'}],
+  ['priced',{...failed,request_id:'priced',error_text:'供应商生成失败'}],
+ ]);
+ for(const requestId of jobs.keys()){
+  assert.equal(credit.genHold({account:'ann',requestId,kind:'video',model:'seedance',quoteFen:200}),null);
+ }
+ credit.reconcileGenHolds((account,requestId)=>jobs.get(requestId));
+ const legacy=store.charge('gen:ann:legacy');
+ assert.equal(legacy.micros,0);
+ assert.equal(legacy.basis,'unpriced');
+ assert.deepEqual(legacy.units,{seconds:5});
+ const priced=store.charge('gen:ann:priced');
+ assert.equal(priced.micros,2*Y);
+ assert.equal(priced.basis,'quote');
+ const wallet=store.wallet('p:ann');
+ assert.equal(wallet.spent,2*Y);
+ assert.equal(wallet.held,0);
+ credit.reconcileGenHolds((account,requestId)=>jobs.get(requestId));
+ assert.deepEqual(store.wallet('p:ann'),wallet);
+});
+
 test('transcription and search are checked before and charged after',()=>{
  const {store,credit}=setup();
  assert.equal(credit.check('ann').quota_kind,'unallocated');
