@@ -6,14 +6,14 @@ import Schema from '@deepseek-ai/schemastery'
 import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { releaseOnUserMessage } from '@deepseek-ai/dsh-tools/user-message-release'
 import { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
-import { finishAudioTranscription, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount } from './runner.ts'
+import { finishAudioTranscription, pendingTranscriptionSources, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount } from './runner.ts'
 
 /**
  * A release check's answer: the release id per input (inputs without one go ahead unstamped) and, when the Host lets
- * unreleased inputs go ahead, a sentence the caller must see; or the refusal.
+ * unreleased inputs go ahead, a sentence the caller must see. A granted reservation is released when start settles.
  */
 export type TranscribeReleaseVerdict =
-  | { go: true; releases: Readonly<Record<string, string>>; notice?: string }
+  | { go: true; releases: Readonly<Record<string, string>>; notice?: string; releaseReservation?: () => void }
   | { go: false; reason: string }
 
 /**
@@ -23,10 +23,15 @@ export type TranscribeReleaseVerdict =
 export interface TranscribeReleaseGate {
   /**
    * Decide one start.
-   * @param request - The running call, its absolute project root and the absolute media files it would submit.
-   * @returns The release id per input, or the refusal.
+   * @param request - The running call, its absolute project and media paths, and a reader of existing pending receipts.
+   * @returns Release IDs and any reservation for the start, or the refusal.
    */
-  check(request: { exec: ToolRunContext; project: string; inputs: readonly string[] }): Promise<TranscribeReleaseVerdict>
+  check(request: {
+    exec: ToolRunContext
+    project: string
+    inputs: readonly string[]
+    pendingSources(project: string): Promise<readonly string[]>
+  }): Promise<TranscribeReleaseVerdict>
 }
 
 /** Cordis row name for model-visible speech transcription. */
@@ -250,16 +255,22 @@ export function apply(ctx: Context, config: Config): void {
         const inputs = args.inputs ?? [single]
         const gate = ctx.get('museTranscribeRelease') as TranscribeReleaseGate | undefined
         const sources = inputs.map(input => resolve(project, input))
-        const verdict = gate === undefined ? undefined : await gate.check({ exec, project: resolve(project), inputs: sources })
+        const verdict = gate === undefined ? undefined : await gate.check({
+          exec, project: resolve(project), inputs: sources, pendingSources: pendingTranscriptionSources,
+        })
         if (verdict !== undefined && !verdict.go) throw new Error(verdict.reason)
         const release = verdict === undefined ? undefined : (source: string) => verdict.releases[source]
         const notice = verdict?.notice === undefined ? {} : { release_notice: verdict.notice }
-        if (args.inputs !== undefined) {
-          return { ...await startAudioTranscriptionBatch(project, args.inputs, args.language ?? 'zh', account, config, undefined, args.purpose,
+        try {
+          if (args.inputs !== undefined) {
+            return { ...await startAudioTranscriptionBatch(project, args.inputs, args.language ?? 'zh', account, config, undefined, args.purpose,
+              exec.signal, pacing, release), ...notice }
+          }
+          return { ...await startAudioTranscription(project, single, args.language ?? 'zh', account, config, undefined, args.purpose,
             exec.signal, pacing, release), ...notice }
+        } finally {
+          verdict?.releaseReservation?.()
         }
-        return { ...await startAudioTranscription(project, single, args.language ?? 'zh', account, config, undefined, args.purpose,
-          exec.signal, pacing, release), ...notice }
       }
       if (args.method === 'refresh') {
         if (args.receipts === undefined || args.receipts.length === 0) throw new ToolArgsError(['refresh requires receipts'])
