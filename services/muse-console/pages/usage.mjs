@@ -4,6 +4,7 @@
  */
 import {escape,number,yuan,time,day,percent,tint,initial,seg,tokenText,departmentText,nameAndDepartment,pill} from '../html.mjs';
 import {UNITS} from '../credit-data.mjs';
+import {SPEND_LINES,ROUNDING} from '../spent.mjs';
 import {daySeries} from '../usage-data.mjs';
 
 /** Series colours: language, image, video. */
@@ -106,9 +107,13 @@ function dayChart(series){
 }
 // 已花 is the chosen window's settled money (`spent.mjs`), the same figure the 额度 page prints for the same row and
 // range; 剩, 占着 and 收到 are wallet balances and no range moves them.
-const ledgerStats=(wallet,spent,company=false)=>{
- const cells=[['剩',wallet.left,' big'],['已花',spent,''],['占着',wallet.held,''],['收到',company?null:wallet.received,'']].filter(([name,value])=>name==='已花'||value!==null&&value!==undefined);
- return `<div class="stats">${cells.map(([name,value,big])=>`<div class="stat"><span class="sl">${name}</span><span class="sv${big}${name==='剩'&&value<=0?' bad':''}">${ledgerFen(value)}</span></div>`).join('')}</div>`;
+const ledgerStats=(wallet,spent,company=false,ranges=null,range=null)=>{
+ const cells=[['剩',wallet.left,' big'],['已花',spent?.actual??0,''],['占着',wallet.held,''],['收到',company?null:wallet.received,'']].filter(([name,value])=>name==='已花'||value!==null&&value!==undefined);
+ // 制作 is generation plus speech and search; 聊天 is chat. The three-way split stays in the service table below.
+ const made=spent?spent.generation+spent.other:null,chat=spent?.chat??null;
+ const lines=spent?`<span class="sub">${SPEND_LINES.made} ${ledgerFen(made)} · ${SPEND_LINES.chat} ${ledgerFen(chat)}（${escape(ROUNDING)}）</span>`:'';
+ const windowName=range&&ranges?ranges.find(item=>item.id===range)?.label??'':'';
+ return `<div class="stats">${cells.map(([name,value,big])=>`<div class="stat"><span class="sl">${name}${name==='已花'&&windowName?` · ${escape(windowName)}`:''}</span><span class="sv${big}${name==='剩'&&value<=0?' bad':''}">${ledgerFen(value)}</span>${name==='已花'?lines:''}</div>`).join('')}</div>`;
 };
 const serviceTable=data=>ledgerTable('服务',data.services,{label:item=>`<span class="leg"><span class="sw" style="background:${KIND_COLOR[item.key]??'var(--ink2)'}"></span>${escape(item.label)}</span>`,tokens:data.tokens});
 const breakdowns=(data,span)=>`<div class="cgrid">${serviceTable(data)}${ledgerTable('模型',data.models,{kind:'model',tokens:data.tokens})}${ledgerTable('机器人',data.bots)}</div>${dayChart(daySeries(span,data.days))}`;
@@ -122,8 +127,10 @@ const rangeSeg=(ranges,range,link)=>seg(ranges.map(item=>({label:item.label,on:i
  * @returns {string} Page body.
  */
 export function usageBody({base,range,ranges,span,data}){
- const href=row=>row.kind==='person'?base+'/usage/person?id='+encodeURIComponent(row.account)+'&range='+range:row.kind==='company'?base+'/usage?range='+range:base+'/usage?range='+range+'&wallet='+encodeURIComponent(row.id);
- const link=changes=>base+'/usage?'+new URLSearchParams({range,...data.focus&&data.focus.kind!=='company'?{wallet:data.focus.id}:{},...changes});
+ // One constructor for every link on this page, so a 停用 account keeps `state=disabled` wherever it goes.
+ const query=changes=>new URLSearchParams({range,...data.retired?{state:'disabled'}:{},...changes}).toString();
+ const href=row=>row.kind==='person'?base+'/usage/person?'+query({id:row.account}):base+'/usage?'+query(row.kind==='company'?{}:{wallet:row.id});
+ const link=changes=>base+'/usage?'+query({...data.focus&&data.focus.kind!=='company'?{wallet:data.focus.id}:{},...changes});
  const fenCell=(value,off)=>`<span class="num${value?'':' off'}">${off?'':ledgerFen(value)}</span>`;
  const lines=data.rows.map(row=>{
   const on=data.focus?.id===row.id;
@@ -131,9 +138,11 @@ export function usageBody({base,range,ranges,span,data}){
 <span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${ledgerFen(row.wallet.left)}</span>${fenCell(row.spentFen)}${fenCell(row.wallet.held)}${fenCell(row.wallet.received,row.kind==='company')}</div>`;
  });
  const focus=data.focus;
- return `<div class="head"><h1>用量监控</h1><span class="sp"></span>${rangeSeg(ranges,range,link)}</div>
+ // A 停用 account stays out of the tree until this asks for it, as on 额度 and 账号.
+ const retiredSeg=data.retiredCount?`<a class="note" href="${escape(link({state:data.retired?null:'disabled'}))}">${data.retired?'看正常账号':'已停用 '+data.retiredCount}</a>`:'';
+ return `<div class="head"><h1>用量监控</h1><span class="sp"></span>${retiredSeg}${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
-${focus?`<div class="head" style="margin-top:4px"><h2 class="st" style="margin:0">${escape(focus.label)}</h2><span class="sp"></span></div>${ledgerStats(focus.wallet,data.spent?.actual,focus.kind==='company')}
+${focus?`<div class="head" style="margin-top:4px"><h2 class="st" style="margin:0">${escape(focus.label)}</h2><span class="sp"></span></div>${ledgerStats(focus.wallet,data.spent,focus.kind==='company',ranges,range)}
 <div class="card cpanel">${data.services.length||data.models.length?breakdowns(data,span):noData}</div>`:''}
 ${lines.length?`<div class="card"><div class="tw"><div class="row urow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花</span><span class="num">占着</span><span class="num">收到</span></div>${lines.join('')}</div></div>`:data.error?'':`<p class="note">没有可看的</p>`}`;
 }
@@ -151,7 +160,7 @@ export function personBody({base,person,range,ranges,span,data,projects=[],recor
  return `${backHref?`<a class="note" href="${escape(backHref)}">← 用量监控</a>`:''}
 <div class="head"><span class="av" style="background:${tint(person.id)};width:36px;height:36px" aria-hidden="true">${escape(initial(person.name))}</span><h1>${escape(person.name)}</h1>${person.department?`<span class="tag" title="${escape(person.department)}">${escape(departmentText(person.department))}</span>`:''}<span class="sp"></span>${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
-${focus?ledgerStats(focus.wallet,data.spent?.actual):''}
+${focus?ledgerStats(focus.wallet,data.spent,false,ranges,range):''}
 ${focus?`<div class="card cpanel">${data.services.length||data.models.length?breakdowns(data,span):noData}<div><a class="btn" href="${escape(recordsHref)}">生成记录</a></div></div>`:''}
 ${projectLines.length?`<div class="card"><div class="bh"><b>花在哪些剧上</b><span class="sp"></span>${legend(['image','video'])}</div><div class="rows">${projectLines.join('')}</div></div>`:''}`;
 }

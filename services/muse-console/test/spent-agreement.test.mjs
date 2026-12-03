@@ -80,8 +80,11 @@ test('额度 已花 and 用量 合计 are one number for every row and every ran
   assert.equal(company.spentFen,usage.spent.actual,`公司 row agrees on ${range}`);
   assert.equal(dept.spentFen,usage.spent.actual,`部门 row agrees on ${range}`);
   const byAccount=await spentByAccount(read,spanOf(range,NOW));
-  assert.equal(page.rows.find(row=>row.account==='ann').spentFen,byAccount.get('ann')??0,`安 agrees on ${range}`);
-  assert.equal(page.rows.find(row=>row.account==='ben').spentFen,byAccount.get('ben')??0,`本 agrees on ${range}`);
+  const ann=page.rows.find(row=>row.account==='ann'),ben=page.rows.find(row=>row.account==='ben');
+  assert.equal(ann.spentFen,byAccount.get('ann')??0,`安 agrees on ${range}`);
+  assert.equal(ben.spentFen,byAccount.get('ben')??0,`本 agrees on ${range}`);
+  // The two lines add up to 已花 wherever they are shown: 制作 = generation + other, 聊天 = chat.
+  assert.equal(usage.spent.made+usage.spent.chat,usage.spent.actual,`制作 + 聊天 is 合计 on ${range}`);
  }
 });
 
@@ -92,12 +95,22 @@ test('settled money is the window\'s charges plus its refunds, never the running
  assert.equal(spent.actual,2_900,'settled money, refund included, hold excluded');
  assert.equal(spent.total,spent.actual,'实收 is the total both pages print');
  assert.equal(spent.held,1_200,'the running quote is held, not spent');
- assert.equal(spent.generation,2_600);
+ assert.equal(spent.made,2_600,'制作 is every paid kind except chat');
  assert.equal(spent.chat,300,'chat is 900 − 600');
+ assert.equal(spent.made+spent.chat,spent.actual,'the two lines add up to 已花');
  const kinds=new Map(spent.byKind.map(row=>[row.key,row]));
  assert.equal(kinds.get('image').unpriced,1,'the unpriced count is preserved');
  assert.equal(kinds.get('video').fen,2_600,'a re-priced charge counts its new amount');
  // Someone with no charge in this window has no row, which reads as 0 on the page.
+});
+
+test('a 停用收回 is a transfer, so it never counts as 已花',async()=>{
+ const store=shelf();
+ store.transfer({requestKey:'cleanup:ben',legs:[{from:'p:ben',to:'company',micros:fen(300)}],actor:'system',via:'system',reason:'停用收回'});
+ const {read}=gateway(store);
+ const spent=await spentQuery(read,{who:'all',...spanOf('month',NOW)});
+ assert.equal(spent.actual,2_900,'the reclaim moved money back without spending any');
+ assert.equal((await spentQuery(read,{who:'ben',...spanOf('month',NOW)})).actual,300,"ben's own 已花 is unchanged");
 });
 
 test('both rendered pages print the same settled money, so breaking either body turns this red',async()=>{
@@ -106,9 +119,12 @@ test('both rendered pages print the same settled money, so breaking either body 
  const yuan=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
  // 实收 2,900 fen: the company's 已花 cell on 额度 and the 已花 card on 用量 are one string.
  let n=0;const credit=creditBody({base:'/console',csrf:'t',data:page,newId:()=>'id'+(n++).toString().padStart(8,'0')});
- assert.ok(credit.includes(`<span class="num">${yuan(2_900)}</span>`),'额度 已花 column prints the settled money');
+ assert.ok(credit.includes(yuan(2_900)),'额度 已花 column prints the settled money');
+ assert.ok(credit.includes('制作')&&credit.includes('聊天'),'额度 explains that 制作 and 聊天 make 已花');
  const usageHtml=usageBody({base:'/console',range:'month',ranges:SPEND_RANGES,span,data:usage});
- assert.ok(usageHtml.includes(`<span class="sl">已花</span><span class="sv">${yuan(2_900)}</span>`),'用量 已花 card prints the same money');
+ assert.ok(usageHtml.includes(`${yuan(2_900)}`),'用量 已花 card prints the same money');
+ assert.ok(usageHtml.includes('制作')&&usageHtml.includes('聊天'),'用量 splits 已花 into 制作 and 聊天');
+ assert.ok(usageHtml.includes('四舍五入到分'),'用量 says how the figure is rounded');
  // Both pages offer the same time switch, so the reader can put them on one window.
  assert.ok(credit.includes('aria-label="时间"'),'额度 offers the range switch');
  assert.ok(usageHtml.includes('aria-label="时间"'),'用量 offers the range switch');

@@ -17,16 +17,18 @@ import {loadPrices} from './prices.mjs';
 import {openRecords,exportedAt} from './records.mjs';
 import {layout,messagePage,recordsBody,escape,pageOf,pageAt} from './html.mjs';
 import {whoFor} from './who.mjs';
-import {directory} from './views.mjs';
+import {directory,spanOf} from './views.mjs';
 import {filterOf,filterBar,FILTER_CSS} from './filters.mjs';
 import {answerApi} from './api.mjs';
 import {recordsCsv,jobsCsv} from './answers.mjs';
 import {openState,formSecret,recordChange,transaction} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {reconcileDisabledMembers} from './deactivate.mjs';
-import {scopeOf,manages,canSee,setLeadDepartment,sharesDepartment} from './access.mjs';
+import {scopeOf,manages,canSee,sharesDepartment} from './access.mjs';
 import {formToken,readForm,MAX_FORM_BYTES,MAX_EDIT_FORM_BYTES,MAX_FEEDBACK_FORM_BYTES} from './forms.mjs';
-import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
+import {quotaSchema} from './quota.mjs';
+import {taken} from './credit-data.mjs';
+import {spentByAccount,spentQuery} from './spent.mjs';
 import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
 import {recordsData,callsData,routeHealth,quotaStatus,ledgerUsageData,personProjects} from './pagedata.mjs';
 import {usageBody,personBody,USAGE_CSS} from './pages/usage.mjs';
@@ -123,6 +125,8 @@ const downloadFile=(root,requested)=>{
  return {name,type,page:name==='index.html'};
 };
 const status=(code,http)=>Object.assign(Error(code),{status:http});
+// 按月的额度写入已停用：额度统一走账本转移（/quota/transfer）。旧表和旧数字照常可读，这六个入口的写一律拒绝。
+const RETIRED_QUOTA_WRITES=new Set(['/quota/groups','/quota/people','/quota/person','/quota/department','/quota/members','/leads']);
 /** Session cookie that keeps a webview on the embedded pages (嵌入版). */
 const EMBED_COOKIE='muse_console_embed';
 // Every response of a framed request answers `frame-ancestors 'self'` in place of `'none'`, whatever headers its branch writes.
@@ -513,12 +517,27 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    departments:new Set(people.map(person=>person.department?.id).filter(Boolean)).size,
    ...Object.fromEntries(ACCOUNT_STATES.map(id=>[id,people.filter(loose[id]).length]))};
   const matches=person=>!q||[person.name,person.username,person.jobTitle??''].some(text=>text.includes(q));
+  // A 停用 account is hidden from the list and from a name search until the 停用 filter asks for it; every other filter
+  // already drops it (loose.*).
   const shown=people.filter(person=>matches(person)&&(role==='all'||person.role===role)
-   &&filter.covers(person.account)&&(state==='all'||loose[state](person)));
+   &&filter.covers(person.account)&&(state==='disabled'?person.disabled:state==='all'?!person.disabled:loose[state](person)));
   return {month,placement,people,shown,counts,filter,filters:{q,dept:filter.dept,group:filter.group,person:filter.person,role,state}};
  }
  const groupKey=person=>(person.department?.id??'')+'|'+(person.group?.id??'');
- function accountsBodyOf(ctx,params,{notice=null,picked=null}={}){
+ // The 账号 page prints the same wallet figures as 额度 and 用量: 剩 and 占着 from the wallet, 本月已花 from the one spent
+ // query (chat included), for the month both pages default to. A gateway that does not answer leaves them unknown, never 0.
+ async function accountMoney(ctx){
+  const read=path=>gateway.credit(ctx.viewer.session,path),span=spanOf('month',ctx.now),quiet=promise=>promise.catch(()=>null);
+  const [wallets,spent,total]=await Promise.all([
+   quiet(taken(read,'/api/muse/credit/wallets')),quiet(spentByAccount(read,span)),quiet(spentQuery(read,{who:'all',...span})),
+  ]);
+  const people=new Map((wallets?.items??[]).filter(item=>item.id.startsWith('p:')).map(item=>{
+   const money=spent?.get(item.id.slice(2));
+   return [item.id.slice(2),{left:item.left_fen??null,held:item.held_fen??0,spent:typeof money==='number'?money:null}];
+  }));
+  return {people,spent:total?.actual??null,unpriced:total?total.byKind.reduce((sum,kind)=>sum+(kind.unpriced?kind.calls:0),0):null};
+ }
+ function accountsBodyOf(ctx,params,{notice=null,picked=null,figures=null}={}){
   const view=accountsView(ctx,params),{people,month}=view;
   const {q,role,state:shownState}=view.filters,others=Object.fromEntries(Object.entries({q,role,state:shownState}).filter(([,value])=>value&&value!=='all'));
   const filterHtml=filterBar(view.filter,{action:base+'/admin',href:changes=>base+'/admin?'+new URLSearchParams({...others,...view.filter.query(changes)}),
@@ -526,15 +545,15 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    extras:`<input type="search" name="q" value="${escape(q)}" placeholder="搜索" aria-label="搜姓名、登录名或职位">`});
   // Bigger departments and groups first; the unplaced last.
   const bySize=list=>list.map(item=>item.groups?{...item,groups:bySize(item.groups)}:item).sort((a,b)=>(a.id===null)-(b.id===null)||b.total-a.total||a.name.localeCompare(b.name,'zh-CN'));
-  const spent=[...month.spend.values()],place=groupsOf(ctx);
+  const place=groupsOf(ctx);
   const batch=/^\d{1,9}$/.test(params.get('batch')??'')?peopleLog(state,{batch:Number(params.get('batch'))})[0]??null:null;
   const pick=picked??new Set((params.get('pick')??'').split(',').filter(Boolean).slice(0,200));
   return accountsBody({base,csrf:formToken(secret,ctx.viewer.session),tree:bySize(tree(view.shown,person=>person.account,view.placement,{zero:()=>0,add:sum=>sum+1})),filterHtml,...view.filters,counts:view.counts,
-   monthFen:spent.reduce((sum,item)=>sum+item.totalFen,0),unpriced:spent.reduce((sum,item)=>sum+item.unpriced,0),notice,picked:pick,done:batch,
+   ledger:figures,notice,picked:pick,done:batch,
    targets:[...place.groups].map(([id,name])=>({id,name})),people:people.filter(person=>!person.disabled).map(person=>({id:person.account,name:person.name})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN')),
    log:peopleLog(state,{limit:30}),nameOf:ctx.names.nameOf});
  }
- const accountsPage=(res,ctx,params,options)=>page(res,ctx,{active:'accounts',title:'用户管理',code:options?.code,body:accountsBodyOf(ctx,params,options)});
+ const accountsPage=async(res,ctx,params,options={})=>page(res,ctx,{active:'accounts',title:'用户管理',code:options.code,body:accountsBodyOf(ctx,params,{...options,figures:await accountMoney(ctx)})});
  // The selection bar's form: the people ticked one by one, plus everyone shown under a ticked group or department.
  async function accountsPost(req,res,ctx,path){
   if(!mayRegroup(ctx))throw status('administrator_required',403);
@@ -544,10 +563,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const picks=new Set(form.getAll('pick').slice(0,200));
   const notices={nobody:'先勾选要改的人。',invalid_group:'选一个组。',invalid_manager:'选一个上级。',owner_protected:'主人不进任何组，也不改。',unknown_person:'名单里没有这个人，可能刚同步掉了。',
    superseded:'这条之后又改过了，不能撤回。',one_lead:'一个缺组长的组只能选一个人接手。',undone:'这条已经撤回过了。',not_found:'没有这条记录。'};
-  const again=error=>{const notice=notices[error?.message];if(!notice||![400,403,404,409].includes(error?.status))throw error;accountsPage(res,ctx,filters,{notice,picked:picks,code:error.status});};
+  const again=async error=>{const notice=notices[error?.message];if(!notice||![400,403,404,409].includes(error?.status))throw error;await accountsPage(res,ctx,filters,{notice,picked:picks,code:error.status});};
   if(path==='/admin/people/undo'){
    let undone;
-   try{undone=undoPeopleChange(ctx,{batch:/^\d{1,9}$/.test(form.get('batch')??'')?Number(form.get('batch')):0});}catch(error){again(error);return;}
+   try{undone=undoPeopleChange(ctx,{batch:/^\d{1,9}$/.test(form.get('batch')??'')?Number(form.get('batch')):0});}catch(error){await again(error);return;}
    // The page says what came back, quota shares included.
    redirect(res,back({batch:undone.batch}));return;
   }
@@ -560,8 +579,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   try{
    if(input.value===null&&['group','manager'].includes(input.field))throw Object.assign(Error(input.field==='group'?'invalid_group':'invalid_manager'),{status:400});
    made=regroupPeople(ctx,{accounts:[...picks],...input});
-  }catch(error){again(error);return;}
-  if(!made.batch){accountsPage(res,ctx,filters,{notice:'都已经是这样了，没有改。',picked:picks});return;}
+  }catch(error){await again(error);return;}
+  if(!made.batch){await accountsPage(res,ctx,filters,{notice:'都已经是这样了，没有改。',picked:picks});return;}
   redirect(res,back({batch:made.batch}));
  }
 
@@ -758,49 +777,6 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
  const {page:quotaPage,grantPost,transferPost}=createQuotaRoutes({base,gateway,secret,redirect,
   render:(res,ctx,body,code)=>page(res,ctx,{active:'quota',title:'额度管理',body,code})});
- // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
- async function membersPost(req,res,ctx){
-  // Any group's lead, an administrator who leads one included; the owner leads no group. `lead` is the group the viewer
-  // leads, named by the account it started from, which may be someone else's after a takeover.
-  const place=groupsOf(ctx);
-  if(!place.headed)throw status('forbidden',403);
-  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
-  const lead=place.headed,group=place.members.get(lead)??new Set([ctx.me.id]);
-  const current=new Map(state.prepare('SELECT account,monthly_fen,group_lead FROM quotas').all().map(row=>[row.account,{fen:Number(row.monthly_fen),group:row.group_lead}]));
-  const effective=quotasOf(state,ctx.org.current()?.members??[]);
-  const protectedAccount=account=>account===config.roles.owner||config.roles.admins.includes(account);
-  const values={};
-  try{
-   for(const [key,value] of form){
-    if(!key.startsWith('q_'))continue;
-    const account=key.slice(2);if(!group.has(account)||protectedAccount(account))throw status('forbidden',403);
-    const text=String(value??'').trim();
-    if(text&&!/^\d{1,9}(\.\d{1,2})?$/.test(text))throw Object.assign(Error('invalid_amount'),{status:400,values});
-    values[account]=text?Math.round(Number(text)*100):null;
-   }
-   state.exec('BEGIN IMMEDIATE');
-   for(const [account,fen] of Object.entries(values)){
-    const before=current.get(account);
-    // An amount left as it was keeps where it came from; a changed one comes out of this group.
-    if((before?.fen??null)===fen)continue;
-    // A person on the department's amount is not part of this group's shares until the lead changes it.
-    const inherited=before===undefined?effective.get(account):undefined;
-    if(inherited?.source.startsWith('department:')&&inherited.fen===fen)continue;
-    setQuota(state,{account,fen,actor:ctx.me.id,now:ctx.now,group:fen===null?null:lead});
-   }
-   const pool=groupQuotas(state).get(lead);
-   if((pool?.given??0)>(pool?.fen??0))throw Object.assign(Error('over_pool'),{status:400,over:(pool?.given??0)-(pool?.fen??0)});
-   state.exec('COMMIT');
-  }catch(error){
-   if(state.isTransaction)state.exec('ROLLBACK');
-   if(error?.status!==400)throw error;
-   const yuanText=fen=>'¥'+(fen/100).toLocaleString('en-US',{maximumFractionDigits:2});
-   await quotaPage(res,ctx,{notice:error.message==='over_pool'?`分出去的比本组额度多了 ${yuanText(error.over)}，没有保存。`:'金额要写成数字，最多两位小数，没有保存。',values,code:400});return;
-  }
-  quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});
-  redirect(res,base+'/quota');
- }
-
  // ---- 任务表 ----
  // The page state from a query: view, filters, the open row, the record column. Unknown values fall back to none.
  function taskState(ctx,params,{tags}){
@@ -1051,6 +1027,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
 
  async function handlePost(req,res,ctx,path){
+  if(RETIRED_QUOTA_WRITES.has(path))throw status('quota_retired',410);
   if(path.startsWith('/tasks/')){await tasksPost(req,res,ctx,path);return;}
   if(path==='/workbench'){await workbenchPost(req,res,ctx);return;}
   const claimPath=/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/.exec(path);
@@ -1120,27 +1097,6 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }catch(error){if(error?.name!=='SourceError')throw error;redirect(res,back({e:error.detail??error.code}));}
    return;
   }
-  const amount=()=>{const text=(form.get('yuan')??'').trim();if(!text)return null;if(!/^\d{1,9}(\.\d{1,2})?$/.test(text))throw status('invalid_amount',400);return Math.round(Number(text)*100);};
-  const yuanOf=text=>{const value=String(text??'').trim();if(!value)return null;if(!/^\d{1,9}(\.\d{1,2})?$/.test(value))throw status('invalid_amount',400);return Math.round(Number(value)*100);};
-  const tick=()=>quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});
-  if(path==='/quota/groups'||path==='/quota/people'){
-   // One form saves every amount on it; a bad amount saves none of them.
-   const place=groupsOf(ctx);
-   try{
-    state.exec('BEGIN IMMEDIATE');
-    if(path==='/quota/groups')for(const lead of place.groups.keys())if(form.has('pool_'+lead))setGroupQuota(state,{lead,fen:yuanOf(form.get('pool_'+lead)),actor:ctx.me.id,now:ctx.now});
-    if(path==='/quota/people'){
-     const members=new Set(ctx.names.members.map(member=>member.id));
-     for(const [key,value] of form)if(key.startsWith('person_')&&members.has(key.slice(7)))setQuota(state,{account:key.slice(7),fen:yuanOf(value),actor:ctx.me.id,now:ctx.now});
-     const added=form.get('add');if(added&&members.has(added)&&yuanOf(form.get('add_yuan'))!==null)setQuota(state,{account:added,fen:yuanOf(form.get('add_yuan')),actor:ctx.me.id,now:ctx.now});
-    }
-    state.exec('COMMIT');
-   }catch(error){if(state.isTransaction)state.exec('ROLLBACK');if(error?.status!==400)throw error;await quotaPage(res,ctx,{notice:'金额要写成数字，最多两位小数，没有保存。',code:400});return;}
-   tick();redirect(res,base+'/quota');return;
-  }
-  if(path==='/quota/person'){setQuota(state,{account:form.get('account')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
-  if(path==='/quota/department'){setDepartmentQuota(state,{department:form.get('department')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
-  if(path==='/leads'){setLeadDepartment(state,{lead:form.get('lead')??'',department:form.get('department')??'',assign:form.get('action')!=='remove',actor:ctx.me.id,now:ctx.now});writeViewers({config,org,state,now:ctx.now});redirect(res,base+'/quota');return;}
   if((path==='/data/settings'||path==='/data/collect')&&sources.data)try{
    // The station checks the viewer's own role again; these forms are for the owner and full administrators.
    if(path==='/data/settings'){const hours=Number(form.get('hours'));await sources.data.saveSettings(dataViewer(ctx),{intervalHours:hours},{origin:config.publicOrigin});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-settings',after:{intervalHours:hours}});redirect(res,base+'/data?view=settings&done=1');return;}
@@ -1335,8 +1291,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
    if(path==='/admin'){
     if(!manages(ctx.scope))throw status('administrator_required',403);
-    if(params.has('part')){answerParts(res,ctx,url,()=>accountsBodyOf(ctx,params));return;}
-    page(res,ctx,{active:'accounts',title:'用户管理',body:accountsBodyOf(ctx,params)});return;
+    const figures=await accountMoney(ctx);
+    if(params.has('part')){answerParts(res,ctx,url,()=>accountsBodyOf(ctx,params,{figures}));return;}
+    page(res,ctx,{active:'accounts',title:'用户管理',body:accountsBodyOf(ctx,params,{figures})});return;
    }
    if(path==='/computers'&&sources.computers){page(res,ctx,{active:'computers',title:'我的电脑',body:computersBody({computers:await sources.computers.list(viewer.session)})});return;}
    if(path==='/connectors/calls'&&sources.connectors){
@@ -1430,8 +1387,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));
   }catch(error){
    const code=error?.name==='SourceError'&&(error.code==='forbidden'||error.code==='signin')?403:error?.status??500;
-   const text=code===403?'这一页只对管理员或相关的人开放。':code===502?'后面的服务暂时没有响应，请稍后刷新。':code===400||code===413||code===415?'提交的内容不对，请返回重试。':code===409?'页面上的内容已经变了，请返回刷新再试。':code===404?'':'请稍后刷新；问题持续请联系管理员。';
-   send(res,[400,403,404,409,413,415,502].includes(code)?code:500,messagePage({title:code===403?'没有权限':code===404?'找不到页面':code===502?'暂时读不到':code===409?'没有改成':'出错了',text,back:backOf(req)}));
+   const text=code===403?'这一页只对管理员或相关的人开放。':code===410?'按月的额度已经停用，加额度和收回请到额度页走账本。':code===502?'后面的服务暂时没有响应，请稍后刷新。':code===400||code===413||code===415?'提交的内容不对，请返回重试。':code===409?'页面上的内容已经变了，请返回刷新再试。':code===404?'':'请稍后刷新；问题持续请联系管理员。';
+   send(res,[400,403,404,409,410,413,415,502].includes(code)?code:500,messagePage({title:code===403?'没有权限':code===404?'找不到页面':code===410?'入口已关闭':code===502?'暂时读不到':code===409?'没有改成':'出错了',text,back:backOf(req)}));
    if(code>=500)console.error(JSON.stringify({level:'error',code:String(error?.message??'unknown').slice(0,80)}));
   }
  };

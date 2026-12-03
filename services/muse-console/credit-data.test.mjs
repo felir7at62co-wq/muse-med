@@ -23,6 +23,18 @@ test('the tree runs 公司 → 部门 → 组 → 人 with the lead first, and a
  assert.deepEqual(lead.map(row=>[row.depth,row.label]),[[0,'组长乙 组'],[1,'组长乙'],[1,'<丙>']],'no department or company row without their wallet');
 });
 
+test('a 停用 account stays out of the tree until the 已停用 filter asks for it',()=>{
+ const retired=new Set(['u4']);
+ assert.ok(!buildTree([...WALLETS],{deptName:()=>'制作部',nameOf:names.nameOf,retired}).some(row=>row.account==='u4'));
+ assert.ok(buildTree([...WALLETS],{deptName:()=>'制作部',nameOf:names.nameOf,retired,showRetired:true}).some(row=>row.account==='u4'));
+});
+
+test('a name search narrows the credit tree to the person and the group and department above them',async()=>{
+ const found=(await load('own','q='+encodeURIComponent('丙'))).data;
+ assert.deepEqual(found.rows.map(row=>row.label),['制作部','组长乙 组','<丙>']);
+ assert.deepEqual((await load('own','q='+encodeURIComponent('没有这个人'))).data.rows,[]);
+});
+
 test('who may give or take where: the company for administrators, the viewer\'s own pool for a lead, nothing for the rest',()=>{
  const rows=buildTree([...WALLETS],{deptName:()=>'制作部',nameOf:names.nameOf});
  const person=rows.find(row=>row.id==='p:u3'),group=rows.find(row=>row.id==='g:u2'),dept=rows.find(row=>row.id==='d:d0');
@@ -71,7 +83,8 @@ test('the body shows each row\'s money, says nobody is stopped in record mode, e
  assert.match(html,/现在只记账：花超了也没有人被拦住。/);assert.doesNotMatch(html,/用完就拦/);
  assert.match(html,/&lt;丙&gt;/);assert.doesNotMatch(html,/<丙>/);
  assert.match(html,/语言模型 ¥0\.1250/);assert.match(html,/生图 ¥0\.8000/);
- for(const word of ['发出','已花','冻结中','剩','能撑'])assert.match(html,new RegExp('>'+word+'<'));
+ for(const word of ['发出','冻结中','剩','能撑'])assert.match(html,new RegExp('>'+word+'<'));
+ assert.match(html,/>已花 · 本月</);assert.match(html,/制作和聊天两行|分制作和聊天/);
  assert.doesNotMatch(html,/name="quick"|name="give_from"/);assert.match(html,/name="take_to" value="d:d0"/);
  assert.match(html,/主人 · 开局/);assert.match(html,/aria-current="true"/);
  assert.doesNotMatch(html,/按月|本月额度/);

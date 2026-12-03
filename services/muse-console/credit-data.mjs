@@ -45,10 +45,10 @@ export const taken=async(read,path)=>{const result=await read(path);if(result.st
  * @param {{deptName:(id:string)=>string,nameOf:(account:string)=>string}} names Department and person names.
  * @returns {Array<object>} Rows in display order: `{id, kind, label, account?, depth, wallet, group?, dept?}`.
  */
-export function buildTree(items,{deptName,nameOf}){
+export function buildTree(items,{deptName,nameOf,retired=null,showRetired=false}){
  items=items.map(item=>item.id.startsWith('p:')?{...item,group:walletLink('g',item.group),dept:walletLink('d',item.dept)}:item);
  const byId=new Map(items.map(item=>[item.id,item]));
- const people=items.filter(item=>item.id.startsWith('p:'));
+ const people=items.filter(item=>item.id.startsWith('p:')&&(showRetired||!retired?.has(item.id.slice(2))));
  const person=id=>byId.get('p:'+id);
  const label=item=>{
   if(item.id==='company')return '公司';
@@ -131,7 +131,11 @@ export async function creditData({read,params,names,viewer,now}){
  let wallets;
  try{wallets=await taken(read,'/api/muse/credit/wallets');}
  catch(error){if(error.reason||error.status===502)return {mode:null,rows:[],splits:new Map(),focus:null,error:error.reason?error.message:'额度服务连不上，请稍后再试'};throw error;}
- const items=wallets.items??[],rows=buildTree(items,{deptName,nameOf:names.nameOf});
+ const items=wallets.items??[];
+ // A 停用 account stays out of the list and out of the tree until the 已停用 filter asks for it.
+ const retired=new Set((names.members??[]).filter(member=>member.disabled).map(member=>member.id));
+ const showRetired=params.get('state')==='disabled';
+ const rows=buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired});
  const owned=new Set(items.filter(item=>/^[dg]:/.test(item.id)).map(item=>item.id));
  const to=now+1;
  const quiet=async path=>{try{return await taken(read,path);}catch{return null;}};
@@ -164,7 +168,16 @@ export async function creditData({read,params,names,viewer,now}){
  else if(who||wallet)focus={id:focusId,who,error:'你不能动这笔钱（只能分你管得着的额度）',transfers:[],kinds:[],models:[],bots:[],days:[],charges:[]};
  for(const item of rows)item.spentFen=spendOfRow?.get(item.id)??null;
  const total=spendOfRow?.get('company')??null;
- return {mode:wallets.mode??null,rows,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total,...failure?{error:failure}:{}};
+ // A name search narrows the list to matching people together with the department and group above them; 剩 and 已花
+ // stay the whole wallet's figures, and an opened row stays open through `who` / `wallet`.
+ const q=(params.get('q')??'').trim().slice(0,50);
+ let shown=rows;
+ if(q){
+  const keep=new Set();
+  for(const item of rows)if(item.kind==='person'&&item.label.includes(q)){keep.add(item.id);if(item.group)keep.add(item.group);if(item.dept)keep.add(item.dept);}
+  shown=rows.filter(item=>keep.has(item.id));
+ }
+ return {mode:wallets.mode??null,rows:shown,q,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total,retired:showRetired,retiredCount:retired.size,...failure?{error:failure}:{}};
 }
 
 /**

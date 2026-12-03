@@ -17,6 +17,15 @@ import {taken} from './credit-data.mjs';
 /** The four amount names fixed across both pages, in the order a detail list shows them. */
 export const AMOUNT_NAMES=Object.freeze({quote:'报价',held:'冻结中',unpriced:'未定价',actual:'实收'});
 
+/** The two lines 已花 splits into, which add up to it. */
+export const SPEND_LINES=Object.freeze({made:'制作',chat:'聊天'});
+
+/** A range id as the word both pages put beside 已花, so one window is named the same on both. */
+export const MONEY_LABEL=Object.freeze({today:'今天',d7:'7 天','7d':'7 天',d30:'30 天','30d':'30 天',month:'本月',last:'上月'});
+
+/** How a total is rounded, stated on both pages beside the figure. */
+export const ROUNDING='四舍五入到分';
+
 /**
  * Every account's settled money in one window, in one request. Both pages print a person's 已花 from this map, so a
  * person's row on 额度 and their row on 用量 are the same number whatever the range.
@@ -83,7 +92,10 @@ export async function spentQuery(read,{who,from,to}){
  const sum=(items,field)=>fenOfMicros(items.reduce((amount,row)=>amount+Math.round(row[field]*MICROS_PER_FEN),0));
  const held=sum(rows,'held_fen'),total=sum(rows,'fen');
  const sumOf=keys=>sum(rows.filter(row=>keys.has(row.key)),'fen');
- return {byKind,actual:total,held,quote:held,generation:sumOf(GENERATION),chat:sumOf(CHAT),other:sumOf(OTHER_PAID),total};
+ const generation=sumOf(GENERATION),chat=sumOf(CHAT),other=sumOf(OTHER_PAID);
+ // 制作 is everything paid except chat (generation plus speech and search); 聊天 is chat. The three-way split stays in
+ // `generation` / `chat` / `other` for a detail list, and the two lines add up to `actual`.
+ return {byKind,actual:total,held,quote:held,generation,chat,other,made:generation+other,total};
 }
 
 /**

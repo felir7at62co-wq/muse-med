@@ -55,7 +55,7 @@ const STATUS={overdrawn:['bad','已透支'],unallocated:['off','未分配'],empt
 const MODE={record:['off','只记账','额度用完也不会拦截'],enforce:['ok','用完就拦',''],off:['off','没开启','当前不记账，也不拦截']};
 const money=fen=>fen===null||fen===undefined?'—':yuan(fen/100);
 const field=(name,value)=>`<input type="hidden" name="${name}" value="${escape(value??'')}">`;
-const account=row=>`<span class="who"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.label))}</span><span class="two"><b>${escape(row.label)}</b><span>${escape(row.username)}</span></span></span>`;
+const account=row=>`<span class="who"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.label))}</span><span class="two"><b>${escape(row.label)}</b>${row.disabled?' <span class="tag">已停用</span>':''}<span>${escape(row.username)}</span></span></span>`;
 const place=row=>`${row.department} · ${row.team}`;
 const rowAnchor=accountId=>'quota-person-'+accountId;
 const link=(href,label,style='')=>`<a class="btn${style?' '+style:''}" href="${escape(href)}">${label}</a>`;

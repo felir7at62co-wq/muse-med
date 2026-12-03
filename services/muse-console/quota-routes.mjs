@@ -55,25 +55,34 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
  };
 
  async function page(res,ctx,{params=new URLSearchParams(),notice=null,values=null,code=200,grant=null,data=null}={}){
-  allow(ctx);
+  // A member opening the ledger page is sent to their own 用量: the same 剩, 占着 and 已花 with their own charges, not a refusal.
+  if(ctx.scope.role==='member'){redirect(res,base+'/usage/person');return;}
   const query=quotaQuery(params),completed=opened(ctx,'receipt',params.get('receipt'));
+  // A 停用 account stays out of the list until the 已停用 filter asks for it; a direct link to the person still opens.
+  const retired=new Set((ctx.names.members??[]).filter(member=>member.disabled).map(member=>member.id));
+  const showRetired=params.get('state')==='disabled';
   const range=quotaRange(query),view=query.get('view');
   // The existing pool range links may carry just `range` or `range` and `wallet`.
   const poolView=view==='pools'||params.has('wallet')||(!view&&query.has('range')&&!params.has('who')&&!params.has('grant'));
   query.set('view','people');
   if(poolView){
    const ledgerParams=new URLSearchParams({range});
-   if(params.has('wallet'))ledgerParams.set('wallet',params.get('wallet'));
+   for(const key of ['wallet','state','q'])if(params.has(key))ledgerParams.set(key,params.get(key));
    const pooled=await creditData({...inputs(ctx),params:ledgerParams});
    const done=completed?{op:completed.op,yuan:amountText(completed.fen)}:null;
    const body=creditBody({base,csrf:csrf(ctx),data:{...pooled,rows:pooled.rows.filter(row=>row.kind!=='person')},notice,values,done,newId,query});
    render(res,ctx,body,pooled.error&&code===200?502:code);return;
   }
   data??=await quotaPeople({...inputs(ctx),recovery:true});
+  const everyone=data.rows??[];
+  if(!data.error&&!showRetired)data={...data,rows:everyone.filter(row=>!retired.has(row.account))};
+  if(!data.error)data={...data,rows:(data.rows??[]).map(row=>({...row,disabled:retired.has(row.account)})),retired:showRetired,retiredCount:retired.size};
   const spending=data.error?{spent:null}:await quotaSpend({...inputs(ctx),range});
   let detail=null;
   if(!data.error&&!grant){
-   const edit=params.get('grant'),who=params.get('who'),row=data.rows.find(item=>item.account===(edit??who));
+   const edit=params.get('grant'),who=params.get('who');
+   // A link to a 停用 person still opens their ledger row: the list hides them, the link does not.
+   const row=data.rows.find(item=>item.account===(edit??who))??(who&&retired.has(who)?everyone.find(item=>item.account===who&&!data.rows.some(row=>row.account===who)):null);
    if(edit&&row?.source)grant={stage:'edit',person:row,...values};
    else if(who&&!edit&&row){
     const full=await personCreditData({read:reader(ctx),row,now:ctx.now,range});

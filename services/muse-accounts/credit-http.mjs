@@ -63,7 +63,9 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
    const by=params.get('by')??'kind',who=people(viewer,params.get('who')),{from,to}=range(params);
    const rows=store.totals({accounts:who,by,from,to});
    const names=by==='account'?Object.fromEntries(rows.map(row=>[row.key,credit.nameOf(row.key)])):undefined;
-   reply(res,200,{by,from,to,rows:rows.map(row=>({key:row.key,...names?{name:names[row.key]}:{},calls:row.calls,fen:row.micros/FEN,held_fen:row.held/FEN,
+   // The exact micro-yuan stays alongside the fractional fen and the priced/unpriced counts, so a caller can sum
+   // several rows at full precision and round once; `spent.mjs` does the rounding.
+   reply(res,200,{by,from,to,rows:rows.map(row=>({key:row.key,...names?{name:names[row.key]}:{},calls:row.calls,micros:row.micros,fen:row.micros/FEN,held_fen:row.held/FEN,
     estimated:row.estimated,priced:row.priced,unpriced:row.unpriced,...row.units===undefined?{}:{units:row.units}}))});return;
   }
   if(path==='/api/muse/credit/charges'&&req.method==='GET'){

@@ -26,6 +26,7 @@ export function quotaQuery(params){
  if(q)query.set('q',q);
  for(const key of ['dept','group']){const value=params.get(key)??'';if(ID.test(value))query.set(key,value);}
  const state=params.get('status');if(state==='attention'||STATES.includes(state))query.set('status',state);
+ if(params.get('state')==='disabled')query.set('state','disabled');
  const sort=params.get('sort');if(ORDERS.includes(sort)&&sort!=='attention')query.set('sort',sort);
  const view=params.get('view');if(view==='people'||view==='pools')query.set('view',view);
  if(params.has('range'))query.set('range',quotaRange(params));
