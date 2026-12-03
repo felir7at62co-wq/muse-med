@@ -51,7 +51,7 @@ async function mounted(config: MuseCut.Config, cwd: string | undefined, desk: De
     draftsRoot: desk.draftsRoot ?? (async () => undefined),
     extraWritableRoots: desk.extraWritableRoots ?? (() => []),
     makeDraft: desk.makeDraft,
-    videoProjects: desk.videoProjects,
+    ...(desk.videoProjects === undefined ? {} : { videoProjects: desk.videoProjects }),
   }
   MuseCut.registerCard(scope, Object.assign({}, config, { stagingDirectory }))
   const run = async (name: string, args: Record<string, unknown>, signal?: AbortSignal) => {

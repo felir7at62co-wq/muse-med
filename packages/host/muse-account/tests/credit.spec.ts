@@ -70,25 +70,26 @@ it.each([
 it.each(['request', 'response'] as const)('keeps a dispatched transfer uncertain when the caller cancels during the %s', async (phase) => {
   const started = Promise.withResolvers<undefined>()
   const aborter = new AbortController()
+  const canceled = new DOMException('The caller canceled the transfer', 'AbortError')
   const { client, fetcher, request } = await fixture((_url, init) => {
     const signal = init?.signal
     if (phase === 'request') {
       return new Promise((_resolve, reject) => {
-        signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+        signal?.addEventListener('abort', () => { reject(canceled) }, { once: true })
         started.resolve(undefined)
       })
     }
     const body = new ReadableStream({
-      pull: () => started.resolve(undefined),
+      pull: () => { started.resolve(undefined) },
       start(controller) {
-        signal?.addEventListener('abort', () => controller.error(signal.reason), { once: true })
+        signal?.addEventListener('abort', () => { controller.error(canceled) }, { once: true })
       },
     })
     return new Response(body, { status: 201 })
   })
   const outcome = expect(client.transfer(request, aborter.signal)).rejects.toMatchObject({ code: 'uncertain' })
   await started.promise
-  aborter.abort()
+  aborter.abort(canceled)
   await outcome
   expect(fetcher).toHaveBeenCalledOnce()
 })

@@ -410,8 +410,8 @@ function updatedReceipt(receipt: Receipt, job: MuseAsrJob): Receipt {
  */
 export async function pendingTranscriptionSources(project: string): Promise<string[]> {
   const jobs = join(project, 'transcript', 'jobs')
-  const files = await readdir(jobs, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return []
+  const files = await readdir(jobs, { withFileTypes: true }).catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return []
     throw error
   })
   const sources = new Set<string>()
@@ -422,8 +422,8 @@ export async function pendingTranscriptionSources(project: string): Promise<stri
     const staged = receipt.parts?.map(part => part.mp3) ?? [receipt.mp3]
     for (const path of staged) {
       // The release checker resolves the project directory even when start used an alias for it.
-      const exists = await lstat(join(jobs, basename(path))).then(file => file.isFile(), (error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return false
+      const exists = await lstat(join(jobs, basename(path))).then(file => file.isFile(), (error: unknown) => {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false
         throw error
       })
       if (exists) { sources.add(receipt.source); break }
