@@ -40,9 +40,13 @@ OURS = D / 'zzzzzzzzzzzzzzzzzzzzzzzzzz-r52-20261203.conf'         # twenty-six z
 CREDIT = Path('/var/lib/muse/accounts/credit')                     # the gateway's default ledger folder (<accounts dir>/credit)
 START_MODE = 'enforce'                                             # staging's own ledger only (enforce, so a video submit without credit answers 402); live keeps its mode file
 MODELS = Path('/var/lib/muse/accounts/jubian-switch-20261120/models-1201')   # make-models-1201.py write
-SIX = ['deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash', 'deepseek-v4-flash', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen']
+JUBIAN = ['deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash', 'deepseek-v4-flash', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen']
+GLM = 'volcengine-ark/glm-5.3-flash-260828'                        # 剧变's volcengine-ark route; the model id keeps its date suffix
+GLM_ROLE = '综合通用，deepseek 用不了时先换它'
+PUBLIC = JUBIAN[:3] + [GLM] + JUBIAN[3:]                           # the owner's order: deepseek, GLM-5.3-Flash, gemini
 RETIRED = ['gpt-6.1-sol', 'gpt-6-astra', 'deepseek-v4.1-flash-abliterated', 'kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'gemini-3.8-flash']
 ROLES = ('deepseek-v4.1-flash-1017=默认模型，综合通用|deepseek-v4.1-flash=比 1017 稍弱|deepseek-v4-flash=比 4.1 稍弱'
+         f'|{GLM}={GLM_ROLE}'
          '|gemini-4-argon=最稳定，文本功底最强，专门用于写作和编辑|gemini-4-carbon=与 argon 基本相同，argon 用不了时用它，也可以直接选'
          '|gemini-4-hydrogen=与 argon 基本相同')
 TEXT_ONLY = 'deepseek-v4.1-flash-abliterated'                     # r45's setting, kept by r45's drop-in
@@ -60,7 +64,7 @@ STAGE_CHECKS = (
     'admin-redirect', 'admin-redirect-head', 'feedback-redirect', 'member-admin-refused',
     'member-feedback-page', 'admin-usage-not-redirected', 'signed-out-admin-to-login',
     'register-page-refused', 'register-form-refused', 'account-list-unchanged', 'start-log',
-    'no-crash-lines', 'live-untouched', 'catalog-six-in-order', 'retired-listed-unavailable', 'six-offered',
+    'no-crash-lines', 'live-untouched', 'catalog-six-in-order', 'glm-offered', 'retired-listed-unavailable', 'six-offered', 'chain-order',
     'credit-ready', 'credit-me', 'feedback-no-daily-cap', 'video-projects-listed', 'grant-to-member', 'one-number', 'console-up',
 )
 
@@ -146,7 +150,9 @@ def probe(port, sub, passwords, log_text):
         for who in ('admin', 'member')
     )
     notes['account-list'] = st
-    steps['start-log'] = all(s in log_text for s in ('[muse-connectors] ready', '[jubian-sync] on; manuscripts to ', f'pages go to {CONSOLE}', 'self-registration closed', '[muse-accounts] model chain: deepseek-v4.1-flash-1017 > '))
+    steps['start-log'] = all(s in log_text for s in ('[muse-connectors] ready', '[jubian-sync] on; manuscripts to ', f'pages go to {CONSOLE}', 'self-registration closed'))
+    # The chain line names every entry in the owner's order: GLM-5.3-Flash sits between deepseek and gemini.
+    steps['chain-order'] = ('[muse-accounts] model chain: ' + ' > '.join(entry.split('/')[-1] for entry in PUBLIC)) in log_text
     errors = [clean(l) for l in log_text.splitlines() if re.search(r'uncaught|unhandled|TypeError|ReferenceError|SyntaxError', l)]
     steps['no-crash-lines'] = not errors
     if errors: notes['crashLines'] = errors[:5]
@@ -176,7 +182,7 @@ def stage_env(state, key, port):
             'MUSE_MODEL_HOST': '127.0.0.1',                          # the live unit gets this from its environment file
             'MUSE_CONNECTOR_KEY_FILE': str(key), 'MUSE_CONNECTORS_DIR': f'{state}/connectors', 'MUSE_CONSOLE_PAGES': CONSOLE,
             'MUSE_JUBIAN_SYNC': 'on', 'MUSE_JUBIAN_IMPORT_ROOT': f'{state}/import', 'MUSE_TEXT_ONLY_MODELS': TEXT_ONLY, 'MUSE_SELF_REGISTRATION': 'closed',
-            'MUSE_PUBLIC_MODEL_IDS': ','.join(SIX), 'MUSE_PUBLIC_MODEL_ROLES': ROLES, 'MUSE_MODEL_FALLBACK_CHAIN': ','.join(SIX),
+            'MUSE_PUBLIC_MODEL_IDS': ','.join(PUBLIC), 'MUSE_PUBLIC_MODEL_ROLES': ROLES, 'MUSE_MODEL_FALLBACK_CHAIN': ','.join(PUBLIC),
             'MUSE_RETIRED_MODEL_IDS': ','.join(RETIRED)}
 
 
@@ -319,7 +325,11 @@ def stage():
     both = ['text', 'image']
     native = {'version': 2, 'revision': 0, 'metadataRevision': 0, 'credentials': {'SYNTHETIC': 'synthetic-staging-key-not-real'},
               'providers': {'jubian': {'api': 'openai-completions', 'baseURL': 'https://gw.jubianai.net/v1', 'apiKeyEnv': 'SYNTHETIC',
-                                       'models': [{'id': i, 'input': both} for i in SIX + RETIRED + ['gpt-5.2']]}}}
+                                       'models': [{'id': i, 'input': both} for i in JUBIAN + RETIRED + ['gpt-5.2']]},
+                            'volcengine-ark': {'api': 'openai-completions', 'baseURL': 'https://gw.jubianai.net/v1', 'apiKeyEnv': 'SYNTHETIC',
+                                               'models': [{'id': 'glm-5.3-flash-260828', 'input': both,
+                                                           'reasoningEfforts': {'low': 'low', 'high': 'high', 'max': 'max'},
+                                                           'defaultReasoningEffort': 'max'}]}}}
     for name, text in (('model.json.native', json.dumps(native)), ('model.secret', secrets.token_hex(16))):
         p = S / name; p.write_text(text); p.chmod(0o600); shutil.chown(p, 'muse-gateway', 'muse-gateway')
     make_console(ids)
@@ -397,8 +407,10 @@ def stage_check():
         models = [m for p in (groups if isinstance(groups, list) else []) if isinstance(p, dict) for m in p.get('models', [])]
     ids_seen = [m.get('id') for m in models]
     notes['catalog'] = [(m.get('id'), (m.get('unavailable') or {}).get('reason'), (m.get('description') or '')[:24]) for m in models]
-    steps['catalog-six-in-order'] = ids_seen[:6] == SIX and 'gpt-5.2' not in ids_seen
-    steps['retired-listed-unavailable'] = ids_seen[6:] == RETIRED and all((m.get('unavailable') or {}).get('reason') == 'retired' for m in models[6:])
+    steps['catalog-six-in-order'] = ids_seen[:6] == JUBIAN and 'gpt-5.2' not in ids_seen
+    glm = next((m for m in models if m.get('id') == 'glm-5.3-flash-260828'), {})
+    steps['glm-offered'] = bool(glm) and glm.get('description') == GLM_ROLE and not glm.get('unavailable')
+    steps['retired-listed-unavailable'] = ids_seen[6:12] == RETIRED and all((m.get('unavailable') or {}).get('reason') == 'retired' for m in models[6:12])
     steps['six-offered'] = all(not m.get('unavailable') and m.get('description') for m in models[:6])
     steps['credit-ready'] = f'[muse-credit] ready; mode {START_MODE}' in journal(SUNIT, since)
     st, me, _ = call(SPORT, 'GET', '/api/muse/credit/me', cookie=cookie) if cookie else (None, None, '')
