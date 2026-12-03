@@ -7,6 +7,7 @@
   },
   "files": [
     "src/index.ts",
+    "src/video-submit-paths.ts",
     "src/auth.ts",
     "src/document-upload.ts",
     "src/manuscript.ts",
@@ -51,6 +52,7 @@
     "src/asset-reference-review.ts",
     "src/naming.ts",
     "src/native.ts",
+    "src/video-preflight-receipt.ts",
     "src/organize.ts",
     "src/reference.ts",
     "src/token.ts",

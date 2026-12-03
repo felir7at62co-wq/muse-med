@@ -6,6 +6,7 @@ import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
 import { GenerationWatchRuntime } from '../src/generation-watch.ts'
+import { generationSessionBindingSchema } from '../src/generation-binding.ts'
 import { createGenerationWatchNotice } from '../src/generation-watch-delivery.ts'
 import { GenerationWatchStore, type GenerationWatchRun } from '../src/generation-watch-store.ts'
 import { reconcileRecordedVideo } from '../src/native.ts'
@@ -236,6 +237,32 @@ it('does not enroll a smaller overlapping batch until its original claims reconc
   expect(await f.store.listActive()).toHaveLength(1)
   expect(f.fetch).not.toHaveBeenCalled()
 })
+
+it.each(['restored', 'other-model', 'other-path', 'extra-key', 'started', 'other-key-recorded'] as const)(
+  'qualifies a restored two-pack preflight receipt without changing ownership: %s', async (state) => {
+    const f = await fixture()
+    const binding = generationSessionBindingSchema.parse({ version: 1, sessionId: owner,
+      authorityId: '53721993-c252-4c25-99fb-eefa4423a2b4', membershipEpoch: '28996664-193a-4100-963f-ef77872ea333',
+      workspaceId: 'rework-workspace', workspacePath: f.root, workspaceCreatedAt: '2026-12-01T14:39:00Z',
+      workingDirectory: f.root, model: { provider: 'offline', model: 'fixture' } })
+    const full = [...f.packs, { key: secondKey, previewPath: join(f.root, 'second.preview.json') }]
+    const original = await f.runtime().enroll(owner, full, undefined, binding)
+    if (state === 'started') await f.store.markDispatchStarted(original.id, secondKey)
+    else await f.store.recordNoSend(original.id)
+    await f.store.finishInitialDispatch(original.id)
+    if (state === 'other-key-recorded') await f.ledger.begin({ idempotencyKey: secondKey,
+      method: 'storyboard_native_submit', scriptId: 2708, requestSha256: 'c'.repeat(64) })
+    const before = await f.store.load(original.id)
+    const request = [...f.packs]
+    if (state === 'other-path') request[0] = { key, previewPath: join(f.root, 'different.preview.json') }
+    if (state === 'extra-key') request.push({ key: 'd'.repeat(64), previewPath: join(f.root, 'new.preview.json') })
+    const current = state === 'other-model' ? { ...binding, model: { ...binding.model, model: 'other' } } : binding
+    const retry = f.runtime().enroll(owner, request, undefined, current)
+    if (state === 'restored') await expect(retry).rejects.toThrow('"reason":"previous_preflight_unsent"')
+    else await expect(retry).rejects.toThrow(/^A different generation watch owns part of this request\.$/u)
+    expect(await f.store.listAll()).toEqual([before])
+    expect(f.fetch).not.toHaveBeenCalled()
+  })
 
 it.each([
   { label: 'legacy single receipt', report: { status: 'submitted', task_id: 42 }, task: 42 },

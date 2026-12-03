@@ -1,9 +1,11 @@
 /** Host-owned read-only continuation of native video generation. */
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { GenerationSessionBinding } from './generation-binding.ts'
 import { JubianError, type JubianClient, type JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { reconcileRecordedVideo } from './native.ts'
+import { unsentVideoReceipt } from './video-preflight-receipt.ts'
 import { observeWatchTask, type WatchConfig } from './watch.ts'
 import { createGenerationWatchNotice, type GenerationNoticeDelivery } from './generation-watch-delivery.ts'
 import { GenerationWatchOwnershipConflict, type GenerationWatchGroupOrigin, type GenerationWatchNotice,
@@ -148,7 +150,19 @@ export class GenerationWatchRuntime {
       if (overlapping) {
         if (overlapping.sessionId !== sessionId) throw new GenerationWatchOwnershipConflict()
         await this.options.store.claimOwnership(overlapping, this.controller.signal)
-        if (!await this.allRecorded(keys)) throw new Error('A different generation watch owns part of this request.')
+        if (!await this.allRecorded(keys)) {
+          const conflict = 'A different generation watch owns part of this request.'
+          if (binding !== undefined && isDeepStrictEqual(binding, overlapping.binding)
+            && packs.every(pack => overlapping.packs.some(original =>
+              original.key === pack.key && original.previewPath === pack.previewPath))
+            && await this.options.store.hasNoSend(overlapping.id)
+            && await this.noneRecorded(overlapping.packs.map(pack => pack.key))) {
+            const receipt = unsentVideoReceipt(keys, 'previous_preflight_unsent',
+              '请查看原批次的预检错误；若分镜已有历史任务，先只读核对其归属。')
+            throw new Error(`${conflict}\n${receipt}`)
+          }
+          throw new Error(conflict)
+        }
         this.dispatching.delete(id)
         return { id: overlapping.id, initial: false }
       }

@@ -6,6 +6,7 @@ import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
 import { generationSessionBindingSchema } from './generation-binding.ts'
+import { sameFrozenPreview } from './video-submit-paths.ts'
 
 const runId = z.string().regex(/^[a-f0-9]{64}$/u)
 const instant = z.number().int().nonnegative()
@@ -390,6 +391,11 @@ export class GenerationWatchStore {
     return await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
       const index = await this.readIndex()
       const known = index.runs[candidate.id]
+      for (const pack of candidate.packs) {
+        const stored = index.keys[pack.key]
+        if (stored?.sessionId === candidate.sessionId && stored.previewPath !== pack.previewPath
+          && await sameFrozenPreview(stored.previewPath, pack.previewPath, pack.key)) pack.previewPath = stored.previewPath
+      }
       if (known !== undefined && !sameIndexedInputs(known, candidate)) throw new Error('Generation watch run inputs changed')
       const previous = predecessor === undefined ? undefined : index.runs[predecessor]
       if (predecessor !== undefined && (previous === undefined || !previous.noSend || previous.startedKeys.length !== 0

@@ -2428,7 +2428,12 @@ describe('submit_video_batch', () => {
   it('refuses a prior remote task and a missing per-item price without reserving', async () => {
     const { provider, items } = await batch()
     provider.tasks = [{ id: 123, scriptId: 2708, storyboardId: 916953, taskType: 1 }]
-    await expect(submitVideoBatchMethod(clientFor(provider), ledger, { items })).rejects.toThrow('prior or ambiguous')
+    await expect(submitVideoBatchMethod(clientFor(provider), ledger, { items })).rejects.toThrow(
+      'prior or ambiguous task\n' + JSON.stringify({
+        status: 'not_sent', put_sent: false, reason: 'prior_or_ambiguous_task',
+        results: items.map(item => ({ idempotency_key: item.idempotency_key, task_id: null })),
+        next: '本次没有提交付费生成，等待不会启动本次出片。保留原预览和原键。请只读核对分镜 916953 的历史任务归属。',
+      }))
     provider.tasks = []
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { '2708': { limit: '1000', unit: 'CNY' } } }))
