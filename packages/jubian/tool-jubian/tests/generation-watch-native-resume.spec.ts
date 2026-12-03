@@ -82,35 +82,6 @@ it('resumes the exact Session and model once from the native controller without 
   }
 }, 20_000)
 
-it('keeps the original model when the notice waits behind active maintenance', async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-native-watch-model-race-')))
-  const { ctx, projection } = await nativeHost(root)
-  const release = Promise.withResolvers<undefined>()
-  try {
-    const adapter = new MockAdapter([textResponse('Existing result reviewed.')])
-    ctx.llm.registerAdapter(['mock'], adapter)
-    const id = SessionId('model-race-original')
-    const agent = await ctx.agentLoop.create(id, selection, { cwd: root })
-    agent.model.select(selection)
-    const maintenance = agent.runMaintenance(async () => { await release.promise })
-    const notice = createGenerationWatchNotice('Resume the original task.')
-    const lease = agent.model.guard?.(selection, new AbortController().signal)
-    if (lease === undefined) throw new Error('native model owner guard unavailable')
-    const verifier = () => { lease.assertCurrent(); return Promise.resolve(true) }
-    expect(await deliverGenerationWatchNotice(ctx, id, notice, undefined, undefined, undefined, verifier, projection)).toBe('pending')
-    expect(() => { agent.model.select({ provider: 'mock', model: 'changed-while-queued' }) }).toThrow('guarded model')
-    release.resolve(undefined)
-    await maintenance
-    await agent.whenIdle()
-    expect(adapter.requests[0]?.model).toBe(selection.model)
-    lease.release()
-  } finally {
-    release.resolve(undefined)
-    await ctx.fiber.dispose()
-    await rm(root, { recursive: true, force: true })
-  }
-}, 20_000)
-
 it('does not classify an unrelated pre-step failure as a rejected generation binding', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-native-watch-unrelated-error-')))
   const { ctx, projection } = await nativeHost(root)
@@ -134,50 +105,45 @@ it('does not classify an unrelated pre-step failure as a rejected generation bin
   }
 }, 20_000)
 
-it('rejects a queued notice at model-request admission after the session model changes', async () => {
+it('defers a queued notice at request admission until workspace authority is restored', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-native-watch-request-guard-')))
   const { ctx, projection } = await nativeHost(root)
   const release = Promise.withResolvers<undefined>()
   try {
     const adapter = new MockAdapter([textResponse('This response must not run.')])
     ctx.llm.registerAdapter(['mock'], adapter)
-    const id = SessionId('model-race-guarded')
+    const id = SessionId('workspace-race-guarded')
     const agent = await ctx.agentLoop.create(id, selection, { cwd: root })
     agent.model.select(selection)
     const maintenance = agent.runMaintenance(async () => { await release.promise })
     const notice = createGenerationWatchNotice('Resume the original task.')
-    const verifier = async () => true // This test isolates the model guard; it is not Host authority.
-    const stopGuard = ctx.on('agent/request', async ({ agent: incoming }, next) => {
-      const config = await next()
-      if (incoming.session.id === id && (config.provider !== selection.provider || config.model !== selection.model)) {
-        throw new Error('GENERATION_WATCH_BINDING_CHANGED: original model changed before continuation')
+    const verifier = async () => true
+    let authorized = false
+    const stopGuard = ctx.on('agent/request', ({ agent: incoming }, next) => {
+      if (incoming.session.id === id && !authorized) {
+        throw new Error('GENERATION_WATCH_BINDING_CHANGED: workspace authority revoked')
       }
-      return config
+      return next()
     })
     try {
       expect(await deliverGenerationWatchNotice(ctx, id, notice, undefined, undefined, undefined, verifier, projection)).toBe('pending')
-      agent.model.select({ provider: 'mock', model: 'changed-while-queued' })
       release.resolve(undefined)
       await maintenance
       await agent.whenIdle()
       expect(adapter.requests).toHaveLength(0)
-      expect(agent.model.current()).toMatchObject({ provider: 'mock', model: 'changed-while-queued' })
       const events = agent.session.snapshotEvents()
       expect(events.some(event => event.type === 'agent/inbox/spliced'
         && event.data.inserted.some(message => message.id === notice.id))).toBe(true)
       expect(events.some(event => event.type === 'user/message' && event.data.id === notice.id)).toBe(false)
       expect(events.some(event => event.type === 'turn/end' && event.data.reason.kind === 'error')).toBe(true)
-      const resumeIfRestored = async () => {
-        const current = agent.model.current()
-        return current?.provider === selection.provider && current.model === selection.model
-      }
+      const resumeIfRestored = async () => authorized
       for (let i = 0; i < 3; i++) {
         expect(await deliverGenerationWatchNotice(ctx, id, notice, undefined, undefined, undefined, verifier, projection, resumeIfRestored)).toBe('pending')
       }
       expect(agent.session.snapshotEvents().filter(event => event.type === 'agent/inbox/spliced'
         && event.data.inserted.some(message => message.id === notice.id))).toHaveLength(1)
       expect(adapter.requests).toHaveLength(0)
-      agent.model.select(selection)
+      authorized = true
       const outcomes = await Promise.all(Array.from({ length: 3 }, () =>
         deliverGenerationWatchNotice(ctx, id, notice, undefined, undefined, undefined, verifier, projection, resumeIfRestored)))
       expect(outcomes).toEqual(['pending', 'pending', 'pending'])
@@ -199,25 +165,21 @@ it('recovers a guarded notice after durable Session restart without duplicate en
   const hosts: Context[] = []
   const release = Promise.withResolvers<undefined>()
   try {
-    const id = SessionId('model-guard-restart')
+    const id = SessionId('workspace-guard-restart')
     const first = await nativeHost(root)
     hosts.push(first.ctx)
     const original = await first.ctx.agentLoop.create(id, selection, { cwd: root })
     original.model.select(selection)
     const adapter = new MockAdapter([textResponse('No call before the binding is restored.')])
     first.ctx.llm.registerAdapter(['mock'], adapter)
-    first.ctx.on('agent/request', async ({ agent: incoming }, next) => {
-      const config = await next()
-      if (incoming.session.id === id && config.model !== selection.model) {
-        throw new Error('GENERATION_WATCH_BINDING_CHANGED: original model changed before continuation')
-      }
-      return config
+    first.ctx.on('agent/request', ({ agent: incoming }, next) => {
+      if (incoming.session.id === id) throw new Error('GENERATION_WATCH_BINDING_CHANGED: workspace authority revoked')
+      return next()
     })
     const maintenance = original.runMaintenance(async () => { await release.promise })
     const notice = createGenerationWatchNotice('Continue the original task once.')
     const verifier = async () => true
     expect(await deliverGenerationWatchNotice(first.ctx, id, notice, undefined, undefined, undefined, verifier, first.projection)).toBe('pending')
-    original.model.select({ provider: 'mock', model: 'changed' })
     release.resolve(undefined)
     await maintenance
     await original.whenIdle()
@@ -233,15 +195,13 @@ it('recovers a guarded notice after durable Session restart without duplicate en
     const found = await restored.ctx.sessionController.resolveAgent(id)
     if ('error' in found) throw found.error
     const agent = found.agent
-    const allowed = async () => {
-      const current = agent.model.current()
-      return current?.provider === selection.provider && current.model === selection.model
-    }
+    let authorized = false
+    const allowed = async () => authorized
     expect(await deliverGenerationWatchNotice(restored.ctx, id, notice, undefined, undefined, undefined, verifier, restored.projection, allowed)).toBe('pending')
     expect(nextAdapter.requests).toHaveLength(0)
     expect(agent.session.snapshotEvents().filter(event => event.type === 'agent/inbox/spliced'
       && event.data.inserted.some(message => message.id === notice.id))).toHaveLength(1)
-    agent.model.select(selection)
+    authorized = true
     expect(await deliverGenerationWatchNotice(restored.ctx, id, notice, undefined, undefined, undefined, verifier, restored.projection, allowed)).toBe('pending')
     await agent.whenIdle()
     expect(nextAdapter.requests).toHaveLength(1)
@@ -259,7 +219,7 @@ it('preserves other claimed next-step inputs when a watch binding rejects the st
   const { ctx, projection } = await nativeHost(root, true)
   const release = Promise.withResolvers<undefined>()
   try {
-    const id = SessionId('model-guard-other-input')
+    const id = SessionId('workspace-guard-other-input')
     const agent = await ctx.agentLoop.create(id, selection, { cwd: root })
     agent.model.select(selection)
     ctx.llm.registerAdapter(['mock'], new MockAdapter([textResponse('Unexpected model call')]))
@@ -267,14 +227,13 @@ it('preserves other claimed next-step inputs when a watch binding rejects the st
     const notice = createGenerationWatchNotice('Continue the original task.')
     const userInput = createUserMessage({ content: [{ type: 'text', text: 'Keep this user instruction.' }], source: { kind: 'user' } })
     agent.inbox.append('next-step', userInput)
-    ctx.on('agent/pre-step', async ({ messages, modelSelection }, next) => {
-      if (messages.some(message => message.id === notice.id) && modelSelection.model !== selection.model) {
-        throw new Error('GENERATION_WATCH_BINDING_CHANGED: original model changed before continuation')
+    ctx.on('agent/pre-step', ({ messages }, next) => {
+      if (messages.some(message => message.id === notice.id)) {
+        throw new Error('GENERATION_WATCH_BINDING_CHANGED: workspace authority revoked')
       }
       return next()
     })
     expect(await deliverGenerationWatchNotice(ctx, id, notice, undefined, undefined, undefined, async () => true, projection, async () => true)).toBe('pending')
-    agent.model.select({ provider: 'mock', model: 'changed' })
     release.resolve(undefined)
     await maintenance
     await agent.whenIdle()
@@ -294,7 +253,7 @@ it('retains the claimed batch in order across restart after a watch admission re
   try {
     const first = await nativeHost(root, true)
     hosts.push(first.ctx)
-    const id = SessionId('model-guard-batch-restart')
+    const id = SessionId('workspace-guard-batch-restart')
     const agent = await first.ctx.agentLoop.create(id, selection, { cwd: root })
     agent.model.select(selection)
     first.ctx.llm.registerAdapter(['mock'], new MockAdapter([textResponse('Unexpected model call')]))
@@ -304,14 +263,13 @@ it('retains the claimed batch in order across restart after a watch admission re
     const secondInput = createUserMessage({ content: [{ type: 'text', text: 'Second input.' }], source: { kind: 'user' } })
     agent.inbox.append('next-step', firstInput)
     agent.inbox.append('next-step', secondInput)
-    first.ctx.on('agent/pre-step', async ({ messages, modelSelection }, next) => {
-      if (messages.some(message => message.id === notice.id) && modelSelection.model !== selection.model) {
-        throw new Error('GENERATION_WATCH_BINDING_CHANGED: original model changed before continuation')
+    first.ctx.on('agent/pre-step', ({ messages }, next) => {
+      if (messages.some(message => message.id === notice.id)) {
+        throw new Error('GENERATION_WATCH_BINDING_CHANGED: workspace authority revoked')
       }
       return next()
     })
     expect(await deliverGenerationWatchNotice(first.ctx, id, notice, undefined, undefined, undefined, async () => true, first.projection, async () => true)).toBe('pending')
-    agent.model.select({ provider: 'mock', model: 'changed' })
     release.resolve(undefined)
     await maintenance
     await agent.whenIdle()
@@ -339,7 +297,7 @@ it('preserves a claimed batch when disposal interrupts later step preparation', 
   try {
     const first = await nativeHost(root, true)
     hosts.push(first.ctx)
-    const id = SessionId('model-guard-claim-interrupted')
+    const id = SessionId('workspace-guard-claim-interrupted')
     const agent = await first.ctx.agentLoop.create(id, selection, { cwd: root })
     agent.model.select(selection)
     const adapter = new MockAdapter([textResponse('Unexpected model call')])

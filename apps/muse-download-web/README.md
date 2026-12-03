@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-One screen about the Muse desktop installers: what Muse is, which installer fits the visitor's machine, and how to open an unsigned build on macOS and Windows. The page carries no version, size or digest of its own; it reads what the release publish step wrote beside each update feed, so a new release changes the page without a new build.
+One screen about the Muse installers: what Muse is, which installer fits the visitor's machine (the desktop app for Mac and Windows under 电脑版, the Android app under 手机版 with a code a computer visitor scans), and how to open an unsigned build on macOS and Windows or install the APK on Android. The page carries no version, size or digest of its own; it reads what the release publish step wrote beside each update feed, so a new release changes the page without a new build.
 
 The console serves the built files at `/console/download` and answers `/console/download/data.json` from the public object store. Nothing here is installed or run by Muse.
 

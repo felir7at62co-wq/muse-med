@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {openExport,rebuildDaily,COLUMNS} from './export.mjs';
 import {jubianSchema} from './jubian.mjs';
+import {putAssetCard} from './asset-cards.mjs';
 import {generationsSchema} from './generations.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
@@ -26,7 +27,7 @@ import {backfillOrigins,guessAll} from './script-origins.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
 import {createTask,saveTask,getTask} from './tasks.mjs';
 import {saveCandidates} from './candidates.mjs';
-import {createFakeLedger} from './test/credit-fake.mjs';
+import {createFakeLedger,CREDIT_PEOPLE} from './test/credit-fake.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
 const PUBLIC='https://muse.test';
@@ -38,7 +39,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[],downloadRoot=null,download=null,jubian=false}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger()}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -78,7 +79,6 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,scriptsDepartments,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{})};
- const ledger=createFakeLedger();
  const gateway={credit:ledger.credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
  const secret=formSecret(state);
  const feedbackItem={id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
@@ -97,6 +97,34 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const post=(who,path,fields,{token=formToken(secret,who),from=PUBLIC}={})=>get(who,path,{method:'POST',headers:{origin:from,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({...fields,...token?{csrf:token}:{}}).toString()});
  return {dir,config,state,org,records,get,post,created,secret,ledger,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
+
+test('公司图 opens first for everyone, draws the company, and shows money only to those who may see it',async()=>{
+ const app=await serve();
+ try{
+  const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/graph');
+  const graphOf=async who=>{const page=await (await app.get(who,'/console/graph')).text();return {page,data:JSON.parse(/<script type="application\/json" id="graph-data">([^]*?)<\/script>/.exec(page)[1])};};
+  const owner=await graphOf('own');
+  assert.match(owner.page,/<nav[^]*?<a href="\/console\/graph" aria-current="page">[^]*?公司图<\/a>/,'the first item, and current');
+  assert.match(owner.page,/src="\/console\/assets\/vendor\/graph-kit\.js" defer/);
+  const node=(data,id)=>data.nodes.find(item=>item.id===id);
+  assert.ok(node(owner.data,'company'));assert.ok(node(owner.data,'person:u3'));
+  assert.equal(node(owner.data,'person:u3').fen,70000,'administrators see everyone\'s month');
+  assert.ok(owner.data.nodes.every(item=>item.kind!=='bot'&&item.kind!=='skill'),'no Bots or skills unless MUSE_CONSOLE_GRAPH_EXTRA names them (owner 12-02)');
+  const lead=await graphOf('lead');
+  assert.equal(node(lead.data,'person:u3').fen,70000,'a lead sees their own group');
+  assert.equal(node(lead.data,'person:u4').fen,undefined,'and nobody else');
+  const before=app.ledger.calls.length;
+  const member=await graphOf('c');
+  assert.ok(member.data.nodes.every(item=>item.fen===undefined),'a member gets no amount at all');
+  assert.doesNotMatch(member.page,/按花费/);
+  const asked=app.ledger.calls.slice(before).filter(call=>call.session==='c');
+  assert.deepEqual(asked,[],'nor is the ledger asked anything for a member');
+  assert.equal(member.data.nodes.length,owner.data.nodes.length,'the rest of the graph is the same for everyone');
+  assert.doesNotMatch(member.page,/<script type="application\/json" id="graph-data">[^]*?<\/script[^>]*>[^]*<script type="application\/json"/,'one data block');
+  const script=await app.get('c','/console/assets/graph.js');assert.equal(script.status,200);
+  const kit=await app.get('c','/console/assets/vendor/graph-kit.js');assert.equal(kit.status,200);assert.match(await kit.text(),/MuseGraphKit/);
+ }finally{await app.close();}
+});
 
 test('生成记录 switches between 语言, 图片 and 视频, each seeing the same people as the language list',async()=>{
  const jobs=[{id:'i1',account:'u3',project:'<图>',episode:3,purpose:'shot',prompt:'<script>x</script> 近景',fen:40,ago:3000},
@@ -184,7 +212,7 @@ test('members see only their own usage and records, and none of the management p
  const app=await serve();
  try{
   assert.equal((await app.get(null,'/console/usage')).status,401);
-  const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/usage/person');
+  const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/graph','everyone opens on 公司图');
   const own=await (await app.get('c','/console/usage/person')).text();
   assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/>额度</);assert.match(own,/我的用量/);
   assert.match(own,/<a href="\/computers">[^]*?我的电脑<\/a>/,'without the console page, 我的电脑 is the gateway\'s list');
@@ -238,7 +266,7 @@ test('a lead sees the members of assigned departments; administrators see everyo
   const admin=await (await app.get('adm','/console/usage?range=today')).text();
   assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/>额度</);assert.match(admin,/服务器状态/);
   const quota=await (await app.get('own','/console/quota')).text();
-  assert.match(quota,/class="pill p-off"><i aria-hidden="true"><\/i>只记账</);assert.match(quota,/花超了也没有人被拦住/);assert.doesNotMatch(quota,/本月额度|按月/);
+  assert.match(quota,/class="pill p-off"><i aria-hidden="true"><\/i>只记账</);assert.match(quota,/额度用完也不会拦截/);assert.doesNotMatch(quota,/本月额度|按月/);
  }finally{await app.close();}
 });
 
@@ -463,13 +491,13 @@ test('entries Muse wrote itself carry its spider in the list',async()=>{
   const page=await (await app.get('c','/console/feedback?part=list')).text();
   assert.match(page,/<img class="av mu" src="\/console\/assets\/muse-logo\.png" alt="Muse"><span class="two"><b>Muse 报的<\/b>/);
   assert.equal(page.match(/class="av mu"/g).length,1);
-  assert.match(page,/Muse（代&lt;丙&gt;）/,'Muse wrote it for the account it runs under');
+  assert.match(page,/&lt;丙&gt; · Muse/,'Muse wrote it for the account it runs under: 人名 · Bot名');
   app.created.push({item:{id:'a'.repeat(32),status:'new',category:'other',title:'改编团队自省 · 11-30',body:'今天的自省',requestId:'r-3',createdAt:new Date().toISOString(),revision:1,username:'c',attachments:[],history:[]}});
   app.created.push({item:{id:'b'.repeat(32),status:'new',category:'other',title:'转写队列卡了',body:'Source: Muse Desktop\nOrigin: Muse automatic idle review\nTarget: session\n\nCategory: other\nFeedback:\nx',requestId:'r-2',
    createdAt:new Date().toISOString(),revision:1,username:'nobody-known',attachments:[],history:[]}});
   const later=await (await app.get('own','/console/feedback?part=list')).text();
-  assert.match(later,/Muse 自查/);
-  assert.match(later,/改编主编 自省/);
+  assert.match(later,/转写队列卡了[^]*?nobody-known · Muse/,'idle review keeps the gateway username when the name is unknown');
+  assert.match(later,/改编团队自省 · 11-30[^]*?&lt;丙&gt; · 改编主编/,'a team reflection names the account and Bot');
   assert.equal(later.match(/class="av mu"/g).length,3,'all three carry the spider');
  }finally{await app.close();}
 });
@@ -628,6 +656,9 @@ test('the data station is only read through the site itself or loopback, since r
    MUSE_CONSOLE_ORGANIZATION_FILE:'/x/o',MUSE_CONSOLE_PRICES_FILE:'/x/p',MUSE_CONSOLE_SERVICES_FILE:join(dir,'services.json'),MUSE_CONSOLE_ROLES_FILE:join(dir,'roles.json')};
   assert.equal(loadConfig(env).dataOrigin,null);
   assert.equal(loadConfig(env).downloadRoot,null,'no download page unless a release carries one');
+  assert.deepEqual(loadConfig(env).graphExtras,[],'公司图 draws no Bots or skills unless asked');
+  assert.deepEqual(loadConfig({...env,MUSE_CONSOLE_GRAPH_EXTRA:' bots, skills,bots '}).graphExtras,['bots','skills']);
+  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_GRAPH_EXTRA:'memories'}),/MUSE_CONSOLE_GRAPH_EXTRA/);
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DOWNLOAD_ROOT:'/opt/muse/console/current/download-web'}).downloadRoot,'/opt/muse/console/current/download-web');
   assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DOWNLOAD_ROOT:'download-web'}),/MUSE_CONSOLE_DOWNLOAD_ROOT must be an absolute path/);
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'https://muse.test'}).dataOrigin,'https://muse.test');
@@ -652,6 +683,42 @@ test('the sidebar stays in the window with the person at its foot, and people sh
   // 用量 lists the ledger's 部门 → 组 → 人 (owner 11-29), so the department line under each name is on 生成记录.
   const records=await (await app.get('own','/console/records?range=today')).text();
   assert.match(records,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 · 组长乙组<\/span><\/span>/,'the full name on its own line, the short 部门 · 组 under it, the whole path on hover');
+ }finally{await app.close();}
+});
+
+test('script library pages preserve search, open older cursor links and keep the episode reader More link',async()=>{
+ const app=await serve();
+ try{
+  const episodes=Array.from({length:401},(_,index)=>({order:index+1,title:'',content:`内容 ${index+1}`}));
+  for(let index=1;index<=51;index++)addVersion(app.state,{scriptKey:`page:${index}`,meta:{title:`分页样例 ${index}`,kind:'transcribe'},episodes:index===1?episodes:episodes.slice(0,1),submittedBy:'剧壳导入',submittedAt:index,source:'shell'});
+  const one=async path=>(await app.get('c',path)).text();
+  const query='/console/scripts?q='+encodeURIComponent('分页样例');
+  const first=await one(query);
+  assert.match(first,/第 1 \/ 2 页/);
+  assert.match(first,/page=2#list[^>]*>下一页/);
+  assert.doesNotMatch(first,/>分页样例 1<\/a>/);
+  for(const paging of ['&page=2','&cursor=50','&page=999']){
+   const last=await one(query+paging);
+   assert.match(last,/第 2 \/ 2 页/);
+   assert.match(last,/>分页样例 1<\/a>/);
+   assert.match(last,/>上一页<\/a>/);
+   assert.match(last,/<span class="btn" aria-disabled="true">下一页<\/span>/);
+   assert.match(last,/剧壳导入/);
+  }
+  assert.match(await one('/console/scripts/1'),/from=401[^>]*>更多/);
+  assert.match(await one('/console/scripts/1?version=1&from=401'),/id="e401"/);
+ }finally{await app.close();}
+});
+
+test('the current version keeps the Bot from before the library stored Bots per version',async()=>{
+ const app=await serve();
+ try{
+  const old=addVersion(app.state,{scriptKey:'legacy:bot',meta:{title:'旧版剧本'},episodes:[{order:1,title:'',content:'第一集'}],submittedBy:'丙',account:'u3',submittedAt:Date.now(),source:'muse',sourceRef:'改编助手'});
+  for(const path of ['/console/scripts','/console/scripts/'+old.id,'/console/scripts/'+old.id+'/lineage']){
+   const res=await app.get('c',path);
+   assert.equal(res.status,200);
+   assert.match(await res.text(),/&lt;丙&gt; · 改编助手/);
+  }
  }finally{await app.close();}
 });
 
@@ -1581,7 +1648,7 @@ test('the sidebar has three blocks, the work, people and money, and settings, an
   const html=await (await app.get('own','/console/usage')).text();
   const nav=/<div class="nav">([^]*?)<\/div>/.exec(html)[1];
   const blocks=nav.split('<hr>').map(block=>[...block.matchAll(/<svg[^>]*>([^]*?)<\/svg>([^<]+)</g)].map(match=>match[2]));
-  assert.deepEqual(blocks,[['剧本库','我的剧本','任务表','项目','资产库','意见箱','放行记录'],['额度','账号','用量','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
+  assert.deepEqual(blocks,[['公司图','知识库','剧本库','我的剧本','任务表','项目','资产库','意见箱','放行记录'],['额度','账号','用量','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
   const icons=[...nav.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
   assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
   const member=await (await app.get('c','/console/usage/person')).text();
@@ -1599,43 +1666,189 @@ test('账号 uses the shared 部门 → 组 → 人 filter, so one person can be
  }finally{await app.close();}
 });
 
-test('the 额度 page is the money ledger as the viewer sees it, with the viewer\'s own session sent to the gateway',async()=>{
- const app=await serve();
+test('额度 searches authorized names and usernames, distinguishes same names and shows unallocated accounts',async()=>{
+ const people=CREDIT_PEOPLE.map(row=>row.id==='u3'||row.id==='u4'?{...row,name:'李然',dept_name:'制作部（国内）'}:{...row});
+ const app=await serve({ledger:createFakeLedger({people})});
  try{
-  const owner=await (await app.get('own','/console/quota')).text();
-  assert.match(owner,/公司 · 部门 · 组 · 人/);assert.match(owner,/制作部/);assert.match(owner,/组长乙 组/);assert.match(owner,/只记账/);
-  assert.ok(app.ledger.calls.length>0&&app.ledger.calls.every(call=>call.session==='own'),'the gateway is called with the viewer\'s own session');
-  const lead=await (await app.get('lead','/console/quota')).text();
-  assert.match(lead,/组长乙 组/);assert.doesNotMatch(lead,/>丁</);assert.doesNotMatch(lead,/公司 ·/,'a lead sees only their group');
-  assert.equal((await app.get('c','/console/quota')).status,403);
-  assert.match((await (await app.get('own','/console/quota?who=u3&done=give&yuan=1000.00')).text()),/已加额度 ¥1,000\.00/);
-  const raise=await (await app.get('own','/console/quota?who=u3')).text();
-  assert.match(raise,/aria-current="true"/);assert.match(raise,/name="quick" value="1000"/);assert.match(raise,/name="quick" value="5000"/);
-  assert.match(await (await app.get('own','/console/quota?wallet=g%3Au2')).text(),/谁给的/);
+  const root='/console/quota';
+  const matching=await (await app.get('own',root+'?q='+encodeURIComponent('李然'))).text();
+  assert.match(matching,/data-account="u3"[^]*?李然[^]*?<span>c<\/span>/);
+  assert.match(matching,/data-account="u4"[^]*?李然[^]*?<span>d<\/span>/);
+  assert.match(matching,/制作部（国内）/);
+  assert.match(matching,/可用余额/);assert.match(matching,/冻结中/);assert.match(matching,/只记账/);
+  assert.ok(app.ledger.calls.every(call=>call.session==='own'));
+  const selected=await (await app.get('own',root+'?q=c&dept=d0&group=u2')).text();
+  assert.match(selected,/data-account="u3"/);assert.doesNotMatch(selected,/data-account="u4"/);
+  const fresh=await (await app.get('lead',root+'?status=unallocated')).text();
+  assert.match(fresh,/data-account="new"/);assert.match(fresh,/new-account/);assert.match(fresh,/未分配/);
+  const other=await (await app.get('lead',root+'?q=d')).text();
+  assert.doesNotMatch(other,/data-account="u4"/);
+  const denied=await app.get('lead',root+'?who=u4');
+  assert.equal(denied.status,403);assert.doesNotMatch(await denied.text(),/data-account="u4"/);
+  assert.equal((await app.get('c',root)).status,403);
+  const detail=await (await app.get('own',root+'?who=u3')).text();
+  assert.match(detail,/人员详情/);assert.match(detail,/谁给的/);assert.match(detail,/name="op" value="take"/);
+  assert.doesNotMatch(detail,/name="give_from"/);
+  assert.match(await (await app.get('own',root+'?wallet=g%3Au2')).text(),/谁给的/);
  }finally{await app.close();}
 });
 
-test('加额度 and 收回 post to the gateway as the viewer with via console and whole fen; its refusal is shown as written',async()=>{
+const grantTicket=html=>html.match(/name="ticket" value="([^"]+)"/)?.[1];
+
+test('personal grant locks the person, amount and source before writing and preserves filters and balances',async()=>{
  const app=await serve();
  try{
-  const give={request_id:'r'.repeat(16),give_from:'company',give_to:'p:u3',take_from:'p:u3',take_to:'d:d0',at:'who=u3',yuan:'12.34',reason:'补一点',op:'give'};
-  assert.equal((await app.post('own','/console/quota/transfer',give,{token:null})).status,403);
-  assert.equal((await app.post('own','/console/quota/transfer',give,{from:'https://evil.test'})).status,403);
-  assert.equal((await app.post('c','/console/quota/transfer',give)).status,403,'a member has no page to post from');
-  const done=await app.post('own','/console/quota/transfer',give);
-  assert.equal(done.status,303);assert.equal(done.headers.get('location'),'/console/quota?who=u3&done=give&yuan=12.34');
-  const sent=app.ledger.calls.filter(call=>call.method==='POST');
-  assert.deepEqual(sent.map(call=>[call.session,call.path,call.body]),[['own','/api/muse/credit/transfer',{request_id:'r'.repeat(16),from:'company',to:'p:u3',fen:1234,reason:'补一点',via:'console'}]]);
-  const quick=await app.post('own','/console/quota/transfer',{...give,request_id:'q'.repeat(16),yuan:'',quick:'5000',reason:''});
-  assert.equal(quick.status,303);assert.equal(app.ledger.calls.at(-1).body.fen,500_000);assert.equal(app.ledger.calls.at(-1).body.reason,undefined);
-  await app.post('own','/console/quota/transfer',{...give,request_id:'t'.repeat(16),op:'take',yuan:'5'});
-  assert.deepEqual([app.ledger.calls.at(-1).body.from,app.ledger.calls.at(-1).body.to,app.ledger.calls.at(-1).body.fen],['p:u3','d:d0',500]);
-  const refused=await app.post('own','/console/quota/transfer',{...give,request_id:'x'.repeat(16),yuan:'99999'});
-  assert.equal(refused.status,409);const page=await refused.text();
-  assert.match(page,/role="alert">这个池子里剩的钱不够</);assert.match(page,/name="yuan"[^>]*value="99999"/,'what was typed comes back');
-  assert.equal((await app.post('own','/console/quota/transfer',{...give,request_id:'y'.repeat(16),yuan:'1.234'})).status,400);
-  assert.equal((await app.post('own','/console/quota/transfer',{...give,request_id:'bad id',yuan:'1'})).status,400);
-  assert.equal((await app.post('own','/console/quota/transfer',{...give,give_from:'p:u3',request_id:'z'.repeat(16)})).status,400,'a move to the same wallet');
-  assert.equal(app.ledger.calls.filter(call=>call.method==='POST').length,4);
+  const path='/console/quota/grant',draft={stage:'review',account:'u3',at:'dept=d0&group=u2&q=c',yuan:'12.34',reason:'补一点'};
+  assert.equal((await app.post('own',path,draft,{token:null})).status,403);
+  assert.equal((await app.post('own',path,draft,{from:'https://evil.test'})).status,403);
+  assert.equal((await app.post('c',path,draft)).status,403);
+  assert.equal((await app.post('lead',path,{...draft,account:'u4'})).status,403);
+  app.ledger.wallets.delete('company');
+  app.ledger.wallets.delete('g:u2');
+  const emptyPool=await app.post('lead',path,draft);
+  assert.equal(emptyPool.status,409);assert.match(await emptyPool.text(),/这个池子里剩的钱不够/);
+  const review=await app.post('own',path,draft);
+  assert.equal(review.status,200);
+  const html=await review.text(),ticket=grantTicket(html);
+  assert.ok(ticket);assert.match(html,/确认发放/);assert.match(html,/&lt;丙&gt;/);assert.match(html,/公司资金池/);assert.match(html,/¥12\.34/);
+  assert.equal(app.ledger.requests.size,0,'opening a confirmation never transfers money');
+  assert.equal((await app.post('adm',path,{stage:'confirm',ticket})).status,400,'the ticket belongs to the login');
+  const bad=(ticket[0]==='a'?'b':'a')+ticket.slice(1);
+  assert.equal((await app.post('own',path,{stage:'confirm',ticket:bad})).status,400);
+  const recipient=app.ledger.people.find(row=>row.id==='u3');
+  recipient.group=null;
+  assert.equal((await app.post('own',path,{stage:'confirm',ticket})).status,409);
+  assert.equal(app.ledger.requests.size,0);
+  recipient.group='u2';
+  const confirmed=await app.post('own',path,{stage:'confirm',ticket,account:'u4',yuan:'999',at:draft.at});
+  assert.equal(confirmed.status,303);
+  const target=confirmed.headers.get('location');
+  assert.match(target,/q=c/);assert.match(target,/dept=d0/);assert.match(target,/group=u2/);
+  const [sent]=app.ledger.requests.values();
+  assert.deepEqual([sent.from,sent.to,sent.fen,sent.expected_dept,sent.reason,sent.via],['company','p:u3',1234,'d0','补一点','console']);
+  assert.equal(app.ledger.wallets.get('p:u3').left_fen,11234);
+  assert.equal((await app.post('own',path,{stage:'confirm',ticket})).status,303);
+  assert.equal(app.ledger.wallets.get('p:u3').left_fen,11234);
+  assert.match(await (await app.get('own',target)).text(),/已加额度 ¥12\.34 · &lt;丙&gt;/);
+  assert.doesNotMatch(await (await app.get('own','/console/quota?done=give&yuan=999')).text(),/已加额度 ¥999/);
+ }finally{await app.close();}
+});
+
+test('quota refusal keeps the input, and an unknown outcome retries under the same request id',async()=>{
+ const app=await serve({ledger:createFakeLedger({loseFirstGrant:true})});
+ try{
+  const path='/console/quota/grant',draft={stage:'review',account:'new',yuan:'12.34',reason:'本周制作'};
+  const bad=await app.post('lead',path,{...draft,yuan:'1.234'});
+  assert.equal(bad.status,400);assert.match(await bad.text(),/name="yuan"[^>]*value="1\.234"/);
+  const over=await app.post('lead',path,{...draft,yuan:'10000'});
+  assert.equal(over.status,409);assert.match(await over.text(),/这个池子里剩的钱不够/);
+  const review=await (await app.post('lead',path,draft)).text();
+  assert.match(review,/new-account/);assert.match(review,/组长乙 组/);
+  const ticket=grantTicket(review);
+  const unknown=await app.post('lead',path,{stage:'confirm',ticket});
+  assert.equal(unknown.status,503);
+  const saved=await unknown.text();
+  assert.match(saved,/发放结果待核对/);assert.match(saved,/查看该人员流水/);assert.equal(grantTicket(saved),ticket);
+  assert.equal(app.ledger.wallets.get('p:new').left_fen,1234);
+  assert.equal((await app.post('lead',path,{stage:'confirm',ticket})).status,303);
+  assert.equal(app.ledger.requests.size,1);assert.equal(app.ledger.wallets.get('p:new').left_fen,1234);
+  assert.equal(app.ledger.wallets.get('g:u2').left_fen,48766);
+ }finally{await app.close();}
+});
+
+test('the old transfer form retains pool operations and recovery while personal grants go to review',async()=>{
+ const app=await serve();
+ try{
+  const path='/console/quota/transfer';
+  const give={request_id:'r'.repeat(16),give_from:'company',give_to:'p:u3',take_from:'p:u3',take_to:'d:d0',yuan:'12.34',reason:'补一点',op:'give'};
+  const old=await app.post('own',path,give);
+  assert.equal(old.status,409);assert.match(await old.text(),/核对金额/);assert.equal(app.ledger.requests.size,0);
+  assert.equal((await app.post('own',path,{...give,op:'take',take_from:'company',take_to:'p:u3'})).status,400);
+  assert.equal((await app.post('own',path,{...give,give_to:'g:u2'})).status,303);
+  assert.equal((await app.post('own',path,{...give,request_id:'t'.repeat(16),op:'take',yuan:'5'})).status,303);
+  assert.equal(app.ledger.requests.size,2);
+  assert.deepEqual([...app.ledger.requests.values()].map(item=>[item.from,item.to,item.fen]),[['company','g:u2',1234],['p:u3','d:d0',500]]);
+ }finally{await app.close();}
+});
+
+test('knowledge links a drama from the company graph to its rules, script and scoped character sources',async()=>{
+ const title='雨夜来信',app=await serve({jobs:[{id:'knowledge-job',account:'u3',project:title,purpose:'asset',ago:3500}]});
+ try{
+  const script=handIn(app.state,{body:{title,kind:'adapt',status:'checking',episodes:[{order:1,content:'雨停以后她拆开了信。'}]},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:Date.now()});
+  putAssetCard(app.state,{account:'u3',body:{project:title,items:[{id:'character-lin',category:'character',name:'林秋',versions:[]}]},now:Date.now()});
+  const get=async(who,path)=>{const response=await app.get(who,path);assert.equal(response.status,200);return response.text();};
+  assert.equal((await app.get(null,'/console/knowledge')).status,401);
+  assert.match(await get('d','/console/knowledge?q=雨夜'),/雨夜来信/);
+  const graph=await get('d','/console/graph'),data=JSON.parse(/<script type="application\/json" id="graph-data">([^]*?)<\/script>/.exec(graph)[1]);
+  const drama=data.nodes.find(row=>row.kind==='drama'&&row.label===title);
+  assert.equal(drama.knowledgeHref,'/console/knowledge/drama-'+script.id);
+  assert.ok(data.nodes.every(row=>row.fen===undefined));
+  const overview=await get('d',drama.knowledgeHref);
+  assert.match(overview,/雨夜来信/);assert.match(overview,/第 1 版，共 1 集/);assert.match(overview,/平台规则/);
+  const versionLink='/console/scripts/'+script.id+'?version=1';
+  assert.match(overview,new RegExp(versionLink.replace('?','\\?')));
+  assert.match(await get('d',versionLink),/雨停以后她拆开了信/);
+  assert.doesNotMatch(overview,/\?edit=1/);
+  const role=data.nodes.find(row=>row.kind==='role'&&row.label==='林秋');
+  assert.ok(overview.includes(role.knowledgeHref));
+  assert.doesNotMatch(await get('d',role.knowledgeHref),/资产卡原资料/);
+  assert.match(await get('c',role.knowledgeHref),/资产卡原资料/);
+  assert.match(await get('d','/console/knowledge/rule-platform?source=1'),/不少于 45 秒、600–800 字/);
+  assert.equal((await app.post('own',role.knowledgeHref,{action:'save',expected:1,body:'林秋是这一剧的角色。'})).status,303);
+  app.state.prepare('DELETE FROM asset_cards WHERE project=?').run(title);
+  const retained=await get('d',role.knowledgeHref);
+  assert.match(retained,/原资料已移除/);assert.match(retained,/林秋是这一剧的角色/);
+  assert.doesNotMatch(retained,/资产卡原资料/);
+ }finally{await app.close();}
+});
+
+test('knowledge revisions and pending Muse suggestions are separate, with current-version checks and human adoption',async()=>{
+ const app=await serve();
+ const path='/console/knowledge/rule-quality';
+ const draft={action:'save',expected:1,body:'新的正文 <脚本>',reference:'rule-platform'};
+ const muse=(who,path,fields,origin)=>app.get(null,'/console/api/muse/'+path,{
+  ...(fields?{method:'POST',body:JSON.stringify(fields)}:{}),
+  headers:{'x-muse-account-token':who,...fields?{'content-type':'application/json'}:{},...origin?{origin}:{}}
+ });
+ const read=async()=>await (await muse('c','abilities/knowledge.read?page=rule-quality')).json();
+ const propose=async(body,revision)=>{
+  const response=await muse('c','prepare',{ability:'knowledge.suggest',page:'rule-quality',revision,body});
+  assert.equal(response.status,200);const {token,card}=await response.json();
+  assert.match(card,/提交知识页建议/);
+  assert.equal((await muse('own','commit',{token})).status,403);
+  const committed=await muse('c','commit',{token});assert.equal(committed.status,200);
+  return (await committed.json()).result;
+ };
+ try{
+  assert.equal((await app.get('c',path+'?edit=1')).status,403);
+  assert.equal((await app.post('c',path,draft)).status,403);
+  assert.equal((await app.post('lead',path,draft)).status,403);
+  assert.equal((await app.post('adm',path,draft,{token:null})).status,403);
+  assert.equal((await muse('own','prepare',{ability:'knowledge.save',page:'rule-quality'})).status,404);
+  assert.equal((await muse('c','prepare',{ability:'knowledge.suggest'},PUBLIC)).status,403);
+  const stale=await propose('已经过期的建议',1);
+  assert.equal((await read()).result.revision,1);
+  assert.equal((await app.post('adm',path,draft)).status,303);
+  const conflict=await app.post('own',path,{...draft,body:'另一份草稿'});
+  assert.equal(conflict.status,409);assert.match(await conflict.text(),/另一份草稿/);
+  assert.equal((await app.post('own',path,{action:'adopt',expected:2,suggestion:stale.id})).status,409);
+  assert.equal((await read()).result.body,'新的正文 <脚本>');
+  const pending=await propose('经人工采纳的正文',2);
+  assert.equal(pending.state,'pending');
+  assert.deepEqual((await propose('经人工采纳的正文',2)),pending);
+  const readOnly=await (await app.get('c',path)).text();
+  assert.doesNotMatch(readOnly,/经人工采纳的正文|Muse 建议/);
+  assert.match(readOnly,/新的正文 &lt;脚本&gt;/);
+  const admin=await (await app.get('adm',path)).text();
+  assert.match(admin,/已过期/);assert.match(admin,/当前正文/);assert.match(admin,/建议正文/);
+  assert.equal((await app.post('lead',path,{action:'adopt',expected:2,suggestion:pending.id})).status,403);
+  assert.equal((await app.post('own',path,{action:'adopt',expected:2,suggestion:pending.id})).status,303);
+  assert.equal((await read()).result.body,'经人工采纳的正文');
+  assert.equal((await read()).result.revision,3);
+  assert.deepEqual((await read()).result.references,['rule-platform']);
+  assert.equal((await app.post('own',path,{action:'restore',expected:3})).status,400);
+  assert.equal((await app.post('own',path,{action:'restore',expected:3,revision:2})).status,303);
+  assert.equal((await read()).result.revision,4);
+  assert.equal((await read()).result.body,'新的正文 <脚本>');
  }finally{await app.close();}
 });

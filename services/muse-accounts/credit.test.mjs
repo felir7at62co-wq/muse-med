@@ -4,6 +4,8 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {createServer} from 'node:http';
+import {createCreditHttp} from './credit-http.mjs';
 import {createCreditStore,MICROS_PER_YUAN as Y} from './credit-store.mjs';
 import {createCredit,parseMoneyTree,parseMode} from './credit.mjs';
 
@@ -28,7 +30,7 @@ function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)}}={}){
  const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
  const state={mode};
  const credit=createCredit({store,pricing,mode:()=>state.mode,tree:()=>moneyTree(clock.t),organization,accounts,notify:message=>{sent.push(message);},link:id=>'https://x/'+id,now:()=>clock.t});
- return {store,credit,sent,state,clock};
+ return {store,credit,sent,state,clock,accounts};
 }
 const give=(credit,to,yuan,id=to)=>credit.transfer({actor:'admin',requestId:'r-'+id,from:'company',to,fen:yuan*100,via:'console'});
 
@@ -49,6 +51,41 @@ test('off records nothing, record never refuses, enforce refuses with a sentence
  assert.equal(used.quota_kind,'used_up');assert.equal(used.lead_name,'张组长');
  assert.equal(used.reason,'你的额度用完了，先停一下；找组长 张组长 加，加完就能接着用');
  assert.equal(credit.chatBegin({account:'admin',requestId:'5',model:'m',bytes:3,maxTokens:1}).reason,'你还没有分到额度，先停一下；你是管理员，可以在管理台额度页给自己加，或者跟 Muse 说「给我加额度」');
+});
+
+test('quota recipients include only covered enabled accounts even before they have received money',async t=>{
+ const {store,credit,accounts}=setup();
+ const http=createCreditHttp({credit:{...credit,deptName:id=>id==='od-sales'?'销售部（国内）':null},store,accounts});
+ const server=createServer((req,res)=>http.handle(req,res,{path:new URL(req.url,'http://loopback').pathname,session:{id:req.headers['x-fixture-actor']}}));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
+ const wallets=async(id,route='recipients')=>{
+  const reply=await fetch('http://127.0.0.1:'+server.address().port+'/api/muse/credit/'+route,{headers:{'x-fixture-actor':id}});
+  assert.equal(reply.status,200);return reply.json();
+ };
+ const all=await wallets('admin');
+ assert.deepEqual(all.people.map(row=>row.id),['owner','admin','lead','ann','bob','new']);
+ assert.deepEqual(all.people.find(row=>row.id==='ann'),{id:'ann',username:'ann',name:'ann',group:'lead',dept:'od-sales',dept_name:'销售部（国内）'});
+ assert.deepEqual(all.sources,['company']);
+ assert.deepEqual(all.items,[]);
+ const lead=await wallets('lead');
+ assert.deepEqual(lead.people.map(row=>row.id),['lead','ann']);
+ assert.deepEqual(lead.sources,['d:od-sales','g:lead']);
+ assert.deepEqual(lead.items,[]);
+ assert.deepEqual((await wallets('ann')).people.map(row=>row.id),['ann']);
+ assert.equal((await wallets('admin','wallets')).people,undefined);
+});
+
+test('a reviewed grant checks current placement and a disabled account before writing and keeps ledger idempotency',()=>{
+ const {store,credit}=setup();
+ const grant={actor:'admin',requestId:'quota-review',from:'company',to:'p:ann',fen:1000,via:'console'};
+ assert.throws(()=>credit.transfer({...grant,expectedDept:'od-ops'}),{code:'placement_changed'});
+ assert.throws(()=>credit.transfer({...grant,to:'p:gone',expectedDept:null}),{code:'recipient_unavailable'});
+ assert.equal(store.wallet('p:ann'),null);
+ assert.equal(credit.transfer({...grant,expectedDept:'od-sales'}).repeated,false);
+ assert.equal(credit.transfer({...grant,expectedDept:'od-sales'}).repeated,true);
+ assert.equal(store.wallet('p:ann').available,10*Y);
+ assert.deepEqual(store.transfers({wallet:'p:ann'}).map(row=>[row.from,row.to]),[['d:od-sales','p:ann']]);
 });
 
 test('a chat request is charged at the price of the model that answered, from measured usage',()=>{

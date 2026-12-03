@@ -498,3 +498,23 @@ test('a drama nobody holds is archived after 30 days, counted again from a relea
  assert.deepEqual(archiveDrama(db,{id,actor:'u2',now:82*day}),{changed:true},'a lead archives a free drama by hand');
  assert.deepEqual(archiveOfScript(db,id),{at:82*day,by:'u2'});
 });
+
+test('a Muse hand-in keeps its Bot per version; the list pages by number and names who saved each row',()=>{
+ const {dir,db}=store();
+ try{
+  for(let n=0;n<55;n++)addVersion(db,{scriptKey:'k'+n,meta:{title:'剧'+n,kind:'transcribe'},episodes:[{order:1,title:'第1集',content:'字'+n}],submittedBy:'转写1',submittedAt:1000+n,source:'folder'});
+  addVersion(db,{scriptKey:'k0',meta:{title:'剧0'},episodes:[{order:1,title:'第1集',content:'改过'}],submittedBy:'杨礼楷',account:'u1',bot:'改编1',submittedAt:9000,source:'muse',sourceRef:'改编1'});
+  assert.equal(db.prepare("SELECT bot FROM script_versions s JOIN scripts t ON t.id=s.script_id WHERE t.script_key='k0' AND s.number=2").get().bot,'改编1');
+  const first=listScripts(db,{all:true});
+  assert.equal(first.total,55);assert.equal(first.offset,0);assert.equal(first.rows.length,50);
+  const top=first.rows[0];
+  assert.equal(top.title,'剧0');assert.equal(top.submitted_account,'u1');assert.equal(top.submitted_bot,'改编1');
+  const second=listScripts(db,{all:true,cursor:'50'});
+  assert.equal(second.rows.length,5);assert.equal(second.next,null);assert.equal(second.offset,50);
+  const html=scriptsBody({base:'/console',rows:first.rows,stats:{final:0,episodes:0,chars:0,medianCpm:null,lowDensity:0},page:{number:1,pages:2},nameOf:id=>({u1:'杨礼楷'})[id]??id});
+  assert.match(html,/杨礼楷 · 改编1/);
+  assert.match(html,/第 1 \/ 2 页/);
+  assert.match(html,/href="\/console\/scripts\?[^"]*page=2#list">下一页/);
+  assert.doesNotMatch(html,/>更多</);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});

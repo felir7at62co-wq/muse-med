@@ -1,5 +1,5 @@
 /** Connector pages: one card per connector with a write-only token box, and the record of calls made with the tokens. No script; every dynamic value passes through `escape`. */
-import {escape,number,time,seg,pill,chip} from '../html.mjs';
+import {escape,number,time,seg,pill,chip,pager} from '../html.mjs';
 import {CONNECTORS} from '../connectors.mjs';
 
 /** Extra classes for these pages; the bodies embed it in a style element. */
@@ -42,10 +42,10 @@ ${failed?`<span class="bad">${escape(failed)}</span>`:''}</div>`;
 
 /**
  * The call record.
- * @param {{base:string,items:object[],next:string|null,filters:{who:string|null,connector:string|null,result:string|null},people:Array<[string,string]>|null,nameOf:(id:string)=>string,connected:boolean}} data Rows from `listCalls`, the next cursor, current filters, the people the viewer may pick (null: only themself), names, and whether any calls were copied yet.
+ * @param {{base:string,items:object[],next:string|null,paging?:{number:number,pages:number}|null,filters:{who:string|null,connector:string|null,result:string|null},people:Array<[string,string]>|null,nameOf:(id:string)=>string,connected:boolean}} data Rows from `listCalls`, the next cursor, current filters, the people the viewer may pick (null: only themself), names, and whether any calls were copied yet.
  * @returns {string} Page body.
  */
-export function callsBody({base,items,next,filters,people,nameOf:personName,connected}){
+export function callsBody({base,items,next,paging=null,filters,people,nameOf:personName,connected}){
  const link=changes=>base+'/connectors/calls'+query({who:filters.who,connector:filters.connector,result:filters.result,...changes});
  const lines=items.map(item=>{
   const [dot,label]=RESULTS[item.result]??['off',item.result],asked=Object.values(item.query).join(' · ');
@@ -57,7 +57,7 @@ export function callsBody({base,items,next,filters,people,nameOf:personName,conn
  return `<style>${CONNECTORS_CSS}</style><div class="head"><h1>连接器</h1><span class="sp"></span>${seg([{label:'连接',on:false,href:base+'/connectors'},{label:'记录',on:true,href:base+'/connectors/calls'}],'连接器')}</div>
 <div class="bar">${seg([{label:'全部',on:!filters.connector,href:link({connector:null,cursor:null})},...CONNECTORS.map(item=>({label:item.name,on:filters.connector===item.id,href:link({connector:item.id})}))],'连接器')}
 ${seg([{label:'全部',on:!filters.result,href:link({result:null})},{label:'失败',on:filters.result==='failed',href:link({result:'failed'})},{label:'已过期',on:filters.result==='unauthorized',href:link({result:'unauthorized'})}],'结果')}${pickPerson}</div>
-<div class="card"><div class="tw"><div class="row calls th"><span>时间</span><span>谁</span><span>连接器</span><span>接口</span><span>查的什么</span><span>结果</span><span class="r">行数</span><span class="r">耗时</span></div>
+<div class="card" id="list"><div class="tw"><div class="row calls th"><span>时间</span><span>谁</span><span>连接器</span><span>接口</span><span>查的什么</span><span>结果</span><span class="r">行数</span><span class="r">耗时</span></div>
 ${lines||`<div class="row" style="grid-template-columns:1fr"><span class="note">${empty}</span></div>`}</div>
-${next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">更多</a></div>`:''}</div>`;
+${paging?pager({page:paging.number,pages:paging.pages,href:number=>link({page:number>1?String(number):null})}):next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">更多</a></div>`:''}</div>`;
 }

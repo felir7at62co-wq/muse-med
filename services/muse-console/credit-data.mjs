@@ -46,9 +46,9 @@ export const taken=async(read,path)=>{const result=await read(path);if(result.st
  * @returns {Array<object>} Rows in display order: `{id, kind, label, account?, depth, wallet, group?, dept?}`.
  */
 export function buildTree(items,{deptName,nameOf}){
- const qualified=(prefix,id)=>id?prefix+id:null;
- const people=items.filter(item=>item.id.startsWith('p:')).map(item=>({...item,group:qualified('g:',item.group),dept:qualified('d:',item.dept)}));
- const byId=new Map([...items,...people].map(item=>[item.id,item]));
+ items=items.map(item=>item.id.startsWith('p:')?{...item,group:walletLink('g',item.group),dept:walletLink('d',item.dept)}:item);
+ const byId=new Map(items.map(item=>[item.id,item]));
+ const people=items.filter(item=>item.id.startsWith('p:'));
  const person=id=>byId.get('p:'+id);
  const label=item=>{
   if(item.id==='company')return '公司';
@@ -90,6 +90,7 @@ export function buildTree(items,{deptName,nameOf}){
  return out;
 }
 const byLabelOf=label=>(a,b)=>label(a).localeCompare(label(b),'zh-CN');
+const walletLink=(kind,id)=>id?(id.startsWith(kind+':')?id:kind+':'+id):null;
 
 /**
  * The moves the viewer may make on a row. The gateway decides in the end; this only decides which buttons to offer.
@@ -123,7 +124,7 @@ export function deptNameOf(names){
 /**
  * Everything the 额度 page shows.
  * @param {{read:(path:string)=>Promise<{status:number,body:any}>,params:URLSearchParams,names:{nameOf:(id:string)=>string,departmentOptions:Array<[string,string]>,members?:object[]},viewer:{id:string,admin:boolean},now:number}} input Gateway read as the viewer, the query (`who` an account, `wallet` a department or group wallet), names, the viewer and the time.
- * @returns {Promise<object>} `{mode, rows, splits, focus, quick, error?}`; `error` is a Chinese sentence when the ledger could not be read.
+ * @returns {Promise<object>} `{mode, rows, splits, focus, error?}`; `error` is a Chinese sentence when the ledger could not be read.
  */
 export async function creditData({read,params,names,viewer,now}){
  const deptName=deptNameOf(names);
@@ -159,15 +160,25 @@ export async function creditData({read,params,names,viewer,now}){
  const focusId=who?'p:'+who:wallet;
  const row=rows.find(item=>item.id===focusId)??null;
  let focus=null;
- if(who||wallet)focus=await focusData({read,who,wallet,row,deptName,now,span,to,names,viewer});
+ if(row)focus=await focusData({read,who,wallet,row,deptName,now,span,to,names});
+ else if(who||wallet)focus={id:focusId,who,error:'你不能动这笔钱（只能分你管得着的额度）',transfers:[],kinds:[],models:[],bots:[],days:[],charges:[]};
  for(const item of rows)item.spentFen=spendOfRow?.get(item.id)??null;
  const total=spendOfRow?.get('company')??null;
  return {mode:wallets.mode??null,rows,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total,...failure?{error:failure}:{}};
 }
 
+/**
+ * Read one authorized person's usage and transfers on demand.
+ * @param {{read:(path:string)=>Promise<object>,row:object,now:number}} input Viewer-bound ledger reader, covered person and current time.
+ * @returns {Promise<object>} Personal usage and transfer details.
+ */
+export async function personCreditData({read,row,now}){
+ return focusData({read,who:row.account,row,now,span:{from:now-399*DAY,to:now+1},to:now+1});
+}
+
 async function focusData({read,who,wallet,row,deptName,now,span,to,names}){
  const id=who?'p:'+who:wallet;
- const detail={id,who,wallet,row,label:row?.label??(who?names.nameOf(who):id.startsWith('d:')?deptName(id.slice(2)):names.nameOf(id.slice(2))+' 组'),error:null};
+ const detail={id,who,wallet,row,label:row?.label??(who?names?.nameOf?.(who)??who:id),error:null};
  const quiet=async path=>{try{return await taken(read,path);}catch(error){detail.error??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;}};
  const q=encodeURIComponent;
  const summary=by=>quiet('/api/muse/credit/summary?by='+by+'&who='+q(who)+'&from='+span.from+'&to='+span.to);

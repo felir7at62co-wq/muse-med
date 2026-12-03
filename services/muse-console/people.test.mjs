@@ -351,7 +351,7 @@ test('a feedback entry names its writer and each step of its handling by the acc
   const people=feedbackPeople(app.ctxOf('own'));
   const entry=(ownerId,username,by=[])=>withPeople(people,{id:'x',ownerId,username,history:by.map(name=>({at:'t',by:name,status:'new'}))});
   const known=entry('u3','c',['c','a']);
-  assert.deepEqual(known.who,{name:'<丙>',place:'一组 · 组长乙组',title:'企业（根部门） / 一组'},'by the gateway account id');
+  assert.deepEqual(known.who,{name:'<丙>',place:'一组 · 组长乙组',title:'企业（根部门） / 一组',bot:null,label:'<丙>'},'by the gateway account id');
   assert.deepEqual(known.history.map(step=>step.byName),['<丙>','管理员甲'],'each step by the username that made it');
   assert.equal(entry(undefined,'d').who.name,'丁','by the username when the id is not in the directory');
   assert.equal(entry('0123456789abcdef','feishu_0123456789abcdef').who.name,'feishu_0123456789abcdef','an account the directory does not know keeps its id');

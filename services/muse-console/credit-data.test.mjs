@@ -50,7 +50,7 @@ test('the page data: rows with money, the split by service, days left from the l
 
 test('a person\'s drill-down reads by service, model, bot and day, who gave them money and their recent charges',async()=>{
  const {data,ledger}=await load('own','who=u3');
- assert.equal(data.focus.id,'p:u3');assert.deepEqual(data.quick,[1000,5000]);
+ assert.equal(data.focus.id,'p:u3');
  for(const by of ['kind','model','bot','day'])assert.ok(ledger.calls.some(call=>call.path.startsWith('/api/muse/credit/summary?by='+by+'&who=u3')),by);
  assert.ok(ledger.calls.some(call=>call.path.startsWith('/api/muse/credit/transfers?wallet=p%3Au3')));
  assert.ok(ledger.calls.some(call=>call.path.startsWith('/api/muse/credit/charges?who=u3')));
@@ -64,19 +64,18 @@ test('what the gateway refuses is kept as its Chinese sentence, and an unreachab
  assert.equal(down.error,'额度服务连不上，请稍后再试');assert.deepEqual(down.rows,[]);
 });
 
-test('the body shows each row\'s money, says nobody is stopped in record mode, escapes names and offers the one-click raise',async()=>{
+test('the body shows each row\'s money, says nobody is stopped in record mode, escapes names and retains wallet recovery',async()=>{
  let n=0;const newId=()=>'id'+(n++).toString().padStart(8,'0');
  const {data}=await load('own','who=u3');
  const html=creditBody({base:'/console',csrf:'tok',data,newId});
  assert.match(html,/现在只记账：花超了也没有人被拦住。/);assert.doesNotMatch(html,/用完就拦/);
  assert.match(html,/&lt;丙&gt;/);assert.doesNotMatch(html,/<丙>/);
  assert.match(html,/语言模型 ¥0\.1250/);assert.match(html,/生图 ¥0\.8000/);
- for(const word of ['发出','已花','占着','剩','能撑'])assert.match(html,new RegExp('>'+word+'<'));
- assert.match(html,/name="quick" value="1000">加 1000</);assert.match(html,/name="quick" value="5000">加 5000</);
- assert.match(html,/name="give_from" value="company"/);assert.match(html,/name="take_to" value="d:d0"/);
+ for(const word of ['发出','已花','冻结中','剩','能撑'])assert.match(html,new RegExp('>'+word+'<'));
+ assert.doesNotMatch(html,/name="quick"|name="give_from"/);assert.match(html,/name="take_to" value="d:d0"/);
  assert.match(html,/主人 · 开局/);assert.match(html,/aria-current="true"/);
  assert.doesNotMatch(html,/按月|本月额度/);
- assert.equal(new Set([...html.matchAll(/name="request_id" value="([^"]+)"/g)].map(match=>match[1])).size,2,'each form has its own request id');
+ assert.equal(new Set([...html.matchAll(/name="request_id" value="([^"]+)"/g)].map(match=>match[1])).size,1,'the recovery form has a request id');
  const off=creditBody({base:'/console',csrf:'t',data:{...data,mode:'enforce'},newId});
  assert.doesNotMatch(off,/没有人被拦住/);assert.match(off,/用完就拦/);
  const refused=creditBody({base:'/console',csrf:'t',data,notice:'这个池子里剩的钱不够',newId});

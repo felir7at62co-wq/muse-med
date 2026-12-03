@@ -1,5 +1,5 @@
 /**
- * The download page: one screen about Muse's desktop installers.
+ * The download page: one screen about Muse's installers, the desktop app (电脑版) and the Android app (手机版).
  *
  * Content comes from the console's `/download/data.json`, which mirrors the manifests the publish step wrote; the page
  * itself holds no version, size or digest. When that answer is missing the page still renders and says so.
@@ -8,7 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Check, Clock, Copy, Menu, Play, X } from 'lucide-react'
 import { ShaderBackdrop } from './background'
 import { copy } from './locales'
-import { PAGE_BASE, architectureOf, featuredTarget, fetchFeed, formatBytes, formatDay, targetName, visitorOf } from './manifest'
+import { PAGE_BASE, architectureOf, featuredTarget, fetchFeed, formatBytes, formatDay, isDesktop, targetName, visitorOf } from './manifest'
+import { qrDataUrl } from './qr'
 import type { Feed, Release, Target, UserAgentHints, Visitor } from './manifest'
 import { PROMOS, promoLength, promoVideo } from './promos'
 import type { Promo } from './promos'
@@ -81,10 +82,13 @@ interface DownloadCardProps {
   readonly target: Target
   readonly release: Release | undefined
   readonly featured: boolean
+  /** Show a code a phone scans to download, for the phone app's card seen on a computer. */
+  readonly qr?: boolean
 }
 
-function DownloadCard({ target, release, featured }: DownloadCardProps): React.JSX.Element {
+function DownloadCard({ target, release, featured, qr = false }: DownloadCardProps): React.JSX.Element {
   const day = formatDay(release?.releasedAt ?? null)
+  const code = useMemo(() => (qr && release ? qrDataUrl(release.url) : null), [qr, release])
   return (
     <article className={`flex flex-col gap-4 rounded-2xl border p-6 transition-shadow sm:p-7 ${featured ? 'border-gray-900 shadow-[0_10px_40px_rgba(0,0,0,0.08)]' : 'border-gray-200'} bg-white`}>
       <div className="flex items-baseline justify-between gap-4">
@@ -93,11 +97,19 @@ function DownloadCard({ target, release, featured }: DownloadCardProps): React.J
       </div>
       {release ? (
         <>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 text-[13px] text-gray-600">
-            <dt>{copy.version}</dt><dd className="font-medium text-gray-900">{release.version}</dd>
-            <dt>{copy.size}</dt><dd>{formatBytes(release.size)}</dd>
-            <dt>{copy.released}</dt><dd>{day ?? '—'}</dd>
-          </dl>
+          <div className="flex items-start justify-between gap-5">
+            <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 text-[13px] text-gray-600">
+              <dt>{copy.version}</dt><dd className="font-medium text-gray-900">{release.version}</dd>
+              <dt>{copy.size}</dt><dd>{formatBytes(release.size)}</dd>
+              <dt>{copy.released}</dt><dd>{day ?? '—'}</dd>
+            </dl>
+            {code && (
+              <figure className="m-0 hidden shrink-0 flex-col items-center gap-1.5 md:flex">
+                <img src={code} alt={copy.scanToDownload} width={104} height={104} className="h-[104px] w-[104px] rounded-lg border border-gray-200 bg-white p-1.5" />
+                <figcaption className="text-[11px] text-gray-500">{copy.scanToDownload}</figcaption>
+              </figure>
+            )}
+          </div>
           <div className="text-[12px] text-gray-500">
             <div className="mb-1 flex items-center justify-between gap-3">
               <span>{copy.checksum}</span>
@@ -106,7 +118,7 @@ function DownloadCard({ target, release, featured }: DownloadCardProps): React.J
             <code className="block select-all break-all rounded-lg bg-gray-50 px-3 py-2 font-mono text-[11px] leading-relaxed text-gray-700">{release.sha256}</code>
           </div>
           <div className="mt-auto pt-2">
-            <RollButton href={release.url} tone={featured ? 'orange' : 'ink'}>{`${copy.download} ${targetName(target)} 版`}</RollButton>
+            <RollButton href={release.url} tone={featured ? 'orange' : 'ink'}>{copy.downloadFor(targetName(target))}</RollButton>
           </div>
         </>
       ) : (
@@ -235,10 +247,12 @@ export default function App(): React.JSX.Element {
   const ordered = useMemo(() => {
     const releases = feed?.releases ?? []
     const featured = featuredTarget(visitor)
-    const rank = (target: Target): number => (target === featured ? 0 : target === 'mac-arm64' ? 1 : 2)
+    const rank = (target: Target): number => (target === featured ? 0 : target === 'mac-arm64' ? 1 : target === 'win-x64' ? 2 : 3)
     return [...releases].sort((left, right) => rank(left.target) - rank(right.target) || left.target.localeCompare(right.target))
   }, [feed, visitor])
   const featuredRelease = featuredTarget(visitor) ? ordered.find(release => release.target === featuredTarget(visitor)) : undefined
+  const desktopReleases = ordered.filter(release => isDesktop(release.target))
+  const androidRelease = ordered.find(release => release.target === 'android')
   const mainTarget = featuredRelease?.target
   // The newest release across platforms; the platforms are released on their own days.
   const latestRelease = ordered.map(release => release.releasedAt).filter((day): day is string => day !== null).sort().at(-1) ?? null
@@ -369,11 +383,12 @@ export default function App(): React.JSX.Element {
           <SectionMark number={copy.sectionTwo.number} label={copy.sectionTwo.label} dark />
           <h2 className="mb-6 max-w-[900px] text-[clamp(1.75rem,7vw,4.2rem)] font-medium leading-[1.08] tracking-[-0.03em] text-gray-900 sm:text-[clamp(2.5rem,5vw,4.2rem)]">{copy.sectionTwoHeading}</h2>
           <p className="mb-10 max-w-[620px] text-[14px] leading-relaxed text-gray-600 sm:mb-14">{copy.sectionTwoBody}</p>
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 sm:gap-6 lg:gap-7" id="downloads">
+          <p className="mb-4 text-[15px] font-medium text-gray-900 sm:mb-5 sm:text-[17px]" id="downloads">{copy.desktopHeading}</p>
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 sm:gap-6 lg:gap-7">
             {state === 'loading' && [0, 1].map(index => (
               <div key={index} className="h-[280px] animate-pulse rounded-2xl border border-gray-200 bg-white" aria-hidden="true" />
             ))}
-            {state !== 'loading' && ordered.map(release => (
+            {state !== 'loading' && desktopReleases.map(release => (
               <DownloadCard key={release.target} target={release.target} release={release} featured={release.target === mainTarget && visitor !== 'mac-intel'} />
             ))}
             {state === 'missing' && (
@@ -382,6 +397,23 @@ export default function App(): React.JSX.Element {
                 <button type="button" onClick={() => void load()} className="mt-3 rounded-full bg-gray-900 px-4 py-1.5 text-[13px] font-medium text-white">{copy.retry}</button>
               </div>
             )}
+          </div>
+          <p className="mb-4 mt-12 text-[15px] font-medium text-gray-900 sm:mb-5 sm:mt-16 sm:text-[17px]" id="mobile">{copy.mobileHeading}</p>
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 sm:gap-6 lg:gap-7">
+            {state === 'loading'
+              ? <div className="h-[280px] animate-pulse rounded-2xl border border-gray-200 bg-white" aria-hidden="true" />
+              : androidRelease
+                ? <DownloadCard target="android" release={androidRelease} featured={visitor === 'android'} qr={visitor !== 'android'} />
+                : state === 'ready' && (
+                  <article className="rounded-2xl border border-gray-200 bg-white p-6 sm:p-7">
+                    <h3 className="mb-3 text-[17px] font-semibold text-gray-900">{targetName('android')}</h3>
+                    <p className="text-[13px] text-gray-500">{copy.noAndroid}</p>
+                  </article>
+                )}
+            <article className="rounded-2xl border border-gray-200 bg-white p-6 sm:p-7">
+              <h3 className="mb-3 text-[17px] font-semibold text-gray-900">{copy.iphoneTitle}</h3>
+              <p className="text-[13.5px] leading-relaxed text-gray-600">{copy.iphoneBody}</p>
+            </article>
           </div>
           {feed?.stale && <p className="mt-4 text-[12px] text-gray-500">{copy.staleNote}</p>}
         </div>
@@ -407,6 +439,7 @@ export default function App(): React.JSX.Element {
               note={copy.winNote}
               verify={{ intro: copy.verifyWin, command: copy.verifyWinCommand }}
             />
+            <InstallCard title={copy.androidTitle} steps={copy.androidSteps} />
           </div>
           <p className="mt-8 max-w-[720px] text-[12.5px] leading-relaxed text-gray-500">{copy.verifyNote}</p>
         </div>

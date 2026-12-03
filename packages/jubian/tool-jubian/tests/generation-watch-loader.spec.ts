@@ -208,7 +208,7 @@ it('rejects a native watcher notice without an acquired execution binding before
   }
 })
 
-it('wakes an idle owner after provider completion from the normal video submission tool', async () => {
+it('continues an existing paid video after the Session model changes without another provider write', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-generation-loader-')))
   const ledgerRoot = join(root, 'ledger')
   const watchRoot = join(root, 'watches')
@@ -268,7 +268,9 @@ it('wakes an idle owner after provider completion from the normal video submissi
         { method: 'submit_video', preview_path, idempotency_key: idempotencyKey }),
       textResponse('Provider is generating the pack.'),
       textResponse('Continue with the verified pack.'),
-    ])
+    ], { efforts: [{ id: ReasoningEffortId('high'), name: 'High' }] })
+    const nextSelection = { provider: 'mock', model: 'later-model', reasoningEffort: ReasoningEffortId('high') }
+    vi.spyOn(adapter, 'listModels').mockResolvedValue([{ provider: nextSelection.provider, id: nextSelection.model, name: 'Later model' }])
     host.llm.registerAdapter(['mock'], adapter)
     const agent = await host.agentLoop.create(SessionId('generation-watch-owner'), selection, { cwd: root })
     await (await host.workspaceRegistry.create(root)).attachSession(agent.id)
@@ -285,6 +287,9 @@ it('wakes an idle owner after provider completion from the normal video submissi
     expect(submitted?.data).toMatchObject({ meta: { [TOOL_BODY_META_KEY]: { generationWatchId: run.id,
       submission: { method: 'submit_video', idempotency_key: idempotencyKey, preview_path } } } })
 
+    expect(run.binding?.model).toEqual(selection)
+    expect(await host.sessionController.selectModel({ ...nextSelection, sessionId: agent.id, saveDefault: false }))
+      .toEqual({ selected: nextSelection })
     finished = true
     await vi.waitFor(async () => {
       expect(adapter.requests).toHaveLength(3)
@@ -292,6 +297,9 @@ it('wakes an idle owner after provider completion from the normal video submissi
     }, { timeout: 5000 })
     await agent.whenIdle()
     const watch = await store.load(run.id)
+    expect(adapter.requests[2]).toMatchObject({ ...nextSelection, sessionId: agent.id })
+    expect(agent.model.current()).toEqual(nextSelection)
+    expect(watch?.binding).toEqual(run.binding)
     expect(watch?.packs).toMatchObject([{ taskId: 42, outcome: { status: 'succeeded',
       outputs: [{ subtask_id: 51, video_url: video }] } }])
     const handle = await host.sessionPersistence.open(agent.session.id, 'read')
@@ -535,7 +543,7 @@ it('keeps native submission available when a completion notice arrives during an
   await waitForState(async () => { expect((await h.store.load(h.run.id))?.notice?.deliveredAt).toEqual(expect.any(Number)) })
 })
 
-it('cancels each execution reference independently and preserves model and directory guards until the last release', async () => {
+it('cancels each execution reference independently and preserves workspace and directory guards until the last release', async () => {
   const h = await originalVideoFixture([])
   const bindings = new GenerationSessionBindings(h.host)
   const firstSignal = new AbortController()
@@ -547,10 +555,15 @@ it('cancels each execution reference independently and preserves model and direc
     expect(first.signal.aborted).toBe(true)
     second.assertCurrent()
     expect(second.signal.aborted).toBe(false)
-    expect(() => { h.agent.model.select({ provider: 'mock', model: 'different' }) }).toThrow('guarded model')
+    const model = { provider: 'mock', model: 'different' }
+    h.agent.model.select(model)
+    const later = await bindings.acquire(h.agent, { ...h.binding, model }, new AbortController().signal, 'test reference')
+    if (later === undefined) throw new Error('Expected the later submission to share the same ownership')
+    later.assertCurrent()
+    later.release()
     await expect(h.host.workingDirectory.set(h.agent, h.root)).rejects.toThrow('guarded directory')
-    await expect(bindings.acquire(h.agent, { ...h.binding, model: { provider: 'mock', model: 'different' } },
-      new AbortController().signal, 'test reference')).rejects.toThrow('differs from the held Session selection')
+    await expect(bindings.acquire(h.agent, { ...h.binding, workingDirectory: join(h.root, 'other') },
+      new AbortController().signal, 'test reference')).rejects.toThrow('differs from the held workspace or directory')
     // The Agent already holds the Session's workspace through these references; a second holder is named.
     await expect(h.host.generationWorkspaceAuthority.acquire(h.binding, new AbortController().signal,
       { owner: h.agent, describe: () => 'episode source review' })).rejects.toMatchObject({ holders: ['test reference'] })
@@ -771,31 +784,6 @@ it('passes an auxiliary model stream without a Session identity through the nati
   expect((await h.store.load(h.run.id))?.binding).toEqual(h.binding)
   expect(h.agent.session.snapshotEvents()).toEqual(before)
   expect(h.calls.filter(call => call.method === 'PUT')).toEqual([])
-})
-
-it('rejects a different model while an actual native continuation holds its execution binding', async () => {
-  const f = await parkedNativeDelivery()
-  const adapter = new MockAdapter([textResponse('Continue using the original model.')])
-  f.host.llm.registerAdapter(['mock'], adapter)
-  const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
-  const maintenance = f.agent.runMaintenance(async () => { entered.resolve(undefined); await release.promise })
-  try {
-    await entered.promise
-    expect(await f.deliver(f.saved.sessionId, f.notice, new AbortController().signal, undefined, undefined, f.saved)).toBe('pending')
-    await expect((async () => {
-      for await (const _chunk of f.host.llm.stream({ sessionId: f.agent.id,
-        provider: selection.provider, model: 'different-model', messages: [] })) {
-        throw new Error('The changed model must not yield a chunk')
-      }
-    })()).rejects.toThrow('GENERATION_WATCH_BINDING_CHANGED: original model request changed')
-    expect(adapter.requests).toEqual([])
-    expect(f.agent.model.current()).toEqual(selection)
-    expect(f.h.calls.filter(call => call.method === 'PUT')).toEqual([])
-  } finally {
-    release.resolve(undefined)
-    await maintenance
-    await f.agent.whenIdle()
-  }
 })
 
 it('rejects a tool dispatch after the held native workspace membership is detached', async () => {
@@ -1070,7 +1058,7 @@ it('reuses one held native binding for a second notice of the same original Sess
     expect(state.notices[f.notice.id]).toBe('queued')
     expect(state.notices[second.id]).toBe('queued')
     expect(f.agent.inbox.nextTurn.map(message => message.id)).toEqual([f.notice.id, second.id])
-    expect(() => { f.agent.model.select({ provider: 'mock', model: 'another-model' }) }).toThrow('guarded model')
+    f.agent.model.select({ provider: 'mock', model: 'another-model' })
     release.resolve(undefined)
     await maintenance
     await f.agent.whenIdle()
@@ -1334,7 +1322,7 @@ it('records the original native submission without a projected preview path when
   expect(h.calls.filter(call => call.method === 'PUT')).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
 })
 
-it('stays pending when the held binding names a different submission of the same Session', async () => {
+it('reuses the held continuation for another submission of the same Session whose model differs', async () => {
   const h = await originalVideoFixture([], undefined, false, 'submit_video', false, true)
   const second = h.secondRun
   if (second?.binding === undefined) throw new Error('Expected the second recorded submission')
@@ -1356,9 +1344,8 @@ it('stays pending when the held binding names a different submission of the same
     const conflicting = createGenerationWatchNotice('Continue the first pack.')
     expect(await deliver(h.run.sessionId, conflicting, new AbortController().signal, undefined, undefined, h.run))
       .toBe('pending')
-    expect(resolved.agent.inbox.nextTurn.map(message => message.id)).toContain(held.id)
-    expect(resolved.agent.inbox.nextTurn.map(message => message.id)).not.toContain(conflicting.id)
-    expect(projection.stateOf(resolved.agent.session).notices[conflicting.id]).toBeUndefined()
+    expect(resolved.agent.inbox.nextTurn.map(message => message.id)).toEqual([held.id, conflicting.id])
+    expect(projection.stateOf(resolved.agent.session).notices[conflicting.id]).toBe('queued')
     expect(h.calls.filter(call => call.method === 'PUT')).toEqual([])
   } finally {
     release.resolve(undefined)
@@ -1498,15 +1485,12 @@ it('refuses a generation notice reaching pre-step without a held native executio
 }, 20_000)
 
 
-it('checks held model dispatch and releases a delivery that fails while queued', async () => {
+it('reports a Session owner read failure while delivery is queued', async () => {
   const h = await isolatedNativeDelivery(), entered = Promise.withResolvers<undefined>(), leave = Promise.withResolvers<undefined>()
   onTestFinished(() => { leave.resolve(undefined) })
   const maintenance = h.agent.runMaintenance(async () => { entered.resolve(undefined); await leave.promise })
   await entered.promise
   expect(await h.send()).toBe('pending')
-  const stream = async () => { for await (const chunk of h.host.llm.stream({ provider: 'mock', model: 'different',
-    messages: [], sessionId: h.agent.id })) void chunk }
-  await expect(stream()).rejects.toThrow('original model request changed')
   const resolve = vi.spyOn(h.host.sessionController, 'resolveAgent').mockRejectedValueOnce(new Error('owner read failed'))
   await expect(h.send()).rejects.toThrow('owner read failed')
   resolve.mockRestore()
@@ -1514,14 +1498,14 @@ it('checks held model dispatch and releases a delivery that fails while queued',
 }, 20_000)
 
 
-it('guards held pre-step selections and unscoped tool calls without changing their caller signal', async () => {
+it('accepts the next step selection and guards scoped tools without changing their caller signal', async () => {
   const h = await isolatedNativeDelivery(), release = Promise.withResolvers<undefined>()
   onTestFinished(() => { release.resolve(undefined) })
   const maintenance = h.agent.runMaintenance(async () => { await release.promise })
   expect(await h.send()).toBe('pending')
   await expect(agentEvents(h.host, h.agent).waterfall('agent/pre-step', { messages: [], turn: 2, step: 1,
     signal: new AbortController().signal, modelSelection: { provider: 'mock', model: 'different' } }, async () => ({ kind: 'enter', messages: [] })))
-    .rejects.toThrow('original model changed')
+    .resolves.toEqual({ kind: 'enter', messages: [] })
   const caller = new AbortController().signal
   const unregister = h.host.effect(() => h.host.tools.register(defineContentToolFixture({ name: 'native_signal_probe', description: 'Read the invocation signal.',
     parameters: {}, execute: async (_args, exec) => {
@@ -1710,9 +1694,10 @@ it('reuses a held continuation for another notice and preserves an explicitly se
   expect(h.agent.inbox.remove(MessageId(notice.id))).toBe(true)
   h.agent.inbox.append('next-step', queued)
   expect(await h.send(notice)).toBe('pending')
-  const changed = async () => { for await (const chunk of h.host.llm.stream({ ...selection, messages: [],
-    sessionId: h.agent.id, reasoningEffort: ReasoningEffortId('low') })) void chunk }
-  await expect(changed()).rejects.toThrow('original model request changed')
+  const changed = { ...selection, reasoningEffort: ReasoningEffortId('low') }
+  for await (const chunk of h.host.llm.stream({ ...changed, messages: [], sessionId: h.agent.id })) void chunk
+  // The held continuation keeps the selection captured at submission; a later selection request is not refused.
+  expect(h.adapter.requests.at(-1)).toMatchObject({ ...selection, sessionId: h.agent.id })
   for await (const chunk of h.host.llm.stream({ ...selection, messages: [] })) void chunk
   leave.resolve(undefined)
   await maintenance; await h.agent.whenIdle()
@@ -1838,12 +1823,18 @@ it('keeps a replacement held lease when an earlier cancelled delivery fails to p
 }, 20_000)
 
 
-it('withholds another authenticated original binding while a continuation is held', async () => {
-  const h = await isolatedNativeDelivery(), leave = Promise.withResolvers<undefined>()
+it.each([
+  { differentDirectory: false, accepted: true },
+  { differentDirectory: true, accepted: false },
+])('queues a second authenticated result only under the same directory (differentDirectory=$differentDirectory)', async ({ differentDirectory, accepted }) => {
+  const h = await isolatedNativeDelivery([textResponse('Continue the first operation.'), textResponse('Continue the second operation.')])
+  const leave = Promise.withResolvers<undefined>()
   onTestFinished(() => { leave.resolve(undefined) })
   const maintenance = h.agent.runMaintenance(async () => { await leave.promise })
   expect(await h.send()).toBe('pending')
-  const binding = { ...h.binding, model: { provider: 'mock', model: 'other-original-model' } }
+  const binding = { ...h.binding,
+    workingDirectory: differentDirectory ? join(h.binding.workingDirectory, 'other') : h.binding.workingDirectory,
+    model: { provider: 'mock', model: 'other-original-model' } }
   const pack = { key: 'c'.repeat(64), previewPath: join(h.root, 'other-original-preview.json') }
   const run = { ...h.run, id: 'd'.repeat(64), binding, packs: [pack] }
   const recorded = Session.create(h.agent.id, undefined, h.agent.session.header), callId = ToolCallId('other-original-call')
@@ -1864,11 +1855,13 @@ it('withholds another authenticated original binding while a continuation is hel
     return handle
   })
   onTestFinished(() => { reading.mockRestore() })
-  expect(await h.deliver(h.agent.id, createGenerationWatchNotice('Other original result.'), new AbortController().signal,
-    undefined, undefined, run)).toBe('pending')
+  const notice = createGenerationWatchNotice('Other original result.')
+  expect(await h.deliver(h.agent.id, notice, new AbortController().signal, undefined, undefined, run)).toBe('pending')
+  expect(h.agent.inbox.nextTurn.some(message => message.id === notice.id)).toBe(accepted)
   reading.mockRestore()
   leave.resolve(undefined); await maintenance; await h.agent.whenIdle()
-  expect(h.adapter.requests).toHaveLength(3)
+  expect(h.agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.id === notice.id))
+    .toHaveLength(accepted ? 1 : 0)
 }, 20_000)
 
 it('tells the caller that a busy workspace sent nothing and how to retry the same key', async () => {
@@ -1936,12 +1929,10 @@ it('releases the continuation binding when its turn ends while a subagent result
     // Every watch write and guarded dispatch asserts this lease, so none can follow its release.
     expect(continuation.lease.signal.aborted).toBe(true)
     expect(() => { continuation.lease.assertCurrent() }).toThrow('lease released')
-    // The same Agent's workspace and model are free for a submission or source review in this later turn.
+    // The same Agent's workspace is free for a submission or source review in this later turn.
     const review = await authority.acquire(h.binding, new AbortController().signal,
       { owner: h.agent, describe: () => 'episode source review' })
     review.release()
-    if (h.agent.model.guard === undefined) throw new Error('Expected a guardable model')
-    h.agent.model.guard(selection, new AbortController().signal).release()
   } finally { resume.resolve(undefined) }
   await h.agent.whenIdle()
   const events = h.agent.session.snapshotEvents()

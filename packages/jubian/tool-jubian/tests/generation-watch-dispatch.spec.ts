@@ -354,14 +354,14 @@ it('keeps the repeated-dispatch fence when its paid ledger disappears after enro
   expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
 })
 
-it('releases the workspace reservation when an original model selection no longer matches', async () => {
+it('releases the workspace reservation when the original working directory no longer matches', async () => {
   const f = await host()
   const signal = new AbortController().signal
   const captured = await captureGenerationSessionBinding(f.ctx, f.agent, signal, () => 'test operation')
   if (!captured) throw new Error('Expected owned native binding')
   captured.lease.release()
-  f.agent.model.select({ provider: 'mock', model: 'changed' })
-  await expect(acquireGenerationSessionBinding(f.ctx, f.agent, captured.binding, signal, () => 'test operation')).rejects.toThrow('guarded model selection does not match')
+  const changed = { ...captured.binding, workingDirectory: join(captured.binding.workingDirectory, 'other') }
+  await expect(acquireGenerationSessionBinding(f.ctx, f.agent, changed, signal, () => 'test operation')).rejects.toThrow('guarded directory does not match')
   // The same Agent can hold the workspace again only if the failed acquisition released it.
   const workspace = await f.ctx.generationWorkspaceAuthority.acquire(captured.binding, signal, { owner: f.agent, describe: () => 'probe' })
   workspace.assertCurrent()

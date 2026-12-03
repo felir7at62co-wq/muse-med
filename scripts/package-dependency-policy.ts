@@ -91,7 +91,8 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   ],
   // Endpoint readers and builders share JubianError with their callers; option data stays on the same peer.
   '@deepseek-ai/dsh-jubian-api': [
-    'AUTOMATIC_ERASE_MODEL', 'FAILED_STATUSES', 'MANUSCRIPT_PRODUCER_TYPES', 'MANUSCRIPT_SCRIPT_FORMATS', 'MANUSCRIPT_TAG_CATEGORIES',
+    'AUTOMATIC_ERASE_MODEL', 'FAILED_STATUSES', 'GENERATION_FAILURE_CODES',
+    'MANUSCRIPT_PRODUCER_TYPES', 'MANUSCRIPT_SCRIPT_FORMATS', 'MANUSCRIPT_TAG_CATEGORIES',
     'MEDIA_LIMITS', 'MODEL_TASK_TYPES', 'SUCCESS_STATUSES', 'VIDEO_TASK_TYPES',
     'alignedReferenceSize', 'assertImageReferenceConsistency', 'audioMarkerName', 'buildBindableManuscriptsRequest', 'buildDocumentObjectKey',
     'buildImageRequest', 'buildManuscriptDetailRequest', 'buildManuscriptFileRequest', 'buildManuscriptProjectCheckRequest',
@@ -102,11 +103,11 @@ const PEER_REQUIRED_HOST_EXPORTS = {
     'classifyExistingNativeMatches', 'classifyNewNativeCandidates', 'downloadMedia', 'encodeVoiceSlot', 'extractAppScriptUrl',
     'extractTosUploadConfig', 'findFolder', 'findFolderById', 'imageCandidates', 'isAudioMaterial', 'isExplicitUnusedSubject', 'isRelatedTaskCandidate',
     'markerLabel', 'matchesNativeEpisode', 'nativeEpisodeScope', 'nativeResultUrls', 'needsUpscale', 'normalizedPrompt',
-    'promptMarkerOccurrences', 'promptMarkers', 'readAssetList', 'readAssetPage',
+    'promptMarkerOccurrences', 'promptMarkers', 'readAssetList', 'readAssetListEntries', 'readAssetPage',
     'readBindableManuscripts', 'readCreatedProjectId', 'readEpisodes', 'readFolderTree', 'readGeneratedImage', 'readImageDisplayPrice',
     'readImageGeneration', 'readManuscriptDetail', 'readManuscriptFile', 'readManuscriptProjectCheck', 'readManuscriptTagOptions',
     'readMaterialList', 'readModels', 'readProjectDetail', 'readProjectShareDepartments', 'readProjectSharePage', 'readProjectShareUsers',
-    'readReferenceAudio', 'readReferenceImage', 'readScript',
+    'readReferenceAudio', 'readReferenceImage', 'readScript', 'readVideoFailure', 'substituteHttpSubjects',
     'readScriptList', 'readStoryboard', 'readStoryboardPage', 'readSubtaskPage', 'readSubtitleTaskId',
     'readTaskList', 'readTaskPage', 'readUpscaleTaskId', 'readVoiceSlot', 'referenceAudioUrls', 'referenceMaterialItem',
     'requestedImageStyle', 'resolveImageModel', 'resolveMaterialChannelIds', 'resolvePostProcessModel',
@@ -139,7 +140,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-session-persistence': ['SessionPersistenceNotFoundError'],
   // Recovery recognizes the subprocess provider's missing-executable class with instanceof.
   '@deepseek-ai/dsh-subprocess': ['SubprocessExecutableNotFoundError'],
-  '@deepseek-ai/dsh-tools': ['defineTool'],
+  '@deepseek-ai/dsh-tools': ['defineTool', 'ToolContextUnavailableError'],
   '@deepseek-ai/dsh-tools/pipeline': ['TOOL_BODY_META_KEY'],
   // Listens on the caller's ctx for the Agent's inbox events, which only the Agent's own dsh-tools peer emits to.
   '@deepseek-ai/dsh-tools/user-message-release': ['releaseOnUserMessage'],

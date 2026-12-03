@@ -163,7 +163,7 @@ test('HTTP endpoints return exact operation results, bounded verified chunks and
 
 test('planner installs evidence before admission and refuses repeated patches',{skip:!available},t=>{
  const uninstalled=mkdtempSync(join(tmpdir(),'muse-studio-planner-'));t.after(()=>rmSync(uninstalled,{recursive:true,force:true}));
- const original=new Map([[resolve(uninstalled,'backend-node/src/routes/index.js'),'function setupRouter(){\n  const r = express.Router();\n  return r;\n}'],[resolve(uninstalled,'backend-node/src/services/museLibTvCli.js'),"function reserve(){}\nmodule.exports={reserve};"]]);const planned=planMuseStudio(uninstalled,path=>original.get(path));assert.equal(planned.length,5);assert.match(planned.find(([path])=>path.replaceAll('\\','/').endsWith('routes/index.js'))[1],/museStudioRoutes/);assert.match(planned.find(([path])=>path.endsWith('museLibTvCli.js'))[1],/studio\.validateCli/);
+ const original=new Map([[resolve(uninstalled,'backend-node/src/routes/index.js'),'function setupRouter(){\n  const r = express.Router();\n  return r;\n}'],[resolve(uninstalled,'backend-node/src/services/museLibTvCli.js'),"function reserve(){}\nmodule.exports={reserve};"]]);const planned=planMuseStudio(uninstalled,path=>original.get(path));assert.equal(planned.length,4);assert.match(planned.find(([path])=>path.replaceAll('\\','/').endsWith('routes/index.js'))[1],/museStudioRoutes/);assert.ok(!planned.some(([path])=>path.endsWith('museLibTvCli.js')));
  const staged=new Map(planned);assert.throws(()=>planMuseStudio(uninstalled,path=>staged.get(path)??original.get(path)),/differs|requires/);
 });
 

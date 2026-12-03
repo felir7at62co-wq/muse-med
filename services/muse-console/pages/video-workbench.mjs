@@ -9,6 +9,7 @@
  * address fragment (`:target`). `assets/live.js` re-reads the region while the page is open.
  */
 import {escape,seg,number} from '../html.mjs';
+import {whoText,MUSE} from '../who.mjs';
 import {projectHref} from './projects.mjs';
 import {assetCardHref} from './asset-cards.mjs';
 import {MAKING,versionsByShot,assetVersion} from '../video-workbench.mjs';
@@ -259,7 +260,7 @@ function jobsTab(data){
  if(!jobs.clips.length)return '<p class="wnote">还没有生成任务</p>';
  const rows=jobs.clips.map(clip=>{
   const place=jobs.places.get(clip.id)??{},jb=clip.entrance==='jubian',m=clip.model??{};
-  const person=clip.via==='muse'?`Muse（${nameOf(clip.account)}）`:clip.via==='jubian_web'?'发起人未知':nameOf(clip.account);
+  const person=clip.via==='muse'?whoText(nameOf(clip.account),MUSE):clip.via==='jubian_web'?'发起人未知':nameOf(clip.account);
   const at=!clip.shots?.length?`<span class="wmiss">没对上镜头</span>${clip.jubian?.storyboard_id?` · 分镜卡 ${escape(clip.jubian.storyboard_id)}`:''}`:`${place.episode??'—'} · ${escape(place.span??'—')}`;
   const state=`<span class="${STATE_CLASS[clip.state]??''}">${STATE_WORDS[clip.state]??escape(clip.state)}</span>${clip.state==='done'&&place.n?` · 第 ${place.n} 版`:''}`;
   const cost=jb?jubianCost(clip):clip.cost_state==='unpriced'?'费用待核对':clip.state==='done'||clip.state==='failed'?fen(clip.cost_fen??0):Number.isFinite(clip.quote_fen)?'报价 '+fen(clip.quote_fen):'—';

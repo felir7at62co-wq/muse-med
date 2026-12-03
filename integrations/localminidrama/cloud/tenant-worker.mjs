@@ -31,13 +31,13 @@ process.once('message',async message=>{
  process.env.WEB_DIST_PATH=webDistRoot;
  const require=createRequire(join(backendRoot,'package.json')),network=installOutboundGuard({outboundOrigins,trustedLocalOrigins,maxOutboundRequests:limits.maxOutboundRequests},require),express=require('express'),tracker=trackBackgroundWork();
  const {createApp}=require(join(backendRoot,'src/app.js')),{closeDb}=require(join(backendRoot,'src/db/index.js'));
- const {app,db}=createApp(),outer=express(),admissionFile=join(backendRoot,'src/services/museAdmission.js'),admission=existsSync(admissionFile)?require(admissionFile):undefined,libtvFile=join(backendRoot,'src/services/museLibTv.js'),libtv=existsSync(libtvFile)?require(libtvFile):undefined,cliFile=join(backendRoot,'src/services/museLibTvCli.js'),cli=existsSync(cliFile)?require(cliFile):undefined;let requests=0,stopping=false,disconnected=false;
+ const {app,db}=createApp(),outer=express(),admissionFile=join(backendRoot,'src/services/museAdmission.js'),admission=existsSync(admissionFile)?require(admissionFile):undefined;let requests=0,stopping=false,disconnected=false;
  const state=()=>({requests,background:tracker.count(),tasks:db.prepare("SELECT COUNT(*) AS count FROM async_tasks WHERE status IN ('pending','processing','queued','running') AND deleted_at IS NULL").get().count
    +db.prepare("SELECT COUNT(*) AS count FROM video_generations WHERE status IN ('pending','processing','queued','running') AND deleted_at IS NULL").get().count
    +db.prepare("SELECT COUNT(*) AS count FROM image_generations WHERE status IN ('pending','processing','queued','running') AND deleted_at IS NULL").get().count
    +(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='muse_tts_generations'").get()?db.prepare("SELECT COUNT(*) AS count FROM muse_tts_generations WHERE state='generating'").get().count:0)
    +(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='muse_native_operations'").get()?db.prepare("SELECT COUNT(*) AS count FROM muse_native_operations WHERE state='reserved'").get().count:0)
-   +(admission?admission.getActiveOperationCount(db):0)+(libtv?libtv.activeCount(db):0)+(cli?cli.activeCount(db):0)});
+   +(admission?admission.getActiveOperationCount(db):0)});
  const answer=(res,status,code)=>res.status(status).json({error:{code}});
  outer.use((req,res,next)=>{
   const value=req.headers['x-muse-studio-worker'];if(typeof value!=='string'||value.length!==token.length||!timingSafeEqual(Buffer.from(value),Buffer.from(token))){answer(res,403,'studio_worker_forbidden');return;}

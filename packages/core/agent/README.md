@@ -105,9 +105,9 @@ The package is built on one separation: the public `Agent` surface and registry 
 
 ### Durable model selection
 
-`Model` and the `modelSelection` projection types live here. The default driver creates each `AgentModel` and owns projection registration alongside its inbox. Each instance binds the Session, live options, and a projection reader; it holds no second copy of the choice. The loop captures a detached selection before step preparation and retains it across retries.
+`Model` and the `modelSelection` projection types live here. The default driver creates each `AgentModel` and owns projection registration alongside its inbox. Each instance binds the Session, live options, and a projection reader; it holds no second copy of the choice.
 
-`Model.guard`, when supported, holds one complete provider/model/explicit-effort choice until release or owner cancellation. `AgentModel` rejects a different `select()` while held. The guard detects direct options or Session changes when `current()` or `assertCurrent()` next runs, cancels its signal and preserves the changed choice; consumers recheck after awaited preparation and before side effects. The hold is process-local and grants no Session, workspace, filesystem or provider authorization. A driver without the optional capability cannot perform guarded continuation.
+A caller can select a different model or reasoning effort while the Agent or its background work is active. Each already-prepared step retains its captured route and effort through execution and retries. The next step begins with the latest Session selection.
 
 ### Source map
 
