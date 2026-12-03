@@ -2364,6 +2364,16 @@ describe('submit_video_batch', () => {
     })
     expect(preview.voice_continuity_review).toMatchObject({ speakers: [{ status: 'bind_existing' }] })
     expect(preview.next).toContain('重新绑定')
+    await ledger.begin({ ...original, idempotencyKey: 'older-role-sample', voiceSampleSlots: ['asset:81285/'] })
+    await ledger.begin({ ...original, idempotencyKey: 'duplicate-role-sample', voiceSampleSlots: ['asset:81285/'] })
+    const source = { materialType: 'audio', materialKey: 'existing-voice', materialUrl: 'https://assets.example.test/old.wav' }
+    const card = { ...next.preview.payload, storyboardMaterialList: [...MATERIALS, source], modelConfig: JSON.stringify({
+      ...MODEL_CONFIG, materialList: [...MATERIALS, source], prompt: PROMPT + '\n陆沉舟（平静）@[旧录音](existing-voice)：「再见。」',
+    }) }
+    const oldBinding = await planFreshVideoVoices(ledger, [{ ...next, preview: { ...next.preview, payload: card } }])
+    expect(oldBinding.get(next.idempotency_key)).toMatchObject({ waiting_speakers: [{
+      reason: 'bind_existing', existing_material_keys: ['existing-voice'], original_idempotency_key: 'older-role-sample',
+    }] })
   })
 
 
