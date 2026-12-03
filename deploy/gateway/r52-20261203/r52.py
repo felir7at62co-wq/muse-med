@@ -33,11 +33,15 @@ Root, on the server, except `local-trial`. Modes:
   activate       copy the live ledger to /var/backups/muse-credit/<time>/ (VACUUM INTO, quick_check; path in activation.json);
                  install the r52b drop-in, label the ledger 2 and remove its one-time marks (so r52b re-stamps departments and
                  backfills bases r51 left), label the video project file 3 when it has r52's columns; restart once and check
-                 GET /login 200 and GET /register 403; on failure remove the drop-in, label both files for r51 and return to r51
+                 GET /login 200 and GET /register 403; on failure remove the drop-in, label both files for r51 and return to r51.
+                 Only with --asr-cap=<jobs>,<seconds> (the owner's decision): before the drop-in, set the ASR configuration's two
+                 per-account daily limits (UTC day), which the restart then reads; every failure above puts the old ones back
   after          read-only: same process, restarts, journal errors, nginx counts, model outcomes and ledger lines since activation
   undo [--dry-run]  remove the ledger's one-time marks and label it 1, label the video project file 2, remove the r52b drop-in and
                  restart once onto r51 (same ledger rows and settings). The ledger's quick undo needs no restart: `mode record` or
                  `mode off`; the gateway rereads the mode file within 30 s.
+  asr-cap [<jobs> <seconds> | off]   print the ASR configuration's two per-account daily limits, or rewrite them (off = no
+                 limit, as since 11-28 22:02); the gateway reads them only when it starts. undo leaves them as they are
   lock-drill [r51]   stage-check's lock drill alone (prints its JSON line); with r51, r51's credit-store.mjs on the same copy
   local-trial <muse-accounts dir> <node>   any machine: run that gateway on a free port in a temporary folder and probe it
 r52 opens the ledger at user_version 1 and moves it to 2, which only adds the meta and corrections tables; r51 refuses to start on a
@@ -45,7 +49,7 @@ ledger above 1, and r52 refuses a ledger labelled 1 that already has those table
 first, and activate sets it to 2 again when an earlier undo left it labelled 1. Likewise r52 moves the video project file from 2 to
 3 by adding two columns that r51 ignores; r51 refuses 3 and r52 cannot add the columns twice, so undo labels it 2 and activate 3.
 Prints states and counts only. It never opens an environment file, a key or a token, writes a live database only in the labels and
-marks above, reads the ledger only to copy it, and never reads the unit's Environment."""
+marks above (and the two ASR limits, only when asked), reads the ledger only to copy it, and never reads the unit's Environment."""
 import http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
@@ -66,6 +70,8 @@ LEDGER_MARKS = ('dept_rule', 'basis_backfill')                     # one-time pa
 LEDGER_BACKUPS = Path('/var/backups/muse-credit')                  # activate's copies, one folder per activation
 VIDEO = Path('/var/lib/muse/accounts/video-projects/video-projects.sqlite')
 WORKER_UNIT, WORKER_CONFIG = 'muse-registration-credit-week-20261203.service', Path('/etc/muse/registration-credit-week-20261203.json')
+ASR_DIR = Path('/var/lib/muse/accounts/asr-pool-20261015')         # the live ASR configuration's folder; it holds one asr-*.json
+ASR_UNLIMITED = 9007199254740991                                   # Number.MAX_SAFE_INTEGER, the two daily limits since 11-28 22:02 (no limit)
 R52_UNDONE = '2026-12-04T00:56:13+08:00'                           # r52's undo; charges written after it carry r51's department labels
 START_MODE = 'enforce'                                             # staging's own ledger only (enforce, so a video submit without credit answers 402); live keeps its mode file
 MODELS = Path('/var/lib/muse/accounts/jubian-switch-20261120/models-1201')   # make-models-1201.py write
@@ -376,7 +382,7 @@ def check():
     pid = show('MainPID')
     print(json.dumps({'unit': show('ActiveState'), 'pid': pid, 'cwd': cwd(pid), 'NRestarts': show('NRestarts'), 'since': show('ActiveEnterTimestamp'),
                       'lastDropin': (dropins() or [None])[-1], 'ledgerMode': (CREDIT / 'mode.json').read_text().strip() if (CREDIT / 'mode.json').exists() else None,
-                      'ledgerVersion': ledger_state()[0], 'ledgerMarks': ledger_marks(), 'videoVersion': video_state()[0],
+                      'ledgerVersion': ledger_state()[0], 'ledgerMarks': ledger_marks(), 'videoVersion': video_state()[0], 'asrDailyCaps': asr_caps(),
                       'registrationWorker': show('ActiveState', WORKER_UNIT), 'r52b': NEW, 'r52bBuilt': Path(NEW, 'SOURCE_COMMIT').is_file(),
                       'staging': show('ActiveState', SUNIT), 'stagingWorker': show('ActiveState', WUNIT), 'consoleStaging': show('ActiveState', CUNIT),
                       'stageRecord': json.loads(STAGE_RECORD.read_text()).get('steps') if STAGE_RECORD.exists() else None, 'problems': P}, ensure_ascii=False))
@@ -743,6 +749,79 @@ def start_summary(text):
             'errorLines': sum(bool(re.search(r'error|uncaught|unhandled', l, re.I)) for l in lines)}
 
 
+def asr_file():
+    files = sorted(ASR_DIR.glob('asr-*.json'))
+    return files[0] if len(files) == 1 else None
+
+
+def asr_caps():
+    """The ASR configuration's per-account daily limits as [jobs, seconds], or None; no other field is read out."""
+    f = asr_file()
+    try: c = json.loads(f.read_text()) if f else None
+    except (OSError, ValueError): c = None
+    return [c.get('maxDailyJobs'), c.get('maxDailySeconds')] if isinstance(c, dict) else None
+
+
+def set_asr_caps(jobs, seconds):
+    """Rewrite the ASR configuration's two per-account daily limits (UTC day) in place, every other byte unchanged, after r52b's
+    and r51's resolveAsrConfig both accept the result (a refused file stops the gateway at its next start): a private temporary
+    file in the same folder with the old owner and mode, renamed over the old one. The gateway reads the file only when it starts.
+    Returns the previous [jobs, seconds]; exits before any change when a check fails."""
+    if not all(isinstance(v, int) and 0 < v <= ASR_UNLIMITED for v in (jobs, seconds)): sys.exit('STOP: ASR limits are positive whole numbers')
+    f = asr_file()
+    if not f: sys.exit(f'STOP: {ASR_DIR} does not hold exactly one asr-*.json; nothing changed')
+    text = f.read_text(); before, new = json.loads(text), text
+    for key, value in (('maxDailyJobs', jobs), ('maxDailySeconds', seconds)):
+        pattern = re.compile(r'("%s"\s*:\s*)(\d+)' % key)
+        if len(pattern.findall(new)) != 1: sys.exit(f'STOP: {key} does not appear exactly once in the ASR configuration; nothing changed')
+        new = pattern.sub(lambda m: m.group(1) + str(value), new)
+    after, keys = json.loads(new), ('maxDailyJobs', 'maxDailySeconds')
+    if [after.get(k) for k in keys] != [jobs, seconds] or {k: v for k, v in after.items() if k not in keys} != {k: v for k, v in before.items() if k not in keys}:
+        sys.exit('STOP: the rewritten ASR configuration differs in more than the two limits; nothing changed')
+    js = ("let t='';process.stdin.setEncoding('utf8');for await(const c of process.stdin)t+=c;"
+          "const {resolveAsrConfig}=await import(process.argv[1]);resolveAsrConfig(JSON.parse(t));console.log('accepted');")
+    for sub in (NEW_SUB, LIVE_SUB):
+        r = subprocess.run([NODE, '--no-warnings', '--input-type=module', '-e', js, f'{sub}/asr-service.mjs'], input=new, capture_output=True, text=True,
+                           timeout=60, cwd=sub, env={'PATH': '/usr/bin:/bin'})
+        if r.stdout.strip() != 'accepted': sys.exit(f'STOP: {sub}/asr-service.mjs refused the rewritten ASR configuration; nothing changed')
+    st, tmp = f.stat(), f.with_name(f'.{f.name}.{secrets.token_hex(6)}.tmp')
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.fchown(fd, st.st_uid, st.st_gid); os.fchmod(fd, st.st_mode & 0o7777)
+        with os.fdopen(fd, 'w') as h: h.write(new); h.flush(); os.fsync(h.fileno())
+        os.replace(tmp, f)
+    finally: tmp.unlink(missing_ok=True)
+    return [before.get('maxDailyJobs'), before.get('maxDailySeconds')]
+
+
+def restore_asr_caps(previous):
+    """activate's way back: put the previous limits back, or print that they stayed."""
+    if previous is None: return
+    try: set_asr_caps(*previous)
+    except SystemExit as e: print(f'WARNING: the ASR daily limits stay {asr_caps()} ({e}); `r52.py asr-cap {previous[0]} {previous[1]}` puts them back', flush=True)
+
+
+def asr_cap():
+    """`asr-cap`: print the limits; `asr-cap <jobs> <seconds>` or `asr-cap off`: rewrite them (effective at the next gateway start)."""
+    args = sys.argv[2:]
+    if args:
+        if args == ['off']: jobs, seconds = ASR_UNLIMITED, ASR_UNLIMITED
+        elif len(args) == 2 and all(a.isdigit() for a in args): jobs, seconds = int(args[0]), int(args[1])
+        else: sys.exit('usage: r52.py asr-cap [<jobs> <seconds> | off]')
+        before = set_asr_caps(jobs, seconds)
+        print(json.dumps({'asrDailyCaps': {'before': before, 'after': asr_caps()}, 'effective': 'at the next gateway start'}))
+    else: print(json.dumps({'asrDailyCaps': asr_caps(), 'unlimited': ASR_UNLIMITED}))
+
+
+def asr_cap_arg():
+    """activate's optional --asr-cap <jobs>,<seconds>, or None."""
+    for a in sys.argv[2:]:
+        m = re.fullmatch(r'--asr-cap=?(\d+),(\d+)', a)
+        if m: return int(m.group(1)), int(m.group(2))
+        if a.startswith('--asr-cap'): sys.exit('usage: r52.py activate [--asr-cap=<jobs>,<seconds>]')
+    return None
+
+
 def back_to_r51_labels():
     """Label the video project file 2 and the ledger 1 for r51. Returns whether the ledger reads as 1, without which r51 does not
     start; a video project file left at 3 only keeps r51's video project routes at 503, which is printed."""
@@ -752,6 +831,7 @@ def back_to_r51_labels():
 
 
 def activate():
+    cap = asr_cap_arg()
     P = problems_live()
     if active(SUNIT) or active(CUNIT) or active(WUNIT) or S.exists() or CS.exists(): P.append('staging is still set up; run stage-stop first')
     try:
@@ -766,30 +846,36 @@ def activate():
     if version not in (1, 2) or (version == 2 and not tables): P.append(f'{LEDGER} does not read as user_version 1 or 2 (version {version})')
     vversion, _ = video_state()
     if vversion not in (2, 3): P.append(f'{VIDEO} does not read as user_version 2 or 3 (version {vversion})')
+    if cap and asr_caps() is None: P.append(f'{ASR_DIR} does not hold exactly one readable asr-*.json')
     if P: sys.exit('STOP: ' + '; '.join(P))
     print('ledger mode (unchanged): ' + (CREDIT / 'mode.json').read_text().strip(), flush=True)
     print('copying the ledger before the switch ...', flush=True)
     backup = backup_ledger()
     print('ledger copy: ' + json.dumps(backup), flush=True)
+    asr = None
+    if cap:
+        asr = {'before': set_asr_caps(*cap)}; asr['after'] = asr_caps()
+        print(f"ASR daily limits per account: {asr['before']} -> {asr['after']} (read when the gateway starts)", flush=True)
     t, epoch = time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time())
     OURS.write_text(dropin()); OURS.chmod(0o644); reload()
     files = re.findall(r'/[^ ;]+', show('EnvironmentFiles'))
     if show('WorkingDirectory') != NEW_SUB or exec_argv()[-1:] != [f'{NEW_SUB}/gateway.mjs'] or dropins()[-1] != OURS.name or not files or files[-1] != f'{MODELS}/release.env':
-        OURS.unlink(); reload(); sys.exit('STOP: after daemon-reload the unit does not point at r52b with models-1201 last; drop-in removed, nothing restarted')
+        OURS.unlink(); reload(); restore_asr_caps(asr and asr['before'])
+        sys.exit('STOP: after daemon-reload the unit does not point at r52b with models-1201 last; drop-in removed, ASR limits as before, nothing restarted')
     if ledger_label(2) not in (1, 2) or (tables and ledger_state()[0] != 2) or not ledger_unmark() or video_label(3) not in (2, 3):
-        OURS.unlink(); reload(); back_to_r51_labels()
-        sys.exit('STOP: the ledger or video project file could not be labelled for r52b; drop-in removed, labels back for r51, nothing restarted')
+        OURS.unlink(); reload(); back_to_r51_labels(); restore_asr_caps(asr and asr['before'])
+        sys.exit('STOP: the ledger or video project file could not be labelled for r52b; drop-in removed, labels back for r51, ASR limits as before, nothing restarted')
     print(f'drop-in {OURS.name} written; ledger user_version {ledger_state()[0]}, marks {ledger_marks()}; video project file user_version '
           f'{video_state()[0]}; restarting onto r52b (one restart)', flush=True)
     try: res = health(NEW_SUB)
     except Exception as e:
-        OURS.unlink(missing_ok=True); reload()
+        OURS.unlink(missing_ok=True); reload(); restore_asr_caps(asr and asr['before'])
         if not back_to_r51_labels(): sys.exit(f'STOP: r52b did not come up ({e}) and the files could not be labelled for r51; drop-in removed, nothing restarted: THE GATEWAY MAY BE DOWN, needs a person now')
         try: back = health(LIVE_SUB)
         except Exception as e2: sys.exit(f'STOP: r52b did not come up ({e}) AND the way back to r51 failed ({e2}): THE GATEWAY MAY BE DOWN, needs a person now')
         sys.exit(f'STOP: r52b did not come up ({e}); drop-in removed, back on r51: {json.dumps(back)}')
     time.sleep(30)
-    res.update(at=t, atEpoch=epoch, rssGB=rss(str(res['pid'])), ledgerBackup=backup, **start_summary(journal(UNIT, t)))
+    res.update(at=t, atEpoch=epoch, rssGB=rss(str(res['pid'])), ledgerBackup=backup, asrDailyCaps=asr, **start_summary(journal(UNIT, t)))
     STATE.write_text(json.dumps(res, ensure_ascii=False) + '\n'); print(json.dumps(res, ensure_ascii=False), flush=True)
     for k in ('connectors', 'jubianSync', 'consolePages', 'registration', 'chain', 'credit'):
         if not res.get(k) or (k == 'connectors' and 'ready' not in res[k]): print(f'WARNING: start line {k} missing or not ready; the gateway itself is healthy. r52.py undo returns to r51.')
@@ -936,7 +1022,7 @@ def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ''
     if mode == 'local-trial': return local_trial()
     modes = {'check': check, 'mode': set_mode, 'stage': stage, 'stage-check': stage_check, 'stage-stop': stage_stop, 'set-password': set_password,
-             'console-refresh': console_refresh, 'reset-probe': reset_probe,
+             'console-refresh': console_refresh, 'reset-probe': reset_probe, 'asr-cap': asr_cap,
              'lock-drill': lambda: print(json.dumps(lock_drill(release=sys.argv[2] if len(sys.argv) > 2 else 'r52b'))), 'activate': activate, 'after': after, 'undo': undo}
     if mode not in modes: sys.exit(__doc__)
     if os.geteuid() != 0: sys.exit('STOP: run as root')
