@@ -249,7 +249,7 @@ describe('human episode scope at native submission', () => {
     const session = agent.session
     const say = (text: string) => session.append('user/message', createUserMessage({
       source: { kind: 'user' }, content: [{ type: 'text', text }] }), { surfaceOp: 'append' })
-    return { ctx, say, check: (number: number | null) => ctx.jubianProductionScope.assertAllowed(agent, number) }
+    return { ctx, say, check: (number: number | null) => { ctx.jubianProductionScope.assertAllowed(agent, number) } }
   }
 
   async function prepared(episodes: number[]) {
@@ -317,7 +317,7 @@ describe('human episode scope at native submission', () => {
         { put_sent: false, put_ambiguous: false, put_error: { code: 'PRODUCTION_PAUSED' } },
         { put_sent: false, put_ambiguous: false, put_error: { code: 'PRODUCTION_PAUSED' } },
       ])
-      expect(() => a.check(7)).toThrow(HarnessError)
+      expect(() => { a.check(7) }).toThrow(HarnessError)
     } finally { await a.ctx.fiber.dispose() }
   })
 })
