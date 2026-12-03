@@ -278,10 +278,11 @@ const yuanOf=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:2
  * @param {object} data Prepared query results, the page's own filters, link builders, `placeOf` (a person's short
  *  部门 · 组 and full path), `bar` (the shared filter bar given the page's status switch and route and model selects) and
  *  `paging` (the numbered page shown, or null for an older page opened by `before`) and `filter` (the shared people
- *  filter, to tell an empty result of a filter from an empty record).
+ *  filter, to tell an empty result of a filter from an empty record). Disabled accounts, which `disabledOf` names, keep
+ *  their names marked 已停用 beside them.
  * @returns {string} Page body.
  */
-export function recordsBody({base,totals,filters,filter=null,options,rows,next,paging=null,nameOf,placeOf,bar,exportedAt,priceVersion,query}){
+export function recordsBody({base,totals,filters,filter=null,options,rows,next,paging=null,nameOf,placeOf,disabledOf=()=>false,bar,exportedAt,priceVersion,query}){
  // Live regions: the totals, the rows (new ones come in on top, the shown rows still running are re-read) and the copy time.
  // An older page (`before`) keeps its rows as they are.
  const topic=(filters.kind??'language')==='language'?'requests':'generations';
@@ -289,7 +290,7 @@ export function recordsBody({base,totals,filters,filter=null,options,rows,next,p
  const select=(name,label,values,current)=>`<label><span hidden>${label}</span><select name="${name}" aria-label="${label}"><option value="">${label}</option>${values.map(([value,text])=>`<option value="${escape(value)}"${value===current?' selected':''}>${escape(text)}</option>`).join('')}</select></label>`;
  const kind=filters.kind??'language',jobs=kind!=='language',tab=KIND_TABS.find(item=>item.id===kind)??KIND_TABS[0];
  const link=changes=>base+'/records?'+query({before:null,...changes});
- const who=row=>{const name=nameOf(row.account_id),place=placeOf(row.account_id);return `<span class="who"><span class="av" style="background:${tint(row.account_id)}" aria-hidden="true">${escape(initial(name))}</span>${nameAndDepartment(name,place.text,'',place.title)}</span>`;};
+ const who=row=>{const name=nameOf(row.account_id),place=placeOf(row.account_id);return `<span class="who"><span class="av" style="background:${tint(row.account_id)}" aria-hidden="true">${escape(initial(name))}</span>${nameAndDepartment(name,place.text,'',place.title)}${row.account_id&&disabledOf(row.account_id)?'<span class="tag">已停用</span>':''}</span>`;};
  let head,columns,lines;
  if(jobs){
   // Money is paid generation only; 估 marks the gateway's quote not yet settled, — a job nobody priced.

@@ -82,7 +82,7 @@ export function feedbackBody({base,filter,counts,q,scan,items,selected,weeks,csr
   return `<div role="img" aria-label="${escape(text)}" title="${escape(text)}"><span class="pair"><i style="height:${(week.bug/top*100).toFixed(1)}%;background:var(--accent)"></i><i style="height:${(week.suggestion/top*100).toFixed(1)}%;background:var(--amber)"></i></span><small>${escape(week.label)}</small></div>`;}).join('');
  const nameOf=item=>item.who?.name??item.username??'—';
  const who=item=>item.muse?`<img class="av mu" src="${escape(logo)}" alt="Muse">`:`<span class="av" style="background:${tint(nameOf(item))}" aria-hidden="true">${escape(initial(nameOf(item)))}</span>`;
- const writer=item=>`<span title="${escape(item.who?.title??'')}">${escape(nameOf(item))}${item.who?.place&&!item.muse?` · ${escape(item.who.place)}`:''}</span>`;
+ const writer=item=>`<span title="${escape(item.who?.title??'')}">${escape(nameOf(item))}${item.who?.place&&!item.muse?` · ${escape(item.who.place)}`:''}${item.who?.disabled&&!item.muse?' <span class="tag">已停用</span>':''}</span>`;
  const rows=items.map(item=>`<a class="fi" href="${escape(link({id:item.id}))}"${selected?.id===item.id?' aria-current="true"':''}>${who(item)}<span class="two"><b>${escape(item.title)}</b><span class="l">${dot(item.status,STATE[item.status]??item.status)}<span>${escape(KIND[item.category]??'其他')}</span>${writer(item)}<span>${escape(stamp(item.createdAt))}</span>${item.masked?MASKED:''}</span></span></a>`).join('');
  const files=(selected?.attachments??[]).map((file,index)=>{
   const href=escape(attachmentHref(selected.id,index)),name=escape(file?.name??''),size=escape(bytes(file?.size));

@@ -2062,3 +2062,49 @@ test('the script library header says what each figure covers and shows 样本不
   assert.match(enough,/部偏薄/);
  }finally{await app.close();}
 });
+
+test('a disabled account keeps its name on old work, marked 已停用 in the script library, the feedback box and generation records',async()=>{
+ const at=Date.now();
+ const feedbackItems=[{id:'a'.repeat(32),ownerId:'u3',status:'new',category:'bug',title:'停用者提的意见',body:'x',createdAt:new Date(at-1000).toISOString(),revision:1,username:'c',attachments:[],history:[]},
+  {id:'b'.repeat(32),ownerId:'u4',status:'new',category:'bug',title:'正常人的意见',body:'y',createdAt:new Date(at-2000).toISOString(),revision:1,username:'d',attachments:[],history:[]}];
+ const app=await serve({feedbackItems});
+ try{
+  // The organization copy switches u3 off; its name, work and amounts stay.
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},at);
+  const stopped=addVersion(app.state,{scriptKey:'stopped:one',meta:{title:'停用者的剧',status:'checking',kind:'adapt'},episodes:[{order:1,title:'',content:'第一集'}],submittedBy:'丙',account:'u3',submittedAt:at,source:'muse'});
+  const live=addVersion(app.state,{scriptKey:'live:one',meta:{title:'正常人的剧',status:'checking',kind:'adapt'},episodes:[{order:1,title:'',content:'第一集'}],submittedBy:'丁',account:'u4',submittedAt:at,source:'muse'});
+  assert.equal((await app.post('c','/console/scripts/'+stopped.id+'/claim',{})).status,303);
+  assert.equal((await app.post('d','/console/scripts/'+live.id+'/claim',{})).status,303);
+  const tag='<span class="tag">已停用</span>';
+
+  // 剧本库: the claimant's and the signature's names carry the mark; a live account's row does not.
+  const list=await (await app.get('own','/console/scripts')).text();
+  const scriptRows=list.split('<div class="row scr hov">').slice(1);
+  const scriptRow=title=>scriptRows.find(row=>row.includes(title));
+  assert.match(scriptRow('停用者的剧'),/已停用/,'the claimant and the signature are marked');
+  assert.match(scriptRow('停用者的剧'),/&lt;丙&gt;/,'and the name still shows');
+  assert.doesNotMatch(scriptRow('正常人的剧'),/已停用/);
+  // The detail marks the claim and the version the disabled account saved, and keeps the name.
+  const detail=await (await app.get('own','/console/scripts/'+stopped.id)).text();
+  assert.match(detail,/做这份：<\/b>&lt;丙&gt; <span class="tag">已停用<\/span>/,'the claim');
+  assert.match(detail,/&lt;丙&gt; · Muse <span class="tag">已停用<\/span>/,'the version');
+  assert.ok(detail.split(tag).length-1>=2,'both the claim and the version are marked');
+  assert.doesNotMatch(await (await app.get('own','/console/scripts/'+live.id)).text(),/已停用/);
+
+  // 意见箱: the submitter's name is kept and marked in the list and the detail; a live submitter's is not.
+  const feedback=await (await app.get('own','/console/feedback')).text();
+  const entries=feedback.split('<a class="fi"').slice(1);
+  const entryOf=title=>entries.find(row=>row.includes(title));
+  assert.match(entryOf('停用者提的意见'),/&lt;丙&gt;[^<]*<span class="tag">已停用<\/span>/,'the list');
+  assert.doesNotMatch(entryOf('正常人的意见'),/已停用/);
+  assert.match(feedback,/<div class="card fd"[^]*?&lt;丙&gt;[^<]*<span class="tag">已停用<\/span>/,'the detail');
+
+  // 生成记录: the who column carries the mark; the tokens still show, and a live account has none.
+  const records=await (await app.get('own','/console/records?range=today')).text();
+  const recordRows=records.split('<div class="row rec').slice(1);
+  const recordOf=name=>recordRows.find(row=>row.includes(name));
+  assert.match(recordOf('&lt;丙&gt;'),/&lt;丙&gt;[^]*?<span class="tag">已停用<\/span>/);
+  assert.match(recordOf('&lt;丙&gt;'),/输入 10,000,000/,'the amount still shows');
+  assert.doesNotMatch(recordOf('丁'),/已停用/);
+ }finally{await app.close();}
+});

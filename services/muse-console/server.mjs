@@ -904,7 +904,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
     feishuScheduleHref:feishuSchedule&&manages(ctx.scope)&&part.episodes.length&&(version===null||version===part.version)?feishuScheduleHrefForScript(base,found.script,part.version):null,
-    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),...lineageFacts(found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf,who:whoFor(ctx)})}));
+    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),...lineageFacts(found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf,who:whoFor(ctx),disabledOf:ctx.names.isDisabled})}));
  }
 
  // 来源 · 做法 of a script and a reader for its relatives, the 做法 names in use and the common 受众, for the script page.
@@ -1182,7 +1182,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const query=changes=>{const out=new URLSearchParams();const merged={...filters,...filter.query(),before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
       for(const key of ['kind','range','dept','group','person','department','provider','model','status','before','page'])if(merged[key])out.set(key,merged[key]);return out.toString();};
      return recordsBody({base,totals:data.totals,filters,filter,
-      options:{providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,paging:data.paging,nameOf:ctx.names.nameOf,placeOf:filter.placeOf,
+      options:{providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,paging:data.paging,nameOf:ctx.names.nameOf,placeOf:filter.placeOf,disabledOf:ctx.names.isDisabled,
       bar:({before,extras})=>filterBar(filter,{action:base+'/records',href:changes=>base+'/records?'+query({before:null,...changes}),keep:[['kind',filters.kind],['status',filters.status]],before,extras}),
       exportedAt:data.exportedAt,priceVersion:data.priceVersion,query});
     };
@@ -1333,7 +1333,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const first=listScripts(state,{...query,limit:SCRIPT_PAGE,cursor:String((asked-1)*SCRIPT_PAGE)});
     const shown=pageAt(asked,first.total,SCRIPT_PAGE);
     const listing=shown.offset===first.offset?first:listScripts(state,{...query,limit:SCRIPT_PAGE,cursor:String(shown.offset)});
-    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,claimed,nameOf:ctx.names.nameOf,who:whoFor(ctx),claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})})});return;
+    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,claimed,nameOf:ctx.names.nameOf,who:whoFor(ctx),claimOf:claim=>claimShown(ctx,claim),disabledOf:ctx.names.isDisabled,title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})})});return;
    }
    // 溯源: the whole family of a script as a graph.
    const familyPath=/^\/scripts\/(\d{1,9})\/lineage$/.exec(path);

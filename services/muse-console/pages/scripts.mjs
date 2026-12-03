@@ -11,6 +11,9 @@ import {whoReader} from '../who.mjs';
 import {LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,OFFICIAL_KINDS,SOURCES,METHOD_CODES} from '../scripts.mjs';
 import {TAG_KIND_LABELS,SYSTEM,CHOICE_LABELS,valueLabel,SEGMENT_KIND,SEGMENT_LABEL,LINEAGE_LABELS} from '../script-origins.mjs';
 
+/** Marks the name of an account the organization copy lists as 已停用; its past work keeps the name. */
+const STOPPED='<span class="tag">已停用</span>';
+
 /** Extra classes for these pages; the bodies embed it in a style element. */
 export const SCRIPTS_CSS=`.kept{padding:10px 14px;display:flex;flex-direction:column;gap:8px}.kept textarea{width:100%;min-height:160px;font:inherit;border:.5px solid var(--line2);border-radius:10px;padding:8px;background:var(--main);color:var(--ink)}
 .confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px}.confirm form{display:inline-flex}.claim{padding:10px 14px}.claimline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.claimline form{display:inline-flex;align-items:center;gap:6px}
@@ -190,7 +193,7 @@ const rowWho=(who,row)=>who.version({source:row.source,submitted_by:row.submitte
 // 剧壳导入 and 剧变 are where an import came from, not a Bot.
 const IMPORTS=new Set(['剧壳导入','剧变']);
 
-function originCard({base,here,origin,facts,canEdit,csrf,nameOf,who=whoReader({nameOf}),methods=[],kind=null}){
+function originCard({base,here,origin,facts,canEdit,csrf,nameOf,who=whoReader({nameOf}),disabledOf=()=>false,methods=[],kind=null}){
  const rows=[];
  const add=(label,html)=>{if(html)rows.push(`<span>${label}</span><span>${html}</span>`);};
  const by=mark=>mark?` <span class="sys">${escape(byText(mark,nameOf))}</span>`:'';
@@ -208,8 +211,8 @@ function originCard({base,here,origin,facts,canEdit,csrf,nameOf,who=whoReader({n
  add('原剧视频',origin?.video_url?`<a href="${escape(origin.video_url)}" target="_blank" rel="noopener noreferrer">平台页面</a>`:'');
  add('原剧消耗',typeof origin?.spend_fen==='number'?escape(yuanText(origin.spend_fen/100))+(origin.spend_through?` <span class="note">截至 ${escape(origin.spend_through)}</span>`:''):'');
  add('热度',origin?.heat_rank||typeof origin?.heat_value==='number'?[origin.heat_rank?'#'+number(origin.heat_rank):'',typeof origin.heat_value==='number'?number(origin.heat_value):'',origin.heat_fetched_at?`<span class="note">${escape(day(origin.heat_fetched_at))}</span>`:''].filter(Boolean).join(' · '):'');
- const bot=origin?.made_by_bot??null;
- add('谁做的',IMPORTS.has(bot)?escape(bot):origin?.made_by_account||bot?escape(who.of({account:origin?.made_by_account??null,bot,cloud:!origin?.made_by_account&&kind==='transcribe'})):'');
+ const bot=origin?.made_by_bot??null,madeBy=origin?.made_by_account??null;
+ add('谁做的',IMPORTS.has(bot)?escape(bot):madeBy||bot?escape(who.of({account:madeBy,bot,cloud:!madeBy&&kind==='transcribe'}))+(madeBy&&disabledOf(madeBy)?' '+STOPPED:''):'');
  add('组',origin?.group_name?escape(origin.group_name):'');
  const own=facts?.source?.value??'';
  const edit=canEdit?`<details><summary class="btn ghost sm">改来源 · 做法</summary><form class="te" method="post" action="${escape(here+'/tags')}">${csrf}
@@ -242,17 +245,21 @@ const claimChip=claim=>!claim?'':claim.mine?chip('green','我在做'):claim.ours
 
 /**
  * The script library list.
- * @param {{base:string,rows:object[],stats:{final:number,episodes:number,chars:number,sample:number,medianCpm:number|null,lowDensity:number},status?:string,sort?:string,q?:string,next?:string|null,page?:{number:number,pages:number}|null,who?:ReturnType<typeof whoReader>,heat?:Map<string,number>}} data Rows from `listScripts`, figures from `scriptStats`, current filter (`''`, `mine`, `final`, `transcribing`, `adapting`, `checking`), sort and search, next cursor, and heat ranks by work id or title.
+ * @param {{base:string,rows:object[],stats:{final:number,episodes:number,chars:number,sample:number,medianCpm:number|null,lowDensity:number},status?:string,sort?:string,q?:string,next?:string|null,page?:{number:number,pages:number}|null,who?:ReturnType<typeof whoReader>,heat?:Map<string,number>,disabledOf?:(account:string)=>boolean}} data Rows from `listScripts`, figures from `scriptStats`, current filter (`''`, `mine`, `final`, `transcribing`, `adapting`, `checking`), sort and search, next cursor, and heat ranks by work id or title. Disabled accounts, which `disabledOf` names, keep their names marked 已停用.
  * @returns {string} Page body.
  */
-export function scriptsBody({base,rows,stats,status='',sort='heat',q='',next=null,page=null,heat=new Map(),claimed=false,nameOf=id=>id,who=whoReader({nameOf}),claimOf=claim=>claim&&{...claim,name:nameOf(claim.account)},title='剧本库',filters={},options={groups:[],tags:[],methods:[],audiences:[]}}){
+export function scriptsBody({base,rows,stats,status='',sort='heat',q='',next=null,page=null,heat=new Map(),claimed=false,nameOf=id=>id,who=whoReader({nameOf}),claimOf=claim=>claim&&{...claim,name:nameOf(claim.account)},disabledOf=()=>false,title='剧本库',filters={},options={groups:[],tags:[],methods:[],audiences:[]}}){
  const link=changes=>base+'/scripts'+query({status,sort,q,claimed:claimed?'me':null,...filters,...changes});
  const lines=rows.map(row=>{
   const [state,label]=STATUS[row.state??row.status]??['off',row.status];
   const total=row.episodes_total||row.episodes,share=total?Math.min(100,100*row.episodes/total):0;
   const low=row.cpm!==null&&row.cpm<LOW_DENSITY;
   const rank=heat.get(row.work_id)??heat.get(row.title)??row.heat??null;
-  return `<div class="row scr hov"><span class="two"><b><a href="${escape(base+'/scripts/'+row.id)}">${escape(row.title)}</a></b><span class="l1">${officialChip(row.kind)}${row.archived?chip('gray','已归档'):''}${claimChip(claimOf(row.claim))}${escape([rowWho(who,row),day(row.updated_at)].filter(Boolean).join(' · '))}</span></span>
+  const claim=claimOf(row.claim),signed=rowWho(who,row),stamp=day(row.updated_at);
+  const meta=[];
+  if(signed)meta.push(escape(signed)+(row.submitted_account&&disabledOf(row.submitted_account)?' '+STOPPED:''));
+  if(stamp)meta.push(escape(stamp));
+  return `<div class="row scr hov"><span class="two"><b><a href="${escape(base+'/scripts/'+row.id)}">${escape(row.title)}</a></b><span class="l1">${officialChip(row.kind)}${row.archived?chip('gray','已归档'):''}${claimChip(claim)}${claim&&disabledOf(claim.account)?' '+STOPPED:''}${meta.join(' · ')}</span></span>
 ${originCell(base,row.lineage)}${audienceChips(row.tags??{genre:[],audience:[],custom:[]})}
 <span class="rbody"><span class="track"><i style="width:${share.toFixed(1)}%"></i></span><span class="note">${number(row.episodes)}/${total?number(total):'—'}</span></span>
 <span class="num">${number(row.chars)}</span>
@@ -280,15 +287,21 @@ ${page?pager({page:page.number,pages:page.pages,href:number=>link({page:number>1
  * One drama: figures, where it came from, version list and the episodes of the shown version.
  * People who may change it see 「定稿」 while it is not final, and 「改这一集」 on the episodes of the current version;
  * `edit` opens that episode as a form that saves the text as the next version.
- * @param {{base:string,script:object,versions:{number:number,chars:number,submitted_by:string|null,changed:number[]|null,submitted_at:number,source:string|null,episodes:number}[],version:number,episodes:{order:number,title:string,content:string}[],next?:number|null,related?:object[],children?:{id:number,title:string,kind:string|null}[],lineage?:{id:number,title:string,version:number|null}[],canEdit?:boolean,csrf?:string,from?:number,edit?:number|null,draft?:string|null,notice?:string|null,feishuScheduleHref?:string|null}} data `script` and `versions` from `getScript`, the shown version's page from `getEpisodes`, the `order` to continue from (or null), the scripts of the same drama, the scripts made from this one, the scripts it was made from, whether the viewer may change it, the form token, the first episode shown, the episode being edited with the text to show in it, a line saying why it was not saved, and a draft link for authorized managers when enabled.
+ * @param {{base:string,script:object,versions:{number:number,chars:number,submitted_by:string|null,changed:number[]|null,submitted_at:number,source:string|null,episodes:number}[],version:number,episodes:{order:number,title:string,content:string}[],next?:number|null,related?:object[],children?:{id:number,title:string,kind:string|null}[],lineage?:{id:number,title:string,version:number|null}[],canEdit?:boolean,csrf?:string,from?:number,edit?:number|null,draft?:string|null,notice?:string|null,feishuScheduleHref?:string|null,disabledOf?:(account:string)=>boolean}} data `script` and `versions` from `getScript`, the shown version's page from `getEpisodes`, the `order` to continue from (or null), the scripts of the same drama, the scripts made from this one, the scripts it was made from, whether the viewer may change it, the form token, the first episode shown, the episode being edited with the text to show in it, a line saying why it was not saved, and a draft link for authorized managers when enabled. Disabled accounts, which `disabledOf` names, keep their names marked 已停用.
  * @returns {string} Page body.
  */
-export function scriptBody({base,script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,confirm=null,origin=null,tags=null,facts=null,lineageOf=()=>null,methods=[],audiences=[],tagLog=[],nameOf=id=>id,who=whoReader({nameOf}),archived=null,mayArchive=false,mayRestore=false,feishuScheduleHref=null}){
+export function scriptBody({base,script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,confirm=null,origin=null,tags=null,facts=null,lineageOf=()=>null,methods=[],audiences=[],tagLog=[],nameOf=id=>id,who=whoReader({nameOf}),disabledOf=()=>false,archived=null,mayArchive=false,mayRestore=false,feishuScheduleHref=null}){
  const [state,label]=STATUS[script.state??script.status]??['off',script.status];
  const here=`${base}/scripts/${script.id}`,current=version===script.current_version,locked=script.status==='final',editable=canEdit&&current&&!locked;
  const low=script.cpm!==null&&script.cpm!==undefined&&script.cpm<LOW_DENSITY;
  const back=order=>here+query({from:from||''})+'#e'+order;
- const versionRows=versions.map(item=>`<div class="row ver"><span class="num"><a href="${escape(here+'?version='+item.number)}"${item.number===version?' aria-current="page"':''}>v${number(item.number)}</a></span><span class="num">${number(item.chars)}</span><span class="note">${escape([who.version(item),VERSION_SOURCES[item.source],changedText(item.changed)].filter(Boolean).join(' · '))}</span><span class="tm">${escape(time(item.submitted_at))}</span></div>`);
+ const versionRows=versions.map(item=>{
+  const signed=who.version(item),meta=[];
+  if(signed)meta.push(escape(signed)+(item.account&&disabledOf(item.account)?' '+STOPPED:''));
+  if(VERSION_SOURCES[item.source])meta.push(escape(VERSION_SOURCES[item.source]));
+  const changed=changedText(item.changed);if(changed)meta.push(escape(changed));
+  return `<div class="row ver"><span class="num"><a href="${escape(here+'?version='+item.number)}"${item.number===version?' aria-current="page"':''}>v${number(item.number)}</a></span><span class="num">${number(item.chars)}</span><span class="note">${meta.join(' · ')}</span><span class="tm">${escape(time(item.submitted_at))}</span></div>`;
+ });
  // The text reads straight down, one section per episode; the list beside it links to each one. Editing needs no script.
  const plainTitle=(n,title)=>!title||title===`第${n}集`;
  // 每集字数 counts Chinese characters only, as the production standards do (换梗方案: 800–1000, B 线 600–800 per episode);
@@ -310,7 +323,7 @@ export function scriptBody({base,script,versions,version,episodes,next=null,rela
  const confirmBox=confirm==='final'?`<div class="card confirm"><b>定成定稿 v${number(script.current_version)}？</b><form method="post" action="${escape(here+'/final')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="version" value="${escape(String(script.current_version))}"><input type="hidden" name="confirm" value="1"><button class="btn sm dark" type="submit" title="定稿以后谁都不能直接改，要改先由组长、管理员或主人撤回">确认定稿</button></form><a class="btn ghost sm" href="${escape(here)}">算了</a></div>`:'';
  // Who is working on it: one person at a time; a lead, administrator or the owner may hand it to someone else.
  const hidden=`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
- const claimCard=`<div class="card claim"><div class="claimline"><b>做这份：</b>${claim?`${escape(claim.name)}${claim.mine?'（你）':''}${claim.group?` <span class="note">${escape(claim.group)}</span>`:''}${claim.ours?' '+chip('green','我们组在做'):''} <span class="note">${escape(claim.at?time(claim.at)+' 认领':'')}</span>`:'<span class="note" data-claim="none">—</span>'}
+ const claimCard=`<div class="card claim"><div class="claimline"><b>做这份：</b>${claim?`${escape(claim.name)}${claim.mine?'（你）':''}${claim.account&&disabledOf(claim.account)?' '+STOPPED:''}${claim.group?` <span class="note">${escape(claim.group)}</span>`:''}${claim.ours?' '+chip('green','我们组在做'):''} <span class="note">${escape(claim.at?time(claim.at)+' 认领':'')}</span>`:'<span class="note" data-claim="none">—</span>'}
 ${mayClaim?`<form method="post" action="${escape(here+'/claim')}">${hidden}<button class="btn sm dark" type="submit" title="认领以后就能改">我来做</button></form>`:''}
 ${mayArchive?`<form method="post" action="${escape(here+'/archive')}">${hidden}<button class="btn ghost sm" type="submit">归档</button></form>`:''}
 ${mayRestore?`<form method="post" action="${escape(here+'/restore')}">${hidden}<button class="btn sm dark" type="submit">恢复</button></form>`:''}
@@ -328,7 +341,7 @@ ${withdraw}${finalForm}${feishuScheduleHref?`<a class="btn dark" href="${escape(
 ${confirmBox}
 ${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${kept}
 <div class="reader"><details class="fold rinfo" open><summary class="btn ghost sm">剧本信息</summary><div class="rcol">${factLine}
-${claimCard}${lineageCard({base,here,script,lineage,children,facts,lineageOf})}${originCard({base,here,origin,facts,canEdit,csrf:hidden,nameOf,who,methods,kind:script.kind})}${tagsCard({here,tags,tagLog,canEdit,csrf:hidden,nameOf,audiences})}${transcriptions}${versionCard}</div></details>
+${claimCard}${lineageCard({base,here,script,lineage,children,facts,lineageOf})}${originCard({base,here,origin,facts,canEdit,csrf:hidden,nameOf,who,disabledOf,methods,kind:script.kind})}${tagsCard({here,tags,tagLog,canEdit,csrf:hidden,nameOf,audiences})}${transcriptions}${versionCard}</div></details>
 <details class="fold rnav" open><summary class="btn ghost sm">集数</summary><nav class="rlist" aria-label="集数"><span class="ind" hidden></span>${listItems.join('')}</nav></details>
 <div class="rtext">${lines.length?lines.join(''):'<p class="note">没有分集</p>'}
 ${next?`<div class="more"><a class="btn" href="${escape(here+'?version='+version+'&from='+next)}">更多</a></div>`:''}</div></div>
