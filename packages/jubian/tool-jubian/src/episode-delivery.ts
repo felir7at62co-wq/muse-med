@@ -1,5 +1,5 @@
 /** Immutable episode identities, strict execution records and mutable state observations. */
-import { constants, type Stats } from 'node:fs'
+import { constants, type BigIntStats, type Stats } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { readEpisodeDigest } from './episode-digest.ts'
@@ -301,6 +301,11 @@ export interface EpisodeFileVersion {
   readonly ctimeMs: number
 }
 
+function sameFileVersion(left: BigIntStats, right: BigIntStats): boolean {
+  return left.dev === right.dev && left.ino === right.ino && left.size === right.size
+    && left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs
+}
+
 /**
  * Hash a local regular file through one descriptor and reject concurrent replacement or mutation.
  * @param path - Canonical local file owned by the caller.
@@ -309,25 +314,24 @@ export interface EpisodeFileVersion {
  */
 export async function hashEpisodeFile(path: string, signal: AbortSignal): Promise<EpisodeFileVersion> {
   signal.throwIfAborted()
-  const before = await lstat(path)
+  const before = await lstat(path, { bigint: true })
   if (!before.isFile()) throw new Error('Episode input must be a regular file')
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
-    const opened = await file.stat()
-    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+    const opened = await file.stat({ bigint: true })
+    if (!opened.isFile() || !sameFileVersion(before, opened)) {
       throw new Error('Episode input changed while opening')
     }
+    // Keep the established numeric receipt, including Node's fractional millisecond timestamps.
+    const receipt = await file.stat()
     const { sha256, bytes } = await readEpisodeDigest(file, signal)
-    const after = await file.stat(), current = await lstat(path)
-    if (!current.isFile() || current.dev !== opened.dev || current.ino !== opened.ino
-      || bytes !== opened.size || after.size !== opened.size || current.size !== opened.size
-      || after.mtimeMs !== opened.mtimeMs || current.mtimeMs !== opened.mtimeMs
-      || after.ctimeMs !== opened.ctimeMs || current.ctimeMs !== opened.ctimeMs) {
+    const after = await file.stat({ bigint: true }), current = await lstat(path, { bigint: true })
+    if (!current.isFile() || BigInt(bytes) !== opened.size || !sameFileVersion(after, opened) || !sameFileVersion(current, opened)) {
       throw new Error('Episode input changed during hashing')
     }
     signal.throwIfAborted()
     return { path, sha256, bytes,
-      dev: current.dev, ino: current.ino, mtimeMs: current.mtimeMs, ctimeMs: current.ctimeMs }
+      dev: receipt.dev, ino: receipt.ino, mtimeMs: receipt.mtimeMs, ctimeMs: receipt.ctimeMs }
   } finally { await file.close() }
 }
 
