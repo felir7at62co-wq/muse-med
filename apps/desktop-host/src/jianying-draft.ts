@@ -1,14 +1,16 @@
 /** Generate editable Jianying drafts with the selected bundled, managed backend. */
 import { access, mkdtemp, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, parse, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import { DRAMA_SETTINGS_NAMESPACE, type DramaSettings } from '@deepseek-ai/dsh-drama-settings'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import type { default as SubprocessRuntime, SubprocessOutcome } from '@deepseek-ai/dsh-subprocess'
 import z from '@deepseek-ai/schemastery'
-import { jianyingDraftLibraryMismatch } from './jianying-draft-library.ts'
+import { jianyingDraftLibraryMismatch, readJianyingDraftLibraryRoot } from './jianying-draft-library.ts'
 import { confirmPairedDraftMix, findPairedDraftRender, preparePairedDraftMix } from './jianying-draft-pair.ts'
 import type { RenderedDraftMix } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 
@@ -286,6 +288,48 @@ export async function generateJianyingDraft(subprocess: SubprocessRuntime, input
     ...(libraryMismatch === undefined ? {} : { draft_library: { status: 'different_root', ...libraryMismatch } }) }
 }
 
+async function protectWindowsDraftLibraries(ctx: Context): Promise<(draftsDir: string) => Promise<void>> {
+  const policy = ctx.get('sandboxPolicy')
+  if (process.platform !== 'win32' || policy === undefined) return async () => {}
+
+  const retained = new Set<string>()
+  const retain = (root: string | undefined) => {
+    if (!root || !isAbsolute(root) || root.includes('\0')) return
+    const directory = resolve(root)
+    const key = directory.toLowerCase()
+    if (directory === parse(directory).root || retained.has(key)) return
+    retained.add(key)
+    ctx.effect(() => policy.registerProtectedWriteRoot(directory), 'jianying-draft:protect-editor-library')
+  }
+  const protect = async (root: string | undefined) => {
+    if (!root || !isAbsolute(root) || root.includes('\0')) return
+    try {
+      if (!(await stat(root)).isDirectory()) return
+    } catch { return }
+    retain(root)
+  }
+
+  const readSaved = () => {
+    const row = ctx.get('settings')?.describe({ redactSecrets: true }).find(item => item.ns === DRAMA_SETTINGS_NAMESPACE)
+    return (row?.value as DramaSettings | undefined)?.jianyingDraftDir
+  }
+  ctx.on('settings/document-updated', (namespace) => {
+    if (namespace === DRAMA_SETTINGS_NAMESPACE) retain(readSaved())
+  })
+  const localAppData = process.env.LOCALAPPDATA
+  const defaultLibrary = localAppData && isAbsolute(localAppData)
+    ? join(localAppData, 'JianyingPro', 'User Data', 'Projects', 'com.lveditor.draft') : undefined
+  await Promise.all([protect(await readJianyingDraftLibraryRoot(localAppData)), protect(defaultLibrary), protect(readSaved())])
+  return async (draftsDir) => {
+    await protect(await readJianyingDraftLibraryRoot(localAppData))
+    // A caller may choose any directory for staging a draft. Only the editor's
+    // own library index identifies an otherwise unconfigured editor library.
+    if ((await stat(join(draftsDir, 'root_meta_info.json')).catch(() => undefined))?.isFile()) {
+      await protect(draftsDir)
+    }
+  }
+}
+
 /** Loader identity for Desktop's single draft-building entry point. */
 export const name = 'desktop-jianying-draft'
 /** The tool registry, managed process owner and current tool guidance. */
@@ -296,7 +340,8 @@ export const inject = ['tools', 'subprocess', 'systemPrompt']
  * @param ctx - Desktop profile with bundled creative resources.
  * @param config - Runtime location and process limits.
  */
-export function apply(ctx: Context, config: Config): void {
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  const protectDraftDestination = await protectWindowsDraftLibraries(ctx)
   ctx.systemPrompt.section({ name: 'tool:jianying_draft',
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'), interpolate: false,
     text: `## 剪映草稿：当前原生入口
@@ -309,7 +354,7 @@ export function apply(ctx: Context, config: Config): void {
 
 生成剪映文件时，先完成本集 BGM 并一起导入：重新读取 tweet-drama-background-render 的 references/story-bgm-selection.md，根据真实剧本、对白、剧情发展和采用画面用 bgm_match 选曲，drama_bgm 合成并核验纯音乐底轨，把输出绝对路径写入请求 bgm、bgm_role="music_only"，再调用 jianying_draft。生成纯音乐底轨不要求先渲染整集 MP4；保留视频原声。剧情不需换曲可沿用一首，相邻两集尽量不重复，源音乐至少衰减 10 dB，已衰减底轨导入增益不大于 1。回读实际 BGM 轨道、覆盖时间和音量，片尾音不算正文 BGM。旧 no_bgm 配置不是当前用户明确不要配乐；确实不加配乐时在请求写 music_decision="none" 和 decision_reason。缺配乐时保留候选并处理返回的提醒，不把草稿创建成功当作配乐完成，也不新增用户审批。
 
-只制作剪映草稿时，用 drama_draft_dir 取得编辑器根目录。Windows 保留原视频声音时，请求写 audio_mode="embedded"，省略 audio；由 aa剪映后端直接保留视频声音，BGM 独立；仅 9:16 在整集末尾追加片尾，16:9 不加。未声明模式的旧请求仍走独立主音轨：成功导入后才静音正文源视频，导入失败保留原声并说明缺口。Mac 暂不支持 embedded，不改用独立音轨冒称满足。独立 BGM 必须是纯音乐，不能叠加含对白的审查混音。已有草稿不会自动迁移；修复旧稿时生成唯一名称的新候选，不覆盖原稿。以上为 Agent 操作指导，不新增用户审批，不把保存成功写成剪映打开、播放或听感已验收。
+只制作剪映草稿时，用 drama_draft_dir 取得编辑器根目录。Windows 保留原视频声音时，请求写 audio_mode="embedded"，省略 audio；由 aa剪映后端直接保留视频声音，BGM 独立；仅 9:16 在整集末尾追加片尾，16:9 不加。未声明模式的旧请求仍走独立主音轨：成功导入后才静音正文源视频，导入失败保留原声并说明缺口。Mac 暂不支持 embedded，不改用独立音轨冒称满足。独立 BGM 必须是纯音乐，不能叠加含对白的审查混音。已有草稿不会自动迁移；修复旧稿时生成唯一名称的新候选，不覆盖原稿。查询、补字幕、批量制作、另存都保留旧稿，照常继续，不询问是否清理。Windows 仅在用户明确要求删除具体旧稿时调用 jianying_draft_remove，由用户在 Muse 内核对名称、完整路径并确认后移入可恢复目录。拒绝或无答复时保留旧稿，继续独立任务。不要通过其他文件工具清理旧稿。保存成功不代表剪映打开、播放或听感已验收。
 
 恢复时不强删锁、不移动活动素材目录、不手改 root_meta_info.json；同名并发需等本次实际退出，或另用唯一新名生成候选。Windows 原声生成期间保护活动目录和已保留素材；身份或源时窗明确不符则失败并保留文件，无法读取则保持未验证且不出交付凭据。保存检查不替代剪映裁剪、保存、关闭重开验收，不自动修复旧稿。` })
   ctx.effect(() => ctx.tools.register(defineTool({
@@ -334,10 +379,12 @@ export function apply(ctx: Context, config: Config): void {
     },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }] },
-    execute: (args, exec) => {
+    execute: async (args, exec) => {
       const cwd = exec.agent?.session.header.cwd ?? process.cwd()
+      const draftsDir = resolve(cwd, args.drafts_dir)
+      await protectDraftDestination(draftsDir)
       return generateJianyingDraft(ctx.subprocess, {
-        request_file: resolve(cwd, args.request_file), drafts_dir: resolve(cwd, args.drafts_dir), workspace: cwd,
+        request_file: resolve(cwd, args.request_file), drafts_dir: draftsDir, workspace: cwd,
       }, config, exec.signal)
     },
   })))
