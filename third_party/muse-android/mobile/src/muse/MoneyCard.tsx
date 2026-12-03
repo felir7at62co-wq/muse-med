@@ -1,6 +1,7 @@
 // Muse: a card that spends money (the computer's approval.requestMoney). The phone answers it through the gateway's
 // 「我的电脑」, which only the computer's own account reaches; the computer refuses it from chat apps and paired
-// devices. The amount stands on its own line and is repeated inside the confirmation button.
+// devices. The amount stands on its own line and is repeated inside the confirmation button. The reason (the asking
+// tool's own text) scrolls inside a bounded box, so a long one can be read to the end with 确认 still in reach.
 import { useState } from 'react'
 import * as Haptics from 'expo-haptics'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
