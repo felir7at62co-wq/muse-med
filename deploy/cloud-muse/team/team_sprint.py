@@ -15,8 +15,8 @@ A payload names Bots and schedules by their current name or title. Every text ed
 schedule prompt) is an exact replacement whose old text must occur once in the live text; otherwise the run stops before
 anything changes. A payload may also write files under the cloud workspace for muse-cloud and make a folder there a
 local git repository. A payload with a `draft` field is planned but never applied. `apply`
-holds the cloud deploy lock so it never runs during a release switch, and refuses while a switched release still waits
-for its check. A recreated schedule keeps its group chat; an rrule timing becomes `every` and loses its clock phase.
+holds the cloud deploy lock so it never runs during a release switch, and refuses while the latest switched release
+still waits for its check; `plan` prints whether that gate would stop an apply. A recreated schedule keeps its group chat; an rrule timing becomes `every` and loses its clock phase.
 """
 import datetime
 import fcntl
@@ -257,11 +257,33 @@ def describe(steps, out, extra=()):
     print("全文:", out)
 
 
+def latest_switch():
+    """Return the release operation folder whose `switched.ok` is newest, or None when nothing was ever switched.
+
+    Only this folder describes the running release: an older folder left with `switched.ok` and no `checked.ok` was
+    superseded by a later switch and no longer has a check that a Bot change could upset.
+    """
+    switched = glob.glob(f"{OPS}/release-main-*/switched.ok")
+    if not switched:
+        return None
+    return os.path.dirname(max(switched, key=os.path.getmtime))
+
+
 def release_waiting():
-    for d in glob.glob(f"{OPS}/release-main-*"):
-        if os.path.exists(f"{d}/switched.ok") and not os.path.exists(f"{d}/checked.ok") and not os.path.exists(f"{d}/rolled-back.ok"):
-            return d
+    """Return the latest switched release folder while it still waits for its check, otherwise None."""
+    d = latest_switch()
+    if d and not os.path.exists(f"{d}/checked.ok") and not os.path.exists(f"{d}/rolled-back.ok"):
+        return d
     return None
+
+
+def release_line():
+    d = latest_switch()
+    if d is None:
+        return "发版门  没有切换过的发版，apply 不会被挡"
+    if release_waiting():
+        return f"发版门  最新一次切换 {os.path.basename(d)} 还没 check，apply 会被挡"
+    return f"发版门  最新一次切换 {os.path.basename(d)} 已 check 或已撤回，apply 不会被挡"
 
 
 def apply(steps, payload_path):
@@ -483,6 +505,7 @@ def main():
     steps = build(payload, st, sch, bots, planned)
     describe(steps, os.path.join(os.path.dirname(os.path.abspath(args[1])), f"plan-{os.path.basename(args[1])}"),
              monitor_lines(payload, sch))
+    print(release_line())
     if args[0] == "apply":
         if payload.get("draft"):
             raise SystemExit(f"STOP: {args[1]} is a draft: {payload['draft']}")
