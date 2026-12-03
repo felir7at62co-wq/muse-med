@@ -151,7 +151,7 @@ describe('the gate intercepts real dispatch', () => {
       await mkdir(project, { recursive: true })
       await writeFile(join(workspace, 'short-drama', 'unrelated.txt'), 'not a directory')
       await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 42 }))
-      await writeFile(join(project, 'assets_manifest.json'), JSON.stringify({ assets: [{ official: true }] }))
+      await writeFile(join(project, 'assets_manifest.json'), JSON.stringify({ items: [{ official: true }] }))
     }
     const { ctx, ran } = await harness(['jubian_storyboard'], { workspaceRoot: workspace })
     const result = await executeModelToolFixture(ctx, { signal, callId: ToolCallId('host-project-discovery'),

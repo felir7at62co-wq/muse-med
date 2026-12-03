@@ -463,8 +463,10 @@ function hasOfficialAssetEvidence(roots: readonly string[], reader: GateReader):
 
 /** Whether `assets_manifest.json` carries at least one `official: true` asset record. */
 function manifestHasOfficial(path: string, reader: GateReader): boolean {
-  const parsed = parsedJson(reader.readText(path))
-  const container = Array.isArray(parsed) ? parsed : record(parsed)?.['assets']
+  const parsed = parsedJson(reader.readText(path)?.replace(/^\uFEFF/u, ''))
+  const document = record(parsed)
+  const items = Array.isArray(parsed) ? parsed : document?.['items']
+  const container = Array.isArray(items) ? items : document?.['assets']
   const entries = Array.isArray(container) ? container : Object.values(record(container) ?? {})
   return entries.some(entry => record(entry)?.['official'] === true)
 }
