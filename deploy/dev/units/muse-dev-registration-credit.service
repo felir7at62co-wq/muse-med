@@ -1,0 +1,34 @@
+# The production registration-credit worker's code (copied into each dev release) scanning the dev gateway every 15 seconds:
+# it loads the dev gateway's own store.mjs and credit-store.mjs and opens the dev ledger, as the production worker does to the
+# production gateway. Only the source lookup differs (dev has no Feishu sign-in); see deploy/dev/server/registration-credit-dev.mjs.
+[Unit]
+Description=Production registration-credit worker code against the dev gateway
+After=muse-dev-gateway.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Slice=muse-dev.slice
+User=muse-dev-gateway
+Group=muse-dev-gateway
+ExecStart=/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node /opt/muse/dev/tools/server/registration-credit-dev.mjs --worker /opt/muse/dev/current/peripherals/registration-credit/registration-credit-worker.mjs --config /etc/muse-dev/registration-credit.json
+Restart=on-failure
+RestartSec=20s
+TimeoutStopSec=30s
+UMask=0077
+Nice=10
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+# Production data, settings and keys stay out of sight of every dev process.
+InaccessiblePaths=-/var/lib/muse -/var/lib/muse-console -/var/lib/muse-cloud -/var/lib/muse-shell-import -/etc/muse -/etc/muse-console -/var/backups/muse-credit -/opt/muse/platform/operations -/run/muse-runtime -/run/muse-data -/run/muse-cloud-patrol -/srv -/root
+ReadWritePaths=/var/lib/muse-dev/gateway/credit /var/lib/muse-dev/registration-credit
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

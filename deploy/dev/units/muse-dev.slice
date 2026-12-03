@@ -1,0 +1,11 @@
+# Muse development environment (deploy/dev): one cap for every dev unit, so dev never crowds production out.
+[Unit]
+Description=Muse development environment
+
+[Slice]
+CPUQuota=400%
+CPUWeight=20
+IOWeight=20
+MemoryHigh=3G
+MemoryMax=4G
+TasksMax=1024

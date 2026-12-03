@@ -1,0 +1,72 @@
+# Development environment
+
+English | [中文](README.zh.md)
+
+A second copy of the gateway, the console and the processes beside them, on the production server, running a main commit with its own accounts, data and settings. The owner and staff try a commit here first; production then gets the same files, and only the settings differ.
+
+## What runs
+
+| Dev unit | What it is | Production counterpart |
+|---|---|---|
+| `muse-dev-gateway.service` | The gateway on `127.0.0.1:29889` | `muse-minimal-accounts.service` |
+| `muse-dev-console.service` | The console and download page on `127.0.0.1:29860` | `muse-console.service` |
+| `muse-dev-console-export.timer` | The console's export every minute | `muse-console-export.timer` |
+| `muse-dev-registration-credit.service` | The production registration-credit worker's code, scanning the dev gateway every 15 seconds | `muse-registration-credit-week-20261203.service` |
+
+Dev does not run cloud Muse, the script library copy, the 剧壳 import or the Feishu account links: they reach production data or outside services with production credentials. [config/peripherals.json](config/peripherals.json) lists every unit that loads gateway or console code and why dev copies it or not; smoke fails when a new such unit is missing there.
+
+Dev stays apart from production: its own users (`muse-dev-gateway`, `muse-dev-console`), data in `/var/lib/muse-dev`, settings in `/etc/muse-dev`, and releases in `/opt/muse/dev/releases` with `/opt/muse/dev/current` pointing at the live one. Production's data, settings and keys are invisible to every dev process. `muse-dev.slice` caps all of dev at 4 CPUs and 4 GB of memory. The sign-in cookie is `__Host-muse-dev`, so a dev sign-in never stands in for a production one. Dev has no Feishu sign-in, refuses self-registration, and calls models only with a test key.
+
+## Access
+
+The dev site is `https://<dev host>`. A door check stands in front of it: a door password (basic auth, the default) or an address allowlist. The door password stays at nginx and never reaches the gateway. Desktop apps that sign in with a bearer token cannot pass the password door.
+
+Behind the door, people sign in with dev accounts. `./dev.sh accounts add <name> --owner` or `--admin` creates one; its first password is in `/etc/muse-dev/passwords/<name>` on the server, readable only by root. Two probe accounts (`devprobeadmin`, `devprobemember`) exist for smoke.
+
+## Set up once
+
+Every step changes the server; run it only after the owner agrees.
+
+1. Add a DNS A record for the dev host pointing at `118.196.56.250`.
+2. `./dev.sh retire-old` stops the old `muse-dev-accounts.service` and moves its `/var/lib/muse-dev` aside. `./dev.sh retire-old-undo` puts both back.
+3. `./dev.sh setup <dev host> basic` (or `ip <address>,<address>`) creates the users, folders, settings and units. Nothing starts yet.
+4. `./dev.sh deploy` builds main, starts dev and runs smoke.
+5. `./dev.sh nginx-apply` gets the certificate and opens the site; `./dev.sh door <name>` adds a door password, typed without echo.
+6. `./dev.sh accounts add <name> --owner` (or `--admin`) for each person.
+7. `./dev.sh model-key` installs a test model key with a spending cap, typed without echo.
+
+## Follow main
+
+`./dev.sh deploy [commit]` builds one commit (default `main`), activates it and runs smoke. `./dev.sh follow` does the same only when main has moved, for a scheduled task.
+
+A dev release is production's live gateway release plus the git differences from its `SOURCE_COMMIT` to the commit: `services/muse-accounts` replaced (its `node_modules` kept) and the changed files of `integrations/localminidrama/cloud`. The build refuses when the file differences are not exactly the git differences, or when `package.json` or `package-lock.json` changed; a dependency change goes through a full gateway release ([deploy/gateway](../gateway/README.md)). The console comes from the same commit, with the download page built here.
+
+A release folder is `/opt/muse/dev/releases/<date>-<time>-<first 10 characters of the commit>` with `platform/`, `console/`, `peripherals/`, `build.json`, `SHA256SUMS` and `LINKS`. The six newest stay. `./dev.sh rollback` goes back to the release before the last activation.
+
+Smoke checks that every dev unit runs the current release inside the dev slice with dev settings only, sign-in works with the dev cookie, the ledger takes a grant and 24 concurrent writes without errors, the console pages answer, the registration worker scans the current gateway, the export ran, and nothing crashed or restarted. It writes `/opt/muse/dev/operations/smoke-<release>.json`.
+
+## Promote to production
+
+Promotion needs the owner's consent for that release. It copies the dev release that passed smoke, unchanged, into production's release folders.
+
+| Step | Command | What happens |
+|---|---|---|
+| Check | `./dev.sh promote-check <release>` | Read-only: problems that block promotion and hints (whether production's registration worker trusts the release's `store.mjs`, database versions, Node version). |
+| Copy | `./dev.sh promote-copy <release>` | `platform/` to `/opt/muse/platform/releases/<release>`, `console/` to `/opt/muse/console/releases/20261127-console-<commit>`, both verified against the checksums. Nothing restarts. |
+| Gateway | `./dev.sh promote-activate <release>` | Copies the production ledger, adds a drop-in that sorts after every existing one, restarts the production gateway once and waits for `/login` 200 and `/register` 403. On failure it removes the drop-in and restarts the release before. |
+| Console | `deploy/console/release.sh stage <commit>`, then `switch <commit>` | Stage finds the copied folder and keeps it; switch is the console's usual release. |
+| Undo | `./dev.sh promote-undo`, `deploy/console/release.sh rollback` | The gateway goes back to the release before; refused when the ledger or video project versions moved since. |
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `./dev.sh check` | Read-only look at the server: dev users, the old dev gateway, ports, units, stray processes, peripherals. |
+| `./dev.sh status` | Read-only: current release, commit, base, releases. |
+| `./dev.sh build [commit]` / `activate [release]` / `smoke` | The three parts of `deploy`, one at a time. |
+
+`dev.sh` runs on the machine that holds this repository and reaches the server only through the running master connection (`~/.ssh/muse-server-control`, changed with `MUSE_RELEASE_MASTER`). Changing steps run on the server under `systemd-run`, so a dropped connection does not stop them halfway. A commit that is not on main needs `ALLOW_OFF_MAIN=1`.
+
+## Tests
+
+`python3 -m unittest discover -s deploy/dev/tests` and `node --test deploy/dev/tests/*.test.mjs` check rendering, unit files, peripherals, builds from real git archives, manifests and the registration runner without a server.

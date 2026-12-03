@@ -1,0 +1,72 @@
+# 开发环境
+
+[English](README.md) | 中文
+
+在正式服务器上再放一套网关、管理台和它们旁边的进程，跑 main 上的某个提交，账号、数据、配置都是自己的。主人和员工先在这里试；试好了，正式环境拿到的是同一份文件，只有配置不一样。
+
+## 跑着什么
+
+| 开发版单元 | 是什么 | 对应的正式单元 |
+|---|---|---|
+| `muse-dev-gateway.service` | 网关，在 `127.0.0.1:29889` | `muse-minimal-accounts.service` |
+| `muse-dev-console.service` | 管理台和下载页，在 `127.0.0.1:29860` | `muse-console.service` |
+| `muse-dev-console-export.timer` | 管理台每分钟一次的导出 | `muse-console-export.timer` |
+| `muse-dev-registration-credit.service` | 正式注册送额度程序的代码，每 15 秒扫一遍开发网关 | `muse-registration-credit-week-20261203.service` |
+
+开发版不跑云上 Muse、剧本库同步、剧壳导入和飞书账号对应：它们要用正式凭据碰正式数据或外部服务。[config/peripherals.json](config/peripherals.json) 列着每个加载网关或管理台代码的单元，以及开发版为什么跟或不跟；冒烟发现新的这类单元没登记就会失败。
+
+开发版和正式环境分开：用户是自己的（`muse-dev-gateway`、`muse-dev-console`），数据在 `/var/lib/muse-dev`，配置在 `/etc/muse-dev`，版本在 `/opt/muse/dev/releases`，`/opt/muse/dev/current` 指向在用的那个。正式环境的数据、配置、密钥，开发版的进程一个也看不见。`muse-dev.slice` 把整个开发版限制在 4 个 CPU、4 GB 内存以内。登录 cookie 叫 `__Host-muse-dev`，开发版的登录顶替不了正式的。开发版没有飞书登录，不让自己注册，调模型只用测试 key。
+
+## 怎么进
+
+开发站是 `https://<开发域名>`。门口有一道检查：门口密码（basic auth，默认）或者只放行列出的地址。门口密码只在 nginx 那里核对，不会传到网关。用 bearer token 登录的桌面端过不了门口密码。
+
+进门以后用开发版账号登录。`./dev.sh accounts add <名字> --owner` 或 `--admin` 建一个；第一次的密码在服务器 `/etc/muse-dev/passwords/<名字>`，只有 root 能读。另有两个冒烟专用账号（`devprobeadmin`、`devprobemember`）。
+
+## 第一次搭起来
+
+每一步都会改服务器；主人同意了才做。
+
+1. 给开发域名加一条 A 记录，指向 `118.196.56.250`。
+2. `./dev.sh retire-old` 停掉旧的 `muse-dev-accounts.service`，把它的 `/var/lib/muse-dev` 挪到一边。`./dev.sh retire-old-undo` 两样都放回去。
+3. `./dev.sh setup <开发域名> basic`（或 `ip <地址>,<地址>`）建用户、目录、配置和单元。这一步什么都不启动。
+4. `./dev.sh deploy` 构建 main，启动开发版，跑冒烟。
+5. `./dev.sh nginx-apply` 申请证书并打开站点；`./dev.sh door <名字>` 加一个门口密码，输入时不显示。
+6. 每个人 `./dev.sh accounts add <名字> --owner`（或 `--admin`）。
+7. `./dev.sh model-key` 装一个有花费上限的测试模型 key，输入时不显示。
+
+## 跟着 main 走
+
+`./dev.sh deploy [提交]` 构建一个提交（默认 `main`），切过去，跑冒烟。`./dev.sh follow` 只在 main 变了时才做这件事，适合放进定时任务。
+
+开发版的版本 = 正式网关正在用的版本 + 从它的 `SOURCE_COMMIT` 到这个提交的 git 差异：整个换掉 `services/muse-accounts`（保留它的 `node_modules`），再换上 `integrations/localminidrama/cloud` 里改了的文件。文件差异和 git 差异不完全一样时，或者 `package.json`、`package-lock.json` 变了时，构建拒绝；依赖变了要走完整的网关发版（[deploy/gateway](../gateway/README.zh.md)）。管理台也取这个提交，下载页在本机构建。
+
+版本目录是 `/opt/muse/dev/releases/<日期>-<时间>-<提交前 10 位>`，里面有 `platform/`、`console/`、`peripherals/`、`build.json`、`SHA256SUMS` 和 `LINKS`。只留最新的 6 个。`./dev.sh rollback` 回到上一次切换前的版本。
+
+冒烟检查这些：每个开发版单元都在开发版的限额里用当前版本、只读开发版配置；能用开发版 cookie 登录；账本能发额度，24 个同时写入不出错；管理台页面有应答；注册送额度程序在扫当前的网关；导出跑过；没有崩溃也没有重启。结果写在 `/opt/muse/dev/operations/smoke-<版本>.json`。
+
+## 晋升到正式环境
+
+每次晋升都要主人对这个版本点头。它把冒烟通过的开发版版本原样复制到正式环境的版本目录。
+
+| 步骤 | 命令 | 会发生什么 |
+|---|---|---|
+| 查 | `./dev.sh promote-check <版本>` | 只读：挡住晋升的问题，以及提示（正式的注册送额度程序信不信这个版本的 `store.mjs`、数据库版本、Node 版本）。 |
+| 复制 | `./dev.sh promote-copy <版本>` | `platform/` 复制到 `/opt/muse/platform/releases/<版本>`，`console/` 复制到 `/opt/muse/console/releases/20261127-console-<提交>`，都按校验和核对。不重启任何东西。 |
+| 网关 | `./dev.sh promote-activate <版本>` | 先复制一份正式账本，加一个排在所有现有 drop-in 之后的 drop-in，正式网关重启一次，等 `/login` 返回 200、`/register` 返回 403。失败就删掉 drop-in，重启回原来的版本。 |
+| 管理台 | `deploy/console/release.sh stage <提交>`，再 `switch <提交>` | stage 找到已复制的目录就不再复制；switch 就是管理台平常的发版。 |
+| 撤回 | `./dev.sh promote-undo`、`deploy/console/release.sh rollback` | 网关回到之前的版本；账本或视频项目的版本号在这期间变过就拒绝。 |
+
+## 命令
+
+| 命令 | 做什么 |
+|---|---|
+| `./dev.sh check` | 只读看一眼服务器：开发版用户、旧开发网关、端口、单元、没人管的进程、周边单元。 |
+| `./dev.sh status` | 只读：当前版本、提交、基础版本、所有版本。 |
+| `./dev.sh build [提交]` / `activate [版本]` / `smoke` | `deploy` 的三步，一步一步来。 |
+
+`dev.sh` 在放着这个仓库的电脑上跑，只通过已经开着的主连接连服务器（`~/.ssh/muse-server-control`，可用 `MUSE_RELEASE_MASTER` 改）。会改东西的步骤在服务器上用 `systemd-run` 跑，连接断了也不会停在半路。不在 main 上的提交要设 `ALLOW_OFF_MAIN=1`。
+
+## 测试
+
+`python3 -m unittest discover -s deploy/dev/tests` 和 `node --test deploy/dev/tests/*.test.mjs` 不连服务器，检查渲染、单元文件、周边单元、用真 git 归档的构建、校验清单和注册送额度程序。
