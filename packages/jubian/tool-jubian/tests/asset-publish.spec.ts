@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { assetMethod } from '../src/methods.ts'
-import { publishAssetMethod, publishImageAsset, resolveAssetPublishSettings, type AssetPublishItem, type AssetPublishOptions,
-  type AssetPublishRequest } from '../src/asset-publish.ts'
+import { publishAssetMethod, publishImageAsset, resolveAssetPublishSettings, selectImageAssetVersion,
+  type AssetPublishItem, type AssetPublishOptions, type AssetPublishRequest } from '../src/asset-publish.ts'
 
 type Row = Record<string, unknown>
 const roots: string[] = []
@@ -83,6 +83,33 @@ it('adds an image as a new version of an asset, waits for the review, confirms i
   expect(await publishImageAsset(p.client, book, version, options())).toMatchObject({ state: 'matchable', materialId: 900 })
   expect(p.calls.filter(call => call.method === 'POST')).toHaveLength(1)
   expect(p.calls.filter(call => call.path.startsWith('/aigc/material/confirm/'))).toHaveLength(1)
+})
+
+it('selects an old version again and reads it back with the original casting key after a lost reply', async () => {
+  let loseReply = false
+  const p = provider({ afterCast: () => { if (loseReply) throw new Error('lost casting reply') } })
+  const book = await ledger()
+  expect(await publishImageAsset(p.client, book, version, options())).toMatchObject({ state: 'matchable', materialId: 900 })
+  expect(p.assets.get(41)?.url).toBe(version.url)
+  const select = { scriptId: 2708, assetType: 1 as const, assetId: 41, materialId: 700, url: 'https://cdn.example/old.png',
+    castingKey: 'card-pick-old-700' }
+  loseReply = true
+  await expect(selectImageAssetVersion(p.client, book, select, options())).rejects.toThrow()
+  expect((await book.find(select.castingKey))?.outcome).toBe('unknown')
+  expect(p.assets.get(41)?.url).toBe(select.url)
+  expect(p.versions.filter(row => row.isUsed === 1).map(row => row.id)).toEqual([700])
+  loseReply = false
+  const reopened = new JubianLedger({ root: book.root })
+  expect(await selectImageAssetVersion(p.client, reopened, select, options())).toMatchObject({
+    state: 'matchable', materialId: 700, hsAssetId: 'hs-700',
+  })
+  expect(p.calls.filter(call => call.method === 'POST')).toHaveLength(1)
+  expect(p.calls.filter(call => call.path.startsWith('/aigc/material/confirm/')).map(call => call.path)).toEqual([
+    '/aigc/material/confirm/900', '/aigc/material/confirm/700',
+  ])
+  await expect(selectImageAssetVersion(p.client, reopened, { ...select, url: version.url }, options()))
+    .rejects.toThrow('已指向另一张图')
+  expect(p.assets.get(41)?.url).toBe(select.url)
 })
 
 it('keeps a second key from adding the same image while its first version is still being created', async () => {
