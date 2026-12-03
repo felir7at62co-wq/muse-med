@@ -290,10 +290,15 @@ test('with the scorer\'s log, the report counts how often each original was scor
   const run=(extra,from='2026-12-04 07:00',to='2026-12-04 09:30')=>execFileSync(process.execPath,[join(HERE,'exam-audit.mjs'),'--db',path,
    '--sessions',sessions,'--from',from,'--to',to,...extra],{encoding:'utf8',stdio:'pipe'});
   assert.deepEqual(JSON.parse(run(['--json','--scores',log])).scores,[
-   {shell:'625',title:'顾先生的失约挚爱',days:[{date:'2026-12-03',scored:2,rejected:1},{date:'2026-12-04',scored:1,rejected:0}]},
-   {shell:'777',title:null,days:[{date:'2026-12-04',scored:1,rejected:0}]},
-   {shell:'900',title:'豪门模板',days:[{date:'2026-12-04',scored:1,rejected:0}]}],'the day turns at 08:00 Beijing time, as the scorer\'s cap does');
-  assert.match(run(['--scores',log]),/\n\n干净\n- 无\n\n原稿打分次数（打分服务的记录，按 UTC 日期算，北京时间 8 点换日）\n- 剧壳-625《顾先生的失约挚爱》：2026-12-03 打分 2 次，被拒 1 次；2026-12-04 打分 1 次\n- 剧壳-777：2026-12-04 打分 1 次\n- 剧壳-900《豪门模板》：2026-12-04 打分 1 次\n$/);
+   {shell:'625',title:'顾先生的失约挚爱',days:[{date:'2026-12-03',scored:2,rejected:1,over:false},{date:'2026-12-04',scored:1,rejected:0,over:false}]},
+   {shell:'777',title:null,days:[{date:'2026-12-04',scored:1,rejected:0,over:false}]},
+   {shell:'900',title:'豪门模板',days:[{date:'2026-12-04',scored:1,rejected:0,over:false}]}],'the day turns at 08:00 Beijing time, as the scorer\'s cap does');
+  assert.match(run(['--scores',log]),/\n\n干净\n- 无\n\n原稿打分次数（打分服务的记录，按 UTC 日期算，北京时间 8 点换日；每部每天上限 4 次）\n- 剧壳-625《顾先生的失约挚爱》：2026-12-03 打分 2 次，被拒 1 次；2026-12-04 打分 1 次\n- 剧壳-777：2026-12-04 打分 1 次\n- 剧壳-900《豪门模板》：2026-12-04 打分 1 次\n$/);
+  // A day scored more often than the cap (a run across midnight, a cap raised on the scorer) is marked; reaching it is not.
+  const capped=JSON.parse(run(['--json','--scores',log,'--scores-per-day','1']));
+  assert.deepEqual([capped.scoresPerDay,capped.scores[0].days.map(day=>day.over),capped.scores[2].days.map(day=>day.over)],[1,[true,false],[false]]);
+  assert.match(run(['--scores',log,'--scores-per-day','1']),/上限 1 次）\n- 剧壳-625《顾先生的失约挚爱》：2026-12-03 打分 2 次，超过上限，被拒 1 次；2026-12-04 打分 1 次\n/);
+  for(const extra of [['--scores',log,'--scores-per-day','0'],['--scores',log,'--scores-per-day','4.5'],['--scores-per-day','4']])assert.throws(()=>run(extra),/usage/,extra.join(' '));
   assert.match(run(['--scores',log],'2026-12-05 08:00','2026-12-05 09:00'),/\n\n原稿打分次数（.+）\n- 无\n$/);
   assert.equal(JSON.parse(run(['--json'])).scores,undefined,'without the log the report has no scores');
   assert.throws(()=>run(['--scores',join(dir,'missing.jsonl')]),/ENOENT/,'a log that cannot be read stops the report');

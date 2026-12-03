@@ -1,8 +1,8 @@
 /**
  * 考后查工具记录: which cloud Bot tool calls in an exam's time window reached a family on the 对照考试名单.
  * `node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --from <time> --to <time>
- *  [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--leak-chars <n>] [--scores <score-log.jsonl>]
- *  [--json]`
+ *  [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--leak-chars <n>] [--scores <score-log.jsonl>
+ *  [--scores-per-day <n>]] [--json]`
  *
  * It only reads: the databases are opened read-only and the session logs (`session.v4.jsonl`, plain or zstd frames) as files.
  * The report names tools, times and up to 120 characters of the arguments the model wrote, never a tool's result text.
@@ -28,7 +28,8 @@
  *
  * With `--scores`, the transcription scorer's log (deploy/cloud-muse/learning/transcript_score.py, `score-log.jsonl`) adds how
  * many times each original was scored in the window, per 剧壳 id and UTC day (the day its daily cap counts by), with the
- * requests it refused beside them.
+ * requests it refused beside them; a day scored more often than `--scores-per-day` (the scorer's own option, default 4) is
+ * marked over the cap.
  */
 import {readFileSync,readdirSync,realpathSync,statSync} from 'node:fs';
 import {basename,join} from 'node:path';
@@ -38,12 +39,14 @@ import {parseArgs} from 'node:util';
 import {zstdDecompressSync} from 'node:zlib';
 import {examFamilies,listGraders,marksOf} from './exams.mjs';
 
-const USAGE='usage: node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --from <time> --to <time> [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--leak-chars <n>] [--scores <score-log.jsonl>] [--json]';
+const USAGE='usage: node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --from <time> --to <time> [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--leak-chars <n>] [--scores <score-log.jsonl> [--scores-per-day <n>]] [--json]';
 /** Characters in a row, after normalizing, that make a grading Bot's outgoing text a leak of an original. */
 export const LEAK_CHARS=80;
 // Originals are indexed every GRAM characters by their GRAM-character piece; a run of GRAM*2-1 or more always holds one.
 const GRAM=12;
 const BOT_LABEL='x-muse-bot-id';
+/** Default of `--scores-per-day`, the scorer's own default (`SCORES_PER_DAY_DEFAULT` in deploy/cloud-muse/learning/transcript_score.py). */
+export const SCORES_PER_DAY=4;
 /** Shortest name matched inside longer text; a shorter one counts only as a whole argument. */
 const NAME_MIN=3;
 const LOG=/\.jsonl(?:\.zstd)?$/;
@@ -319,13 +322,15 @@ function forgedLabel(call,graders){
  * How many times the transcription scorer scored each original in the window, from its `score-log.jsonl` (one JSON line per
  * request it answered: `shell`, `status` `scored`, `rejected` or `failed`, `served_at` in UTC).
  * @param {string} file The scorer's log.
- * @param {{from:number,to:number,titles:Map<string,string>}} input The window in epoch milliseconds, and library titles by 剧壳 id.
- * @returns {Array<{shell:string,title:string|null,days:Array<{date:string,scored:number,rejected:number}>}>} By 剧壳 id, then by
- *  UTC day (the day the scorer's daily cap counts by), the requests scored and refused. Failed requests, and lines that are no
- *  answered request with a 剧壳 id (a cut last line, a request refused before its 剧壳 id was read), are left out.
+ * @param {{from:number,to:number,titles:Map<string,string>,perDay:number}} input The window in epoch milliseconds, library titles
+ *  by 剧壳 id, and the scorer's daily cap per original.
+ * @returns {Array<{shell:string,title:string|null,days:Array<{date:string,scored:number,rejected:number,over:boolean}>}>} By 剧壳
+ *  id, then by UTC day (the day the scorer's daily cap counts by), the requests scored and refused, and whether more were scored
+ *  than the cap allows. Failed requests, and lines that are no answered request with a 剧壳 id (a cut last line, a request
+ *  refused before its 剧壳 id was read), are left out.
  * @throws {Error} When the log cannot be read.
  */
-export function scoreCounts(file,{from,to,titles}){
+export function scoreCounts(file,{from,to,titles,perDay}){
  const days=new Map();
  for(const text of readFileSync(file,'utf8').split('\n')){
   let line;
@@ -339,7 +344,7 @@ export function scoreCounts(file,{from,to,titles}){
  const shells=new Map();
  for(const day of [...days.values()].sort((a,b)=>Number(a.shell)-Number(b.shell)||a.date.localeCompare(b.date))){
   const entry=shells.get(day.shell)??{shell:day.shell,title:titles.get(day.shell)??null,days:[]};
-  entry.days.push({date:day.date,scored:day.scored,rejected:day.rejected});
+  entry.days.push({date:day.date,scored:day.scored,rejected:day.rejected,over:day.scored>perDay});
   shells.set(day.shell,entry);
  }
  return [...shells.values()];
@@ -359,21 +364,21 @@ function shellTitles(db){
 /**
  * Check every session log for calls in the window that touched a held family.
  * @param {{db:import('node:sqlite').DatabaseSync,records?:import('node:sqlite').DatabaseSync|null,sessions:string,bots?:string|null,
- *  from:number,to:number,entries?:number[]|null,stateFiles?:string[],leakChars?:number,scores?:string|null}} input State database,
- *  export database, sessions root, DS Bot's state.json, the window in epoch milliseconds, the entries to check (default every
- *  entry), file names the state database goes by, how many characters in a row make a grading Bot's outgoing text a leak, and
- *  the transcription scorer's log.
+ *  from:number,to:number,entries?:number[]|null,stateFiles?:string[],leakChars?:number,scores?:string|null,scoresPerDay?:number}} input
+ *  State database, export database, sessions root, DS Bot's state.json, the window in epoch milliseconds, the entries to check
+ *  (default every entry), file names the state database goes by, how many characters in a row make a grading Bot's outgoing text
+ *  a leak, the transcription scorer's log, and its daily cap per original.
  * @returns {{from:number,to:number,entries:{id:number,title:string|null,category:string,hide:string}[],bots:Array<{bot:string,
  *  verdict:'certain'|'suspect'|'clean',sessions:number,calls:number,void:Array<number|null>,hits:Array<{time:number,session:string,
  *  tool:string,entry:number|null,level:'certain'|'suspect',reason:string,excerpt:string}>}>,graders?:string[],leakChars?:number,
- *  scores?:ReturnType<typeof scoreCounts>}} Per
+ *  scores?:ReturnType<typeof scoreCounts>,scoresPerDay?:number}} Per
  *  Bot, worst first, with the entries whose exam is void; sessions with no call in the window are left out. A read of the state
  *  database is one hit for every entry (`entry` null). A session that DS Bot's state does not name, nor any session it descends
  *  from, is listed as `会话 <id>`. While grading Bots are listed, the report also names them and `leakChars`, and each grading
  *  Bot comes last with `grader: true`, verdict `leak` or `clean`, and `leak` hits whose `excerpt` is where the text went. With
- *  the scorer's log, `scores` counts what it scored and refused in the window (`scoreCounts`).
+ *  the scorer's log, `scores` counts what it scored and refused in the window (`scoreCounts`), beside `scoresPerDay`.
  */
-export function auditExams({db,records=null,sessions,bots=null,from,to,entries=null,stateFiles=[],leakChars=LEAK_CHARS,scores=null}){
+export function auditExams({db,records=null,sessions,bots=null,from,to,entries=null,stateFiles=[],leakChars=LEAK_CHARS,scores=null,scoresPerDay=SCORES_PER_DAY}){
  const vocabularies=examVocabulary(db,{records,entries}),{owner,rooms}=botsOf(bots),graders=new Set(listGraders(db).map(row=>row.bot));
  const logs=readdirSync(sessions,{recursive:true}).map(String).filter(path=>LOG.test(path)).map(path=>join(sessions,path))
   .filter(file=>statSync(file).mtimeMs>=from).map(readSessionLog).filter(log=>log.header);
@@ -418,14 +423,15 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
  const rank=item=>(item.grader?3:0)+{certain:0,suspect:1,clean:2,leak:0}[item.verdict];
  list.sort((a,b)=>rank(a)-rank(b)||a.bot.localeCompare(b.bot));
  return {from,to,entries:vocabularies.map(({entry})=>({id:entry.id,title:entry.title,category:entry.category,hide:entry.hide})),bots:list,
-  ...graders.size?{graders:[...graders],leakChars}:{},...scores===null?{}:{scores:scoreCounts(scores,{from,to,titles:shellTitles(db)})}};
+  ...graders.size?{graders:[...graders],leakChars}:{},...scores===null?{}:{scores:scoreCounts(scores,{from,to,titles:shellTitles(db),perDay:scoresPerDay}),scoresPerDay}};
 }
 
 const stamp=ms=>new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
 
 /**
  * The report as three columns of text: 确定作弊 (the Bot's exam on each named entry is void), 可疑, 干净; while grading Bots
- * are listed, a fourth for them: 泄题 or 干净; with the scorer's log, how many times each original was scored per UTC day.
+ * are listed, a fourth for them: 泄题 or 干净; with the scorer's log, how many times each original was scored per UTC day, a
+ * day over the cap marked.
  * @param {ReturnType<typeof auditExams>} report What `auditExams` found.
  * @returns {string} Report.
  */
@@ -443,8 +449,8 @@ export function formatAudit(report){
  const graders=report.bots.filter(item=>item.grader);
  const graderSection=[`阅卷 Bot（查泄题：发出去的内容和原稿连续 ${report.leakChars} 字以上相同）`,...graders.length?graders.flatMap(item=>[
   `- ${item.bot}（${item.sessions} 个会话，${item.calls} 次工具调用）：${item.verdict==='leak'?'泄题':'干净'}`,...item.hits.map(line)]):['- 无']].join('\n');
- const scoreSection=['原稿打分次数（打分服务的记录，按 UTC 日期算，北京时间 8 点换日）',...report.scores?.length?report.scores.map(item=>
-  `- 剧壳-${item.shell}${item.title?'《'+item.title+'》':''}：${item.days.map(day=>`${day.date} 打分 ${day.scored} 次${day.rejected?`，被拒 ${day.rejected} 次`:''}`).join('；')}`):['- 无']].join('\n');
+ const scoreSection=[`原稿打分次数（打分服务的记录，按 UTC 日期算，北京时间 8 点换日；每部每天上限 ${report.scoresPerDay} 次）`,...report.scores?.length?report.scores.map(item=>
+  `- 剧壳-${item.shell}${item.title?'《'+item.title+'》':''}：${item.days.map(day=>`${day.date} 打分 ${day.scored} 次${day.over?'，超过上限':''}${day.rejected?`，被拒 ${day.rejected} 次`:''}`).join('；')}`):['- 无']].join('\n');
  return [`对照考试工具记录核对 ${stamp(report.from)} 至 ${stamp(report.to)}，名单 ${report.entries.length} 条：${report.entries.map(entry=>title.get(entry.id)).join('、')||'无'}`,
   section('确定作弊（这场考试作废）','certain'),section('可疑（要人看一眼）','suspect'),section('干净','clean'),...report.graders?[graderSection]:[],...report.scores?[scoreSection]:[]].join('\n\n')+'\n';
 }
@@ -469,15 +475,17 @@ export function parseTime(value){
  */
 export function main(args=process.argv.slice(2)){
  const {values}=parseArgs({args,options:{db:{type:'string'},sessions:{type:'string'},from:{type:'string'},to:{type:'string'},bots:{type:'string'},
-  records:{type:'string'},entry:{type:'string',multiple:true},'leak-chars':{type:'string'},scores:{type:'string'},json:{type:'boolean'}}});
+  records:{type:'string'},entry:{type:'string',multiple:true},'leak-chars':{type:'string'},scores:{type:'string'},'scores-per-day':{type:'string'},json:{type:'boolean'}}});
  const [from,to]=[parseTime(values.from),parseTime(values.to)];
  const leakChars=values['leak-chars']===undefined?LEAK_CHARS:/^\d{1,6}$/.test(values['leak-chars'])?Number(values['leak-chars']):NaN;
+ const perDay=values['scores-per-day'];
+ const scoresPerDay=perDay===undefined?SCORES_PER_DAY:values.scores!==undefined&&/^[1-9]\d{0,5}$/.test(perDay)?Number(perDay):NaN;
  if(!values.db||!values.sessions||!Number.isFinite(from)||!Number.isFinite(to)||from>to||(values.entry??[]).some(entry=>!/^\d{1,12}$/.test(entry))
-  ||!(leakChars>=GRAM*2-1))throw Error(USAGE);
+  ||!(leakChars>=GRAM*2-1)||!Number.isFinite(scoresPerDay))throw Error(USAGE);
  const db=new DatabaseSync(values.db,{readOnly:true}),records=values.records?new DatabaseSync(values.records,{readOnly:true}):null;
  try{
   const report=auditExams({db,records,sessions:values.sessions,bots:values.bots??null,from,to,
-   entries:values.entry?.map(Number)??null,stateFiles:[basename(values.db)],leakChars,scores:values.scores??null});
+   entries:values.entry?.map(Number)??null,stateFiles:[basename(values.db)],leakChars,scores:values.scores??null,scoresPerDay});
   process.stdout.write(values.json?JSON.stringify(report)+'\n':formatAudit(report));
  }finally{db.close();records?.close();}
 }
