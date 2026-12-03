@@ -72,6 +72,7 @@
     "test/asset-card-model.test.js",
     "test/bot-settings-host.test.js",
     "test/browser/create-form-layout.test.js",
+    "test/browser/cut-card-status.test.js",
     "test/bubble-cards.test.js",
     "test/card-gate.test.js",
     "test/card-sources.test.js",
