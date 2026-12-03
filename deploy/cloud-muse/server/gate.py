@@ -53,11 +53,24 @@ KNOWN = {
     'mcpManager registered twice': re.compile(r'service "mcpManager" has been registered'),
     'one entry did not activate': re.compile(r'^dsh: warning: 1 entry did not activate$'),
     'claude CLI not found': re.compile(r'Claude CLI version detection fell back|spawnSync claude ENOENT'),
+    # Plugin warnings that reach the journal since MUSE_JOURNAL_LOG=info (7733e65033); earlier releases logged the same
+    # warnings outside the journal.
+    'subprocess containment fallback': re.compile(r'subprocess-local is using weaker process-tree containment'),
+    'deprecated projection stateOf': re.compile(r'sessionProjections\.stateOf\(session, "[A-Za-z]+"\) is deprecated'),
+    'bundled office skill shadowed': re.compile(r'skill "office" from bundled ignored because a higher-priority skill already exists'),
+    # The cloud.patch.yml row for muse-hongguo-download matches no composed entry; dump-config reports it for the live
+    # composition as well.
+    'hongguo patch row matches no entry': re.compile(r'patch: entry "muse-hongguo-download" not found'),
 }
 # Runtime noise seen in the same journal; counted and reported, not a failure.
 TOLERATED = {
     'Feishu read receipt without handler': re.compile(r"no im\.message\.message_read_v1 handle"),
     'ds-bot usage skipped unreadable Sessions': re.compile(r'ds-bot: usage could not read \d+ Sessions'),
+    # Two recordings of the same file content in the same millisecond share one temporary name; the first rename keeps
+    # the copy and the second fails (file-history-store.ts, unchanged since 8e4f1375f6).
+    'file history duplicate copy lost the rename': re.compile(
+        r"muse-file-history: file history: recording a file failed: ENOENT: no such file or directory, "
+        r"rename '[^']*/files/[^/']+/\.\d{15}-[0-9a-f]{16}\.bak\.tmp'"),
 }
 
 
