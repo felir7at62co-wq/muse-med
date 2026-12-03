@@ -20,6 +20,7 @@
  * and that conclusion is what authorizes a paid PUT.
  */
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
+import { hasPromptSpeech, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { promptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
@@ -721,111 +722,6 @@ async function assertProjectNoEpisodePaidHold(projectRoot: string, preview: Nati
   }
 }
 
-/** Detect speech and off-screen thoughts, including speaker directions, outside action, visual and negative fields. */
-function hasPromptSpeech(prompt: string): boolean {
-  const names = new Set<string>()
-
-  for (const match of prompt.matchAll(/@\[([^\]]+)\]\([^)]*\)/gu)) names.add((match[1] as string).trim())
-  for (const match of prompt.matchAll(/^[ \t]*说话人\s*[：:]\s*([^\n\r；;]+)/gmu)) {
-    names.add((match[1] as string).trim())
-  }
-  for (const match of prompt.matchAll(/^[ \t]*(?:人物|角色|角色名|出镜人物)\s*[：:]\s*([^\n\r]+)/gmu)) {
-    for (const raw of (match[1] as string).split(/[、，,；;\/|]/u)) {
-      const entry = raw.trim()
-      if (/^(?:不要|不得|禁止|避免|排除|不出现)/u.test(entry)
-        || /[（(][^）)]*(?:不要|不得|禁止|避免|排除|不出现|不说话|不发声|无台词|没有台词)[^）)]*[）)]/u.test(entry)) continue
-      const name = entry.replace(/\s*[（(][^）)]*[）)]\s*$/u, '').trim()
-      if (/^[\p{L}\p{N}·][\p{L}\p{N}· .]{0,29}$/u.test(name)
-        && !/^(?:无|没有|暂无|none|null)$/iu.test(name)) names.add(name)
-    }
-  }
-  const fields = new Set(['场景', '场景名称', '核心场景', '镜头', '景别', '时长', '动作', '人物动作', '动作状态',
-    '人物', '角色', '角色名', '出镜人物', '说话人', '主体', '主体状态追踪', '道具', '关键道具',
-    '风格', '声音', '声音参考', '音色', '语气', '语速', '音量', '停顿', '音效', '配乐', '说明', '参考',
-    '字幕', '画面', '画面文字', '屏幕显示', '发声类型', '语音类型', '负面提示', '负向提示', '禁止', '规则', '提示词'])
-  const emptySpeech = /^(?:无(?:对白|台词|旁白|语音|声音)?|没有(?:台词|对白|旁白)?|暂无(?:台词|对白|旁白)?|不说话|不发声|none|null)[。.!！]?$/iu
-  const silentDirection = /(?:不说话|不发声|无(?:对白|台词|旁白|语音)|没有(?:对白|台词|旁白|语音))/u
-  const negativeField = /^(?:负面提示|负向提示|negative prompt|negative|禁止|规则)$/iu
-  const negatedCue = /(?:不要|不得|禁止|避免|不写|无|没有|不|并未)(?:使用|通过|用)?\s*$/u
-  const speakerName = /^[\p{L}\p{N}·][\p{L}\p{N}· .]{0,29}$/u
-  const explicitSpeech = new RegExp(
-    String.raw`(?:^|[\s，,；;：:。！？.!?—–])(?:台词|对白|旁白|解说|画外音|画外声|心声|内心独白|VO|OS|dialogue)`
-      + String.raw`\s*(?:[（(]([^（）()]*)[）)]\s*)?[：:]\s*([^；;]+)`,
-    'giu',
-  )
-  const shotSpeech = new RegExp(
-    String.raw`(?:画内开口(?:说)?|(?:随即|再次)开口|(?:内心独白|内心话)(?:以画外音)?(?:响起|继续)|画外内心独白|`
-      + String.raw`画外音(?:在画外)?(?:响起|继续|说完这一句))(?:[，,]\s*语气[^：:，,；;。！？]{1,24})?\s*[：:]\s*([^；;]+)`,
-    'gu',
-  )
-  let inVoiceInstructions = false
-  for (const raw of prompt.split(/\r?\n/u)) {
-    const heading = /^(?:【([^】]+)】|#{1,6}\s+([^：:]+)|\*\*([^*]+)\*\*|配音指令|配音台词|对白台词)\s*[：:]?$/u.exec(raw.trim())
-    if (heading !== null) {
-      inVoiceInstructions = /^(?:配音指令|配音台词|对白台词)$/u.test((heading[1] ?? heading[2] ?? heading[3] ?? heading[0]).replace(/[：:]$/u, '').trim())
-      continue
-    }
-    const line = raw.trim().replace(/^(?:[-*+]\s+|\d+[.)、]\s*)/u, '')
-    if (/^(?:负面提示|负向提示|negative prompt|negative|禁止|规则)\s*[：:]/iu.test(line)) {
-      inVoiceInstructions = false
-      continue
-    }
-    const numberedShot = /^(?:镜头|分镜|shot)\s*[\d一二三四五六七八九十百零〇]+\s*(?:[（(][^）)]*[）)]\s*)?[：:]/iu.test(line)
-    if (numberedShot) inVoiceInstructions = false
-    const ignored = [...line.matchAll(
-      /(?:^|[\s：:，,；;。！？.!?])(场景|场景名称|核心场景|动作|人物动作|动作状态|主体状态追踪|字幕|画面文字|屏幕文字|屏幕显示|文字内容|负面提示|负向提示|negative prompt|negative|禁止|规则)\s*[：:]/giu,
-    )]
-    const quotes = [...line.matchAll(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu)]
-    const outsideQuote = (index: number): boolean => !quotes.some(quote => index > quote.index
-      && index < quote.index + quote[0].length)
-    const speechAt = (index: number, explicitField = false): boolean => outsideQuote(index) && !ignored.some((field) => {
-      if (field.index > index || !outsideQuote(field.index)) return false
-      if (negativeField.test(String(field[1]))) return true
-      const action = /^(?:动作|人物动作|动作状态|主体状态追踪)$/u.test(String(field[1]))
-      if (action && explicitField) return false
-      if ([...line.slice(field.index, index + 1).matchAll(action ? /[；;。！？.!?]/gu : /[；;]/gu)]
-        .some(separator => outsideQuote(field.index + separator.index))) return false
-      if (explicitField && /\s/u.test(line[index] ?? '')
-        && line.slice(field.index + field[0].length, index).trim() !== '') return false
-      return true
-    })
-    for (const speech of line.matchAll(explicitSpeech)) {
-      if (speech[2] === undefined || silentDirection.test(speech[1] ?? '') || !speechAt(speech.index, true)) continue
-      const before = line.slice(0, speech.index).trim()
-      const content = speech[2].trim().replace(/^[^：:]{1,30}[：:]\s*/u, '').trim()
-      if (!negatedCue.test(before)
-        && content !== '' && !emptySpeech.test(content)) return true
-    }
-    if (numberedShot) {
-      // Positioned voice cues in saved shot descriptions may include prose before the actual words.
-      for (const cue of line.matchAll(shotSpeech)) {
-        if (cue[1] !== undefined && speechAt(cue.index, true) && !negatedCue.test(line.slice(0, cue.index).trim())
-          && cue[1].trim() !== '' && !emptySpeech.test(cue[1].trim())) return true
-      }
-      for (const name of names) {
-        if (name === '') continue
-        const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
-        for (const inline of line.matchAll(new RegExp(`(?:^|[\\s：:，,；;。！？.!?])${escaped}\\s*(?:[（(]([^（）()\\r\\n]*)[）)])?\\s*[：:]\\s*([^；;]+)`, 'giu'))) {
-          if (inline[2] !== undefined && !silentDirection.test(inline[1] ?? '') && speechAt(inline.index)
-            && !/(?:不要|不得|禁止|避免|不写|无|没有)\s*$/u.test(line.slice(0, inline.index).trim())
-            && !emptySpeech.test(inline[2].trim())) return true
-        }
-      }
-    }
-    const named = /^([^：:]{1,30})\s*[：:]\s*(.+)$/u.exec(line)
-    if (named?.[1] === undefined || named[2] === undefined) continue
-    const direction = /[（(]([^（）()\r\n]*)[）)]\s*$/u.exec(named[1])
-    const speaker = named[1].trim().replace(/\s*[（(][^（）()\r\n]*[）)]\s*$/u, '')
-    const content = named[2].trim()
-    if (!silentDirection.test(direction?.[1] ?? '')
-      && !fields.has(speaker) && !/^(?:无(?:对白|台词|旁白|语音|声音|人物|角色)?$|没有|不要|禁止|避免|不得)/u.test(speaker)
-      && !emptySpeech.test(content)
-      && (names.has(speaker) || (inVoiceInstructions && speakerName.test(speaker))
-        || (/^[\p{L}\p{N}·]{1,30}$/u.test(speaker) && /^[“"「『]/u.test(content)))) return true
-  }
-  return false
-}
-
 /**
  * Prepare one storyboard-native video package without any remote write.
  * @param client - Jubian transport.
@@ -859,7 +755,8 @@ signal?: AbortSignal): Promise<Record<string, unknown>> {
     + '.storyboard-native.prepared.json')
   await atomicWriteJson(destination, preview)
   const audio = storyboardMaterials(preview.payload).materials.filter(material => material.materialType === 'audio')
-  const hasDialogue = hasPromptSpeech(String(modelConfig.prompt))
+  const speakers = speakingVoices(preview, await readVoiceCharacters(binding.project_root))
+  const hasDialogue = speakers.length > 0 || hasPromptSpeech(String(modelConfig.prompt))
   const existingVideoSources = await readVideoSources(client,
     { script_id: preview.scriptId, storyboard_id: storyboardId }, sourceOptions ?? resolveVideoSourceOptions(), signal)
   const voiceContinuityReview = hasDialogue
@@ -874,7 +771,7 @@ signal?: AbortSignal): Promise<Record<string, unknown>> {
   return { ...preview, preview_path: destination, content_duration_ms: contentDurationMs,
     existing_video_sources: existingVideoSources,
     storyboard_duration_seconds: duration,
-    voice_continuity_review: voiceContinuityReview,
+    voice_continuity_review: { ...voiceContinuityReview, ...(speakers.length ? { speakers } : {}) },
     asset_reference_review: assetReferenceReview,
     ...promptRiskReview([{ storyboard_id: storyboardId,
       card_name: typeof preview.payload.storyboardName === 'string' ? preview.payload.storyboardName : null,
@@ -883,8 +780,10 @@ signal?: AbortSignal): Promise<Record<string, unknown>> {
       duration_seconds: material.audioDuration ?? null,
       duration_basis: material.audioDuration === undefined || material.audioDuration === null
         ? 'unavailable' : 'saved_metadata', duration_verified: false })),
-    next: (voiceContinuityReview.status === 'dialogue_without_voice_reference'
-      ? '本卡有对白但没有声线参考；跨包角色请先核对首包声音并绑定后续包。' : '')
+    next: (speakers.some(speaker => speaker.status === 'bind_existing' || speaker.status === 'identify_period')
+      ? 'voice_continuity_review.speakers 列出了需要核实或重新绑定的角色；保留其他角色的已确认绑定。' : '')
+      + (voiceContinuityReview.status === 'dialogue_without_voice_reference'
+        ? '本卡有对白但没有声线参考；跨包角色请先核对首包声音并绑定后续包。' : '')
       + (assetReferenceReview.status === 'review' || assetReferenceReview.status === 'project_mismatch'
         ? `asset_reference_review：${assetReferenceReview.message}` : '')
       + 'existing_video_sources 保留原卡历史成片；提取或复用时先采用已核实来源，查询未完成不等于没有成片。'
@@ -1321,8 +1220,15 @@ warnings?: Set<string>): Promise<Record<string, unknown>> {
       videoRecovery: { beforeTaskIds, videoPreviewPath: canonicalPreview },
       async beforeReserve() {
         await assertNoEpisodePaidHold(previewPath, preview, warnings)
+        const voicePlan = await voiceDispatchPlan(ledger, [{ preview_path: canonicalPreview, idempotency_key: key, preview }])
+        if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
-      } })
+        return { voiceSampleSlots: voicePlan.samples.get(key) ?? [] }
+      } }).catch((error: unknown) => {
+    if (error instanceof VoicePaused) return { voiceWait: need(error.waits.get(key)) }
+    throw error
+  })
+  if ('voiceWait' in result) return result.voiceWait
   if (result.replayed) {
     const original = need(await ledger.find(key), 'original video submission record')
     return reconcileNativePreview(client, original, preview, previewPath, signal)
@@ -1400,6 +1306,79 @@ VideoBatchOptions {
 
 interface FrozenBatchItem extends VideoBatchItem { preview: NativeVideoPreview; beforeTaskIds: string[] }
 
+type VoiceItem = Pick<FrozenBatchItem, 'preview_path' | 'idempotency_key' | 'preview'>
+interface VoiceWait extends Record<string, unknown> {
+  status: 'waiting_for_voice_reference'
+  put_sent: false
+  idempotency_key: string
+}
+class VoicePaused extends Error {
+  constructor(readonly waits: Map<string, VoiceWait>) { super('Waiting for the original dialogue sample or its verified binding') }
+}
+
+async function voiceDispatchPlan(ledger: JubianLedger, items: readonly VoiceItem[]) {
+  const waits = new Map<string, VoiceWait>()
+  const samples = new Map<string, string[]>()
+  const first = items[0]
+  if (!first) return { waits, samples }
+  const root = projectRootOfPreview(first.preview_path)
+  const characters = await readVoiceCharacters(root)
+  const shots = items.map(item => ({ item, speakers: speakingVoices(item.preview, characters) }))
+  if (!shots.some(shot => shot.speakers.some(voice => voice.status !== 'bound'))) return { waits, samples }
+  const claims = new Map<string, string>()
+  const records = (await ledger.records()).filter(record => record.script_id === first.preview.scriptId
+    && record.method === 'storyboard_native_submit' && record.outcome !== 'not_sent')
+  const alreadyRecorded = new Set(records.map(record => record.idempotency_key))
+  const project = await recoveryProject(root)
+  for (const record of records) {
+    let slots = record.voice_sample_slots
+    if (!slots) {
+      const path = await recordedVideoPreview(record, project)
+      if (!path) continue
+      const archive = await readFile(path, 'utf8')
+      let historical: NativeVideoPreview
+      try { historical = validateNativeVideoPreview(JSON.parse(archive)) }
+      catch { continue } // An unverifiable legacy archive cannot identify a role or its audio.
+      if (historical.idempotencyKey !== record.idempotency_key || bodyHash(historical.payload) !== record.request_sha256) continue
+      slots = speakingVoices(historical, characters).filter(voice => voice.status !== 'bound').map(voice => voice.slot)
+    }
+    for (const slot of slots) if (!claims.has(slot)) claims.set(slot, record.idempotency_key)
+  }
+  for (const { item, speakers } of shots) {
+    if (alreadyRecorded.has(item.idempotency_key)) continue
+    const unbound = speakers.filter(voice => voice.status !== 'bound')
+    const waiting = unbound.flatMap((voice) => {
+      const original = claims.get(voice.slot) ?? claims.get(voice.slot.slice(0, voice.slot.lastIndexOf('/') + 1))
+      if (voice.status === 'missing' && voice.clear_dialogue && !original) return []
+      return [{ speaker: voice.name, slot: voice.slot, reason: voice.status === 'missing'
+        ? original ? 'retrieve_existing_sample' : 'need_clear_dialogue' : voice.status,
+      ...(voice.existing_material_keys ? { existing_material_keys: voice.existing_material_keys } : {}),
+      ...(original ? { original_idempotency_key: original } : {}) }]
+    })
+    if (waiting.length) {
+      waits.set(item.idempotency_key, { status: 'waiting_for_voice_reference', put_sent: false, replayed: false,
+        task_id: null, storyboard_id: item.preview.storyboardId, preview_path: item.preview_path,
+        idempotency_key: item.idempotency_key, waiting_speakers: waiting,
+        next: '有原卡音频时先保留原绑定，用项目音频清单和 existing_material_keys 核实匹配的素材、角色、时期，采纳已有声线并回读，不再上传。确无可用声线时，从原键的清晰对白截样，在同项目登记并绑定。刷新预览后提交；独立镜头继续。' })
+    } else {
+      const slots = unbound.map(voice => voice.slot)
+      samples.set(item.idempotency_key, slots)
+      for (const slot of slots) claims.set(slot, item.idempotency_key)
+    }
+  }
+  return { waits, samples }
+}
+
+/** Preview which fresh shots need their original sample or verified character voice first.
+ * @param ledger - Account-local paid submissions; original keys keep their reconciliation path.
+ * @param items - Frozen previews in the same project, ordered as requested.
+ * @returns Deferred receipts keyed by original preview fingerprint; free and read-only.
+ */
+export async function planFreshVideoVoices(ledger: JubianLedger, items: readonly VoiceItem[]): Promise<Map<string, VoiceWait>> {
+  return (await voiceDispatchPlan(ledger, items)).waits
+}
+
+
 async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
   const key = requireKey(item.idempotency_key)
   const source = resolve(item.preview_path)
@@ -1424,15 +1403,17 @@ async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
  * @param ledger - Current project's write ledger.
  * @param packs - Preview file paths and original idempotency keys from the tool call.
  * @param warnings - Notices for retried project-state reads.
- * @returns Once every fresh pack is clear of an operator hold.
+ * @returns The voice-dependent fresh packs to defer before enrolling the other Host watches.
  */
 export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,
-  packs: readonly { previewPath: string; key: string }[], warnings?: Set<string>): Promise<void> {
-  await Promise.all(packs.map(async ({ previewPath, key }) => {
+  packs: readonly { previewPath: string; key: string }[], warnings?: Set<string>): Promise<Map<string, VoiceWait>> {
+  const fresh = await Promise.all(packs.map(async ({ previewPath, key }) => {
     if (await ledger.find(key) !== undefined) return
     const item = await batchPreview({ preview_path: previewPath, idempotency_key: key })
     await assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)
+    return item
   }))
+  return planFreshVideoVoices(ledger, fresh.filter(item => item !== undefined))
 }
 
 async function batchReadback(client: JubianClient, item: FrozenBatchItem, warnings?: Set<string>): Promise<NativeClaim | null> {
@@ -1497,6 +1478,7 @@ interface VideoBatchReport {
   total: number
   submitted: number
   reconcile_required: number
+  waiting_for_voice_reference?: number
   results: Record<string, unknown>[]
 }
 
@@ -1518,7 +1500,9 @@ export function videoBatchReport(claims: Record<string, unknown>[]): VideoBatchR
       next: '不同分镜回读到同一任务 ID，当前不能确认各包的独立归属。保留原 key，只读核对，不要重发 PUT。' }
   })
   const submitted = results.filter(result => result.status === 'submitted').length
-  return { total: results.length, submitted, reconcile_required: results.length - submitted, results }
+  const waiting = results.filter(result => result.status === 'waiting_for_voice_reference').length
+  return { total: results.length, submitted, reconcile_required: results.length - submitted - waiting,
+    ...(waiting ? { waiting_for_voice_reference: waiting } : {}), results }
 }
 
 async function reconcileFrozenBatch(client: JubianClient, ledger: JubianLedger, items: FrozenBatchItem[],
@@ -1661,6 +1645,8 @@ Promise<VideoBatchReport> {
   }
   const budgetReceipts: WriteBudgetReceipt[] = []
   const reservation = await ledger.beginManyChecked(keys, async () => {
+    const voicePlan = await voiceDispatchPlan(ledger, items)
+    if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
     const decisions = await Promise.all(items.map(item => checkBudget({ ledger,
       method: 'storyboard_native_submit', scriptId: item.preview.scriptId, quote: estimatedCostReservation(item) })))
     const budgets = decisions.map((budget) => {
@@ -1683,9 +1669,18 @@ Promise<VideoBatchReport> {
       return { idempotencyKey: item.idempotency_key,
         method: 'storyboard_native_submit' as const, scriptId: item.preview.scriptId,
         requestSha256: bodyHash(item.preview.payload), beforeTaskIds: item.beforeTaskIds,
-        videoPreviewPath: item.preview_path, quotedAmount: budget.amount, quoteUnit: budget.unit }
+        videoPreviewPath: item.preview_path, voiceSampleSlots: voicePlan.samples.get(item.idempotency_key) ?? [],
+        quotedAmount: budget.amount, quoteUnit: budget.unit }
     })
   }).catch(async (error: unknown) => {
+    if (error instanceof VoicePaused) {
+      const ready = items.filter(item => !error.waits.has(item.idempotency_key))
+      const continued = ready.length
+        ? await submitVideoBatchMethod(client, ledger, { items: ready }, options, assertModel, beforeSend, warnings)
+        : undefined
+      const results = new Map(continued?.results.map(result => [result.idempotency_key, result]))
+      return videoBatchReport(items.map(item => need(error.waits.get(item.idempotency_key) ?? results.get(item.idempotency_key))))
+    }
     // A competing worker, or a lost response from the ledger append, can leave original intents.
     // Check their identity before allowing this caller to send any PUT.
     const originals = await Promise.all(keys.map(key => ledger.find(key)))

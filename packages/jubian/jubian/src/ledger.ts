@@ -61,6 +61,8 @@ export interface JubianLedgerRecord {
   before_task_ids?: string[]
   /** Absolute frozen preview retained for original-key recovery; absent on older intents. */
   video_preview_path?: string
+  /** Verified speaking roles using this paid submission as their first sample. */
+  voice_sample_slots?: string[]
   /** Accepted quote or operator estimate reserved before the request. */
   quoted_amount: string | null
   /** Currency unit of the accepted reservation, when one was available. */
@@ -88,6 +90,8 @@ export interface JubianLedgerBegin {
   beforeTaskIds?: string[]
   /** Absolute frozen preview retained for original-key recovery. */
   videoPreviewPath?: string
+  /** Canonical role/period identifiers claimed atomically with this paid intent. */
+  voiceSampleSlots?: string[]
   scriptId?: number
   quotedAmount?: string
   quoteUnit?: string
@@ -189,6 +193,11 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
     if (line.phase === 'begin') {
       const beforeTaskIds = line.before_task_ids
       const previewPath = line.video_preview_path
+      const voiceSlots = line.voice_sample_slots
+      if (voiceSlots !== undefined && (!Array.isArray(voiceSlots)
+        || !voiceSlots.every((slot): slot is string => typeof slot === 'string' && slot.length > 0))) {
+        throw new Error('Jubian ledger: invalid video voice sample slots')
+      }
       if (beforeTaskIds !== undefined && (!Array.isArray(beforeTaskIds)
         || !beforeTaskIds.every((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0))) {
         throw new Error('Jubian ledger: invalid pre-dispatch task IDs')
@@ -204,6 +213,7 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
         at: String(line.at), request_sha256: String(line.request_sha256),
         ...(beforeTaskIds === undefined ? {} : { before_task_ids: beforeTaskIds }),
         ...(previewPath === undefined ? {} : { video_preview_path: previewPath }),
+        ...(voiceSlots === undefined ? {} : { voice_sample_slots: voiceSlots }),
         quoted_amount: (line.quoted_amount as string | null) ?? null,
         quote_unit: (line.quote_unit as string | null) ?? null,
         quote_standard_id: (line.quote_standard_id as number | null) ?? null,
@@ -371,6 +381,7 @@ export class JubianLedger {
       script_id: input.scriptId ?? null, at: now.toISOString(), request_sha256: input.requestSha256,
       ...(input.beforeTaskIds === undefined ? {} : { before_task_ids: input.beforeTaskIds }),
       ...(input.videoPreviewPath === undefined ? {} : { video_preview_path: input.videoPreviewPath }),
+      ...(input.voiceSampleSlots === undefined ? {} : { voice_sample_slots: input.voiceSampleSlots }),
       quoted_amount: input.quotedAmount ?? null, quote_unit: input.quoteUnit ?? null,
       quote_standard_id: input.quoteStandardId ?? null, quote_observed_at: input.quoteObservedAt ?? null,
       http_status: null, application_code: null, response_sha256: null, outcome: null }

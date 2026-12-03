@@ -375,6 +375,7 @@ describe('JubianLedger', () => {
 it.each([
   { video_preview_path: 4 }, { video_preview_path: null }, { video_preview_path: 'relative.json' },
   { before_task_ids: [''] }, { before_task_ids: [4] }, { before_task_ids: 'not-array' },
+  { voice_sample_slots: [''] }, { voice_sample_slots: [4] }, { voice_sample_slots: 'not-array' },
 ])('refuses malformed present recovery metadata instead of treating it as absent: %j', async (metadata) => {
   const ledger = new JubianLedger({ root })
   await ledger.begin({ idempotencyKey: 'original', method: 'storyboard_native_submit', requestSha256: 'sha256:request' })
