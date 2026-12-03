@@ -347,7 +347,7 @@ export async function reviewSpeechCoverage(input: SpeechCoverageInput): Promise<
           throw new Error('本地转写回执与当前选定声音或原始路径不一致。')
         }
         if (input.verifyOfflineWords === undefined) throw new Error('当前入口无法复验本会话本地转写回执。')
-        input.verifyOfflineWords(local)
+        await input.verifyOfflineWords(local)
         if (local.recognition === 'no_reliable_words') throw new Error('本地未识别到可靠字词，本段实际声音仍待核听。')
         transcript = await capture(local.transcript.path)
         if (transcript.sha256 !== local.transcript.sha256) throw new Error('本地逐词时间已变化，请重新转写。')

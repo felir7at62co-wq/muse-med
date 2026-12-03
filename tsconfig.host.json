@@ -8,6 +8,8 @@
     "rewriteRelativeImportExtensions": false
   },
   "include": [
+    "packages/drama/tool-episode-render/src/stage-candidate-review.ts",
+    "packages/guard/drama-gate/src/episode-warnings.ts",
     "apps/web/tests/character-library.e2e.ts",
     "snapshots/session/working-budget-oracle.ts",
     "snapshots/session/muse-video-novel-ocr-capability/evidence.ts",

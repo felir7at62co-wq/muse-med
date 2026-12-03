@@ -437,6 +437,15 @@ describe('reconcileProject', () => {
     expect(report.ready).toBe(true)
   })
 
+  it('persists a ready report with an advisory when the entire legacy assets array was read', async () => {
+    const dir = await project({ script_id: 6943, assets: [], lead_readonly_records: [] })
+    const { client } = stubTransport([], [])
+    const report = await reconcileProject(client, dir)
+    expect(report.ready).toBe(true)
+    expect(report.issues.map(issue => issue.code)).toEqual(['manifest_items_spelling'])
+    expect(await evidence(dir)).toMatchObject({ ready: true, blocking: [], issues: report.issues })
+  })
+
   it('reports a manifest that declares no asset array instead of refusing the call', async () => {
     // Refusing the call was the other attempt at this: it left the caller with one
     // sentence and none of the other findings in a file three tools share. The

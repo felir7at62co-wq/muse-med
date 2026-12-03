@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, realpath, rename, symlink, truncate, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, realpath, rename, symlink, truncate, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fileSha256 } from '../src/cache.ts'
@@ -8,12 +8,13 @@ import { resolveCall, resolveSettings } from '../src/index.ts'
 import { episodePaths } from '../src/paths.ts'
 import { planDeliveryPictureClock } from '../src/picture-clock.ts'
 import { buildSourceRecord, readSourceRecord, sourceRecordPathFor, writeSourceRecord, type DeliveryRenderInputs } from '../src/source-record.ts'
-import { verifySelectedSourceReviews } from '../src/approved-sources.ts'
+import { PendingEpisodeSourceReview, verifySelectedSourceReviews } from '../src/approved-sources.ts'
 import { LISTENING_PENDING } from '../src/content-review.ts'
 import { summarizeSourceQa } from '../src/source-qa.ts'
 import { reviewSpeechCoverage } from '../src/speech-coverage.ts'
 import * as speechComparison from '../src/speech-coverage.ts'
 import { requirePairedPictureShot, stageEpisodeDelivery } from '../src/stage-delivery.ts'
+import { stageDeliveryForSession } from '../src/stage-candidate-review.ts'
 import { writeSubtitleClock } from '../src/subtitle-clock.ts'
 import { readTimeline } from '../src/timeline.ts'
 import { runDramaVideo } from '../src/video.ts'
@@ -875,6 +876,104 @@ describe('stageEpisodeDelivery', () => {
     expect((await stageEpisodeDelivery(f.input, f.draft)).delivery_package?.status).toBe('candidate')
   })
 
+  it('reports the missing compiled package and keeps separate unaudited audio out of the preview fallback', async () => {
+    const f = await reviewedFixture(true)
+    const packageFile = join(f.project, 'episode_packages', '26', 'package.json')
+    await changeJson(packageFile, (row) => {
+      if (!Array.isArray(row.video_tasks)) throw new Error('Fixture is missing its compiled video tasks')
+      row.video_tasks.push({ shots: [2] })
+    })
+    const rows = [{ shot: 1, package: 1, video: f.shot, audio: f.audio }]
+    const check = verifySelectedSourceReviews(f.paths, rows, true, true, verifiedSourceQaFixture)
+    await expect(check).rejects.toThrow('待核 P2')
+    await expect(check).rejects.toBeInstanceOf(PendingEpisodeSourceReview)
+    const separate = await reviewedFixture(true, true)
+    await unlink(separate.reviewPath)
+    const denied = verifySelectedSourceReviews(separate.paths, [{ shot: 1, package: 1, video: separate.shot, audio: separate.audio }],
+      true, true, verifiedSourceQaFixture)
+    await expect(denied).rejects.toThrow(/独立原声音频/u)
+    await expect(denied).rejects.not.toBeInstanceOf(PendingEpisodeSourceReview)
+    await expectNoDelivery(separate)
+  })
+
+  it('keeps a partial selection pending only while each separate audio track has an approved source', async () => {
+    const f = await reviewedFixture(true, true)
+    const packageFile = join(f.project, 'episode_packages', '26', 'package.json')
+    await changeJson(packageFile, (row) => { row.video_tasks = [{ shots: [1] }, { shots: [2] }, { shots: [3] }] })
+    const rows = [{ shot: 1, package: 1, video: f.shot, audio: f.audio }]
+    const review = () => verifySelectedSourceReviews(f.paths, rows, true, true)
+    await expect(review()).rejects.toBeInstanceOf(PendingEpisodeSourceReview)
+    await changeJson(f.reviewPath, (row) => { row.status = 'unverified' })
+    await expect(review()).rejects.toThrow('待核 P2、P3。 独立原声音频缺少已审核的来源。')
+    rows[0]!.package = 2
+    await expect(review()).rejects.toThrow('待核 P1、P3。 独立原声音频缺少已审核的来源。')
+    await changeJson(packageFile, (row) => { row.video_tasks = [{ shots: [1] }] })
+    rows[0] = { shot: 1, package: 1, video: f.shot, audio: f.shot }
+    await expect(review()).rejects.toBeInstanceOf(PendingEpisodeSourceReview)
+    await expectNoDelivery(f)
+  })
+
+  it('returns the working preview and scoped warnings when same-track editorial approval is missing', async () => {
+    const f = await fixture()
+    await writePlaceholder(join(f.project, 'project_config.json'), JSON.stringify({
+      script_id: 7359, project_bible: { delivery: { require_source_review: true } },
+    }))
+    await writePlaceholder(join(f.project, 'video_tasks/episode-warnings/EP26.json'), JSON.stringify({
+      script_id: 7359, episode: 26, warnings: ['本集道具待看', '本集道具待看'],
+    }))
+    const report = await stageDeliveryForSession({ ...f.input, settings: { ...f.input.settings, unattendedReview: true } }, f.draft)
+    expect(report).toMatchObject({ method: 'stage_delivery', ok: false, output: f.paths.output })
+    expect(report.warnings).toContainEqual(expect.stringContaining('缺少本集选源审核'))
+    expect(report.warnings.filter(item => item === '本集道具待看')).toHaveLength(1)
+    expect(report.delivery_package).toBeUndefined()
+    await expect(stageDeliveryForSession({ ...f.input, settings: { ...f.input.settings, unattendedReview: false } }, f.draft))
+      .rejects.toThrow(/选源审核/u)
+    await expect(stageDeliveryForSession({ ...f.input, settings: { ...f.input.settings, unattendedReview: true } }, ''))
+      .rejects.toThrow()
+    await expectNoDelivery(f)
+  })
+
+  it('carries a native production tool warning into the episode report across concurrent workers and a restart', async () => {
+    const f = await fixture()
+    const { Context } = await import('@deepseek-ai/cordis')
+    const { default: Tools, defineTool } = await import('@deepseek-ai/dsh-tools')
+    const { default: Prompts } = await import('@deepseek-ai/dsh-system-prompt')
+    const { executeToolFixture } = await import('@deepseek-ai/dsh-tool-testkit')
+    const { ToolCallId } = await import('@deepseek-ai/dsh-llm')
+    const gate = await import('../../../guard/drama-gate/src/index.ts')
+    const manifest = join(f.project, 'episode_packages', '26', 'package.json')
+    await writePlaceholder(join(f.project, 'project_config.json'), JSON.stringify({ script_id: 7359 }))
+    await writePlaceholder(manifest, JSON.stringify({ script_id: 7359, episode: '26', video_tasks: [{ shots: [1] }] }))
+    const run = async (id: string, episode: number | undefined, script: number, warning: string) => {
+      const ctx = new Context()
+      try {
+        await ctx.plugin(Prompts)
+        await ctx.plugin(Tools)
+        ctx.tools.register(defineTool({ name: 'drama_test_probe', description: 'Emit a native per-package notice.',
+          parameters: { episode: { type: 'number' }, script_id: { type: 'number' }, project: { type: 'string' } },
+          output: { schema: { type: 'object', additionalProperties: true }, render: () => [{ type: 'text', text: 'checked' }] },
+          execute: async () => ({ warnings: [warning] }) }))
+        await ctx.plugin(gate, { workspaceRoot: f.project })
+        const result = await executeToolFixture(ctx, { name: 'drama_test_probe', callId: ToolCallId(id), signal: new AbortController().signal,
+          arguments: { project: f.project, script_id: script, ...(episode === undefined ? {} : { episode }) } })
+        expect(result.isError).toBe(false)
+      } finally { await ctx.fiber.dispose() }
+    }
+    const warning = 'P1 道具待复核', other = 'P1 声线待复核'
+    await Promise.all([run('a', 26, 7359, warning), run('b', 26, 7359, other), run('c', 26, 7359, warning)])
+    await run('restarted', 26, 7359, warning)
+    await run('no-episode', undefined, 7359, '不能猜测集号')
+    await run('different-project', 26, 6943, '别的项目')
+    const read = () => stageDeliveryForSession({ ...f.input, settings: { ...f.input.settings, unattendedReview: true } }, f.draft)
+    const report = await read()
+    expect(report.warnings.filter(item => item === warning)).toEqual([warning])
+    expect(report.warnings).toContain(other)
+    expect(report.warnings).not.toContain('不能猜测集号')
+    expect(report.warnings).not.toContain('别的项目')
+    await appendFile(manifest, '\n')
+    expect((await read()).warnings).not.toContain(warning)
+  })
+
   it('refuses an unreviewed episode when the project requires source review', async () => {
     const f = await fixture()
     await writePlaceholder(join(f.project, 'project_config.json'), JSON.stringify({
@@ -1308,6 +1407,112 @@ describe('stageEpisodeDelivery', () => {
     expect(await readFile(f.paths.output, 'utf8')).toBe('verified render bytes')
     await expectNoDelivery(f)
   })
+
+  it('recovers a lost sidecar only from a matching same-episode render with the current input bytes', async () => {
+    const f = await fixture(), path = sourceRecordPathFor(f.paths.output)
+    const saved = (await readSourceRecord(path))!
+    const backup = join(dirname(path), 'retained.source-record.json')
+    await writeSourceRecord(backup, { ...saved, episode: '01' })
+    await unlink(path)
+    await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('完整的单集续跑来源回执')
+    await writeSourceRecord(backup, saved)
+    const result = await stageEpisodeDelivery(f.input, f.draft)
+    expect(result.warnings).toContain('已按同集同字节成片和当前输入摘要恢复来源回执。')
+    expect(await readSourceRecord(path)).toEqual(saved)
+  })
+
+  it('keeps a preview outside the real project out of source-record recovery', async () => {
+    const f = await fixture(), target = sourceRecordPathFor(f.paths.output)
+    await unlink(target)
+    storage.realpathAlias = (path, canonical) => path === f.paths.output ? join(dirname(f.project), 'elsewhere.mp4') : canonical
+    await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('缺少完整的单集续跑来源回执')
+    await expect(readSourceRecord(target)).resolves.toBeUndefined()
+  })
+
+  it('ignores malformed, stale and misattributed siblings while recovering a byte-identical earlier render', async () => {
+    const f = await fixture(), target = sourceRecordPathFor(f.paths.output)
+    const saved = (await readSourceRecord(target))!, directory = dirname(target)
+    await unlink(target)
+    await writePlaceholder(join(directory, 'broken.source-record.json'), '{')
+    const wrong = (name: string, change: Record<string, unknown>) =>
+      writePlaceholder(join(directory, name + '.source-record.json'), JSON.stringify({ ...saved, ...change }))
+    await wrong('non-array', { input_files: { length: 1 } })
+    await wrong('empty-files', { input_files: [] })
+    await wrong('null-entry', { input_files: [null] })
+    await wrong('invalid-entry', { input_files: [{ path: 55 }] })
+    await wrong('invalid-output', { output: { ...saved.output, path: null } })
+    await wrong('external', { output: { ...saved.output, path: join(dirname(f.project), 'external.mp4') } })
+    await wrong('misnamed', { output: { ...saved.output, path: join(directory, 'another.mp4') } })
+    const missing = join(directory, 'removed.mp4')
+    await writeSourceRecord(sourceRecordPathFor(missing), { ...saved, output: { ...saved.output, path: missing } })
+    const supplemental = join(f.project, 'supplemental.wav')
+    await writePlaceholder(supplemental, 'actual audio bytes')
+    const unrelated = { path: join(dirname(f.project), 'unrelated.wav'), sha256: null }
+    for (const [name, fact] of Object.entries({
+      relative: { path: 'music.wav', sha256: null }, external: unrelated,
+      'bad-hash': { path: supplemental, sha256: 'not-a-digest' }, stale: { path: supplemental, sha256: 'a'.repeat(64) },
+    })) await wrong('file-' + name, { input_files: [...saved.input_files!, fact] })
+    await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('缺少完整的单集续跑来源回执')
+    await expect(readSourceRecord(target)).resolves.toBeUndefined()
+    const earlier = join(directory, 'earlier.mp4')
+    await writePlaceholder(earlier, 'verified render bytes')
+    await writeSourceRecord(sourceRecordPathFor(earlier), { ...saved, output: { ...saved.output, path: earlier } })
+    await writeSourceRecord(join(directory, 'identical.source-record.json'), saved)
+    const result = await stageEpisodeDelivery(f.input, f.draft)
+    expect(result.warnings).toContain('已按同集同字节成片和当前输入摘要恢复来源回执。')
+    await expect(readSourceRecord(target)).resolves.toEqual(saved)
+  })
+
+  it.each(['input files', 'render settings', 'consumed bytes'] as const)(
+    'keeps a missing sidecar unresolved when same-byte render witnesses disagree about %s', async (difference) => {
+      const f = await fixture(), target = sourceRecordPathFor(f.paths.output)
+      const saved = (await readSourceRecord(target))!
+      await writeSourceRecord(join(dirname(target), 'one.source-record.json'), saved)
+      const disputed = difference === 'input files'
+        ? { ...saved, input_files: [...saved.input_files!, { path: join(f.project, 'unused.wav'), sha256: null }] }
+        : difference === 'render settings' ? { ...saved, delivery_inputs: { ...saved.delivery_inputs!, subtitle_display: 'overlay' as const } }
+          : { ...saved, inputs: [...saved.inputs, 'b'.repeat(64)] }
+      await writeSourceRecord(join(dirname(target), 'two.source-record.json'), disputed)
+      await unlink(target)
+      await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('相互冲突的来源回执')
+      await expect(readSourceRecord(target)).resolves.toBeUndefined()
+      await expectNoDelivery(f)
+    })
+
+  it.each(['preview changed', 'concurrent valid sidecar', 'storage failure'] as const)(
+    'publishes a recovered record atomically and clears temporary files after %s', async (event) => {
+      const f = await fixture(), target = sourceRecordPathFor(f.paths.output)
+      const witness = join(dirname(target), 'retained.source-record.json'), saved = (await readSourceRecord(target))!
+      await writeSourceRecord(witness, saved)
+      await unlink(target)
+      if (event === 'preview changed') {
+        storage.afterRead = async (path) => {
+          if (path === witness) await appendFile(f.paths.output, 'changed after candidate scan')
+        }
+        await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('恢复来源回执期间成片已变化')
+      } else {
+        storage.beforeLink = async (_source, destination) => {
+          if (destination !== target) return
+          if (event === 'storage failure') throw Object.assign(new Error('read-only storage'), { code: 'EROFS' })
+          await writeSourceRecord(target, { ...saved, rendered_at: 'concurrent verified render' })
+        }
+        if (event === 'storage failure') {
+          await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toMatchObject({ code: 'EROFS' })
+        } else {
+          await expect(stageEpisodeDelivery(f.input, f.draft)).resolves.toMatchObject({ delivery_package: { status: 'candidate' } })
+          await expect(readSourceRecord(target)).resolves.toMatchObject({ rendered_at: 'concurrent verified render' })
+        }
+      }
+      if (event !== 'concurrent valid sidecar') {
+        await expect(readSourceRecord(target)).resolves.toBeUndefined()
+        if (event === 'preview changed') {
+          expect(await readFile(f.paths.output, 'utf8')).toBe('verified render byteschanged after candidate scan')
+          expect(await readdir(f.project)).not.toContain('01_可交付视频')
+          expect(await readdir(f.project)).not.toContain('成片与草稿回执.json')
+        } else await expectNoDelivery(f)
+      }
+      expect((await readdir(dirname(target))).filter(name => name.startsWith('.source-recovery-'))).toEqual([])
+    })
 
   it('propagates storage access errors instead of treating an unreadable source record as absent', async () => {
     const f = await fixture(), source = sourceRecordPathFor(f.paths.output)

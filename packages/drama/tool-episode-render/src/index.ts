@@ -40,7 +40,7 @@ import { buildReport, NO_MEDIA, NO_TAIL_FRAME, type ReportInput } from './report
 import { renderEpisode, type RenderInput } from './render.ts'
 import type { BgmPlanReport, DeliverySubtitleVisual, DramaRenderMethod, DramaRenderReport, EndingEffectFit, MediaToolkit, RenderCheck, RenderSettings } from './types.ts'
 import { verifyEpisode } from './verify.ts'
-import { stageEpisodeDelivery } from './stage-delivery.ts'
+import { stageDeliveryForSession } from './stage-candidate-review.ts'
 import { registerDramaVideo } from './video.ts'
 import { resolveSubtitleOverlay } from './subtitle-plan.ts'
 import { readTimeline } from './timeline.ts'
@@ -65,10 +65,31 @@ export type { MediaCommandOutcome, ProcessChannel, RenderSettings } from './type
 export { prepareStagedEpisodeAudio, stagedEpisodeEndingAssets } from './prepare.ts'
 export type { EpisodeSourceCapture } from './episode-source-capture.ts'
 export type { SourceQaStagedAccess } from './source-qa.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Verify clip and dialogue repair receipts before the background renderer reuses a source. */
+    episodeLocalSourceVerification: (session: Parameters<VideoSourceQaVerifier>[0],
+      binding: SourceQaEvidenceBinding, signal: AbortSignal) => Promise<void>
+  }
+}
 export type { PreparedSubtitleClockInputs } from './prepare.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'tool-episode-render'
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /** A pending episode verification can resume at the original registered render operation. */
+    'drama-render/verification-state': {
+      project: string
+      episode: string
+      callId: string
+      status: 'waiting' | 'resumed' | 'cancelled'
+      detail: string
+    }
+  }
+}
 
 /** The tool registry this plugin contributes `drama_render` to. */
 export const inject = ['tools']
@@ -836,7 +857,7 @@ export async function runDramaRender(
     subtitleSrt: call.subtitleSrt,
   }
   return call.method === 'stage_delivery'
-    ? await stageEpisodeDelivery({ ...verification,
+    ? await stageDeliveryForSession({ ...verification,
       ...(sourceQaVerifier === undefined ? {} : { sourceQaVerifier }),
       ...(contentReviewVerifier === undefined ? {} : { contentReviewVerifier }),
       ...(verifyOfflineWords === undefined ? {} : { verifyOfflineWords }),
@@ -1158,6 +1179,22 @@ export function apply(ctx: Context, config: Config = {}): void {
     readonly offlineWords: Awaited<ReturnType<typeof installOfflineWordEvidence>>
     readonly signal: AbortSignal
     readonly contentReview: Awaited<ReturnType<typeof createContentReviewVerifier>> } | undefined
+  type ProofScope = NonNullable<typeof sourceQaScope>
+  const waiters = new Set<(scope: ProofScope) => void>()
+  const lifetime = new AbortController()
+  ctx.effect(() => () => { lifetime.abort(new Error('SOURCE_QA_HOST_UNAVAILABLE: 渲染宿主已卸载。')) })
+  const readScope = async (signal: AbortSignal, unattended: boolean, detail: string) => {
+    if (sourceQaScope) return sourceQaScope
+    const wait = AbortSignal.any([signal, lifetime.signal, ...(unattended ? [] : [AbortSignal.timeout(1500)])])
+    wait.throwIfAborted()
+    const gate = Promise.withResolvers<ProofScope>()
+    const cancel = () => { gate.reject(signal.aborted ? signal.reason : lifetime.signal.aborted ? lifetime.signal.reason
+      : Error(detail + '，等待服务挂载超时。')) }
+    waiters.add(gate.resolve)
+    wait.addEventListener('abort', cancel, { once: true })
+    try { return await gate.promise }
+    finally { waiters.delete(gate.resolve); wait.removeEventListener('abort', cancel) }
+  }
   ctx.inject(['tools', 'fs', 'sandboxPolicy', 'sessionProjections'], async (scope) => {
     const verify = await createVideoSourceQaVerifier(scope)
     const contentReview = await createContentReviewVerifier(scope)
@@ -1179,12 +1216,25 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (verifyLocalClip !== undefined) registerLocalClipTool(scope, settings)
     if (dialogue !== undefined) registerLocalDialoguePatchTool(scope, settings, dialogue.pronunciation)
     if (config.enableContentListeningReview === true) registerContentListeningTool(scope, settings)
+    scope.provide('episodeLocalSourceVerification', async (session, binding, signal) => {
+      signal.throwIfAborted()
+      if (binding.localDialoguePatch !== undefined) {
+        if (!dialogue) throw Error('SOURCE_DIALOGUE_PATCH: 局部修音核验服务未启用。')
+        await dialogue.verify(session, binding.localDialoguePatch, signal)
+      }
+      if (binding.localRepair !== undefined) {
+        if (!verifyLocalClip) throw Error('SOURCE_LOCAL_CLIP: 局部裁切核验服务未启用。')
+        verifyLocalClip(session, binding.localRepair, signal)
+      }
+      signal.throwIfAborted()
+    })
     scope.effect(() => {
       const owner = new AbortController()
       const binding = { verify, contentReview, offlineWords, signal: owner.signal,
         ...(dialogue === undefined ? {} : { verifyDialogue: dialogue.verify }),
         ...(verifyLocalClip === undefined ? {} : { verifyLocalClip }) }
       sourceQaScope = binding
+      for (const resume of waiters) resume(binding)
       return () => {
         owner.abort(Error('SOURCE_QA_HOST_UNAVAILABLE: 源片复验服务已卸载。'))
         // Cordis finishes this injected scope before activating its replacement.
@@ -1293,6 +1343,32 @@ export function apply(ctx: Context, config: Config = {}): void {
       mix_profile, start_seconds, duration_seconds, intended_use, bgm_generation,
       speech_transcripts, speech_decisions, ...args }, exec) => {
       const session = exec.agent?.session
+      const unattended = unattendedReviewMode(ctx)
+      const withProof = async (detail: string, verify: (scope: ProofScope, signal: AbortSignal) => void | Promise<void>) => {
+        const state = (status: 'waiting' | 'resumed' | 'cancelled') => {
+          ctx.logger.info('EP%s %s: %s (%s)', args.episode, detail, status, exec.callId)
+          session?.append('drama-render/verification-state', {
+            project: resolve(args.project), episode: String(args.episode), callId: exec.callId, status, detail,
+          })
+        }
+        for (;;) {
+          const waiting = unattended && sourceQaScope === undefined
+          if (waiting) state('waiting')
+          let scope: ProofScope
+          try { scope = await readScope(exec.signal, unattended, detail) }
+          catch (error) { if (waiting) state('cancelled'); throw error }
+          if (waiting) state('resumed')
+          const signal = AbortSignal.any([exec.signal, lifetime.signal, scope.signal])
+          try {
+            signal.throwIfAborted()
+            await verify(scope, signal)
+            signal.throwIfAborted()
+            return
+          } catch (error) {
+            if (!unattended || !scope.signal.aborted || exec.signal.aborted || lifetime.signal.aborted) throw error
+          }
+        }
+      }
       const { speech_coverage: coverage, ...report } = await runDramaRender({
         ...args,
         ...(subtitle_srt === undefined ? {} : { subtitleSrt: subtitle_srt }),
@@ -1308,31 +1384,21 @@ export function apply(ctx: Context, config: Config = {}): void {
         ...(last_shot === undefined ? {} : { lastShot: last_shot }),
         ...(ending_audio === undefined ? {} : { endingAudio: ending_audio }),
         ...(ending_effect === undefined ? {} : { endingEffect: ending_effect }),
-      }, unattendedReviewMode(ctx) ? { ...settings, unattendedReview: true } : settings, async (binding, projectRoot) => {
-        const scope = sourceQaScope
-        if (scope === undefined) throw Error('SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少源片复验服务，请恢复文件、沙箱策略和会话审看服务后重试。')
-        const signal = AbortSignal.any([exec.signal, scope.signal])
-        if (binding.localDialoguePatch !== undefined) {
-          if (scope.verifyDialogue === undefined) throw Error('SOURCE_DIALOGUE_PATCH: 当前 Muse 未启用同一会话的修音源片复验。')
-          await scope.verifyDialogue(session, binding.localDialoguePatch, signal)
-        }
-        if (binding.localRepair !== undefined) {
-          if (scope.verifyLocalClip === undefined) throw Error('SOURCE_LOCAL_CLIP: 当前 Muse 未启用局部裁切的源片复验。')
-          scope.verifyLocalClip(session, binding.localRepair, signal)
-        }
-        await scope.verify(session, { ...binding, ...projectRoot === undefined ? {} : { project: projectRoot } }, signal)
-        signal.throwIfAborted()
-      }, undefined, undefined, undefined, async (binding) => {
-        const scope = sourceQaScope
-        if (scope === undefined) throw Error('CONTENT_REVIEW_HOST: 缺少实际观察记录服务。')
-        const signal = AbortSignal.any([exec.signal, scope.signal])
-        await scope.contentReview(session, signal)(binding)
-        signal.throwIfAborted()
-      }, (receipt) => {
-        const scope = sourceQaScope
-        if (scope === undefined) throw Error('当前会话无法复验本地转写记录。')
-        scope.offlineWords(session, AbortSignal.any([exec.signal, scope.signal]))(receipt)
-      })
+      }, unattended ? { ...settings, unattendedReview: true } : settings, (binding, projectRoot) => withProof(
+        'SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少源片复验服务', async (scope, signal) => {
+          if (binding.localDialoguePatch !== undefined) {
+            if (scope.verifyDialogue === undefined) throw Error('SOURCE_DIALOGUE_PATCH: 当前 Muse 未启用同一会话的修音源片复验。')
+            await scope.verifyDialogue(session, binding.localDialoguePatch, signal)
+          }
+          if (binding.localRepair !== undefined) {
+            if (scope.verifyLocalClip === undefined) throw Error('SOURCE_LOCAL_CLIP: 当前 Muse 未启用局部裁切的源片复验。')
+            scope.verifyLocalClip(session, binding.localRepair, signal)
+          }
+          await scope.verify(session, { ...binding, ...projectRoot === undefined ? {} : { project: projectRoot } }, signal)
+        }),
+      undefined, undefined, undefined,
+      binding => withProof('CONTENT_REVIEW_HOST: 缺少实际观察记录服务', (scope, signal) => scope.contentReview(session, signal)(binding)),
+      receipt => withProof('当前会话无法复验本地转写记录', async (scope, signal) => { await scope.offlineWords(session, signal)(receipt) }))
       return coverage === undefined ? report : { ...report, speech_coverage: toolSpeechCoverage(coverage) }
     },
   }))

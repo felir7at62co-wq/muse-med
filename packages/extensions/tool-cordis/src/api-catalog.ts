@@ -1935,6 +1935,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Workspace owner capability supplied only by a process with exclusive durable ownership.',
     methods: [
       {
+        signature: 'captureReview?(sessionId: SessionId, signal: AbortSignal): Promise<GenerationWorkspaceIdentity | undefined>',
+        description: 'Look up the workspace that owns a Session\'s review artifacts, including archived Sessions.',
+        parameters: [{ name: 'sessionId', description: 'Session whose review artifacts will be read.' }, { name: 'signal', description: 'Cancels the membership lookup.' }],
+        returns: 'Verified membership, or undefined when an owner cannot be established.',
+      },
+      {
+        signature: 'acquireReview?(identity: GenerationWorkspaceIdentity, signal: AbortSignal): Promise<GenerationWorkspaceLease>',
+        description: 'Hold the verified workspace membership while reading review artifacts.',
+        parameters: [{ name: 'identity', description: 'Workspace and Session membership recorded for this review.' }, { name: 'signal', description: 'Cancels the read-only lease.' }],
+        returns: 'A revocable lease scoped to the original review workspace.',
+      },
+      {
         signature: 'capture(sessionId: SessionId, signal: AbortSignal): Promise<GenerationWorkspaceIdentity | undefined>',
         description: 'Capture exact non-archived ownership, or return undefined for an unowned Session.',
         parameters: [{ name: 'sessionId', description: 'Native Session whose owner is requested.' }, { name: 'signal', description: 'Cancellation during capture.' }],
@@ -2263,6 +2275,25 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'jubianGenerationSessionBindings',
+    summary: 'Plugin-owned execution guards shared only by one live Agent and exact recorded binding.',
+    description: 'Plugin-owned execution guards shared only by one live Agent and exact recorded binding.',
+    methods: [
+      {
+        signature: 'async acquire(agent: Agent, binding: GenerationSessionBinding, signal: AbortSignal): Promise<GenerationExecutionLease | undefined>',
+        description: 'Retain the original execution guards without competing with this Agent\'s continuation. Each reference has independent cancellation; the last release frees the underlying guards. Ownership revocation or plugin disposal invalidates every reference.',
+        parameters: [{ name: 'agent', description: 'Exact live ordinary Agent.' }, { name: 'binding', description: 'Unchanged recorded workspace, model and directory identity.' }, { name: 'signal', description: 'Lifetime of this reference, independent of other callers.' }],
+        returns: 'A caller-owned reference, or undefined when an owner capability is absent.',
+      },
+      {
+        signature: 'async capture(agent: Agent, signal: AbortSignal): Promise<{ binding: GenerationSessionBinding; lease: GenerationExecutionLease } | undefined>',
+        description: 'Capture and retain this Agent\'s exact submission selection.',
+        parameters: [{ name: 'agent', description: 'Ordinary Agent executing the native submission.' }, { name: 'signal', description: 'Lifetime of this submission reference.' }],
+        returns: 'Original binding and its reference, or undefined without owner capabilities.',
+      },
+    ],
+  },
+  {
     key: 'jubianHistoricalVideoSource',
     summary: 'Read native history and a fresh download proved by the same ordinary Session.',
     description: 'Read native history and a fresh download proved by the same ordinary Session.',
@@ -2430,14 +2461,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Chosen setting or instruction to retain the model and replan content.',
       },
       {
-        signature: 'assertCurrent(agent: Agent, saved: Record<string, unknown>): void',
+        signature: 'assertCurrent(agent: Agent, saved: Record<string, unknown>, warnings?: Set<string>): void',
         description: 'Validate the current user choice at the new paid reservation.',
-        parameters: [{ name: 'agent', description: 'Owning conversation.' }, { name: 'saved', description: 'Frozen provider model configuration.' }],
+        parameters: [{ name: 'agent', description: 'Owning conversation.' }, { name: 'saved', description: 'Frozen provider model configuration.' }, { name: 'warnings', description: 'Notices returned with the original tool call.' }],
       },
       {
-        signature: 'async reconcile(agent: Agent, args: Record<string, unknown>): Promise<void>',
+        signature: 'async reconcile(agent: Agent, args: Record<string, unknown>, warnings?: Set<string>): Promise<void>',
         description: 'Synchronize only an addressed board before preview; paid previews must match the current choice.',
-        parameters: [{ name: 'agent', description: 'Calling conversation.' }, { name: 'args', description: 'Existing storyboard tool arguments.' }],
+        parameters: [{ name: 'agent', description: 'Calling conversation.' }, { name: 'args', description: 'Existing storyboard tool arguments.' }, { name: 'warnings', description: 'Notices from using a verified saved model.' }],
         returns: 'Resolves before the normal executor may continue.',
       },
     ],
@@ -7094,7 +7125,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Assignment',
-    declaration: 'export interface Assignment {\n    readonly revision: number;\n    readonly key: string;\n    readonly requestHash: string;\n    readonly instructions: string;\n    readonly reason: string;\n    readonly sourceSeq: number;\n    readonly reconciliation?: {\n        readonly throughSeq: number;\n        readonly humanSeq: number;\n        readonly humanMessageId: MessageId;\n    } | undefined;\n    readonly messageId: MessageId;\n    readonly briefId: MessageId;\n    readonly forwardedIds: readonly MessageId[];\n    readonly sessionId: SessionId;\n    readonly createSession: boolean;\n    readonly cwd: string;\n    readonly sourceCwd: string | null;\n    readonly videoKey: string | null;\n    readonly status: AssignmentStatus;\n    readonly report: WorkerReport | null;\n    readonly issue: string | null;\n    readonly noticeId: MessageId;\n    readonly notifiedStatus: AssignmentStatus | null;\n    readonly changedInputSeq?: number | undefined;\n    readonly notifiedInputSeq?: number | undefined;\n    readonly redispatch?: {\n        readonly after: AssignmentStatus;\n    } | undefined;\n    readonly attention?: TaskAttention | undefined;\n}',
+    declaration: 'export interface Assignment {\n    readonly revision: number;\n    readonly key: string;\n    readonly requestHash: string;\n    readonly instructions: string;\n    readonly reason: string;\n    readonly sourceSeq: number;\n    readonly reconciliation?: {\n        readonly throughSeq: number;\n        readonly humanSeq: number;\n        readonly humanMessageId: MessageId;\n    } | undefined;\n    readonly messageId: MessageId;\n    readonly briefId: MessageId;\n    readonly forwardedIds: readonly MessageId[];\n    readonly sessionId: SessionId;\n    readonly createSession: boolean;\n    readonly queuedForWorker?: boolean | undefined;\n    readonly warnings?: readonly string[] | undefined;\n    readonly cwd: string;\n    readonly sourceCwd: string | null;\n    readonly videoKey: string | null;\n    readonly status: AssignmentStatus;\n    readonly report: WorkerReport | null;\n    readonly issue: string | null;\n    readonly noticeId: MessageId;\n    readonly notifiedStatus: AssignmentStatus | null;\n    readonly changedInputSeq?: number | undefined;\n    readonly notifiedInputSeq?: number | undefined;\n    readonly redispatch?: {\n        readonly after: AssignmentStatus;\n    } | undefined;\n    readonly attention?: TaskAttention | undefined;\n}',
   },
   {
     name: 'AssignmentStatus',
@@ -8387,6 +8418,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GenerateOptions',
     declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    onPayload?: (payload: unknown, route: {\n        provider: string;\n        model: string;\n    }, images?: readonly {\n        attachmentId: string;\n        variantId: string;\n        sha256: string;\n        bytes: number;\n        width: number;\n        height: number;\n        representation: \'base64\';\n    }[]) => unknown;\n    requireImageInput?: boolean;\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: Purpose;\n    responseFormat?: {\n        readonly type: \'json_object\';\n    };\n}',
+  },
+  {
+    name: 'GenerationExecutionLease',
+    declaration: 'export interface GenerationExecutionLease {\n    readonly signal: AbortSignal;\n    assertCurrent(): void;\n    release(): void;\n}',
+  },
+  {
+    name: 'GenerationSessionBinding',
+    declaration: 'export type GenerationSessionBinding = z.infer<typeof generationSessionBindingSchema>;',
   },
   {
     name: 'GenerationWorkspaceIdentity',
@@ -10062,7 +10101,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ReportTask',
-    declaration: 'export interface ReportTask {\n    readonly id: CoordinationTaskId;\n    readonly title: string;\n    readonly revision: number;\n    readonly sessionId: SessionId;\n    readonly cwd: string;\n    readonly status: AssignmentStatus;\n    readonly report: WorkerReport | null;\n    readonly issue: string | null;\n}',
+    declaration: 'export interface ReportTask {\n    readonly id: CoordinationTaskId;\n    readonly title: string;\n    readonly revision: number;\n    readonly sessionId: SessionId;\n    readonly cwd: string;\n    readonly status: AssignmentStatus;\n    readonly report: WorkerReport | null;\n    readonly issue: string | null;\n    readonly warnings?: readonly string[];\n}',
   },
   {
     name: 'RequestContext',
@@ -10150,7 +10189,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RoutingTask',
-    declaration: 'export interface RoutingTask {\n    readonly id: CoordinationTaskId;\n    readonly title: string;\n    readonly revision: number;\n    readonly sessionId: SessionId;\n    readonly cwd: string;\n    readonly status: AssignmentStatus;\n    readonly issue: string | null;\n    readonly report: {\n        readonly outcome: WorkerReport[\'outcome\'];\n        readonly summary: string;\n        readonly fileCount: number;\n    } | null;\n    readonly attention?: TaskAttention;\n}',
+    declaration: 'export interface RoutingTask {\n    readonly id: CoordinationTaskId;\n    readonly title: string;\n    readonly revision: number;\n    readonly sessionId: SessionId;\n    readonly cwd: string;\n    readonly status: AssignmentStatus;\n    readonly issue: string | null;\n    readonly warnings?: readonly string[];\n    readonly report: {\n        readonly outcome: WorkerReport[\'outcome\'];\n        readonly summary: string;\n        readonly fileCount: number;\n    } | null;\n    readonly attention?: TaskAttention;\n}',
   },
   {
     name: 'RoutingTaskList',

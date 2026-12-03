@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { wireInteger as integer, wireHttpsUrl as httpUrl } from './wire.ts'
 import { childAudioUrls, referenceAudioUrls, validateAudioMaterial } from './audio.ts'
-import { readMaterialChannelIds } from './material-channel.ts'
+import { materialChannelValues, readMaterialChannelIds } from './material-channel.ts'
 import type { MaterialChannelIds } from './material-channel.ts'
 
 function invalid(detail?: string): never { throw new JubianError('CONTRACT_CHANGED', detail) }
@@ -100,6 +100,7 @@ export interface NativeVideoPreview {
   /** Deterministic sha256 of the submission semantics; the submission's only key. */
   idempotencyKey: string
   estimatedSubmissions: 1
+  warnings?: string[]
   assetSummary: { count: number; orderedAssets: NativeOrderedAsset[] }
   /** The exact one-PUT body, with `isGenerate=1`. */
   payload: Record<string, unknown>
@@ -111,11 +112,12 @@ export interface HydratedTask {
   taskId: string
   task: Record<string, unknown>
   children: Record<string, unknown>[]
+  warnings?: string[]
 }
 
 /** The verdict of claiming one remote task for a submission. */
 export type NativeClaim =
-  | { status: 'matched'; taskId: string; task: Record<string, unknown>; child: Record<string, unknown> }
+  | { status: 'matched'; taskId: string; task: Record<string, unknown>; child: Record<string, unknown>; warnings?: string[] }
   | { status: 'subject_identity_lost'
     taskId: string | null
     task: Record<string, unknown> | null
@@ -330,8 +332,8 @@ function readSubjectIdentities(materials: unknown, expectedChannelAssets?: Reado
     if (assetId === null || !assetId.trim()) invalid()
     if (name === null || !name.trim()) invalid()
     if (imageUrl === null) invalid()
-    const channel = expectedChannelAssets === undefined || expectedChannelAssets.has(assetId)
-      ? readMaterialChannelIds(material) : undefined
+    const channel = expectedChannelAssets === undefined ? readMaterialChannelIds(material)
+      : expectedChannelAssets.has(assetId) ? materialChannelValues(material) : undefined
     return { assetId, materialName: name, imageUrl, ...channel }
   })
 }
@@ -495,9 +497,10 @@ export function storyboardMaterials(storyboard: Record<string, unknown>):
  * A missing/empty config list is a legacy snapshot, not proof of another image
  * version. Physical row order and server-added metadata do not select identity.
  * @param storyboard - The provider snapshot, or a frozen native payload.
+ * @param warnings - Optional notices for incomplete channel metadata.
  * @throws {JubianError} `CONTRACT_CHANGED` with source-labelled, URL-redacted differences.
  */
-export function assertImageReferenceConsistency(storyboard: Record<string, unknown>): void {
+export function assertImageReferenceConsistency(storyboard: Record<string, unknown>, warnings?: Set<string>): void {
   const config = parseConfig(storyboard.modelConfig)
   if (config === null || config.materialList === undefined || config.materialList === null) return
   const baseline = storyboardObject(config.materialList)
@@ -510,14 +513,14 @@ export function assertImageReferenceConsistency(storyboard: Record<string, unkno
     for (const material of materials) {
       const key = wireText(material.materialKey)
       if (key === null || !key.trim() || result.has(key)) invalid('Saved image references have missing or duplicate materialKey')
-      const channel = readMaterialChannelIds(material)
+      const channel = materialChannelValues(material)
       result.set(key, {
         materialAssetId: material.materialAssetId === undefined || material.materialAssetId === null
           ? null : String(integer(material.materialAssetId)),
         assetId: wireText(material.assetId),
         materialUrl: httpUrl(material.materialUrl ?? material.imageUrl),
-        extAssetId: channel?.extAssetId ?? null,
-        extGroupId: channel?.extGroupId ?? null,
+        extAssetId: channel.extAssetId ?? null,
+        extGroupId: channel.extGroupId ?? null,
       })
     }
     return result
@@ -530,6 +533,11 @@ export function assertImageReferenceConsistency(storyboard: Record<string, unkno
         // Older provider rows sometimes omit only the numeric parent. The trusted
         // identity and URL still have to agree; live parent validation remains required.
         if (field === 'materialAssetId' && (model[field] === null || saved[field] === null)) return false
+        if ((field === 'extAssetId' || field === 'extGroupId') && model[field] !== saved[field]
+          && (model[field] === null || saved[field] === null)) {
+          warnings?.add('两份素材记录中的通道 ID 不齐，已核对资产 ID、官方图片 URL 和当前选用素材。')
+          return false
+        }
         return model[field] !== saved[field]
       })
     if (changedFields.length === 0) return []
@@ -581,13 +589,14 @@ function promptOrderedVideoMaterials(materials: Record<string, unknown>[], promp
  * remains unverified. Submit re-reads the same saved fields before its paid PUT.
  * @param storyboard - The live storyboard snapshot.
  * @param assets - One parent asset per image, in any provider order.
+ * @param warnings - Optional notices from cross-checking the two material lists.
  * @returns The enriched materials in complete prompt order, the exact saved prompt, and model config.
  * @throws {JubianError} `CONTRACT_CHANGED` when a bound identity or material order disagrees.
  * @throws {JubianError} `INVALID_ARGUMENT` when ordered Prompt markers disagree with bound materials.
  */
-export function validatedVideoMaterials(storyboard: Record<string, unknown>, assets: Record<string, unknown>[]):
+export function validatedVideoMaterials(storyboard: Record<string, unknown>, assets: Record<string, unknown>[], warnings?: Set<string>):
 { materials: Record<string, unknown>[]; prompt: string; config: Record<string, unknown> } {
-  assertImageReferenceConsistency(storyboard)
+  assertImageReferenceConsistency(storyboard, warnings)
   const { materials } = storyboardMaterials(storyboard)
   const config = parseConfig(storyboard.modelConfig)
     ?? invalid('the storyboard has no saved modelConfig to prepare from')
@@ -697,7 +706,8 @@ export function buildNativeVideoPreview(input: NativePreviewInput): NativeVideoP
     if (asset.asset_status !== 'confirmed') invalid()
     if (Number(asset.isUsed) !== 1) invalid()
   }
-  const { materials, prompt, config } = validatedVideoMaterials(input.storyboard, input.assets)
+  const warnings = new Set<string>()
+  const { materials, prompt, config } = validatedVideoMaterials(input.storyboard, input.assets, warnings)
   const model = resolveVideoModel(input.models, config)
   const referenceType = referenceVideoModeCorrection({ ...model })
   if (referenceType !== undefined) throw new JubianError('INVALID_ARGUMENT',
@@ -741,6 +751,7 @@ export function buildNativeVideoPreview(input: NativePreviewInput): NativeVideoP
     storyboardId,
     idempotencyKey: stableSha256(submissionSemantics(payload)),
     estimatedSubmissions: 1,
+    ...(warnings.size ? { warnings: [...warnings] } : {}),
     assetSummary: { count: orderedAssets.length, orderedAssets },
     payload,
     nextAction: '核对 preview 的项目、主体、配置、预计费用与已有任务。用户最新请求若为只预览或先看，到此展示结果，不沿用此前制作授权提交；本次请求包含已授权生成时才调用 submit_video。prepare 本身不 PUT、不创建任务、不收费。',
@@ -842,11 +853,15 @@ export interface NativeEpisodeScope {
 }
 
 /** Read one positive provider episode field without converting an absent value to zero. */
-function episodeAxis(record: Record<string, unknown>, camel: string, snake: string): number | null {
+function episodeAxis(record: Record<string, unknown>, camel: string, snake: string, historicalWarnings?: Set<string>): number | null {
   const values = [record[camel], record[snake]].map((value) => {
     if (value === undefined || value === null || value === '') return null
     const parsed = typeof value === 'string' && /^[0-9]+$/.test(value.trim()) ? Number(value.trim()) : value
     if (typeof parsed !== 'number' || !Number.isSafeInteger(parsed) || parsed < 1) {
+      if (historicalWarnings) {
+        historicalWarnings.add(`历史任务的 ${camel} 缺少有效正整数，已按未知处理，并继续核对分镜及子任务归属。`)
+        return null
+      }
       throw new JubianError('VIDEO_TASK_EVIDENCE_INVALID', `VIDEO_EPISODE_INVALID: ${camel} must be a positive integer or absent. Read the episode and storyboard before submitting.`)
     }
     return parsed
@@ -861,12 +876,13 @@ function episodeAxis(record: Record<string, unknown>, camel: string, snake: stri
 /**
  * Read explicit episode ID and number from provider or frozen-preview fields.
  * @param record - Provider fields in camelCase or snake_case.
+ * @param historicalWarnings - For historical task reads, record malformed axes as unknown. Frozen previews stay strict.
  * @returns Positive episode axes, preserving absence as null.
  * @throws JubianError when a supplied axis is invalid or aliases disagree.
  */
-export function nativeEpisodeScope(record: Record<string, unknown>): NativeEpisodeScope {
-  return { episodeId: episodeAxis(record, 'episodeId', 'episode_id'),
-    episodeCount: episodeAxis(record, 'episodeCount', 'episode_count') }
+export function nativeEpisodeScope(record: Record<string, unknown>, historicalWarnings?: Set<string>): NativeEpisodeScope {
+  return { episodeId: episodeAxis(record, 'episodeId', 'episode_id', historicalWarnings),
+    episodeCount: episodeAxis(record, 'episodeCount', 'episode_count', historicalWarnings) }
 }
 
 /**
@@ -877,7 +893,7 @@ export function nativeEpisodeScope(record: Record<string, unknown>): NativeEpiso
  * @throws JubianError when the ID agrees but number differs, or the number agrees but ID differs.
  */
 export function matchesNativeEpisode(record: Record<string, unknown>, expected: NativeEpisodeScope): boolean {
-  const actual = nativeEpisodeScope(record)
+  const actual = nativeEpisodeScope(record, new Set())
   const idKnown = actual.episodeId !== null && expected.episodeId !== null
   const countKnown = actual.episodeCount != null && expected.episodeCount != null
   const idMatches = actual.episodeId === expected.episodeId
@@ -968,9 +984,15 @@ function baseSubjectIdentity({ assetId, materialName, imageUrl }: SubjectIdentit
   return { assetId, materialName, imageUrl }
 }
 
-function missingChildChannelIds(actual: SubjectIdentityItem[], expected: SubjectIdentityItem[]): boolean {
-  return actual.some(item => item.extAssetId === undefined
-    && expected.some(reference => reference.assetId === item.assetId && reference.extAssetId !== undefined))
+const MISSING_CHILD_CHANNEL = '子项缺少部分通道 ID，已按分镜、有序资产 ID、名称、官方图片 URL、模型、提示词和音频核对原任务。'
+
+function matchesOrderedSubjects(actual: SubjectIdentityItem[], expected: SubjectIdentityItem[]): boolean {
+  return actual.length === expected.length && actual.every((row, index) => {
+    const original = expected[index] as SubjectIdentityItem
+    return row.assetId === original.assetId && row.materialName === original.materialName && row.imageUrl === original.imageUrl
+      && (row.extAssetId === undefined || row.extAssetId === original.extAssetId)
+      && (row.extGroupId === undefined || row.extGroupId === original.extGroupId)
+  })
 }
 
 function childIdentity(child: Record<string, unknown>, expected: SubjectIdentityItem[]): SubjectIdentityItem[] | null {
@@ -1033,12 +1055,7 @@ export function classifyNewNativeCandidates(candidates: HydratedTask[],
     const child = candidate.children[0] as Record<string, unknown>
     const identity = childIdentity(child, expectation.expectedIdentity)
     if (identity === null) { identityLost.push(candidate); continue }
-    if (missingChildChannelIds(identity, expectation.expectedIdentity)) {
-      if (terminalOutcome(taskStatusOf(candidate.task, child)) === 'pending') pending.push(candidate)
-      else identityLost.push(candidate)
-      continue
-    }
-    if (stableJson(identity) !== stableJson(expectation.expectedIdentity)) {
+    if (!matchesOrderedSubjects(identity, expectation.expectedIdentity)) {
       // A settled task that carries a different identity is as much a conflict as
       // an unsettled one; only the unresolved case may still converge by itself.
       const status = taskStatusOf(candidate.task, child)
@@ -1051,7 +1068,8 @@ export function classifyNewNativeCandidates(candidates: HydratedTask[],
     if (model === null || prompt === null) { mismatched.push(candidate); continue }
     if (stableJson(model) === stableJson(expectation.expectedModel) && prompt === expectation.expectedPrompt
       && audioMatches(child, expectation)) {
-      exact.push({ ...candidate, children: [child] })
+      exact.push({ ...candidate, children: [child], ...(stableJson(identity) === stableJson(expectation.expectedIdentity)
+        ? {} : { warnings: [MISSING_CHILD_CHANNEL] }) })
     } else {
       mismatched.push(candidate)
     }
@@ -1061,7 +1079,7 @@ export function classifyNewNativeCandidates(candidates: HydratedTask[],
   if (exact.length === 1) {
     const matched = exact[0] as HydratedTask
     return { status: 'matched', taskId: matched.taskId, task: matched.task,
-      child: matched.children[0] as Record<string, unknown> }
+      child: matched.children[0] as Record<string, unknown>, ...(matched.warnings ? { warnings: matched.warnings } : {}) }
   }
   if (pending.length > 0) return { status: 'none' }
   if (identityLost.length > 0) {
@@ -1104,10 +1122,11 @@ export function classifyExistingNativeMatches(candidates: HydratedTask[],
       unsafe = true
       continue
     }
-    if (stableJson(identity) !== stableJson(expectation.expectedIdentity)) {
+    if (!matchesOrderedSubjects(identity, expectation.expectedIdentity)) {
       if (sameUnorderedValues(identity, expectation.expectedIdentity)
-        || (missingChildChannelIds(identity, expectation.expectedIdentity)
-          && sameUnorderedValues(identity.map(baseSubjectIdentity), expectation.expectedIdentity.map(baseSubjectIdentity)))) {
+        || sameUnorderedValues(identity.map(baseSubjectIdentity), expectation.expectedIdentity.map(baseSubjectIdentity))
+          && identity.some(row => expectation.expectedIdentity.some(original => original.extAssetId !== undefined
+            && (row.extAssetId === undefined || row.extGroupId === undefined) && matchesOrderedSubjects([row], [original])))) {
         const model = childModel(child), prompt = childPrompt(child)
         if (model !== null && stableJson(model) !== stableJson(expectation.expectedModel)) continue
         if (prompt !== null && prompt !== expectation.expectedPrompt) continue
@@ -1120,13 +1139,14 @@ export function classifyExistingNativeMatches(candidates: HydratedTask[],
     if (model === null || prompt === null) { unsafe = true; continue }
     if (stableJson(model) !== stableJson(expectation.expectedModel) || prompt !== expectation.expectedPrompt) continue
     if (!audioMatches(child, expectation)) { unsafe = true; continue }
-    matches.push({ ...candidate, children: [child] })
+    matches.push({ ...candidate, children: [child], ...(stableJson(identity) === stableJson(expectation.expectedIdentity)
+      ? {} : { warnings: [MISSING_CHILD_CHANNEL] }) })
   }
   if (matches.length > 1 || unsafe) return { status: 'reconcile_conflict' }
   if (matches.length === 1) {
     const matched = matches[0] as HydratedTask
     return { status: 'matched', taskId: matched.taskId, task: matched.task,
-      child: matched.children[0] as Record<string, unknown> }
+      child: matched.children[0] as Record<string, unknown>, ...(matched.warnings ? { warnings: matched.warnings } : {}) }
   }
   return { status: 'none' }
 }
@@ -1143,7 +1163,7 @@ export function readBackIdentity(child: Record<string, unknown>, expected: Subje
   if (identity === null) {
     return { status: 'subject_identity_lost', reason: '子项缺少 assetId/materialName/imageUrl 中的至少一项' }
   }
-  if (stableJson(identity) !== stableJson(expected)) {
+  if (!matchesOrderedSubjects(identity, expected)) {
     return { status: 'subject_identity_lost', reason: '子项身份与提交顺序或取值不一致' }
   }
   return { status: 'ok' }

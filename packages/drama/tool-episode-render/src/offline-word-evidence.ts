@@ -32,7 +32,7 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
 }
 
 /** Require an issued, unchanged offline receipt before using its words in strict evidence. */
-export type OfflineWordReceiptVerifier = (receipt: Receipt) => void
+export type OfflineWordReceiptVerifier = (receipt: Receipt) => void | Promise<void>
 
 function requestIsOffline(raw: string): boolean {
   let args: unknown

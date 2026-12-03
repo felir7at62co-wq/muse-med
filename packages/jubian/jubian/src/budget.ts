@@ -166,13 +166,13 @@ function parseAuthorization(text: string, path: string): BudgetAuthorization {
 }
 
 /** Sum one project's settled spend and in-flight reservations. */
-function summarise(records: readonly JubianLedgerRecord[], scriptId: number): {
+async function summarise(ledger: JubianLedger, records: readonly JubianLedgerRecord[], scriptId: number): Promise<{
   settled: number
   reserved: number
   unquoted: string[]
   unattributed: string[]
   units: Set<string>
-} {
+}> {
   const summary = { settled: 0, reserved: 0, unquoted: [] as string[], unattributed: [] as string[],
     units: new Set<string>() }
   for (const record of records) {
@@ -195,6 +195,7 @@ function summarise(records: readonly JubianLedgerRecord[], scriptId: number): {
     if (record.outcome === 'accepted') summary.settled += cents
     else summary.reserved += cents
   }
+  if (ledger.unpricedVideoKeys) summary.unquoted.push(...await ledger.unpricedVideoKeys(scriptId, records))
   return summary
 }
 
@@ -260,7 +261,7 @@ export async function checkBudget(input: {
       reason: `本次计费报价单位 ${input.quote.unit} 与项目授权单位 ${entry.unit} 不一致。` }
   }
   const limitCents = centsOf(entry.limit) as number
-  const summary = summarise(records, scriptId)
+  const summary = await summarise(input.ledger, records, scriptId)
   const base = { limitCents, settledCents: summary.settled, reservedCents: summary.reserved }
   if (summary.unattributed.length > 0) {
     return { status: 'refused', ...base,
@@ -357,7 +358,7 @@ export async function readProjectBudget(ledger: JubianLedger, scriptId: number):
   const fallback = ledger.defaultLimitCents?.()
   if (fallback !== undefined && (!Number.isSafeInteger(fallback) || fallback < 0)) throw new Error('Invalid default project budget')
   const limit = entry === undefined ? fallback ?? null : centsOf(entry.limit)
-  const summary = summarise(await ledger.records(), scriptId)
+  const summary = await summarise(ledger, await ledger.records(), scriptId)
   const unit = entry?.unit ?? 'CNY'
   const complete = summary.unquoted.length === 0 && summary.unattributed.length === 0
     && [...summary.units].every(currency => currency === unit)

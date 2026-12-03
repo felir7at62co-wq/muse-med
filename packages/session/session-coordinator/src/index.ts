@@ -64,6 +64,44 @@ const scheduleSource: string = 'schedule'
 /** Latest statuses that the unattended policy resolves without a human. */
 /** Issue prefix of an assignment cancelled by unattended stall recovery. */
 const STALLED_ISSUE = 'Stalled: '
+const unattendedQuestions = 'This run is unattended: nobody answers questions here or in Main, and the forwarded owner message may be a scheduled reminder. Decide from the request and your instructions; when a required decision is still missing, call coordinator_report with outcome blocked or needs-input and the question in summary. An unresolved task resumes in its available original worker or a new worker in the same directory, or is marked for attention.'
+const briefFooter = ' Before ending, call coordinator_report with this task id and revision, an honest outcome and a short summary. Use present for final files; Main forwards only native delivery receipts.\n'
+
+function videoSelectionWarning(key: string): string {
+  return `worker 暂无视频选型服务。继续免费工作，用 prepare_video 核对分镜已保存的模型及冻结预览。保留原选择 ${key}；无法核实该选择时暂挂本包付费步骤。`
+}
+
+/** Older dispatch intents may have checkpointed the generated brief before recording its warnings in the task. */
+function warningsFromDispatchBrief(task: CoordinationTask, events: readonly SessionEvent[]): string[] {
+  const attempt = latest(task)
+  const marker = `${unattendedQuestions}\n放行提醒：\n`
+  for (const event of events) {
+    const messages = event.type === 'user/message' ? [event.data] : event.type === 'agent/inbox/spliced' ? event.data.inserted : []
+    for (const message of messages) {
+      const source = message.source, body = message.content[0]
+      if (message.id !== attempt.briefId || source.kind !== 'muse-coordination' || source.form !== 'relay'
+        || source.purpose !== 'assignment' || source.sender !== task.owner || source.taskId !== task.id || source.revision !== attempt.revision
+        || message.content.length !== 1 || body?.type !== 'text' || !body.text.endsWith(briefFooter)) continue
+      const start = body.text.lastIndexOf(marker)
+      if (start < 0) continue
+      let tail = body.text.slice(start + marker.length, -briefFooter.length)
+      for (const known of attempt.warnings ?? []) {
+        if (tail === known) return []
+        if (tail.startsWith(`${known}\n`)) tail = tail.slice(known.length + 1)
+      }
+      const video = attempt.videoKey === null ? undefined : videoSelectionWarning(attempt.videoKey)
+      if (tail === video) return [video]
+      const recovered: string[] = []
+      if (video && tail.endsWith(`\n${video}`)) {
+        recovered.push(video)
+        tail = tail.slice(0, -video.length - 1)
+      }
+      if (!tail.startsWith('工作区登记或加入失败（') || !tail.endsWith('）。继续本目录的免费工作；需工作区凭据的操作等待重新登记。')) return []
+      return [tail, ...recovered]
+    }
+  }
+  return []
+}
 
 const unresolvedStatuses: ReadonlySet<AssignmentStatus> = new Set(['needs-report', 'interrupted', 'blocked', 'needs-input', 'failed'])
 
@@ -229,7 +267,10 @@ export class SessionCoordinator extends TypertRemoteService {
       (id, preset) => id !== this.entry.get('main') || preset === this.config.mainPreset,
     ), 'coordination: reserve Main Session identity')
     this.ctx.on('agent/status', ({ agent, status }) => {
-      if (status === 'idle') this.background(() => this.settleRelated(agent))
+      if (status === 'idle') this.background(async () => {
+        await this.settleRelated(agent)
+        if (this.config.unattended) await this.startNext()
+      })
     })
     this.ctx.on('session/event', (session, event) => {
       this.lastActivity.set(session.id, Date.now())
@@ -636,7 +677,7 @@ export class SessionCoordinator extends TypertRemoteService {
       if (existing !== undefined) {
         if (existing.attempt.requestHash !== requestHash) throw new Error('Dispatch key already names different work')
         const current = latest(existing.task)
-        if (current.status !== 'dispatching' || (current.createSession && !this.startsNow(existing.task))) return existing.task
+        if (current.status !== 'dispatching' || ((current.createSession || current.queuedForWorker) && !await this.startsNow(existing.task))) return existing.task
         return this.deliver(existing.task)
       }
       this.requireNotes(request)
@@ -644,15 +685,17 @@ export class SessionCoordinator extends TypertRemoteService {
       if (source === undefined) throw new Error('A human request is required before dispatch')
       const previous = request.taskId === undefined ? undefined : this.owned(main.id, request.taskId)
       if (previous !== undefined && latest(previous).revision !== request.expectedRevision) throw new Error('Task revision changed; read tasks again')
-      if (previous !== undefined && reservesWorker(latest(previous))) throw new Error('Stop or settle the current assignment before revising it')
+      if (previous !== undefined && (reservesWorker(latest(previous)) || latest(previous).status === 'dispatching')) throw new Error('Stop or settle the current assignment before revising it')
       const id = previous?.id ?? brandString<CoordinationTaskId>(`task-${randomUUID()}`)
       const folder = this.taskFolder(id)
       if (folder !== undefined && request.cwd !== undefined && !await sameDirectory(request.cwd, folder)) {
         throw new ToolArgsError(['Each task works in its own folder; omit cwd'])
       }
-      const target = request.sessionId ?? SessionId(`session-${randomUUID()}`)
-      const createSession = request.sessionId === undefined
-      const targetHeader = createSession ? undefined : await this.requireReusable(target, main.id, 'Target is busy; create a fresh Session instead')
+      const targetHeader = request.sessionId === undefined ? undefined
+        : await this.requireReusable(request.sessionId, main.id, 'Target is busy; create a fresh Session instead', this.config.unattended)
+      const archived = request.sessionId !== undefined && this.ctx.workspaceRegistry.archivedSessionIds.includes(request.sessionId)
+      const target = request.sessionId !== undefined && !archived ? request.sessionId : SessionId(`session-${randomUUID()}`)
+      const createSession = request.sessionId === undefined || archived
       if (folder !== undefined && targetHeader !== undefined
         && (targetHeader.cwd === undefined || !await sameDirectory(targetHeader.cwd, folder))) {
         throw new ToolArgsError(['Each task works in its own folder; reuse only a worker of this task, or omit session_id'])
@@ -663,7 +706,7 @@ export class SessionCoordinator extends TypertRemoteService {
         throw new Error('Existing worker directory cannot be changed by dispatch')
       }
       if (cwd === undefined) throw new Error('A worker requires an explicit working directory')
-      if ([...this.table.entries()].some(([, task]) => latest(task).sessionId === target && reservesWorker(latest(task)))) {
+      if (!this.config.unattended && this.workerReserved(target)) {
         throw new Error('Worker already has an unsettled task; create a fresh Session')
       }
       const video = (await this.ctx.sessionQuery.readSession(main.id)).events.findLast(event => event.type === 'jubian/video-selection')
@@ -677,20 +720,20 @@ export class SessionCoordinator extends TypertRemoteService {
           messageId, forwardedIds: [], briefId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
           noticeId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
           sessionId: target, createSession, cwd, sourceCwd: main.session.header.cwd ?? null, videoKey: video?.type === 'jubian/video-selection' ? video.data.selection.key : null,
+          ...(this.config.unattended && !createSession ? { queuedForWorker: true } : {}),
+          ...(archived ? { warnings: ['指定的执行会话已归档，已在该任务原目录创建替代会话。'] } : {}),
           status: 'dispatching', report: null, issue: null, notifiedStatus: null,
         }],
       }
-      const originals = await this.humanInputs(task)
-      task = revise(task, { forwardedIds: originals.map((_input, index) => index === originals.length - 1
-        ? messageId : createUserMessage({ content: [], source: { kind: 'user' } }).id) })
+      task = revise(task, { forwardedIds: await this.forwardedIdentities(task, messageId) })
       await this.save(task)
-      if (createSession && !this.startsNow(task)) {
+      if ((createSession || latest(task).queuedForWorker) && !await this.startsNow(task)) {
         this.background(() => this.startNext())
         return task
       }
       try { return await this.deliver(task) }
       catch (error) {
-        await this.save(revise(task, { status: 'interrupted', issue: String(error) }))
+        await this.save(revise(this.owned(task.owner, task.id), { status: 'interrupted', issue: String(error) }))
         throw error
       }
     })
@@ -874,6 +917,10 @@ export class SessionCoordinator extends TypertRemoteService {
       let task = this.owned(sessionId, taskId)
       const attempt = latest(task)
       if (attempt.revision !== revision) throw new Error('Task revision changed; read tasks again')
+      if (attempt.status === 'dispatching' && attempt.queuedForWorker) {
+        await this.publish(revise(task, { status: 'stopped', queuedForWorker: false }))
+        return this.owned(sessionId, taskId)
+      }
       if (!reservesWorker(attempt)) return task
       task = revise(task, { status: 'stopping', issue: null })
       await this.save(task)
@@ -1017,6 +1064,7 @@ export class SessionCoordinator extends TypertRemoteService {
       const worker = this.ctx.agents.get(latest(task).sessionId)
       if (worker !== undefined) await this.settleWorker(worker)
     }
+    if (this.config.unattended) await this.startNext()
   }
 
   private busy(sessionId: SessionId): boolean {
@@ -1039,13 +1087,13 @@ export class SessionCoordinator extends TypertRemoteService {
   }
 
   /** @param busyMessage - Caller-specific next step reported when the Session or its execution tree is busy. */
-  private async requireReusable(id: SessionId, mainId: SessionId, busyMessage: string) {
+  private async requireReusable(id: SessionId, mainId: SessionId, busyMessage: string, allowWaiting = false) {
     const snapshot = await this.ctx.sessionQuery.readSession(id)
     const selected = snapshot.events.findLast(event => event.type === 'agent-preset/selected')
     const preset = selected?.type === 'agent-preset/selected' ? selected.data.agentPreset : snapshot.session.agentPreset
     if (id === mainId || preset === this.config.mainPreset || snapshot.session.origin === 'subagent'
-      || this.ctx.workspaceRegistry.archivedSessionIds.includes(id)) throw new ToolArgsError(['Target is not an available ordinary execution Session'])
-    if (!(await this.quiescent(id))) throw new ToolArgsError([busyMessage])
+      || (!allowWaiting && this.ctx.workspaceRegistry.archivedSessionIds.includes(id))) throw new ToolArgsError(['Target is not an available ordinary execution Session'])
+    if (!allowWaiting && !(await this.quiescent(id))) throw new ToolArgsError([busyMessage])
     return snapshot.session
   }
 
@@ -1057,6 +1105,12 @@ export class SessionCoordinator extends TypertRemoteService {
   private async quiescent(id: SessionId): Promise<boolean> {
     const worker = this.ctx.agents.get(id)
     return !this.busy(id) && (worker === undefined || !(await this.descendantIds(worker)).some(child => this.liveJobs(child).length > 0))
+  }
+
+  /** Bind every original requirement to a delivery identity before it can be sent. */
+  private async forwardedIdentities(task: CoordinationTask, last: MessageId): Promise<MessageId[]> {
+    const originals = await this.humanInputs(task)
+    return originals.map((_message, index) => index === originals.length - 1 ? last : createUserMessage({ content: [], source: { kind: 'user' } }).id)
   }
 
   private async humanInputs(task: CoordinationTask): Promise<{
@@ -1203,6 +1257,13 @@ export class SessionCoordinator extends TypertRemoteService {
     try { return await this.ctx.workspaceRegistry.create(cwd) } catch { return undefined }
   }
 
+  private async attachWorkerWorkspace(worker: Agent, cwd: string): Promise<void> {
+    const registry = this.ctx.workspaceRegistry
+    const workspace = registry.list().find(candidate => candidate.path === cwd) ?? await registry.create(cwd)
+    if (workspace.sessionIds.includes(worker.id)) return
+    await workspace.attachSession(worker.id)
+  }
+
   /**
    * Register the folder of an existing worker that no Workspace owns, so it can submit paid generation.
    * @param worker - The live worker Agent.
@@ -1211,35 +1272,73 @@ export class SessionCoordinator extends TypertRemoteService {
     if (this.ctx.workspaceRegistry.list().some(candidate => candidate.sessionIds.includes(worker.id))) return
     const cwd = worker.session.header.cwd
     if (cwd === undefined) return
-    try { await (await this.workerWorkspace(cwd))?.attachSession(worker.id) } catch { /* keep the cwd-only worker */ }
+    try { await this.attachWorkerWorkspace(worker, cwd) } catch { /* keep the cwd-only worker */ }
   }
 
   private async deliver(task: CoordinationTask): Promise<CoordinationTask> {
-    const attempt = latest(task)
+    let attempt = latest(task)
+    if (attempt.queuedForWorker) {
+      const header = await this.requireReusable(attempt.sessionId, task.owner, 'Worker has become busy', true)
+      const predecessor = task.attempts.at(-2)
+      if (attempt.redispatch && predecessor?.sessionId === attempt.sessionId) {
+        const later = laterHumanInput(predecessor, (await this.ctx.sessionQuery.readSession(attempt.sessionId)).events)
+        if (later) {
+          const issue = 'The retained worker received new human input while waiting. Inspect it before continuing this task.'
+          await this.publish(revise(task, { status: 'interrupted', queuedForWorker: false,
+            changedInputSeq: later.seq, issue, attention: { reason: issue, at: Date.now() } }))
+          return this.owned(task.owner, task.id)
+        }
+      }
+      if (this.ctx.workspaceRegistry.archivedSessionIds.includes(attempt.sessionId) || header.cwd !== attempt.cwd) {
+        task = await this.save(revise(task, { sessionId: SessionId(`session-${randomUUID()}`), createSession: true, queuedForWorker: false,
+          warnings: [...attempt.warnings ?? [], '排队期间原工作区或会话状态发生变化，改在任务原目录派发。'],
+          briefId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
+          forwardedIds: await this.forwardedIdentities(task, attempt.messageId) }))
+      } else {
+        if (this.workerReserved(attempt.sessionId, task.id) || !await this.quiescent(attempt.sessionId)) return task
+        task = await this.save(revise(task, { queuedForWorker: false }))
+      }
+      attempt = latest(task)
+    }
     let worker = this.ctx.agents.get(attempt.sessionId)
     if (worker === undefined && attempt.createSession) {
       if (attempt.cwd === this.taskFolder(task.id)) await mkdir(attempt.cwd, { recursive: true })
-      const workspace = await this.workerWorkspace(attempt.cwd)
+      const workspace = this.config.unattended ? undefined : await this.workerWorkspace(attempt.cwd)
       const created = await this.ctx.sessionController.create({ sessionId: attempt.sessionId,
-        ...(workspace === undefined ? { cwd: attempt.cwd } : { workspaceId: workspace.id }), agentPreset: this.config.workerPreset })
+        ...(workspace === undefined ? { cwd: attempt.cwd } : { workspaceId: workspace.id }),
+        agentPreset: this.config.workerPreset })
       if (created.sessionId !== attempt.sessionId) throw new Error('Worker creation returned another Session')
     }
     const resolved = await this.ctx.sessionController.resolveAgent(attempt.sessionId)
     if ('error' in resolved) throw resolved.error
     worker = resolved.agent
-    await this.ensureWorkerWorkspace(worker)
+    const warnings = new Set(attempt.warnings)
+    const retainedWarningCount = warnings.size
+    if (this.config.unattended) {
+      const cwd = worker.session.header.cwd
+      if (cwd !== attempt.cwd) throw new Error('Worker project directory differs from the stored assignment')
+      try {
+        await this.attachWorkerWorkspace(worker, cwd)
+      } catch (error) {
+        warnings.add(`工作区登记或加入失败（${String(error)}）。继续本目录的免费工作；需工作区凭据的操作等待重新登记。`)
+      }
+    } else await this.ensureWorkerWorkspace(worker)
     const events = (await this.ctx.sessionQuery.readSession(worker.id)).events
     const pending = [...worker.inbox.nextTurn, ...worker.inbox.nextStep].some(message => message.id === attempt.messageId)
     const ids = new Set([attempt.briefId, ...attempt.forwardedIds])
     const received = events.some(event => (event.type === 'user/message' && ids.has(event.data.id))
       || (event.type === 'agent/inbox/spliced' && event.data.inserted.some(message => ids.has(message.id))))
-    if (received) return this.save(revise(task, { status: pending ? 'accepted' : 'interrupted',
-      issue: pending ? null : 'A durable input receipt exists; inspect the worker before explicitly continuing. Nothing was resent.' }))
+    if (received) {
+      for (const warning of warningsFromDispatchBrief(task, events)) warnings.add(warning)
+      return this.save(revise(task, { status: pending ? 'accepted' : 'interrupted', ...(warnings.size ? { warnings: [...warnings] } : {}),
+        issue: pending ? null : 'A durable input receipt exists; inspect the worker before explicitly continuing. Nothing was resent.' }))
+    }
     if (this.busy(worker.id) || (await this.descendantIds(worker)).some(child => this.liveJobs(child).length > 0)) {
       throw new Error('Worker became busy before dispatch; intent retained without sending')
     }
     const humanInputs = await this.humanInputs(task)
-    const originals = humanInputs.map((source, index): UserMessage => {
+    const continuing = attempt.redispatch !== undefined && !attempt.createSession
+    const originals = (continuing ? [] : humanInputs).map((source, index): UserMessage => {
       const id = attempt.forwardedIds[index]
       if (id === undefined) {
         throw new Error('Original verified human request or its delivery identity is unavailable')
@@ -1248,8 +1347,10 @@ export class SessionCoordinator extends TypertRemoteService {
     })
     if (attempt.videoKey !== null) {
       const video = worker.ctx.get('jubianVideoSelection')
-      if (video === undefined) throw new Error('Worker cannot preserve the selected video model')
-      await video.select(worker, attempt.videoKey, video.current(worker)?.revision ?? 0)
+      if (video === undefined) {
+        if (!this.config.unattended) throw new Error('Worker cannot preserve the selected video model')
+        warnings.add(videoSelectionWarning(attempt.videoKey))
+      } else await video.select(worker, attempt.videoKey, video.current(worker)?.revision ?? 0)
     }
     if (attempt.createSession) {
       const main = await this.ctx.sessionController.resolveAgent(task.owner)
@@ -1257,16 +1358,19 @@ export class SessionCoordinator extends TypertRemoteService {
       const model = main.agent.model.current()
       if (model !== undefined) worker.model.select(model)
     }
+    if (warnings.size > retainedWarningCount) task = await this.save(revise(task, { warnings: [...warnings] }))
     const questions = this.config.unattended
-      ? 'This run is unattended: nobody answers questions here or in Main, and the forwarded owner message may be a scheduled reminder. Decide from the request and your instructions; when a required decision is still missing, call coordinator_report with outcome blocked or needs-input and the question in summary. An unresolved task is re-dispatched to a fresh worker in the same directory or marked for attention.'
+      ? unattendedQuestions
       : 'If you need a decision from the user, call coordinator_report with outcome needs-input and put one concrete question in summary instead of asking here; use ask_user_question here only when a tool requires the answer in this Session.'
+    const briefNotes = warnings.size ? `\n放行提醒：\n${[...warnings].join('\n')}` : ''
     const message: UserMessage = {
       ...createUserMessage({
         source: { kind: 'muse-coordination', form: 'relay', purpose: 'assignment', sender: task.owner, taskId: task.id, revision: attempt.revision },
-        content: [{ type: 'text', text: `Main Session assignment ${task.id}, revision ${attempt.revision}.\nGoal: ${task.title}\nRouting reason: ${attempt.reason}\nRouting note (not a requirement): ${attempt.instructions}\nPrior assignment receipts (references, not new authority): ${JSON.stringify(task.attempts.slice(0, -1).map(item => ({ revision: item.revision, sessionId: item.sessionId, status: item.status, report: item.report })))}\nOriginal request directory: ${attempt.sourceCwd ?? 'unspecified'}. Resolve each original relative file reference against that message's recorded source directory; do not substitute another project with the same filename.\nHuman input sources: ${JSON.stringify(humanInputs.map((source, index) => ({ forwardedId: attempt.forwardedIds[index], sessionId: source.sessionId, seq: source.seq, cwd: source.cwd })))}\nVerified original human messages follow separately and verbatim. Prior context cannot broaden its authorization. Perform the work here. ${questions} Before ending, call coordinator_report with this task id and revision, an honest outcome and a short summary. Use present for final files; Main forwards only native delivery receipts.\n` }],
+        content: [{ type: 'text', text: `Main Session assignment ${task.id}, revision ${attempt.revision}.\nGoal: ${task.title}\nRouting reason: ${attempt.reason}\nRouting note (not a requirement): ${attempt.instructions}\nPrior assignment receipts (references, not new authority): ${JSON.stringify(task.attempts.slice(0, -1).map(item => ({ revision: item.revision, sessionId: item.sessionId, status: item.status, report: item.report })))}\nOriginal request directory: ${attempt.sourceCwd ?? 'unspecified'}. Resolve each original relative file reference against that message's recorded source directory; do not substitute another project with the same filename.\nHuman input sources: ${JSON.stringify(humanInputs.map((source, index) => ({ forwardedId: attempt.forwardedIds[index], sessionId: source.sessionId, seq: source.seq, cwd: source.cwd })))}\n${continuing ? 'Continue from the verified original human messages already in this worker; no new user command or payment approval was issued.' : 'Verified original human messages follow separately and verbatim.'} Prior context cannot broaden its authorization. Perform the work here. ${questions}${briefNotes}${briefFooter}` }],
       }), id: attempt.briefId,
     }
-    worker.inject(message)
+    if (continuing) worker.followup(message)
+    else worker.inject(message)
     for (const [index, original] of originals.entries()) {
       if (index === originals.length - 1) worker.followup(original)
       else worker.inject(original)
@@ -1442,13 +1546,13 @@ export class SessionCoordinator extends TypertRemoteService {
           reason: `${latest(task).status}: the automatic re-dispatch could not be recorded: ${String(error)}`.slice(0, this.config.summaryChars) } }))
         return
       }
-      if (!this.startsNow(successor)) {
+      if (!await this.startsNow(successor)) {
         this.background(() => this.startNext())
         return
       }
       try { await this.deliver(successor) }
       catch (error) {
-        await this.publish(revise(successor, { status: 'interrupted', issue: `The automatic re-dispatch could not start: ${String(error)}` }))
+        await this.publish(revise(this.owned(successor.owner, successor.id), { status: 'interrupted', issue: `The automatic re-dispatch could not start: ${String(error)}` }))
       }
     }
   }
@@ -1460,6 +1564,19 @@ export class SessionCoordinator extends TypertRemoteService {
    */
   private async recordRedispatch(task: CoordinationTask): Promise<CoordinationTask> {
     const previous = latest(task)
+    // Only reuse the task's own ordinary worker, still in the same project and
+    // without later direct human work. An unavailable worker can be replaced.
+    let reuse = false
+    if (!previous.issue?.startsWith(STALLED_ISSUE) && !this.workerReserved(previous.sessionId, task.id)
+      && previous.changedInputSeq === undefined) {
+      try {
+        const header = await this.requireReusable(previous.sessionId, task.owner, 'Worker is still active')
+        const log = await this.ctx.sessionQuery.readSession(previous.sessionId)
+        const consumed = new Set(log.events.flatMap(event => event.type === 'user/message' ? [event.data.id] : []))
+        reuse = header.cwd === previous.cwd && consumed.has(previous.messageId) && previous.forwardedIds.every(id => consumed.has(id))
+          && laterHumanInput(previous, log.events) === undefined
+      } catch { /* The original worker cannot safely receive this revision. */ }
+    }
     const revision = previous.revision + 1
     const fresh = (): MessageId => createUserMessage({ content: [], source: { kind: 'user' } }).id
     const messageId = fresh()
@@ -1468,13 +1585,13 @@ export class SessionCoordinator extends TypertRemoteService {
       requestHash: createHash('sha256').update(JSON.stringify({ kind: 'redispatch', taskId: task.id, revision })).digest('hex'),
       instructions: 'Automatic unattended re-dispatch of this task.',
       reason: `Revision ${previous.revision} ended ${previous.status} without a human to answer.`,
-      sourceSeq: previous.sourceSeq, messageId, forwardedIds: [], briefId: fresh(), noticeId: fresh(),
-      sessionId: SessionId(`session-${randomUUID()}`), createSession: true, cwd: previous.cwd, sourceCwd: previous.sourceCwd,
+      sourceSeq: previous.sourceSeq, messageId, forwardedIds: [], briefId: reuse ? messageId : fresh(), noticeId: fresh(),
+      sessionId: reuse ? previous.sessionId : SessionId(`session-${randomUUID()}`), createSession: !reuse,
+      ...(reuse ? { queuedForWorker: true, warnings: ['已核对原始用户消息，在原执行会话续跑本任务。'] } : {}), cwd: previous.cwd, sourceCwd: previous.sourceCwd,
       videoKey: previous.videoKey, status: 'dispatching', report: null, issue: null, notifiedStatus: null,
       redispatch: { after: previous.status },
     }] }
-    const originals = await this.humanInputs(next)
-    next = revise(next, { forwardedIds: originals.map((_input, index) => index === originals.length - 1 ? messageId : fresh()) })
+    if (!reuse) next = revise(next, { forwardedIds: await this.forwardedIdentities(next, messageId) })
     return this.save(next)
   }
 
@@ -1506,6 +1623,7 @@ export class SessionCoordinator extends TypertRemoteService {
           purpose: 'receipt', sender: attempt.sessionId, taskId: task.id, revision: attempt.revision },
         content: [{ type: 'text', text: JSON.stringify({ taskId: task.id, title: task.title, revision: attempt.revision, workerSessionId: attempt.sessionId, status: attempt.status, report: attempt.report, issue: attempt.issue,
           ...(attempt.attention === undefined ? {} : { attention: attempt.attention }),
+          ...(attempt.warnings === undefined ? {} : { warnings: attempt.warnings }),
           instruction: this.config.unattended
             ? 'Unattended run: nobody answers questions. Record the outcome, files or attention reason in brief text and ask nothing. The coordinator re-dispatches unresolved tasks itself and marks the rest for attention; do not dispatch, reconcile or stop this task for that. Worker completion is not human acceptance.'
             : 'Relay the verified outcome and files to the user. For needs-input, relay the summary question verbatim as plain text, not a card, and dispatch the revision after the user replies. Worker completion is not human acceptance. Route further work to execution Sessions.' }) }],
@@ -1526,12 +1644,26 @@ export class SessionCoordinator extends TypertRemoteService {
   /** Fresh-worker dispatch intents not yet delivered, oldest first. */
   private waiting(): CoordinationTask[] {
     return [...this.table.entries()].map(([, task]) => task)
-      .filter(task => latest(task).status === 'dispatching' && latest(task).createSession)
+      .filter(task => latest(task).status === 'dispatching' && (latest(task).createSession || latest(task).queuedForWorker))
       .sort((a, b) => a.createdAt - b.createdAt || Number(a.id > b.id) - Number(a.id < b.id))
   }
 
-  private startsNow(task: CoordinationTask): boolean {
-    return this.waiting()[0]?.id === task.id && this.occupied() < this.config.maxWorkers
+  private workerReserved(id: SessionId, except?: CoordinationTaskId): boolean {
+    return [...this.table.entries()].some(([key, task]) => key !== except && latest(task).sessionId === id && reservesWorker(latest(task)))
+  }
+
+  private async nextRunnable(): Promise<CoordinationTask | undefined> {
+    if (this.occupied() >= this.config.maxWorkers) return undefined
+    for (const task of this.waiting()) {
+      const attempt = latest(task)
+      if (attempt.createSession) return task
+      if (!this.workerReserved(attempt.sessionId, task.id) && await this.quiescent(attempt.sessionId)) return task
+    }
+    return undefined
+  }
+
+  private async startsNow(task: CoordinationTask): Promise<boolean> {
+    return (await this.nextRunnable())?.id === task.id
   }
 
   /**
@@ -1539,11 +1671,11 @@ export class SessionCoordinator extends TypertRemoteService {
    * the stop-then-dispatch step.
    */
   private async startNext(): Promise<void> {
-    const head = this.waiting()[0]
-    if (head === undefined || this.occupied() >= this.config.maxWorkers) return
+    const head = await this.nextRunnable()
+    if (head === undefined) return
     try { await this.deliver(head) }
     catch (error) {
-      await this.publish(revise(head, { status: 'interrupted',
+      await this.publish(revise(this.owned(head.owner, head.id), { status: 'interrupted',
         issue: `The waiting task could not start: ${String(error)}. Do not reconcile; stop this task, then dispatch it again.` }))
     }
     this.background(() => this.startNext())
@@ -1569,6 +1701,7 @@ export class SessionCoordinator extends TypertRemoteService {
 
   private async recoverTask(task: CoordinationTask): Promise<void> {
     const attempt = latest(task)
+    if (attempt.status === 'dispatching' && attempt.queuedForWorker) return
     if (attempt.status === 'dispatching' && attempt.createSession
       && !(await this.ctx.sessionQuery.listSessions(this.lifetime.signal)).some(row => row.header.id === attempt.sessionId)) return
     if (attempt.status === 'dispatching' || attempt.status === 'reconciling') {
@@ -1578,7 +1711,7 @@ export class SessionCoordinator extends TypertRemoteService {
         const worker = this.ctx.agents.get(latest(delivered).sessionId)
         if (worker !== undefined) await this.settleWorker(worker)
       }
-      catch (error) { await this.save(revise(task, { status: 'interrupted', issue: String(error) })) }
+      catch (error) { await this.save(revise(this.owned(task.owner, task.id), { status: 'interrupted', issue: String(error) })) }
     } else if (reservesWorker(attempt)) {
       const worker = this.ctx.agents.get(attempt.sessionId)
       if (worker !== undefined) await this.settleWorker(worker)
@@ -1607,15 +1740,18 @@ export class SessionCoordinator extends TypertRemoteService {
   }
 
   /**
-   * Persist a task; leaving a slot status schedules the next waiting fresh worker, and an unresolved
-   * unattended revision schedules its follow-up after the current operation.
+   * Wake waiting work when either a concurrency slot or a reserved worker becomes available.
+   * Unresolved unattended revisions schedule their own follow-up after the current operation.
    */
   private async save(task: CoordinationTask): Promise<CoordinationTask> {
     const before = this.table.get(task.id)
     await this.table.put(task.id, task)
     this.changed()
-    if (before !== undefined && slotStatuses.has(latest(before).status) && !slotStatuses.has(latest(task).status)
-      && !this.unloading() && this.waiting().length > 0) this.background(() => this.startNext())
+    if (before !== undefined && !this.unloading() && this.waiting().length > 0) {
+      const prior = latest(before), current = latest(task)
+      if ((slotStatuses.has(prior.status) && !slotStatuses.has(current.status))
+        || (reservesWorker(prior) && !reservesWorker(current))) this.background(() => this.startNext())
+    }
     if (this.awaitsFollowUp(latest(task)) && !this.unloading()) this.background(() => this.followUp(task.owner, task.id))
     return task
   }

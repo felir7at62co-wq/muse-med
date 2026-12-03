@@ -44,6 +44,7 @@ const storedSchema = schema.object({
   global: workspaceDomainState.strict().nullable(),
   workspaces: schema.record(schema.string(), workspaceRecord.strict()),
   epochs: schema.record(schema.string(), schema.record(schema.string(), schema.uuid())),
+  reviewEpochs: schema.record(schema.string(), schema.record(schema.string(), schema.uuid())).optional(),
 }).strict()
 type StoredState = schema.infer<typeof storedSchema>
 const receiptSchema = schema.object({
@@ -81,6 +82,7 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
   private failure: StorageError | undefined
   private tail: Promise<void> = Promise.resolve()
   private readonly active = new Map<string, { identity: GenerationWorkspaceIdentity; lease: GenerationWorkspaceLease }>()
+  private readonly reviews = new Map<string, { identity: GenerationWorkspaceIdentity; lease: GenerationWorkspaceLease }>()
 
   /**
    * @param config - Explicit source backend identity and successor directory.
@@ -131,6 +133,9 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
         throw new Error('workspace successor authority does not match its migration source')
       }
       validateState(state)
+      // Older stores only issued epochs for active members. Do not adopt an orphaned payment epoch as review proof.
+      state.reviewEpochs ??= Object.fromEntries(Object.entries(state.workspaces).map(([key, record]) => [key,
+        Object.fromEntries(Object.entries(state.epochs[key] ?? {}).filter(([id]) => record.sessionIds.some(member => member === id)))]))
       this.state = state
       this.writeVersion = descriptor.version
       this.assertUnitInitialization()
@@ -140,7 +145,11 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
           this.requireTable(table)
           const record = workspaceRecord.strict().parse(value)
           const epochs = Object.fromEntries(record.sessionIds.map(id => [id, current.epochs[key]?.[id] ?? randomUUID()]))
-          return { ...current, workspaces: { ...current.workspaces, [key]: record }, epochs: { ...current.epochs, [key]: epochs } }
+          const removed = new Set<string>(current.workspaces[key]?.sessionIds.filter(id => !Object.hasOwn(epochs, id)))
+          const reviewEpochs = Object.fromEntries(Object.entries(current.reviewEpochs?.[key] ?? {}).filter(([id]) => !removed.has(id)))
+          for (const [id, epoch] of Object.entries(epochs)) reviewEpochs[id] ??= epoch
+          return { ...current, workspaces: { ...current.workspaces, [key]: record }, epochs: { ...current.epochs, [key]: epochs },
+            reviewEpochs: { ...current.reviewEpochs, [key]: reviewEpochs } }
         }, generation),
         deleteRecord: (table, key) => this.remove(table, [key], generation),
         deleteRecords: (table, keys) => this.remove(table, keys, generation),
@@ -212,32 +221,46 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
     await syncDirectory(dirname(this.config.root))
   }
 
+  captureReview(sessionId: SessionId, signal: AbortSignal): Promise<GenerationWorkspaceIdentity | undefined> {
+    return this.captureIdentity(sessionId, signal, true)
+  }
   capture(sessionId: SessionId, signal: AbortSignal): Promise<GenerationWorkspaceIdentity | undefined> {
+    return this.captureIdentity(sessionId, signal, false)
+  }
+  private captureIdentity(sessionId: SessionId, signal: AbortSignal, review: boolean): Promise<GenerationWorkspaceIdentity | undefined> {
     return waitForOwner(this.enqueue(() => {
       signal.throwIfAborted()
       if (this.closing || this.unitClosing) throw new StorageError('closed', 'workspace successor is closing')
-      return Promise.resolve(identityOf(this.requireState(), sessionId))
+      return Promise.resolve(identityOf(this.requireState(), sessionId, review))
     }), signal)
   }
 
+  acquireReview(identity: GenerationWorkspaceIdentity, signal: AbortSignal): Promise<GenerationWorkspaceLease> {
+    return this.acquireIdentity(identity, signal, true)
+  }
   acquire(identity: GenerationWorkspaceIdentity, signal: AbortSignal): Promise<GenerationWorkspaceLease> {
+    return this.acquireIdentity(identity, signal, false)
+  }
+  private acquireIdentity(identity: GenerationWorkspaceIdentity, signal: AbortSignal, review: boolean): Promise<GenerationWorkspaceLease> {
     return waitForOwner(this.enqueue(() => {
       signal.throwIfAborted()
       if (this.closing || this.unitClosing) throw new StorageError('closed', 'workspace successor is closing')
-      if (this.active.has(identity.sessionId)) throw new GenerationWorkspaceBusy()
-      if (!matches(this.requireState(), identity)) throw new Error('original workspace membership changed')
+      const owners = review ? this.reviews : this.active
+      const key = review ? randomUUID() : identity.sessionId
+      if (owners.has(key)) throw new GenerationWorkspaceBusy()
+      if (!matches(this.requireState(), identity, review)) throw new Error('original workspace membership changed')
       const controller = new AbortController()
       const release = () => {
         if (controller.signal.aborted) return
         signal.removeEventListener('abort', release)
-        if (this.active.get(identity.sessionId)?.lease === lease) this.active.delete(identity.sessionId)
+        if (owners.get(key)?.lease === lease) owners.delete(key)
         controller.abort(new Error('workspace ownership lease released'))
       }
       const lease: GenerationWorkspaceLease = { signal: controller.signal, release, assertCurrent: () => {
         controller.signal.throwIfAborted()
-        if (!matches(this.requireState(), identity)) { release(); throw new Error('original workspace membership changed') }
+        if (!matches(this.requireState(), identity, review)) { release(); throw new Error('original workspace membership changed') }
       } }
-      this.active.set(identity.sessionId, { identity, lease })
+      owners.set(key, { identity, lease })
       signal.addEventListener('abort', release, { once: true })
       return Promise.resolve(lease)
     }), signal)
@@ -260,7 +283,8 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
       const removed = new Set(keys)
       const workspaces = Object.fromEntries(Object.entries(current.workspaces).filter(([key]) => !removed.has(key)))
       const epochs = Object.fromEntries(Object.entries(current.epochs).filter(([key]) => !removed.has(key)))
-      return { ...current, workspaces, epochs }
+      const reviewEpochs = Object.fromEntries(Object.entries(current.reviewEpochs ?? {}).filter(([key]) => !removed.has(key)))
+      return { ...current, workspaces, epochs, reviewEpochs }
     }, generation)
   }
   private mutate(nextState: (current: StoredState) => StoredState, generation: number): Promise<void> {
@@ -270,6 +294,7 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
       // User mutations retain their normal behavior. Revoke affected automatic
       // work before committing an ownership change, including forced archival.
       for (const { identity, lease } of this.active.values()) if (!matches(next, identity)) lease.release()
+      for (const { identity, lease } of this.reviews.values()) if (!matches(next, identity, true)) lease.release()
       try { await durableReplace(join(this.config.root, 'state.json'), encode(next)) }
       catch (error) {
         if (error instanceof StorageError && error.code === 'unknown-state') this.failure = error
@@ -304,6 +329,7 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
   private async disposeUnit(): Promise<void> {
     this.unitClosing = true
     for (const { lease } of this.active.values()) lease.release()
+    for (const { lease } of this.reviews.values()) lease.release()
     await this.opening?.catch(() => undefined)
     await this.tail
     await this.owner?.release()
@@ -323,20 +349,20 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
   }
 }
 
-function identityOf(state: StoredState, sessionId: SessionId): GenerationWorkspaceIdentity | undefined {
-  if (state.global === null || state.global.archivedSessionIds.includes(sessionId)) return undefined
+function identityOf(state: StoredState, sessionId: SessionId, review = false): GenerationWorkspaceIdentity | undefined {
+  if (state.global === null || (!review && state.global.archivedSessionIds.includes(sessionId))) return undefined
   const global = state.global
-  const owners = Object.entries(state.workspaces).filter(([id, record]) =>
-    global.workspaceIds.some(value => value === id) && record.sessionIds.includes(sessionId))
+  const owners = Object.entries(state.workspaces).filter(([id, record]) => global.workspaceIds.some(value => value === id)
+    && (record.sessionIds.includes(sessionId) || (review && state.reviewEpochs?.[id]?.[sessionId] !== undefined)))
   if (owners.length !== 1 || owners[0] === undefined) return undefined
   const [workspaceId, record] = owners[0]
-  const epoch = state.epochs[workspaceId]?.[sessionId]
+  const epoch = (review ? state.reviewEpochs ?? state.epochs : state.epochs)[workspaceId]?.[sessionId]
   if (epoch === undefined) return undefined
   return generationWorkspaceIdentitySchema.parse({ version: 1, authorityId: state.authorityId, workspaceId,
     workspaceCreatedAt: record.createdAt, workspacePath: record.path, membershipEpoch: epoch, sessionId })
 }
-function matches(state: StoredState, identity: GenerationWorkspaceIdentity): boolean {
-  const current = identityOf(state, identity.sessionId)
+function matches(state: StoredState, identity: GenerationWorkspaceIdentity, review = false): boolean {
+  const current = identityOf(state, identity.sessionId, review)
   return current !== undefined && current.authorityId === identity.authorityId
     && current.workspaceId === identity.workspaceId && current.workspaceCreatedAt === identity.workspaceCreatedAt
     && current.workspacePath === identity.workspacePath && current.membershipEpoch === identity.membershipEpoch

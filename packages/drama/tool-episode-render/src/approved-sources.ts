@@ -10,6 +10,19 @@ import { localClipRepairBindingSchema, type LocalClipRepairBinding } from './loc
 import { approvedDialoguePatchSchema, isLocalDialoguePatchOutput, verifySourceQa, type LocalDialoguePatchSourceBinding,
   type SourceProcessingEvidence, type SourceQaStagedAccess, type SourceQaVerifier, type SourceQaVerification } from './source-qa.ts'
 
+/** Missing editorial coverage on this episode. A preview may remain pending, while formal staging still requires full coverage. */
+export class PendingEpisodeSourceReview extends Error {}
+
+/**
+ * Find a pending source review even after a staging operation adds repair context.
+ * @param value - Failure reported by the source or staging operation.
+ * @returns The pending review if the failure or its immediate cause carries one.
+ */
+export function pendingEpisodeSourceReview(value: unknown): PendingEpisodeSourceReview | undefined {
+  if (value instanceof PendingEpisodeSourceReview) return value
+  return value instanceof Error && value.cause instanceof PendingEpisodeSourceReview ? value.cause : undefined
+}
+
 interface ReviewedShot {
   readonly shot: number
   readonly videoSha256: string
@@ -104,7 +117,7 @@ async function verifyDialoguePatchFiles(paths: EpisodePaths, review: Record<stri
   const declaration = approvedDialoguePatchSchema.safeParse(review.local_dialogue_patch)
   const project = paths.project
   const task = tasks[Number(row.package) - 1]
-  if (!declaration.success || staged !== undefined || !positiveId(plan?.script_id) || !positiveId(plan.episode_id)
+  if (!declaration.success || !positiveId(plan?.script_id) || !positiveId(plan.episode_id)
     || !record(task) || task.index !== row.package || !positiveId(task.storyboard_id) || review.storyboard_id !== task.storyboard_id
     || review.subtitle_cleanup !== 'not_required' || review.original_download_receipt_path !== undefined
     || review.subtitle_erasure !== undefined || review.video_upscale !== undefined || review.source_clock_conform !== undefined
@@ -112,20 +125,20 @@ async function verifyDialoguePatchFiles(paths: EpisodePaths, review: Record<stri
     || hasSeparateAudio(project, row) || review.audio_sha256 !== videoSha256 || audioSha256 !== videoSha256) {
     throw localPatchPending(label)
   }
-  const projectRoot = await realpath(project)
-  const selected = await evidenceFile(project, row.video, label)
+  const projectRoot = staged?.project ?? await realpath(project)
+  const selected = await evidenceFile(project, row.video, label, staged)
   if (resolve(project, row.video) !== selected || !isLocalDialoguePatchOutput(projectRoot, selected)) throw localPatchPending(label)
-  const config = await evidenceFile(project, 'project_config.json', label)
-  const configBytes = await readFile(config)
+  const config = await evidenceFile(project, 'project_config.json', label, staged)
+  const configBytes = staged === undefined ? await readFile(config) : await staged.read(config)
   if (document(configBytes, config).jubian_script_id !== plan.script_id) throw localPatchPending(label)
   capture(config, digest(configBytes))
 
   const original = async ({ source_path, source_sha256, download_receipt_path, ...identity }: typeof declaration.data.target) => {
-    const path = await evidenceFile(project, source_path, label)
-    const sha256 = await fileSha256(path)
+    const path = await evidenceFile(project, source_path, label, staged)
+    const sha256 = staged === undefined ? await fileSha256(path) : await staged.hash(path)
     if (resolve(project, source_path) !== path || sha256 !== source_sha256) throw localPatchPending(label)
     capture(path, sha256)
-    const transport = await verifyDownload(project, download_receipt_path, path, sha256, label, capture)
+    const transport = await verifyDownload(project, download_receipt_path, path, sha256, label, capture, undefined, staged)
     return { ...identity, path, sha256, ...transport }
   }
   const { target: targetSource, donor: donorSource, recheck_evidence_id: recheckEvidenceId } = declaration.data
@@ -330,9 +343,17 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
     packageSha256 = digest(bytes)
     const selected = new Set(rows.map(row => row.package))
     if (rows.some(row => row.package === undefined || row.package > packageCount)
-      || approvedPackages.some(pack => pack < 1 || pack > packageCount || !selected.has(pack))
-      || (delivering && selected.size !== packageCount)) {
+      || approvedPackages.some(pack => pack < 1 || pack > packageCount)) {
       throw new Error(`EP${paths.episode} 选源没有覆盖本集编译分包和已审核包，须显式核对包号。`)
+    }
+    if (approvedPackages.some(pack => !selected.has(pack)) || (delivering && selected.size !== packageCount)) {
+      const missing = Array.from({ length: packageCount }, (_, index) => index + 1).filter(pack => !selected.has(pack))
+      const message = `EP${paths.episode} 选源没有覆盖本集编译分包和已审核包，待核 P${missing.join('、P')}。`
+      const approved = new Set<number | undefined>(approvedPackages)
+      if (rows.some(row => hasSeparateAudio(paths.project, row) && !approved.has(row.package))) {
+        throw new Error(message + ' 独立原声音频缺少已审核的来源。')
+      }
+      throw new PendingEpisodeSourceReview(message)
     }
   }
 
@@ -350,6 +371,10 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
     }
     if (approved?.row.status !== 'approved') {
       if (delivering && (requireContent || separate || reviews.size > 0)) {
+        const status = approved?.row.status
+        if (!separate && (approved === undefined || status === 'pending' || status === 'unverified')) {
+          throw new PendingEpisodeSourceReview(`${label} 缺少本集选源审核，记录为待人工复核。`)
+        }
         throw new Error(`${label} 缺少本集选源审核，独立原声音频须有明确来源后才能归档。`)
       }
       continue
@@ -392,6 +417,10 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
         ? () => verifyLocalClipFiles(paths, review, row, videoSha256, audioSha256, label, capture, staged) : undefined
       const processing = await verifyContentEvidence(paths.project, review, row, videoSha256, audioSha256, label,
         plan?.script_id, capture, staged, verifyPatch, verifyClip)
+      if (review.source_qa === undefined && review.subtitle_cleanup === 'not_required' && !separate && !patchDeclared
+        && !review.local_clip_repair && !review.video_upscale && !review.source_clock_conform) {
+        throw new PendingEpisodeSourceReview(`${label} 原片无需去字幕，未提供 source_qa，待补此片段的观察记录后再交付。`)
+      }
       sourceQa = await verifySourceQa({ project: paths.project, review, videoPath: row.video, videoSha256,
         originalPath: row.audio, originalSha256: audioSha256 ?? videoSha256,
         ...(sourceQaVerifier === undefined ? {} : { verifier: sourceQaVerifier }), ...(staged === undefined ? {} : { staged }),

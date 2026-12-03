@@ -101,7 +101,8 @@ const PEER_REQUIRED_HOST_EXPORTS = {
     'assetCoversEpisode', 'buildSubjectSelection', 'buildSubtitleEraseRequest', 'buildVideoUpscaleRequest', 'childrenOf',
     'classifyExistingNativeMatches', 'classifyNewNativeCandidates', 'defaultSubtitleBox', 'downloadMedia', 'encodeVoiceSlot', 'extractAppScriptUrl',
     'extractTosUploadConfig', 'findFolder', 'findFolderById', 'imageCandidates', 'isExplicitUnusedSubject', 'isRelatedTaskCandidate',
-    'matchesNativeEpisode', 'nativeEpisodeScope', 'nativeResultUrls', 'needsUpscale', 'normalizedPrompt', 'readAssetList', 'readAssetPage',
+    'matchesNativeEpisode', 'nativeEpisodeScope', 'nativeModelSignature', 'nativeResultUrls', 'needsUpscale', 'normalizedPrompt',
+    'readAssetList', 'readAssetPage',
     'readBindableManuscripts', 'readCreatedProjectId', 'readEpisodes', 'readFolderTree', 'readGeneratedImage', 'readImageDisplayPrice',
     'readImageGeneration', 'readManuscriptDetail', 'readManuscriptFile', 'readManuscriptProjectCheck', 'readManuscriptTagOptions',
     'readMaterialList', 'readModels', 'readProjectDetail', 'readProjectShareDepartments', 'readProjectSharePage', 'readProjectShareUsers',
@@ -113,7 +114,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
     'stableJson', 'stableSha256', 'storyboardMaterials', 'subjectIdentitySignature', 'submissionSemantics',
     'taskIdOf', 'taskSemanticFields', 'taskStatusOf',
     'terminalOutcome', 'trustedSubjectId', 'validateAudioMaterial', 'validateImageRequestInput', 'validateNativeVideoPreview',
-    'verifySubjectSelection', 'wireText', 'withGenerationDisabled',
+    'validateVideoDuration', 'verifySubjectSelection', 'wireText', 'withGenerationDisabled',
     'MEDIAKIT_UPSCALE_MODEL', 'SUBTITLE_ERASE_MODELS',
   ],
   // The error base is re-exported from dsh-error; both paths must share its constructor.

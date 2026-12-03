@@ -528,12 +528,14 @@ function episodeConflict(taskId: string, storyboardId: number, actual: NativeEpi
  * @param storyboardId - Storyboard id.
  * @param episode - Frozen episode ID and number; only explicit differences exclude tasks before the cap.
  * @param signal - Optional cancellation of reconciliation reads.
+ * @param warnings - Notices from reconciling historical episode fields.
  * @returns One hydrated entry per provably related task, each with its storyboard-matching children.
  */
 async function hydrateRelated(client: JubianClient, records: Record<string, unknown>[],
-  scriptId: number, storyboardId: number, episode: NativeEpisodeScope, signal?: AbortSignal): Promise<HydratedTask[]> {
+  scriptId: number, storyboardId: number, episode: NativeEpisodeScope, signal?: AbortSignal,
+  warnings = new Set<string>()): Promise<HydratedTask[]> {
   const related = records.filter(record => isRelatedTaskCandidate(record, scriptId, storyboardId)).flatMap((record) => {
-    const scope = nativeEpisodeScope(record), conflict = conflictingEpisode(scope, episode)
+    const scope = nativeEpisodeScope(record, warnings), conflict = conflictingEpisode(scope, episode)
     return statesStoryboard(record, storyboardId) || conflict || matchesNativeEpisode({ ...scope }, episode)
       ? [{ record, scope, conflict }] : []
   })
@@ -551,7 +553,7 @@ async function hydrateRelated(client: JubianClient, records: Record<string, unkn
       }
       continue
     }
-    for (const actual of [scope, nativeEpisodeScope(task)]) {
+    for (const actual of [scope, nativeEpisodeScope(task, warnings)]) {
       if (conflictingEpisode(actual, episode) || !matchesNativeEpisode({ ...actual }, episode)) {
         episodeConflict(taskId, storyboardId, actual, episode, 'same_storyboard')
       }
@@ -592,7 +594,7 @@ interface VideoClaimReport extends Record<string, unknown> {
 function claimReport(claim: NativeClaim): VideoClaimReport {
   if (claim.status === 'matched') {
     const urls = nativeResultUrls([claim.task, claim.child])
-    return { status: 'submitted', task_id: claim.taskId, task_status: taskStatusOf(claim.task, claim.child) || null,
+    return { status: 'submitted', task_id: claim.taskId, ...(claim.warnings ? { warnings: claim.warnings } : {}), task_status: taskStatusOf(claim.task, claim.child) || null,
       result_urls: urls,
       next: '任务已由这一次 storyboard PUT 创建，子项身份完整。生成是异步的，不要在这里等待——'
         + '稍后用 jubian_video subtasks 回读该任务（可带 delivery_resolution）。' }
@@ -669,32 +671,40 @@ function stateRecord(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** A directory link must not hide the hold from either project that owns the preview. */
-async function assertNoEpisodePaidHold(previewPath: string, preview: NativeVideoPreview): Promise<void> {
+async function assertNoEpisodePaidHold(previewPath: string, preview: NativeVideoPreview, warnings?: Set<string>): Promise<void> {
   const requestedRoot = projectRootOfPreview(previewPath)
-  await assertProjectNoEpisodePaidHold(requestedRoot, preview)
+  await assertProjectNoEpisodePaidHold(requestedRoot, preview, warnings)
   const physicalRoot = projectRootOfPreview(await realpath(previewPath))
   if (physicalRoot !== requestedRoot) {
     await validateProjectBinding(physicalRoot, preview.scriptId)
-    await assertProjectNoEpisodePaidHold(physicalRoot, preview)
+    await assertProjectNoEpisodePaidHold(physicalRoot, preview, warnings)
   }
 }
 
-async function assertProjectNoEpisodePaidHold(projectRoot: string, preview: NativeVideoPreview): Promise<void> {
-  const unreadable = () => new JubianError('CONTRACT_CHANGED', 'EPISODE_STATE_UNREADABLE：无法核对本项目的 pipeline_state.json。请先恢复状态文件，再提交新付费视频。')
-  let text: string
-  try {
-    text = await readFile(join(projectRoot, 'pipeline_state.json'), 'utf8')
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return
-    throw unreadable()
+async function readEpisodeState(projectRoot: string, allowMissing: boolean): Promise<Record<string, unknown>> {
+  let raw: string
+  try { raw = await readFile(join(projectRoot, 'pipeline_state.json'), 'utf8') }
+  catch (error) {
+    if (allowMissing && (error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw error
   }
-  let state: Record<string, unknown> | undefined
-  try { state = stateRecord(JSON.parse(text.replace(/^\uFEFF/u, ''))) }
-  catch { throw unreadable() }
-  if (!state) throw unreadable()
-  if (state.episodes === undefined) return
+  const state = stateRecord(JSON.parse(raw.replace(/^\uFEFF/u, '')))
+  if (!state || (state.episodes !== undefined && !stateRecord(state.episodes))) throw new Error('Invalid episode state')
+  return state
+}
+
+async function assertProjectNoEpisodePaidHold(projectRoot: string, preview: NativeVideoPreview, warnings?: Set<string>): Promise<void> {
+  let state: Record<string, unknown>
+  try { state = await readEpisodeState(projectRoot, true) }
+  catch {
+    warnings?.add('项目状态首次读取失败，正在重新读取；已有任务仍可使用原键查询。')
+    await new Promise<void>((resolve) => { setTimeout(resolve, 100) })
+    try { state = await readEpisodeState(projectRoot, false) } catch {
+      throw new JubianError('CONTRACT_CHANGED', 'EPISODE_STATE_UNREADABLE：无法核对本项目的 pipeline_state.json。请先恢复状态文件，再提交新付费视频。')
+    }
+  }
   const episodes = stateRecord(state.episodes)
-  if (!episodes) throw unreadable()
+  if (!episodes) return
   const { episodeCount, episodeId } = nativeEpisodeScope(preview.payload)
   for (const [number, candidate] of Object.entries(episodes)) {
     const countMatches = episodeCount != null && Number(number) === episodeCount
@@ -1070,7 +1080,7 @@ Record<string, unknown>[] {
         // Read exactly the way the classifier reads it, so a null here is the same
         // "unreadable" that made this candidate related in the first place.
         storyboard_id_read: wireText(semantic.storyboardId),
-        episode_id: nativeEpisodeScope(candidate.task).episodeId,
+        episode_id: nativeEpisodeScope(candidate.task, new Set()).episodeId,
         children: candidate.children.length,
       }
     })
@@ -1122,11 +1132,11 @@ function assertRecordedVideo(recorded: JubianLedgerRecord, preview: NativeVideoP
 }
 
 async function reconcileNativePreview(client: JubianClient, recorded: JubianLedgerRecord,
-  preview: NativeVideoPreview, previewPath: string, signal?: AbortSignal): Promise<RecordedVideoReconciliation> {
+  preview: NativeVideoPreview, previewPath: string, signal?: AbortSignal, warnings?: Set<string>): Promise<RecordedVideoReconciliation> {
   assertRecordedVideo(recorded, preview)
   const records = await listAllVideoTasks(client, preview.scriptId, { signal })
   const hydrated = await hydrateRelated(client, records, preview.scriptId, preview.storyboardId,
-    nativeEpisodeScope(preview.payload), signal)
+    nativeEpisodeScope(preview.payload), signal, warnings)
   const claim = recorded.before_task_ids === undefined
     ? classifyExistingNativeMatches(hydrated, expectationOf(preview, []))
     : classifyNewNativeCandidates(hydrated, expectationOf(preview, recorded.before_task_ids))
@@ -1158,6 +1168,24 @@ Promise<RecordedVideoReconciliation | undefined> {
 }
 
 /**
+ * Recover provider candidates when an independent send checkpoint survives loss of the paid ledger.
+ * @param client - Provider client used only for reads.
+ * @param item - Original key and frozen preview.
+ * @param signal - Cancellation for provider reads.
+ * @returns Read-only evidence. Missing before-task IDs cannot establish a unique original charge.
+ */
+export async function reconcileFencedVideo(client: JubianClient, item: Pick<VideoBatchItem, 'preview_path' | 'idempotency_key'>,
+  signal: AbortSignal): Promise<Record<string, unknown>> {
+  const { preview, preview_path } = await batchPreview(item)
+  const tasks = await listAllVideoTasks(client, preview.scriptId, { signal })
+  const rows = await hydrateRelated(client, tasks, preview.scriptId, preview.storyboardId, nativeEpisodeScope(preview.payload), signal)
+  return { replayed: true, status: 'reconcile_required', outcome: 'unknown', put_sent: false, task_id: null,
+    idempotency_key: item.idempotency_key, storyboard_id: preview.storyboardId, preview_path,
+    candidates: conflictEvidence(rows, expectationOf(preview, [])),
+    next: '原键保有独立发送记录，付费账本缺失。保留该键只读查询，候选记录须核实归属。' }
+}
+
+/**
  * Reconcile a frozen native-video preview and submit at most one charged storyboard PUT for its key.
  * @param client - Authenticated transport for live reads and the optional submission.
  * @param ledger - Write ledger used to reserve the charge and prevent a repeated PUT.
@@ -1166,6 +1194,7 @@ Promise<RecordedVideoReconciliation | undefined> {
  * @param reconcileOnly - When true, a missing intent refuses before any live rebuild or paid request.
  * @param signal - Optional cancellation of read-only reconciliation.
  * @param beforeSend - Host watch fence persisted before the paid transport begins.
+ * @param warnings - Notices from reconciling historical provider data.
  * @returns Submission or reconciliation evidence, including unresolved outcomes without automatic resubmission.
  */
 export async function submitVideoMethod(client: JubianClient, ledger: JubianLedger, args: CostEstimate & {
@@ -1174,7 +1203,8 @@ export async function submitVideoMethod(client: JubianClient, ledger: JubianLedg
   storyboard_id?: number | undefined
   idempotency_key?: string | undefined
 }, assertModel?: (model: Record<string, unknown>) => void,
-reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>): Promise<Record<string, unknown>> {
+reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>,
+warnings?: Set<string>): Promise<Record<string, unknown>> {
   const key = need(args.idempotency_key)
   if (!key.trim()) throw new JubianError('CONTRACT_CHANGED')
   signal?.throwIfAborted()
@@ -1191,11 +1221,11 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   // already caused a PUT may only ever be reconciled, and reconciliation must
   // still work after the operator has moved the storyboard on.
   const recorded = await ledger.find(key)
-  if (recorded !== undefined) return reconcileNativePreview(client, recorded, preview, previewPath, signal)
+  if (recorded !== undefined) return reconcileNativePreview(client, recorded, preview, previewPath, signal, warnings)
 
   if (reconcileOnly) throw new JubianError('CONTRACT_CHANGED', 'No recorded video submission for this key')
   client.assertHistoryWritable()
-  await assertNoEpisodePaidHold(previewPath, preview)
+  await assertNoEpisodePaidHold(previewPath, preview, warnings)
   const previewEntry = await lstat(previewPath)
   if (!previewEntry.isFile() || previewEntry.isSymbolicLink()) throw new JubianError('CONTRACT_CHANGED')
   const canonicalPreview = await realpath(previewPath)
@@ -1207,7 +1237,7 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
 
   const preflightRecords = await listAllVideoTasks(client, preview.scriptId, { signal })
   const preflight = await hydrateRelated(client, preflightRecords, preview.scriptId,
-    preview.storyboardId, nativeEpisodeScope(preview.payload), signal)
+    preview.storyboardId, nativeEpisodeScope(preview.payload), signal, warnings)
   const expectation = expectationOf(preview, [])
   const existing = classifyExistingNativeMatches(preflight, expectation)
   if (existing.status === 'reconcile_conflict') {
@@ -1220,6 +1250,7 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   }
   if (existing.status === 'matched') {
     return { replayed: false, outcome: 'unknown', status: 'already_submitted', task_id: existing.taskId,
+      ...(existing.warnings ? { warnings: existing.warnings } : {}),
       preview_path: previewPath,
       next: '提交前对账发现这次提交在远端已经存在完全一致的任务：没有发送 PUT。'
         + '后续用 jubian_video subtasks 回读该任务即可。' }
@@ -1280,7 +1311,7 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
           .filter((value): value is string => value !== null)
           .filter(id => !beforeAllTaskIds.has(id))
         const hydrated = await hydrateRelated(client, afterRecords, preview.scriptId,
-          preview.storyboardId, nativeEpisodeScope(preview.payload), signal)
+          preview.storyboardId, nativeEpisodeScope(preview.payload), signal, warnings)
         state.claim = classifyNewNativeCandidates(hydrated, expectationOf(preview, beforeTaskIds))
       } catch {
         state.reconciliationFailed = true
@@ -1289,7 +1320,7 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
     }, () => estimatedCostReservation(args), { scriptId: preview.scriptId,
       videoRecovery: { beforeTaskIds, videoPreviewPath: canonicalPreview },
       async beforeReserve() {
-        await assertNoEpisodePaidHold(previewPath, preview)
+        await assertNoEpisodePaidHold(previewPath, preview, warnings)
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
       } })
   if (result.replayed) {
@@ -1331,17 +1362,18 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
  * @param projectDir - Authorized project directory.
  * @param key - Original submission key; never generated by recovery.
  * @param signal - Read cancellation; omitted for a caller without a lifetime.
+ * @param warnings - Notices when independent provider metadata resolves incomplete historical records.
  * @returns Original-key evidence, or undefined when metadata cannot establish ownership.
  */
 export async function recoverVideoSubmission(client: JubianClient, ledger: JubianLedger,
-  projectDir: string, key: string, signal?: AbortSignal): Promise<Record<string, unknown> | undefined> {
+  projectDir: string, key: string, signal?: AbortSignal, warnings?: Set<string>): Promise<Record<string, unknown> | undefined> {
   signal?.throwIfAborted()
   const record = await ledger.find(requireKey(key))
   if (record === undefined) return undefined
   const project = await recoveryProject(resolve(projectDir), signal)
   const preview = await recordedVideoPreview(record, project, signal)
   if (preview === undefined) return undefined
-  return submitVideoMethod(client, ledger, { preview_path: preview, idempotency_key: key }, undefined, true, signal)
+  return submitVideoMethod(client, ledger, { preview_path: preview, idempotency_key: key }, undefined, true, signal, undefined, warnings)
 }
 
 /** One independently keyed preview within an approved video batch. */
@@ -1391,22 +1423,23 @@ async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
  * Recorded requests retain their existing read-only reconciliation path.
  * @param ledger - Current project's write ledger.
  * @param packs - Preview file paths and original idempotency keys from the tool call.
+ * @param warnings - Notices for retried project-state reads.
  * @returns Once every fresh pack is clear of an operator hold.
  */
 export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,
-  packs: readonly { previewPath: string; key: string }[]): Promise<void> {
+  packs: readonly { previewPath: string; key: string }[], warnings?: Set<string>): Promise<void> {
   await Promise.all(packs.map(async ({ previewPath, key }) => {
     if (await ledger.find(key) !== undefined) return
     const item = await batchPreview({ preview_path: previewPath, idempotency_key: key })
-    await assertNoEpisodePaidHold(item.preview_path, item.preview)
+    await assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)
   }))
 }
 
-async function batchReadback(client: JubianClient, item: FrozenBatchItem): Promise<NativeClaim | null> {
+async function batchReadback(client: JubianClient, item: FrozenBatchItem, warnings?: Set<string>): Promise<NativeClaim | null> {
   try {
     const records = await listAllVideoTasks(client, item.preview.scriptId)
     const hydrated = await hydrateRelated(client, records, item.preview.scriptId,
-      item.preview.storyboardId, nativeEpisodeScope(item.preview.payload))
+      item.preview.storyboardId, nativeEpisodeScope(item.preview.payload), undefined, warnings)
     return classifyNewNativeCandidates(hydrated, expectationOf(item.preview, item.beforeTaskIds))
   } catch (error) {
     // An accepted write still needs reconciliation when a transient read fails.
@@ -1467,8 +1500,11 @@ interface VideoBatchReport {
   results: Record<string, unknown>[]
 }
 
-/** A provider parent task shared across storyboards is not a distinct receipt for either pack. */
-function videoBatchReport(claims: Record<string, unknown>[]): VideoBatchReport {
+/** Count independently verified packages and retain ambiguous parent IDs for readback.
+ * @param claims - Provider claims in the caller's original package order.
+ * @returns Per-package receipts with shared parent IDs marked for reconciliation.
+ */
+export function videoBatchReport(claims: Record<string, unknown>[]): VideoBatchReport {
   const taskCounts = new Map<string, number>()
   for (const claim of claims) {
     const taskId = claim.task_id
@@ -1485,22 +1521,9 @@ function videoBatchReport(claims: Record<string, unknown>[]): VideoBatchReport {
   return { total: results.length, submitted, reconcile_required: results.length - submitted, results }
 }
 
-async function frozenBatch(raw: VideoBatchItem[]): Promise<FrozenBatchItem[]> {
-  const items = await Promise.all(raw.map(batchPreview))
-  const keys = items.map(item => item.idempotency_key)
-  const boards = items.map(item => item.preview.storyboardId)
-  const first = items[0] as FrozenBatchItem
-  const root = projectRootOfPreview(first.preview_path)
-  if (new Set(keys).size !== items.length || new Set(boards).size !== items.length
-    || items.some(item => item.preview.scriptId !== first.preview.scriptId
-      || projectRootOfPreview(item.preview_path) !== root)) {
-    throw new JubianError('INVALID_ARGUMENT', 'video batch needs distinct keys and storyboards in one project')
-  }
-  return items
-}
-
 async function reconcileFrozenBatch(client: JubianClient, ledger: JubianLedger, items: FrozenBatchItem[],
-  recorded: (JubianLedgerRecord | undefined)[], options: VideoBatchOptions, signal?: AbortSignal): Promise<VideoBatchReport> {
+  recorded: (JubianLedgerRecord | undefined)[], options: VideoBatchOptions, signal?: AbortSignal,
+  warnings?: Set<string>): Promise<VideoBatchReport> {
   const limitedRead = readLimiter(options.concurrency)
   recorded.forEach((entry, index) => {
     if (entry === undefined) return
@@ -1522,7 +1545,7 @@ async function reconcileFrozenBatch(client: JubianClient, ledger: JubianLedger, 
     if (entry === undefined) return { ...identity, idempotency_key: item.idempotency_key,
       status: 'reconcile_required', task_id: null, put_sent: false, recorded: false,
       next: '本批次只做对账，此包尚未读到原 key 的预约。本次未发送 PUT，继续免费工作；确需生成时按原预览和原 key 单独提交。' }
-    const result = await reconcileNativePreview(client, entry, item.preview, item.preview_path, signal)
+    const result = await reconcileNativePreview(client, entry, item.preview, item.preview_path, signal, warnings)
     return result.status === 'submitted' ? { ...result, ...identity } : { ...result, ...identity,
       status: 'reconcile_required', next: '批量提交已有原 key 记录，但当前回读不能完整确认归属；只读核对，不要重发 PUT。' }
   })))
@@ -1537,16 +1560,41 @@ async function reconcileFrozenBatch(client: JubianClient, ledger: JubianLedger, 
  * @param raw - Requested preview and key pairs.
  * @param options - Deployment limits shared with the paid submission path.
  * @param signal - Cancellation of the caller's provider reads.
+ * @param warnings - Non-blocking observations to include in the original task's readback.
  * @returns Per-pack readbacks for a mixed batch, otherwise ordinary dispatch continues.
  */
 export async function reconcileMixedVideoBatch(client: JubianClient, ledger: JubianLedger,
-  raw: VideoBatchItem[] | undefined, options: VideoBatchOptions, signal?: AbortSignal): Promise<VideoBatchReport | undefined> {
+  raw: VideoBatchItem[] | undefined, options: VideoBatchOptions, signal?: AbortSignal,
+  warnings?: Set<string>): Promise<VideoBatchReport | undefined> {
   if (!raw?.length || raw.length > options.maxItems) return undefined
   const recorded = await Promise.all(raw.map(item => ledger.find(requireKey(item.idempotency_key))))
   if (recorded.every(entry => entry === undefined) || recorded.every(entry => entry !== undefined)) return undefined
   // The Host has a separate per-key recovery path when the primary payment journal has disappeared.
   if (recorded.some(entry => entry?.retained_video_reservation)) return undefined
-  return reconcileFrozenBatch(client, ledger, await frozenBatch(raw), recorded, options, signal)
+  return reconcileFrozenBatch(client, ledger, await readVideoBatchPreviews(raw, options.maxItems), recorded, options, signal, warnings)
+}
+
+/**
+ * Verify the original batch shape and project before dispatching any independent subset.
+ * @param raw - Caller-approved list of frozen previews.
+ * @param maxItems - Deployment limit on total items.
+ * @returns Validated frozen previews in input order.
+ */
+export async function readVideoBatchPreviews(raw: VideoBatchItem[] | undefined, maxItems: number): Promise<FrozenBatchItem[]> {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > maxItems) {
+    throw new JubianError('INVALID_ARGUMENT', 'video batch items must fit the configured item limit')
+  }
+  const items = await Promise.all(raw.map(batchPreview))
+  const keys = items.map(item => item.idempotency_key)
+  const boards = items.map(item => item.preview.storyboardId)
+  const first = items[0] as FrozenBatchItem
+  const root = projectRootOfPreview(first.preview_path)
+  if (new Set(keys).size !== items.length || new Set(boards).size !== items.length
+    || items.some(item => item.preview.scriptId !== first.preview.scriptId
+      || projectRootOfPreview(item.preview_path) !== root)) {
+    throw new JubianError('INVALID_ARGUMENT', 'video batch needs distinct keys and storyboards in one project')
+  }
+  return items
 }
 
 /**
@@ -1559,26 +1607,25 @@ export async function reconcileMixedVideoBatch(client: JubianClient, ledger: Jub
  * @param options - Bounded deployment concurrency and batch size.
  * @param assertModel - Optional conversation choice check before reserving the complete batch.
  * @param beforeSend - Host watch fence persisted before each paid transport begins.
+ * @param warnings - Notices from reconciling historical provider data.
  * @returns Ordered per-item claims and aggregate status.
  */
 export async function submitVideoBatchMethod(client: JubianClient, ledger: JubianLedger,
   args: { items?: VideoBatchItem[] | undefined }, options = resolveVideoBatchOptions(),
   assertModel?: (model: Record<string, unknown>) => void,
-  beforeSend?: (key: string) => Promise<void>):
+  beforeSend?: (key: string) => Promise<void>, warnings?: Set<string>):
 Promise<VideoBatchReport> {
   client.assertHistoryWritable()
-  const raw = args.items
-  if (!Array.isArray(raw) || raw.length < 1 || raw.length > options.maxItems) {
-    throw new JubianError('INVALID_ARGUMENT', 'video batch items must fit the configured item limit')
-  }
-  const items = await frozenBatch(raw)
+  const items = await readVideoBatchPreviews(args.items, options.maxItems)
   const keys = items.map(item => item.idempotency_key)
   const first = items[0] as FrozenBatchItem
   const recorded = await Promise.all(keys.map(key => ledger.find(key)))
-  if (recorded.some(entry => entry !== undefined)) return reconcileFrozenBatch(client, ledger, items, recorded, options)
+  if (recorded.some(entry => entry !== undefined)) {
+    return reconcileFrozenBatch(client, ledger, items, recorded, options, undefined, warnings)
+  }
 
   const limitedRead = readLimiter(options.concurrency)
-  await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview)))
+  await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)))
 
   await Promise.all(items.map(item => limitedRead(async () => {
     const live = await livePreview(client, item.preview.storyboardId, item.preview.createdAt)
@@ -1592,7 +1639,7 @@ Promise<VideoBatchReport> {
   const firstRecords = await listAllVideoTasks(client, first.preview.scriptId)
   await Promise.all(items.map(item => limitedRead(async () => {
     const related = await hydrateRelated(client, firstRecords, item.preview.scriptId,
-      item.preview.storyboardId, nativeEpisodeScope(item.preview.payload))
+      item.preview.storyboardId, nativeEpisodeScope(item.preview.payload), undefined, warnings)
     const existing = classifyExistingNativeMatches(related, expectationOf(item.preview, []))
     if (existing.status !== 'none') {
       throw new JubianError('CONTRACT_CHANGED', `Storyboard ${item.preview.storyboardId} has a prior or ambiguous task`)
@@ -1628,7 +1675,7 @@ Promise<VideoBatchReport> {
     const aggregate = await checkBudget({ ledger, method: 'storyboard_native_submit',
       scriptId: first.preview.scriptId, quote: { amount: (total / 100).toFixed(2), unit: firstBudget.unit } })
     if (aggregate.status === 'refused') throw new JubianError('BUDGET_EXCEEDED', aggregate.reason)
-    await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview)))
+    await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)))
     for (const item of items) assertModel?.(object(JSON.parse(String(item.preview.payload.modelConfig))))
     budgetReceipts.push(...decisions.map(decision => checkedWriteBudget('storyboard_native_submit', decision)))
     return items.map((item, index) => {
@@ -1643,7 +1690,7 @@ Promise<VideoBatchReport> {
     // Check their identity before allowing this caller to send any PUT.
     const originals = await Promise.all(keys.map(key => ledger.find(key)))
     if (originals.every(entry => entry === undefined)) throw error
-    return reconcileFrozenBatch(client, ledger, items, originals, options)
+    return reconcileFrozenBatch(client, ledger, items, originals, options, undefined, warnings)
   })
   if (!Array.isArray(reservation)) return reservation
   let nextIndex = 0
@@ -1655,7 +1702,7 @@ Promise<VideoBatchReport> {
       const item = items[index]
       if (item === undefined) break
       sent[index] = await submitReservedVideo(client, ledger, item, beforeSend)
-      earlyReads[index] = limitedRead(() => batchReadback(client, item))
+      earlyReads[index] = limitedRead(() => batchReadback(client, item, warnings))
     }
   }))
   const earlyClaims = await Promise.all(earlyReads)
@@ -1670,7 +1717,7 @@ Promise<VideoBatchReport> {
     if (finalRecords !== null) {
       try {
         const related = await hydrateRelated(client, finalRecords, item.preview.scriptId,
-          item.preview.storyboardId, nativeEpisodeScope(item.preview.payload))
+          item.preview.storyboardId, nativeEpisodeScope(item.preview.payload), undefined, warnings)
         claim = classifyNewNativeCandidates(related, expectationOf(item.preview, item.beforeTaskIds))
       } catch (error) { void error /* Do not turn missing readback into an identity-loss verdict. */ }
     }

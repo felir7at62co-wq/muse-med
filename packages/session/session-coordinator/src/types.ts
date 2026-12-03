@@ -44,6 +44,10 @@ export interface Assignment {
   readonly forwardedIds: readonly MessageId[]
   readonly sessionId: SessionId
   readonly createSession: boolean
+  /** An unattended assignment waiting for its named worker; queued work owns no worker or slot yet. */
+  readonly queuedForWorker?: boolean | undefined
+  /** Recoverable workspace or model issues visible in the worker brief and owner receipt. */
+  readonly warnings?: readonly string[] | undefined
   readonly cwd: string
   /** Directory in which the human supplied relative input references. */
   readonly sourceCwd: string | null
@@ -103,6 +107,7 @@ export interface ReportTask {
   readonly status: AssignmentStatus
   readonly report: WorkerReport | null
   readonly issue: string | null
+  readonly warnings?: readonly string[]
 }
 
 /** Main's routing facts for one task's latest revision; receipts and report cards carry the presented file paths. */
@@ -114,6 +119,7 @@ export interface RoutingTask {
   readonly cwd: string
   readonly status: AssignmentStatus
   readonly issue: string | null
+  readonly warnings?: readonly string[]
   readonly report: {
     readonly outcome: WorkerReport['outcome']
     readonly summary: string

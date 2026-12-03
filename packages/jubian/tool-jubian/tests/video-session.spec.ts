@@ -242,6 +242,39 @@ it.each(['prepare_video', 'generate'])('%s synchronizes an existing card without
   expect(writes[0]!.body!.storyboardMaterialList).toEqual([{ materialKey: '小红', assetId: 'a', sortOrder: 1 }])
 })
 
+it('opening the model menu or checking a duration never commits the deployment default during unattended recovery', async () => {
+  const f = await fixture(defaults)
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const prompt = await f.ctx.systemPrompt.assemble({ agent: f.agent })
+  expect(prompt.contexts.find(context => context.name === 'jubian:video-selection')?.text).toContain('分镜已保存')
+  await f.service.reconcile(f.agent, { method: 'submit_video', idempotency_key: 'a'.repeat(64) })
+  const controller = new AbortController()
+  const watch = f.service.watch(f.agent, controller.signal)[Symbol.asyncIterator]()
+  expect(await watch.next()).toMatchObject({ value: null })
+  expect(await f.service.initialize(f.agent)).toBeNull()
+  expect(await f.service.ask(f.agent, { method: 'duration_conflict', reason: '长分包', duration_seconds: 15 }, controller.signal))
+    .toEqual({ action: 'replan_packages', selection: null, paid_requests: 0, unattended: true })
+  expect(f.service.current(f.agent)).toBeNull()
+  expect(f.requests).toHaveLength(0)
+  controller.abort()
+  await watch.return?.()
+})
+
+it('validates the saved provider model for an unattended worker without selecting or writing its deployment default', async () => {
+  const f = await fixture(defaults)
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const saved = { modelId: 'doubao-seedance-2-0-260128', platformId: 'FANG_ZHOU', resolution: '720p',
+    genType: 3, duration: 12, ratio: '9:16', genNum: 1 }
+  f.setBoard({ id: 12, scriptId: 9, modelConfig: saved })
+  const warnings = new Set<string>()
+  await f.service.reconcile(f.agent, { method: 'prepare_video', storyboard_id: 12, project_dir: f.root }, warnings)
+  expect([...warnings]).toHaveLength(1)
+  expect(f.service.current(f.agent)).toBeNull()
+  expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+  f.setBoard({ id: 12, scriptId: 9, modelConfig: { ...saved, platformId: '' } })
+  await expect(f.service.reconcile(f.agent, { method: 'prepare_video', storyboard_id: 12, project_dir: f.root })).rejects.toThrow('缺少已保存')
+})
+
 it('keeps the model without asking in an unattended run and replans a duration conflict', async () => {
   const f = await fixture()
   const option = (await f.service.catalogue()).find(option => option.modelId === 'doubao-seedance-2-0-260128')!
@@ -526,6 +559,8 @@ it('describes an unselected conversation and exposes no implicit deployment defa
 })
 it('refuses explicit model selection when conversation selection is disabled', async () => {
   const f = await fixture(undefined, false)
+  const assembled = await f.ctx.systemPrompt.assemble({ agent: f.agent })
+  expect(assembled.contexts.some(item => item.name === 'jubian:video-selection' && item.text.length > 0)).toBe(false)
   await expect(f.service.select(f.agent, 'any', 0)).rejects.toThrow('未启用')
   expect(f.requests).toEqual([])
 })

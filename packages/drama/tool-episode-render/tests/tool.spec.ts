@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -285,6 +286,81 @@ it('does not publish a source verifier after its provider is removed during regi
   }
 })
 
+it('resumes the original registered unattended call after a late mount and a second in-flight verifier replacement', async () => {
+  const files = await preparedProject(), ctx = new Context()
+  const signal = new AbortController().signal, entering = Promise.withResolvers<undefined>()
+  const candidate = await readFile(files.output).catch(() => Buffer.from('episode candidate'))
+  await writePlaceholder(files.output, candidate.toString())
+  const sha = createHash('sha256').update(candidate).digest('hex')
+  const binding = { mediaPath: files.output, mediaSha256: sha, ocrPath: 'ocr', ocrSha256: 'b'.repeat(64),
+    inspectionPath: 'inspection', inspectionSha256: 'c'.repeat(64), sessionId: 'renderer-28', reviewId: 'source-review' }
+  const check = vi.fn<VideoInspection.VideoSourceQaVerifier>().mockImplementation(async (_session, source) => {
+    const actual = createHash('sha256').update(await readFile(source.mediaPath)).digest('hex')
+    if (actual !== source.mediaSha256) throw Error('Replacement bytes require re-review')
+  })
+  check.mockImplementationOnce(async (_session, _source, active) => {
+    entering.resolve(undefined)
+    await new Promise<void>((_resolve, reject) => {
+      active.addEventListener('abort', () => { reject(Error('Verifier unloaded')) }, { once: true })
+    })
+  })
+  const create = vi.spyOn(VideoInspection, 'createVideoSourceQaVerifier').mockResolvedValue(check)
+  const stage = vi.spyOn(Staging, 'stageEpisodeDelivery').mockImplementation(async (input) => {
+    if (input.episode === '03') throw Error('EP03 reached its independent draft check')
+    if (!input.sourceQaVerifier) throw Error('Missing verifier')
+    await input.sourceQaVerifier(binding)
+    throw Error('Reached the downstream draft check')
+  })
+  try {
+    await mountAgentLoopTestDependencies(ctx)
+    ctx.provide('fs', {} as never)
+    ctx.provide('sessionCoordinator', { mode: { unattended: true } } as never)
+    const renderer = ctx.plugin({ name: 'unattended-render-tool', inject: ['tools'], apply(scope: Context) { apply(scope) } })
+    await renderer.await()
+    const harness = await mountAgentLoopTestHarness(ctx)
+    const agent = await harness.create(SessionId('renderer-28'), {}, { cwd: files.project })
+    const invoke = (episode: number, callId: string, cancellation = signal) => executeToolFixture(ctx, {
+      name: 'drama_render', agent, callId: ToolCallId(callId), signal: cancellation,
+      arguments: { method: 'stage_delivery', project: files.project, episode, timeline: files.timeline,
+        subtitle_srt: files.subtitle, output: files.output, draft: '02_剪映草稿/draft' },
+    })
+    const statuses = (id: string) => agent.session.snapshotEvents().flatMap(event =>
+      event.type === 'drama-render/verification-state' && event.data.callId === id ? [event.data.status] : [])
+    const pending = invoke(2, 'one-call')
+    await vi.waitFor(() => { expect(statuses('one-call')).toEqual(['waiting']) })
+    await new Promise(resolve => setTimeout(resolve, 1650))
+    expect(JSON.stringify((await invoke(3, 'other-episode')).content)).toContain('independent draft check')
+    expect(check).not.toHaveBeenCalled()
+    const controller = new AbortController(), cancelled = invoke(4, 'cancelled-episode', controller.signal)
+    await vi.waitFor(() => { expect(statuses('cancelled-episode')).toEqual(['waiting']) })
+    controller.abort(Error('Episode cancelled'))
+    await cancelled
+    expect(statuses('cancelled-episode')).toEqual(['waiting', 'cancelled'])
+    const options = { mode: 'workspace-write' as const, workspaceRoot: files.project }
+    const first = await ctx.plugin(SandboxPolicy, options)
+    await entering.promise
+    await first.dispose()
+    await vi.waitFor(() => { expect(statuses('one-call')).toEqual(['waiting', 'resumed', 'waiting']) })
+    const replacement = ctx.plugin(SandboxPolicy, options)
+    await replacement.await()
+    expect(JSON.stringify((await pending).content)).toContain('Reached the downstream draft check')
+    expect(statuses('one-call')).toEqual(['waiting', 'resumed', 'waiting', 'resumed'])
+    expect(stage.mock.calls.filter(([input]) => input.episode === '02')).toHaveLength(1)
+    await writeFile(files.output, 'new export')
+    expect(JSON.stringify((await invoke(2, 'replacement')).content)).toContain('Replacement bytes require re-review')
+    expect(check).toHaveBeenCalledTimes(3)
+    await replacement.dispose()
+    const waitingAtShutdown = invoke(5, 'host-shutdown')
+    await vi.waitFor(() => { expect(statuses('host-shutdown')).toEqual(['waiting']) })
+    await renderer.dispose()
+    expect(JSON.stringify((await waitingAtShutdown).content)).toContain('渲染宿主已卸载')
+    expect(statuses('host-shutdown')).toEqual(['waiting', 'cancelled'])
+  } finally {
+    stage.mockRestore(); create.mockRestore()
+    await ctx.fiber.dispose()
+  }
+}, 25_000)
+
 it('forwards staged local word timing to the current Session projection and rejects it without Host authority', async () => {
   const files = await preparedProject(), ctx = new Context()
   const receiptBody = {
@@ -299,7 +375,7 @@ it('forwards staged local word timing to the current Session projection and reje
   const receipt = offlineWordReceipt.parse(receiptBody)
   const stage = vi.spyOn(Staging, 'stageEpisodeDelivery').mockImplementation(async (input) => {
     if (input.verifyOfflineWords === undefined) throw Error('Missing staged local word verifier')
-    input.verifyOfflineWords(receipt)
+    await input.verifyOfflineWords(receipt)
     throw Error('Staged local word proof accepted')
   })
   try {
@@ -374,6 +450,7 @@ it.each([false, true])('gates patched render sources on current Session verifica
       })
       expect(createPatch).not.toHaveBeenCalled()
       expect(verifySource).not.toHaveBeenCalled()
+      await expect(ctx.episodeLocalSourceVerification(agent.session, binding, execution.signal)).rejects.toThrow('局部修音核验服务未启用')
       return
     }
     verifyPatch.mockRejectedValueOnce(Error('Local repair missing from this Session'))
@@ -385,6 +462,8 @@ it.each([false, true])('gates patched render sources on current Session verifica
     await expect(tool.execute(args, execution)).rejects.toThrow('Patched render source proof accepted')
     expect(verifySource).toHaveBeenCalledExactlyOnceWith(agent.session, binding, verifyPatch.mock.lastCall?.[2])
     expect(verifyPatch).toHaveBeenCalledBefore(verifySource)
+    await ctx.episodeLocalSourceVerification(agent.session, binding, execution.signal)
+    expect(verifyPatch).toHaveBeenLastCalledWith(agent.session, patch, execution.signal)
   } finally {
     stage.mockRestore(); createSource.mockRestore(); createPatch.mockRestore()
     await ctx.fiber.dispose()
@@ -429,9 +508,14 @@ it.each([false, true])('checks local clip proof before render source QA when ena
       expect(verifyClip).toHaveBeenCalledExactlyOnceWith(agent.session, clip, expect.any(AbortSignal))
       expect(verifySource).toHaveBeenCalledExactlyOnceWith(agent.session, binding, verifyClip.mock.lastCall?.[2])
       expect(verifyClip).toHaveBeenCalledBefore(verifySource)
+      const signal = new AbortController().signal
+      await ctx.episodeLocalSourceVerification(agent.session, binding, signal)
+      expect(verifyClip).toHaveBeenLastCalledWith(agent.session, clip, signal)
     } else {
       expect(createClip).not.toHaveBeenCalled()
       expect(verifySource).not.toHaveBeenCalled()
+      await expect(ctx.episodeLocalSourceVerification(agent.session, binding, new AbortController().signal))
+        .rejects.toThrow('局部裁切核验服务未启用')
     }
   } finally {
     stage.mockRestore(); createSource.mockRestore(); createClip.mockRestore()
@@ -463,7 +547,7 @@ it.each([
     const args = { method: 'stage_delivery', project: '.', episode: 2, timeline: 'timeline.json',
       subtitle_srt: 'final.srt', output: 'candidate.mp4', draft: '02_剪映草稿/draft' }
     const execution = runContext()
-    await expect(tool.execute(args, execution)).rejects.toThrow('CONTENT_REVIEW_HOST')
+    const waiting = expect(tool.execute(args, execution)).rejects.toThrow('Content review delegation completed')
     expect(verify).not.toHaveBeenCalled()
     const register = vi.fn(async () => ({ stateOf: () => ({}) }))
     const providers = await ctx.plugin({ name: 'content-review-proof-providers', apply(scope: Context) {
@@ -471,6 +555,7 @@ it.each([
       scope.provide('sandboxPolicy', {} as never)
       scope.provide('sessionProjections', { register } as never)
     } })
+    await waiting
     await vi.waitFor(() => { expect(register).toHaveBeenCalledWith(expect.objectContaining({ key: 'contentListening', stateVersion: 2 })) })
     await vi.waitFor(async () => {
       await expect(tool.execute(args, execution)).rejects.toThrow('Content review delegation completed')
@@ -478,8 +563,14 @@ it.each([
     expect(stage.mock.lastCall?.[0].settings.unattendedReview).toBe(unattended)
     expect(verify).toHaveBeenCalledWith(undefined, binding, expect.any(AbortSignal))
     await providers.dispose()
-    await expect(tool.execute(args, execution)).rejects.toThrow('CONTENT_REVIEW_HOST')
-    expect(verify).toHaveBeenCalledTimes(1)
+    if (unattended) {
+      const controller = new AbortController()
+      const pending = tool.execute(args, { ...execution, signal: controller.signal })
+      const rejected = expect(pending).rejects.toThrow('Episode cancelled')
+      controller.abort(Error('Episode cancelled'))
+      await rejected
+    } else await expect(tool.execute(args, execution)).rejects.toThrow('CONTENT_REVIEW_HOST')
+    expect(verify).toHaveBeenCalledTimes(2)
   } finally {
     stage.mockRestore(); create.mockRestore(); source.mockRestore()
     await ctx.fiber.dispose()

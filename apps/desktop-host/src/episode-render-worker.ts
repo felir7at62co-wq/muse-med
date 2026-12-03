@@ -12,7 +12,8 @@ import { installEpisodeGuardian } from './episode-render-worker-core.ts'
 import type { CapturedEpisodeExecution, GuardianWorkerConfig } from './episode-render-worker-core.ts'
 import { createGuardianJournal } from './episode-guardian-journal.ts'
 import { inspectEpisodeFile, captureEpisodeDirectory } from './episode-render-inputs.ts'
-import { episodeCandidateSchema, episodePrivateFontFacts, readEpisodeDescriptor, readEpisodeDescriptorV3, readEpisodeDescriptorV4, episodeFactsHash, insideEpisodeRoot } from './episode-render-descriptor.ts'
+import { episodeCandidateSchema, episodePrivateFontFacts, readEpisodeDescriptor, readEpisodeDescriptorV3,
+  readEpisodeDescriptorV4, episodeFactsHash, episodeSourceBindingFacts, insideEpisodeRoot } from './episode-render-descriptor.ts'
 import { verifyEpisodeSourceClaimFiles } from './episode-render-source-files.ts'
 import type { EpisodeRenderDescriptor, EpisodeRenderDescriptorV3, EpisodeRenderDescriptorV4 } from './episode-render-descriptor.ts'
 
@@ -203,7 +204,8 @@ export function apply(ctx: Context, config: GuardianWorkerConfig & { readonly ru
           originalPath, stagedPath, sha256, bytes, ...(aliases === undefined ? {} : { aliases }),
         })), signal, captured.sourceClaim.directories)
       const sourceQaVerifier = captured.version !== 4 ? undefined : async (binding: SourceQaEvidenceBinding) => {
-        const count = captured.sourceEvidence.bindings.filter(expected => episodeFactsHash(expected) === episodeFactsHash(binding)).length
+        const checked = episodeFactsHash(episodeSourceBindingFacts(binding))
+        const count = captured.sourceEvidence.bindings.filter(expected => episodeFactsHash(expected) === checked).length
         if (count !== 1 || sourceQaStage === undefined) throw new Error('Source review was not verified by the captured Host')
         const hashes = await Promise.all([sourceQaStage.hash(binding.mediaPath), sourceQaStage.hash(binding.ocrPath),
           sourceQaStage.hash(binding.inspectionPath)])

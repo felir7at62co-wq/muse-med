@@ -6,7 +6,8 @@ import type {} from '@deepseek-ai/dsh-agent-loop'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { HarnessError, MessageId } from '@deepseek-ai/dsh-llm'
-import type { GenerationSessionBindings } from './generation-binding.ts'
+import { captureGenerationBinding, containsGenerationPath, type GenerationSessionBindings } from './generation-binding.ts'
+import { unattendedMode } from './video-session-types.ts'
 import type { GenerationExecutionLease, GenerationSessionBinding } from './generation-binding.ts'
 import { recordedSubmissionBinding } from './generation-watch-attestor.ts'
 import { deliverGenerationWatchNotice } from './generation-watch-delivery.ts'
@@ -16,6 +17,7 @@ import type { GenerationWatchGroupOrigin, GenerationWatchNotice, GenerationWatch
 interface HeldContinuation {
   agent: Agent
   binding: GenerationSessionBinding
+  original: GenerationSessionBinding
   lease: GenerationExecutionLease
   release(): void
 }
@@ -186,7 +188,7 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
     assertOpen()
     let current = held.get(sessionId)
     if (current?.lease.signal.aborted) current = undefined
-    if (current !== undefined && (current.agent !== agent || !isDeepStrictEqual(current.binding, binding))) return 'pending'
+    if (current !== undefined && (current.agent !== agent || !isDeepStrictEqual(current.original, binding))) return 'pending'
     if (current === undefined) {
       const acquiring = pending.get(sessionId)
       if (acquiring !== undefined && !acquiring.signal.aborted) {
@@ -195,7 +197,19 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
       const token = Symbol()
       pending.set(sessionId, { token, signal })
       try {
-        const lease = await bindings.acquire(agent, binding, signal)
+        let effective = binding
+        if (unattendedMode(ctx)) {
+          const latest = await captureGenerationBinding(ctx, agent, signal)
+          const model = agent.model.current()
+          if (!latest || !model) return 'pending'
+          const { model: _wasModel, workingDirectory: _wasDirectory, ...originalOwner } = binding
+          const { model: _nowModel, workingDirectory: directory, ...currentOwner } = latest
+          if (!isDeepStrictEqual(originalOwner, currentOwner)
+            || !await containsGenerationPath(binding.workspacePath, directory)
+            || !(await Promise.all(run.packs.map(pack => containsGenerationPath(directory, pack.previewPath)))).every(Boolean)) return 'pending'
+          effective = { ...latest, model: { ...model } }
+        }
+        const lease = await bindings.acquire(agent, effective, signal)
         if (lease === undefined) return 'pending'
         try {
           signal.throwIfAborted()
@@ -214,7 +228,7 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
           lease.signal.removeEventListener('abort', cancel)
           lease.release()
         }
-        current = { agent, binding, lease, release }
+        current = { agent, binding: effective, original: binding, lease, release }
         held.set(sessionId, current)
         lease.signal.addEventListener('abort', cancel, { once: true })
         /* v8 ignore if -- no await runs between the held.set above and this check, so the lease signal

@@ -1,10 +1,21 @@
 /** Session-owned video generation choices shared with the composer. */
+import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session/types'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-session-projection/types'
 import { z } from 'zod'
 
+/**
+ * Whether this Host runs without a person, read structurally from the session coordinator when it is mounted.
+ * @param ctx - Any Host scope.
+ * @returns True only when a mounted coordinator reports `unattended`.
+ */
+export function unattendedMode(ctx: Pick<Context, 'get'>): boolean {
+  const coordinator: unknown = (ctx.get as (name: string) => unknown)('sessionCoordinator')
+  const mode: unknown = typeof coordinator === 'object' && coordinator !== null ? Reflect.get(coordinator, 'mode') : undefined
+  return typeof mode === 'object' && mode !== null && Reflect.get(mode, 'unattended') === true
+}
 /** One live video-model specification offered to a person. */
 export type VideoModelOption = {
   /** Stable catalogue row and resolution identity. */

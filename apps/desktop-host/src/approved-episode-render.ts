@@ -25,7 +25,7 @@ import type { EpisodeFileFact } from './episode-render-inputs.ts'
 import type { EpisodeSourceAuthorityFactory, EpisodeSourceQaAuthority } from './episode-source-authority-types.ts'
 import { createEpisodeSourceAuthorityResolver } from './episode-source-authority.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { episodeCandidateSchema, episodeConfigurationSchema, episodeDescriptorSchema, episodeFactsHash,
+import { episodeCandidateSchema, episodeConfigurationSchema, episodeDescriptorSchema, episodeFactsHash, episodeSourceBindingFacts,
   insideEpisodeRoot, parseEpisodeRendererConfig, readEpisodeDescriptor, readEpisodeDescriptorV3, episodeClockInputsSchema, episodeDescriptorV3Schema, episodeSourceEvidenceSchema, episodeDescriptorV4Schema, readEpisodeDescriptorV4 } from './episode-render-descriptor.ts'
 
 const physicalFs = process.versions.electron === undefined ? { lstat, realpath, readFile }
@@ -153,12 +153,6 @@ export class ConfiguredEpisodeRenderer implements ApprovedEpisodeRenderer {
     const sessions = new Map<string, EpisodeSourceQaAuthority['binding']>()
     const review = await captureEpisodeSourceReview(input.projectDir, String(input.episode).padStart(2, '0'), input.timelinePath,
       { ...resolveSettings(config), unattendedReview: this.options.unattended?.() === true }, async (binding) => {
-        if (binding.localDialoguePatch !== undefined) {
-          throw new Error('SOURCE_DIALOGUE_PATCH_BACKGROUND_UNAVAILABLE: 局部修音的审核和正式渲染需要同一 Muse 制作会话。请在执行修音并复测的会话运行 drama_render render。')
-        }
-        if (binding.localRepair !== undefined) {
-          throw new Error('SOURCE_LOCAL_CLIP_BACKGROUND_UNAVAILABLE: 局部裁切的审核和正式渲染需要同一 Muse 制作会话。请在执行 drama_repair_clip 的会话运行 drama_render render。')
-        }
         const factory = this.options.sourceAuthority
         if (factory === undefined) throw new Error('Strict source review requires the original native Session authority')
         const existing = held?.get(binding.sessionId)
@@ -195,9 +189,9 @@ export class ConfiguredEpisodeRenderer implements ApprovedEpisodeRenderer {
       sources.set(fact.path, fact)
     }
     const directory = join(input.projectDir, 'reviews')
-    const entries = (await readdir(directory)).sort()
     const reviewPattern = new RegExp(`^ep${String(input.episode).padStart(2, '0')}-p\\d{2,}\\.json$`, 'u')
-    for (const name of entries.filter(value => reviewPattern.test(value))) {
+    const entries = (await readdir(directory)).filter(value => reviewPattern.test(value)).sort()
+    for (const name of entries) {
       const original = join(directory, name)
       if (await realpath(original) !== original) throw new Error('Source review record must be canonical')
       const fact = await inspectEpisodeFile(original, signal)
@@ -208,7 +202,7 @@ export class ConfiguredEpisodeRenderer implements ApprovedEpisodeRenderer {
     return episodeSourceEvidenceSchema.parse({ sessions: [...sessions.values()].sort((a, b) => a.sessionId.localeCompare(b.sessionId)),
       sourceQaSha256: review.sourceQaSha256, selectedPaths: review.selectedPaths,
       files: [...sources.values()].sort((a, b) => a.path.localeCompare(b.path)),
-      directories: [{ originalPath: directory, entries }], bindings: review.bindings })
+      directories: [{ originalPath: directory, entries }], bindings: review.bindings.map(episodeSourceBindingFacts) })
   }
 
   private async withSourcePublication<T>(input: ApprovedEpisodeCaptureInput, config: RendererConfig,
@@ -222,11 +216,11 @@ export class ConfiguredEpisodeRenderer implements ApprovedEpisodeRenderer {
         const authority = await factory(binding.sessionId, input.projectDir, signal, binding)
         held.set(binding.sessionId, authority)
       }
+      const byOwner = new Map([...held.values()].map(authority => [authority.publicationOwner ?? authority.sessionId, authority]))
+      const owners = [...byOwner.values()]
       const run = async (index: number, active: AbortSignal): Promise<T> => {
-        const binding = evidence.sessions[index]
-        if (binding !== undefined) {
-          const authority = held.get(binding.sessionId)
-          if (authority === undefined) throw new Error('Source review authority disappeared')
+        const authority = owners[index]
+        if (authority !== undefined) {
           return await authority.withPublication(next => run(index + 1, AbortSignal.any([active, next])))
         }
         const currentClock = await capturePreparedInputs(input, config, active)
@@ -238,7 +232,7 @@ export class ConfiguredEpisodeRenderer implements ApprovedEpisodeRenderer {
         if (episodeFactsHash(current ?? null) !== episodeFactsHash(evidence)) throw new Error('Strict source evidence changed before publication')
         return await publish(active)
       }
-      return await run(0, signal)
+      return await run(0, AbortSignal.any([signal, ...[...held.values()].map(authority => authority.signal)]))
     } finally { for (const authority of [...held.values()].reverse()) authority.release() }
   }
 
@@ -647,14 +641,14 @@ export function apply(ctx: Context, config: z.infer<typeof Config>): Promise<voi
   const activation = new AbortController()
   let provider: ConfiguredEpisodeRenderer | undefined
   let preparation = Promise.resolve()
-  let sourceAuthority: EpisodeSourceAuthorityFactory | undefined
+  let sourceReady = Promise.withResolvers<EpisodeSourceAuthorityFactory>()
   ctx.inject(['sessionController', 'agents', 'sessions', 'generationWorkspaceAuthority', 'workingDirectory',
     'fs', 'sandboxPolicy', 'sessionProjections', 'tools'], async (scope) => {
     const factory = await createEpisodeSourceAuthorityResolver(scope)
     scope.fiber.assertActive()
     scope.effect(() => {
-      sourceAuthority = factory
-      return () => { if (sourceAuthority === factory) sourceAuthority = undefined }
+      sourceReady.resolve(factory)
+      return () => { sourceReady = Promise.withResolvers<EpisodeSourceAuthorityFactory>() }
     }, 'episode.sourceAuthorityBinding')
   })
   ctx.effect(() => async () => {
@@ -663,30 +657,63 @@ export function apply(ctx: Context, config: z.infer<typeof Config>): Promise<voi
     await provider?.dispose()
   }, 'configured episode renderer and guardian ownership')
   preparation = (async () => {
-    const selected = await selectedRendererConfig(ctx, config.presetId)
+    const initial = await selectedRendererConfig(ctx, config.presetId)
     const carrier = await captureDesktopCarrier(config.runtimeDir, config.allowLinkedProfile)
     const worker = join(config.runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'episode-render-worker.js')
     const limits: EpisodeRendererLimits = { requestBytes: config.requestBytes, replyBytes: config.replyBytes,
       descriptorBytes: config.descriptorBytes, journalBytes: config.journalBytes, lockWaitMs: config.lockWaitMs,
       mediaGraceMs: config.mediaGraceMs, mediaStdoutBytes: config.mediaStdoutBytes, mediaStderrBytes: config.mediaStderrBytes,
       diagnosticBytes: config.diagnosticBytes, runtimeEntries: config.runtimeEntries }
-    provider = await createConfiguredEpisodeRenderer({ carrier, rendererConfig: selected.config,
+    const configure = (selected: typeof initial) => createConfiguredEpisodeRenderer({ carrier, rendererConfig: selected.config,
       unattended: () => unattendedReviewMode(ctx),
       codeFiles: [fileURLToPath(import.meta.url), fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-tool-episode-render')),
         fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-tool-jubian/episode-delivery')), worker],
       endingAssetRoot: config.endingAssetRoot, limits, resolveExecutable: command => ctx.subprocess.resolveExecutable(command),
       sourceAuthority: async (sessionId, projectDir, signal, expected) => {
-        if (sourceAuthority === undefined) throw new Error('SOURCE_QA_HOST_UNAVAILABLE: source authority is not mounted')
-        return await sourceAuthority(sessionId, projectDir, signal, expected)
+        const wait = AbortSignal.any([signal, activation.signal, AbortSignal.timeout(10_000)])
+        wait.throwIfAborted()
+        const interrupted = Promise.withResolvers<never>()
+        const cancel = () => {
+          interrupted.reject(signal.aborted ? signal.reason : activation.signal.aborted ? activation.signal.reason
+            : new Error('SOURCE_QA_HOST_UNAVAILABLE: source authority was not mounted within 10 seconds'))
+        }
+        wait.addEventListener('abort', cancel, { once: true })
+        try {
+          const factory = await Promise.race([sourceReady.promise, interrupted.promise])
+          return await factory(sessionId, projectDir, signal, expected)
+        } finally { wait.removeEventListener('abort', cancel) }
       },
       verifyConfiguration: async () => {
         const current = await selectedRendererConfig(ctx, config.presetId)
-        if (current.document !== selected.document || episodeFactsHash(current.config) !== episodeFactsHash(selected.config)) {
+        if (episodeFactsHash(current.config) !== episodeFactsHash(selected.config)) {
           throw new Error('The actual episode-render preset changed; the captured provider must be replaced')
         }
       } }, activation.signal)
+    let currentProvider = await configure(initial)
+    provider = currentProvider
+    let selectedHash = episodeFactsHash(initial.config)
+    let selection = Promise.resolve(currentProvider)
     activation.signal.throwIfAborted()
-    ctx.provide('approvedEpisodeRenderer', provider)
+    ctx.provide('approvedEpisodeRenderer', { capture(input, signal) {
+      const next = selection.then(async () => {
+        activation.signal.throwIfAborted()
+        signal.throwIfAborted()
+        const current = await selectedRendererConfig(ctx, config.presetId)
+        const hash = episodeFactsHash(current.config)
+        if (hash !== selectedHash) {
+          const replacement = await configure(current)
+          if (activation.signal.aborted) { await replacement.dispose(); activation.signal.throwIfAborted() }
+          const previous = currentProvider
+          currentProvider = replacement
+          provider = replacement
+          selectedHash = hash
+          await previous.dispose()
+        }
+        return currentProvider
+      })
+      selection = next.catch(() => currentProvider)
+      return next.then(selected => selected.capture(input, signal))
+    } })
   })()
   return preparation
 }

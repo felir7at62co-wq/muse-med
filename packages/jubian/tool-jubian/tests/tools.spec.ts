@@ -754,14 +754,16 @@ it('dispatches model reads and explicit questions and hands the frozen paid mode
   const saved = { modelId: 'selected-model' }
   const executor = vi.spyOn(Methods, 'storyboardMethod').mockImplementation(async (_client, _ledger, _args, deps) => {
     deps?.assertVideoModel?.(saved)
-    return { status: 'prepared' }
+    deps?.warnings?.add('verified model')
+    return { status: 'prepared', warnings: ['provider receipt', 7] }
   })
   try {
     const board = registered.find(tool => tool.name === 'jubian_storyboard')!
     await expect(board.execute({ method: 'prepare_video', storyboard_id: 1, project_dir: '/unused' }, { agent, signal }))
-      .resolves.toEqual({ status: 'prepared' })
-    expect(videoSelection.reconcile).toHaveBeenCalledWith(agent, { method: 'prepare_video', storyboard_id: 1, project_dir: '/unused' })
-    expect(videoSelection.assertCurrent).toHaveBeenCalledWith(agent, saved)
+      .resolves.toEqual({ status: 'prepared', warnings: ['verified model', 'provider receipt'] })
+    expect(videoSelection.reconcile).toHaveBeenCalledWith(agent,
+      { method: 'prepare_video', storyboard_id: 1, project_dir: '/unused' }, expect.any(Set))
+    expect(videoSelection.assertCurrent).toHaveBeenCalledWith(agent, saved, expect.any(Set))
     await board.execute({ method: 'get', storyboard_id: 1 }, {})
     expect(videoSelection.reconcile).toHaveBeenCalledOnce()
   } finally { executor.mockRestore() }

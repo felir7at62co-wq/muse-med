@@ -1253,6 +1253,25 @@ describe('submit_video', () => {
     expect(await ledger.records()).toHaveLength(1)
     expect(await readFile(previewPath, 'utf8')).toBe(frozen)
   })
+  it.each([false, true])('keeps channel fallback evidence on a matched provider receipt, upstream=%s', async (upstream) => {
+    const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {},
+      subjectPage: () => ({ total: SUBJECT_ROWS.length, rows: SUBJECT_ROWS.map(row => row.assetId === 81285
+        ? { ...row, extAssetId: 'known-lead', extGroupId: 'known-group' } : row) }) }
+    const { previewPath, idempotencyKey } = await prepared(provider)
+    const preview = JSON.parse(await readFile(previewPath, 'utf8')) as NativeVideoPreview
+    const recordTask = (payload: Record<string, unknown>) => {
+      provider.tasks.push({ id: 335343, scriptId: 2708, storyboardId: 916953, taskType: 1 })
+      const rows = payload.storyboardMaterialList as Record<string, unknown>[]
+      provider.subtasks['335343'] = [childOf(payload, { imageMaterials: rows.map(({ extAssetId: _asset, ...row }) => row) })]
+    }
+    if (upstream) recordTask(preview.payload)
+    else provider.onPut = recordTask
+    const result = await submitVideoMethod(clientFor(provider), ledger, { preview_path: previewPath, idempotency_key: idempotencyKey })
+    expect(result).toMatchObject({ status: upstream ? 'already_submitted' : 'submitted',
+      task_id: '335343', warnings: [expect.stringContaining('通道')] })
+    expect(putCalls(provider)).toHaveLength(upstream ? 0 : 1)
+  })
+
   it.each([100, 101, 266])('submits and replays with a null episode id and %i foreign-episode tasks', async (count) => {
     const provider: FakeProvider = { calls: [], storyboard: { ...STORYBOARD, episodeId: null, episodeCount: 76 },
       tasks: Array.from({ length: count }, (_, index) => ({ id: 100000 + index, scriptId: 2708,
@@ -1458,6 +1477,21 @@ describe('submit_video', () => {
       idempotency_key: file.idempotencyKey })).rejects.toThrow(malformed ? 'EPISODE_STATE_UNREADABLE' : 'EPISODE_PAID_HOLD')
     expect(provider.calls).toEqual([])
     expect(await ledger.records()).toEqual([])
+  })
+
+  it('re-reads a transiently truncated operator state before reserving one video', async () => {
+    const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
+    const file = await prepared(provider)
+    const statePath = join(file.directory, 'pipeline_state.json')
+    await writeFile(statePath, '{')
+    const warnings = new Set<string>()
+    const pending = submitVideoMethod(clientFor(provider), ledger, { preview_path: file.previewPath,
+      idempotency_key: file.idempotencyKey }, undefined, false, undefined, undefined, warnings)
+    await vi.waitFor(() => { expect(warnings.size).toBe(1) }, { interval: 1 })
+    await writeFile(statePath, '{"episodes":{}}')
+    await pending
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(await ledger.records()).toHaveLength(1)
   })
 
   it.each([null, [], { episodes: null }, { episodes: [] }])
@@ -2178,6 +2212,18 @@ describe('submit_video', () => {
     expect(putCalls(provider)).toHaveLength(1)
     expect(provider.calls.filter(call => call.path.startsWith('/admin/aigc/video/task/sub/list'))
       .every(call => String(call.body?.aigcVideoTaskId) === '335343')).toBe(true)
+  })
+
+  it('checks the child identities of legacy tasks with malformed episode IDs instead of blocking the project', async () => {
+    const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, ...otherStoryboards(1) }
+    provider.tasks = provider.tasks.map(task => ({ ...task, episodeId: 0 }))
+    const file = await prepared(provider)
+    const warnings = new Set<string>()
+    const result = await submitVideoMethod(clientFor(provider), ledger,
+      { preview_path: file.previewPath, idempotency_key: file.idempotencyKey }, undefined, false, undefined, undefined, warnings)
+    expect(result.put_sent).toBe(true)
+    expect([...warnings]).toHaveLength(1)
+    expect(putCalls(provider)).toHaveLength(1)
   })
 
   it.each([undefined, null, '', 'unknown', false, {}, 0, -1, 1.5, '0', '9007199254740992', 46744, '46744'])

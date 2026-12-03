@@ -2,7 +2,13 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { type Context } from '@deepseek-ai/cordis'
+import Group from '@deepseek-ai/cordis-plugin-group'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { DomainFacility, type Domain } from '@deepseek-ai/dsh-storage-domain'
+import { workspaceDomainSpec } from '@deepseek-ai/dsh-workspace'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { saveReview } from '../../../packages/perception/tool-video-inspect/src/review-state.ts'
@@ -39,9 +45,8 @@ it('holds real native ownership and verifies committed source evidence from the 
   expect(authority.binding).toMatchObject({ sessionId: h.agent.id, workspaceId: h.workspace.id,
     workspacePath: h.root, workingDirectory: h.root, model: selection })
   await authority.verify(h.binding, new AbortController().signal)
-  expect(() => { h.agent.model.select({ provider: 'mock', model: 'changed' }) }).toThrow('guarded model')
   await mkdir(join(h.root, 'other'))
-  await expect(h.ctx.workingDirectory.set(h.agent, 'other')).rejects.toThrow('guarded directory')
+  await h.ctx.workingDirectory.set(h.agent, 'other')
   await expect(authority.withPublication(async (signal) => {
     expect(signal.aborted).toBe(false)
     authority.assertCurrent()
@@ -50,7 +55,6 @@ it('holds real native ownership and verifies committed source evidence from the 
   authority.release()
   authority.release()
   h.agent.model.select({ provider: 'mock', model: 'changed' })
-  await h.ctx.workingDirectory.set(h.agent, 'other')
   expect(h.agent.model.current()?.model).toBe('changed')
 })
 
@@ -106,6 +110,18 @@ it('rejects another Session and a project outside the original workspace', async
   h.agent.model.select({ provider: 'mock', model: 'after-refusal' })
 })
 
+it('reads evidence actually issued by a delegated reviewer through the ordinary parent without borrowing its receipts', async () => {
+  const h = await fixture(), signal = new AbortController().signal
+  const meta = { cwd: h.root, parentSession: h.agent.id, origin: 'subagent' as const }
+  const child = await h.ctx.agentLoop.create(SessionId('delegated-review'), selection, meta)
+  const { binding } = await h.recordReview({ mediaPath: h.binding.mediaPath }, child)
+  const authority = await h.factory(child.id, h.project, signal)
+  expect(authority.publicationOwner).toBe(h.agent.id)
+  await authority.verify(binding, signal)
+  await expect(authority.verify({ ...h.binding, sessionId: child.id }, signal)).rejects.toThrow('SOURCE_QA_')
+  authority.release()
+})
+
 it('does not lend a source in a sibling project to the selected project', async () => {
   const h = await fixture(), sibling = join(h.root, 'sibling')
   await mkdir(sibling)
@@ -114,12 +130,62 @@ it('does not lend a source in a sibling project to the selected project', async 
   authority.release()
 })
 
-it('revokes held authority when the real Workspace owner archives the Session', async () => {
+it.each(['preset', 'missing', 'host'] as const)('loads local repair verification from its owner (%s)', async (owner) => {
+  const h = await fixture(), signal = new AbortController().signal
+  await h.ctx.plugin(Loader)
+  h.ctx.loader.builtins.group = Group
+  const selected = vi.fn(async () => { throw Error('selected repair verifier') })
+  const other = vi.fn(async () => { throw Error('unrelated host verifier') })
+  h.ctx.provide('episodeLocalSourceVerification', other)
+  h.ctx.loader.builtins.repair = { apply(scope: Context) { scope.provide('episodeLocalSourceVerification', selected) } }
+  if (owner !== 'host') {
+    await h.ctx.plugin(AgentPresets, { default: 'reviewer' })
+    await h.ctx.agentPresets.register({ id: 'reviewer', plugins: [{ name: 'cordis:group', group: true,
+      isolate: { episodeLocalSourceVerification: true }, config: owner === 'preset' ? [{ name: 'cordis:repair' }] : [] }] })
+    await h.ctx.agentPresets.mount(h.agent.ctx, 'reviewer')
+  }
+  const authority = await h.factory(h.agent.id, h.project, signal)
+  const evidence = { ...h.binding, localRepair: { project: h.project, episode: '01', startMs: 0, endMs: 3000,
+    durationSeconds: 3, original: { path: h.binding.mediaPath, sha256: '0'.repeat(64) },
+    output: { path: h.binding.mediaPath, sha256: '1'.repeat(64) } } }
+  const expected = { preset: 'selected repair verifier', missing: 'SOURCE_QA_HOST_UNAVAILABLE', host: 'unrelated host verifier' }
+  await expect(authority.verify(evidence, signal)).rejects.toThrow(expected[owner])
+  expect(selected).toHaveBeenCalledTimes(owner === 'preset' ? 1 : 0)
+  expect(other).toHaveBeenCalledTimes(owner === 'host' ? 1 : 0)
+  authority.release()
+})
+
+it('reads archived reviews while fresh paid submission still requires an active workspace', async () => {
   const h = await fixture(), authority = await h.factory(h.agent.id, h.project, new AbortController().signal)
   await h.ctx.workspaceRegistry.archiveSession(h.agent.id, { stopActivity: false })
-  expect(authority.signal.aborted).toBe(true)
-  expect(() => { authority.assertCurrent() }).toThrow()
-  await expect(h.factory(h.agent.id, h.project, new AbortController().signal, authority.binding)).rejects.toThrow()
+  expect(authority.signal.aborted).toBe(false)
+  const signal = new AbortController().signal
+  const restored = await h.factory(h.agent.id, h.project, signal, authority.binding)
+  await restored.verify(h.binding, signal)
+  expect(await h.ctx.generationWorkspaceAuthority.capture(h.agent.id, signal)).toBeUndefined()
+  restored.release()
+  authority.release()
+})
+
+it('does not restore a revoked review or re-enroll its paying Session through a matching directory', async () => {
+  const open = vi.spyOn(DomainFacility.prototype, 'open')
+  onTestFinished(() => { open.mockRestore() })
+  const h = await fixture(), signal = new AbortController().signal
+  const source = await h.factory(h.agent.id, h.project, signal)
+  const saved = source.binding
+  source.release()
+  const index = open.mock.calls.findIndex(([spec]) => spec.name === workspaceDomainSpec.name)
+  const result = open.mock.results[index]
+  if (result?.type !== 'return') throw Error('missing native workspace domain')
+  const domain = await result.value as Domain<typeof workspaceDomainSpec>
+  await domain.table('workspaces').update(h.workspace.id, record => ({ ...record, sessionIds: [] }))
+  await h.workspace.setTitle('Detached session')
+  expect(h.workspace.sessionIds).not.toContain(h.agent.id)
+  for (const proof of [saved, undefined]) {
+    await expect(h.factory(h.agent.id, h.project, signal, proof)).rejects.toThrow('missing or revoked')
+    expect(h.workspace.sessionIds).not.toContain(h.agent.id)
+    expect(await h.ctx.generationWorkspaceAuthority.capture(h.agent.id, signal)).toBeUndefined()
+  }
 })
 
 it('rejects a replacement Workspace at the same path instead of recapturing it', async () => {
@@ -141,13 +207,28 @@ it('monotonically revokes a source review even if its previous contents are rest
   expect(() => { authority.assertCurrent() }).toThrow('SOURCE_QA_CHANGED')
 })
 
-it('rejects a busy maintenance owner without waiting or publishing', async () => {
+it('continues verified media while an independent episode is reviewed in the same Session', async () => {
+  const h = await fixture(), signal = new AbortController().signal
+  const other = join(h.project, 'ep32-independent.mp4')
+  await writeFile(other, 'another source')
+  const authority = await h.factory(h.agent.id, h.project, signal)
+  await authority.verify(h.binding, signal)
+  await h.recordReview({ mediaPath: other })
+  expect(authority.signal.aborted).toBe(false)
+  saveReview(h.readReviews, h.agent.session, { ...h.review, scanned_until: 1 })
+  expect(authority.signal.aborted).toBe(true)
+})
+
+it('waits for a busy maintenance owner and publishes exactly once after release', async () => {
   const h = await fixture(), authority = await h.factory(h.agent.id, h.project, new AbortController().signal)
   const gate = Promise.withResolvers<undefined>(), publish = vi.fn(async () => 'published')
   const maintenance = h.agent.runMaintenance(async () => gate.promise)
-  try { await expect(authority.withPublication(publish)).rejects.toThrow('already has active work') }
-  finally { gate.resolve(undefined); await maintenance; authority.release() }
+  const queued = authority.withPublication(publish)
   expect(publish).not.toHaveBeenCalled()
+  gate.resolve(undefined)
+  await maintenance
+  await expect(queued).resolves.toBe('published')
+  expect(publish).toHaveBeenCalledTimes(1)
 })
 
 it('rejects a source-review commit during publication and cancels its callback signal', async () => {

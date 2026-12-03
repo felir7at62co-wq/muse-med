@@ -27,7 +27,7 @@ import {
 } from './episode.ts'
 import { buildReport } from './report.ts'
 import { DEFAULT_SPEECH_CHARS_PER_SECOND, parseShotScript } from './script.ts'
-import { registerProductionTool } from './production.ts'
+import { frozenStoryboardSelection, registerProductionTool } from './production.ts'
 import type { ProductionConfig } from './production.ts'
 import { installSessionReview, reviewPresentationMeta, sessionDurationBudget } from './session-video.ts'
 import type { CompiledShot, DramaShotMethod, DramaShotReport, DramaShotReviewMode, DurationBudget, ManifestAsset, PackedTask, ParsedShot, ShotIssue } from './types.ts'
@@ -572,7 +572,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       execute: async (args, exec) => {
         const issues: ShotIssue[] = []
         const budget: DurationBudget = resolved.sessionVideoSelection
-          ? await sessionDurationBudget(owner, exec.agent, args.max_submit_seconds, issues)
+          ? await sessionDurationBudget(owner, exec.agent, args.max_submit_seconds, issues, () =>
+            frozenStoryboardSelection(resolve(args.script), args.project, args.episode, () => owner.jubianVideoSelection.catalogue()))
           : { source: 'argument', max_submit_seconds: args.max_submit_seconds ?? null, selection: null }
         const report = await runDramaShot(args, resolved, budget, issues)
         if (resolved.sessionVideoSelection && exec.agent !== undefined) {

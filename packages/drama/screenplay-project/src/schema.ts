@@ -304,6 +304,8 @@ const step = z.number().int().nonnegative().transform(SessionSeq)
 export const SELF_CHECK_EVIDENCE = z.strictObject({
   project_id: nonempty.transform(value => brandString<ProjectId>(value)), project_revision: z.number().int().nonnegative(),
   context_sha256: digest, subject_sha256: digest, creation_step: step, review_step: step,
+  /** A replacement session that personally reread this exact version. Its steps use its own clock. */
+  reread_by: actorId.optional(),
   reads: z.array(z.strictObject({ kind: z.enum(['source', 'fact', 'candidate', 'policy', 'inventory']), id: nonempty, sha256: digest, step })).min(1),
 })
 /** Durable reviewer identity, decision and optional explicit self-check evidence. */

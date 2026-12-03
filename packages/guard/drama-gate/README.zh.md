@@ -150,7 +150,7 @@ jubian_video.image_generate 会新建资产并真实计费，但先要有本项�
 - **工作间之外的写入不被检查**——内容规则只作用于 `<workspaceRoot>/<workshopDir>` 之下，且只在流水线写入的 `prompts/`、`matches/`、`episode_packages/` 目录内，因此归档的原始剧本与其他任何文件都不受影响。
 - **没有工作区根就没有文件规则**——会话没有声明工作目录、部署也没有配置兜底根时，内容规则没有可判定的路径，`write` 与 `edit` 因此放行；两条项目规则反而会拒绝，因为「放不到具体项目上的付费调用」正是它们要拦的东西，拒绝文案会给出 `project_dir` 与 `script_id` 两种绑定方式。幂等键规则与下线工具名规则不受影响。
 - **正式资产证据按项目而非按镜头**——门禁证明的是调用所指名的项目里有正式资产，而不是本次提交的镜头引用了这些资产。它也信任调用方自己的绑定：一个指名项目 A、但 `storyboard_id` 属于项目 B 的调用，会被按 A 判定。
-- **对账报告不与它所在的项目比对**——门禁读取的是调用所指名项目下的 `_probe/asset-reconcile.json`，但从不用该项目的 `project_config.json` 去核对报告里的 `script_id`，所以一份被复制到错误项目目录里的报告仍然算数。
+- 报告中声明的项目 ID 必须匹配项目配置。自动刷新产生的新报告还必须明确包含该项目 ID。
 - **对账只覆盖本项目**——它比对的是 `assets_manifest.json` 与剧变项目里已选用的资产。别的项目里现成资产能否复用是另一次检索（asset-library 技能与报告自带的 `cross_project_note`），本门禁从不读那个字段。
 - **只校验 `official` 标记本身**——拒绝文案同时说明资产需要剧变 asset/material id 与 URL，但检查只读该标记，因此 `official: true` 的记录即使 id 已失效或缺失也仍然通过。
 - **创作警告属于编译器结果**——文件拦截器不向成功写入追加建议；调用 `drama_shot validate/preview/compile` 复核节奏、发声与提示词建议。
@@ -166,11 +166,11 @@ jubian_video.image_generate 会新建资产并真实计费，但先要有本项�
 
 本门禁支持「工作区根本身就是项目」以及 `short-drama/<项目>/` 两种布局；项目文件包括 `prompts/`、`matches/`、`episode_packages/`、`assets_manifest.json`、`pipeline_state.json`。这些布局是流水线自己的约定，由工作区本地的短剧技能确立，而不是由本仓库确立。若嵌套布局改用别的根名，该行需要改的字段只有 `workshopDir`。
 
-对账证据由工作区自己的 `_tools/asset_reconcile.py` 写出，它位于生产项目目录，不在本仓库。门禁只读它在 `_probe/asset-reconcile.json` 的 JSON，并复刻该工具 `evidence_state()` 的判定；若那个工具的字段或新鲜度窗口变了，需要跟着改的是 `src/rules.ts` 里的 `reconcileState()` 与 `RECONCILE_*` 常量。24 小时窗口刻意沿用工具自己的口径，好让 `--check` 与本门禁对「这份报告还算不算数」给出同一个答案。
+证据缺失或超过 24 小时时，门禁在原工具范围内调用 `drama_assets method=reconcile`，从指定项目读回新报告，通过后在付费工具结果中写入放行提醒。工具不可用、核验失败或仍有资产待处置时，只暂停该项付费生成。
 
 拦截器在每次命中的调用上同步读取文件。这是刻意的——文件很小，读取只发生在 `write`、`edit` 与付费剧变方法上，而一个改为 await 异步文件系统服务的门禁将不得不声明它本不需要的依赖。等某个工作间真的出现大到影响性能的 matched JSON 时再重新考虑。
 
-门禁只会拒绝，不能修复。将来的修订可以把更正后的时长作为结构化反馈交给模型，而不是一句话；但 `PreToolDecision` 排除了参数改写，而关于镜头时长的第二个事实来源会比拒绝更糟。
+镜头时长与匹配 JSON 由分镜编译器校验。
 
 本行随本包的 `cordis.patch.yml` 发布，并作为一条 `insert` 落到短剧预设里；在该预设挂载之前，本包不会给任何会话带来任何影响。
 

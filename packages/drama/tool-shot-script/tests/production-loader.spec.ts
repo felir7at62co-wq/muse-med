@@ -1,13 +1,14 @@
 /** Real Loader, session model and native free-write paths with an offline Jubian server. */
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import * as Publication from '@deepseek-ai/dsh-tool-jubian'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
-import { registerProductionTool } from '../src/production.ts'
+import { frozenStoryboardSelection, registerProductionTool } from '../src/production.ts'
+import { sessionDurationBudget } from '../src/session-video.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { encodeVoiceSlot, stableSha256 } from '@deepseek-ai/dsh-jubian-api'
@@ -139,6 +140,124 @@ it('previews appearances under Loader and publishes a batch once with actual ima
   const registry = f.ctx.tools
   await f.ctx.fiber.dispose()
   expect(registry.get('muse_production')).toBeUndefined()
+})
+
+it('recovers the same frozen episode model for both registered tools without selecting a default for the new worker', async () => {
+  const f = await fixture(), before = await f.preview(), path = String(before.plan_path)
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } } as never)
+  const worker = await f.create('worker-frozen-model')
+  const initialize = vi.spyOn(f.service, 'initialize')
+  const shot = await f.run(worker, { method: 'validate', project: f.root, script: f.script, episode: 1 })
+  expect(shot.duration_budget?.selection?.model_id).toBe((before.model as ProductionPlan['model']).modelId)
+  expect(shot.warnings.map(warning => warning.code)).toContain('session_video_frozen_preview')
+  const updated = await f.call({ method: 'update', plan_path: path }, false, worker)
+  expect(updated.model).toEqual(before.model)
+  const applied = await f.call({ method: 'apply', plan_path: path }, false, worker)
+  expect(applied).toMatchObject({ saved: 1, paid_requests: 0, warnings: [expect.stringContaining('冻结')] })
+  expect(f.service.current(worker)).toBeNull()
+  expect(initialize).not.toHaveBeenCalled()
+})
+
+it('keeps free script checks running and declines a configured default when an unattended episode has no frozen evidence', async () => {
+  const f = await fixture()
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } } as never)
+  const initialize = vi.spyOn(f.service, 'initialize')
+  const shot = await f.run(f.agent, { method: 'validate', project: f.root, script: f.script, episode: 1 })
+  expect(shot.duration_budget).toMatchObject({ selection: null })
+  expect(await sessionDurationBudget(f.ctx, f.agent, undefined, [])).toMatchObject({ selection: null })
+  await expect(f.preview()).rejects.toThrow('冻结预览')
+  expect(f.calls.some(call => call.method !== 'GET')).toBe(false)
+  expect(initialize).not.toHaveBeenCalled()
+})
+
+it('recovers a preview written through a project directory alias while rejecting different or unavailable source paths', async () => {
+  const f = await fixture()
+  const scratch = await tempDir(); disposers.push(() => cleanup(scratch))
+  const alias = join(scratch, 'project')
+  await symlink(f.root, alias, 'junction')
+  const before = await f.preview({ project_dir: alias, script: join(alias, 'shots.txt') })
+  const saved = JSON.parse(await readFile(String(before.plan_path), 'utf8')) as ProductionPlan
+  const select = (plan: ProductionPlan) => frozenStoryboardSelection(f.script, f.root, 1, () => f.service.catalogue(), plan)
+  await writeFile(join(scratch, 'other.txt'), f.source)
+  expect(await select({ ...saved, source_path: join(scratch, 'other.txt') })).toBeNull()
+  expect(await select({ ...saved, source_path: join(scratch, 'missing.txt') })).toBeNull()
+  expect(await select({ ...saved, project_dir: scratch })).toBeNull()
+  expect(await frozenStoryboardSelection(join(scratch, 'other.txt'), f.root, 1, () => f.service.catalogue(),
+    { ...saved, source_path: join(scratch, 'other.txt') })).toBeNull()
+
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } } as never)
+  const worker = await f.create('worker-frozen-alias')
+  const initialize = vi.spyOn(f.service, 'initialize')
+  const shot = await f.run(worker, { method: 'validate', project: f.root, script: f.script, episode: 1 })
+  expect(shot.duration_budget?.selection?.model_id).toBe(saved.model.modelId)
+  const updated = await f.call({ method: 'update', plan_path: before.plan_path }, false, worker)
+  expect(updated.model).toEqual(before.model)
+  expect(initialize).not.toHaveBeenCalled()
+  expect(f.calls.every(call => call.method === 'GET')).toBe(true)
+})
+
+it('isolates different episodes, changed scripts and incompatible catalogue rows on cold resume', async () => {
+  const f = await fixture(), before = await f.preview(), path = String(before.plan_path)
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } } as never)
+  const worker = await f.create('worker-wrong-frozen-spec')
+  const args = { method: 'validate', project: f.root, script: f.script, episode: 2 }
+  expect((await f.run(worker, args)).duration_budget?.selection).toBeNull()
+  await writeFile(f.script, f.source + '\n')
+  expect((await f.run(worker, { ...args, episode: 1 })).duration_budget?.selection).toBeNull()
+  expect(await f.call({ method: 'apply', plan_path: path }, false, worker)).toMatchObject({ status: 'source_changed' })
+  await writeFile(f.script, f.source)
+  const live = await f.service.catalogue()
+  const catalogue = vi.spyOn(f.service, 'catalogue')
+  catalogue.mockResolvedValue(live.map(option => ({ ...option, standardId: option.standardId + 1 })))
+  expect((await f.run(worker, { ...args, episode: 1 })).duration_budget?.selection).toBeNull()
+  expect(await f.call({ method: 'apply', plan_path: path }, false, worker)).toMatchObject({ status: 'model_selection_changed' })
+  expect(f.cards.size).toBe(0)
+  catalogue.mockResolvedValue(live.map(option => ({ ...option, maxDurationSeconds: 4 })))
+  expect(await f.call({ method: 'apply', plan_path: path }, false, worker)).toMatchObject({ saved: 0,
+    results: [{ status: 'model_duration_conflict', paid_requests: 0 }] })
+})
+
+it('reads only uniquely verifiable stored model choices, even with competing, damaged or unsupported previews', async () => {
+  const f = await fixture(), readCatalogue = () => f.service.catalogue()
+  expect(await frozenStoryboardSelection(f.script, f.root, undefined, readCatalogue)).toBeNull()
+  expect(await frozenStoryboardSelection(f.script, join(f.root, 'other-project'), 1, readCatalogue)).toBeNull()
+  const report = await f.preview()
+  const stored = JSON.parse(await readFile(String(report.plan_path), 'utf8')) as ProductionPlan
+  const directory = join(f.root, '.muse', 'production')
+  await writeFile(join(directory, 'a'.repeat(64) + '.json'), 'incomplete')
+  const select = (options: ReturnType<typeof readCatalogue>) => frozenStoryboardSelection(f.script, f.root, 1, () => options)
+  expect((await select(readCatalogue()))?.modelId).toBe(stored.model.modelId)
+  const same = (await readCatalogue()).filter(x => x.modelId === stored.model.modelId && x.platformId === stored.model.platformId
+    && x.resolution === stored.model.resolution && x.standardId === stored.model.standardId)
+  expect(await select(Promise.resolve([...same, ...same]))).toBeNull()
+  expect(await select(Promise.resolve(same.map(x => ({ ...x, maxDurationSeconds: null }))))).toBeNull()
+  const { fingerprint: _old, ...body } = stored
+  body.model = { ...body.model, standardId: 9999 }
+  const fingerprint = stableSha256(body)
+  await writeFile(join(directory, fingerprint + '.json'), JSON.stringify({ ...body, fingerprint }))
+  expect(await select(readCatalogue())).toBeNull()
+})
+
+it('surfaces unreadable preview storage and rechecks the live specification before each restored free card save', async () => {
+  const f = await fixture()
+  const directory = join(f.root, '.muse', 'production')
+  await mkdir(join(f.root, '.muse'), { recursive: true })
+  await writeFile(directory, 'not a directory')
+  await expect(frozenStoryboardSelection(f.script, f.root, 1, () => f.service.catalogue())).rejects.toBeDefined()
+  await unlink(directory)
+  const before = await f.preview(), path = String(before.plan_path)
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } } as never)
+  const worker = await f.create('worker-catalogue-drift')
+  const changeId = (data: unknown, root: boolean) => (data as { id: number; videoStandards: { id: number }[] }[]).map(model =>
+    ({ ...model, id: model.id + Number(root), videoStandards: model.videoStandards.map(row => ({ ...row, id: row.id + 1 })) }))
+  f.respond((url, data) => url === '/model/charge/getSelectList' ? changeId(data, true) : data)
+  await expect(f.call({ method: 'update', plan_path: path }, false, worker)).rejects.toThrow('规格已变化')
+  f.respond((url, data) => url === '/model/charge/getSelectList' ? changeId(data, false) : data)
+  await expect(f.call({ method: 'update', plan_path: path }, false, worker)).rejects.toThrow('计费规格不同')
+  const result = await f.call({ method: 'apply', plan_path: path }, false, worker)
+  expect(result).toMatchObject({ paid_requests: 0, saved: 0, results: [{ status: 'reconcile_required' }] })
+  expect(JSON.stringify(result.results)).toContain('计费规格')
+  expect(f.cards.size).toBe(0)
 })
 
 it('freezes the live reference mode for Huan Chang production with images and requires a refresh for old plans', async () => {

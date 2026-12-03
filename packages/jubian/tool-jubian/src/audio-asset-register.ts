@@ -52,7 +52,9 @@ async function sharedResult(client: JubianClient, assets: AudioAsset[], slot: st
   const canonical = candidate === undefined ? undefined : await verifyExistingAsset(client, candidate)
   const duplicates = assets.filter(asset => asset.voice_slot_tag === slot && asset.asset_id !== canonical?.asset_id)
     .sort((left, right) => left.asset_id - right.asset_id)
-  return { voice_slot_tag: slot, canonical_voice_asset_id: canonical?.asset_id ?? null,
+  const warnings = canonical && canonical.liveness === undefined
+    ? { warnings: ['音频详情缺少删除标记，已按同项目音频 ID、名称、URL、角色和时期回读。'] } : {}
+  return { ...warnings, voice_slot_tag: slot, canonical_voice_asset_id: canonical?.asset_id ?? null,
     canonical_voice_asset: canonical ?? null, registration_created_asset_id: createdId,
     reuse_current: canonical !== undefined && canonical.asset_id !== createdId, duplicate_assets: duplicates,
     shared_slot_verified: canonical !== undefined, speaker_verified: false, atomic_registration: false,
@@ -73,7 +75,7 @@ async function verifyExistingAsset(client: JubianClient,
     || actual.voice_period_id !== expected.voice_period_id) {
     throw new VoiceReferencePending('asset-identity-changed', expected.asset_id)
   }
-  if (actual.liveness !== 'active') {
+  if (actual.liveness === 'deleted' || actual.liveness === 'unknown') {
     throw new VoiceReferencePending(actual.liveness === 'deleted' ? 'asset-deleted' : 'asset-liveness-unknown', expected.asset_id)
   }
   let url: URL

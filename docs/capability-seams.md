@@ -30,6 +30,7 @@ flowchart LR
   pkg_client_ui_agent_notes["client-ui-agent-notes"]
   svc_generationWorkspaceAuthority["ctx.generationWorkspaceAuthority<br/>Original generation workspace membership"]
   pkg_desktop_host["desktop-host"]
+  svc_jubianGenerationSessionBindings["ctx.jubianGenerationSessionBindings<br/>Session ownership for video submissions and source review"]
   svc_jubianVideoSelection["ctx.jubianVideoSelection<br/>Conversation video generation settings"]
   svc_jubianVideoRecovery["ctx.jubianVideoRecovery<br/>Original-key video recovery and review"]
   svc_approvedEpisodeRenderer["ctx.approvedEpisodeRenderer<br/>Approved episode renderer"]
@@ -538,6 +539,7 @@ flowchart LR
   pkg_tool_jubian --> svc_approvedEpisodeRenderer
   pkg_tool_jubian --> svc_generationWorkspaceAuthority
   pkg_tool_jubian --> svc_jubianEpisodeDelivery
+  pkg_tool_jubian --> svc_jubianGenerationSessionBindings
   pkg_tool_jubian --> svc_jubianHistoricalVideoSource
   pkg_tool_jubian --> svc_jubianImage
   pkg_tool_jubian --> svc_jubianToken
@@ -623,6 +625,8 @@ flowchart LR
   svc_jobs --> pkg_tool_pwsh
   svc_jobs --> pkg_tool_terminal
   svc_jubianEpisodeDelivery --> pkg_desktop_host
+  svc_jubianGenerationSessionBindings --> pkg_desktop_host
+  svc_jubianGenerationSessionBindings --> pkg_tool_jubian
   svc_jubianHistoricalVideoSource --> pkg_tool_episode_render
   svc_jubianImage --> pkg_drama_settings
   svc_jubianToken --> pkg_tool_jubian
@@ -769,6 +773,7 @@ flowchart LR
 | `ctx.characterReferenceAuthority` | `service` | [`tool-character-reference`](../packages/drama/tool-character-reference) | - | [`tool-jubian`](../packages/jubian/tool-jubian) | - | Re-reads the current project, registered character and Catalog image digest for managed reference use; it does not grant image rights. |
 | `ctx.agentNotes` | `core` | [`api-agent-notes`](../packages/api/agent-notes) | - | [`api-remotes`](../packages/api/remotes), `client-ui-agent-notes` | - | Lists and edits existing notes under the configured root with filesystem version checks; the browser receives note contents through Typert Remote. |
 | `ctx.generationWorkspaceAuthority` | `seam` | [`tool-jubian`](../packages/jubian/tool-jubian) | `desktop-host` | [`tool-jubian`](../packages/jubian/tool-jubian), `desktop-host` | - | Holds exclusive durable Workspace membership for the original native Session through submission, automatic continuation or strict source-QA publication; missing or changed ownership refuses admission. |
+| `ctx.jubianGenerationSessionBindings` | `core` | [`tool-jubian`](../packages/jubian/tool-jubian) | - | [`tool-jubian`](../packages/jubian/tool-jubian), `desktop-host` | - | Retains the original Session, model and workspace during generation and gives the desktop renderer a read-only lease for review. |
 | `ctx.jubianVideoSelection` | `core` | [`tool-jubian`](../packages/jubian/tool-jubian) | - | [`tool-jubian`](../packages/jubian/tool-jubian) | - | Records user-selected video specifications, appends context and checks new submissions against the conversation choice. |
 | `ctx.jubianVideoRecovery` | `core` | [`tool-jubian`](../packages/jubian/tool-jubian) | - | [`tool-jubian`](../packages/jubian/tool-jubian) | - | Reconciles recorded video submissions with provider reads, checks captured media and publishes explicitly approved MP4 bytes without a new generation. |
 | `ctx.approvedEpisodeRenderer` | `seam` | [`tool-jubian`](../packages/jubian/tool-jubian) | `desktop-host` | [`tool-jubian`](../packages/jubian/tool-jubian) | - | Desktop Host captures renderer configuration and manages media processes; the episode service consumes approved inputs without new video generation. |

@@ -26,6 +26,8 @@ source、episodes、style、asset_prompts、asset_candidates、official_assets�
 
 多集镜头的覆盖证据是业务产物，不是第二套流程状态。先根据用户或正式分工确认 `episodes/manifest.json` 的 `work_scope.episode_ids`；`expected_episode_count` 始终表示整剧总集数，不能把 300 改成分工的 80。用户只负责 140–219 集时显式列出这 80 个原始集号，不补做 01–139 或 220–300，不从现有最小/最大集号推断授权或完整性。schema、逐行来源映射和旧记录迁移见 [Core I/O contract](references/io-contract.md#episode-work-scope-and-coverage)。
 
+无人值守按已授权的本次集号调用 `accept <集号...> --unattended` 和 `gate <集号...> --unattended`。返回的 `episode_warnings` 按集归档；请求外前序缺签发只提醒，请求内每一集仍需有效原文和覆盖验收。明确串集、字幕叠字等缺陷局部修复后再正式交付。
+
 运行 `python -B scripts/episode_coverage.py <项目目录> audit` 只读核对，再运行 `accept <本集号...>` 为已通过的集签发绑定当前依赖的记录。显式分工允许独立集先验收，其他集缺镜头映射时 `accept_status=passed` 与工作范围 `status=pending` 可同时成立；范围内原文缺失或 SHA 变化仍阻断签发。`gate <集号...>` 是新多集自动付费清单的前置检查，只放行本次范围内有当前有效验收的集。缺映射、格式无法独立识别或依赖摘要变化时不放行；不能用 Agent 自述、手工 `set completed` 或文件存在代替 `gate`。机器可识别的书面物件动作不因“说明书/问卷/答题卡”中的单字判为发声，含糊的“说明来路”“一边铺纸一边说”等仍保留待核对；本检查不判定动作表演和视频视觉质量。
 
 ## 资产引用与视频正文

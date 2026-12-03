@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path'
 import { appendFile, copyFile, mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
-import { verifySelectedSourceReviews } from '../src/approved-sources.ts'
+import { pendingEpisodeSourceReview, PendingEpisodeSourceReview, verifySelectedSourceReviews } from '../src/approved-sources.ts'
 import { createSourceQaStagedAccess, verifySourceQa, type SourceQaEvidenceBinding } from '../src/source-qa.ts'
 import * as Cache from '../src/cache.ts'
 import { episodePaths } from '../src/paths.ts'
@@ -14,6 +14,14 @@ import { sourceQaFixture, verifiedSourceQaFixture } from './source-qa-fixture.ts
 const projects: string[] = []
 const fileSha256 = Cache.fileSha256
 afterEach(async () => { await Promise.all(projects.splice(0).map(cleanup)) })
+
+it('recovers the original editorial review from a staging error without converting other failures', () => {
+  const pending = new PendingEpisodeSourceReview('P2 still needs review')
+  expect(pendingEpisodeSourceReview(pending)).toBe(pending)
+  expect(pendingEpisodeSourceReview(new Error('staging did not finish', { cause: pending }))).toBe(pending)
+  expect(pendingEpisodeSourceReview(new Error('input storage is unavailable'))).toBeUndefined()
+  expect(pendingEpisodeSourceReview({ cause: pending })).toBeUndefined()
+})
 
 it('requires both original downloads and current repaired-MOV evidence for a local dialogue repair', async () => {
   const project = await realpath(await tempProject()); projects.push(project)
@@ -79,7 +87,8 @@ it('requires both original downloads and current repaired-MOV evidence for a loc
   }
   const stage = join(project, 'captured-source')
   await mkdir(stage)
-  const archiveInputs = [...new Set([...files, ...result.flatMap(shot => shot.sourceQa?.files.map(file => file.path) ?? [])])]
+  const evidenceFiles = result.flatMap(shot => shot.sourceQa?.files.map(file => file.path) ?? [])
+  const archiveInputs = [...new Set([...files, frame, reviewPath, ...evidenceFiles])]
   const copies = await Promise.all(archiveInputs.map(async (originalPath, index) => {
     const stagedPath = join(stage, String(index))
     const bytes = await readFile(originalPath)
@@ -88,8 +97,11 @@ it('requires both original downloads and current repaired-MOV evidence for a loc
   }))
   const captured = createSourceQaStagedAccess(project, stage, copies, new AbortController().signal,
     [{ originalPath: join(project, 'reviews'), entries: ['ep24-p01.json'] }])
-  await expect(verifySelectedSourceReviews(paths, rows, true, true, verifiedSourceQaFixture, captured))
-    .rejects.toHaveProperty('code', 'SOURCE_DIALOGUE_PATCH_PENDING')
+  const stagedResult = await verifySelectedSourceReviews(paths, rows, true, true, verifiedSourceQaFixture, captured)
+  expect(stagedResult[0]?.requiresLocalDialoguePatch).toBe(true)
+  const stagedDonor = copies.find(file => file.originalPath === donor.binding.receiptPath)!
+  await writeFile(stagedDonor.stagedPath, 'changed')
+  await expect(verifySelectedSourceReviews(paths, rows, true, true, verifiedSourceQaFixture, captured)).rejects.toThrow()
   const alias = join(project, 'editing', 'dialogue-patch-24-DEF456', 'clip.mov')
   await symlink(dirname(video), dirname(alias), 'junction')
   await saveReview({ video_path: alias, audio_path: alias })
@@ -181,6 +193,11 @@ it('rechecks complete package and original evidence through supplied staged file
   await expect(verifySelectedSourceReviews({ ...paths, project: join(project, 'another-project') }, [row],
     true, true, verifiedSourceQaFixture, access)).rejects.toThrow('stage belongs to another project')
   const direct = await verifySelectedSourceReviews(paths, [row], true, true, verifiedSourceQaFixture)
+  const current = await readFile(reviewPath, 'utf8')
+  await writeFile(reviewPath, JSON.stringify({ ...JSON.parse(current), source_qa: undefined }))
+  await expect(verifySelectedSourceReviews(paths, [row], true, true, verifiedSourceQaFixture))
+    .rejects.toBeInstanceOf(PendingEpisodeSourceReview)
+  await writeFile(reviewPath, current)
   for (const original of [frame, receipt]) {
     expect(direct[0]?.sourceQa?.files).toContainEqual({ path: original, sha256: await fileSha256(original) })
     const saved = await readFile(original)

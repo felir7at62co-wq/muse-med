@@ -14,7 +14,7 @@ import { deliveryFrameTimeUs, deliveryPictureClockSchema, planDeliveryPictureClo
   type DeliveryPictureClock } from './picture-clock.ts'
 import type { OfflineWordReceiptVerifier } from './offline-word-evidence.ts'
 import { parseShotManifest, verifyPreparedSubtitleClock } from './prepare.ts'
-import { readSourceRecord, sourceRecordPathFor, type DeliveryRenderInputs } from './source-record.ts'
+import { readSourceRecord, sourceRecordPathFor, writeSourceRecord, type DeliveryRenderInputs, type DeliverySourceRecord } from './source-record.ts'
 import { episodeReviewDirectory, localTimingCorrection, recordEpisodeReview } from './episode-review-status.ts'
 import { reviewSpeechCoverage } from './speech-coverage.ts'
 import { subtitleClockPath } from './subtitle-clock.ts'
@@ -481,6 +481,45 @@ async function checkPreparedSources(project: string, episode: string, render: De
     reviewedAudioHashes: reviews.map(row => row.audioSha256).filter(sha => sha !== undefined) }
 }
 
+/** Recover an absent sidecar only from a matching earlier render and rehashed input files. */
+async function recoverSourceRecord(input: VerifyInput): Promise<boolean> {
+  const target = sourceRecordPathFor(input.output), directory = dirname(target)
+  if (!inside(await realpath(input.project), await realpath(input.output))) return false
+  const names = (await readdir(directory, { withFileTypes: true })).filter(file => file.isFile() && file.name.endsWith('.source-record.json'))
+  if (!names.length) return false
+  const outputHash = await localDigest(input.output)
+  let matched: DeliverySourceRecord | undefined
+  for (const file of names) {
+    const witness = resolve(directory, file.name)
+    const row = await readSourceRecord(witness).catch(() => undefined)
+    const files = row?.input_files, render = row?.delivery_inputs
+    if (!row || row.episode !== input.episode || row.output.sha256 !== outputHash || !render || !list(files) || !files.length
+      || !files.every(fact => object(fact) && typeof fact.path === 'string')
+      || !Array.isArray(render.videos) || !render.videos.length || !Array.isArray(row.inputs) || !row.inputs.every(digest)
+      || !files.some(item => item.path === input.timelinePath && item.sha256 === render.timeline_sha256)
+      || !files.some(item => item.path === input.subtitleSrt && item.sha256 === render.subtitle_sha256)) continue
+    if (row.output.path !== input.output && (typeof row.output.path !== 'string' || !inside(input.project, row.output.path)
+      || sourceRecordPathFor(row.output.path) !== witness || await localDigest(row.output.path, true) !== outputHash)) continue
+    let current = true
+    for (const fact of files) {
+      if (!isAbsolute(fact.path) || !inside(input.project, fact.path) || (fact.sha256 !== null && !digest(fact.sha256))
+        || await localDigest(fact.path, true) !== fact.sha256) { current = false; break }
+    }
+    if (!current) continue
+    if (matched && (!isDeepStrictEqual(matched.input_files, files) || !isDeepStrictEqual(matched.delivery_inputs, render)
+      || !isDeepStrictEqual(matched.inputs, row.inputs))) throw Error('同一成片有相互冲突的来源回执，须复核本集。')
+    matched = row
+  }
+  if (!matched) return false
+  const temp = await mkdtemp(resolve(directory, '.source-recovery-')), staged = resolve(temp, 'record')
+  try {
+    await writeSourceRecord(staged, { ...matched, output: { ...matched.output, path: input.output } })
+    if (await localDigest(input.output) !== outputHash) throw Error('恢复来源回执期间成片已变化。')
+    try { await link(staged, target) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+    return true
+  } finally { await rm(staged, { force: true }); await rmdir(temp) }
+}
+
 /** Compare against current source-bound word evidence before publishing a strict candidate. */
 async function checkBoundSpeechCoverage(input: StageDeliveryInput, render: DeliveryRenderInputs,
   timeline: ReturnType<typeof parseTimelineDocument>, prepared: Awaited<ReturnType<typeof checkPreparedSources>>, outputSha: string) {
@@ -591,7 +630,9 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
     throw new Error('归档需要项目内的工作成片、时间线和实际烧录的 SRT。')
   }
   const sourcePath = sourceRecordPathFor(output)
-  const sourceSha = await localDigest(sourcePath, true)
+  let sourceSha = await localDigest(sourcePath, true)
+  const recovered = sourceSha === null && await recoverSourceRecord(input)
+  if (recovered) sourceSha = await localDigest(sourcePath, true)
   if (sourceSha === null) {
     throw new Error('工作成片缺少完整的单集续跑来源回执。保留现有候选，用 drama_render method=render、resume=true 生成带回执的工作成片，再与同版草稿一起归档。')
   }
@@ -809,7 +850,8 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
       await recordEpisodeReview(project, { episode, sha256, status: 'verified',
         working_output: output, candidate_receipt: receipt, pending })
     }
-    const pendingWarnings = pending.map(item => `待人工复核：${item}`)
+    const pendingWarnings = [...(recovered ? ['已按同集同字节成片和当前输入摘要恢复来源回执。'] : []),
+      ...pending.map(item => `待人工复核：${item}`)]
     return { ...verified, output: video, written,
       checks: contentReview === undefined ? verified.checks : [...verified.checks, { id: 'content_review', severity: 'failure' as const,
         ok: true, detail: pending.length === 0

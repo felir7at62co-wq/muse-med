@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -146,6 +147,48 @@ def film_candidates(project: Path, episode: int) -> str:
 
 
 REVIEW_FIELDS = ("picture", "audio", "subtitle", "spec")
+
+
+def episode_warnings(project: Path, episode: int, digest: str) -> list[str]:
+    """Collect scoped data only. A mismatched project, episode or optional output hash contributes no warnings."""
+    def load(path):
+        try:
+            if not path.resolve().is_relative_to(project.resolve()) or path.stat().st_size > 1024 * 1024:
+                return {}
+            value = json.loads(path.read_text(encoding="utf-8-sig"))
+            return value if isinstance(value, dict) else {}
+        except (OSError, UnicodeError, ValueError, RuntimeError):
+            return {}
+
+    def identity(value):
+        return str(value) if type(value) in (int, str) and re.fullmatch(r"[1-9][0-9]*", str(value)) else None
+
+    items = []
+    report = load(config_dir(project) / "episode-reviews" / f"{episode:02d}" / f"{digest}.json")
+    if report.get("episode") == f"{episode:02d}" and report.get("sha256") == digest and isinstance(report.get("pending"), list):
+        items.extend(report["pending"])
+    directory = project / "video_tasks" / "episode-warnings" / f"EP{episode:02d}"
+    notes = [load(directory.with_suffix(".json"))]
+    config = load(project / "project_config.json")
+    script_ids = {identity(config[k]) for k in ("jubian_script_id", "script_id") if k in config}
+    manifest = project / "episode_packages" / f"{episode:02d}" / "package.json"
+    package_sha = None
+    if directory.is_dir() and directory.resolve().is_relative_to(project.resolve()):
+        if manifest.is_file() and manifest.resolve().is_relative_to(project.resolve()) and manifest.stat().st_size <= 8 * 1024 * 1024:
+            package_sha = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        for file in sorted(directory.glob("*.json")):
+            if re.fullmatch(r"[a-f0-9]{64}", file.stem) and not file.is_symlink() and file.stat().st_size <= 1024 * 1024:
+                data = file.read_bytes()
+                if hashlib.sha256(data).hexdigest() == file.stem:
+                    notes.append(load(file))
+    for extra in notes:
+        if (script_ids == {identity(extra.get("script_id"))} and None not in script_ids
+            and type(extra.get("episode")) in (str, int) and str(extra["episode"]) in {str(episode), f"{episode:02d}"}
+            and all(extra.get(k, digest) == digest for k in ("output_sha256", "sha256"))
+            and extra.get("package_sha256", package_sha) == package_sha
+            and isinstance(extra.get("warnings"), list)):
+            items.extend(extra["warnings"])
+    return list(dict.fromkeys(s.strip() for s in items if isinstance(s, str) and s.strip()))
 
 
 def film_review_notice(project: Path, episode: int, master: Path, digest: str) -> dict:
@@ -365,6 +408,7 @@ def pick_master(project: Path, episode: int) -> tuple[Path, dict]:
                    and issue.get("item") in technical and issue.get("status") == "confirmed"]
         if defects or row.get("subtitle") == "issues":
             die(f"第 {episode} 集母版记录了明确缺陷，请局部修复并复验：" + json.dumps(defects, ensure_ascii=False))
+    review["warnings"] = episode_warnings(project, episode, digest)
     return master, review
 
 
@@ -560,6 +604,7 @@ def main() -> int:
         "assembled_at": datetime.now().isoformat(timespec="seconds"),
         "confirmed": rec,
         "review": review,
+        "warnings": review["warnings"],
         "film": {"name": film_name, "source": str(master)},
         "sections": {},
         "skipped": NOT_OURS,

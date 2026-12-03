@@ -76,6 +76,7 @@
   group: true
   isolate:
     shotScriptVoice: true
+    episodeLocalSourceVerification: true
   config:
     - id: tool-shot-script
       name: '@deepseek-ai/dsh-tool-shot-script'
