@@ -1376,8 +1376,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       const dispatchInput = async (input: MethodArgs): Promise<Record<string, unknown>> => {
         const warnings = new Set<string>()
         const historyReadOnly = client.isHistoryReadOnly()
-        if (!historyReadOnly && (config.generationWatch || config.sessionVideoSelection) && args.method === 'submit_video_batch') {
-          const recovered = await reconcileMixedVideoBatch(client, ledger, args.video_previews, videoBatch, exec.signal, warnings)
+        if (!historyReadOnly && (config.generationWatch || config.sessionVideoSelection) && input.method === 'submit_video_batch') {
+          const recovered = await reconcileMixedVideoBatch(client, ledger, input.video_previews, videoBatch, exec.signal, warnings)
           if (recovered) return { ...recovered, ...warnings.size ? { warnings: [...warnings] } : {} }
         }
         if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(args.method)) {
@@ -1530,14 +1530,28 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         }
         let captured: Awaited<ReturnType<GenerationSessionBindings['capture']>>
         let enrollment: Awaited<ReturnType<GenerationWatchRuntime['enroll']>>
+        let waiting: Awaited<ReturnType<typeof assertNewNativeDispatchAllowed>>
         try {
           captured = await generationSessionBindings.capture(agent, exec.signal)
           if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
           dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
           captured.lease.assertCurrent()
-          await assertNewNativeDispatchAllowed(ledger, packs, warnings)
+          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings)
           captured.lease.assertCurrent()
-          enrollment = await watch.enroll(agent.session.id, packs, undefined, captured.binding)
+          if (waiting.size && method === 'submit_video_batch') {
+            const original = need(input.video_previews, 'video_previews')
+            // Check the original batch before narrowing it, including duplicate cards and cross-project inputs.
+            await readVideoBatchPreviews(original, videoBatch.maxItems)
+            input = { ...input, video_previews: original.filter(item => !waiting.has(item.idempotency_key)) }
+          }
+          const ready = packs.filter(pack => !waiting.has(pack.key))
+          if (!ready.length) {
+            captured.lease.release()
+            const receipts = packs.map(pack => need(waiting.get(pack.key)))
+            const result = method === 'submit_video_batch' ? videoBatchReport(receipts) : receipts[0]
+            return { ...result, warnings: [...warnings] }
+          }
+          enrollment = await watch.enroll(agent.session.id, ready, undefined, captured.binding)
         } catch (error) {
           captured?.lease.release()
           if (!(error instanceof GenerationWatchOwnershipConflict) && !(error instanceof GenerationWorkspaceBusy)) throw error
@@ -1562,6 +1576,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             Promise.reject(new Error('The original video dispatch is already owned; reconcile its original key instead of submitting again')))
           captured.lease.assertCurrent()
           const result = { ...report, generation_watch_id: enrollment.id }
+          if (waiting.size) {
+            const submitted = new Map((report.results as Record<string, unknown>[]).map(row => [row.idempotency_key, row]))
+            Object.assign(result, videoBatchReport(packs.map(pack => need(waiting.get(pack.key) ?? submitted.get(pack.key)))))
+          }
           if (enrollment.initial) {
             generationBindings.set(args, { binding: captured.binding,
               submission: method === 'submit_video_batch'
