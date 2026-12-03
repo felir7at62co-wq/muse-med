@@ -224,6 +224,16 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   const price=chatYuan(model,{input,cached:0,output});
   return price&&price.yuan!==null&&price.yuan!==undefined?Math.ceil(price.yuan*MICROS_PER_YUAN):0;
  }
+ function settleGeneration(row,fields){
+  if(fields.status==='uncertain'||fields.status==='running'||fields.status==='queued')return;
+  const key='gen:'+row.account_id+':'+row.request_id;
+  if(!store.charge(key))return;
+  if(fields.status==='canceled'||fields.cost_fen===0){store.release(key);return;}
+  let units={};try{units=JSON.parse(fields.units_json??row.units_json??'{}');}catch(error){void error;}
+  const priced=Number.isSafeInteger(fields.cost_fen);
+  store.settle({key,micros:priced?fields.cost_fen*FEN:0,state:'estimated',units,labels:{model_answered:fields.model??row.model,basis:!priced?'unpriced':fields.cost_state==='exact'?'list':'quote'}});
+  remind(row.account_id);
+ }
  const chatKey=id=>'chat:'+id;
 
  /** The rule every charge's department label follows; `restampDepartments` brings older charges in line once. */
@@ -304,15 +314,25 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    * @param {object} fields Final fields (`status`, `cost_fen`, `cost_state`).
    * @returns {void}
    */
-  genSettle(row,fields){
-   if(fields.status==='uncertain'||fields.status==='running'||fields.status==='queued')return;
-   const key='gen:'+row.account_id+':'+row.request_id;
-   if(!store.charge(key))return;
-   if(fields.status==='canceled'||fields.cost_fen===0){store.release(key);return;}
-   let units={};try{units=JSON.parse(fields.units_json??row.units_json??'{}');}catch(error){void error;}
-   const priced=Number.isSafeInteger(fields.cost_fen);
-   store.settle({key,micros:priced?fields.cost_fen*FEN:0,state:'estimated',units,labels:{model_answered:fields.model??row.model,basis:!priced?'unpriced':fields.cost_state==='exact'?'list':'quote'}});
-   remind(row.account_id);
+  genSettle:settleGeneration,
+  /**
+   * Settle held generation charges from their recorded terminal jobs before generation resumes.
+   * Missing jobs and queued, running or uncertain outcomes retain their holds. Payer, request and operation must match.
+   * @param {(account:string,requestId:string)=>object|undefined} findJob Recovered job lookup.
+   * @returns {void}
+   * @throws {Error} A ledger read or write fails. The caller must keep generation stopped until recovery succeeds.
+   */
+  reconcileGenHolds(findJob){
+   for(const {key,account,kind} of store.generationHolds()){
+    const prefix='gen:'+account+':';
+    const job=key.startsWith(prefix)?findJob(account,key.slice(prefix.length)):undefined;
+    if(!job)continue;
+    if(job.account_id!==account||job.kind!==kind||prefix+job.request_id!==key){
+     console.error('[muse-credit] generation recovery skipped a mismatched job');
+     continue;
+    }
+    if(['done','failed','canceled'].includes(job.status))settleGeneration(job,job);
+   }
   },
   /**
    * Apply correction runs once each (owner 12-02 11:26: refunds as append-only corrections with a reason). A run names its

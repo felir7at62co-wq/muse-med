@@ -184,7 +184,7 @@ function sniffImage(bytes){
 
 /** Create the relay over opened parts. Parts that are missing turn their routes into 503 `gen_not_configured`.
  * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, credit?, viewers?, videoProjects?, models?, thumbs?, now?, random?, limits?}`; `videoProjects`
- *  (video-projects-store.mjs) records the clip of a video job that names one; `credit` (credit.mjs) holds each job's quote before the job exists and settles it when the job ends.
+ *  (video-projects-store.mjs) records the clip of a video job that names one; `credit` (credit.mjs) holds its quote, settles final costs and reconciles held charges on startup.
  * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `stopAdmission()`, `close()`, `status()`.
  */
 export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
@@ -400,16 +400,23 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
 
  // ---- job lifecycle ----
  const scrub=params=>{const {prompt,...rest}=params;void prompt;return JSON.stringify(rest);};
+ function syncFinishedClip(jobId,fields){
+  const outputs=parse(fields.outputs_json??'[]',[]);
+  const output=Array.isArray(outputs)?outputs.find(item=>item?.kind==='video'&&!item.gone):undefined;
+  if(fields.status==='done'&&!output?.key){
+   console.error('[muse-video-projects] completed job '+jobId+' has no recorded video output');
+   return;
+  }
+  const state=fields.status==='done'?'done':fields.status==='uncertain'?'uncertain':'failed';
+  clipUpdate(jobId,{state,reason:state==='done'?null:fields.error_text??'没有出结果',
+   ...fields.cost_fen===null||Number.isSafeInteger(fields.cost_fen)?{cost_fen:fields.cost_fen}:{},
+   ...['estimated','exact','unpriced','refunded'].includes(fields.cost_state)?{cost_state:fields.cost_state}:{},
+   ...output?.key?{media:{tos_key:output.key},...Number.isFinite(output.sec)?{seconds:output.sec}:{}}:{}});
+ }
  function finish(row,params,fields){
   const ok=store.update(row.id,{...fields,params_json:scrub(params),finished_at:now()},['running','queued']);
   if(ok&&credit)try{credit.genSettle(row,fields);}catch(error){console.error(`[muse-credit] job ${row.id} charge was not settled: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
-  if(ok&&row.kind==='video'){
-   const output=parse(fields.outputs_json??'[]',[])[0];
-   const state=fields.status==='done'?'done':fields.status==='uncertain'?'uncertain':'failed';
-   clipUpdate(row.id,{state,...state==='done'?{}:{reason:fields.error_text??'没有出结果'},...Number.isSafeInteger(fields.cost_fen)?{cost_fen:fields.cost_fen}:{},
-    ...fields.cost_state&&['estimated','exact','unpriced'].includes(fields.cost_state)?{cost_state:fields.cost_state}:{},
-    ...output?.key?{media:{tos_key:output.key},...Number.isFinite(output.sec)?{seconds:output.sec}:{}}:{}});
-  }
+  if(ok&&row.kind==='video')syncFinishedClip(row.id,fields);
   if(ok&&fields.status!=='done')console.error(`[muse-gen] job ${row.id} ${row.kind} ${fields.status} ${fields.error_kind??''}`.trim());
   return ok;
  }
@@ -869,12 +876,27 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(row?.kind!=='video'||row.status!=='done'||row.account_id!==account||!parse(row.outputs_json??'[]',[]).some(output=>output?.key===key))return undefined;
    return {url:tos.presignGet(key,{expiresSec:3600}),expires_at:now()+3600000};
   },
-  /** Recover the previous process's jobs and start the poll timer. @returns {{interrupted:number, uncertain:number, queued:number, polling:number}} Recovery counts. */
+  /** Recover jobs, settle held final costs and restore our unfinished clips before starting generation.
+   * Clip write failures remain logged and retry on the next startup. A ledger failure prevents dispatch.
+   * @returns {{interrupted:number, uncertain:number, queued:number, polling:number}} Recovery counts.
+   * @throws {Error} Job or ledger recovery fails.
+   */
   start(){
    for(const row of store.pendingClipAdmissions()){
     try{failClipAdmission(row);}catch(error){console.error(`[muse-video-projects] admission of job ${row.id} could not be recovered: ${String(error?.code??error?.name??'error').slice(0,80)}`);}
    }
    const recovered=store.recover({keepQueued:limits.queueTotal,interrupted:TEXT.interrupted,uncertain:TEXT.uncertain});
+   credit?.reconcileGenHolds((account,requestId)=>store.byRequest(account,requestId));
+   for(const clip of videoProjects?.pendingOurClips()??[]){
+    const row=store.get(clip.job_id);
+    if(!row||row.kind!=='video'||row.account_id!==clip.account){
+     console.error('[muse-video-projects] clip '+clip.id+' recovery skipped a missing or mismatched job');
+     continue;
+    }
+    if(parse(row.params_json,{}).clip_admission_pending===true)continue;
+    if(row.status==='uncertain'&&clip.state==='uncertain')continue;
+    if(['done','failed','canceled','uncertain'].includes(row.status))syncFinishedClip(row.id,row);
+   }
    const queued=store.queued(limits.queueTotal);for(const row of queued)enqueue(row);
    const running=store.runningWithTask(limits.pollTracked);for(const row of running)watch(row,jitter());
    if(running.length>=limits.pollTracked)console.error('[muse-gen] more running provider tasks than the poll limit; the rest resume after a restart');

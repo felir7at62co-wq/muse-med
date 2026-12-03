@@ -87,6 +87,28 @@ test('a generation job needs its whole quote, settles at its cost, and releases 
  assert.equal(store.wallet('p:ann').available,10*Y-5_500_000);
 });
 
+test('generation recovery settles only matching final jobs and retains active or missing outcomes',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',100);
+ const jobs=new Map();
+ for(const status of ['done','failed','canceled','uncertain','running','queued','missing','wrong-account','wrong-kind']){
+  assert.equal(credit.genHold({account:'ann',requestId:status,kind:'video',model:'seedance',quoteFen:100}),null);
+  if(status!=='missing')jobs.set(status,{
+   account_id:status==='wrong-account'?'bob':'ann',request_id:status,kind:status==='wrong-kind'?'image':'video',
+   model:'seedance',status:status.startsWith('wrong-')?'done':status,cost_fen:status==='failed'?0:50,cost_state:'exact',units_json:'{}',
+  });
+ }
+ credit.reconcileGenHolds((account,requestId)=>{assert.equal(account,'ann');return jobs.get(requestId);});
+ assert.equal(store.charge('gen:ann:done').micros,500000);
+ assert.equal(store.charge('gen:ann:failed').state,'released');
+ assert.equal(store.charge('gen:ann:canceled').state,'released');
+ for(const status of ['uncertain','running','queued','missing','wrong-account','wrong-kind'])assert.equal(store.charge('gen:ann:'+status).state,'held');
+ const wallet=store.wallet('p:ann');
+ assert.equal(wallet.held,6*Y);
+ assert.equal(wallet.spent,500000);
+ credit.reconcileGenHolds((account,requestId)=>jobs.get(requestId));
+ assert.deepEqual(store.wallet('p:ann'),wallet);
+});
+
 test('transcription and search are checked before and charged after',()=>{
  const {store,credit}=setup();
  assert.equal(credit.check('ann').quota_kind,'unallocated');

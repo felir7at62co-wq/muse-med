@@ -435,6 +435,12 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
   },
   getClip(id){return clipView(anyClip(id));},
   clipByJob(jobId){return clipView(one('SELECT * FROM clips WHERE job_id=?',jobId));},
+  /** Clips awaiting a definitive outcome from their recorded generation job.
+   * @returns {Array<{id:string,job_id:string,account:string,state:string}>} Our queued, running and uncertain clips.
+   */
+  pendingOurClips(){
+   return all("SELECT id,job_id,account,state FROM clips WHERE entrance='ours' AND state IN ('queued','running','uncertain') AND job_id IS NOT NULL");
+  },
   /** @returns {object|undefined} The clip recorded for a 剧变 video task. */
   clipByJubianTask(taskId){return taskId===undefined||taskId===null?undefined:clipView(one('SELECT * FROM clips WHERE jubian_task_id=?',String(taskId)));},
   /** @returns {object[]} Live projects linked to a 剧变 project. */

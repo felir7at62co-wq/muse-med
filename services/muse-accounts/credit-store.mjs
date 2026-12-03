@@ -186,6 +186,12 @@ export function createCreditStore(db,{now=Date.now}={}){
     move('p:'+row.account,'held',-Number(row.held));return true;
    });
   },
+  /** Outstanding generation holds, including the payer and operation for identity checks during recovery.
+   * @returns {Array<{key:string,account:string,kind:string}>} Held generation charges.
+   */
+  generationHolds(){
+   return db.prepare("SELECT key,account,kind FROM charges WHERE state='held' AND key>='gen:' AND key<'gen;'").all();
+  },
   /** One charge. @param {string} key Charge key. @returns {object|null} Charge. */
   charge(key){return chargeView(getCharge.get(key));},
   /**
