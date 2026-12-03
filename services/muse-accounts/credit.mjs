@@ -13,6 +13,7 @@
  * - Who may move what: the owner and administrators anything; a department head (named in the console's money-tree file)
  *   from the department's wallet to its groups and people; a group lead from the group's wallet to the group's people.
  */
+import {createHash} from 'node:crypto';
 import {readFileSync,statSync} from 'node:fs';
 import {MICROS_PER_YUAN,CreditError} from './credit-store.mjs';
 
@@ -417,7 +418,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    return {all:false,accounts:accountsSeen,wallets};
   },
   /**
-   * Move money as `actor`. A grant from the company to a person or a group is booked through the receiver's department.
+   * Move money as `actor`. An authorized replay returns the original transfer. A new company grant is booked through the receiver's department.
    * @param {object} input `{actor, requestId, from, to, fen, reason?, via:'console'|'muse', expectedDept?}`. A confirmed personal grant carries the expected department id, or null for an unassigned recipient.
    * @returns {object} Transfer result plus `from`, `to` money after it.
    * @throws {CreditError} `forbidden` (403), `not_enough` (409), `request_conflict` (409) or invalid input (400).
@@ -427,6 +428,23 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    if(via!=='console'&&via!=='muse')throw new CreditError('invalid_via');
    const micros=fen*FEN;
    if(!allowed(actor,from,to))throw new CreditError('forbidden',403);
+   const requestKey='tx:'+actor+':'+requestId;
+   const requestHash=createHash('sha256').update(JSON.stringify({from,to,fen,via,reason,expectedDept})).digest('hex');
+   const receipt=store.transferReceipt({requestKey,actor,via,reason});
+   if(receipt){
+    if(receipt.requestHash!==null){
+     if(receipt.requestHash!==requestHash)throw new CreditError('request_conflict',409);
+    }else{
+     const first=receipt.legs[0],last=receipt.legs.at(-1);
+     if(first.from!==from||last.to!==to||receipt.legs.some(leg=>leg.micros!==micros))throw new CreditError('request_conflict',409);
+     if(expectedDept!==undefined){
+      // Older company transfers carry the original department in their legs. Other old transfers have no placement receipt.
+      const dept=from==='company'?(receipt.legs.length===2&&first.to.startsWith('d:')?first.to.slice(2):null):deptOf(to.slice(2))??null;
+      if(dept!==expectedDept)throw new CreditError('request_conflict',409);
+     }
+    }
+    return {repeated:true,legs:receipt.legs};
+   }
    const receiverDept=to.startsWith('p:')?deptOf(to.slice(2)):to.startsWith('g:')?deptOf(to.slice(2)):undefined;
    if(expectedDept!==undefined){
     const recipient=to.startsWith('p:')?account(to.slice(2)):null;
@@ -434,7 +452,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
     if((receiverDept??null)!==expectedDept)throw new CreditError('placement_changed',409);
    }
    const legs=from==='company'&&receiverDept&&!to.startsWith('d:')?[{from,to:'d:'+receiverDept,micros},{from:'d:'+receiverDept,to,micros}]:[{from,to,micros}];
-   return store.transfer({requestKey:'tx:'+actor+':'+requestId,legs,actor,via,reason});
+   return store.transfer({requestKey,legs,actor,via,reason,requestHash});
   },
   /**
    * Give every account created before `before` the one-time opening grant, booked through its department. Repeating it

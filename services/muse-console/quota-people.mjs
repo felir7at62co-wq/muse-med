@@ -1,5 +1,7 @@
 /** People and funding pools returned by the viewer's gateway ledger. Amounts are in fen. */
-import {movesFor} from './credit-data.mjs';
+import {movesFor,taken} from './credit-data.mjs';
+import {spentByAccount} from './spent.mjs';
+import {SPEND_RANGES,spanOf} from './views.mjs';
 
 const LOW_FEN=10_000;
 const ID=/^[A-Za-z0-9_.:-]{1,96}$/;
@@ -10,23 +12,32 @@ const collator=new Intl.Collator('zh-CN');
 const compare=(a,b)=>collator.compare(a.label,b.label)||collator.compare(a.username,b.username)||a.account.localeCompare(b.account);
 const legacyId=(prefix,id)=>id?.startsWith(prefix+':')?id.slice(2):id??null;
 const poolId=(prefix,id)=>id?prefix+':'+id:null;
+const walletPerson=item=>({id:item.id.slice(2),name:item.name,group:legacyId('g',item.group),dept:legacyId('d',item.dept)});
 
-/** @param {URLSearchParams} params Input query. @returns {URLSearchParams} Search, filters and sort suitable for return links. */
+/** @param {URLSearchParams} params Page query. @returns {string} Selected spend range, defaulting to this month. */
+export function quotaRange(params){
+ const wanted=params.get('range');
+ return SPEND_RANGES.some(item=>item.id===wanted)?wanted:'month';
+}
+
+/** @param {URLSearchParams} params Input query. @returns {URLSearchParams} Filters and view suitable for return links. */
 export function quotaQuery(params){
  const query=new URLSearchParams(),q=(params.get('q')??'').trim().slice(0,100);
  if(q)query.set('q',q);
  for(const key of ['dept','group']){const value=params.get(key)??'';if(ID.test(value))query.set(key,value);}
  const state=params.get('status');if(state==='attention'||STATES.includes(state))query.set('status',state);
  const sort=params.get('sort');if(ORDERS.includes(sort)&&sort!=='attention')query.set('sort',sort);
+ const view=params.get('view');if(view==='people'||view==='pools')query.set('view',view);
+ if(params.has('range'))query.set('range',quotaRange(params));
  return query;
 }
 
 /**
  * Read the roles, balances and identities for one quota page from the ledger. Older gateways may omit the covered people.
- * @param {{read:(path:string)=>Promise<{status:number,body:object}>,names:object}} options Viewer-bound gateway and directory names.
+ * @param {{read:(path:string)=>Promise<{status:number,body:object}>,names:object,recovery?:boolean}} options Viewer-bound gateway, directory names, and whether to include other authorized wallets with recoverable balances.
  * @returns {Promise<object>} People and their sources, money labels and current enforcement mode, or a read error.
  */
-export async function quotaPeople({read,names}){
+export async function quotaPeople({read,names,recovery=false}){
  let result;
  try{
   result=await read('/api/muse/credit/recipients');
@@ -41,26 +52,51 @@ export async function quotaPeople({read,names}){
  const directory=new Map((names.members??[]).map(person=>[person.id,person]));
  const deptNames=new Map((names.members??[]).flatMap(person=>(person.departmentPaths??[]).flat().map(node=>[node.id,node.name])));
  for(const [id,label] of names.departmentOptions??[])deptNames.set(id,String(label).split(' / ').at(-1));
- const people=catalog?result.body.people:items.filter(item=>item.id.startsWith('p:')).map(item=>({id:item.id.slice(2),name:item.name,group:legacyId('g',item.group),dept:legacyId('d',item.dept)}));
+ const people=catalog?[...result.body.people]:items.filter(item=>item.id.startsWith('p:')).map(walletPerson);
+ let recoveryError=null;
+ if(recovery&&catalog){
+  try{
+   const {items:visible=[]}=await taken(read,'/api/muse/credit/wallets');
+   const active=new Set(people.map(person=>person.id));
+   for(const item of visible){
+    if(!item.id.startsWith('p:')||item.left_fen<=0||!Number.isFinite(item.left_fen)||active.has(item.id.slice(2)))continue;
+    wallets.set(item.id,item);
+    people.push({...walletPerson(item),reclaimOnly:true});
+   }
+  }catch(error){if(!error?.reason&&error?.status!==502)throw error;recoveryError='暂时无法读取仅可收回的人员钱包';}
+ }
  for(const {dept,dept_name} of people)if(dept&&dept_name)deptNames.set(dept,dept_name);
  const deptName=id=>deptNames.get(id)??id;
  const groupName=id=>`${names.nameOf(id)} 组`;
  const labelFor=id=>id==='company'?'公司资金池':id.startsWith('d:')?deptName(id.slice(2)):groupName(id.slice(2));
  const funds=id=>({id,label:labelFor(id),left:id==='company'?null:wallets.get(id)?.left_fen??0});
- const rows=people.map(({id:account,name,username,dept,group})=>{
+ const rows=people.map(({id:account,name,username,dept,group,reclaimOnly=false})=>{
   const id='p:'+account,member=directory.get(account),wallet=wallets.get(id);
   const row={id,kind:'person',account,dept:poolId('d',dept),group:poolId('g',group),deptId:dept??null,groupId:group??null,
    label:name||member?.name||names.nameOf(account),username:username||member?.username||account,
    department:dept?deptName(dept):'未归属部门',team:group?groupName(group):'未分组',
-   wallet:wallet?{left:wallet.left_fen,spent:wallet.spent_fen,held:wallet.held_fen,received:wallet.received_fen,given:wallet.given_fen}:null};
+   reclaimOnly,wallet:wallet?{left:wallet.left_fen,held:wallet.held_fen,received:wallet.received_fen,given:wallet.given_fen}:null};
   const left=row.wallet?.left??0;
   row.state=left<0?'overdrawn':!wallet?'unallocated':left===0?'empty':left<=LOW_FEN?'low':'ok';
   row.moves=movesFor(row,{admin,wallets:owned});
-  if(catalog&&row.moves)row.source=funds(row.moves.give.from);
+  if(catalog&&row.moves&&!reclaimOnly)row.source=funds(row.moves.give.from);
   return row;
- });
+ }).filter(row=>!row.reclaimOnly||row.moves);
  const pools=(admin?['company']:[...owned]).map(funds);
- return {mode,rows,pools,catalog,all:admin};
+ return {mode,rows,pools,catalog,all:admin,recoveryError};
+}
+
+/**
+ * Read settled spending for the same range used on the usage page.
+ * @param {{read:(path:string)=>Promise<object>,range:string,now:number}} options Viewer-bound ledger reader and selected range.
+ * @returns {Promise<{spent:Map<string,number>|null,spendError?:string}>} Visible accounts' spending or a read failure.
+ */
+export async function quotaSpend({read,range,now}){
+ try{return {spent:await spentByAccount(read,spanOf(range,now))};}
+ catch(error){
+  if(!error?.reason&&error?.status!==502)throw error;
+  return {spent:null,spendError:'已花暂时查不到，请稍后再试'};
+ }
 }
 
 /**

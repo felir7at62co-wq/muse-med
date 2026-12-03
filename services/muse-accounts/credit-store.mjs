@@ -35,6 +35,8 @@ export class CreditError extends Error{
 const micros=(value,name)=>{if(!Number.isSafeInteger(value)||value<0||value>MAX_MICROS)throw new CreditError('invalid_'+name);return value;};
 const label=value=>typeof value==='string'&&LABEL.test(value)?value:null;
 const kindOf=id=>id==='company'?'company':{d:'dept',g:'group',p:'person'}[id[0]];
+const transferNote=reason=>reason===null?null:label(String(reason).slice(0,100));
+const transferLeg=row=>({from:row.from_id,to:row.to_id,micros:Number(row.micros)});
 
 /**
  * Open the ledger, creating its private directory (0700) and file (0600) when missing.
@@ -83,6 +85,8 @@ export function createCreditStore(db,{now=Date.now}={}){
  db.exec("UPDATE charges SET basis=CASE state WHEN 'held' THEN 'hold' WHEN 'released' THEN 'released' ELSE 'unrecorded' END WHERE basis IS NULL");
  const getWallet=db.prepare('SELECT * FROM wallets WHERE id=?');
  const getCharge=db.prepare('SELECT * FROM charges WHERE key=?');
+ const transferRows=db.prepare(`SELECT t.*,m.value AS request_hash FROM transfers t
+  LEFT JOIN meta m ON m.key='transfer_request:'||t.request_key WHERE t.request_key=? ORDER BY t.leg`);
  const ensure=id=>{if(!WALLET.test(id))throw new CreditError('invalid_wallet');db.prepare('INSERT OR IGNORE INTO wallets(id,kind,updated_at) VALUES(?,?,?)').run(id,kindOf(id),now());};
  // Running per-person totals by Beijing day and kind, so balance views never scan charges.
  const dayOf=ms=>new Date(Number(ms)+28800000).toISOString().slice(0,10);
@@ -268,25 +272,37 @@ export function createCreditStore(db,{now=Date.now}={}){
     .map(row=>({key:row.key??null,micros:Number(row.micros)}));
   },
   /**
-   * Move money down (or back up) the tree in one or more legs written together. The same `requestKey` again with the
-   * same legs answers `{repeated:true}`; different legs are a conflict. Every leg except one from `company` needs that much
-   * available in its source wallet.
-   * @param {object} input `{requestKey, legs:[{from,to,micros}], actor, via:'console'|'muse'|'system'|'opening', reason?}`.
+   * Read one completed transfer for the original actor and receipt metadata.
+   * @param {object} input Request key, actor, channel and reason.
+   * @returns {{legs:object[],requestHash:string|null}|null} Original legs and request hash, or null when unwritten.
+   */
+  transferReceipt({requestKey,actor,via,reason}){
+   const rows=transferRows.all(requestKey),first=rows[0];
+   if(!first)return null;
+   if(first.actor!==actor||first.via!==via||first.reason!==transferNote(reason))throw new CreditError('request_conflict',409);
+   return {legs:rows.map(transferLeg),requestHash:first.request_hash};
+  },
+  /**
+   * Move money down or back up the tree in one transaction. Replays with an original request hash match that hash.
+   * Other replays match the stored legs. Every leg except one from `company` needs its amount available in the source wallet.
+   * @param {object} input `{requestKey, legs:[{from,to,micros}], actor, via:'console'|'muse'|'system'|'opening', reason?, requestHash?}`.
    * @returns {{repeated:boolean,legs:object[]}} The legs as written.
    * @throws {CreditError} `not_enough` (409), `request_conflict` (409) or invalid input.
    */
-  transfer({requestKey,legs,actor,via,reason=null}){
+  transfer({requestKey,legs,actor,via,reason=null,requestHash}){
    if(typeof requestKey!=='string'||!/^[A-Za-z0-9_.:-]{1,160}$/.test(requestKey))throw new CreditError('invalid_request_id');
    if(!Array.isArray(legs)||!legs.length||legs.length>4)throw new CreditError('invalid_legs');
    for(const leg of legs){if(!WALLET.test(leg?.from)||!WALLET.test(leg?.to)||leg.from===leg.to)throw new CreditError('invalid_wallet');micros(leg.micros,'amount');if(leg.micros===0)throw new CreditError('invalid_amount');}
    if(typeof actor!=='string'||!actor||!['console','muse','system','opening'].includes(via))throw new CreditError('invalid_actor');
-   const note=reason===null?null:label(String(reason).slice(0,100));
+   const note=transferNote(reason);
    return atomic(()=>{
-    const existing=db.prepare('SELECT * FROM transfers WHERE request_key=? ORDER BY leg').all(requestKey);
+    const existing=transferRows.all(requestKey);
     if(existing.length){
-     const same=existing.length===legs.length&&existing.every((row,index)=>row.from_id===legs[index].from&&row.to_id===legs[index].to&&Number(row.micros)===legs[index].micros);
+     const priorHash=existing[0].request_hash;
+     const same=requestHash!==undefined&&priorHash!==null?requestHash===priorHash:
+      existing.length===legs.length&&existing.every((row,index)=>row.from_id===legs[index].from&&row.to_id===legs[index].to&&Number(row.micros)===legs[index].micros);
      if(!same)throw new CreditError('request_conflict',409);
-     return {repeated:true,legs:existing.map(row=>({from:row.from_id,to:row.to_id,micros:Number(row.micros)}))};
+     return {repeated:true,legs:existing.map(transferLeg)};
     }
     const time=now();
     legs.forEach((leg,index)=>{
@@ -295,17 +311,19 @@ export function createCreditStore(db,{now=Date.now}={}){
      db.prepare('INSERT INTO transfers(request_key,leg,from_id,to_id,micros,actor,via,reason,created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(requestKey,index,leg.from,leg.to,leg.micros,actor,via,note,time);
      move(leg.from,'given',leg.micros);move(leg.to,'received',leg.micros);
     });
+    if(requestHash!==undefined)db.prepare('INSERT INTO meta(key,value) VALUES(?,?)').run('transfer_request:'+requestKey,requestHash);
     return {repeated:false,legs:legs.map(({from,to,micros:amount})=>({from,to,micros:amount}))};
    });
   },
-  /** Transfers into or out of a wallet, newest first.
-   * @param {object} input `{wallet, limit?}`.
+  /** Transfers into or out of a wallet, newest first, optionally limited to one exact request key.
+   * @param {object} input `{wallet, limit?, requestKey?}`.
    * @returns {object[]} `{seq, requestKey, leg, from, to, micros, actor, via, reason, at}`.
    */
-  transfers({wallet,limit=50}){
+  transfers({wallet,limit=50,requestKey}){
    if(!WALLET.test(wallet))throw new CreditError('invalid_wallet');
-   return db.prepare('SELECT * FROM transfers WHERE from_id=? OR to_id=? ORDER BY seq DESC LIMIT ?').all(wallet,wallet,Math.min(Math.max(limit,1),200))
-    .map(row=>({seq:Number(row.seq),requestKey:row.request_key,leg:Number(row.leg),from:row.from_id,to:row.to_id,micros:Number(row.micros),actor:row.actor,via:row.via,reason:row.reason,at:Number(row.created_at)}));
+   const rows=requestKey===undefined?db.prepare('SELECT * FROM transfers WHERE from_id=? OR to_id=? ORDER BY seq DESC LIMIT ?').all(wallet,wallet,Math.min(Math.max(limit,1),200)):
+    transferRows.all(requestKey).filter(row=>row.from_id===wallet||row.to_id===wallet).reverse();
+   return rows.map(row=>({seq:Number(row.seq),requestKey:row.request_key,leg:Number(row.leg),...transferLeg(row),actor:row.actor,via:row.via,reason:row.reason,at:Number(row.created_at)}));
   },
   /** Transfers made with a request key prefix (for example `opening:`), to check a batch. @param {string} prefix Prefix. @returns {number} Count. */
   countTransfers(prefix){return Number(db.prepare('SELECT count(DISTINCT request_key) n FROM transfers WHERE request_key>=? AND request_key<?').get(prefix,prefix+'￿').n);},

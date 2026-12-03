@@ -121,6 +121,9 @@ test('公司图 opens first for everyone, draws the company, and shows money onl
   assert.deepEqual(asked,[],'nor is the ledger asked anything for a member');
   assert.equal(member.data.nodes.length,owner.data.nodes.length,'the rest of the graph is the same for everyone');
   assert.doesNotMatch(member.page,/<script type="application\/json" id="graph-data">[^]*?<\/script[^>]*>[^]*<script type="application\/json"/,'one data block');
+  assert.equal((await app.post('own','/console/admin/people',{op:'group',to:'none',pick:'u3'})).status,303);
+  assert.equal((await app.get('lead','/console/usage/person?id=u3')).status,403);
+  assert.equal(node((await graphOf('lead')).data,'person:u3').fen,undefined,'a lead with the same role no longer receives the removed member\'s amount');
   const script=await app.get('c','/console/assets/graph.js');assert.equal(script.status,200);
   const kit=await app.get('c','/console/assets/vendor/graph-kit.js');assert.equal(kit.status,200);assert.match(await kit.text(),/MuseGraphKit/);
  }finally{await app.close();}
@@ -745,6 +748,7 @@ test('whoever made a script, their lead and administrators edit an episode on th
   const here='/console/scripts/'+mine.id;
   const own=await page('c',here);
   assert.match(own,/改这一集/);assert.match(own,new RegExp(`<form method="post" action="${here}/final">`));assert.match(own,/改编中/);
+  assert.match(own,/<span>谁做的<\/span><span>&lt;丙&gt; · Muse<\/span>/);
   for(const who of ['lead','adm'])assert.match(await page(who,here),/改这一集/,who+' may change it');
   const other=await page('d',here);
   assert.doesNotMatch(other,/改这一集|\/final"/,'someone else only reads and downloads');
@@ -760,6 +764,7 @@ test('whoever made a script, their lead and administrators edit an episode on th
   assert.equal(saved.status,303);assert.equal(saved.headers.get('location'),here+'#e2');
   const after=await page('c',here);
   assert.match(after,/v2<\/a>/);assert.match(after,/&lt;丙&gt; · 网页 · 第 2 集/);assert.ok(after.includes(long.slice(0,70)));
+  assert.match(after,/<span>谁做的<\/span><span>&lt;丙&gt; · Muse<\/span>/);
   // Saving over a version that moved on shows the form again with what was typed, not an error page, even when the
   // edited episode is past the first page of episodes.
   const stale=await app.post('lead',here+'/episodes/1',{content:'组长改的第一集',version:'1',from:'21'});
@@ -1850,6 +1855,13 @@ test('knowledge revisions and pending Muse suggestions are separate, with curren
   const pending=await propose('经人工采纳的正文',2);
   assert.equal(pending.state,'pending');
   assert.deepEqual((await propose('经人工采纳的正文',2)),pending);
+  const alreadyPrepared=async body=>{
+   const prepared=await muse('c','prepare',{ability:'knowledge.suggest',page:'rule-quality',revision:2,body});
+   assert.equal(prepared.status,200);
+   return (await prepared.json()).token;
+  };
+  const sameSuggestion=await alreadyPrepared('经人工采纳的正文');
+  const anotherSuggestion=await alreadyPrepared('另一条待提交的建议');
   const readOnly=await (await app.get('c',path)).text();
   assert.doesNotMatch(readOnly,/经人工采纳的正文|Muse 建议/);
   assert.match(readOnly,/新的正文 &lt;脚本&gt;/);
@@ -1857,6 +1869,10 @@ test('knowledge revisions and pending Muse suggestions are separate, with curren
   assert.match(admin,/已过期/);assert.match(admin,/当前正文/);assert.match(admin,/建议正文/);
   assert.equal((await app.post('lead',path,{action:'adopt',expected:2,suggestion:pending.id})).status,403);
   assert.equal((await app.post('own',path,{action:'adopt',expected:2,suggestion:pending.id})).status,303);
+  const repeated=await muse('c','commit',{token:sameSuggestion});
+  assert.equal(repeated.status,200);
+  assert.deepEqual((await repeated.json()).result,{...pending,state:'adopted',adopted:3});
+  assert.equal((await muse('c','commit',{token:anotherSuggestion})).status,409);
   assert.equal((await read()).result.body,'经人工采纳的正文');
   assert.equal((await read()).result.revision,3);
   assert.deepEqual((await read()).result.references,['rule-platform']);

@@ -1149,10 +1149,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/graph'){
     // One graph per viewer for five minutes: it reads the board lists and, for those who may, the ledger.
     const key=ctx.me.id+'\n'+ctx.scope.role,hit=graphs.get(key);
-    let built=hit&&ctx.now-hit.at<300_000?hit:null;
+    const audience=ctx.scope.all?null:[...ctx.scope.sees].sort().join('\n');
+    let built=hit&&hit.audience===audience&&ctx.now-hit.at<300_000?hit:null;
     if(!built){
      const input=await graphInput(ctx,{state,records,sources,gateway,scriptOf:scriptsForData()});
-     built={at:ctx.now,graph:buildGraph(input),missing:[...new Set(input.missing)]};
+     built={at:ctx.now,audience,graph:buildGraph(input),missing:[...new Set(input.missing)]};
      graphs.set(key,built);if(graphs.size>300)for(const [entry,item] of graphs)if(ctx.now-item.at>=300_000)graphs.delete(entry);
     }
     page(res,ctx,{active:'graph',title:'公司图',body:graphBody({base,graph:built.graph,spend:built.graph.nodes.some(node=>node.fen!==undefined),missing:built.missing.map(name=>GRAPH_SOURCES[name.split(':')[0]]??name)})});return;
