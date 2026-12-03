@@ -169,11 +169,11 @@ export async function creditData({read,params,names,viewer,now}){
 
 /**
  * Read one authorized person's usage and transfers on demand.
- * @param {{read:(path:string)=>Promise<object>,row:object,now:number}} input Viewer-bound ledger reader, covered person and current time.
+ * @param {{read:(path:string)=>Promise<object>,row:object,now:number,range?:string}} input Viewer-bound ledger reader, covered person, current time and selected spend range.
  * @returns {Promise<object>} Personal usage and transfer details.
  */
-export async function personCreditData({read,row,now}){
- return focusData({read,who:row.account,row,now,span:{from:now-399*DAY,to:now+1},to:now+1});
+export async function personCreditData({read,row,now,range='month'}){
+ return focusData({read,who:row.account,row,now,span:spanOf(range,now),to:now+1});
 }
 
 async function focusData({read,who,wallet,row,deptName,now,span,to,names}){

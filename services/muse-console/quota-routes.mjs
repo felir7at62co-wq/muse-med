@@ -76,7 +76,7 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
    const edit=params.get('grant'),who=params.get('who'),row=data.rows.find(item=>item.account===(edit??who));
    if(edit&&row?.source)grant={stage:'edit',person:row,...values};
    else if(who&&!edit&&row){
-    const full=await personCreditData({read:reader(ctx),row,now:ctx.now});
+    const full=await personCreditData({read:reader(ctx),row,now:ctx.now,range});
     const firstDay=new Date(ctx.now-6*86_400_000+8*3_600_000).toISOString().slice(0,10);
     const weekFen=full.error?null:full.days.filter(day=>day.key>=firstDay).reduce((sum,day)=>sum+day.fen,0);
     detail={...full,row,values,weekFen};

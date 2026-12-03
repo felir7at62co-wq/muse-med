@@ -57,7 +57,7 @@ export function creditPanel({base,csrf,focus,row,newId,values,at}){
   const by=(title,list,name=key=>escape(key??'—'))=>table(title,['','n'],list.slice(0,12).map(item=>[name(item.key),(item.estimated?'约 ':'')+fen(item.fen)]));
   parts.push(`<div class="cgrid">${[
    by('服务',[...focus.kinds].sort((a,b)=>b.fen-a.fen),key=>escape(serviceName(key))),
-   by('模型',focus.models),by('机器人',focus.bots,key=>escape(whoText(focus.label,key))),by('每天',focus.days),
+   by('模型',focus.models),by('机器人',focus.bots,key=>escape(whoText(focus.label,key))),by('近14天',focus.days),
   ].join('')}</div>`);
  }
  parts.push(`<div class="cgrid">${[

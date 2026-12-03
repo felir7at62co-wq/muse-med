@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createCreditStore} from '../../muse-accounts/credit-store.mjs';
 import {createCreditHttp} from '../../muse-accounts/credit-http.mjs';
-import {creditData} from '../credit-data.mjs';
+import {creditData,personCreditData} from '../credit-data.mjs';
 import {usageLedger} from '../usage-data.mjs';
 import {creditBody} from '../pages/credit.mjs';
 import {usageBody} from '../pages/usage.mjs';
@@ -209,4 +209,17 @@ test('pool navigation opens people with the same explicit range',async()=>{
  const url=new URL(link.replaceAll('&amp;','&'),'http://console.test');
  assert.equal(url.searchParams.get('view'),'people');
  assert.equal(url.searchParams.get('range'),'last');
+});
+
+
+test('personal detail service amounts use the selected month',async()=>{
+ let time=Date.UTC(2026,10,29);
+ const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>time});
+ store.settle({key:'prior-chat',account:'ann',kind:'chat',micros:fen(60),state:'exact'});
+ time=NOW;
+ store.settle({key:'current-video',account:'ann',kind:'video',micros:fen(100),state:'exact'});
+ const {read}=gateway(store),row={id:'p:ann',account:'ann',label:'安'};
+ const detail=await personCreditData({read,row,now:NOW,range:'last'});
+ assert.equal(detail.kinds.find(row=>row.key==='chat')?.fen,60);
+ assert.equal(detail.kinds.find(row=>row.key==='video'),undefined);
 });
