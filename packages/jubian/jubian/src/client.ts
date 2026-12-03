@@ -36,7 +36,7 @@ export interface JubianRequest {
   /** Path including its query string, e.g. `/aigc/asset/123`. */
   path: string
   /** JSON body; omitted for a GET and for a POST that carries no body. */
-  body?: Record<string, unknown>
+  body?: Record<string, unknown> | readonly Record<string, unknown>[]
   /** Caller cancellation, combined with the client's own timeout. */
   signal?: AbortSignal
 }

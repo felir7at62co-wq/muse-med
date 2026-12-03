@@ -66,13 +66,14 @@ async function sharedResult(client: JubianClient, assets: AudioAsset[], slot: st
 }
 
 async function verifyExistingAsset(client: JubianClient,
-  expected: Pick<AudioAsset, 'script_id' | 'asset_id' | 'name' | 'url' | 'voice_slot_tag' | 'character_id' | 'voice_period_id' | 'liveness'>): Promise<AudioAsset> {
+  expected: Pick<AudioAsset, 'script_id' | 'asset_id' | 'name' | 'url' | 'voice_slot_tag' | 'character_id' | 'voice_period_id' | 'liveness' | 'registration_sha256'>): Promise<AudioAsset> {
   if (expected.liveness === 'deleted') throw new VoiceReferencePending('asset-deleted', expected.asset_id)
   const actual = await getAudioAsset(client, expected.script_id, expected.asset_id)
   if (actual === null) throw new VoiceReferencePending('asset-missing', expected.asset_id)
   if (actual.name !== expected.name || actual.url !== expected.url
-    || actual.voice_slot_tag !== expected.voice_slot_tag || actual.character_id !== expected.character_id
-    || actual.voice_period_id !== expected.voice_period_id) {
+    || (expected.registration_sha256 === undefined ? actual.voice_slot_tag !== expected.voice_slot_tag
+      || actual.character_id !== expected.character_id || actual.voice_period_id !== expected.voice_period_id
+      : actual.voice_slot_tag !== undefined || bodyHash({ name: actual.name, url: actual.url }) !== expected.registration_sha256)) {
     throw new VoiceReferencePending('asset-identity-changed', expected.asset_id)
   }
   if (actual.liveness === 'deleted' || actual.liveness === 'unknown') {
@@ -85,7 +86,9 @@ async function verifyExistingAsset(client: JubianClient,
   if (url.protocol !== 'https:' || !url.hostname || url.username || url.password || url.hash || actual.url?.includes('\\')) {
     throw new JubianError('CONTRACT_CHANGED', 'Voice registration readback URL is not credential-free HTTPS')
   }
-  return actual
+  return expected.registration_sha256 === undefined ? actual : { ...actual,
+    voice_slot_tag: need(expected.voice_slot_tag), character_id: need(expected.character_id),
+    voice_period_id: need(expected.voice_period_id), registration_sha256: expected.registration_sha256 }
 }
 async function verifiedReady(client: JubianClient, state: VoiceCoordinationState): Promise<AudioAsset> {
   return await verifyExistingAsset(client, need(state.asset))
@@ -137,8 +140,8 @@ function referencePending(error: VoiceReferencePending, key: string, attempt: Re
 
 /**
  * Register one uploaded voice and identify it by exact name, URL and project readback.
- * Optional character_id and voice_period_id together add a reserved, project-scoped voice-slot
- * suffix. A complete inventory excludes deleted rows; the lowest remaining slot candidate must
+ * The local ledger retains the project-scoped identity; new provider rows carry the display
+ * name alone. Legacy tagged rows stay reusable. The lowest legacy slot candidate must
  * independently GET back with unchanged identity, URL and explicit active deletion evidence before
  * reuse. Replacement requires the gateway to retire the exact deleted ready asset and the
  * complete local inventory to confirm the same deleted slot; ambiguous evidence never permits it.
@@ -176,6 +179,7 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
     throw new JubianError('INVALID_ARGUMENT', 'asset_name and an uploaded HTTPS audio URL are required')
   }
   const slot = voiceSlot(args)
+  // Retain the historical request identity in the ledger so an upgrade never resubmits an old operation.
   const name = slot === undefined ? args.asset_name : `${args.asset_name} ${slot}`
   const body = { scriptId: args.script_id, assetName: name, assetType: 4, isLocal: 1, url: args.asset_url }
   let prior = await ledger.find(key)
@@ -204,15 +208,19 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
       created_asset_id: null, new_asset_ids: [], matching_assets: [], paid_requests: 0,
       ...await sharedResult(client, before, slot, null) }
   }
+  const existing = slot === undefined ? [] : before.filter(asset => asset.name === args.asset_name && asset.url === args.asset_url
+    && asset.liveness !== 'deleted')
+  const registrationDigest = bodyHash({ name: args.asset_name, url: args.asset_url })
   const scope: MuseVoiceSlotRequest | undefined = slot === undefined ? undefined : {
-    action: prior === undefined ? 'acquire' : 'read', script_id: args.script_id,
+    action: prior === undefined && existing.length < 2 ? 'acquire' : 'read', script_id: args.script_id,
     character_id: need(args.character_id), voice_period_id: need(args.voice_period_id), operation_key: key }
   let coordination: VoiceCoordinationState | undefined
   let ready: AudioAsset | undefined
   if (scope !== undefined) {
     if (coordinator === undefined && prior === undefined) return coordinationPending('coordination_unavailable', key, 'not-configured')
     if (coordinator !== undefined) {
-      try { coordination = await coordinator.request(scope) }
+      try { coordination = await coordinator.request(scope.action === 'acquire'
+        ? { ...scope, registration_sha256: registrationDigest } : scope) }
       catch (error) {
         if (error instanceof JubianError && error.code === 'CONTRACT_CHANGED') throw error
         if (prior === undefined && slotAssets[0]?.liveness === 'deleted') {
@@ -228,6 +236,7 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
         verified_readback: true, created_asset_id: null, new_asset_ids: [], matching_assets: [], paid_requests: 0,
         coordination_state: 'ready', exclusive_registration: true, ...await sharedResult(client, before, slot as string, null, ready) }
     }
+    if (existing.length > 1) throw new JubianError('CONTRACT_CHANGED', 'Multiple existing audio assets match the same name and source URL; choose the original asset before registering')
     if (prior === undefined && coordination?.state === 'busy') return coordinationPending('coordination_busy', key, 'busy', coordination)
     if (prior === undefined && coordination?.state !== 'reserved' && coordination?.state !== 'submitted') {
       return coordinationPending('coordination_pending', key, 'unconfirmed', coordination)
@@ -235,9 +244,31 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
   }
   let responseStatus = prior?.outcome ?? 'unknown'
   let replayed = prior !== undefined
-  if (prior === undefined && (scope === undefined || coordination?.state === 'reserved')) {
+  const existingAsset = existing[0]
+  const startRegistration = async (request: MuseVoiceSlotRequest, reserved: VoiceCoordinationState) => {
+    const lease = need(reserved.lease_id)
+    const started = await need(coordinator).request({ ...request, action: 'start', lease_id: lease })
+    if (started.state !== 'submitted' || started.owner_operation !== true || started.lease_id !== lease || started.started_now !== true
+      || started.replaces_asset_id !== reserved.replaces_asset_id
+      || started.replaces_registration_sha256 !== reserved.replaces_registration_sha256) {
+      throw new JubianError('CONTRACT_CHANGED', 'Shared voice registration start was already used or the lease changed; reconcile only')
+    }
+    return started
+  }
+  if (existingAsset !== undefined && scope !== undefined && coordination?.state === 'reserved') {
+    await verifyExistingAsset(client, existingAsset)
+    try { coordination = await startRegistration(scope, coordination) }
+    catch (error) {
+      if (error instanceof JubianError && error.code === 'CONTRACT_CHANGED') throw error
+      return coordinationPending('coordination_unavailable', key,
+        error instanceof VoiceCoordinationUnavailableError ? error.code : 'unavailable')
+    }
+  }
+  if (existingAsset === undefined && prior === undefined && (scope === undefined || coordination?.state === 'reserved')) {
     if (scope !== undefined && (slotAssets.length > 0 || coordination?.replaces_asset_id !== undefined)) {
-      const replaced = slotAssets.find(asset => asset.asset_id === coordination?.replaces_asset_id && asset.liveness === 'deleted')
+      const replaced = before.find(asset => asset.asset_id === coordination?.replaces_asset_id && asset.liveness === 'deleted'
+        && (asset.voice_slot_tag === slot || (coordination?.replaces_registration_sha256 !== undefined
+          && bodyHash({ name: asset.name, url: asset.url }) === coordination.replaces_registration_sha256)))
       if (replaced === undefined) {
         try {
           const abandoned = await need(coordinator).request({ ...scope, action: 'abandon', lease_id: need(coordination?.lease_id) })
@@ -253,18 +284,13 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
     try {
       const result = await writeUnderLedger(client, ledger, key, 'asset_register', () => body, async (payload) => {
         if (scope !== undefined) {
-          const lease = need(coordination?.lease_id)
-          const started = await need(coordinator).request({ ...scope, action: 'start', lease_id: lease })
-          if (started.state !== 'submitted' || started.owner_operation !== true || started.lease_id !== lease || started.started_now !== true
-            || started.replaces_asset_id !== coordination?.replaces_asset_id) {
-            throw new JubianError('CONTRACT_CHANGED', 'Shared voice registration start was already used or the lease changed; reconcile only')
-          }
-          coordination = started
+          coordination = await startRegistration(scope, need(coordination))
         }
         send.started = true
         attempt.submitted = true
         attempt.outcome = 'unknown'
-        return await client.request({ method: 'POST', path: '/aigc/asset', body: need(payload) })
+        return scope === undefined ? await client.request({ method: 'POST', path: '/aigc/asset', body: need(payload) })
+          : await client.request({ method: 'POST', path: '/aigc/asset/batchAdd', body: [{ ...need(payload), assetName: args.asset_name }] })
       }, undefined, { scriptId: args.script_id, verifyReplayBody: true })
       responseStatus = result.outcome
       replayed = result.replayed
@@ -285,19 +311,24 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
     }
   }
   const after = await inventory(client, args.script_id, limits)
-  const matched = after.filter(asset => asset.name === name && asset.url === args.asset_url)
+  const matched = after.filter(asset => (asset.name === args.asset_name || asset.name === name) && asset.url === args.asset_url)
   const created = replayed ? matched : matched.filter(asset => !before.some(old => old.asset_id === asset.asset_id))
-  const createdAsset = created.length === 1 ? created[0] : undefined
-  const createdId = createdAsset?.asset_id ?? null
+  const createdAsset = existingAsset === undefined ? (created.length === 1 ? created[0] : undefined)
+    : matched.find(asset => asset.asset_id === existingAsset.asset_id)
+  const createdId = existingAsset === undefined ? createdAsset?.asset_id ?? null : null
   attempt.createdId = createdId
+  if (scope !== undefined && createdAsset !== undefined) await verifyExistingAsset(client, createdAsset)
   if (createdAsset !== undefined && scope !== undefined && coordinator !== undefined && coordination?.state === 'submitted'
     && coordination.owner_operation === true && coordination.lease_id !== undefined) {
     try {
-      await verifyExistingAsset(client, createdAsset)
       let complete: VoiceCoordinationState | undefined
       try {
-        complete = await coordinator.request({ ...scope, action: 'complete', lease_id: coordination.lease_id, asset_id: createdAsset.asset_id })
-        if (complete.state !== 'ready') throw new JubianError('CONTRACT_CHANGED', 'Shared voice completion is not ready')
+        complete = await coordinator.request({ ...scope, action: 'complete', lease_id: coordination.lease_id, asset_id: createdAsset.asset_id,
+          ...(createdAsset.name === args.asset_name ? { registration_sha256: registrationDigest } : {}) })
+        if (complete.state !== 'ready' || complete.asset?.asset_id !== createdAsset.asset_id
+          || complete.asset.name !== createdAsset.name || complete.asset.url !== createdAsset.url) {
+          throw new JubianError('CONTRACT_CHANGED', 'Shared voice completion is not ready for the original asset')
+        }
       } catch (error) {
         if (error instanceof JubianError && error.code === 'CONTRACT_CHANGED') throw error
         // A read can return the shared slot even when this lease did not complete it.
@@ -314,14 +345,17 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
         coordination = complete
       }
     } catch (error) {
-      if (error instanceof JubianError && error.code === 'CONTRACT_CHANGED') throw error
+      if (error instanceof VoiceReferencePending || error instanceof JubianError && error.code === 'CONTRACT_CHANGED') throw error
       // Remote registration may be complete; retain its original operation for read-only reconciliation.
     }
   }
-  return { replayed, outcome: responseStatus, verified_readback: created.length === 1,
+  const failedReceipt = createdAsset === undefined && responseStatus === 'unknown' ? await ledger.find(key) : undefined
+  return { replayed, outcome: existingAsset === undefined ? responseStatus : 'not_submitted', verified_readback: createdAsset !== undefined,
+    ...(failedReceipt === undefined ? {} : { original_idempotency_key: key,
+      provider_http_status: failedReceipt.http_status, provider_business_code: failedReceipt.application_code }),
     created_asset_id: createdId, new_asset_ids: replayed ? [] : created.map(asset => asset.asset_id),
     matching_assets: matched, paid_requests: 0,
-    next: created.length === 1
+    next: createdAsset !== undefined
       ? '音频资产已回读核对名称、项目、类别与 URL。试听认可后保存角色声线，再用原卡 audio_preview/audio_apply 绑定；没有生成音频或视频。'
       : '无法唯一确定本次音频资产；沿用原 key，用 audio_list/audio_get 核对实际名称与 URL，不猜 ID、不重新登记。',
     ...(slot === undefined ? {} : { ...await sharedResult(client, after, slot, createdId, ready),

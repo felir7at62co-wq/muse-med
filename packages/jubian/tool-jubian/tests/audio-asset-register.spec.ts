@@ -147,7 +147,7 @@ async function sharedFixture(initial: Record<string, unknown>[] = [], race = fal
   let readsBeforePost = 0
   let readyReads: (() => void) | undefined
   const readsReady = new Promise<void>((resolve) => { readyReads = resolve })
-  const states = new Map<string, { owner: string; key: string; lease: string; state: 'reserved' | 'submitted' | 'ready'; assetId?: number }>()
+  const states = new Map<string, { owner: string; key: string; lease: string; state: 'reserved' | 'submitted' | 'ready'; assetId?: number; digest?: string }>()
   const clients: { client: JubianClient; ledger: JubianLedger; coordinator: VoiceCoordinator }[] = []
   for (const account of ['first', 'second']) {
     const root = await mkdtemp(join(tmpdir(), `jubian-shared-voice-${account}-`))
@@ -156,7 +156,10 @@ async function sharedFixture(initial: Record<string, unknown>[] = [], race = fal
       const url = new URL(input instanceof Request ? input.url : input.toString())
       if (init?.method === 'POST') {
         if (typeof init.body !== 'string') throw new Error('Fixture requires serialized POST body')
-        const body = JSON.parse(init.body) as Record<string, unknown>
+        expect(url.pathname).toMatch(/\/aigc\/asset\/batchAdd$/)
+        const rows = JSON.parse(init.body) as Record<string, unknown>[]
+        expect(rows).toHaveLength(1)
+        const body = rows[0]!
         posts.push(body)
         const id = 100 + posts.length
         inventory.push({ id, scriptId: body.scriptId, assetType: body.assetType, assetName: body.assetName, url: body.url, delFlag: '0' })
@@ -177,7 +180,8 @@ async function sharedFixture(initial: Record<string, unknown>[] = [], race = fal
       const scope = [request.script_id, request.character_id, request.voice_period_id].join(':')
       let state = states.get(scope)
       if (request.action === 'acquire' && state === undefined) {
-        state = { owner: account, key: request.operation_key, lease: 'a'.repeat(43), state: 'reserved' }
+        state = { owner: account, key: request.operation_key, lease: 'a'.repeat(43), state: 'reserved',
+          ...(request.registration_sha256 === undefined ? {} : { digest: request.registration_sha256 }) }
         states.set(scope, state)
       }
       if (state === undefined) return readVoiceCoordination({ ...request, state: 'available' }, request)
@@ -202,7 +206,8 @@ async function sharedFixture(initial: Record<string, unknown>[] = [], race = fal
         voice_period_id: request.voice_period_id, owner_operation: owner, ...(owner ? { lease_id: state.lease } : {}),
         ...(startedNow === undefined ? {} : { started_now: startedNow }),
         ...(row === undefined ? {} : { asset: { asset_id: row.id, script_id: row.scriptId, asset_type: 4,
-          name: row.assetName, url: row.url, character_id: request.character_id, voice_period_id: request.voice_period_id,
+          name: row.assetName, url: row.url, registration_sha256: state.digest,
+          character_id: request.character_id, voice_period_id: request.voice_period_id,
           voice_slot_tag: encodeVoiceSlot(request.script_id, request.character_id, request.voice_period_id) } }) }, request)
     } }
     clients.push({ client, ledger: new JubianLedger({ root }), coordinator })
@@ -220,7 +225,8 @@ it('reuses the existing structured voice slot across independent account ledgers
   const first = await registration(f, 0)
   expect(first).toMatchObject({ canonical_voice_asset_id: 101, registration_created_asset_id: 101,
     reuse_current: false, shared_slot_verified: true, speaker_verified: false, atomic_registration: false })
-  expect(first.canonical_voice_asset).toMatchObject({ name: `${args.asset_name} ${slotTag()}`, url: args.asset_url })
+  expect(first.canonical_voice_asset).toMatchObject({ name: args.asset_name, url: args.asset_url, voice_slot_tag: slotTag() })
+  expect(f.posts[0]).toEqual(body)
   const second = await registration(f, 1, { asset_name: '另一个成员的样本', asset_url: 'https://media.example/collaborator.wav',
     idempotency_key: 'second-key' })
   expect(second).toMatchObject({ outcome: 'not_submitted', status: 'reuse_current', canonical_voice_asset_id: 101,
@@ -245,8 +251,38 @@ it('allows only one POST across independent Muse accounts racing for an empty sl
   expect(f.posts).toHaveLength(1)
 })
 
+it('recovers the existing short-named sample by project, exact name and uploaded URL without another provider write', async () => {
+  const f = await sharedFixture([{ ...asset, id: 384761 }])
+  const recovered = await registration(f, 0)
+  expect(recovered).toMatchObject({ outcome: 'not_submitted', verified_readback: true, created_asset_id: null,
+    canonical_voice_asset_id: 384761, exclusive_registration: true, reuse_current: true })
+  const colleague = await registration(f, 1, { idempotency_key: 'another-account', asset_url: 'https://media.example/other.wav' })
+  expect(colleague).toMatchObject({ status: 'reuse_current', canonical_voice_asset_id: 384761 })
+  expect(f.posts).toEqual([])
+})
+
+it('reports ambiguous matching samples without registering another copy', async () => {
+  const f = await sharedFixture([{ ...asset, id: 6 }, { ...asset, id: 7 }])
+  await expect(registration(f, 0)).rejects.toThrow('Multiple existing audio')
+  expect(f.posts).toEqual([])
+})
+
+it.each(['contract', 'network', 'unavailable'])('keeps a previously uploaded short name when its adoption start fails: %s', async (failure) => {
+  const f = await fixture({ pages: () => ({ total: 1, rows: [asset] }) })
+  const coordinator: VoiceCoordinator = { async request(request) {
+    if (request.action !== 'start') return await permissiveCoordinator().request(request)
+    if (failure === 'contract') throw new JubianError('CONTRACT_CHANGED', 'Unverified lease')
+    if (failure === 'network') throw new VoiceCoordinationUnavailableError('network')
+    throw new Error('Transport interrupted')
+  } }
+  const result = registerAudioAsset(f.client, f.ledger, sharedArgs, limits, coordinator)
+  if (failure === 'contract') await expect(result).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  else expect(await result).toMatchObject({ status: 'coordination_unavailable', reason_code: failure })
+  expect(f.requests.filter(request => request.startsWith('POST'))).toHaveLength(0)
+})
+
 it('keeps child and adult slots separate and does not adopt an ordinary same-name asset', async () => {
-  const f = await sharedFixture([{ ...asset }, sharedAsset(9, 'child')])
+  const f = await sharedFixture([{ ...asset, url: 'https://media.example/unrelated.wav' }, sharedAsset(9, 'child')])
   const result = await registration(f, 0)
   expect(result).toMatchObject({ canonical_voice_asset_id: 101, registration_created_asset_id: 101, reuse_current: false })
   expect(f.posts).toHaveLength(1)
@@ -445,10 +481,11 @@ it('preserves a late ordinary local claim without invoking any coordinator', asy
   expect(await registerAudioAsset(f.client, f.ledger, args, limits)).toMatchObject({ replayed: true })
   expect(f.requests.filter(row => row.startsWith('POST'))).toEqual([])
 })
-it.each(['not-ready', 'contract', 'unavailable'])('retains the original operation after completion failure %s', async (failure) => {
+it.each(['not-ready', 'contract', 'unavailable', 'unavailable-read'])('retains the original operation after completion failure %s', async (failure) => {
   const f = await fixture({ pages: read => ({ total: read === 1 ? 0 : 1,
     rows: read === 1 ? [] : [sharedAsset(7, 'adult', { assetName: readyAsset.name })] }) })
   const coordinator: VoiceCoordinator = { async request(request) {
+    if (request.action === 'read' && failure === 'unavailable-read') throw new Error('Read unavailable')
     if (request.action === 'complete') {
       if (failure === 'not-ready') return readVoiceCoordination({ ...request, state: 'available' }, request)
       if (failure === 'contract') throw new JubianError('CONTRACT_CHANGED', 'Exact readback failed')
@@ -457,7 +494,7 @@ it.each(['not-ready', 'contract', 'unavailable'])('retains the original operatio
     return await permissiveCoordinator().request(request)
   } }
   const result = registerAudioAsset(f.client, f.ledger, sharedArgs, limits, coordinator)
-  if (failure === 'unavailable') expect(await result).toMatchObject({ created_asset_id: 7, coordination_state: 'submitted' })
+  if (failure.startsWith('unavailable')) expect(await result).toMatchObject({ created_asset_id: 7, coordination_state: 'submitted' })
   else await expect(result).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
   expect(f.requests.filter(row => row.startsWith('POST'))).toHaveLength(1)
 })
@@ -540,8 +577,8 @@ it('does not reuse or automatically replace a shared slot that the list explicit
   expect(await f.ledger.records()).toEqual([])
 })
 
-it('registers a replacement only with the gateway retired asset permission and keeps both operation replays read-only', async () => {
-  const deleted = sharedAsset(13, 'adult', { delFlag: '1' })
+it.each([false, true])('requires the gateway and a matching deleted asset before replacement; short name=%s', async (shortName) => {
+  const deleted = sharedAsset(13, 'adult', { delFlag: '1', ...(shortName ? { assetName: '原版声线' } : {}) })
   const added = { ...asset, assetName: `${args.asset_name} ${slotTag()}` }
   const f = await fixture({ pages: read => ({ total: read === 1 ? 1 : 2, rows: read === 1 ? [deleted] : [deleted, added] }) })
   const actions: string[] = []
@@ -550,13 +587,14 @@ it('registers a replacement only with the gateway retired asset permission and k
     const ready = request.action === 'complete' || request.action === 'read'
     return readVoiceCoordination({ ...request, state: ready ? 'ready' : request.action === 'acquire' ? 'reserved' : 'submitted',
       owner_operation: true, lease_id: 'a'.repeat(43), replaces_asset_id: 13,
+      ...(shortName ? { replaces_registration_sha256: bodyHash({ name: deleted.assetName, url: deleted.url }) } : {}),
       ...(request.action === 'start' ? { started_now: true } : {}),
       ...(ready ? { asset: { asset_id: 7, script_id: 2708, asset_type: 4, name: added.assetName, url: added.url,
         character_id: 'zhou', voice_period_id: 'adult', voice_slot_tag: slotTag() } } : {}) }, request)
   } }
   expect(await registerAudioAsset(f.client, f.ledger, sharedArgs, { pageLimit: 1, pageSize: 10 }, coordinator))
     .toMatchObject({ outcome: 'accepted', created_asset_id: 7, canonical_voice_asset_id: 7,
-      exclusive_registration: true, shared_slot_verified: true, duplicate_assets: [{ asset_id: 13, liveness: 'deleted' }] })
+      exclusive_registration: true, shared_slot_verified: true, duplicate_assets: shortName ? [] : [{ asset_id: 13, liveness: 'deleted' }] })
   expect(actions).toEqual(['acquire', 'start', 'complete'])
   expect(await registerAudioAsset(f.client, f.ledger, sharedArgs, { pageLimit: 1, pageSize: 10 }, coordinator))
     .toMatchObject({ replayed: true, created_asset_id: 7, canonical_voice_asset_id: 7, exclusive_registration: true })
@@ -725,8 +763,8 @@ it('does not publish a newly registered deleted list row as a ready shared voice
 })
 
 
-it('does not reuse a previously coordinated active detail when the fresh reconciliation list marks that ID deleted', async () => {
-  const f = await fixture({ pages: () => ({ total: 1, rows: [sharedAsset(7, 'adult', { assetName: readyAsset.name, delFlag: '1' })] }),
+it.each([true, false])('does not reuse a retired ready asset even when the submitted name matches=%s', async (sameName) => {
+  const f = await fixture({ pages: () => ({ total: 1, rows: [sharedAsset(7, 'adult', { assetName: sameName ? readyAsset.name : 'An older display name', delFlag: '1' })] }),
     getAsset: sharedAsset(7, 'adult', { assetName: readyAsset.name }) })
   await f.ledger.begin({ idempotencyKey: args.idempotency_key, method: 'asset_register', scriptId: 2708,
     requestSha256: bodyHash({ ...body, assetName: readyAsset.name }) })

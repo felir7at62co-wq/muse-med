@@ -13,20 +13,22 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const positive = value => Number.isSafeInteger(value) && value > 0;
 const text = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 256 && !/[\x00-\x1f\x7f]/.test(value);
 const hash = value => createHash('sha256').update(value).digest('hex');
+const digest = value => typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value);
 const tag = slot => `⟦muse-voice:v1:${Buffer.from(JSON.stringify([slot.script_id, slot.character_id, slot.voice_period_id])).toString('base64url')}⟧`;
 const sameSlot = (one, two) => one.script_id === two.script_id && one.character_id === two.character_id && one.voice_period_id === two.voice_period_id;
 
 function validateRequest(value) {
-  if (!record(value) || Object.keys(value).some(key => !['action', 'script_id', 'character_id', 'voice_period_id', 'operation_key', 'lease_id', 'asset_id'].includes(key))
+  if (!record(value) || Object.keys(value).some(key => !['action', 'script_id', 'character_id', 'voice_period_id', 'operation_key', 'lease_id', 'asset_id', 'registration_sha256'].includes(key))
     || !actions.has(value.action) || !positive(value.script_id) || !text(value.character_id) || !text(value.voice_period_id) || !text(value.operation_key)
     || value.lease_id !== undefined && (typeof value.lease_id !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value.lease_id))
     || value.asset_id !== undefined && !positive(value.asset_id)) fail(400, 'invalid_request', 'Invalid voice reservation request');
+  if (value.registration_sha256 !== undefined && (!['acquire', 'complete'].includes(value.action) || !digest(value.registration_sha256))) fail(400, 'invalid_request', 'Invalid registration identity');
   if (['start', 'complete', 'abandon'].includes(value.action) && value.lease_id === undefined) fail(400, 'invalid_request', 'Voice reservation lease is required');
   if (value.action === 'complete' && value.asset_id === undefined) fail(400, 'invalid_request', 'Completed audio identity is required');
   return value;
 }
 
-function readAsset(value, slot, assetId, liveness = 'active') {
+function readAsset(value, slot, assetId, liveness = 'active', identity) {
   if (!record(value)) fail(409, 'asset_unverified', 'Audio asset is unavailable or unreadable');
   const number = value => typeof value === 'string' && /^[1-9][0-9]*$/.test(value) ? Number(value) : value;
   const ids = [value.id, value.asset_id].filter(entry => entry !== undefined).map(number);
@@ -42,7 +44,8 @@ function readAsset(value, slot, assetId, liveness = 'active') {
   if (!positive(id) || id !== assetId || ids.some(entry => entry !== id) || project !== slot.script_id || projects.some(entry => entry !== project)
     || categories.length === 0 || categories.some(entry => entry !== 4)
     || !live
-    || typeof name !== 'string' || !name.endsWith(tag(slot))) {
+    || typeof name !== 'string' || !name.trim()
+    || (identity === undefined ? !name.endsWith(tag(slot)) : name.includes('⟦muse-voice:') || identity !== 'sha256:' + hash(JSON.stringify({name, url})))) {
     fail(409, 'asset_unverified', 'Audio asset project, category or voice identity does not match');
   }
   let parsed;
@@ -51,11 +54,14 @@ function readAsset(value, slot, assetId, liveness = 'active') {
     fail(409, 'asset_unverified', 'Audio asset requires a credential-free HTTPS URL');
   }
   return {asset_id: id, script_id: project, asset_type: 4, name, url,
-    character_id: slot.character_id, voice_period_id: slot.voice_period_id, voice_slot_tag: tag(slot)};
+    character_id: slot.character_id, voice_period_id: slot.voice_period_id, voice_slot_tag: tag(slot),
+    ...(identity === undefined ? {} : {registration_sha256: identity})};
 }
 
 function readReceipt(value, slot) {
-  if (!record(value) || Object.keys(value).some(key => !['version', 'script_id', 'character_id', 'voice_period_id', 'state', 'owner_account_id', 'operation_key', 'lease_id', 'lease_expires_at', 'updated_at', 'asset_id', 'replaces_asset_id'].includes(key))
+  if (!record(value) || Object.keys(value).some(key => !['version', 'script_id', 'character_id', 'voice_period_id', 'state', 'owner_account_id', 'operation_key', 'lease_id', 'lease_expires_at', 'updated_at', 'asset_id', 'replaces_asset_id', 'registration_sha256', 'replaces_registration_sha256'].includes(key))
+    || value.registration_sha256 !== undefined && !digest(value.registration_sha256)
+    || value.replaces_registration_sha256 !== undefined && (!digest(value.replaces_registration_sha256) || !positive(value.replaces_asset_id))
     || value.version !== 1 || !sameSlot(value, slot) || !states.has(value.state) || !text(value.owner_account_id)
     || !text(value.operation_key) || typeof value.lease_id !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value.lease_id)
     || !Number.isSafeInteger(value.updated_at) || value.updated_at < 0 || !Number.isSafeInteger(value.lease_expires_at) || value.lease_expires_at < 0
@@ -210,43 +216,48 @@ export function createVoiceSlots({root, verifyProject, verifyAsset, now = Date.n
         const view = (receipt, extra = {}) => ({...base, state: receipt?.state ?? 'available',
           ...(receipt && owner ? {owner_operation: true, lease_id: receipt.lease_id,
             ...(receipt.replaces_asset_id === undefined ? {} : {replaces_asset_id: receipt.replaces_asset_id}),
+            ...(receipt.replaces_registration_sha256 === undefined ? {} : {replaces_registration_sha256: receipt.replaces_registration_sha256}),
             ...(receipt.state === 'reserved' ? {lease_expires_at: receipt.lease_expires_at} : {})} : {}), ...extra});
         async function confirmed(receipt) {
           const value = await verifyAsset({token, scriptId: request.script_id, assetId: receipt.asset_id, accountId});
-          authorize(); return readAsset(value, request, receipt.asset_id);
+          authorize(); return readAsset(value, request, receipt.asset_id, 'active', receipt.registration_sha256);
         }
-        async function deleted(assetId) {
+        async function deleted(assetId, identity) {
           const value = await verifyAsset({token, scriptId: request.script_id, assetId, accountId});
-          authorize(); readAsset(value, request, assetId, 'deleted');
+          authorize(); readAsset(value, request, assetId, 'deleted', identity);
         }
         if (request.action === 'read') return current?.state === 'ready' ? view(current, {asset: await confirmed(current)}) : view(current);
         if (request.action === 'acquire') {
-          let replaces;
+          let replaces, replacesIdentity;
           if (current?.state === 'ready') {
             const value = await verifyAsset({token, scriptId: request.script_id, assetId: current.asset_id, accountId});
             authorize();
             if (record(value) && (value.delFlag === 1 || value.delFlag === '1')) {
-              readAsset(value, request, current.asset_id, 'deleted');
+              readAsset(value, request, current.asset_id, 'deleted', current.registration_sha256);
               if (owner) fail(409, 'asset_unverified', 'A deleted voice cannot be recreated by its original operation');
-              await history.archive(current); authorize(); replaces = current.asset_id; current = undefined;
-            } else return view(current, {asset: readAsset(value, request, current.asset_id)});
+              await history.archive(current); authorize(); replaces = current.asset_id; replacesIdentity = current.registration_sha256; current = undefined;
+            } else return view(current, {asset: readAsset(value, request, current.asset_id, 'active', current.registration_sha256)});
           }
+          if (current && owner && current.registration_sha256 !== request.registration_sha256) fail(409, 'asset_conflict', 'Original registration identity changed');
           if (current) return owner ? view(current) : {...base, state: 'busy', blocking_state: current.state};
           if (replaces === undefined && expired && stored.replaces_asset_id !== undefined) {
-            await deleted(stored.replaces_asset_id); replaces = stored.replaces_asset_id;
+            replacesIdentity = stored.replaces_registration_sha256; await deleted(stored.replaces_asset_id, replacesIdentity); replaces = stored.replaces_asset_id;
           }
           const receipt = {...base, version: 1, state: 'reserved', owner_account_id: accountId, operation_key: request.operation_key,
             lease_id: randomBytes(32).toString('base64url'), lease_expires_at: stamp + reservationLeaseMs, updated_at: stamp,
+            ...(request.registration_sha256 === undefined ? {} : {registration_sha256: request.registration_sha256}),
+            ...(replacesIdentity === undefined ? {} : {replaces_registration_sha256: replacesIdentity}),
             ...(replaces === undefined ? {} : {replaces_asset_id: replaces})};
           authorize(); await save(receipt);
           return {...base, state: 'reserved', owner_operation: true, lease_id: receipt.lease_id, lease_expires_at: receipt.lease_expires_at,
+            ...(replacesIdentity === undefined ? {} : {replaces_registration_sha256: replacesIdentity}),
             ...(replaces === undefined ? {} : {replaces_asset_id: replaces})};
         }
         if (!current || !owner || current.lease_id !== request.lease_id) fail(409, 'lease_conflict', 'Voice registration lease is unavailable or belongs to another operation');
         if (request.action === 'start') {
           if (current.state === 'ready') return view(current, {asset: await confirmed(current), started_now: false});
           if (current.state === 'submitted') return view(current, {started_now: false});
-          if (current.replaces_asset_id !== undefined) await deleted(current.replaces_asset_id);
+          if (current.replaces_asset_id !== undefined) await deleted(current.replaces_asset_id, current.replaces_registration_sha256);
           const next = {...current, state: 'submitted', updated_at: stamp}; authorize(); await save(next); return view(next, {started_now: true});
         }
         if (request.action === 'abandon') {
@@ -256,8 +267,13 @@ export function createVoiceSlots({root, verifyProject, verifyAsset, now = Date.n
         if (current.state === 'reserved') fail(409, 'registration_not_started', 'Voice registration has not been marked as submitted');
         if (current.state === 'ready' && current.asset_id !== request.asset_id) fail(409, 'asset_conflict', 'Completed voice registration cannot change its asset');
         if (current.replaces_asset_id === request.asset_id) fail(409, 'asset_conflict', 'A replacement must identify a new audio asset');
-        const asset = await confirmed({...current, asset_id: request.asset_id});
-        if (current.state !== 'ready') { authorize(); await save({...current, state: 'ready', asset_id: request.asset_id, updated_at: stamp}); }
+        if (request.registration_sha256 !== undefined && (current.registration_sha256 !== undefined || current.state === 'ready')
+          && request.registration_sha256 !== current.registration_sha256) fail(409, 'asset_conflict', 'Original registration identity changed');
+        // The original owner can reconcile an old submitted operation to its exact uploaded short-name asset.
+        const completed = {...current, state: 'ready', asset_id: request.asset_id, updated_at: stamp,
+          ...(request.registration_sha256 === undefined ? {} : {registration_sha256: request.registration_sha256})};
+        const asset = await confirmed(completed);
+        if (current.state !== 'ready') { authorize(); await save(completed); }
         return view({...current, state: 'ready'}, {asset});
       });
     },

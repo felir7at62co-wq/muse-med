@@ -12,6 +12,8 @@ export interface MuseVoiceSlotRequest {
   readonly character_id: string
   readonly voice_period_id: string
   readonly operation_key: string
+  /** Pins the display name and uploaded URL on acquire or when reconciling the original lease. */
+  readonly registration_sha256?: string
   readonly lease_id?: MuseVoiceLeaseId
   readonly asset_id?: number
 }

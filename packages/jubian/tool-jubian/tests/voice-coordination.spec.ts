@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
 import { museVoiceCoordinator, readVoiceCoordination } from '../src/voice-coordination.ts'
 import { encodeVoiceSlot } from '../src/voice-slot.ts'
+import { bodyHash } from '../src/write.ts'
 const request = { action: 'acquire' as const, script_id: 2708, character_id: 'zhou', voice_period_id: 'adult', operation_key: 'original-key' }
 const reserved = { ...request, state: 'reserved', owner_operation: true, lease_id: 'a'.repeat(43) }
 const tag = encodeVoiceSlot(2708, 'zhou', 'adult')
@@ -15,6 +16,21 @@ it('projects only finite response fields and validates an exact ready voice', ()
 })
 it('projects replacement permission only for a valid owner operation', () => {
   expect(readVoiceCoordination({ ...reserved, replaces_asset_id: 6 }, request)).toMatchObject({ replaces_asset_id: 6 })
+})
+it('identifies a plain display name using the gateway receipt for the exact uploaded source', () => {
+  const name = '样本'
+  const registration_sha256 = bodyHash({ name, url: asset.url })
+  const sample = { ...asset, name, registration_sha256 }
+  expect(readVoiceCoordination({ ...request, state: 'ready', asset: sample }, request).asset).toEqual(sample)
+  for (const changed of [asset.name, '另一样本']) {
+    expect(() => readVoiceCoordination({ ...request, state: 'ready', asset: { ...sample, name: changed } }, request)).toThrow()
+  }
+  expect(() => readVoiceCoordination({ ...request, state: 'ready', asset: { ...sample, url: 'https://media.example/changed.wav' } }, request)).toThrow()
+  expect(readVoiceCoordination({ ...reserved, replaces_asset_id: 6, replaces_registration_sha256: registration_sha256 }, request))
+    .toMatchObject({ replaces_asset_id: 6, replaces_registration_sha256: registration_sha256 })
+  for (const change of [{}, { replaces_asset_id: 6, replaces_registration_sha256: 1 }, { replaces_asset_id: 6, replaces_registration_sha256: 'bad' }]) {
+    expect(() => readVoiceCoordination({ ...reserved, replaces_registration_sha256: registration_sha256, ...change }, request)).toThrow()
+  }
 })
 it.each([0, -1, 1.5, '6', null, Number.MAX_SAFE_INTEGER + 1])('rejects invalid replacement asset identity %j', (replaces) => {
   expect(() => readVoiceCoordination({ ...reserved, replaces_asset_id: replaces }, request)).toThrow()
