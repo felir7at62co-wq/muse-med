@@ -2,6 +2,8 @@
 
 安卓包通过飞书登录 Muse 网关，然后连接「我的电脑」中的在线电脑。[MUSE_SOURCE.json](MUSE_SOURCE.json) 记录导入的 DS Bot 版本。[mobile/README.md](mobile/README.md) 保留上游说明。Muse 的本机构建使用下面的命令。
 
+**装着 0.2.1 的手机要手动装一次新版。** 0.2.1 不会自己检查新版本。新版发布后，用手机浏览器打开 <https://muse.aigc-pipeline.cn/console/download#mobile>，下载并安装一次；之后有新版本，App 会自己提醒。
+
 当前 Bot 对话因 Muse 额度不足停止时，聊天页显示网关的拒绝说明。后续轮次开始时，旧提示会消失。
 
 收件箱的「回复」显示 Bot 或群聊最新一条未读回复，打开对话后可返回原来的收件箱。Bot 将 Console 项目结果作为卡片返回时，手机对话显示项目链接。长费用说明可以滚动读到最后再确认。
@@ -20,8 +22,6 @@ App 打开时检查有没有新版本，之后每 4 小时最多查一次（设�
 
 APK 从网关下载，地址是 `https://muse.aigc-pipeline.cn/downloads/android/<版本>/Muse-<版本>.apk`。TOS 自己的域名不让下载 APK（回答 400 `ApkDownloadForbidden`）。网关的 nginx 把 `/downloads/` 指到服务器上的 `/srv/muse-downloads/`（配置在 `/etc/nginx/muse-downloads.locations.conf`），发版脚本把 APK 拷到那里，所以每发一版都能直接下载。TOS 上 `releases/android/<版本>/` 另存一份，作为备份。
 
-0.2.1 里没有打开更新检查。装着 0.2.1 的手机，要从下载页手动装一次新版，之后才能在 App 里更新。
-
 ## 出一个新版本
 
 在 Mac 上、仓库根目录，一条命令走完：
@@ -37,7 +37,7 @@ sh third_party/muse-android/scripts/release-apk.sh 0.2.2 --publish
 2. 把 `mobile/package.json` 和 `package-lock.json` 改成这个版本，并提交。安卓按版本号算 versionCode，版本越高数字越大。
 3. 跑 App 的类型检查和测试。
 4. 用正式签名钥匙构建连公司网关的 APK（[scripts/build-apk.sh](scripts/build-apk.sh)，`MUSE_RELEASE_SIGNING=1`），放在 `.artifacts/mobile-app/apk/Muse-<版本>-release-company.apk`。
-5. 用 [publish-muse-android.mjs](../../apps/desktop/scripts/publish-muse-android.mjs) `--dry-run` 核对：签名证书和 `~/.muse-android/release/muse-release.sha256` 一致，包名、版本号、网关标记都对。
+5. 用 [publish-muse-android.mjs](../../apps/desktop/scripts/publish-muse-android.mjs) `--dry-run` 核对：签名证书和 `~/.muse-android/release/muse-release.sha256` 一致，包名、版本号、网关标记都对；再下载线上版本信息里的那个 APK，确认新包和它的签名证书相同、包名相同、versionCode 更高。签名不同或 versionCode 不更高，手机就装不上，也可能丢数据，所以对不上就停。
 6. 加 `--publish` 时：先把线上的版本信息存到 `.artifacts/mobile-app/apk/download-before-<版本>.json`；APK 传到 TOS 备份，读回大小和 MD5 核对；APK 通过 ssh 拷到服务器的 `/srv/muse-downloads/android/<版本>/`，再从网关地址下载一遍核对 SHA-256；最后改版本信息并读回核对。
 7. 从网关地址再下载一次，确认用户能下到。
 

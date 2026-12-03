@@ -8,7 +8,10 @@
  * `/srv/muse-downloads/android/<version>/`, and then advances the manifest, whose `url` is the gateway address.
  *
  * It verifies a private copy of the APK before uploading that copy. The build's signed manifest supplies the gateway,
- * package and version. Every file is written once and never replaced; the manifest advances conditionally. Read-back
+ * package and version. Android installs an update only with the same signing certificate and a higher versionCode, so
+ * before anything is written, and on --dry-run too, it downloads the APK the live manifest names, checks it against
+ * that manifest, and requires the new APK to have the same single certificate and package and a higher versionCode.
+ * Every file is written once and never replaced; the manifest advances conditionally from the manifest it checked. Read-back
  * verifies the archived APK (size and MD5 ETag), the gateway download (SHA-256 of the bytes) and the manifest. TOS
  * credentials come from the environment, as for the desktop publish (publish-muse-tos.mjs), and are never printed.
  * The server is reached the way deploy/console/release.sh reaches it:
@@ -26,12 +29,13 @@
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { constants, createReadStream, existsSync, readdirSync } from 'node:fs'
+import { constants, createReadStream, createWriteStream, existsSync, readdirSync } from 'node:fs'
 import { chmod, copyFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { finished } from 'node:stream/promises'
+import { Readable } from 'node:stream'
+import { finished, pipeline } from 'node:stream/promises'
 import { parseArgs } from 'node:util'
 import { downloadManifestFromBytes } from './muse-download-manifest.mjs'
 
@@ -274,8 +278,15 @@ async function readFeed() {
   return { value: androidManifestOf(bytes, 'the current download feed'), bytes, etag, size, sha256: createHash('sha256').update(bytes).digest('hex') }
 }
 
-async function currentFeed(plan) {
-  const live = await readFeed()
+/** Compare the live manifest with the planned release.
+ * @param {{apk: {size: number, sha256: string}, manifest: {version: string, name: string, url: string}}} plan The planned release.
+ * @param {{value: {version: string, name: string, size: number, sha256: string, url: string}, etag: string|null, size: number, sha256: string}|null} live
+ *   The live manifest as readFeed returned it.
+ * @returns {{same: boolean, etag: string|null, size: number, sha256: string}|null} Whether the live manifest already names
+ *   this release, with its ETag, size and digest; null when none was published.
+ * @throws {Error} When a newer version is live, this version names a different APK, or the manifest has no strong ETag.
+ */
+function feedAgainst(plan, live) {
   if (live === null) return null
   const { value, etag, size, sha256 } = live
   const order = compareVersions(value.version, plan.manifest.version)
@@ -287,6 +298,39 @@ async function currentFeed(plan) {
   }
   if (!same && (etag === null || !/^"[^"]+"$/u.test(etag))) throw new Error('Muse Android: the download feed has no strong ETag')
   return { same, etag, size, sha256 }
+}
+
+/** Check that phones holding the live release can update to the new APK.
+ * @param {{version: string, size: number, sha256: string, url: string}} live The live manifest.
+ * @param {{cert: string, versionCode: number, directory: string, env: NodeJS.ProcessEnv}} next The new APK's certificate
+ *   digest and versionCode, a private folder for the download, and the build tools' environment.
+ * @returns {Promise<{version: string, versionCode: number}>} The live release's version and versionCode.
+ * @throws {Error} When the live APK differs from its manifest, or its certificate, package or versionCode rules out the update.
+ */
+async function verifyUpdatable(live, next) {
+  const path = join(next.directory, `previous-${live.version}.apk`)
+  const differs = () => new Error(`Muse Android: the live ${live.version} APK differs from its manifest`)
+  const response = await fetch(live.url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(1_800_000) })
+  if (!response.ok || !response.body) throw new Error(`Muse Android: the live ${live.version} APK could not be downloaded to compare signatures`)
+  let bytes = 0
+  await pipeline(Readable.fromWeb(response.body), async function* limit(source) {
+    for await (const chunk of source) {
+      bytes += chunk.length
+      if (bytes > live.size) throw differs()
+      yield chunk
+    }
+  }, createWriteStream(path, { flags: 'wx', mode: 0o600 }))
+  if (bytes !== live.size || (await digestsOf(path)).sha256 !== live.sha256) throw differs()
+  const certs = certificateDigests(execFileSync(buildTool('apksigner'), ['verify', '--print-certs', path], { encoding: 'utf8', env: next.env }))
+  if (certs.length !== 1 || certs[0] !== next.cert) {
+    throw new Error(`Muse Android: the APK and the live ${live.version} APK have different signing certificates; installed apps could not update to it`)
+  }
+  const identity = apkIdentityOf(execFileSync(buildTool('aapt2'), ['dump', 'badging', path], { encoding: 'utf8', env: next.env, maxBuffer: 64 * 1024 * 1024 }))
+  if (identity?.applicationId !== androidPackage) throw new Error(`Muse Android: the live ${live.version} APK has a different application ID`)
+  if (next.versionCode <= identity.versionCode) {
+    throw new Error(`Muse Android: versionCode ${next.versionCode} is not above the live ${live.version}'s ${identity.versionCode}; installed apps could not update to it`)
+  }
+  return { version: live.version, versionCode: identity.versionCode }
 }
 
 /** TOS answers HEAD for an APK on its default domain, with the object's MD5 as ETag for a single-request upload. */
@@ -357,38 +401,40 @@ async function restoreFeed(file) {
   } finally { client.destroy() }
 }
 
-async function publishApk(path, plan, md5) {
-  const client = storeClient()
-  try {
-    const connection = serverConnection()
-    const current = await currentFeed(plan)
-    if (!current?.same) {
-      const stream = createReadStream(path)
-      try {
-        await client.send(new PutObjectCommand({ Bucket: 'muse', Key: plan.apk.key, Body: stream, ContentLength: plan.apk.size,
-          ContentType: plan.apk.contentType, CacheControl: 'public, max-age=31536000, immutable', IfNoneMatch: '*' }),
-        { abortSignal: AbortSignal.timeout(1_800_000) })
-      } catch (error) {
-        // A retry may find the same immutable APK. Public read-back verifies its identity before the feed changes.
-        if (error.$metadata?.httpStatusCode !== 412) throw error
-      } finally {
-        stream.destroy()
-        await finished(stream, { cleanup: true }).catch(error => {
-          if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error
-        })
-      }
+/** Archive, copy and announce the verified APK.
+ * @param {{client: S3Client, connection: string[]}} store The TOS client and the ssh arguments that reach the server.
+ * @param {string} path The verified private copy.
+ * @param {ReturnType<typeof androidPublishPlan>} plan The checked release.
+ * @param {string} md5 The APK's MD5, which TOS reports as ETag.
+ * @param {ReturnType<typeof feedAgainst>} current The live manifest compared with the plan; the manifest advances only from it.
+ */
+async function publishApk({ client, connection }, path, plan, md5, current) {
+  if (!current?.same) {
+    const stream = createReadStream(path)
+    try {
+      await client.send(new PutObjectCommand({ Bucket: 'muse', Key: plan.apk.key, Body: stream, ContentLength: plan.apk.size,
+        ContentType: plan.apk.contentType, CacheControl: 'public, max-age=31536000, immutable', IfNoneMatch: '*' }),
+      { abortSignal: AbortSignal.timeout(1_800_000) })
+    } catch (error) {
+      // A retry may find the same immutable APK. Public read-back verifies its identity before the feed changes.
+      if (error.$metadata?.httpStatusCode !== 412) throw error
+    } finally {
+      stream.destroy()
+      await finished(stream, { cleanup: true }).catch(error => {
+        if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error
+      })
     }
-    await verifyArchived(plan.apk.key, md5, plan.apk.size)
-    console.log(JSON.stringify({ stage: 'apk-verified', key: plan.apk.key, sha256: plan.apk.sha256, size: plan.apk.size }))
-    const copied = await copyToGateway(connection, path, { version: plan.manifest.version, name: plan.manifest.name, size: plan.apk.size })
-    await verifyBytes(fetch(plan.download.url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(1_800_000) }), plan.apk.sha256, plan.apk.size)
-    console.log(JSON.stringify({ stage: 'download-verified', copied, url: plan.download.url }))
-    const receipt = current?.same ? current : { sha256: plan.feed.sha256, size: Buffer.byteLength(plan.feed.contents) }
-    if (!current?.same) await putFeed(client, plan.feed.contents, current)
-    await verifyPublic(plan.feed.key, receipt.sha256, receipt.size)
-    console.log(JSON.stringify({ stage: 'feed-verified', key: plan.feed.key, sha256: receipt.sha256 }))
-    console.log(JSON.stringify({ stage: 'published', version: plan.manifest.version, url: plan.manifest.url }))
-  } finally { client.destroy() }
+  }
+  await verifyArchived(plan.apk.key, md5, plan.apk.size)
+  console.log(JSON.stringify({ stage: 'apk-verified', key: plan.apk.key, sha256: plan.apk.sha256, size: plan.apk.size }))
+  const copied = await copyToGateway(connection, path, { version: plan.manifest.version, name: plan.manifest.name, size: plan.apk.size })
+  await verifyBytes(fetch(plan.download.url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(1_800_000) }), plan.apk.sha256, plan.apk.size)
+  console.log(JSON.stringify({ stage: 'download-verified', copied, url: plan.download.url }))
+  const receipt = current?.same ? current : { sha256: plan.feed.sha256, size: Buffer.byteLength(plan.feed.contents) }
+  if (!current?.same) await putFeed(client, plan.feed.contents, current)
+  await verifyPublic(plan.feed.key, receipt.sha256, receipt.size)
+  console.log(JSON.stringify({ stage: 'feed-verified', key: plan.feed.key, sha256: receipt.sha256 }))
+  console.log(JSON.stringify({ stage: 'published', version: plan.manifest.version, url: plan.manifest.url }))
 }
 
 async function main() {
@@ -425,12 +471,22 @@ async function main() {
     const gateway = apkGatewayOf(read(['dump', 'xmltree', '--file', 'AndroidManifest.xml', apk]))
     if (gateway !== productionOrigin) throw new Error('Muse Android: rebuild the APK for the company gateway before publishing')
     const plan = androidPublishPlan({ version: values.version, releasedAt: values['released-at'] ?? new Date().toISOString(), size, sha256 })
-    if (values['dry-run']) {
-      console.log(JSON.stringify({ stage: 'validated', version: values.version, certificate: 'release', apk: plan.apk,
-        download: plan.download, feed: { key: plan.feed.key, sha256: plan.feed.sha256 }, manifest: plan.manifest }))
-      return
-    }
-    await publishApk(apk, plan, md5)
+    const client = values['dry-run'] ? null : storeClient()
+    try {
+      const connection = client === null ? null : serverConnection()
+      const live = await readFeed()
+      const current = feedAgainst(plan, live)
+      if (current !== null && !current.same) {
+        const previous = await verifyUpdatable(live.value, { cert: expectedCert, versionCode: identity.versionCode, directory, env })
+        console.log(JSON.stringify({ stage: 'previous-verified', ...previous, certificate: 'same' }))
+      }
+      if (client === null) {
+        console.log(JSON.stringify({ stage: 'validated', version: values.version, certificate: 'release', apk: plan.apk,
+          download: plan.download, feed: { key: plan.feed.key, sha256: plan.feed.sha256 }, manifest: plan.manifest }))
+        return
+      }
+      await publishApk({ client, connection }, apk, plan, md5, current)
+    } finally { client?.destroy() }
   } finally { await rm(directory, { recursive: true, force: true }) }
 }
 

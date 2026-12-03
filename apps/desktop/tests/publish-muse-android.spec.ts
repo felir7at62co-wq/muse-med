@@ -29,7 +29,9 @@ function publisherFixture(home: string) {
     serve: (path: string, contents: string) => { mkdirSync(join(server, path, '..'), { recursive: true }); writeFileSync(join(server, path), contents) },
     original: () => readFileSync(apk, 'utf8'),
     run(version: string, code: number, { dry = false, gateway = productionGateway, packageName = 'cn.aigcpipeline.muse',
-      replacement = '', advancedFeed = '', contents = 'verified bytes', releasedAt = releaseTime, masterDown = false } = {}) {
+      replacement = '', advancedFeed = '', contents = 'verified bytes', releasedAt = releaseTime, masterDown = false,
+      previousCert = undefined as string | undefined, previousCode = undefined as number | undefined,
+      previousPackage = undefined as string | undefined } = {}) {
       writeFileSync(apk, contents)
       const cert = 'a'.repeat(64)
       const env = {
@@ -39,6 +41,7 @@ function publisherFixture(home: string) {
         VOLCENGINE_ACCESS_KEY_ID: 'fixture', VOLCENGINE_SECRET_ACCESS_KEY: 'fixture',
         ANDROID_FIXTURE: JSON.stringify({
           objects, server, apk, packageName, version, code, gateway, cert, replacement, advancedFeed, masterDown,
+          previousCert, previousCode, previousPackage,
         }),
       }
       const result = spawnSync(process.execPath, ['--import', preload, publisher, '--apk', apk, '--version', version,
@@ -158,6 +161,7 @@ describe('Muse Android publish', () => {
       expect(fixture.read(ANDROID_FEED_KEY)).toBe(original)
       const next = fixture.run('0.2.1', 200199)
       expect(next.status, next.stderr).toBe(0)
+      expect(next.stdout).toContain('"stage":"previous-verified","version":"0.2.0","versionCode":200099,"certificate":"same"')
       const latest = fixture.read(ANDROID_FEED_KEY)
       const stale = fixture.run('0.2.0', 200099)
       expect(stale.status).toBe(1)
@@ -186,6 +190,38 @@ describe('Muse Android publish', () => {
       expect(clash.stderr).toContain('differs from the verified APK')
       expect(fixture.served('0.2.0/Muse-0.2.0.apk')).toBe('someone else')
       expect(fixture.has(ANDROID_FEED_KEY)).toBe(false)
+    } finally { rmSync(home, { recursive: true, force: true }) }
+  })
+
+  it('stops before it writes anything when phones holding the live release could not update to the APK', () => {
+    const home = mkdtempSync(join(tmpdir(), 'muse-android-updatable-'))
+    try {
+      const fixture = publisherFixture(home)
+      expect(fixture.run('0.2.0', 200099).status).toBe(0)
+      const live = fixture.read(ANDROID_FEED_KEY)
+      for (const [options, message] of [
+        [{ previousCert: 'b'.repeat(64) }, 'different signing certificates'],
+        [{ previousCode: 200199 }, 'versionCode 200199 is not above the live 0.2.0\'s 200199'],
+        [{ previousPackage: 'fixture.other' }, 'the live 0.2.0 APK has a different application ID'],
+      ] as const) {
+        for (const dry of [true, false]) {
+          const refused = fixture.run('0.2.1', 200199, { ...options, dry })
+          expect(refused.status).toBe(1)
+          expect(refused.stderr).toContain(message)
+        }
+      }
+      fixture.serve('0.2.0/Muse-0.2.0.apk', 'tampered bytes')
+      const tampered = fixture.run('0.2.1', 200199, { dry: true })
+      expect(tampered.status).toBe(1)
+      expect(tampered.stderr).toContain('the live 0.2.0 APK differs from its manifest')
+      fixture.serve('0.2.0/Muse-0.2.0.apk', 'verified bytes')
+      expect(fixture.has('releases/android/0.2.1/Muse-0.2.1.apk')).toBe(false)
+      expect(existsSync(join(home, 'server', '0.2.1'))).toBe(false)
+      expect(fixture.read(ANDROID_FEED_KEY)).toBe(live)
+      const checked = fixture.run('0.2.1', 200199, { dry: true })
+      expect(checked.status, checked.stderr).toBe(0)
+      expect(checked.stdout).toContain('"stage":"previous-verified","version":"0.2.0","versionCode":200099,"certificate":"same"')
+      expect(checked.stdout).toContain('"stage":"validated"')
     } finally { rmSync(home, { recursive: true, force: true }) }
   })
 

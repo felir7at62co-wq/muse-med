@@ -4,12 +4,15 @@ import { spawn as spawnProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { statSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { registerHooks } from 'node:module'
+import { createRequire, registerHooks } from 'node:module'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 const { ANDROID_FIXTURE } = process.env
-const { objects, server, apk, packageName, version, code, gateway, cert, replacement, advancedFeed, masterDown } = JSON.parse(ANDROID_FIXTURE)
+const {
+  objects, server, apk, packageName, version, code, gateway, cert, replacement, advancedFeed, masterDown, previousCert, previousCode, previousPackage,
+} = JSON.parse(ANDROID_FIXTURE)
+const { versionCode } = createRequire(import.meta.url)('../../../../third_party/muse-android/mobile/app.config.js')
 const feedKey = 'releases/feeds/android/download.json'
 const downloadRoot = '/srv/muse-downloads/android'
 // TOS gives a single-request upload its MD5 as ETag.
@@ -54,7 +57,10 @@ export function spawn(command, args, options) {
   return spawnProcess('/bin/bash', ['-c', remote.replace(` ${downloadRoot} `, ` '${server}' `)], { ...options, env: { PATH: '/usr/bin:/bin' } })
 }
 
-/** Run the simulated APK inspection commands, optionally replacing the operator's original path mid-inspection. */
+/**
+ * Run the simulated APK inspection commands, optionally replacing the operator's original path mid-inspection. The live
+ * release's APK, downloaded as previous-<version>.apk, has that version's versionCode unless the test overrides it.
+ */
 export function execFileSync(tool, args) {
   if (tool === 'ssh') {
     assert.deepEqual(args.slice(2), ['-O', 'check', 'root@118.196.56.250'])
@@ -62,12 +68,16 @@ export function execFileSync(tool, args) {
     return ''
   }
   assert.ok(statSync(args.at(-1)).isFile())
+  const previous = /^previous-(.+)\.apk$/u.exec(basename(args.at(-1)))?.[1]
   if (basename(tool) === 'apksigner') {
     assert.deepEqual(args.slice(0, -1), ['verify', '--print-certs'])
     if (replacement) writeFileSync(apk, replacement)
-    return `Signer #1 certificate SHA-256 digest: ${cert}\n`
+    return `Signer #1 certificate SHA-256 digest: ${previous ? previousCert ?? cert : cert}\n`
   }
   assert.equal(basename(tool), 'aapt2')
+  if (args[1] === 'badging' && previous) {
+    return `package: name='${previousPackage ?? packageName}' versionCode='${previousCode ?? versionCode(previous)}' versionName='${previous}'`
+  }
   if (args[1] === 'badging') return `package: name='${packageName}' versionCode='${code}' versionName='${version}'`
   assert.deepEqual(args.slice(0, -1), ['dump', 'xmltree', '--file', 'AndroidManifest.xml'])
   return gateway ? [

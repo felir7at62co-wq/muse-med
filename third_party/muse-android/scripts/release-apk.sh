@@ -8,7 +8,8 @@
 # mobile/package.json and package-lock.json to the version and commits that change, typechecks and tests the
 # app, builds with the owner's release key (MUSE_RELEASE_SIGNING=1, build-apk.sh) for the company gateway, and
 # checks the APK against the release certificate in $MUSE_RELEASE_CERT (default
-# ~/.muse-android/release/muse-release.sha256) with publish-muse-android.mjs --dry-run. With --publish it runs
+# ~/.muse-android/release/muse-release.sha256) with publish-muse-android.mjs --dry-run, which also downloads the APK
+# the live feed names and stops unless the new APK has its signing certificate and a higher versionCode. With --publish it runs
 # publish-muse-android.mjs for real: it first saves the live feed beside the APK (download-before-<version>.json,
 # what --restore-feed puts back), then the APK goes to TOS and to the gateway's download folder, the feed advances,
 # and both are read back. --publish needs the TOS variables publish-muse-android.mjs names in the environment
