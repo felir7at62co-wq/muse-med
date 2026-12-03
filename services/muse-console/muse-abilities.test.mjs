@@ -396,10 +396,18 @@ test('a script change is planned from the drama and performed through the action
   // Nobody holds it: claiming is what the card offers, and the rule allows the person in front of it.
   const script=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
   const plan=await script.get('scripts.claim').plan(claimer,{id});
-  assert.match(plan.card,/选中剧本：导出太慢/);
-  assert.match(plan.card,/现在没人选。选中以后归.+组，任务表多一行/);
+  assert.match(plan.card,/我来做：导出太慢/);
+  assert.match(plan.card,/现在没人做。选中以后归.+组，任务表多一行，记作「.+ · Muse」/);
   const claimed=await script.get('scripts.claim').commit(claimer,plan);
   assert.equal(claimed.claim.account,'u3');
+  assert.equal(claimed.claim.bot,'Muse','a claim Muse makes reads 「人名 · Muse」');
+  // Muse reads what the library row shows: who holds it, the next step with its task row, and no progress before a video.
+  const listed=(await script.get('scripts.list').run(claimer,{})).rows.find(row=>row.id===id);
+  assert.match(listed.hold.who,/ · Muse$/);
+  assert.deepEqual(listed.hold.nextStep,{key:'check',label:'查稿定稿',task:claimed.task});
+  assert.equal(listed.hold.progress,null);
+  assert.deepEqual((await script.get('scripts.read').run(claimer,{id})).script.hold.nextStep,listed.hold.nextStep,'scripts.read says the same');
+  assert.equal((await script.get('scripts.list').run(claimer,{who:'free'})).rows.some(row=>row.id===id),false,'who=free leaves a held drama out');
   // A second claim is refused as a plan, before anything is written.
   await assert.rejects(()=>script.get('scripts.claim').plan(claimer,{id}),error=>error.code==='conflict');
   // After the claim, the claimant may change the script; someone outside the drama may not.

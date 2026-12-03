@@ -7,7 +7,7 @@
  * 上线平台 and 授权 are archived: kept and still read by the JSON answers, not shown.
  */
 import {escape,number,time,day,seg,icon,ICONS,pill,chip,pager,tint,initial} from '../html.mjs';
-import {MUSE,whoReader} from '../who.mjs';
+import {MUSE,whoReader,whoText} from '../who.mjs';
 import {LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,OFFICIAL_KINDS,SOURCES,METHOD_CODES,SOURCE_CLASSES,sourceClassOf,UPLOAD_SOURCES} from '../scripts.mjs';
 import {TAG_KIND_LABELS,SYSTEM,CHOICE_LABELS,valueLabel,SEGMENT_KIND,SEGMENT_LABEL,LINEAGE_LABELS} from '../script-origins.mjs';
 
@@ -16,17 +16,29 @@ const STOPPED='<span class="tag">已停用</span>';
 
 /** Extra classes for these pages; the bodies embed it in a style element. */
 export const SCRIPTS_CSS=`.kept{padding:10px 14px;display:flex;flex-direction:column;gap:8px}.kept textarea{width:100%;min-height:160px;font:inherit;border:.5px solid var(--line2);border-radius:10px;padding:8px;background:var(--main);color:var(--ink)}
-.confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px}.confirm form{display:inline-flex}.claim{padding:10px 14px}.claim .relbox{margin:8px 0 0}.claim .rowerr{margin:6px 0 0}.claimline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.claimline form{display:inline-flex;align-items:center;gap:6px}
-.scr{grid-template-columns:minmax(230px,1.4fr) minmax(170px,1.1fr) minmax(160px,1.1fr) minmax(80px,.5fr) 72px 64px 84px 48px 24px;min-width:1040px}
+.confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px}.confirm form{display:inline-flex}.claim{padding:12px 14px;display:flex;flex-direction:column;align-items:flex-start;gap:10px}.claim .relbox{margin:0;align-self:stretch}.claim .rowerr{margin:0}.claimline{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}.claimline:not(:has(*)){display:none}.claimline form{display:inline-flex;align-items:center;gap:6px}
+.claimline.st>b{font-weight:600;margin-right:2px}.claim .fr{display:inline-flex;align-items:center;gap:6px}.claim .hw{color:var(--ink2)}
+.nextline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}.nextline .k,.nx .k{color:var(--ink2);font-weight:400}.nextline b{font-weight:600}.nextline .tk{color:var(--link);text-decoration:none;font-size:12px}
+.claimgo .btn.go,.nextline .btn.go{height:36px;padding:0 20px;font-size:14px}
+.scr{grid-template-columns:minmax(280px,1.6fr) minmax(150px,1fr) minmax(140px,1fr) minmax(80px,.5fr) 72px 64px 84px 48px 24px;min-width:1090px}
 .og{display:flex;flex-direction:column;gap:3px;min-width:0;font-size:12px;color:var(--ink2)}.og .l1{flex-wrap:nowrap;min-width:0}.og a{color:var(--link);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.og a:hover{text-decoration:underline;text-underline-offset:2px}.og>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .aud{display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-width:0}.aud .sys,.sec .sys{font-size:11px;color:var(--ink2)}.tg.aw{background:var(--soft);color:var(--accent)}
 .miss{color:var(--amber);font-size:12px;white-space:nowrap}
-.row.scr.held{box-shadow:inset 3px 0 0 var(--accent);background:var(--soft)}.row.scr.held.hov:hover{background:var(--soft)}.held .hb,.claim .hb{display:inline-flex;align-items:center;gap:4px;font-weight:500;color:var(--ink)}.av.mini{width:18px;height:18px;font-size:10px}
-.two .hold{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;white-space:normal;overflow:visible}.two .hold span,.two .hold a{overflow:visible;flex:none}.two .hold .tk{color:var(--link);text-decoration:none;font-size:12px}.two .hold .tk:hover{text-decoration:underline}
-.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.l1 form,.hold form{display:inline-flex}.btn.sm.scr-act{height:32px;padding:0 14px;font-size:12px}.btn.sm.scr-act.go{background:var(--accent);color:#fff}.btn.cut{background:var(--danger);color:var(--main)}
-@media (pointer:coarse){.btn.sm.scr-act{height:40px;padding:0 16px}}
+/* 谁在做 (owner 12-03): under the title every row has the same two lines, who holds it (.st) and what to do (.act), so
+   selecting or putting back never moves the rows below. The bar and the tint of a held row are layers behind it. */
+.row.scr{position:relative;isolation:isolate}.row.scr::before,.row.scr::after{content:'';position:absolute;z-index:-1;pointer-events:none;opacity:0}
+.row.scr::before{left:0;top:0;bottom:0;width:3px;background:var(--accent);transform:scaleY(0)}.row.scr::after{inset:0;background:var(--soft)}
+.row.scr.held::before{opacity:1;transform:none}.row.scr.held::after{opacity:1}
+.hb,.free{font-weight:500;color:var(--ink)}.av.mini{width:18px;height:18px;font-size:10px}.av.mini.none{box-sizing:border-box;background:none;border:1px dashed color-mix(in srgb,var(--ink) 40%,transparent)}
+.two .st{display:flex;align-items:center;gap:6px;min-height:20px}.two .st>*{flex:none}.two .st .hb,.two .st .free{color:var(--ink)}.two .st .hw{flex:0 1 auto;min-width:0}.two .st .pg,.two .act>*{overflow:visible}
+.two .act{display:flex;align-items:center;gap:6px;min-height:32px;overflow:visible}.two .act .tk{color:var(--link);text-decoration:none}.two .act a.tk:hover{text-decoration:underline}.two .act .put{margin-left:auto}
+.nx{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px 0 12px;border:0;border-radius:999px;background:var(--soft);color:var(--accent);font:inherit;font-size:12px;font-weight:600;text-decoration:none;white-space:nowrap;cursor:pointer}button.nx:hover{background:color-mix(in srgb,var(--accent) 24%,transparent)}
+.two .nx span{color:inherit;overflow:visible}.two .nx .k{color:var(--ink2)}.nx .t{font-weight:400;opacity:.85}.nx svg,.btn.go svg{width:13px;height:13px}a.nx:hover{background:color-mix(in srgb,var(--accent) 24%,transparent)}
+.btn.go{background:var(--accent);color:#fff;font-weight:600}.btn.go:hover{background:color-mix(in srgb,var(--accent) 86%,#000)}
+.btn,.nx{transition:transform .1s ease-out}.btn:active,.nx:active{transform:scale(.96)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.l1 form,.act form{display:inline-flex}.btn.sm.scr-act{height:32px;padding:0 14px;font-size:12px}.btn.sm.scr-act.go{padding:0 18px;font-size:13px}.btn.cut{background:var(--danger);color:var(--main)}
+@media (pointer:coarse){.btn.sm.scr-act{height:40px;padding:0 16px}.two .act{min-height:40px}.nx{height:36px}}
 .rowerr{font-size:12px;color:var(--danger);white-space:normal;animation:ac-fade .16s ease-out backwards}.rowerr a{color:inherit}
-.okchip{animation:ac-chip 2.6s ease-out both}
 .relbox{grid-column:1/-1;display:none;margin:-4px 0 4px}.relbox:target,.relbox.open{display:block}
 .relin{position:sticky;left:0;max-width:min(680px,calc(100vw - 48px));display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:10px;background:var(--hover);animation:ac-drop .18s ease-out backwards}
 .relin ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px;font-size:12px}.relin .rb{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -35,18 +47,22 @@ export const SCRIPTS_CSS=`.kept{padding:10px 14px;display:flex;flex-direction:co
 .upl .src{display:flex;flex-wrap:wrap;gap:6px}.upl .src label{flex-direction:row;align-items:center;gap:4px;color:var(--ink)}.upl .ub{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.upl .err{color:var(--danger);font-size:12px;margin:0}
 .upl .prog{display:none;height:3px;border-radius:2px;background:repeating-linear-gradient(90deg,var(--accent) 0 24px,var(--soft) 24px 48px);background-size:48px 3px}.upl[aria-busy=true] .prog{display:block;animation:ac-stripe 1.2s linear infinite}
 .scr-act[aria-busy=true],.upl [aria-busy=true]{pointer-events:none}.scr-act[aria-busy=true]::after,.upl button[aria-busy=true]::after{content:'';width:10px;height:10px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;opacity:0;animation:ac-show 0s .15s forwards,ac-spin .8s linear infinite}
-/* The three actions (owner 12-03): 选中 grows the bar, the tint and the badge; 放回 lets them go; 上传 drops the new row in and
-   lights it. Nothing changes size or place: the badge and the new row move by transform and opacity, and the bar and the
-   tint repaint the one row, so a phone keeps its frames. Colours are the theme's. */
+/* The three actions (owner 12-03; continuity-craft, MIT): only transform and opacity move. 我来做, 放回 and 进任务 fade the
+   two lines out over the first 30% of --ac-t (library.js) and the new ones in from 50%, never both at once; the bar grows
+   or shrinks and the tint fades behind. 上传 fades the panel out, glides what was below it into place and fades the new
+   row in with a tint that dies away. A phone takes 1.5 times as long (desktop is 2/3 of mobile). Each animation starts
+   from where the screen is, so a second action reverses the first mid-flight; reduced motion keeps a 150 ms fade-in. */
+:root{--ac-t:300ms}@media (pointer:coarse){:root{--ac-t:450ms}}
 @keyframes ac-fade{from{opacity:0}}@keyframes ac-spin{to{transform:rotate(360deg)}}@keyframes ac-show{to{opacity:1}}@keyframes ac-drop{from{opacity:0;transform:translateY(-8px)}}
-@keyframes ac-stripe{to{background-position:48px 0}}@keyframes ac-chip{0%{opacity:0;transform:translateY(2px)}8%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
-@keyframes ac-bar{from{box-shadow:inset 0 0 0 var(--accent)}}@keyframes ac-tint{from{background-color:transparent}}@keyframes ac-pop{0%{transform:scale(.6);opacity:0}70%{transform:scale(1.08);opacity:1}}
-@keyframes ac-unbar{from{box-shadow:inset 3px 0 0 var(--accent)}}@keyframes ac-untint{from{background-color:var(--hover)}}@keyframes ac-in{from{opacity:0;transform:translateY(-6px)}}@keyframes ac-glow{0%,50%{background-color:var(--soft)}}
-@keyframes ac-out{to{transform:scale(.4);opacity:0}}
-.row.scr[data-did=select]{animation:ac-bar .18s ease-out backwards,ac-tint .24s ease-out backwards}.row.scr[data-did=select] .hb .av{animation:ac-pop .26s cubic-bezier(.34,1.56,.64,1) backwards}.row.scr[data-did=select] .hb~span{animation:ac-fade .2s ease-out backwards}.row.scr[data-did=select] .tk{animation:ac-fade .2s .12s ease-out backwards}
-.row.scr[data-did=release]{animation:ac-unbar .2s ease-in backwards,ac-untint .9s ease-out backwards}.row.scr.leaving .hb .av{animation:ac-out .16s ease-in forwards}
-.row.scr[data-did=upload]{animation:ac-in .24s ease-out backwards,ac-glow 2.4s ease-out backwards}.row.scr[data-did=upload].held{animation:ac-in .24s ease-out backwards}
-@media (prefers-reduced-motion:reduce){.row.scr[data-did],.row.scr[data-did] *,.okchip,.relin,.upl:target,.upl.open,.rowerr,.row.scr.leaving .hb .av{animation:none}.row.scr[data-did]{outline:2px solid var(--accent);outline-offset:-2px}.okchip{display:none}.scr-act[aria-busy=true]::after,.upl button[aria-busy=true]::after{display:none}.upl[aria-busy=true] .prog{animation:none}}
+@keyframes ac-stripe{to{background-position:48px 0}}@keyframes ac-in{0%,28%{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+@keyframes ac-bar{from{opacity:0;transform:scaleY(0)}}@keyframes ac-unbar{from{opacity:1;transform:none}}@keyframes ac-tint{from{opacity:0}}@keyframes ac-untint{from{opacity:1}}
+.row.scr[data-did] .st,.row.scr[data-did] .act,.claim[data-did] .claimline,.claim[data-did] .nextline,.row.scr[data-did=upload]{animation:ac-in calc(var(--ac-t)*.7) ease-out backwards}
+.row.scr[data-did=upload] .st,.row.scr[data-did=upload] .act{animation:none}
+.row.scr[data-did=select]::before,.row.scr[data-did=upload].held::before{animation:ac-bar calc(var(--ac-t)*1.2) cubic-bezier(.2,.7,.2,1) backwards}.row.scr[data-did=select]::after{animation:ac-tint var(--ac-t) ease-out backwards}
+.row.scr[data-did=release]::before{animation:ac-unbar var(--ac-t) ease-in}.row.scr[data-did=release]::after{animation:ac-untint calc(var(--ac-t)*1.5) ease-out}
+.row.scr[data-did=upload]:not(.held)::after{animation:ac-untint calc(var(--ac-t)*6) ease-in}
+@media (prefers-reduced-motion:reduce){.row.scr[data-did]::before,.row.scr[data-did]::after{animation:none}.row.scr[data-did] .st,.row.scr[data-did] .act,.claim[data-did] .claimline,.claim[data-did] .nextline,.row.scr[data-did=upload],.relin,.upl:target,.upl.open,.rowerr{animation:ac-fade .15s ease-out backwards}
+.row.scr[data-did=upload] .st,.row.scr[data-did=upload] .act{animation:none}.btn:active,.nx:active{transform:none}.scr-act[aria-busy=true]::after,.upl button[aria-busy=true]::after{display:none}.upl[aria-busy=true] .prog{animation:none}}
 .og a svg{width:12px;height:12px;vertical-align:-2px;margin-right:3px}
 .flt label{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2)}
 .sec{padding:12px 14px;display:flex;flex-direction:column;gap:8px}.sec h3{margin:0;font-size:12px;font-weight:500;color:var(--ink2);display:flex;align-items:center;gap:8px}.sec h3 a{margin-left:auto;font-weight:400;color:var(--link);text-decoration:none}
@@ -273,24 +289,37 @@ function tagsCard({here,tags,tagLog,canEdit,csrf,nameOf,audiences=[]}){
  return `<div class="card sec" id="tags"><h3>受众与标签</h3>${view}<div class="flt">${edit}${log}</div></div>`;
 }
 
-// Who holds a drama, in a list row (owner 12-03): the group that selected it, said plainly, with who and when; a held row
-// also carries a bar, a tint and the selector's badge (`.held`).
+// Who holds a drama (owner 12-03): the group, then 「人名 · Bot名」 (R55; the name alone when they clicked 我来做
+// themselves, marked 已停用 when that account stopped) and the day, then how many episodes have a video, or 已开工. Nobody
+// holding it reads 没人做 beside an empty badge. A held row also carries a bar and a tint (`.held`).
 const mini=(id,name)=>`<span class="av mini" style="background:${tint(id)}" aria-hidden="true">${escape(initial(name))}</span>`;
-const claimChip=claim=>{
- if(!claim)return '';
- // Who selected it (marked 已停用 as everywhere else when that account stopped), then the day.
- const who=claim.groupName||claim.mine||claim.disabled?(claim.groupName?escape(claim.name):'')+(claim.mine?'（你）':'')+(claim.disabled?' '+STOPPED:''):'';
- const detail=[who,claim.at?escape(day(claim.at)):''].filter(Boolean).join(' · ');
- return `<span class="hb">${mini(claim.account,claim.name)}${escape(claim.groupName?claim.groupName+'已选':claim.name+'已选（待归组）')}</span>${detail?`<span>${detail}</span>`:''}${claim.ours?chip('green','我们组'):''}`;
+const FREE='<span class="av mini none" aria-hidden="true"></span><span class="free">没人做</span>';
+const tasksHref=(base,id)=>base+'/tasks?view=table#t'+id;
+const ARROW='<path d="M3 8h9.5M8.5 4l4 4-4 4"></path>';
+function holderText(claim){
+ const person=(claim.groupName?escape(claim.name):'')+(claim.mine?'（你）':'')+(claim.disabled?' '+STOPPED:'');
+ return person?whoText(person,claim.bot?escape(claim.bot):null):claim.bot?escape(claim.bot):'';
+}
+const progressChip=hold=>hold?.progress?`<span class="pg">${chip('teal',`出片 ${number(hold.progress.done)}${hold.progress.total?'/'+number(hold.progress.total):''} 集`)}</span>`
+ :hold?.started?`<span class="pg" title="先在任务表撤掉开工的那一行才能放回">${chip('orange','已开工')}</span>`:'';
+const claimChip=(claim,hold)=>{
+ if(!claim)return FREE;
+ const detail=[holderText(claim),claim.at?escape(day(claim.at)):''].filter(Boolean).join(' · ');
+ return `${mini(claim.account,claim.name)}<span class="hb">${escape(claim.groupName?claim.groupName+'已选':claim.name+'已选（待归组）')}</span>${detail?`<span class="hw">· ${detail}</span>`:''}${progressChip(hold)}`;
 };
-// The rows a held drama has in the task table: 「任务 #12」 for those who see the row, 已开工 once one has started.
+// The rows a held drama has in the task table: 「任务 #12」 for those who see the row, 已进任务 for those who do not.
 const taskChips=(base,hold)=>{
  if(!hold?.tasks?.length)return '';
  const seen=hold.tasks.filter(task=>task.id!==null);
- const named=seen.length?seen.map(task=>`<a class="tk" href="${escape(base+'/tasks?view=table#t'+task.id)}">任务 #${task.id}</a>`).join(''):`<span class="tk">${chip('blue','已进任务')}</span>`;
- return named+(hold.started?`<span title="先在任务表撤掉开工的那一行才能放回">${chip('orange','已开工')}</span>`:'');
+ return seen.length?seen.map(task=>`<a class="tk" href="${escape(tasksHref(base,task.id))}">任务 #${task.id}</a>`).join(''):`<span class="tk">${chip('blue','已进任务')}</span>`;
 };
-const DID_CHIPS={select:'已选中',release:'已放回',upload:'已入库','hold-task':'已进任务'};
+// 下一步 (owner 12-03): what the drama needs next and the task row to go to, read by `guideReader` (taskdata.mjs) and
+// absent when nothing says it. 进任务 is a button of its own.
+const nextStep=hold=>hold?.nextStep&&hold.nextStep.key!=='task'?hold.nextStep:null;
+function nextPill(base,step){
+ const inner=`<span class="k">下一步</span>${escape(step.label)}${step.task!==null?`<span class="t">任务 #${step.task}</span>`:''}${icon(ARROW)}`;
+ return step.task!==null?`<a class="nx" href="${escape(tasksHref(base,step.task))}">${inner}</a>`:`<span class="nx">${inner}</span>`;
+}
 /** Why an action on a row did not go through, from the error code and the row as it is now. */
 export function rowError(code,{claim,hold,base}){
  const started=(hold?.tasks??[]).filter(task=>task.started);
@@ -299,7 +328,7 @@ export function rowError(code,{claim,hold,base}){
   case 'no_group':return '你不在任何组里，不能代表组选。请管理员先把你放进组。';
   case 'task_started':return {html:`${started.map(task=>task.id!==null?`<a href="${escape(base+'/tasks?view=table#t'+task.id)}">任务 #${task.id}</a>`:'它的任务').join('、')||'它的任务'} 已开工，先在任务表撤掉再放回。`};
   case 'forbidden':return '只有选的人、这个组的组长和管理员能放回。';
-  case 'not_found':return '这部剧已经没人选了。';
+  case 'not_found':return '这部剧已经没人做了。';
   case 'archived':return '这部剧已经归档。要做，先请组长、管理员或主人恢复。';
   case 'claim_row_not_moved':return '任务表这一行刚被别人改过，这次没有改成。请再点一次。';
   case 'assignee_disabled':return '账号已停用，不能选这部剧。';
@@ -322,10 +351,10 @@ function releaseItem(task,{nameOf}){
  * @returns {string} The box.
  */
 export function releaseBox({base,id,tasks,csrf,back,cancel,nameOf}){
- return `<div class="relbox" id="rel-${id}"><div class="relin"><b>放回以后这部剧回到未选${tasks.length?'，会撤掉：':'。'}</b>${tasks.length?`<ul>${tasks.map(task=>releaseItem(task,{nameOf})).join('')}</ul>`:''}
+ return `<div class="relbox" id="rel-${id}"><div class="relin"><b>放回以后这部剧没人做${tasks.length?'，会撤掉：':'。'}</b>${tasks.length?`<ul>${tasks.map(task=>releaseItem(task,{nameOf})).join('')}</ul>`:''}
 <div class="rb"><form method="post" action="${escape(base+'/scripts/'+id+'/release')}" data-act="release">${csrf}<input type="hidden" name="return" value="${escape(back)}"><button class="btn sm cut scr-act" type="submit">确认放回</button></form><a class="btn ghost sm" href="${escape(cancel)}" data-close>取消</a></div></div></div>`;
 }
-const actForm=({base,id,action,act,label,cls,csrf,back})=>`<form method="post" action="${escape(base+'/scripts/'+id+'/'+action)}" data-act="${act}">${csrf}<input type="hidden" name="return" value="${escape(back)}"><button class="btn sm scr-act${cls?' '+cls:''}" type="submit">${label}</button></form>`;
+const actForm=({base,id,action,act,label,cls,csrf,back,button='btn sm scr-act'})=>`<form method="post" action="${escape(base+'/scripts/'+id+'/'+action)}" data-act="${act}">${csrf}<input type="hidden" name="return" value="${escape(back)}"><button class="${button}${cls?' '+cls:''}" type="submit">${label}</button></form>`;
 
 /**
  * One row of the library list, the same for the page and for the row a page script or a live update reads again.
@@ -333,6 +362,8 @@ const actForm=({base,id,action,act,label,cls,csrf,back})=>`<form method="post" a
  * @param {{base:string,heat?:Map<string,number>,who:ReturnType<typeof whoReader>,claim:object|null,hold?:{tasks:object[],started:boolean}|null,may?:{select:boolean,release:boolean,holdTask:boolean},release?:object[],csrf?:string,back?:string,did?:string|null,error?:string|null,nameOf:(account:string)=>string,disabledOf?:(account:string)=>boolean}} data
  *  The row's hold as shown (`claimShown`), its task rows, what the viewer may do, the rows a 放回 would withdraw, the form
  *  token and where forms come back to, the action that just went through (its animation plays once) and why one did not.
+ *  Under the title every row has the same two lines, who holds it and what to do (我来做, or the next step for the
+ *  holding group), so an action never changes the row's height.
  * @returns {string} The row, keyed `s<id>` for live updates, with its 放回 box when the viewer may put it back.
  */
 export function scriptRow(row,{base,heat=new Map(),who,claim,hold=null,may={select:false,release:false,holdTask:false},release=[],csrf='',back='',did=null,error=null,nameOf,disabledOf=()=>false}){
@@ -341,17 +372,19 @@ export function scriptRow(row,{base,heat=new Map(),who,claim,hold=null,may={sele
  const low=row.cpm!==null&&row.cpm<LOW_DENSITY;
  const rank=heat.get(row.work_id)??heat.get(row.title)??row.heat??null;
  const id=row.id,hidden=csrf?`<input type="hidden" name="csrf" value="${escape(csrf)}">`:'';
- const actions=!claim&&!row.archived&&may.select?actForm({base,id,action:'claim',act:'select',label:'选中',cls:'go',csrf:hidden,back})
-  :claim&&may.release&&!hold?.started?`<a class="btn ghost sm scr-act" href="#rel-${id}" data-open="rel-${id}">放回</a>`:'';
- const again=claim&&may.holdTask&&!hold?.tasks?.length?actForm({base,id,action:'hold-task',act:'hold-task',label:'进任务',csrf:hidden,back}):'';
+ const step=claim?.ours?nextStep(hold):null;
+ const lead=!claim?(!row.archived&&may.select?actForm({base,id,action:'claim',act:'select',label:'我来做',cls:'go',csrf:hidden,back}):'')
+  :step?nextPill(base,step):taskChips(base,hold);
+ // A drama its group holds without a task row: 进任务 is the next step, a button in the step's place.
+ const again=claim&&may.holdTask&&!hold?.tasks?.length?actForm({base,id,action:'hold-task',act:'hold-task',csrf:hidden,back,...claim.ours?{label:'<span class="k">下一步</span>进任务',button:'nx scr-act'}:{label:'进任务'}}):'';
+ const put=claim&&may.release&&!hold?.started?`<a class="btn ghost sm scr-act put" href="#rel-${id}" data-open="rel-${id}">放回</a>`:'';
  const said=error?rowError(error,{claim,hold,base}):null;
  // Who saved the current version, marked 已停用 when that account has stopped (as main's list did).
  const signed=rowWho(who,row),stamp=day(row.updated_at),meta=[];
  if(signed)meta.push(escape(signed)+(row.submitted_account&&disabledOf(row.submitted_account)?' '+STOPPED:''));
  if(stamp)meta.push(escape(stamp));
- // Title, then the hold with its rows and the action (it wraps), then where the script came from.
- const holdLine=claimChip(claim)+taskChips(base,hold)+actions+again+(did&&DID_CHIPS[did]?`<span class="okchip">${chip('green',DID_CHIPS[did])}</span>`:'');
- return `<div class="row scr hov${claim?' held':''}" id="s${id}" data-key="s${id}"${did?` data-did="${escape(did)}"`:''}><span class="two"><b><a href="${escape(base+'/scripts/'+id)}">${escape(row.title)}</a></b>${holdLine?`<span class="hold">${holdLine}</span>`:''}<span class="l1">${officialChip(row.kind)}${row.archived?chip('gray','已归档'):''}<span>${meta.join(' · ')}</span></span>${said?`<span class="rowerr" role="alert">${typeof said==='string'?escape(said):said.html}</span>`:''}</span>
+ // Title, who holds it, what to do, then the script's own line.
+ return `<div class="row scr hov${claim?' held':''}" id="s${id}" data-key="s${id}"${did?` data-did="${escape(did)}"`:''}><span class="two"><b><a href="${escape(base+'/scripts/'+id)}">${escape(row.title)}</a></b><span class="st">${claimChip(claim,hold)}</span><span class="act">${lead}${again}${put}</span><span class="l1">${officialChip(row.kind)}${row.archived?chip('gray','已归档'):''}<span>${meta.join(' · ')}</span></span>${said?`<span class="rowerr" role="alert">${typeof said==='string'?escape(said):said.html}</span>`:''}</span>
 ${originCell(base,row.lineage)}${audienceChips(row.tags??{genre:[],audience:[],custom:[]})}
 <span class="rbody"><span class="track"><i style="width:${share.toFixed(1)}%"></i></span><span class="note">${number(row.episodes)}/${total?number(total):'—'}</span></span>
 <span class="num">${number(row.chars)}</span>
@@ -363,7 +396,7 @@ ${pill(state,label)}
 
 const UPLOAD_LABELS={purchase:'商务购本',original:'自写',shell:'剧壳导入',other:'其他'};
 /**
- * The upload panel (owner 12-03): from 剧本库 it adds a script to the library unselected (「入库后直接选中」 off by
+ * The upload panel (owner 12-03): from 剧本库 it adds a script to the library unselected (「入库后我来做」 off by
  * default); from 任务表 (`entry` 'tasks') it adds it and holds it for a group with its task row. It opens at `#upload`,
  * without a script too; a refused upload shows it again with what was typed.
  * @param {{base:string,entry:'library'|'tasks',csrf:string,rid:string,groups?:[string,string][],values?:{title?:string,text?:string,source?:string,select?:boolean,group?:string},error?:{text:string,into?:{id:number,title:string}|null}|null,open?:boolean}} data
@@ -381,16 +414,16 @@ export function uploadPanel({base,entry,csrf,rid,groups=[],values={},error=null,
 <input type="file" accept=".txt,.md,text/plain,text/markdown" aria-label="选文件" hidden data-file><span class="note" data-count hidden></span>
 <div class="src" role="radiogroup" aria-label="来源">${UPLOAD_SOURCES.map(key=>`<label><input type="radio" name="source" value="${key}"${key===source?' checked':''}>${UPLOAD_LABELS[key]}</label>`).join('')}</div>
 ${entry==='tasks'&&groups.length?`<label>组<select name="group" required>${groups.map(([id,name])=>`<option value="${escape(id)}"${values.group===id?' selected':''}>${escape(name)}</option>`).join('')}</select></label>`:''}
-${entry==='library'?`<label class="src"><span><input type="checkbox" name="select" value="1"${values.select?' checked':''}> 入库后直接选中</span></label>`:''}
+${entry==='library'?`<label class="src"><span><input type="checkbox" name="select" value="1"${values.select?' checked':''}> 入库后我来做</span></label>`:''}
 ${error?`<p class="err" role="alert" tabindex="-1">${escape(error.text)}</p>`:''}<div class="ub"><button class="btn sm dark" type="submit">${entry==='tasks'?'上传并建任务':'上传'}</button>${into}</div></form></section>`;
 }
 
-const WHO_TABS=[['all','全部'],['ours','我们组的'],['purchase','商务购本']];
+const WHO_TABS=[['all','全部'],['free','没人做'],['ours','我们组的'],['purchase','商务购本']];
 /**
  * The script library list.
- * @param {{base:string,rows:object[],stats:{final:number,episodes:number,chars:number,sample:number,medianCpm:number|null,lowDensity:number},status?:string,sort?:string,q?:string,next?:string|null,page?:{number:number,pages:number}|null,who?:ReturnType<typeof whoReader>,heat?:Map<string,number>,disabledOf?:(account:string)=>boolean,tab?:'all'|'ours'|'purchase',facts?:(row:object)=>object,csrf?:string,back?:string,did?:{kind:string,id:number}|null,error?:{code:string,id:number}|null,upload?:object|null}} data
+ * @param {{base:string,rows:object[],stats:{final:number,episodes:number,chars:number,sample:number,medianCpm:number|null,lowDensity:number},status?:string,sort?:string,q?:string,next?:string|null,page?:{number:number,pages:number}|null,who?:ReturnType<typeof whoReader>,heat?:Map<string,number>,disabledOf?:(account:string)=>boolean,tab?:'all'|'free'|'ours'|'purchase',facts?:(row:object)=>object,csrf?:string,back?:string,did?:{kind:string,id:number}|null,error?:{code:string,id:number}|null,upload?:object|null}} data
  *  Rows from `listScripts`, figures from `scriptStats`, current filter (`''`, `mine`, `final`, `transcribing`, `adapting`,
- *  `checking`), sort and search, next cursor, heat ranks by work id or title, the 谁在做 tab (全部, 我们组的, 商务购本),
+ *  `checking`), sort and search, next cursor, heat ranks by work id or title, the 谁在做 tab (全部, 没人做, 我们组的, 商务购本),
  *  each row's hold, task rows and rights (`scriptRow`), the form token and the address forms come back to, the action
  *  that just went through or why it did not, the upload panel (`uploadPanel`; null hides 上传剧本), and the address of the
  *  page script (versioned by the server).
@@ -457,12 +490,14 @@ export function scriptBody({base,scriptSrc=base+'/assets/library.js',script,vers
  const confirmBox=confirm==='final'?`<div class="card confirm"><b>定成定稿 v${number(script.current_version)}？</b><form method="post" action="${escape(here+'/final')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="version" value="${escape(String(script.current_version))}"><input type="hidden" name="confirm" value="1"><button class="btn sm dark" type="submit" title="定稿以后谁都不能直接改，要改先由组长、管理员或主人撤回">确认定稿</button></form><a class="btn ghost sm" href="${escape(here)}">算了</a></div>`:'';
  // Who is working on it: one person at a time; a lead, administrator or the owner may hand it to someone else.
  const hidden=`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
- // 做这份 (owner 12-03): the group that holds the drama, its task rows, and 选中 / 放回 / 进任务 / 改给 in place; 放回 says
- // which rows it withdraws before it does.
- const said=error?rowError(error,{claim,hold,base}):null;
- const claimCard=`<div class="card claim" id="s${script.id}"${did?` data-did="${escape(did)}"`:''}><div class="claimline"><b>做这份：</b>${claim?`${claimChip(claim)}${taskChips(base,hold)}`:'<span class="note" data-claim="none">未选</span>'}${did&&DID_CHIPS[did]?`<span class="okchip">${chip('green',DID_CHIPS[did])}</span>`:''}
-${mayClaim?`<form method="post" action="${escape(here+'/claim')}" data-act="select">${hidden}<input type="hidden" name="return" value="${escape(here)}"><button class="btn sm dark scr-act" type="submit" title="选中就进本组任务表">选中</button></form>`:''}
-${claim&&mayHoldTask&&!hold?.tasks?.length?`<form method="post" action="${escape(here+'/hold-task')}" data-act="hold-task">${hidden}<input type="hidden" name="return" value="${escape(here)}"><button class="btn ghost sm scr-act" type="submit">进任务</button></form>`:''}
+ // 做这份 (owner 12-03): who holds the drama or 没人做 with 我来做; for a held drama its next step and the task row to go
+ // to (a button for the holding group, a link for everyone else), then 进任务 / 放回 / 改给 in place; 放回 says which rows
+ // it withdraws before it does.
+ const said=error?rowError(error,{claim,hold,base}):null,step=claim?nextStep(hold):null;
+ const stepLine=step?`<div class="nextline"><span class="k">下一步</span><b>${escape(step.label)}</b>${step.task!==null?(claim.ours?`<a class="btn go scr-act" href="${escape(tasksHref(base,step.task))}">去任务 #${step.task}${icon(ARROW)}</a>`:`<a class="tk" href="${escape(tasksHref(base,step.task))}">任务 #${step.task}</a>`):''}</div>`:'';
+ const claimCard=`<div class="card claim" id="s${script.id}"${did?` data-did="${escape(did)}"`:''}><div class="claimline st"><b>做这份</b>${claim?`${claimChip(claim,hold)}${claim.ours?chip('green','我们组'):''}`:`<span class="fr" data-claim="none">${FREE}</span>`}</div>
+${stepLine}${mayClaim?`<form class="claimgo" method="post" action="${escape(here+'/claim')}" data-act="select">${hidden}<input type="hidden" name="return" value="${escape(here)}"><button class="btn go scr-act" type="submit" title="选中就进本组任务表">我来做</button></form>`:''}
+<div class="claimline">${claim&&!step?taskChips(base,hold):''}${claim&&mayHoldTask&&!hold?.tasks?.length?`<form method="post" action="${escape(here+'/hold-task')}" data-act="hold-task">${hidden}<input type="hidden" name="return" value="${escape(here)}"><button class="btn ghost sm scr-act" type="submit">进任务</button></form>`:''}
 ${mayArchive?`<form method="post" action="${escape(here+'/archive')}">${hidden}<button class="btn ghost sm" type="submit">归档</button></form>`:''}
 ${mayRestore?`<form method="post" action="${escape(here+'/restore')}">${hidden}<button class="btn sm dark" type="submit">恢复</button></form>`:''}
 ${claim&&mayRelease&&!hold?.started?`<a class="btn ghost sm scr-act" href="#rel-${script.id}" data-open="rel-${script.id}">放回</a>`:''}

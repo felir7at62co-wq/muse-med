@@ -12,7 +12,7 @@
 import {manages,canSee,sharesDepartment} from './access.mjs';
 import {LEADLESS} from './people.mjs';
 import {listProjects} from './projects.mjs';
-import {stateOf,claimKeyOf,claimKeyReader} from './scripts.mjs';
+import {stateOf,claimKeyOf,claimKeyReader,OFFICIAL_KINDS} from './scripts.mjs';
 import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask,createTask,saveTask,todayOf} from './tasks.mjs';
 
 /**
@@ -169,16 +169,63 @@ export function projectOpener(ctx){
  * The facts a row's stage and cells come from: its project (by the project name, else the title) as the system sees
  * it, the same project as the viewer may see it, and its script.
  * @param {object} ctx Request context.
- * @returns {(task:object)=>{projectName:string,project:{videoEpisodes:number,assets:number}|null,projectSeen:boolean,assets:number,fen:number|null,script:object|null}} Facts of one row.
+ * @returns {(task:object)=>{projectName:string,project:{videoEpisodes:number,assets:number}|null,projectSeen:boolean,assets:number,fen:number|null,script:{id:number,title:string,kind:string,state:string,status:string,episodes:number,episodes_total:number|null}|null}} Facts of one row.
  */
 export function factsReader(ctx){
  const db=ctx.records(),every=listProjects(db,{scope:{all:true,sees:null},state:ctx.state}),mine=listProjects(db,{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
  const byName=new Map(every.projects.map(project=>[project.name,project])),seen=new Map(mine.projects.map(project=>[project.name,project]));
- const scripts=new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}]));
+ const scripts=new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,kind:row.kind,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}]));
  return task=>{
   const projectName=task.project||task.title,project=byName.get(projectName),visible=seen.get(projectName);
   return {projectName,project:project?{videoEpisodes:project.episodes.length,assets:project.counts.assets}:null,projectSeen:!!visible,assets:visible?.counts.assets??0,
    fen:visible&&(visible.fen||visible.unpriced)?visible.fen:null,script:task.script?scripts.get(task.script)??null:null};
+ };
+}
+
+/** What a held drama needs next (owner 12-03), by key, as the library, the script page and Muse's answers say it. */
+export const NEXT_STEPS=Object.freeze({task:'进任务',transcribe:'接着转写',check:'查稿定稿',adapt:'改完定稿',rework:'换梗或出片',assets:'做资产',video:'出片',more:'接着出片',deliver:'交付'});
+// Scripts a drama is worked from as they are: the official ones and transcriptions; a final one is reworked (换梗) or made.
+const BASE_KINDS=new Set([...OFFICIAL_KINDS,'transcribe']);
+const nextKey=(task,facts)=>{
+ if(task.delivered)return null;
+ const stage=stageOf(task,facts);
+ if(stage.i===3)return stage.total&&stage.done>=stage.total?'deliver':'more';
+ if(facts.project?.assets)return 'video';
+ const script=facts.script;
+ if(!script)return null;
+ if(script.state==='final')return BASE_KINDS.has(script.kind)?'rework':'assets';
+ return {transcribing:'transcribe',checking:'check',adapting:'adapt'}[script.state]??null;
+};
+
+/**
+ * The next step of one task row and how many episodes it has made, read from the row, its project and its script only
+ * (owner 12-03: what cannot be read is not said). Videos made count as progress; a script's own episode count does not.
+ * @param {object} task Task row.
+ * @param {{project:{videoEpisodes:number,assets:number}|null,script:{kind:string,state:string,episodes_total:number|null}|null}} facts From `factsReader`.
+ * @returns {{nextStep:{key:string,label:string}|null,progress:{done:number,total:number|null}|null}} The step (null when
+ *  the row is delivered or nothing says what comes next) and the episodes with a video out of the row's total (null
+ *  before the first video).
+ */
+export function stepOf(task,facts){
+ const key=nextKey(task,facts),stage=task.delivered?null:stageOf(task,facts);
+ return {nextStep:key?{key,label:NEXT_STEPS[key]}:null,progress:stage?.i===3?{done:stage.done,total:stage.total??null}:null};
+}
+
+/**
+ * The next step and progress of each held drama, from its live task rows: the oldest row not delivered speaks for the
+ * drama; a drama with no row needs 进任务. Project facts are read once, when the first drama asks.
+ * @param {object} ctx Request context.
+ * @returns {(tasks:object[],sees:(task:object)=>boolean)=>{nextStep:{key:string,label:string,task:number|null}|null,progress:{done:number,total:number|null}|null}}
+ *  Guide of one drama by its live rows and whether the viewer sees a row; `task` is the row to open (null when hidden or none).
+ */
+export function guideReader(ctx){
+ let facts=null;
+ return (tasks,sees)=>{
+  if(!tasks.length)return {nextStep:{key:'task',label:NEXT_STEPS.task,task:null},progress:null};
+  const task=tasks.find(item=>!item.delivered);
+  if(!task)return {nextStep:null,progress:null};
+  const found=stepOf(task,(facts??=factsReader(ctx))(task));
+  return {nextStep:found.nextStep&&{...found.nextStep,task:sees(task)?task.id:null},progress:found.progress};
  };
 }
 

@@ -38,12 +38,12 @@ test('migrateHolds reads each earlier claim into a group hold, or releases it, b
 
  const done=migrateHolds(state,{place,disabled,now:100});
  assert.deepEqual([done.grouped,done.released,done.pending],[4,1,1]);
- assert.deepEqual(claimOfScript(state,withRow),{account:'a',at:5,group:'jia'},'who selected it and when stay');
+ assert.deepEqual(claimOfScript(state,withRow),{account:'a',at:5,group:'jia',bot:null},'who selected it and when stay');
  assert.equal(claimOfScript(state,movedRow).group,'yi');
  assert.equal(claimOfScript(state,stoppedRow).account,'gone','a stopped claimant with a row keeps the hold');
  assert.equal(claimOfScript(state,stopped),null,'a stopped claimant without a row is released');
  assert.equal(state.prepare("SELECT free_since FROM script_dramas WHERE drama LIKE 'drama:停用没行%'").get().free_since,100,'its 30 days start now');
- assert.deepEqual(claimOfScript(state,outside),{account:'ding',at:5,group:null},'待归组 stays a person\'s claim');
+ assert.deepEqual(claimOfScript(state,outside),{account:'ding',at:5,group:null,bot:null},'待归组 stays a person\'s claim');
  assert.equal(state.prepare('SELECT count(*) n FROM tasks WHERE deleted_at IS NULL').get().n,3,'no row is made or moved');
  assert.equal(state.prepare("SELECT count(*) n FROM changes WHERE actor='system' AND kind='script'").get().n,4);
  assert.equal(state.prepare("SELECT count(*) n FROM changes WHERE kind='account-disabled'").get().n,1);

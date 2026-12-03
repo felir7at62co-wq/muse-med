@@ -68,7 +68,7 @@ import {createCharacterSource,CHARACTER_PREFIXES} from './characters.mjs';
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX} from './scripts.mjs';
 import {scriptsBody,scriptBody,lineageBody,scriptRow,rowError,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages,weekName} from './tasks.mjs';
-import {projectOpener,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf,dramaTasksReader,startedReader} from './taskdata.mjs';
+import {projectOpener,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
 import {tasksBody} from './pages/tasks.mjs';
 import {createDownloadSource} from './download.mjs';
 import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOPICS} from './live.mjs';
@@ -173,22 +173,22 @@ export function contextOf(viewer,deps){
 // Whether the viewer may write to a script another account claimed: the owner, an administrator, the claimant's own
  // lead and the script's maker always may; everyone else is told who is doing it.
 
- // The holder as pages show it (owner 12-03, 组级): who selected it, the task-table group they hold it for, and whether
- // that is one of the viewer's groups. The groups are read once per request.
+ // The holder as pages show it (owner 12-03, 组级): who selected it (「人名 · Bot名」 when a Bot did, R55), the task-table
+ // group they hold it for, and whether that is one of the viewer's groups. The groups are read once per request.
  const placeOf=new WeakMap();
  function claimShown(ctx,claim){
   if(!claim)return null;
   let seen=placeOf.get(ctx);
   if(!seen){const place=groupsOf(ctx);seen={place,groupOf:groupOfReader(place)};placeOf.set(ctx,seen);}
   const group=claim.group??seen.groupOf(claim.account);
-  return {...claim,name:ctx.names.nameOf(claim.account),mine:claim.account===ctx.me.id,group,groupName:group?seen.place.groups.get(group)??null:null,ours:!!group&&seen.place.mine.has(group)};
+  return {...claim,name:ctx.names.nameOf(claim.account),who:whoFor(ctx).of({account:claim.account,bot:claim.bot??null}),mine:claim.account===ctx.me.id,group,groupName:group?seen.place.groups.get(group)??null:null,ours:!!group&&seen.place.mine.has(group)};
  }
 
- // 剧本库 rows (owner 12-03): each row's hold as shown, its task rows (numbered for those who see them), what the viewer
- // may do there, and what a 放回 would withdraw. The readers are made once per request; whether rows started is read
- // only when a held row asks.
+ // 剧本库 rows (owner 12-03): each row's hold as shown, its task rows (numbered for those who see them), its next step and
+ // progress (`guideReader`, the same Muse reads), what the viewer may do there, and what a 放回 would withdraw. The
+ // readers are made once per request; whether rows started is read only when a held row asks.
  function libraryFacts(ctx){
-  const place=groupsOf(ctx),groupOf=groupOfReader(place),rights=rightsOf(ctx,place),tasksOf=dramaTasksReader(ctx);
+  const place=groupsOf(ctx),groupOf=groupOfReader(place),rights=rightsOf(ctx,place),tasksOf=dramaTasksReader(ctx),guideOf=guideReader(ctx);
   let started=null;
   const startedOf=task=>(started??=startedReader(ctx))(task);
   const stopped=new Set((ctx.org.current()?.members??[]).filter(member=>member.disabled===true).map(member=>member.id));
@@ -197,7 +197,7 @@ export function contextOf(viewer,deps){
    if(!row.claim)return {claim:null,hold:null,may:{select,release:false,holdTask:false},release:[]};
    const claim={...claimShown(ctx,row.claim),disabled:stopped.has(row.claim.account)};
    const live=tasksOf(row.id).map(task=>({task,started:startedOf(task)}));
-   const hold={tasks:live.map(item=>({id:rights.sees(item.task)?item.task.id:null,started:item.started})),started:live.some(item=>item.started)};
+   const hold={tasks:live.map(item=>({id:rights.sees(item.task)?item.task.id:null,started:item.started})),started:live.some(item=>item.started),...guideOf(live.map(item=>item.task),rights.sees)};
    const may={select:false,release:mayReleaseHold(ctx,row.claim),holdTask:!!row.claim.group&&(manages(ctx.scope)||!!place.members.get(row.claim.group)?.has(ctx.me.id))};
    const release=may.release?live.map(({task})=>({id:task.id,title:task.title,groupName:task.group?place.groups.get(task.group)??null:null,editor:task.editor,gens:task.gens,asset:task.asset,start:task.start,due:task.due,weekName:task.week?weekName(task.week):null})):[];
    return {claim,hold,may,release};
@@ -412,12 +412,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   // 「我的」 is what the viewer made or saved a version of; 待查 was once written `review`.
   const filter={mine:'mine',final:'final',transcribing:'transcribing',adapting:'adapting',checking:'checking',review:'checking',archived:'archived'}[params.get('status')]??'';
   const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
-  // 我们组的 and 商务购本 (owner 12-03): the dramas held for one of the viewer's groups, and the scripts bought in.
-  const tab=['ours','purchase'].includes(params.get('who'))?params.get('who'):'all',filters=libraryFilters(params,segments),place=groupsOf(ctx);
+  // 没人做, 我们组的 and 商务购本 (owner 12-03): the dramas nobody holds, those held for one of the viewer's groups, and the
+  // scripts bought in.
+  const tab=['free','ours','purchase'].includes(params.get('who'))?params.get('who'):'all',filters=libraryFilters(params,segments),place=groupsOf(ctx);
   const acted=ACTED.exec(params.get('did')??''),failed=FAILED.exec(params.get('e')??'');
   const did=acted?{kind:acted[1],id:Number(acted[2])}:null,error=failed?{code:failed[1],id:Number(failed[2])}:null;
   const query={status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,
-   groups:tab==='ours'?place.mine:undefined,sourceClass:tab==='purchase'?'purchase':undefined,q:q||undefined,sort,...filters};
+   free:tab==='free',groups:tab==='ours'?place.mine:undefined,sourceClass:tab==='purchase'?'purchase':undefined,q:q||undefined,sort,...filters};
   const cursor=params.get('cursor')??'';
   const asked=!params.has('page')&&/^\d{1,9}$/.test(cursor)?Math.floor(Number(cursor)/SCRIPT_PAGE)+1:pageOf(params);
   // The script just uploaded comes first on the first page, whatever the sort, so the person sees it arrive.

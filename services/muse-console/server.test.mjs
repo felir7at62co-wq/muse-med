@@ -1456,29 +1456,38 @@ test('剧本库: a member selects a script for their group, the library says whi
   assert.equal(moved.status,303);assert.equal(moved.headers.get('location'),'/console/scripts?sort=chars&who=ours');
   const ours=await (await app.get('c','/console/scripts?who=ours')).text();
   assert.match(ours,/<h1>剧本库<\/h1>/);assert.match(ours,/aria-current="page">我们组的<\/a>/);assert.match(ours,/没有剧本/);
-  // The row offers 选中 to anyone in a group, in place; someone in no group sees none.
-  assert.match(list,/<div class="row scr hov" id="s1" data-key="s1">[^]*?<form method="post" action="\/console\/scripts\/1\/claim" data-act="select">[^]*?name="return" value="\/console\/scripts">[^]*?>选中<\/button>/);
-  assert.doesNotMatch(await (await app.get('d','/console/scripts')).text(),/data-act="select"/,'丁 is in no group');
+  // A free row says 没人做 and offers 我来做 to anyone in a group, in place; someone in no group reads 没人做 alone.
+  assert.match(list,/<div class="row scr hov" id="s1" data-key="s1">[^]*?<span class="st"><span class="av mini none" aria-hidden="true"><\/span><span class="free">没人做<\/span><\/span><span class="act"><form method="post" action="\/console\/scripts\/1\/claim" data-act="select">[^]*?name="return" value="\/console\/scripts">[^]*?>我来做<\/button>/);
+  const outside=await (await app.get('d','/console/scripts')).text();
+  assert.doesNotMatch(outside,/data-act="select"/,'丁 is in no group');assert.match(outside,/<span class="free">没人做<\/span><\/span><span class="act"><\/span>/);
+  // 没人做 is a 谁在做 tab of its own.
+  const nobody=await (await app.get('c','/console/scripts?who=free')).text();
+  assert.match(nobody,/aria-current="page">没人做<\/a>/);assert.match(nobody,/id="s1"/);
   // The page script by its version, so a new build is never read from a stale cache.
   const src=/<script src="(\/console\/assets\/library\.js\?v=[0-9a-f]{10})" defer><\/script>/.exec(list)?.[1];
   assert.ok(src);
   const asset=await app.get('c',src);
   assert.equal(asset.status,200);assert.match(asset.headers.get('cache-control'),/immutable/);
   const page=await (await app.get('c','/console/scripts/1')).text();
-  assert.match(page,/data-claim="none"/);assert.match(page,/action="\/console\/scripts\/1\/claim" data-act="select">[^]*?>选中<\/button>/);
-  // 选中 from the list comes back to the list with the row lit (`did`), and the group holds it with a task row.
+  assert.match(page,/data-claim="none"><span class="av mini none" aria-hidden="true"><\/span><span class="free">没人做<\/span>/);assert.match(page,/action="\/console\/scripts\/1\/claim" data-act="select">[^]*?>我来做<\/button>/);
+  // 我来做 from the list comes back to the list with the row lit (`did`), and the group holds it with a task row.
   const claimed=await app.post('c','/console/scripts/1/claim',{return:'/console/scripts?sort=chars'});
   assert.equal(claimed.status,303);assert.equal(claimed.headers.get('location'),'/console/scripts?sort=chars&did=select.1#s1');
   assert.deepEqual(live(),[['<盛夏芬德拉>','u2',1]]);
   const lit=await (await app.get('c','/console/scripts?sort=chars&did=select.1')).text();
-  assert.match(lit,/<div class="row scr hov held" id="s1" data-key="s1" data-did="select">[^]*?<span class="hb"><span class="av mini"[^>]*>&lt;<\/span>组长乙组已选<\/span><span>&lt;丙&gt;（你） · [^<]+<\/span>[^]*?<a class="tk" href="\/console\/tasks\?view=table#t1">任务 #1<\/a>[^]*?<span class="okchip">/,'held: the group, who and when, its task row, and the confirmation');
-  assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份：<\/b><span class="hb">.*?组长乙组已选<\/span><span>&lt;丙&gt;（你） · /);
+  assert.match(lit,/<div class="row scr hov held" id="s1" data-key="s1" data-did="select"><span class="two">[^]*?<span class="st"><span class="av mini"[^>]*>&lt;<\/span><span class="hb">组长乙组已选<\/span><span class="hw">· &lt;丙&gt;（你） · [^<]+<\/span><\/span><span class="act"><a class="nx" href="\/console\/tasks\?view=table#t1"><span class="k">下一步<\/span>查稿定稿<span class="t">任务 #1<\/span>/,'held: the group, who and when, and in the place of 我来做 the next step with its task row');
+  assert.doesNotMatch(lit,/okchip/);
+  const held=await (await app.get('c','/console/scripts/1')).text();
+  assert.match(held,/做这份<\/b><span class="av mini"[^>]*>&lt;<\/span><span class="hb">组长乙组已选<\/span><span class="hw">· &lt;丙&gt;（你） · /);
+  assert.match(held,/<div class="nextline"><span class="k">下一步<\/span><b>查稿定稿<\/b><a class="btn go scr-act" href="\/console\/tasks\?view=table#t1">去任务 #1/,'the script page says the next step with the way to the task');
+  assert.doesNotMatch(await (await app.get('c','/console/scripts?who=free')).text(),/id="s1"/,'a held drama leaves 没人做');
   const listOf=async who=>(await app.get(who,'/console/scripts?who=ours')).text();
   assert.match(await listOf('c'),/<a href="\/console\/scripts\/1">/,'it is in 我们组的');
   assert.match(await listOf('lead'),/<a href="\/console\/scripts\/1">/,'for the whole group');
   assert.doesNotMatch(await listOf('d'),/<a href="\/console\/scripts\/1">/,'and not for another group');
   const seen=await (await app.get('d','/console/scripts')).text();
   assert.match(seen,/组长乙组已选[^]*?<span class="tk"><span class="tg c-blue">已进任务<\/span><\/span>/,'someone who does not see the row reads 已进任务 without its number');
+  assert.doesNotMatch(seen,/class="nx"/,'and another group gets no next step in the list');
   assert.doesNotMatch(seen,/id="rel-1"/,'and gets no 放回');
   // The same through a page script: JSON with the row as the list renders it.
   const again=await json('d','/console/scripts/1/claim',{return:'/console/scripts'});
@@ -1490,7 +1499,7 @@ test('剧本库: a member selects a script for their group, the library says whi
   const row=app.state.prepare('SELECT id,version FROM tasks WHERE deleted_at IS NULL').get();
   saveTask(app.state,{id:row.id,version:row.version,actor:'u2',changes:{editor:'u3',start:'2099-01-05',due:'2099-01-12'},now:Date.now()});
   const asked=await (await app.get('c','/console/scripts')).text();
-  assert.match(asked,/<a class="btn ghost sm scr-act" href="#rel-1" data-open="rel-1">放回<\/a>/);
+  assert.match(asked,/<a class="btn ghost sm scr-act put" href="#rel-1" data-open="rel-1">放回<\/a>/);
   assert.match(asked,/<div class="relbox" id="rel-1">[^]*?会撤掉：[^]*?<li>任务 #1 &lt;盛夏芬德拉&gt; · 组长乙组 · 编辑 &lt;丙&gt; · 01-05 → 01-12<\/li>[^]*?data-act="release"[^]*?确认放回/);
   // A row that has started keeps the drama: no 放回, and a forced one is refused with the row named.
   saveTask(app.state,{id:row.id,version:row.version+1,actor:'u2',changes:{start:'2020-01-05'},now:Date.now()});
@@ -1503,13 +1512,13 @@ test('剧本库: a member selects a script for their group, the library says whi
   const put=await json('c','/console/scripts/1/release',{return:'/console/scripts'});
   assert.equal(put.status,200);
   const back=await put.json();
-  assert.equal(back.ok,true);assert.match(back.row,/^<div class="row scr hov" id="s1" data-key="s1" data-did="release">[^]*?data-act="select"[^]*?<span class="okchip"><span class="tg c-green">已放回<\/span>/,'the row comes back free, offering 选中 again, and says 已放回');
+  assert.equal(back.ok,true);assert.match(back.row,/^<div class="row scr hov" id="s1" data-key="s1" data-did="release">[^]*?<span class="free">没人做<\/span><\/span><span class="act"><form[^>]*data-act="select"/,'the row comes back free, offering 我来做 again in the same place');
   assert.deepEqual(live(),[],'its row is withdrawn');
   assert.match(await (await app.get('c','/console/scripts/1')).text(),/data-claim="none"/);
   // 改给: a lead within the group; clearing it puts it back the same way.
   assert.equal((await app.post('lead','/console/scripts/1/assign',{to:'u4'})).status,403,'a lead cannot hand it outside their group');
   assert.equal((await app.post('lead','/console/scripts/1/assign',{to:'u3'})).status,303,'a lead gives it to a member');
-  assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;（你）/);
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份<\/b>.*?&lt;丙&gt;（你）/);
   assert.equal((await app.post('c','/console/scripts/1/assign',{to:'u3'})).status,403,'only a lead or administrator hands it on');
   assert.equal((await app.post('own','/console/scripts/1/assign',{to:''})).status,303,'the owner clears it');
   assert.match(await (await app.get('c','/console/scripts/1')).text(),/data-claim="none"/);assert.deepEqual(live(),[]);
@@ -1526,10 +1535,11 @@ test('剧本库: a member selects a script for their group, the library says whi
   assert.equal((await app.post('d','/console/scripts/1/hold-task',{})).status,403);
   assert.equal((await app.post('c','/console/scripts/1/hold-task',{return:'/console/scripts'})).headers.get('location'),'/console/scripts?did=hold-task.1#s1');
   assert.equal(live().length,1);
+  assert.match(await (await app.get('c','/console/scripts')).text(),/<span class="act"><a class="nx" href="\/console\/tasks\?view=table#t\d+"><span class="k">下一步<\/span>查稿定稿/,'with its row it says the next step');
   // Without a hold, only administrators and the owner change it; the rest select first.
   assert.equal((await app.post('c','/console/scripts/1/release',{})).status,303);
   const free=await (await app.get('c','/console/scripts/1')).text();
-  assert.doesNotMatch(free,/改这一集/);assert.match(free,/title="选中就进本组任务表">选中/);
+  assert.doesNotMatch(free,/改这一集/);assert.match(free,/title="选中就进本组任务表">我来做/);
   assert.equal((await app.post('c','/console/scripts/1/episodes/1',{version:'3',content:'没认领就改'})).status,403);
   // A lead archives a free drama; it leaves the list but a search finds it, and a lead restores it.
   assert.equal((await app.post('c','/console/scripts/1/archive',{})).status,403,'a member does not archive');
@@ -1554,7 +1564,7 @@ test('上传剧本: from 剧本库 a script enters the library unselected and li
  try{
   const list=await (await app.get('c','/console/scripts')).text();
   assert.match(list,/<a class="btn sm dark" href="#upload" data-open="upload">上传剧本<\/a>/);
-  assert.match(list,/<section class="card upl" id="upload" aria-label="上传剧本"><form method="post" action="\/console\/scripts\/upload" data-act="upload">[^]*?name="rid" value="[0-9a-f]{24}"[^]*?name="entry" value="library"[^]*?value="purchase" checked>商务购本[^]*?入库后直接选中/);
+  assert.match(list,/<section class="card upl" id="upload" aria-label="上传剧本"><form method="post" action="\/console\/scripts\/upload" data-act="upload">[^]*?name="rid" value="[0-9a-f]{24}"[^]*?name="entry" value="library"[^]*?value="purchase" checked>商务购本[^]*?入库后我来做/);
   assert.doesNotMatch(await (await app.get('d','/console/scripts')).text(),/id="upload"/,'someone in no group uploads nothing');
   // From 剧本库: into the library, nobody holds it, no row; the list shows it first and lit.
   const rid='a'.repeat(24);
@@ -2431,7 +2441,7 @@ test('a disabled account keeps its name on old work, marked 已停用 in the scr
   assert.doesNotMatch(scriptRow('正常人的剧'),/已停用/);
   // The detail marks the claim and the version the disabled account saved, and keeps the name.
   const detail=await (await app.get('own','/console/scripts/'+stopped.id)).text();
-  assert.match(detail,/做这份：<\/b><span class="hb">[^]*?已选<\/span><span>&lt;丙&gt; <span class="tag">已停用<\/span>/,'the claim');
+  assert.match(detail,/做这份<\/b><span class="av mini"[^>]*>[^<]*<\/span><span class="hb">[^<]*已选<\/span><span class="hw">· &lt;丙&gt; <span class="tag">已停用<\/span>/,'the claim');
   assert.match(detail,/&lt;丙&gt; · Muse <span class="tag">已停用<\/span>/,'the version');
   assert.ok(detail.split(tag).length-1>=2,'both the claim and the version are marked');
   assert.doesNotMatch(await (await app.get('own','/console/scripts/'+live.id)).text(),/已停用/);

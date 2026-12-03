@@ -97,8 +97,8 @@ function ownGroup(ctx){
 }
 
 // Hold a drama for a group and give the group its task row, as one change.
-function holdFor(ctx,{found,account,group,via}){
- const made=claimScript(ctx.state,{id:found.script.id,account,group,now:ctx.now});
+function holdFor(ctx,{found,account,group,via,bot=null}){
+ const made=claimScript(ctx.state,{id:found.script.id,account,group,bot,now:ctx.now});
  let task=null;
  if(made.changed){recordScript(ctx,found.script.id,{after:{claim:account,group}});task=taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account,group,via});}
  return {...made,task:task?.id??null};
@@ -108,17 +108,18 @@ function holdFor(ctx,{found,account,group,via}){
  * Select a script's drama for the viewer's group (owner 12-03, 选中即进任务): the group holds it and its task table gets a
  * row for it, as one change; any member selects for their group.
  * @param {object} ctx Request context.
- * @param {{id:number}} input Any script of the drama.
- * @returns {{changed:boolean,claim:{account:string,at:number,group:string|null},task:number|null}} The hold afterwards and the row made.
+ * @param {{id:number,bot?:string|null}} input Any script of the drama, and the Bot that selects it for the viewer (null when
+ *  they click 我来做 themselves).
+ * @returns {{changed:boolean,claim:{account:string,at:number,group:string|null,bot:string|null},task:number|null}} The hold afterwards and the row made.
  * @throws {Error} 409 `no_group`, `held_by_other_group` (with `claim`), `archived`, `claim_row_not_moved`.
  */
-export function claimDrama(ctx,{id}){
+export function claimDrama(ctx,{id,bot=null}){
  const found=scriptOf(ctx,id);
  if(stoppedNow(ctx,ctx.me.id))throw refuse('assignee_disabled',409);
  const group=ownGroup(ctx);
  // The hold and its task row are one change: a row that cannot move takes the hold back too, so selecting again does
  // the whole thing again.
- return transaction(ctx.state,()=>holdFor(ctx,{found,account:ctx.me.id,group,via:'library'}));
+ return transaction(ctx.state,()=>holdFor(ctx,{found,account:ctx.me.id,group,via:bot?'muse':'library',bot}));
 }
 
 /**

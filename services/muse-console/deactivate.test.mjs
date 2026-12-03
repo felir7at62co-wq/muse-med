@@ -128,7 +128,7 @@ test('a stopped account\'s drama with a live task row stays held for its group; 
  const working=createTask(db,{actor:'u2',fields:{title:'盛夏',group:'u2',script:ids.summer},now:12}).id;
  const result=reconcileDisabledMembers({state:db,org:orgOf([member('u1',true)]),now:NOW});
  assert.deepEqual(result.claims,[]);
- assert.deepEqual(claimOfScript(db,ids.summer),{account:'u1',at:5,group:'u2'});
+ assert.deepEqual(claimOfScript(db,ids.summer),{account:'u1',at:5,group:'u2',bot:null});
  // Once the row is withdrawn, the next run releases it.
  db.prepare('UPDATE tasks SET deleted_at=? WHERE id=?').run(NOW,working);
  assert.deepEqual(reconcileDisabledMembers({state:db,org:orgOf([member('u1',true)]),now:NOW+1}).claims.map(item=>item.scriptId),[ids.summer]);

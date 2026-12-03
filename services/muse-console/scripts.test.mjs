@@ -421,8 +421,8 @@ test('a drama is claimed once: its official script, transcriptions and what was 
  assert.equal(claimOfScript(db,id),null);
  assert.equal(claimKeyOf(db,id),claimKeyOf(db,copy),'two transcriptions of one drama are one claim');
  // Owner 12-03: a drama is held for a group; anyone of that group selecting it again changes nothing.
- assert.deepEqual(claimScript(db,{id,account:'u3',group:'g1',now:20}),{changed:true,claim:{account:'u3',at:20,group:'g1'}});
- assert.deepEqual(claimScript(db,{id:copy,account:'u3',group:'g1',now:21}),{changed:false,claim:{account:'u3',at:20,group:'g1'}},'selecting any script of the drama again changes nothing');
+ assert.deepEqual(claimScript(db,{id,account:'u3',group:'g1',now:20}),{changed:true,claim:{account:'u3',at:20,group:'g1',bot:null}});
+ assert.deepEqual(claimScript(db,{id:copy,account:'u3',group:'g1',now:21}),{changed:false,claim:{account:'u3',at:20,group:'g1',bot:null}},'selecting any script of the drama again changes nothing');
  assert.deepEqual(claimScript(db,{id:copy,account:'u6',group:'g1',now:21}).changed,false,'nor does someone else of the same group');
  assert.throws(()=>claimScript(db,{id:copy,account:'u2',group:'g2',now:22}),error=>error.message==='held_by_other_group'&&error.status===409&&error.claim.account==='u3'&&error.claim.group==='g1');
  // A 换梗 made from it belongs to the same drama, so it is the claimant's as well.
@@ -444,10 +444,10 @@ test('a drama is claimed once: its official script, transcriptions and what was 
  assert.deepEqual(unfinalizeScript(db,{id,account:'u2',now:27}),{changed:true});
  assert.equal(editEpisode(db,{id,order:2,content:'撤回后改',baseVersion:3,account:'u3',name:'丙',now:28}).version,4,'withdrawn, it is worked on again');
  // Handing it on and taking it away, for the whole drama.
- assert.deepEqual(assignClaim(db,{id:copy,to:'u4',group:'g2',now:29}),{changed:true,claim:{account:'u4',at:29,group:'g2'}});
+ assert.deepEqual(assignClaim(db,{id:copy,to:'u4',group:'g2',now:29}),{changed:true,claim:{account:'u4',at:29,group:'g2',bot:null}});
  assert.equal(claimOfScript(db,swap.id).account,'u4');
  assert.throws(()=>releaseClaim(db,{id,account:'u2',now:31}),{message:'claimed_by_other'});
- assert.deepEqual(releaseClaim(db,{id,account:'u2',now:31,force:true}).claim,{account:'u4',at:29,group:'g2'},'a lead takes it back');
+ assert.deepEqual(releaseClaim(db,{id,account:'u2',now:31,force:true}).claim,{account:'u4',at:29,group:'g2',bot:null},'a lead takes it back');
  assert.equal(claimOfScript(db,swap.id),null);
  assert.deepEqual(releaseClaim(db,{id,account:'u2',now:31}),{changed:false,claim:null});
  // 我们组的: every script of the dramas held for my groups, transcriptions included.

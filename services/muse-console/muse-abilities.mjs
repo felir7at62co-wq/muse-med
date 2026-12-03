@@ -29,6 +29,7 @@ import {transaction,recordChange} from './state.mjs';
 import {candidateForStart,takeCandidate} from './candidates.mjs';
 import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion} from './knowledge.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS} from './script-origins.mjs';
+import {MUSE} from './who.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -249,13 +250,16 @@ export function abilitiesFor(reach){
   args:{task:'任务编号；不填是全部',tags:'true 只看标签的改动'}}));
  if(reach.readsScripts===true){
   add({name:'scripts.list',kind:'read',title:'剧本库',asker:'account',
-  summary:'剧本库的清单：书名、作者、集数、字数、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
-   +'哪个组选了（`hold`：`group` 组、`groupName` 组名、`account` 谁选的、`name`、`at` 什么时候、`tasks` 任务行号（看不到的行是 null）、`started` 有没有开工；没人选是 null；`group` 是 null 的是还没归组的旧认领）、热度、最后改动、受众和标签（`tags`：audience 受众、genre 题材、custom 标签）、'
+  summary:'剧本库的清单：书名、作者、集数（剧本本身写到第几集）、字数、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
+   +'有没有人做（`hold`：null 是没人做，可以用 scripts.claim 认下，就是页面上的「我来做」；有人做时是 `group` 组、`groupName` 组名、`account` 谁选的、`name`、`bot` 替他选的 Bot（本人在网页点的是 null）、'
+   +'`who` 页面上的「人名 · Bot名」、`at` 什么时候、`tasks` 任务行号（看不到的行是 null）、`started` 有没有开工、'
+   +'`nextStep` 下一步（`key`：task 进任务、transcribe 接着转写、check 查稿定稿、adapt 改完定稿、rework 换梗或出片、assets 做资产、video 出片、more 接着出片、deliver 交付；`label` 是页面上的字；`task` 是去哪一行任务，看不到是 null；从任务行、项目和剧本状态推不出时整个是 null）、'
+   +'`progress` 出片进度（`done` 出了视频的集数、`total` 总集数，不知道是 null；还没出视频是 null；剧本自己的集数不算进度）；`group` 是 null 的是还没归组的旧认领）、热度、最后改动、受众和标签（`tags`：audience 受众、genre 题材、custom 标签）、'
    +'来源和做法（`lineage`：第一版的 `source` 来源、再做的版本的 `method` 做法和 `parent` 上一版、`origin` 是第一版的来源和原剧、'
    +'`pending` 是缺什么：source 来源待补、method 做法待补、parent 上一版待补）；带整体统计。'
    +'上线平台（`release`）和授权（`license`）已归档，照旧带着，页面上不显示。',
   args:{status:'final、transcribing、adapting、checking、missing',mine:'true 只看我交过版本的',
-   who:'ours 只看我们组选的剧；purchase 只看商务购本',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next',
+   who:'free 只看没人做的剧；ours 只看我们组选的剧；purchase 只看商务购本',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next',
    release:'hongguo、all，或 unset 只看没填的',license:'none、pending、granted，或 unset 只看没填的',
    genre:'题材标签的一个值，比如 都市',audience:'受众的文字，比如 熟龄女性·家庭婚姻；unset 只看没写受众的',base:'true 只看能当底子的（剧壳、剧变正版和转写）',
    kind:'旧的做法字段：shell、jubian、transcribe、swap 等',tag:'任一类标签的一个值',platform:'平台，比如 hongguo',
@@ -263,7 +267,7 @@ export function abilitiesFor(reach){
    method:'做法的名字，比如 换梗、改编、精修',pending:'true 只看来源、做法或上一版待补的'},
   run:async(ctx,args)=>await answers.scripts({...ctx,params:paramsOf(args)})});
   add(twinRead('script',{name:'scripts.read',title:'剧本：一本',
-  summary:'一本剧本的详情：作者、集数、状态、哪个组选了（`hold`，同 scripts.list）、谁定稿、各版本、上下集和来源、上线平台和授权（`choices`），以及某一版的正文。'
+  summary:'一本剧本的详情：作者、集数、状态、有没有人做和下一步（`hold`，字段同 scripts.list，含 `nextStep` 和 `progress`）、谁定稿、各版本、上下集和来源、上线平台和授权（`choices`），以及某一版的正文。'
    +'正文一次最多 20 集，`from` 往后翻；每集带汉字数 `han`（不算标点，生产标准按它算）。`madeFrom` 是来源、做法和上一版（和 scripts.list 的 `lineage` 一样，'
    +'`source`、`method` 带 `by` 谁写的和 `inferred` 是不是 Muse 推断的），`tags` 是受众、题材和标签，`tagLog` 是这些的改动记录。',
   args:{id:'剧本编号，整数',version:'第几版；不填是当前版本',from:'从第几集开始，默认 0',count:'几集，最多 20'}}));
@@ -400,22 +404,22 @@ const taskLine=(ctx,task)=>{
  return `任务 #${task.id} ${task.title} · ${[...people,days].filter(Boolean).join(' · ')||'还没排人和日子'}`;
 };
 
-add({name:'scripts.claim',kind:'change',title:'剧本：选中',asker:'owner',card:true,
- summary:'给你所在的组选中一部剧（选中即进任务）：这部的正版、转写、换梗、改编、精修都由这个组做，任务表自动给这个组加一行，'
+add({name:'scripts.claim',kind:'change',title:'剧本：我来做',asker:'owner',card:true,
+ summary:'页面上的「我来做」：给你所在的组选中一部没人做的剧（选中即进任务）：这部的正版、转写、换梗、改编、精修都由这个组做，任务表自动给这个组加一行，'
   +'剧本不复制，任务只引用它。别的组已经选了就不行；你不在任何组也不行。',
  args:{id:'剧集里任意一份剧本的编号'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id),claim=found.script.claim,group=groupOfPerson(ctx,ctx.me.id);
   if(claim)throw fail('conflict');
   if(!group)throw fail('forbidden');
-  return {do:'scripts.claim',id:found.script.id,card:[`选中剧本：${found.script.title}`,
-   `现在没人选。选中以后归${groupNameOf(ctx,group)}，任务表多一行。第 ${found.script.current_version} 版，${found.script.episodes} 集。`,
+  return {do:'scripts.claim',id:found.script.id,card:[`我来做：${found.script.title}`,
+   `现在没人做。选中以后归${groupNameOf(ctx,group)}，任务表多一行，记作「${ctx.names.nameOf(ctx.me.id)} · ${MUSE}」。第 ${found.script.current_version} 版，${found.script.episodes} 集。`,
    '放回由选的人、这个组的组长或管理员来做。'].join('\n')};
  },
- commit:async(ctx,plan)=>({...scriptActions.claimDrama(ctx,{id:plan.id})})});
+ commit:async(ctx,plan)=>({...scriptActions.claimDrama(ctx,{id:plan.id,bot:MUSE})})});
 
 add({name:'scripts.release',kind:'change',title:'剧本：放回',asker:'owner',card:true,
- summary:'把一部剧放回剧本库：撤掉它还没开工的任务行（上面排的人和日子一起撤掉），剧回到未选，30 天没人选会归档。'
+ summary:'把一部剧放回剧本库：撤掉它还没开工的任务行（上面排的人和日子一起撤掉），剧回到没人做，30 天没人选会归档。'
   +'选的人、这个组的组长、管理员和主人能放回；有任务已开工（建了项目、开始日到了或标了交付）的，要先在任务表撤掉那一行。',
  args:{id:'剧集里任意一份剧本的编号'},
  plan:async(ctx,args)=>{
@@ -425,7 +429,7 @@ add({name:'scripts.release',kind:'change',title:'剧本：放回',asker:'owner',
   const rows=scriptActions.releasePlan(ctx,{id:found.script.id});
   if(rows.blocked)throw fail('conflict');
   return {do:'scripts.release',id:found.script.id,card:[`放回剧本：${found.script.title}`,
-   `现在是${groupNameOf(ctx,claim.group)??ctx.names.nameOf(claim.account)}选的（${ctx.names.nameOf(claim.account)}）。放回以后没人选，30 天后归档。`,
+   `现在是${groupNameOf(ctx,claim.group)??ctx.names.nameOf(claim.account)}选的（${ctx.names.nameOf(claim.account)}）。放回以后没人做，30 天后归档。`,
    ...rows.tasks.length?['会撤掉：',...rows.tasks.map(item=>taskLine(ctx,item.task))]:['没有任务行要撤。']].join('\n')};
  },
  commit:async(ctx,plan)=>({...scriptActions.releaseDrama(ctx,{id:plan.id})})});

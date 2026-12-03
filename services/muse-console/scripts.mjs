@@ -7,6 +7,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {lstatSync,readdirSync,readFileSync,openSync,readSync,closeSync} from 'node:fs';
 import {join} from 'node:path';
 import {transaction} from './state.mjs';
+import {MUSE as MUSE_BOT} from './who.mjs';
 
 /** Chars per minute of video below which a script counts as thin (the standard is about 600). */
 export const LOW_DENSITY=450;
@@ -321,7 +322,10 @@ CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES
  db.exec('CREATE TABLE IF NOT EXISTS script_claims(drama TEXT PRIMARY KEY,account TEXT NOT NULL,claimed_at INTEGER NOT NULL)');
  // Owner 12-03: a drama is held for a group (the task table's group key, as `tasks.group_lead`); `account` is who
  // selected it. A claim an earlier build stored has no group until `migrateHolds` (migrate-holds.mjs) reads it.
- if(!db.prepare('SELECT name FROM pragma_table_info(?)').all('script_claims').some(row=>row.name==='group_lead'))db.exec('ALTER TABLE script_claims ADD COLUMN group_lead TEXT');
+ const claimColumns=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('script_claims').map(row=>row.name));
+ if(!claimColumns.has('group_lead'))db.exec('ALTER TABLE script_claims ADD COLUMN group_lead TEXT');
+ // The Bot that selected it for its person (R55: 「人名 · Bot名」); null when the person did it on the web.
+ if(!claimColumns.has('bot'))db.exec('ALTER TABLE script_claims ADD COLUMN bot TEXT');
  // A drama nobody holds: when it was last given up (its 30 days count from then) and whether it is archived.
  db.exec('CREATE TABLE IF NOT EXISTS script_dramas(drama TEXT PRIMARY KEY,free_since INTEGER,archived_at INTEGER,archived_by TEXT)');
  if(have.has('claim_account')){
@@ -489,14 +493,15 @@ export function claimKeyReader(db){
  const chain=new Map(db.prepare('SELECT id,parent_id,drama_key FROM scripts').all().map(row=>[row.id,row]));
  return id=>rootKey(key=>chain.get(key),id);
 }
-const holdOf=row=>row?{account:row.account,at:row.claimed_at,group:row.group_lead??null}:null;
-const claimAt=(db,key)=>holdOf(key?db.prepare('SELECT account,claimed_at,group_lead FROM script_claims WHERE drama=?').get(key):null);
+const holdOf=row=>row?{account:row.account,at:row.claimed_at,group:row.group_lead??null,bot:row.bot??null}:null;
+const claimAt=(db,key)=>holdOf(key?db.prepare('SELECT account,claimed_at,group_lead,bot FROM script_claims WHERE drama=?').get(key):null);
 /**
  * Who is working on a script's drama.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
  * @param {number} id Script id.
- * @returns {{account:string,at:number,group:string|null}|null} The hold: who selected it, when, and the group it is held
- *  for (null for a claim `migrateHolds` has not read yet); null when nobody holds the drama.
+ * @returns {{account:string,at:number,group:string|null,bot:string|null}|null} The hold: who selected it, when, the group it
+ *  is held for (null for a claim `migrateHolds` has not read yet) and the Bot that selected it for them (null when they did
+ *  it themselves); null when nobody holds the drama.
  */
 export const claimOfScript=(db,id)=>claimAt(db,claimKeyOf(db,id));
 const claimFail=(code,claim)=>Object.assign(Error(code),{status:409,claim});
@@ -576,11 +581,11 @@ export function archiveStale(db,{now,days=ARCHIVE_DAYS}){
  * Hold a script's drama for a group (owner 12-03: 选中), one group at a time; selecting a drama the same group already
  * holds changes nothing. Who may select for which group is the caller's to check.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
- * @param {{id:number,account:string,group:string,now:number}} input Any script of the drama, who selects it, the group it is held for and the time.
- * @returns {{changed:boolean,claim:{account:string,at:number,group:string|null}}} The hold as it stands afterwards.
+ * @param {{id:number,account:string,group:string,bot?:string|null,now:number}} input Any script of the drama, who selects it, the group it is held for, the Bot that selects it for them (null when they do it themselves) and the time.
+ * @returns {{changed:boolean,claim:{account:string,at:number,group:string|null,bot:string|null}}} The hold as it stands afterwards.
  * @throws {Error} 409 `held_by_other_group` with the `claim` when another group holds it; 409 `archived`.
  */
-export function claimScript(db,{id,account,group,now}){
+export function claimScript(db,{id,account,group,bot=null,now}){
  scriptExists(db,id);
  const key=claimKeyOf(db,id),claim=claimAt(db,key);
  if(claim){
@@ -591,9 +596,9 @@ export function claimScript(db,{id,account,group,now}){
  // An archived drama is restored by a lead, an administrator or the owner before anyone takes it.
  if(dramaRow(db,key)?.archived_at)throw archivedFail();
  // Two people selecting at once: the primary key lets one in, the other reads who got it.
- try{db.prepare('INSERT INTO script_claims(drama,account,claimed_at,group_lead) VALUES(?,?,?,?)').run(key,account,now,group);}
+ try{db.prepare('INSERT INTO script_claims(drama,account,claimed_at,group_lead,bot) VALUES(?,?,?,?,?)').run(key,account,now,group,bot);}
  catch(error){const won=claimAt(db,key);if(!won)throw error;throw claimFail('held_by_other_group',won);}
- return {changed:true,claim:{account,at:now,group}};
+ return {changed:true,claim:{account,at:now,group,bot}};
 }
 /**
  * Give a drama up, or take it away from the person who had it.
@@ -649,8 +654,8 @@ export function assignClaim(db,{id,to,group=null,now}){
  if(to===null){if(!claim)return {changed:false,claim:null};db.prepare('DELETE FROM script_claims WHERE drama=?').run(key);markFree(db,key,now);return {changed:true,claim:null};}
  if(!claim&&dramaRow(db,key)?.archived_at)throw archivedFail();
  if(claim?.account===to&&claim.group===group)return {changed:false,claim};
- db.prepare('INSERT INTO script_claims(drama,account,claimed_at,group_lead) VALUES(?,?,?,?) ON CONFLICT(drama) DO UPDATE SET account=excluded.account,claimed_at=excluded.claimed_at,group_lead=excluded.group_lead').run(key,to,now,group);
- return {changed:true,claim:{account:to,at:now,group}};
+ db.prepare('INSERT INTO script_claims(drama,account,claimed_at,group_lead,bot) VALUES(?,?,?,?,NULL) ON CONFLICT(drama) DO UPDATE SET account=excluded.account,claimed_at=excluded.claimed_at,group_lead=excluded.group_lead,bot=NULL').run(key,to,now,group);
+ return {changed:true,claim:{account:to,at:now,group,bot:null}};
 }
 
 /**
@@ -679,7 +684,7 @@ export function libraryFilters(params,segments=null){
 
 /**
  * The script library list. `status` keeps states of `stateOf`; `mine` the scripts an account made or saved a version of;
- * `only` one script by id, as the list shows it (archived and unofficial ones too); `groups` the dramas held for any of these groups (我们组的); `sourceClass` one
+ * `only` one script by id, as the list shows it (archived and unofficial ones too); `groups` the dramas held for any of these groups (我们组的); `free` the dramas nobody holds (没人做); `sourceClass` one
  * key of `SOURCE_CLASSES`; `pin` a script shown first on the first page whatever the sort (the one just uploaded);
  * `archived: 'only'` just archived dramas; `q` matches title, work id or the
  * original drama's title; `kind` keeps one 做法; `platform` one platform (the script's, else its drama's); `group` the
@@ -693,11 +698,11 @@ export function libraryFilters(params,segments=null){
  * @param {object} [options] Filters, sort and page.
  * @returns {{rows:object[],next:string|null,offset:number,size:number,total:number}} One page of rows, the next page's cursor, where this page starts, the page size and how many rows match; each row carries `release` and `license` (a value, or null when unset or without `originsSchema`), its tags by kind, its `lineage` (`lineageReader`) and who saved its current version (`submitted_by`, `submitted_account`, `submitted_bot`).
  */
-export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,only,mine,groups,sourceClass,pin,archived,kind,platform,group,tag,spend,release,license,genre,audience,base,source,method,pending}={}){
+export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,only,mine,groups,free=false,sourceClass,pin,archived,kind,platform,group,tag,spend,release,license,genre,audience,base,source,method,pending}={}){
  const links=officials(db);
  // Claims belong to dramas: read every script's chain and every claim once.
  const chain=new Map(db.prepare('SELECT id,parent_id,drama_key FROM scripts').all().map(row=>[row.id,row]));
- const claims=new Map(db.prepare('SELECT drama,account,claimed_at,group_lead FROM script_claims').all().map(row=>[row.drama,holdOf(row)]));
+ const claims=new Map(db.prepare('SELECT drama,account,claimed_at,group_lead,bot FROM script_claims').all().map(row=>[row.drama,holdOf(row)]));
  const claimOfRow=id=>claims.get(rootKey(key=>chain.get(key),id))??null;
  // Archived dramas leave the list; a search finds them, and `archived: 'only'` lists just them.
  const shelved=new Set(db.prepare('SELECT drama FROM script_dramas WHERE archived_at IS NOT NULL').all().map(row=>row.drama));
@@ -734,7 +739,7 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
   .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),claim:claimOfRow(row.id),archived:archivedRow(row.id),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null,
    lineage:lineageOf(row.id),tags:tagsOf(row.id)}))
   .filter(row=>(!source||row.lineage.origin.source===source)&&(!method||row.lineage.method?.value===method)&&(!pending||row.lineage.pending!==null)&&(!sourceClass||sourceClassOf(row.lineage)===sourceClass))
-  .filter(row=>(!states.size||states.has(row.state))&&(!groups||groups.has(row.claim?.group))&&(all||mine||groups||row.officialId===null||row.id===pin)
+  .filter(row=>(!states.size||states.has(row.state))&&(!groups||groups.has(row.claim?.group))&&(!free||!row.claim)&&(all||mine||groups||row.officialId===null||row.id===pin)
    &&(archived==='only'?row.archived:!row.archived||!!q||all));
  const order=SORTS.includes(sort)?sort:'finished';
  rows.sort((a,b)=>(b.id===pin)-(a.id===pin)||officialRank(b.kind)-officialRank(a.kind)||(order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id
@@ -1010,7 +1015,7 @@ export function handIn(db,{body,account,accountName,group,holdGroup=null,canEdit
  // Whoever starts a script holds its drama for their group when nobody does (owner 11-29, 12-03). A transcription only
  // brings a drama into the library for people to choose, so it holds nothing.
  let claimed=false;
- if(!target&&kind!=='transcribe'&&holdGroup){const key=claimKeyOf(db,stored.id);if(!claimAt(db,key)&&!dramaRow(db,key)?.archived_at){db.prepare('INSERT INTO script_claims(drama,account,claimed_at,group_lead) VALUES(?,?,?,?)').run(key,account,now,holdGroup);claimed=true;}}
+ if(!target&&kind!=='transcribe'&&holdGroup){const key=claimKeyOf(db,stored.id);if(!claimAt(db,key)&&!dramaRow(db,key)?.archived_at){db.prepare('INSERT INTO script_claims(drama,account,claimed_at,group_lead,bot) VALUES(?,?,?,?,?)').run(key,account,now,holdGroup,bot??MUSE_BOT);claimed=true;}}
  // What a new script's 来源 and 做法 are (script-origins.mjs `handInLineage` stores them); an older hand-in's kind is read
  // as the migration reads it.
  const legacy=source||method?null:sourceFor(kind,platform,!!from);
