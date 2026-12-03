@@ -173,6 +173,21 @@ describe('organizeMethod', () => {
     expect(index.index_path).toBe(join(project, '_probe', 'asset-index.md'))
   })
 
+  it('dates the index and says it is a snapshot, so a later upload is not read as an absence', async () => {
+    await writeFile(join(project, 'assets_manifest.json'), JSON.stringify(manifest()), 'utf8')
+    const { client } = stubClient()
+    const before = Date.now()
+    const index = await organizeMethod(client, { script_id: 2708, project_dir: project }, { naming: NAMING })
+    const readAt = Date.parse(index.generated_at)
+    expect(readAt).toBeGreaterThanOrEqual(before)
+    expect(readAt).toBeLessThanOrEqual(Date.now())
+    expect(index.next).toContain(index.generated_at)
+    expect(index.next).toContain('快照')
+    expect(index.next).toContain('不要把旧索引里的「没有」当成「不存在」')
+    const body = await readFile(join(project, '_probe', 'asset-index.md'), 'utf8')
+    expect(body).toContain(`- 生成时间：${index.generated_at}（这只是那一刻读到的快照`)
+  })
+
   it('takes a configured index path and refuses one that would leave the project', async () => {
     await writeFile(join(project, 'assets_manifest.json'), JSON.stringify(manifest()), 'utf8')
     const { client } = stubClient()

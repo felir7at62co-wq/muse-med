@@ -428,6 +428,20 @@ test('the 候选 view lists the day\'s candidates by line; a lead starts one int
   assert.equal(typeof answer.lines.A[0].taken.name,'string');
   const twin=await (await app.get(null,'/console/api/muse/abilities/tasks.candidates?line=A',{headers:{'x-muse-account-token':'c'}})).json();
   assert.deepEqual(twin.result.lines,answer.lines);
+  // One drama out of the lists: by part of its title, or by the data station's work number; the answer says what was kept.
+  const ask=async query=>await (await app.get(null,'/console/api/tasks/candidates'+query,{headers:{'x-muse-account-token':'c'}})).json();
+  const byName=await ask('?query='+encodeURIComponent('新剧'));
+  assert.deepEqual(byName.lines.A.map(row=>row.workId),['hongguo:1']);
+  assert.deepEqual(byName.lines.B,[]);
+  assert.deepEqual(byName.filter,{query:'新剧',work:null,matched:1,of:2});
+  const byWork=await ask('?work='+encodeURIComponent('fq:1'));
+  assert.deepEqual(byWork.lines.A,[]);
+  assert.deepEqual(byWork.lines.B.map(row=>row.title),['书一']);
+  assert.deepEqual(byWork.filter,{query:null,work:'fq:1',matched:1,of:2});
+  assert.deepEqual((await ask('?query='+encodeURIComponent('没有这部'))).filter,{query:'没有这部',work:null,matched:0,of:2});
+  assert.equal((await ask('')).filter,null,'asking for nothing in particular filters nothing and says so');
+  const viaMuse=await (await app.get(null,'/console/api/muse/abilities/tasks.candidates?query='+encodeURIComponent('书一'),{headers:{'x-muse-account-token':'c'}})).json();
+  assert.deepEqual(viaMuse.result.lines.B.map(row=>row.title),['书一'],'the Muse ability takes the same filter as the page data');
  }finally{await app.close();}
 });
 
