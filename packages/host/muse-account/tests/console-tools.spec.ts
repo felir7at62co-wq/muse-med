@@ -399,6 +399,23 @@ it('refuses a selection read it cannot reduce, in a turn the account did not ask
   expect(outcome).not.toContain('丙')
 })
 
+it('words a refused read or change as a turn the person did not start, so a Bot knows to retry after they speak', async () => {
+  const { ctx, client } = await setup({ who: 'elsewhere' })
+  const read = text(await run(ctx, 'muse_console_read', { do: 'usage.overview' }))
+  const change = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle', args: { id: 'a'.repeat(32), status: 'resolved' } }))
+  for (const [kind, outcome] of [['read', read], ['change', change]] as const) {
+    expect(outcome, kind).toContain('"state":"refused"')
+    expect(outcome).toContain('"reason":"user_initiated_required"')
+    expect(outcome).toContain('"retry":"after_user_message"')
+    expect(outcome).toContain('账号和权限没有问题')
+    expect(outcome).not.toContain('不是这个账号本人')
+  }
+  expect(read).toContain('管理台的数据没有给出')
+  expect(change).toContain('什么都没改')
+  expect(client.ability).not.toHaveBeenCalled()
+  expect(client.prepare).not.toHaveBeenCalled()
+})
+
 it('changes what spends nothing without a card from the account’s own Bot room, and sends a money change to the Bot’s own chat', async () => {
   const { ctx, client, ask } = await setup({ who: 'room' })
   const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle', args: { id: 'a'.repeat(32), status: 'resolved' } }))

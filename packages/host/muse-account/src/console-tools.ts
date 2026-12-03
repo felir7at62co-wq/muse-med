@@ -98,6 +98,26 @@ export const CONSOLE_FAILURES: Record<MuseConsoleFailure, string> = {
 const NOTHING_CHANGED = '什么都没改。'
 
 /**
+ * The refusal for a turn the person did not start in Muse themselves.
+ *
+ * `elsewhere` and `unknown` cover more than another person using this Muse: a Bot's report relayed into the
+ * conversation, a session a subagent opened and a message whose sender Muse cannot name all land there. The words
+ * therefore say who did not start the turn, never that another account is in use. `reason` and `retry` let a caller tell
+ * "wait for the person to speak, then repeat the same call" from a permission refusal that repeating cannot fix.
+ * @param what - The refused action as a verb phrase, such as `交稿` or `改管理台`.
+ * @param nothing - What stayed untouched, such as `什么都没交。`.
+ * @param also - What such a turn may still do, appended so the reader knows the one open path.
+ * @returns A refusal result carrying `reason: 'user_initiated_required'` and `retry: 'after_user_message'`.
+ */
+export function notThePersonsTurn(what: string, nothing: string, also = ''): JsonValue {
+  return {
+    state: 'refused', reason: 'user_initiated_required', retry: 'after_user_message',
+    guidance: `这一轮不是用户本人在 Muse 里亲手发起的（团队 Bot 转来的回报、别人借用这台 Muse、子代理开的会话、来源认不出的消息，都算），所以不能${what}。`
+      + '账号和权限没有问题，不用重新登录或换账号。等用户本人在对话里说一句话，再用同样的参数重试一次。' + also + nothing,
+  }
+}
+
+/**
  * Mount both console tools.
  * @param ctx - Tool scope; `museSpend` and `approval` are read for the card and for who is asking.
  * @param client - Console calls with the saved Muse sign-in.
@@ -198,7 +218,9 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       // names it is refused: every name outside the selection reads gets the same answer, and the list is not fetched.
       const who = whoAsked(exec)
       const outside = who === 'elsewhere' || who === 'unknown'
-      if (outside && !SELECTION_READS.has(doName)) return { state: 'refused', guidance: OUTSIDE_READ }
+      if (outside && !SELECTION_READS.has(doName)) {
+        return notThePersonsTurn('读管理台的数据', '管理台的数据没有给出。', `选题用的只读数据照样能读：${[...SELECTION_READS].join('、')}。`)
+      }
       let list: MuseConsoleAbilities
       try { list = await abilities() }
       catch (error) { return failure(error) }
@@ -254,6 +276,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 muse_console_read do:"abilities" 看能改什么。` }
       if (!item.available) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
       if (item.kind !== 'change') return { state: 'refused', guidance: `${doName} 是只读的，用 muse_console_read。` }
+      if (who === 'elsewhere' || who === 'unknown') return notThePersonsTurn('改管理台', NOTHING_CHANGED)
       // Only the owner's own schedules change without a card (owner 11-28), and only those the person made themselves in
       // Muse: a chat Bot can build a schedule too, and what a chat app asked must never change the console unasked.
       // Another account's schedule changes nothing at all.
@@ -334,10 +357,6 @@ const argsOf = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? { ...value as Record<string, unknown> } : {}
 
 const DONE = '改好了，管理台里已经记下这一笔。页面上能撤回的，也能照旧撤回。'
-
-/** The one answer a turn this account did not ask gets for every read outside the selection data, the list included. */
-const OUTSIDE_READ = '这一轮不能确定是这个账号本人在 Muse 里要的（别人借这台 Muse、别的群、子代理开的会话，或者说不清是谁），'
-  + `管理台的数据和这个账号能做什么都不外答。选题用的只读数据照样能读：${[...SELECTION_READS].join('、')}。`
 
 /** A selection read whose answer is not in a form its outside view knows, in a turn this account did not ask. */
 const OUTSIDE_UNREADABLE = '这一项的回答认不出来，这一轮又不能确定是本人要的，所以不给。请本人在 Muse 里直接看。'

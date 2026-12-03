@@ -24,7 +24,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { MuseConsoleError } from './console.ts'
 import type { MuseConsoleClient, MuseConsoleFailure, MuseScriptHandIn, MuseScriptHandInSource } from './console.ts'
-import type { OwnerAsk } from './console-tools.ts'
+import { notThePersonsTurn, type OwnerAsk } from './console-tools.ts'
 import { describeScriptContamination, scanScriptContamination } from './script-contamination.ts'
 
 /** Tool name, also named to the approval service as a tool whose question is asked under every permission mode. */
@@ -259,10 +259,10 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
     async execute(args, exec: ToolRunContext): Promise<JsonValue> {
       // Who asked decides before anything is read: a chat app's turn and someone else's hand nothing in.
       const gate = ask()
-      const who = gate?.whoAsked?.(exec) ?? 'unknown'
-      if (who === 'chat') return { state: 'refused', guidance: '聊天软件里发来的不能往剧本库交稿。要交请本人在 Muse 里说。' + NOTHING_SENT }
-      if (who === 'elsewhere' || who === 'unknown') return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，不能交稿。' + NOTHING_SENT }
       if (gate === undefined) return { state: 'refused', guidance: '这里不能弹出确认，' + NOTHING_SENT }
+      const who = gate.whoAsked?.(exec) ?? 'unknown'
+      if (who === 'chat') return { state: 'refused', guidance: '聊天软件里发来的不能往剧本库交稿。要交请本人在 Muse 里说。' + NOTHING_SENT }
+      if (who === 'elsewhere' || who === 'unknown') return notThePersonsTurn('交稿', NOTHING_SENT)
       const cwd = exec.agent?.session.header.cwd
       if (cwd === undefined) return { state: 'failed', code: 'workspace-required', guidance: '需要在一个有工作目录的对话里交稿。' + NOTHING_SENT }
       let body: MuseScriptHandIn
