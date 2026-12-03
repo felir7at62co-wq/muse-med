@@ -60547,6 +60547,13 @@ function embeddedUrl(url) {
   next.searchParams.set("embed", "card");
   return next.href;
 }
+function framesHere(url, here) {
+  try {
+    return new URL(url).origin === here;
+  } catch {
+    return false;
+  }
+}
 function createLiveSeats(max = CONSOLE_LIVE_MAX) {
   const seats = /* @__PURE__ */ new Map();
   const folded = [];
@@ -60751,12 +60758,42 @@ function mountPage(box, { browser, url, refused, escape }) {
     });
   };
 }
+function mountFrame(box, { url, escape }) {
+  const frame2 = document.createElement("iframe");
+  frame2.className = "bt-console-view";
+  frame2.setAttribute("referrerpolicy", "same-origin");
+  frame2.src = embeddedUrl(url);
+  const onKey = (event) => {
+    if (event.key === "Escape") escape();
+  };
+  let inner;
+  const onLoad = () => {
+    inner?.removeEventListener("keydown", onKey);
+    try {
+      inner = frame2.contentWindow ?? void 0;
+      inner?.addEventListener("keydown", onKey);
+    } catch {
+      inner = void 0;
+    }
+  };
+  frame2.addEventListener("load", onLoad);
+  box.append(frame2);
+  return () => {
+    frame2.removeEventListener("load", onLoad);
+    try {
+      inner?.removeEventListener("keydown", onKey);
+    } catch {
+    }
+    frame2.remove();
+  };
+}
 function ConsoleCard({ block, hold, callId, full: full2, setFull, consoleSeats }) {
   const page = consolePageOf(block?.meta);
   const box = (0, import_react90.useRef)(null);
   const [live, setLive] = (0, import_react90.useState)(true);
   const [linkOnly, setLinkOnly] = (0, import_react90.useState)(false);
   const browser = desktopBrowser();
+  const framed = browser === void 0 && page !== void 0 && framesHere(page.url, window.location.origin);
   const leave = (0, import_react90.useRef)(setFull);
   leave.current = setFull;
   (0, import_react90.useLayoutEffect)(() => {
@@ -60765,22 +60802,23 @@ function ConsoleCard({ block, hold, callId, full: full2, setFull, consoleSeats }
   }, [hold, page?.url]);
   const showPage = page?.figures === void 0 ? live : full2 === true;
   (0, import_react90.useEffect)(() => {
-    if (page === void 0 || browser === void 0 || linkOnly || !showPage || box.current === null) return void 0;
+    if (page === void 0 || browser === void 0 && !framed || linkOnly || !showPage || box.current === null) return void 0;
     const id = String(callId ?? page.url);
     if (page.figures === void 0) consoleSeats?.take(id, () => setLive(false), () => setLive(true));
     else consoleSeats?.take(id, () => leave.current?.(false));
-    const stop = mountPage(box.current, { browser, url: page.url, refused: () => setLinkOnly(true), escape: () => leave.current?.(false) });
+    const escape = () => leave.current?.(false);
+    const stop = browser === void 0 ? mountFrame(box.current, { url: page.url, escape }) : mountPage(box.current, { browser, url: page.url, refused: () => setLinkOnly(true), escape });
     return () => {
       consoleSeats?.leave(id);
       stop();
     };
-  }, [page?.url, showPage, browser, linkOnly]);
+  }, [page?.url, showPage, browser, framed, linkOnly]);
   if (page === void 0) return null;
   const title = page.title || t("Console");
   const outside = (0, import_react90.createElement)("a", { className: "bt-console-out", href: page.url, target: "_blank", rel: "noopener noreferrer", title: t("Open in the console"), "aria-label": t("Open in the console") }, (0, import_react90.createElement)(OutIcon));
   const link = (0, import_react90.createElement)("a", { className: "bt-console-btn", href: page.url, target: "_blank", rel: "noopener noreferrer" }, (0, import_react90.createElement)(OutIcon), t("Open in the console"));
   const figures = page.figures === void 0 ? null : (0, import_react90.createElement)(ConsoleFigures, { board: page.board, figures: page.figures });
-  if (browser === void 0 || linkOnly) {
+  if (browser === void 0 && !framed || linkOnly) {
     if (figures === null) return (0, import_react90.createElement)("div", { className: "bt-console bt-console-link" }, (0, import_react90.createElement)("b", null, title), (0, import_react90.createElement)("span", { className: "bt-console-sp" }), link);
     return (0, import_react90.createElement)("div", { className: "bt-console" }, (0, import_react90.createElement)("div", { className: "bt-console-head" }, (0, import_react90.createElement)("b", null, title), (0, import_react90.createElement)("span", { className: "bt-console-sp" }), link), figures);
   }
