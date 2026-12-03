@@ -210,7 +210,7 @@ it('finishes a human query after a tool read while keeping the following notice 
   const { ctx, agent, scope, adapter } = await harness([
     toolCallResponse('read-paused-state', 'read_state', {}), textResponse('制作仍暂停，已有任务已完成。'),
   ])
-  const read = vi.fn(() => [{ type: 'text' as const, text: 'Existing task complete' }])
+  const read = vi.fn(async () => [{ type: 'text' as const, text: 'Existing task complete' }])
   ctx.tools.register(defineContentToolFixture({ name: 'read_state', description: '', parameters: {}, execute: read }))
   append(agent.session, '制作第6–15集。')
   append(agent.session, '暂停。')
