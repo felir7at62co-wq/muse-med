@@ -4,7 +4,7 @@
  * Content comes from the console's `/download/data.json`, which mirrors the manifests the publish step wrote; the page
  * itself holds no version, size or digest. When that answer is missing the page still renders and says so.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { ArrowRight, Check, Clock, Copy as CopyIcon, Menu, Play, X } from 'lucide-react'
 import { ShaderBackdrop } from './background'
 import { copyFor, localeOf } from './locales'
@@ -217,27 +217,29 @@ function BeijingClock({ copy }: { copy: Copy }): React.JSX.Element {
   return <>{clock} {copy.timeSuffix}</>
 }
 
+function useReleaseFeed(target: 'desktop' | 'android') {
+  const [feed, setFeed] = useState<Feed | null>()
+  const [attempt, retry] = useReducer((value: number) => value + 1, 0)
+  useEffect(() => {
+    const abort = new AbortController()
+    setFeed(undefined)
+    void fetchFeed(`${PAGE_BASE}data.json?target=${target}`, fetch, abort.signal).then(
+      (value) => { if (!abort.signal.aborted) setFeed(value) },
+      () => { if (!abort.signal.aborted) setFeed(null) },
+    )
+    return () => { abort.abort() }
+  }, [target, attempt])
+  return [feed, retry] as const
+}
+
 /** The page. */
 export default function App(): React.JSX.Element {
   const locale = useMemo<Locale>(() => localeOf(document.documentElement.lang, location.search), [])
   const copy = useMemo(() => copyFor(locale), [locale])
   const [menu, setMenu] = useState(false)
-  const [feed, setFeed] = useState<Feed | null>(null)
-  const [state, setState] = useState<'loading' | 'ready' | 'missing'>('loading')
+  const [desktopFeed, retryDesktop] = useReleaseFeed('desktop')
+  const [androidFeed, retryAndroid] = useReleaseFeed('android')
   const [linkCopied, setLinkCopied] = useState(false)
-
-  const load = useCallback(async () => {
-    setState('loading')
-    try {
-      const next = await fetchFeed(`${PAGE_BASE}data.json`)
-      setFeed(next)
-      setState(next && next.releases.length > 0 ? 'ready' : 'missing')
-    } catch {
-      setState('missing')
-    }
-  }, [])
-
-  useEffect(() => { void load() }, [load])
   useEffect(() => {
     document.title = copy.title
     document.documentElement.lang = locale === 'en' ? 'en' : 'zh-CN'
@@ -257,18 +259,28 @@ export default function App(): React.JSX.Element {
     return () => { live = false }
   }, [])
   const visitor: Visitor = useMemo(() => visitorOf(navigator.userAgent, navigator.platform, architecture), [architecture])
-  const ordered = useMemo(() => {
-    const releases = feed?.releases ?? []
+  const desktopReleases = useMemo(() => {
+    const releases = desktopFeed?.releases.filter(release => isDesktop(release.target)) ?? []
     const featured = featuredTarget(visitor)
     const rank = (target: Target): number => (target === featured ? 0 : target === 'mac-arm64' ? 1 : target === 'win-x64' ? 2 : 3)
-    return [...releases].sort((left, right) => rank(left.target) - rank(right.target) || left.target.localeCompare(right.target))
-  }, [feed, visitor])
-  const featuredRelease = featuredTarget(visitor) ? ordered.find(release => release.target === featuredTarget(visitor)) : undefined
-  const desktopReleases = ordered.filter(release => isDesktop(release.target))
-  const androidRelease = ordered.find(release => release.target === 'android')
+    return releases.sort((left, right) => rank(left.target) - rank(right.target) || left.target.localeCompare(right.target))
+  }, [desktopFeed, visitor])
+  const androidRelease = androidFeed?.releases.find(release => release.target === 'android')
+  const androidVisitor = visitor === 'android'
+  const featuredRelease = androidVisitor ? androidRelease : desktopReleases.find(release => release.target === featuredTarget(visitor))
   const mainTarget = featuredRelease?.target
+  const desktopLoading = desktopFeed === undefined
+  const androidLoading = androidFeed === undefined
+  const androidUnavailable = androidFeed === null || androidFeed?.unavailable?.includes('android') === true
+  const desktopMissing = !desktopLoading && desktopReleases.length === 0
+  const heroLoading = androidVisitor ? androidLoading : desktopLoading
+  const heroUnavailable = androidVisitor ? androidUnavailable && !androidRelease : desktopMissing
+  const heroStale = androidVisitor ? androidFeed?.stale : desktopFeed?.stale
+  const heroLabel = heroUnavailable ? (androidVisitor ? copy.androidUnavailable : copy.noRelease)
+    : copy.download
   // The newest release across platforms; the platforms are released on their own days.
-  const latestRelease = ordered.map(release => release.releasedAt).filter((day): day is string => day !== null).sort().at(-1) ?? null
+  const latestRelease = [...desktopReleases.map(release => release.releasedAt), androidRelease?.releasedAt ?? null]
+    .filter((day): day is string => day !== null).sort().at(-1) ?? null
 
   const shareLink = useCallback(async () => {
     try {
@@ -339,15 +351,15 @@ export default function App(): React.JSX.Element {
                       <span className="mr-2">{linkCopied ? copy.copied : copy.copyLink}</span>
                       <span className="grid h-7 w-7 place-items-center rounded-full bg-white text-[#F26522]"><ArrowRight size={14} className={`transition-transform duration-500 ${EASE} group-hover:-rotate-45`} /></span>
                     </button>
-                    : <RollButton tone="orange">{state === 'missing' ? copy.noRelease : copy.download}</RollButton>}
+                    : <RollButton tone="orange">{heroLabel}</RollButton>}
               <span className="inline-flex w-fit items-center gap-2 rounded-[4px] bg-white px-3 py-2 text-[13px] font-medium shadow-[0_2px_8px_rgba(0,0,0,0.08)] sm:px-3.5">
-                <span className={`h-2 w-2 rounded-full ${state === 'ready' ? 'bg-[#F26522]' : 'bg-gray-300'}`} aria-hidden="true" />
-                {state === 'ready' && featuredRelease && visitor !== 'mac-intel' ? `${featuredRelease.version} · ${copy.latest}` : copy.heroBadge}
-                {state === 'missing' && <button type="button" onClick={() => void load()} className="ml-1 text-[12px] text-gray-500 underline underline-offset-2">{copy.retry}</button>}
+                <span className={`h-2 w-2 rounded-full ${featuredRelease && !heroStale ? 'bg-[#F26522]' : 'bg-gray-300'}`} aria-hidden="true" />
+                {featuredRelease && visitor !== 'mac-intel' ? `${featuredRelease.version}${heroStale ? '' : ` · ${copy.latest}`}` : copy.heroBadge}
+                {heroUnavailable && <button type="button" onClick={androidVisitor ? retryAndroid : retryDesktop} className="ml-1 text-[12px] text-gray-500 underline underline-offset-2">{copy.retry}</button>}
               </span>
             </div>
             {visitor === 'mac-intel' && <p className="mt-4 max-w-[560px] text-[13px] leading-relaxed text-gray-600">{copy.intelMac}</p>}
-            {state === 'loading' && <p className="mt-4 text-[13px] text-gray-500">{copy.loading}</p>}
+            {heroLoading && <p className="mt-4 text-[13px] text-gray-500">{copy.loading}</p>}
           </div>
         </div>
       </section>
@@ -400,16 +412,16 @@ export default function App(): React.JSX.Element {
             <p className="mb-2 text-[15px] font-medium text-gray-900 sm:text-[17px]" id="downloads">{copy.desktopHeading}</p>
             <p className="mb-5 max-w-[560px] text-[13px] leading-relaxed text-gray-600 sm:mb-7">{copy.desktopBody}</p>
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2 sm:gap-6 lg:gap-7">
-              {state === 'loading' && [0, 1].map(index => (
+              {desktopLoading && [0, 1].map(index => (
                 <div key={index} className="h-[280px] animate-pulse rounded-2xl border border-gray-200 bg-white" aria-hidden="true" />
               ))}
-              {state !== 'loading' && desktopReleases.map(release => (
+              {desktopReleases.map(release => (
                 <DownloadCard key={release.target} target={release.target} release={release} copy={copy} language={locale} featured={release.target === mainTarget && visitor !== 'mac-intel'} />
               ))}
-              {state === 'missing' && (
+              {desktopMissing && (
                 <div className="rounded-2xl border border-gray-200 bg-white p-6 md:col-span-2 sm:p-7">
                   <p className="text-[14px] text-gray-700">{copy.noRelease}</p>
-                  <button type="button" onClick={() => void load()} className="mt-3 rounded-full bg-gray-900 px-4 py-1.5 text-[13px] font-medium text-white">{copy.retry}</button>
+                  <button type="button" onClick={retryDesktop} className="mt-3 rounded-full bg-gray-900 px-4 py-1.5 text-[13px] font-medium text-white">{copy.retry}</button>
                 </div>
               )}
             </div>
@@ -418,29 +430,24 @@ export default function App(): React.JSX.Element {
             <p className="mb-2 text-[15px] font-medium text-gray-900 sm:text-[17px]" id="mobile">{copy.androidHeading}</p>
             <p className="mb-5 max-w-[560px] text-[13px] leading-relaxed text-gray-600 sm:mb-7">{copy.androidBody}</p>
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2 sm:gap-6 lg:gap-7">
-              {state === 'loading'
+              {androidLoading
                 ? <div className="h-[280px] animate-pulse rounded-2xl border border-gray-200 bg-white" aria-hidden="true" />
                 : androidRelease
-                  ? <DownloadCard target="android" release={androidRelease} copy={copy} language={locale} featured={visitor === 'android'} qr={visitor !== 'android'} />
-                  : state === 'ready'
-                    ? (
-                      <article className="rounded-2xl border border-dashed border-gray-300 bg-white p-6 sm:p-7">
-                        <h3 className="mb-3 text-[17px] font-semibold text-gray-900">{targetName('android', locale)}</h3>
-                        <p className="text-[13.5px] leading-relaxed text-gray-600">{copy.androidEmpty}</p>
-                      </article>
-                    )
-                    : (
-                      <article className="rounded-2xl border border-gray-200 bg-white p-6 sm:p-7">
-                        <p className="text-[13px] text-gray-500">{copy.noRelease}</p>
-                      </article>
-                    )}
+                  ? <DownloadCard target="android" release={androidRelease} copy={copy} language={locale} featured={androidVisitor} qr={!androidVisitor} />
+                  : (
+                    <article className={`rounded-2xl border bg-white p-6 sm:p-7 ${androidUnavailable ? 'border-gray-200' : 'border-dashed border-gray-300'}`}>
+                      <h3 className="mb-3 text-[17px] font-semibold text-gray-900">{targetName('android', locale)}</h3>
+                      <p className="text-[13.5px] leading-relaxed text-gray-600" role="status">{androidUnavailable ? copy.androidUnavailable : copy.androidEmpty}</p>
+                      {androidUnavailable && <button type="button" onClick={retryAndroid} className="mt-3 rounded-full bg-gray-900 px-4 py-1.5 text-[13px] font-medium text-white">{copy.retry}</button>}
+                    </article>
+                  )}
               <article className="rounded-2xl border border-gray-200 bg-white p-6 sm:p-7">
                 <h3 className="mb-3 text-[17px] font-semibold text-gray-900">{copy.iphoneTitle}</h3>
                 <p className="text-[13.5px] leading-relaxed text-gray-600">{copy.iphoneBody}</p>
               </article>
             </div>
           </div>
-          {feed?.stale && <p className="mt-4 text-[12px] text-gray-500">{copy.staleNote}</p>}
+          {(desktopFeed?.stale || androidFeed?.stale) && <p className="mt-4 text-[12px] text-gray-500">{copy.staleNote}</p>}
         </div>
       </section>
 

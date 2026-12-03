@@ -32,6 +32,7 @@ export interface Feed {
   readonly releases: readonly Release[]
   readonly stale: boolean
   readonly readAt: string | null
+  readonly unavailable?: readonly Target[]
 }
 
 /** How the page treats the visitor's machine. */
@@ -76,7 +77,7 @@ export function readRelease(target: Target, value: unknown): Release | null {
 /**
  * Read the console's answer.
  * @param value Parsed JSON from `/download/data.json`.
- * @returns The releases it could validate, whether any were read from an earlier copy, and the read time.
+ * @returns The validated releases, known read failures, and whether any releases came from an earlier copy.
  */
 export function readFeed(value: unknown): Feed | null {
   if (!isRecord(value) || !isRecord(value.releases)) return null
@@ -87,7 +88,9 @@ export function readFeed(value: unknown): Feed | null {
   }
   const stale = value.stale === true
   const readAt = typeof value.readAt === 'string' && !Number.isNaN(Date.parse(value.readAt)) ? value.readAt : null
-  return { releases, stale, readAt }
+  const reported = value.unavailable
+  const unavailable = Array.isArray(reported) ? TARGETS.filter(target => reported.includes(target)) : []
+  return { releases, stale, readAt, ...(unavailable.length ? { unavailable } : {}) }
 }
 
 /** The part of `navigator.userAgentData` the page reads. */
@@ -181,10 +184,11 @@ export function formatDay(iso: string | null): string | null {
  * Fetch the feed the console serves.
  * @param address Absolute or relative address of `/download/data.json`.
  * @param request Fetch implementation.
+ * @param signal Cancels a request when the page no longer needs the answer.
  * @returns The feed, or null when the console has no usable copy.
  */
-export async function fetchFeed(address: string, request: typeof fetch = fetch): Promise<Feed | null> {
-  const response = await request(address, { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+export async function fetchFeed(address: string, request: typeof fetch = fetch, signal?: AbortSignal): Promise<Feed | null> {
+  const response = await request(address, { headers: { accept: 'application/json' }, credentials: 'same-origin', ...(signal ? { signal } : {}) })
   if (!response.ok) return null
   const body: unknown = await response.json()
   return readFeed(body)

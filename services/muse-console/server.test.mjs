@@ -1732,7 +1732,12 @@ test('the download page is public, runs only its own scripts and stays out of se
  writeFileSync(join(root,'assets','app-1234.js'),'console.log(1)');
  const entry={schemaVersion:1,target:'win-x64',version:'1.3.3',releasedAt:'2026-11-25T10:03:26.746Z',name:'muse-med-1.3.3-win-x64.exe',
   size:695243081,sha256:'a'.repeat(64),url:'https://muse.tos-cn-beijing.volces.com/releases/1.3.3/win-x64/muse-med-1.3.3-win-x64.exe'};
- const download={read:async()=>({releases:{'win-x64':entry},stale:false,readAt:'2026-11-29T00:00:00.000Z'})};
+ const targets=[];
+ const download={read:async target=>{
+  targets.push(target);
+  if(target==='android')return {releases:{},unavailable:['android'],stale:false,readAt:null};
+  return {releases:{'win-x64':entry},stale:false,readAt:'2026-11-29T00:00:00.000Z'};
+ }};
  const app=await serve({downloadRoot:root,download});
  try{
   const page=await app.get(null,'/console/download');
@@ -1748,6 +1753,12 @@ test('the download page is public, runs only its own scripts and stays out of se
   assert.equal(data.status,200);
   assert.match(data.headers.get('x-robots-tag'),/noindex/);
   assert.equal((await data.json()).releases['win-x64'].version,'1.3.3');
+  const android=await app.get(null,'/console/download/data.json?target=android');
+  assert.equal(android.status,200);
+  assert.deepEqual(await android.json(),{releases:{},unavailable:['android'],stale:false,readAt:null});
+  const desktop=await app.get(null,'/console/download/data.json?target=desktop');
+  assert.equal((await desktop.json()).releases['win-x64'].version,'1.3.3');
+  assert.deepEqual(targets,['all','android','desktop']);
   const asset=await app.get(null,'/console/download/assets/app-1234.js');
   assert.equal(asset.status,200);
   assert.match(asset.headers.get('content-type'),/javascript/);

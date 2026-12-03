@@ -370,9 +370,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // Who a stream subscriber is, for the bus to decide what it may hear.
  const listener=ctx=>({account:ctx.me.id,manager:manages(ctx.scope),sees:account=>canSee(ctx.scope,account)});
  /** Serve the public download page, its files and the manifests the page reads. */
- async function downloadPage(req,res,requested){
+ async function downloadPage(req,res,requested,params){
   if(requested==='/download/data.json'){
-   const answer=await download.read();
+   const target=params.get('target');
+   const answer=await download.read(target==='desktop'||target==='android'?target:'all');
    send(res,200,JSON.stringify(answer),'application/json; charset=utf-8',{'x-robots-tag':'noindex, nofollow','cache-control':'no-store'});
    return;
   }
@@ -1173,7 +1174,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    const path=url.pathname.slice(base.length)||'/';
    // The installer download page is public: the installers themselves are public, and links travel through Feishu.
-   if(path==='/download'||path.startsWith('/download/')){if(!['GET','HEAD'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}await downloadPage(req,res,path);return;}
+   if(path==='/download'||path.startsWith('/download/')){if(!['GET','HEAD'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}await downloadPage(req,res,path,url.searchParams);return;}
    if(!['GET','HEAD','POST'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD, POST'});return;}
    const viewer=await gateway.viewer(req.headers.cookie);
    if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'用飞书登录主站后再打开管理台。',href:config.loginPath,label:'去登录'}));return;}

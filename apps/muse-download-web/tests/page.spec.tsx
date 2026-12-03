@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** The page opens with or without the console's data, and the main button follows the visitor's machine. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
 import { en } from '../src/locales'
 
@@ -16,7 +16,7 @@ const android = { ...win, target: 'android', version: '0.2.0', releasedAt: '2026
 const feed = { releases: { 'win-x64': win, 'mac-arm64': mac }, stale: false, readAt: '2026-11-29T00:00:00.000Z' }
 const withAndroid = { ...feed, releases: { ...feed.releases, android } }
 
-function stubFetch(answer: () => Promise<Response>): void {
+function stubFetch(answer: (url: string) => Promise<Response>): void {
   vi.stubGlobal('fetch', vi.fn(answer))
 }
 function appearAs(userAgent: string, platform: string): void {
@@ -111,7 +111,7 @@ describe('download page', () => {
     const mobile = screen.getByTestId('android-downloads')
     expect(within(desktop).queryByRole('link', { name: /下载安卓版/u })).toBeNull()
     expect(within(desktop).queryByText('安卓')).toBeNull()
-    expect(within(mobile).getByRole('link', { name: /下载安卓版/u }).getAttribute('href')).toBe(android.url)
+    expect((await within(mobile).findByRole('link', { name: /下载安卓版/u })).getAttribute('href')).toBe(android.url)
     expect(within(mobile).getByText(android.name)).toBeTruthy()
     expect(within(mobile).getByText('87.6 MB')).toBeTruthy()
     expect(within(mobile).getByText(android.sha256)).toBeTruthy()
@@ -142,6 +142,28 @@ describe('download page', () => {
     expect(within(mobile).queryByRole('img', { name: '用手机扫码下载' })).toBeNull()
     expect(within(desktop).getByText(win.name)).toBeTruthy()
     expect(within(desktop).getByText(mac.name)).toBeTruthy()
+  })
+
+  it('makes desktop installers available during a mobile feed failure and retries Android from its own card', async () => {
+    appearAs('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')
+    const mobile = Promise.withResolvers<Response>()
+    let androidRequests = 0
+    stubFetch(async (url) => {
+      if (!url.endsWith('?target=android')) return Response.json(feed)
+      if (++androidRequests === 1) return mobile.promise
+      return Response.json({ ...withAndroid, releases: { android } })
+    })
+    render(<App />)
+    expect((await screen.findAllByRole('link', { name: /下载 Windows 版/u }))[0]?.getAttribute('href')).toBe(win.url)
+    expect(screen.queryByText(/安卓版还没有发布/u)).toBeNull()
+    mobile.resolve(Response.json({ releases: {}, stale: false, readAt: null, unavailable: ['android'] }))
+    const error = await screen.findByText('安卓版下载信息暂时读不到')
+    expect(screen.queryByText(/安卓版还没有发布/u)).toBeNull()
+    const card = error.closest('article')
+    if (!card) throw Error('Android download card is missing')
+    fireEvent.click(within(card).getByRole('button', { name: '重试' }))
+    expect((await screen.findByRole('link', { name: /下载安卓版/u })).getAttribute('href')).toBe(android.url)
+    expect(androidRequests).toBe(2)
   })
 
   it('asks a phone visitor to pass the link to a computer', async () => {
