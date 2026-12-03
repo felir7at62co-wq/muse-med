@@ -225,7 +225,7 @@ const putCalls = (provider: FakeProvider): typeof provider.calls =>
 
 describe('selection-only save', () => {
   const selections = [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'guest', asset_id: 83670 }]
-  it('reads the nominated same-scene card before saving costume references, with independent free saves still available', async () => {
+  it('keeps a first-match choice off the card until its look is corroborated and preserves the saved choice on retry', async () => {
     const rows = SUBJECT_ROWS.map((row, index) => ({ ...row, assetName: index ? '全剧｜角色｜角色甲·家居版' : '全剧｜角色｜角色甲·晚装版' }))
     const card = { ...STORYBOARD, storyboardMaterialList: [], modelConfig: { ...MODEL_CONFIG, prompt: '@[角色甲](lead)' } }
     const previous = { ...card, id: 916952, storyboardMaterialList: [MATERIALS[0]] }
@@ -234,9 +234,16 @@ describe('selection-only save', () => {
     const args = { storyboard_id: 916953, idempotency_key: 'costume', selections: [{ material_key: 'lead', asset_id: 83670 }] }
     await expect(selectAssetsMethod(clientFor(provider), ledger, { ...args, continuity_storyboard_id: 916952 })).rejects.toThrow('81285')
     expect(putCalls(provider)).toHaveLength(0)
-    const saved = await selectAssetsMethod(clientFor(provider), ledger, args)
-    expect(saved).toMatchObject({ status: 'applied', costume_review: { status: 'needs_review' }, paid_requests: 0 })
-    expect((await selectAssetsMethod(clientFor(provider), ledger, args)).next).toContain('通名')
+    const pending = await selectAssetsMethod(clientFor(provider), ledger, args)
+    expect(pending).toMatchObject({ applied: false, status: 'costume_review_required',
+      costume_review: { status: 'needs_review' }, paid_requests: 0 })
+    expect(putCalls(provider)).toHaveLength(0)
+    await expect(prepareVideoMethod(clientFor(provider), ledger,
+      { storyboard_id: args.storyboard_id, project_dir: await project() })).rejects.toThrow()
+    const corrected = { ...args, selections: [{ material_key: 'lead', asset_id: 81285 }] }
+    const saved = await selectAssetsMethod(clientFor(provider), ledger, { ...corrected, continuity_storyboard_id: 916952 })
+    expect(saved).toMatchObject({ status: 'applied', paid_requests: 0 })
+    expect(await selectAssetsMethod(clientFor(provider), ledger, corrected)).toMatchObject({ status: 'already_applied' })
     expect(putCalls(provider)).toHaveLength(1)
     expect(putCalls(provider)[0]?.body?.isGenerate).toBe(0)
   })

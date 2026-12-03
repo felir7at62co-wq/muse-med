@@ -54,13 +54,13 @@ export function reviewCostumeSelection(card: Row, selections: SubjectSelectionRe
     }
     const idsIn = (materials: Row[]) => materials.filter(m => m.materialType === 'image')
       .map(m => Number(m.materialAssetId)).filter(id => looks.get(id)?.role === chosen.role)
-    const previousIds = idsIn(anchor)
-    for (const saved of [idsIn(existing), previousIds]) {
+    const savedSets = [idsIn(existing), idsIn(anchor)]
+    for (const saved of savedSets) {
       if (saved.length && !saved.includes(chosenId)) {
         throw new JubianError('INVALID_ARGUMENT', `服装连续性待核：${chosen.role} 当前卡或同场参考卡已选 ${saved.join('、')}，本次通名选了 ${choice.asset_id}。沿用已确认 ID；如原文明确换装，写明本镜的具体造型后再绑定。`)
       }
     }
-    if (!previousIds.includes(chosenId)) pending.push({ role: chosen.role, asset_ids: versions.map(([id]) => id) })
+    if (!savedSets.some(ids => ids.includes(chosenId))) pending.push({ role: chosen.role, asset_ids: versions.map(([id]) => id) })
   }
   return pending.length ? { costume_review: { status: 'needs_review', candidates: pending } } : {}
 }

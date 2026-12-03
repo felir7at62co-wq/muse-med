@@ -17,7 +17,7 @@ describe('storyboard costume choices', () => {
     expect(() => reviewCostumeSelection(card, choices([379719, 379780]), rows, generic, previous)).toThrow('380974')
     expect(() => reviewCostumeSelection(card, choices([380974, 379780]), rows, generic, previous)).toThrow('380976')
   })
-  it('leaves a standalone generic selection payable only according to the existing workflow and reports missing wardrobe evidence', () => {
+  it('identifies both unconfirmed choices in the original request without a continuity parameter', () => {
     expect(reviewCostumeSelection(card, choices([379719, 379780]), rows, generic)).toEqual({
       costume_review: { status: 'needs_review', candidates: [
         { role: '角色甲', asset_ids: [380974, 379719] }, { role: '角色乙', asset_ids: [380976, 379780] },

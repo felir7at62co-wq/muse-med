@@ -138,15 +138,14 @@ it('preserves an explicitly absent optional audio name across an exact publicati
   expect(f.state.card.storyboardMaterialList[0]?.materialName).toBeNull()
 })
 
-it('carries a pending costume check from the native write into the batch receipt', async () => {
+it('returns a pending package without a saved receipt or paid work when the native selection lacks costume evidence', async () => {
   const f = await fixture()
   const original = commands.run.getMockImplementation()!
   const costume_review = { status: 'needs_review', candidates: [{ role: '甲', asset_ids: [1, 2] }] }
   commands.run.mockImplementation(async (...params) => {
-    const result = await original(...params)
-    return params[2].method === 'select_assets' ? { ...result, costume_review } : result
+    return params[2].method === 'select_assets' ? { status: 'costume_review_required', paid_requests: 0, costume_review } : original(...params)
   })
-  expect(await f.publish()).toMatchObject({ status: 'saved', costume_review })
+  expect(await f.publish()).toMatchObject({ status: 'costume_review_required', paid_requests: 0, costume_review })
 })
 
 it.each([
