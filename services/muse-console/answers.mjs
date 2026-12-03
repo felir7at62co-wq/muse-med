@@ -8,7 +8,8 @@
  *
  * Every answer applies the viewer's own scope through the page data function or the rule stated beside it; none widens a
  * permission. Answers carry metadata, names and figures; never conversation content, keys or tokens. One rule applies here
- * and not on the pages: a script of the 对照考试名单 (exams.mjs) keeps its row but carries `exam` instead of its text.
+ * and not on the pages: a script of the 对照考试名单 (exams.mjs) keeps its row but carries `exam`, the entry's sentence,
+ * instead of its text.
  */
 import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth,ledgerUsageData} from './pagedata.mjs';
 import {manages,canSee} from './access.mjs';
@@ -22,7 +23,7 @@ import {filterOf} from './filters.mjs';
 import {listReleases,apiFilter} from './releases.mjs';
 import {assetCardsOf} from './asset-cards.mjs';
 import {whoFor,releaseWho} from './who.mjs';
-import {heldFor,EXAM_NOTE} from './exams.mjs';
+import {heldFor} from './exams.mjs';
 
 const fail=(code,status)=>Object.assign(Error(code),{status});
 
@@ -170,7 +171,7 @@ export const answers={
   // listed with `exam`, so Muse knows it exists and why it cannot be fetched.
   const who=whoFor(ctx),held=heldFor(ctx);
   return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,submitted_account,submitted_bot,claim,...row})=>({...row,who:who.version({...row,account:submitted_account,bot:submitted_bot}),hold:holdOf(row.id,claim),
-   ...held(row.id)?{exam:EXAM_NOTE}:{}})),next:listing.next};
+   ...held(row.id)===null?{}:{exam:held(row.id)}})),next:listing.next};
  },
  tasks(ctx){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(ctx.state),tagName=id=>id?tags.byId.get(id)?.name??null:null;
@@ -239,12 +240,12 @@ export const answers={
   const version=/^\d{1,6}$/.test(ctx.params.get('version')??'')?Number(ctx.params.get('version')):null;
   // A script under exam answers its details without any episode: `episodes` is null and `exam` says why.
   const exam=heldFor(ctx)(id);
-  const part=exam?null:getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
+  const part=exam!==null?null:getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
   // Each episode's Chinese characters (`han`), the count the production standards use, beside its whole length.
   const episodes=part&&{...part,episodes:part.episodes.map(episode=>({...episode,han:(String(episode.content).match(/\p{Script=Han}/gu)??[]).length}))};
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,claim,...shown}=script;
-  return {script:{...shown,hold:holdReader(ctx)(found.script.id,claim)},...exam?{exam:EXAM_NOTE}:{},versions:found.versions.map(({account,...version})=>({...version,who:whoFor(ctx).version({...version,account})})),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
+  return {script:{...shown,hold:holdReader(ctx)(found.script.id,claim)},...exam===null?{}:{exam},versions:found.versions.map(({account,...version})=>({...version,who:whoFor(ctx).version({...version,account})})),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
    // 来源, 做法 and 上一版 (scripts.mjs `lineageReader`); 上线平台 and 授权 (`choices`) are archived on the pages and still read here.
    madeFrom:lineageReader(ctx.state)(found.script.id),tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
  },

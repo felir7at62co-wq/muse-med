@@ -8,7 +8,7 @@ import {openConnectorStore,readConnectorKey} from './connector-store.mjs';
 import {createConnectorUpstreams,probeHttpsBase} from './connector-upstreams.mjs';
 import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions,upgradeConnectorBases} from './connectors-http.mjs';
 import {examFor,parseExamList} from './exam-list.mjs';
-import {EXAM_NOTE} from '../muse-console/exams.mjs';
+import {examNote} from '../muse-console/exams.mjs';
 import {dramaKey} from '../muse-console/scripts.mjs';
 
 const ACCOUNT='0123456789abcdef',DAY_MS=86400000;
@@ -194,43 +194,51 @@ test('剧壳 search and script lists map fixed fields, and links are given only 
  assert.deepEqual(f.store.recent().map(row=>row.endpoint).sort(),['drama-shell/file-url','drama-shell/scripts','drama-shell/scripts','drama-shell/search','token-test']);
 });
 
-test('a 剧壳 drama on the exam list stays in search without its synopsis, and its script files are neither listed nor linked',async t=>{
- const list=marks=>parseExamList({version:1,generated_at:1,graders:[],shells:[],names:[],...marks});
- let current=list({names:[dramaKey('别的剧')]});
- const f=await gateway(t,{exams:account=>examFor(current,account)});await f.put('drama-shell','tok-shell');
+test('a 剧壳 drama on the exam list stays in search with its entry\'s sentence, and its script files are neither listed nor linked',async t=>{
+ const LEARN=examNote('learn','script'),EXAM=examNote('exam','video');
+ const list=(...holds)=>parseExamList({version:1,generated_at:1,holds:holds.map(hold=>({shells:[],names:[],...hold}))});
+ let current=list({note:LEARN,names:[dramaKey('别的剧')]});
+ const f=await gateway(t,{exams:()=>examFor(current)});await f.put('drama-shell','tok-shell');
  const search=()=>f.call('/api/muse/connectors/drama-shell/search?keyword='+encodeURIComponent('总裁')+'&page=1');
  const scripts=()=>f.call('/api/muse/connectors/drama-shell/dramas/2014/scripts'),link=()=>f.call('/api/muse/connectors/drama-shell/files/11/url');
- const asked=path=>f.up.state.hits.get('/shell'+path)??0,held={status:403,body:{code:'exam_held',reason:EXAM_NOTE}};
+ const asked=path=>f.up.state.hits.get('/shell'+path)??0,held=note=>({status:403,body:{code:'exam_held',reason:note}});
  // Another drama on the list: this one answers as usual, its title asked of 剧壳 before its files.
  assert.equal((await search()).body.items[0].summary,'简介');
  assert.equal((await scripts()).status,200);
  // Put on the list by name, as the console keys it, after its files were listed: 剧壳 is asked for the title, never for the files or the link.
- current=list({names:[dramaKey('总裁 老爹！')]});
- assert.deepEqual(await link(),held);
- assert.deepEqual(await scripts(),held);
- assert.deepEqual((await search()).body.items,[{id:2014,name:'总裁老爹',episodes:60,status:'done',market:'cn',summary:null,group:'王组',exam:EXAM_NOTE}]);
+ current=list({note:LEARN,names:[dramaKey('别的剧')]},{note:EXAM,names:[dramaKey('总裁 老爹！')]});
+ assert.deepEqual(await link(),held(EXAM));
+ assert.deepEqual(await scripts(),held(EXAM));
+ assert.deepEqual((await search()).body.items,[{id:2014,name:'总裁老爹',episodes:60,status:'done',market:'cn',summary:null,group:'王组',exam:EXAM}]);
  assert.deepEqual([asked('/dramas/2014'),asked('/dramas/2014/files'),asked('/files/11/url')],[3,1,0]);
- // By 剧壳 id: refused before 剧壳 is asked at all.
- current=list({shells:['2014']});
- assert.deepEqual(await scripts(),held);
- assert.deepEqual(await link(),held);
- assert.equal((await search()).body.items[0].exam,EXAM_NOTE);
+ // By 剧壳 id: refused before 剧壳 is asked at all, with that entry's sentence.
+ current=list({note:LEARN,shells:['2014']});
+ assert.deepEqual(await scripts(),held(LEARN));
+ assert.deepEqual(await link(),held(LEARN));
+ assert.equal((await search()).body.items[0].exam,LEARN);
  assert.deepEqual([asked('/dramas/2014'),asked('/dramas/2014/files'),asked('/files/11/url')],[3,1,0]);
- // A grader the console names reads the original.
- current=list({shells:['2014'],graders:[ACCOUNT]});
+ // Once the console leaves it out (an open 学习 entry, or a script an entry gives), it reads as usual again.
+ current=list();
  assert.equal((await search()).body.items[0].summary,'简介');
  assert.equal((await scripts()).status,200);
  assert.equal((await link()).status,200);
 });
 
 test('the exam file is checked whole, and an empty list holds nothing',()=>{
- for(const value of [null,{version:2,generated_at:1},{version:1},{version:1,generated_at:1,shells:['a/b']},{version:1,generated_at:1,names:['']},
-  {version:1,generated_at:1,names:['x'.repeat(101)]},{version:1,generated_at:1,graders:['has space']},{version:1,generated_at:1,shells:[2014]}])
-  assert.throws(()=>parseExamList(value),/invalid exam list/,JSON.stringify(value));
- assert.equal(examFor(undefined,ACCOUNT),null);
- assert.equal(examFor(parseExamList({version:1,generated_at:1}),ACCOUNT),null);
- const exam=examFor(parseExamList({version:1,generated_at:1,shells:['2014'],names:[dramaKey('顾先生的失约挚爱')]}),ACCOUNT);
- assert.deepEqual([exam.shell(2014),exam.shell('2015'),exam.name('顾先生的「失约」挚爱'),exam.name('顾先生'),exam.name(null)],[true,false,true,false,false]);
+ const note=examNote('learn','script');
+ for(const value of [null,{version:2,generated_at:1,holds:[]},{version:1,holds:[]},{version:1,generated_at:1},{version:1,generated_at:1,holds:[{shells:['1'],names:[]}]},
+  {version:1,generated_at:1,holds:[{note:'',shells:[],names:[]}]},{version:1,generated_at:1,holds:[{note:'x'.repeat(201),shells:[],names:[]}]},
+  {version:1,generated_at:1,holds:[{note:'a\nb',shells:[],names:[]}]},{version:1,generated_at:1,holds:[{note,shells:['a/b'],names:[]}]},
+  {version:1,generated_at:1,holds:[{note,shells:[2014],names:[]}]},{version:1,generated_at:1,holds:[{note,shells:[],names:['']}]},
+  {version:1,generated_at:1,holds:[{note,shells:[],names:['x'.repeat(101)]}]},{version:1,generated_at:1,holds:[{note,shells:[]}]},
+  {version:1,generated_at:1,holds:Array.from({length:101},()=>({note,shells:[],names:[]}))},
+  {version:1,generated_at:1,holds:[{note,shells:Array.from({length:20001},(_,i)=>String(i)),names:[]}]}])
+  assert.throws(()=>parseExamList(value),/invalid exam list/,JSON.stringify(value).slice(0,200));
+ assert.equal(examFor(undefined),null);
+ assert.equal(examFor(parseExamList({version:1,generated_at:1,holds:[]})),null);
+ const other=examNote('exam','script');
+ const exam=examFor(parseExamList({version:1,generated_at:1,holds:[{note,shells:['2014'],names:[dramaKey('顾先生的失约挚爱')]},{note:other,shells:['2014','2016'],names:[]}]}));
+ assert.deepEqual([exam.shell(2014),exam.shell('2016'),exam.shell('2015'),exam.name('顾先生的「失约」挚爱'),exam.name('顾先生'),exam.name(null)],[note,other,null,note,null,null]);
 });
 
 test('reads are bounded per person, and malformed input is refused before any upstream call',async t=>{

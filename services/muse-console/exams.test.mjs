@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {createServer} from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
 import {openExport} from './export.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
@@ -13,19 +16,23 @@ import {createOrganizationStore} from './org.mjs';
 import {formToken} from './forms.mjs';
 import {addVersion,dramaKey} from './scripts.mjs';
 import {loadConfig} from './config.mjs';
-import {addExam,removeExam,listExams,examHolds,examDocument,EXAM_NOTE} from './exams.mjs';
+import {addExam,openExam,removeExam,listExams,examFamilies,examHolds,examDocument,examNote} from './exams.mjs';
+import {examOriginals} from './exam-originals.mjs';
 
 const PUBLIC='https://muse.test';
+const HERE=dirname(fileURLToPath(import.meta.url));
 const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
 const org={administrator:true,organization:{departments:[]},members:[{id:'u0',name:'主人',departmentPaths:[]},{id:'u1',name:'管理员',departmentPaths:[]},
- {id:'u3',name:'丙',departmentPaths:[]},{id:'u7',name:'判卷',departmentPaths:[]}]};
+ {id:'u3',name:'丙',departmentPaths:[]}]};
 // Each value is both the account token Muse sends and the session cookie a browser sends.
-const accounts={'tok-own':'u0','tok-adm':'u1','tok-c':'u3','tok-grader':'u7'};
+const accounts={'tok-own':'u0','tok-adm':'u1','tok-c':'u3'};
 const episode=content=>[{order:1,title:'第1集',content}];
+const LEARN=examNote('learn','script');
 
-// The library of one exam drama: its 剧壳 official script (剧目 「顾先生的失约」, 上线剧名 「顾先生的失约挚爱」), a
-// transcription under the 上线剧名 with a 红果 id, another transcription under a third name with the same 红果 id, a 换梗
-// made from the official script, a 换梗 that is a template of its own and a drama that has nothing to do with it.
+// Two families. One drama: its 剧壳 official script (剧目 「顾先生的失约」, 上线剧名 「顾先生的失约挚爱」), a transcription under
+// the 上线剧名 with a 红果 id, another under a third name with the same 红果 id, and a 换梗 made from the official script. One
+// base: a 剧壳 template and two 换梗 made from it, one of them the market hit. Then a drama the spend table knows by its
+// 剧目 and its 上线剧名, and a drama that has nothing to do with any of them.
 function seed(state){
  const shell=addVersion(state,{scriptKey:'shell:625',meta:{title:'顾先生的失约挚爱',kind:'shell',status:'final',dramaKey:dramaKey('顾先生的失约'),
   origin:{shellId:'625',originalTitle:'顾先生的失约',onlineTitle:'顾先生的失约挚爱'}},episodes:episode('原稿正文'),submittedBy:'剧壳导入',submittedAt:1,source:'shell'}).id;
@@ -35,80 +42,202 @@ function seed(state){
  state.prepare('UPDATE scripts SET parent_id=?,parent_version=1 WHERE id=?').run(shell,swap);
  const template=addVersion(state,{scriptKey:'shell:900',meta:{title:'豪门模板',kind:'shell',status:'final',origin:{shellId:'900'}},episodes:episode('模板正文'),submittedAt:5,source:'shell'}).id;
  const hit=addVersion(state,{scriptKey:'muse:hit',meta:{title:'豪门爆款',kind:'swap',status:'final',workId:'hongguo:900'},episodes:episode('爆款正文'),account:'u3',submittedAt:6,source:'muse'}).id;
- state.prepare('UPDATE scripts SET parent_id=?,parent_version=1 WHERE id=?').run(template,hit);
- const other=addVersion(state,{scriptKey:'folder:别的剧',meta:{title:'别的剧',kind:'transcribe',status:'final',workId:'hongguo:222'},episodes:episode('别的正文'),submittedAt:7,source:'folder'}).id;
- return {shell,online,renamed,swap,template,hit,other};
+ const sibling=addVersion(state,{scriptKey:'muse:hit2',meta:{title:'豪门爆款二',kind:'swap',status:'checking',workId:'hongguo:900'},episodes:episode('另一个换梗'),account:'u3',submittedAt:6,source:'muse'}).id;
+ for(const id of [hit,sibling])state.prepare('UPDATE scripts SET parent_id=?,parent_version=1 WHERE id=?').run(template,id);
+ const released=addVersion(state,{scriptKey:'folder:闪婚后大佬宠疯了',meta:{title:'闪婚后大佬宠疯了',kind:'transcribe',status:'final',workId:'hongguo:333'},episodes:episode('上线名转写'),submittedAt:7,source:'folder'}).id;
+ const other=addVersion(state,{scriptKey:'folder:别的剧',meta:{title:'别的剧',kind:'transcribe',status:'final',workId:'hongguo:222'},episodes:episode('别的正文'),submittedAt:8,source:'folder'}).id;
+ return {shell,online,renamed,swap,template,hit,sibling,released,other};
+}
+
+// The spend table's copy: 「闪婚总裁」 went on air as 「闪婚后大佬宠疯了」.
+function spendCopy(){
+ const records=new DatabaseSync(':memory:');
+ records.exec('CREATE TABLE drama_spend(drama_title TEXT PRIMARY KEY,online_title TEXT,spend_fen INTEGER NOT NULL,spend_through TEXT,fetched_at INTEGER NOT NULL)');
+ records.prepare('INSERT INTO drama_spend VALUES(?,?,?,?,?)').run('闪婚总裁','闪婚后大佬宠疯了',100,'2026-12-02',1);
+ return records;
 }
 
 const owner=(state,now=10)=>({state,scope:{role:'owner'},me:{id:'u0'},now});
-const held=state=>[...examHolds(state)?.scripts??[]].sort((a,b)=>a-b);
+const entry=(fields)=>({category:'learn',hide:'script',...fields});
+const held=(state,records)=>[...examHolds(state,{records})?.scripts.keys()??[]].sort((a,b)=>a-b);
+const handIn=(state,{key,title,kind,workId,parent,at,status='final'})=>{
+ const id=addVersion(state,{scriptKey:key,meta:{title,kind,status,workId},episodes:episode('交卷正文'),account:'u3',submittedAt:at,source:'muse'}).id;
+ if(parent)state.prepare('UPDATE scripts SET parent_id=?,parent_version=1 WHERE id=?').run(parent,id);
+ return id;
+};
 
-test('a drama is held by its 剧壳 id, its name or its 红果 id, with its transcriptions and what was made from it, and nothing else',()=>{
- const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+test('a family is held by any of its marks, with its other names, its transcriptions, what was made from it and the other 换梗 of its base',()=>{
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS}),records=spendCopy();
  try{
-  const ids=seed(state),family=[ids.shell,ids.online,ids.renamed,ids.swap];
+  const ids=seed(state),drama=[ids.shell,ids.online,ids.renamed,ids.swap];
   assert.equal(examHolds(state),null,'an empty list holds nothing');
-  for(const marks of [{shellId:'625'},{title:'《顾先生的失约》'},{workId:'hongguo:111'}]){
-   const {entry}=addExam(owner(state),marks);
-   assert.deepEqual(held(state),family,`held by ${JSON.stringify(marks)}`);
-   removeExam(owner(state),{id:entry.id});
+  for(const marks of [{shells:'625'},{names:'《顾先生的失约》'},{works:'hongguo:111'},{names:'顾先生的失约挚爱'}]){
+   const {entry:added}=addExam(owner(state),entry(marks));
+   assert.deepEqual(held(state),drama,`held by ${JSON.stringify(marks)}`);
+   removeExam(owner(state),{id:added.id});
   }
-  // The 上线剧名 alone reaches the official script, whose 剧目 and 红果 transcriptions follow.
-  addExam(owner(state),{title:'顾先生的失约挚爱'});
-  assert.deepEqual(held(state),family);
-  const document=examDocument(state,{graders:['u7'],now:20});
-  assert.deepEqual(document.shells,['625']);assert.deepEqual(document.graders,['u7']);assert.equal(document.version,1);
-  for(const name of ['顾先生的失约','顾先生的失约挚爱','失约的顾总','替身新娘的反击'])assert.ok(document.names.includes(dramaKey(name)),name);
-  assert.ok(!document.names.includes(dramaKey('别的剧')));
- }finally{state.close();}
+  // The hit holds the other 换梗 of its template, never the template.
+  addExam(owner(state),entry({names:'豪门爆款'}));
+  assert.deepEqual(held(state),[ids.hit,ids.sibling]);
+  // A 剧目 reaches the transcription filed under its 上线剧名 through the spend table.
+  addExam(owner(state),entry({names:'闪婚总裁'}));
+  assert.ok(!held(state).includes(ids.released),'without the spend table the 上线剧名 is unknown');
+  assert.ok(held(state,records).includes(ids.released));
+  const document=examDocument(state,{records,now:20});
+  assert.equal(document.version,1);
+  assert.deepEqual(document.holds.map(group=>group.note),[LEARN]);
+  const [group]=document.holds;
+  for(const name of ['豪门爆款','豪门爆款二','闪婚总裁','闪婚后大佬宠疯了'])assert.ok(group.names.includes(dramaKey(name)),name);
+  assert.ok(!group.names.includes(dramaKey('豪门模板'))&&!group.shells.includes('900'),'the template is not held');
+  assert.ok(!group.names.includes(dramaKey('别的剧')));
+ }finally{state.close();records.close();}
 });
 
-test('holding a 换梗 keeps the template it was made from readable',()=>{
+test('an entry gives the scripts it names, which stay readable and leave the gateway file, while the rest of the family is held',()=>{
  const state=openState(':memory:',{schemas:STATE_SCHEMAS});
  try{
   const ids=seed(state);
-  // The hit carries its template's 红果 id as the drama it came from; that id says nothing about the hit itself.
-  addExam(owner(state),{title:'豪门爆款'});
-  assert.deepEqual(held(state),[ids.hit]);
-  assert.deepEqual(examDocument(state,{graders:[],now:1}).shells,[],'the template\'s 剧壳 id is not held');
+  // Holding the template holds everything made from it; giving it holds the 换梗 alone, reached by their names.
+  const {entry:whole}=addExam(owner(state),entry({shells:'900'}));
+  assert.deepEqual(held(state),[ids.template,ids.hit,ids.sibling]);
+  removeExam(owner(state),{id:whole.id});
+  for(const give of [{giveScripts:'剧本'+ids.template},{giveShells:'900'}]){
+   const {entry:added}=addExam(owner(state),entry({hide:'video',names:'豪门爆款',...give}));
+   assert.deepEqual(held(state),[ids.hit,ids.sibling],JSON.stringify(give));
+   const [group]=examDocument(state,{now:1}).holds;
+   assert.ok(!group.shells.includes('900')&&!group.names.includes(dramaKey('豪门模板')),JSON.stringify(give));
+   removeExam(owner(state),{id:added.id});
+  }
+  assert.throws(()=>addExam(owner(state),entry({shells:'900',giveShells:'900'})),{status:400,message:'give_conflict'});
+  assert.throws(()=>addExam(owner(state),entry({names:'豪门爆款',giveScripts:'99999'})),{status:400,message:'give_script_not_found'});
  }finally{state.close();}
 });
 
-test('only the owner and full administrators change the list, every change is logged, and bad marks are refused',()=>{
+test('a 学习 entry opens when marked handed in or once a final hand-in arrives; a 考题 never opens',()=>{
  const state=openState(':memory:',{schemas:STATE_SCHEMAS});
  try{
-  for(const role of ['member','lead']){
-   assert.throws(()=>addExam({state,scope:{role},me:{id:'u3'},now:1},{shellId:'625'}),{status:403,message:'administrator_required'});
-  }
-  const admin={state,scope:{role:'admin'},me:{id:'u1'},now:2};
-  const {entry,created}=addExam(admin,{shellId:' 625 ',title:'顾先生的失约',workId:'hongguo:111',note:'学习循环第一批'});
-  assert.equal(created,true);
-  assert.deepEqual({...entry,id:undefined},{id:undefined,shellId:'625',dramaKey:dramaKey('顾先生的失约'),workId:'hongguo:111',title:'顾先生的失约',note:'学习循环第一批',addedBy:'u1',addedAt:2});
-  assert.equal(addExam(admin,{shellId:'625',title:'顾先生的失约',workId:'hongguo:111'}).created,false,'the same marks are listed once');
-  assert.throws(()=>removeExam({state,scope:{role:'member'},me:{id:'u3'},now:3},{id:entry.id}),{status:403});
-  for(const [marks,code] of [[{},'exam_marks_required'],[{shellId:'6 25'},'invalid_shell_id'],[{workId:'111'},'invalid_work_id'],[{title:'《》'},'invalid_title'],[{shellId:'1',note:'x'.repeat(201)},'invalid_note']]){
-   assert.throws(()=>addExam(admin,marks),{status:400,message:code});
-  }
-  assert.deepEqual(removeExam(owner(state,4),{id:entry.id}),{removed:true});
-  assert.deepEqual(removeExam(owner(state,4),{id:entry.id}),{removed:false});
-  assert.deepEqual(listExams(state),[]);
-  const log=state.prepare("SELECT actor,subject,before IS NOT NULL removed FROM changes WHERE kind='exam' ORDER BY id").all().map(row=>({...row}));
-  assert.deepEqual(log,[{actor:'u1',subject:String(entry.id),removed:0},{actor:'u0',subject:String(entry.id),removed:1}]);
+  const ids=seed(state);
+  // Transcription: the drama's own hand-in, a draft first.
+  const {entry:learn}=addExam(owner(state),entry({works:'hongguo:111'}));
+  const {entry:exam}=addExam(owner(state),entry({category:'exam',shells:'625'}));
+  handIn(state,{key:'muse:exam-draft',title:'顾先生的失约挚爱',kind:'transcribe',workId:'hongguo:111',at:20,status:'checking'});
+  assert.equal(examHolds(state).scripts.get(ids.online),examNote('learn','script'),'a draft is not a hand-in');
+  const final=handIn(state,{key:'muse:exam-final',title:'顾先生的失约挚爱',kind:'transcribe',workId:'hongguo:111',at:21});
+  assert.deepEqual(examFamilies(state).find(family=>family.entry.id===learn.id).open,{by:'hand-in',script:final,version:1},'the hand-in to grade');
+  // The 学习 entry opened; the 考题 still holds the same family, with its own sentence.
+  assert.equal(examHolds(state).scripts.get(ids.online),examNote('exam','script'));
+  assert.throws(()=>openExam(owner(state),{id:exam.id}),{status:409,message:'exam_never_opens'});
+  removeExam(owner(state),{id:exam.id});
+  assert.equal(examHolds(state),null);
+  assert.equal(listExams(state).find(row=>row.id===learn.id).openedAt,null,'opening by hand-in is read from the library, not stored');
+  // Adaptation: the base is given, the hit held; a final script made from the base after the entry was added opens it.
+  const {entry:adapt}=addExam(owner(state,30),entry({hide:'video',names:'豪门爆款',giveScripts:String(ids.template)}));
+  assert.deepEqual(held(state),[ids.hit,ids.sibling],'the hit handed in before the entry was added does not open it');
+  handIn(state,{key:'muse:adapt',title:'豪门新编',kind:'swap',parent:ids.template,at:31});
+  assert.equal(examHolds(state),null);
+  removeExam(owner(state),{id:adapt.id});
+  // An administrator marks one handed in.
+  const {entry:marked}=addExam(owner(state,40),entry({names:'别的剧'}));
+  assert.deepEqual(held(state),[ids.other]);
+  assert.deepEqual(openExam({state,scope:{role:'admin'},me:{id:'u1'},now:41},{id:marked.id}),{state:'opened'});
+  assert.deepEqual(openExam(owner(state),{id:marked.id}),{state:'already'});
+  assert.deepEqual(openExam(owner(state),{id:999}),{state:'missing'});
+  assert.equal(examHolds(state),null);
+  assert.equal(listExams(state).find(row=>row.id===marked.id).openedBy,'u1');
  }finally{state.close();}
 });
 
-test('graders may not include the owner, whose account runs the cloud production Bots',()=>{
+test('each entry tells Muse what it may use, and the gateway file groups the marks by that sentence',()=>{
+ assert.equal(examNote('learn','script'),'这部剧在做对照考试，考完再开放。现在请只根据成片来写。');
+ assert.equal(examNote('learn','video'),'这部剧在做对照考试，考完再开放。成片也别找，现在请只根据给你的底子来写。');
+ assert.equal(examNote('exam','script'),'这部剧是对照考试的考题，剧本不开放。现在请只根据成片来写。');
+ assert.equal(examNote('exam','video'),'这部剧是对照考试的考题，剧本不开放。成片也别找，现在请只根据给你的底子来写。');
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  const ids=seed(state);
+  addExam(owner(state),entry({category:'exam',shells:'625'}));
+  addExam(owner(state),entry({hide:'video',names:'豪门爆款',giveScripts:String(ids.template)}));
+  const holds=examHolds(state);
+  assert.equal(holds.scripts.get(ids.shell),examNote('exam','script'));
+  assert.equal(holds.scripts.get(ids.hit),examNote('learn','video'));
+  const document=examDocument(state,{now:5});
+  assert.deepEqual(document.holds.map(group=>[group.note,group.shells]),[[examNote('exam','script'),['625']],[examNote('learn','video'),[]]].sort((a,b)=>a[0].localeCompare(b[0])));
+ }finally{state.close();}
+});
+
+test('only the owner and full administrators change the list, every change is logged, and bad entries are refused',()=>{
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  const ids=seed(state);
+  for(const role of ['member','lead']){
+   const ctx={state,scope:{role},me:{id:'u3'},now:1};
+   assert.throws(()=>addExam(ctx,entry({shells:'625'})),{status:403,message:'administrator_required'});
+   assert.throws(()=>openExam(ctx,{id:1}),{status:403});
+  }
+  const admin={state,scope:{role:'admin'},me:{id:'u1'},now:2};
+  const {entry:added,created}=addExam(admin,{category:'exam',hide:'script',shells:' 625 ',names:'顾先生的失约\n顾先生的失约挚爱',works:'hongguo:111',giveScripts:'#'+ids.swap,note:'学习循环第一批'});
+  assert.equal(created,true);
+  assert.deepEqual({...added,id:undefined},{id:undefined,category:'exam',hide:'script',title:'顾先生的失约',hold:{shells:['625'],names:['顾先生的失约','顾先生的失约挚爱'],works:['hongguo:111']},
+   give:{shells:[],scripts:[ids.swap]},note:'学习循环第一批',addedBy:'u1',addedAt:2,openedBy:null,openedAt:null});
+  assert.equal(addExam(admin,{category:'exam',hide:'script',shells:'625',names:'顾先生的失约挚爱，顾先生的失约',works:'hongguo:111',giveScripts:String(ids.swap)}).created,false,'the same entry is listed once');
+  assert.throws(()=>removeExam({state,scope:{role:'member'},me:{id:'u3'},now:3},{id:added.id}),{status:403});
+  for(const [fields,code] of [[{shells:'625',category:''},'invalid_category'],[{shells:'625',hide:'all'},'invalid_hide'],[{},'exam_marks_required'],
+   [{shells:'6/25'},'invalid_shell_id'],[{works:'111'},'invalid_work_id'],[{names:'《》'},'invalid_title'],[{shells:'1',giveScripts:'剧本x'},'invalid_script_id'],
+   [{shells:Array.from({length:21},(_,index)=>String(index)).join(' ')},'too_many_marks'],[{shells:'1',note:'x'.repeat(201)},'invalid_note']]){
+   assert.throws(()=>addExam(admin,entry(fields)),{status:400,message:code},code);
+  }
+  assert.deepEqual(removeExam(owner(state,4),{id:added.id}),{removed:true});
+  assert.deepEqual(removeExam(owner(state,4),{id:added.id}),{removed:false});
+  assert.deepEqual(listExams(state),[]);
+  const log=state.prepare("SELECT actor,subject,before IS NOT NULL removed FROM changes WHERE kind='exam' ORDER BY id").all().map(row=>({...row}));
+  assert.deepEqual(log,[{actor:'u1',subject:String(added.id),removed:0},{actor:'u0',subject:String(added.id),removed:1}]);
+ }finally{state.close();}
+});
+
+test('graders read what an entry holds from the state database with exam-originals, before and after it opens',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-exam-originals-'));
+ try{
+  const path=join(dir,'state.sqlite'),state=openState(path,{schemas:STATE_SCHEMAS});
+  const ids=seed(state);
+  const {entry:added}=addExam(owner(state),entry({hide:'video',names:'豪门爆款',giveScripts:String(ids.template)}));
+  const before=examOriginals(state,{entry:added.id});
+  assert.deepEqual(before.scripts.map(script=>[script.id,script.episodes[0].content]),[[ids.hit,'爆款正文'],[ids.sibling,'另一个换梗']]);
+  assert.equal(before.note,examNote('learn','video'));assert.equal(before.open,null);
+  openExam(owner(state,11),{id:added.id});
+  assert.equal(examOriginals(state,{entry:added.id}).scripts.length,2,'an open entry still lists its family');
+  assert.equal(examOriginals(state,{entry:999}),null);
+  state.close();
+  const printed=JSON.parse(execFileSync(process.execPath,[join(HERE,'exam-originals.mjs'),'--db',path,'--entry',String(added.id)],{encoding:'utf8'}));
+  assert.deepEqual(printed.scripts.map(script=>script.title),['豪门爆款','豪门爆款二']);
+  assert.deepEqual(printed.open,{by:'u0',at:11});
+  assert.throws(()=>execFileSync(process.execPath,[join(HERE,'exam-originals.mjs'),'--db',path],{stdio:'pipe'}),/usage/);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('entries from the first list become 学习 entries that hide the script, and hold what they held',()=>{
+ const state=new DatabaseSync(':memory:');
+ state.exec(`CREATE TABLE exam_dramas(id INTEGER PRIMARY KEY,shell_id TEXT,drama_key TEXT,work_id TEXT,title TEXT,note TEXT,
+  added_by TEXT NOT NULL,added_at INTEGER NOT NULL,CHECK(shell_id IS NOT NULL OR drama_key IS NOT NULL OR work_id IS NOT NULL))`);
+ state.exec(`INSERT INTO exam_dramas VALUES(3,'625',NULL,NULL,NULL,'第一批','u0',5),(7,NULL,'${dramaKey('豪门 爆款')}','hongguo:9','豪门 爆款',NULL,'u1',6)`);
+ for(const schema of STATE_SCHEMAS)schema(state);
+ const entries=listExams(state).map(({id,category,hide,title,hold,give,note,addedBy,addedAt,openedAt})=>({id,category,hide,title,hold,give,note,addedBy,addedAt,openedAt}));
+ assert.deepEqual(entries,[
+  {id:3,category:'learn',hide:'script',title:null,hold:{shells:['625'],names:[],works:[]},give:{shells:[],scripts:[]},note:'第一批',addedBy:'u0',addedAt:5,openedAt:null},
+  {id:7,category:'learn',hide:'script',title:'豪门 爆款',hold:{shells:[],names:['豪门 爆款'],works:['hongguo:9']},give:{shells:[],scripts:[]},note:null,addedBy:'u1',addedAt:6,openedAt:null}]);
+ for(const schema of STATE_SCHEMAS)schema(state);
+ assert.equal(listExams(state).length,2,'opening again changes nothing');
+ state.close();
+});
+
+test('the exam file is an optional absolute path',()=>{
  const dir=mkdtempSync(join(tmpdir(),'muse-console-exam-config-'));
  try{
   const roles=join(dir,'roles.json'),services=join(dir,'services.json');
   writeFileSync(roles,JSON.stringify({owner:'u0',admins:['u1']}));writeFileSync(services,'[]');
   const env={MUSE_CONSOLE_PORT:'29620',MUSE_CONSOLE_GATEWAY_ORIGIN:'http://127.0.0.1:19400',MUSE_CONSOLE_EXPORT_DB:'/x/export.sqlite',MUSE_CONSOLE_PRICES_FILE:'/x/prices.json',
    MUSE_CONSOLE_SERVICES_FILE:services,MUSE_CONSOLE_PUBLIC_ORIGIN:PUBLIC,MUSE_CONSOLE_STATE_DB:'/x/state.sqlite',MUSE_CONSOLE_ROLES_FILE:roles,MUSE_CONSOLE_ORGANIZATION_FILE:'/x/org.json'};
-  assert.deepEqual(loadConfig(env).examGraders,[]);assert.equal(loadConfig(env).examFile,null);
-  const set=loadConfig({...env,MUSE_CONSOLE_EXAM_GRADERS:'u7, u8,u7',MUSE_CONSOLE_EXAM_FILE:'/x/exams.json'});
-  assert.deepEqual(set.examGraders,['u7','u8']);assert.equal(set.examFile,'/x/exams.json');
-  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_EXAM_GRADERS:'u7,u0'}),/must not name the owner/);
-  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_EXAM_GRADERS:'u 7'}),/account ids/);
+  assert.equal(loadConfig(env).examFile,null);
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_EXAM_FILE:'/x/exams.json'}).examFile,'/x/exams.json');
   assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_EXAM_FILE:'exams.json'}),/absolute/);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
@@ -121,7 +250,7 @@ async function serve(){
  const gateway={viewer:async cookie=>{const value=String(cookie??'').split('=').slice(1).join('=');const id=accounts[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
  const examFile=join(dir,'exams.json');
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,cookieName:'__Host-muse',
-  stopListFile:null,viewersFile:null,examFile,examGraders:['u7']};
+  stopListFile:null,viewersFile:null,examFile};
  const secret=formSecret(state);
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -133,60 +262,63 @@ async function serve(){
  return {state,api,page,post,examFile,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
-test('Muse sees a held drama listed with the exam sentence and no text; the web page and the graders read it as before',async()=>{
+test('every Muse sees a held drama listed with its entry\'s sentence and no text, while people read it on the web as before',async()=>{
  const app=await serve();
  try{
   const ids=seed(app.state);
   // Before the drama is listed, Muse reads its text.
   const before=await app.api('tok-c','script?id='+ids.shell);
   assert.equal(before.body.episodes.episodes[0].content,'原稿正文');assert.equal(before.body.exam,undefined);
-  addExam(owner(app.state),{shellId:'625'});
+  addExam(owner(app.state),entry({category:'exam',shells:'625'}));
+  const sentence=examNote('exam','script');
   for(const path of ['script?id='+ids.shell,'muse/abilities/scripts.read?id='+ids.online,'script?id='+ids.swap]){
    const read=await app.api('tok-c',path),body=read.body.result??read.body;
-   assert.equal(read.status,200,path);assert.equal(body.episodes,null,path);assert.equal(body.exam,EXAM_NOTE,path);
+   assert.equal(read.status,200,path);assert.equal(body.episodes,null,path);assert.equal(body.exam,sentence,path);
    assert.ok(!JSON.stringify(body).includes('正文')&&!JSON.stringify(body).includes('转写一'),path+' carries no text');
   }
-  // The owner's own Muse is held too: Muse is kept from the drama whoever it works for.
-  assert.equal((await app.api('tok-own','script?id='+ids.shell)).body.episodes,null);
+  // The owner's and an administrator's Muse are held too: Muse is kept from the drama whoever it works for.
+  for(const token of ['tok-own','tok-adm'])assert.equal((await app.api(token,'script?id='+ids.shell)).body.episodes,null,token);
   // A drama not on the list answers as before.
   const free=await app.api('tok-c','script?id='+ids.other);
   assert.equal(free.body.episodes.episodes[0].content,'别的正文');assert.equal(free.body.exam,undefined);
   // The list keeps the held row, marked, so Muse knows the drama exists and why it cannot be fetched.
   const list=await app.api('tok-c','scripts?q='+encodeURIComponent('顾先生'));
-  const row=list.body.rows.find(item=>item.id===ids.shell);
-  assert.equal(row.exam,EXAM_NOTE);
+  assert.equal(list.body.rows.find(item=>item.id===ids.shell).exam,sentence);
   const listed=(await app.api('tok-c','muse/abilities/scripts.list')).body.result.rows;
   assert.equal(listed.find(item=>item.id===ids.other).exam,undefined);
   // A person reads the official script on the web as before.
   const web=await app.page('tok-c','/scripts/'+ids.shell);
   assert.equal(web.status,200);assert.ok((await web.text()).includes('原稿正文'));
-  // A grader's Muse reads it to compare a handed-in script with the original.
-  const graded=await app.api('tok-grader','script?id='+ids.shell);
-  assert.equal(graded.body.episodes.episodes[0].content,'原稿正文');assert.equal(graded.body.exam,undefined);
  }finally{await app.close();}
 });
 
-test('the owner and administrators add and remove entries on the web, the gateway file follows at once, and nobody else may',async()=>{
+test('the owner and administrators add, open and remove entries on the web, the gateway file follows at once, and nobody else may',async()=>{
  const app=await serve();
  try{
-  seed(app.state);
-  const refused=await app.post('tok-c','/exams',{shell:'625'});
+  const ids=seed(app.state);
+  const fields={category:'learn',hide:'video',shell:'',title:'豪门爆款',work:'',give_shell:'',give_script:String(ids.template),note:'改编考试'};
+  const refused=await app.post('tok-c','/exams',fields);
   assert.equal(refused.status,403);assert.deepEqual(listExams(app.state),[]);
-  const added=await app.post('tok-adm','/exams',{shell:'625',title:'',work:'',note:'学习循环'});
+  const added=await app.post('tok-adm','/exams',fields);
   assert.equal(added.status,200);assert.match(await added.text(),/已加入对照考试名单/);
-  const [entry]=listExams(app.state);
-  assert.equal(entry.shellId,'625');assert.equal(entry.addedBy,'u1');
+  const [listed]=listExams(app.state);
+  assert.deepEqual([listed.hold.names,listed.give.scripts,listed.addedBy],[['豪门爆款'],[ids.template],'u1']);
   const file=JSON.parse(readFileSync(app.examFile,'utf8'));
-  assert.deepEqual(file.shells,['625']);assert.deepEqual(file.graders,['u7']);assert.ok(file.names.includes(dramaKey('顾先生的失约挚爱')));
-  const bad=await app.post('tok-own','/exams',{work:'111'});
+  assert.deepEqual(file.holds.map(group=>group.note),[examNote('learn','video')]);
+  assert.ok(file.holds[0].names.includes(dramaKey('豪门爆款二')));
+  const bad=await app.post('tok-own','/exams',{...fields,title:'',work:'111'});
   assert.equal(bad.status,400);assert.match(await bad.text(),/hongguo:7301928/);
-  assert.equal((await app.post('tok-c','/exams/remove',{id:String(entry.id)})).status,403);
-  assert.equal(listExams(app.state).length,1);
-  const removed=await app.post('tok-own','/exams/remove',{id:String(entry.id)});
+  const unnamed=await app.post('tok-own','/exams',{...fields,category:''});
+  assert.equal(unnamed.status,400);assert.match(await unnamed.text(),/学习或考题/);
+  assert.equal((await app.post('tok-c','/exams/open',{id:String(listed.id)})).status,403);
+  const opened=await app.post('tok-own','/exams/open',{id:String(listed.id)});
+  assert.equal(opened.status,200);assert.match(await opened.text(),/已交卷/);
+  assert.deepEqual(JSON.parse(readFileSync(app.examFile,'utf8')).holds,[]);
+  assert.equal((await app.post('tok-c','/exams/remove',{id:String(listed.id)})).status,403);
+  const removed=await app.post('tok-own','/exams/remove',{id:String(listed.id)});
   assert.equal(removed.status,200);assert.match(await removed.text(),/已从对照考试名单拿掉/);
   assert.deepEqual(listExams(app.state),[]);
-  assert.deepEqual(JSON.parse(readFileSync(app.examFile,'utf8')).shells,[]);
-  // Muse has no ability for the list, so a Bot cannot take its own exam off it.
+  // Muse has no ability for the list, so a Bot cannot take its own exam off it or hand it in.
   const abilities=(await app.api('tok-own','muse/abilities')).body.abilities.map(item=>item.name);
   assert.ok(!abilities.some(name=>name.startsWith('exam')));
  }finally{await app.close();}

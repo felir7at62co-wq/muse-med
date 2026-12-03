@@ -1,78 +1,153 @@
 /**
- * 对照考试名单 (owner 12-03, learning loop): dramas whose scripts Muse may not read while an exam runs on them. A Bot
- * writes the drama from the video alone; afterwards its script is compared with the market-tested original. People keep
- * reading every script on the web: only the Muse interface (answers.mjs `scripts`, `script`) and the gateway's 剧壳
- * connector, through the file written here, apply the list.
+ * 对照考试名单 (owner 12-03, learning loop v2): dramas whose scripts Muse may not read while an exam runs on them. A Bot
+ * writes the drama from the video alone (transcription) or from a base script it is given (adaptation); afterwards its
+ * script is compared with the market-tested original. People keep reading every script on the web: only the Muse interface
+ * (answers.mjs `scripts`, `script`) and the gateway's 剧壳 connector, through the file written here, apply the list.
  *
- * One entry names one drama by up to three marks, any of which matches: its 剧壳 id, its name (kept as `dramaKey`) and its
- * data station work id (`hongguo:123`). Several dramas are several entries. In the library, a script is held when one of
- * its own marks matches an entry, or matches the marks of a script matched that way (an official script brings its
- * 剧目 and 上线剧名, so transcriptions under either name are held), and every script made from a held script is held
- * too. The scripts a held script was made from are not: holding a 换梗 keeps its template readable.
+ * One entry is one drama family, named by any number of marks: 剧壳 ids, names (kept as `dramaKey`) and data station work
+ * ids (`hongguo:123`). From those marks a library script is held when one of its own marks is reached. A held script
+ * brings its own marks (an official script also its 剧目 and 上线剧名), and a name brings the other name of its drama in
+ * the spend table (剧目 and 上线剧名), so a drama released under a new name stays one family. Every script made from a
+ * held script is held, and so is every other script made from the same script as a held one: the other 换梗 of one base.
+ * The base itself is not held. Scripts the entry gives (by library id or 剧壳 id) are never held and bring no marks: an
+ * adaptation exam gives the base and holds the hit made from it.
  *
- * The owner and full administrators add and remove entries on the web; Muse has no ability for the list, so a Bot cannot
- * take its own exam off it. Accounts in `MUSE_CONSOLE_EXAM_GRADERS` read held scripts through Muse: the graders that
- * compare a handed-in script with the original.
+ * Each entry has a category and says what it hides. 学习 (`learn`) opens when an administrator marks it handed in, or by
+ * itself once a script of the family, or one made from a script it gives, is final and has a version Muse handed in after
+ * the entry was added. 考题 (`exam`) never opens; only removing it ends it. `hide` (`script` or `video`) chooses the
+ * sentence Muse is told; with `video` Muse is told not to look for the video either and to write from what it was given.
+ * No video entry point applies the list: an adaptation exam keeps video tools away from the Bot taking it.
+ *
+ * The owner and full administrators add, open and remove entries on the web; Muse has no ability for the list, so a Bot
+ * cannot take its own exam off it. Graders read the scripts an entry holds with exam-originals.mjs, a command over the
+ * state database run by a scoring program under an account no Bot can use.
  */
 import {manages,writeAtomic} from './access.mjs';
 import {dramaKey,MADE_FROM_KINDS} from './scripts.mjs';
 import {recordChange,transaction} from './state.mjs';
 
-/** What Muse is told instead of a held script's text. */
-export const EXAM_NOTE='这部剧在做对照考试，考完再开放。现在请只根据成片来写。';
+/** Entry categories: 学习, which opens once handed in, and 考题, which never opens. */
+export const EXAM_CATEGORIES=Object.freeze(['learn','exam']);
+/** What an entry hides: the scripts, or the scripts and, by what Muse is told, the video. */
+export const EXAM_HIDES=Object.freeze(['script','video']);
 /** Most entries the list keeps. */
 export const EXAM_MAX=500;
 
-const SHELL_ID=/^[A-Za-z0-9_-]{1,64}$/,WORK_ID=/^[a-z]{1,32}:[A-Za-z0-9_-]{1,64}$/;
+const HEADS={learn:'这部剧在做对照考试，考完再开放。',exam:'这部剧是对照考试的考题，剧本不开放。'};
+const TAILS={script:'现在请只根据成片来写。',video:'成片也别找，现在请只根据给你的底子来写。'};
+/**
+ * What Muse is told instead of a held script's text.
+ * @param {'learn'|'exam'} category Entry category.
+ * @param {'script'|'video'} hide What the entry hides.
+ * @returns {string} One sentence.
+ */
+export const examNote=(category,hide)=>HEADS[category]+TAILS[hide];
+
+const MARKS_MAX=20;
+const SHELL_ID=/^[A-Za-z0-9_-]{1,64}$/,WORK_ID=/^[a-z]{1,32}:[A-Za-z0-9_-]{1,64}$/,SCRIPT_ID=/^(?:剧本|#)?(\d{1,12})$/,CONTROL=/[\x00-\x1f\x7f]/;
 const fail=(message,status)=>Object.assign(Error(message),{status});
-const clean=value=>typeof value==='string'?value.normalize('NFKC').trim():'';
+const text=value=>typeof value==='string'?value.normalize('NFKC'):'';
+// Several values in one form field: ids apart by spaces or commas, names by line breaks or commas.
+const idsOf=value=>text(value).split(/[\s,、;]+/).filter(Boolean);
+const namesOf=value=>text(value).split(/[\r\n,、;]+/).map(item=>item.trim()).filter(Boolean);
+const unique=list=>[...new Set(list)].sort();
 
 /**
- * Create the list's table.
+ * Create the list's table; a table from the first list (12-03, one drama per entry) becomes 学习 entries that hide the script.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
  * @returns {void}
  */
 export function examsSchema(db){
- db.exec(`CREATE TABLE IF NOT EXISTS exam_dramas(id INTEGER PRIMARY KEY,shell_id TEXT,drama_key TEXT,work_id TEXT,title TEXT,note TEXT,
-  added_by TEXT NOT NULL,added_at INTEGER NOT NULL,CHECK(shell_id IS NOT NULL OR drama_key IS NOT NULL OR work_id IS NOT NULL))`);
+ const create=`CREATE TABLE IF NOT EXISTS exam_dramas(id INTEGER PRIMARY KEY,category TEXT NOT NULL CHECK(category IN ('learn','exam')),
+  hide TEXT NOT NULL CHECK(hide IN ('script','video')),title TEXT,hold_json TEXT NOT NULL,give_json TEXT NOT NULL,note TEXT,
+  added_by TEXT NOT NULL,added_at INTEGER NOT NULL,opened_by TEXT,opened_at INTEGER)`;
+ const columns=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('exam_dramas').map(row=>row.name));
+ if(!columns.size||columns.has('category')){db.exec(create);return;}
+ // The first list (one drama per entry by 剧壳 id, name or work id): each entry becomes a 学习 entry that hides the script.
+ transaction(db,()=>{
+  const old=db.prepare('SELECT * FROM exam_dramas ORDER BY id').all();
+  db.exec('DROP TABLE exam_dramas');db.exec(create);
+  const insert=db.prepare(`INSERT INTO exam_dramas(id,category,hide,title,hold_json,give_json,note,added_by,added_at) VALUES(?,'learn','script',?,?,?,?,?,?)`);
+  for(const row of old){
+   const name=row.title??row.drama_key;
+   insert.run(row.id,name,JSON.stringify({shells:row.shell_id?[row.shell_id]:[],names:name?[name]:[],works:row.work_id?[row.work_id]:[]}),
+    JSON.stringify({shells:[],scripts:[]}),row.note,row.added_by,row.added_at);
+  }
+ });
 }
 
 /**
  * Every entry, oldest first.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
- * @returns {Array<{id:number,shellId:string|null,dramaKey:string|null,workId:string|null,title:string|null,note:string|null,addedBy:string,addedAt:number}>} Entries.
+ * @returns {Array<{id:number,category:'learn'|'exam',hide:'script'|'video',title:string|null,hold:{shells:string[],names:string[],works:string[]},
+ *  give:{shells:string[],scripts:number[]},note:string|null,addedBy:string,addedAt:number,openedBy:string|null,openedAt:number|null}>} Entries;
+ *  `openedBy` and `openedAt` say who marked a 学习 entry handed in.
  */
 export function listExams(db){
- return db.prepare('SELECT id,shell_id shellId,drama_key dramaKey,work_id workId,title,note,added_by addedBy,added_at addedAt FROM exam_dramas ORDER BY id').all().map(row=>({...row}));
+ return db.prepare('SELECT * FROM exam_dramas ORDER BY id').all().map(row=>({id:row.id,category:row.category,hide:row.hide,title:row.title,
+  hold:JSON.parse(row.hold_json),give:JSON.parse(row.give_json),note:row.note,addedBy:row.added_by,addedAt:row.added_at,openedBy:row.opened_by,openedAt:row.opened_at}));
 }
 
 /**
- * Add one drama to the list. Only the owner and full administrators may; the change is logged.
+ * Add one drama family to the list. Only the owner and full administrators may; the change is logged.
  * @param {{state:import('node:sqlite').DatabaseSync,scope:object,me:{id:string},now:number}} ctx Request context.
- * @param {{shellId?:string,title?:string,workId?:string,note?:string}} input 剧壳 id, drama name and data station work id
- *  (at least one), and why it is on the list (at most 200 characters).
- * @returns {{entry:object,created:boolean}} The entry, and false when the same three marks were already listed.
- * @throws {Error} 403 `administrator_required`; 400 `exam_marks_required`, `invalid_shell_id`, `invalid_work_id`,
- *  `invalid_title` or `invalid_note`; 409 `exam_list_full`.
+ * @param {{category?:string,hide?:string,shells?:string,names?:string,works?:string,giveShells?:string,giveScripts?:string,note?:string}} input
+ *  Form fields: `category` learn|exam and `hide` script|video (both required); the 剧壳 ids, names and data station work
+ *  ids of the family (at least one, at most 20 of each); the 剧壳 ids and library script ids it gives; why it is listed.
+ * @returns {{entry:object,created:boolean}} The entry, and false when the same entry was already listed.
+ * @throws {Error} 403 `administrator_required`; 400 `invalid_category`, `invalid_hide`, `exam_marks_required`, `too_many_marks`,
+ *  `invalid_shell_id`, `invalid_work_id`, `invalid_title`, `invalid_script_id`, `give_script_not_found`, `give_conflict` or
+ *  `invalid_note`; 409 `exam_list_full`.
  */
-export function addExam(ctx,{shellId,title,workId,note}={}){
+export function addExam(ctx,{category,hide,shells,names,works,giveShells,giveScripts,note}={}){
  if(!manages(ctx.scope))throw fail('administrator_required',403);
- const shell=clean(shellId)||null,work=clean(workId)||null,name=clean(title)||null,why=clean(note)||null;
- if(shell!==null&&!SHELL_ID.test(shell))throw fail('invalid_shell_id',400);
- if(work!==null&&!WORK_ID.test(work))throw fail('invalid_work_id',400);
- if(name!==null&&(name.length>200||/[\x00-\x1f\x7f]/.test(name)||!dramaKey(name)))throw fail('invalid_title',400);
- if(why!==null&&(why.length>200||/[\x00-\x1f\x7f]/.test(why)))throw fail('invalid_note',400);
- if(shell===null&&name===null&&work===null)throw fail('exam_marks_required',400);
- const key=name===null?null:dramaKey(name);
+ if(!EXAM_CATEGORIES.includes(category))throw fail('invalid_category',400);
+ if(!EXAM_HIDES.includes(hide))throw fail('invalid_hide',400);
+ const titles=namesOf(names),lists=[idsOf(shells),titles,idsOf(works),idsOf(giveShells),idsOf(giveScripts)];
+ if(lists.some(list=>list.length>MARKS_MAX))throw fail('too_many_marks',400);
+ const [holdShells,,holdWorks,givenShells,givenScripts]=lists;
+ if(!holdShells.length&&!titles.length&&!holdWorks.length)throw fail('exam_marks_required',400);
+ if([...holdShells,...givenShells].some(id=>!SHELL_ID.test(id)))throw fail('invalid_shell_id',400);
+ if(holdWorks.some(id=>!WORK_ID.test(id)))throw fail('invalid_work_id',400);
+ if(titles.some(title=>title.length>200||CONTROL.test(title)||!dramaKey(title)))throw fail('invalid_title',400);
+ if(givenScripts.some(id=>!SCRIPT_ID.test(id)))throw fail('invalid_script_id',400);
+ const why=text(note).trim()||null;
+ if(why!==null&&(why.length>200||CONTROL.test(why)))throw fail('invalid_note',400);
+ const hold={shells:unique(holdShells),names:[...new Map(titles.map(title=>[dramaKey(title),title])).values()].sort(),works:unique(holdWorks)};
+ const give={shells:unique(givenShells),scripts:[...new Set(givenScripts.map(id=>Number(SCRIPT_ID.exec(id)[1])))].sort((a,b)=>a-b)};
+ if(give.shells.some(id=>hold.shells.includes(id)))throw fail('give_conflict',400);
  return transaction(ctx.state,()=>{
-  const same=ctx.state.prepare('SELECT id FROM exam_dramas WHERE shell_id IS ? AND drama_key IS ? AND work_id IS ?').get(shell,key,work);
+  if(give.scripts.some(id=>!ctx.state.prepare('SELECT 1 FROM scripts WHERE id=?').get(id)))throw fail('give_script_not_found',400);
+  const [holdJson,giveJson]=[JSON.stringify(hold),JSON.stringify(give)];
+  const same=ctx.state.prepare('SELECT id FROM exam_dramas WHERE category=? AND hide=? AND hold_json=? AND give_json=?').get(category,hide,holdJson,giveJson);
   if(same)return {entry:listExams(ctx.state).find(row=>row.id===same.id),created:false};
   if(ctx.state.prepare('SELECT count(*) total FROM exam_dramas').get().total>=EXAM_MAX)throw fail('exam_list_full',409);
-  const {id}=ctx.state.prepare('INSERT INTO exam_dramas(shell_id,drama_key,work_id,title,note,added_by,added_at) VALUES(?,?,?,?,?,?,?) RETURNING id')
-   .get(shell,key,work,name,why,ctx.me.id,ctx.now);
+  const {id}=ctx.state.prepare('INSERT INTO exam_dramas(category,hide,title,hold_json,give_json,note,added_by,added_at) VALUES(?,?,?,?,?,?,?,?) RETURNING id')
+   .get(category,hide,titles[0]??null,holdJson,giveJson,why,ctx.me.id,ctx.now);
   const entry=listExams(ctx.state).find(row=>row.id===id);
   recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'exam',subject:String(id),after:entry});
   return {entry,created:true};
+ });
+}
+
+/**
+ * Mark a 学习 entry handed in: Muse reads its family again. Only the owner and full administrators may; the change is logged.
+ * @param {{state:import('node:sqlite').DatabaseSync,scope:object,me:{id:string},now:number}} ctx Request context.
+ * @param {{id:number}} input Entry id.
+ * @returns {{state:'opened'|'already'|'missing'}} Whether this call opened it.
+ * @throws {Error} 403 `administrator_required`; 409 `exam_never_opens` for a 考题.
+ */
+export function openExam(ctx,{id}){
+ if(!manages(ctx.scope))throw fail('administrator_required',403);
+ if(!Number.isSafeInteger(id)||id<1)return {state:'missing'};
+ return transaction(ctx.state,()=>{
+  const entry=listExams(ctx.state).find(row=>row.id===id);
+  if(!entry)return {state:'missing'};
+  if(entry.category==='exam')throw fail('exam_never_opens',409);
+  if(entry.openedAt!==null)return {state:'already'};
+  ctx.state.prepare('UPDATE exam_dramas SET opened_by=?,opened_at=? WHERE id=?').run(ctx.me.id,ctx.now,id);
+  recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'exam',subject:String(id),before:entry,after:listExams(ctx.state).find(row=>row.id===id)});
+  return {state:'opened'};
  });
 }
 
@@ -104,78 +179,136 @@ function marksOf(row){
  const official=row.kind==='shell'||row.kind==='jubian',made=row.parent_id!==null||MADE_FROM_KINDS.includes(row.kind);
  const shell=row.script_key.startsWith('shell:')?row.script_key.slice(6):typeof origin.shellId==='string'?origin.shellId:null;
  const names=[row.drama_key,dramaKey(row.title),...official?[dramaKey(origin.originalTitle),dramaKey(origin.onlineTitle)]:[]].filter(Boolean);
- const works=made?[]:[row.work_id,row.drama_work_id].filter(Boolean);
- return {shell,names,works};
+ return {shell,names:[...new Set(names)],works:made?[]:[row.work_id,row.drama_work_id].filter(Boolean)};
+}
+
+// 剧目 and 上线剧名 of one drama in the spend table (the export database's copy of the gateway's), each leading to the other.
+function spendNames(records){
+ const other=new Map();
+ if(!records?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='drama_spend'").get())return other;
+ for(const row of records.prepare('SELECT drama_title,online_title FROM drama_spend').all()){
+  const [drama,online]=[dramaKey(row.drama_title),dramaKey(row.online_title)];
+  if(!drama||!online||drama===online)continue;
+  other.set(drama,[...other.get(drama)??[],online]);other.set(online,[...other.get(online)??[],drama]);
+ }
+ return other;
 }
 
 /**
- * What the list holds now: the library scripts held, and every 剧壳 id and name the gateway holds.
+ * Every entry with its family as the library stands now.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
- * @returns {{scripts:Set<number>,shells:Set<string>,names:Set<string>}|null} Held script ids, 剧壳 ids and drama keys; null
- *  when the list is empty.
+ * @param {{records?:import('node:sqlite').DatabaseSync|null}} [sources] The export database, for the spend table's 剧目 and 上线剧名.
+ * @returns {Array<{entry:ReturnType<typeof listExams>[number],note:string,scripts:Set<number>,shells:Set<string>,names:Set<string>,
+ *  open:null|{by:string,at:number}|{by:'hand-in',script:number,version:number}}>} Per entry: the scripts it holds, the 剧壳 ids and
+ *  drama keys the gateway holds for it, and why a 学习 entry is open: the administrator who marked it, or the final script that
+ *  opened it and its version, the one to grade (a final script takes no more versions until a person withdraws its 定稿).
  */
-export function examHolds(db){
+export function examFamilies(db,{records=null}={}){
  const entries=listExams(db);
- if(!entries.length)return null;
- const shells=new Set(entries.map(entry=>entry.shellId).filter(Boolean));
- const names=new Set(entries.map(entry=>entry.dramaKey).filter(Boolean));
- const works=new Set(entries.map(entry=>entry.workId).filter(Boolean));
- const rows=db.prepare('SELECT s.id,s.script_key,s.title,s.kind,s.work_id,s.drama_key,s.origin_json,s.parent_id,o.drama_work_id FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id').all()
-  .map(row=>({...row,marks:marksOf(row)}));
- const hits=({marks})=>(marks.shell!==null&&shells.has(marks.shell))||marks.names.some(name=>names.has(name))||marks.works.some(work=>works.has(work));
- // Whatever matches brings its own marks, until nothing new matches: the 剧壳 id finds the official script, its 上线剧名
- // a transcription, and that transcription's 红果 id one filed under yet another name.
- const held=new Set();
- for(let found=rows.filter(hits);found.length;found=rows.filter(row=>!held.has(row.id)&&hits(row))){
-  for(const {id,marks} of found){
-   held.add(id);
-   if(marks.shell!==null)shells.add(marks.shell);
-   for(const name of marks.names)names.add(name);
-   for(const work of marks.works)works.add(work);
+ if(!entries.length)return [];
+ const rows=db.prepare(`SELECT s.id,s.script_key,s.title,s.kind,s.status,s.current_version,s.work_id,s.drama_key,s.origin_json,s.parent_id,o.drama_work_id
+  FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id`).all().map(row=>({...row,marks:marksOf(row)}));
+ const byId=new Map(rows.map(row=>[row.id,row])),index={shell:new Map(),name:new Map(),work:new Map()},children=new Map();
+ const file=(map,key,id)=>map.set(key,[...map.get(key)??[],id]);
+ for(const row of rows){
+  if(row.marks.shell!==null)file(index.shell,row.marks.shell,row.id);
+  for(const name of row.marks.names)file(index.name,name,row.id);
+  for(const work of row.marks.works)file(index.work,work,row.id);
+  if(row.parent_id!==null)file(children,row.parent_id,row.id);
+ }
+ const other=spendNames(records);
+ const handedIn=new Map(db.prepare("SELECT script_id id,max(submitted_at) at FROM script_versions WHERE source='muse' GROUP BY script_id").all().map(row=>[row.id,row.at]));
+ return entries.map(entry=>{
+  const given=new Set(rows.filter(row=>entry.give.scripts.includes(row.id)||(row.marks.shell!==null&&entry.give.shells.includes(row.marks.shell))).map(row=>row.id));
+  const scripts=new Set(),shells=new Set(),names=new Set(),queue=[];
+  const hold=id=>{
+   if(scripts.has(id)||given.has(id))return;
+   scripts.add(id);
+   const row=byId.get(id);
+   if(row.marks.shell!==null)queue.push(['shell',row.marks.shell]);
+   for(const name of row.marks.names)queue.push(['name',name]);
+   for(const work of row.marks.works)queue.push(['work',work]);
+   // What was made from it, and the other scripts made from what it was made from.
+   for(const child of children.get(id)??[])queue.push(['script',child]);
+   if(row.parent_id!==null)for(const sibling of children.get(row.parent_id)??[])queue.push(['script',sibling]);
+  };
+  for(const shell of entry.hold.shells)queue.push(['shell',shell]);
+  for(const name of entry.hold.names)queue.push(['name',dramaKey(name)]);
+  for(const work of entry.hold.works)queue.push(['work',work]);
+  const seen=new Set();
+  while(queue.length){
+   const [kind,value]=queue.pop();
+   if(kind==='script'){hold(value);continue;}
+   if(seen.has(kind+'\n'+value))continue;
+   seen.add(kind+'\n'+value);
+   if(kind==='shell')shells.add(value);
+   if(kind==='name'){names.add(value);for(const name of other.get(value)??[])queue.push(['name',name]);}
+   for(const id of index[kind].get(value)??[])hold(id);
   }
- }
- // Every script made from a held one, through any number of versions in between.
- const children=new Map();
- for(const row of rows)if(row.parent_id!==null)children.set(row.parent_id,[...children.get(row.parent_id)??[],row.id]);
- for(const queue=[...held];queue.length;)for(const child of children.get(queue.pop())??[])if(!held.has(child)){held.add(child);queue.push(child);}
- const byId=new Map(rows.map(row=>[row.id,row]));
- for(const id of held){
-  const {marks}=byId.get(id);
-  if(marks.shell!==null)shells.add(marks.shell);
-  for(const name of marks.names)names.add(name);
- }
- return {scripts:held,shells,names};
+  // The gateway never holds a given script's 剧壳 id or names.
+  for(const id of given){const {marks}=byId.get(id);if(marks.shell!==null)shells.delete(marks.shell);for(const name of marks.names)names.delete(name);}
+  let open=null;
+  if(entry.category==='learn'&&entry.openedAt!==null)open={by:entry.openedBy,at:entry.openedAt};
+  else if(entry.category==='learn'){
+   const madeFromGiven=[...given].flatMap(id=>children.get(id)??[]);
+   const done=[...scripts,...madeFromGiven].find(id=>byId.get(id).status==='final'&&(handedIn.get(id)??-Infinity)>entry.addedAt);
+   if(done!==undefined)open={by:'hand-in',script:done,version:byId.get(done).current_version};
+  }
+  return {entry,note:examNote(entry.category,entry.hide),scripts,shells,names,open};
+ });
 }
 
 /**
- * Whether Muse, asking as this account, is kept from a script: always false for a grader.
- * @param {{state:import('node:sqlite').DatabaseSync,me:{id:string},config:{examGraders?:ReadonlyArray<string>}}} ctx Request context.
- * @returns {(id:number)=>boolean} Held by script id, computed once for the request.
+ * What the list holds now: per library script and per 剧壳 mark, the sentence Muse is told. An open 学习 entry holds nothing.
+ * @param {import('node:sqlite').DatabaseSync} db Console state database.
+ * @param {{records?:import('node:sqlite').DatabaseSync|null}} [sources] The export database (see `examFamilies`).
+ * @returns {{scripts:Map<number,string>,groups:Map<string,{shells:Set<string>,names:Set<string>}>}|null} Held script ids, and the
+ *  gateway's 剧壳 ids and drama keys by sentence; null when nothing is held.
+ */
+export function examHolds(db,sources){
+ const scripts=new Map(),groups=new Map();
+ for(const family of examFamilies(db,sources)){
+  if(family.open!==null)continue;
+  for(const id of family.scripts)if(!scripts.has(id))scripts.set(id,family.note);
+  const group=groups.get(family.note)??{shells:new Set(),names:new Set()};
+  for(const shell of family.shells)group.shells.add(shell);
+  for(const name of family.names)group.names.add(name);
+  groups.set(family.note,group);
+ }
+ return groups.size?{scripts,groups}:null;
+}
+
+/**
+ * The sentence Muse is told for a held script, or null; computed once for the request. Every account is kept alike.
+ * @param {{state:import('node:sqlite').DatabaseSync,records?:()=>import('node:sqlite').DatabaseSync}} ctx Request context.
+ * @returns {(id:number)=>string|null} Sentence by script id.
  */
 export function heldFor(ctx){
- if(ctx.config.examGraders?.includes(ctx.me.id))return ()=>false;
- const holds=examHolds(ctx.state);
- return id=>holds!==null&&holds.scripts.has(id);
+ const holds=listExams(ctx.state).length?examHolds(ctx.state,{records:ctx.records?.()??null}):null;
+ return id=>holds?.scripts.get(id)??null;
 }
 
 /**
  * The document the gateway's 剧壳 connector reads (`parseExamList` in services/muse-accounts/exam-list.mjs).
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
- * @param {{graders:ReadonlyArray<string>,now:number}} input Grader accounts and the time.
- * @returns {{version:1,generated_at:number,graders:string[],shells:string[],names:string[]}} Document.
+ * @param {{records?:import('node:sqlite').DatabaseSync|null,now:number}} input The export database (see `examFamilies`) and the time.
+ * @returns {{version:1,generated_at:number,holds:Array<{note:string,shells:string[],names:string[]}>}} Document.
  */
-export function examDocument(db,{graders,now}){
- const holds=examHolds(db);
- return {version:1,generated_at:now,graders:[...graders].sort(),shells:[...holds?.shells??[]].filter(id=>SHELL_ID.test(id)).sort(),names:[...holds?.names??[]].sort()};
+export function examDocument(db,{records=null,now}){
+ const holds=examHolds(db,{records});
+ return {version:1,generated_at:now,holds:[...holds?.groups??[]].map(([note,group])=>({note,shells:[...group.shells].filter(id=>SHELL_ID.test(id)).sort(),names:[...group.names].sort()}))
+  .filter(group=>group.shells.length||group.names.length).sort((a,b)=>a.note.localeCompare(b.note))};
 }
 
 /**
  * Write the gateway's copy of the list now.
- * @param {{config:{examFile:string|null,examGraders?:ReadonlyArray<string>},state:import('node:sqlite').DatabaseSync,now:number}} deps Configuration, state and time.
+ * @param {{config:{examFile:string|null},state:import('node:sqlite').DatabaseSync,records?:()=>import('node:sqlite').DatabaseSync,now:number}} deps
+ *  Configuration, state, the export database when there is one, and the time.
  * @returns {boolean} False when no exam file is configured.
  */
-export function writeExamFile({config,state,now}){
+export function writeExamFile({config,state,records,now}){
  if(!config.examFile)return false;
- writeAtomic(config.examFile,JSON.stringify(examDocument(state,{graders:config.examGraders??[],now})));
+ const copy=listExams(state).length?records?.()??null:null;
+ writeAtomic(config.examFile,JSON.stringify(examDocument(state,{records:copy,now})));
  return true;
 }

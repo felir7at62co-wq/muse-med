@@ -49,7 +49,7 @@ import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {feedbackPeople,withPeople} from './feedback-people.mjs';
 import {buildGraph} from './graph.mjs';
 import {knowledgeSchema} from './knowledge.mjs';
-import {examsSchema,addExam,removeExam,writeExamFile} from './exams.mjs';
+import {examsSchema,addExam,openExam,removeExam,writeExamFile} from './exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {graphInput} from './graph-data.mjs';
 import {graphBody} from './pages/graph.mjs';
@@ -1216,27 +1216,36 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'feedback',subject:id,after:{status:value.status??null,replied:!!value.reply}});
    redirect(res,base+'/feedback?id='+encodeURIComponent(id));return;
   }
-  // 对照考试名单 (exams.mjs): add an entry (`shell`, `title`, `work`, `note`) or take one off (`id`); the gateway's copy is
-  // written at once, and again on the viewers file's schedule when that write fails.
-  if(path==='/exams'||path==='/exams/remove'){
+  // 对照考试名单 (exams.mjs): add an entry, mark a 学习 entry handed in, or take one off (`id`); the gateway's copy is written
+  // at once, and again on the viewers file's schedule when that write fails.
+  if(path==='/exams'||path==='/exams/open'||path==='/exams/remove'){
    let title,text;
    try{
     if(path==='/exams'){
-     const {entry,created}=addExam(ctx,{shellId:form.get('shell')??'',title:form.get('title')??'',workId:form.get('work')??'',note:form.get('note')??''});
+     const field=name=>form.get(name)??'';
+     const {entry,created}=addExam(ctx,{category:field('category'),hide:field('hide'),shells:field('shell'),names:field('title'),works:field('work'),
+      giveShells:field('give_shell'),giveScripts:field('give_script'),note:field('note')});
      title=created?'已加入对照考试名单':'名单里已经有这一条';
-     text=[entry.title&&'《'+entry.title+'》',entry.shellId&&'剧壳 '+entry.shellId,entry.workId].filter(Boolean).join('，')+'：Muse 现在读不到这部剧的剧本，网页上照常能看。';
+     text=[entry.title&&'《'+entry.title+'》',...entry.hold.shells.map(id=>'剧壳 '+id),...entry.hold.works].filter(Boolean).join('，')
+      +(entry.category==='exam'?'：这是考题，一直不开放。':'：交卷后开放。')+'Muse 现在读不到这一族的剧本，网页上照常能看。';
+    }else if(path==='/exams/open'){
+     const {state:opened}=openExam(ctx,{id:Number(form.get('id'))});
+     title={opened:'已交卷，开放了',already:'这一条已经开放了',missing:'名单里没有这一条'}[opened];
+     text=opened==='opened'?'Muse 又能读这一族的剧本了。':'';
     }else{
      const {removed}=removeExam(ctx,{id:Number(form.get('id'))});
      title=removed?'已从对照考试名单拿掉':'名单里没有这一条';
-     text=removed?'Muse 又能读这部剧的剧本了。':'';
+     text=removed?'Muse 又能读这一族的剧本了。':'';
     }
    }catch(error){
-    const refusals={exam_marks_required:'剧壳编号、剧名、红果或上线编号至少填一个。',invalid_shell_id:'剧壳编号只能是字母、数字、下划线和短横线。',invalid_work_id:'红果或上线编号写成 hongguo:7301928 这样。',
-     invalid_title:'剧名最多 200 个字，要有字母或汉字。',invalid_note:'备注最多 200 个字。',exam_list_full:'名单最多 500 条，先拿掉考完的。'};
+    const refusals={invalid_category:'选一个类别：学习或考题。',invalid_hide:'选藏什么：只藏剧本，或剧本和成片。',exam_marks_required:'剧壳编号、剧名、红果或上线编号至少填一个。',
+     too_many_marks:'每一栏最多 20 个。',invalid_shell_id:'剧壳编号只能是字母、数字、下划线和短横线。',invalid_work_id:'红果或上线编号写成 hongguo:7301928 这样。',
+     invalid_title:'剧名每个最多 200 个字，要有字母或汉字。',invalid_script_id:'给出的剧本写剧本编号，比如 87 或 剧本87。',give_script_not_found:'给出的剧本编号在剧本库里没有。',
+     give_conflict:'同一个剧壳编号不能既藏又给。',invalid_note:'备注最多 200 个字。',exam_list_full:'名单最多 500 条，先拿掉考完的。',exam_never_opens:'考题一直不开放；确实不考了就拿掉这一条。'};
     if(!Object.hasOwn(refusals,error?.message))throw error;
     send(res,error.status,messagePage({title:'名单没有改',text:refusals[error.message],href:base+'/scripts',label:'回剧本库'}));return;
    }
-   try{writeExamFile({config,state,now:ctx.now});}
+   try{writeExamFile({config,state,records,now:ctx.now});}
    catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));text+=' 剧壳那边的名单没写成，10 分钟内会再写一次。';}
    send(res,200,messagePage({title,text,href:base+'/scripts',label:'回剧本库'}));return;
   }
@@ -1537,7 +1546,9 @@ async function main(){
  const prices=loadPrices(config.pricesFile);
  const state=openState(config.stateDb,{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:config.organizationFile});
- const viewers=()=>{try{writeViewers({config,org,state,now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}};
+ let db=null;
+ const records=()=>db??=openRecords(config.exportDb);
+ const viewers=()=>{try{writeViewers({config,org,state,records,now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}};
  // A stopped account's claims and task rows go back to the pool. Every snapshot is checked (the first one a deployment
  // sees may already carry hundreds of stopped accounts), and a timer repeats it so the work does not wait for an
  // administrator to open 账号: the organization copy on disk is enough. Failures never stop the refresh or the timer.
@@ -1558,8 +1569,6 @@ async function main(){
   reconcile();
   viewers();
  }});
- let db=null;
- const records=()=>db??=openRecords(config.exportDb);
  const sources={
   ...{feedback:createFeedbackSource({origin:config.gatewayOrigin,cookieName:config.cookieName})},
   // The station's socket when configured; the site's /data with the viewer's cookie otherwise (rollback).

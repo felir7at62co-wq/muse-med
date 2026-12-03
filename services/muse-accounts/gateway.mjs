@@ -712,7 +712,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const examList=watchedJson(process.env.MUSE_EXAM_FILE,parseExamList);
  console.error(process.env.MUSE_EXAM_FILE?'[muse-connectors] exam list from '+process.env.MUSE_EXAM_FILE:'[muse-connectors] no exam list (MUSE_EXAM_FILE unset): no 剧壳 drama is held');
  const connectors=createConnectors({store:connectorStore,upstreams:createConnectorUpstreams({bases:connectorBases,timeoutMs:connectorOptions.timeoutMs}),
-  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,creates:shellCreates,jubian,exams:account=>examFor(examList(),account),readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
+  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,creates:shellCreates,jubian,exams:()=>examFor(examList()),readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
  // A host that gains a valid certificate is used over https from the next start; the probe carries no token.
  if(jubianSync){jubianSync.start();console.error('[jubian-sync] on'+(connectorOptions.jubianImportRoot?'; manuscripts to '+connectorOptions.jubianImportRoot:'; manuscripts not imported'));}
  // 剧变 clips of the video projects follow the 剧变 copy (state, charge, clips started on the 剧变 website); no 剧变 call of their own.

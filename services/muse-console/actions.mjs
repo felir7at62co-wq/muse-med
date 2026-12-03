@@ -498,7 +498,7 @@ function peopleNow(ctx){
  */
 function afterPeopleChange(ctx){
  const deps={config:ctx.config,org:ctx.org,state:ctx.state,now:ctx.now};
- try{writeViewers(deps);}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}
+ try{writeViewers({...deps,records:ctx.records});}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}
  try{quotaTick({...deps,records:ctx.records(),enforced:ctx.config.quotaEnforced});}catch(error){console.error(JSON.stringify({level:'error',code:'quota_tick_failed',reason:String(error?.message??'').slice(0,60)}));}
 }
 

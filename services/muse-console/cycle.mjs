@@ -41,12 +41,13 @@ export const groupPeople=({org,state,owner})=>new Map([...currentPeople({org,sta
 /**
  * Write the viewers file now, after the money-tree and exam files; a failed money-tree or exam write is logged and does
  * not stop the others. The exam file follows the library too: a script added since names more of a held drama.
- * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,now:number}} deps Configuration, stores and time.
+ * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,records?:()=>import('node:sqlite').DatabaseSync,now:number}} deps
+ *  Configuration, stores and time; `records` (the export database) gives the exam file the spend table's 剧目 and 上线剧名.
  * @returns {boolean} False when no viewers file is configured.
  */
-export function writeViewers({config,org,state,now}){
+export function writeViewers({config,org,state,records,now}){
  try{writeMoneyTree({config,org,state,now});}catch(error){console.error(JSON.stringify({level:'error',code:'money_tree_write_failed',reason:String(error?.message??'').slice(0,60)}));}
- try{writeExamFile({config,state,now});}catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));}
+ try{writeExamFile({config,state,records,now});}catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));}
  if(!config.viewersFile)return false;
  writeAtomic(config.viewersFile,JSON.stringify(viewersDocument({roles:config.roles,leads:currentLeads({org,state}),now,org:org.current()})));
  return true;

@@ -89,21 +89,6 @@ function graphExtras(env){
  return [...new Set(named)];
 }
 
-/**
- * The accounts whose Muse may read the scripts of the 对照考试名单 (exams.mjs), named in MUSE_CONSOLE_EXAM_GRADERS
- * (comma-separated); none by default. The owner is refused: the cloud production Bots run under the owner's account
- * (who.mjs), so naming it would open every exam to the Bots taking it.
- * @param {Record<string,string|undefined>} env Process environment.
- * @param {string} owner The owner's account.
- * @returns {ReadonlyArray<string>} Grader accounts.
- */
-function examGraders(env,owner){
- const named=String(env.MUSE_CONSOLE_EXAM_GRADERS??'').split(',').map(item=>item.trim()).filter(Boolean);
- for(const item of named)if(!ACCOUNT.test(item))fail('MUSE_CONSOLE_EXAM_GRADERS takes account ids');
- if(named.includes(owner))fail('MUSE_CONSOLE_EXAM_GRADERS must not name the owner: the cloud production Bots run under that account');
- return Object.freeze([...new Set(named)]);
-}
-
 function flag(env,name){
  const value=(env[name]??'false').trim();
  if(value!=='true'&&value!=='false')fail(name+' must be true or false');
@@ -156,7 +141,6 @@ export function loadConfig(env=process.env){
  if(!/^[A-Za-z0-9_.-]{1,64}$/.test(cookieName))fail('MUSE_CONSOLE_COOKIE_NAME is invalid');
  const loginPath=(env.MUSE_CONSOLE_LOGIN_PATH??'/account').trim();
  if(!/^\/[A-Za-z0-9/_-]{0,80}$/.test(loginPath))fail('MUSE_CONSOLE_LOGIN_PATH must be a site path');
- const roleFile=roles(absolutePath(env,'MUSE_CONSOLE_ROLES_FILE'));
  return Object.freeze({
   port:port(env,'MUSE_CONSOLE_PORT'),
   basePath,
@@ -169,14 +153,13 @@ export function loadConfig(env=process.env){
   publicOrigin:publicOrigin(env,'MUSE_CONSOLE_PUBLIC_ORIGIN'),
   stateDb:absolutePath(env,'MUSE_CONSOLE_STATE_DB'),
   feishuScheduleFile:optionalPath(env,'MUSE_CONSOLE_FEISHU_SCHEDULE_CONFIG'),
-  roles:roleFile,
+  roles:roles(absolutePath(env,'MUSE_CONSOLE_ROLES_FILE')),
   organizationFile:absolutePath(env,'MUSE_CONSOLE_ORGANIZATION_FILE'),
   stopListFile:optionalPath(env,'MUSE_CONSOLE_STOP_LIST_FILE'),
   viewersFile:optionalPath(env,'MUSE_CONSOLE_VIEWERS_FILE'),
   moneyTreeFile:optionalPath(env,'MUSE_CONSOLE_MONEY_TREE_FILE'),
-  // The 对照考试名单 the gateway's 剧壳 connector reads (exams.mjs), and who may still read held scripts through Muse.
+  // The 对照考试名单 the gateway's 剧壳 connector reads (exams.mjs).
   examFile:optionalPath(env,'MUSE_CONSOLE_EXAM_FILE'),
-  examGraders:examGraders(env,roleFile.owner),
   graphExtras:graphExtras(env),
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
