@@ -213,6 +213,38 @@ export function deleteTask(db,{id,actor,now}){
  });
 }
 
+/**
+ * Take an account off every live row, when the account stops using the console: 编辑 and 资产师 are cleared and 生成
+ * drops the account. The group, stage, title and dates are left as they are, and every row stays (nothing is marked
+ * deleted). Each row's cleared fields are one `set` batch written as the system with the reason, so the change is in
+ * the log but cannot be undone by hand; the row's version goes up as after any save.
+ * @param {import('node:sqlite').DatabaseSync} db State database.
+ * @param {{account:string,now:number,actor:string}} input The account, when, and who acts (`'system'`).
+ * @returns {{task:number,fields:string[],removed:{editor?:string,gens?:string[],asset?:string},batch:number}[]} Rows
+ * that changed; empty when the account was on none.
+ */
+export function unassignTasksOf(db,{account,now,actor}){
+ return transaction(db,()=>{
+  const changed=[];
+  for(const task of allTasks(db)){
+   const gens=task.gens.includes(account)?task.gens.filter(id=>id!==account):null,fields=[],removed={};
+   if(task.editor===account){fields.push('editor');removed.editor=task.editor;}
+   if(gens){fields.push('gens');removed.gens=[...task.gens];}
+   if(task.asset===account){fields.push('asset');removed.asset=task.asset;}
+   if(!fields.length)continue;
+   const batch=nextBatch(db);
+   for(const field of fields){
+    const after=field==='gens'?gens:null;
+    writeLog(db,{batch,at:now,actor,via:'system',task:task.id,kind:'set',field,before:valueOf(task,field),after,note:'账号停用，退回组里'});
+    setColumn(db,task.id,field,after,false);
+   }
+   db.prepare('UPDATE tasks SET version=version+1 WHERE id=?').run(task.id);
+   changed.push({task:task.id,fields,removed,batch});
+  }
+  return changed;
+ });
+}
+
 const liveTag=(db,id)=>db.prepare('SELECT * FROM task_tags WHERE id=?').get(id)??null;
 function tagNameFree(db,set,name,except=null){
  const key=tagKey(name);

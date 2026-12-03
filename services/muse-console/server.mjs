@@ -23,6 +23,7 @@ import {answerApi} from './api.mjs';
 import {recordsCsv,jobsCsv} from './answers.mjs';
 import {openState,formSecret,recordChange,transaction} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
+import {reconcileDisabledMembers} from './deactivate.mjs';
 import {scopeOf,manages,canSee,setLeadDepartment,sharesDepartment} from './access.mjs';
 import {formToken,readForm,MAX_FORM_BYTES,MAX_EDIT_FORM_BYTES,MAX_FEEDBACK_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
@@ -1384,7 +1385,15 @@ async function main(){
  const state=openState(config.stateDb,{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:config.organizationFile});
  const viewers=()=>{try{writeViewers({config,org,state,now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}};
- const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName,publicOrigin:config.publicOrigin,onOrganization:(answer,at)=>{org.update(answer,at);viewers();}});
+ const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName,publicOrigin:config.publicOrigin,onOrganization:(answer,at)=>{
+  org.update(answer,at);
+  // A stopped account's claims and task rows go back to the pool; the organization refresh must survive a failure here.
+  try{
+   const {claims,tasks,leads}=reconcileDisabledMembers({state,org,now:Date.now()});
+   console.error(JSON.stringify({level:'info',code:'disabled_members_reconciled',claims:claims.length,tasks:tasks.length,leads:leads.length}));
+  }catch(error){console.error(JSON.stringify({level:'error',code:'disabled_members_reconcile_failed',reason:String(error?.message??'').slice(0,60)}));}
+  viewers();
+ }});
  let db=null;
  const records=()=>db??=openRecords(config.exportDb);
  const sources={
