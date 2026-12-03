@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""Change cloud Muse's Bot team (instructions, new Bots, skills, schedules) through Muse's own API, as its owner.
+
+Runs as root on the cloud server. It calls DS Bot's `POST /api/bot` on the tailnet address the way the earlier team
+changes did (`/root/remix-create3.py`, `/root/muse-schedule-edit.py`): the latest launch token in the muse-cloud journal
+is exchanged for the session cookie, and neither is printed. No restart is needed, and nothing changes without `apply`.
+
+  team_sprint.py plan    <payload.json>            show every change and write the full texts beside the payload
+  team_sprint.py apply   <payload.json>            save what it replaces, then change it
+  team_sprint.py restore <before-*.json> [--apply] put back what an apply replaced; new Bots are deleted
+
+A payload names Bots and schedules by their current name or title. Every text edit is an exact replacement whose old
+text must occur once in the live text; otherwise the run stops before anything changes. `apply` holds the cloud deploy
+lock so it never runs during a release switch, and refuses while a switched release still waits for its check.
+"""
+import datetime
+import fcntl
+import glob
+import http.client
+import json
+import os
+import pwd
+import re
+import subprocess
+import sys
+import time
+
+HOST, PORT = "100.123.97.104", 19490
+LOCK = "/run/lock/muse-cloud-deploy.lock"
+OPS = "/opt/muse/cloud/operations"
+TZ = datetime.timezone(datetime.timedelta(hours=8))
+JAR = None
+
+
+def token():
+    stamp = subprocess.run(["systemctl", "show", "muse-cloud", "-p", "ActiveEnterTimestamp", "--value"],
+                           capture_output=True, text=True).stdout.strip()
+    since = re.sub(r"^\w{3} ", "", stamp).rsplit(" ", 1)[0]
+    log = subprocess.run(["journalctl", "-u", "muse-cloud", "--since", since, "--no-pager", "-o", "cat"],
+                         capture_output=True, text=True).stdout
+    found = re.findall(r"http://100\.123\.97\.104:19490/\?token=[^\s]+", log)
+    if not found:
+        sys.exit("no launch token in the journal since the last restart")
+    return found[-1].split("token=", 1)[1]
+
+
+def call(endpoint, payload):
+    global JAR
+    if JAR is None:
+        conn = http.client.HTTPConnection(HOST, PORT, timeout=30)
+        conn.request("GET", "/?token=" + token())
+        r = conn.getresponse()
+        r.read()
+        jar = [h.split(";", 1)[0] for k, h in r.getheaders() if k.lower() == "set-cookie"]
+        if not jar:
+            sys.exit(f"token exchange gave no cookie (HTTP {r.status})")
+        JAR = "; ".join(jar)
+    conn = http.client.HTTPConnection(HOST, PORT, timeout=180)
+    conn.request("POST", "/api/bot", body=json.dumps({"endpoint": endpoint, "payload": payload}),
+                 headers={"Host": f"{HOST}:{PORT}", "Content-Type": "application/json", "Cookie": JAR})
+    r = conn.getresponse()
+    text = r.read().decode("utf-8", "replace")
+    try:
+        data = json.loads(text)
+    except ValueError:
+        sys.exit(f"{endpoint}: HTTP {r.status}, not JSON")
+    if not data.get("ok"):
+        err = data.get("error", {})
+        raise RuntimeError(f"{endpoint}: {err.get('code')}: {err.get('message')}")
+    return data["value"]
+
+
+def replace_once(text, pairs, where):
+    for old, new in pairs:
+        n = text.count(old)
+        if n != 1:
+            raise SystemExit(f"STOP: {where}: the text to replace occurs {n} times, expected once: {old[:60]!r}")
+        text = text.replace(old, new)
+    return text
+
+
+def live():
+    st = call("state", {})
+    sch = call("schedules", {})
+    return st, sch, {b["name"]: b for b in st["bots"]}
+
+
+def build(payload, st, sch, bots):
+    """Returns the full list of steps with old and new values; changes nothing."""
+    steps = []
+    edited = {}
+    for e in payload.get("bot_edits", []):
+        b = bots.get(e["bot"]) or sys.exit(f"STOP: no Bot named {e['bot']}")
+        new = replace_once(b.get("instructions") or "", e.get("replace", []), e["bot"])
+        if e.get("append"):
+            new = new.rstrip() + "\n\n" + e["append"].strip()
+        edited[e["bot"]] = new
+        steps.append({"op": "update-bot", "bot": e["bot"], "id": b["id"], "old": b.get("instructions") or "", "new": new})
+    for nb in payload.get("new_bots", []):
+        if nb["name"] in bots:
+            raise SystemExit(f"STOP: a Bot named {nb['name']} already exists")
+        src = bots.get(nb["copy_from"]) or sys.exit(f"STOP: no Bot named {nb['copy_from']}")
+        base = edited.get(nb["copy_from"], src.get("instructions") or "")
+        body = {
+            "name": nb["name"],
+            "role": nb.get("role", src.get("role")),
+            "color": nb.get("color", src.get("color")),
+            "instructions": replace_once(base, nb.get("replace", []), nb["name"]),
+            "brief": nb["brief"],
+            "model": nb.get("model", src.get("model")),
+            "workDir": nb["workDir"],
+            "section": nb.get("section", "改编"),
+        }
+        if nb.get("effort"):
+            body["effort"] = nb["effort"]
+        steps.append({"op": "create-bot", "body": body, "capabilities": nb.get("capabilities", [])})
+    have = {c.get("name") for c in _caps(st)}
+    for s in payload.get("skills", []):
+        steps.append({"op": "capability-save", "name": s["name"], "exists": s["name"] in have,
+                      "body": {"name": s["name"], "kind": "skill", "description": s["description"], "content": s["content"]}})
+    for a in payload.get("attach", []):
+        b = bots.get(a["bot"])
+        if b is None and a["bot"] not in [nb["name"] for nb in payload.get("new_bots", [])]:
+            raise SystemExit(f"STOP: no Bot named {a['bot']}")
+        if b is not None and a["capability"] in (b.get("capabilities") or []):
+            continue
+        steps.append({"op": "bot-capability", "bot": a["bot"], "name": a["capability"]})
+    for s in payload.get("schedules", []):
+        target = s.get("target_bot")
+        if s["op"] in ("recreate", "delete", "resume", "pause"):
+            matches = [t for t in sch["tasks"] if t["id"].endswith(s["id_tail"]) and t["title"] == s["title"]]
+            if len(matches) != 1:
+                raise SystemExit(f"STOP: schedule {s['title']} ({s['id_tail']}) found {len(matches)} times")
+            old = matches[0]
+            step = {"op": "schedule-" + s["op"], "old": old}
+            if s["op"] == "recreate":
+                prompt = s.get("prompt") or replace_once(old["prompt"], s.get("replace", []), s["title"])
+                step["new"] = {"title": s.get("new_title", old["title"]), "prompt": prompt, "when": s["when"],
+                               "target_bot": target or _owner(bots, old)}
+                step["resume_old_after"] = False
+            steps.append(step)
+        elif s["op"] == "create":
+            if any(t["title"] == s["title"] and t["status"] == "active" for t in sch["tasks"]):
+                raise SystemExit(f"STOP: an active schedule titled {s['title']} already exists")
+            steps.append({"op": "schedule-create", "new": {"title": s["title"], "prompt": s["prompt"], "when": s["when"], "target_bot": target}})
+    return steps
+
+
+def _caps(st):
+    items = st.get("capabilities")
+    items = items.get("items", items) if isinstance(items, dict) else items
+    return list(items.values()) if isinstance(items, dict) else (items or [])
+
+
+def _owner(bots, task):
+    for b in bots.values():
+        if b["id"] == task.get("botId") or b.get("sessionId") == task.get("sessionId"):
+            return b["name"]
+    raise SystemExit(f"STOP: cannot tell whose task {task['title']} is")
+
+
+def describe(steps, out):
+    lines = []
+    for s in steps:
+        op = s["op"]
+        if op == "update-bot":
+            lines.append(f"改设定  {s['bot']}: {len(s['old'])} -> {len(s['new'])} 字")
+        elif op == "create-bot":
+            b = s["body"]
+            lines.append(f"建 Bot  {b['name']}（{b['role']}，{b['model'].split('/')[-1]}，{b.get('effort') or '默认'}，{b['workDir']}）"
+                         f" 设定 {len(b['instructions'])} 字，能力 {s['capabilities'] or '无'}")
+        elif op == "capability-save":
+            lines.append(f"{'改' if s['exists'] else '加'}技能  {s['name']}（{len(s['body']['content'])} 字）")
+        elif op == "bot-capability":
+            lines.append(f"挂技能  {s['bot']} <- {s['name']}")
+        elif op.startswith("schedule-"):
+            old, new = s.get("old"), s.get("new")
+            if op == "schedule-recreate":
+                lines.append(f"换定时  {old['title']}（{old['status']}）-> {new['title']} {json.dumps(new['when'], ensure_ascii=False)}，给 {new['target_bot']}，提示 {len(old['prompt'])} -> {len(new['prompt'])} 字")
+            elif op == "schedule-create":
+                lines.append(f"建定时  {new['title']} {json.dumps(new['when'], ensure_ascii=False)}，给 {new['target_bot']}，提示 {len(new['prompt'])} 字")
+            else:
+                lines.append(f"{op}  {old['title']}（{old['status']}）")
+    print("\n".join(lines))
+    with open(out, "w") as f:
+        json.dump(steps, f, ensure_ascii=False, indent=1)
+    os.chmod(out, 0o600)
+    print("全文:", out)
+
+
+def release_waiting():
+    for d in glob.glob(f"{OPS}/release-main-*"):
+        if os.path.exists(f"{d}/switched.ok") and not os.path.exists(f"{d}/checked.ok") and not os.path.exists(f"{d}/rolled-back.ok"):
+            return d
+    return None
+
+
+def apply(steps, payload_path):
+    waiting = release_waiting()
+    if waiting:
+        raise SystemExit(f"STOP: {waiting} is switched but not checked; a new Bot now would upset its check")
+    lockf = open(LOCK, "a")
+    try:
+        fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit("STOP: another deploy holds the cloud deploy lock")
+    stamp = datetime.datetime.now(TZ).strftime("%Y%m%dT%H%M%S")
+    before = os.path.join(os.path.dirname(os.path.abspath(payload_path)), f"before-{stamp}.json")
+    record = {"payload": os.path.abspath(payload_path), "at": stamp, "steps": steps, "done": []}
+
+    def save():
+        with open(before, "w") as f:
+            json.dump(record, f, ensure_ascii=False, indent=1)
+        os.chmod(before, 0o600)
+
+    save()
+    print("先存下要换掉的原文:", before)
+    st, sch, bots = live()
+    u = pwd.getpwnam("muse-cloud")
+    for s in steps:
+        op = s["op"]
+        if op == "update-bot":
+            call("update-bot", {"id": s["id"], "instructions": s["new"]})
+        elif op == "create-bot":
+            d = s["body"]["workDir"]
+            os.makedirs(d, mode=0o750, exist_ok=True)
+            os.chown(d, u.pw_uid, u.pw_gid)
+            made = call("create-bot", s["body"])
+            s["createdId"] = made.get("id")
+            time.sleep(1.5)
+            for cap in s["capabilities"]:
+                call("bot-capability", {"botId": made["id"], "name": cap, "attached": True})
+        elif op == "capability-save":
+            call("capability-save", s["body"])
+        elif op == "bot-capability":
+            st, sch, bots = live()
+            call("bot-capability", {"botId": bots[s["bot"]]["id"], "name": s["name"], "attached": True})
+        elif op == "schedule-recreate":
+            _create_schedule(s["new"])
+            call("schedule-delete", {"sessionId": s["old"]["sessionId"], "id": s["old"]["id"]})
+        elif op == "schedule-create":
+            _create_schedule(s["new"])
+        elif op in ("schedule-resume", "schedule-pause"):
+            call("schedule-set-active", {"sessionId": s["old"]["sessionId"], "id": s["old"]["id"],
+                                         "active": op == "schedule-resume", "updatedAt": s["old"].get("updatedAt")})
+        elif op == "schedule-delete":
+            call("schedule-delete", {"sessionId": s["old"]["sessionId"], "id": s["old"]["id"]})
+        record["done"].append(op + " " + (s.get("bot") or s.get("name") or (s.get("body") or {}).get("name") or (s.get("new") or s.get("old") or {}).get("title", "")))
+        save()
+        print("done:", record["done"][-1])
+    readback(steps)
+
+
+def _create_schedule(new):
+    st, sch, bots = live()
+    target = bots[new["target_bot"]]["id"]
+    call("schedule-create", {"target": target, "title": new["title"], "prompt": new["prompt"], "when": new["when"]})
+
+
+def readback(steps):
+    st, sch, bots = live()
+    secs = {x["id"]: x.get("name") for x in st.get("sections") or [] if isinstance(x, dict)}
+    for s in steps:
+        if s["op"] == "update-bot":
+            b = bots[s["bot"]]
+            print(f"readback {s['bot']}: instructions_match={(b.get('instructions') or '').strip() == s['new'].strip()}")
+        elif s["op"] == "create-bot":
+            b = bots.get(s["body"]["name"])
+            if b is None:
+                print(f"readback {s['body']['name']}: MISSING")
+                continue
+            print(f"readback {b['name']}: section={secs.get(b.get('sectionId'))} model={b.get('model')} effort={b.get('effort')} "
+                  f"workDir={b.get('workDir')} caps={b.get('capabilities')} instructions_match={(b.get('instructions') or '').strip() == s['body']['instructions'].strip()}")
+    for t in sch["tasks"]:
+        if any(t["title"] == (s.get("new") or {}).get("title") for s in steps):
+            nxt = datetime.datetime.fromisoformat(t["scheduledAt"].replace("Z", "+00:00")).astimezone(TZ).strftime("%m-%d %H:%M") if t.get("scheduledAt") else "-"
+            print(f"readback schedule {t['title']}: {t['status']} next {nxt} id {t['id'][-8:]}")
+
+
+def restore(path, really):
+    rec = json.load(open(path))
+    st, sch, bots = live()
+    for s in reversed(rec["steps"]):
+        op = s["op"]
+        if op == "update-bot":
+            print(("put back" if really else "would put back"), "instructions of", s["bot"])
+            if really:
+                call("update-bot", {"id": s["id"], "instructions": s["old"]})
+        elif op == "create-bot":
+            b = bots.get(s["body"]["name"])
+            if b:
+                print(("delete" if really else "would delete"), "Bot", b["name"], "(its chats are archived, not erased)")
+                if really:
+                    call("delete-bot", {"id": b["id"]})
+        elif op in ("schedule-recreate", "schedule-create"):
+            for t in sch["tasks"]:
+                if t["title"] == s["new"]["title"] and t["status"] != "ended" and t["createdAt"] >= _iso(rec["at"]):
+                    print(("delete" if really else "would delete"), "schedule", t["title"], t["id"][-8:])
+                    if really:
+                        call("schedule-delete", {"sessionId": t["sessionId"], "id": t["id"]})
+            if op == "schedule-recreate":
+                old = s["old"]
+                print(("recreate" if really else "would recreate"), "schedule", old["title"], "as", old["status"])
+                if really:
+                    when = {"kind": "every", "minutes": int(old["everySeconds"] // 60)} if old.get("everySeconds") else None
+                    if when is None:
+                        raise SystemExit(f"recreate {old['title']} by hand from {path}: its timing is {old.get('rrule') or old.get('time')}")
+                    call("schedule-create", {"target": bots[_owner(bots, old)]["id"], "title": old["title"], "prompt": old["prompt"], "when": when})
+                    if old["status"] == "paused":
+                        _, sch2, _ = live()
+                        made = [t for t in sch2["tasks"] if t["title"] == old["title"] and t["status"] == "active"][-1]
+                        call("schedule-set-active", {"sessionId": made["sessionId"], "id": made["id"], "active": False, "updatedAt": made.get("updatedAt")})
+        elif op in ("schedule-resume", "schedule-pause"):
+            print(("set back" if really else "would set back"), s["old"]["title"], "to", s["old"]["status"])
+        elif op == "capability-save":
+            print("skill", s["name"], "stays; detach it from the Bots that use it, or delete it in Settings → Skills")
+        elif op == "bot-capability":
+            b = bots.get(s["bot"])
+            print(("detach" if really else "would detach"), s["name"], "from", s["bot"])
+            if really and b:
+                call("bot-capability", {"botId": b["id"], "name": s["name"], "attached": False})
+
+
+def _iso(stamp):
+    return datetime.datetime.strptime(stamp, "%Y%m%dT%H%M%S").replace(tzinfo=TZ).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def main():
+    args = sys.argv[1:]
+    if len(args) < 2 or args[0] not in ("plan", "apply", "restore"):
+        sys.exit(__doc__)
+    if args[0] == "restore":
+        restore(args[1], "--apply" in args)
+        return
+    payload = json.load(open(args[1]))
+    st, sch, bots = live()
+    steps = build(payload, st, sch, bots)
+    describe(steps, os.path.join(os.path.dirname(os.path.abspath(args[1])), f"plan-{os.path.basename(args[1])}"))
+    if args[0] == "apply":
+        apply(steps, args[1])
+
+
+if __name__ == "__main__":
+    main()
