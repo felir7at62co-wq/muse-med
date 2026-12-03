@@ -127,8 +127,10 @@ const rangeSeg=(ranges,range,link)=>seg(ranges.map(item=>({label:item.label,on:i
  * @returns {string} Page body.
  */
 export function usageBody({base,range,ranges,span,data}){
- const href=row=>row.kind==='person'?base+'/usage/person?id='+encodeURIComponent(row.account)+'&range='+range:row.kind==='company'?base+'/usage?range='+range:base+'/usage?range='+range+'&wallet='+encodeURIComponent(row.id);
- const link=changes=>base+'/usage?'+new URLSearchParams({range,...data.focus&&data.focus.kind!=='company'?{wallet:data.focus.id}:{},...changes});
+ // One constructor for every link on this page, so a 停用 account keeps `state=disabled` wherever it goes.
+ const query=changes=>new URLSearchParams({range,...data.retired?{state:'disabled'}:{},...changes}).toString();
+ const href=row=>row.kind==='person'?base+'/usage/person?'+query({id:row.account}):base+'/usage?'+query(row.kind==='company'?{}:{wallet:row.id});
+ const link=changes=>base+'/usage?'+query({...data.focus&&data.focus.kind!=='company'?{wallet:data.focus.id}:{},...changes});
  const fenCell=(value,off)=>`<span class="num${value?'':' off'}">${off?'':ledgerFen(value)}</span>`;
  const lines=data.rows.map(row=>{
   const on=data.focus?.id===row.id;
@@ -137,7 +139,7 @@ export function usageBody({base,range,ranges,span,data}){
  });
  const focus=data.focus;
  // A 停用 account stays out of the tree until this asks for it, as on 额度 and 账号.
- const retiredSeg=data.retiredCount?`<a class="note" href="${escape(base+'/usage?'+new URLSearchParams({range,...focus&&focus.kind!=='company'?{wallet:focus.id}:{},...data.retired?{}:{state:'disabled'}}))}">${data.retired?'看正常账号':'已停用 '+data.retiredCount}</a>`:'';
+ const retiredSeg=data.retiredCount?`<a class="note" href="${escape(link({state:data.retired?null:'disabled'}))}">${data.retired?'看正常账号':'已停用 '+data.retiredCount}</a>`:'';
  return `<div class="head"><h1>用量监控</h1><span class="sp"></span>${retiredSeg}${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
 ${focus?`<div class="head" style="margin-top:4px"><h2 class="st" style="margin:0">${escape(focus.label)}</h2><span class="sp"></span></div>${ledgerStats(focus.wallet,data.spent,focus.kind==='company',ranges,range)}

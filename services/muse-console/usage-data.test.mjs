@@ -36,7 +36,7 @@ test('the overview lists the ledger tree with its figures and opens a department
  assert.equal(data.focus.id,'d:d0');
  assert.ok(data.rows.length>=4);
  const html=usageBody({base:'/console',range:'month',ranges,span,data});
- assert.match(html,/<b>&lt;丙&gt;<\/b>/);assert.match(html,/usage\/person\?id=u3/);assert.doesNotMatch(html,/没分|未分配/);
+ assert.match(html,/<b>&lt;丙&gt;<\/b>/);assert.match(html,/usage\/person\?[^"]*id=u3/);assert.doesNotMatch(html,/没分|未分配/);
 });
 
 test('days of a range are filled in, Beijing dates',()=>{
