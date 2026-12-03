@@ -215,9 +215,9 @@ test('pool navigation opens people with the same explicit range',async()=>{
 test('personal detail service amounts use the selected month',async()=>{
  let time=Date.UTC(2026,10,29);
  const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>time});
- store.settle({key:'prior-chat',account:'ann',kind:'chat',micros:fen(60),state:'exact'});
+ store.settle({key:'chat:ann:prior-detail',account:'ann',kind:'chat',micros:fen(60),state:'exact'});
  time=NOW;
- store.settle({key:'current-video',account:'ann',kind:'video',micros:fen(100),state:'exact'});
+ store.settle({key:'gen:ann:current-detail',account:'ann',kind:'video',micros:fen(100),state:'exact'});
  const {read}=gateway(store),row={id:'p:ann',account:'ann',label:'安'};
  const detail=await personCreditData({read,row,now:NOW,range:'last'});
  assert.equal(detail.kinds.find(row=>row.key==='chat')?.fen,60);
