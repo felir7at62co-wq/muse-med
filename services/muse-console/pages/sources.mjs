@@ -21,6 +21,7 @@ export const SOURCES_CSS=`.sd{display:inline-flex;align-items:center;gap:6px;whi
 .spark{display:block;color:var(--accent)}
 .up{color:var(--green)}.down{color:var(--danger)}.fresh{color:var(--accent)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chips a{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;background:var(--hover);color:var(--ink2);text-decoration:none;font-size:12px}.chips a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
+@media (max-width:760px){.chips a{height:40px}.fsave .btn{height:40px}}
 .grid3{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}.sk{padding:14px 16px;display:flex;flex-direction:column;gap:8px}.sk .who b{font-weight:500}
 .sk .desc{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 .skguide{padding:0 2px}
