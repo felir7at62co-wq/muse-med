@@ -267,7 +267,7 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
   if (existingAsset === undefined && prior === undefined && (scope === undefined || coordination?.state === 'reserved')) {
     if (scope !== undefined && (slotAssets.length > 0 || coordination?.replaces_asset_id !== undefined)) {
       const replaced = before.find(asset => asset.asset_id === coordination?.replaces_asset_id && asset.liveness === 'deleted'
-        && (asset.voice_slot_tag === slot || (coordination?.replaces_registration_sha256 !== undefined
+        && (asset.voice_slot_tag === slot || (coordination.replaces_registration_sha256 !== undefined
           && bodyHash({ name: asset.name, url: asset.url }) === coordination.replaces_registration_sha256)))
       if (replaced === undefined) {
         try {
