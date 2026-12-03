@@ -35,7 +35,7 @@ it('names each console page the card can show, with the place to open at', () =>
   expect(consolePagePath({ board: 'tasks', task_row: 7 })).toBe('/tasks#t7')
   expect(consolePagePath({ board: 'candidates' })).toBe('/tasks?view=candidates')
   expect(consolePagePath({ board: 'scripts' })).toBe('/scripts')
-  expect(consolePagePath({ board: 'my_scripts' })).toBe('/scripts?claimed=me')
+  expect(consolePagePath({ board: 'my_scripts' })).toBe('/scripts?who=ours')
   expect(consolePagePath({ board: 'script', script_id: 12 })).toBe('/scripts/12')
   expect(consolePagePath({ board: 'script', script_id: 12, version: 3, episode: 4 })).toBe('/scripts/12?version=3#e4')
   expect(consolePagePath({ board: 'feedback' })).toBe('/feedback')
@@ -59,6 +59,8 @@ it('answers the page address and heading the chat draws, and reads nothing itsel
   const f = await fixture()
   const result = await f.call({ board: 'script', script_id: 12, episode: 4 }) as { value: unknown }
   expect(result.value).toMatchObject({ board: 'script', title: '剧本', url: `${ORIGIN}/console/scripts/12#e4` })
+  const ours = await f.call({ board: 'my_scripts' }) as { value: unknown }
+  expect(ours.value).toMatchObject({ board: 'my_scripts', title: '剧本库 · 我们组的', url: `${ORIGIN}/console/scripts?who=ours` })
   const named = await f.call({ board: 'candidates', title: '今天能开工的' }) as { value: unknown }
   expect(named.value).toMatchObject({ title: '今天能开工的', url: `${ORIGIN}/console/tasks?view=candidates` })
   const project = await f.call({ board: 'project', project: '契约新娘', tab: 'workbench' }) as { value: unknown }
