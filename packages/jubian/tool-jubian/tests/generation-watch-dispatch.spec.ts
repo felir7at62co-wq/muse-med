@@ -697,21 +697,34 @@ it('does not allow a subagent to inherit an ordinary Session generation binding'
     .rejects.toThrow('does not name the live native Session')
 })
 
-it('keeps the repeated-dispatch fence when its paid ledger disappears after enrollment', async () => {
-  const f = await host({ recorded: false })
+it.each(['legacy-v1', 'intact-v2'] as const)('keeps the repeated-dispatch fence when a paid record disappears after enrollment (%s)', async (index) => {
+  // An imported paid record can predate dispatch tracking. Its first local invocation only observes the original.
+  const f = await host({ recorded: index === 'intact-v2' })
+  if (index === 'intact-v2') {
+    await writeFile(join(f.ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
+      projects: { [f.board.scriptId]: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
+  }
   const args = { method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
-  expect((await f.invoke(args)).isError).toBe(false)
+  const first = await f.invoke(args)
+  expect(first.isError).toBe(false)
+  if (index === 'intact-v2') expect(first.value).toMatchObject({ put_sent: false })
+  const existingPuts = f.requests.filter(row => row.method === 'PUT').length
+  expect(existingPuts).toBe(index === 'intact-v2' ? 0 : 1)
+  const primary = join(f.root, 'jubian', 'generation-watches', 'ownership.v2.json')
+  if (index === 'intact-v2') {
+    const ownership = JSON.parse(await readFile(primary, 'utf8')) as { runs: Record<string, { startedKeys: string[] }> }
+    expect(Object.values(ownership.runs).map(run => run.startedKeys)).toEqual([[]])
+  }
   // oxlint-disable-next-line typescript/unbound-method -- apply preserves the runtime receiver in this decorator.
   const enroll = GenerationWatchRuntime.prototype.enroll
   const decorated = vi.spyOn(GenerationWatchRuntime.prototype, 'enroll').mockImplementation(async function (this: GenerationWatchRuntime, ...args) {
     const result = await enroll.apply(this, args)
-    if (!result.initial) for (const name of await readdir(f.ledger.root)) {
-      if (name.endsWith('.ndjson')) {
-        await rm(join(f.ledger.root, name))
-        await rm(join(f.ledger.root, 'video-reservations', name))
-        // A legacy v1-only watch cannot show the later per-project send metadata.
-        await rm(join(f.root, 'jubian', 'generation-watches', 'ownership.v2.json'))
+    if (!result.initial) {
+      for (const file of await f.ledger.files()) {
+        await rm(file)
+        await rm(join(f.ledger.root, 'video-reservations', basename(file)), { force: true })
       }
+      if (index === 'legacy-v1') await rm(primary)
     }
     return result
   })
@@ -720,9 +733,11 @@ it('keeps the repeated-dispatch fence when its paid ledger disappears after enro
     expect(replay.isError).toBe(true)
     const [content] = replay.content
     expect(content?.type).toBe('text')
-    if (content?.type === 'text') expect(content.text).toContain(f.plan.idempotencyKey)
+    if (content?.type === 'text') expect(content.text).toContain(index === 'legacy-v1'
+      ? f.plan.idempotencyKey : 'original video dispatch is already owned')
   } finally { decorated.mockRestore() }
-  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(existingPuts)
+  expect((await f.ledger.records()).map(record => record.outcome)).not.toContain('accepted')
 })
 
 it('releases the workspace reservation when an original model selection no longer matches', async () => {
