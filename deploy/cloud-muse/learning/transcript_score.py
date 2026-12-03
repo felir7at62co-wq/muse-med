@@ -630,17 +630,17 @@ def asr_find(segs, norm):
 
 
 def hint(kind, ref_asr, hyp_asr):
-    """A machine guess at the category, for the reviewer to confirm against the video."""
+    """A machine guess at the category from the ASR text, for the reviewer to confirm against the video."""
     if kind == "miss":
-        return "ASR 听到了这句 → 疑似漏写（看错写错）" if ref_asr >= 0.6 else "ASR 没听到 → 疑似成片删了（删戏），回片确认"
+        return "疑似漏写（ASR 听到了）" if ref_asr >= 0.6 else "疑似删戏（ASR 没听到）"
     if kind == "extra":
-        return "ASR 听到了这句 → 成片有、原稿没有（加戏或拍摄改动）" if hyp_asr >= 0.6 else "ASR 没听到 → 回片确认是不是编的"
+        return "疑似加戏或拍摄改动（ASR 听到了）" if hyp_asr >= 0.6 else "疑似编句（ASR 没听到）"
     if kind == "differ":
         if ref_asr >= hyp_asr + 0.15:
-            return "成片更像原稿 → 疑似听错写错"
+            return "疑似听错写错（ASR 更像原稿）"
         if hyp_asr >= ref_asr + 0.15:
-            return "成片更像转写 → 疑似拍摄改动"
-        return "回片听这一句"
+            return "疑似拍摄改动（ASR 更像转写）"
+        return "回片听"
     return ""
 
 
@@ -674,7 +674,7 @@ def diff_markdown(ref_texts, hyp_texts, episodes=None, full=False, aliases=None,
         who_note = ""
         if r["kind"] in ("same", "differ") and r["ref_who"] != r["hyp_who"]:
             mapped = tuple(sorted(mapping.get(w, "\0" + w) for w in r["ref_who"])) == r["hyp_who"]
-            who_note = "说话人名字不同（全剧对应一致）" if mapped else "说话人不同 → 疑似认错人"
+            who_note = "称呼不同（全剧对应一致）" if mapped else "疑似认错人"
         notes = [x for x in (hint(r["kind"], ref_asr, hyp_asr) if segs else "", who_note) if x]
         out.append(" | ".join([label[r["kind"]], where(ref, r["ref"]), say(ref, r["ref"]), where(hyp, r["hyp"]), say(hyp, r["hyp"]),
                                "%.2f" % r["ratio"] if "ratio" in r else "", "%.1f 秒" % t if t is not None else "", "；".join(notes)]))

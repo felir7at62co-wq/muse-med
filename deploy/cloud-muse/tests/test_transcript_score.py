@@ -243,10 +243,12 @@ def test_diff_shows_both_texts_and_guesses_the_category_from_asr(tmp_path):
     hyp_dir = write(tmp_path / 'hyp', split(hyp, [10, 10, 10]))
     raw = tmp_path / 'raw'
     raw.mkdir()
-    # The dropped line is in the video's audio of episode 1; the invented line is not.
+    # The dropped line is in the video's audio; the invented line is not.
     segs = [dict(start=float(k * 3), end=float(k * 3 + 2), text=t, speaker_id='S1') for k, (_, t) in enumerate(LINES[:10])]
     (raw / '0001-v1.json').write_text(json.dumps([{'start': 0.0, 'text': '旧版本'}], ensure_ascii=False), encoding='utf-8')
     (raw / '0001-v2.json').write_text(json.dumps(segs, ensure_ascii=False), encoding='utf-8')
+    segs2 = [dict(start=float(k * 3), end=float(k * 3 + 2), text=t, speaker_id='S1') for k, (_, t) in enumerate(LINES[10:20])]
+    (raw / '0002-v1.json').write_text(json.dumps(segs2, ensure_ascii=False), encoding='utf-8')
     out = tmp_path / 'diff.md'
     with redirect_stdout(io.StringIO()):
         assert ts.main(['diff', str(ref), str(hyp_dir), '--asr', str(raw), '--out', str(out)]) == 0
@@ -254,7 +256,7 @@ def test_diff_shows_both_texts_and_guesses_the_category_from_asr(tmp_path):
     miss = next(line for line in md.splitlines() if line.startswith('缺 |'))
     assert dropped[1] in miss and '疑似漏写' in miss and '9.0 秒' in miss
     extra = next(line for line in md.splitlines() if line.startswith('多 |'))
-    assert '外面好像有人在敲门' in extra
+    assert '外面好像有人在敲门' in extra and '疑似编句' in extra
     assert '## 第1集' in md and '## 第2集' in md
 
 
