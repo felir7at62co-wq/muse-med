@@ -8,7 +8,8 @@
 #   dev.sh follow                         deploy main when dev runs another commit (for a scheduled task)
 #   dev.sh build [commit] | activate [release] | smoke | status | rollback
 #   dev.sh accounts add <username> [--owner | --admin] [--gateway-admin]   a named dev account; its first password stays on the server
-#   dev.sh door <name>                    add a door user; type the password (it is read from standard input, never echoed)
+#   dev.sh door <name> [--generate]       add a door user; type the password (read from standard input, never echoed), or let the
+#                                         server make one and keep it in /etc/muse-dev/passwords/door-<name>
 #   dev.sh model-key                      install a test model key read from standard input
 #   dev.sh nginx-apply | nginx-undo       the dev site and its certificate
 #   dev.sh promote-check <release> | promote-copy <release> | promote-activate <release> | promote-undo
@@ -134,6 +135,7 @@ case "${1:-}" in
     sync_tools; server accounts add "$3" "${@:4}";;
   door|model-key)
     sync_tools
+    if [ "$1" = door ] && [ "${3:-}" = --generate ]; then server door "${2:?name}" --generate </dev/null; exit; fi
     [ -t 0 ] && { stty -echo; trap 'stty echo' EXIT; printf '%s: ' "$( [ "$1" = door ] && echo 'door password' || echo 'test model key')" >&2; }
     if [ "$1" = door ]; then server door "${2:?name}"; else server model-key; fi;;
   promote-check) server_ro promote-check "${2:?release}";;

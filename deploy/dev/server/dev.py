@@ -20,7 +20,8 @@ Modes (root, on the server; dev.sh calls them through the control connection):
                               administrator flag); its first password goes to /etc/muse-dev/passwords/
   model-key                   read a test model key from standard input into the dev model directory and restart the gateway
   nginx-apply | nginx-undo    the dev site (certificate through certbot's webroot, then HTTPS with the door check)
-  door <name>                 add or replace a door (basic auth) user; the password is read from standard input
+  door <name> [--generate]    add or replace a door (basic auth) user; the password is read from standard input, or with
+                              --generate made here and kept in /etc/muse-dev/passwords/door-<name>
   promote-check <release>     read-only: whether the release may go to production and what changes there
   promote-copy <release>      copy the release's trees into the production release folders and verify them
   promote-activate <release>  copy the production ledger, point the production gateway at the copied tree, restart once, check
@@ -1236,11 +1237,16 @@ def nginx_undo():
     say('dev site removed; nginx reloaded (the certificate stays)')
 
 
-def door(name: str):
-    """Add or replace a door user; the password comes from standard input (one line) and only its apr1 hash is kept."""
+def door(name: str, generate: bool = False):
+    """Add or replace a door user. The password comes from standard input (one line), or with `generate` is made here and kept
+    only in /etc/muse-dev/passwords/door-<name> (root, 0600); nginx keeps its apr1 hash."""
     if not re.fullmatch(r'[A-Za-z0-9_.-]{2,40}', name):
         stop('the door user name must be 2-40 letters, digits, _ . or -')
-    password = sys.stdin.readline().rstrip('\n')
+    if generate:
+        password = secrets.token_urlsafe(12)
+        write_text(L.passwords / f'door-{name}', password + '\n', 0o600)
+    else:
+        password = sys.stdin.readline().rstrip('\n')
     if len(password) < 10:
         stop('expected one line holding a password of at least 10 characters')
     hashed = run(['openssl', 'passwd', '-apr1', '-stdin'], input=password + '\n').stdout.strip()
@@ -1248,7 +1254,7 @@ def door(name: str):
     write_text(L.htpasswd, '\n'.join(lines + [f'{name}:{hashed}']) + '\n', 0o640, 'root', 'www-data')
     if L.nginx_site.exists():
         run(['systemctl', 'reload', 'nginx'])
-    say(f'door user {name} saved ({len(lines) + 1} users)')
+    say(f'door user {name} saved ({len(lines) + 1} users)' + (f'; its password is in {L.passwords}/door-{name}' if generate else ''))
 
 
 # ---------------------------------------------------------------- promotion
@@ -1468,8 +1474,8 @@ def main(argv):
         nginx_apply()
     elif mode == 'nginx-undo' and not args:
         nginx_undo()
-    elif mode == 'door' and len(args) == 1:
-        door(args[0])
+    elif mode == 'door' and (len(args) == 1 or len(args) == 2 and args[1] == '--generate'):
+        door(args[0], len(args) == 2)
     elif mode == 'promote-copy' and len(args) == 1:
         promote_copy(args[0])
     elif mode == 'promote-activate' and len(args) == 1:
