@@ -113,6 +113,15 @@ describe('Jubian historical replay', () => {
     expect(transport).not.toHaveBeenCalled()
   })
 
+  it('does not dispatch native array-form asset registration during historical replay', async () => {
+    vi.stubEnv(mode, '1')
+    const { client, credential, transport } = fakeClient()
+    await expect(client.request({ method: 'POST', path: '/aigc/asset/batchAdd', body: [{ scriptId: 6613, assetType: 4 }] }))
+      .rejects.toMatchObject(blocked)
+    expect(credential).not.toHaveBeenCalled()
+    expect(transport).not.toHaveBeenCalled()
+  })
+
   it.each(['https://mirror.invalid/prod-api', JUBIAN_DEFAULT_BASE_URL + '?target='])(
     'rejects an altered provider origin %s even for reviewed routes or credential snapshots',
     async (baseUrl) => {

@@ -759,7 +759,14 @@ async function withBudget<T extends ProjectBibleResult>(value: T, reader?: Proje
   const selected = value.status === 'preview' ? value.proposed : value.config
   if (selected.jubian_script_id === undefined) return { ...value, budget: { status: 'unbound' } }
   if (!reader) return { ...value, budget: { status: 'unavailable' } }
-  const budget = await reader.read(positive(selected.jubian_script_id, 'jubian_script_id'))
+  const scriptId = positive(selected.jubian_script_id, 'jubian_script_id')
+  let budget: ProjectBudget
+  try {
+    budget = await reader.read(scriptId)
+  } catch {
+    // The live totals only annotate this local project record. Paid operations consult their own ledger.
+    return { ...value, budget: { status: 'unavailable', reason: 'live_read_failed' } }
+  }
   const live = `当前总额度：${budget.limit_cents === null ? '未授权' : `¥${(budget.limit_cents / 100).toFixed(2)} ${budget.unit}`}；已花 ¥${(budget.settled_cents / 100).toFixed(2)}；在途 ¥${(budget.reserved_cents / 100).toFixed(2)}。\n`
   return { ...value, budget: { status: 'ready', ...budget },
     ...(selected.project_bible === undefined ? {} : { markdown: `${markdown(selected)}\n${live}` }) }

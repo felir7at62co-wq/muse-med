@@ -7,6 +7,7 @@ import { normalizedPrompt, referenceAudioUrls, stableJson, stableSha256, storybo
 import { atomicWriteJson, positiveInteger, validateProjectBinding } from './native.ts'
 import { readPreparedJson } from './prepared-file.ts'
 import { bodyHash, need, requireKey, writeUnderLedger } from './write.ts'
+import { sameAudioSource } from './audio-source.ts'
 import { getAudioAsset } from './audio-asset-read.ts'
 import { assertNoAudioDeletion } from './audio-operation-lock.ts'
 import { corroborateAudioMetadata } from './audio-readback.ts'
@@ -109,22 +110,6 @@ function readbackSnapshot(board: Row, expected: Row): Row {
     return normalized
   })
   return result
-}
-// CDN authorization can rotate without changing the reviewed asset. Preserve the origin,
-// path and all other query parameters, including object versions or audio transforms.
-function sameAudioSource(first: unknown, second: unknown): boolean {
-  if (typeof first !== 'string' || typeof second !== 'string') return false
-  if (first === second) return true
-  const signatureFields = ['Expires', 'Signature', 'Key-Pair-Id', 'X-Amz-Algorithm', 'X-Amz-Credential',
-    'X-Amz-Date', 'X-Amz-Expires', 'X-Amz-Security-Token', 'X-Amz-Signature', 'X-Amz-SignedHeaders']
-  const canonical = (raw: string): string | undefined => {
-    const url = URL.parse(raw)
-    if (!url || url.protocol !== 'https:' || url.username || url.password || url.hash) return undefined
-    for (const field of signatureFields) url.searchParams.delete(field)
-    return url.href
-  }
-  const reference = canonical(first)
-  return reference !== undefined && reference === canonical(second)
 }
 async function verifyBindings(client: JubianClient, scriptId: number, bindings: AudioBinding[],
   warnings: Set<string>, previewAudio?: Row[]): Promise<void> {

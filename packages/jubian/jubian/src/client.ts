@@ -41,6 +41,14 @@ export interface JubianRequest {
   signal?: AbortSignal
 }
 
+/** The provider's asset batch endpoint accepts a top-level JSON array. */
+export interface JubianAssetBatchRequest {
+  method: 'POST'
+  path: '/aigc/asset/batchAdd'
+  body: readonly Record<string, unknown>[]
+  signal?: AbortSignal
+}
+
 /** What one completed request yields. */
 export interface JubianResponse {
   /** Status and application code, for evidence and for the ledger. */
@@ -292,7 +300,7 @@ export class JubianClient {
    *   transport detail, or a redacted description of the body's structure. Provider text, URLs,
    *   tokens and original causes are never attached. Failures are not retried.
    */
-  async request(request: JubianRequest): Promise<JubianResponse> {
+  async request(request: JubianRequest | JubianAssetBatchRequest): Promise<JubianResponse> {
     const historyReadOnly = this.isHistoryReadOnly()
     if (historyReadOnly && this.baseUrl !== JUBIAN_DEFAULT_BASE_URL) return refuseJubianHistoryRequest()
     const admitted = historyReadOnly ? historicalJubianRequest(request) : request

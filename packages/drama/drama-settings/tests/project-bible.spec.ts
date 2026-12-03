@@ -978,6 +978,24 @@ it('retains unchanged immutable records without appending copies', async () => {
   expect(duplicate.changed_fields).toEqual([])
 })
 
+it('persists a verified voice reference when the separate paid ledger cannot be read', async () => {
+  const { ctx, home } = await bench()
+  await createProjectBinding(home, 123)
+  const unavailable = { read: async () => { throw new SyntaxError('Invalid task ownership JSON') } }
+  const voice = { voice_period_id: 'child', label: 'Child', description: 'Child dialogue',
+    reference_audio_asset_id: 321, reference_audio: 'https://example.org/voice.wav',
+    reference_audio_sha256: 'a'.repeat(64), reference_audio_duration_seconds: 3 }
+  const changes = { characters: [{ character_id: 'lead', name: 'Lead', asset_id: 456, voice_profiles: [voice] }] }
+  const before = await readProjectBible(ctx.settings, home, unavailable)
+  expect(before.budget).toMatchObject({ status: 'unavailable' })
+  const preview = await previewProjectBible(ctx.settings, home, changes, 'Verified voice', unavailable)
+  await updateProjectBible(ctx.settings, home, changes, 'Verified voice',
+    preview.expected_revision, preview.preview_fingerprint, undefined, unavailable)
+  const after = await readProjectBible(ctx.settings, home, unavailable)
+  expect(after.config).toMatchObject({ project_bible: { characters: [{ character_id: 'lead', voice_profiles: [voice] }] } })
+  expect(after.budget).toEqual({ status: 'unavailable', reason: 'live_read_failed' })
+})
+
 it.each([null, 50_000])('reads actual budget authorization %s without changing the project or default', async (limit_cents) => {
   const { ctx, home } = await bench()
   const reader = { read: async (script_id: number) => ({ script_id, limit_cents, unit: 'CNY', source: 'project' as const,

@@ -11,7 +11,7 @@ import { stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import { bodyHash } from '../src/write.ts'
 import { assertNewNativeDispatchAllowed, positiveInteger, prepareVideoMethod, reconcileRecordedVideo, recoverVideoSubmission,
-  resolveVideoBatchOptions, selectAssetsMethod,
+  planFreshVideoVoices, readVideoBatchPreviews, resolveVideoBatchOptions, selectAssetsMethod,
   submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from '../src/native.ts'
 
 const URL_LEAD = 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/lead.jpg'
@@ -251,6 +251,19 @@ describe('selection-only save', () => {
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
     await expect(selectAssetsMethod(clientFor(provider), ledger,
       { storyboard_id: 916953, idempotency_key: 'empty', selections: [] })).rejects.toThrow()
+    expect(putCalls(provider)).toEqual([])
+  })
+
+  it('leaves an existing audio-only card in its saved mode when no image is selected', async () => {
+    const audio = { materialType: 'audio', materialKey: 'old-voice', sortOrder: 1,
+      materialUrl: 'https://assets.example.test/original.wav' }
+    const config = { ...MODEL_CONFIG, platformId: 'FZ_HUAN_CHANG', modelId: 'doubao-seedance-2.5',
+      genType: 4, materialList: [audio], prompt: '声音参考：@[旧声线](old-voice)' }
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {},
+      storyboard: { ...STORYBOARD, modelConfig: JSON.stringify(config), storyboardMaterialList: [audio] } }
+    expect(await selectAssetsMethod(clientFor(provider), ledger,
+      { storyboard_id: 916953, idempotency_key: 'retain-voice', selections: [] }))
+      .toMatchObject({ status: 'already_applied', applied: false })
     expect(putCalls(provider)).toEqual([])
   })
 
@@ -1447,7 +1460,7 @@ describe('submit_video', () => {
       tasks: [], subtasks: {} }
     const file = await prepared(provider)
     const packs = [{ previewPath: await realpath(file.previewPath), key: file.idempotencyKey }]
-    await expect(assertNewNativeDispatchAllowed(ledger, packs)).resolves.toBeUndefined()
+    await expect(assertNewNativeDispatchAllowed(ledger, packs)).resolves.toEqual(new Map())
     await writeFile(join(file.directory, 'pipeline_state.json'), JSON.stringify({ episodes: { '1': {
       video_tasks: { status: 'blocked', status_source: 'manual', metadata: { script_id: 2708, provider_episode_id: 130221 } },
     } } }))
@@ -1525,7 +1538,7 @@ describe('submit_video', () => {
     await writeFile(path, JSON.stringify(state))
     await expect(assertNewNativeDispatchAllowed(ledger, packs)).rejects.toThrow('EPISODE_STATE_UNREADABLE')
     await writeFile(path, JSON.stringify({ episodes: {} }))
-    await expect(assertNewNativeDispatchAllowed(ledger, packs)).resolves.toBeUndefined()
+    await expect(assertNewNativeDispatchAllowed(ledger, packs)).resolves.toEqual(new Map())
     expect(provider.calls).toEqual([])
     expect(await ledger.records()).toEqual([])
   })
@@ -1552,7 +1565,7 @@ describe('submit_video', () => {
       video_tasks: { status: 'blocked', status_source: 'manual', metadata: { script_id: 2708, provider_episode_id: 130221 } },
     } } }))
     await expect(assertNewNativeDispatchAllowed(ledger,
-      [{ previewPath: file.previewPath, key: file.idempotencyKey }])).resolves.toBeUndefined()
+      [{ previewPath: file.previewPath, key: file.idempotencyKey }])).resolves.toEqual(new Map())
     expect(provider.calls).toEqual([])
     await expect(reconcileRecordedVideo(clientFor(provider), ledger,
       { preview_path: file.previewPath, idempotency_key: file.idempotencyKey }))
@@ -1572,7 +1585,7 @@ describe('submit_video', () => {
     const file = await prepared(provider)
     await writeFile(join(file.directory, 'pipeline_state.json'), JSON.stringify({ episodes: { '1': stage } }))
     await expect(assertNewNativeDispatchAllowed(ledger,
-      [{ previewPath: file.previewPath, key: file.idempotencyKey }])).resolves.toBeUndefined()
+      [{ previewPath: file.previewPath, key: file.idempotencyKey }])).resolves.toEqual(new Map())
     expect(provider.calls).toEqual([])
     expect(await ledger.records()).toEqual([])
   })
@@ -1589,7 +1602,7 @@ describe('submit_video', () => {
     await writeFile(path, JSON.stringify(state(providerEpisodeId)))
     await expect(assertNewNativeDispatchAllowed(ledger, packs)).rejects.toThrow('EPISODE_PAID_HOLD')
     await writeFile(path, JSON.stringify(state(130222)))
-    await expect(assertNewNativeDispatchAllowed(ledger, packs)).resolves.toBeUndefined()
+    await expect(assertNewNativeDispatchAllowed(ledger, packs)).resolves.toEqual(new Map())
     expect(provider.calls).toEqual([])
     expect(await ledger.records()).toEqual([])
   })
@@ -1618,7 +1631,7 @@ describe('submit_video', () => {
     expect(await ledger.records()).toEqual([])
 
     await writeFile(state, '{}')
-    await expect(watch()).resolves.toBeUndefined()
+    await expect(watch()).resolves.toEqual(new Map())
     await expect(submit()).resolves.toBeDefined()
     expect(putCalls(provider)).toHaveLength(1)
     await writeFile(state, hold)
@@ -2304,12 +2317,13 @@ describe('submit_video_batch', () => {
     expect(resolveVideoBatchOptions()).toEqual({ concurrency: 3, maxItems: 100 })
   })
 
-  async function batch(count = 2): Promise<{ provider: FakeProvider
+  async function batch(count = 2, speeches: string[] = []): Promise<{ provider: FakeProvider
     items: { preview_path: string
       idempotency_key: string }[] }> {
     const ids = Array.from({ length: count }, (_, index) => 916953 + index)
     const storyboards = Object.fromEntries(ids.map(id => [String(id),
-      { ...STORYBOARD, id, storyboardName: `第1集-分镜${id - 916952}` }]))
+      { ...STORYBOARD, id, storyboardName: `第1集-分镜${id - 916952}`, modelConfig: JSON.stringify({ ...MODEL_CONFIG,
+        prompt: [PROMPT, speeches[id - 916953]].filter(Boolean).join('\n') }) }]))
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD,
       storyboards, tasks: [], subtasks: {} }
     const directory = await project()
@@ -2319,6 +2333,84 @@ describe('submit_video_batch', () => {
     return { provider, items: previews.map(preview => ({ preview_path: String(preview.preview_path),
       idempotency_key: String(preview.idempotencyKey) })) }
   }
+
+  it('reserves only the first sample per role, including two workers using different original cards', async () => {
+    const { provider, items } = await batch(2, ['陆沉舟（平静）：「欢迎。」', '陆沉舟：「请坐。」'])
+    const workers = [ledger, new JubianLedger({ root: join(root, 'ledger') })]
+    const results = await Promise.all(items.map((item, index) =>
+      submitVideoMethod(clientFor(provider), workers[index]!, item)))
+    const winner = results.findIndex(result => result.put_sent === true)
+    expect(winner).toBeGreaterThanOrEqual(0)
+    const loser = results[1 - winner]!
+    expect(loser).toMatchObject({ status: 'waiting_for_voice_reference', put_sent: false,
+      waiting_speakers: [{ original_idempotency_key: items[winner]!.idempotency_key }] })
+    expect(await ledger.find(items[1 - winner]!.idempotency_key)).toBeUndefined()
+    expect(await ledger.find(items[winner]!.idempotency_key)).toMatchObject({ voice_sample_slots: ['asset:81285/'] })
+    expect(await submitVideoMethod(clientFor(provider), ledger, items[winner]!)).toMatchObject({ replayed: true })
+    expect(putCalls(provider)).toHaveLength(1)
+  })
+
+  it('defers a repeated role while independently submitting a different speaker and a silent shot', async () => {
+    const { provider, items } = await batch(4, ['陆沉舟：「来了。」', '陆沉舟：「回家。」', '苏晚：「到了。」', '两人无声点头。'])
+    const result = await submitVideoBatchMethod(clientFor(provider), ledger, { items })
+    expect(result).toMatchObject({ total: 4, waiting_for_voice_reference: 1 })
+    expect(result.results[1]).toMatchObject({ status: 'waiting_for_voice_reference', put_sent: false,
+      waiting_speakers: [{ speaker: '陆沉舟', original_idempotency_key: items[0]!.idempotency_key }] })
+    expect(putCalls(provider).map(call => Number(call.body?.id)).sort()).toEqual([916953, 916955, 916956])
+    expect(await ledger.find(items[1]!.idempotency_key)).toBeUndefined()
+  })
+
+  it('reuses a historical paid sample from a verified legacy preview before permitting further dialogue', async () => {
+    const { provider, items } = await batch(2, ['陆沉舟：「来了。」', '陆沉舟：「回家。」'])
+    const prior = items[0]!
+    const frozen = JSON.parse(await readFile(prior.preview_path, 'utf8')) as NativeVideoPreview
+    await ledger.begin({ idempotencyKey: prior.idempotency_key, method: 'storyboard_native_submit', scriptId: 2708,
+      beforeTaskIds: [], videoPreviewPath: prior.preview_path, requestSha256: bodyHash(frozen.payload) })
+    const result = await submitVideoBatchMethod(clientFor(provider), ledger, { items: [items[1]!] })
+    expect(result.results[0]).toMatchObject({ status: 'waiting_for_voice_reference', put_sent: false,
+      waiting_speakers: [{ original_idempotency_key: prior.idempotency_key }] })
+    expect(putCalls(provider)).toHaveLength(0)
+  })
+
+
+  it('keeps existing original keys read-only and scopes historical voice evidence to verified payloads', async () => {
+    const { provider, items } = await batch(3, ['陆沉舟：「谢谢。」', '陆沉舟：「再见。」', '苏晚（OS）：「他来过了。」'])
+    const frozen = await readVideoBatchPreviews(items, 3)
+    const prior = frozen[0]!, next = frozen[1]!, thought = frozen[2]!
+    const original = { method: 'storyboard_native_submit' as const, scriptId: 2708, beforeTaskIds: [],
+      requestSha256: bodyHash(prior.preview.payload), videoPreviewPath: prior.preview_path }
+    await ledger.begin({ ...original, idempotencyKey: 'old-without-evidence', videoPreviewPath: join(root, 'gone.json') })
+    const damaged = join(dirname(prior.preview_path), 'legacy-damaged.json')
+    await writeFile(damaged, '{')
+    await ledger.begin({ ...original, idempotencyKey: 'unreadable-archive', videoPreviewPath: damaged })
+    await ledger.begin({ ...original, idempotencyKey: 'unrelated-fingerprint' })
+    await ledger.begin({ ...original, idempotencyKey: prior.idempotency_key, requestSha256: 'different-payload' })
+    const result = await planFreshVideoVoices(ledger, [prior, next, thought])
+    expect([...result.keys()]).toEqual([thought.idempotency_key])
+    expect(result.get(thought.idempotency_key)).toMatchObject({ waiting_speakers: [{ reason: 'need_clear_dialogue' }] })
+    await writeFile(join(root, 'project', 'project_config.json'), JSON.stringify({ jubian_script_id: 2708, project_bible: {
+      characters: [{ name: '陆沉舟', character_id: 'lead', asset_id: 81285, voice_profiles: [{ voice_period_id: 'adult',
+        reference_audio_asset_id: 802, reference_audio: 'https://assets.example.test/lead.wav' }] }],
+    } }))
+    const missing = await planFreshVideoVoices(ledger, [prior, next])
+    expect(missing.get(next.idempotency_key)).toMatchObject({ waiting_speakers: [{ reason: 'bind_existing' }] })
+    const preview = await prepareVideoMethod(clientFor(provider), ledger, {
+      storyboard_id: next.preview.storyboardId, project_dir: join(root, 'project'),
+    })
+    expect(preview.voice_continuity_review).toMatchObject({ speakers: [{ status: 'bind_existing' }] })
+    expect(preview.next).toContain('重新绑定')
+    await ledger.begin({ ...original, idempotencyKey: 'older-role-sample', voiceSampleSlots: ['asset:81285/'] })
+    await ledger.begin({ ...original, idempotencyKey: 'duplicate-role-sample', voiceSampleSlots: ['asset:81285/'] })
+    const source = { materialType: 'audio', materialKey: 'existing-voice', materialUrl: 'https://assets.example.test/old.wav' }
+    const card = { ...next.preview.payload, storyboardMaterialList: [...MATERIALS, source], modelConfig: JSON.stringify({
+      ...MODEL_CONFIG, materialList: [...MATERIALS, source], prompt: PROMPT + '\n陆沉舟（平静）@[旧录音](existing-voice)：「再见。」',
+    }) }
+    const oldBinding = await planFreshVideoVoices(ledger, [{ ...next, preview: { ...next.preview, payload: card } }])
+    expect(oldBinding.get(next.idempotency_key)).toMatchObject({ waiting_speakers: [{
+      reason: 'bind_existing', existing_material_keys: ['existing-voice'], original_idempotency_key: 'older-role-sample',
+    }] })
+  })
+
 
   it.each(['missing', 'replaced'] as const)('refuses an initially recorded batch key after its record is %s', async (change) => {
     const { provider, items } = await batch()

@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { MuseVoiceLeaseId, MuseVoiceSlotRequest } from '@deepseek-ai/dsh-muse-account'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { encodeVoiceSlot } from './voice-slot.ts'
+import { bodyHash } from './write.ts'
 
 /** Ready registration metadata; clients still read the actual provider asset. */
 export interface CoordinatedVoiceAsset {
@@ -14,6 +15,8 @@ export interface CoordinatedVoiceAsset {
   readonly character_id: string
   readonly voice_period_id: string
   readonly voice_slot_tag: string
+  /** The gateway verified this display name and URL against its original reservation. */
+  readonly registration_sha256?: string
 }
 
 /** Server disposition for one exact project/person/period and original operation. */
@@ -28,6 +31,7 @@ export interface VoiceCoordinationState {
   readonly blocking_state?: 'reserved' | 'submitted'
   /** Deleted ready asset retired by this operation; only its owner receives this permission. */
   readonly replaces_asset_id?: number
+  readonly replaces_registration_sha256?: string
   readonly asset?: CoordinatedVoiceAsset
 }
 
@@ -88,6 +92,8 @@ export function readVoiceCoordination(value: unknown, request: MuseVoiceSlotRequ
   if (source.replaces_asset_id !== undefined && (typeof source.replaces_asset_id !== 'number'
     || !Number.isSafeInteger(source.replaces_asset_id) || source.replaces_asset_id < 1
     || source.owner_operation !== true || (state !== 'reserved' && state !== 'submitted' && state !== 'ready'))) invalid()
+  if (source.replaces_registration_sha256 !== undefined && (source.replaces_asset_id === undefined
+    || typeof source.replaces_registration_sha256 !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(source.replaces_registration_sha256))) invalid()
   let asset: CoordinatedVoiceAsset | undefined
   if (state === 'ready') {
     const row = record(source.asset)
@@ -95,13 +101,16 @@ export function readVoiceCoordination(value: unknown, request: MuseVoiceSlotRequ
     if (typeof row.asset_id !== 'number' || !Number.isSafeInteger(row.asset_id) || row.asset_id < 1
       || row.script_id !== request.script_id || row.asset_type !== 4
       || row.character_id !== request.character_id || row.voice_period_id !== request.voice_period_id
-      || row.voice_slot_tag !== tag || typeof row.name !== 'string' || !row.name.endsWith(tag)
+      || row.voice_slot_tag !== tag || typeof row.name !== 'string' || !row.name.trim()
+      || (row.registration_sha256 === undefined ? !row.name.endsWith(tag)
+        : row.name.includes('⟦muse-voice:') || row.registration_sha256 !== bodyHash({ name: row.name, url: row.url }))
       || typeof row.url !== 'string' || row.url.includes('\\')) invalid()
     let url: URL
     try { url = new URL(row.url) } catch (_error) { invalid() }
     if (url.protocol !== 'https:' || url.username || url.password || url.hash || !url.hostname) invalid()
     asset = { asset_id: row.asset_id, script_id: request.script_id, asset_type: 4, name: row.name, url: row.url,
-      character_id: request.character_id, voice_period_id: request.voice_period_id, voice_slot_tag: tag }
+      character_id: request.character_id, voice_period_id: request.voice_period_id, voice_slot_tag: tag,
+      ...(typeof row.registration_sha256 === 'string' ? { registration_sha256: row.registration_sha256 } : {}) }
     if (source.replaces_asset_id === asset.asset_id) invalid()
   } else if (source.asset !== undefined) invalid()
   return { state, script_id: request.script_id, character_id: request.character_id, voice_period_id: request.voice_period_id,
@@ -110,6 +119,7 @@ export function readVoiceCoordination(value: unknown, request: MuseVoiceSlotRequ
     ...(typeof source.started_now === 'boolean' ? { started_now: source.started_now } : {}),
     ...(state === 'busy' ? { blocking_state: source.blocking_state as 'reserved' | 'submitted' } : {}),
     ...(typeof source.replaces_asset_id === 'number' ? { replaces_asset_id: source.replaces_asset_id } : {}),
+    ...(typeof source.replaces_registration_sha256 === 'string' ? { replaces_registration_sha256: source.replaces_registration_sha256 } : {}),
     ...(asset === undefined ? {} : { asset }) }
 }
 

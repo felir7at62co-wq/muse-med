@@ -206,19 +206,23 @@ export class GenerationWatchRuntime {
           this.options.watchTimeoutMs, async () => {
             const keys = this.dispatching.get(id)
             if (keys === undefined) throw new Error('Generation dispatch is not owned by this invocation')
-            const dispatchState = { fenced: false }
+            const fenced = new Set<string>()
+            const unsent = new Set<string>()
             const failures: unknown[] = []
             let report: Record<string, unknown> | undefined
             try {
               report = await operation(async (key, scriptId) => {
                 if (!keys.includes(key)) throw new GenerationWatchOwnershipConflict()
-                dispatchState.fenced = true
+                fenced.add(key)
                 await this.options.store.markDispatchStarted(id, key, scriptId)
               })
             } catch (error) { failures.push(error) }
             try {
               const records = await Promise.all(keys.map(key => this.options.ledger.find(key)))
-              if (!dispatchState.fenced && records.every(record => record === undefined)) {
+              for (const [index, key] of keys.entries()) {
+                if (!fenced.has(key) && records[index] === undefined) unsent.add(key)
+              }
+              if (unsent.size === keys.length) {
                 await this.options.store.recordNoSend(id)
                 const run = await this.options.store.load(id)
                 if (run === undefined) throw new GenerationWatchOwnershipConflict()
@@ -229,7 +233,7 @@ export class GenerationWatchRuntime {
             } catch (error) { failures.push(error) }
             try { await this.options.store.finishInitialDispatch(id) }
             catch (error) { failures.push(error) }
-            await this.finishDispatchOwned(id, report, true)
+            await this.finishDispatchOwned(id, report, unsent)
             if (failures.length === 1) throw failures[0]
             if (failures.length > 1) throw new AggregateError(failures, 'Generation dispatch and checkpoint failed')
             // A rejected operation is rethrown above; the typed successful operation supplies its report.
@@ -251,7 +255,7 @@ export class GenerationWatchRuntime {
     return this.own(() => this.finishDispatchOwned(id, report))
   }
 
-  private async finishDispatchOwned(id: string, report?: Record<string, unknown>, leaseHeld = false): Promise<void> {
+  private async finishDispatchOwned(id: string, report?: Record<string, unknown>, unsent?: ReadonlySet<string>): Promise<void> {
     try {
       const update = async () => {
         const run = await this.options.store.load(id)
@@ -260,6 +264,10 @@ export class GenerationWatchRuntime {
         const packs = run.packs.map((pack) => {
           const row = rows.find(value => value.idempotency_key === pack.key)
             ?? (run.packs.length === 1 && rows[0]?.idempotency_key === undefined ? rows[0] : undefined)
+          if (row?.status === 'waiting_for_voice_reference' && row.put_sent === false && unsent?.has(pack.key)) {
+            return { ...pack, outcome: { status: 'unverified' as const,
+              detail: '此镜头等待角色样音或绑卡，本次没有发送生成请求。回读绑定并刷新预览后再提交。' } }
+          }
           const id = row?.status === 'submitted' || row?.status === 'already_submitted' ? taskId(row.task_id) : undefined
           return id === undefined ? pack : { ...pack, taskId: id }
         })
@@ -267,7 +275,7 @@ export class GenerationWatchRuntime {
         await this.options.store.put({ ...run, packs })
         await this.options.store.finishInitialDispatch(id)
       }
-      if (leaseHeld) await update()
+      if (unsent !== undefined) await update()
       else await this.options.store.withRecoveryLease(id, this.controller.signal, this.options.watchTimeoutMs, update)
     } catch (error) {
       this.options.warn('Saving generation readback failed. The original intent remains available for read-only recovery.', error)

@@ -174,6 +174,27 @@ it('preserves rejected preflight receipts while allocating a corrected unpaid di
   expect(f.fetch).not.toHaveBeenCalled()
 })
 
+it('persists a voice wait found during the atomic reservation without polling an unsent shot after restart', async () => {
+  const f = await fixture(), runtime = f.runtime()
+  const packs = [...f.packs, { key: secondKey, previewPath: join(f.root, 'second.preview.json') }]
+  const watch = await runtime.enroll(owner, packs)
+  const results = [
+    { idempotency_key: key, status: 'submitted', task_id: 42, put_sent: true },
+    { idempotency_key: secondKey, status: 'waiting_for_voice_reference', task_id: null, put_sent: false },
+  ]
+  await runtime.executeDispatch(watch.id, async (beforeSend) => {
+    await beforeSend(key, 5933)
+    return { results }
+  })
+  await runtime.close()
+  const restored = new GenerationWatchStore(join(f.root, 'watches'))
+  const saved = await restored.load(watch.id)
+  expect(saved?.packs).toMatchObject([{ key, taskId: 42 }, { key: secondKey, outcome: { status: 'unverified' } }])
+  expect(saved?.packs[1]?.outcome?.detail).toContain('等待角色样音')
+  expect(await restored.hasNoSend(watch.id)).toBe(false)
+  expect(await f.ledger.find(secondKey)).toBeUndefined()
+})
+
 it('does not infer an unpaid dispatch from a legacy outcome or an empty ledger', async () => {
   const f = await fixture()
   await f.store.create({ ...f.run, packs: [{ ...f.packs[0]!,

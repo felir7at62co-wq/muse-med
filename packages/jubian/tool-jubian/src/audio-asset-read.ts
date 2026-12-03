@@ -20,6 +20,8 @@ export interface AudioAsset {
   voice_period_id?: string
   /** Canonical shared-identity suffix; it is metadata, not evidence of speaker quality. */
   voice_slot_tag?: string
+  /** Set only after a coordination receipt and provider detail identify the same short-named asset. */
+  registration_sha256?: string
 }
 
 /** Explicit page selection for the project's audio parents. */

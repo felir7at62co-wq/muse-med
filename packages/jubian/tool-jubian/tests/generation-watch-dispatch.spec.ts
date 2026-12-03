@@ -155,6 +155,38 @@ async function host(options: {
     directoryFiber, board, model, coordinator }
 }
 
+it('watches the first paid dialogue sample and leaves later unbound shots available without phantom generation runs', async () => {
+  const f = await host({ recorded: false })
+  f.model.prompt = '@[Lead](lead) speaks.\n【配音指令】\nLead：“回来了。”'
+  f.board.modelConfig = JSON.stringify(f.model)
+  const previews = []
+  for (const storyboard_id of [2, 1]) {
+    const prepared = await f.invoke({ method: 'prepare_video', storyboard_id, project_dir: f.root }, false)
+    expect(prepared.isError).toBe(false)
+    const plan = prepared.value as typeof f.plan
+    previews.push({ preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })
+  }
+  const [sample, dependent] = previews as [typeof previews[number], typeof previews[number]]
+  const batch = await f.invoke({ method: 'submit_video_batch', video_previews: previews })
+  expect(batch.isError).toBe(false)
+  expect(batch.value).toMatchObject({ total: 2, waiting_for_voice_reference: 1, results: [
+    { idempotency_key: sample.idempotency_key, put_sent: true },
+    { idempotency_key: dependent.idempotency_key, status: 'waiting_for_voice_reference', put_sent: false },
+  ] })
+  const [watch] = await f.store.listAll()
+  expect(watch?.packs.map(pack => pack.key)).toEqual([sample.idempotency_key])
+  for (const input of [{ method: 'submit_video', ...dependent }, { method: 'submit_video_batch', video_previews: [dependent] }]) {
+    const retry = await f.invoke(input)
+    expect(retry.isError).toBe(false)
+    expect(retry.value).not.toHaveProperty('generation_watch_id')
+    expect(retry.value).toMatchObject(input.method === 'submit_video' ? { status: 'waiting_for_voice_reference', put_sent: false }
+      : { waiting_for_voice_reference: 1, results: [{ put_sent: false }] })
+  }
+  expect(await f.store.listAll()).toHaveLength(1)
+  expect(await f.ledger.find(dependent.idempotency_key)).toBeUndefined()
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
+})
+
 it('reads the recorded pack of a mixed batch while unreadable pause state bars new payment', async () => {
   const f = await host()
   const second = await f.invoke({ method: 'prepare_video', storyboard_id: 2, project_dir: f.root }, false)
