@@ -95,7 +95,7 @@ def request(port, method, path, *, cookie=None, form=None, timeout=10):
     body = None
     if form is not None:
         from urllib.parse import urlencode
-        body = urlencode(form); headers.update({'Origin': ORIGIN, 'Content-Type': 'application/x-www-form-urlencoded'})
+        body = urlencode(form); headers.update({'Origin': f'http://127.0.0.1:{port}', 'Content-Type': 'application/x-www-form-urlencoded'})
     try:
         c.request(method, path, body=body, headers=headers); r = c.getresponse()
         return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
@@ -163,7 +163,7 @@ def feedback_no_cap(port, cookie):
         body = json.dumps({'category': 'other', 'title': f'staging probe {i + 1}', 'body': 'staging only'}).encode()
         c = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
         try:
-            c.request('POST', '/api/muse.feedback', body=body, headers={'Host': HOST, 'Cookie': cookie, 'Origin': ORIGIN, 'Content-Type': 'application/json'})
+            c.request('POST', '/api/muse.feedback', body=body, headers={'Host': HOST, 'Cookie': cookie, 'Origin': f'http://127.0.0.1:{port}', 'Content-Type': 'application/json'})
             r = c.getresponse(); r.read(); st = str(r.status)
         except (OSError, http.client.HTTPException): st = 'none'
         finally: c.close()
@@ -172,7 +172,8 @@ def feedback_no_cap(port, cookie):
 
 
 def stage_env(state, key, port):
-    return {'MUSE_PORT': str(port), 'MUSE_ACCOUNTS_FILE': f'{state}/accounts.json', 'MUSE_PUBLIC_ORIGIN': ORIGIN,
+    return {'MUSE_PORT': str(port), 'MUSE_ACCOUNTS_FILE': f'{state}/accounts.json', 'MUSE_PUBLIC_ORIGIN': f'http://127.0.0.1:{port}',
+            'MUSE_MODEL_HOST': '127.0.0.1',                          # the live unit gets this from its environment file
             'MUSE_CONNECTOR_KEY_FILE': str(key), 'MUSE_CONNECTORS_DIR': f'{state}/connectors', 'MUSE_CONSOLE_PAGES': CONSOLE,
             'MUSE_JUBIAN_SYNC': 'on', 'MUSE_JUBIAN_IMPORT_ROOT': f'{state}/import', 'MUSE_TEXT_ONLY_MODELS': TEXT_ONLY, 'MUSE_SELF_REGISTRATION': 'closed',
             'MUSE_PUBLIC_MODEL_IDS': ','.join(SIX), 'MUSE_PUBLIC_MODEL_ROLES': ROLES, 'MUSE_MODEL_FALLBACK_CHAIN': ','.join(SIX),
@@ -290,7 +291,9 @@ def make_console(ids):
 def export_once():
     """Copy the staging gateway's usage metadata into the staging console's export database, as the live timer does. Returns (exit code, last line)."""
     r = subprocess.run(['setpriv', '--reuid=muse-gateway', '--regid=muse-gateway', '--init-groups', CONSOLE_NODE, f'{CS}/app/export.mjs',
-                        '--source', f'{S}/usage/requests.sqlite', '--target', f'{CS}/export/export.sqlite'],
+                        '--source', f'{S}/model-usage/requests.sqlite', '--target', f'{CS}/export/export.sqlite',
+                        '--gen-source', f'{S}/generations/generations.sqlite', '--calls-source', f'{S}/connectors/calls.sqlite',
+                        '--spend-source', f'{S}/connectors/drama_spend.sqlite', '--jubian-source', f'{S}/connectors/jubian.sqlite'],
                        capture_output=True, text=True, env={'PATH': '/usr/bin:/bin'}, cwd=f'{CS}/app', timeout=120)
     lines = (r.stdout + r.stderr).strip().splitlines()
     return r.returncode, clean(lines[-1]) if lines else ''
@@ -335,7 +338,7 @@ def stage():
     print('export: exit %d %s' % export_once(), flush=True)
     cprops = ['User=muse-console', 'Group=muse-console', f'WorkingDirectory={CS}/app', 'ProtectSystem=strict',
               f'ReadWritePaths={CS}/state {CS}/access {CS}/quota', 'ProtectHome=yes', 'PrivateTmp=yes', 'NoNewPrivileges=yes', 'MemoryMax=1G', 'UMask=0027']
-    cenv = {'MUSE_CONSOLE_PORT': str(CPORT), 'MUSE_CONSOLE_GATEWAY_ORIGIN': f'http://127.0.0.1:{SPORT}', 'MUSE_CONSOLE_PUBLIC_ORIGIN': ORIGIN,
+    cenv = {'MUSE_CONSOLE_PORT': str(CPORT), 'MUSE_CONSOLE_GATEWAY_ORIGIN': f'http://127.0.0.1:{SPORT}', 'MUSE_CONSOLE_PUBLIC_ORIGIN': f'http://127.0.0.1:{CPORT}',
             'MUSE_CONSOLE_STATE_DB': f'{CS}/state/state.sqlite', 'MUSE_CONSOLE_ROLES_FILE': f'{CS}/config/roles.json',
             'MUSE_CONSOLE_ORGANIZATION_FILE': f'{CS}/state/organization.json', 'MUSE_CONSOLE_EXPORT_DB': f'{CS}/export/export.sqlite',
             'MUSE_CONSOLE_PRICES_FILE': f'{CS}/config/prices.json', 'MUSE_CONSOLE_SERVICES_FILE': f'{CS}/config/services.json',
@@ -360,7 +363,7 @@ def call(port, method, path, *, cookie=None, body=None, timeout=20):
     if cookie: headers['Cookie'] = cookie
     data = None
     if body is not None:
-        data = json.dumps(body).encode(); headers.update({'Origin': ORIGIN, 'Content-Type': 'application/json'})
+        data = json.dumps(body).encode(); headers.update({'Origin': f'http://127.0.0.1:{port}', 'Content-Type': 'application/json'})
     try:
         c.request(method, path, body=data, headers=headers); r = c.getresponse(); raw = r.read()
         try: parsed = json.loads(raw) if raw[:1] in (b'{', b'[') else None
