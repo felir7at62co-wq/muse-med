@@ -1279,8 +1279,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '**禁止 direct POST /admin/aigc/video/task/create**（任务 335470 因此丢失主体身份）；'
       + 'storyboard PUT 创建的 335343 保留了全部七项身份。'
       + (config.mediaKitPostprocess === true
-        ? '**erase_subtitle 必填 task_id 与画面尺寸**（script_id 从任务行读取）：普通自动擦除可省略 model_id，符合网关条件时优先使用火山。'
-          + '区域擦除、要求免费或传入人工估价时须指定 model_id。只有确认未受理才按剧变报价回退。火山结果用 jubian_media 查询。'
+        ? '**erase_subtitle 必填 task_id 与画面尺寸**（script_id 从任务行读取）：新镜头省略 model_id，依次选剧变羽点、剧变火山、Muse 网关火山。'
+          + '区域擦除、要求免费或传入人工估价时须指定 model_id。受理中或状态不明时继续查原单。明确失败或验片仍有旧字才换渠道，网关用 jubian_media 查询。'
           + '源身份从父任务与子结果读，擦除矩形按提供方的默认比例从画面尺寸推导，不需要也不应该由调用方画框。'
         : '**erase_subtitle 必填 task_id、model_id 与画面尺寸**（script_id 从任务行读取）：'
           + '源身份从父任务与子结果读，擦除矩形按提供方的默认比例从画面尺寸推导，'
@@ -1309,6 +1309,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         description: 'erase_subtitle 普通自动擦除可省略。区域擦除、要求免费或传入人工估价时，填写实时目录精确 modelId。' }
         : ARGS.model_id, task_name: ARGS.task_name,
       platform_id: { type: 'string', description: '去字幕可选：task_type=10 目录的精确 platformId。' },
+      ...(config.mediaKitPostprocess === true ? { erase_provider: { type: 'string' as const, enum: ['muse_gateway'],
+        description: '明确选择 Muse 网关火山去字幕，省略剧变模型、区域与估价。' } } : {}),
       erase_mode: { type: 'string', enum: ['automatic', 'region'], description: '新列出的去字幕模型须显式选自动或区域擦除；已知模型省略时沿用原路由。' },
       only_if_verified_free: { type: 'boolean', description: '仅用于去字幕。为 true 时禁止估算，提交前必须核实本次实时目录精确匹配已知免费路线；无证明时不发送，即使项目仍有预算。' },
       episode: ARGS.episode, package_number: ARGS.package_number,
@@ -1388,7 +1390,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const dispatch = async (beforeVideoSend?: (key: string) => Promise<void>) => {
           const result = await storyboardMethod(client, ledger, input, {
             naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir,
-            postprocess: mediaKit(), readJubianCredential,
+            postprocess: mediaKit(), defaultErasureRouting: config.mediaKitPostprocess === true, readJubianCredential,
             projectInventoryLimits: projectShare,
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
@@ -1536,7 +1538,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       parent_asset_id: ARGS.parent_asset_id,
       episode: ARGS.episode, asset_category: ARGS.asset_category, package_number: ARGS.package_number,
       task_name: ARGS.task_name,
-      model_id: ARGS.model_id,
+      model_id: config.mediaKitPostprocess === true ? { ...ARGS.model_id,
+        description: '转高清可选：任务类型实时目录的精确 modelId。省略时使用 MediaKit，SeedVR2 等其他模型须显式指定。' } : ARGS.model_id,
       platform_id: { type: 'string', description: 'upscale 可选：task_type=20 实时目录中的精确 platformId。' },
       resolution: { type: 'string', description: 'upscale 可选：所选高清模型目录中的输出分辨率，默认1080p。' },
       idempotency_key: ARGS.idempotency_key,
@@ -1630,7 +1633,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     execute: (args, exec) => guarded('jubian_media', (input) => {
       if (config.mediaKitPostprocess === true && (input.method === 'status' || input.method === 'download_processed')) {
         return readMediaPostprocess(mediaKit(), need(input.processing_job_key, 'processing_job_key'),
-          input.method === 'download_processed' ? need(input.output_path, 'output_path') : undefined, exec.signal)
+          input.method === 'download_processed' ? need(input.output_path, 'output_path') : undefined, exec.signal, ledger)
       }
       return mediaMethod(input, exec.signal)
     })(args),

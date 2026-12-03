@@ -12,6 +12,7 @@ import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { resolveSettings, stagedEpisodeEndingAssets } from '@deepseek-ai/dsh-tool-episode-render'
 import { preparedSubtitleClockInputs, captureEpisodeSourceReview } from '@deepseek-ai/dsh-tool-episode-render/source-qa'
+import { unattendedReviewMode } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import type { Config as RendererConfig } from '@deepseek-ai/dsh-tool-episode-render'
 import { executionIdentitySchema, readEpisodeRecord } from '@deepseek-ai/dsh-tool-jubian/episode-delivery'
 import type { ApprovedEpisodeCaptureInput, ApprovedEpisodeRenderer, ApprovedEpisodeRendererCapture, ApprovedEpisodeRenderInput,
@@ -54,6 +55,8 @@ export interface EpisodeRendererOptions {
   readonly resolveExecutable: (command: string) => Promise<string>
   /** Reject replacement of the actual preset declaration used at provider activation. */
   readonly verifyConfiguration: () => Promise<void>
+  /** Current Host coordinator mode for the source checks before background encoding. */
+  readonly unattended?: () => boolean
   /** Live Host-owned Session and workspace verifier for strict source review. */
   readonly sourceAuthority?: EpisodeSourceAuthorityFactory
 }
@@ -149,7 +152,7 @@ export class ConfiguredEpisodeRenderer implements ApprovedEpisodeRenderer {
     held?: ReadonlyMap<string, EpisodeSourceQaAuthority>): Promise<z.infer<typeof episodeSourceEvidenceSchema> | undefined> {
     const sessions = new Map<string, EpisodeSourceQaAuthority['binding']>()
     const review = await captureEpisodeSourceReview(input.projectDir, String(input.episode).padStart(2, '0'), input.timelinePath,
-      resolveSettings(config), async (binding) => {
+      { ...resolveSettings(config), unattendedReview: this.options.unattended?.() === true }, async (binding) => {
         if (binding.localDialoguePatch !== undefined) {
           throw new Error('SOURCE_DIALOGUE_PATCH_BACKGROUND_UNAVAILABLE: 局部修音的审核和正式渲染需要同一 Muse 制作会话。请在执行修音并复测的会话运行 drama_render render。')
         }
@@ -668,6 +671,7 @@ export function apply(ctx: Context, config: z.infer<typeof Config>): Promise<voi
       mediaGraceMs: config.mediaGraceMs, mediaStdoutBytes: config.mediaStdoutBytes, mediaStderrBytes: config.mediaStderrBytes,
       diagnosticBytes: config.diagnosticBytes, runtimeEntries: config.runtimeEntries }
     provider = await createConfiguredEpisodeRenderer({ carrier, rendererConfig: selected.config,
+      unattended: () => unattendedReviewMode(ctx),
       codeFiles: [fileURLToPath(import.meta.url), fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-tool-episode-render')),
         fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-tool-jubian/episode-delivery')), worker],
       endingAssetRoot: config.endingAssetRoot, limits, resolveExecutable: command => ctx.subprocess.resolveExecutable(command),

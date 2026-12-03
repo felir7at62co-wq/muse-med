@@ -23,10 +23,14 @@ it('records a verified free erasure without an allowance, replays its key, and r
       const path = url.pathname.replace('/prod-api', '')
       calls.push(`${init?.method} ${path}`)
       let data: unknown
-      if (path === '/admin/aigc/video/task/42') {
-        data = { id: 42, scriptId: 2708, episodeId: 46744, episodeCount: 1 }
+      if (path === '/admin/aigc/video/task/42' || path === '/admin/aigc/video/task/43') {
+        data = { id: Number(path.split('/').at(-1)), scriptId: 2708, episodeId: 46744, episodeCount: 1 }
+      } else if (path === '/admin/aigc/video/task/429001') {
+        data = { id: 429001, taskType: 10, taskStatus: 'running' }
       } else if (path === '/admin/aigc/video/task/sub/list') {
-        data = { total: 1, rows: [{ id: 990, aigcVideoTaskId: 42, taskStatus: 'succeeded',
+        if (typeof init?.body !== 'string') throw Error('Missing subtask request body')
+        const body = JSON.parse(init.body) as { aigcVideoTaskId: number }
+        data = { total: 1, rows: [{ id: 990, aigcVideoTaskId: body.aigcVideoTaskId, taskStatus: 'succeeded',
           duration: 13.5, firstResultId: 123, parentResultId: 456,
           resultList: [{ taskType: 1, tosVideoUrl: 'https://media.example.test/source.mp4' }] }] }
       } else if (path === '/model/charge/getSelectList') {
@@ -59,10 +63,12 @@ it('records a verified free erasure without an allowance, replays its key, and r
   expect(await storyboardMethod(client, ledger, args)).toMatchObject({ replayed: true, outcome: 'accepted' })
   expect(calls).toHaveLength(4)
   price = 0.5
-  await expect(storyboardMethod(client, ledger, { ...args, idempotency_key: 'positive-price' }))
+  await expect(storyboardMethod(client, ledger, { ...args, idempotency_key: 'same-source-new-key' }))
+    .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  await expect(storyboardMethod(client, ledger, { ...args, task_id: 43, idempotency_key: 'positive-price' }))
     .rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' })
   expect(posts).toBe(1)
-  expect(calls).toHaveLength(7)
+  expect(calls).toHaveLength(8)
   expect(await ledger.records()).toHaveLength(1)
   expect(await ledger.find('positive-price')).toBeUndefined()
   await expect(access(join(root, 'authorization.json'))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -73,7 +79,7 @@ it.each([
   { state: 'rejected', code: 'MEDIAKIT_RATE_LIMITED' },
   { state: 'rejected', code: undefined },
   { state: 'ineligible', code: undefined },
-] as const)('routes automatic erasure when MediaKit reports $state with code $code', async ({ state, code }) => {
+] as const)('recovers explicit gateway erasure when MediaKit reports $state with code $code', async ({ state, code }) => {
   const root = await mkdtemp(join(tmpdir(), 'jubian-erase-pilot-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const ledger = new JubianLedger({ root, defaultLimitCents: () => 500 })
@@ -119,10 +125,15 @@ it.each([
     statusMediaPostprocess: async () => state === 'rejected' ? rejection : { state: 'pending' },
     claimMediaPostprocessFallback: async (key) => { expect(key).toBe(jobKey); return ++claims === 1 },
   }
-  const args = { method: 'erase_subtitle', task_id: 42,
-    video_width: 480, video_height: 854, idempotency_key: 'pilot-erase',
-    ...(state === 'accepted' ? { platform_id: 'AI_MEDIA_KIT' } : {}) }
-  const result = await storyboardMethod(client, ledger, args, { postprocess })
+  const args = { method: 'erase_subtitle', task_id: 42, video_width: 480, video_height: 854, idempotency_key: 'pilot-erase' }
+  const gateway = storyboardMethod(client, ledger, { ...args, erase_provider: 'muse_gateway' }, { postprocess })
+  if (usesJubian) {
+    await expect(gateway).resolves.toMatchObject(state === 'ineligible' ? { status: 'unavailable' }
+      : { status: 'rejected', processing_job_key: jobKey })
+    expect(paths.some(path => path.endsWith('/subtitleEraser'))).toBe(false)
+  }
+  const result = usesJubian ? await storyboardMethod(client, ledger,
+    { ...args, model_id: 'ark-erase-video-subtitle-pro' }, { postprocess }) : await gateway
   if (state === 'rejected') {
     expect(result).toMatchObject({ provider: 'jubian', fallback_from: 'volcengine-mediakit', accepted_task_id: '429001' })
     if (code === undefined) expect(result).not.toHaveProperty('fallback_reason')
@@ -134,7 +145,7 @@ it.each([
   } else {
     expect(result).toMatchObject({ provider: 'volcengine-mediakit', processing_job_key: jobKey, status: 'accepted' })
   }
-  expect(paths).toHaveLength(usesJubian ? 4 : 2)
+  expect(paths).toHaveLength(usesJubian ? 6 : 2)
   expect(submissions).toBe(state === 'ineligible' ? 0 : 1)
   expect(claims).toBe(state === 'rejected' ? 1 : 0)
 })
