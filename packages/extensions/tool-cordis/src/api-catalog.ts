@@ -3510,6 +3510,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when the directory is relative or contains a NUL byte.'],
       },
       {
+        signature: 'registerProtectedWriteRoot(directory: string): () => void',
+        description: 'Register a local directory for capability-specific write checks. The registration does not change the resolved sandbox policy.',
+        parameters: [{ name: 'directory', description: 'Absolute path to a directory on the execution host.' }],
+        returns: 'Disposer for this registration.',
+        throws: ['When a directory is relative or contains a NUL byte.'],
+      },
+      {
+        signature: 'getProtectedWriteRoots(): readonly string[]',
+        description: 'Snapshot the roots for a capability\'s explicit checks on this host.',
+        parameters: [],
+        returns: 'A detached list of distinct registered paths.',
+      },
+      {
         signature: 'overrideOf(session: Session): SandboxMode | undefined',
         description: 'Read the session override without applying the deployment default.',
         parameters: [{ name: 'session', description: 'session whose log supplies the override.' }],
