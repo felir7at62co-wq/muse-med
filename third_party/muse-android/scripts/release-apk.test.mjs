@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url'
 
 const source = dirname(fileURLToPath(import.meta.url))
 const feedUrl = JSON.parse(readFileSync(join(source, '..', 'mobile', 'muse-gateway.json'), 'utf8')).androidUpdateFeed
+const tosNames = ['MUSE_TOS_BUCKET', 'MUSE_TOS_REGION', 'MUSE_TOS_S3_ENDPOINT', 'MUSE_TOS_PUBLIC_BASE_URL', 'MUSE_TOS_PREFIX',
+  'VOLCENGINE_ACCESS_KEY_ID', 'VOLCENGINE_SECRET_ACCESS_KEY']
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'muse-release-apk-'))
@@ -45,6 +47,7 @@ printf '%s\\n' "$1" >> "${state}/curls"
 if [ "$1" = "${feedUrl}" ]; then if [ "$out" = - ]; then cat "${state}/feed.json"; else cp "${state}/feed.json" "$out"; fi; fi
 `, { mode: 0o755 })
   writeFileSync(join(bin, 'npm'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${state}/npm"\n`, { mode: 0o755 })
+  writeFileSync(join(bin, 'ssh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${state}/ssh"\n[ ! -e "${state}/master-down" ]\n`, { mode: 0o755 })
   writeFileSync(join(state, 'feed.json'), JSON.stringify({ version: '0.2.1' }))
   writeFileSync(join(state, 'cert'), `SHA256: ${'AB:'.repeat(31)}AB\n`)
   const git = (...args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' })
@@ -54,13 +57,14 @@ if [ "$1" = "${feedUrl}" ]; then if [ "$out" = - ]; then cat "${state}/feed.json
   return {
     root, mobile, state, git,
     read: name => existsSync(join(state, name)) ? readFileSync(join(state, name), 'utf8') : '',
-    run(...args) {
-      return spawnSync('sh', [join(app, 'scripts', 'release-apk.sh'), ...args], {
-        encoding: 'utf8',
-        env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, MUSE_APK_OUT: join(root, 'out'), MUSE_RELEASE_CERT: join(state, 'cert'),
-          MUSE_ORIGIN: 'http://127.0.0.1:19611', EXPO_PUBLIC_MUSE_UPDATE_FEED: 'https://example.test/feed.json',
-          GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' },
-      })
+    run(...args) { return this.runWith({}, ...args) },
+    runWith(extra, ...args) {
+      const env = { PATH: `${bin}:${process.env.PATH}`, HOME: root, MUSE_APK_OUT: join(root, 'out'), MUSE_RELEASE_CERT: join(state, 'cert'),
+        MUSE_ORIGIN: 'http://127.0.0.1:19611', EXPO_PUBLIC_MUSE_UPDATE_FEED: 'https://example.test/feed.json',
+        GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
+        ...Object.fromEntries(tosNames.map(name => [name, 'fixture'])), ...extra }
+      for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name]
+      return spawnSync('sh', [join(app, 'scripts', 'release-apk.sh'), ...args], { encoding: 'utf8', env })
     },
   }
 }
@@ -108,4 +112,35 @@ test('with --publish it publishes after the check and reads the feed and the dow
   assert.deepEqual(JSON.parse(readFileSync(join(f.root, 'out', 'download-before-0.2.2.json'), 'utf8')), { version: '0.2.1' })
   assert.match(result.stdout, /--restore-feed .*download-before-0\.2\.2\.json/u)
   assert.match(result.stdout, /Muse Android 0\.2\.2 is published/u)
+})
+
+test('--publish without a TOS setting or the server connection stops before anything is built', t => {
+  const f = fixture(t)
+  const noKey = f.runWith({ VOLCENGINE_SECRET_ACCESS_KEY: undefined, MUSE_TOS_PREFIX: '' }, '0.2.2', '--publish')
+  assert.equal(noKey.status, 1)
+  assert.match(noKey.stderr, /needs these TOS settings in this terminal: MUSE_TOS_PREFIX VOLCENGINE_SECRET_ACCESS_KEY\n/u)
+  assert.doesNotMatch(noKey.stderr, /fixture/u)
+  writeFileSync(join(f.state, 'master-down'), '')
+  const offline = f.run('0.2.2', '--publish')
+  assert.equal(offline.status, 1)
+  assert.match(offline.stderr, /no ssh master connection at .*muse-server-control/u)
+  assert.match(f.read('ssh'), /^-S .*\/\.ssh\/muse-server-control -O check root@118\.196\.56\.250\n$/u)
+  assert.equal(f.read('builds'), '')
+  assert.equal(f.read('publishes'), '')
+  assert.equal(f.git('log', '--oneline').stdout.trim().split('\n').length, 1)
+})
+
+test('a rerun at the same commit reuses the APK that commit built, and a new commit builds again', t => {
+  const f = fixture(t)
+  assert.equal(f.run('0.2.2').status, 0)
+  const again = f.run('0.2.2')
+  assert.equal(again.status, 0, again.stderr)
+  assert.match(again.stdout, /reusing .*Muse-0\.2\.2-release-company\.apk, built at this commit/u)
+  assert.equal(f.read('builds'), '1||\n')
+  assert.equal(f.read('publishes').trim().split('\n').length, 2)
+  writeFileSync(join(f.mobile, 'App.tsx'), 'changed')
+  f.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'add', '.')
+  f.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--quiet', '-m', 'fix')
+  assert.equal(f.run('0.2.2').status, 0)
+  assert.equal(f.read('builds'), '1||\n1||\n')
 })

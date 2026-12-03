@@ -13,7 +13,9 @@
 # publish-muse-android.mjs for real: it first saves the live feed beside the APK (download-before-<version>.json,
 # what --restore-feed puts back), then the APK goes to TOS and to the gateway's download folder, the feed advances,
 # and both are read back. --publish needs the TOS variables publish-muse-android.mjs names in the environment
-# and the server connection it describes (MUSE_RELEASE_MASTER, default ~/.ssh/muse-server-control).
+# and the server connection it describes (MUSE_RELEASE_MASTER, default ~/.ssh/muse-server-control); it checks both
+# before it builds. A rerun of the same version at the same commit reuses the APK that commit built, so a publish
+# that stopped halfway resumes with the bytes it already uploaded.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -31,6 +33,25 @@ fi
 if [ -n "$(git -C "$repo" status --porcelain)" ]; then
   echo "release-apk: the working tree has changes; commit or set them aside first" >&2
   exit 1
+fi
+if [ "$publish" = 1 ]; then
+  missing=''
+  for name in MUSE_TOS_BUCKET MUSE_TOS_REGION MUSE_TOS_S3_ENDPOINT MUSE_TOS_PUBLIC_BASE_URL MUSE_TOS_PREFIX \
+    VOLCENGINE_ACCESS_KEY_ID VOLCENGINE_SECRET_ACCESS_KEY; do
+    eval "value=\${$name:-}"
+    [ -n "$value" ] || missing="$missing $name"
+  done
+  unset value
+  if [ -n "$missing" ]; then
+    echo "release-apk: --publish needs these TOS settings in this terminal:$missing" >&2
+    exit 1
+  fi
+  master=${MUSE_RELEASE_MASTER:-$HOME/.ssh/muse-server-control}
+  server=${MUSE_RELEASE_SERVER:-root@118.196.56.250}
+  if [ "${MUSE_RELEASE_DIRECT:-}" != 1 ] && ! ssh -S "$master" -O check "$server" >/dev/null 2>&1; then
+    echo "release-apk: no ssh master connection at $master; start one, or set MUSE_RELEASE_DIRECT=1 to log in with your own key" >&2
+    exit 1
+  fi
 fi
 
 feed=$(node -p 'require(process.argv[1]).androidUpdateFeed' "$here/mobile/muse-gateway.json")
@@ -71,10 +92,17 @@ npm --prefix "$here/mobile" run typecheck
 npm --prefix "$here/mobile" test
 
 out=${MUSE_APK_OUT:-$repo/.artifacts/mobile-app/apk}
-env -u MUSE_ORIGIN -u EXPO_PUBLIC_MUSE_ORIGIN -u EXPO_PUBLIC_MUSE_UPDATE_FEED \
-  MUSE_RELEASE_SIGNING=1 MUSE_APK_OUT="$out" sh "$here/scripts/build-apk.sh"
 apk="$out/Muse-$version-release-company.apk"
-[ -f "$apk" ] || { echo "release-apk: the build left no $apk" >&2; exit 1; }
+commit=$(git -C "$repo" rev-parse HEAD)
+if [ -f "$apk" ] && [ "$(cat "$apk.commit" 2>/dev/null)" = "$commit" ]; then
+  echo "release-apk: reusing $apk, built at this commit"
+else
+  rm -f "$apk.commit"
+  env -u MUSE_ORIGIN -u EXPO_PUBLIC_MUSE_ORIGIN -u EXPO_PUBLIC_MUSE_UPDATE_FEED \
+    MUSE_RELEASE_SIGNING=1 MUSE_APK_OUT="$out" sh "$here/scripts/build-apk.sh"
+  [ -f "$apk" ] || { echo "release-apk: the build left no $apk" >&2; exit 1; }
+  printf '%s\n' "$commit" > "$apk.commit"
+fi
 
 cert_file=${MUSE_RELEASE_CERT:-$HOME/.muse-android/release/muse-release.sha256}
 cert=$(sed -n 's/^SHA256:[[:space:]]*//p' "$cert_file" | head -n 1)
