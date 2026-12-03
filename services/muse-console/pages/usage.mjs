@@ -126,7 +126,7 @@ const rangeSeg=(ranges,range,link)=>seg(ranges.map(item=>({label:item.label,on:i
  * @param {{base:string,range:string,ranges:object[],span:{from:number,to:number},data:Awaited<ReturnType<import('../usage-data.mjs').usageLedger>>}} input Console base path, range and the ledger figures.
  * @returns {string} Page body.
  */
-export function usageBody({base,range,ranges,span,data}){
+export function usageBody({base,range,ranges,span,data,isDisabled=()=>false}){
  // One constructor for every link on this page, so a 停用 account keeps `state=disabled` wherever it goes.
  const query=changes=>new URLSearchParams({range,...data.retired?{state:'disabled'}:{},...changes}).toString();
  const href=row=>row.kind==='person'?base+'/usage/person?'+query({id:row.account}):base+'/usage?'+query(row.kind==='company'?{}:{wallet:row.id});
@@ -134,7 +134,7 @@ export function usageBody({base,range,ranges,span,data}){
  const fenCell=(value,off)=>`<span class="num${value?'':' off'}">${off?'':ledgerFen(value)}</span>`;
  const lines=data.rows.map(row=>{
   const on=data.focus?.id===row.id;
-  return `<div class="row urow ${row.kind}${on?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(href(row))}"${on?' aria-current="true"':''}><b>${escape(row.label)}</b></a>
+  return `<div class="row urow ${row.kind}${on?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(href(row))}"${on?' aria-current="true"':''}><b>${escape(row.label)}</b>${row.kind==='person'&&isDisabled(row.account)?' <span class="tag">已停用</span>':''}</a>
 <span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${ledgerFen(row.wallet.left)}</span>${fenCell(row.spentFen)}${fenCell(row.wallet.held)}${fenCell(row.wallet.received,row.kind==='company')}</div>`;
  });
  const focus=data.focus;
@@ -158,7 +158,7 @@ export function personBody({base,person,range,ranges,span,data,projects=[],recor
  const projectLines=projects.map(item=>`<div class="line"><span class="rbody"><span class="rline"><b>${item.project?`<a class="t" href="${escape(projectHref(item.project))}">${escape(item.project)}</a>`:'<span class="note" style="font-weight:500">没归项目</span>'}</b><span>${[item.videoFen?'视频 '+ledgerFen(item.videoFen):'',item.imageFen?'图片 '+ledgerFen(item.imageFen):''].filter(Boolean).join(' · ')}</span></span><span class="sb"><i style="background:var(--k-video);width:${(100*item.videoFen/top).toFixed(1)}%"></i><i style="background:var(--k-image);width:${(100*item.imageFen/top).toFixed(1)}%"></i></span></span><span class="rnum"><b>${(item.unpriced?'至少 ':'')+ledgerFen(item.totalFen)}</b></span></div>`);
  const focus=data.focus;
  return `${backHref?`<a class="note" href="${escape(backHref)}">← 用量监控</a>`:''}
-<div class="head"><span class="av" style="background:${tint(person.id)};width:36px;height:36px" aria-hidden="true">${escape(initial(person.name))}</span><h1>${escape(person.name)}</h1>${person.department?`<span class="tag" title="${escape(person.department)}">${escape(departmentText(person.department))}</span>`:''}<span class="sp"></span>${rangeSeg(ranges,range,link)}</div>
+<div class="head"><span class="av" style="background:${tint(person.id)};width:36px;height:36px" aria-hidden="true">${escape(initial(person.name))}</span><h1>${escape(person.name)}</h1>${person.disabled?' <span class="tag">已停用</span>':''}${person.department?`<span class="tag" title="${escape(person.department)}">${escape(departmentText(person.department))}</span>`:''}<span class="sp"></span>${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
 ${focus?ledgerStats(focus.wallet,data.spent,false,ranges,range):''}
 ${focus?`<div class="card cpanel">${data.services.length||data.models.length?breakdowns(data,span):noData}<div><a class="btn" href="${escape(recordsHref)}">生成记录</a></div></div>`:''}

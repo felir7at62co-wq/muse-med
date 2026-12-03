@@ -1189,12 +1189,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/usage'){
     if(ctx.scope.role==='member'){res.writeHead(302,{...HEADERS,location:base+'/usage/person'});res.end();return;}
     const figures=await ledgerUsageData(ctx,params);
-    page(res,ctx,{active:'usage',title:'用量监控',body:usageBody({base,...figures})});return;
+    page(res,ctx,{active:'usage',title:'用量监控',body:usageBody({base,...figures,isDisabled:ctx.names.isDisabled})});return;
    }
    if(path==='/usage/person'){
     const id=params.get('id')||ctx.me.id;
     if(!canSee(ctx.scope,id))throw status('not_allowed',403);
-    const figures=await ledgerUsageData(ctx,params,{account:id}),person={id,name:ctx.names.nameOf(id),department:ctx.names.departmentOf(id)};
+    const figures=await ledgerUsageData(ctx,params,{account:id}),person={id,name:ctx.names.nameOf(id),department:ctx.names.departmentOf(id),disabled:ctx.names.isDisabled(id)};
     page(res,ctx,{active:'usage',title:person.name,body:personBody({base,...figures,person,projects:personProjects(ctx,id,figures.span),recordsHref:base+'/records?range='+encodeURIComponent(figures.range)+'&person='+encodeURIComponent(id),backHref:ctx.scope.role==='member'?null:base+'/usage'})});return;
    }
    if(path==='/records'||path==='/records.csv'){
