@@ -41,13 +41,14 @@ export const taken=async(read,path)=>{const result=await read(path);if(result.st
 
 /**
  * The tree of the wallets the viewer may see. A parent the viewer cannot see is left out and its children move up.
+ * A 停用 account stays out of the tree unless `showRetired` asks for it; its wallet and history are untouched.
  * @param {Array<object>} items Answer of `/wallets`: `{id, kind, received_fen, given_fen, spent_fen, held_fen, left_fen, name?, group?, dept?}`.
- * @param {{deptName:(id:string)=>string,nameOf:(account:string)=>string}} names Department and person names.
+ * @param {{deptName:(id:string)=>string,nameOf:(account:string)=>string,retired?:Set<string>|null,showRetired?:boolean}} names Department and person names, the 停用 accounts and whether to show them.
  * @returns {Array<object>} Rows in display order: `{id, kind, label, account?, depth, wallet, group?, dept?}`.
  */
-export function buildTree(items,{deptName,nameOf}){
+export function buildTree(items,{deptName,nameOf,retired=null,showRetired=false}){
  const byId=new Map(items.map(item=>[item.id,item]));
- const people=items.filter(item=>item.id.startsWith('p:'));
+ const people=items.filter(item=>item.id.startsWith('p:')&&(showRetired||!retired?.has(item.id.slice(2))));;
  const person=id=>byId.get('p:'+id);
  const label=item=>{
   if(item.id==='company')return '公司';
@@ -131,7 +132,11 @@ export async function creditData({read,params,names,viewer,now}){
  let wallets;
  try{wallets=await taken(read,'/api/muse/credit/wallets');}
  catch(error){if(error.reason||error.status===502)return {mode:null,rows:[],splits:new Map(),focus:null,error:error.reason?error.message:'额度服务连不上，请稍后再试'};throw error;}
- const items=wallets.items??[],rows=buildTree(items,{deptName,nameOf:names.nameOf});
+ const items=wallets.items??[];
+ // A 停用 account stays out of the list and out of the tree's name lookups until the 已停用 filter asks for it.
+ const retired=new Set((names.members??[]).filter(member=>member.disabled).map(member=>member.id));
+ const showRetired=params.get('state')==='disabled';
+ const rows=buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired});
  const owned=new Set(items.filter(item=>/^[dg]:/.test(item.id)).map(item=>item.id));
  const to=now+1;
  const quiet=async path=>{try{return await taken(read,path);}catch{return null;}};
@@ -176,7 +181,7 @@ export async function creditData({read,params,names,viewer,now}){
   item.splitFen={made:spent?.made??0,chat:spent?.chat??0};
  }
  const total=rows.find(item=>item.id==='company')?.spentFen??rows.reduce((sum,item)=>sum+item.spentFen,0);
- return {mode:wallets.mode??null,rows,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total};
+ return {mode:wallets.mode??null,rows,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total,retired:showRetired,retiredCount:retired.size};
 }
 
 async function focusData({read,who,wallet,row,deptName,now,span,to,names}){

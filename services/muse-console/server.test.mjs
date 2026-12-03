@@ -1146,6 +1146,24 @@ test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上�
  }finally{await app.close();}
 });
 
+test('a 停用 account stays out of 账号, 额度 and 用量 until the 停用 filter asks, and its ledger row still opens by link',async()=>{
+ const app=await serve();
+ try{
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u4'?{...member,disabled:true}:member)},Date.now());
+  assert.doesNotMatch(await (await app.get('own','/console/admin')).text(),/data-key="p:u4"/,'账号 leaves it out');
+  assert.match(await (await app.get('own','/console/admin?state=disabled')).text(),/data-key="p:u4"/,'the 停用 filter shows it');
+  assert.doesNotMatch(await (await app.get('own','/console/admin?q='+encodeURIComponent('丁'))).text(),/data-key="p:u4"/,'a name search leaves it out');
+  assert.match(await (await app.get('own','/console/admin?q='+encodeURIComponent('丁')+'&state=disabled')).text(),/data-key="p:u4"/,'and finds it under the filter');
+  assert.doesNotMatch(await (await app.get('own','/console/quota')).text(),/who=u4/,'额度 leaves it out');
+  assert.match(await (await app.get('own','/console/quota?state=disabled')).text(),/who=u4/,'and can show it');
+  assert.doesNotMatch(await (await app.get('own','/console/usage')).text(),/id=u4/,'用量 leaves it out');
+  assert.match(await (await app.get('own','/console/usage?state=disabled')).text(),/id=u4/,'and can show it');
+  assert.equal((await app.get('own','/console/quota?who=u4')).status,200,'a link to the person still opens their ledger row');
+  assert.doesNotMatch(await (await app.get('own','/console/tasks?new=1')).text(),/value="u4"/,'the task table does not offer it as a person');
+  assert.doesNotMatch(await (await app.get('own','/console/admin')).text(),/value="u4"/,'the 上级 picker leaves it out');
+ }finally{await app.close();}
+});
+
 test('我的剧本: one person claims a script, the library says who is doing it, and the claim can be handed on',async()=>{
  const app=await serve();
  try{

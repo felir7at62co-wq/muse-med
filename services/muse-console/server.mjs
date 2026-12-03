@@ -435,8 +435,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    departments:new Set(people.map(person=>person.department?.id).filter(Boolean)).size,
    ...Object.fromEntries(ACCOUNT_STATES.map(id=>[id,people.filter(loose[id]).length]))};
   const matches=person=>!q||[person.name,person.username,person.jobTitle??''].some(text=>text.includes(q));
+  // A 停用 account is hidden from the list and from a name search until the 停用 filter asks for it; every other filter
+  // already drops it (loose.*).
   const shown=people.filter(person=>matches(person)&&(role==='all'||person.role===role)
-   &&filter.covers(person.account)&&(state==='all'||loose[state](person)));
+   &&filter.covers(person.account)&&(state==='disabled'?person.disabled:state==='all'?!person.disabled:loose[state](person)));
   return {month,placement,people,shown,counts,filter,filters:{q,dept:filter.dept,group:filter.group,person:filter.person,role,state}};
  }
  const groupKey=person=>(person.department?.id??'')+'|'+(person.group?.id??'');

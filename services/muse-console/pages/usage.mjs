@@ -135,7 +135,9 @@ export function usageBody({base,range,ranges,span,data}){
 <span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${ledgerFen(row.wallet.left)}</span>${fenCell(row.wallet.spent)}${fenCell(row.wallet.held)}${fenCell(row.wallet.received,row.kind==='company')}</div>`;
  });
  const focus=data.focus;
- return `<div class="head"><h1>用量</h1><span class="sp"></span>${rangeSeg(ranges,range,link)}</div>
+ // A 停用 account stays out of the tree until this asks for it, as on 额度 and 账号.
+ const retiredSeg=data.retiredCount?`<a class="note" href="${escape(base+'/usage?'+new URLSearchParams({range,...focus&&focus.kind!=='company'?{wallet:focus.id}:{},...data.retired?{}:{state:'disabled'}}))}">${data.retired?'看正常账号':'已停用 '+data.retiredCount}</a>`:'';
+ return `<div class="head"><h1>用量</h1><span class="sp"></span>${retiredSeg}${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
 ${focus?`<div class="head" style="margin-top:4px"><h2 class="st" style="margin:0">${escape(focus.label)}</h2><span class="sp"></span></div>${ledgerStats(focus.wallet,data.spent,focus.kind==='company',ranges,range)}
 <div class="card cpanel">${data.services.length||data.models.length?breakdowns(data,span):noData}</div>`:''}

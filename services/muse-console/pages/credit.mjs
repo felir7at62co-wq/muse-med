@@ -96,7 +96,9 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
  // The same range switch the 用量 page offers: both pages' 已花 / 合计 cover the window it names.
  const rangeSeg=data.span?seg(data.ranges.map(item=>({label:item.label,on:item.id===data.range,
   href:base+'/quota?range='+item.id+[...data.focus?.account?['who='+encodeURIComponent(data.focus.account)]:data.focus?.id?.startsWith('d:')||data.focus?.id?.startsWith('g:')?['wallet='+encodeURIComponent(data.focus.id)]:[]].map((part,at)=>at?'&'+part:part).join('')})),'时间'):'';
- return `<div class="head"><h1>额度</h1>${data.mode?pill(state,label):''}<span class="sp"></span>${rangeSeg}</div>
+ // A 停用 account is out of the list unless this asks for it; its row stays open through `who` for whoever follows a link.
+ const retiredSeg=data.retiredCount?`<a class="note" href="${escape(base+'/quota?'+new URLSearchParams({...data.range&&data.range!=='month'?{range:data.range}:{},...data.focus?.account?{who:data.focus.account}:data.focus?.id?.startsWith('d:')||data.focus?.id?.startsWith('g:')?{wallet:data.focus.id}:{},...data.retired?{}:{state:'disabled'}}))}">${data.retired?'看正常账号':'已停用 '+data.retiredCount}</a>`:'';
+ return `<div class="head"><h1>额度</h1>${data.mode?pill(state,label):''}<span class="sp"></span>${retiredSeg}${rangeSeg}</div>
 ${MODE_TEXT[data.mode]?`<p class="note cmode">${escape(MODE_TEXT[data.mode])}</p>`:''}
 <p class="note cmode">已花按所选周期结算的钱，${escape(ROUNDING)}；下面分${SPEND_LINES.made}和${SPEND_LINES.chat}两行，两行相加就是已花。剩、占着、收到是钱包余额，不随周期变。</p>
 ${message}

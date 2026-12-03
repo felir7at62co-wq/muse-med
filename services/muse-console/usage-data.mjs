@@ -73,7 +73,11 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  let wallets;
  try{wallets=await taken(read,'/api/muse/credit/wallets');}
  catch(error){if(error.reason||error.status===502)return {error:error.reason?error.message:'额度服务连不上，请稍后再试',rows:[],focus:null,services:[],models:[],bots:[],days:[],tokens:null};throw error;}
- const items=wallets.items??[],rows=buildTree(items,{deptName,nameOf:names.nameOf});
+ const items=wallets.items??[];
+ // A 停用 account stays out of the tree until the 已停用 filter asks for it, exactly as on 额度 and 账号.
+ const retired=new Set((names.members??[]).filter(member=>member.disabled).map(member=>member.id));
+ const showRetired=params.get('state')==='disabled';
+ const rows=buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired});
  const asked=focusAccount&&ACCOUNT.test(focusAccount)?focusAccount:ACCOUNT.test(params.get('who')??'')?params.get('who'):null;
  const wallet=walletId(params.get('wallet'))?params.get('wallet'):null;
  const focus=(asked?rows.find(row=>row.id==='p:'+asked):wallet?rows.find(row=>row.id===wallet):null)??(asked||wallet?null:rows[0]??null);
@@ -95,7 +99,7 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  const use=person&&charged;
  const accounts=focus.kind==='company'?null:person?[focus.account]:rows.filter(row=>row.kind==='person'&&(focus.kind==='dept'?row.dept===focus.id:row.group===focus.id)).map(row=>row.account);
  const tokens=chatTokens(accounts);
- return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,
+ return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,retired:showRetired,retiredCount:retired.size,
   services:figures(spent?.byKind,use?maps.kind:null,{partial:charged?.partial}).sort(byKindOrder).map(item=>({...item,label:serviceName(item.key)})),
   models:figures(models?.rows,use?maps.model:null,{partial:charged?.partial}),bots:figures(bots?.rows,use?maps.bot:null,{partial:charged?.partial}),
   days:(days?.rows??[]).map(row=>({key:row.key,fen:row.fen,calls:row.calls})),tokens};
