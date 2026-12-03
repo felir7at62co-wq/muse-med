@@ -175,7 +175,7 @@ it.each(['第十集先不要生成', '第十集不用做了', '暂时不要生�
     expect(scope.isPaused({ ...agent, session: restored })).toBe(true)
   })
 
-it.each(['继续吗？', '是否恢复制作？', 'Continue?', 'Can we resume?'])(
+it.each(['继续吗？', '继续吗', '可以恢复么', '是否恢复制作？', 'Continue?', 'Can we resume?'])(
   'requires a resume instruction rather than a question: %s', async (question) => {
     const { scope, agent } = await harness()
     append(agent.session, '制作第6–15集。')

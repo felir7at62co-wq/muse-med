@@ -75,7 +75,7 @@ function nextScope(state: Scope, message: UserMessage): Scope {
   }
   // Quoted instructions and questions cannot widen production authority.
   if (/["“”「」]|例如|比如|假如|如果|引用|他说|她说|\b(?:example|suppose|quote|if)\b/iu.test(text)) return state
-  const question = /[?？]|是否|能否|可以吗|\b(?:can|could|should|would|may)\b/iu
+  const question = /[?？]|是否|能否|[吗么]\s*$|可以吗|\b(?:can|could|should|would|may)\b/iu
   const resume = clauses.some(clause => !question.test(clause)
     && /继续|恢复|全部提交|开始(?:做|生成|制作)|\b(?:resume|continue)\b/iu.test(clause))
   const ranges: Range[] = []
