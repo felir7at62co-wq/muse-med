@@ -1,6 +1,6 @@
 #!/bin/bash
-# r52: build /opt/muse/platform/releases/20261204-r52 as a copy of the live r51 release in which gateway/services/muse-accounts
-# holds main commit COMMIT's services/muse-accounts, and gateway/integrations/localminidrama/cloud holds COMMIT's proxy.mjs,
+# r52b: build /opt/muse/platform/releases/20261204-r52b as a copy of the live r51 release in which gateway/services/muse-accounts
+# holds commit COMMIT's services/muse-accounts, and gateway/integrations/localminidrama/cloud holds COMMIT's proxy.mjs,
 # security.mjs and tenant-worker.mjs (ba3c1a1a91: the Studio proxy refuses LibTV API, CLI and subtitle submissions and its
 # tenant worker stops loading them). The release's own muse-accounts/node_modules is kept (package.json and its lock file are
 # unchanged since r51's a7e7e660b5); every other integrations file, studio/ and the shared links are r51's. The gateway loads
@@ -9,13 +9,13 @@
 # studio-cloud-<C10>.tar (git archive COMMIT of the three cloud files), SHA256SUMS of both, and expected-diff.txt (git diff
 # --name-status a7e7e660b5 COMMIT -- services/muse-accounts plus the three cloud files, as changed/added/removed lines relative to
 # gateway/). Writes only $NEW (through $NEW.partial) and files under $OPS; never touches the unit, its drop-ins, /etc, /var/lib or
-# another release. The first r52 build (20261203-r52, 2c03633dfb, operations folder gateway-r52-20261203) stays on the server
-# unused: main's console sends expected_quote_fen with a video submit, which that gateway refuses.
+# another release. The earlier builds stay on the server unused: 20261203-r52 (2c03633dfb; main's console sends expected_quote_fen,
+# which it refuses) and 20261204-r52 (main 249f54a61c; undone 12-04 00:56 because its ledger open blocked the gateway's writes).
 set -euo pipefail
-COMMIT=249f54a61cf41be5e60b9e6bae06fbe67ab75665; C10=${COMMIT:0:10}
-R=/opt/muse/platform/releases; LIVE=$R/20261202-r51; NEW=$R/20261204-r52; PARTIAL=$NEW.partial
+COMMIT=f0e93a260d09ec7e347512d0d0b98a3fd9ddee4c; C10=${COMMIT:0:10}
+R=/opt/muse/platform/releases; LIVE=$R/20261202-r51; NEW=$R/20261204-r52b; PARTIAL=$NEW.partial
 SUB=gateway/services/muse-accounts; CLOUD=gateway/integrations/localminidrama/cloud
-OPS=/opt/muse/platform/operations/gateway-r52-20261204; IN=$OPS/incoming
+OPS=/opt/muse/platform/operations/gateway-r52b-20261204; IN=$OPS/incoming
 TAR=$IN/muse-accounts-$C10.tar; TAR_CLOUD=$IN/studio-cloud-$C10.tar
 NODE=/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node
 say() { printf '== %s %s\n' "$(TZ=Asia/Shanghai date +%H:%M:%S)" "$*"; }

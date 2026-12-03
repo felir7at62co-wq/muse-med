@@ -1,5 +1,5 @@
-"""r52 gateway release (scope 主脑 2026-12-03; the switch waits for the owner's own words): main commit COMMIT on a copy of the
-live r51 release (r52-build.sh). Since r51's a7e7e660b5: the ledger charges nothing for a call that returned nothing, gives every
+"""r52b gateway release (scope 主脑 2026-12-03 and 12-04; every switch waits for the owner's own words): commit COMMIT on a copy of
+the live r51 release (r52-build.sh). Since r51's a7e7e660b5: the ledger charges nothing for a call that returned nothing, gives every
 charge a basis, books refunds as corrections and charges each model the chain moved past on its own; a person's 部门 is the nearest
 Feishu department ending in 「部」; video clips are signed and held per job and generation holds are reconciled on restart; the video
 project routes reach the account server; the company CLI route is gone; and COMMIT's Studio cloud files refuse LibTV API, CLI and
@@ -7,47 +7,63 @@ subtitle submissions at the Studio proxy. COMMIT is main 249f54a61c, so r52 also
 r52 build (2c03633dfb): a video submit accepts the console's expected_quote_fen and answers 409 quote_changed when the price moved,
 generation admission is recorded before the hold, zero-output refunds are capped inside the write, summaries carry micro-yuan and
 priced/unpriced counts, charge pages carry a tie-break key, a person's transfers can be read by request_id, and episode shots page.
-The drop-in only points the unit at r52; every earlier drop-in stays; the ledger's mode file is not touched. No nginx change.
+r52b adds the ledger fix after r52 (20261204-r52) was undone on 12-04: every ledger write waits up to 5 s for another connection's
+write lock, and only the gateway migrates or backfills; the registration-credit worker loads the live gateway's credit-store.mjs, and
+r52's version rescanned every charge under the write lock at each of the worker's opens, so the gateway's holds and settles failed.
+The drop-in only points the unit at r52b; every earlier drop-in stays; the ledger's mode file is not touched. No nginx change.
 
 Root, on the server, except `local-trial`. Modes:
   check          read-only: live unit, r52 release, models-1201, the ledger mode file, drop-ins
   mode [record|enforce|off]   read or set the ledger mode file (no restart; the gateway rereads it within 30 s)
-  stage          start muse-r52-staging.service (127.0.0.1:19415, model relay 19416) from the r52 release with its own empty state,
-                 key, ledger folder (mode enforce), a synthetic model directory and two probe accounts; then COMMIT's console as
-                 muse-r52-console-staging.service (127.0.0.1:29620) with its own folders under /var/lib/muse-console-staging-r52,
-                 reaching only the staging gateway (the probe administrator is its owner)
+  stage          start muse-r52-staging.service (127.0.0.1:19415, model relay 19416) from the r52b release with its own empty state,
+                 key, ledger folder (mode enforce), a synthetic model directory and two probe accounts; the live registration-credit
+                 worker's own code against it as muse-r52-staging-registration-credit.service (scan every second); then COMMIT's
+                 console as muse-r52-console-staging.service (127.0.0.1:29620) with its own folders under
+                 /var/lib/muse-console-staging-r52, reaching only the staging gateway (the probe administrator is its owner)
   stage-check    probe staging: r51's checks, the member's video project list, a company grant to the member that the ledger's own
-                 answers report alike, and the console: its health, which pages answer whom, and where the member's grant shows
-  stage-stop     stop both staging units and delete their folders
+                 answers report alike, the staging worker's scans, the console (its health, which pages answer whom, where the
+                 member's grant shows), and lock-drill.mjs on a copy of the live ledger (about 640,000 charges): a second process
+                 opens it like the worker and holds the write lock 250 ms at a time while the gateway's connection holds and
+                 settles; every hold and settle must succeed. The copy is deleted afterwards.
+  stage-stop     stop the staging units and delete their folders
   console-refresh <commit> <tar>   replace the staging console's app with git archive of <commit>, keeping its state, and restart it
   reset-probe <admin|member>       give one staging probe account a fresh password kept in staging-passwords.json and restart
-  activate       install the r52 drop-in, restart once and check GET /login 200 and GET /register 403; on failure remove it, label the
-                 ledger 1 again and return to r51
+  activate       copy the live ledger to /var/backups/muse-credit/<time>/ (VACUUM INTO, quick_check; path in activation.json);
+                 install the r52b drop-in, label the ledger 2 and remove its one-time marks (so r52b re-stamps departments and
+                 backfills bases r51 left), label the video project file 3 when it has r52's columns; restart once and check
+                 GET /login 200 and GET /register 403; on failure remove the drop-in, label both files for r51 and return to r51
   after          read-only: same process, restarts, journal errors, nginx counts, model outcomes and ledger lines since activation
-  undo [--dry-run]  label the ledger 1 again, remove the r52 drop-in and restart once onto r51 (same ledger rows and settings). The
-                 ledger's quick undo needs no restart: `mode record` or `mode off`; the gateway rereads the mode file within 30 s.
+  undo [--dry-run]  remove the ledger's one-time marks and label it 1, label the video project file 2, remove the r52b drop-in and
+                 restart once onto r51 (same ledger rows and settings). The ledger's quick undo needs no restart: `mode record` or
+                 `mode off`; the gateway rereads the mode file within 30 s.
+  lock-drill     stage-check's lock drill alone (prints its JSON line)
   local-trial <muse-accounts dir> <node>   any machine: run that gateway on a free port in a temporary folder and probe it
 r52 opens the ledger at user_version 1 and moves it to 2, which only adds the meta and corrections tables; r51 refuses to start on a
 ledger above 1, and r52 refuses a ledger labelled 1 that already has those tables. So every way back to r51 sets user_version=1
-first, and activate sets it to 2 again when an earlier undo left it labelled 1.
-Prints states and counts only. It never opens an environment file, a key, a token or a live database other than the ledger's
-user_version header, and never reads the unit's Environment."""
+first, and activate sets it to 2 again when an earlier undo left it labelled 1. Likewise r52 moves the video project file from 2 to
+3 by adding two columns that r51 ignores; r51 refuses 3 and r52 cannot add the columns twice, so undo labels it 2 and activate 3.
+Prints states and counts only. It never opens an environment file, a key or a token, writes a live database only in the labels and
+marks above, reads the ledger only to copy it, and never reads the unit's Environment."""
 import http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
-COMMIT = '249f54a61cf41be5e60b9e6bae06fbe67ab75665'
+COMMIT = 'f0e93a260d09ec7e347512d0d0b98a3fd9ddee4c'
 UNIT = 'muse-minimal-accounts.service'
 R = '/opt/muse/platform/releases'; SUB = 'gateway/services/muse-accounts'
-LIVE = f'{R}/20261202-r51'; NEW = f'{R}/20261204-r52'
+LIVE = f'{R}/20261202-r51'; NEW = f'{R}/20261204-r52b'
 LIVE_SUB, NEW_SUB = f'{LIVE}/{SUB}', f'{NEW}/{SUB}'
 NODE = '/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node'
 CONSOLE_NODE = '/opt/muse/runtime/node/bin/node'                   # the node the live console runs on
-OPS = Path('/opt/muse/platform/operations/gateway-r52-20261204')
+OPS = Path('/opt/muse/platform/operations/gateway-r52b-20261204')
 D = Path('/etc/systemd/system/muse-minimal-accounts.service.d')
 PREV_DROPIN = 'zzzzzzzzzzzzzzzzzzzzzzzzz-r51-20261202.conf'         # twenty-five z
-OURS = D / 'zzzzzzzzzzzzzzzzzzzzzzzzzz-r52-20261204.conf'         # twenty-six z: sorts after r51's
+OURS = D / 'zzzzzzzzzzzzzzzzzzzzzzzzzz-r52b-20261204.conf'        # twenty-six z: sorts after r51's
 CREDIT = Path('/var/lib/muse/accounts/credit')                     # the gateway's default ledger folder (<accounts dir>/credit)
 LEDGER = CREDIT / 'credit.sqlite'
+LEDGER_MARKS = ('dept_rule', 'basis_backfill')                     # one-time passes r52b runs again when its mark is missing
+LEDGER_BACKUPS = Path('/var/backups/muse-credit')                  # activate's copies, one folder per activation
+VIDEO = Path('/var/lib/muse/accounts/video-projects/video-projects.sqlite')
+WORKER_UNIT, WORKER_CONFIG = 'muse-registration-credit-week-20261203.service', Path('/etc/muse/registration-credit-week-20261203.json')
 START_MODE = 'enforce'                                             # staging's own ledger only (enforce, so a video submit without credit answers 402); live keeps its mode file
 MODELS = Path('/var/lib/muse/accounts/jubian-switch-20261120/models-1201')   # make-models-1201.py write
 JUBIAN = ['deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash', 'deepseek-v4-flash', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen']
@@ -67,6 +83,7 @@ SUNIT, SPORT, MPORT, S = 'muse-r52-staging.service', 19415, 19416, Path('/var/li
 # COMMIT's console beside the staging gateway, laid out like /var/lib/muse-console and reaching only the staging gateway.
 CUNIT, CPORT, CS = 'muse-r52-console-staging.service', 29620, Path('/var/lib/muse-console-staging-r52')
 CONSOLE_TAR = OPS / 'incoming' / f'muse-console-{COMMIT[:10]}.tar'
+WUNIT = 'muse-r52-staging-registration-credit.service'               # the live worker's code against the staging gateway
 GRANT_FEN = 10000                                                  # ¥100 the probe administrator grants the member from the company wallet
 STAGE_RECORD, STATE = OPS / 'stage-check.json', OPS / 'activation.json'
 STAGE_CHECKS = (
@@ -76,6 +93,7 @@ STAGE_CHECKS = (
     'register-page-refused', 'register-form-refused', 'account-list-unchanged', 'start-log',
     'no-crash-lines', 'live-untouched', 'catalog-six-in-order', 'glm-offered', 'retired-listed-unavailable', 'six-offered', 'chain-order',
     'credit-ready', 'credit-me', 'feedback-no-daily-cap', 'video-projects-listed', 'grant-to-member', 'one-number', 'console-up',
+    'registration-worker', 'lock-drill',
 )
 
 
@@ -102,10 +120,10 @@ def journal(unit, since):
     return subprocess.run(['journalctl', '-u', unit, '--since', since, '-o', 'cat', '--no-pager'], capture_output=True, text=True).stdout
 
 
-def ledger_sql(sql, readonly=True):
+def ledger_sql(sql, readonly=True, timeout=60):
     """One statement on the live ledger as the gateway user (so its WAL files keep their owner). Returns stdout, or None on failure."""
     r = subprocess.run(['setpriv', '--reuid=muse-gateway', '--regid=muse-gateway', '--init-groups', 'sqlite3', *(['-readonly'] if readonly else []),
-                        '-cmd', '.timeout 5000', str(LEDGER), sql], capture_output=True, text=True, timeout=60)
+                        '-cmd', '.timeout 5000', str(LEDGER), sql], capture_output=True, text=True, timeout=timeout)
     return r.stdout.strip() if r.returncode == 0 else None
 
 
@@ -124,6 +142,59 @@ def ledger_label(want):
         if ledger_sql(f'PRAGMA user_version={want};', readonly=False) is None: return None
         v, _ = ledger_state()
     return v
+
+
+def ledger_unmark():
+    """Delete LEDGER_MARKS from the ledger's meta table; True when done or when r52 never added the table."""
+    if not ledger_state()[1]: return True
+    keys = ','.join(f"'{k}'" for k in LEDGER_MARKS)
+    return ledger_sql(f'DELETE FROM meta WHERE key IN ({keys});', readonly=False) is not None
+
+
+def ledger_marks():
+    out = ledger_sql("SELECT group_concat(key) FROM meta WHERE key IN (%s);" % ','.join(f"'{k}'" for k in LEDGER_MARKS)) if ledger_state()[1] else ''
+    return None if out is None else [k for k in out.split(',') if k]
+
+
+def video_sql(sql, readonly=True):
+    """One statement on the live video project file as the gateway user. Returns stdout, or None on failure."""
+    r = subprocess.run(['setpriv', '--reuid=muse-gateway', '--regid=muse-gateway', '--init-groups', 'sqlite3', *(['-readonly'] if readonly else []),
+                        '-cmd', '.timeout 5000', str(VIDEO), sql], capture_output=True, text=True, timeout=60)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def video_state():
+    """(user_version, whether r52's two columns exist), or (None, None) when the file does not read."""
+    v = video_sql('PRAGMA user_version;')
+    c = video_sql("SELECT (SELECT count(*) FROM pragma_table_info('clips') WHERE name='shot_seconds_json')+(SELECT count(*) FROM pragma_table_info('episodes') WHERE name='shot_page_rev');")
+    return (int(v), c == '2') if v and v.isdigit() and c in ('0', '1', '2') else (None, None)
+
+
+def video_label(want):
+    """Set the video project file's user_version to `want` (2 for r51, 3 for r52b) when r52's columns exist; returns the version."""
+    v, columns = video_state()
+    if v is not None and columns and v != want:
+        if video_sql(f'PRAGMA user_version={want};', readonly=False) is None: return None
+        v, _ = video_state()
+    return v
+
+
+def backup_ledger():
+    """Copy the live ledger to LEDGER_BACKUPS/<time>/credit.sqlite as the gateway user (VACUUM INTO: one consistent snapshot that
+    the gateway's writes neither block nor restart) and check the copy. Returns its record for activation.json; exits before any
+    change when the copy fails."""
+    size = sum(p.stat().st_size for p in CREDIT.glob('credit.sqlite*'))
+    LEDGER_BACKUPS.mkdir(mode=0o755, exist_ok=True)
+    if shutil.disk_usage(LEDGER_BACKUPS).free < 2 * size + (1 << 30): sys.exit(f'STOP: {LEDGER_BACKUPS} has too little free space for the ledger copy; nothing changed')
+    folder = LEDGER_BACKUPS / time.strftime('%Y%m%dT%H%M%S'); folder.mkdir(mode=0o700); shutil.chown(folder, 'muse-gateway', 'muse-gateway')
+    dest = folder / 'credit.sqlite'
+    if ledger_sql(f"VACUUM INTO '{dest}';", timeout=900) is None or not dest.is_file(): sys.exit(f'STOP: the ledger copy to {dest} failed; nothing changed')
+    q = lambda sql: subprocess.run(['setpriv', '--reuid=muse-gateway', '--regid=muse-gateway', '--init-groups', 'sqlite3', '-readonly', str(dest), sql],
+                                   capture_output=True, text=True, timeout=600).stdout.strip()
+    check = q('PRAGMA quick_check;')
+    if check != 'ok': sys.exit(f'STOP: the ledger copy {dest} fails quick_check ({check[:80]}); nothing changed')
+    counts = dict(zip(('wallets', 'charges', 'transfers'), map(int, q('SELECT (SELECT count(*) FROM wallets),(SELECT count(*) FROM charges),(SELECT count(*) FROM transfers);').split('|'))))
+    return {'path': str(dest), 'bytes': dest.stat().st_size, 'sha256': sha(dest), 'quickCheck': check, 'counts': counts}
 
 
 def request(port, method, path, *, cookie=None, form=None, timeout=10):
@@ -299,8 +370,9 @@ def check():
     pid = show('MainPID')
     print(json.dumps({'unit': show('ActiveState'), 'pid': pid, 'cwd': cwd(pid), 'NRestarts': show('NRestarts'), 'since': show('ActiveEnterTimestamp'),
                       'lastDropin': (dropins() or [None])[-1], 'ledgerMode': (CREDIT / 'mode.json').read_text().strip() if (CREDIT / 'mode.json').exists() else None,
-                      'ledgerVersion': ledger_state()[0], 'r52': NEW, 'r52Built': Path(NEW, 'SOURCE_COMMIT').is_file(),
-                      'staging': show('ActiveState', SUNIT), 'consoleStaging': show('ActiveState', CUNIT),
+                      'ledgerVersion': ledger_state()[0], 'ledgerMarks': ledger_marks(), 'videoVersion': video_state()[0],
+                      'registrationWorker': show('ActiveState', WORKER_UNIT), 'r52b': NEW, 'r52bBuilt': Path(NEW, 'SOURCE_COMMIT').is_file(),
+                      'staging': show('ActiveState', SUNIT), 'stagingWorker': show('ActiveState', WUNIT), 'consoleStaging': show('ActiveState', CUNIT),
                       'stageRecord': json.loads(STAGE_RECORD.read_text()).get('steps') if STAGE_RECORD.exists() else None, 'problems': P}, ensure_ascii=False))
 
 
@@ -349,7 +421,7 @@ def console_up(timeout=60):
 
 
 def stage():
-    if active(SUNIT) or active(CUNIT) or S.exists() or CS.exists(): sys.exit('STOP: staging is already set up; run stage-stop first')
+    if active(SUNIT) or active(CUNIT) or active(WUNIT) or S.exists() or CS.exists(): sys.exit('STOP: staging is already set up; run stage-stop first')
     P = [p for p in problems_live() if 'drop-in' not in p]
     if not CONSOLE_TAR.is_file(): P.append(f'{CONSOLE_TAR} is missing')
     if P: sys.exit('STOP: ' + '; '.join(P))
@@ -381,7 +453,54 @@ def stage():
         sys.exit('staging did not answer GET /login within 60 s; see journalctl -u ' + SUNIT)
     print('staging gateway started on 127.0.0.1:%d (model relay %d)' % (SPORT, MPORT), flush=True)
     print('export: exit %d %s' % export_once(), flush=True)
+    start_worker()
+    print('staging registration-credit worker started (%s)' % WUNIT, flush=True)
     start_console()
+
+
+def start_worker():
+    """The live registration-credit worker's own code against the staging gateway: its config with the staging unit, a status
+    file under S and one scan a second, run like the live unit (gateway user, no network, writes only under S)."""
+    m = re.search(r'(/opt/muse/platform/releases/[^ ;]+/registration-credit-worker\.mjs)', show('ExecStart', WORKER_UNIT))
+    if not m or not WORKER_CONFIG.is_file(): sys.exit(f"STOP: {WORKER_UNIT}'s worker script or {WORKER_CONFIG} is missing")
+    folder = S / 'registration-credit'; folder.mkdir(mode=0o700); shutil.chown(folder, 'muse-gateway', 'muse-gateway')
+    config = {**json.loads(WORKER_CONFIG.read_text()), 'gatewayUnit': SUNIT, 'statusFile': str(folder / 'status.json'), 'reconcileMs': 1000}
+    conf = folder / 'config.json'; conf.write_text(json.dumps(config)); conf.chmod(0o600); shutil.chown(conf, 'muse-gateway', 'muse-gateway')
+    props = ['User=muse-gateway', 'Group=muse-gateway', 'ProtectSystem=strict', f'ReadWritePaths={S}', 'ProtectHome=yes', 'PrivateTmp=yes',
+             'NoNewPrivileges=yes', 'RestrictAddressFamilies=AF_UNIX', 'MemoryMax=256M', 'UMask=0077']
+    subprocess.run(['systemd-run', '--quiet', '--unit', WUNIT, '--collect', *[f'-p{p}' for p in props], NODE, m.group(1), '--config', str(conf)], check=True)
+
+
+def worker_scans():
+    """The staging worker's scans of the staging gateway since it started, and its other journal lines that report a problem."""
+    if not active(WUNIT): return [], ['the staging worker is not running']
+    pid, scans, problems = show('MainPID', SUNIT), [], []
+    for line in journal(WUNIT, show('ActiveEnterTimestamp', WUNIT)).splitlines():
+        if line.startswith('{'):
+            try: scan = json.loads(line)
+            except ValueError: problems.append(clean(line, 160)); continue
+            if str(scan.get('gatewayPid')) == pid: scans.append(scan)
+        elif re.search(r'error|fail|reject|refus|untrusted|throw', line, re.I): problems.append(clean(line, 160))
+    return scans, problems
+
+
+def lock_drill(seconds=20):
+    """lock-drill.mjs (beside this file) with the r52b release's credit-store.mjs on a VACUUM INTO copy of the live ledger in a
+    private folder under /var/tmp, labelled 2 when the live ledger is r51's 1 with r52's tables; the copy is deleted afterwards.
+    Returns the drill's JSON line, or {'error': ...}."""
+    folder = Path(tempfile.mkdtemp(prefix='r52b-lock-drill-', dir='/var/tmp'))
+    as_gateway = ['setpriv', '--reuid=muse-gateway', '--regid=muse-gateway', '--init-groups']
+    try:
+        shutil.chown(folder, 'muse-gateway', 'muse-gateway'); folder.chmod(0o700)
+        script = folder / 'lock-drill.mjs'; shutil.copyfile(Path(__file__).with_name('lock-drill.mjs'), script); shutil.chown(script, 'muse-gateway', 'muse-gateway')
+        copy = folder / 'credit.sqlite'
+        if ledger_sql(f"VACUUM INTO '{copy}';", timeout=900) is None: return {'error': 'the ledger copy failed'}
+        if ledger_state() == (1, True): subprocess.run([*as_gateway, 'sqlite3', str(copy), 'PRAGMA user_version=2;'], check=True, capture_output=True, timeout=60)
+        r = subprocess.run([*as_gateway, NODE, '--no-warnings', str(script), f'{NEW_SUB}/credit-store.mjs', str(copy), str(seconds), 'lock'],
+                           capture_output=True, text=True, timeout=seconds + 600)
+        try: return json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError): return {'error': clean(r.stderr or r.stdout or 'no output', 200)}
+    finally: shutil.rmtree(folder, ignore_errors=True)
 
 
 def start_console():
@@ -509,6 +628,15 @@ def stage_check():
     steps['one-number'] = isinstance(left_me, (int, float)) and isinstance(row, dict) and row.get('left_fen') == left_me and left_me >= GRANT_FEN
     # The console: up, and which pages answer whom; where the member's ¥100.00 shows is recorded, not required.
     steps['console-up'] = active(CUNIT) and request(CPORT, 'GET', CONSOLE + '/healthz', timeout=5)[0] == 200
+    # The live worker's code scanned the staging gateway every second while the checks above wrote to its ledger.
+    scans, problems = worker_scans()
+    steps['registration-worker'] = len(scans) >= 10 and not problems
+    notes['registrationWorker'] = {'scans': len(scans), 'problems': problems[:3],
+                                   'last': {k: scans[-1].get(k) for k in ('eligible', 'newlyGranted', 'alreadyGranted')} if scans else None}
+    drill = lock_drill()
+    steps['lock-drill'] = drill.get('failures') == 0 and drill.get('ops', 0) >= 1000 and (drill.get('holder') or {}).get('locks', 0) >= 20 \
+        and not (drill.get('holder') or {}).get('errors')
+    notes['lockDrill'] = drill
     notes['export'] = export_once()
     amount = '¥%s' % format(GRANT_FEN / 100, ',.2f')
     pages = {}
@@ -534,7 +662,7 @@ def stage_check():
 
 
 def stage_stop():
-    for unit in (CUNIT, SUNIT):
+    for unit in (CUNIT, WUNIT, SUNIT):
         if active(unit): subprocess.run(['systemctl', 'stop', unit], check=True)
     for folder in (CS, S):
         if folder.exists(): shutil.rmtree(folder)
@@ -571,11 +699,12 @@ def opening_cutoff():
 
 
 def dropin():
-    return '\n'.join([f'# r52 (commit {COMMIT[:10]}, 主脑 2026-12-03, switched on the owner\'s own words): r51 plus the ledger fixes since a7e7e660b5,',
-                      '# per-job video clip holds, the video project routes on the account server, no company CLI route, and LibTV submissions',
-                      "# refused at the Studio proxy. Written by r52.py activate. Every earlier drop-in stays (r49's ledger settings, r47's models",
-                      "# and chain). Return to r51 with r52.py undo, which labels the ledger user_version 1 first: removing only this file leaves",
-                      "# r51 unable to open the ledger r52 moved to 2. The ledger's quick undo is r52.py mode record|off (no restart).",
+    return '\n'.join([f'# r52b (commit {COMMIT[:10]}, 主脑 2026-12-03/04, switched on the owner\'s own words): r51 plus the ledger fixes since a7e7e660b5,',
+                      '# per-job video clip holds, the video project routes on the account server, no company CLI route, LibTV submissions refused',
+                      '# at the Studio proxy, and ledger writes that wait for the registration-credit worker. Written by r52.py activate. Every',
+                      "# earlier drop-in stays (r49's ledger settings, r47's models and chain). Return to r51 with r52.py undo, which labels the",
+                      '# ledger 1 and the video project file 2 first: removing only this file leaves r51 unable to open either. The ledger\'s quick',
+                      '# undo is r52.py mode record|off (no restart).',
                       '[Service]', f'WorkingDirectory={NEW_SUB}', 'ExecStart=', f'ExecStart={NODE} {NEW_SUB}/gateway.mjs']) + '\n'
 
 
@@ -587,9 +716,17 @@ def start_summary(text):
             'errorLines': sum(bool(re.search(r'error|uncaught|unhandled', l, re.I)) for l in lines)}
 
 
+def back_to_r51_labels():
+    """Label the video project file 2 and the ledger 1 for r51. Returns whether the ledger reads as 1, without which r51 does not
+    start; a video project file left at 3 only keeps r51's video project routes at 503, which is printed."""
+    v = video_label(2)
+    if v != 2: print(f'WARNING: the video project file reads as user_version {v}; r51 answers its routes 503', flush=True)
+    return ledger_label(1) == 1
+
+
 def activate():
     P = problems_live()
-    if active(SUNIT) or active(CUNIT) or S.exists() or CS.exists(): P.append('staging is still set up; run stage-stop first')
+    if active(SUNIT) or active(CUNIT) or active(WUNIT) or S.exists() or CS.exists(): P.append('staging is still set up; run stage-stop first')
     try:
         rec = json.loads(STAGE_RECORD.read_text())
     except (OSError, ValueError):
@@ -600,25 +737,32 @@ def activate():
             P.append('the stage-check record is for another commit or does not confirm every check passed')
     version, tables = ledger_state()
     if version not in (1, 2) or (version == 2 and not tables): P.append(f'{LEDGER} does not read as user_version 1 or 2 (version {version})')
+    vversion, _ = video_state()
+    if vversion not in (2, 3): P.append(f'{VIDEO} does not read as user_version 2 or 3 (version {vversion})')
     if P: sys.exit('STOP: ' + '; '.join(P))
-    t, epoch = time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time())
     print('ledger mode (unchanged): ' + (CREDIT / 'mode.json').read_text().strip(), flush=True)
+    print('copying the ledger before the switch ...', flush=True)
+    backup = backup_ledger()
+    print('ledger copy: ' + json.dumps(backup), flush=True)
+    t, epoch = time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time())
     OURS.write_text(dropin()); OURS.chmod(0o644); reload()
     files = re.findall(r'/[^ ;]+', show('EnvironmentFiles'))
     if show('WorkingDirectory') != NEW_SUB or exec_argv()[-1:] != [f'{NEW_SUB}/gateway.mjs'] or dropins()[-1] != OURS.name or not files or files[-1] != f'{MODELS}/release.env':
-        OURS.unlink(); reload(); sys.exit('STOP: after daemon-reload the unit does not point at r52 with models-1201 last; drop-in removed, nothing restarted')
-    if ledger_label(2) not in (1, 2) or (tables and ledger_state()[0] != 2):
-        OURS.unlink(); reload(); ledger_label(1); sys.exit('STOP: the ledger an earlier undo labelled 1 could not be labelled 2 again; drop-in removed, nothing restarted')
-    print(f'drop-in {OURS.name} written; ledger user_version {ledger_state()[0]}; restarting onto r52 (one restart)', flush=True)
+        OURS.unlink(); reload(); sys.exit('STOP: after daemon-reload the unit does not point at r52b with models-1201 last; drop-in removed, nothing restarted')
+    if ledger_label(2) not in (1, 2) or (tables and ledger_state()[0] != 2) or not ledger_unmark() or video_label(3) not in (2, 3):
+        OURS.unlink(); reload(); back_to_r51_labels()
+        sys.exit('STOP: the ledger or video project file could not be labelled for r52b; drop-in removed, labels back for r51, nothing restarted')
+    print(f'drop-in {OURS.name} written; ledger user_version {ledger_state()[0]}, marks {ledger_marks()}; video project file user_version '
+          f'{video_state()[0]}; restarting onto r52b (one restart)', flush=True)
     try: res = health(NEW_SUB)
     except Exception as e:
         OURS.unlink(missing_ok=True); reload()
-        if ledger_label(1) != 1: sys.exit(f'STOP: r52 did not come up ({e}) and the ledger could not be labelled 1 for r51; drop-in removed, nothing restarted: THE GATEWAY MAY BE DOWN, needs a person now')
+        if not back_to_r51_labels(): sys.exit(f'STOP: r52b did not come up ({e}) and the files could not be labelled for r51; drop-in removed, nothing restarted: THE GATEWAY MAY BE DOWN, needs a person now')
         try: back = health(LIVE_SUB)
-        except Exception as e2: sys.exit(f'STOP: r52 did not come up ({e}) AND the way back to r51 failed ({e2}): THE GATEWAY MAY BE DOWN, needs a person now')
-        sys.exit(f'STOP: r52 did not come up ({e}); drop-in removed, back on r51: {json.dumps(back)}')
+        except Exception as e2: sys.exit(f'STOP: r52b did not come up ({e}) AND the way back to r51 failed ({e2}): THE GATEWAY MAY BE DOWN, needs a person now')
+        sys.exit(f'STOP: r52b did not come up ({e}); drop-in removed, back on r51: {json.dumps(back)}')
     time.sleep(30)
-    res.update(at=t, atEpoch=epoch, rssGB=rss(str(res['pid'])), **start_summary(journal(UNIT, t)))
+    res.update(at=t, atEpoch=epoch, rssGB=rss(str(res['pid'])), ledgerBackup=backup, **start_summary(journal(UNIT, t)))
     STATE.write_text(json.dumps(res, ensure_ascii=False) + '\n'); print(json.dumps(res, ensure_ascii=False), flush=True)
     for k in ('connectors', 'jubianSync', 'consolePages', 'registration', 'chain', 'credit'):
         if not res.get(k) or (k == 'connectors' and 'ready' not in res[k]): print(f'WARNING: start line {k} missing or not ready; the gateway itself is healthy. r52.py undo returns to r51.')
@@ -696,15 +840,19 @@ def undo():
     if later: P.append('drop-ins sort after ours: ' + ', '.join(later))
     version, tables = ledger_state()
     if version not in (1, 2): P.append(f'{LEDGER} does not read (user_version {version})')
-    print(f'{UNIT}: {show("ActiveState")}, pid {show("MainPID")}, runs {show("WorkingDirectory")}; ledger user_version {version}, r52 tables {tables}')
-    print(f'plan: label the ledger user_version 1 (r51 refuses 2; its rows stay); move {OURS.name} to {OPS}/; daemon-reload; check the unit points at r51; '
-          'restart once; health GET /login 200. r51 keeps the same ledger rows and settings; it ignores corrections in its summaries, charges a call that '
-          'returned nothing, keeps the company CLI route, its Studio proxy still accepts LibTV submissions, and its video project routes answer 503 '
-          '(it refuses r52\'s version-3 video project file). Activating r52 again labels the ledger 2 first.')
+    vversion, columns = video_state()
+    print(f'{UNIT}: {show("ActiveState")}, pid {show("MainPID")}, runs {show("WorkingDirectory")}; ledger user_version {version}, r52 tables {tables}, '
+          f'marks {ledger_marks()}; video project file user_version {vversion}, r52 columns {columns}')
+    print(f'plan: remove the ledger marks {list(LEDGER_MARKS)} (the next r52b start re-stamps departments and backfills bases r51 leaves); label the '
+          f'video project file user_version 2 and the ledger 1 (r51 refuses 3 and 2; rows stay); move {OURS.name} to {OPS}/; daemon-reload; check the '
+          'unit points at r51; restart once; health GET /login 200. r51 keeps the same ledger rows and settings; it ignores corrections in its summaries, '
+          'charges a call that returned nothing, keeps the company CLI route, its Studio proxy still accepts LibTV submissions, and it ignores the two '
+          'video project columns r52 added. Activating r52b again labels both files for it first.')
     if P: sys.exit('STOP: ' + '; '.join(P))
     if dry: print('dry run: preconditions hold; nothing changed'); return
-    if ledger_label(1) != 1: sys.exit('STOP: the ledger could not be labelled user_version 1; nothing else changed, r52 still runs')
-    print('ledger labelled user_version 1', flush=True)
+    if not ledger_unmark(): sys.exit('STOP: the ledger marks could not be removed; nothing else changed, r52b still runs')
+    if not back_to_r51_labels(): sys.exit('STOP: the ledger could not be labelled user_version 1; marks removed, nothing else changed, r52b still runs')
+    print(f'ledger marks removed; ledger user_version {ledger_state()[0]}; video project file user_version {video_state()[0]}', flush=True)
     OPS.mkdir(mode=0o700, exist_ok=True)
     os.replace(OURS, OPS / f'undone-{time.strftime("%Y%m%dT%H%M%S")}-{OURS.name}')
     reload()
@@ -762,7 +910,7 @@ def main():
     if mode == 'local-trial': return local_trial()
     modes = {'check': check, 'mode': set_mode, 'stage': stage, 'stage-check': stage_check, 'stage-stop': stage_stop, 'set-password': set_password,
              'console-refresh': console_refresh, 'reset-probe': reset_probe,
-             'activate': activate, 'after': after, 'undo': undo}
+             'lock-drill': lambda: print(json.dumps(lock_drill())), 'activate': activate, 'after': after, 'undo': undo}
     if mode not in modes: sys.exit(__doc__)
     if os.geteuid() != 0: sys.exit('STOP: run as root')
     modes[mode]()
