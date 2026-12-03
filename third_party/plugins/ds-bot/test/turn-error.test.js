@@ -406,6 +406,18 @@ test('connection, rate and server failures retry; other codes keep a short line,
   }
 })
 
+test('the Muse money refusal shows the gateway sentence as written, with Retry and no other fix', () => {
+  const sentence = '你的额度用完了，先停一下；找组长 王五 加，加完就能接着用'
+  const side = cell({ code: 'MUSE_QUOTA_EXHAUSTED', message: sentence })
+  const tree = side.render()
+  assert.equal(textOf(walk(tree, node => node.props?.className === 'bt-fail-text')[0]), sentence)
+  assert.deepEqual(labels(side.buttons(tree)), ['Retry'])
+  assert.equal(failureText('MUSE_QUOTA_EXHAUSTED', {}), 'This turn failed.')
+  assert.deepEqual(Array.from(fixesFor('MUSE_QUOTA_EXHAUSTED', { official: true, topUp: true })), [])
+  // Other codes keep their own copy whatever their message says.
+  assert.equal(failureText('SERVER', { message: sentence }), 'The model service failed.')
+})
+
 test('CONTEXT_WINDOW_EXCEEDED offers Start a new part as primary recovery action, handles busy/error state, and localizes in Chinese', async () => {
   const side = cell({ code: 'CONTEXT_WINDOW_EXCEEDED', message: 'Prompt is too long' })
   const tree = side.render()

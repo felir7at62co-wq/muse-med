@@ -20,6 +20,7 @@ import { InboxEntry } from './inbox.js'
 import { chatRoom, dshCollapsed } from './frame-watch.js'
 import { CentralMembers } from './central-members.js'
 import { botWaitPreview, botWaitRows } from './wait-status.js'
+import { yuanText } from '../shared/spend-limit.js'
 
 // -------------------------------------------------------------------------
 // Sidebar
@@ -787,11 +788,14 @@ export function TeamSidebar(props) {
   // gear's and the Plugins button's places.
   const user = useUi(value => value.museUser ?? '')
   const me = { actions, user, look: youLook(roster.prefs, user) }
+  // Muse: the person's money as a usage bar right above the capsule (index.js reads it).
+  const credit = useUi(value => value.museCredit ?? null)
   const foot = wideContent
-    ? h('div', { className: 'bt-leftcol-foot' }, h(UserCapsule, { ...me, wide: true }))
+    ? h(Fragment, null, credit === null ? null : h(QuotaBar, { credit }), h('div', { className: 'bt-leftcol-foot' }, h(UserCapsule, { ...me, wide: true })))
     : h('div', { className: 'bt-leftcol-foot bt-leftcol-foot-rail' },
         h(InboxEntry, { roster, open: inboxOpen, rail: true, actions: rowActions }),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New…'), title: t('New…'), onClick: () => actions.openNewChat('new') }, h(PlusIcon)),
+        credit === null ? null : h(QuotaBar, { credit, rail: true }),
         h(UserCapsule, me))
   const content = h('div', { className: wideContent ? 'bt-side' : 'bt-side bt-rail', onKeyDown: typeToSearch },
     top,
@@ -1239,10 +1243,45 @@ export function UserCapsule({ actions, user, look, wide = false }) {
     wide ? h('span', { className: 'bt-me-name' }, label) : null)
 }
 
+// Muse: the person's money from the account gateway's ledger (`museAccount.credit`) as a usage bar: the used share of
+// everything received, what is left of it, and red once nothing is left, naming the group lead who adds money. The rail
+// keeps the bar alone; its title and accessible value carry the amounts. Nothing shows while the ledger is off or the
+// money cannot be read (signed out, an older gateway).
+export function QuotaBar({ credit, rail = false }) {
+  if (credit === null || credit === undefined || credit.mode === 'off' || !Number.isFinite(credit.total_fen)) return null
+  const total = Math.max(0, credit.total_fen)
+  const used = Math.max(0, credit.used_fen)
+  const left = Math.max(0, credit.left_fen)
+  const out = total <= 0 || left <= 0
+  const share = total > 0 ? Math.min(1, used / total) : 1
+  const money = fen => yuanText(fen / 100)
+  const lead = typeof credit.lead_name === 'string' && credit.lead_name !== '' ? credit.lead_name : undefined
+  const text = total <= 0 ? (lead ? t('No quota yet · ask {lead}', { lead }) : t('No quota yet'))
+    : left <= 0 ? (lead ? t('Quota used up · ask {lead}', { lead }) : t('Quota used up'))
+      : t('{left} left of {total}', { left: money(left), total: money(total) })
+  const amounts = t('Used {used} · left {left} · total {total}', { used: money(used), left: money(left), total: money(total) })
+  const percent = Math.round(share * 100)
+  return h('div', {
+    className: 'bt-quota', 'data-out': out ? '' : undefined, 'data-rail': rail ? '' : undefined,
+    role: 'meter', 'aria-label': t('Quota'), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': percent,
+    'aria-valuetext': rail ? `${text} · ${amounts}` : amounts, title: rail ? `${text}\n${amounts}` : amounts,
+  },
+  h('span', { className: 'bt-quota-track', 'aria-hidden': true }, h('span', { className: 'bt-quota-fill', style: { width: `${percent}%` } })),
+  rail ? null : h('span', { className: 'bt-quota-text' }, text))
+}
+
 // With the whale holding the settings seat, the Bot row is just the account menu;
 // FooterAccount only shows when the seat went to no one. The shell's footer classes
 // are CSS-module names, so they match on their stems.
 export const SIDEBAR_CSS = `
+.bt-quota{display:flex;flex-direction:column;gap:6px;flex:none;min-width:0;padding:8px 8px 0;cursor:default}
+.bt-quota-track{position:relative;display:block;height:4px;border-radius:999px;background:var(--bt-line-2);overflow:hidden}
+.bt-quota-fill{position:absolute;inset:0 auto 0 0;border-radius:inherit;background:var(--bt-accent);transition:width .3s ease}
+.bt-quota[data-out] .bt-quota-fill{background:var(--bt-danger)}
+.bt-quota-text{font-size:12px;line-height:16px;color:var(--bt-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.bt-quota[data-out] .bt-quota-text{color:var(--bt-danger)}
+.bt-quota[data-rail]{width:28px;padding:0;align-self:center}
+@media (prefers-reduced-motion:reduce){.bt-quota-fill{transition:none}}
 .bt-central { display:flex; flex-direction:column; gap:4px; padding:8px 0; }
 .bt-central-plain { font:inherit; font-size:12px; color:var(--bt-ink-2); background:transparent; border:0; cursor:pointer; border-radius:6px; padding:6px; }
 .bt-central-plain:hover { background:var(--bt-hover); color:var(--bt-ink); }

@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { wireInteger as integer, wireHttpsUrl as httpUrl } from './wire.ts'
 import { childAudioUrls, referenceAudioUrls, validateAudioMaterial } from './audio.ts'
-import { materialChannelValues, readMaterialChannelIds } from './material-channel.ts'
+import { channelCheckSummary, materialChannelValues, readMaterialChannelIds } from './material-channel.ts'
 import type { MaterialChannelIds } from './material-channel.ts'
 
 function invalid(detail?: string): never { throw new JubianError('CONTRACT_CHANGED', detail) }
@@ -673,14 +673,23 @@ export function validatedVideoMaterials(storyboard: Record<string, unknown>, ass
     if (asset.official === false) invalid()
     if (asset.isUsed !== undefined && asset.isUsed !== null && Number(asset.isUsed) !== 1) invalid()
     const officialUrl = httpUrl(asset.assetUrl ?? asset.url)
+    const address = wireText(asset.assetUrl ?? asset.url)
+    if (officialUrl === null && address !== null && /^http:\/\//iu.test(address.trim())) {
+      throw new JubianError('INVALID_ARGUMENT', `素材「${wireText(material.fileName ?? material.materialName) ?? String(material.materialKey)}」`
+        + '在用的图片地址是 http，剧变出视频只接受 https；先用 jubian_storyboard select_assets 换成同名、地址是 https 的资产')
+    }
     if (officialUrl === null) invalid()
     if (material.materialUrl !== officialUrl) invalid()
     if (Number(material.sortOrder) !== index + 1) invalid('Image material sortOrder conflicts with prompt group order')
-    const savedChannel = readMaterialChannelIds(material), currentChannel = readMaterialChannelIds(asset)
-    if (savedChannel !== undefined && stableJson(savedChannel) !== stableJson(currentChannel ?? null)) {
-      invalid('Saved image channel IDs are not confirmed by the active asset. Verify the replacement, then prepare again.')
+    // Either side may state one channel ID without the other; only an ID both state with different values is stale.
+    const savedChannel = materialChannelValues(material), currentChannel = materialChannelValues(asset)
+    const staleFields = (['extAssetId', 'extGroupId'] as const).filter(field => savedChannel[field] !== undefined
+      && currentChannel[field] !== undefined && savedChannel[field] !== currentChannel[field])
+    if (staleFields.length) {
+      invalid(`素材「${wireText(material.fileName ?? material.materialName) ?? String(material.materialKey)}」保存的通道 ID `
+        + `和当前资产不一致（${staleFields.join('、')}）${channelCheckSummary(asset)}；先用 jubian_storyboard select_assets 重新绑定，再准备`)
     }
-    const verified: Record<string, unknown> = { ...currentChannel }
+    const verified: Record<string, unknown> = { ...savedChannel, ...currentChannel }
     for (const field of ['assetId', 'materialAssetId', 'assetName', 'fileName', 'materialKey',
       'materialType', 'materialUrl', 'sortOrder']) {
       if (field in material) verified[field] = material[field]
@@ -1086,20 +1095,21 @@ function missingChildChannelIds(actual: SubjectIdentityItem[], expected: Subject
  * Read a child's ordered identity against the submitted one.
  *
  * The provider's child rows repeat `extAssetId` without `extGroupId`. A child
- * image whose stated channel IDs all equal the submitted pair carries that pair;
+ * image whose stated channel IDs agree with the submitted ones carries the submitted ones;
  * one that states a different ID keeps what it stated and so no longer matches.
- * Channel IDs are read only for images submitted with a pair.
+ * Channel IDs are read only for images submitted with at least one.
  */
 function childIdentity(child: Record<string, unknown>, expected: SubjectIdentityItem[]): SubjectIdentityItem[] | null {
   const materials = child.imageMaterials ?? child.storyboardMaterialList
   const readChannel: ChannelReader = (material, assetId) => {
-    const submitted = expected.find(item => item.assetId === assetId && item.extAssetId !== undefined)
-    if (submitted?.extAssetId === undefined || submitted.extGroupId === undefined) return undefined
+    const submitted = expected.find(item => item.assetId === assetId
+      && (item.extAssetId !== undefined || item.extGroupId !== undefined))
+    if (submitted === undefined) return undefined
     const stated = materialChannelValues(material)
     if (stated.extAssetId === undefined && stated.extGroupId === undefined) return undefined
-    const agrees = (stated.extAssetId ?? submitted.extAssetId) === submitted.extAssetId
-      && (stated.extGroupId ?? submitted.extGroupId) === submitted.extGroupId
-    return agrees ? { extAssetId: submitted.extAssetId, extGroupId: submitted.extGroupId } : stated
+    const agrees = (['extAssetId', 'extGroupId'] as const).every(field => stated[field] === undefined
+      || submitted[field] === undefined || stated[field] === submitted[field])
+    return agrees ? materialChannelValues({ extAssetId: submitted.extAssetId, extGroupId: submitted.extGroupId }) : stated
   }
   try { return readSubjectIdentities(materials, readChannel) } catch { return null }
 }

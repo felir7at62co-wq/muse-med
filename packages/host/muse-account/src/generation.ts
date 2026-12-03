@@ -1,8 +1,10 @@
 /** Current-login transport for paid generation relayed by the Muse gateway; no supplier or storage credential reaches the Host. */
+import { sendMuseAccountJson } from './account-details.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseSession } from './session.ts'
+import { museCallLabelHeaders, type MuseCallLabels } from './call-labels.ts'
 import type { MuseGenerationMediaSize } from './types.ts'
 import type {
   MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
@@ -82,7 +84,8 @@ const media = z.object({ items: z.array(z.union([
 ])).max(120) })
 const failure = z.object({ code: z.string().max(64).optional(), reason: z.string().max(400).optional(),
   hint: z.string().max(200).optional(), alternatives: z.array(alternative).max(32).optional(),
-  limit_fen: z.number().int().nonnegative().optional(), left_fen: z.number().int().nonnegative().optional() })
+  limit_fen: z.number().int().nonnegative().optional(), left_fen: z.number().int().nonnegative().optional(),
+  need_fen: z.number().int().nonnegative().optional() })
 const amount = z.number().int().nonnegative().nullish().transform(value => value ?? null)
 const quotaView = z.object({ month: z.string().max(16).nullish().transform(value => value ?? null), limit_fen: amount, used_fen: amount,
   left_fen: amount, unpriced: amount, enforced: z.boolean().nullish().transform(value => value ?? null), blocked: z.boolean(),
@@ -105,11 +108,12 @@ export class MuseGenerationError extends Error {
    * @param retryAfter - Optional server delay in seconds.
    * @param hint - Logical model the gateway suggests after a named image model's supplier failed.
    * @param alternatives - Other video models usable now, after a video model's supplier failed; the gateway never switches itself.
-   * @param quota - This month's quota and what is left of it, with a `quota-exhausted` refusal that names them.
+   * @param quota - What is left, with a `quota-exhausted` refusal that names it: the money ledger adds what the call
+   *   needs, the console's stop list this month's quota.
    */
   constructor(readonly code: MuseGenerationFailure, readonly reason?: string, readonly retryAfter?: number, readonly hint?: string,
     readonly alternatives?: readonly MuseGenerationAlternative[],
-    readonly quota?: { readonly limit_fen: number; readonly left_fen: number }) {
+    readonly quota?: { readonly limit_fen?: number; readonly left_fen: number; readonly need_fen?: number }) {
     super(`Muse generation: ${code}`)
   }
 }
@@ -158,8 +162,9 @@ export class MuseGenerationClient {
     const hintValid = body.hint !== undefined && /^[a-z][a-z0-9.-]{0,63}$/u.test(body.hint)
     const hint = known === 'upstream-unavailable' && hintValid ? body.hint : undefined
     const alternatives = known === 'upstream-unavailable' ? body.alternatives : undefined
-    const quota = known === 'quota-exhausted' && body.limit_fen !== undefined && body.left_fen !== undefined
-      ? { limit_fen: body.limit_fen, left_fen: body.left_fen } : undefined
+    const quota = known === 'quota-exhausted' && body.left_fen !== undefined ? { left_fen: body.left_fen,
+      ...(body.limit_fen === undefined ? {} : { limit_fen: body.limit_fen }),
+      ...(body.need_fen === undefined ? {} : { need_fen: body.need_fen }) } : undefined
     if (known !== undefined) {
       return { error: new MuseGenerationError(known, reason, retryAfter(response), hint, alternatives, quota), named: true }
     }
@@ -172,13 +177,11 @@ export class MuseGenerationClient {
     return unnamed('unavailable', retryAfter(response))
   }
 
-  /** One same-origin JSON request with the login cookie; redirects are answered, not followed. */
-  private async send(method: string, path: string, body: object | undefined, cookie: string, signal: AbortSignal): Promise<Response> {
-    return await (this.options.fetcher ?? fetch)(new URL(path, this.origin), {
-      method, redirect: 'manual', signal,
-      headers: { cookie, origin: this.origin, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    })
+  /** One same-origin JSON request with the login cookie and the call's ledger label headers; redirects are answered, not followed. */
+  private async send(method: string, path: string, body: object | undefined, cookie: string, signal: AbortSignal,
+    labels: Readonly<Record<string, string>> = {}): Promise<Response> {
+    return await sendMuseAccountJson(this.options.fetcher ?? fetch, new URL(path, this.origin),
+      { method, signal, cookie, origin: this.origin, body, headers: labels })
   }
 
   /**
@@ -187,7 +190,7 @@ export class MuseGenerationClient {
    * that cannot be read leave acceptance unknown.
    */
   private async request<T>(method: 'GET' | 'POST', path: string, body: object | undefined, schema: z.ZodType<T>,
-    signal: AbortSignal | undefined, paid = false): Promise<T> {
+    signal: AbortSignal | undefined, paid = false, labels: Readonly<Record<string, string>> = {}): Promise<T> {
     signal?.throwIfAborted()
     const session = await readMuseSession(this.options.sessionFile, this.origin)
     signal?.throwIfAborted()
@@ -197,7 +200,7 @@ export class MuseGenerationClient {
     let response: Response | undefined
     try {
       try {
-        response = await this.send(method, path, body, session.cookie, requestSignal)
+        response = await this.send(method, path, body, session.cookie, requestSignal, labels)
       } catch (_error) {
         signal?.throwIfAborted()
         throw new MuseGenerationError(paid ? 'uncertain' : 'unavailable')
@@ -290,12 +293,14 @@ export class MuseGenerationClient {
    * @param body - The submission content.
    * @param carded - The owner confirmed this spend on the money card.
    * @param signal - Caller cancellation.
+   * @param labels - The Session, Bot and batch the money ledger reports the charge under; they never change the receipt.
    * @returns The gateway receipt.
    * @throws {MuseGenerationError} `uncertain` when acceptance cannot be confirmed; resend the same key and content to read it.
    */
   async submit<K extends MuseGenerationKind>(operation: K, key: MuseGenerationRequestId, body: MuseGenerationRequests[K], carded: boolean,
-    signal?: AbortSignal): Promise<MuseGenerationReceipt> {
-    return await this.request('POST', `/api/muse/gen/${operation}`, { request_id: key, ...body, carded }, receipt, signal, true)
+    signal?: AbortSignal, labels: MuseCallLabels = {}): Promise<MuseGenerationReceipt> {
+    return await this.request('POST', `/api/muse/gen/${operation}`, { request_id: key, ...body, carded }, receipt, signal, true,
+      museCallLabelHeaders(labels))
   }
 
   /**

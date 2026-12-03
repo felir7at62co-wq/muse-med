@@ -316,6 +316,26 @@ const MOBILE_ZH: Record<string, string> = {
   'APK file is not in the update cache': '安装包不在更新缓存目录中',
   'An update download is already in progress': '已有更新正在下载中',
   'Invalid relay server address': '中转服务器地址无效',
+  // Muse: the home and progress pages (src/muse/).
+  'Yesterday': '昨天',
+  'Me': '我',
+  'Mine': '我的',
+  'My group': '组里',
+  'My computer': '我的电脑',
+  '{count} running': '{count} 件在跑',
+  'Nothing running': '没有在跑的事',
+  '{count} done today': '今天做完 {count} 件',
+  'Running now': '在跑',
+  'Waiting on you': '等你',
+  'Running for {time}': '已经 {time}',
+  '{count} min': '{count} 分钟',
+  '{hours} h {minutes} min': '{hours} 小时 {minutes} 分钟',
+  '{count} dramas': '{count} 部',
+  'Due {date}': '{date} 交',
+  'Due {date}, late': '{date} 该交',
+  'Nothing in your group yet': '组里还没有在做的剧',
+  'Sign in again to see your group': '重新登录后才能看组里',
+  'The console did not answer': '管理台没有回应',
 }
 
 const systemZh = (): boolean => {

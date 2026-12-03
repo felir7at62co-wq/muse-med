@@ -50,7 +50,7 @@ async function supplier(t,respond=ok){
  let step;
  const lookup=(host,options,callback)=>step.lookup?step.lookup(host,options,callback):step.error?setImmediate(callback,step.error):loopback(options,callback);
  /** Each step names one attempt's lookup (`error`, or a `lookup` function) and optional `port`; the last step repeats. */
- async function forward({steps=[{}],signal=new AbortController().signal,transport=policy,allowSupplierFailover}={}){
+ async function forward({steps=[{}],signal=new AbortController().signal,transport=policy,allowSupplierFailover,body={model:'wire-model',messages:[]},moveOn}={}){
   const requests=[];
   const mocked=t.mock.method(https,'request',(url,options,receive)=>{
    assert.equal(url.origin,'https://supplier.test');assert.equal(options.lookup,publicLookup);
@@ -60,7 +60,7 @@ async function supplier(t,respond=ok){
   });
   const records=[],metadata=createModelRequestMetadata({sink:record=>records.push(record)}),res=clientResponse();
   let result,error;
-  try{result=await forwardModel({config,body:{model:'wire-model',messages:[]},res,signal,metadata,transport,allowSupplierFailover});}
+  try{result=await forwardModel({config,body,res,signal,metadata,transport,allowSupplierFailover,...moveOn?{moveOn}:{}});}
   catch(caught){error=caught;}
   finally{mocked.mock.restore();}
   metadata.finish(res.statusCode);
@@ -182,4 +182,24 @@ test('transport policy defaults, bounds and loud startup failure',async()=>{
  const bad=await load({MUSE_MODEL_CONNECT_RETRY_DELAY_MS:'later'});
  assert.notEqual(bad.code,0);assert.match(bad.stderr,/Invalid Muse model transport policy: MUSE_MODEL_CONNECT_RETRY_DELAY_MS/);
  assert.equal((await load({MUSE_MODEL_DNS_CACHE_MS:'0'})).code,0);
+});
+
+const sseReply=(...events)=>(req,res)=>{res.writeHead(200,{'content-type':'text/event-stream'});res.end(events.map(e=>'data: '+(e==='[DONE]'?e:JSON.stringify(e))+'\n\n').join(''));};
+const roleOnly={choices:[{index:0,delta:{role:'assistant'},finish_reason:null}]},emptyUsage={choices:[],usage:{prompt_tokens:113439,completion_tokens:0,total_tokens:113439}};
+const streamed={model:'wire-model',messages:[],stream:true},notLast=()=>false;
+
+test('a chain model that answers 200 with nothing moves on before any byte is written, and its usage stays recorded',async t=>{
+ const s=await supplier(t,sseReply(roleOnly,emptyUsage,'[DONE]')),run=await s.forward({body:streamed,moveOn:notLast});
+ assert.equal(run.error,undefined);assert.deepEqual(run.result,{movedOn:true,code:'empty_answer',status:200});
+ assert.equal(run.res.statusCode,undefined);assert.equal(run.res.text(),'');
+ assert.equal(run.record.usage.prompt_tokens,113439);assert.equal(run.record.usage.completion_tokens,0);
+});
+
+test('a chain model whose answer starts is relayed byte for byte, and the last model relays even an empty answer',async t=>{
+ const text={choices:[{index:0,delta:{content:'好'},finish_reason:null}]},stop={choices:[{index:0,delta:{},finish_reason:'stop'}]};
+ const events=[roleOnly,text,stop,emptyUsage],wire=events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join('')+'data: [DONE]\n\n';
+ const answered=await (await supplier(t,sseReply(...events,'[DONE]'))).forward({body:streamed,moveOn:notLast});
+ assert.equal(answered.result,undefined);assert.equal(answered.res.statusCode,200);assert.equal(answered.res.text(),wire);
+ const last=await (await supplier(t,sseReply(roleOnly,emptyUsage,'[DONE]'))).forward({body:streamed});
+ assert.equal(last.result,undefined);assert.equal(last.res.statusCode,200);assert.match(last.res.text(),/113439/);
 });

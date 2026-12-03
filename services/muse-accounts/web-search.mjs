@@ -1,7 +1,8 @@
 /**
  * Account-authenticated web search. Sources are tried in `MUSE_WEB_SEARCH_ORDER`, by default DeepSeek's own Search API with the
- * gateway's original official DeepSeek credential, then the Jubian gateway's OpenAI Responses and Claude Messages search with
- * the Jubian credential. A source without its credential is skipped. Credentials remain server-owned.
+ * gateway's original official DeepSeek credential, then the Jubian gateway's OpenAI Responses search with the Jubian credential.
+ * Jubian's Claude Messages search (`claude`) is left out by default: Jubian serves Claude only to the standard Claude Code
+ * client, and the gateway does not pose as one. A source without its credential is skipped. Credentials remain server-owned.
  */
 import {randomUUID} from 'node:crypto';
 import {scheduleSessionExpiry} from './session-expiry.mjs';
@@ -40,7 +41,7 @@ export function resolveWebSearchPolicy(env=process.env){
   maxResults:number('MUSE_WEB_SEARCH_MAX_RESULTS',50,1,50),
   attemptTimeoutMs:number('MUSE_WEB_SEARCH_ATTEMPT_TIMEOUT_MS',20000,1,60000),
   gptModel:model('MUSE_WEB_SEARCH_GPT_MODEL','gpt-5-mini'),claudeModel:model('MUSE_WEB_SEARCH_CLAUDE_MODEL','claude-haiku-5-5'),
-  order:order('MUSE_WEB_SEARCH_ORDER','deepseek,gpt,claude'),...deepseekCredential()};
+  order:order('MUSE_WEB_SEARCH_ORDER','deepseek,gpt'),...deepseekCredential()};
 }
 
 /** Resolve only a configured official DeepSeek credential, never an Ark namesake: the named reference when the directory holds
@@ -246,14 +247,19 @@ export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fe
    // The money ledger refuses a search when nothing is left, before any source is asked.
    const refused=credit?.check(session.id);
    if(refused){answer(res,402,{error:refused.reason,error_code:'quota_exhausted',quota_kind:refused.quota_kind,left_fen:refused.left_fen,...refused.lead_name?{lead_name:refused.lead_name}:{}});return;}
-   let result,last,source;
+   let result,source;const failures=[];
    for(const {kind,key} of sources){
     controller.signal.throwIfAborted();
-    try{const found=await attempt(kind,input.query,count,key,controller.signal);last=undefined;if(found.results.length){result=found;source=kind;break;}if(!result){result=found;source=kind;}}
-    catch(error){if(controller.signal.aborted)throw error;last=error;}
+    try{const found=await attempt(kind,input.query,count,key,controller.signal);if(found.results.length){result=found;source=kind;break;}if(!result){result=found;source=kind;}}
+    catch(error){if(controller.signal.aborted)throw error;failures.push({kind,error});}
    }
    // A route that answered without citations, even only once, makes the outcome an empty valid result; only all-error attempts fail.
-   if(last&&!result)throw last;
+   // Then the first source's failure (DeepSeek's: timed out, busy, failed) is the one reported, not a fallback that has no
+   // channel; the server log names every source's error code.
+   if(!result&&failures.length){
+    console.error('[muse-web-search] every source failed: '+failures.map(({kind,error})=>kind+' '+(error instanceof WebSearchError?error.code:'error')).join(', '));
+    throw failures[0].error;
+   }
    result??={results:[]};
    if(Buffer.byteLength(JSON.stringify(result))>CLIENT_RESPONSE_BYTES)throw failure(502,'web_search_invalid_response');
    controller.signal.throwIfAborted();if(!validSession(session))throw failure(401,'account_session_expired');

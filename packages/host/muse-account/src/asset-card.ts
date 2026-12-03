@@ -84,6 +84,10 @@ export interface AssetJubian {
   readonly material_id?: number | null | undefined
   /** The version's 剧变 hosting ID, which storyboard cards reference. */
   readonly hs_asset_id?: string | null | undefined
+  /** The idempotency key of the first publication of this image; every retry sends it again. */
+  readonly publish_key?: string | undefined
+  /** The 剧变 asset that first publication joined as a version, or null when it made a new asset; every retry keeps it. */
+  readonly parent_asset_id?: number | null | undefined
   readonly reason?: string | undefined
 }
 
@@ -271,12 +275,13 @@ const JUBIAN_STATES = ['syncing', 'done', 'failed', 'no-project'] as const
 /** A version's 剧变 record as the file holds it; one that cannot be read is left out, so the next pick registers again. */
 function jubianFrom(value: unknown): AssetJubian | undefined {
   if (!isObject(value) || !JUBIAN_STATES.includes(value['state'] as AssetJubian['state'])) return undefined
-  const script = value['script_id'], asset = value['asset_id'], material = value['material_id'], hosted = value['hs_asset_id']
+  const script = value['script_id'], asset = value['asset_id'], material = value['material_id'], hosted = value['hs_asset_id'], parent = value['parent_asset_id']
   return { state: value['state'] as AssetJubian['state'], ...optional('url', optionalString(value['url'])),
     ...optional('status', optionalString(value['status'])), ...(typeof script === 'number' ? { script_id: script } : {}),
     ...(typeof asset === 'string' || asset === null ? { asset_id: asset } : {}),
     ...(typeof material === 'number' || material === null ? { material_id: material } : {}),
-    ...(typeof hosted === 'string' || hosted === null ? { hs_asset_id: hosted } : {}), ...optional('reason', optionalString(value['reason'])) }
+    ...(typeof hosted === 'string' || hosted === null ? { hs_asset_id: hosted } : {}), ...optional('publish_key', optionalString(value['publish_key'])),
+    ...(Number.isSafeInteger(parent) || parent === null ? { parent_asset_id: parent as number | null } : {}), ...optional('reason', optionalString(value['reason'])) }
 }
 
 function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
@@ -446,8 +451,12 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     file: string): Promise<void> => {
     const set = async (jubian: AssetJubian): Promise<void> => { await changeVersion(project, item.id, version.n, () => ({ jubian })) }
     let url = version.jubian?.url
+    // The target and key of the first publication of this image, kept on the version: a retry, even after another version of
+    // the asset reached 剧变 meanwhile, publishes under the same parent and key, so 剧变 sees one write.
+    let kept: Pick<AssetJubian, 'publish_key' | 'parent_asset_id'> = url !== undefined && version.jubian?.publish_key !== undefined
+      ? { publish_key: version.jubian.publish_key, parent_asset_id: version.jubian.parent_asset_id ?? null } : {}
     try {
-      await set({ state: 'syncing', ...optional('url', url) })
+      await set({ state: 'syncing', ...optional('url', url), ...kept })
       if (url === undefined) {
         const uploaded = await sync.upload({ projectDir: project, file, signal: stop.signal })
         if (uploaded.state === 'no-project') { await set({ state: 'no-project' }); return }
@@ -455,18 +464,23 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         url = uploaded.url
         await set({ state: 'syncing', url })
       }
-      // Another version of this asset already in 剧变 is the asset this image joins as a version.
-      const parent = item.versions.map(each => each.n === version.n ? undefined : each.jubian)
-        .filter(each => each?.state === 'done' && typeof each.material_id === 'number' && typeof each.asset_id === 'string')
-        .map(each => Number(each?.asset_id)).find(each => Number.isSafeInteger(each) && each > 0)
+      if (kept.publish_key === undefined) {
+        // Another version of this asset already in 剧变 is the asset this image joins as a version.
+        const parent = item.versions.map(each => each.n === version.n ? undefined : each.jubian)
+          .filter(each => each?.state === 'done' && typeof each.material_id === 'number' && typeof each.asset_id === 'string')
+          .map(each => Number(each?.asset_id)).find(each => Number.isSafeInteger(each) && each > 0)
+        const digest = createHash('sha256').update(`${project}\0${item.id}\0${String(version.n)}\0${url}\0${String(parent ?? '')}`).digest('hex').slice(0, 32)
+        kept = { publish_key: `muse-asset-publish-${digest}`, parent_asset_id: parent ?? null }
+        await set({ state: 'syncing', url, ...kept })
+      }
+      const parent = kept.parent_asset_id ?? undefined, key = kept.publish_key ?? ''
       const name = item.name.includes('｜') ? item.name : `全剧｜${CATEGORY_WORDS[item.category]}｜${item.name}`
-      const key = `muse-asset-publish-${createHash('sha256').update(`${project}\0${item.id}\0${String(version.n)}\0${url}\0${String(parent ?? '')}`).digest('hex').slice(0, 32)}`
       const deadline = Date.now() + options.followMs
       for (;;) {
         const published = await sync.publish({ projectDir: project, kind: item.category as 'character' | 'scene' | 'prop', name, url, key,
           ...(parent === undefined ? {} : { parentAssetId: parent }), signal: stop.signal })
         const ids = { url, script_id: published.scriptId, asset_id: published.assetId === null ? null : String(published.assetId),
-          material_id: published.materialId, hs_asset_id: published.hsAssetId }
+          material_id: published.materialId, hs_asset_id: published.hsAssetId, ...kept }
         if (published.state === 'matchable') { await set({ state: 'done', status: 'matchable', ...ids }); return }
         if (published.state === 'refused') { await set({ state: 'failed', ...ids, ...optional('reason', published.reason) }); return }
         if (Date.now() >= deadline) {
@@ -478,7 +492,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       }
     } catch (error) {
       if (stopped()) return
-      await set({ state: 'failed', ...optional('url', url), reason: messageOf(error) })
+      await set({ state: 'failed', ...optional('url', url), ...kept, reason: messageOf(error) })
     }
   }
 

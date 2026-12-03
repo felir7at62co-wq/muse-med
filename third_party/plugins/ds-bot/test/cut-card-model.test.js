@@ -57,6 +57,24 @@ test('regenerating puts the segment into the message box: where it is, its lines
   assert.ok(bare.text.includes('片段 seg:p1') && bare.text.includes('这段没有字幕'))
 })
 
+test('a run of shots of a video project is quoted as facts: where, how long, the ids to make it again with, its lines', () => {
+  const place = { project_id: 'pj_0123456789abcdef', episode_id: 'ep_0123456789abcdef', shot_ids: ['sh_00000000000000a1', 'sh_00000000000000a2'] }
+  const request = { episode: 2, segment: 'seg:sh_00000000000000a1', shots: place.shot_ids, fromMs: 0, ms: 4600, index: 3, atMs: 8000, toMs: 12600, lines: ['你来了'], place }
+  const quote = regenerationQuote('/p/剧/', request)
+  assert.equal(quote.label, '第 2 集 · 第 3–4 段 · 引用')
+  assert.equal(quote.detail, '4.6 秒')
+  assert.equal(quote.text, ['【剪辑卡·引用】第 2 集 · 第 3–4 段，剪辑后的 8.0–12.6 秒，共 4.6 秒', '项目：/p/剧/',
+    '视频项目 pj_0123456789abcdef · 分集 ep_0123456789abcdef · 镜头 sh_00000000000000a1、sh_00000000000000a2', '这段字幕：你来了'].join('\n'))
+  const one = regenerationQuote('/p', { ...request, shots: ['sh_00000000000000a1'], index: 1, lines: [], place: { ...place, shot_ids: ['sh_00000000000000a1'] } })
+  assert.equal(one.label, '第 2 集 · 第 1 段 · 引用')
+  assert.ok(one.text.endsWith('这段没有字幕'))
+  assert.equal(regenerateText(request), '重新生成第 2 集的镜头 sh_00000000000000a1、sh_00000000000000a2（视频项目 pj_0123456789abcdef，分集 ep_0123456789abcdef，共 4.6 秒），合成一条视频重做。')
+  const shown = episodeOf({ number: 2, state: 'make', shots: [{ id: 's1', ms: 5000 }], cues: [], byShot: true, place: { project_id: place.project_id, episode_id: place.episode_id },
+    packages: [{ package: 1, name: '镜头 1', shots: [{ id: 's1', ms: 5000 }], status: 'making' }] }, url)
+  assert.equal(shown.byShot, true)
+  assert.deepEqual(shown.place, { project_id: place.project_id, episode_id: place.episode_id })
+})
+
 test('an episode that is not made but has a production plan opens as a plan, its arrived videos and saved placeholders as the card plays them', () => {
   const packages = [{ package: 1, name: 'EP02-P1', shots: [{ id: 's1', ms: 5000 }], status: 'ready', video: '/p/media/ep02/p1.mp4', ms: 5100 }, { package: 2, name: 'EP02-P2', shots: [{ id: 's2', ms: 4000 }], status: 'waiting' }]
   const cut = { version: 1, segments: [{ id: 'seg:s1', src: '/p/media/ep02/p1.mp4' }, { id: 'seg:s2', src: '', waiting: true }] }

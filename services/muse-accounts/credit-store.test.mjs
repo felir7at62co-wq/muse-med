@@ -107,3 +107,13 @@ test('running daily totals follow charges, corrections and releases without scan
  s.settle({key:'asr:1',micros:7,account:'ann',kind:'asr'});
  assert.deepEqual(s.spending({account:'ann'}),{byKind:[{kind:'chat',calls:1,micros:30},{kind:'asr',calls:1,micros:7}],byDay:[{day:'2026-12-01',micros:37}]});
 });
+
+test('a version 1 ledger gains the meta table when opened and keeps its rows',()=>{
+ const db=new DatabaseSync(':memory:');
+ const first=createCreditStore(db);grant(first,'ann',5);
+ db.exec('DROP TABLE meta;DROP TABLE corrections;PRAGMA user_version=1;');
+ const again=createCreditStore(db);
+ assert.equal(db.prepare('PRAGMA user_version').get().user_version,2);
+ assert.equal(again.wallet('p:ann').received,5*Y);
+ assert.equal(again.restamp({rule:'r',departments:new Map()}),0);
+});

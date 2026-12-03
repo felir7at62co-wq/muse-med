@@ -41,6 +41,7 @@ import { runMedia, type RunBounds } from './muse-cut-run.ts'
 import { serveSound, SoundLibrary, type SoundKind } from './muse-cut-sounds.ts'
 import { CutConflict, cutFrom, loadCut, saveCut, setCutAside, type CutState } from './muse-cut-state.ts'
 import { draftTextNotes } from './muse-cut-jianying.ts'
+import { clipDownloader, linkedEpisodes, linkedVideoProject, linkVideoProject, type VideoProjectReader } from './muse-cut-video-project.ts'
 
 /** Deployment-owned media tools, fonts and the folder of the built card. */
 export interface Config {
@@ -276,6 +277,14 @@ export interface CardScope {
    * when this deployment has no 剧变 tools.
    */
   readonly generationStatus?: (projectDir: string, signal: AbortSignal) => Promise<readonly GenerationRecord[] | undefined>
+  /** The gateway's video projects through the person's login (muse-account `museVideoProjects`); `undefined` when not signed in to Muse. */
+  readonly videoProjects?: () => VideoProjectReader | undefined
+}
+
+/** Whether a provided service has the reads a linked project needs; the service is optional and untyped here. */
+function isVideoProjectReader(value: unknown): value is VideoProjectReader {
+  return typeof value === 'object' && value !== null && 'project' in value && typeof value.project === 'function'
+    && 'episode' in value && typeof value.episode === 'function' && 'media' in value && typeof value.media === 'function'
 }
 
 /**
@@ -341,6 +350,10 @@ export function apply(ctx: Context, config: Config): void {
       () => ctx.get('sandboxPolicy'),
       (message) => { ctx.logger('muse-cut').warn(message) },
     ),
+    videoProjects: () => {
+      const source: unknown = ctx.get('museVideoProjects')
+      return isVideoProjectReader(source) ? source : undefined
+    },
     generationStatus: async (projectDir, signal) => {
       const status = ctx.get('jubianGenerationStatus')
       return status === undefined ? undefined : (await status.read({ projectDir }, signal)).packages
@@ -505,6 +518,13 @@ export function registerCard(scope: CardScope, config: Config): void {
     const maker = { run, privateBase: await stagingFolder() }
     // 剧变's records say which packages are queued, generating, failed or need a check; without them the card tells only prepared from not.
     const listing = async (): Promise<EpisodeView[]> => {
+      // A folder linked to a video project shows the gateway's shots and clips; without a Muse login it shows why.
+      const linked = await linkedVideoProject(project)
+      if (linked !== undefined) {
+        const reader = scope.videoProjects?.()
+        if (reader === undefined) return [{ number: 1, state: 'make', shots: [], cues: [], source: undefined, cut: undefined, versions: {}, byShot: true, problem: '这个项目连着视频项目，要先登录 Muse 才能读' }]
+        return await linkedEpisodes(project, linked, { reader, download: clipDownloader(project), measure, signal: stopped.signal })
+      }
       // An unreadable status store must not hide the episodes: the placeholders then say only prepared or not.
       const generation = await scope.generationStatus?.(project, stopped.signal).catch((_unreadable: unknown) => undefined)
       return await listEpisodes(project, maker, stopped.signal, measure, generation)
@@ -724,6 +744,7 @@ export function registerCard(scope: CardScope, config: Config): void {
     parameters: {
       project: { type: 'string', description: '短剧项目文件夹（含 editing/、exports/）；默认当前工作区。' },
       episode: { type: 'integer', description: '先显示的集号；默认第一集已做好的。' },
+      video_project: { type: 'string', description: '视频项目编号（pj_…，来自 video_project）：把这个文件夹连到它，卡片按镜头显示它的集、镜头和片子，生成中的镜头原地显示进度。' },
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
@@ -732,7 +753,13 @@ export function registerCard(scope: CardScope, config: Config): void {
     },
     execute: (args, exec) => owned((async () => {
       const project = await resolveProject(scope.toolWorkspace(exec), args.project)
-      const episodes = await listEpisodes(project, undefined, stopped.signal)
+      if (args.video_project !== undefined) {
+        await linkVideoProject(project, args.video_project).catch((error: unknown) => { throw new ToolArgsError([messageOf(error)]) })
+      }
+      const linked = await linkedVideoProject(project), reader = scope.videoProjects?.()
+      const episodes = linked !== undefined && reader !== undefined
+        ? await linkedEpisodes(project, linked, { reader, signal: stopped.signal })
+        : await listEpisodes(project, undefined, stopped.signal)
       const numbers = (state: EpisodeView['state']): number[] => episodes.filter(episode => episode.state === state).map(episode => episode.number)
       return { project, ...args.episode === undefined ? {} : { episode: args.episode }, ready: numbers('done'), making: numbers('make') }
     })()),

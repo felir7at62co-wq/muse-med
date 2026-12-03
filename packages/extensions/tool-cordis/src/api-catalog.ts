@@ -2929,6 +2929,36 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Current local account state without credentials.',
       },
       {
+        signature: '@Remote(\'credit\') async credit(): Promise<MuseCreditMe>',
+        description: 'The signed-in person\'s money from the account gateway\'s ledger, for the account button\'s usage bar.',
+        parameters: [],
+        returns: 'Total, used and left in fen, the lead who adds money, spending by kind and the last week\'s pace.',
+      },
+      {
+        signature: 'async creditSummary(query: { readonly by: MuseCreditSummary[\'by\']; readonly who?: MuseCreditWho; readonly from?: number; readonly to?: number }, signal?: AbortSignal): Promise<MuseCreditSummary>',
+        description: 'Spending totals within the signed-in person\'s reach. Host only; failures keep their `MuseCreditError` code and sentence.',
+        parameters: [{ name: 'query', description: 'Grouping, whom it covers (`me`, an account, `group:<lead>`, `dept:<id>`, `all`) and an optional range in ms.' }, { name: 'signal', description: 'Caller cancellation.' }],
+        returns: 'One row per kind, model, Bot, day or account.',
+      },
+      {
+        signature: 'async creditWallets(signal?: AbortSignal): Promise<MuseCreditWallets>',
+        description: 'The wallets the signed-in person may move money between, with names for people. Host only.',
+        parameters: [{ name: 'signal', description: 'Caller cancellation.' }],
+        returns: 'The ledger mode and the wallets.',
+      },
+      {
+        signature: 'async creditTransfers(wallet: string | undefined, signal?: AbortSignal): Promise<MuseCreditTransfers>',
+        description: 'The newest transfers into or out of one wallet the signed-in person may read. Host only.',
+        parameters: [{ name: 'wallet', description: 'Wallet id; omission reads the person\'s own.' }, { name: 'signal', description: 'Caller cancellation.' }],
+        returns: 'Up to 50 transfers, newest first.',
+      },
+      {
+        signature: 'async creditTransfer(request: MuseCreditTransferRequest, signal?: AbortSignal): Promise<MuseCreditTransferResult>',
+        description: 'Move money within the signed-in person\'s reach, booked as done through Muse. Host only and never a Remote method: only Host code that has checked who asked may call it. Sent once; a lost answer is `uncertain`.',
+        parameters: [{ name: 'request', description: 'Request id, wallets, whole fen and an optional reason.' }, { name: 'signal', description: 'Caller cancellation.' }],
+        returns: 'The legs booked and both wallets afterwards.',
+      },
+      {
         signature: '@Remote(\'status\') async status(request: MuseAccountStatusRequest): Promise<MuseAccountStatus>',
         description: 'Read the stored identity or confirm it with the gateway.',
         parameters: [{ name: 'request', description: 'Whether to verify the cookie online.' }],
@@ -9609,6 +9639,38 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseConnectorStates',
     declaration: 'export interface MuseConnectorStates {\n    readonly connectors: ReadonlyArray<{\n        readonly id: \'nexus\' | \'drama-shell\';\n        readonly state: \'none\' | \'ready\' | \'expired\' | \'failed\';\n        readonly page: string;\n        readonly reason?: string;\n    }>;\n}',
+  },
+  {
+    name: 'MuseCreditMe',
+    declaration: 'export interface MuseCreditMe {\n    readonly mode: \'off\' | \'record\' | \'enforce\';\n    readonly total_fen: number;\n    readonly used_fen: number;\n    readonly left_fen: number;\n    readonly lead_name: string | null;\n    readonly admin: boolean;\n    readonly group: string | null;\n    readonly dept: string | null;\n    readonly dept_name: string | null;\n    readonly by_kind: readonly {\n        readonly kind: string;\n        readonly calls: number;\n        readonly fen: number;\n    }[];\n    readonly week_fen: number;\n    readonly days_left: number | null;\n}',
+  },
+  {
+    name: 'MuseCreditSummary',
+    declaration: 'export interface MuseCreditSummary {\n    readonly by: \'kind\' | \'model\' | \'bot\' | \'day\' | \'account\';\n    readonly from: number;\n    readonly to: number;\n    readonly rows: readonly {\n        readonly key: string | number | null;\n        readonly name?: string | undefined;\n        readonly calls: number;\n        readonly fen: number;\n        readonly held_fen?: number | undefined;\n        readonly estimated?: boolean | number | undefined;\n    }[];\n}',
+  },
+  {
+    name: 'MuseCreditTransferRequest',
+    declaration: 'export interface MuseCreditTransferRequest {\n    readonly requestId: string;\n    readonly from: string;\n    readonly to: string;\n    readonly fen: number;\n    readonly reason?: string;\n}',
+  },
+  {
+    name: 'MuseCreditTransferResult',
+    declaration: 'export interface MuseCreditTransferResult {\n    readonly repeated: boolean;\n    readonly legs: readonly {\n        readonly from: string;\n        readonly to: string;\n        readonly fen: number;\n    }[];\n    readonly from?: MuseCreditWallet | undefined;\n    readonly to?: MuseCreditWallet | undefined;\n}',
+  },
+  {
+    name: 'MuseCreditTransfers',
+    declaration: 'export interface MuseCreditTransfers {\n    readonly wallet: string;\n    readonly items: readonly {\n        readonly request_key: string;\n        readonly from: string;\n        readonly to: string;\n        readonly fen: number;\n        readonly actor: string | null;\n        readonly via: string;\n        readonly reason: string | null;\n        readonly at: number;\n    }[];\n}',
+  },
+  {
+    name: 'MuseCreditWallet',
+    declaration: 'export interface MuseCreditWallet {\n    readonly id: string;\n    readonly received_fen: number;\n    readonly given_fen: number;\n    readonly spent_fen: number;\n    readonly held_fen: number;\n    readonly left_fen: number | null;\n}',
+  },
+  {
+    name: 'MuseCreditWallets',
+    declaration: 'export interface MuseCreditWallets {\n    readonly mode: MuseCreditMe[\'mode\'];\n    readonly items: readonly (MuseCreditWallet & {\n        readonly name?: string | undefined;\n    })[];\n}',
+  },
+  {
+    name: 'MuseCreditWho',
+    declaration: 'export type MuseCreditWho = string;',
   },
   {
     name: 'MuseDataBoards',

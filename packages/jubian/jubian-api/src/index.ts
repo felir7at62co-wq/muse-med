@@ -41,9 +41,9 @@ export { REFERENCE_ALIGNMENT, REFERENCE_OBJECT_PREFIX, alignReferenceEdge, align
   referenceMaterialItem, signTosObjectPut } from './reference.ts'
 export type { ReferenceFormat, ReferenceImage, ReferenceMaterialItem, TosPutRequest, TosSignedPut,
   TosUploadConfig } from './reference.ts'
-export { buildSubjectSelection, isExplicitUnusedSubject, selectionState, trustedSubjectId, trustedSubjectKey,
+export { buildSubjectSelection, isExplicitUnusedSubject, selectionState, substituteHttpSubjects, trustedSubjectId, trustedSubjectKey,
   verifySubjectSelection } from './selection.ts'
-export type { PendingAudioMarker, SelectionState, SubjectSelectionInput, SubjectSelectionPlan,
+export type { HttpSubstitution, PendingAudioMarker, SelectionState, SubjectSelectionInput, SubjectSelectionPlan,
   SubjectSelectionRequest } from './selection.ts'
 export { FAILED_STATUSES, MARKER_LABEL_MAX_CHARS, NATIVE_MODEL_FIELDS, SUCCESS_STATUSES, assertImageReferenceConsistency,
   audioMarkerName, buildNativeVideoPreview,

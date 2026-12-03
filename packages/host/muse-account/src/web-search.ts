@@ -5,6 +5,7 @@ import type { WebSearchProvider, WebSearchRequest, WebSearchResult } from '@deep
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseSession } from './session.ts'
+import { ledgerRefusalSentence } from './credit.ts'
 
 /** Product-owned provider id; personal search providers keep their existing configuration. */
 export const MUSE_SEARCH_PROVIDER_ID = 'muse'
@@ -34,6 +35,9 @@ const source = z.object({
 const reply = z.object({ results: z.array(source).max(100) })
 
 class MuseSearchError extends WebError {}
+
+/** Shown for the money ledger's refusal when its own sentence is missing or does not read as the gateway's. */
+const QUOTA_REFUSED = '你的额度不够了，这次没有搜索；请找组长或管理员加额度后再试'
 
 function failure(message: string, code = 'WEB_PROVIDER_ERROR'): MuseSearchError {
   return new MuseSearchError(message, code)
@@ -106,6 +110,12 @@ export class MuseWebSearchProvider implements WebSearchProvider {
       signal.throwIfAborted()
       if (response.status === 401 || response.status === 403) {
         throw failure('Muse search authorization expired or was rejected; sign in again.', 'WEB_PROVIDER_CREDENTIAL_MISSING')
+      }
+      if (response.status === 402) {
+        let body: unknown
+        try { body = await readReply(response, signal) }
+        catch (_unreadable) { /* An unreadable refusal keeps the fixed sentence. */ }
+        throw failure(ledgerRefusalSentence(body) ?? QUOTA_REFUSED)
       }
       if (response.status === 429) throw failure('Muse search is busy; try again later.')
       if (response.status === 504) throw failure('Muse web search timed out; try again later.')

@@ -5,7 +5,15 @@ import type { ChatTarget } from '../screens/TeamList.tsx'
 // NavigationContainer ref, which exposes CommonActions and dispatch but not stack
 // helpers like popTo. Dispatching StackActions.popTo works from both the container
 // and any screen or modal sheet inside the stack.
-export function openChat(navigation: { dispatch: (action: NavigationAction) => void }, target?: ChatTarget) {
+// Muse: the home page is the root, so a chat opens on top of what is shown when none is open
+// (popTo would replace the page under it); with one open, popTo goes back to it, so the stack
+// keeps a single chat.
+export function openChat(navigation: { dispatch: (action: NavigationAction) => void; getState?: () => StateLike }, target?: ChatTarget) {
+  const routes = navigation.getState?.()?.routes ?? []
+  if (target !== undefined && navigation.getState !== undefined && !routes.some(route => route.name === 'Chat')) {
+    navigation.dispatch(StackActions.push('Chat', target))
+    return
+  }
   navigation.dispatch(StackActions.popTo('Chat', target, target === undefined ? { merge: true } : undefined))
 }
 

@@ -121,6 +121,9 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'on tools/post-execute',
     'on tools/pre-execute',
     'on tools/execute',
+    // money.js: the person's money read for each step's quota note.
+    'effect ds-bot: money reads',
+    'on agent/pre-step',
     'on tools/pre-execute',
     'on agent/status',
     'on agent/created',

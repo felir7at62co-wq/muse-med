@@ -13,6 +13,7 @@ import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
+import { callBotOf } from './call-labels.ts'
 import { jobNotes, modelNotes, quotaNote } from './generation-notes.ts'
 import type {
   MuseGenerationAlternative, MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
@@ -96,7 +97,7 @@ class SaveError extends Error {
 const SIGNING_REFUSALS: Readonly<Record<string, SaveCode>> = { gone: 'gone', forbidden: 'forbidden', not_found: 'not-found' }
 
 const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string>>> = {
-  'quota-exhausted': 'This person\'s generation quota is used up. Nothing was submitted. An administrator can add quota in the web console; quota_left_fen, when given, is what is left this month.',
+  'quota-exhausted': 'This person\'s money for paid work is used up or not enough for this call. Nothing was submitted or charged. reason, when given, says who can add money; quota_left_fen, when given, is what is left, and quota_need_fen what this call needed. Submitting again under a new request_id or with another model is refused the same way: every model is paid from the same money.',
   'upstream-unavailable': 'The supplier is unavailable; this is not the person\'s quota. Nothing was submitted.',
   uncertain: 'Acceptance is unknown, and it may already have been charged. Call again with the same request_id and identical arguments to read the original receipt; never use a new request_id for the same work. If the gateway answers the repeat the same way, find the job with generation_job list (newest first, filtered by kind and time) instead of submitting again.',
   'request-conflict': 'This request_id was already used with different arguments. If an earlier call with it may have been accepted, find that job first with generation_job list (newest first, filtered by kind and time); do not submit the same work under a new request_id, which can charge twice.',
@@ -156,7 +157,9 @@ export function generationFailure(error: unknown): {
     ...(gateway?.retryAfter === undefined ? {} : { retryAfter: gateway.retryAfter }),
     ...(gateway?.hint === undefined ? {} : { hint: gateway.hint }),
     ...(gateway?.alternatives === undefined ? {} : { alternatives: gateway.alternatives }),
-    ...(gateway?.quota === undefined ? {} : { quota_limit_fen: gateway.quota.limit_fen, quota_left_fen: gateway.quota.left_fen }),
+    ...(gateway?.quota?.limit_fen === undefined ? {} : { quota_limit_fen: gateway.quota.limit_fen }),
+    ...(gateway?.quota === undefined ? {} : { quota_left_fen: gateway.quota.left_fen }),
+    ...(gateway?.quota?.need_fen === undefined ? {} : { quota_need_fen: gateway.quota.need_fen }),
     guidance: (GUIDANCE[code] ?? 'The operation did not complete. Report this code without inventing a result.') + choice }
 }
 
@@ -292,7 +295,7 @@ function requestKey(value: string | undefined): string {
 }
 
 function yuan(fen: number | null): string {
-  return fen === null ? '价格未知' : `¥${(fen / 100).toFixed(2)}`
+  return fen === null ? '未定价' : `¥${(fen / 100).toFixed(2)}`
 }
 
 interface Planned<K extends MuseGenerationKind> {
@@ -470,9 +473,7 @@ function tally(of: number, accepted: readonly Submitted[], acceptedFen: number |
     if (made.length > 0) {
       const spent = sum(made.map(([, settled]) => settled.job.cost?.fen ?? null))
       const quoted = sum(made.map(([index]) => priced[index]?.fen ?? null))
-      // An estimated cost is held, not settled, so the line says the amount is partly an estimate.
-      const estimated = made.some(([, settled]) => settled.job.cost?.state !== 'exact')
-      parts.push(`出完 ${made.length} 条，花费${estimated ? '（含估计）' : ''} ${spent === null ? '有未定价的' : yuan(spent)}（这几条报价 ${yuan(quoted)}）`)
+      parts.push(`出完 ${made.length} 条，花费 ${spent === null ? '有未定价的' : yuan(spent)}（这几条报价 ${yuan(quoted)}）`)
     }
     if (finished.size > made.length) parts.push(`${finished.size - made.length} 条没出结果`)
     const open = accepted.length - finished.size
@@ -819,7 +820,8 @@ export function mountMuseGenerationTools(ctx: Context,
       // After a stop nothing more is sent; an item whose request was under way may have been accepted.
       if (stopped()) return { index: index + 1, request_id: key, ...generationFailure(new MuseGenerationError('unavailable', '停止后没有提交')) }
       try {
-        const receipt: MuseGenerationReceipt = await client.submit(operation, key, body, decision.carded, exec.signal)
+        const receipt: MuseGenerationReceipt = await client.submit(operation, key, body, decision.carded, exec.signal,
+          { sessionId: exec.agent?.id, bot: callBotOf(ctx, exec.agent?.id) })
         const { index: _index, ...quoted } = priced[index] ?? { index }
         return { index: index + 1, request_id: key, job_id: receipt.job_id, state: receipt.state, quoted }
       } catch (error) {

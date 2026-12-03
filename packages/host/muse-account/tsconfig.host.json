@@ -32,6 +32,8 @@
     "src/model-access.ts",
     "src/model-errors.ts",
     "src/model-request-trace.ts",
+    "src/call-labels.ts",
+    "src/credit.ts",
     "src/feedback.ts",
     "src/feedback-tools.ts",
     "src/feedback-file-helper.ts",

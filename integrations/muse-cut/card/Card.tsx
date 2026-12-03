@@ -11,11 +11,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useEditor } from '../../../third_party/openchatcut-card/src/editor/store'
 import { copyFor } from './copy.ts'
 import type { Translate } from './copy.ts'
-import { SOUND_TRACKS, closedAt, cutOf, keyOfCut, pictureItems, placeCues, playedOf, rateOf, saveStep, segmentOfClip, soundsOf, versionPlacements, waitingPackage } from './cut.ts'
+import { SOUND_TRACKS, closedAt, cutOf, keyOfCut, pictureItems, placeCues, playedOf, rateOf, saveStep, segmentOfClip, shotRun, soundsOf, versionPlacements, waitingPackage } from './cut.ts'
 import type { Cue, CutState, ItemLike, OnScreenText, StateLike } from './cut.ts'
 import { EFFECTS, SPEEDS, effectsOf, isEffectKind, previewLook, speedOf } from './effects.ts'
 import type { EffectKind, SpeedKind } from './effects.ts'
-import { FPS, MAGNET, docOf, filledDoc, reopened, segmentsOfEpisode } from './episode.ts'
+import { FPS, MAGNET, docOf, filledDoc, packagesBySegment, refilledDoc, reopened, segmentsOfEpisode } from './episode.ts'
 import type { EpisodeData, LeftCut, PackageStatus, PlanDoc } from './episode.ts'
 import { Timeline } from '../../../third_party/openchatcut-card/src/components/timeline/Timeline'
 import type { TimelineShortcutApi } from '../../../third_party/openchatcut-card/src/shortcuts/timelineApi'
@@ -41,6 +41,8 @@ export interface RegenerateRequest {
   readonly toMs?: number
   /** The subtitle lines it holds. */
   readonly lines?: readonly string[]
+  /** For a video project's episode: where the selected shots live, so a quote can ask to regenerate exactly them. */
+  readonly place?: { readonly project_id: string; readonly episode_id: string; readonly shot_ids: readonly string[] }
 }
 
 /** A stretch of the episode put into the message box, for the person to say what to do with it. */
@@ -153,7 +155,7 @@ interface Commands {
   redo(): void
 }
 interface EditorLike {
-  readonly state: StateLike & { readonly selectedId: string | null; readonly items: readonly ItemLike[]; readonly museMagnet?: MuseMagnet }
+  readonly state: StateLike & { readonly selectedId: string | null; readonly selectedIds?: readonly string[]; readonly items: readonly ItemLike[]; readonly museMagnet?: MuseMagnet }
   readonly doc: PlanDoc & { readonly museCues?: readonly Cue[]; readonly museTexts?: readonly OnScreenText[] }
   readonly commands: Commands
   readonly canUndo: boolean
@@ -472,7 +474,8 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
       if (time.current !== null) time.current.textContent = clock(ms)
       const segment = played.find(item => timelineMs >= item.fromMs && timelineMs < item.fromMs + item.ms)
       // A placeholder shows its package and where it stands instead of a picture.
-      const pkg = segment?.src === '' ? waitingPackage(stateRef.current.items.find(item => item.id === segment.id) ?? {}) : undefined
+      const clip = segment?.src === '' ? stateRef.current.items.find(item => item.id === segment.id) : undefined
+      const pkg = clip === undefined ? undefined : packageOf(clip)
       if (waitPic.current !== null) { waitPic.current.hidden = pkg === undefined; if (pkg !== undefined) { const named = packageLabel(pkg); waitPic.current.textContent = `${named.name} · ${named.status}` } }
       const effects = (segment?.effects ?? []).filter(isEffectKind)
       const look = previewLook(effects)
@@ -540,11 +543,20 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
   useEffect(() => {
     const packages = episode.packages ?? []
     const fresh = new Set(packages.filter(item => item.status === 'ready' && item.video !== undefined && !filledPackages.current.has(item.package)).map(item => item.package))
-    if (fresh.size === 0) return
     for (const number of fresh) filledPackages.current.add(number)
-    const next = filledDoc(docRef.current, packages, fresh)
+    // A video project's shots move between packages as clips are made, and a shot made again takes its new clip in place.
+    const next = episode.byShot === true ? refilledDoc(docRef.current, packages) : fresh.size === 0 ? undefined : filledDoc(docRef.current, packages, fresh)
     if (next !== undefined) commands.applyDoc(next)
   }, [episode.packages])
+  const segmentPackages = useMemo(() => packagesBySegment(episode.packages ?? []), [episode.packages])
+  // Which package a clip's label names: its placeholder's, or for a video project the one its shot lies in now, also over a shot
+  // whose clip is being made again.
+  const packageOf = (item: ItemLike): number | undefined => {
+    if (episode.byShot !== true) return waitingPackage(item)
+    const number = segmentPackages.get(segmentOfClip(item))
+    const status = (episode.packages ?? []).find(pkg => pkg.package === number)?.status
+    return waitingPackage(item) !== undefined || status === 'queued' || status === 'making' || status === 'unconfirmed' ? number : undefined
+  }
   const packageLabel = (number: number): { name: string; status: string; state: PackageStatus; reason?: string } => {
     const found = (episode.packages ?? []).find(item => item.package === number)
     const state = found?.status ?? 'waiting'
@@ -572,6 +584,13 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
         lines: placed.filter(cue => cue.endMs > editSpan.startMs && cue.startMs < editSpan.startMs + editSpan.ms).map(cue => cue.text),
       }),
     }
+  // A video project's episode asks for a run of adjacent shots at once, at least SHORTEST_ASK_MS long on the edited timeline.
+  const run = episode.byShot === true ? shotRun(pictures, (state.selectedIds?.length ?? 0) > 0 ? state.selectedIds ?? [] : state.selectedId === null ? [] : [state.selectedId], cut, segments, placed) : undefined
+  const shotRequest: RegenerateRequest | undefined = run === undefined ? undefined : {
+    episode: episode.number, segment: run.segment, shots: run.shots, fromMs: run.fromMs, ms: run.toMs - run.atMs, index: run.index, atMs: run.atMs, toMs: run.toMs,
+    lines: run.lines, ...(episode.place === undefined ? {} : { place: { ...episode.place, shot_ids: run.shots } }),
+  }
+  const short = run?.shortMs ?? 0
   const price = request === undefined ? null : host.quote(request)
   const into = selected === undefined ? undefined : (state.transitions ?? []).find(transition => transition.incomingItemId === selected.id)
   const span = editSpan
@@ -730,7 +749,7 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     paintRef.current(frame ?? player.getCurrentFrame())
   }
   const gaps = gapOverlay(state, t('Joined when exported'))
-  const waits = waitingOverlay(state, packageLabel)
+  const waits = waitingOverlay(state, packageLabel, packageOf)
   const trackOverlay = (trackId: string, px: number): React.ReactNode => <>{gaps(trackId, px)}{waits(trackId, px)}</>
   const split = (): void => {
     const target = pictures.find(item => framesOf(now) > item.startFrame && framesOf(now) < item.startFrame + item.durationInFrames)
@@ -851,10 +870,17 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
       <button type="button" className="ec-icon" aria-label={t('Split at the playhead')} title={t('Split at the playhead')} onClick={split}><Glyph name="split" /></button>
       <button type="button" className="ec-icon" disabled={selected === undefined || pictures.length < 2} aria-label={t('Delete')} title={t('Delete')}
         onClick={() => { if (selected !== undefined) commands.rippleDeleteItem(selected.id) }}><Glyph name="trash" /></button>
-      {host.cite === undefined || selected === undefined ? null : <button type="button" className="ec-btn ec-line-btn" onClick={() => { cite(false) }}><Glyph name="quote" /><span>{t('Quote')}</span></button>}
-      {request === undefined ? null : <button type="button" className="ec-btn ec-line-btn" disabled={busy} onClick={() => { host.regenerate(request) }}>
-        {busy ? <Ring percent={40} size={14} /> : <Glyph name="regenerate" />}<span>{t('Regenerate')}</span>{price === null ? null : <small>{yuan(price)}</small>}
-      </button>}
+      {episode.byShot === true
+        ? (shotRequest === undefined ? null : <button type="button" className="ec-btn ec-line-btn" disabled={short > 0}
+          title={short > 0 ? t('{n} s short', { n: (short / 1000).toFixed(1) }) : undefined} onClick={() => { host.regenerate(shotRequest) }}>
+          <Glyph name="quote" /><span>{t('Quote')}</span>{short > 0 ? <small>{t('{n} s short', { n: (short / 1000).toFixed(1) })}</small> : null}
+        </button>)
+        : <>
+          {host.cite === undefined || selected === undefined ? null : <button type="button" className="ec-btn ec-line-btn" onClick={() => { cite(false) }}><Glyph name="quote" /><span>{t('Quote')}</span></button>}
+          {request === undefined ? null : <button type="button" className="ec-btn ec-line-btn" disabled={busy} onClick={() => { host.regenerate(request) }}>
+            {busy ? <Ring percent={40} size={14} /> : <Glyph name="regenerate" />}<span>{t('Regenerate')}</span>{price === null ? null : <small>{yuan(price)}</small>}
+          </button>}
+        </>}
     </div>
     <div className="ec-tl" ref={timelineBox}>
       <Timeline state={state as never} commands={commands as never} playerRef={playerRef as never} projectId={`ep${String(episode.number)}`} shortcutApiRef={shortcutApi}

@@ -10,7 +10,8 @@
 // password `test-password` (local only). The test computer, 「测试电脑」, is connected through the
 // same tunnel Muse on a computer uses; it answers DS Bot's calls with the phone app's own demo
 // team (mobile/src/team/demo.ts), so the app's screens fill without a model or a real team, and
-// it streams a live feed the way DS Bot does. MUSE_LOCAL_GATEWAY_MONEY=1 adds a money card. It stays up for MUSE_LOCAL_GATEWAY_MINUTES
+// it streams a live feed the way DS Bot does. MUSE_LOCAL_GATEWAY_MONEY=1 adds a money card and MUSE_LOCAL_GATEWAY_CONSOLE=1
+// answers the progress page's console reads. It stays up for MUSE_LOCAL_GATEWAY_MINUTES
 // (default 120) or until the file third_party/muse-android/.local-gateway-stop appears.
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
@@ -122,7 +123,37 @@ const store = await openStore(join(root, 'accounts.json'))
 await store.create('tester', 'test-password')
 const gateway = createAccountServer({ store, workspaceMode: 'desktop', publicOrigin: base })
 const listener = http.createServer()
-for (const event of ['request', 'upgrade', 'close'] as const) for (const handler of gateway.listeners(event)) listener.on(event, handler as (...args: unknown[]) => void)
+for (const event of ['upgrade', 'close'] as const) for (const handler of gateway.listeners(event)) listener.on(event, handler as (...args: unknown[]) => void)
+const gatewayRequests = gateway.listeners('request') as ((request: http.IncomingMessage, response: http.ServerResponse) => void)[]
+// MUSE_LOCAL_GATEWAY_CONSOLE=1: a stand-in for the web console's interface (services/muse-console/api.mjs) with
+// the two answers the progress page reads, so 「组里」 fills: it takes the session in x-muse-account-token and
+// refuses an Origin, as the console does.
+const consoleDemo = process.env.MUSE_LOCAL_GATEWAY_CONSOLE === '1'
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
+const consoleAnswers: Record<string, unknown> = {
+  'muse/abilities': { version: 2, me: { id: 'tester', name: 'tester', role: 'lead' }, abilities: [] },
+  tasks: {
+    version: 2,
+    names: { tester: 'tester', lin: '小林', jie: '阿杰' },
+    rows: [
+      { id: 1, title: '误入婚房', editor: 'tester', gens: ['lin'], due: day(3), stage: { name: '出片', done: 5, total: 20 } },
+      { id: 2, title: '闪婚老公是大佬', editor: 'tester', due: day(7), stage: { name: '剧本', done: 12, total: 60 } },
+      { id: 3, title: '重生之我在豪门当保姆', asset: 'lin', due: day(5), stage: { name: '资产', done: 3, total: 8 } },
+      { id: 4, title: '离婚后她惊艳全城', editor: 'jie', due: day(-2), stage: { name: '出片', done: 48, total: 60 } },
+    ],
+  },
+}
+listener.on('request', (request, response) => {
+  const path = new URL(request.url ?? '/', base).pathname
+  if (consoleDemo && path.startsWith('/console/api/')) {
+    const answer = consoleAnswers[path.slice('/console/api/'.length)]
+    const status = request.headers.origin !== undefined ? 403 : typeof request.headers['x-muse-account-token'] !== 'string' ? 401 : answer === undefined ? 404 : 200
+    response.writeHead(status, { 'content-type': 'application/json' })
+    response.end(JSON.stringify(status === 200 ? answer : { error: status }))
+    return
+  }
+  for (const handler of gatewayRequests) handler(request, response)
+})
 listener.listen(PORT, '127.0.0.1')
 await once(listener, 'listening')
 stops.unshift(() => new Promise(resolve => { listener.closeAllConnections(); listener.close(resolve) }))

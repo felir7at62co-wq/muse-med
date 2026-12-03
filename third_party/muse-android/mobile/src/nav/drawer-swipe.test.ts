@@ -15,8 +15,7 @@ test('drawer swipe is a non-overlay ancestor and only opens for deliberate right
   assert.match(source, /e\.translationX >= 60 \|\| e\.velocityX > 350/)
   assert.match(source, /<GestureDetector gesture=\{edgePan\}>\s*<View[^>]*>\{children\}<\/View>/)
   assert.doesNotMatch(source, /styles\.edge/)
-  const shell = readFileSync(new URL('./ShellB.tsx', import.meta.url), 'utf8')
-  assert.match(shell, /edgeEnabled=\{top === 'Chat'\}/)
+  // Muse: the home page replaces the drawer, so ShellB no longer mounts it (muse/Home.tsx).
 })
 
 test('message scrollers keep native scroll priority without activating on touch-down', () => {

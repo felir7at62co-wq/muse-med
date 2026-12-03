@@ -3048,7 +3048,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:79`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:81`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -5773,7 +5773,7 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:111`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:112`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
@@ -5899,6 +5899,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   videoBatchConcurrency?: number
   /** Maximum distinct storyboard previews in one paid batch; integer 1..100, default 100. */
   videoBatchMaxItems?: number
+  /** Cards whose last read by each conversation is remembered for the change check before card writes; integer 1..100000, default 2000. */
+  cardReadLimit?: number
   /** Maximum concurrent free storyboard POSTs; integer 1..8, default 4. */
   storyboardBatchConcurrency?: number
   /** Maximum prepared storyboard bodies per call; integer 1..1000, default 1000. */

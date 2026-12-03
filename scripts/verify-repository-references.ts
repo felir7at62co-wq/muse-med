@@ -21,7 +21,7 @@ const commitCandidate = /(?<![a-z0-9])(?=[\da-f]{0,39}[a-f])[\da-f]{7,40}(?![a-z
 const excludedPrefixes = [
   'vendor/', '.agents/notes/archived/', 'services/data-station/', '交接说明.md', '体验测试/',
   'deploy/gateway/r40-20261127/', 'deploy/gateway/r41-20261128/', 'deploy/gateway/r41.1-20261128/', 'deploy/gateway/r42-20261128/',
-  'deploy/gateway/r43-20261128/', 'deploy/gateway/r44-20261201/', 'deploy/gateway/r45-20261201/', 'deploy/gateway/r46-20261201/', 'deploy/gateway/r47-20261201/', 'deploy/gateway/r48-20261201/', 'deploy/gateway/r49-20261201/',
+  'deploy/gateway/r43-20261128/', 'deploy/gateway/r44-20261201/', 'deploy/gateway/r45-20261201/', 'deploy/gateway/r46-20261201/', 'deploy/gateway/r47-20261201/', 'deploy/gateway/r48-20261201/', 'deploy/gateway/r49-20261201/', 'deploy/gateway/r50-20261202/', 'deploy/gateway/r51-20261202/',
 ]
 const gitOutputLimit = 64 * 1024 * 1024
 // One 41-byte line per object; 1.2 million objects produce about 49 MiB.

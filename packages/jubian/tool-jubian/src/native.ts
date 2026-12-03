@@ -25,6 +25,7 @@ import { promptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
 import { readVideoSources, resolveVideoSourceOptions } from './video-sources.ts'
 import type { VideoSourceOptions } from './video-sources.ts'
+import type { CardCheck } from './card-reads.ts'
 import { join, resolve, sep } from 'node:path'
 import type { JubianClient, JubianLedger, JubianLedgerRecord, JubianResponse } from '@deepseek-ai/dsh-jubian'
 import { centsOf, checkBudget, JubianError } from '@deepseek-ai/dsh-jubian'
@@ -34,7 +35,7 @@ import {
   classifyNewNativeCandidates, isExplicitUnusedSubject, isRelatedTaskCandidate, matchesNativeEpisode, nativeEpisodeScope, nativeResultUrls,
   responseRecords, stableJson, stableSha256, submissionSemantics, storyboardMaterials, taskIdOf, taskSemanticFields, taskStatusOf,
   validateNativeVideoPreview, verifySubjectSelection, wireText,
-  referenceAudioUrls, normalizedPrompt, resolveMaterialChannelIds, subjectIdentitySignature,
+  referenceAudioUrls, normalizedPrompt, resolveMaterialChannelIds, subjectIdentitySignature, substituteHttpSubjects,
 } from '@deepseek-ai/dsh-jubian-api'
 import type { HydratedTask, NativeClaim, NativeClaimExpectation, NativeEpisodeScope, NativeVideoPreview,
   PendingAudioMarker, SubjectIdentityItem, SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
@@ -444,7 +445,8 @@ Promise<{ storyboard: Record<string, unknown>; assets: Record<string, unknown>[]
     asset.hsAssetStatus = row.hsAssetStatus
     asset.isUsed = row.isUsed
     asset.assetUrl = rowUrl
-    Object.assign(asset, resolveMaterialChannelIds(row, asset))
+    Object.assign(asset, resolveMaterialChannelIds(row, asset,
+      `资产 ${parentId}「${wireText(row.assetName) ?? ''}」`))
   }
   return { storyboard: resolved ? { ...storyboard, storyboardMaterialList: orderedMaterials } : storyboard,
     assets: [...byId.values()] }
@@ -467,7 +469,7 @@ Promise<NativeVideoPreview> {
     if (!(error instanceof JubianError) || error.detail?.includes('stage=')
       || error.detail?.startsWith('IMAGE_REFERENCE_CONFLICT:')) throw error
     throw new JubianError(error.code, 'prepare_video stage=subject_validation; paid_request_sent=false; '
-      + 'check subject identity, project, active status and official image URL')
+      + (error.detail === undefined ? 'check subject identity, project, active status and official image URL' : error.detail))
   }
   const { storyboard, assets } = inputs
   const models = await preflightRead('model_catalogue_read', () => videoCatalogue(client))
@@ -907,7 +909,8 @@ function pendingAudioGuidance(markers: PendingAudioMarker[]): string {
  * @param ledger - Write-path ledger.
  * @param args - `storyboard_id`, ordered `selections` and the caller's `idempotency_key`.
  * @param expectedModel - The invoking conversation's selected video model, if present.
- * @returns The before/after state, the read-back verification and the task audit.
+ * @param cardCheck - When supplied, compare against the conversation's last read and remember successfully verified selections.
+ * @returns The before/after state, the read-back verification and the task audit, or a `card_changed` refusal.
  * @throws {JubianError} `CONTRACT_CHANGED` when an identity, order or readback rule fails. Diagnostics
  * distinguish a task audit before any save from an unverified save response or a failed audit after the write.
  */
@@ -915,14 +918,20 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   storyboard_id?: number | undefined
   selections?: SubjectSelectionRequest[] | undefined
   idempotency_key?: string | undefined
-}, expectedModel?: SelectedVideoOption): Promise<Record<string, unknown>> {
+}, expectedModel?: SelectedVideoOption, cardCheck?: CardCheck): Promise<Record<string, unknown>> {
   const key = requireKey(args.idempotency_key)
   const storyboardId = positiveInteger(need(args.storyboard_id))
   const storyboard = await storyboardSnapshot(client, storyboardId)
+  const refusal = cardCheck?.refusal(storyboardId, storyboard)
+  if (refusal !== undefined) return refusal
   const scriptId = positiveInteger(storyboard.scriptId)
-  const selections = need(args.selections)
-  if (!Array.isArray(selections)) throw new JubianError('CONTRACT_CHANGED')
+  const requested = need(args.selections)
+  if (!Array.isArray(requested)) throw new JubianError('CONTRACT_CHANGED')
   const subjectRows = await listAllSubjectMaterials(client, scriptId)
+  const { selections, substituted } = substituteHttpSubjects(requested, subjectRows)
+  const moved = substituted.length === 0 ? {} : { substituted }
+  const movedNote = substituted.length === 0 ? ''
+    : `已把 http 地址的素材换成同名的 https 资产：${substituted.map(item => `「${item.name}」${String(item.from_asset_id)}→${String(item.to_asset_id)}`).join('、')}。`
   const parents: Record<string, unknown>[] = []
   for (const assetId of [...new Set(selections.map(selection => String(selection.asset_id)))]) {
     parents.push(await parentAsset(client, assetId))
@@ -933,12 +942,14 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
     await clearReselection(ledger, scriptId, storyboardId, (typeof storyboard.modelConfig === 'string'
       ? JSON.parse(storyboard.modelConfig) as Record<string, unknown> : object(storyboard.modelConfig)).prompt)
     const modelReadback = selectedModelReadback(storyboard, expectedModel)
-    return { operation: plan.operation, status: 'already_applied', applied: false,
+    const verification = verifySubjectSelection(storyboard, plan.after)
+    cardCheck?.remember(storyboardId, storyboard)
+    return { operation: plan.operation, status: 'already_applied', applied: false, ...moved,
       scriptId: plan.scriptId, storyboardId: plan.storyboardId, before: plan.before, after: plan.after,
-      verified_readback: verifySubjectSelection(storyboard, plan.after).verified_readback,
+      verified_readback: verification.verified_readback,
       ...(modelReadback === undefined ? {} : { video_model_readback: modelReadback }),
       ...(plan.pendingAudioMarkers.length === 0 ? {} : { pending_audio_markers: plan.pendingAudioMarkers }),
-      next: '分镜已经保存的就是这个选择：没有发送 PUT，也没有收费。'
+      next: movedNote + '分镜已经保存的就是这个选择：没有发送 PUT，也没有收费。'
         + (modelReadback?.status === 'differs_from_session' ? modelMismatch : '')
         + pendingAudioGuidance(plan.pendingAudioMarkers) }
   }
@@ -973,13 +984,14 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   if (newRelated.length === 0) await clearReselection(ledger, scriptId, storyboardId, (typeof verified.modelConfig === 'string'
     ? JSON.parse(verified.modelConfig) as Record<string, unknown> : object(verified.modelConfig)).prompt)
   const modelReadback = selectedModelReadback(verified, expectedModel)
-  return { ...result, operation: plan.operation, scriptId, storyboardId,
+  cardCheck?.remember(storyboardId, verified)
+  return { ...result, operation: plan.operation, scriptId, storyboardId, ...moved,
     before: plan.before, after: plan.after, verification, verified_readback: verification.verified_readback,
     ...(modelReadback === undefined ? {} : { video_model_readback: modelReadback }),
     ...(plan.pendingAudioMarkers.length === 0 ? {} : { pending_audio_markers: plan.pendingAudioMarkers }),
     status: newRelated.length > 0 ? 'billing_safety_violation' : 'applied',
     applied: true, paid_requests: 0,
-    next: newRelated.length > 0
+    next: movedNote + (newRelated.length > 0
       ? `选择保存（isGenerate=0）不应创建任务，但出现了新任务 ${newRelated.join(', ')}：立即停机人工核对，`
         + '不要再调用 prepare_video/submit_video。'
       : modelReadback?.status === 'differs_from_session'
@@ -987,7 +999,7 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
           + pendingAudioGuidance(plan.pendingAudioMarkers)
         : plan.pendingAudioMarkers.length > 0
           ? '选择已保存并回读一致（isGenerate=0，未收费）。' + pendingAudioGuidance(plan.pendingAudioMarkers)
-          : '选择已保存并回读一致（isGenerate=0，未收费）。下一步是 prepare_video。' }
+          : '选择已保存并回读一致（isGenerate=0，未收费）。下一步是 prepare_video。') }
 }
 
 /**

@@ -26,7 +26,7 @@ import {scopeOf,manages,canSee,setLeadDepartment,sharesDepartment} from './acces
 import {formToken,readForm,MAX_FORM_BYTES,MAX_EDIT_FORM_BYTES,MAX_FEEDBACK_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
 import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
-import {usageData,personData,recordsData,callsData,routeHealth,quotaStatus} from './pagedata.mjs';
+import {recordsData,callsData,routeHealth,quotaStatus,ledgerUsageData,personProjects} from './pagedata.mjs';
 import {usageBody,personBody,USAGE_CSS} from './pages/usage.mjs';
 import {creditBody,CREDIT_CSS} from './pages/credit.mjs';
 import {creditData,fenOfYuan,walletId} from './credit-data.mjs';
@@ -105,6 +105,17 @@ const downloadFile=(root,requested)=>{
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Session cookie that keeps a webview on the embedded pages (嵌入版). */
 const EMBED_COOKIE='muse_console_embed';
+// Every response of a framed request answers `frame-ancestors 'self'` in place of `'none'`, whatever headers its branch writes.
+function allowSameOriginFrame(res){
+ const writeHead=res.writeHead.bind(res);
+ const allow=headers=>{
+  if(!headers||typeof headers!=='object')return headers;
+  const out={...headers};
+  for(const key of Object.keys(out))if(key.toLowerCase()==='content-security-policy'&&typeof out[key]==='string')out[key]=out[key].replace("frame-ancestors 'none'","frame-ancestors 'self'");
+  return out;
+ };
+ res.writeHead=(code,...rest)=>typeof rest[0]==='string'?writeHead(code,rest[0],allow(rest[1])):writeHead(code,allow(rest[0]));
+}
 /** Schemas of the state database. */
 export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema];
 
@@ -581,14 +592,20 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 工作台',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}),
    undefined,{'content-security-policy':MEDIA_CSP});
  }
- // A clip's video: a fresh signed link for this viewer, so the page's address for it stays the same between renderings.
+ // A clip's video: a fresh signed link for this viewer, so the page's address for it stays the same between renderings. A 剧变
+ // clip plays from the link 剧变 gives this viewer now; without one it opens the console's page of its 剧变 project.
  async function clipMedia(res,ctx,params){
   const id=params.get('id')??'';
   if(!/^cl_[0-9a-f]{16}$/.test(id)||!sources.videoProjects)throw status('not_found',404);
   let media;
   try{media=await sources.videoProjects.media(ctx.viewer.session,id);}
   catch(error){if(error?.name!=='SourceError')throw error;send(res,error.upstream===404||error.upstream===409?404:502,'','text/plain; charset=utf-8');return;}
-  if(!media.url){send(res,404,'','text/plain; charset=utf-8');return;}
+  if(!media.url){
+   const clip=await sources.videoProjects.clip(ctx.viewer.session,id).catch(error=>{if(error?.name!=='SourceError')throw error;return null;});
+   const script=/^\d{1,18}$/.test(String(clip?.jubian?.script_id??''))?String(clip.jubian.script_id):null;
+   if(!script){send(res,404,'','text/plain; charset=utf-8');return;}
+   redirect(res,base+'/jubian/project?id='+script);return;
+  }
   res.writeHead(302,{...HEADERS,location:media.url,'referrer-policy':'no-referrer'});res.end();
  }
  // 换版本, 改提示词 and 出视频: the gateway checks who may change the project; its Chinese refusal is shown as written.
@@ -1044,6 +1061,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const handle=async function handle(req,res){
   try{
    const url=new URL(req.url??'/','http://console.invalid');
+   // A frame of this origin (Muse's web client, served through the gateway's relay, holds console pages in its chat cards):
+   // its pages may be framed by the same origin, and nothing else may frame any page.
+   const framed=req.headers['sec-fetch-dest']==='iframe';
+   if(framed)allowSameOriginFrame(res);
    if(url.pathname===base+'/healthz'){send(res,200,'ok','text/plain; charset=utf-8');return;}
    // The formal Muse spider, a byte copy of apps/web/public/muse-med-logo.png; public, so the sign-in page can show it too.
    if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
@@ -1064,10 +1085,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const ctx=contextOf(viewer,deps),params=url.searchParams;
    // 嵌入版 (Muse's page cards open console pages in a webview): `?embed=card` drops the sidebar and keeps doing so for
    // every later page of that browser session through a session cookie on the console's path, so links, forms and the
-   // redirects after a post stay embedded without carrying the parameter; `?embed=off` ends it.
+   // redirects after a post stay embedded without carrying the parameter; `?embed=off` ends it. A frame is embedded by
+   // itself and sets no cookie, which would also embed the person's own console tabs in that browser.
    const embedAsked=params.get('embed');
-   ctx.embed=embedAsked==='card'||embedAsked!=='off'&&cookieValue(req.headers.cookie,EMBED_COOKIE)==='card';
-   if(embedAsked==='card'||embedAsked==='off')res.setHeader('set-cookie',`${EMBED_COOKIE}=${embedAsked==='card'?'card':''}; Path=${base}; SameSite=Lax; HttpOnly${config.publicOrigin.startsWith('https:')?'; Secure':''}${embedAsked==='off'?'; Max-Age=0':''}`);
+   ctx.embed=framed||embedAsked==='card'||embedAsked!=='off'&&cookieValue(req.headers.cookie,EMBED_COOKIE)==='card';
+   if(!framed&&(embedAsked==='card'||embedAsked==='off'))res.setHeader('set-cookie',`${EMBED_COOKIE}=${embedAsked==='card'?'card':''}; Path=${base}; SameSite=Lax; HttpOnly${config.publicOrigin.startsWith('https:')?'; Secure':''}${embedAsked==='off'?'; Max-Age=0':''}`);
    if(feishuSchedule&&path===FEISHU_TASK_PATH){await feishuTasks(req,res,ctx,params);return;}
    if(feishuSchedule&&path===FEISHU_TASK_PATH+'/delivery'&&req.method==='POST'){await feishuDelivery(req,res,ctx);return;}
    if(req.method==='POST'){await handlePost(req,res,ctx,path);return;}
@@ -1090,17 +1112,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/services'){res.writeHead(302,{...HEADERS,location:base+'/server'});res.end();return;}
    if(path==='/usage'){
     if(ctx.scope.role==='member'){res.writeHead(302,{...HEADERS,location:base+'/usage/person'});res.end();return;}
-    const body=()=>{
-     const filter=filterOf(ctx,params,{range:'month'}),data=usageData(ctx,params,{filter});
-     const href=changes=>base+'/usage?'+new URLSearchParams({...filter.query(changes),kind:changes.kind??data.kind});
-     return usageBody({base,...data,personHref,href,bar:filterBar(filter,{action:base+'/usage',href,keep:[['kind',data.kind]]})});
-    };
-    if(params.has('part')){answerParts(res,ctx,url,body);return;}
-    page(res,ctx,{active:'usage',title:'用量',body:body()});return;
+    const figures=await ledgerUsageData(ctx,params);
+    page(res,ctx,{active:'usage',title:'用量',body:usageBody({base,...figures})});return;
    }
    if(path==='/usage/person'){
-    const data=personData(ctx,params);
-    page(res,ctx,{active:'usage',title:data.person.name,body:personBody({base,...data,recordsHref:base+'/records?range='+encodeURIComponent(data.range)+'&person='+encodeURIComponent(data.person.id),backHref:ctx.scope.role==='member'?null:base+'/usage'})});return;
+    const id=params.get('id')||ctx.me.id;
+    if(!canSee(ctx.scope,id))throw status('not_allowed',403);
+    const figures=await ledgerUsageData(ctx,params,{account:id}),person={id,name:ctx.names.nameOf(id),department:ctx.names.departmentOf(id)};
+    page(res,ctx,{active:'usage',title:person.name,body:personBody({base,...figures,person,projects:personProjects(ctx,id,figures.span),recordsHref:base+'/records?range='+encodeURIComponent(figures.range)+'&person='+encodeURIComponent(id),backHref:ctx.scope.role==='member'?null:base+'/usage'})});return;
    }
    if(path==='/records'||path==='/records.csv'){
     if(path==='/records.csv'){

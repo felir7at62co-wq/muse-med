@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { GenerateOptions, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { PiAiRequestHeaderContext } from '@deepseek-ai/dsh-llm-pi-ai'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
+import { MUSE_LABEL_HEADERS, museCallLabelHeaders, type MuseCallBot } from './call-labels.ts'
 
 const clientHeader = 'x-muse-client-request-id'
 const sessionHeader = 'x-muse-model-session'
@@ -51,18 +52,26 @@ export class MuseModelRequestTrace {
   private readonly active = new Set<RequestContext>()
   private closed = false
 
-  constructor(baseUrl: string, private readonly report: (record: MuseModelRequestMetadata) => void) {
+  /**
+   * @param baseUrl - Account gateway origin; only its desktop model relay receives attribution.
+   * @param report - Diagnostic sink for content-free request receipts.
+   * @param botOf - The Bot a Session belongs to, for the money ledger's report labels.
+   */
+  constructor(baseUrl: string, private readonly report: (record: MuseModelRequestMetadata) => void,
+    private readonly botOf: (sessionId: string) => MuseCallBot | undefined = () => undefined) {
     this.origin = new URL(baseUrl).origin
   }
 
   /** Enforce relay-only attribution after public contributors have prepared request-owned headers.
    * @param request - Exact prepared adapter route, including its final base URL.
    * @param headers - Request-owned contributed headers; no copy is retained.
-   * @returns Same headers with relay-only request attribution and a hashed Session ID on the Flash route.
+   * @returns Same headers with relay-only request attribution, the money ledger's Session and Bot labels, and a hashed
+   *   Session ID on the Flash route.
    */
   headers(request: PiAiRequestHeaderContext, headers: Headers): Headers {
     headers.delete(clientHeader)
     headers.delete(sessionHeader)
+    for (const name of Object.values(MUSE_LABEL_HEADERS)) headers.delete(name)
     if (this.closed) return headers
     const identity = this.context.getStore()?.identity
     if (identity === undefined || request.provider !== identity.provider || request.model !== identity.model
@@ -70,6 +79,10 @@ export class MuseModelRequestTrace {
     const url = new URL(request.baseURL)
     if (url.origin !== this.origin || !url.pathname.startsWith(desktopRelayPath)) return headers
     headers.set(clientHeader, identity.client_request_id)
+    if (identity.session_id !== null) {
+      for (const [name, value] of Object.entries(museCallLabelHeaders({ sessionId: identity.session_id,
+        bot: this.botOf(identity.session_id) }))) headers.set(name, value)
+    }
     if (url.pathname === `${desktopRelayPath}${deepSeekFlashRelay}` && identity.session_id !== null) {
       headers.set(sessionHeader, createHash('sha256').update(identity.session_id).digest('hex'))
     }

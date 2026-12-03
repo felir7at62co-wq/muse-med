@@ -11,6 +11,8 @@ import {JubianGenError} from './jubian-gen.mjs';
 import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable} from './gen-relay.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createVideoProjectStore} from './video-projects-store.mjs';
+import {createCredit} from './credit.mjs';
+import {createCreditStore, MICROS_PER_YUAN} from './credit-store.mjs';
 
 const GPT='tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)';
 const PRICES={success:true,group_ratio:{default:1},data:[
@@ -46,12 +48,12 @@ function fakeJubian({images,submit,status,models=ALL_IDS}={}){
 }
 const success=(extra={})=>async()=>({images:[{url:'https://cdn.jubian.example/out/1.png?token=abc'}],usage:{input:82,output:229,image:0,cached:0},...extra});
 
-async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,viewers,videoProjects,models,limits={},offset={ms:0},storeFile,start=true}={}){
+async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,credit,viewers,videoProjects,models,limits={},offset={ms:0},storeFile,start=true}={}){
  const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-relay-'));
  const now=()=>Date.now()+offset.ms;
  const store=await openGenStore(storeFile??join(root,'generations','generations.sqlite'),{now});
  const pricing=createGenPricing({fetchImpl:async()=>new Response(JSON.stringify(PRICES),{status:200}),onWarn:()=>{}});await pricing.ready();
- const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewers,videoProjects,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
+ const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
  const recovered=start?relay.start():undefined;
  const server=http.createServer((req,res)=>{void relay.handle(req,res,{path:new URL(req.url,'http://x').pathname,session:{id:req.headers['x-account'],token:'t'},currentSession:()=>({token:'t'})});});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -474,10 +476,12 @@ test('a video job that names shots records its clip before it runs and lands it 
  const stranger=await s.call('POST','/api/muse/gen/video',{account:'other',body:{...body,request_id:'c0',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id]}}});
  assert.equal(stranger.status,403);
  assert.equal(s.jubian.calls.filter(c=>c.op==='submit').length,0,'nothing is sent before the place is checked');
- const sent=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c1',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[1].id,shots[0].id],ask:'第 3 集 · 镜头 1–2 · 推近慢一点'}}});
+ const sent=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c1',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[1].id,shots[0].id],ask:'第 3 集 · 镜头 1–2 · 推近慢一点',via:'console'}}});
  assert.equal(sent.status,202);
  const clip=projects.clipByJob(sent.body.job_id);
- assert.deepEqual(clip.shots,[shots[0].id,shots[1].id]);assert.equal(clip.entrance,'ours');assert.equal(clip.prompt,PROMPT);
+ assert.deepEqual(clip.shots,[shots[0].id,shots[1].id]);assert.equal(clip.entrance,'ours');assert.equal(clip.prompt,PROMPT);assert.equal(clip.via,'console');
+ const bogus=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c9',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id],via:'jubian_web'}}});
+ assert.equal(bogus.status,400);assert.equal(bogus.body.reason,'clip.via 要是 muse 或 console');
  assert.deepEqual(clip.model,{model:'doubao-seedance-2-0-260128',resolution:'480p',ratio:'9:16',seconds:5,audio:true});
  await waitFor(()=>projects.clipByJob(sent.body.job_id).state==='running');
  const again=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c1',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id,shots[1].id]}}});
@@ -488,8 +492,12 @@ test('a video job that names shots records its clip before it runs and lands it 
  const landed=projects.clipByJob(sent.body.job_id);
  assert.equal(landed.state,'done');assert.equal(landed.cost_fen,221);assert.equal(landed.cost_state,'exact');assert.match(landed.media.tos_key,/^muse-gen\/out\/.+\/0\.mp4$/);
  assert.equal(projects.getEpisode(episode.id).shots[0].chosen.id,landed.id);
- assert.match(s.relay.presignOutput(landed.media.tos_key).url,/X-Tos-Signature/);
- assert.equal(s.relay.presignOutput('muse-gen/in/x.png'),undefined);
+ const target={key:landed.media.tos_key,jobId:sent.body.job_id,account:'acct'};
+ assert.match(s.relay.presignOutput(target).url,/X-Tos-Signature/);
+ assert.equal(s.relay.presignOutput({...target,key:'muse-gen/in/x.png'}),undefined);
+ assert.equal(s.relay.presignOutput({...target,jobId:'gj_0000000000000000'}),undefined);
+ assert.equal(s.relay.presignOutput({...target,account:'other'}),undefined);
+ assert.equal(s.relay.presignOutput({...target,key:target.key.replace(/0\.mp4$/,'1.mp4')}),undefined);
  const rejected=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c2',prompt:'会被拒绝的提示词',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[2].id],replaces:landed.id}}});
  assert.equal((await s.settled(rejected.body.job_id)).state,'failed');
  const failed=projects.clipByJob(rejected.body.job_id);
@@ -501,5 +509,78 @@ test('a clip named while video projects are off is refused before anything is ch
  const s=await setup(t,{jubian:fakeJubian({images:success(),submit:async()=>({taskId:'x'}),status:async()=>({state:'running'})})});
  const answer=await s.call('POST','/api/muse/gen/video',{body:{request_id:'d1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:true,clip:{project_id:'pj_0000000000000000',episode_id:'ep_0000000000000000',shot_ids:['sh_0000000000000000']}}});
  assert.equal(answer.status,400);assert.match(answer.body.reason,/视频项目还没开/);
+ assert.equal(s.jubian.calls.length,0);
+});
+
+test('a refused hold leaves no job or clip, and failed writes leave the enforced wallet untouched',async t=>{
+ const jubian=fakeJubian({images:success(),submit:async()=>({taskId:'cgt-x'}),status:async()=>({state:'running'})});
+ const projectDb=new DatabaseSync(':memory:');
+ const projects=createVideoProjectStore(projectDb);
+ const ledger=createCreditStore(new DatabaseSync(':memory:'));
+ t.after(()=>{projects.close();ledger.close();});
+ const people=[{id:'acct',username:'acct'},{id:'owner',username:'owner'}];
+ const credit=createCredit({store:ledger,mode:()=>'enforce',accounts:{ownerId:'owner',get:id=>people.find(person=>person.id===id),list:()=>people}});
+ const project=projects.createProject({owner:'acct',name:'雨夜'}),episode=projects.createEpisode({project_id:project.id,number:1});
+ const shot=projects.createShot({episode_id:episode.id,seconds:5,prompt:'一'});
+ const s=await setup(t,{jubian,credit,videoProjects:projects});
+ const body={model:'doubao-seedance-2-0-260128',prompt:PROMPT,resolution:'480p',duration_sec:5,carded:true};
+ const place={project_id:project.id,episode_id:episode.id,shot_ids:[shot.id]};
+ const quote=await s.call('POST','/api/muse/gen/video/quote',{body:{...body,clip:place}});
+ assert.equal(quote.status,200);assert.ok(quote.body.fen>0);
+ const broke=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'k0',clip:place}});
+ assert.equal(broke.status,402);assert.equal(broke.body.code,'quota_exhausted');assert.equal(broke.body.quota_kind,'unallocated');
+ assert.equal(s.store.byRequest('acct','k0'),undefined);assert.equal(projects.listClips({episode_id:episode.id}).length,0);
+ credit.transfer({actor:'owner',requestId:'fund-video-test',from:'company',to:'p:acct',fen:10000,via:'console'});
+ const wallet=ledger.wallet('p:acct');
+ assert.equal(wallet.available,100*MICROS_PER_YUAN);
+ const long=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'k1',clip:{...place,ask:'长'.repeat(4001)}}});
+ assert.equal(long.status,400);assert.match(long.body.reason,/引用和意见/);
+ const assets=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'k2',clip:{...place,assets:[{version:2}]}}});
+ assert.equal(assets.status,400);assert.match(assets.body.reason,/资产名/);
+ assert.equal(ledger.charge('gen:acct:k1'),null);
+ assert.equal(ledger.charge('gen:acct:k2'),null);
+ projectDb.exec("CREATE TRIGGER reject_clip_touch BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT, 'test write failure'); END;");
+ const broken=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'k3',clip:place}});
+ assert.equal(broken.status,500);assert.deepEqual(broken.body,{code:'clip_not_recorded',reason:'片子记录没写上，这次没有出片，也没有扣钱'});
+ assert.equal(ledger.charge('gen:acct:k3'),null);
+ assert.deepEqual(ledger.wallet('p:acct'),wallet);
+ const row=s.store.byRequest('acct','k3');assert.equal(row.status,'failed');assert.equal(row.error_kind,'interrupted');
+ assert.equal(projects.listClips({episode_id:episode.id}).length,0);
+ projectDb.exec('DROP TRIGGER reject_clip_touch');
+ const genDb=new DatabaseSync(join(s.root,'generations','generations.sqlite'));
+ try{
+  genDb.exec("CREATE TRIGGER reject_video_queue BEFORE UPDATE ON generations WHEN NEW.status='queued' BEGIN SELECT RAISE(ABORT, 'test write failure'); END;");
+  const queueFailed=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'k4',clip:place}});
+  assert.equal(queueFailed.status,500);assert.equal(queueFailed.body.code,'clip_not_recorded');
+  assert.equal(ledger.charge('gen:acct:k4').state,'released');
+  assert.deepEqual(ledger.wallet('p:acct'),wallet);
+  const failed=s.store.byRequest('acct','k4');
+  assert.equal(projects.clipByJob(failed.id).state,'failed');
+ }finally{genDb.close();}
+ assert.equal(s.jubian.calls.filter(c=>c.op==='submit').length,0);
+ assert.ok(s.logs.some(line=>line.includes('was not recorded; the job is not sent')));
+});
+
+test('startup releases the hold left by an interrupted video admission without sending the job',async t=>{
+ const jubian=fakeJubian({submit:async()=>({taskId:'unexpected'})});
+ const people=[{id:'acct',username:'acct'},{id:'owner',username:'owner'}];
+ const ledger=createCreditStore(new DatabaseSync(':memory:'));
+ t.after(()=>ledger.close());
+ const credit=createCredit({store:ledger,mode:()=>'enforce',accounts:{ownerId:'owner',get:id=>people.find(person=>person.id===id),list:()=>people}});
+ credit.transfer({actor:'owner',requestId:'fund-video-recovery',from:'company',to:'p:acct',fen:10000,via:'console'});
+ const wallet=ledger.wallet('p:acct');
+ const s=await setup(t,{jubian,credit,start:false});
+ const id='gj_1a2b3c4d5e6f000011112222',requestId='staged';
+ const row={id,account_id:'acct',request_id:requestId,params_hash:'h',kind:'video',provider:'jubian',model:'doubao-seedance-2-0-260128',
+  status:'failed',cost_fen:0,cost_state:'exact',error_kind:'interrupted',carded:0,units_json:'{}',outputs_json:'[]',attempts_json:'[]',
+  params_json:'{"clip_admission_pending":true}',created_at:Date.now()};
+ assert.equal(s.store.insert(row),true);
+ assert.equal(credit.genHold({account:'acct',requestId,kind:'video',model:row.model,quoteFen:200}),null);
+ assert.equal(ledger.wallet('p:acct').held,2*MICROS_PER_YUAN);
+ assert.equal(s.relay.start().queued,0);
+ assert.equal(ledger.charge('gen:acct:staged').state,'released');
+ assert.deepEqual(ledger.wallet('p:acct'),wallet);
+ assert.equal(s.store.get(id).status,'failed');
+ assert.deepEqual(s.store.pendingClipAdmissions(),[]);
  assert.equal(s.jubian.calls.length,0);
 });

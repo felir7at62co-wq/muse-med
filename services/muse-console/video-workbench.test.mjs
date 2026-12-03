@@ -14,6 +14,7 @@ import {formToken} from './forms.mjs';
 import {putAssetCard} from './asset-cards.mjs';
 import {SourceError} from './sources.mjs';
 import {createVideoProjectsSource,pickProject,versionsByShot,assetVersion,videoJob,assetsByName} from './video-workbench.mjs';
+import {workbenchBody} from './pages/video-workbench.mjs';
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
 function fake(handler){const calls=[];const fetch=async(url,init)=>{calls.push({url:new URL(url),init});return handler(calls.at(-1));};return {fetch,calls};}
@@ -74,7 +75,7 @@ test('the job for a shot takes its parameters over the project defaults and name
  const job=videoJob({project:{id:PJ,name:'新婚夜替嫁',ratio:'9:16',defaults:{model:'doubao-seedance-2-0-260128',resolution:'720p',audio:true}},episode:{id:EP,number:3},
   shot:{id:S(1),prompt:'新婚夜',seconds:5.2,params:{resolution:'480p'}},refs:['go_a'],replaces:C(1)});
  assert.deepEqual(job,{model:'doubao-seedance-2-0-260128',prompt:'新婚夜',duration_sec:6,resolution:'480p',ratio:'9:16',audio:true,refs:['go_a'],project:'新婚夜替嫁',episode:3,carded:true,
-  clip:{project_id:PJ,episode_id:EP,shot_ids:[S(1)],replaces:C(1)}});
+  clip:{project_id:PJ,episode_id:EP,shot_ids:[S(1)],replaces:C(1),via:'console'}});
  assert.equal(videoJob({project:{id:PJ,name:'x',defaults:{}},episode:{id:EP,number:1},shot:{id:S(1),prompt:'p',seconds:2},refs:[]}).duration_sec,4,'the models make at least 4 seconds');
 });
 
@@ -92,7 +93,7 @@ function gatewayFake(){
  const calls=[];
  const clips=[clip(1),clip(2,{replaces:C(1),ask:'当时引用：第 1 集 · 镜头 1\n冷一点'}),clip(3,{shots:[S(2)],state:'running',cost_fen:null,cost_state:'estimated',media:null,seconds:null}),
   clip(4,{shots:[S(3)],state:'failed',reason:'审核没过：参考图人脸太像真人。没扣钱，占住的已退回',cost_fen:0,media:null}),
-  clip(5,{shots:[],entrance:'jubian',via:'jubian_web',account:'u4',job_id:null,jubian:{task_id:'1052131',storyboard_id:'13'},assets:[{asset:'材料',unmatched:true,jubian_asset_id:'90233'}],state:'running',cost_fen:null,media:null})];
+  clip(5,{shots:[],entrance:'jubian',via:'jubian_web',account:'u4',job_id:null,jubian:{task_id:'1052131',storyboard_id:'13',script_id:'42'},assets:[{asset:'材料',unmatched:true,jubian_asset_id:'90233'}],state:'running',cost_fen:null,media:null})];
  const episode={id:EP,project_id:PJ,number:1,title:null,rev:9,shots:[shot(1,{chosen_clip:C(2)}),shot(2),shot(3),shot(4,{assets:[]})].map(item=>({...item,latest:null}))};
  episode.shots[1].latest={id:C(3),state:'running'};
  const source={
@@ -104,6 +105,7 @@ function gatewayFake(){
   async episode(cookie,id){calls.push(['episode',id]);return episode;},
   async clips(cookie,where){calls.push(['clips',where]);return clips;},
   async job(){return {state:'running',progress:64};},
+  async clip(cookie,id){return clips.find(item=>item.id===id)??Promise.reject(new SourceError('not_found',404,'not_found'));},
   async media(cookie,id){calls.push(['media',id]);if(id===C(2))return {url:'https://tos.test/c2.mp4?sig'};if(id===C(5))return {jubian:{task_id:'1052131'}};throw new SourceError('not_found',404,'not_found');},
   async choose(cookie,shotId,clipId,context){calls.push(['choose',shotId,clipId,context.origin]);return {};},
   async updateShot(cookie,id,rev,fields){calls.push(['edit',id,rev,fields]);if(rev!==4)throw Object.assign(new SourceError('conflict',409,'stale'),{reason:'别人刚改过，这是现在的样子'});return {};},
@@ -184,13 +186,15 @@ test('生成任务 lists every clip with its place, and a 剧变 clip that match
  }finally{await app.close();}
 });
 
-test('a clip plays from a fresh signed link; a 剧变 clip and a missing one have no link here',async()=>{
+test('a clip plays from a fresh signed link; a 剧变 clip without one opens its 剧变 project; a missing one has nothing',async()=>{
  const app=await serve();
  try{
   const ours=await app.page('c','/console/workbench/clip?id='+C(2));
   assert.equal(ours.status,302);
   assert.equal(ours.headers.get('location'),'https://tos.test/c2.mp4?sig');
-  assert.equal((await app.page('c','/console/workbench/clip?id='+C(5))).status,404);
+  const jubian=await app.page('c','/console/workbench/clip?id='+C(5));
+  assert.equal(jubian.status,303);
+  assert.equal(jubian.headers.get('location'),'/console/jubian/project?id=42');
   assert.equal((await app.page('c','/console/workbench/clip?id='+C(9))).status,404);
   assert.equal((await app.page('c','/console/workbench/clip?id=../x')).status,404);
  }finally{await app.close();}
@@ -221,7 +225,7 @@ test('出视频 shows the fixed confirmation with the quote, and a refusal from 
   const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
   assert.match(html,/<h3 id="wconfirm">出视频<\/h3>[\s\S]*第 1 集 · 镜头 4[\s\S]*豆包视频 2.0 · 720P · 9:16[\s\S]*<dd class="amt">¥5.96<\/dd>[\s\S]*你的额度，还剩 ¥4,588.00/);
   const quote=app.videoProjects.calls.find(call=>call[0]==='quote')[1];
-  assert.deepEqual(quote.clip,{project_id:PJ,episode_id:EP,shot_ids:[S(4)]});
+  assert.deepEqual(quote.clip,{project_id:PJ,episode_id:EP,shot_ids:[S(4)],via:'console'},'a clip asked for in the console is recorded so');
   const requestId=/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1];
   const sent=await app.post('c',{op:'generate',p:NAME,ep:'1',shot:S(4),rev:'4',request_id:requestId});
   assert.equal(sent.status,303);
@@ -238,4 +242,13 @@ test('出视频 shows the fixed confirmation with the quote, and a refusal from 
   assert.equal(app.videoProjects.calls.filter(call=>call[0]==='submit').length,1);
   assert.equal((await app.post('c',{op:'generate',p:NAME,ep:'1',shot:S(4),rev:'4',request_id:'x'})).status,400);
  }finally{await app.close();}
+});
+
+test('a finished 剧变 clip shows 在剧变 in the box and opens through the console address',()=>{
+ const project={id:PJ,owner:'u3',name:NAME,members:[],defaults:{},episodes:[{id:EP,number:1,shots:1,done:1,making:0,failed:0,seconds:5}]};
+ const done={...clip(7,{entrance:'jubian',via:'muse',job_id:null,jubian:{task_id:'9',script_id:'42'},media:null,cost_fen:1434,cost_state:'exact'})};
+ const html=workbenchBody({base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',project,episode:{id:EP,number:1,shots:[shot(1,{chosen_clip:C(7)})]},clips:[done],
+  assets:new Map(),thumbs:new Map(),me:null,confirm:null,why:null,kind:'',nameOf:id=>id,now:Date.now()});
+ assert.match(html,/<a class="vst vgo" href="\/console\/workbench\/clip\?id=cl_0000000000000007" target="_blank" rel="noopener noreferrer"><i class="vplay" aria-hidden="true"><\/i><b>在剧变<\/b>/);
+ assert.match(html,/第 1 版 · 剧变扣 ¥14.34/);
 });

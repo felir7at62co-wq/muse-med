@@ -2459,6 +2459,12 @@ const HOST_ZH = {
   'Stop {name}': '停止 {name}',
   '{name} · foreground': '{name} · 前台',
   '{name} waits for the computer': '{name} 等你停手',
+  '{left} left of {total}': '剩 {left} / 共 {total}',
+  'Quota used up': '额度用完了',
+  'Quota used up · ask {lead}': '额度用完了 · 找 {lead} 加',
+  'No quota yet': '还没有分到额度',
+  'No quota yet · ask {lead}': '还没有分到额度 · 找 {lead} 要',
+  'Used {used} · left {left} · total {total}': '已用 {used} · 剩 {left} · 共 {total}',
 }
 Object.assign(ZH, HOST_ZH)
 

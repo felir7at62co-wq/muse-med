@@ -93,10 +93,19 @@ describe('video replacement channel identity', () => {
     })).toThrow()
   })
 
-  it('does not use a saved channel pair when the live asset cannot confirm it', () => {
-    expect(() => buildNativeVideoPreview({
+  it('keeps saved channel IDs the live asset does not state, and names the material when one it states differs', () => {
+    const kept = buildNativeVideoPreview({
       storyboard: storyboard(oldChannel), assets: ASSETS, models: CATALOGUE, createdAt: 'now',
-    })).toThrow('not confirmed by the active asset')
+    })
+    expect(kept.payload.storyboardMaterialList).toMatchObject([{ materialKey: 'lead', ...oldChannel }, { materialKey: 'guest' }])
+    // 剧变's web page saves extAssetId alone; the live asset adds its group.
+    const webBound = buildNativeVideoPreview({
+      storyboard: storyboard({ ...newChannel, extGroupId: '' }), assets: assets(newChannel), models: CATALOGUE, createdAt: 'now',
+    })
+    expect(webBound.payload.storyboardMaterialList).toMatchObject([{ materialKey: 'lead', ...newChannel }, { materialKey: 'guest' }])
+    expect(() => buildNativeVideoPreview({
+      storyboard: storyboard(oldChannel), assets: assets(newChannel), models: CATALOGUE, createdAt: 'now',
+    })).toThrow(/素材「.+」保存的通道 ID 和当前资产不一致（extAssetId、extGroupId）；先用 jubian_storyboard select_assets 重新绑定/u)
   })
 
   it('keeps legacy generation valid when neither channel identifier is present', () => {
@@ -1193,4 +1202,16 @@ it('refuses two image keys sharing one parent and a non-text material key', () =
     .toThrow('unique parent IDs')
   expect(() => validatedVideoMaterials({ ...STORYBOARD,
     storyboardMaterialList: [{ ...MATERIALS[0]!, materialKey: 1 }, MATERIALS[1]!] }, ASSETS)).toThrow('materialKey')
+})
+
+describe('http image addresses', () => {
+  it('names the material whose in-use image address is http instead of reporting a changed response', () => {
+    const httpLead = [{ ...ASSETS[0]!, assetUrl: 'http://jubian-aigc.tos-cn-beijing.volces.com/prod/lead.jpg' }, ASSETS[1]!]
+    expect(() => buildNativeVideoPreview({ storyboard: STORYBOARD, assets: httpLead, models: CATALOGUE, createdAt: 'now' }))
+      .toThrow('素材「陆沉舟｜西装」在用的图片地址是 http，剧变出视频只接受 https')
+    const unnamed = { ...STORYBOARD, storyboardMaterialList: [{ ...MATERIALS[0]!, fileName: undefined }, MATERIALS[1]!] }
+    const urlOnly = [{ ...ASSETS[0]!, assetUrl: undefined, url: 'http://jubian-aigc.tos-cn-beijing.volces.com/prod/lead.jpg' }, ASSETS[1]!]
+    expect(() => buildNativeVideoPreview({ storyboard: unnamed, assets: urlOnly, models: CATALOGUE, createdAt: 'now' }))
+      .toThrow('素材「lead」在用的图片地址是 http')
+  })
 })

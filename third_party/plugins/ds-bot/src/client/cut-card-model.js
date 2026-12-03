@@ -60,6 +60,8 @@ export function episodeOf(episode, url, busy = new Set(), epoch = 0) {
     ...((ready || planned) && episode.cut !== undefined ? { cut: { ...episode.cut, segments: episode.cut.segments.map(segment => ({ ...segment, src: src(segment.src) })) } } : {}),
     versions, busy: [...busy].filter(id => versions[id] === undefined), epoch,
     ...(ready && (episode.stale?.length ?? 0) > 0 ? { stale: true } : {}),
+    ...(episode.byShot === true ? { byShot: true } : {}),
+    ...(episode.place !== undefined ? { place: episode.place } : {}),
   }
 }
 
@@ -115,13 +117,19 @@ export function packagesOf(shots, ids) {
 }
 
 /**
- * The message that asks the Bot to make one segment again. The cost goes through the usual confirm card of the video tool.
- * @param {{ episode: number, segment: string, shots: readonly string[], fromMs: number, ms: number }} request - What the card asked for.
+ * The message that asks the Bot to make one segment again. The cost goes through the usual confirm card of the video tool. A run of shots
+ * of a video project names the ids Muse makes it with; the new clip comes back to the card by itself.
+ * @param {{ episode: number, segment: string, shots: readonly string[], fromMs: number, ms: number,
+ *   place?: { project_id: string, episode_id: string, shot_ids: readonly string[] } }} request - What the card asked for.
  * @param {readonly number[]} [packages] - The video packages the shots are in, when known.
  * @returns {string} The user message.
  */
 export function regenerateText(request, packages = []) {
   const seconds = (request.ms / 1000).toFixed(1)
+  if (request.place !== undefined) {
+    const { project_id: projectId, episode_id: episodeId, shot_ids: shotIds } = request.place
+    return `重新生成第 ${request.episode} 集的镜头 ${shotIds.join('、')}（视频项目 ${projectId}，分集 ${episodeId}，共 ${seconds} 秒），合成一条视频重做。`
+  }
   const where = packages.length === 0 ? '' : `（它们在视频包 ${packages.map(number => `EP${String(request.episode).padStart(2, '0')}-P${number}`).join('、')} 里）`
   return `重新生成第 ${request.episode} 集的片段 ${request.segment}（镜头 ${request.shots.join('、')}，约 ${seconds} 秒${where}），这几个镜头合成一条视频重做。`
     + '先用剧变报价，等我在确认卡里点头再提交；做好下载到项目里后，调用 muse_cut_version 登记'
@@ -133,13 +141,17 @@ export function regenerateText(request, packages = []) {
  * the episode and segment, where it lies in the edit, its shots and packages, its subtitle lines, and the request to change the shots'
  * prompts as the person says and make the segment again, with the price confirmed first.
  * @param {string} project - The project folder.
+ * A run of shots of a video project (`place` set) is quoted as facts only: where it lies, its length, the ids Muse makes it again
+ * with, and its lines; the money card before any submit is the person's say.
  * @param {{ episode: number, segment: string, shots: readonly string[], fromMs: number, ms: number, index?: number, atMs?: number,
- *   toMs?: number, lines?: readonly string[] }} request - What the card asked for; `atMs` and `toMs` are on the edited timeline.
+ *   toMs?: number, lines?: readonly string[], place?: { project_id: string, episode_id: string, shot_ids: readonly string[] } }} request -
+ *   What the card asked for; `atMs` and `toMs` are on the edited timeline.
  * @param {readonly number[]} [packages] - The video packages the shots are in, when known.
  * @returns {{ label: string, title: string, detail: string, body: string, text: string }} The composer summary and the text for the Bot.
  */
 export function regenerationQuote(project, request, packages = []) {
   const episode = `第 ${request.episode} 集`
+  if (request.place !== undefined) return shotsQuote(project, request, episode)
   const part = request.index === undefined ? `片段 ${request.segment}` : `第 ${request.index} 段`
   const range = request.atMs === undefined || request.toMs === undefined ? `约 ${secondsText(request.ms)} 秒` : `${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒`
   const lines = request.lines ?? []
@@ -151,6 +163,23 @@ export function regenerationQuote(project, request, packages = []) {
     regenerateText(request, packages),
   ]
   return { label: `${episode} · ${part} · 重新生成`, title: `${episode} · ${part} · 重新生成`, detail: range, body: '', text: text.join('\n') }
+}
+
+/** {@link regenerationQuote} for a run of shots of a video project. */
+function shotsQuote(project, request, episode) {
+  const { project_id: projectId, episode_id: episodeId, shot_ids: shotIds } = request.place
+  const count = shotIds.length
+  const part = request.index === undefined ? `${count} 个镜头` : count > 1 ? `第 ${request.index}–${request.index + count - 1} 段` : `第 ${request.index} 段`
+  const range = request.atMs === undefined || request.toMs === undefined ? '' : `剪辑后的 ${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒，`
+  const lines = request.lines ?? []
+  const text = [
+    `【剪辑卡·引用】${episode} · ${part}，${range}共 ${secondsText(request.ms)} 秒`,
+    `项目：${project}`,
+    `视频项目 ${projectId} · 分集 ${episodeId} · 镜头 ${shotIds.join('、')}`,
+    ...(lines.length === 0 ? ['这段没有字幕'] : [`这段字幕：${lines.join(' / ')}`]),
+  ]
+  const title = `${episode} · ${part} · 引用`
+  return { label: title, title, detail: `${secondsText(request.ms)} 秒`, body: '', text: text.join('\n') }
 }
 
 /**

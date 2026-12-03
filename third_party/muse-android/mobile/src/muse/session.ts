@@ -113,3 +113,35 @@ export async function museHeaders(extra: Record<string, string> = {}): Promise<R
 export async function museFetch(path: string, init: RequestInit & { headers?: Record<string, string> } = {}): Promise<Response> {
   return fetch(`${MUSE_ORIGIN}${path}`, { ...init, credentials: 'include', headers: await museHeaders(init.headers ?? {}) })
 }
+
+/** Why the web console's interface gave no answer: no session this phone can hand it, too many reads, or another failure. */
+export class ConsoleError extends Error {
+  /** `sign-in` (no session credential, or the console refused it), `busy` (rate limited) or `failed`. */
+  readonly code: 'sign-in' | 'busy' | 'failed'
+  constructor(code: 'sign-in' | 'busy' | 'failed', message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+/**
+ * One read of the web console's interface (`/console/api/<name>`, services/muse-console/api.mjs). It takes the
+ * session credential in `x-muse-account-token` and refuses requests that carry an Origin or rely on cookies.
+ * @param name - the answer's name, e.g. `tasks` or `muse/abilities`.
+ * @returns the answer's JSON.
+ * @throws ConsoleError when the phone holds no credential or the console does not answer.
+ */
+export async function consoleRead(name: string): Promise<unknown> {
+  const session = await readSession()
+  if (!session?.credential) throw new ConsoleError('sign-in', 'This phone holds no console credential')
+  let response: Response
+  try {
+    response = await fetch(`${MUSE_ORIGIN}/console/api/${name}`, { headers: { accept: 'application/json', 'x-muse-account-token': session.credential } })
+  } catch (error) {
+    throw new ConsoleError('failed', error instanceof Error ? error.message : String(error))
+  }
+  if (response.status === 401) throw new ConsoleError('sign-in', 'The console asked to sign in again')
+  if (response.status === 429) throw new ConsoleError('busy', 'The console asked to wait')
+  if (!response.ok) throw new ConsoleError('failed', `The console answered ${response.status}`)
+  return await response.json()
+}

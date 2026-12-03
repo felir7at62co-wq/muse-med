@@ -6,6 +6,8 @@ import { RetryPolicySchema, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type { RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { isAbsolute, join } from 'node:path'
+import { callBotOf } from './call-labels.ts'
+import { MuseCreditClient } from './credit.ts'
 import { MuseAccountController } from './account.ts'
 import { MuseBrowserLogin } from './browser-login.ts'
 import { MuseAsrClient } from './asr.ts'
@@ -25,7 +27,7 @@ import { MuseGenerationClient } from './generation.ts'
 import { mountMuseGenerationTools, MuseGenerationUploads } from './generation-tools.ts'
 import { mountMuseAssetCard } from './asset-card.ts'
 import { MuseVideoBatches } from './video-batch.ts'
-import { mountMuseVideoProjectTools } from './video-project-tools.ts'
+import { mountMuseVideoProjectTools, videoProjectReader } from './video-project-tools.ts'
 import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from './video-tools.ts'
 import { MuseDouyinStationClient } from './douyin-station.ts'
 import { MuseDataStationClient } from './data-station.ts'
@@ -510,6 +512,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       pollMs: config.videoBatchPollMs, overrun: config.videoBatchOverrun,
       upload: async (cwd, path, signal) => await uploads.upload(cwd, path, 'image', signal),
       notify: videoBatchNotifier(ctx),
+      botOf: sessionId => callBotOf(ctx, sessionId),
       detach: async (operation) => {
         const agents = ctx.get('agents')
         await (agents === undefined ? operation() : agents.withoutInitiator(operation))
@@ -538,6 +541,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         }
         // Video projects shared with the console workbench and the cut card; reading and recording 剧变 clips cost nothing.
         mountMuseVideoProjectTools(scope, client)
+        scope.effect(() => scope.provide('museVideoProjects', videoProjectReader(client)), 'muse-account: video projects for the cut card')
         // The asset card serves its pictures and the person's choice of version through routes of the connection.
         if (config.assetCard) {
           scope.inject(['connection', 'sessionPersistence'], (cards) => {
@@ -687,8 +691,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { roles.dispose() }, 'muse-account: stop administrator changes')
     administrators = roles
   }
+  const credit = new MuseCreditClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs })
+  ctx.effect(() => () => { credit.dispose() }, 'muse-account: stop money ledger calls')
   const service = ctx.plugin(MuseAccountService, { controller, loginIdentity: () => controller.loginIdentity(),
-    browserLogin, asr, models, feedback, voiceSlots,
+    browserLogin, asr, models, feedback, voiceSlots, credit,
     ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }),
     ...(administrators === undefined ? {} : { administrators }), ...(generationRecords === undefined ? {} : { generationRecords }),
     ...(generation === undefined ? {} : { generation }), ...(videoBatches === undefined ? {} : { videoBatches }),

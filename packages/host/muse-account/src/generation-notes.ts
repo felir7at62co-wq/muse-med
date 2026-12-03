@@ -45,7 +45,7 @@ const yuanText = (fen: number): string => (fen / 100).toFixed(2)
  * The cost of this job in one line, or nothing when the gateway gave no cost.
  * @param job - A job read from the gateway.
  * @param quoted - The quote this job was submitted with, when the caller knows it.
- * @returns For example 「本次花费 ¥0.60（按张），比报价 ¥0.40 多 ¥0.20」; an estimate or an unpriced job says so.
+ * @returns For example 「本次花费 ¥0.60（按张），比报价 ¥0.40 多 ¥0.20」; a cost not settled yet says 冻结中, an unpriced one 未定价.
  */
 export function costNote(job: Pick<MuseGenerationJob, 'cost'>, quoted?: number | null): string | undefined {
   const { cost } = job
@@ -53,7 +53,7 @@ export function costNote(job: Pick<MuseGenerationJob, 'cost'>, quoted?: number |
   const basis = cost.basis === undefined || cost.basis === '' ? '' : `（${cost.basis}）`
   const amount = cost.yuan ?? (cost.fen === null ? null : yuanText(cost.fen))
   if (cost.state === 'unpriced' || amount === null) return `本次花费未定价${basis}`
-  if (cost.state !== 'exact') return `本次预计 ¥${amount}，还没结算${basis}`
+  if (cost.state !== 'exact') return `本次冻结中 ¥${amount}，还没结算${basis}`
   const versus = quoted === undefined || quoted === null || cost.fen === null || cost.fen === quoted ? ''
     : `，比报价 ¥${yuanText(quoted)} ${cost.fen > quoted ? '多' : '少'} ¥${yuanText(Math.abs(cost.fen - quoted))}`
   return `本次花费 ¥${amount}${basis}${versus}`
@@ -112,7 +112,7 @@ export function modelNotes(models: MuseGenerationModels): string[] {
 export function quotaNote(quota: MuseGenerationQuota): string | undefined {
   const blocked = quota.blocked ? `现在已停用${quota.reason === undefined ? '' : `：${quota.reason}`}` : undefined
   if (quota.limit_fen === null || quota.enforced !== true) return blocked
-  const unpriced = quota.unpriced === null || quota.unpriced === 0 ? '' : `；另有 ${quota.unpriced} 次未计价`
+  const unpriced = quota.unpriced === null || quota.unpriced === 0 ? '' : `；另有 ${quota.unpriced} 次未定价`
   const stale = quota.stale ? '；额度名单已过期，现在不按额度拦' : ''
   return `本月生成额度还剩约 ¥${yuanText(quota.left_fen ?? 0)}（共 ¥${yuanText(quota.limit_fen)}，已用约 ¥${yuanText(quota.used_fen ?? 0)}，`
     + `最近一两分钟的花费可能还没算进去）${unpriced}${stale}${blocked === undefined ? '' : `；${blocked}`}`

@@ -43,6 +43,16 @@ it('names each console page the card can show, with the place to open at', () =>
   expect(() => consolePagePath({ board: 'script' })).toThrow(/script_id/)
   expect(() => consolePagePath({ board: 'feedback', feedback_id: '../x' })).toThrow(/feedback_id/)
   expect(() => consolePagePath({ board: 'tasks', task_row: 0 })).toThrow(/task_row/)
+  expect(consolePagePath({ board: 'projects' })).toBe('/projects')
+  expect(consolePagePath({ board: 'project', project: '春山 回眸' })).toBe('/project?p=%E6%98%A5%E5%B1%B1+%E5%9B%9E%E7%9C%B8')
+  expect(consolePagePath({ board: 'project', project: '契约新娘', tab: 'assets' })).toBe('/assets?p=%E5%A5%91%E7%BA%A6%E6%96%B0%E5%A8%98')
+  expect(consolePagePath({ board: 'project', project: '契约新娘', tab: 'asset_card' })).toBe('/asset-card?p=%E5%A5%91%E7%BA%A6%E6%96%B0%E5%A8%98')
+  expect(consolePagePath({ board: 'project', project: '契约新娘', tab: 'workbench', episode: 3 })).toBe('/workbench?p=%E5%A5%91%E7%BA%A6%E6%96%B0%E5%A8%98&ep=3')
+  expect(consolePagePath({ board: 'jubian_projects' })).toBe('/projects?src=jubian')
+  expect(consolePagePath({ board: 'jubian_project', jubian_id: 4521 })).toBe('/jubian/project?id=4521')
+  expect(() => consolePagePath({ board: 'project', project: '  ' })).toThrow(/project/)
+  expect(() => consolePagePath({ board: 'project', project: '长'.repeat(101) })).toThrow(/100/)
+  expect(() => consolePagePath({ board: 'jubian_project' })).toThrow(/jubian_id/)
 })
 
 it('answers the page address and heading the chat draws, and reads nothing itself', async () => {
@@ -51,6 +61,8 @@ it('answers the page address and heading the chat draws, and reads nothing itsel
   expect(result.value).toMatchObject({ board: 'script', title: '剧本', url: `${ORIGIN}/console/scripts/12#e4` })
   const named = await f.call({ board: 'candidates', title: '今天能开工的' }) as { value: unknown }
   expect(named.value).toMatchObject({ title: '今天能开工的', url: `${ORIGIN}/console/tasks?view=candidates` })
+  const project = await f.call({ board: 'project', project: '契约新娘', tab: 'workbench' }) as { value: unknown }
+  expect(project.value).toMatchObject({ board: 'project', title: '契约新娘 · 工作台', url: `${ORIGIN}/console/workbench?p=%E5%A5%91%E7%BA%A6%E6%96%B0%E5%A8%98` })
   expect(f.ctx.tools.schemas().map(row => row.name)).toContain('muse_console_card')
   await f.fiber.dispose()
   expect(f.ctx.tools.schemas().map(row => row.name)).not.toContain('muse_console_card')

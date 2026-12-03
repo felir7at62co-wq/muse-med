@@ -7,10 +7,17 @@
 const DAY=86_400_000;
 /** Paid services in the ledger, in the order the page lists them. */
 export const SERVICES=Object.freeze([['chat','语言模型'],['image','生图'],['video','视频'],['upscale','转高清'],['erase','去字幕'],['asr','转写'],['search','搜索']]);
+/**
+ * The unit each paid service is counted in, by ledger kind: the fields of a charge's `units` that add up to it, the word
+ * after the number, and what to divide by (ASR is counted in seconds and shown in minutes). A kind that is not listed here
+ * still shows, under its raw kind and counted in calls; a new service is one line here and one in `SERVICES`.
+ */
+export const UNITS=Object.freeze({chat:{fields:['input','output'],word:'tokens'},image:{fields:['images'],word:'张'},video:{fields:['seconds'],word:'秒'},upscale:{fields:['seconds'],word:'秒'},
+ erase:{fields:['seconds'],word:'秒'},asr:{fields:['seconds'],word:'分钟',per:60},search:{fields:['searches'],word:'次'}});
 /** @param {string} kind Ledger charge kind. @returns {string} Its name on the page. */
 export const serviceName=kind=>SERVICES.find(([id])=>id===kind)?.[1]??kind;
 
-const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/,WALLET=/^(company|[dgp]:[A-Za-z0-9_.:-]{1,96})$/;
+export const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/,WALLET=/^(company|[dgp]:[A-Za-z0-9_.:-]{1,96})$/;
 /** Whether `text` is a wallet id the gateway knows the shape of. @param {unknown} text Candidate. @returns {boolean} Whether it is. */
 export const walletId=text=>typeof text==='string'&&WALLET.test(text);
 
@@ -27,7 +34,7 @@ export function fenOfYuan(text){
 }
 
 const failure=result=>{throw Object.assign(Error(result.body?.reason??'额度服务没有回答，请稍后再试'),{status:result.status,reason:true});};
-const taken=async(read,path)=>{const result=await read(path);if(result.status!==200)failure(result);return result.body;};
+export const taken=async(read,path)=>{const result=await read(path);if(result.status!==200)failure(result);return result.body;};
 
 /**
  * The tree of the wallets the viewer may see. A parent the viewer cannot see is left out and its children move up.
@@ -41,7 +48,7 @@ export function buildTree(items,{deptName,nameOf}){
  const person=id=>byId.get('p:'+id);
  const label=item=>{
   if(item.id==='company')return '公司';
-  if(item.id.startsWith('d:'))return deptName(item.id.slice(2));
+  if(item.id.startsWith('d:'))return item.name||deptName(item.id.slice(2));
   if(item.id.startsWith('g:'))return (person(item.id.slice(2))?.name||nameOf(item.id.slice(2)))+' 组';
   return item.name||nameOf(item.id.slice(2));
  };
@@ -64,6 +71,9 @@ export function buildTree(items,{deptName,nameOf}){
  const known=[...depts].map(id=>byId.get(id)??{id,placeholder:true}).sort(byLabelOf(label));
  for(const dept of known){
   const visible=!dept.placeholder;
+  // A department wallet nobody belongs to any more and with nothing left only recorded money passing through (the opening
+  // grants of 12-01 went through the city before the 部门 rule): it stays in the ledger and out of the tree.
+  if(visible&&!dept.left_fen&&!groupsOf(dept.id).length&&!peopleOf(null,dept.id).length)continue;
   if(visible)out.push(row(dept,base,{dept:dept.id}));
   const depth=base+(visible?1:0);
   for(const group of groupsOf(dept.id).sort(byLabelOf(label)))addGroup(group,depth,dept.id);
@@ -72,6 +82,9 @@ export function buildTree(items,{deptName,nameOf}){
  // Groups and people with no department known.
  for(const group of groupsOf(null).sort(byLabelOf(label)))addGroup(group,base,null);
  for(const member of peopleOf(null,null).sort(byLabelOf(label)))out.push(row(member,base,{account:member.id.slice(2),group:null,dept:null}));
+ // A person whose group or department wallet the viewer cannot see (a member sees only their own wallet) still shows, at the top level.
+ const shown=new Set(out.map(item=>item.id));
+ for(const member of people.filter(item=>!shown.has(item.id)).sort(byLabelOf(label)))out.push(row(member,base,{account:member.id.slice(2),group:member.group??null,dept:member.dept??null}));
  return out;
 }
 const byLabelOf=label=>(a,b)=>label(a).localeCompare(label(b),'zh-CN');
@@ -95,15 +108,23 @@ export function movesFor(row,{admin,wallets}){
 }
 
 /**
+ * Department names come from the organization's list and from the paths of its members (a first-level department may be only in the paths).
+ * @param {{members?:object[],departmentOptions:Array<[string,string]>}} names Directory.
+ * @returns {(id:string)=>string} Name of a department id (the id itself when unknown).
+ */
+export function deptNameOf(names){
+ const deptNames=new Map((names.members??[]).flatMap(member=>(member.departmentPaths??[]).flat().map(node=>[node.id,node.name])));
+ for(const [id,name] of names.departmentOptions)deptNames.set(id,name);
+ return id=>String(deptNames.get(id)??id).split(' / ').at(-1);
+}
+
+/**
  * Everything the 额度 page shows.
  * @param {{read:(path:string)=>Promise<{status:number,body:any}>,params:URLSearchParams,names:{nameOf:(id:string)=>string,departmentOptions:Array<[string,string]>,members?:object[]},viewer:{id:string,admin:boolean},now:number}} input Gateway read as the viewer, the query (`who` an account, `wallet` a department or group wallet), names, the viewer and the time.
  * @returns {Promise<object>} `{mode, rows, splits, focus, quick, error?}`; `error` is a Chinese sentence when the ledger could not be read.
  */
 export async function creditData({read,params,names,viewer,now}){
- // Names of departments come from the organization's list and from the paths of its members (a first-level department may be only in the paths).
- const deptNames=new Map((names.members??[]).flatMap(member=>(member.departmentPaths??[]).flat().map(node=>[node.id,node.name])));
- for(const [id,name] of names.departmentOptions)deptNames.set(id,name);
- const deptName=id=>String(deptNames.get(id)??id).split(' / ').at(-1);
+ const deptName=deptNameOf(names);
  let wallets;
  try{wallets=await taken(read,'/api/muse/credit/wallets');}
  catch(error){if(error.reason||error.status===502)return {mode:null,rows:[],splits:new Map(),focus:null,error:error.reason?error.message:'额度服务连不上，请稍后再试'};throw error;}

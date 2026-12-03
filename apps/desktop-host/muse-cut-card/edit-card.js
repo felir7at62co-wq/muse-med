@@ -11208,6 +11208,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     Undo: "Undo",
     Redo: "Redo",
     Quote: "Quote",
+    "{n} s short": "{n} s short",
     "Quote the episode": "Quote the episode",
     Music: "Music",
     "Sound effects": "Sound effects",
@@ -11279,6 +11280,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     Undo: "\u64A4\u9500",
     Redo: "\u91CD\u505A",
     Quote: "\u5F15\u7528",
+    "{n} s short": "\u8FD8\u5DEE {n} \u79D2",
     "Quote the episode": "\u5F15\u7528\u6574\u96C6",
     Music: "\u914D\u4E50",
     "Sound effects": "\u97F3\u6548",
@@ -11444,6 +11446,26 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   function waitingPackage(item) {
     const value = item.props?.["museWaiting"];
     return typeof value === "number" ? value : void 0;
+  }
+  var SHORTEST_ASK_MS = 4e3;
+  function shotRun(pictures, ids, cut, segments, placed) {
+    const positions = pictures.flatMap((item, index) => ids.includes(item.id) ? [index] : []);
+    const first = positions[0], last = positions.at(-1);
+    if (first === void 0 || last === void 0 || last - first + 1 !== positions.length) return void 0;
+    const spans = cut.segments.slice(first, last + 1);
+    const atMs = spans[0]?.startMs ?? 0, end = spans.at(-1), toMs2 = end === void 0 ? atMs : end.startMs + end.ms;
+    const owners = positions.map((at) => segments.find((segment) => segment.id === segmentOfClip(pictures[at] ?? { id: "" })));
+    const shots = [...new Set(owners.flatMap((segment) => segment?.shots.map((shot) => shot.id) ?? []))];
+    return {
+      index: first + 1,
+      segment: owners[0]?.id ?? "",
+      fromMs: owners[0]?.fromMs ?? 0,
+      atMs,
+      toMs: toMs2,
+      shots,
+      lines: [...new Map(placed.filter((cue) => cue.endMs > atMs && cue.startMs < toMs2).map((cue) => [cue.cue, cue.text])).values()],
+      shortMs: Math.max(0, SHORTEST_ASK_MS - (toMs2 - atMs))
+    };
   }
   function pictureItems(state) {
     return state.items.filter((item) => item.track === "V1" && item.kind === "video").toSorted((left, right) => left.startFrame - right.startFrame);
@@ -11647,16 +11669,25 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   // integrations/muse-cut/card/episode.ts
   var FPS = 30;
   function segmentsOfEpisode(episode) {
-    return episode.state === "plan" ? planSegments(episode.packages ?? []).map((entry) => entry.segment) : segmentsOf(episode.shots ?? []);
+    return episode.state === "plan" ? planSegments(episode.packages ?? [], shortestOf(episode)).map((entry) => entry.segment) : segmentsOf(episode.shots ?? [], shortestOf(episode));
   }
-  function planSegments(packages) {
+  function shortestOf(episode) {
+    return episode.byShot === true ? 0 : MIN_SEGMENT_MS;
+  }
+  function planSegments(packages, minMs = MIN_SEGMENT_MS) {
     let at = 0;
     return packages.flatMap((item) => {
       const from = at;
-      const segments = segmentsOf(item.shots).map((segment) => ({ segment: { ...segment, fromMs: from + segment.fromMs }, package: item.package, packageFromMs: from }));
+      const segments = segmentsOf(item.shots, minMs).map((segment) => ({ segment: { ...segment, fromMs: from + segment.fromMs }, package: item.package, packageFromMs: from }));
       at += item.shots.reduce((sum, shot) => sum + shot.ms, 0);
       return segments;
     });
+  }
+  function stretchOf(made, fps) {
+    const planned = Math.max(1, made.shots.reduce((sum, shot) => sum + shot.ms, 0));
+    const sourceFrames = Math.max(1, Math.floor((made.ms ?? planned) * fps / 1e3));
+    const offset = Math.min(Math.round((made.part?.fromMs ?? 0) * fps / 1e3), sourceFrames - 1);
+    return { scale: (made.part?.ms ?? made.ms ?? planned) / planned, sourceFrames, offset };
   }
   function packagePlacements(items, packages, fps) {
     let at = 0;
@@ -11669,11 +11700,9 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       const number = waitingPackage(item);
       const made = packages.find((entry) => entry.package === number);
       if (number === void 0 || made?.status !== "ready" || made.video === void 0) return [];
-      const planned = Math.max(1, made.shots.reduce((sum, shot) => sum + shot.ms, 0));
-      const scale = (made.ms ?? planned) / planned;
-      const sourceFrames = Math.max(1, Math.floor((made.ms ?? planned) * fps / 1e3));
+      const { scale, sourceFrames, offset } = stretchOf(made, fps);
       const from = starts.get(number) ?? 0;
-      const wanted = Math.max(0, Math.round((episodeFromMs(item, fps) - from) * scale * fps / 1e3));
+      const wanted = offset + Math.max(0, Math.round((episodeFromMs(item, fps) - from) * scale * fps / 1e3));
       const durationInFrames = Math.max(1, Math.min(Math.round(item.durationInFrames * scale), sourceFrames));
       return [{ id: item.id, src: made.video, sourceFrames, epBaseMs: from, srcInFrame: Math.min(wanted, sourceFrames - durationInFrames), durationInFrames }];
     });
@@ -11771,6 +11800,51 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     }])).values()];
     return { ...doc, assets: [...doc.assets, ...assets], timelines: doc.timelines.map((item) => item === timeline ? magnetize(timeline, { ...timeline, items }) : item) };
   }
+  function packagesBySegment(packages) {
+    return new Map(planSegments(packages, 0).map((entry) => [entry.segment.id, entry.package]));
+  }
+  function refilledDoc(doc, packages) {
+    const timeline = doc.timelines.find((item) => item.id === doc.activeTimelineId);
+    if (timeline === void 0) return void 0;
+    const plan = new Map(planSegments(packages, 0).map((entry) => [entry.segment.id, entry]));
+    const stale = /* @__PURE__ */ new Map();
+    for (const item of timeline.items.filter((entry) => entry.track === "V1" && entry.kind === "video").toSorted((a, b) => a.startFrame - b.startFrame)) {
+      const segment = segmentOfClip(item), entry = plan.get(segment);
+      const made = packages.find((pkg) => pkg.package === entry?.package);
+      if (made?.status !== "ready" || made.video === void 0 || item.src === made.video) continue;
+      stale.set(segment, [...stale.get(segment) ?? [], item]);
+    }
+    const places = /* @__PURE__ */ new Map();
+    for (const [segment, items2] of stale) {
+      const entry = plan.get(segment), made = packages.find((pkg) => pkg.package === entry?.package);
+      if (entry === void 0 || made?.video === void 0) continue;
+      const { scale, sourceFrames, offset } = stretchOf(made, FPS);
+      const total = Math.max(1, Math.round(entry.segment.ms * scale * FPS / 1e3));
+      const had = Math.max(1, items2.reduce((sum, item) => sum + item.durationInFrames, 0));
+      let at = Math.min(offset + Math.round((entry.segment.fromMs - entry.packageFromMs) * scale * FPS / 1e3), sourceFrames - 1);
+      for (const item of items2) {
+        const durationInFrames = Math.max(1, Math.min(Math.round(item.durationInFrames / had * total), sourceFrames - at));
+        places.set(item.id, { src: made.video, srcInFrame: at, durationInFrames, epBaseMs: entry.packageFromMs, sourceFrames, name: made.name });
+        at = Math.min(at + durationInFrames, sourceFrames - 1);
+      }
+    }
+    if (places.size === 0) return void 0;
+    const items = timeline.items.map((item) => {
+      const place = places.get(item.id);
+      if (place === void 0) return item;
+      const { museWaiting: _waiting, ...props } = item.props ?? {};
+      return { ...item, src: place.src, sourceAssetId: `asset:${place.src}`, srcInFrame: place.srcInFrame, durationInFrames: place.durationInFrames, props: { ...props, epBaseMs: place.epBaseMs } };
+    });
+    const known = new Set(doc.assets.map((asset) => asset.id));
+    const assets = [...new Map([...places.values()].filter((place) => !known.has(`asset:${place.src}`)).map((place) => [place.src, {
+      id: `asset:${place.src}`,
+      name: place.name,
+      kind: "video",
+      src: place.src,
+      durationInFrames: place.sourceFrames
+    }])).values()];
+    return { ...doc, assets: [...doc.assets, ...assets], timelines: doc.timelines.map((item) => item === timeline ? magnetize(timeline, { ...timeline, items }) : item) };
+  }
   function placeholder(id2, segment, index, number, fromMs, ms, startFrame) {
     return {
       id: id2,
@@ -11807,7 +11881,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   function docOfPlan(episode, cues) {
     const packages = episode.packages ?? [];
     let start = 0;
-    const items = filled(planSegments(packages).map(({ segment, package: number }, index) => {
+    const items = filled(planSegments(packages, shortestOf(episode)).map(({ segment, package: number }, index) => {
       const item = placeholder(segment.id, segment.id, index, number, segment.fromMs, segment.ms, start);
       start += item.durationInFrames;
       return item;
@@ -11825,7 +11899,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       durationInFrames: frames(saved.segments.filter((segment) => segment.src === src).reduce((end, segment) => Math.max(end, segment.srcOutMs), 0))
     }));
     let start = 0;
-    const plan = planSegments(episode.packages ?? []);
+    const plan = planSegments(episode.packages ?? [], shortestOf(episode));
     const items = saved.segments.map((segment, index) => {
       const durationInFrames = frames(segment.ms);
       if (segment.waiting === true) {
@@ -23584,9 +23658,9 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       gap.from
     )) });
   }
-  function waitingOverlay(state, label) {
+  function waitingOverlay(state, label, packageOf = waitingPackage) {
     const waiting = pictureItems(state).flatMap((item) => {
-      const pkg = waitingPackage(item);
+      const pkg = packageOf(item);
       return pkg === void 0 ? [] : [{ item, pkg }];
     });
     return (trackId, px) => trackId !== "V1" ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(import_jsx_runtime17.Fragment, { children: waiting.map(({ item, pkg }) => {
@@ -24808,7 +24882,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         if (line.current !== null) line.current.textContent = hit?.text ?? "";
         if (time.current !== null) time.current.textContent = clock(ms);
         const segment = played.find((item) => timelineMs >= item.fromMs && timelineMs < item.fromMs + item.ms);
-        const pkg = segment?.src === "" ? waitingPackage(stateRef.current.items.find((item) => item.id === segment.id) ?? {}) : void 0;
+        const clip = segment?.src === "" ? stateRef.current.items.find((item) => item.id === segment.id) : void 0;
+        const pkg = clip === void 0 ? void 0 : packageOf(clip);
         if (waitPic.current !== null) {
           waitPic.current.hidden = pkg === void 0;
           if (pkg !== void 0) {
@@ -24895,11 +24970,17 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     (0, import_react25.useEffect)(() => {
       const packages = episode.packages ?? [];
       const fresh = new Set(packages.filter((item) => item.status === "ready" && item.video !== void 0 && !filledPackages.current.has(item.package)).map((item) => item.package));
-      if (fresh.size === 0) return;
       for (const number of fresh) filledPackages.current.add(number);
-      const next = filledDoc(docRef.current, packages, fresh);
+      const next = episode.byShot === true ? refilledDoc(docRef.current, packages) : fresh.size === 0 ? void 0 : filledDoc(docRef.current, packages, fresh);
       if (next !== void 0) commands.applyDoc(next);
     }, [episode.packages]);
+    const segmentPackages = (0, import_react25.useMemo)(() => packagesBySegment(episode.packages ?? []), [episode.packages]);
+    const packageOf = (item) => {
+      if (episode.byShot !== true) return waitingPackage(item);
+      const number = segmentPackages.get(segmentOfClip(item));
+      const status = (episode.packages ?? []).find((pkg) => pkg.package === number)?.status;
+      return waitingPackage(item) !== void 0 || status === "queued" || status === "making" || status === "unconfirmed" ? number : void 0;
+    };
     const packageLabel = (number) => {
       const found = (episode.packages ?? []).find((item) => item.package === number);
       const state2 = found?.status ?? "waiting";
@@ -24930,6 +25011,20 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         lines: placed.filter((cue) => cue.endMs > editSpan.startMs && cue.startMs < editSpan.startMs + editSpan.ms).map((cue) => cue.text)
       }
     };
+    const run = episode.byShot === true ? shotRun(pictures, (state.selectedIds?.length ?? 0) > 0 ? state.selectedIds ?? [] : state.selectedId === null ? [] : [state.selectedId], cut, segments, placed) : void 0;
+    const shotRequest = run === void 0 ? void 0 : {
+      episode: episode.number,
+      segment: run.segment,
+      shots: run.shots,
+      fromMs: run.fromMs,
+      ms: run.toMs - run.atMs,
+      index: run.index,
+      atMs: run.atMs,
+      toMs: run.toMs,
+      lines: run.lines,
+      ...episode.place === void 0 ? {} : { place: { ...episode.place, shot_ids: run.shots } }
+    };
+    const short = run?.shortMs ?? 0;
     const price = request === void 0 ? null : host.quote(request);
     const into = selected === void 0 ? void 0 : (state.transitions ?? []).find((transition) => transition.incomingItemId === selected.id);
     const span = editSpan;
@@ -25148,7 +25243,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       paintRef.current(frame ?? player.getCurrentFrame());
     };
     const gaps = gapOverlay(state, t2("Joined when exported"));
-    const waits = waitingOverlay(state, packageLabel);
+    const waits = waitingOverlay(state, packageLabel, packageOf);
     const trackOverlay = (trackId, px) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
       gaps(trackId, px),
       waits(trackId, px)
@@ -25487,18 +25582,36 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
             children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "trash" })
           }
         ),
-        host.cite === void 0 || selected === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", className: "ec-btn ec-line-btn", onClick: () => {
-          cite(false);
-        }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "quote" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("Quote") })
-        ] }),
-        request === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", className: "ec-btn ec-line-btn", disabled: busy, onClick: () => {
-          host.regenerate(request);
-        }, children: [
-          busy ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Ring, { percent: 40, size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "regenerate" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("Regenerate") }),
-          price === null ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("small", { children: yuan(price) })
+        episode.byShot === true ? shotRequest === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+          "button",
+          {
+            type: "button",
+            className: "ec-btn ec-line-btn",
+            disabled: short > 0,
+            title: short > 0 ? t2("{n} s short", { n: (short / 1e3).toFixed(1) }) : void 0,
+            onClick: () => {
+              host.regenerate(shotRequest);
+            },
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "quote" }),
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("Quote") }),
+              short > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("small", { children: t2("{n} s short", { n: (short / 1e3).toFixed(1) }) }) : null
+            ]
+          }
+        ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+          host.cite === void 0 || selected === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", className: "ec-btn ec-line-btn", onClick: () => {
+            cite(false);
+          }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "quote" }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("Quote") })
+          ] }),
+          request === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", className: "ec-btn ec-line-btn", disabled: busy, onClick: () => {
+            host.regenerate(request);
+          }, children: [
+            busy ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Ring, { percent: 40, size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "regenerate" }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("Regenerate") }),
+            price === null ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("small", { children: yuan(price) })
+          ] })
         ] })
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-tl", ref: timelineBox, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(

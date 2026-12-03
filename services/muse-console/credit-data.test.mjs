@@ -42,7 +42,7 @@ test('the page data: rows with money, the split by service, days left from the l
  assert.deepEqual(u3.wallet,{given:0,spent:140_000,held:0,left:10_000,received:150_000});
  assert.equal(u3.daysLeft,1,'¥100 left at ¥100 a day over the last seven days');
  assert.equal(data.rows.find(row=>row.id==='p:u4').daysLeft,Math.floor(498_800/(700/7)));
- assert.deepEqual(data.splits.get('company').map(item=>item.kind),['chat','image','search']);
+ assert.deepEqual(data.splits.get('company').map(item=>item.kind),['chat','image','video','search']);
  assert.ok(ledger.calls.some(call=>call.path.includes('by=kind&who=group%3Au2')));
  assert.ok(ledger.calls.some(call=>call.path.includes('by=account&who=all')));
  assert.equal(data.focus,null);
@@ -81,4 +81,11 @@ test('the body shows each row\'s money, says nobody is stopped in record mode, e
  assert.doesNotMatch(off,/没有人被拦住/);assert.match(off,/用完就拦/);
  const refused=creditBody({base:'/console',csrf:'t',data,notice:'这个池子里剩的钱不够',newId});
  assert.match(refused,/role="alert">这个池子里剩的钱不够</);
+});
+
+test('a department wallet that only passed money through is hidden, and departments carry the gateway\'s name',()=>{
+ const w=(id,extra={})=>({id,received_fen:0,given_fen:0,spent_fen:0,held_fen:0,left_fen:0,...extra});
+ const rows=buildTree([w('company',{left_fen:null}),w('d:hz',{received_fen:1000000,given_fen:1000000,name:'杭州'}),w('d:mk',{name:'AIGC制作部（国内）'}),
+  w('p:x',{name:'甲',dept:'d:mk',received_fen:500000,left_fen:500000})],{deptName:id=>id,nameOf:id=>id});
+ assert.deepEqual(rows.map(row=>row.label),['公司','AIGC制作部（国内）','甲']);
 });

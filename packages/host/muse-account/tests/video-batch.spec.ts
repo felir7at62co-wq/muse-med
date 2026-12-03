@@ -116,7 +116,7 @@ it('submits in plan order within the concurrency, follows every job to its end, 
     { shot: '2', seq: 5, state: 'done', job_id: `job-${start.batch_id}-5`, seconds: 4, outputs: [{ ref: `out-${start.batch_id}-5`, sec: 4 }], cost_fen: 400 }])
   await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
   expect(notify.mock.calls[0]![0]).toBe('session-1')
-  expect(notify.mock.calls[0]![1].split('\n')).toEqual([`视频批次 ${start.batch_id}（雨夜）出完了：5 镜全部完成。`, '已花 ¥23.00（预计 ¥23.00）。',
+  expect(notify.mock.calls[0]![1].split('\n')).toEqual([`视频批次 ${start.batch_id}（雨夜）出完了：5 镜全部完成。`, '已花 ¥23.00（报价 ¥23.00）。',
     expect.stringMatching(/^下一步：video_batch get 加 episode .*generation_job save 存到本机/u) as string])
   expect(notify.mock.calls[0]![2]).toBe(`视频批次 ${start.batch_id}（雨夜）出完了`)
   await batches.dispose()
@@ -184,7 +184,7 @@ it('stops when spending passes the estimate by more than the allowed share', asy
   expect(batches.view(start.batch_id).estimate).toMatchObject({ fen: 1500, stop_at_fen: 1800, guard: 'on' })
   // The done shot cost 1,400 against its 500 estimate, so the whole batch would come to about 1,500 × 1,400 / 500.
   expect(batches.view(start.batch_id).stop?.text)
-    .toBe('已花 ¥14.00，加上在出的镜头预计 ¥5.00，超过了保护线 ¥18.00（预计 ¥15.00 多 20%）。按已出镜头的实际价推算，整批约 ¥42.00。还有 1 镜没提交。')
+    .toBe('已花 ¥14.00，加上在出镜头冻结中的 ¥5.00，超过了保护线 ¥18.00（报价 ¥15.00 多 20%）。按已出镜头的实际价推算，整批约 ¥42.00。还有 1 镜没提交。')
   expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2'])
 })
 

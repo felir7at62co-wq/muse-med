@@ -20,8 +20,8 @@ import {MICROS_PER_YUAN,CreditError} from './credit-store.mjs';
 export const CREDIT_MODES=Object.freeze(['off','record','enforce']);
 /** The one-time opening grant per person (owner, 12-01): ¥5000. */
 export const OPENING_YUAN=5000;
-/** Prices that do not come from 剧变's list: Volcengine speech recognition per audio hour by service (volc.bigasr.auc_turbo 极速版, volc.bigasr.auc 1.0, volc.seedasr.auc 2.0; public list prices read 11-25) and web search per successful search by source (null = unpriced, recorded at 0). */
-export const DEFAULT_CREDIT_PRICES=Object.freeze({asrPerHour:{flash:4.5,'standard-v1':2.3,'standard-v2':0.8},searchPerCall:{deepseek:0.005,gpt:null,claude:null}});
+/** Prices that do not come from 剧变's list: Volcengine speech recognition per audio hour by service (volc.bigasr.auc_turbo 极速版, volc.bigasr.auc 1.0, volc.seedasr.auc 2.0; public list prices read 11-25), web search per successful search by source (null = unpriced, recorded at 0), and `chatPerMillion`: per-model chat prices in 元 per million tokens `{input, cached, output, estimate?}` that replace 剧变's list for that model (for a model the list prices only with a placeholder ratio); `estimate: true` marks a provisional price, recorded with basis `estimate` (shown 「估」). */
+export const DEFAULT_CREDIT_PRICES=Object.freeze({asrPerHour:{flash:4.5,'standard-v1':2.3,'standard-v2':0.8},searchPerCall:{deepseek:0.005,gpt:null,claude:null},chatPerMillion:{}});
 const RUNWAY_CHECK_MS=600000,STEPS=[80,95,100],OWNER_STEPS=[50,80,95,100],RUNWAY_STEP=1,RUNWAY_DAYS=3;
 const FEN=MICROS_PER_YUAN/100;
 const yuanText=micros=>'¥'+(Math.max(0,micros)/MICROS_PER_YUAN).toFixed(2);
@@ -64,13 +64,13 @@ export function parseMoneyTree(value){
 
 /**
  * Money rules.
- * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, deptLevel?, openingBefore?, now?}`: `mode` and `tree` are
+ * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, openingBefore?, now?}`: `mode` and `tree` are
  * getters (see `watchedJson`); `organization` has `getSnapshot()` (the gateway's Feishu sync); `accounts` has `get(id)`, `list()` and `ownerId`;
  * `notify({accounts, text})` delivers a reminder; `link(account)` is the page a reminder points to; `openingBefore` (ms) gives an account created
  * before it the opening grant on its first paid call if the batch (`opening`) has not reached it yet.
  * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrSettle`, `searchCharge`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
  */
-export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',deptLevel=1,openingBefore=NaN,now=Date.now}){
+export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,now=Date.now}){
  const mode=()=>CREDIT_MODES.includes(modeOf())?modeOf():'off';
  const tree=()=>{const value=treeOf();return value&&now()-value.generatedAt<=3600000?value:undefined;};
  const account=id=>accounts.get(id);
@@ -79,16 +79,34 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
  const isAdmin=id=>isOwner(id)||account(id)?.admin===true&&account(id)?.disabled!==true;
 
  let runwayCheckedAt=-Infinity,orgStamp,deptByAccount=new Map(),deptNames=new Map();
- /** The department (at `deptLevel` below the Feishu root) a person belongs to, from the gateway's organization snapshot. */
+ /**
+  * A person's 部门 (owner 12-02 10:37: 「按照aigc制作部 作为部门吧；我看飞书的那个层级里都是有标什么什么部的」): the nearest
+  * Feishu department at or above their own whose name ends in 「部」, below the city (the first level under the root);
+  * without one, the first level below the city. Departments with the same name are told apart by their parent's last
+  * 「-」 part (「AIGC制作部（国内）」). Read from the gateway's organization snapshot.
+  */
  function deptOf(id){
   const snapshot=organization?.getSnapshot?.();
   if(snapshot&&snapshot.updatedAt!==orgStamp){
    orgStamp=snapshot.updatedAt;deptByAccount=new Map();deptNames=new Map();
    const byId=new Map((snapshot.departments??[]).map(department=>[department.id,department]));
-   const levelOf=departmentId=>{const path=[];let next=departmentId;while(next&&next!=='0'&&byId.has(next)&&path.length<64){path.unshift(next);next=byId.get(next).parentId;}return next==='0'?path[deptLevel-1]:undefined;};
+   const nameOf=departmentId=>String(byId.get(departmentId)?.name??'');
+   const chosen=departmentId=>{
+    const path=[];let next=departmentId;
+    while(next&&next!=='0'&&byId.has(next)&&path.length<64){path.unshift(next);next=byId.get(next).parentId;}
+    if(next!=='0'||!path.length)return undefined;
+    for(let at=path.length-1;at>=1;at--)if(nameOf(path[at]).endsWith('部'))return path[at];
+    return path[1]??path[0];
+   };
    for(const [accountId,item] of Object.entries(snapshot.accounts??{})){
-    const found=[...(item.departmentIds??[])].sort().map(levelOf).find(Boolean);
-    if(found){deptByAccount.set(accountId,found);deptNames.set(found,byId.get(found)?.name??found);}
+    const found=[...(item.departmentIds??[])].sort().map(chosen).find(Boolean);
+    if(found)deptByAccount.set(accountId,found);
+   }
+   const used=[...new Set(deptByAccount.values())],count=new Map();
+   for(const department of used)count.set(nameOf(department),(count.get(nameOf(department))??0)+1);
+   for(const department of used){
+    const name=nameOf(department)||department,parent=nameOf(byId.get(department)?.parentId);
+    deptNames.set(department,count.get(name)>1&&parent?`${name}（${parent.split('-').at(-1)}）`:name);
    }
   }
   return deptByAccount.get(id);
@@ -170,15 +188,70 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   openingChecked.add(id);
   if((store.wallet('p:'+id)?.received??0)===0)openOne(account(id),openingBefore);
  }
+ /** Chat price of one call: the configured per-model price when there is one, else 剧变's list. */
+ function chatYuan(model,{input,cached,output}){
+  const own=prices.chatPerMillion?.[model];
+  if(own&&[own.input,own.cached,own.output].every(value=>typeof value==='number'&&value>=0)){
+   const hit=Math.min(cached,input);
+   return {yuan:((input-hit)*own.input+hit*own.cached+output*own.output)/1e6,state:own.estimate===true?'estimate':'configured',version:null};
+  }
+  return pricing?.tokenYuan(model,{input,cached,output});
+ }
+ const basisOf=price=>!price||price.yuan===null||price.yuan===undefined?'unpriced':price.state==='exact'?'list':price.state==='configured'||price.state==='estimate'?price.state:'ratio';
+ // Input, output and cache-hit tokens as the supplier reported them (OpenAI or Responses field names).
+ const tokensOf=(usage={})=>({input:usage?.prompt_tokens??usage?.input_tokens,output:usage?.completion_tokens??usage?.output_tokens,
+  cached:usage?.prompt_cache_hit_tokens??usage?.prompt_tokens_details?.cached_tokens??usage?.input_tokens_details?.cached_tokens??0});
+ const CARRIED=['provider','bot_id','bot_name','session_key','batch_id','project','group_id','dept_id'];
+ // An attempt the model chain moved past after its supplier reported usage (an empty answer) was charged by the supplier: it is
+ // its own charge `<chat key>:f<n>` at that attempt's model price, whatever the request's own answer did.
+ function chargeSkipped(key,charge,attempts){
+  if(!Array.isArray(attempts))return;
+  const carried=Object.fromEntries(CARRIED.filter(name=>charge[name]!==null&&charge[name]!==undefined).map(name=>[name,charge[name]]));
+  attempts.forEach((attempt,index)=>{
+   const status=attempt?.upstream_status;
+   if(!attempt?.usage||typeof attempt.usage!=='object'||Number.isInteger(status)&&(status<200||status>=300))return;
+   const {input,output,cached}=tokensOf(attempt.usage);
+   if(!Number.isSafeInteger(input)&&!Number.isSafeInteger(output))return;
+   const model=typeof attempt.model==='string'&&attempt.model?attempt.model:charge.model_requested;
+   const price=chatYuan(attempt.forwarded_model??model,{input:input??0,cached,output:output??0});
+   store.settle({key:key+':f'+index,account:charge.account,kind:'chat',micros:price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN),
+    state:'estimated',units:{input:input??0,cached,output:output??0},labels:{...carried,model_requested:model,model_answered:model,
+     price_version:price?.version??undefined,basis:basisOf(price),...typeof attempt.upstream_request_id==='string'?{upstream_request_id:attempt.upstream_request_id}:{}}});
+  });
+ }
  function chatEstimate(model,bytes,maxTokens){
   const input=Math.ceil(Math.max(0,bytes)/3),output=Number.isSafeInteger(maxTokens)&&maxTokens>0?maxTokens:8192;
-  const price=pricing?.tokenYuan(model,{input,cached:0,output});
-  return price&&price.yuan!==null?Math.ceil(price.yuan*MICROS_PER_YUAN):0;
+  const price=chatYuan(model,{input,cached:0,output});
+  return price&&price.yuan!==null&&price.yuan!==undefined?Math.ceil(price.yuan*MICROS_PER_YUAN):0;
+ }
+ function settleGeneration(row,fields){
+  if(fields.status==='uncertain'||fields.status==='running'||fields.status==='queued')return;
+  const key='gen:'+row.account_id+':'+row.request_id;
+  if(!store.charge(key))return;
+  if(fields.status==='canceled'||fields.cost_fen===0){store.release(key);return;}
+  let units={};try{units=JSON.parse(fields.units_json??row.units_json??'{}');}catch(error){void error;}
+  const priced=Number.isSafeInteger(fields.cost_fen);
+  store.settle({key,micros:priced?fields.cost_fen*FEN:0,state:'estimated',units,labels:{model_answered:fields.model??row.model,basis:!priced?'unpriced':fields.cost_state==='exact'?'list':'quote'}});
+  remind(row.account_id);
  }
  const chatKey=id=>'chat:'+id;
 
+ /** The rule every charge's department label follows; `restampDepartments` brings older charges in line once. */
+ const DEPT_RULE='bu-suffix-1';
  return {
   mode,deptOf,groupOf,nameOf,isAdmin,allowed,
+  /** A department's display name. @param {string} id Department id. @returns {string|null} Name, or null when unknown. */
+  deptName(id){deptOf('');return deptNames.get(id)??null;},
+  /**
+   * Re-stamp every charge's department label with today's rule, once per rule and only after the organization snapshot
+   * has loaded. Transfers are left as they were written.
+   * @returns {number|null} Charges changed, or null when the snapshot is not ready or the rule was applied before.
+   */
+  restampDepartments(){
+   if(!organization?.getSnapshot?.()?.updatedAt)return null;deptOf('');
+   if(!deptByAccount.size)return null;
+   return store.restamp({rule:DEPT_RULE,departments:new Map(accounts.list().map(item=>[item.id,deptOf(item.id)?'d:'+deptOf(item.id):null]))});
+  },
   /**
    * Hold money for a chat request before it reaches a model. Null means go on.
    * @param {object} input `{account, requestId, model, bytes, maxTokens, labels}`.
@@ -201,18 +274,23 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    */
   chatFinish({requestId,bytes,record}){
    const key=chatKey(requestId),charge=store.charge(key);if(!charge||charge.state!=='held')return;
+   chargeSkipped(key,charge,record?.model_fallbacks);
    const model=record?.answered_model??record?.requested_model??charge.model_requested;
    const priceModel=record?.forwarded_model??model;
-   const usage=record?.usage??{};
-   const input=usage.prompt_tokens??usage.input_tokens,output=usage.completion_tokens??usage.output_tokens;
-   const cached=usage.prompt_cache_hit_tokens??usage.prompt_tokens_details?.cached_tokens??usage.input_tokens_details?.cached_tokens??0;
+   const {input,output,cached}=tokensOf(record?.usage);
    const labels={model_answered:model,...record?.upstream_request_id?{upstream_request_id:record.upstream_request_id}:{}};
+   // A supplier that answered with an error charges nothing here, even when it reported the input it read.
+   const status=record?.upstream_status??record?.client_status;
+   if(Number.isInteger(status)&&(status<200||status>=300)){store.release(key);return;}
+   // A supplier that reported an error and produced no output charges nothing either. No output without a normal finish
+   // is still charged until 剧变's own per-call charge says otherwise.
+   if(record?.upstream_error&&!(output>0)){store.release(key);return;}
    if(Number.isSafeInteger(input)||Number.isSafeInteger(output)){
-    const price=pricing?.tokenYuan(priceModel,{input:input??0,cached,output:output??0});
+    const price=chatYuan(priceModel,{input:input??0,cached,output:output??0});
     const micros=price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN);
-    store.settle({key,micros,state:'estimated',units:{input:input??0,cached,output:output??0},labels:{...labels,price_version:price?.version??undefined,basis:price?.yuan===null||!price?'unpriced':price.state==='exact'?'list':'ratio'}});
+    store.settle({key,micros,state:'estimated',units:{input:input??0,cached,output:output??0},labels:{...labels,price_version:price?.version??undefined,basis:basisOf(price)}});
    }else if(record?.upstream_status===200||record?.client_status===200){
-    const price=pricing?.tokenYuan(priceModel,{input:Math.ceil(Math.max(0,bytes)/3),cached:0,output:0});
+    const price=chatYuan(priceModel,{input:Math.ceil(Math.max(0,bytes)/3),cached:0,output:0});
     store.settle({key,micros:price?.yuan?Math.ceil(price.yuan*MICROS_PER_YUAN):0,state:'estimated',units:{},labels:{...labels,basis:'quote'}});
    }else{store.release(key);return;}
    remind(charge.account);
@@ -236,15 +314,49 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    * @param {object} fields Final fields (`status`, `cost_fen`, `cost_state`).
    * @returns {void}
    */
-  genSettle(row,fields){
-   if(fields.status==='uncertain'||fields.status==='running'||fields.status==='queued')return;
-   const key='gen:'+row.account_id+':'+row.request_id;
-   if(!store.charge(key))return;
-   if(fields.status==='canceled'||fields.cost_fen===0){store.release(key);return;}
-   let units={};try{units=JSON.parse(fields.units_json??row.units_json??'{}');}catch(error){void error;}
-   const priced=Number.isSafeInteger(fields.cost_fen);
-   store.settle({key,micros:priced?fields.cost_fen*FEN:0,state:'estimated',units,labels:{model_answered:fields.model??row.model,basis:!priced?'unpriced':fields.cost_state==='exact'?'list':'quote'}});
-   remind(row.account_id);
+  genSettle:settleGeneration,
+  /**
+   * Settle held generation charges from their recorded terminal jobs before generation resumes.
+   * Missing jobs and queued, running or uncertain outcomes retain their holds. Payer, request and operation must match.
+   * @param {(account:string,requestId:string)=>object|undefined} findJob Recovered job lookup.
+   * @returns {void}
+   * @throws {Error} A ledger read or write fails. The caller must keep generation stopped until recovery succeeds.
+   */
+  reconcileGenHolds(findJob){
+   for(const {key,account,kind} of store.generationHolds()){
+    const prefix='gen:'+account+':';
+    const job=key.startsWith(prefix)?findJob(account,key.slice(prefix.length)):undefined;
+    if(!job)continue;
+    if(job.account_id!==account||job.kind!==kind||prefix+job.request_id!==key){
+     console.error('[muse-credit] generation recovery skipped a mismatched job');
+     continue;
+    }
+    if(['done','failed','canceled'].includes(job.status))settleGeneration(job,job);
+   }
+  },
+  /**
+   * Apply correction runs once each (owner 12-02 11:26: refunds as append-only corrections with a reason). A run names its
+   * rule; `dryRun` only reports what it would do. Rules: `chat-zero-output` refunds in full every estimated chat charge
+   * with no output tokens written before `before` (ISO time).
+   * @param {Array<{id:string,rule:string,before?:string,reason:string,dryRun?:boolean}>} runs Correction runs.
+   * @returns {Array<{id:string,applied:boolean,dryRun:boolean,charges:number,micros:number,people:Array<{account:string,charges:number,micros:number}>}>} What each run did or would do (skipped runs are left out).
+   */
+  applyCorrections(runs){
+   const out=[];
+   for(const run of runs??[]){
+    if(!run||typeof run.id!=='string'||store.meta('correction:'+run.id)!==null)continue;
+    if(run.rule!=='chat-zero-output')throw new CreditError('unknown_correction_rule');
+    const before=Date.parse(run.before??'');if(!Number.isFinite(before))throw new CreditError('invalid_correction_before');
+    const targets=store.zeroOutputChats({before}),people=new Map();
+    let micros=0;
+    for(const charge of targets){
+     if(!run.dryRun)store.correct({correctionId:run.id,chargeKey:charge.key,micros:-charge.micros,reason:run.reason});
+     micros-=charge.micros;const person=people.get(charge.account)??{account:charge.account,charges:0,micros:0};person.charges++;person.micros-=charge.micros;people.set(charge.account,person);
+    }
+    if(!run.dryRun)store.meta('correction:'+run.id,new Date(now()).toISOString());
+    out.push({id:run.id,applied:!run.dryRun,dryRun:!!run.dryRun,charges:targets.length,micros,people:[...people.values()].sort((a,b)=>a.micros-b.micros)});
+   }
+   return out;
   },
   /** Refuse a new paid call (transcription, search) when nothing is left. @param {string} id Account. @returns {object|null} Refusal or null. */
   check(id){

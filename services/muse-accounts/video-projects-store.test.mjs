@@ -92,6 +92,11 @@ test('our clip moves forward, lands in place when done, and keeps its trace',()=
  assert.equal(store.getProject(project.id).episodes[0].done,2);
  refused(()=>store.updateClip(clip.id,{state:'running'}),'invalid_state');
  refused(()=>store.updateClip(clip.id,{media:{tos_key:'../etc/passwd'}}),'invalid');
+ refused(()=>store.updateClip(clip.id,{media:{tos_key:'muse-gen/out/2026-12/gj_fedcba9876543210/0.mp4'}}),'invalid');
+ refused(()=>store.updateClip(clip.id,{media:{jubian:{task_id:'1'}}}),'invalid');
+ store.checkClip({entrance:'ours',job_id:'gj_00000000aaaaaaaa',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[2].id]});
+ refused(()=>store.checkClip({entrance:'ours',job_id:'gj_00000000aaaaaaaa',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[2].id],ask:'长'.repeat(4001)}),'invalid');
+ assert.equal(store.clipByJob('gj_00000000aaaaaaaa'),undefined,'a check writes nothing');
  const again=store.insertClip({entrance:'ours',job_id:'gj_fedcba9876543210',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id,shots[1].id],replaces:clip.id});
  store.updateClip(again.id,{state:'failed',reason:'审核没过'});
  view=store.getEpisode(episode.id);
@@ -110,5 +115,77 @@ test('a 剧变 clip is recorded with its task ids and is never charged here',()=
  assert.deepEqual(clip.assets,[{asset:'沈知意',version:3},{asset:'婚房',version:1}],'without assets the clip names what its shots use');
  const done=store.updateClip(clip.id,{state:'done',sub_task_id:88001,cost_fen:1434,cost_state:'exact',media:{jubian:{task_id:1053310,sub_task_id:88001}}});
  assert.equal(done.jubian.sub_task_id,'88001');assert.deepEqual(done.media,{jubian:{task_id:'1053310',sub_task_id:'88001'}});
+ refused(()=>store.updateClip(clip.id,{media:{tos_key:'muse-gen/out/2026-12/gj_0123456789abcdef/0.mp4'}}),'invalid');
  assert.equal(done.job_id,null);
+});
+
+test('a task started on the 剧变 website is recorded once as an unmatched clip of the linked project',()=>{
+ const store=fresh();
+ const {project,episode,shots}=episodeWithShots(store,2);
+ store.updateProject(project.id,1,{jubian_script_id:6570});
+ assert.deepEqual(store.projectsByJubianScript(6570).map(item=>item.id),[project.id]);
+ assert.deepEqual(store.projectsByJubianScript(1),[]);
+ refused(()=>store.insertClip({entrance:'jubian',via:'jubian_web',account:'amy',project_id:project.id,shot_ids:[shots[0].id],jubian:{task_id:1}}),'invalid');
+ const web=store.insertClip({entrance:'jubian',via:'jubian_web',account:'bob',project_id:project.id,jubian:{task_id:1052131,storyboard_id:13,script_id:6570},state:'running',
+  assets:[{asset:'沈母',hs_asset_id:'hs-88420',material_id:3,jubian_asset_id:'88420'}]});
+ assert.equal(web.episode_id,null);assert.deepEqual(web.shots,[]);assert.equal(web.via,'jubian_web');
+ assert.deepEqual(web.assets,[{asset:'沈母',version:null,jubian_asset_id:'88420',hs_asset_id:'hs-88420',material_id:3}]);
+ assert.equal(store.clipByJubianTask(1052131).id,web.id);assert.equal(store.clipByJubianTask('1052131').id,web.id);
+ assert.throws(()=>store.insertClip({entrance:'jubian',via:'jubian_web',account:'bob',project_id:project.id,jubian:{task_id:1052131}}),
+  error=>error.code==='clip_exists'&&error.extra.id===web.id);
+ store.updateClip(web.id,{state:'done',cost_fen:1434,cost_state:'exact'});
+ assert.deepEqual(store.listClips({project_id:project.id}).map(item=>item.id),[web.id]);
+ assert.deepEqual(store.listClips({episode_id:episode.id}),[]);
+ assert.equal(store.getEpisode(episode.id).shots.every(shot=>shot.chosen===null),true,'an unmatched clip is chosen for no shot');
+ refused(()=>store.insertClip({entrance:'jubian',jubian:{task_id:7},account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id],assets:[{asset:'x',material_id:0}]}),'invalid');
+ const summary=store.getProject(project.id).episodes[0];
+ assert.equal(typeof summary.updated_at,'number');
+});
+
+test('a version-1 file from the first release moves to version 2 and keeps its clips',()=>{
+ const db=new DatabaseSync(':memory:');
+ db.exec(`CREATE TABLE projects(id TEXT PRIMARY KEY,owner TEXT NOT NULL,name TEXT NOT NULL,ratio TEXT,style TEXT,defaults_json TEXT NOT NULL DEFAULT '{}',
+   jubian_script_id INTEGER,members_json TEXT NOT NULL DEFAULT '[]',rev INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,deleted_at INTEGER);
+  CREATE UNIQUE INDEX projects_owner_name ON projects(owner,name) WHERE deleted_at IS NULL;
+  CREATE INDEX projects_updated ON projects(updated_at);
+  CREATE TABLE episodes(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),number INTEGER NOT NULL,title TEXT,script TEXT,
+   shot_order_json TEXT NOT NULL DEFAULT '[]',rev INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,deleted_at INTEGER);
+  CREATE UNIQUE INDEX episodes_number ON episodes(project_id,number) WHERE deleted_at IS NULL;
+  CREATE TABLE shots(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),episode_id TEXT NOT NULL REFERENCES episodes(id),seconds REAL NOT NULL,
+   prompt TEXT NOT NULL,line TEXT,assets_json TEXT NOT NULL DEFAULT '[]',params_json TEXT NOT NULL DEFAULT '{}',chosen_clip TEXT,rev INTEGER NOT NULL,
+   created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,deleted_at INTEGER);
+  CREATE INDEX shots_episode ON shots(episode_id);
+  CREATE TABLE clips(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),episode_id TEXT NOT NULL REFERENCES episodes(id),shots_json TEXT NOT NULL,
+   replaces TEXT,entrance TEXT NOT NULL,account TEXT NOT NULL,via TEXT NOT NULL,job_id TEXT,jubian_json TEXT,model_json TEXT NOT NULL DEFAULT '{}',
+   prompt TEXT,prompt_sha256 TEXT,assets_json TEXT NOT NULL DEFAULT '[]',ask TEXT,quote_fen INTEGER,cost_fen INTEGER,cost_state TEXT,state TEXT NOT NULL,
+   reason TEXT,media_json TEXT,seconds REAL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,finished_at INTEGER);
+  CREATE UNIQUE INDEX clips_job ON clips(job_id) WHERE job_id IS NOT NULL;
+  CREATE INDEX clips_episode ON clips(episode_id,created_at);
+  CREATE INDEX clips_project ON clips(project_id,created_at);
+  INSERT INTO projects VALUES('pj_0123456789abcdef','amy','剧',NULL,NULL,'{}',6570,'[]',1,1,1,NULL);
+  INSERT INTO episodes VALUES('ep_0123456789abcdef','pj_0123456789abcdef',1,NULL,NULL,'["sh_0123456789abcdef"]',1,1,1,NULL);
+  INSERT INTO shots VALUES('sh_0123456789abcdef','pj_0123456789abcdef','ep_0123456789abcdef',3,'一',NULL,'[]','{}',NULL,1,1,1,NULL);
+  INSERT INTO clips(id,project_id,episode_id,shots_json,entrance,account,via,jubian_json,state,created_at,updated_at) VALUES
+   ('cl_000000000000000a','pj_0123456789abcdef','ep_0123456789abcdef','["sh_0123456789abcdef"]','jubian','amy','muse','{"task_id":"9001"}','done',1,1),
+   ('cl_000000000000000b','pj_0123456789abcdef','ep_0123456789abcdef','["sh_0123456789abcdef"]','jubian','amy','muse','{"task_id":"9001"}','done',2,2),
+   ('cl_000000000000000c','pj_0123456789abcdef','ep_0123456789abcdef','["sh_0123456789abcdef"]','ours','amy','muse',NULL,'queued',3,3);
+  PRAGMA user_version=1;`);
+ const store=createVideoProjectStore(db);
+ assert.equal(db.prepare('PRAGMA user_version').get().user_version,2);
+ assert.equal(store.listClips({project_id:'pj_0123456789abcdef'}).length,3);
+ assert.equal(store.clipByJubianTask(9001).id,'cl_000000000000000a','a task recorded twice keeps its first clip');
+ const web=store.insertClip({entrance:'jubian',via:'jubian_web',account:'amy',project_id:'pj_0123456789abcdef',jubian:{task_id:9002}});
+ assert.equal(web.episode_id,null);
+ assert.equal(store.projectsByJubianScript(6570)[0].id,'pj_0123456789abcdef');
+ store.close();
+});
+
+test('a new file is made at the newest version',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'vp-'));
+ try{
+  const store=await openVideoProjectStore(join(dir,'video-projects.sqlite'));
+  store.close();
+  const db=new DatabaseSync(join(dir,'video-projects.sqlite'));
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,2);db.close();
+ }finally{await rm(dir,{recursive:true,force:true});}
 });

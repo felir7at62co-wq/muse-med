@@ -27,11 +27,12 @@ const revOf=(body,params)=>{const rev=body.rev??(params.has('rev')?Number(params
 
 /**
  * Video project routes.
- * @param {{store:object, viewers?:{canSee(viewer:string, owner:string):Promise<boolean>}, presign?:(key:string)=>{url:string,expires_at:number}|undefined}} options
- *  The store from video-projects-store.mjs, the viewer list, and a TOS link signer for our clips.
+ * @param {{store:object, viewers?:{canSee(viewer:string, owner:string):Promise<boolean>}, presign?:(clip:{key:string, jobId:string, account:string})=>{url:string,expires_at:number}|undefined,
+ *  jubianLink?:(clip:object)=>{url:string,expires_at:number}|undefined}} options The store from video-projects-store.mjs, the viewer list, a TOS link
+ *  signer for our clips (given the key, job and account), and a reader of a 剧变 clip's current video link (from the gateway's 剧变 copy) that answers undefined when it has none.
  * @returns {{handle(req:object,res:object,context:{path:string,session:{id:string}}):Promise<boolean>}} Handler; false for paths it does not own.
  */
-export function createVideoProjectsHttp({store,viewers,presign}){
+export function createVideoProjectsHttp({store,viewers,presign,jubianLink}){
  async function mayRead(project,viewer){
   if(project.owner===viewer||(project.members??[]).includes(viewer))return true;
   return !!viewers&&await viewers.canSee(viewer,project.owner);
@@ -55,13 +56,10 @@ export function createVideoProjectsHttp({store,viewers,presign}){
   if(parts.length>3)throw refuse('not_found','没有这个地址',404);
   if(kind==='projects'&&!id){
    if(method==='GET'){
-    const list=store.listProjects({limit:Number(params.get('limit')??500)}),cache=new Map(),out=[];
-    for(const project of list){
-     const key=project.owner;
-     if(!cache.has(key))cache.set(key,project.owner===viewer||(viewers?await viewers.canSee(viewer,project.owner):false));
-     if(cache.get(key)||project.members.includes(viewer))out.push(project);
-    }
-    return reply(res,200,{projects:out});
+    // Visibility is decided per owner first, so the page holds the newest projects this viewer may read, however old.
+    const owners=[];
+    if(viewers)for(const owner of store.projectOwners())if(owner!==viewer&&await viewers.canSee(viewer,owner))owners.push(owner);
+    return reply(res,200,{projects:store.listProjects({viewer,owners,limit:Number(params.get('limit')??500)})});
    }
    if(method==='POST'){const body=only(await readJson(req),['name','ratio','style','defaults','jubian_script_id','members']);return reply(res,201,store.createProject({...body,owner:viewer}));}
   }
@@ -108,12 +106,17 @@ export function createVideoProjectsHttp({store,viewers,presign}){
   }
   if(kind==='clips'&&id&&action==='media'&&method==='GET'){
    const clip=store.getClip(id);await readable(clip.project_id,viewer);
-   if(clip.media?.tos_key){
-    const link=presign?.(clip.media.tos_key);
+   // Only our clip's own job output is signed; the relay signs a key only when that job recorded it as an output.
+   if(clip.entrance==='ours'&&clip.media?.tos_key){
+    if(clip.state!=='done'||!clip.job_id||clip.media.tos_key.split('/')[3]!==clip.job_id)throw refuse('not_ready','这条片子还没有视频',409);
+    const link=presign?.({key:clip.media.tos_key,jobId:clip.job_id,account:clip.account});
     if(!link)throw refuse('storage_unavailable','存储暂时签不出链接，请稍后再试',503);
     return reply(res,200,{url:link.url,expires_at:link.expires_at});
    }
-   if(clip.media?.jubian||clip.jubian)return reply(res,200,{jubian:clip.media?.jubian??{task_id:clip.jubian.task_id,sub_task_id:clip.jubian.sub_task_id}});
+   if(clip.entrance==='jubian'&&(clip.media?.jubian||clip.jubian)){
+    const ids=clip.media?.jubian??{task_id:clip.jubian.task_id,sub_task_id:clip.jubian.sub_task_id},link=jubianLink?.(clip);
+    return reply(res,200,link?{url:link.url,expires_at:link.expires_at,jubian:ids}:{jubian:ids});
+   }
    throw refuse('not_ready','这条片子还没有视频',409);
   }
   throw refuse('not_found','没有这个地址',404);

@@ -218,6 +218,54 @@ export function waitingPackage(item: Pick<ItemLike, 'props'>): number | undefine
   return typeof value === 'number' ? value : undefined
 }
 
+/** The shortest run of shots a regeneration can ask for: video models make clips of 4 seconds and longer. */
+export const SHORTEST_ASK_MS = 4000
+
+/** A run of adjacent picture clips picked in a video project's episode, to be made again as one video. */
+export interface ShotRun {
+  /** Position of its first clip on the picture track, from 1. */
+  readonly index: number
+  /** The segment of its first clip, and where that segment starts on the planned clock. */
+  readonly segment: string
+  readonly fromMs: number
+  /** Where the run lies on the edited timeline. */
+  readonly atMs: number
+  readonly toMs: number
+  /** Its shots, in timeline order, each once. */
+  readonly shots: readonly string[]
+  /** The subtitle lines over it, each once. */
+  readonly lines: readonly string[]
+  /** How much longer it has to be before it can be asked for; 0 when it is long enough. */
+  readonly shortMs: number
+}
+
+/**
+ * The picked picture clips as one run, when they lie next to each other on the picture track.
+ * @param pictures - The picture clips in timeline order ({@link pictureItems}).
+ * @param ids - The picked item ids.
+ * @param cut - The edited episode; its segments follow `pictures`.
+ * @param segments - The production segments, with their shots.
+ * @param placed - The subtitle lines on the edited timeline.
+ * @returns The run, or undefined when nothing is picked or the picked clips have a gap between them.
+ */
+export function shotRun(
+  pictures: readonly ItemLike[], ids: readonly string[], cut: Pick<CutState, 'segments'>,
+  segments: readonly { readonly id: string; readonly fromMs: number; readonly shots: readonly { readonly id: string }[] }[], placed: readonly PlacedCue[],
+): ShotRun | undefined {
+  const positions = pictures.flatMap((item, index) => (ids.includes(item.id) ? [index] : []))
+  const first = positions[0], last = positions.at(-1)
+  if (first === undefined || last === undefined || last - first + 1 !== positions.length) return undefined
+  const spans = cut.segments.slice(first, last + 1)
+  const atMs = spans[0]?.startMs ?? 0, end = spans.at(-1), toMs = end === undefined ? atMs : end.startMs + end.ms
+  const owners = positions.map(at => segments.find(segment => segment.id === segmentOfClip(pictures[at] ?? { id: '' })))
+  const shots = [...new Set(owners.flatMap(segment => segment?.shots.map(shot => shot.id) ?? []))]
+  return {
+    index: first + 1, segment: owners[0]?.id ?? '', fromMs: owners[0]?.fromMs ?? 0, atMs, toMs, shots,
+    lines: [...new Map(placed.filter(cue => cue.endMs > atMs && cue.startMs < toMs).map(cue => [cue.cue, cue.text])).values()],
+    shortMs: Math.max(0, SHORTEST_ASK_MS - (toMs - atMs)),
+  }
+}
+
 /**
  * The picture clips of the first video track, in timeline order.
  * @param state - The timeline state.

@@ -1,4 +1,5 @@
 /** Request attribution survives generator suspension and never records model content. */
+import { createHash } from 'node:crypto'
 import { expect, it } from 'vitest'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -147,6 +148,29 @@ it('sends a stable opaque Session key only to the unified Flash relay', async ()
   expect(values.filter((_, index) => index % 3 !== 0)).toEqual(Array.from({ length: 6 }, () => null))
   expect(trace.headers({ ...options('unowned'), baseURL: flashURL }, new Headers({ [sessionHeader]: 'spoof' }))
     .has(sessionHeader)).toBe(false)
+})
+
+it('labels relay requests with the Session digest and its Bot for the money ledger, and nothing else elsewhere', async () => {
+  const bots = new Map([['bot-session', { id: 'bot-session', name: '剧本管理\u0007 Bot' }], ['odd', { id: 'odd id/with slash', name: ' ' }]])
+  const trace = new MuseModelRequestTrace('https://company.test', () => {}, sessionId => bots.get(sessionId))
+  const labels = ['x-muse-session', 'x-muse-bot-id', 'x-muse-bot-name']
+  const values: Record<string, (string | null)[]> = {}
+  for (const sessionId of ['bot-session', 'odd', 'plain']) {
+    const request = options(sessionId)
+    for await (const _chunk of trace.stream(request, async function* () {
+      for (const [where, url] of [['relay', baseURL], ['supplier', 'https://supplier.test/v1']] as const) {
+        const headers = trace.headers({ ...request, baseURL: url }, new Headers(Object.fromEntries(labels.map(name => [name, 'spoof']))))
+        values[`${sessionId}:${where}`] = labels.map(name => headers.get(name))
+      }
+      yield finish
+    })) { /* Consume the owned stream. */ }
+  }
+  const digest = (id: string) => createHash('sha256').update(id).digest('hex')
+  expect(values['bot-session:relay']).toEqual([digest('bot-session'), 'bot-session', encodeURIComponent('剧本管理 Bot')])
+  expect(values['odd:relay']).toEqual([digest('odd'), digest('odd id/with slash'), null])
+  expect(values['plain:relay']).toEqual([digest('plain'), null, null])
+  for (const sessionId of ['bot-session', 'odd', 'plain']) expect(values[`${sessionId}:supplier`]).toEqual([null, null, null])
+  expect(trace.headers({ ...options('bot-session'), baseURL }, new Headers({ 'x-muse-bot-id': 'spoof' })).has('x-muse-bot-id')).toBe(false)
 })
 
 it('preserves authoritative usage and safe response identities without retaining other replay or request fields', async () => {

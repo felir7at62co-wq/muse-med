@@ -29,7 +29,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
     expect(names).toEqual([
       'apply_patch', 'ask_user_question', 'audio_transcribe', 'bash', 'bash',
       'bgm_match', 'cordis_inspect_list', 'cordis_inspect_query', 'create_goal', 'create_worktree',
-      'data_station_douyin_curve', 'data_station_novel', 'data_station_requeue', 'data_station_search',
+      'data_station_douyin_clips', 'data_station_douyin_curve', 'data_station_novel', 'data_station_requeue', 'data_station_search',
       'douyin_download', 'drama_assets', 'drama_bgm', 'drama_character_reference_project', 'drama_character_reference_view', 'drama_character_references',
       'drama_draft_dir', 'drama_hit_queue', 'drama_project', 'drama_render', 'drama_script_download', 'drama_script_search', 'drama_shell_upload', 'drama_shot', 'drama_spend_query', 'drama_tos_upload', 'drama_video',
       'edit', 'episode_subtitles', 'exit_plan_mode', 'get_goal', 'glob', 'grep',

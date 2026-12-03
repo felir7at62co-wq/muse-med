@@ -139,6 +139,46 @@ function refusalWords(failure: LlmFailure, code: FixedCode): string | undefined 
   return tooLarge(stated[1] === 'limit' ? `请求超过 ${size} 上限，模型网关拒收` : `请求 ${size}，超过了供应商的请求大小上限`)
 }
 
+/**
+ * Failure code of the account gateway's money-ledger refusal. The gateway answers it before any model is called and
+ * pays every model from the same money, so the request is never repeated and never moved to another model.
+ */
+export const MUSE_QUOTA_EXHAUSTED = 'MUSE_QUOTA_EXHAUSTED'
+
+/** Shown when the refusal's own sentence is missing or does not read as the gateway's. */
+const QUOTA_EXHAUSTED_TEXT = '你的额度不够了，这次没有调用模型；请找组长或管理员加额度后再试'
+const QUOTA_SENTENCE_MAX_CHARS = 200
+
+/**
+ * The sentence of a refusal message: the `message` of the gateway's error object (`402: {"message": …, "code":
+ * "quota_exhausted", …}`), or the text after the status (`402 <sentence>`).
+ */
+function quotaSentence(message: string): string {
+  const rest = message.trim().replace(/^402:?\s*/u, '')
+  if (!rest.startsWith('{')) return rest
+  let body: unknown
+  // An unreadable object names no sentence; the fixed text stands in.
+  try { body = JSON.parse(rest) } catch (_unreadable) { return '' }
+  if (typeof body !== 'object' || body === null) return ''
+  const sentence: unknown = Reflect.get(body, 'message')
+  const code: unknown = Reflect.get(body, 'code')
+  return typeof sentence === 'string' && code === 'quota_exhausted' ? sentence.trim() : ''
+}
+
+/**
+ * The money ledger's refusal, with the gateway's Chinese sentence as written. On an account route HTTP 402 is only the
+ * ledger's: the gateway answers a supplier's 402 as 503 `upstream_unavailable`.
+ * @param failure - The failure as the adapter reported it.
+ * @returns The refusal, or undefined for any other failure.
+ */
+function quotaRefusal(failure: LlmFailure): LlmFailure | undefined {
+  if (failure.code !== 'QUOTA' || failure.status !== 402) return undefined
+  const sentence = quotaSentence(failure.message)
+  const readable = sentence.length <= QUOTA_SENTENCE_MAX_CHARS && sentence.includes('额度')
+    && !/[\u0000-\u001f\u007f]/u.test(sentence)
+  return { code: MUSE_QUOTA_EXHAUSTED, message: readable ? sentence : QUOTA_EXHAUSTED_TEXT, status: 402 }
+}
+
 function safeFailure(failure: LlmFailure, code: FixedCode): LlmFailure {
   const named = code === 'SERVER' ? unavailableModel(failure) : refusalWords(failure, code)
   return { code, message: named ?? fixedMessage(failure, code),
@@ -189,13 +229,14 @@ export async function* safeMuseModelStream(
         const original = chunk.reason.failure.code
         const code = fixedCode(original)
         if (code === 'UNKNOWN') notify(report, () => ({ source: 'finish', ...knownCode(original) }))
-        yield { ...chunk, reason: { ...chunk.reason, failure: safeFailure(chunk.reason.failure, code) } }
+        const failure = quotaRefusal(chunk.reason.failure) ?? safeFailure(chunk.reason.failure, code)
+        yield { ...chunk, reason: { ...chunk.reason, failure } }
       } else yield chunk
     }
   } catch (error) {
     const failure: LlmFailure = error instanceof LlmError ? error.failure : { code: 'UNKNOWN', message: '' }
     const code = fixedCode(failure.code)
     if (code === 'UNKNOWN') notify(report, () => thrownFailure(error))
-    throw LlmError.fromFailure(safeFailure(failure, code))
+    throw LlmError.fromFailure(quotaRefusal(failure) ?? safeFailure(failure, code))
   }
 }

@@ -199,3 +199,22 @@ for(const mode of ['cloud','desktop'])test(mode+' cancelled streaming retains pa
  assert.equal(record.done,false);assert.equal(record.eof,false);assert.equal(record.error_kind,'cancelled');assert.equal(record.client_status,200);
  assert.equal(f.written.length,1);assert.doesNotMatch(JSON.stringify(record),/PRIVATE_|私人/);
 });
+
+test('a passed-over chain model keeps its own usage in model_fallbacks, and the next model reports only its own',async()=>{
+ const {metadata,records}=fixture();
+ const empty=event({choices:[],usage:{prompt_tokens:113439,completion_tokens:0,total_tokens:113439}});
+ for await(const chunk of observeModelResponseBytes(modelSseBytes(Readable.from([Buffer.from(empty+'data: [DONE]\n\n')])),metadata))assert.ok(chunk.length);
+ metadata.upstream(200);metadata.modelFallback({model:'gemini-4-carbon',upstreamStatus:200,code:'empty_answer'});
+ metadata.forwarded({model:'gemini-4-hydrogen',bytes:200,stream:true});
+ await observed([Buffer.from(event({choices:[{index:0,delta:{content:'好'},finish_reason:'stop'}],usage:{prompt_tokens:113439,completion_tokens:5,total_tokens:113444}})+'data: [DONE]\n\n')],metadata);
+ const [record]=records;
+ assert.deepEqual(record.model_fallbacks,[{model:'gemini-4-carbon',upstream_status:200,code:'empty_answer',usage:{prompt_tokens:113439,completion_tokens:0,total_tokens:113439}}]);
+ assert.deepEqual(record.usage,{prompt_tokens:113439,completion_tokens:5,total_tokens:113444});
+});
+
+test('a refused chain model without usage adds no usage to its model_fallbacks entry',()=>{
+ const {metadata,records}=fixture();
+ metadata.upstream(400);metadata.modelFallback({model:'deepseek-v4.1-flash-1017',upstreamStatus:400,code:'content_filter'});metadata.finish(200);
+ assert.deepEqual(records[0].model_fallbacks,[{model:'deepseek-v4.1-flash-1017',upstream_status:400,code:'content_filter'}]);
+ assert.equal(records[0].usage,null);
+});

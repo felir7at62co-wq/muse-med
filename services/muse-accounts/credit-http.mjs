@@ -76,11 +76,15 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
    const scope=credit.scope(viewer);
    const list=scope.all?['company',...store.wallets('d:'),...store.wallets('g:'),...store.wallets('p:')].map(item=>typeof item==='string'?store.wallet(item):item).filter(Boolean)
     :[...scope.wallets,...[...scope.accounts].map(id=>'p:'+id)].map(id=>store.wallet(id)).filter(Boolean);
-   reply(res,200,{mode:credit.mode(),items:list.map(wallet=>({...walletView(wallet),...wallet.id.startsWith('p:')?{name:credit.nameOf(wallet.id.slice(2)),group:credit.groupOf(wallet.id.slice(2))??null,dept:credit.deptOf(wallet.id.slice(2))??null}:{}}))});return;
+   reply(res,200,{mode:credit.mode(),items:list.map(wallet=>({...walletView(wallet),...wallet.id.startsWith('p:')?{name:credit.nameOf(wallet.id.slice(2)),group:credit.groupOf(wallet.id.slice(2))??null,dept:credit.deptOf(wallet.id.slice(2))??null}:wallet.id.startsWith('d:')?{name:credit.deptName(wallet.id.slice(2))}:{}}))});return;
   }
   if(path==='/api/muse/credit/transfers'&&req.method==='GET'){
    const wallet=params.get('wallet')??'p:'+viewer;if(!mayReadWallet(viewer,wallet))throw fail('forbidden',403);
    reply(res,200,{wallet,items:store.transfers({wallet,limit:Number(params.get('limit')??50)||50}).map(item=>({...item,fen:item.micros/FEN,micros:undefined,actor_name:item.actor==='system'?'系统':credit.nameOf(item.actor)}))});return;
+  }
+  if(path==='/api/muse/credit/corrections'&&req.method==='GET'){
+   const [account]=people(viewer,params.get('who')??'me')??[viewer];
+   reply(res,200,{account,items:store.corrections({account,limit:Number(params.get('limit')??50)||50}).map(item=>({...item,fen:item.micros/FEN,micros:undefined}))});return;
   }
   if(path==='/api/muse/credit/notices'&&req.method==='GET'){
    const scope=credit.scope(viewer);

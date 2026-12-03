@@ -261,6 +261,8 @@
         connectors: true
         # Paid image, video, upscale and subtitle-erase generation through the account gateway, charged per person.
         generationTools: true
+        # Our own video through the gateway beside the 剧变 connector; the gateway's model list says which video models are open.
+        videoGeneration: true
         # The 剧变 token the connector stores as a named reference is masked in tool results like the sign-in token.
         maskCredentialRefs: [JUBIANAI_ADMIN_TOKEN, JUBIANAI_TOKEN]
         mediaNodePath: !!js process.execPath
@@ -383,6 +385,8 @@
           load_workspace_dependencies: [Word, docx, Office, 文档处理, 工作间依赖]
           muse_skill_evolution: [技能进化, 技能学习, 经验复盘, 技能提案, 技能版本, 撤回技能]
           image_generate: [生图, 出图, 批量生图, 资产图, 海报, 角色图, 场景图, 道具图, 参考图]
+          video_generate: [Muse 出视频, Muse 出片, 镜头重做, 视频项目出片]
+          video_project: [视频项目, 视频工作台, 镜头记录]
           video_upscale: [画质提升, 超分, 高清, 转高清, 放大视频]
           subtitle_erase: [字幕擦除, 去字幕, 擦字幕]
           generation_job: [生成进度, 生成记录, 任务状态, 我生成的, 出图结果]
@@ -393,9 +397,9 @@
             description: 出视频用剧变：镜头视频、按集出片都在这里提交，用用户自己的剧变账号。用户点名剧变、或项目本来就在剧变上时，也在这里查项目与素材、出图、去字幕和超分。工具报未连接时，请用户到 设置 → 连接器 里连接剧变。
             tools: ['jubian_*']
           - id: generation
-            title: 生图与视频处理
-            description: 生图、画质提升（转高清）、字幕擦除，按人记账；查看生成任务和结果。这里不出视频，出视频用剧变。
-            tools: [image_generate, video_upscale, subtitle_erase, generation_job, image_contact_sheet]
+            title: 图片与视频生成
+            description: 生图、按镜头出视频、转高清和擦字幕，按人记账。查看视频项目、出片批次与结果。
+            tools: [image_generate, video_project, video_settings, video_generate, video_batch, video_upscale, subtitle_erase, generation_job, image_contact_sheet]
           - id: interaction
             title: 对话交互与反馈
             description: 展示交互卡片、收集选择与表单，提交和查询产品反馈，下载有权查看的意见附件。

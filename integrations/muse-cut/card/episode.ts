@@ -8,9 +8,9 @@
  *
  * @module
  */
-import { segmentsOf } from './segments.ts'
+import { MIN_SEGMENT_MS, segmentsOf } from './segments.ts'
 import type { Segment, Shot } from './segments.ts'
-import { DEFAULT_WATERMARK, episodeFromMs, waitingPackage } from './cut.ts'
+import { DEFAULT_WATERMARK, episodeFromMs, segmentOfClip, waitingPackage } from './cut.ts'
 import type { ItemLike, OnScreenText, VersionPlacement } from './cut.ts'
 import { isEffectKind } from './effects.ts'
 import { isTransitionKind } from './transitions.ts'
@@ -68,6 +68,11 @@ export interface PackageData {
   readonly video?: string
   /** The length of the video, when the host measured it. */
   readonly ms?: number
+  /**
+   * The stretch of the video it plays, when the video also covers shots outside it (a video project's clip of which some shots were
+   * made again); the whole video when absent.
+   */
+  readonly part?: { readonly fromMs: number; readonly ms: number }
 }
 
 /** One episode of a request. */
@@ -90,6 +95,10 @@ export interface EpisodeData {
   readonly stale?: boolean
   /** Regenerated segments by segment id. */
   readonly versions?: Readonly<Record<string, SegmentVersion>>
+  /** Each shot is its own segment: the episode comes from a video project, where a run of adjacent shots is regenerated together. */
+  readonly byShot?: boolean
+  /** The video project and episode the shots belong to, carried into a regeneration quote. */
+  readonly place?: { readonly project_id: string; readonly episode_id: string }
   /** Segments that are being regenerated, by segment id. */
   readonly busy?: readonly string[]
   /** The subtitle lines, on the clock of the finished episode. */
@@ -118,7 +127,16 @@ export interface PlayedSegment {
  * @returns The segments, or none when the episode has no shots.
  */
 export function segmentsOfEpisode(episode: EpisodeData): Segment[] {
-  return episode.state === 'plan' ? planSegments(episode.packages ?? []).map(entry => entry.segment) : segmentsOf(episode.shots ?? [])
+  return episode.state === 'plan' ? planSegments(episode.packages ?? [], shortestOf(episode)).map(entry => entry.segment) : segmentsOf(episode.shots ?? [], shortestOf(episode))
+}
+
+/**
+ * The shortest segment of an episode: every shot on its own for a video project's episode, else {@link MIN_SEGMENT_MS}.
+ * @param episode - The episode.
+ * @returns Milliseconds.
+ */
+export function shortestOf(episode: Pick<EpisodeData, 'byShot'>): number {
+  return episode.byShot === true ? 0 : MIN_SEGMENT_MS
 }
 
 /** A segment of a planned episode, with the package it lies in and where that package starts on the planned clock. */
@@ -134,11 +152,11 @@ export interface PlannedSegment {
  * @param packages - The packages in order.
  * @returns The segments on the planned clock of the episode.
  */
-export function planSegments(packages: readonly PackageData[]): PlannedSegment[] {
+export function planSegments(packages: readonly PackageData[], minMs: number = MIN_SEGMENT_MS): PlannedSegment[] {
   let at = 0
   return packages.flatMap((item) => {
     const from = at
-    const segments = segmentsOf(item.shots).map(segment => ({ segment: { ...segment, fromMs: from + segment.fromMs }, package: item.package, packageFromMs: from }))
+    const segments = segmentsOf(item.shots, minMs).map(segment => ({ segment: { ...segment, fromMs: from + segment.fromMs }, package: item.package, packageFromMs: from }))
     at += item.shots.reduce((sum, shot) => sum + shot.ms, 0)
     return segments
   })
@@ -152,6 +170,19 @@ export function planSegments(packages: readonly PackageData[]): PlannedSegment[]
  * @param fps - Frames per second of the timeline.
  * @returns One placement for each placeholder whose package is ready.
  */
+/**
+ * How a made package's planned clock maps onto its video.
+ * @param made - The package.
+ * @param fps - Frames per second of the timeline.
+ * @returns Video milliseconds per planned millisecond, the frames of the whole video, and the frame its stretch starts at.
+ */
+function stretchOf(made: PackageData, fps: number): { scale: number; sourceFrames: number; offset: number } {
+  const planned = Math.max(1, made.shots.reduce((sum, shot) => sum + shot.ms, 0))
+  const sourceFrames = Math.max(1, Math.floor((made.ms ?? planned) * fps / 1000))
+  const offset = Math.min(Math.round((made.part?.fromMs ?? 0) * fps / 1000), sourceFrames - 1)
+  return { scale: (made.part?.ms ?? made.ms ?? planned) / planned, sourceFrames, offset }
+}
+
 export function packagePlacements(items: readonly ItemLike[], packages: readonly PackageData[], fps: number): VersionPlacement[] {
   let at = 0
   const starts = new Map(packages.map((item) => { const from = at; at += item.shots.reduce((sum, shot) => sum + shot.ms, 0); return [item.package, from] }))
@@ -159,11 +190,9 @@ export function packagePlacements(items: readonly ItemLike[], packages: readonly
     const number = waitingPackage(item)
     const made = packages.find(entry => entry.package === number)
     if (number === undefined || made?.status !== 'ready' || made.video === undefined) return []
-    const planned = Math.max(1, made.shots.reduce((sum, shot) => sum + shot.ms, 0))
-    const scale = (made.ms ?? planned) / planned
-    const sourceFrames = Math.max(1, Math.floor((made.ms ?? planned) * fps / 1000))
+    const { scale, sourceFrames, offset } = stretchOf(made, fps)
     const from = starts.get(number) ?? 0
-    const wanted = Math.max(0, Math.round((episodeFromMs(item, fps) - from) * scale * fps / 1000))
+    const wanted = offset + Math.max(0, Math.round((episodeFromMs(item, fps) - from) * scale * fps / 1000))
     const durationInFrames = Math.max(1, Math.min(Math.round(item.durationInFrames * scale), sourceFrames))
     return [{ id: item.id, src: made.video, sourceFrames, epBaseMs: from, srcInFrame: Math.min(wanted, sourceFrames - durationInFrames), durationInFrames }]
   })
@@ -273,6 +302,63 @@ export function filledDoc<D extends PlanDoc>(doc: D, packages: readonly PackageD
   return { ...doc, assets: [...doc.assets, ...assets], timelines: doc.timelines.map(item => (item === timeline ? magnetize(timeline, { ...timeline, items }) : item)) }
 }
 
+/**
+ * The package each segment of a planned episode lies in now. A video project's episode groups its shots by the clip that covers
+ * them, so a shot can move to another package while the card is open; the number its placeholder was made with can be stale.
+ * @param packages - The packages in order.
+ * @returns Segment id to package number.
+ */
+export function packagesBySegment(packages: readonly PackageData[]): ReadonlyMap<string, number> {
+  return new Map(planSegments(packages, 0).map(entry => [entry.segment.id, entry.package]))
+}
+
+/**
+ * The editor's document of a video project's episode once every shot plays the clip that covers it now: a placeholder whose clip
+ * arrived and a shot whose clip was made again both take the new file, the shot's stretch of it and its length (a shot the person
+ * split shares that length in the same proportions), the magnetic main track closes up, and the new videos join the media pool.
+ * @param doc - The editor's document.
+ * @param packages - All the packages, with their status and video.
+ * @returns The new document, or `undefined` when every shot already plays its clip.
+ */
+export function refilledDoc<D extends PlanDoc>(doc: D, packages: readonly PackageData[]): D | undefined {
+  const timeline = doc.timelines.find(item => item.id === doc.activeTimelineId)
+  if (timeline === undefined) return undefined
+  const plan = new Map(planSegments(packages, 0).map(entry => [entry.segment.id, entry]))
+  const stale = new Map<string, ItemLike[]>()
+  for (const item of timeline.items.filter(entry => entry.track === 'V1' && entry.kind === 'video').toSorted((a, b) => a.startFrame - b.startFrame)) {
+    const segment = segmentOfClip(item), entry = plan.get(segment)
+    const made = packages.find(pkg => pkg.package === entry?.package)
+    if (made?.status !== 'ready' || made.video === undefined || item.src === made.video) continue
+    stale.set(segment, [...stale.get(segment) ?? [], item])
+  }
+  const places = new Map<string, { src: string; srcInFrame: number; durationInFrames: number; epBaseMs: number; sourceFrames: number; name: string }>()
+  for (const [segment, items] of stale) {
+    const entry = plan.get(segment), made = packages.find(pkg => pkg.package === entry?.package)
+    if (entry === undefined || made?.video === undefined) continue
+    const { scale, sourceFrames, offset } = stretchOf(made, FPS)
+    const total = Math.max(1, Math.round(entry.segment.ms * scale * FPS / 1000))
+    const had = Math.max(1, items.reduce((sum, item) => sum + item.durationInFrames, 0))
+    let at = Math.min(offset + Math.round((entry.segment.fromMs - entry.packageFromMs) * scale * FPS / 1000), sourceFrames - 1)
+    for (const item of items) {
+      const durationInFrames = Math.max(1, Math.min(Math.round(item.durationInFrames / had * total), sourceFrames - at))
+      places.set(item.id, { src: made.video, srcInFrame: at, durationInFrames, epBaseMs: entry.packageFromMs, sourceFrames, name: made.name })
+      at = Math.min(at + durationInFrames, sourceFrames - 1)
+    }
+  }
+  if (places.size === 0) return undefined
+  const items = timeline.items.map((item) => {
+    const place = places.get(item.id)
+    if (place === undefined) return item
+    const { museWaiting: _waiting, ...props } = item.props ?? {}
+    return { ...item, src: place.src, sourceAssetId: `asset:${place.src}`, srcInFrame: place.srcInFrame, durationInFrames: place.durationInFrames, props: { ...props, epBaseMs: place.epBaseMs } }
+  })
+  const known = new Set(doc.assets.map(asset => asset.id))
+  const assets = [...new Map([...places.values()].filter(place => !known.has(`asset:${place.src}`)).map(place => [place.src, {
+    id: `asset:${place.src}`, name: place.name, kind: 'video', src: place.src, durationInFrames: place.sourceFrames,
+  }])).values()]
+  return { ...doc, assets: [...doc.assets, ...assets], timelines: doc.timelines.map(item => (item === timeline ? magnetize(timeline, { ...timeline, items }) : item)) }
+}
+
 /** A placeholder clip of a planned segment: no file, its package in `museWaiting`, its start on the planned clock in `epBaseMs`. */
 function placeholder(id: string, segment: string, index: number, number: number, fromMs: number, ms: number, startFrame: number): ProjectItem {
   return {
@@ -302,7 +388,7 @@ function assetsOf(items: readonly ProjectItem[], packages: readonly PackageData[
 function docOfPlan(episode: EpisodeData, cues: readonly CueLike[]): ProjectDocument {
   const packages = episode.packages ?? []
   let start = 0
-  const items = filled(planSegments(packages).map(({ segment, package: number }, index) => {
+  const items = filled(planSegments(packages, shortestOf(episode)).map(({ segment, package: number }, index) => {
     const item = placeholder(segment.id, segment.id, index, number, segment.fromMs, segment.ms, start)
     start += item.durationInFrames
     return item
@@ -320,7 +406,7 @@ function docFromCut(episode: EpisodeData, saved: SavedCut, cues: readonly CueLik
     durationInFrames: frames(saved.segments.filter(segment => segment.src === src).reduce((end, segment) => Math.max(end, segment.srcOutMs), 0)),
   }))
   let start = 0
-  const plan = planSegments(episode.packages ?? [])
+  const plan = planSegments(episode.packages ?? [], shortestOf(episode))
   const items: ProjectItem[] = saved.segments.map((segment, index) => {
     const durationInFrames = frames(segment.ms)
     if (segment.waiting === true) {

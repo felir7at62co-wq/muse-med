@@ -52,7 +52,7 @@ const savedSettings = z.object({ model: z.string().min(1), resolution: z.string(
 
 const NOT_A_BOT = 'This conversation is not a Bot\'s own chat, so no video defaults can be saved here. Pass model, resolution, ratio and audio on each video_generate call and give every shot its duration_sec.'
 const STARTED = 'The batch runs in the background; nothing more is asked unless it stops. When it ends or stops, a notice with its cost and next steps is added to this conversation; the notice does not start a turn, so it is read with the next message here. To follow the batch before that, read video_batch get (with episode for each shot\'s job_id and result refs), or tell the person to come back and ask. generation_job save with a shot\'s job_id saves its clip.'
-const UNGUARDED = 'This batch has no price estimate, so spending never stops it: only a failed or uncertain shot, or a stop, does. Tell the person.'
+const UNGUARDED = 'This batch is unpriced (未定价), so spending never stops it: only a failed or uncertain shot, or a stop, does. Tell the person.'
 /** What is left after the person did not confirm a start or resume. */
 const NOT_CONFIRMED = {
   fresh: 'Nothing was submitted or charged, and no batch was kept. Call again with the same arguments once the person agrees.',
@@ -129,14 +129,14 @@ const minutes = (seconds: number): string => {
   const whole = Math.round(seconds)
   return whole < 60 ? `${whole} 秒` : `${Math.floor(whole / 60)} 分 ${whole % 60} 秒`
 }
-const money = (fen: number | null): string => fen === null ? '价格未知' : `约 ¥${(fen / 100).toFixed(2)}`
+const money = (fen: number | null): string => fen === null ? '未定价' : `¥${(fen / 100).toFixed(2)}`
 const paramsLine = (params: MuseVideoBatchParams): string => [params.model, params.resolution, params.ratio,
   params.audio === null ? null : params.audio ? '带声音' : '不带声音'].filter(part => part !== null).join(' · ')
 
 /** What failed shots submitted again cost before and will cost now. */
 const retriedCost = (pending: MuseVideoBatchDraft['pending']): string => pending.retried_earlier_fen === 0
-  ? `这次重出${money(pending.retried_fen)}`
-  : `上次已扣 ¥${(pending.retried_earlier_fen / 100).toFixed(2)}，这次重出再扣${money(pending.retried_fen)}`
+  ? `这次重出 ${money(pending.retried_fen)}`
+  : `上次已扣 ¥${(pending.retried_earlier_fen / 100).toFixed(2)}，这次重出再扣 ${money(pending.retried_fen)}`
 
 /** The money card's text for starting or resuming a batch, in at most 40 lines. */
 function confirmation(draft: MuseVideoBatchDraft, resume: boolean): string {
@@ -151,10 +151,10 @@ function confirmation(draft: MuseVideoBatchDraft, resume: boolean): string {
     `${range}（${labels.length} 集）· 镜头 ${pending.shots} 个 · 总时长 ${minutes(pending.seconds)}`,
     ...(resume ? [draft.changes.length === 0 ? '改动 参数不变' : `改动 ${draft.changes.join('；')}`] : []),
     `参数 ${paramsLine(view.params)}`,
-    pending.estimate_fen === null ? '预计 价格未知，所以这一批没有超支保护线：只在镜头出错或叫停时停'
-      : `预计 ${money(pending.estimate_fen)}（网关估价）`,
+    pending.estimate_fen === null ? '未定价：这一批没有超支保护线，只在镜头出错或叫停时停'
+      : `报价 ${money(pending.estimate_fen)}`,
     ...(pending.read_back === 0 ? [] : [`另有 ${pending.read_back} 镜上次结果不确定：按原编号原样再发一次去查回，已经收下的不会重复扣费；`
-      + `如果当时没送到，这次就会出片，${money(pending.read_back_fen)}，不在上面的预计里`]),
+      + `如果当时没送到，这次就会出片，${money(pending.read_back_fen)}，不在上面的报价里`]),
     ...pending.episodes.slice(0, 30).map(episode =>
       `${episodeName(episode.episode)} ${episode.shots} 镜 ${minutes(episode.seconds)} ${money(episode.estimate_fen)}`),
     ...(pending.episodes.length > 30 ? [`…（还有 ${pending.episodes.length - 30} 集）`] : []),

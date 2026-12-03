@@ -118,6 +118,17 @@ it.each([401, 403, 429, 502, 503, 504, 302])('contains rejected HTTP %s diagnost
   expect(fetcher).toHaveBeenCalledOnce()
 })
 
+it('reports the money ledger\'s refusal in its own words and anything else at 402 in fixed words, without retrying', async () => {
+  const { provider, fetcher } = await fixture()
+  const sentence = '你的额度用完了，先停一下；找组长 王五 加，加完就能接着用'
+  fetcher.mockResolvedValueOnce(Response.json({ error: sentence, error_code: 'quota_exhausted', quota_kind: 'used_up', left_fen: 0 }, { status: 402 }))
+  await expect(provider.search({ query: 'q' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_ERROR', message: sentence })
+  fetcher.mockResolvedValueOnce(new Response('supplier-key=never-expose-this', { status: 402 }))
+  const fixed = await provider.search({ query: 'q' }).catch((caught: unknown) => caught)
+  expect(fixed).toMatchObject({ message: '你的额度不够了，这次没有搜索；请找组长或管理员加额度后再试' })
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
 it.each([null, 'not JSON', JSON.stringify({ results: [{ url: 'javascript:alert(1)' }] }),
   JSON.stringify({ results: [{ url: 'not a URL' }] }),
   JSON.stringify({ results: [{ url: 'https://username:secret@example.com' }] }),

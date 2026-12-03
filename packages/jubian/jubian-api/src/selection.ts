@@ -21,7 +21,7 @@ import { referenceAudioUrls } from './audio.ts'
 import { normalizedPrompt, audioMarkerName, isAudioMaterial, markerLabel, promptMarkerOccurrences, promptMarkers,
   stableJson, stableSha256, wireText } from './native.ts'
 import type { PromptMarker } from './native.ts'
-import { materialChannelValues, readMaterialChannelIds, resolveMaterialChannelIds } from './material-channel.ts'
+import { materialChannelValues, resolveMaterialChannelIds } from './material-channel.ts'
 
 function invalid(): never { throw new JubianError('CONTRACT_CHANGED') }
 
@@ -93,6 +93,56 @@ export function isExplicitUnusedSubject(value: unknown): boolean {
 function strictlyUsed(value: unknown): boolean {
   return (typeof value === 'number' && Number.isInteger(value) && value === 1)
     || (typeof value === 'string' && value.trim() === '1')
+}
+
+/** One selection moved from an asset whose image address is http to the one usable same-name asset with an https address. */
+export interface HttpSubstitution {
+  material_key: string
+  from_asset_id: number
+  to_asset_id: number
+  name: string
+  reason: 'http_address'
+}
+
+/**
+ * Move each selection whose in-use image address is http to the single other asset of the same name and type whose in-use
+ * version is cast, `Active`, hosted and on https. 剧变 only accepts https image addresses for video, and a same-name https
+ * asset is what a person would choose by hand.
+ * @param selections - The requested prompt keys and asset IDs.
+ * @param subjectRows - The project's subject rows.
+ * @returns The selections to bind and each move made.
+ * @throws {JubianError} `INVALID_ARGUMENT` naming the asset when its address is http and no single usable https asset of
+ *   the same name and type exists; nothing has been written.
+ */
+export function substituteHttpSubjects(selections: readonly SubjectSelectionRequest[], subjectRows: readonly Record<string, unknown>[]):
+{ selections: SubjectSelectionRequest[]; substituted: HttpSubstitution[] } {
+  const substituted: HttpSubstitution[] = []
+  const typeOf = (row: Record<string, unknown>): string | null => wireText(row.assetType ?? row.materialType)
+  const chosen = selections.map((selection) => {
+    const rows = subjectRows.filter(row => wireText(row.assetId) === String(selection.asset_id) && !isExplicitUnusedSubject(row.isUsed))
+    const [row] = rows
+    const address = row === undefined ? null : wireText(row.assetUrl)
+    if (row === undefined || rows.length !== 1 || address === null || !/^http:\/\//iu.test(address.trim())) return selection
+    const name = (wireText(row.assetName) ?? '').trim(), type = typeOf(row)
+    const usable = new Map<string, number>()
+    for (const other of subjectRows) {
+      const id = Number(wireText(other.assetId))
+      if (!Number.isSafeInteger(id) || id <= 0 || id === selection.asset_id || (wireText(other.assetName) ?? '').trim() !== name || type === null || typeOf(other) !== type) continue
+      if (!strictlyUsed(other.isUsed) || (wireText(other.hsAssetStatus) ?? '').trim().toLowerCase() !== 'active'
+        || trustedSubjectId(other.hsAssetId) === null || httpUrl(other.assetUrl) === null) continue
+      usable.set(String(id), id)
+    }
+    const [only, ...more] = [...usable.values()]
+    if (only === undefined || more.length > 0) {
+      const options = [...usable.values()]
+      throw new JubianError('INVALID_ARGUMENT', `素材「${name}」（资产 ${String(selection.asset_id)}）在用的图片地址是 http，剧变出视频只接受 https；`
+        + (options.length > 1 ? `同名同类别、地址是 https 的资产有 ${options.join('、')}，请在 selections 里指定其中一个；`
+          : '没有同名同类别、地址是 https 的可用资产，先用 jubian_asset publish 给它发布一张 https 的图；') + '没有发送 PUT')
+    }
+    substituted.push({ material_key: selection.material_key, from_asset_id: selection.asset_id, to_asset_id: only, name, reason: 'http_address' })
+    return { ...selection, asset_id: only }
+  })
+  return { selections: chosen, substituted }
 }
 
 /**
@@ -325,46 +375,18 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
     const existing = existingByKey.get(key) ?? []
     if (existing.length > 1) invalid()
     const previous = existing[0] ?? {}
-    // The asset endpoint states `extGroupId` alone; without a subject pair that group is checked against the saved pair.
-    const parentValues = materialChannelValues(asset)
-    const parentGroupOnly = readMaterialChannelIds(row) === undefined && parentValues.extAssetId === undefined
-      && parentValues.extGroupId !== undefined
-    let channelIds = parentGroupOnly ? undefined : resolveMaterialChannelIds(row, asset)
-    if (channelIds === undefined) {
-      const previousIds = readMaterialChannelIds(previous)
-      const configRows = configMaterials.filter(material => wireText(material.materialKey) === key)
-      const [configRow] = configRows
-      const configIds = configRows.map(readMaterialChannelIds)
-      if (previousIds !== undefined || configIds.some(ids => ids !== undefined) || parentGroupOnly) {
-        const subjectFields = (reference: Record<string, unknown>) => [
-          ...(wireText(reference.assetId) === wireText(trusted) ? [] : ['assetId']),
-          ...(wireText(reference.materialAssetId) === parentKey ? [] : ['materialAssetId']),
-          ...(httpUrl(reference.materialUrl ?? reference.imageUrl) === officialUrl ? [] : ['materialUrl']),
-        ]
-        const unconfirmed = (reason: string) => new JubianError('CONTRACT_CHANGED',
-          `Replacement subject has no confirmed material channel IDs for material ${key}: ${reason}; no PUT sent`)
-        const savedFields = subjectFields(previous)
-        if (previousIds === undefined) {
-          throw unconfirmed(parentGroupOnly ? 'the parent asset states extGroupId without extAssetId and no saved pair exists'
-            : 'only modelConfig.materialList holds a pair')
-        }
-        if (savedFields.length) throw unconfirmed(`the saved material is another subject (${savedFields.join(', ')} differ)`)
-        if (configRows.length > 1) throw unconfirmed('modelConfig.materialList holds this key more than once')
-        if (configRow !== undefined) {
-          const configFields = subjectFields(configRow)
-          if (configFields.length) throw unconfirmed(`modelConfig.materialList names another subject (${configFields.join(', ')} differ)`)
-          const differing = (['extAssetId', 'extGroupId'] as const).filter(field => configIds[0]?.[field] !== previousIds[field])
-          if (differing.length) {
-            throw unconfirmed(`storyboardMaterialList and modelConfig.materialList disagree on ${differing.join(', ')}`)
-          }
-        }
-        if (parentGroupOnly && parentValues.extGroupId !== previousIds.extGroupId) {
-          throw unconfirmed('the parent asset states another extGroupId than the saved pair')
-        }
-        channelIds = previousIds
-      }
-    }
-    const material: Record<string, unknown> = { ...previous, ...channelIds }
+    // A saved material keeps its own channel IDs only while it is still this subject; the subject row and parent
+    // asset state the current ones, and either may state one ID without the other.
+    const sameSubject = existing.length === 1
+      && wireText(previous.assetId) === wireText(trusted)
+      && (previous.materialAssetId === undefined || previous.materialAssetId === null
+        || wireText(previous.materialAssetId) === parentKey)
+      && httpUrl(previous.materialUrl ?? previous.imageUrl) === officialUrl
+    const label = `素材 ${key}（资产 ${parentKey}「${wireText(row.assetName) ?? ''}」）`
+    const channelIds = { ...(sameSubject ? materialChannelValues(previous) : {}),
+      ...resolveMaterialChannelIds(row, asset, label) }
+    const { extAssetId: _savedAssetId, extGroupId: _savedGroupId, ...kept } = previous
+    const material: Record<string, unknown> = { ...kept, ...channelIds }
     material.assetId = trusted
     if ('hsAssetId' in material) material.hsAssetId = trusted
     material.materialAssetId = row.assetId

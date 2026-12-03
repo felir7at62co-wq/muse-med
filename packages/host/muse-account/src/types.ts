@@ -547,6 +547,11 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-gen/unavailable': { readonly reason?: string }
     'muse-gen/upload-failed': { readonly reason?: string }
     'muse-gen/file-too-large': { readonly reason?: string }
+    'muse-credit/sign-in-required': {}
+    'muse-credit/not-configured': {}
+    'muse-credit/rate-limited': {}
+    'muse-credit/invalid-response': {}
+    'muse-credit/unavailable': {}
     'muse-connector/sign-in-required': {}
     'muse-connector/not-connected': {}
     'muse-connector/expired': {}
@@ -957,4 +962,88 @@ export interface MuseConnectorStates {
     /** The gateway's short Chinese reason for `failed`. */
     readonly reason?: string
   }>
+}
+
+/** The signed-in person's money in fen, from the account gateway's money ledger (`GET /api/muse/credit/me`). */
+export interface MuseCreditMe {
+  /** `off` keeps no ledger, `record` charges without refusing, `enforce` also refuses paid calls when nothing is left. */
+  readonly mode: 'off' | 'record' | 'enforce'
+  /** Everything the person has received. */
+  readonly total_fen: number
+  /** Spent, plus what calls still running hold. */
+  readonly used_fen: number
+  readonly left_fen: number
+  /** The group lead who adds money, when the person has a lead other than themself. */
+  readonly lead_name: string | null
+  readonly admin: boolean
+  /** The person's group wallet (`g:<lead>`), when they have a group. */
+  readonly group: string | null
+  /** The person's department wallet (`d:<department>`), when known. */
+  readonly dept: string | null
+  readonly dept_name: string | null
+  /** Spending by kind of call: `chat`, `image`, `video`, `upscale`, `erase`, `asr` or `search`. */
+  readonly by_kind: readonly { readonly kind: string; readonly calls: number; readonly fen: number }[]
+  /** Spent in the last 7 days. */
+  readonly week_fen: number
+  /** Days the rest lasts at the last 7 days' pace; null without spending. */
+  readonly days_left: number | null
+}
+
+/** Spending totals within the viewer's reach (`GET /api/muse/credit/summary`); `from` and `to` are ms. */
+export interface MuseCreditSummary {
+  readonly by: 'kind' | 'model' | 'bot' | 'day' | 'account'
+  readonly from: number
+  readonly to: number
+  readonly rows: readonly {
+    readonly key: string | number | null
+    /** The person's name, for rows by account. */
+    readonly name?: string | undefined
+    readonly calls: number
+    readonly fen: number
+    readonly held_fen?: number | undefined
+    /** Whether part of the row is an estimate rather than measured usage. */
+    readonly estimated?: boolean | number | undefined
+  }[]
+}
+
+/** One wallet after a transfer; `left_fen` is null for a wallet without a limit. */
+export interface MuseCreditWallet {
+  readonly id: string
+  readonly received_fen: number
+  readonly given_fen: number
+  readonly spent_fen: number
+  readonly held_fen: number
+  readonly left_fen: number | null
+}
+
+/** The wallets within the viewer's reach (`GET /api/muse/credit/wallets`); people's wallets carry the person's name. */
+export interface MuseCreditWallets {
+  readonly mode: MuseCreditMe['mode']
+  readonly items: readonly (MuseCreditWallet & { readonly name?: string | undefined })[]
+}
+
+/** What one transfer booked; `repeated` when its request id had already booked it. */
+export interface MuseCreditTransferResult {
+  readonly repeated: boolean
+  readonly legs: readonly { readonly from: string; readonly to: string; readonly fen: number }[]
+  readonly from?: MuseCreditWallet | undefined
+  readonly to?: MuseCreditWallet | undefined
+}
+
+/** The newest transfers into or out of one wallet, newest first. */
+export interface MuseCreditTransfers {
+  readonly wallet: string
+  readonly items: readonly {
+    /** `tx:<actor>:<request id>`; a transfer made through Muse ends with the request id it was sent with. */
+    readonly request_key: string
+    readonly from: string
+    readonly to: string
+    readonly fen: number
+    /** Who moved it, by name, or 系统. */
+    readonly actor: string | null
+    /** `console`, `muse`, or the gateway's own bookings. */
+    readonly via: string
+    readonly reason: string | null
+    readonly at: number
+  }[]
 }

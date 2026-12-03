@@ -13,7 +13,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {mkdir,lstat,open} from 'node:fs/promises';
 import {dirname,isAbsolute} from 'node:path';
 
-const SCHEMA_VERSION=1;
+const SCHEMA_VERSION=2;
 /** Micro-yuan in one 元. */
 export const MICROS_PER_YUAN=1_000_000;
 /** Charge kinds. */
@@ -72,9 +72,15 @@ export function createCreditStore(db,{now=Date.now}={}){
    CREATE INDEX charges_account_time ON charges(account,created_at);CREATE INDEX charges_updated ON charges(updated_at);CREATE INDEX charges_state ON charges(state);
    CREATE TABLE notices(id INTEGER PRIMARY KEY,account TEXT NOT NULL,step INTEGER NOT NULL,received INTEGER NOT NULL,at INTEGER NOT NULL,state TEXT NOT NULL,UNIQUE(account,step,received));
    CREATE TABLE daily(account TEXT NOT NULL,day TEXT NOT NULL,kind TEXT NOT NULL,micros INTEGER NOT NULL DEFAULT 0,calls INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account,day,kind));
+   CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+   CREATE TABLE corrections(seq INTEGER PRIMARY KEY AUTOINCREMENT,correction_id TEXT NOT NULL,charge_key TEXT NOT NULL,account TEXT NOT NULL,micros INTEGER NOT NULL,reason TEXT NOT NULL,created_at INTEGER NOT NULL,UNIQUE(correction_id,charge_key));CREATE INDEX corrections_account ON corrections(account,seq);
    PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);
+ }else if(version===1){
+  db.exec(`BEGIN IMMEDIATE;CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE corrections(seq INTEGER PRIMARY KEY AUTOINCREMENT,correction_id TEXT NOT NULL,charge_key TEXT NOT NULL,account TEXT NOT NULL,micros INTEGER NOT NULL,reason TEXT NOT NULL,created_at INTEGER NOT NULL,UNIQUE(correction_id,charge_key));CREATE INDEX corrections_account ON corrections(account,seq);PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);
  }
  db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
+ // Charges written before every charge carried a basis: a hold says `hold`, a release `released`, anything else `unrecorded`.
+ db.exec("UPDATE charges SET basis=CASE state WHEN 'held' THEN 'hold' WHEN 'released' THEN 'released' ELSE 'unrecorded' END WHERE basis IS NULL");
  const getWallet=db.prepare('SELECT * FROM wallets WHERE id=?');
  const getCharge=db.prepare('SELECT * FROM charges WHERE key=?');
  const ensure=id=>{if(!WALLET.test(id))throw new CreditError('invalid_wallet');db.prepare('INSERT OR IGNORE INTO wallets(id,kind,updated_at) VALUES(?,?,?)').run(id,kindOf(id),now());};
@@ -119,7 +125,7 @@ export function createCreditStore(db,{now=Date.now}={}){
      const refusal=current.received===0?'unallocated':current.available<=0?'used_up':need==='full'&&amount>current.available?'not_enough':undefined;
      if(refusal)return {ok:false,refusal,available:current.available,received:current.received};
     }
-    const time=now(),values=cleanLabels(labels);
+    const time=now(),values=cleanLabels({basis:'hold',...labels});
     db.prepare(`INSERT INTO charges(key,account,kind,state,held,micros,units_json,${LABELS.join(',')},created_at,updated_at) VALUES(?,?,?,'held',?,NULL,?,${LABELS.map(()=>'?').join(',')},?,?)`)
      .run(key,account,kind,amount,JSON.stringify(units),...LABELS.map(name=>values[name]),time,time);
     move(id,'held',amount);
@@ -176,9 +182,15 @@ export function createCreditStore(db,{now=Date.now}={}){
    checkKey(key);
    return atomic(()=>{
     const row=getCharge.get(key);if(!row||row.state!=='held')return false;
-    db.prepare("UPDATE charges SET state='released',held=0,micros=0,settled_at=?,updated_at=? WHERE key=?").run(now(),now(),key);
+    db.prepare("UPDATE charges SET state='released',held=0,micros=0,basis='released',settled_at=?,updated_at=? WHERE key=?").run(now(),now(),key);
     move('p:'+row.account,'held',-Number(row.held));return true;
    });
+  },
+  /** Outstanding generation holds, including the payer and operation for identity checks during recovery.
+   * @returns {Array<{key:string,account:string,kind:string}>} Held generation charges.
+   */
+  generationHolds(){
+   return db.prepare("SELECT key,account,kind FROM charges WHERE state='held' AND key>='gen:' AND key<'gen;'").all();
   },
   /** One charge. @param {string} key Charge key. @returns {object|null} Charge. */
   charge(key){return chargeView(getCharge.get(key));},
@@ -282,6 +294,52 @@ export function createCreditStore(db,{now=Date.now}={}){
    const byKind=db.prepare('SELECT kind,sum(calls) calls,sum(micros) micros FROM daily WHERE account=? AND day>=? AND day<=? GROUP BY kind ORDER BY micros DESC').all(account,from,to).map(row=>({kind:row.kind,calls:Number(row.calls),micros:Number(row.micros)}));
    const byDay=db.prepare('SELECT day,sum(micros) micros FROM daily WHERE account=? AND day>=? AND day<=? GROUP BY day ORDER BY day').all(account,from,to).map(row=>({day:row.day,micros:Number(row.micros)}));
    return {byKind,byDay};
+  },
+  /**
+   * Set each listed person's charges to their department under `rule`, once per rule (kept in `meta`).
+   * @param {{rule:string,departments:Map<string,string|null>}} input Rule name and each account's department wallet id (or null).
+   * @returns {number|null} Charges changed, or null when this rule was applied before.
+   */
+  restamp({rule,departments}){
+   return atomic(()=>{
+    if(db.prepare("SELECT value FROM meta WHERE key='dept_rule'").get()?.value===rule)return null;
+    const update=db.prepare('UPDATE charges SET dept_id=? WHERE account=? AND dept_id IS NOT ?');let changed=0;
+    for(const [account,dept] of departments)changed+=Number(update.run(dept,account,dept).changes);
+    db.prepare("INSERT INTO meta(key,value) VALUES('dept_rule',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(rule);
+    return changed;
+   });
+  },
+  /**
+   * Append one correction to a charge: the charge row stays as written, the correction (negative = refund) moves the
+   * person's spent money and daily total. A correction id applies to a charge once.
+   * @param {{correctionId:string,chargeKey:string,micros:number,reason:string}} input Correction id, charge, signed amount and reason.
+   * @returns {number} Money moved (0 when this correction was already applied to the charge).
+   */
+  correct({correctionId,chargeKey,micros:amount,reason}){
+   checkKey(chargeKey);if(!Number.isSafeInteger(amount)||Math.abs(amount)>MAX_MICROS)throw new CreditError('invalid_amount');
+   if(typeof correctionId!=='string'||!/^[A-Za-z0-9_.:-]{1,80}$/.test(correctionId)||!label(reason))throw new CreditError('invalid_correction');
+   return atomic(()=>{
+    const row=getCharge.get(chargeKey);if(!row)throw new CreditError('unknown_charge',404);
+    const result=db.prepare('INSERT OR IGNORE INTO corrections(correction_id,charge_key,account,micros,reason,created_at) VALUES(?,?,?,?,?,?)').run(correctionId,chargeKey,row.account,amount,reason,now());
+    if(!result.changes)return 0;
+    move('p:'+row.account,'spent',amount);tally(row.account,row.created_at,row.kind,amount,0);
+    return amount;
+   });
+  },
+  /** A person's corrections, newest first. @param {{account:string,limit?:number}} input Account and page size. @returns {object[]} `{seq, correctionId, chargeKey, micros, reason, at}`. */
+  corrections({account,limit=50}){
+   checkAccount(account);
+   return db.prepare('SELECT * FROM corrections WHERE account=? ORDER BY seq DESC LIMIT ?').all(account,Math.min(Math.max(limit,1),200))
+    .map(row=>({seq:Number(row.seq),correctionId:row.correction_id,chargeKey:row.charge_key,micros:Number(row.micros),reason:row.reason,at:Number(row.created_at)}));
+  },
+  /** Estimated chat charges with money and no output tokens written before a time (calls that returned nothing). @param {{before:number}} input Cut-off in ms. @returns {object[]} Charges. */
+  zeroOutputChats({before}){
+   return db.prepare("SELECT * FROM charges WHERE kind='chat' AND state='estimated' AND micros>0 AND COALESCE(json_extract(units_json,'$.output'),0)=0 AND created_at<? LIMIT 100000").all(before).map(chargeView);
+  },
+  /** Read or set one meta value. @param {string} key Key. @param {string} [value] New value. @returns {string|null} Current value. */
+  meta(key,value){
+   if(value!==undefined)db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value);
+   return db.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value??null;
   },
   /** Close the database. @returns {void} */
   close(){db.close();},

@@ -65,6 +65,7 @@ import type { HistoricalVideoSourceEvidence, VideoSourceOptions } from './video-
 import { createImageReferenceResolver, resolveImageReferenceScanOptions, unknownIdentityReference } from './image-continuity.ts'
 import type { ImageReferenceResolution, ImageReferenceScanOptions } from './image-continuity.ts'
 import type { CharacterReferenceQaGenerationPreparation } from './character-reference-qa-bridge.ts'
+import type { CardCheck, CardReads } from './card-reads.ts'
 import { publishAssetMethod, type AssetPublishItem, type AssetPublishMethodOptions } from './asset-publish.ts'
 import { IMAGE_POLICY_RESTART_NOTE, allowedImageCatalogue, filterImageCatalogue, isFixedImagePriceUnit,
   type ImageCatalogueFilter, type ImageRouteIdentity } from './image.ts'
@@ -417,6 +418,8 @@ export interface MethodDeps {
   audioReferenceScan?: AudioReferenceScanOptions
   /** Resolved complete inventory limits for uploaded image registration. */
   assetRegistrationScan?: AssetRegistrationScanOptions
+  /** The calling conversation's card reads; card writes are refused when the card changed since this conversation read it. */
+  cardReads?: { store: CardReads; reader: string }
   /** Publication of uploaded images: review timing, inventory bounds and batch limits; names use the asset-name ceiling. */
   publish?: Omit<AssetPublishMethodOptions, 'checkName' | 'scan'>
   /** Local reference upload: transport, re-encode, clock and `ffmpeg` path. */
@@ -975,6 +978,32 @@ export async function catalogMethod(client: JubianClient, args: MethodArgs,
     }
     default:
       throw new JubianError('CONTRACT_CHANGED')
+  }
+}
+
+async function cardOf(client: JubianClient, storyboardId: number): Promise<Record<string, unknown>> {
+  const data: unknown = (await client.request({ method: 'GET', path: `/aigc/storyboard/${storyboardId}` })).data
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new JubianError('CONTRACT_CHANGED', `剧变没有读回分镜卡 ${storyboardId}`)
+  return data as Record<string, unknown>
+}
+
+/**
+ * The card check of the calling conversation, applied to cards the write path reads anyway.
+ * @param deps - Method dependencies; without `cardReads` there is no check.
+ * @returns A refusal builder for a card read just before a write, and a recorder for the card as it stands after it.
+ */
+function cardCheckOf(deps: MethodDeps): CardCheck | undefined {
+  const reads = deps.cardReads
+  if (reads === undefined) return undefined
+  return {
+    refusal(storyboardId, board) {
+      const conflict = reads.store.changed(reads.reader, storyboardId, board)
+      if (conflict === undefined) return undefined
+      return { status: 'card_changed', applied: false, paid_requests: 0, storyboard_id: storyboardId, ...conflict,
+        next: `这张分镜卡在你上次读取之后被${conflict.changed_by ?? '别人'}${conflict.changed_at === null ? '' : `于 ${conflict.changed_at} `}改过`
+          + `（${conflict.changed_fields.join('、')}），这次没有写入。先用 get 重新读取，确认要保留哪些改动，再决定是否重新绑定或保存。` }
+    },
+    remember(storyboardId, board) { reads.store.remember(reads.reader, storyboardId, board) },
   }
 }
 
@@ -1925,6 +1954,8 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           script_id: expectedScript, actual_script_id: storyboard.script_id,
           next: `该分镜卡属于剧变项目 ${storyboard.script_id}，不是请求的 ${expectedScript}；不要用另一项目的卡修改、删除或准备生成。` }
       }
+      // `readStoryboard` accepted the answer, so it is the card's object.
+      deps.cardReads?.store.remember(deps.cardReads.reader, requestedId, result.data as Record<string, unknown>)
       return { storyboard }
     }
     case 'create': {
@@ -1954,13 +1985,19 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
     }
     case 'save': {
       requireKey(args.idempotency_key)
+      // With a card check the card is read once, checked, and saved from that same read.
+      const check = cardCheckOf(deps), checked = check === undefined ? undefined : await cardOf(client, storyboardId())
+      const refusal = checked === undefined ? undefined : check?.refusal(storyboardId(), checked)
+      if (refusal !== undefined) return refusal
       const result = await writeUnderLedger(client, ledger, args.idempotency_key, 'storyboard_save',
         () => undefined,
         async () => {
-          const current = await client.request({ method: 'GET', path: `/aigc/storyboard/${storyboardId()}` })
+          const current = checked ?? (await client.request({ method: 'GET', path: `/aigc/storyboard/${storyboardId()}` })).data
           return client.request({ method: 'PUT', path: '/aigc/storyboard',
-            body: withGenerationDisabled(current.data) })
+            body: withGenerationDisabled(current) })
         })
+      // A save changes only isGenerate, which the check does not compare.
+      if (checked !== undefined) check?.remember(storyboardId(), checked)
       return { ...result }
     }
     case 'generate': {
@@ -1991,7 +2028,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
     case 'select_assets': {
       requireKey(args.idempotency_key)
       return await selectAssetsMethod(client, ledger, { storyboard_id: args.storyboard_id,
-        selections: args.selections, idempotency_key: args.idempotency_key }, deps.selectionVideoModel)
+        selections: args.selections, idempotency_key: args.idempotency_key }, deps.selectionVideoModel, cardCheckOf(deps))
     }
     case 'prepare_video':
       // Free and read-only on the provider: the only write is the local preview.

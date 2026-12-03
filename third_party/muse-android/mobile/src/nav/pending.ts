@@ -15,6 +15,11 @@ export interface PendingItem {
   roomId?: string
   sessionId?: string
   summary: string
+  /** Muse: since when it waits, for the Inbox's elapsed time. */
+  at?: number
+  /** Muse: a card that spends money; `text` is its cost line. */
+  money?: true
+  text?: string
 }
 
 const GROUPS: PendingGroup[] = ['decide', 'fix', 'suggest']
@@ -43,6 +48,8 @@ function fromInbox(team: TeamState, items: InboxItem[]): PendingItem[] {
       ...(item.sessionId !== undefined ? { sessionId: item.sessionId } : {}),
       // Muse: a card that spends money reads as one, not by the asking tool's name.
       summary: item.money === true ? moneySummary(item.text, item.taskTitle) : inboxSummary(item, t, (id: string) => names.get(id)),
+      ...(typeof item.at === 'number' && item.at > 0 ? { at: item.at } : {}),
+      ...(item.money === true ? { money: true as const, ...(item.text ? { text: item.text } : {}) } : {}),
     }))
 }
 
@@ -71,6 +78,8 @@ function fromTeam(team: TeamState): PendingItem[] {
       sessionId: approval.sessionId,
       ...(approval.roomId !== undefined ? { roomId: approval.roomId } : {}),
       summary: approval.money === true ? moneySummary(approval.reason, approval.taskTitle) : [approval.taskTitle, approval.tool, approval.reason].filter(Boolean).join(' · '),
+      ...(typeof approval.at === 'number' && approval.at > 0 ? { at: approval.at } : {}),
+      ...(approval.money === true ? { money: true as const, ...(approval.reason ? { text: approval.reason } : {}) } : {}),
     })
   }
   for (const [botId, list] of Object.entries(team.secretRequests ?? {})) {

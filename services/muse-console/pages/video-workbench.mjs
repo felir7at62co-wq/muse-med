@@ -139,7 +139,7 @@ function videoBox(base,clip,now){
  if(!clip)return '<div class="vbox"><div class="vst"><b>还没出</b></div></div>';
  const length=Number.isFinite(clip.seconds)?`<span class="vlen">${Math.round(clip.seconds*10)/10}″</span>`:'';
  if(clip.state==='done'&&clip.entrance==='ours')return `<div class="vbox"><video src="${escape(mediaHref(base,clip))}" preload="metadata" controls playsinline></video>${length}</div>`;
- if(clip.state==='done')return `<div class="vbox"><div class="vst"><b>在剧变</b><small>点开时去剧变取，我们不留副本</small></div>${length}</div>`;
+ if(clip.state==='done')return `<div class="vbox"><a class="vst vgo" href="${escape(mediaHref(base,clip))}" target="_blank" rel="noopener noreferrer"><i class="vplay" aria-hidden="true"></i><b>在剧变</b><small>点开时去剧变取，我们不留副本</small></a>${length}</div>`;
  if(clip.state==='failed')return `<div class="vbox"><div class="vst"><b class="bad">没出来</b><small class="bad">${escape(clip.reason??'没有说原因')}</small></div></div>`;
  if(clip.state==='uncertain')return `<div class="vbox"><div class="vst"><b>结果不明</b><small>${escape(clip.reason??'在查，占住的额度先不动')}</small></div></div>`;
  const progress=Number.isFinite(clip.progress)?`<span class="vring" style="--p:${Math.round(clip.progress)}" data-p="${Math.round(clip.progress)}%"></span>`:'';
@@ -305,6 +305,8 @@ button.vp{cursor:text}button.vp:hover{background:var(--hover)}
 .vbox video+.vlen{bottom:40px}
 .vst{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:rgba(255,255,255,.88);font-size:12px;text-align:center;padding:12px}
 .vst b{font-weight:600;font-size:13px}.vst b.bad{color:#ff8a95}
+a.vgo{color:rgba(255,255,255,.88);text-decoration:none}a.vgo:hover{background:rgba(255,255,255,.06)}
+.vplay{width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center}.vplay::after{content:"";border-left:12px solid #fff;border-top:7px solid transparent;border-bottom:7px solid transparent;margin-left:3px}
 .vst small{color:rgba(255,255,255,.65);font-size:11px;line-height:16px;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}.vst small.bad{color:#ffb3ba}
 .vshimmer{position:absolute;inset:0;background:linear-gradient(110deg,rgba(255,255,255,0) 30%,rgba(255,255,255,.08) 50%,rgba(255,255,255,0) 70%);background-size:250% 100%;animation:vsh 1.8s linear infinite}
 @keyframes vsh{from{background-position:120% 0}to{background-position:-120% 0}}

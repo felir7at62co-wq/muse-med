@@ -130,7 +130,7 @@ function validSegments(value: unknown): boolean {
 export class MuseAsrError extends Error {
   constructor(readonly code: 'sign-in-required' | 'server-unavailable' | 'server-not-configured' | 'job-not-found' | 'request-rejected' | 'response-invalid'
     | 'server_draining' | 'queue_full' | 'upload_busy' | 'request_rate' | 'provider_rate' | 'daily_quota' | 'idempotency_conflict'
-    | 'upload-timeout' | 'query-timeout', readonly retryAfterSeconds?: number) {
+    | 'quota_exhausted' | 'upload-timeout' | 'query-timeout', readonly retryAfterSeconds?: number) {
     super(`MUSE cloud transcription: ${code}`)
   }
 }
@@ -163,6 +163,8 @@ async function rejection(response: Response, method: string | undefined): Promis
     return new MuseAsrError('server-unavailable', retryAfter)
   }
   if (status === 409 && code === 'idempotency_conflict') return new MuseAsrError(code)
+  // The money ledger refused before anything was uploaded or charged; sending again is refused the same way.
+  if (status === 402 && code === 'quota_exhausted') return new MuseAsrError(code)
   return new MuseAsrError('request-rejected')
 }
 

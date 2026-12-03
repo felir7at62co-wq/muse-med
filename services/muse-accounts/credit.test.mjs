@@ -15,7 +15,7 @@ const people=[
  {id:'new',username:'new',createdAt:'2026-12-02T00:00:00.000Z'},
  {id:'gone',username:'gone',disabled:true,createdAt:'2026-11-01T00:00:00.000Z'},
 ];
-const organization={getSnapshot:()=>({updatedAt:'x',departments:[{id:'od-sales',name:'销售部',parentId:'0'},{id:'od-team',name:'一组',parentId:'od-sales'},{id:'od-ops',name:'运营部',parentId:'0'}],
+const organization={getSnapshot:()=>({updatedAt:'x',departments:[{id:'od-city',name:'杭州',parentId:'0'},{id:'od-sales',name:'销售部',parentId:'od-city'},{id:'od-team',name:'一组',parentId:'od-sales'},{id:'od-ops',name:'运营部',parentId:'od-city'}],
  accounts:{lead:{departmentIds:['od-team']},ann:{departmentIds:['od-team']},bob:{departmentIds:['od-ops']}}})};
 const moneyTree=at=>parseMoneyTree({version:1,generated_at:at,groups:{lead:['ann']},departments:{'od-sales':{heads:['lead']}}});
 
@@ -85,6 +85,28 @@ test('a generation job needs its whole quote, settles at its cost, and releases 
  credit.genSettle({account_id:'ann',request_id:'v3',model:'gpt-image-2',units_json:'{}'},{status:'failed',cost_fen:0,cost_state:'estimated'});
  assert.equal(store.charge('gen:ann:v3').state,'released');
  assert.equal(store.wallet('p:ann').available,10*Y-5_500_000);
+});
+
+test('generation recovery settles only matching final jobs and retains active or missing outcomes',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',100);
+ const jobs=new Map();
+ for(const status of ['done','failed','canceled','uncertain','running','queued','missing','wrong-account','wrong-kind']){
+  assert.equal(credit.genHold({account:'ann',requestId:status,kind:'video',model:'seedance',quoteFen:100}),null);
+  if(status!=='missing')jobs.set(status,{
+   account_id:status==='wrong-account'?'bob':'ann',request_id:status,kind:status==='wrong-kind'?'image':'video',
+   model:'seedance',status:status.startsWith('wrong-')?'done':status,cost_fen:status==='failed'?0:50,cost_state:'exact',units_json:'{}',
+  });
+ }
+ credit.reconcileGenHolds((account,requestId)=>{assert.equal(account,'ann');return jobs.get(requestId);});
+ assert.equal(store.charge('gen:ann:done').micros,500000);
+ assert.equal(store.charge('gen:ann:failed').state,'released');
+ assert.equal(store.charge('gen:ann:canceled').state,'released');
+ for(const status of ['uncertain','running','queued','missing','wrong-account','wrong-kind'])assert.equal(store.charge('gen:ann:'+status).state,'held');
+ const wallet=store.wallet('p:ann');
+ assert.equal(wallet.held,6*Y);
+ assert.equal(wallet.spent,500000);
+ credit.reconcileGenHolds((account,requestId)=>jobs.get(requestId));
+ assert.deepEqual(store.wallet('p:ann'),wallet);
 });
 
 test('transcription and search are checked before and charged after',()=>{
@@ -164,4 +186,91 @@ test('an account without a readable creation time predates the field and gets th
  const credit=createCredit({store,pricing,mode:()=>'enforce',accounts:{get:id=>old.find(item=>item.id===id),list:()=>old}});
  assert.deepEqual(credit.opening({before:Date.UTC(2026,11,2)}),{granted:2,skipped:1});
  assert.equal(store.wallet('p:late'),null);
+});
+
+test('a person\'s 部门 is the nearest department ending in 「部」 below the city, else the first level below it; same names are told apart',()=>{
+ const departments=[{id:'hz',name:'杭州',parentId:'0'},{id:'cn',name:'AIGC部-国内',parentId:'hz'},{id:'mk-cn',name:'AIGC制作部',parentId:'cn'},{id:'zeng',name:'曾佳好组',parentId:'mk-cn'},
+  {id:'os',name:'AIGC部-海外',parentId:'hz'},{id:'mk-os',name:'AIGC制作部',parentId:'os'},{id:'liu',name:'刘锦誉组',parentId:'mk-os'},
+  {id:'ad',name:'投放部',parentId:'cn'},{id:'xm',name:'厦门',parentId:'0'},{id:'app',name:'快应用',parentId:'xm'},{id:'ai',name:'AIGC',parentId:'app'},{id:'make',name:'制作组',parentId:'ai'}];
+ const snapshot={updatedAt:'y',departments,accounts:{a:{departmentIds:['zeng']},b:{departmentIds:['liu']},c:{departmentIds:['ad']},d:{departmentIds:['make']},e:{departmentIds:['hz']}}};
+ const store=createCreditStore(new DatabaseSync(':memory:'));
+ const credit=createCredit({store,pricing,mode:()=>'record',organization:{getSnapshot:()=>snapshot},accounts:{get:()=>undefined,list:()=>[]}});
+ assert.deepEqual(['a','b','c','d','e'].map(id=>credit.deptOf(id)),['mk-cn','mk-os','ad','app','hz']);
+ assert.deepEqual(['mk-cn','mk-os','ad','app'].map(id=>credit.deptName(id)),['AIGC制作部（国内）','AIGC制作部（海外）','投放部','快应用']);
+});
+
+test('charges written under an older department rule are re-stamped once; transfers stay as written',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',100);
+ store.settle({key:'chat:old',micros:10,account:'ann',kind:'chat',labels:{dept_id:'d:od-city'}});
+ assert.equal(credit.restampDepartments(),1);
+ assert.equal(store.charge('chat:old').dept_id,'d:od-sales');
+ assert.equal(credit.restampDepartments(),null,'the same rule is applied once');
+ assert.equal(store.transfers({wallet:'p:ann'}).length,1);
+});
+
+test('an attempt the chain moved past after an empty answer is its own charge, also when the request failed',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',500);
+ credit.chatBegin({account:'ann',requestId:'e1',model:'gem',bytes:3000,maxTokens:1000,labels:{bot_name:'转写'}});
+ const empty={model:'gem',upstream_status:200,code:'empty_answer',upstream_request_id:'skip000001',usage:{prompt_tokens:1_000_000,completion_tokens:0,total_tokens:1_000_000}};
+ const filtered={model:'m2',upstream_status:400,code:'content_filter'};
+ credit.chatFinish({requestId:'e1',bytes:3000,record:{requested_model:'gem',answered_model:'m',usage:{prompt_tokens:1_000_000,completion_tokens:0},model_fallbacks:[empty,filtered]}});
+ const skipped=store.charge('chat:e1:f0');
+ assert.equal(skipped.micros,100*Y);assert.equal(skipped.model_answered,'gem');assert.equal(skipped.upstream_request_id,'skip000001');
+ assert.equal(skipped.bot_name,'转写');assert.equal(skipped.group_id,'g:lead');assert.equal(skipped.state,'estimated');
+ assert.equal(store.charge('chat:e1:f1'),null,'a refused attempt reported no usage and costs nothing');
+ assert.equal(store.charge('chat:e1').micros,Y);assert.equal(store.wallet('p:ann').spent,101*Y);
+ credit.chatBegin({account:'ann',requestId:'e2',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'e2',bytes:3000,record:{requested_model:'gem',upstream_status:503,client_status:503,model_fallbacks:[empty]}});
+ assert.equal(store.charge('chat:e2').state,'released');assert.equal(store.charge('chat:e2:f0').micros,100*Y);
+ credit.chatFinish({requestId:'e2',bytes:3000,record:{requested_model:'gem',model_fallbacks:[empty]}});
+ assert.equal(store.wallet('p:ann').spent,201*Y,'a finished request is not charged twice');
+});
+
+test('a supplier error charges nothing even when it reported the input it read',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',100);
+ credit.chatBegin({account:'ann',requestId:'err1',model:'m',bytes:3000,maxTokens:100});
+ credit.chatFinish({requestId:'err1',bytes:3000,record:{requested_model:'m',answered_model:'gem',upstream_status:400,client_status:400,usage:{prompt_tokens:90000,completion_tokens:0}}});
+ assert.equal(store.charge('chat:err1').state,'released');assert.equal(store.wallet('p:ann').spent,0);
+});
+
+test('a configured per-model price replaces the list; a provisional one is recorded as an estimate',()=>{
+ const store=createCreditStore(new DatabaseSync(':memory:'));
+ const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
+ const ratio={tokenYuan:(model,{input,output})=>({yuan:(input+output*4)*75/1e6,state:'estimated',version:'v1'})};
+ const prices={chatPerMillion:{'gemini-4-argon':{input:15,cached:1.5,output:60,estimate:true},'kept':{input:1,cached:0.1,output:2}}};
+ const credit=createCredit({store,pricing:ratio,prices,mode:()=>'enforce',organization,accounts});
+ credit.transfer({actor:'admin',requestId:'g1',from:'company',to:'p:ann',fen:100000,via:'console'});
+ const finish=(id,model,usage)=>{credit.chatBegin({account:'ann',requestId:id,model,bytes:300,maxTokens:10});
+  credit.chatFinish({requestId:id,bytes:300,record:{requested_model:model,client_status:200,raw_finish_reasons:[{index:0,value:'stop'}],usage}});};
+ finish('gm','gemini-4-argon',{prompt_tokens:100000,completion_tokens:1000,prompt_tokens_details:{cached_tokens:60000}});
+ assert.equal(store.charge('chat:gm').micros,750_000);assert.equal(store.charge('chat:gm').basis,'estimate');
+ finish('kp','kept',{prompt_tokens:1000,completion_tokens:1000});
+ assert.equal(store.charge('chat:kp').basis,'configured');assert.equal(store.charge('chat:kp').micros,3000);
+ finish('ls','other',{prompt_tokens:1000,completion_tokens:0});
+ assert.equal(store.charge('chat:ls').basis,'ratio','an empty answer that finished normally is charged');
+});
+
+test('a supplier error with no output is released; no output without a normal finish is still charged; every charge carries a basis',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',100);
+ credit.chatBegin({account:'ann',requestId:'e1',model:'m',bytes:3000,maxTokens:100});
+ assert.equal(store.charge('chat:e1').basis,'hold');
+ credit.chatFinish({requestId:'e1',bytes:3000,record:{requested_model:'m',client_status:200,usage:{prompt_tokens:90000,completion_tokens:0}}});
+ assert.equal(store.charge('chat:e1').state,'estimated');assert.equal(store.charge('chat:e1').micros,90000);assert.equal(store.charge('chat:e1').basis,'list');
+ credit.chatBegin({account:'ann',requestId:'e2',model:'m',bytes:3000,maxTokens:100});
+ credit.chatFinish({requestId:'e2',bytes:3000,record:{requested_model:'m',client_status:200,upstream_error:{code:'x'},usage:{prompt_tokens:900,completion_tokens:0}}});
+ assert.equal(store.charge('chat:e2').state,'released');assert.equal(store.charge('chat:e2').basis,'released');
+});
+
+test('a correction run refunds charges for calls that returned nothing as append-only entries, once; a dry run changes nothing',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',100);
+ store.settle({key:'chat:z1',micros:2*Y,account:'ann',kind:'chat',units:{input:9000,cached:0,output:0}});
+ store.settle({key:'chat:z2',micros:Y,account:'ann',kind:'chat',units:{input:10,cached:0,output:5}});
+ const run={id:'2026-12-02-empty',rule:'chat-zero-output',before:'2030-01-01T00:00:00Z',reason:'没有产出的调用退回'};
+ const dry=credit.applyCorrections([{...run,dryRun:true}]);
+ assert.deepEqual(dry.map(item=>[item.charges,item.micros,item.applied]),[[1,-2*Y,false]]);assert.equal(store.wallet('p:ann').spent,3*Y);
+ const real=credit.applyCorrections([run]);
+ assert.deepEqual(real[0].people,[{account:'ann',charges:1,micros:-2*Y}]);
+ assert.equal(store.wallet('p:ann').spent,Y);assert.equal(store.charge('chat:z1').micros,2*Y,'the charge row stays as written');
+ assert.deepEqual(store.corrections({account:'ann'}).map(item=>[item.chargeKey,item.micros,item.reason]),[['chat:z1',-2*Y,'没有产出的调用退回']]);
+ assert.deepEqual(credit.applyCorrections([run]),[],'a run applies once');
 });

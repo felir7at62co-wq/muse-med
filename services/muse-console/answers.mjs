@@ -9,8 +9,8 @@
  * Every answer applies the viewer's own scope through the page data function or the rule stated beside it; none widens a
  * permission. Answers carry metadata, names and figures; never conversation content, keys or tokens.
  */
-import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth} from './pagedata.mjs';
-import {canSee,manages} from './access.mjs';
+import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth,ledgerUsageData} from './pagedata.mjs';
+import {manages,canSee} from './access.mjs';
 import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters,lineageReader} from './scripts.mjs';
 import {tagsOf as scriptTagsOf,choicesOf,tagLog,audienceName} from './script-origins.mjs';
 import {candidatesOf,LINES} from './candidates.mjs';
@@ -22,6 +22,12 @@ import {listReleases,apiFilter} from './releases.mjs';
 import {assetCardsOf} from './asset-cards.mjs';
 
 const fail=(code,status)=>Object.assign(Error(code),{status});
+
+// The 用量 answer from the money ledger: wallet figures per row, and for the opened row the money by service, model, Bot and day (fen).
+const ledgerAnswer=({range,span,data})=>({range,from:span.from,to:span.to,error:data.error,
+ rows:data.rows.map(row=>({id:row.id,kind:row.kind,label:row.label,account:row.account??null,wallet:row.wallet})),
+ focus:data.focus?{id:data.focus.id,kind:data.focus.kind,label:data.focus.label,wallet:data.focus.wallet}:null,
+ services:data.services,models:data.models,bots:data.bots,days:data.days,chatTokens:data.tokens?.total??null,partialUnits:!!data.partial});
 
 // A CSV cell as spreadsheets read it: a leading formula character is made literal, and quotes and line breaks are kept
 // inside one quoted cell.
@@ -95,8 +101,20 @@ export const answers={
   const data=callsData(ctx,ctx.params);
   return {items:data.items.map(({account,...item})=>({...item,who:{account,name:ctx.names.nameOf(account)}})),next:data.next,window:{from:new Date(data.filters.from).toISOString(),to:new Date(data.filters.to).toISOString()}};
  },
- usage:ctx=>usageData(ctx,ctx.params),
- person:ctx=>personData(ctx,ctx.params),
+ // The request-record figures that installed Muse clients read (totals, series, people, models), unchanged, with the money
+ // ledger's figures that the 用量 pages show under `ledger` (usage-data.mjs); a console without the ledger answers no `ledger`.
+ async usage(ctx){
+  const records=usageData(ctx,ctx.params);
+  if(!ctx.gateway?.credit)return records;
+  return {...records,ledger:ledgerAnswer(await ledgerUsageData(ctx,ctx.params))};
+ },
+ async person(ctx){
+  const records=personData(ctx,ctx.params);
+  if(!ctx.gateway?.credit)return records;
+  const id=ctx.params.get('id')||ctx.me.id;
+  if(!canSee(ctx.scope,id))throw fail('not_allowed',403);
+  return {...records,ledger:ledgerAnswer(await ledgerUsageData(ctx,ctx.params,{account:id}))};
+ },
  records(ctx){
   const wanted=Number(ctx.params.get('limit')??50),limit=Number.isInteger(wanted)&&wanted>=1&&wanted<=200?wanted:50;
   const data=recordsData(ctx,ctx.params,{limit});

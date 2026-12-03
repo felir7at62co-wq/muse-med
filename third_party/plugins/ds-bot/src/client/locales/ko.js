@@ -2381,6 +2381,12 @@ export const KO = {
   'No new replies': "새 답장이 없습니다",
   'New replies': "새 답장",
   'Filter by Bot or group chat': "Bot 또는 그룹 채팅으로 필터",
+  '{left} left of {total}': '남은 {left} / 총 {total}',
+  'Quota used up': '할당량을 모두 썼습니다',
+  'Quota used up · ask {lead}': '할당량을 모두 썼습니다 · {lead}에게 요청',
+  'No quota yet': '아직 할당량이 없습니다',
+  'No quota yet · ask {lead}': '아직 할당량이 없습니다 · {lead}에게 요청',
+  'Used {used} · left {left} · total {total}': '사용 {used} · 남은 {left} · 총 {total}',
 }
 
 export const HOST_ERRORS_KO = [

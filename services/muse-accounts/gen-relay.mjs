@@ -20,6 +20,7 @@ const MIME_EXT={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','video/
 const UPLOAD_MIMES={image:['image/png','image/jpeg','image/webp'],video:['video/mp4','video/quicktime']};
 const FORBIDDEN='你没有权限看这条生成记录（只有本人、上级、主人和管理员能看）';
 const TEXT={
+ clipNotRecorded:'片子记录没写上，这次没有出片，也没有扣钱',
  notConfigured:'生成服务还没配置好',upstream:'供应商暂时不可用，请稍后再试',allImage:'所有出图渠道暂时都不可用，请稍后再试',
  explicitImage:`这个模型的供应商暂时不可用；用 ${IMAGE_LOGICAL} 会自动换其他渠道`,
  uncertain:'没有收到供应商的明确回答，结果不确定；不会自动重交，以免重复扣费',interrupted:'网关重启，任务还没发给供应商，请重新提交',
@@ -27,6 +28,7 @@ const TEXT={
  taskFailed:'供应商生成失败',storage:'成品没能存进对象存储，请联系管理员',refMissing:'参考文件读不到（还没上传完成或已删除）',
  deadline:'供应商长时间没有结果，结果不确定',lost:'供应商查不到这个任务，结果不确定',restarting:'网关正在重启，请稍后再试',busy:'生成任务太多，请稍后再试',
 };
+const CLIP_ADMISSION_FAILED=Object.freeze({status:'failed',error_kind:'interrupted',error_text:TEXT.clipNotRecorded,cost_fen:0,cost_state:'exact',cost_basis:'没有出结果，没有扣费'});
 /** Optional record label: what an output is for (the console groups project pages by it). */
 const PURPOSES=Object.freeze(['asset','shot','poster','other']);
 const WHY={upstream_quota:'余额或额度不足',supplier_refused:'供应商拒绝了这个模型',rate_limited:'请求太多',server_error:'供应商出错',unsent:'连不上供应商',not_configured:'没有配置钥匙'};
@@ -182,7 +184,7 @@ function sniffImage(bytes){
 
 /** Create the relay over opened parts. Parts that are missing turn their routes into 503 `gen_not_configured`.
  * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, credit?, viewers?, videoProjects?, models?, thumbs?, now?, random?, limits?}`; `videoProjects`
- *  (video-projects-store.mjs) records the clip of a video job that names one; `credit` (credit.mjs) holds each job's quote before the job exists and settles it when the job ends.
+ *  (video-projects-store.mjs) records the clip of a video job that names one; `credit` (credit.mjs) holds its quote, settles final costs and reconciles held charges on startup.
  * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `stopAdmission()`, `close()`, `status()`.
  */
 export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
@@ -272,10 +274,11 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  function clipTarget(value,session){
   if(!videoProjects)throw invalid('视频项目还没开，不能把片子记到镜头上');
   if(!plain(value))throw invalid('clip 要是对象');
-  for(const key of Object.keys(value))if(!['project_id','episode_id','shot_ids','replaces','ask','assets'].includes(key))throw invalid(`clip 里没有 ${key}`);
+  for(const key of Object.keys(value))if(!['project_id','episode_id','shot_ids','replaces','ask','assets','via'].includes(key))throw invalid(`clip 里没有 ${key}`);
+  if(value.via!==undefined&&!['muse','console'].includes(value.via))throw invalid('clip.via 要是 muse 或 console');
   try{
    const {shots}=videoProjects.checkTarget({account:session.id,project_id:value.project_id,episode_id:value.episode_id,shot_ids:value.shot_ids,replaces:value.replaces});
-   return {project_id:value.project_id,episode_id:value.episode_id,shot_ids:shots,...value.replaces?{replaces:value.replaces}:{},
+   return {project_id:value.project_id,episode_id:value.episode_id,shot_ids:shots,via:value.via??'muse',...value.replaces?{replaces:value.replaces}:{},
     ...typeof value.ask==='string'?{ask:value.ask}:{},...Array.isArray(value.assets)?{assets:value.assets}:{}};
   }catch(error){if(error instanceof VideoProjectError)throw new HttpError(error.status,error.code,error.reason);throw error;}
  }
@@ -397,18 +400,31 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
 
  // ---- job lifecycle ----
  const scrub=params=>{const {prompt,...rest}=params;void prompt;return JSON.stringify(rest);};
+ function syncFinishedClip(jobId,fields){
+  const outputs=parse(fields.outputs_json??'[]',[]);
+  const output=Array.isArray(outputs)?outputs.find(item=>item?.kind==='video'&&!item.gone):undefined;
+  if(fields.status==='done'&&!output?.key){
+   console.error('[muse-video-projects] completed job '+jobId+' has no recorded video output');
+   return;
+  }
+  const state=fields.status==='done'?'done':fields.status==='uncertain'?'uncertain':'failed';
+  clipUpdate(jobId,{state,reason:state==='done'?null:fields.error_text??'没有出结果',
+   ...fields.cost_fen===null||Number.isSafeInteger(fields.cost_fen)?{cost_fen:fields.cost_fen}:{},
+   ...['estimated','exact','unpriced','refunded'].includes(fields.cost_state)?{cost_state:fields.cost_state}:{},
+   ...output?.key?{media:{tos_key:output.key},...Number.isFinite(output.sec)?{seconds:output.sec}:{}}:{}});
+ }
  function finish(row,params,fields){
   const ok=store.update(row.id,{...fields,params_json:scrub(params),finished_at:now()},['running','queued']);
   if(ok&&credit)try{credit.genSettle(row,fields);}catch(error){console.error(`[muse-credit] job ${row.id} charge was not settled: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
-  if(ok&&row.kind==='video'){
-   const output=parse(fields.outputs_json??'[]',[])[0];
-   const state=fields.status==='done'?'done':fields.status==='uncertain'?'uncertain':'failed';
-   clipUpdate(row.id,{state,...state==='done'?{}:{reason:fields.error_text??'没有出结果'},...Number.isSafeInteger(fields.cost_fen)?{cost_fen:fields.cost_fen}:{},
-    ...fields.cost_state&&['estimated','exact','unpriced'].includes(fields.cost_state)?{cost_state:fields.cost_state}:{},
-    ...output?.key?{media:{tos_key:output.key},...Number.isFinite(output.sec)?{seconds:output.sec}:{}}:{}});
-  }
+  if(ok&&row.kind==='video')syncFinishedClip(row.id,fields);
   if(ok&&fields.status!=='done')console.error(`[muse-gen] job ${row.id} ${row.kind} ${fields.status} ${fields.error_kind??''}`.trim());
   return ok;
+ }
+ function failClipAdmission(row,{releaseHold=true}={}){
+  if(releaseHold)credit?.genSettle(row,CLIP_ADMISSION_FAILED);
+  const clip=videoProjects?.clipByJob(row.id);
+  if(clip)videoProjects.updateClip(clip.id,{state:'failed',reason:TEXT.clipNotRecorded,cost_fen:0,cost_state:'exact'});
+  if(!store.update(row.id,{params_json:'{}'},['failed']))throw Error('Video clip admission failure could not be recorded');
  }
  function failure(row,params,kind,{attempts=[],model=row.model}={}){
   const charged=attempts.filter(item=>item.possible_double_charge).length;
@@ -653,20 +669,42 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const stop=await stopList?.check(session.id);if(stop)throw new HttpError(402,'quota_exhausted',stop.reason,{...Number.isSafeInteger(stop.limitFen)?{limit_fen:stop.limitFen,left_fen:Math.max(0,stop.limitFen-stop.usedFen)}:{},...quotaLabels(stop)});
   admit(kind,session.id);
   if(currentSession&&currentSession()?.token!==session.token)throw new HttpError(401,'account_session_expired','登录已失效，请重新登录');
-  // The quote is held in the money ledger with no await before the job row exists; the same request_id holds once.
-  const refused=credit?.genHold({account:session.id,requestId:job.requestId,kind,model:job.model,quoteFen:job.quote.fen,labels:{...creditLabels(req.headers),...job.project?{project:String(job.project).slice(0,40)}:{}}});
-  if(refused)throw new HttpError(402,'quota_exhausted',refused.reason,{left_fen:refused.left_fen,quota_kind:refused.quota_kind,...refused.need_fen===undefined?{}:{need_fen:refused.need_fen},...refused.lead_name?{lead_name:refused.lead_name}:{}});
   const id='gj_'+hex(),time=now();
-  const inserted=store.insert({id,account_id:session.id,request_id:job.requestId,params_hash:hash,kind,provider:job.provider,model:job.model,status:'queued',project:job.project??null,purpose:job.purpose,episode:job.episode,
+  // The whole clip record is checked before any money is held, so a refused record costs nothing.
+  const clip=job.clip?{entrance:'ours',job_id:id,account:session.id,...job.clip,prompt:job.prompt,quote_fen:job.quote.fen,
+   model:{model:job.model,resolution:job.params.resolution,ratio:job.params.ratio,seconds:job.params.duration_sec,audio:job.params.audio}}:undefined;
+  if(clip)try{videoProjects.checkClip(clip);}catch(error){if(error instanceof VideoProjectError)throw new HttpError(error.status,error.code,error.reason);throw error;}
+  const hold=()=>credit?.genHold({account:session.id,requestId:job.requestId,kind,model:job.model,quoteFen:job.quote.fen,labels:{...creditLabels(req.headers),...job.project?{project:String(job.project).slice(0,40)}:{}}});
+  const quotaError=refused=>new HttpError(402,'quota_exhausted',refused.reason,{left_fen:refused.left_fen,quota_kind:refused.quota_kind,...refused.need_fen===undefined?{}:{need_fen:refused.need_fen},...refused.lead_name?{lead_name:refused.lead_name}:{}});
+  if(!clip){const refused=hold();if(refused)throw quotaError(refused);}
+  const task={status:'queued',cost_fen:job.quote.fen,cost_state:job.quote.fen===null?'unpriced':'estimated',cost_basis:job.basis,params_json:JSON.stringify(job.params)};
+  // A staged video job cannot be sent during recovery, including after a rollback to an older gateway.
+  const row={id,account_id:session.id,request_id:job.requestId,params_hash:hash,kind,provider:job.provider,model:job.model,project:job.project??null,purpose:job.purpose,episode:job.episode,
    prompt_preview:job.prompt===undefined?null:codePointPrefix(job.prompt,120),prompt_head:job.prompt===undefined?null:codePointPrefix(job.prompt,500),units_json:JSON.stringify(job.units),
-   quote_fen:job.quote.fen,cost_fen:job.quote.fen,cost_state:job.quote.fen===null?'unpriced':'estimated',cost_basis:job.basis,carded:job.carded?1:0,outputs_json:'[]',attempts_json:'[]',
-   params_json:JSON.stringify(job.params),created_at:time,started_at:time});
-  if(!inserted){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
-  // The clip record is written in the same synchronous step as the job, so a job that names a place always has its trace.
-  if(job.clip)try{
-   videoProjects.insertClip({entrance:'ours',job_id:id,account:session.id,via:'muse',...job.clip,prompt:job.prompt,quote_fen:job.quote.fen,
-    model:{model:job.model,resolution:job.params.resolution,ratio:job.params.ratio,seconds:job.params.duration_sec,audio:job.params.audio}});
-  }catch(error){console.error(`[muse-video-projects] clip of job ${id} was not recorded: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
+   quote_fen:job.quote.fen,carded:job.carded?1:0,outputs_json:'[]',attempts_json:'[]',created_at:time,started_at:time,
+   ...clip?{...CLIP_ADMISSION_FAILED,finished_at:time,params_json:'{"clip_admission_pending":true}'}:task};
+  if(!store.insert(row)){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
+  if(clip){
+   try{videoProjects.insertClip(clip);}catch(error){
+    console.error(`[muse-video-projects] clip of job ${id} was not recorded; the job is not sent: ${String(error?.code??error?.name??'error').slice(0,80)}`);
+    failClipAdmission(row,{releaseHold:false});
+    throw new HttpError(500,'clip_not_recorded',TEXT.clipNotRecorded);
+   }
+   let refused;
+   try{
+    refused=hold();
+    if(refused){
+     if(!videoProjects.discardProvisionalOurClip(id)||!store.discardClipAdmission(id))throw Error('Refused video admission could not be removed');
+    }else if(!store.update(id,{...task,error_kind:null,error_text:null,finished_at:null},['failed'])){
+     throw Error('Video clip admission could not be completed');
+    }
+   }catch(error){
+    console.error(`[muse-video-projects] admission of job ${id} failed; the job is not sent: ${String(error?.code??error?.name??'error').slice(0,80)}`);
+    failClipAdmission(row,{releaseHold:!refused});
+    throw new HttpError(500,'clip_not_recorded',TEXT.clipNotRecorded);
+   }
+   if(refused)throw quotaError(refused);
+  }
   enqueue({id,kind,account_id:session.id});pump();
   answer(202,{job_id:id,request_id:job.requestId,state:'queued'});
  }
@@ -828,14 +866,37 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    }
   },
   /**
-   * A viewer's link to one of our generated outputs, for the video project routes.
-   * @param {string} key Storage key of a generation output.
-   * @returns {{url:string, expires_at:number}|undefined} Link valid for one hour, or undefined without storage.
+   * Sign a stored output of a completed video job for a reader who has project access.
+   * @param {{key:string, jobId:string, account:string}} target The clip's recorded storage key, generation job and account.
+   * @returns {{url:string, expires_at:number}|undefined} The link, or undefined for any other key or without storage.
    */
-  presignOutput(key){if(!tos||typeof key!=='string'||!key.startsWith('muse-gen/out/'))return undefined;return {url:tos.presignGet(key,{expiresSec:3600}),expires_at:now()+3600000};},
-  /** Recover the previous process's jobs and start the poll timer. @returns {{interrupted:number, uncertain:number, queued:number, polling:number}} Recovery counts. */
+  presignOutput({key,jobId,account}){
+   if(!tos||!key.startsWith('muse-gen/out/')||key.split('/')[3]!==jobId)return undefined;
+   const row=store.get(jobId);
+   if(row?.kind!=='video'||row.status!=='done'||row.account_id!==account||!parse(row.outputs_json??'[]',[]).some(output=>output?.key===key))return undefined;
+   return {url:tos.presignGet(key,{expiresSec:3600}),expires_at:now()+3600000};
+  },
+  /** Recover jobs, settle held final costs and restore our unfinished clips before starting generation.
+   * Clip write failures remain logged and retry on the next startup. A ledger failure prevents dispatch.
+   * @returns {{interrupted:number, uncertain:number, queued:number, polling:number}} Recovery counts.
+   * @throws {Error} Job or ledger recovery fails.
+   */
   start(){
+   for(const row of store.pendingClipAdmissions()){
+    try{failClipAdmission(row);}catch(error){console.error(`[muse-video-projects] admission of job ${row.id} could not be recovered: ${String(error?.code??error?.name??'error').slice(0,80)}`);}
+   }
    const recovered=store.recover({keepQueued:limits.queueTotal,interrupted:TEXT.interrupted,uncertain:TEXT.uncertain});
+   credit?.reconcileGenHolds((account,requestId)=>store.byRequest(account,requestId));
+   for(const clip of videoProjects?.pendingOurClips()??[]){
+    const row=store.get(clip.job_id);
+    if(!row||row.kind!=='video'||row.account_id!==clip.account){
+     console.error('[muse-video-projects] clip '+clip.id+' recovery skipped a missing or mismatched job');
+     continue;
+    }
+    if(parse(row.params_json,{}).clip_admission_pending===true)continue;
+    if(row.status==='uncertain'&&clip.state==='uncertain')continue;
+    if(['done','failed','canceled','uncertain'].includes(row.status))syncFinishedClip(row.id,row);
+   }
    const queued=store.queued(limits.queueTotal);for(const row of queued)enqueue(row);
    const running=store.runningWithTask(limits.pollTracked);for(const row of running)watch(row,jitter());
    if(running.length>=limits.pollTracked)console.error('[muse-gen] more running provider tasks than the poll limit; the rest resume after a restart');

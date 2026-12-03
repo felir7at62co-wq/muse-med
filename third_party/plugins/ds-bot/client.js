@@ -2479,7 +2479,13 @@ var JA = {
   "Nothing waits for you": "対応待ちはありません",
   "No new replies": "新しい返信はありません",
   "New replies": "新しい返信",
-  "Filter by Bot or group chat": "Bot またはグループチャットで絞り込む"
+  "Filter by Bot or group chat": "Bot またはグループチャットで絞り込む",
+  "{left} left of {total}": "残り {left} / 合計 {total}",
+  "Quota used up": "クォータを使い切りました",
+  "Quota used up · ask {lead}": "クォータを使い切りました · {lead} に追加を依頼",
+  "No quota yet": "まだクォータがありません",
+  "No quota yet · ask {lead}": "まだクォータがありません · {lead} に依頼",
+  "Used {used} · left {left} · total {total}": "使用 {used} · 残り {left} · 合計 {total}"
 };
 var HOST_ERRORS_JA = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "メールサーバー $1 に接続できませんでした。サーバーアドレスを確認してください。"],
@@ -5569,7 +5575,13 @@ var KO = {
   "Nothing waits for you": "확인할 항목이 없습니다",
   "No new replies": "새 답장이 없습니다",
   "New replies": "새 답장",
-  "Filter by Bot or group chat": "Bot 또는 그룹 채팅으로 필터"
+  "Filter by Bot or group chat": "Bot 또는 그룹 채팅으로 필터",
+  "{left} left of {total}": "남은 {left} / 총 {total}",
+  "Quota used up": "할당량을 모두 썼습니다",
+  "Quota used up · ask {lead}": "할당량을 모두 썼습니다 · {lead}에게 요청",
+  "No quota yet": "아직 할당량이 없습니다",
+  "No quota yet · ask {lead}": "아직 할당량이 없습니다 · {lead}에게 요청",
+  "Used {used} · left {left} · total {total}": "사용 {used} · 남은 {left} · 총 {total}"
 };
 var HOST_ERRORS_KO = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "메일 서버 $1에 연결할 수 없습니다. 서버 주소를 확인하세요."],
@@ -8660,7 +8672,13 @@ var ES = {
   "Nothing waits for you": "No hay nada pendiente",
   "No new replies": "No hay respuestas nuevas",
   "New replies": "Respuestas nuevas",
-  "Filter by Bot or group chat": "Filtrar por Bot o chat de grupo"
+  "Filter by Bot or group chat": "Filtrar por Bot o chat de grupo",
+  "{left} left of {total}": "Quedan {left} de {total}",
+  "Quota used up": "Cuota agotada",
+  "Quota used up · ask {lead}": "Cuota agotada · pídesela a {lead}",
+  "No quota yet": "Aún sin cuota",
+  "No quota yet · ask {lead}": "Aún sin cuota · pídesela a {lead}",
+  "Used {used} · left {left} · total {total}": "Usado {used} · quedan {left} · total {total}"
 };
 var HOST_ERRORS_ES = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "No se pudo conectar con el servidor de correo en $1. Comprueba la dirección del servidor."],
@@ -11711,7 +11729,13 @@ var FR = {
   "Nothing waits for you": "Rien ne vous attend",
   "No new replies": "Aucune nouvelle réponse",
   "New replies": "Nouvelles réponses",
-  "Filter by Bot or group chat": "Filtrer par Bot ou discussion de groupe"
+  "Filter by Bot or group chat": "Filtrer par Bot ou discussion de groupe",
+  "{left} left of {total}": "Reste {left} sur {total}",
+  "Quota used up": "Quota épuisé",
+  "Quota used up · ask {lead}": "Quota épuisé · demandez à {lead}",
+  "No quota yet": "Pas encore de quota",
+  "No quota yet · ask {lead}": "Pas encore de quota · demandez à {lead}",
+  "Used {used} · left {left} · total {total}": "Utilisé {used} · reste {left} · total {total}"
 };
 var HOST_ERRORS_FR = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Impossible de joindre le serveur de messagerie à l’adresse $1. Vérifiez l’adresse du serveur."],
@@ -14801,7 +14825,13 @@ var DE = {
   "Nothing waits for you": "Nichts wartet auf dich",
   "No new replies": "Keine neuen Antworten",
   "New replies": "Neue Antworten",
-  "Filter by Bot or group chat": "Nach Bot oder Gruppenchat filtern"
+  "Filter by Bot or group chat": "Nach Bot oder Gruppenchat filtern",
+  "{left} left of {total}": "{left} von {total} übrig",
+  "Quota used up": "Kontingent aufgebraucht",
+  "Quota used up · ask {lead}": "Kontingent aufgebraucht · {lead} fragen",
+  "No quota yet": "Noch kein Kontingent",
+  "No quota yet · ask {lead}": "Noch kein Kontingent · {lead} fragen",
+  "Used {used} · left {left} · total {total}": "Verbraucht {used} · übrig {left} · gesamt {total}"
 };
 var HOST_ERRORS_DE = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Mailserver unter $1 nicht erreichbar. Bitte prüfe die Serveradresse."],
@@ -17956,7 +17986,13 @@ var HOST_ZH = {
   "You control the computer": "你在操控电脑",
   "Stop {name}": "停止 {name}",
   "{name} · foreground": "{name} · 前台",
-  "{name} waits for the computer": "{name} 等你停手"
+  "{name} waits for the computer": "{name} 等你停手",
+  "{left} left of {total}": "剩 {left} / 共 {total}",
+  "Quota used up": "额度用完了",
+  "Quota used up · ask {lead}": "额度用完了 · 找 {lead} 加",
+  "No quota yet": "还没有分到额度",
+  "No quota yet · ask {lead}": "还没有分到额度 · 找 {lead} 要",
+  "Used {used} · left {left} · total {total}": "已用 {used} · 剩 {left} · 共 {total}"
 };
 Object.assign(ZH, HOST_ZH);
 var ZH_TW = convertDict(ZH);
@@ -47333,6 +47369,19 @@ function CentralMembers({ useUi, actions }) {
   );
 }
 
+// src/shared/spend-limit.js
+var SPEND_DEFAULTS = Object.freeze({ limitYuan: 1e3, windowMinutes: 0 });
+var SPEND_LIMIT_MAX_YUAN = 1e7;
+var SPEND_WINDOW_MAX_MINUTES = 1440;
+var inRange2 = (value, max) => Number.isFinite(value) && value >= 0 && value <= max;
+function spendLimits(prefs) {
+  const raw = prefs?.spend ?? {};
+  const limitYuan = inRange2(raw.limitYuan, SPEND_LIMIT_MAX_YUAN) ? raw.limitYuan : SPEND_DEFAULTS.limitYuan;
+  const windowMinutes = inRange2(raw.windowMinutes, SPEND_WINDOW_MAX_MINUTES) ? raw.windowMinutes : SPEND_DEFAULTS.windowMinutes;
+  return { limitYuan, windowMinutes };
+}
+var yuanText = (yuan2) => `¥${yuan2.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 // src/client/sidebar.js
 var import_react65 = require("react");
 var import_react_dom12 = require("react-dom");
@@ -48137,11 +48186,13 @@ function TeamSidebar(props) {
   );
   const user = useUi((value) => value.museUser ?? "");
   const me = { actions, user, look: youLook(roster.prefs, user) };
-  const foot = wideContent ? (0, import_react65.createElement)("div", { className: "bt-leftcol-foot" }, (0, import_react65.createElement)(UserCapsule, { ...me, wide: true })) : (0, import_react65.createElement)(
+  const credit = useUi((value) => value.museCredit ?? null);
+  const foot = wideContent ? (0, import_react65.createElement)(import_react65.Fragment, null, credit === null ? null : (0, import_react65.createElement)(QuotaBar, { credit }), (0, import_react65.createElement)("div", { className: "bt-leftcol-foot" }, (0, import_react65.createElement)(UserCapsule, { ...me, wide: true }))) : (0, import_react65.createElement)(
     "div",
     { className: "bt-leftcol-foot bt-leftcol-foot-rail" },
     (0, import_react65.createElement)(InboxEntry, { roster, open: inboxOpen, rail: true, actions: rowActions }),
     (0, import_react65.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("New…"), title: t("New…"), onClick: () => actions.openNewChat("new") }, (0, import_react65.createElement)(PlusIcon)),
+    credit === null ? null : (0, import_react65.createElement)(QuotaBar, { credit, rail: true }),
     (0, import_react65.createElement)(UserCapsule, me)
   );
   const content = (0, import_react65.createElement)(
@@ -48622,7 +48673,46 @@ function UserCapsule({ actions, user, look, wide = false }) {
     wide ? (0, import_react65.createElement)("span", { className: "bt-me-name" }, label) : null
   );
 }
+function QuotaBar({ credit, rail = false }) {
+  if (credit === null || credit === void 0 || credit.mode === "off" || !Number.isFinite(credit.total_fen)) return null;
+  const total = Math.max(0, credit.total_fen);
+  const used = Math.max(0, credit.used_fen);
+  const left = Math.max(0, credit.left_fen);
+  const out = total <= 0 || left <= 0;
+  const share = total > 0 ? Math.min(1, used / total) : 1;
+  const money2 = (fen) => yuanText(fen / 100);
+  const lead = typeof credit.lead_name === "string" && credit.lead_name !== "" ? credit.lead_name : void 0;
+  const text = total <= 0 ? lead ? t("No quota yet · ask {lead}", { lead }) : t("No quota yet") : left <= 0 ? lead ? t("Quota used up · ask {lead}", { lead }) : t("Quota used up") : t("{left} left of {total}", { left: money2(left), total: money2(total) });
+  const amounts = t("Used {used} · left {left} · total {total}", { used: money2(used), left: money2(left), total: money2(total) });
+  const percent3 = Math.round(share * 100);
+  return (0, import_react65.createElement)(
+    "div",
+    {
+      className: "bt-quota",
+      "data-out": out ? "" : void 0,
+      "data-rail": rail ? "" : void 0,
+      role: "meter",
+      "aria-label": t("Quota"),
+      "aria-valuemin": 0,
+      "aria-valuemax": 100,
+      "aria-valuenow": percent3,
+      "aria-valuetext": rail ? `${text} · ${amounts}` : amounts,
+      title: rail ? `${text}
+${amounts}` : amounts
+    },
+    (0, import_react65.createElement)("span", { className: "bt-quota-track", "aria-hidden": true }, (0, import_react65.createElement)("span", { className: "bt-quota-fill", style: { width: `${percent3}%` } })),
+    rail ? null : (0, import_react65.createElement)("span", { className: "bt-quota-text" }, text)
+  );
+}
 var SIDEBAR_CSS = `
+.bt-quota{display:flex;flex-direction:column;gap:6px;flex:none;min-width:0;padding:8px 8px 0;cursor:default}
+.bt-quota-track{position:relative;display:block;height:4px;border-radius:999px;background:var(--bt-line-2);overflow:hidden}
+.bt-quota-fill{position:absolute;inset:0 auto 0 0;border-radius:inherit;background:var(--bt-accent);transition:width .3s ease}
+.bt-quota[data-out] .bt-quota-fill{background:var(--bt-danger)}
+.bt-quota-text{font-size:12px;line-height:16px;color:var(--bt-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.bt-quota[data-out] .bt-quota-text{color:var(--bt-danger)}
+.bt-quota[data-rail]{width:28px;padding:0;align-self:center}
+@media (prefers-reduced-motion:reduce){.bt-quota-fill{transition:none}}
 .bt-central { display:flex; flex-direction:column; gap:4px; padding:8px 0; }
 .bt-central-plain { font:inherit; font-size:12px; color:var(--bt-ink-2); background:transparent; border:0; cursor:pointer; border-radius:6px; padding:6px; }
 .bt-central-plain:hover { background:var(--bt-hover); color:var(--bt-ink); }
@@ -49389,19 +49479,6 @@ function percent2(part, whole2) {
   const value = part / whole2 * 100;
   return value < 1 ? "<1" : String(Math.round(value));
 }
-
-// src/shared/spend-limit.js
-var SPEND_DEFAULTS = Object.freeze({ limitYuan: 1e3, windowMinutes: 0 });
-var SPEND_LIMIT_MAX_YUAN = 1e7;
-var SPEND_WINDOW_MAX_MINUTES = 1440;
-var inRange2 = (value, max) => Number.isFinite(value) && value >= 0 && value <= max;
-function spendLimits(prefs) {
-  const raw = prefs?.spend ?? {};
-  const limitYuan = inRange2(raw.limitYuan, SPEND_LIMIT_MAX_YUAN) ? raw.limitYuan : SPEND_DEFAULTS.limitYuan;
-  const windowMinutes = inRange2(raw.windowMinutes, SPEND_WINDOW_MAX_MINUTES) ? raw.windowMinutes : SPEND_DEFAULTS.windowMinutes;
-  return { limitYuan, windowMinutes };
-}
-var yuanText = (yuan2) => `¥${yuan2.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // src/client/usage-page.js
 var import_react69 = require("react");
@@ -59705,7 +59782,9 @@ function episodeOf(episode, url, busy = /* @__PURE__ */ new Set(), epoch = 0) {
     versions,
     busy: [...busy].filter((id) => versions[id] === void 0),
     epoch,
-    ...ready && (episode.stale?.length ?? 0) > 0 ? { stale: true } : {}
+    ...ready && (episode.stale?.length ?? 0) > 0 ? { stale: true } : {},
+    ...episode.byShot === true ? { byShot: true } : {},
+    ...episode.place !== void 0 ? { place: episode.place } : {}
   };
 }
 function wireCut(cut) {
@@ -59733,11 +59812,16 @@ function packagesOf(shots, ids) {
 }
 function regenerateText(request, packages = []) {
   const seconds = (request.ms / 1e3).toFixed(1);
+  if (request.place !== void 0) {
+    const { project_id: projectId, episode_id: episodeId, shot_ids: shotIds } = request.place;
+    return `重新生成第 ${request.episode} 集的镜头 ${shotIds.join("、")}（视频项目 ${projectId}，分集 ${episodeId}，共 ${seconds} 秒），合成一条视频重做。`;
+  }
   const where = packages.length === 0 ? "" : `（它们在视频包 ${packages.map((number) => `EP${String(request.episode).padStart(2, "0")}-P${number}`).join("、")} 里）`;
   return `重新生成第 ${request.episode} 集的片段 ${request.segment}（镜头 ${request.shots.join("、")}，约 ${seconds} 秒${where}），这几个镜头合成一条视频重做。先用剧变报价，等我在确认卡里点头再提交；做好下载到项目里后，调用 muse_cut_version 登记（episode=${request.episode}，segment=${request.segment}），卡片会把这一段换成新版本。`;
 }
 function regenerationQuote(project, request, packages = []) {
   const episode = `第 ${request.episode} 集`;
+  if (request.place !== void 0) return shotsQuote(project, request, episode);
   const part = request.index === void 0 ? `片段 ${request.segment}` : `第 ${request.index} 段`;
   const range = request.atMs === void 0 || request.toMs === void 0 ? `约 ${secondsText(request.ms)} 秒` : `${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒`;
   const lines = request.lines ?? [];
@@ -59749,6 +59833,21 @@ function regenerationQuote(project, request, packages = []) {
     regenerateText(request, packages)
   ];
   return { label: `${episode} · ${part} · 重新生成`, title: `${episode} · ${part} · 重新生成`, detail: range, body: "", text: text.join("\n") };
+}
+function shotsQuote(project, request, episode) {
+  const { project_id: projectId, episode_id: episodeId, shot_ids: shotIds } = request.place;
+  const count = shotIds.length;
+  const part = request.index === void 0 ? `${count} 个镜头` : count > 1 ? `第 ${request.index}–${request.index + count - 1} 段` : `第 ${request.index} 段`;
+  const range = request.atMs === void 0 || request.toMs === void 0 ? "" : `剪辑后的 ${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒，`;
+  const lines = request.lines ?? [];
+  const text = [
+    `【剪辑卡·引用】${episode} · ${part}，${range}共 ${secondsText(request.ms)} 秒`,
+    `项目：${project}`,
+    `视频项目 ${projectId} · 分集 ${episodeId} · 镜头 ${shotIds.join("、")}`,
+    ...lines.length === 0 ? ["这段没有字幕"] : [`这段字幕：${lines.join(" / ")}`]
+  ];
+  const title = `${episode} · ${part} · 引用`;
+  return { label: title, title, detail: `${secondsText(request.ms)} 秒`, body: "", text: text.join("\n") };
 }
 function exportFailure(kind, error, failed = (message) => message) {
   return { status: "failed", kind, message: failed(error instanceof Error ? error.message : String(error)) };
@@ -60448,6 +60547,13 @@ function embeddedUrl(url) {
   next.searchParams.set("embed", "card");
   return next.href;
 }
+function framesHere(url, here) {
+  try {
+    return new URL(url).origin === here;
+  } catch {
+    return false;
+  }
+}
 function createLiveSeats(max = CONSOLE_LIVE_MAX) {
   const seats = /* @__PURE__ */ new Map();
   const folded = [];
@@ -60652,12 +60758,42 @@ function mountPage(box, { browser, url, refused, escape }) {
     });
   };
 }
+function mountFrame(box, { url, escape }) {
+  const frame2 = document.createElement("iframe");
+  frame2.className = "bt-console-view";
+  frame2.setAttribute("referrerpolicy", "same-origin");
+  frame2.src = embeddedUrl(url);
+  const onKey = (event) => {
+    if (event.key === "Escape") escape();
+  };
+  let inner;
+  const onLoad = () => {
+    inner?.removeEventListener("keydown", onKey);
+    try {
+      inner = frame2.contentWindow ?? void 0;
+      inner?.addEventListener("keydown", onKey);
+    } catch {
+      inner = void 0;
+    }
+  };
+  frame2.addEventListener("load", onLoad);
+  box.append(frame2);
+  return () => {
+    frame2.removeEventListener("load", onLoad);
+    try {
+      inner?.removeEventListener("keydown", onKey);
+    } catch {
+    }
+    frame2.remove();
+  };
+}
 function ConsoleCard({ block, hold, callId, full: full2, setFull, consoleSeats }) {
   const page = consolePageOf(block?.meta);
   const box = (0, import_react90.useRef)(null);
   const [live, setLive] = (0, import_react90.useState)(true);
   const [linkOnly, setLinkOnly] = (0, import_react90.useState)(false);
   const browser = desktopBrowser();
+  const framed = browser === void 0 && page !== void 0 && framesHere(page.url, window.location.origin);
   const leave = (0, import_react90.useRef)(setFull);
   leave.current = setFull;
   (0, import_react90.useLayoutEffect)(() => {
@@ -60666,22 +60802,23 @@ function ConsoleCard({ block, hold, callId, full: full2, setFull, consoleSeats }
   }, [hold, page?.url]);
   const showPage = page?.figures === void 0 ? live : full2 === true;
   (0, import_react90.useEffect)(() => {
-    if (page === void 0 || browser === void 0 || linkOnly || !showPage || box.current === null) return void 0;
+    if (page === void 0 || browser === void 0 && !framed || linkOnly || !showPage || box.current === null) return void 0;
     const id = String(callId ?? page.url);
     if (page.figures === void 0) consoleSeats?.take(id, () => setLive(false), () => setLive(true));
     else consoleSeats?.take(id, () => leave.current?.(false));
-    const stop = mountPage(box.current, { browser, url: page.url, refused: () => setLinkOnly(true), escape: () => leave.current?.(false) });
+    const escape = () => leave.current?.(false);
+    const stop = browser === void 0 ? mountFrame(box.current, { url: page.url, escape }) : mountPage(box.current, { browser, url: page.url, refused: () => setLinkOnly(true), escape });
     return () => {
       consoleSeats?.leave(id);
       stop();
     };
-  }, [page?.url, showPage, browser, linkOnly]);
+  }, [page?.url, showPage, browser, framed, linkOnly]);
   if (page === void 0) return null;
   const title = page.title || t("Console");
   const outside = (0, import_react90.createElement)("a", { className: "bt-console-out", href: page.url, target: "_blank", rel: "noopener noreferrer", title: t("Open in the console"), "aria-label": t("Open in the console") }, (0, import_react90.createElement)(OutIcon));
   const link = (0, import_react90.createElement)("a", { className: "bt-console-btn", href: page.url, target: "_blank", rel: "noopener noreferrer" }, (0, import_react90.createElement)(OutIcon), t("Open in the console"));
   const figures = page.figures === void 0 ? null : (0, import_react90.createElement)(ConsoleFigures, { board: page.board, figures: page.figures });
-  if (browser === void 0 || linkOnly) {
+  if (browser === void 0 && !framed || linkOnly) {
     if (figures === null) return (0, import_react90.createElement)("div", { className: "bt-console bt-console-link" }, (0, import_react90.createElement)("b", null, title), (0, import_react90.createElement)("span", { className: "bt-console-sp" }), link);
     return (0, import_react90.createElement)("div", { className: "bt-console" }, (0, import_react90.createElement)("div", { className: "bt-console-head" }, (0, import_react90.createElement)("b", null, title), (0, import_react90.createElement)("span", { className: "bt-console-sp" }), link), figures);
   }
@@ -60787,8 +60924,10 @@ var SIGNED_OUT = /* @__PURE__ */ new Set(["ACCOUNT_SIGN_IN_REQUIRED", "ACCOUNT_S
 var KEY_CODES = /* @__PURE__ */ new Set(["MISSING_CREDENTIAL", "INVALID_CREDENTIAL", "AUTH"]);
 var CREDENTIAL_CODES = /* @__PURE__ */ new Set([...KEY_CODES, ...SIGNED_OUT]);
 var PAUSED_CODES = /* @__PURE__ */ new Set(["TURN_PAUSED_LOOP", "TURN_PAUSED_SWITCH_LIMIT"]);
-function failureText2(code, { name, provider, status, muse = false }) {
+function failureText2(code, { name, provider, status, muse = false, message = "" }) {
   switch (code) {
+    case "MUSE_QUOTA_EXHAUSTED":
+      return message || t("This turn failed.");
     case "MISSING_CREDENTIAL":
       return muse ? t("Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.") : t("{name}'s model has no API key yet.", { name });
     case "INVALID_CREDENTIAL":
@@ -60943,8 +61082,12 @@ function FailureCell({ node, sessionId, useRoster, useTurnClock, actions }) {
   const blocked = bot?.blocked?.code === data.code ? bot.blocked : void 0;
   const provider = blocked?.provider ?? host?.provider ?? providerOf2(bot, roster);
   const muse = isManagedRoute(provider);
-  const text = failureText2(data.code, { name: bot?.name ?? t("This Bot"), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse });
+  const text = failureText2(data.code, { name: bot?.name ?? t("This Bot"), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse, message: data.message });
   const facts = failureFacts(data, blocked);
+  const refused = data.code === "MUSE_QUOTA_EXHAUSTED";
+  (0, import_react92.useEffect)(() => {
+    if (refused) actions.refreshCredit?.();
+  }, [refused]);
   const current2 = bot !== void 0 && currentPart(bot) === sessionId && !later;
   const moveToAccount = () => {
     const model = accountModel(roster);
@@ -65242,6 +65385,7 @@ var ANNOTATION_CSS = `
 
 // src/client/index.js
 var BLOCK_CARD_TOOLS = /* @__PURE__ */ new Set([CUT_TOOL, ASSET_TOOL, CONSOLE_TOOL]);
+var CREDIT_READ_MS = 6e4;
 var inject = ["sessions", "uiWorkspace", "uiConversation", "slots", "theme", "layout"];
 function apply(ctx) {
   ctx.effect(() => installLocale(ctx.get("locale")), "ds-bot: interface copy");
@@ -65930,6 +66074,25 @@ function apply(ctx) {
       museAccount = null;
       off();
     }, "ds-bot: muse account name");
+    const readCredit = () => {
+      if (typeof scope.remote.museAccount.credit !== "function") return;
+      void scope.remote.museAccount.credit().then(
+        (result) => {
+          if (live2) ui.set((state) => ({ ...state, museCredit: result.ok ? result.value : null }));
+        },
+        quietly("muse money")
+      );
+    };
+    readCredit();
+    const creditTimer = setInterval(readCredit, CREDIT_READ_MS);
+    const offCredit = scope.remote.$on("muse-account/session-changed", readCredit);
+    actions.refreshCredit = readCredit;
+    scope.effect(() => () => {
+      clearInterval(creditTimer);
+      offCredit();
+      if (actions.refreshCredit === readCredit) actions.refreshCredit = void 0;
+      ui.set((state) => ({ ...state, museCredit: null }));
+    }, "ds-bot: muse money");
   });
   actions.notePendingApproval = (pending) => {
     approvalCards.set((state) => withPending(state, pending));
