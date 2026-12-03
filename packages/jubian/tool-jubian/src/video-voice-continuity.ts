@@ -153,7 +153,7 @@ export function hasPromptSpeech(prompt: string): boolean {
  * @param characters - Characters and adopted voice profiles in the same project.
  * @returns Only speakers supported by an explicit dialogue cue and a known project or card identity.
  */
-export function speakingVoices(preview: NativeVideoPreview, characters: Row[]): SpeakingVoice[] {
+export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, characters: Row[]): SpeakingVoice[] {
   const config = JSON.parse(String(preview.payload.modelConfig)) as Row
   let prompt = text(config.prompt)
   const materials = storyboardMaterials(preview.payload).materials

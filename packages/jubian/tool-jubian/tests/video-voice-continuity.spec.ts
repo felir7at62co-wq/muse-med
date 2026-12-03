@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import { speakingVoices } from '../src/video-voice-continuity.ts'
 
 const url = 'https://assets.example.test/child.wav'
@@ -11,7 +10,7 @@ type Row = Record<string, unknown>
 
 function card(speech: string, cards: Row[] = [face, sound], models: Row[] | string = cards, intro = '@[小星](face)') {
   return { payload: { storyboardMaterialList: cards,
-    modelConfig: JSON.stringify({ prompt: intro + '\n' + speech, materialList: models }) } } as NativeVideoPreview
+    modelConfig: JSON.stringify({ prompt: intro + '\n' + speech, materialList: models }) } }
 }
 
 describe('character dialogue voice evidence', () => {
