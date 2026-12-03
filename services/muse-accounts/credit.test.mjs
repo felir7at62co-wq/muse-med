@@ -25,7 +25,7 @@ const organization={getSnapshot:()=>({updatedAt:'x',departments:[{id:'od-city',n
 const moneyTree=at=>parseMoneyTree({version:1,generated_at:at,groups:{lead:['ann']},departments:{'od-sales':{heads:['lead']}}});
 
 function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)}}={}){
- const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>clock.t});
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,now:()=>clock.t});
  const sent=[];
  const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
  const state={mode};
@@ -236,7 +236,7 @@ test('mode and money-tree files are validated',()=>{
 });
 
 test('an account created before the opening cutoff gets its grant on its first paid call, a newcomer does not',()=>{
- const clock={t:Date.UTC(2026,11,1,4)},store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>clock.t});
+ const clock={t:Date.UTC(2026,11,1,4)},store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,now:()=>clock.t});
  const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
  const credit=createCredit({store,pricing,mode:()=>'enforce',organization,accounts,openingBefore:Date.UTC(2026,11,1),now:()=>clock.t});
  assert.equal(credit.chatBegin({account:'ann',requestId:'o1',model:'m',bytes:30,maxTokens:10}),null);
@@ -247,7 +247,7 @@ test('an account created before the opening cutoff gets its grant on its first p
 });
 
 test('an account without a readable creation time predates the field and gets the opening grant',()=>{
- const store=createCreditStore(new DatabaseSync(':memory:'));
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  const old=[{id:'old',username:'old'},{id:'odd',username:'odd',createdAt:'yesterday'},{id:'late',username:'late',createdAt:'2026-12-03T00:00:00.000Z'}];
  const credit=createCredit({store,pricing,mode:()=>'enforce',accounts:{get:id=>old.find(item=>item.id===id),list:()=>old}});
  assert.deepEqual(credit.opening({before:Date.UTC(2026,11,2)}),{granted:2,skipped:1});
@@ -259,7 +259,7 @@ test('a person\'s 部门 is the nearest department ending in 「部」 below the
   {id:'os',name:'AIGC部-海外',parentId:'hz'},{id:'mk-os',name:'AIGC制作部',parentId:'os'},{id:'liu',name:'刘锦誉组',parentId:'mk-os'},
   {id:'ad',name:'投放部',parentId:'cn'},{id:'xm',name:'厦门',parentId:'0'},{id:'app',name:'快应用',parentId:'xm'},{id:'ai',name:'AIGC',parentId:'app'},{id:'make',name:'制作组',parentId:'ai'}];
  const snapshot={updatedAt:'y',departments,accounts:{a:{departmentIds:['zeng']},b:{departmentIds:['liu']},c:{departmentIds:['ad']},d:{departmentIds:['make']},e:{departmentIds:['hz']}}};
- const store=createCreditStore(new DatabaseSync(':memory:'));
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  const credit=createCredit({store,pricing,mode:()=>'record',organization:{getSnapshot:()=>snapshot},accounts:{get:()=>undefined,list:()=>[]}});
  assert.deepEqual(['a','b','c','d','e'].map(id=>credit.deptOf(id)),['mk-cn','mk-os','ad','app','hz']);
  assert.deepEqual(['mk-cn','mk-os','ad','app'].map(id=>credit.deptName(id)),['AIGC制作部（国内）','AIGC制作部（海外）','投放部','快应用']);
@@ -302,7 +302,7 @@ test('a supplier error charges nothing even when it reported the input it read',
 });
 
 test('a configured per-model price replaces the list; a provisional one is recorded as an estimate',()=>{
- const store=createCreditStore(new DatabaseSync(':memory:'));
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
  const ratio={tokenYuan:(model,{input,output})=>({yuan:(input+output*4)*75/1e6,state:'estimated',version:'v1'})};
  const prices={chatPerMillion:{'gemini-4-argon':{input:15,cached:1.5,output:60,estimate:true},'kept':{input:1,cached:0.1,output:2}}};
@@ -352,7 +352,7 @@ test('overlapping zero-output refund batches use the remaining amount at each wr
  const root=mkdtempSync(join(tmpdir(),'muse-overlap-refunds-')),file=join(root,'ledger.sqlite'),connections=[];
  t.after(()=>{for(const connection of connections)connection.close();rmSync(root,{recursive:true,force:true});});
  let timestamp=Date.UTC(2026,11,1),now=()=>timestamp;
- const open=()=>{const connection=createCreditStore(new DatabaseSync(file),{now});connections.push(connection);return connection;};
+ const open=()=>{const connection=createCreditStore(new DatabaseSync(file),{migrate:true,now});connections.push(connection);return connection;};
  const first=open(),second=open();
  first.settle({key:'chat:old',account:'ann',kind:'chat',micros:2*Y,units:{output:0}});
  timestamp++;

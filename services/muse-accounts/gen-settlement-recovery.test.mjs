@@ -30,7 +30,7 @@ test('a malformed supplier receipt records the same unpriced amount before and a
   child.after(async()=>{injection?.close();await close();await rm(root,{recursive:true,force:true});});
   const open=async()=>{
    const store=await openGenStore(jobsFile);
-   ledger=await openCreditStore(ledgerFile);projects=await openVideoProjectStore(projectsFile);
+   ledger=await openCreditStore(ledgerFile,{migrate:true,migrate:true});projects=await openVideoProjectStore(projectsFile);
    const credit=createCredit({store:ledger,mode:()=>'enforce',accounts});
    relay=createGenRelay({store,jubian,tos:{},pricing:{video:()=>({fen:200,state:'estimated'})},videoProjects:projects,
     credit:{...credit,genSettle(row,fields){try{return credit.genSettle(row,fields);}finally{settled.resolve();}}},limits:{tickMs:60000,closeWaitMs:100}});

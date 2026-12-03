@@ -1,10 +1,60 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {Worker} from 'node:worker_threads';
+import {once} from 'node:events';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createCreditStore,MICROS_PER_YUAN as Y} from './credit-store.mjs';
 
-const store=(clock={t:1000})=>createCreditStore(new DatabaseSync(':memory:'),{now:()=>clock.t});
+const store=(clock={t:1000})=>createCreditStore(new DatabaseSync(':memory:'),{migrate:true,now:()=>clock.t});
 const grant=(s,account,yuan,key='g:'+account)=>s.transfer({requestKey:key,legs:[{from:'company',to:'p:'+account,micros:yuan*Y}],actor:'owner',via:'console'});
+const ledgerFile=t=>{const dir=mkdtempSync(join(tmpdir(),'muse-credit-lock-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));return join(dir,'credit.sqlite');};
+/** Another thread's connection takes the write lock of `file` and commits after `ms`, or earlier on `release()`. */
+async function writeLockElsewhere(file,ms){
+ const signal=new Int32Array(new SharedArrayBuffer(4));
+ const worker=new Worker(`const {workerData,parentPort}=require('node:worker_threads');const {DatabaseSync}=require('node:sqlite');
+  const db=new DatabaseSync(workerData.file);db.exec('BEGIN IMMEDIATE');parentPort.postMessage('held');
+  Atomics.wait(workerData.signal,0,0,workerData.ms);db.exec('COMMIT');db.close();`,{eval:true,workerData:{file,signal,ms}});
+ await once(worker,'message');
+ return {release(){Atomics.store(signal,0,1);Atomics.notify(signal,0);},done:once(worker,'exit')};
+}
+
+test('a write waits for another connection that holds the write lock instead of failing',async t=>{
+ const file=ledgerFile(t),s=createCreditStore(new DatabaseSync(file),{migrate:true});
+ const lock=await writeLockElsewhere(file,300),started=Date.now();
+ try{
+  assert.equal(s.hold({key:'chat:busy',account:'ann',kind:'chat',micros:10}).ok,true);
+  assert.equal(s.settle({key:'chat:busy',micros:7}).moved,7);
+  assert.ok(Date.now()-started>=250,'the hold waited for the other connection');
+ }finally{lock.release();await lock.done;s.close();}
+});
+
+test('a ledger opened without migrate writes nothing while it opens and refuses an older schema',async t=>{
+ const file=ledgerFile(t);createCreditStore(new DatabaseSync(file),{migrate:true}).close();
+ const lock=await writeLockElsewhere(file,3000),started=Date.now();
+ try{
+  const reader=createCreditStore(new DatabaseSync(file));
+  assert.ok(Date.now()-started<1000,'opening did not wait for the write lock');
+  assert.equal(reader.wallet('p:ann'),null);reader.close();
+ }finally{lock.release();await lock.done;}
+ const label=new DatabaseSync(file);label.exec('PRAGMA user_version=1');label.close();
+ const old=new DatabaseSync(file);
+ assert.throws(()=>createCreditStore(old),/older than this code/);
+ assert.equal(old.prepare('PRAGMA user_version').get().user_version,1);old.close();
+});
+
+test('the basis backfill runs once per mark',()=>{
+ const db=new DatabaseSync(':memory:');createCreditStore(db,{migrate:true});
+ db.prepare("INSERT INTO charges(key,account,kind,state,held,created_at,updated_at) VALUES('chat:old','ann','chat','released',0,1,1)").run();
+ const basis=()=>db.prepare("SELECT basis FROM charges WHERE key='chat:old'").get().basis;
+ createCreditStore(db,{migrate:true});
+ assert.equal(basis(),null);
+ db.exec("DELETE FROM meta WHERE key='basis_backfill'");
+ createCreditStore(db,{migrate:true});
+ assert.equal(basis(),'released');
+});
 
 test('a person who never received money is refused as unallocated only while enforced',()=>{
  const s=store();
@@ -110,9 +160,9 @@ test('running daily totals follow charges, corrections and releases without scan
 
 test('a version 1 ledger gains the meta table when opened and keeps its rows',()=>{
  const db=new DatabaseSync(':memory:');
- const first=createCreditStore(db);grant(first,'ann',5);
+ const first=createCreditStore(db,{migrate:true,migrate:true});grant(first,'ann',5);
  db.exec('DROP TABLE meta;DROP TABLE corrections;PRAGMA user_version=1;');
- const again=createCreditStore(db);
+ const again=createCreditStore(db,{migrate:true,migrate:true});
  assert.equal(db.prepare('PRAGMA user_version').get().user_version,2);
  assert.equal(again.wallet('p:ann').received,5*Y);
  assert.equal(again.restamp({rule:'r',departments:new Map()}),0);

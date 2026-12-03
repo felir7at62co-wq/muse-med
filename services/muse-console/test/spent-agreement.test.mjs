@@ -28,7 +28,7 @@ const names={nameOf:id=>({ann:'安',ben:'本'}[id]??id),departmentOptions:[['d1'
 
 /** One ledger with a running hold, an unpriced call, a re-priced charge and a refund, all inside this month. */
 function shelf(){
- const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>NOW});
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,now:()=>NOW});
  // Pools only pass money through; charges always land on a person's wallet.
  store.transfer({requestKey:'opening:co',legs:[{from:'company',to:'d:d1',micros:fen(9_000)}],actor:'system',via:'opening'});
  store.transfer({requestKey:'opening:ann',legs:[{from:'d:d1',to:'p:ann',micros:fen(5_000)}],actor:'system',via:'opening'});
@@ -143,7 +143,7 @@ test('the four amount names are fixed and name four different amounts',()=>{
 });
 
 test('a summary grouped by account keeps every account, not the first five hundred',async()=>{
- const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>NOW});
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,now:()=>NOW});
  const accounts=Array.from({length:520},(_,at)=>'a'+at);
  for(const id of accounts)store.settle({key:'chat:'+id,account:id,kind:'chat',micros:fen(1),state:'estimated'});
  const {read}=gateway(store,{accounts});
@@ -168,7 +168,7 @@ for(const {label,entries,expected} of [
  {label:'two independently rounded-up charges',entries:[['image',5100],['chat',5100]],expected:{actual:1,made:0,chat:1}},
  {label:'generation and speech below a fen',entries:[['image',4900],['asr',4900],['chat',4900]],expected:{actual:1,made:1,chat:0}},
 ])test('制作 and 聊天 reconcile on both pages for '+label,async()=>{
- const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>NOW});
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,now:()=>NOW});
  store.transfer({requestKey:'opening:round',legs:[{from:'company',to:'p:ann',micros:fen(100)}],actor:'system',via:'opening'});
  for(const [kind,micros] of entries)store.settle({key:'small:'+kind,account:'ann',kind,micros,state:'exact'});
  const {page,usage,read,span}=await runBoth(store,'month');
@@ -274,7 +274,7 @@ test('an unavailable kind summary leaves displayed spend unknown on both pages',
 
 test('every grouping includes a refund in its booking window exactly once',async()=>{
  let clock=Date.UTC(2026,10,15);
- const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>clock});
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,now:()=>clock});
  store.settle({key:'chat:ann:prior',account:'ann',kind:'chat',micros:600_000,state:'exact',labels:{basis:'list',model_requested:'deepseek'}});
  clock=NOW;
  store.correct({correctionId:'later-refund',chargeKey:'chat:ann:prior',micros:-400_000,reason:'supplier correction'});
@@ -288,7 +288,7 @@ test('every grouping includes a refund in its booking window exactly once',async
 });
 
 test('the usage table shows the chosen window rather than lifetime spending',async()=>{
- const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>Date.UTC(2026,10,15)});
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,now:()=>Date.UTC(2026,10,15)});
  store.transfer({requestKey:'open:ann',legs:[{from:'company',to:'p:ann',micros:fen(100)}],actor:'system',via:'opening'});
  store.settle({key:'chat:prior',account:'ann',kind:'chat',micros:fen(60),state:'exact'});
  const {read}=gateway(store),span=spanOf('month',NOW);
@@ -315,7 +315,7 @@ test('pool navigation opens people with the same explicit range',async()=>{
 
 test('personal detail service amounts use the selected month',async()=>{
  let time=Date.UTC(2026,10,29);
- const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>time});
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,now:()=>time});
  store.settle({key:'chat:ann:prior-detail',account:'ann',kind:'chat',micros:fen(60),state:'exact'});
  time=NOW;
  store.settle({key:'gen:ann:current-detail',account:'ann',kind:'video',micros:fen(100),state:'exact'});

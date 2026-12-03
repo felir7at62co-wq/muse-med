@@ -14,6 +14,8 @@ import {mkdir,lstat,open} from 'node:fs/promises';
 import {dirname,isAbsolute} from 'node:path';
 
 const SCHEMA_VERSION=2;
+// Another process (for example the registration-credit worker) may hold the write lock briefly; a write waits for it.
+const BUSY_TIMEOUT_MS=5000;
 /** Micro-yuan in one 元. */
 export const MICROS_PER_YUAN=1_000_000;
 /** Charge kinds. */
@@ -41,28 +43,34 @@ const transferLeg=row=>({from:row.from_id,to:row.to_id,micros:Number(row.micros)
 /**
  * Open the ledger, creating its private directory (0700) and file (0600) when missing.
  * @param {string} file Absolute database path, for example `<accounts dir>/credit/credit.sqlite`.
- * @param {object} [options] `{now}` clock in ms.
+ * @param {object} [options] `{now, migrate}`: clock in ms; `migrate` only in the gateway process (see `createCreditStore`).
  * @returns {Promise<ReturnType<typeof createCreditStore>>} Ledger operations.
- * @throws {Error} A relative path, a linked directory or file, or a schema newer than this gateway.
+ * @throws {Error} A relative path, a linked directory or file, a schema newer than this code, or without `migrate` a schema older than it.
  */
-export async function openCreditStore(file,{now=Date.now}={}){
+export async function openCreditStore(file,{now=Date.now,migrate=false}={}){
  if(!isAbsolute(file))throw Error('Credit ledger path must be absolute');
  await mkdir(dirname(file),{recursive:true,mode:0o700});
  const dir=await lstat(dirname(file));if(!dir.isDirectory()||dir.isSymbolicLink())throw Error('Credit ledger directory must be a real directory');
  const handle=await open(file,'a',0o600);await handle.close();
  const info=await lstat(file);if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1)throw Error('Credit ledger file must be a private regular file');
- return createCreditStore(new DatabaseSync(file),{now});
+ return createCreditStore(new DatabaseSync(file),{now,migrate});
 }
 
 /**
- * Ledger operations over an open database (tests pass `new DatabaseSync(':memory:')`).
+ * Ledger operations over an open database (tests pass `new DatabaseSync(':memory:')`). Every write waits up to five seconds
+ * for another connection's write lock. With `migrate` (the gateway process only) opening creates or upgrades the schema and
+ * runs each one-time backfill whose `meta` mark is missing; without it opening writes nothing, so a process that loads the
+ * gateway's module never blocks the gateway's writes while it opens, and a ledger older than this code is refused.
  * @param {DatabaseSync} db Database.
- * @param {object} [options] `{now}` clock in ms.
+ * @param {object} [options] `{now, migrate}` clock in ms and whether this connection owns schema changes.
  * @returns {object} Wallet, charge, transfer and notice operations plus `close`.
+ * @throws {Error} A schema newer than this code, or without `migrate` a schema older than it.
  */
-export function createCreditStore(db,{now=Date.now}={}){
+export function createCreditStore(db,{now=Date.now,migrate=false}={}){
+ db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS};PRAGMA synchronous=NORMAL;`);
  const version=db.prepare('PRAGMA user_version').get().user_version;
  if(version>SCHEMA_VERSION)throw Error('Credit ledger schema is newer than this gateway');
+ if(version<SCHEMA_VERSION&&!migrate)throw Error('Credit ledger schema is older than this code; only the gateway process upgrades it');
  if(version===0){
   db.exec(`BEGIN IMMEDIATE;
    CREATE TABLE wallets(id TEXT PRIMARY KEY,kind TEXT NOT NULL,received INTEGER NOT NULL DEFAULT 0,given INTEGER NOT NULL DEFAULT 0,spent INTEGER NOT NULL DEFAULT 0,held INTEGER NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL);
@@ -80,9 +88,16 @@ export function createCreditStore(db,{now=Date.now}={}){
  }else if(version===1){
   db.exec(`BEGIN IMMEDIATE;CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE corrections(seq INTEGER PRIMARY KEY AUTOINCREMENT,correction_id TEXT NOT NULL,charge_key TEXT NOT NULL,account TEXT NOT NULL,micros INTEGER NOT NULL,reason TEXT NOT NULL,created_at INTEGER NOT NULL,UNIQUE(correction_id,charge_key));CREATE INDEX corrections_account ON corrections(account,seq);PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);
  }
- db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;CREATE INDEX IF NOT EXISTS corrections_charge ON corrections(charge_key);');
- // Charges written before every charge carried a basis: a hold says `hold`, a release `released`, anything else `unrecorded`.
- db.exec("UPDATE charges SET basis=CASE state WHEN 'held' THEN 'hold' WHEN 'released' THEN 'released' ELSE 'unrecorded' END WHERE basis IS NULL");
+ if(migrate){
+  db.exec('PRAGMA journal_mode=WAL;CREATE INDEX IF NOT EXISTS corrections_charge ON corrections(charge_key);');
+  // Charges written without a basis (before every charge carried one, or by an older gateway): a hold says `hold`, a release
+  // `released`, anything else `unrecorded`. One full scan per `basis_backfill` mark; removing the mark runs it again.
+  atomic(()=>{
+   if(db.prepare("SELECT 1 FROM meta WHERE key='basis_backfill'").get())return;
+   db.exec("UPDATE charges SET basis=CASE state WHEN 'held' THEN 'hold' WHEN 'released' THEN 'released' ELSE 'unrecorded' END WHERE basis IS NULL");
+   db.prepare("INSERT INTO meta(key,value) VALUES('basis_backfill',?)").run(String(now()));
+  });
+ }
  const getWallet=db.prepare('SELECT * FROM wallets WHERE id=?');
  const getCharge=db.prepare('SELECT * FROM charges WHERE key=?');
  const transferRows=db.prepare(`SELECT t.*,m.value AS request_hash FROM transfers t

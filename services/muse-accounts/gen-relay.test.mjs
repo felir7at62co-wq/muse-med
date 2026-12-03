@@ -513,7 +513,7 @@ test('a clip named while video projects are off is refused before anything is ch
 });
 
 test('a rejected generation write restores the balance and the same request can be retried',async t=>{
- const ledger=createCreditStore(new DatabaseSync(':memory:'));
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
  credit.transfer({actor:'acct',requestId:'fund-write-test',from:'company',to:'p:acct',fen:10000,via:'console'});
  const s=await setup(t,{credit,limits:{imageTotal:0}});
@@ -539,7 +539,7 @@ test('a rejected generation write restores the balance and the same request can 
 
 test('concurrent generation requests cannot release the winning request hold',async t=>{
  for(const conflict of [false,true])await t.test(conflict?'different parameters':'same parameters',async child=>{
-  const ledger=createCreditStore(new DatabaseSync(':memory:'));
+  const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
   const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
   credit.transfer({actor:'acct',requestId:'fund-race',from:'company',to:'p:acct',fen:10000,via:'console'});
   const gates=[Promise.withResolvers(),Promise.withResolvers()],entered=Promise.withResolvers();let checked=0;
@@ -565,7 +565,7 @@ test('concurrent generation requests cannot release the winning request hold',as
 });
 
 test('a non-clip job that cannot enter the queue refunds only its own hold',async t=>{
- const ledger=createCreditStore(new DatabaseSync(':memory:'));
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
  credit.transfer({actor:'acct',requestId:'fund-queue',from:'company',to:'p:acct',fen:10000,via:'console'});
  const s=await setup(t,{credit,limits:{imageTotal:0}});
@@ -591,7 +591,7 @@ test('a non-clip job that cannot enter the queue refunds only its own hold',asyn
 });
 
 test('startup releases a staged non-clip hold and a refused hold leaves the request reusable',async t=>{
- const ledger=createCreditStore(new DatabaseSync(':memory:'));
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
  const s=await setup(t,{credit,start:false,limits:{imageTotal:0}});
  t.after(()=>ledger.close());
@@ -617,7 +617,7 @@ test('a refused hold leaves no job or clip, and failed writes leave the enforced
  const jubian=fakeJubian({images:success(),submit:async()=>({taskId:'cgt-x'}),status:async()=>({state:'running'})});
  const projectDb=new DatabaseSync(':memory:');
  const projects=createVideoProjectStore(projectDb);
- const ledger=createCreditStore(new DatabaseSync(':memory:'));
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  t.after(()=>{projects.close();ledger.close();});
  const people=[{id:'acct',username:'acct'},{id:'owner',username:'owner'}];
  const credit=createCredit({store:ledger,mode:()=>'enforce',accounts:{ownerId:'owner',get:id=>people.find(person=>person.id===id),list:()=>people}});
@@ -665,7 +665,7 @@ test('a refused hold leaves no job or clip, and failed writes leave the enforced
 test('startup releases the hold left by an interrupted video admission without sending the job',async t=>{
  const jubian=fakeJubian({submit:async()=>({taskId:'unexpected'})});
  const people=[{id:'acct',username:'acct'},{id:'owner',username:'owner'}];
- const ledger=createCreditStore(new DatabaseSync(':memory:'));
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  t.after(()=>ledger.close());
  const credit=createCredit({store:ledger,mode:()=>'enforce',accounts:{ownerId:'owner',get:id=>people.find(person=>person.id===id),list:()=>people}});
  credit.transfer({actor:'owner',requestId:'fund-video-recovery',from:'company',to:'p:acct',fen:10000,via:'console'});

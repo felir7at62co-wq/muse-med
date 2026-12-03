@@ -656,7 +656,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  let credit,creditHttp,creditStore;
  if(process.env.MUSE_CREDIT_DB!==''){
   const creditDir=join(dirname(accountFile),'credit');
-  creditStore=await openCreditStore(process.env.MUSE_CREDIT_DB||join(creditDir,'credit.sqlite'));
+  // The gateway is the ledger's only migrating opener; other processes that load this module open it without writing.
+  creditStore=await openCreditStore(process.env.MUSE_CREDIT_DB||join(creditDir,'credit.sqlite'),{migrate:true});
   const creditPricing=createGenPricing({onWarn:()=>console.error('[muse-credit] 剧变 price list refresh failed; the last good list stays')});
   const creditPrices=process.env.MUSE_CREDIT_PRICES_FILE?{...DEFAULT_CREDIT_PRICES,...JSON.parse(await readFile(process.env.MUSE_CREDIT_PRICES_FILE,'utf8'))}:DEFAULT_CREDIT_PRICES;
   const consoleOrigin=(process.env.MUSE_PUBLIC_ORIGIN||'https://muse.aigc-pipeline.cn')+(process.env.MUSE_CONSOLE_PAGES||'/console');

@@ -58,7 +58,7 @@ test('days of a range are filled in, Beijing dates',()=>{
 
 function realLedger(t){
  const time=Date.parse('2026-12-02T10:00:00+08:00');let at=time;
- const now=()=>at,store=createCreditStore(new DatabaseSync(':memory:'),{now});
+ const now=()=>at,store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,now});
  t.after(()=>store.close());
  const people=[{id:'owner'},{id:'lead'},{id:'member'},{id:'other'}];
  const accounts={ownerId:'owner',get:id=>people.find(person=>person.id===id),list:()=>people};

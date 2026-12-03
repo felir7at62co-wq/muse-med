@@ -24,7 +24,7 @@ async function setup(t){
  async function open(){
   state.store=await openGenStore(join(root,'jobs','jobs.sqlite'));
   state.projects=await openVideoProjectStore(join(root,'projects','projects.sqlite'));
-  state.ledger=await openCreditStore(join(root,'credit','credit.sqlite'));
+  state.ledger=await openCreditStore(join(root,'credit','credit.sqlite'),{migrate:true});
   state.credit=createCredit({store:state.ledger,mode:()=>'enforce',accounts});
   state.relay=createGenRelay({store:state.store,videoProjects:state.projects,credit:state.credit,pricing:{},
    jubian:{configured:()=>false,async submitVideo(){state.upstreamCalls++;throw Error('unexpected submit');},

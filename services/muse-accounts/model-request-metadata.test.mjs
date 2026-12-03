@@ -224,7 +224,7 @@ test('a refused chain model without usage adds no usage to its model_fallbacks e
 });
 
 test('settlement distinguishes in-band errors, empty fallback usage and the supplier model price',async()=>{
- const store=createCreditStore(new DatabaseSync(':memory:'));
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true});
  const accounts={ownerId:'ann',get:()=>({id:'ann'}),list:()=>[{id:'ann'}]};
  const credit=createCredit({store,accounts,mode:()=>'record',prices:{chatPerMillion:{
   'wire-model':{input:2,cached:0,output:2},'final-model':{input:3,cached:0,output:3},

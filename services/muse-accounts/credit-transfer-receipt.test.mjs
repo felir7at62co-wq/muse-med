@@ -22,7 +22,7 @@ async function setup(t){
  const tree=()=>parseMoneyTree({version:1,generated_at:now(),groups:{lead:members}});
  let store,credit;
  const open=async()=>{
-  store=await openCreditStore(file,{now});
+  store=await openCreditStore(file,{migrate:true,now});
   credit=createCredit({store,accounts,organization,tree,now});
  };
  t.after(async()=>{store?.close();await rm(dir,{recursive:true,force:true});});
