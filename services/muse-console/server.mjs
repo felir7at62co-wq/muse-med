@@ -1385,13 +1385,18 @@ async function main(){
  const state=openState(config.stateDb,{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:config.organizationFile});
  const viewers=()=>{try{writeViewers({config,org,state,now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}};
- const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName,publicOrigin:config.publicOrigin,onOrganization:(answer,at)=>{
-  org.update(answer,at);
-  // A stopped account's claims and task rows go back to the pool; the organization refresh must survive a failure here.
+ // A stopped account's claims and task rows go back to the pool. Every snapshot is checked (the first one a deployment
+ // sees may already carry hundreds of stopped accounts), and a timer repeats it so the work does not wait for an
+ // administrator to open 账号: the organization copy on disk is enough. Failures never stop the refresh or the timer.
+ const reconcile=()=>{
   try{
    const {claims,tasks,leads}=reconcileDisabledMembers({state,org,now:Date.now()});
-   console.error(JSON.stringify({level:'info',code:'disabled_members_reconciled',claims:claims.length,tasks:tasks.length,leads:leads.length}));
+   if(claims.length||tasks.length||leads.length)console.error(JSON.stringify({level:'info',code:'disabled_members_reconciled',claims:claims.length,tasks:tasks.length,leads:leads.length}));
   }catch(error){console.error(JSON.stringify({level:'error',code:'disabled_members_reconcile_failed',reason:String(error?.message??'').slice(0,60)}));}
+ };
+ const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName,publicOrigin:config.publicOrigin,onOrganization:(answer,at)=>{
+  org.update(answer,at);
+  reconcile();
   viewers();
  }});
  let db=null;
@@ -1439,8 +1444,8 @@ async function main(){
   // Spend of each script's original drama, from the copy of the gateway's per-drama table.
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };
- const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000),setInterval(candidates,600_000),setInterval(()=>live.publish('video'),4_000)];
- viewers();tick();sync();watcher.check();collector?.start();candidates();
+ const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000),setInterval(candidates,600_000),setInterval(reconcile,600_000),setInterval(()=>live.publish('video'),4_000)];
+ viewers();tick();sync();watcher.check();collector?.start();candidates();reconcile();
  server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version,exportedAt:db?exportedAt(db):null})));
  const stop=()=>{for(const timer of timers)clearInterval(timer);live.close();collector?.stop();server.close();server.closeAllConnections();feishuJournal?.close();db?.close();state.close();setTimeout(()=>process.exit(0),2000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
