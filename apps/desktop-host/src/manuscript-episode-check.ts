@@ -55,6 +55,8 @@ export interface EpisodeCheck {
   end_line: number
   /** Every Chinese character of the section, heading, speaker names and parenthetical notes included. */
   han_chars: number
+  /** Every Chinese character below the `第N集` heading: `han_chars` without the heading's characters. */
+  body_han_chars: number
   /** Chinese characters of spoken text, without speaker labels and parenthetical notes. */
   dialogue_chars: number
   /** Chinese characters of ▲ lines. */
@@ -89,6 +91,7 @@ export interface EpisodeCheckResult {
   totals: {
     episodes: number
     han_chars: number
+    body_han_chars: number
     dialogue_chars: number
     action_chars: number
     label_chars: number
@@ -211,6 +214,7 @@ function measure(document: EpisodeCheckDocument, lines: readonly string[], range
     total_percent: percent(runs.dialogue.shared + runs.action.shared, runs.dialogue.total + runs.action.total),
     unchanged_lines: unchanged, examples, shared_spans: spanCount, span_examples: spanExamples }
   return { path: document.path, episode: range.episode, start_line: range.start, end_line: range.end, han_chars: hanChars,
+    body_han_chars: hanChars - structure.heading,
     dialogue_chars: dialogueChars, action_chars: actionChars, label_chars: labelChars, heading_chars: structure.heading,
     scene_chars: structure.scene, cast_chars: structure.cast, marker_chars: structure.marker, other_chars: structure.other,
     dialogue_lines: dialogueLines, action_lines: actionLines,
@@ -239,6 +243,7 @@ export function checkEpisodes(candidates: readonly EpisodeCheckDocument[], sourc
   const count = (key: 'below' | 'within' | 'above') => episodes.filter(episode => episode.length === key).length
   return { state: 'measured', advisory: true, episodes,
     totals: { episodes: episodes.length, han_chars: episodes.reduce((sum, episode) => sum + episode.han_chars, 0),
+      body_han_chars: episodes.reduce((sum, episode) => sum + episode.body_han_chars, 0),
       dialogue_chars: episodes.reduce((sum, episode) => sum + episode.dialogue_chars, 0),
       action_chars: episodes.reduce((sum, episode) => sum + episode.action_chars, 0),
       label_chars: episodes.reduce((sum, episode) => sum + episode.label_chars, 0),
@@ -250,6 +255,7 @@ export function checkEpisodes(candidates: readonly EpisodeCheckDocument[], sourc
       below: count('below'), within: count('within'), above: count('above'),
       needs_action_time: episodes.filter(episode => episode.seconds === 'needs_action_time').length },
     basis: '只数汉字：han_chars是本集全部汉字，含「第N集」标题、说话人、括注、▲行、场次和人物行，和质量标准的量法一致；'
+      + 'body_han_chars是去掉「第N集」标题、标题以下的正文汉字，和外部按正文核对的口径对齐；'
       + '分项是dialogue_chars（台词正文）、action_chars（▲行）、label_chars（说话人和括注）、heading_chars（「第N集」标题）、scene_chars（场次行）、'
       + 'cast_chars（人物行）、marker_chars（【】标记和钩子行）、other_chars（其余行），加起来等于han_chars。'
       + `dialogue_seconds按每秒${limits.episodeSpeechCharsPerSecond}字只算台词时长，无台词的动作和反应另加；needs_action_time表示台词本身不够最短时长，要读正文判断动作能否补足。`
