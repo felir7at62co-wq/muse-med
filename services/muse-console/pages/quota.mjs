@@ -131,7 +131,7 @@ ${rows?'':`<div class="quota-empty"><p>没有符合条件的人员</p>${query.si
 <dl class="quota-kv quota-inset">${kv('可用余额',money(detail.row.wallet?.left))}${kv('本月已花',money(detail.row.spentFen))}${kv('冻结中',money(detail.row.wallet?.held))}${kv('收到',money(detail.row.wallet?.received))}${kv('发出',money(detail.row.wallet?.given))}${kv('近 7 天已花',money(detail.weekFen))}</dl>
 ${detail.row.source?`<div>${link(href({grant:detail.row.account}),'加额度','dark sm')}</div>`:''}
 ${creditPanel({base,csrf,focus:detail,row:detail.row,newId:newId(),values:detail.values,at:new URLSearchParams({...Object.fromEntries(query),who:detail.row.account})})}</div>`,href({})+'#'+rowAnchor(detail.row.account),'quota-detail'):'';
- return `<section class="quota-page"><div class="head"><h1>额度</h1>${mode?`<div class="quota-mode note">${pill(mode[0],mode[1])}${escape(mode[2])}</div>`:''}<span class="sp"></span>${link(href({view:'pools'}),'资金池')}</div>
+ return `<section class="quota-page"><div class="head"><h1>额度管理</h1>${mode?`<div class="quota-mode note">${pill(mode[0],mode[1])}${escape(mode[2])}</div>`:''}<span class="sp"></span>${link(href({view:'pools'}),'资金池')}</div>
 ${notice?note(notice):''}${done?`<p class="notice quota-success" role="status">${escape(done)}</p>`:''}${data.error?note(data.error):list}
 ${grant?grantDialog({base,csrf,grant,query,href}):details}</section><script src="${escape(base+'/assets/quota.js')}" defer></script>`;
 }

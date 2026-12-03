@@ -6,6 +6,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomUUID} from 'node:crypto';
 import {lstatSync,readdirSync,readFileSync,openSync,readSync,closeSync} from 'node:fs';
 import {join} from 'node:path';
+import {transaction} from './state.mjs';
 
 /** Chars per minute of video below which a script counts as thin (the standard is about 600). */
 export const LOW_DENSITY=450;
@@ -570,6 +571,30 @@ export function releaseClaim(db,{id,account,now,force=false}){
  return {changed:true,claim};
 }
 /**
+ * Release every drama an account holds, when the account stops using the console. Each released drama counts as free
+ * from `now`, so its 30 days start again; a drama that is archived keeps its archived state and gets no new free time.
+ * Other accounts' claims are left alone.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{account:string,now:number}} input The account and when its claims end.
+ * @returns {{drama:string,scriptId:number|null,claimedAt:number}[]} The claims released, with one script of each
+ * drama; empty when the account held none.
+ */
+export function releaseClaimsOf(db,{account,now}){
+ return transaction(db,()=>{
+  const claims=db.prepare('SELECT drama,claimed_at FROM script_claims WHERE account=? ORDER BY drama').all(account);
+  if(!claims.length)return [];
+  const chain=new Map(db.prepare('SELECT id,parent_id,drama_key FROM scripts').all().map(row=>[row.id,row])),scriptOf=new Map();
+  for(const row of chain.values()){const key=rootKey(id=>chain.get(id),row.id);if(key&&!scriptOf.has(key))scriptOf.set(key,row.id);}
+  const released=[];
+  for(const claim of claims){
+   db.prepare('DELETE FROM script_claims WHERE drama=?').run(claim.drama);
+   if(!dramaRow(db,claim.drama)?.archived_at)markFree(db,claim.drama,now);
+   released.push({drama:claim.drama,scriptId:scriptOf.get(claim.drama)??null,claimedAt:claim.claimed_at});
+  }
+  return released;
+ });
+}
+/**
  * Give a drama to another person, or clear it when `to` is null. Rights are the caller's to check.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
  * @param {{id:number,to:string|null,now:number}} input Any script of the drama, the account to claim it (null clears) and the time.
@@ -743,14 +768,14 @@ export function familyOf(db,id){
 /**
  * Page header figures over all scripts.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
- * @returns {{final:number,episodes:number,chars:number,medianCpm:number|null,lowDensity:number}} Final count, episode and character totals over all scripts, median chars/min and how many scripts fall under LOW_DENSITY (scripts without duration are left out of both).
+ * @returns {{final:number,episodes:number,chars:number,sample:number,medianCpm:number|null,lowDensity:number}} Final count, episode and character totals over all scripts, how many scripts have a duration, median chars/min and how many of those fall under LOW_DENSITY.
  */
 export function scriptStats(db){
  const rows=db.prepare('SELECT status,episodes,chars,duration_seconds FROM scripts').all();
  const cpms=rows.map(row=>charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds})).filter(value=>value!==null).sort((a,b)=>a-b);
  const mid=cpms.length>>1;
  return {final:rows.filter(row=>row.status==='final').length,episodes:rows.reduce((sum,row)=>sum+row.episodes,0),chars:rows.reduce((sum,row)=>sum+row.chars,0),
-  medianCpm:cpms.length?(cpms.length%2?cpms[mid]:(cpms[mid-1]+cpms[mid])/2):null,lowDensity:cpms.filter(value=>value<LOW_DENSITY).length};
+  sample:cpms.length,medianCpm:cpms.length?(cpms.length%2?cpms[mid]:(cpms[mid-1]+cpms[mid])/2):null,lowDensity:cpms.filter(value=>value<LOW_DENSITY).length};
 }
 
 /**

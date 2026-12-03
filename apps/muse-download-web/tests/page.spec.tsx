@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 /** The page opens with or without the console's data, and the main button follows the visitor's machine. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
+import { en } from '../src/locales'
 
 const sha256 = 'a'.repeat(64)
 const win = { schemaVersion: 1, target: 'win-x64', version: '1.3.3', releasedAt: '2026-11-25T10:03:26.746Z', name: 'muse-med-1.3.3-win-x64.exe', size: 695243081, sha256,
   url: 'https://muse.tos-cn-beijing.volces.com/releases/1.3.3/win-x64/muse-med-1.3.3-win-x64.exe' }
 const mac = { ...win, target: 'mac-arm64', version: '1.3.0', name: 'muse-med-1.3.0-mac-arm64.dmg', size: 665118893, sha256: 'b'.repeat(64),
   url: 'https://muse.tos-cn-beijing.volces.com/releases/1.3.0/mac-arm64/muse-med-1.3.0-mac-arm64.dmg' }
+/** Synthetic feed entry: exercises the published-Android path while the public Android feed is still missing. */
 const android = { ...win, target: 'android', version: '0.2.0', releasedAt: '2026-12-02T06:00:00.000Z', name: 'Muse-0.2.0.apk', size: 87645894, sha256: 'c'.repeat(64),
   url: 'https://muse.tos-cn-beijing.volces.com/releases/android/0.2.0/Muse-0.2.0.apk' }
 const feed = { releases: { 'win-x64': win, 'mac-arm64': mac }, stale: false, readAt: '2026-11-29T00:00:00.000Z' }
@@ -21,23 +23,52 @@ function appearAs(userAgent: string, platform: string): void {
   Object.defineProperty(window.navigator, 'userAgent', { value: userAgent, configurable: true })
   Object.defineProperty(window.navigator, 'platform', { value: platform, configurable: true })
 }
+function cardOf(name: string): HTMLElement {
+  const heading = screen.getByRole('heading', { name })
+  const card = heading.closest('article')
+  if (!card) throw new Error(`no card around ${name}`)
+  return card
+}
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  document.documentElement.lang = 'zh-CN'
+})
 
 describe('download page', () => {
-  it('shows each platform with its version, size and digest, and puts Windows first for a Windows visitor', async () => {
+  it('shows each desktop platform in its own block, with version, file name, size and digest, and puts Windows first for a Windows visitor', async () => {
     appearAs('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')
     stubFetch(async () => new Response(JSON.stringify(feed), { status: 200 }))
     render(<App />)
     expect(await screen.findByText('1.3.3 · 最新')).toBeTruthy()
+    expect(screen.getByText('桌面端')).toBeTruthy()
+    expect(screen.getByText('手机端（安卓）')).toBeTruthy()
+    const desktop = screen.getByTestId('desktop-downloads')
     const cards = (await screen.findAllByRole('heading', { level: 3 })).slice(0, 2)
     expect(cards.map(card => card.textContent)).toEqual(['Windows', 'Mac'])
-    expect(screen.getAllByText('695.2 MB').length).toBeGreaterThan(0)
-    expect(screen.getAllByText(sha256).length).toBeGreaterThan(0)
+    expect(within(desktop).getByText(win.name)).toBeTruthy()
+    expect(within(desktop).getByText(mac.name)).toBeTruthy()
+    expect(within(desktop).getAllByText('695.2 MB').length).toBeGreaterThan(0)
+    expect(within(desktop).getAllByText(sha256).length).toBeGreaterThan(0)
+    expect(within(desktop).getAllByText('文件名').length).toBe(2)
     const main = screen.getAllByRole('link', { name: /下载 Windows 版/u })[0]!
     expect(main.getAttribute('href')).toBe(win.url)
     expect(main.getAttribute('download')).not.toBeNull()
     expect(screen.getByText(/更新于 2026-11-25/u)).toBeTruthy()
+  })
+
+  it('copies a card digest from the folded checksum control', async () => {
+    appearAs('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(window.navigator, 'clipboard', { value: { writeText }, configurable: true })
+    stubFetch(async () => new Response(JSON.stringify(feed), { status: 200 }))
+    render(<App />)
+    expect(await screen.findByText('1.3.3 · 最新')).toBeTruthy()
+    const button = within(cardOf('Windows')).getByRole('button', { name: '复制校验值' })
+    button.click()
+    await waitFor(() => { expect(writeText).toHaveBeenCalledWith(sha256) })
+    expect(await screen.findByText('已复制')).toBeTruthy()
   })
 
   it('offers the Mac installer to a Mac visitor', async () => {
@@ -71,33 +102,46 @@ describe('download page', () => {
     expect(screen.getAllByText(/没签名的包/u).length).toBeGreaterThan(0)
   })
 
-  it('offers the Android app under 手机版, with a code to scan from a computer, and leaves the desktop cards as they were', async () => {
+  it('keeps the Android card in the phone block, with its own version, file, size and checksum, and a code to scan from a computer', async () => {
     appearAs('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')
     stubFetch(async () => new Response(JSON.stringify(withAndroid), { status: 200 }))
     render(<App />)
     expect(await screen.findByText('1.3.3 · 最新')).toBeTruthy()
-    expect(screen.getByText('电脑版')).toBeTruthy()
-    expect(screen.getByText('手机版')).toBeTruthy()
-    expect(screen.getByRole('link', { name: /下载安卓版/u }).getAttribute('href')).toBe(android.url)
-    expect(screen.getByRole('img', { name: '用手机扫码下载' }).getAttribute('src')).toMatch(/^data:image\/svg\+xml/u)
+    const desktop = screen.getByTestId('desktop-downloads')
+    const mobile = screen.getByTestId('android-downloads')
+    expect(within(desktop).queryByRole('link', { name: /下载安卓版/u })).toBeNull()
+    expect(within(desktop).queryByText('安卓')).toBeNull()
+    expect(within(mobile).getByRole('link', { name: /下载安卓版/u }).getAttribute('href')).toBe(android.url)
+    expect(within(mobile).getByText(android.name)).toBeTruthy()
+    expect(within(mobile).getByText('87.6 MB')).toBeTruthy()
+    expect(within(mobile).getByText(android.sha256)).toBeTruthy()
+    expect(within(mobile).getByRole('img', { name: '用手机扫码下载' }).getAttribute('src')).toMatch(/^data:image\/svg\+xml/u)
     expect(screen.getByText('在安卓手机上打开')).toBeTruthy()
     expect(screen.getByText('iPhone')).toBeTruthy()
   })
 
-  it('gives an Android phone visitor the Android app first, without a code to scan', async () => {
+  it('gives an Android phone visitor the Android app first in the phone block, without a code to scan', async () => {
     appearAs('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile Safari/537.36', 'Linux armv81')
     stubFetch(async () => new Response(JSON.stringify(withAndroid), { status: 200 }))
     render(<App />)
     expect(await screen.findByText('0.2.0 · 最新')).toBeTruthy()
-    expect(screen.getAllByRole('link', { name: /下载安卓版/u }).at(0)?.getAttribute('href')).toBe(android.url)
+    const mobile = screen.getByTestId('android-downloads')
+    expect(within(mobile).getAllByRole('link', { name: /下载安卓版/u }).at(0)?.getAttribute('href')).toBe(android.url)
+    expect(within(mobile).getByText('你的系统')).toBeTruthy()
     expect(screen.queryByRole('img', { name: '用手机扫码下载' })).toBeNull()
   })
 
-  it('says the Android app is not out yet when the console has no Android manifest', async () => {
+  it('says the Android app is not out yet in the phone block, without a card or a dead link, while the desktop cards stay', async () => {
     appearAs('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')
     stubFetch(async () => new Response(JSON.stringify(feed), { status: 200 }))
     render(<App />)
-    expect(await screen.findByText('安卓版还没有发布')).toBeTruthy()
+    expect(await screen.findByText(/安卓版还没有发布/u)).toBeTruthy()
+    const desktop = screen.getByTestId('desktop-downloads')
+    const mobile = screen.getByTestId('android-downloads')
+    expect(within(mobile).queryByRole('link', { name: /下载安卓版/u })).toBeNull()
+    expect(within(mobile).queryByRole('img', { name: '用手机扫码下载' })).toBeNull()
+    expect(within(desktop).getByText(win.name)).toBeTruthy()
+    expect(within(desktop).getByText(mac.name)).toBeTruthy()
   })
 
   it('asks a phone visitor to pass the link to a computer', async () => {
@@ -106,6 +150,25 @@ describe('download page', () => {
     render(<App />)
     expect(await screen.findByRole('button', { name: /复制下载页链接/u })).toBeTruthy()
     expect(screen.queryByText(/· 最新/u)).toBeNull()
+  })
+
+  it('renders both blocks in English with sentence-case copy when the document declares English', async () => {
+    document.documentElement.lang = 'en'
+    appearAs('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')
+    stubFetch(async () => new Response(JSON.stringify(feed), { status: 200 }))
+    render(<App />)
+    expect(await screen.findByText('1.3.3 · Latest')).toBeTruthy()
+    expect(screen.getByText('Desktop')).toBeTruthy()
+    expect(screen.getByText('Mobile (Android)')).toBeTruthy()
+    expect(screen.getByText(en.desktopBody)).toBeTruthy()
+    expect(screen.getByText(en.androidEmpty)).toBeTruthy()
+    expect(screen.getAllByText('File name').length).toBe(2)
+    expect(screen.getAllByText('Version').length).toBeGreaterThan(0)
+    expect(en.desktopHeading).toBe('Desktop')
+    expect(en.androidHeading).toBe('Mobile (Android)')
+    expect(en.androidEmpty.startsWith('The Android app has not been released yet.')).toBe(true)
+    expect(en.desktopBody.startsWith('One installer each for Mac and Windows')).toBe(true)
+    expect(document.title).toBe('Download Muse')
   })
 })
 

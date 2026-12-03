@@ -9,7 +9,13 @@ import {escape,number} from '../html.mjs';
 import {GRAPH_KINDS} from '../graph.mjs';
 
 const GRAPH_CSS=`.gh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.gs{flex:1 1 220px;max-width:320px;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
+.gsbox{position:relative;flex:1 1 220px;max-width:320px}
+.gs{flex:1 1 220px;max-width:320px;box-sizing:border-box;width:100%;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
+.gsl{position:absolute;left:0;right:0;top:38px;margin:0;padding:4px;list-style:none;z-index:5;background:var(--card);border:.5px solid var(--line2);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.14);max-height:264px;overflow:auto}
+.gsl button{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.gsl button[aria-selected=true]{background:var(--hover)}
+.gsl i{width:8px;height:8px;border-radius:50%;flex:none}
+.gsl .k{margin-left:auto;color:var(--ink2);font-size:12px}
 .gk{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;border:.5px solid var(--line2);background:var(--card);color:var(--ink2);font:inherit;font-size:12px;cursor:pointer}
 .gk[aria-pressed=true]{color:var(--ink);background:var(--thumb);box-shadow:var(--thumb-shadow)}
 .gk i{width:8px;height:8px;border-radius:50%;display:inline-block}
@@ -41,9 +47,9 @@ export function graphBody({base,graph,spend,missing}){
  // `<` in the JSON is escaped so no text in it can end the script element.
  const json=JSON.stringify({nodes:graph.nodes,edges:graph.edges,kinds:Object.fromEntries(GRAPH_KINDS)}).replace(/</g,'\\u003c');
  return `<style>${GRAPH_CSS}</style><div class="head"><h1>公司图</h1></div>
-<div class="gh"><input class="gs" type="search" placeholder="找人、组、剧、榜单" aria-label="搜索" data-graph-search>${chips}${spend?'<button type="button" class="gk" data-spend aria-pressed="false">按花费</button>':''}</div>
+<div class="gh"><div class="gsbox"><input class="gs" type="search" placeholder="找人、组、剧、榜单" aria-label="搜索" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="graph-suggest" data-graph-search><ul class="gsl" id="graph-suggest" role="listbox" aria-label="搜索结果" data-graph-suggest hidden></ul></div>${chips}${spend?'<button type="button" class="gk" data-spend aria-pressed="false">按花费</button>':''}</div>
 ${missing.length?`<p class="note">这次没读到：${escape(missing.join('、'))}</p>`:''}
-<div class="gw"><div class="card gc" data-graph><div class="gz"><button type="button" data-zoom="in" aria-label="放大">+</button><button type="button" data-zoom="out" aria-label="缩小">−</button><button type="button" data-zoom="fit" aria-label="看全部">⤢</button></div>
+<div class="gw"><div class="card gc" data-graph role="application" aria-label="公司图。用上面的搜索框找人、组、剧和榜单，方向键选择、回车打开；也可以用鼠标点节点。"><div class="gz"><button type="button" data-zoom="in" aria-label="放大">+</button><button type="button" data-zoom="out" aria-label="缩小">−</button><button type="button" data-zoom="fit" aria-label="看全部">⤢</button></div>
 <span class="gn">${number(graph.nodes.length)} 个点 · ${number(graph.edges.length)} 条线</span></div>
 <div class="card gp" data-graph-panel aria-live="polite"><p class="note">点一个点看详情</p></div></div>
 <script type="application/json" id="graph-data">${json}</script>

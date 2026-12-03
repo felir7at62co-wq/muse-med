@@ -241,7 +241,7 @@ export function abilitiesFor(reach){
    +'`isNew` 14 天内新上、`douyinGain` 抖音最近一天日增、`douyinOverLine` 日增过百万、`douyinRising` 连涨三天、`collectionAdjusted` 漫剧打五折后的收藏、'
    +'`modern` 现代题材（年代算现代，null 是判断不出）、`line` 为 B 的是确认的番茄 IP，排在 A 线最后，转 B 线；`dramaGenre` 是这一行归到的剧种。`spend_split`（各渠道消耗占比；现在都是 null，`spend_split_note` 写「消耗数据里没有」）。'
    +'`gaps` 写哪样数据今天没拿到（hits、books、spend、douyin、station），没拿到的那一栏是 null，不是 0。只读；开工由组长在页面上点。',
-  args:{day:'YYYY-MM-DD，这天或之前最近的一份；不填是最新的',line:'A、B、C 之一；不填三条都给'}}));
+  args:{day:'YYYY-MM-DD，这天或之前最近的一份；不填是最新的',line:'A、B、C 之一；不填三条都给',query:'剧名里的字，包含就算，不分大小写；只回匹配的行，回包的 `filter` 写明匹配几条、共几条',work:'数据站的剧编号（如 hongguo:123），C 线用剧本库编号；整个对上才算。只查一部剧时用 query 或 work，不要读三张榜的全量'}}));
  add(twinRead('tasks/history',{name:'tasks.history',title:'任务表：改动记录',
   summary:'任务表的改动流水：谁在什么时候改了什么、改前改后是什么、有没有撤回、能不能撤回；每条带 `batches`，'
    +'`tasks.undo` 和 `tasks.restore` 就用它。可以只看某一行或只看标签。',

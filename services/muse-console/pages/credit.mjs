@@ -101,7 +101,7 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
  const retiredSeg=data.retiredCount?`<a class="note" href="${escape(link({state:data.retired?null:'disabled'}))}">${data.retired?'看正常账号':'已停用 '+data.retiredCount}</a>`:'';
  // A name search narrows the list to a person and the group and department above them; the range and an opened row stay.
  const searchForm=`<form class="csearch" method="get" action="${escape(base+'/quota')}" role="search"><input type="hidden" name="view" value="pools">${[...query].filter(([key])=>!['q','view'].includes(key)).map(([key,value])=>`<input type="hidden" name="${escape(key)}" value="${escape(value)}">`).join('')}<input type="search" name="q" value="${escape(data.q??'')}" placeholder="搜名字" aria-label="按名字找"></form>`;
- return `<div class="head"><h1>额度</h1>${data.mode?pill(state,label):''}<span class="sp"></span>${searchForm}${retiredSeg}${rangeSeg}<a class="btn" href="${escape(peopleHref)}">人员额度</a></div>
+ return `<div class="head"><h1>额度管理</h1>${data.mode?pill(state,label):''}<span class="sp"></span>${searchForm}${retiredSeg}${rangeSeg}<a class="btn" href="${escape(peopleHref)}">人员额度</a></div>
 ${MODE_TEXT[data.mode]?`<p class="note cmode">${escape(MODE_TEXT[data.mode])}</p>`:''}
 <p class="note cmode">已花按所选周期结算的钱，${escape(ROUNDING)}；下面分${SPEND_LINES.made}和${SPEND_LINES.chat}两行，两行相加就是已花。</p>
 ${message}

@@ -125,7 +125,9 @@ dialog.pop.top{position:relative;margin:0 auto}
 @media (max-width:1100px){.wr{grid-template-columns:minmax(0,1fr) 320px}}
 @media (max-width:760px){.wr{grid-template-columns:1fr}.rail{position:static;max-height:none;order:-1}.shut{background:rgba(0,0,0,.34)}dialog.pop{position:fixed;left:0;right:0;top:auto;bottom:0;width:auto;max-height:84vh;margin:0;border-radius:16px 16px 0 0;border-width:.5px 0 0}
 .fcells{grid-template-columns:repeat(4,minmax(0,1fr))}.fc{padding:10px 12px 12px}.fc:nth-child(n+5){border-top:1px solid var(--line)}.fc:nth-child(5){border-left:0}.fc.al:last-child{grid-column:span 2}
-.tlw{--lw:128px !important}.tll{padding-left:12px}.pr{grid-template-columns:150px 420px 44px 140px}.ar{grid-template-columns:1fr}.kb{grid-auto-columns:78%}}`;
+.tlw{--lw:128px !important}.tll{padding-left:12px}.pr{grid-template-columns:150px 420px 44px 140px}.ar{grid-template-columns:1fr}.kb{grid-auto-columns:78%}}
+.tlhint{display:none}
+@media (max-width:760px){.tlhint{display:flex;align-items:center;gap:6px;margin:0 2px 8px;font-size:12px;color:var(--ink2)}.tlhint svg{flex:none;width:14px;height:14px}.tlsw{overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 26px),transparent);-webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 26px),transparent)}.tlsw[data-at-end]{mask-image:none;-webkit-mask-image:none}}`;
 
 const GLYPH={clock:'<circle cx="8" cy="8" r="5.8"></circle><path d="M8 4.8V8l2.2 1.6"></path>',plus:'<path d="M8 3v10M3 8h10"></path>',pen:'<path d="M10.5 3.2l2.3 2.3L6 12.3l-3 .7.7-3z"></path>',
  close:'<path d="M4 4l8 8M12 4l-8 8"></path>',trash:'<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 9h5.8l.6-9"></path>',up:'<path d="M4 9.5 8 5.5 12 9.5"></path>',down:'<path d="M4 6.5 8 10.5 12 6.5"></path>',
@@ -273,7 +275,8 @@ function timelineView(list,ctx){
  }).join('');
  const header=`<div class="tlr tlh" style="border-top:0"><span class="tll"></span><span class="tlt"><span class="wkl">${weeks.map(monday=>`<span>${escape(weekName(monday))}<small>${md(monday).replace('-','/')}–${Number(addDays(monday,6).slice(8,10))}</small></span>`).join('')}</span><span class="dys">${Array.from({length:days},(_,day)=>{const date=addDays(origin,day);return `<span class="${day===todayAt?'td':day%7>4?'off':''}"><i>${Number(date.slice(8,10))}</i></span>`;}).join('')}</span></span></div>`;
  if(!list.length)return '<div class="card"><div class="row" style="grid-template-columns:1fr"><span class="note">没有剧</span></div></div>';
- return `<div class="card cq"><div class="tw"><div class="tlw" style="--lw:232px;--days:${days};--cell:${cell}px;--now:calc(var(--lw) + ${(todayAt+.5)*cell-1}px)">${header}${sections}</div></div></div>`;
+ const weekStart=Math.floor(todayAt/7)*7;
+ return `<p class="tlhint" aria-hidden="true">${icon(ICONS.right)}左右滑动看四周排期</p><div class="card cq"><div class="tw tlsw" data-timeline-scroll="${weekStart*cell}" role="region" aria-label="时间线" tabindex="0"><div class="tlw" style="--lw:232px;--days:${days};--cell:${cell}px;--now:calc(var(--lw) + ${(todayAt+.5)*cell-1}px)">${header}${sections}</div></div></div>`;
 }
 
 // ---- 表格 ----

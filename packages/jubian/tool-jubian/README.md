@@ -397,7 +397,7 @@ The result carries four things. The same content atomically replaces `<project_d
 
 Nothing here is automatic. A caller that wants to act on either list uses `rename`, `create_folder` and `move` — after asking the user, because these are names and positions a person is already reading.
 
-The one write this tool makes is the index file. When the filesystem refuses it — a read-only project, a full disk, a path that is not a directory — the call fails with `CONTRACT_CHANGED` and a detail naming the index path, the errno code and the two recoveries: make the project directory writable, or point `assetIndexPath` at another writable location inside it. The remote assets have already been read at that point and are not re-read; nothing remote was changed.
+The result and the index file carry `generated_at`, the time the remote assets were read, and say the index is only that moment's snapshot: an asset uploaded afterwards is not in it, so a caller that cannot find an asset runs the index again instead of reading the old one's absence as non-existence. The one write this tool makes is the index file. When the filesystem refuses it — a read-only project, a full disk, a path that is not a directory — the call fails with `CONTRACT_CHANGED` and a detail naming the index path, the errno code and the two recoveries: make the project directory writable, or point `assetIndexPath` at another writable location inside it. The remote assets have already been read at that point and are not re-read; nothing remote was changed.
 
 ### Scoped model settings
 

@@ -23,6 +23,7 @@ import {answerApi} from './api.mjs';
 import {recordsCsv,jobsCsv} from './answers.mjs';
 import {openState,formSecret,recordChange,transaction} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
+import {reconcileDisabledMembers} from './deactivate.mjs';
 import {scopeOf,manages,canSee,sharesDepartment} from './access.mjs';
 import {formToken,readForm,MAX_FORM_BYTES,MAX_EDIT_FORM_BYTES,MAX_FEEDBACK_FORM_BYTES} from './forms.mjs';
 import {quotaSchema} from './quota.mjs';
@@ -93,10 +94,17 @@ const GRAPH_SOURCES={projects:'项目',board:'榜单',skills:'技能目录',ledg
 const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),LVPAOPAO=readFileSync(new URL('./assets/lvpaopao.js',import.meta.url)),GRAPH_JS=readFileSync(new URL('./assets/graph.js',import.meta.url)),GRAPH_KIT=readFileSync(new URL('./assets/vendor/graph-kit.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
+// The shell's phone menu and the task table's timeline, addressed by content for the same reason.
+const NAV=readFileSync(new URL('./assets/nav.js',import.meta.url)),NAV_VERSION=createHash('sha256').update(NAV).digest('hex').slice(0,10);
+const TIMELINE=readFileSync(new URL('./assets/timeline.js',import.meta.url)),TIMELINE_VERSION=createHash('sha256').update(TIMELINE).digest('hex').slice(0,10);
 const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
 const FEISHU_TASK_PATH='/tasks/feishu';
 const SCRIPT_PAGE=50,FEEDBACK_PAGE=60;
+// The gateway's feedback list takes only offset, limit (≤100), status and view; it has no text search. The console reads
+// the whole box once per viewer and searches that copy. 5,000 is the gateway's own ceiling for active entries, and the
+// wall-clock budget keeps one slow gateway from holding the page open; what was not read is marked on the page.
+const FEEDBACK_SCAN_LIMIT=5_000,FEEDBACK_SCAN_PAGE=100,FEEDBACK_SCAN_BUDGET=15_000;
 // The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
 // The page's promotional videos play from the public object store, the one origin it may load media from.
 const DOWNLOAD_HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src https://muse.tos-cn-beijing.volces.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -171,21 +179,49 @@ export function contextOf(viewer,deps){
   return {...claim,name:ctx.names.nameOf(claim.account),mine:claim.account===ctx.me.id,group:path?.at(-1)?.name??null,ours:claim.account!==ctx.me.id&&sharesDepartment(me,holder)};
  }
 
+/**
+ * The navigation one viewer is offered: three titled groups for the sidebar, and the entries the phone drawer opens on.
+ * @param {object} ctx Request context.
+ * @returns {{groups:{id:string,title:string,items:object[],collapsed:boolean}[],pinned:object[]}} The groups in sidebar
+ *  order, each folded by default when the role leaves it out or when it is the settings group, and the phone's most-read
+ *  entries.
+ */
 function navOf(ctx){
- // Console pages live under the base path; a bare `/usage` would leave the console for the gateway, which asks for a computer.
- // Three blocks (owner 11-29): the work, people and money, and settings.
  const base=ctx.config.basePath,admin=manages(ctx.scope),member=ctx.scope.role==='member',item=(id,path,label)=>({id,href:base+path,label});
- return [
+ // Console pages live under the base path; a bare `/usage` would leave the console for the gateway, which asks for a computer.
+ const work=[
   // 公司图 first, and the page the console opens on (owner 12-02).
-  [item('graph','/graph','公司图'),item('knowledge','/knowledge','知识库'),...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),item('projects','/projects','项目'),item('assets','/assets','资产库'),
-   ...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],item('releases','/releases','放行记录'),...ctx.sources.market?[item('skills','/skills','技能市场')]:[]],
-  // 额度 directly above 账号 (owner 12-01).
-  [...member?[]:[item('quota','/quota','额度')],...admin?[item('accounts','/admin','账号')]:[],item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量'),item('records','/records','生成记录')],
-  // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
-  // page is a page of its own, full screen in a new tab, for everyone (owner 11-29).
-  [...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[],ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},
-   ...admin?[item('server','/server','服务器状态')]:[],{...item('download','/download','下载 Muse'),newTab:true}],
+  item('graph','/graph','公司图'),
+  item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),
+  ...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],
+  ...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],
+  item('projects','/projects','项目'),
+  item('assets','/assets','资产库'),
+  item('records','/records','生成记录'),
  ];
+ // 用户管理 above 额度管理: the account list is where money questions start for a manager.
+ const people=[...admin?[item('accounts','/admin','用户管理')]:[],...member?[]:[item('quota','/quota','额度管理')],
+  item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量监控'),...ctx.sources.data?[item('data','/data','数据榜')]:[]];
+ // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
+ // page is a page of its own, full screen in a new tab, for everyone (owner 11-29).
+ const manage=[item('knowledge','/knowledge','知识库'),...ctx.sources.market?[item('skills','/skills','技能市场')]:[],
+  ...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[],item('releases','/releases','放行记录'),
+  ...admin?[item('server','/server','服务器状态')]:[],ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},
+  {...item('download','/download','下载 Muse'),newTab:true}];
+ const all=[...work,...people,...manage];
+ return {
+  groups:[
+   // 干活 holds the day's work, so it starts unfolded for everyone.
+   {id:'work',title:'干活',items:work,collapsed:false},
+   // 账号 belongs to managers: a viewer without it finds the group folded with the entries they do have.
+   {id:'people',title:'找人找钱',items:people,collapsed:!admin},
+   // 管理 is the longest group and holds the settings entries opened least, so it starts folded for every role; the group
+   // that holds the current page opens itself, so a reader on one of these pages still sees where they are.
+   {id:'manage',title:'管理',items:manage,collapsed:true},
+  ],
+  // 常看 (owner 12-02): the entries opened most on a phone, in that order; one a role lacks leaves four, never a stand-in.
+  pinned:['graph','scripts','tasks','quota','feedback'].map(id=>all.find(entry=>entry.id===id)).filter(Boolean),
+ };
 }
 
 /**
@@ -196,13 +232,25 @@ function navOf(ctx){
 export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined),feishuSchedule=null}){
  const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,buildCandidates:buildCandidatesNow};
  const base=config.basePath;
+ const navScript=base+'/assets/nav.js?v='+NAV_VERSION,timelineScript=base+'/assets/timeline.js?v='+TIMELINE_VERSION;
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
  const alerts=createAlerts({connectors:sources.connectors??null,records,now});
  const bannerOf=ctx=>alertBanner(base,alerts.of(ctx.viewer,manages(ctx.scope)));
  let overview={at:0,value:null},station={at:0,value:null};
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
- const page=(res,ctx,{active,title,body,code=200})=>send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}));
+ // The same-origin console address the browser came from, so an error page can offer a working 上一页 without inline script
+ // (the response policy carries `script-src 'self'`). Anything else leaves the page with 回公司图 alone.
+ const backOf=req=>{
+  const ref=req.headers.referer;
+  if(!ref)return null;
+  try{
+   const url=new URL(ref);
+   if(url.origin!==config.publicOrigin||!url.pathname.startsWith(base+'/'))return null;
+   return url.pathname+url.search;
+  }catch{return null;}
+ };
+ const page=(res,ctx,{active,title,body,code=200})=>send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}));
 
  const knowledge=createKnowledgeRoutes({base,secret,page,redirect});
 
@@ -333,10 +381,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }
   if(!config.downloadRoot){send(res,503,messagePage({title:'下载页还没装到这个版本里',text:'管理台这一版没有带上构建好的下载页。'}),'text/html; charset=utf-8',{'x-robots-tag':'noindex, nofollow'});return;}
   const file=downloadFile(config.downloadRoot,requested.slice('/download'.length));
-  if(!file){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
+  if(!file){send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
   let body;
   try{body=readFileSync(config.downloadRoot+'/'+file.name);}
-  catch{send(res,404,messagePage({title:'找不到页面',text:''}));return;}
+  catch{send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
   // Hashed build assets never change; the page itself and the unhashed images are revalidated.
   const cache=file.page?'no-store':file.name.startsWith('assets/')?'public, max-age=31536000, immutable':'public, max-age=3600';
   res.writeHead(200,{...DOWNLOAD_HEADERS,'content-type':file.type,'cache-control':cache});
@@ -360,27 +408,40 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const viewerKey=session=>createHash('sha256').update(session).digest('hex');
  async function feedbackItems(ctx){
   const key=viewerKey(ctx.viewer.session),hit=feedbackLists.get(key);
-  if(hit&&ctx.now-hit.at<30_000)return hit.items;
-  const items=[];
-  for(let offset=0;offset<500;offset+=100){const pageOf=await sources.feedback.list(ctx.viewer.session,{view:'all',offset,limit:100});items.push(...pageOf.items);if(items.length>=pageOf.total||!pageOf.items.length)break;}
-  feedbackLists.set(key,{at:ctx.now,items});
+  if(hit&&ctx.now-hit.at<30_000)return hit.value;
+  const items=[],deadline=ctx.now+FEEDBACK_SCAN_BUDGET;let total=0,truncated=false;
+  for(let offset=0;offset<FEEDBACK_SCAN_LIMIT;offset+=FEEDBACK_SCAN_PAGE){
+   if(now()>=deadline){truncated=true;break;}
+   const pageOf=await sources.feedback.list(ctx.viewer.session,{view:'all',offset,limit:FEEDBACK_SCAN_PAGE});
+   total=pageOf.total;items.push(...pageOf.items);
+   if(!pageOf.items.length||items.length>=pageOf.total)break;
+   if(items.length>=FEEDBACK_SCAN_LIMIT){truncated=items.length<pageOf.total;break;}
+  }
+  if(!truncated&&items.length<total)truncated=true;
+  const value={items,total,truncated};
+  feedbackLists.set(key,{at:ctx.now,value});
   if(feedbackLists.size>200)for(const [entry,item] of feedbackLists)if(ctx.now-item.at>=30_000)feedbackLists.delete(entry);
-  return items;
+  return value;
  }
 
  async function feedbackPage(ctx,params){
-  const cookie=ctx.viewer.session,items=await feedbackItems(ctx);
-  const counts={all:items.length};for(const item of items)counts[item.status]=(counts[item.status]??0)+1;
+  const cookie=ctx.viewer.session,{items,total,truncated}=await feedbackItems(ctx);
+  const people=feedbackPeople(ctx);
+  const q=(params.get('q')??'').trim().slice(0,100),needle=q.toLowerCase();
+  const says=value=>typeof value==='string'&&value.toLowerCase().includes(needle);
+  // The box's own who labels are resolved when a page is marked; the search needs them for every entry, including the ones
+  // not on this page, so the submitter's name is read here too.
+  const found=needle?items.filter(item=>says(item.title)||says(item.id)||says(item.username)||says(people.person(item.ownerId,item.username).name)||says(item.body)):items;
+  const counts={all:found.length};for(const item of found)counts[item.status]=(counts[item.status]??0)+1;
   const filter={status:['new','planned','resolved'].includes(params.get('status'))?params.get('status'):'',kind:['bug','suggestion'].includes(params.get('kind'))?params.get('kind'):''};
   const group={new:['new','reviewing'],planned:['planned'],resolved:['resolved','closed']};
-  const shown=items.filter(item=>(!filter.status||group[filter.status].includes(item.status))&&(!filter.kind||item.category===filter.kind));
+  const shown=found.filter(item=>(!filter.status||group[filter.status].includes(item.status))&&(!filter.kind||item.category===filter.kind));
   const paging=pageAt(pageOf(params),shown.length,FEEDBACK_PAGE),onPage=shown.slice(paging.offset,paging.offset+FEEDBACK_PAGE);
   const id=params.get('id'),selected=id?await sources.feedback.get(cookie,id).catch(()=>null):onPage[0]??null;
   const weekStart=ms=>{const day=new Date(ms+8*3_600_000);const back=(day.getUTCDay()+6)%7;return Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate()-back)-8*3_600_000;};
   const weeks=[];for(let index=5;index>=0;index--){const start=weekStart(ctx.now)-index*7*86_400_000;weeks.push({start,label:new Date(start+8*3_600_000).toISOString().slice(5,10).replace('-','/'),bug:0,suggestion:0});}
   for(const item of items){const at=Date.parse(item.createdAt),week=weeks.find(entry=>at>=entry.start&&at<entry.start+7*86_400_000);if(week&&(item.category==='bug'||item.category==='suggestion'))week[item.category]++;}
   // Who wrote and who handled an entry, by name (feedback-people.mjs); an entry Muse wrote says so.
-  const people=feedbackPeople(ctx);
   const mark=item=>{
    if(!item)return item;
    const reflection=teamReflection(item),selfCheck=museSelfCheck(item),muse=reflection||selfCheck||fromMuse(item);
@@ -389,7 +450,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const name=named.who.label;
    return {...named,muse,masked:maskedNote(item)!==null,who:{...named.who,name}};
   };
-  return {filter,counts,items:onPage.map(mark),paging,selected:mark(selected),weeks,logo:base+'/assets/muse-logo.png',draft:randomBytes(12).toString('hex'),
+  return {filter,counts,q,scan:{total,scanned:items.length,truncated},items:onPage.map(mark),paging,selected:mark(selected),weeks,logo:base+'/assets/muse-logo.png',draft:randomBytes(12).toString('hex'),
    attachmentHref:sources.feedback.attachmentPath,notice:FEEDBACK_REFUSALS[params.get('e')]??null};
  }
  // A change to the feedback box made through the console: every viewer's copy is read again and open pages hear of it.
@@ -490,7 +551,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    targets:[...place.groups].map(([id,name])=>({id,name})),people:people.filter(person=>!person.disabled).map(person=>({id:person.account,name:person.name})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN')),
    log:peopleLog(state,{limit:30}),nameOf:ctx.names.nameOf});
  }
- const accountsPage=async(res,ctx,params,options={})=>page(res,ctx,{active:'accounts',title:'账号',code:options.code,body:accountsBodyOf(ctx,params,{...options,figures:await accountMoney(ctx)})});
+ const accountsPage=async(res,ctx,params,options={})=>page(res,ctx,{active:'accounts',title:'用户管理',code:options.code,body:accountsBodyOf(ctx,params,{...options,figures:await accountMoney(ctx)})});
  // The selection bar's form: the people ticked one by one, plus everyone shown under a ticked group or department.
  async function accountsPost(req,res,ctx,path){
   if(!mayRegroup(ctx))throw status('administrator_required',403);
@@ -573,7 +634,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // sidebar, and every other page is unaffected. Returns whether the error was that.
  function stationDown(res,ctx,error){
   if(error?.name!=='SourceError'||!['unreachable','timeout','unavailable'].includes(error.code))return false;
-  send(res,503,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'data',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'数据榜',body:stationDownBody(),css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,{'retry-after':'30'});
+  send(res,503,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'data',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'数据榜',body:stationDownBody(),css:CSS,logo:base+'/assets/muse-logo.png',navScript}),undefined,{'retry-after':'30'});
   return true;
  }
 
@@ -589,7 +650,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  const costWord=ctx=>manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费';
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
- const picturePage=(res,ctx,{active,title,body,live=false})=>send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',...live?{script:base+'/assets/live.js?v='+LIVE_VERSION}:{}}),undefined,
+ const picturePage=(res,ctx,{active,title,body,live=false})=>send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,...live?{script:base+'/assets/live.js?v='+LIVE_VERSION}:{}}),undefined,
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
  // ---- 工作台 ----
@@ -626,7 +687,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const body=()=>workbenchBody({...data,base,kind,csrf:formToken(secret,ctx.viewer.session),why:noteOf(ctx,params.get('note')),nameOf:ctx.names.nameOf,now:ctx.now});
   // The live region alone: rendered for this viewer only, since its forms carry the viewer's own form token.
   if(params.has('part')){const names=[...new Set((params.get('part')??'').split(','))].filter(item=>/^[a-z]{1,20}$/.test(item)).slice(0,6);send(res,200,regionsOf(body(),names),'text/html; charset=utf-8',{'content-security-policy':MEDIA_CSP});return;}
-  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 工作台',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}),
+  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 工作台',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),
    undefined,{'content-security-policy':MEDIA_CSP});
  }
  // A clip's video: a fresh signed link for this viewer, so the page's address for it stays the same between renderings. A 剧变
@@ -681,7 +742,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
 
  const {page:quotaPage,grantPost,transferPost}=createQuotaRoutes({base,gateway,secret,redirect,
-  render:(res,ctx,body,code)=>page(res,ctx,{active:'quota',title:'额度',body,code})});
+  render:(res,ctx,body,code)=>page(res,ctx,{active:'quota',title:'额度管理',body,code})});
  // ---- 任务表 ----
  // The page state from a query: view, filters, the open row, the record column. Unknown values fall back to none.
  function taskState(ctx,params,{tags}){
@@ -720,7 +781,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined}):null,
    mayBuild:manages(ctx.scope),building:candidateBuild!==null,segments,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
-  send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+  send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,...st.view==='timeline'?{script:timelineScript}:{}}));
  }
  // Where a task form goes back to: a task table address of this console, else the table itself.
  const tasksBack=value=>{const text=String(value??'');return (text===base+'/tasks'||text.startsWith(base+'/tasks?')||text.startsWith(base+'/tasks#'))&&!/[\s\\]/.test(text)?text:base+'/tasks';};
@@ -841,13 +902,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const more=part.next;
   const canEdit=canEditScript(ctx,found),claim=found.script.claim,mine=claim?.account===ctx.me.id,archived=found.script.archived;
   const mayRelease=!!claim&&(mine||manages(ctx.scope)||claim.account&&!!ctx.leads.get(ctx.me.id)?.has(claim.account));
-  send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',
+  send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',navScript,
    body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
     feishuScheduleHref:feishuSchedule&&manages(ctx.scope)&&part.episodes.length&&(version===null||version===part.version)?feishuScheduleHrefForScript(base,found.script,part.version):null,
-    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),...lineageFacts(found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf,who:whoFor(ctx)})}));
+    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),...lineageFacts(found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf,who:whoFor(ctx),disabledOf:ctx.names.isDisabled})}));
  }
 
  // 来源 · 做法 of a script and a reader for its relatives, the 做法 names in use and the common 受众, for the script page.
@@ -1028,8 +1089,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/quota.js'&&req.method==='GET'){send(res,200,QUOTA_SCRIPT,'text/javascript; charset=utf-8');return;}
    if(url.pathname===base+'/assets/accounts.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(FOLDS);return;}
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
+   if(url.pathname===base+'/assets/nav.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===NAV_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(NAV);return;}
+   if(url.pathname===base+'/assets/timeline.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===TIMELINE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(TIMELINE);return;}
    if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}
-   if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
+   if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    const path=url.pathname.slice(base.length)||'/';
    // The installer download page is public: the installers themselves are public, and links travel through Feishu.
@@ -1084,7 +1147,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/usage'){
     if(ctx.scope.role==='member'){res.writeHead(302,{...HEADERS,location:base+'/usage/person'});res.end();return;}
     const figures=await ledgerUsageData(ctx,params);
-    page(res,ctx,{active:'usage',title:'用量',body:usageBody({base,...figures})});return;
+    page(res,ctx,{active:'usage',title:'用量监控',body:usageBody({base,...figures})});return;
    }
    if(path==='/usage/person'){
     const id=params.get('id')||ctx.me.id;
@@ -1103,7 +1166,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const query=changes=>{const out=new URLSearchParams();const merged={...filters,...filter.query(),before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
       for(const key of ['kind','range','dept','group','person','department','provider','model','status','before','page'])if(merged[key])out.set(key,merged[key]);return out.toString();};
      return recordsBody({base,totals:data.totals,filters,filter,
-      options:{providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,paging:data.paging,nameOf:ctx.names.nameOf,placeOf:filter.placeOf,
+      options:{providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,paging:data.paging,nameOf:ctx.names.nameOf,placeOf:filter.placeOf,disabledOf:ctx.names.isDisabled,
       bar:({before,extras})=>filterBar(filter,{action:base+'/records',href:changes=>base+'/records?'+query({before:null,...changes}),keep:[['kind',filters.kind],['status',filters.status]],before,extras}),
       exportedAt:data.exportedAt,priceVersion:data.priceVersion,query});
     };
@@ -1156,7 +1219,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const kind=['asset','shot','poster'].includes(params.get('kind'))?params.get('kind'):'asset',showAll=params.get('all')==='1';
     const group=project.images[kind].length?kind:['asset','shot','poster'].find(key=>project.images[key].length);
     const pictures=group?project.images[group].map(item=>item.ref):[],strips=(showAll?project.episodes:project.episodes.slice(0,12)).flatMap(entry=>entry.refs);
-    const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,pictures,'full')]);
+    const recordRefs=project.records.flatMap(row=>row.refs??[]);
+    const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,[...pictures,...strips,...recordRefs],'full')]);
     picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})+
      await feishuProjectPanel(ctx,'muse:'+project.name,csrf)});return;
    }
@@ -1187,7 +1251,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(!manages(ctx.scope))throw status('administrator_required',403);
     const figures=await accountMoney(ctx);
     if(params.has('part')){answerParts(res,ctx,url,()=>accountsBodyOf(ctx,params,{figures}));return;}
-    page(res,ctx,{active:'accounts',title:'账号',body:accountsBodyOf(ctx,params,{figures})});return;
+    page(res,ctx,{active:'accounts',title:'用户管理',body:accountsBodyOf(ctx,params,{figures})});return;
    }
    if(path==='/computers'&&sources.computers){page(res,ctx,{active:'computers',title:'我的电脑',body:computersBody({computers:await sources.computers.list(viewer.session)})});return;}
    if(path==='/connectors/calls'&&sources.connectors){
@@ -1254,7 +1318,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const first=listScripts(state,{...query,limit:SCRIPT_PAGE,cursor:String((asked-1)*SCRIPT_PAGE)});
     const shown=pageAt(asked,first.total,SCRIPT_PAGE);
     const listing=shown.offset===first.offset?first:listScripts(state,{...query,limit:SCRIPT_PAGE,cursor:String(shown.offset)});
-    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,claimed,nameOf:ctx.names.nameOf,who:whoFor(ctx),claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})})});return;
+    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,claimed,title:claimed?'我的剧本':'剧本库',nameOf:ctx.names.nameOf,who:whoFor(ctx),claimOf:claim=>claimShown(ctx,claim),disabledOf:ctx.names.isDisabled,filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})})});return;
    }
    // 溯源: the whole family of a script as a graph.
    const familyPath=/^\/scripts\/(\d{1,9})\/lineage$/.exec(path);
@@ -1278,11 +1342,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(await stationRefresh(ctx,found.script.id))found=getScript(state,found.script.id);
     scriptPage(res,ctx,found,{version,from,edit:/^\d{1,5}$/.test(params.get('edit')??'')?Number(params.get('edit')):null});return;
    }
-   send(res,404,messagePage({title:'找不到页面',text:''}));
+   send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));
   }catch(error){
    const code=error?.name==='SourceError'&&(error.code==='forbidden'||error.code==='signin')?403:error?.status??500;
    const text=code===403?'这一页只对管理员或相关的人开放。':code===410?'按月的额度已经停用，加额度和收回请到额度页走账本。':code===502?'后面的服务暂时没有响应，请稍后刷新。':code===400||code===413||code===415?'提交的内容不对，请返回重试。':code===409?'页面上的内容已经变了，请返回刷新再试。':code===404?'':'请稍后刷新；问题持续请联系管理员。';
-   send(res,[400,403,404,409,410,413,415,502].includes(code)?code:500,messagePage({title:code===403?'没有权限':code===404?'找不到页面':code===410?'入口已关闭':code===502?'暂时读不到':code===409?'没有改成':'出错了',text}));
+   send(res,[400,403,404,409,410,413,415,502].includes(code)?code:500,messagePage({title:code===403?'没有权限':code===404?'找不到页面':code===410?'入口已关闭':code===502?'暂时读不到':code===409?'没有改成':'出错了',text,back:backOf(req)}));
    if(code>=500)console.error(JSON.stringify({level:'error',code:String(error?.message??'unknown').slice(0,80)}));
   }
  };
@@ -1306,7 +1370,20 @@ async function main(){
  const state=openState(config.stateDb,{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:config.organizationFile});
  const viewers=()=>{try{writeViewers({config,org,state,now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}};
- const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName,publicOrigin:config.publicOrigin,onOrganization:(answer,at)=>{org.update(answer,at);viewers();}});
+ // A stopped account's claims and task rows go back to the pool. Every snapshot is checked (the first one a deployment
+ // sees may already carry hundreds of stopped accounts), and a timer repeats it so the work does not wait for an
+ // administrator to open 账号: the organization copy on disk is enough. Failures never stop the refresh or the timer.
+ const reconcile=()=>{
+  try{
+   const {claims,tasks,leads}=reconcileDisabledMembers({state,org,now:Date.now()});
+   if(claims.length||tasks.length||leads.length)console.error(JSON.stringify({level:'info',code:'disabled_members_reconciled',claims:claims.length,tasks:tasks.length,leads:leads.length}));
+  }catch(error){console.error(JSON.stringify({level:'error',code:'disabled_members_reconcile_failed',reason:String(error?.message??'').slice(0,60)}));}
+ };
+ const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName,publicOrigin:config.publicOrigin,onOrganization:(answer,at)=>{
+  org.update(answer,at);
+  reconcile();
+  viewers();
+ }});
  let db=null;
  const records=()=>db??=openRecords(config.exportDb);
  const sources={
@@ -1352,8 +1429,8 @@ async function main(){
   // Spend of each script's original drama, from the copy of the gateway's per-drama table.
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };
- const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000),setInterval(candidates,600_000),setInterval(()=>live.publish('video'),4_000)];
- viewers();tick();sync();watcher.check();collector?.start();candidates();
+ const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000),setInterval(candidates,600_000),setInterval(reconcile,600_000),setInterval(()=>live.publish('video'),4_000)];
+ viewers();tick();sync();watcher.check();collector?.start();candidates();reconcile();
  server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version,exportedAt:db?exportedAt(db):null})));
  const stop=()=>{for(const timer of timers)clearInterval(timer);live.close();collector?.stop();server.close();server.closeAllConnections();feishuJournal?.close();db?.close();state.close();setTimeout(()=>process.exit(0),2000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);

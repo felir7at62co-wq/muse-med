@@ -106,8 +106,7 @@ function dayChart(series){
  return `<div class="card chart"><div class="bh" style="padding:0 0 4px"><b>每天</b></div>${stackedChart(series,{kinds:[{id:'fen',label:'花费',color:'var(--k-language)'}],format:ledgerFen})}</div>`;
 }
 // 已花 is the chosen window's settled money (`spent.mjs`), the same figure the 额度 page prints for the same row and
-// range, and it splits into 制作 + 聊天 on the next line so the reader sees where it went. 剩, 占着 and 收到 are wallet
-// balances and no range moves them.
+// range; 剩, 占着 and 收到 are wallet balances and no range moves them.
 const ledgerStats=(wallet,spent,company=false,ranges=null,range=null)=>{
  const cells=[['剩',wallet.left,' big'],['已花',spent?.actual??0,''],['占着',wallet.held,''],['收到',company?null:wallet.received,'']].filter(([,value])=>value!==null&&value!==undefined);
  const lines=spent?`<span class="sub">${SPEND_LINES.made} ${ledgerFen(spent.made)} · ${SPEND_LINES.chat} ${ledgerFen(spent.chat)}（${escape(ROUNDING)}）</span>`:'';
@@ -137,7 +136,7 @@ export function usageBody({base,range,ranges,span,data}){
  const focus=data.focus;
  // A 停用 account stays out of the tree until this asks for it, as on 额度 and 账号.
  const retiredSeg=data.retiredCount?`<a class="note" href="${escape(base+'/usage?'+new URLSearchParams({range,...focus&&focus.kind!=='company'?{wallet:focus.id}:{},...data.retired?{}:{state:'disabled'}}))}">${data.retired?'看正常账号':'已停用 '+data.retiredCount}</a>`:'';
- return `<div class="head"><h1>用量</h1><span class="sp"></span>${retiredSeg}${rangeSeg(ranges,range,link)}</div>
+ return `<div class="head"><h1>用量监控</h1><span class="sp"></span>${retiredSeg}${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
 ${focus?`<div class="head" style="margin-top:4px"><h2 class="st" style="margin:0">${escape(focus.label)}</h2><span class="sp"></span></div>${ledgerStats(focus.wallet,data.spent,focus.kind==='company',ranges,range)}
 <div class="card cpanel">${data.services.length||data.models.length?breakdowns(data,span):noData}</div>`:''}
@@ -154,7 +153,7 @@ export function personBody({base,person,range,ranges,span,data,projects=[],recor
  const top=projects[0]?.totalFen||1;
  const projectLines=projects.map(item=>`<div class="line"><span class="rbody"><span class="rline"><b>${item.project?`<a class="t" href="${escape(projectHref(item.project))}">${escape(item.project)}</a>`:'<span class="note" style="font-weight:500">没归项目</span>'}</b><span>${[item.videoFen?'视频 '+ledgerFen(item.videoFen):'',item.imageFen?'图片 '+ledgerFen(item.imageFen):''].filter(Boolean).join(' · ')}</span></span><span class="sb"><i style="background:var(--k-video);width:${(100*item.videoFen/top).toFixed(1)}%"></i><i style="background:var(--k-image);width:${(100*item.imageFen/top).toFixed(1)}%"></i></span></span><span class="rnum"><b>${(item.unpriced?'至少 ':'')+ledgerFen(item.totalFen)}</b></span></div>`);
  const focus=data.focus;
- return `${backHref?`<a class="note" href="${escape(backHref)}">← 用量</a>`:''}
+ return `${backHref?`<a class="note" href="${escape(backHref)}">← 用量监控</a>`:''}
 <div class="head"><span class="av" style="background:${tint(person.id)};width:36px;height:36px" aria-hidden="true">${escape(initial(person.name))}</span><h1>${escape(person.name)}</h1>${person.department?`<span class="tag" title="${escape(person.department)}">${escape(departmentText(person.department))}</span>`:''}<span class="sp"></span>${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
 ${focus?ledgerStats(focus.wallet,data.spent,false,ranges,range):''}
@@ -200,7 +199,7 @@ ${row.kind==='free'?'<span class="note">不设上限</span>':money('person_'+row
  const noticeRows=notices.map(item=>`<div class="log"><span class="tm">${escape(time(item.at))}</span><span>${escape(item.text)}</span><span class="tm">${escape(item.recipients.map(nameOf).join('、'))} · ${item.state==='pending'?'待发（飞书出口还没接）':item.state==='sent'?'已发':'没发出去'}</span></div>`);
  const historyRows=history.map(item=>`<div class="log"><span class="tm">${escape(time(item.at))}</span><span>${escape(item.text)}</span><span class="tm">${escape(item.actor?nameOf(item.actor):'系统')}</span></div>`);
  const stale=stopListAgeMs!==null&&stopListAgeMs>600_000,stopped=counts.stop+counts.unset;
- return `<div class="head"><h1>额度</h1>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>
+ return `<div class="head"><h1>额度管理</h1>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>
 ${bar?`<div class="bar">${bar}</div>`:''}
 ${notice?`<p class="notice" role="alert">${escape(notice)}</p>`:''}
 <div class="stats"><div class="stat"><span class="sl">本月生成花费 · 今天 ${fen(today.totalFen)}</span><span class="sv big">${(month.unpriced?'至少 ':'')+fen(month.totalFen)}</span></div>
@@ -239,7 +238,7 @@ export function leadQuotaBody({base,csrf,lead,head=lead,name,poolFen,givenFen,us
 ${row.editable===false?`<span class="used">${row.quotaFen===null?'':fen(row.quotaFen)}</span>`:money('q_'+row.account,shown(row.account),row.name+' 本月生成额度（元）')}
 <span class="used">${usedBar(row.split,row.quotaFen)}<span>${(row.unpriced?'至少 ':'')+fen(row.usedFen)}</span></span>
 <span class="left"><span class="num${row.kind==='stop'?' bad':row.kind==='near'?' warn':''}">${row.quotaFen===null?'—':fen(Math.max(0,row.quotaFen-row.usedFen))}</span>${statusPill(row,enforced)}</span></div>`).join('');
- return `${section?`<h2 class="st" id="own-group">我带的组：${escape(name)}</h2>`:`<div class="head"><h1>额度</h1><span class="tag">${escape(name)}</span>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>${bar?`<div class="bar">${bar}</div>`:''}`}
+ return `${section?`<h2 class="st" id="own-group">我带的组：${escape(name)}</h2>`:`<div class="head"><h1>额度管理</h1><span class="tag">${escape(name)}</span>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>${bar?`<div class="bar">${bar}</div>`:''}`}
 ${notice?`<p class="notice" role="alert">${escape(notice)}</p>`:''}
 <div class="stats"><div class="stat"><span class="sl">本组额度</span><span class="sv big">${poolFen===null?'没分':fen(poolFen)}</span></div><div class="stat"><span class="sl">已分</span><span class="sv">${fen(givenFen)}</span></div>
 <div class="stat"><span class="sl">${free<0?'超出':'未分'}</span><span class="sv${free<0?' bad':''}">${fen(Math.abs(free))}</span></div><div class="stat"><span class="sl">本月已用</span><span class="sv">${(unpriced?'至少 ':'')+fen(usedFen)}</span></div></div>

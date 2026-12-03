@@ -140,21 +140,27 @@ export function featuredTarget(visitor: Visitor): Target | null {
   return null
 }
 
+/** Languages the page names platforms in, matching the page's copy dictionaries. */
+export type TargetLanguage = 'zh' | 'en'
+
 /**
  * The platform's display name.
  * @param target Installer target.
- * @returns Chinese name used in buttons and card titles.
+ * @param language Language of the surrounding copy.
+ * @returns Name used in buttons and card titles.
  */
-export const targetName = (target: Target): string => (target === 'win-x64' ? 'Windows' : target === 'android' ? '安卓' : 'Mac')
+export const targetName = (target: Target, language: TargetLanguage = 'zh'): string =>
+  target === 'win-x64' ? 'Windows' : target === 'android' ? (language === 'en' ? 'Android' : '安卓') : 'Mac'
 
 /**
  * Format a byte count for the card.
  * @param bytes File size.
+ * @param language Language used for digit grouping.
  * @returns Size in MB, rounded the way the card shows it.
  */
-export function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number, language: TargetLanguage = 'zh'): string {
   const mb = bytes / 1_000_000
-  return `${mb.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`
+  return `${mb.toLocaleString(language === 'en' ? 'en-US' : 'zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`
 }
 
 /**

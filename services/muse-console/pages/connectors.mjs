@@ -53,7 +53,9 @@ export function callsBody({base,items,next,paging=null,filters,people,nameOf:per
 <span>${pill(dot,label)}</span><span class="num">${item.rows===null?'—':number(item.rows)}</span><span class="num off">${item.ms===null?'—':number(item.ms)+' ms'}</span></div>`;
  }).join('');
  const pickPerson=people?`<form method="get" action="${escape(base+'/connectors/calls')}"><input type="hidden" name="connector" value="${escape(filters.connector??'')}"><input type="hidden" name="result" value="${escape(filters.result??'')}"><select name="who" aria-label="谁"><option value="">全部</option>${people.map(([id,name])=>`<option value="${escape(id)}"${filters.who===id?' selected':''}>${escape(name)}</option>`).join('')}</select><button class="btn" type="submit">看</button></form>`:'';
- const empty=connected?'没有记录':'还没有记录';
+ const filtered=!!(filters.who||filters.connector||filters.result);
+ const empty=filtered?`当前筛选下没有连接器记录，<a class="t" href="${escape(base+'/connectors/calls')}">清除筛选</a>看全部`
+  :`还没有连接器记录，<a class="t" href="${escape(base+'/connectors')}">去连接器</a>${connected?'保存 token 后这里会出现':'网关回传后这里会出现'}`;
  return `<style>${CONNECTORS_CSS}</style><div class="head"><h1>连接器</h1><span class="sp"></span>${seg([{label:'连接',on:false,href:base+'/connectors'},{label:'记录',on:true,href:base+'/connectors/calls'}],'连接器')}</div>
 <div class="bar">${seg([{label:'全部',on:!filters.connector,href:link({connector:null,cursor:null})},...CONNECTORS.map(item=>({label:item.name,on:filters.connector===item.id,href:link({connector:item.id})}))],'连接器')}
 ${seg([{label:'全部',on:!filters.result,href:link({result:null})},{label:'失败',on:filters.result==='failed',href:link({result:'failed'})},{label:'已过期',on:filters.result==='unauthorized',href:link({result:'unauthorized'})}],'结果')}${pickPerson}</div>

@@ -9,7 +9,7 @@ kind: reference
 
 ## 概述
 
-这一页只讲 Muse 的安装包：Muse 是什么、这台设备该下哪个包（「电脑版」是 Mac 和 Windows 的桌面端，「手机版」是安卓 App，电脑上看时有二维码给手机扫），没签名的包在 macOS 和 Windows 上第一次怎么打开，安卓上怎么装。页面自己不写版本、大小和校验值，读的是发版时写在每个更新清单旁边的那份清单，所以发了新版本，页面不用重新构建就会跟着变。
+这一页只讲 Muse 的安装包：Muse 是什么、这台设备该下哪个包（「桌面端」是 Mac 和 Windows，各带自己的版本、文件名、大小和 SHA-256；「手机端」是安卓 App，电脑上看时有二维码给手机扫），没签名的包在 macOS 和 Windows 上第一次怎么打开，安卓上怎么装。发布清单里没有安卓条目时，手机端写明安卓版还没有发布，不显示空卡片或死链。页面自己不写版本、大小和校验值，读的是发版时写在每个更新清单旁边的那份清单，所以发了新版本，页面不用重新构建就会跟着变。
 
 管理台在 `/console/download` 提供构建好的文件，并用 `/console/download/data.json` 回答公开对象存储里的清单。这里的任何内容都不会被 Muse 安装或运行。
 
@@ -46,7 +46,9 @@ Vite 把静态文件写入 `tmp/muse-download-web/`，资源路径前缀是 `/co
 ## 渲染与兜底
 
 - 首屏动画用 `shaders`（MIT），需要 WebGPU。它下面永远垫着一张静止渐变；没有 WebGPU、系统开了「减少动态效果」、或者分包加载失败时，留下的就是这张渐变。遥测已关闭。
-- 认系统看 `navigator.userAgent`、`navigator.platform` 和 `navigator.userAgentData.architecture`。Intel 芯片的 Mac 会被告知只有 Apple 芯片的包；手机和认不出的系统看到的是「复制下载页链接」和两张卡片。
+- 认系统看 `navigator.userAgent`、`navigator.platform` 和 `navigator.userAgentData.architecture`。Intel 芯片的 Mac 会被告知只有 Apple 芯片的包；手机和认不出的系统看到的是「复制下载页链接」和两块下载区。
+- `src/locales.ts` 保存页面上的每一条文案，中英各一份。`document.documentElement.lang` 以 `en` 开头，或地址带 `?lang=en` 时显示英文，其余情况显示中文。
+- 每张下载卡片显示版本、文件名、大小和 SHA-256；校验值可折叠展开，并带复制按钮。
 - 页面是公开的：管理台不登录就回答它，并标 `noindex`。安装包和宣传视频的地址指向公开对象存储，其余文件都由管理台自己的域名提供。
 - `src/promos.ts` 列出宣传视频。每张卡片先显示 `public/shots/promo-<版本>.jpg` 封面，访客按播放之前什么都不加载；按下后从公开对象存储的 `site/promo/muse-<版本>.mp4` 带声音播放，用浏览器自带的控制条。存储里取不到的视频会退回封面并写一句说明。视频从不进构建产物和 git：由 `apps/desktop/scripts/publish-muse-promo-videos.mjs` 上传（密钥只从环境变量读，有 `--dry-run`，不带 `--replace` 不覆盖，传完读回按 SHA-256 核对），管理台给下载页的策略允许播放这个存储里的媒体。
 

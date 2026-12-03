@@ -169,13 +169,24 @@ export const answers={
    canUndo:entry.canUndo,changes:entry.changes.map(change=>({kind:change.kind,field:change.field,before:change.before,after:change.after}))}))};
  },
  // 选题数据包: the newest candidate list on or before `day`, one line or all three; built at 08:30 Beijing (candidates.mjs).
+ // `query` (part of the title) and `work` (the data station's work number, or a library script id on line C) keep only the
+ // matching rows, so one drama can be looked up without reading all three lists; `filter` says what was asked and how many
+ // rows of how many matched, and is null when nothing was asked.
  'tasks/candidates'(ctx){
   const day=/^\d{4}-\d{2}-\d{2}$/.test(ctx.params.get('day')??'')?ctx.params.get('day'):undefined,line=Object.hasOwn(LINES,ctx.params.get('line')??'')?ctx.params.get('line'):undefined;
+  const query=(ctx.params.get('query')??'').trim().slice(0,100),work=(ctx.params.get('work')??'').trim().slice(0,100);
   const list=candidatesOf(ctx.state,{day,line});
+  const folded=text=>String(text).normalize('NFKC').toLowerCase();
+  const wanted=row=>(query===''||folded(row.title).includes(folded(query)))
+   &&(work===''||[row.workId,row.scriptId,row.key].some(id=>id!==undefined&&id!==null&&String(id)===work));
+  const asked=query!==''||work!=='';
+  const all=Object.values(list.lines).reduce((total,rows)=>total+rows.length,0);
+  const kept=Object.fromEntries(Object.entries(list.lines).map(([id,rows])=>[id,asked?rows.filter(wanted):rows]));
+  const matched=Object.values(kept).reduce((total,rows)=>total+rows.length,0);
   // The common 受众 (`groups`, main ones first in the file), so a reader never needs the file: `audience_segment` is the
   // 受众 text, or `undecided`; a list built before 11-30 named groups by id (甲), which reads as its name.
   const segments=ctx.segments?{undecided:ctx.segments.undecided,groups:ctx.segments.segments.map(({name,main})=>({name,main}))}:null;
-  return {...list,segments,lines:Object.fromEntries(Object.entries(list.lines).map(([id,rows])=>[id,rows.map(row=>({...row,audience_segment:audienceName(ctx.segments??null,row.audience_segment),taken:row.taken&&{...row.taken,name:ctx.names.nameOf(row.taken.by)}}))]))};
+  return {...list,segments,filter:asked?{query:query||null,work:work||null,matched,of:all}:null,lines:Object.fromEntries(Object.entries(kept).map(([id,rows])=>[id,rows.map(row=>({...row,audience_segment:audienceName(ctx.segments??null,row.audience_segment),taken:row.taken&&{...row.taken,name:ctx.names.nameOf(row.taken.by)}}))]))};
  },
  // The account's own release rows (all accounts' with `all=1`, for the owner and full administrators), oldest first;
  // `next` is the `since` of the following page. `POST` of the same route appends (api.mjs).

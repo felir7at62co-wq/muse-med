@@ -68,21 +68,40 @@ export function createAlerts({connectors=null,records,now=Date.now,ttlMs=ALERT_T
 
 const clock=at=>new Date(at+8*3_600_000).toISOString().slice(11,16);
 
+// What each connector's token reads. None of them carries generation: 出图, 出片 and 转写 use the model lines and the
+// script folders, so the line names the data that stops and says generation is unaffected.
+const STOPS={
+ jubian:'剧变项目的分镜、任务和剧变导入停在最后一次同步',
+ nexus:'按天读原剧消耗会停，数字停在最后一次读到的结果',
+ 'drama-shell':'剧壳查剧会停',
+};
+
 /**
- * The top line, or nothing when there is no alert.
+ * The top line, or nothing when there is no alert. Several alerts fold into one summary that opens on click.
  * @param {string} base Console base path.
  * @param {{connectors:{id:string,name:string,state:string}[],lines:{provider:string,at:number}[]}} alerts From `of`.
  * @returns {string} HTML.
  */
 export function alertBanner(base,{connectors,lines}){
  const items=[
-  ...connectors.map(item=>`<a class="alert-i" href="${escape(base+'/connectors?c='+encodeURIComponent(item.id))}"><b>${escape(item.name)}连接器${item.state==='expired'?'过期了':'连不上'}</b><span>用到它的活会停，去「连接器」重新登录</span></a>`),
-  ...lines.map(item=>`<a class="alert-i" href="${escape(base+'/server')}"><b>线路 ${escape(item.provider)} 余额不足</b><span>${escape(clock(item.at))} 起调用被拒，找主人充值；去「服务器状态」看</span></a>`),
+  ...connectors.map(item=>{
+   const state=item.state==='expired'?'过期了':'连不上';
+   return `<a class="alert-i" href="${escape(base+'/connectors?c='+encodeURIComponent(item.id))}"><b>${escape(item.name)}连接器${state}</b><span>${escape(STOPS[item.id]??'用到它的读数会停')}；出图、出片和转写照常</span><span class="alert-go">去连接器</span></a>`;
+  }),
+  ...lines.map(item=>`<a class="alert-i" href="${escape(base+'/server')}"><b>线路 ${escape(item.provider)} 余额不足</b><span>${escape(clock(item.at))} 起调用被拒，找主人充值</span><span class="alert-go">去服务器状态</span></a>`),
  ];
- return items.length?`<div class="alert" role="alert">${items.join('')}</div>`:'';
+ if(!items.length)return '';
+ if(items.length===1)return `<div class="alert" role="alert">${items[0]}</div>`;
+ const names=[...connectors.map(item=>item.name+'连接器'),...lines.map(item=>'线路 '+item.provider)].join('、');
+ return `<div class="alert" role="alert"><details><summary><b>${items.length} 条告警</b><span>${escape(names)}需要处理</span></summary>${items.join('')}</details></div>`;
 }
 
 /** Classes for the line; added to the console's stylesheet. */
 export const ALERT_CSS=`.alert{display:flex;flex-direction:column;gap:1px;border-radius:12px;overflow:hidden;border:.5px solid color-mix(in srgb,var(--danger) 40%,transparent)}
+.alert summary{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;padding:10px 14px;background:color-mix(in srgb,var(--danger) 12%,var(--card));color:var(--ink);cursor:pointer;list-style:none}
+.alert summary::-webkit-details-marker{display:none}.alert summary b{font-weight:500;color:var(--danger)}.alert summary span{font-size:12px;color:var(--ink2)}
+.alert summary::after{content:'展开';margin-left:auto;font-size:12px;color:var(--ink2)}.alert details[open] summary::after{content:'收起'}
 .alert-i{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;padding:10px 14px;background:color-mix(in srgb,var(--danger) 12%,var(--card));color:var(--ink);text-decoration:none}
-.alert-i:hover{background:color-mix(in srgb,var(--danger) 18%,var(--card))}.alert-i b{font-weight:600;color:var(--danger)}.alert-i span{font-size:12px;color:var(--ink2)}`;
+.alert-i:hover{background:color-mix(in srgb,var(--danger) 18%,var(--card))}.alert-i b{font-weight:600;color:var(--danger)}.alert-i span{font-size:12px;color:var(--ink2)}
+.alert details .alert-i+.alert-i{border-top:.5px solid color-mix(in srgb,var(--danger) 22%,transparent)}
+.alert-i .alert-go{margin-left:auto;color:var(--danger);font-weight:500;white-space:nowrap}`;
