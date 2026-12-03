@@ -35,8 +35,8 @@ it('retains a default-only production ceiling, independent real-order receipts, 
   const registered = await updateUpscaleBatchBudget(ledger, { ...scope, charges, expected_revision: first.revision })
   expect(registered).toMatchObject({ limit_cents: 10000, source: 'default', settled_cents: 9536, remaining_cents: 464,
     upscale_batches: [{ actual_cny: '0.45', reserved_cny: '2.00', remaining_cny: '6.55', accounting_complete: true }] })
-  expect(JSON.parse(await readFile(join(ledger.root, 'authorization.json'), 'utf8')) as unknown)
-    .toMatchObject({ projects: {}, upscale_batches: { '7241': { [batch_id]: { authorization_history: [authorization] } } } })
+  const savedAuthorization: unknown = JSON.parse(await readFile(join(ledger.root, 'authorization.json'), 'utf8'))
+  expect(savedAuthorization).toMatchObject({ projects: {}, upscale_batches: { '7241': { [batch_id]: { authorization_history: [authorization] } } } })
   const restarted = new JubianLedger({ root: ledger.root, defaultLimitCents: () => 10000 })
   expect(await readProjectBudget(restarted, script_id)).toEqual(registered)
   const check = (source: number, amount: string) => checkBudget({ ledger: restarted, scriptId: script_id,

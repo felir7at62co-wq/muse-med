@@ -87,7 +87,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-jubian': [
     'JUBIAN_TOKEN_REF', 'SPENDING_METHODS', 'JubianError', 'JubianLedger', 'centsOf', 'checkBudget',
     'configuredJubianClient', 'workspacePipelineToken',
-    'describePayload', 'readProjectBudget', 'updateProjectBudget',
+    'describePayload', 'readProjectBudget', 'reconcileUpscaleBatchCharges', 'updateProjectBudget', 'updateUpscaleBatchBudget',
   ],
   // Endpoint readers and builders share JubianError with their callers; option data stays on the same peer.
   '@deepseek-ai/dsh-jubian-api': [
