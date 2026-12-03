@@ -53,6 +53,7 @@ const sentBody = z.object({
   duration_sec: z.number().positive(), model: z.string().min(1), resolution: z.string().exactOptional(), ratio: ratio.exactOptional(),
   audio: z.boolean().exactOptional(), project: z.string().exactOptional(), purpose: z.literal('shot').exactOptional(),
   episode: z.number().int().min(1).max(10_000).exactOptional(), clip: clipPlace.exactOptional(),
+  expected_quote_fen: fen.nullable().exactOptional(),
 })
 const shotRecord = z.object({
   shot: z.string().min(1).max(40), seq: z.number().int().positive(), prompt: z.string().min(1),
@@ -975,7 +976,8 @@ export class MuseVideoBatches {
       ...(first === undefined ? {} : { first_frame: first }), duration_sec: shot.duration_sec, model: params.model,
       ...(params.resolution === null ? {} : { resolution: params.resolution }), ...(params.ratio === null ? {} : { ratio: params.ratio }),
       ...(params.audio === null ? {} : { audio: params.audio }), ...(record.project === null ? {} : { project: record.project }),
-      purpose: 'shot', ...episodeNumber(episode.episode), ...(shot.clip === undefined ? {} : { clip: shot.clip }) }
+      purpose: 'shot', ...episodeNumber(episode.episode), ...(shot.clip === undefined ? {} : { clip: shot.clip }),
+      expected_quote_fen: shot.estimate_fen }
     const key = brandString<MuseGenerationRequestId>(`${record.batch_id}-${shot.seq}${shot.retries === 0 ? '' : `-r${shot.retries}`}`)
     signal.throwIfAborted()
     shot.sent = { key, body, carded: true }
