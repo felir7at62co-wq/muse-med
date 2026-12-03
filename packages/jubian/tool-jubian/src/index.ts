@@ -27,12 +27,13 @@ import { resolveAssetPublishSettings } from './asset-publish.ts'
 import { CardReads } from './card-reads.ts'
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-character-reference'
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { releaseOnUserMessage } from '@deepseek-ai/dsh-tools/user-message-release'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { JUBIAN_TOKEN_REF, JubianError, configuredJubianClient, JubianLedger, readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
@@ -61,6 +62,7 @@ import { modelMethod } from './model-settings.ts'
 import { resolveVideoBatchOptions } from './native.ts'
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection } from './video-session.ts'
+import { JubianProductionScope } from './production-scope.ts'
 export { JubianVideoSelection } from './video-session.ts'
 export { productionRows, readProductionLibrary, productionCard, publishProductionCard } from './production.ts'
 export type { ProductionLibraryEntry, ProductionCardInput } from './production.ts'
@@ -721,6 +723,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
   })
   const generationBindings = new WeakMap<object, GenerationPresentation>()
+  ctx.plugin(JubianProductionScope)
+  const assertGeneration = (agent: Agent, episode: number | null) => {
+    const authority = ctx.get('jubianProductionScope')
+    if (authority === undefined) throw new ToolContextUnavailableError('Generation requires the original conversation and its production scope.')
+    authority.assertAllowed(agent, episode)
+  }
   const generationSessionBindings = new GenerationSessionBindings(ctx)
   const episodeUi = EpisodeUiConfig.parse({ episodePollIntervalMs: config.episodePollIntervalMs })
   if (config.sessionVideoSelection !== undefined && typeof config.sessionVideoSelection !== 'boolean') {
@@ -905,7 +913,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   if (config.generationWatch !== undefined && typeof config.generationWatch !== 'boolean') {
     throw new TypeError('generationWatch must be a boolean')
   }
-  if (config.generationWatch) ctx.inject(['agents', 'agentLoop', 'tools', 'sessionProjections', 'sessionController', 'sessions', 'sessionPersistence'], async (scope) => {
+  if (config.generationWatch) ctx.inject(['agents', 'agentLoop', 'tools', 'sessionProjections', 'sessionController', 'sessions', 'sessionPersistence', 'jubianProductionScope'], async (scope) => {
     const projection = await registerGenerationWatchDelivery(scope)
     const deliver = createNativeGenerationDelivery(scope, projection, generationSessionBindings)
     scope.effect(() => {
@@ -1467,6 +1475,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
+            ...(agent ? { assertGeneration: (episode: number | null) => assertGeneration(agent, episode) } : {}),
             ...(selectionVideoModel ? { selectionVideoModel } : {}),
             ...(agent ? { cardReads: { store: cardReads, reader: agent.session.id } } : {}),
           })
@@ -1666,6 +1675,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       } } : VIDEO_OUTPUT,
     execute: async (args, exec) => await guarded('jubian_video', async (received) => {
       const input = videoOperationArguments(received)
+      const agent = exec.agent
       if (historicalVideoSourceVerification && input.method === 'sources') historicalVideoSources.delete(args)
       const characterReferenceGeneration = input.character_reference === undefined
         ? undefined
@@ -1679,6 +1689,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       using release = releaseOnUserMessage(ctx, exec.agent)
       return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources, episodeDownloads,
         signal: exec.signal, release: release.signal, naming,
+        ...(agent ? { assertGeneration: (episode: number | null) => assertGeneration(agent, episode) } : {}),
         ...(historicalVideoSourceVerification && input.method === 'sources'
           ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
         ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })

@@ -312,6 +312,12 @@ A legacy prompt-format or material-order match returns one known `original_idemp
 
 `jubian_snatch` starts a process-local job for an explicit UTC start/end window. `scope=ids` requires an authorized ID list; `scope=new_claimable` takes a complete pool baseline on start and considers only newly seen `canClaim=1` rows. It derives each claim key from the caller's `idempotency_prefix` and the ID, stops at the configured window or item limit, and reports individual results through `job_output`. These tools never infer authorization from a list result. The bundled [jubian-snatch skill](../../../packages/drama/skills/skills/jubian-snatch/SKILL.md) requires the agent to check the user's original instruction before any claim; a supplied summary is recorded in the tool call but is not independent proof of consent. Host restart ends the job without resuming it.
 
+### Human episode limits
+
+Fresh native video submissions and image generation obey the root conversation's explicit episode range. Chinese numbered ranges/lists and English numbered ranges are retained in a Session projection; an ambiguous episode count requires a concrete range. Later additions extend the retained range, while a new complete range replaces it. “Submit all” and automatic notifications preserve the current range. This restriction does not grant payment approval. A child reads its root's current limits, including a queued stop or narrower range, before reserving and sending work. Missing parent state refuses new generation. Video uses the frozen preview's episode number, never its provider episode ID; scoped image generation requires an explicit episode label.
+
+A user pause, a paused root goal, or a preview-only instruction stops new generation and automatic continuation; a direct user message can still query existing results. An explicit resume retains the range. A batch checks every item before reservation, then rechecks before each request. Already accepted provider work remains available for read-only reconciliation with its original key. This parser restricts explicit episode requests; a conversation with no episode request retains its existing behavior and other approval checks.
+
 ### Background operation watching
 
 Generation notices retain their text, source metadata and message identity when the producer is absent. The archived DS Bot is not activated by this plugin. Records carrying an old group assignment require review; source metadata cannot route a notification to another recipient.

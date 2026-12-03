@@ -233,6 +233,7 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   feedbackDelivery: 'client-side interface-typed account inbox delivery provider — packages/client/ui-message-feedback/README.md owns the API',
   jubianVideoUi: 'client-side Session video selector for Bot details — packages/jubian/tool-jubian/README.md owns the API',
   jubianBudget: 'interface-typed project budget authority registered by the Jubian tool provider — packages/jubian/tool-jubian/README.md owns the API',
+  jubianProductionScope: 'Host-only production restrictions consumed by the Jubian executors and notice delivery — packages/jubian/tool-jubian/README.md#human-episode-limits owns the behavior',
   accountUi: 'client-side shared account state — packages/client/ui-settings-account/README.md owns the API',
   conversation: 'client-side interface-typed browser service — packages/client/ui-conversation/README.md owns the API',
   layout: 'client-side interface-typed browser service — packages/client/ui-layout/README.md owns the API',

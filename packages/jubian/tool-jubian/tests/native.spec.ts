@@ -5,6 +5,15 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import Projections from '@deepseek-ai/dsh-session-projection'
+import Llm, { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import Tools from '@deepseek-ai/dsh-tools'
+import { JubianProductionScope } from '../src/production-scope.ts'
 import { storyboardEditMethod } from '../src/storyboard-edit.ts'
 import { CardReads } from '../src/card-reads.ts'
 import { storyboardMethod } from '../src/methods.ts'
@@ -224,6 +233,94 @@ async function project(scriptId = 2708, name = 'project'): Promise<string> {
 
 const putCalls = (provider: FakeProvider): typeof provider.calls =>
   provider.calls.filter(call => call.method === 'PUT')
+
+describe('human episode scope at native submission', () => {
+  async function authority() {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(Projections)
+    await ctx.plugin(Llm)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(Tools)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(JubianProductionScope)
+    const agent = await ctx.agentLoop.create(SessionId('native-scope'), { provider: 'mock', model: 'mock' })
+    const session = agent.session
+    const say = (text: string) => session.append('user/message', createUserMessage({
+      source: { kind: 'user' }, content: [{ type: 'text', text }] }), { surfaceOp: 'append' })
+    return { ctx, say, check: (number: number | null) => ctx.jubianProductionScope.assertAllowed(agent, number) }
+  }
+
+  async function prepared(episodes: number[]) {
+    const boards = episodes.map((episode, index) => ({ ...STORYBOARD, id: 916953 + index,
+      episodeId: 500 + episode, episodeCount: episode }))
+    const provider: FakeProvider = { calls: [], storyboard: boards[0]!,
+      storyboards: Object.fromEntries(boards.map(board => [board.id, board])), tasks: [], subtasks: {} }
+    const client = clientFor(provider), directory = await project()
+    const items = []
+    for (const board of boards) {
+      await selectAssetsMethod(client, ledger, { storyboard_id: board.id, idempotency_key: `scope-select-${board.id}`,
+        selections: [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'guest', asset_id: 83670 }] })
+      const preview = await prepareVideoMethod(client, ledger, { storyboard_id: board.id, project_dir: directory })
+      items.push({ preview_path: String(preview.preview_path), idempotency_key: String(preview.idempotencyKey),
+        estimated_cost_cny: '1', estimate_basis: 'Offline fixed fixture price' })
+    }
+    provider.calls.length = 0
+    provider.onPut = (payload) => {
+      const taskId = Number(payload.id) + 100000
+      provider.tasks.push({ id: taskId, scriptId: 2708, storyboardId: payload.id,
+        episodeId: payload.episodeId, episodeCount: payload.episodeCount, taskType: 1 })
+      provider.subtasks[String(taskId)] = [childOf(payload, { aigcVideoTaskId: taskId, storyboardId: payload.id })]
+    }
+    return { client, provider, items }
+  }
+
+  it('allows one complete authorized batch without per-episode questions', async () => {
+    const a = await authority()
+    try {
+      a.say('制作第6–10集。'); a.say('再加上第11–15集。'); a.say('全部提交。')
+      const f = await prepared([6, 10, 11, 15])
+      const result = await submitVideoBatchMethod(f.client, ledger, { items: f.items },
+        { concurrency: 1, maxItems: 10 }, undefined, undefined, a.check)
+      expect(result.submitted).toBe(4)
+      expect(putCalls(f.provider).map(call => call.body?.episodeCount)).toEqual([6, 10, 11, 15])
+    } finally { await a.ctx.fiber.dispose() }
+  })
+
+  it('refuses a batch containing episode 16 before reservations or any new provider call', async () => {
+    const a = await authority()
+    try {
+      a.say('制作第6–15集。')
+      const f = await prepared([15, 16])
+      const before = await ledger.records()
+      await expect(submitVideoBatchMethod(f.client, ledger, { items: f.items }, undefined, undefined, undefined, a.check))
+        .rejects.toMatchObject({ code: 'PRODUCTION_SCOPE_EXCEEDED' })
+      expect(f.provider.calls).toEqual([])
+      expect(await ledger.records()).toEqual(before)
+      await expect(submitVideoMethod(f.client, ledger, f.items[1]!, undefined, false, undefined, undefined, a.check))
+        .rejects.toMatchObject({ code: 'PRODUCTION_SCOPE_EXCEEDED' })
+      expect(f.provider.calls).toEqual([])
+    } finally { await a.ctx.fiber.dispose() }
+  })
+
+  it('rechecks a pause after the dispatch fence and leaves subsequent batch entries unsent', async () => {
+    const a = await authority()
+    try {
+      a.say('制作第6–15集。')
+      const f = await prepared([6, 7, 8])
+      let fences = 0
+      const result = await submitVideoBatchMethod(f.client, ledger, { items: f.items }, { concurrency: 1, maxItems: 10 }, undefined,
+        async () => { if (++fences === 2) a.say('暂停全部制作。') }, a.check)
+      expect(putCalls(f.provider).map(call => call.body?.episodeCount)).toEqual([6])
+      expect(result.results.slice(1)).toMatchObject([
+        { put_sent: false, put_ambiguous: false, put_error: { code: 'PRODUCTION_PAUSED' } },
+        { put_sent: false, put_ambiguous: false, put_error: { code: 'PRODUCTION_PAUSED' } },
+      ])
+      expect(() => a.check(7)).toThrow(HarnessError)
+    } finally { await a.ctx.fiber.dispose() }
+  })
+})
 
 describe('selection-only save', () => {
   const selections = [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'guest', asset_id: 83670 }]
