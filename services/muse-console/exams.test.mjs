@@ -76,6 +76,12 @@ test('a family is held by any of its marks, with its other names, its transcript
    assert.deepEqual(held(state),drama,`held by ${JSON.stringify(marks)}`);
    removeExam(owner(state),{id:added.id});
   }
+  // A name is one line, so a title keeps its commas: it holds the drama whole, and neither half stands for another drama.
+  const whole=addVersion(state,{scriptKey:'folder:狂龙出狱',meta:{title:'狂龙出狱，医武通天',kind:'transcribe',status:'final'},episodes:episode('正文'),submittedAt:9,source:'folder'}).id;
+  addVersion(state,{scriptKey:'folder:医武通天',meta:{title:'医武通天',kind:'transcribe',status:'final'},episodes:episode('正文'),submittedAt:9,source:'folder'});
+  const {entry:titled}=addExam(owner(state),entry({names:'狂龙出狱，医武通天\r\n医仙、归来；第二季'}));
+  assert.deepEqual([titled.hold.names,held(state)],[['医仙、归来;第二季','狂龙出狱,医武通天'],[whole]]);
+  removeExam(owner(state),{id:titled.id});
   // The hit holds the other 换梗 of its template, never the template.
   addExam(owner(state),entry({names:'豪门爆款'}));
   assert.deepEqual(held(state),[ids.hit,ids.sibling]);
@@ -179,7 +185,7 @@ test('only the owner and full administrators change the list, every change is lo
   assert.equal(created,true);
   assert.deepEqual({...added,id:undefined},{id:undefined,category:'exam',hide:'script',title:'顾先生的失约',hold:{shells:['625'],names:['顾先生的失约','顾先生的失约挚爱'],works:['hongguo:111']},
    give:{shells:[],scripts:[ids.swap]},note:'学习循环第一批',addedBy:'u1',addedAt:2,openedBy:null,openedAt:null});
-  assert.equal(addExam(admin,{category:'exam',hide:'script',shells:'625',names:'顾先生的失约挚爱，顾先生的失约',works:'hongguo:111',giveScripts:String(ids.swap)}).created,false,'the same entry is listed once');
+  assert.equal(addExam(admin,{category:'exam',hide:'script',shells:'625',names:' 顾先生的失约挚爱\r\n\n顾先生的失约 ',works:'hongguo:111',giveScripts:String(ids.swap)}).created,false,'the same entry is listed once');
   assert.throws(()=>removeExam({state,scope:{role:'member'},me:{id:'u3'},now:3},{id:added.id}),{status:403});
   for(const [fields,code] of [[{shells:'625',category:''},'invalid_category'],[{shells:'625',hide:'all'},'invalid_hide'],[{},'exam_marks_required'],
    [{shells:'6/25'},'invalid_shell_id'],[{works:'111'},'invalid_work_id'],[{names:'《》'},'invalid_title'],[{shells:'1',giveScripts:'剧本x'},'invalid_script_id'],
@@ -364,9 +370,10 @@ test('the owner and administrators keep the list on the 对照考试 page, the g
   assert.match(shown,/已加入对照考试名单，Muse 现在读不到这一族的剧本。这一条拦下 2 个剧本/);assert.match(shown,new RegExp(`id="e${listed.id}" data-did="1"`));
   assert.match(shown,/2 个剧本/);assert.match(shown,/剧本和成片/);assert.match(shown,/《豪门模板》/);assert.match(shown,/标交卷/);assert.match(shown,/改编考试/);
   // A refusal shows the page again with why, and what was typed.
-  const bad=await app.post('tok-own','/exams',{...fields,title:'',work:'111'});
+  const bad=await app.post('tok-own','/exams',{...fields,title:'狂龙出狱，医武通天\n医仙归来',work:'111'});
   const badText=await bad.text();
   assert.equal(bad.status,400);assert.match(badText,/hongguo:7301928/);assert.match(badText,/name="work" value="111"/);assert.match(badText,/<option value="video" selected>/);
+  assert.match(badText,/<textarea class="t" name="title" rows="1" aria-label="剧名" placeholder="剧名，可填多个，一行一个">狂龙出狱，医武通天\n医仙归来<\/textarea>/,'titles are typed one per line');
   const unnamed=await app.post('tok-own','/exams',{...fields,category:''});
   assert.equal(unnamed.status,400);assert.match(await unnamed.text(),/学习或考题/);
   // An entry that would hold many scripts asks first, and 仍然加入 adds it as typed.

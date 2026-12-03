@@ -59,9 +59,10 @@ const MARKS_MAX=20;
 const SHELL_ID=/^[A-Za-z0-9_-]{1,64}$/,WORK_ID=/^[a-z]{1,32}:[A-Za-z0-9_-]{1,64}$/,SCRIPT_ID=/^(?:剧本|#)?(\d{1,12})$/,CONTROL=/[\x00-\x1f\x7f]/;
 const fail=(message,status)=>Object.assign(Error(message),{status});
 const text=value=>typeof value==='string'?value.normalize('NFKC'):'';
-// Several values in one form field: ids apart by spaces or commas, names by line breaks or commas.
+// Several values in one form field: ids apart by spaces or commas, names one per line, since a title may hold commas
+// (「狂龙出狱，医武通天」, whose full-width comma NFKC makes a plain one).
 const idsOf=value=>text(value).split(/[\s,、;]+/).filter(Boolean);
-const namesOf=value=>text(value).split(/[\r\n,、;]+/).map(item=>item.trim()).filter(Boolean);
+const namesOf=value=>text(value).split(/[\r\n]+/).map(item=>item.trim()).filter(Boolean);
 const unique=list=>[...new Set(list)].sort();
 
 /**

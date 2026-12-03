@@ -14,7 +14,8 @@ export const EXAM_DONE={added:'已加入对照考试名单，Muse 现在读不�
  grader_added:'已加入阅卷 Bot，它照常读得到名单上的剧本',grader_same:'这个 Bot 已经是阅卷 Bot',grader_removed:'已拿掉这个阅卷 Bot，它和别的 Bot 一样读不到名单上的剧本',grader_missing:'阅卷 Bot 里没有这个编号'};
 
 const EXAMS_CSS=`.exintro{margin:0;font-size:13px;line-height:20px;color:var(--ink2);max-width:780px}
-.exadd{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px}.exadd input,.exadd select{height:34px;padding:0 10px;border-radius:10px;border:.5px solid var(--line2);background:var(--main);color:var(--ink);font:inherit;min-width:0}
+.exadd{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px}.exadd input,.exadd select,.exadd textarea{height:34px;padding:0 10px;border-radius:10px;border:.5px solid var(--line2);background:var(--main);color:var(--ink);font:inherit;min-width:0}
+.exadd textarea{height:auto;min-height:34px;max-height:132px;padding:6px 10px;line-height:20px;resize:none;field-sizing:content}
 .exadd .c{flex:0 0 88px}.exadd .h{flex:0 0 132px}.exadd .t{flex:2 1 180px}.exadd .s{flex:1 1 96px}.exadd .w{flex:1 1 140px}.exadd .g{flex:1 1 140px}.exadd .n{flex:1 1 120px}.exadd .btn.go{flex:none;margin-left:auto;height:34px;padding:0 20px}
 .exdone,.exerr,.exwarn{margin:0;padding:8px 12px;border-radius:10px;font-size:12px;color:var(--ink);animation:ac-fade .16s ease-out backwards}.exdone{background:var(--soft)}.exerr{background:color-mix(in srgb,var(--danger) 12%,transparent)}
 .exwarn{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;background:color-mix(in srgb,var(--amber) 14%,transparent)}.exwarn p{margin:0;flex:1 1 320px}.exwarn form{display:inline-flex}
@@ -27,7 +28,7 @@ const EXAMS_CSS=`.exintro{margin:0;font-size:13px;line-height:20px;color:var(--i
 .exg{grid-template-columns:minmax(200px,1.4fr) minmax(120px,1fr) minmax(140px,1fr) 80px}.exg code{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.exg .acts{display:flex;justify-content:flex-end}
 .exgs{padding:10px 14px 0}.exadd .b{flex:2 1 240px}.exadd .bn{flex:1 1 160px}
 @media (prefers-reduced-motion:reduce){.exr[data-did]{animation:ac-fade .15s ease-out backwards}.exr[data-did]::after{animation:none}.exdone,.exerr,.exwarn{animation:ac-fade .15s ease-out backwards}}
-@media (pointer:coarse){.exadd input,.exadd select,.exadd .btn.go{height:40px}}`;
+@media (pointer:coarse){.exadd input,.exadd select,.exadd .btn.go{height:40px}.exadd textarea{min-height:40px;padding:9px 10px}}`;
 
 const scriptLink=(base,id,title)=>`<a href="${escape(base+'/scripts/'+id)}">剧本${escape(id)}${title?'《'+escape(title)+'》':''}</a>`;
 
@@ -91,7 +92,7 @@ export function examsBody({base,families,graders=[],csrf,titleOf,nameOf,done=nul
 ${graderSaid?'':said}<form class="card exadd" method="post" action="${escape(base+'/exams')}"><input type="hidden" name="csrf" value="${escape(csrf)}">
 <select class="c" name="category" aria-label="类别">${option('category','learn','学习','learn')}${option('category','exam','考题','learn')}</select>
 <select class="h" name="hide" aria-label="藏什么">${option('hide','script','藏剧本','script')}${option('hide','video','藏剧本和成片','script')}</select>
-<input class="t" name="title" value="${value('title')}" aria-label="剧名" placeholder="剧名，可填多个，用逗号隔开"><input class="s" name="shell" value="${value('shell')}" aria-label="剧壳编号" placeholder="剧壳编号">
+<textarea class="t" name="title" rows="1" aria-label="剧名" placeholder="剧名，可填多个，一行一个">${value('title')}</textarea><input class="s" name="shell" value="${value('shell')}" aria-label="剧壳编号" placeholder="剧壳编号">
 <input class="w" name="work" value="${value('work')}" aria-label="红果编号" placeholder="红果编号 hongguo:…"><input class="g" name="give_script" value="${value('give_script')}" aria-label="给出剧本" placeholder="给出剧本编号（底子）">
 <input class="n" name="note" value="${value('note')}" aria-label="备注" placeholder="备注" maxlength="200"><button class="btn go">加入</button></form>
 <div class="card" id="list"><div class="tw"><div class="row exr th"><span>剧族</span><span>类别</span><span>藏什么</span><span>给出</span><span>拦下</span><span>状态</span><span>加入</span><span></span></div>
