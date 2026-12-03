@@ -95,6 +95,10 @@ const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
 const FEISHU_TASK_PATH='/tasks/feishu';
 const SCRIPT_PAGE=50,FEEDBACK_PAGE=60;
+// The gateway's feedback list takes only offset, limit (≤100), status and view; it has no text search. The console reads
+// the whole box once per viewer and searches that copy. 5,000 is the gateway's own ceiling for active entries, and the
+// wall-clock budget keeps one slow gateway from holding the page open; what was not read is marked on the page.
+const FEEDBACK_SCAN_LIMIT=5_000,FEEDBACK_SCAN_PAGE=100,FEEDBACK_SCAN_BUDGET=15_000;
 // The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
 // The page's promotional videos play from the public object store, the one origin it may load media from.
 const DOWNLOAD_HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src https://muse.tos-cn-beijing.volces.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -356,27 +360,40 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const viewerKey=session=>createHash('sha256').update(session).digest('hex');
  async function feedbackItems(ctx){
   const key=viewerKey(ctx.viewer.session),hit=feedbackLists.get(key);
-  if(hit&&ctx.now-hit.at<30_000)return hit.items;
-  const items=[];
-  for(let offset=0;offset<500;offset+=100){const pageOf=await sources.feedback.list(ctx.viewer.session,{view:'all',offset,limit:100});items.push(...pageOf.items);if(items.length>=pageOf.total||!pageOf.items.length)break;}
-  feedbackLists.set(key,{at:ctx.now,items});
+  if(hit&&ctx.now-hit.at<30_000)return hit.value;
+  const items=[],deadline=ctx.now+FEEDBACK_SCAN_BUDGET;let total=0,truncated=false;
+  for(let offset=0;offset<FEEDBACK_SCAN_LIMIT;offset+=FEEDBACK_SCAN_PAGE){
+   if(now()>=deadline){truncated=true;break;}
+   const pageOf=await sources.feedback.list(ctx.viewer.session,{view:'all',offset,limit:FEEDBACK_SCAN_PAGE});
+   total=pageOf.total;items.push(...pageOf.items);
+   if(!pageOf.items.length||items.length>=pageOf.total)break;
+   if(items.length>=FEEDBACK_SCAN_LIMIT){truncated=items.length<pageOf.total;break;}
+  }
+  if(!truncated&&items.length<total)truncated=true;
+  const value={items,total,truncated};
+  feedbackLists.set(key,{at:ctx.now,value});
   if(feedbackLists.size>200)for(const [entry,item] of feedbackLists)if(ctx.now-item.at>=30_000)feedbackLists.delete(entry);
-  return items;
+  return value;
  }
 
  async function feedbackPage(ctx,params){
-  const cookie=ctx.viewer.session,items=await feedbackItems(ctx);
-  const counts={all:items.length};for(const item of items)counts[item.status]=(counts[item.status]??0)+1;
+  const cookie=ctx.viewer.session,{items,total,truncated}=await feedbackItems(ctx);
+  const people=feedbackPeople(ctx);
+  const q=(params.get('q')??'').trim().slice(0,100),needle=q.toLowerCase();
+  const says=value=>typeof value==='string'&&value.toLowerCase().includes(needle);
+  // The box's own who labels are resolved when a page is marked; the search needs them for every entry, including the ones
+  // not on this page, so the submitter's name is read here too.
+  const found=needle?items.filter(item=>says(item.title)||says(item.id)||says(item.username)||says(people.person(item.ownerId,item.username).name)||says(item.body)):items;
+  const counts={all:found.length};for(const item of found)counts[item.status]=(counts[item.status]??0)+1;
   const filter={status:['new','planned','resolved'].includes(params.get('status'))?params.get('status'):'',kind:['bug','suggestion'].includes(params.get('kind'))?params.get('kind'):''};
   const group={new:['new','reviewing'],planned:['planned'],resolved:['resolved','closed']};
-  const shown=items.filter(item=>(!filter.status||group[filter.status].includes(item.status))&&(!filter.kind||item.category===filter.kind));
+  const shown=found.filter(item=>(!filter.status||group[filter.status].includes(item.status))&&(!filter.kind||item.category===filter.kind));
   const paging=pageAt(pageOf(params),shown.length,FEEDBACK_PAGE),onPage=shown.slice(paging.offset,paging.offset+FEEDBACK_PAGE);
   const id=params.get('id'),selected=id?await sources.feedback.get(cookie,id).catch(()=>null):onPage[0]??null;
   const weekStart=ms=>{const day=new Date(ms+8*3_600_000);const back=(day.getUTCDay()+6)%7;return Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate()-back)-8*3_600_000;};
   const weeks=[];for(let index=5;index>=0;index--){const start=weekStart(ctx.now)-index*7*86_400_000;weeks.push({start,label:new Date(start+8*3_600_000).toISOString().slice(5,10).replace('-','/'),bug:0,suggestion:0});}
   for(const item of items){const at=Date.parse(item.createdAt),week=weeks.find(entry=>at>=entry.start&&at<entry.start+7*86_400_000);if(week&&(item.category==='bug'||item.category==='suggestion'))week[item.category]++;}
   // Who wrote and who handled an entry, by name (feedback-people.mjs); an entry Muse wrote says so.
-  const people=feedbackPeople(ctx);
   const mark=item=>{
    if(!item)return item;
    const reflection=teamReflection(item),selfCheck=museSelfCheck(item),muse=reflection||selfCheck||fromMuse(item);
@@ -385,7 +402,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const name=named.who.label;
    return {...named,muse,masked:maskedNote(item)!==null,who:{...named.who,name}};
   };
-  return {filter,counts,items:onPage.map(mark),paging,selected:mark(selected),weeks,logo:base+'/assets/muse-logo.png',draft:randomBytes(12).toString('hex'),
+  return {filter,counts,q,scan:{total,scanned:items.length,truncated},items:onPage.map(mark),paging,selected:mark(selected),weeks,logo:base+'/assets/muse-logo.png',draft:randomBytes(12).toString('hex'),
    attachmentHref:sources.feedback.attachmentPath,notice:FEEDBACK_REFUSALS[params.get('e')]??null};
  }
  // A change to the feedback box made through the console: every viewer's copy is read again and open pages hear of it.

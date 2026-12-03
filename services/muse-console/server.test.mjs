@@ -39,7 +39,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger()}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -81,16 +81,24 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{})};
  const gateway={credit:ledger.credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
  const secret=formSecret(state);
- const feedbackItem={id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
+ const feedbackItem={id:'f'.repeat(32),ownerId:'u3',status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
   attachments:[{name:'diagnostic.log',type:'application/octet-stream',size:30,file:'0.bin'}],
   history:[{at:new Date(now).toISOString(),by:'c',status:'new',reply:''},
    {at:new Date(now).toISOString(),by:'<管理员>',status:'planned',reply:'先记着',via:'muse'},
    {at:new Date(now).toISOString(),by:'管理员',status:'planned',reply:'',action:'archive'}]};
  const created=[];
- const feedback={list:async()=>({total:1+created.length,items:[...created.map(entry=>entry.item),feedbackItem]}),get:async()=>null,update:async()=>({ok:true,ownerId:'u3'}),
+ // The gateway lists one viewer's entries, newest first, 100 at most per request; the console pages through it to search.
+ const feedback={list:async(cookie,{offset=0,limit=30,status,view='all'}={})=>{
+   const admin=cookie==='own'||cookie==='adm';
+   const all=[...created.map(entry=>entry.item),...(feedbackItems??[]),feedbackItem]
+    .filter(item=>admin||item.ownerId===undefined||item.ownerId===accounts[cookie]);
+   const states=status==='unresolved'?['new','reviewing','planned']:[status];
+   const matching=all.filter(item=>(!status||states.includes(item.status))&&(view==='all'||Boolean(item.archivedAt)===(view==='archived')));
+   return {total:matching.length,items:matching.slice(offset,offset+limit)};
+  },get:async()=>null,update:async()=>({ok:true,ownerId:'u3'}),
   create:async(cookie,entry,context)=>{if(entry.requestId==='console-'+'9'.repeat(24))throw new SourceError('rate_limited',429);if(entry.requestId==='console-'+'8'.repeat(24))throw Object.assign(new SourceError('rate_limited',429),{reason:'今天已提交 20 条意见，请明天再试'});const item={id:String(created.length+1).padStart(32,'e'),ownerId:accounts[cookie],username:cookie,status:'new',revision:1,createdAt:new Date(now).toISOString(),attachments:[],history:[],...entry};created.push({cookie,entry,context,item});return item;},
   attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,...download?{download}:{},sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{}}}));
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,...download?{download}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -530,6 +538,67 @@ test('feedback lists escape text and offer the change form only to managers',asy
   assert.match(member,/&lt;管理员&gt; · 计划做 · 经 Muse/);
   assert.match(member,/管理员 · 归档<\/li>/);
   assert.equal(member.match(/经 Muse/g)?.length,1);
+ }finally{await app.close();}
+});
+
+test('意见箱 searches every entry the viewer may see, not just the newest 500',async()=>{
+ // 520 entries: the 501st newest is the one the old 500-entry cut never read.
+ const feedbackItems=Array.from({length:520},(_,index)=>({id:index.toString(16).padStart(32,'0'),ownerId:index===10?'u4':'u3',
+  username:index===20?'old-submitter':'c',status:['new','reviewing','planned','resolved','closed'][index%5],category:index%2?'bug':'suggestion',
+  title:index===10?'别组的旧反馈':`意见 ${index+1}`,body:index===500?'票据 U501':`正文 ${index+1}`,reply:'',revision:1,
+  createdAt:new Date(Date.now()-index*60_000).toISOString(),attachments:[],history:[]}));
+ const app=await serve({feedbackItems});
+ try{
+  const member=await (await app.get('c','/console/feedback?q=票据')).text();
+  assert.match(member,/票据 U501/,'the 501st newest entry is searchable');
+  assert.match(member,/意见 501/);
+  assert.match(member,/全部 1/,'the total reflects the search');
+  assert.match(member,/name="q" value="票据"/,'the term stays in the box');
+  assert.match(member,/href="\/console\/feedback[^"]*"[^>]*>清除<\/a>/,'and can be cleared');
+  assert.doesNotMatch(member,/class="pager"/,'one match needs no paging');
+  const byId=await (await app.get('c','/console/feedback?q='+feedbackItems[500].id)).text();
+  assert.match(byId,/意见 501/,'an entry is found by its number');
+  const byTitle=await (await app.get('c','/console/feedback?q=意见 519')).text();
+  assert.match(byTitle,/意见 519/,'an entry is found by its title');
+  assert.match(byTitle,new RegExp(`/console/feedback\\?[^"]*id=${feedbackItems[518].id}`),'each entry keeps its own detail link');
+  const byWriter=await (await app.get('c','/console/feedback?q=old-submitter')).text();
+  assert.match(byWriter,/意见 21/,'an entry is found by its submitter');
+  const everything=await (await app.get('adm','/console/feedback')).text();
+  assert.match(everything,/全部 521/,'all entries are counted, not the first 500');
+  assert.match(everything,/第 1 \/ 9 页/,'and every page is reachable');
+  const scoped=await (await app.get('adm','/console/feedback?q=别组')).text();
+  assert.match(scoped,/搜索范围为全部 521 条/,'a search says how much of the box it read');
+  const mine=await (await app.get('c','/console/feedback?q=别组')).text();
+  assert.doesNotMatch(mine,/别组的旧反馈/,'another person\'s entry is not a hit for a member');
+  assert.match(mine,/没有匹配的意见/);
+  const admin=await (await app.get('adm','/console/feedback?q=别组')).text();
+  assert.match(admin,/别组的旧反馈/,'an administrator may search everyone\'s entries');
+ }finally{await app.close();}
+});
+
+test('意见箱 detail saves only after a change, and says so before one',async()=>{
+ const app=await serve();
+ try{
+  const page=await (await app.get('adm','/console/feedback')).text();
+  assert.match(page,/<button class="btn" type="submit" data-feedback-save disabled>保存<\/button>/,'an unchanged entry cannot be saved');
+  assert.match(page,/没有改动/);
+  const script=await (await app.get(null,'/console/assets/feedback.js')).text();
+  assert.match(script,/data-feedback-change/,'the page script re-reads the form to enable it');
+  assert.match(script,/data-feedback-save/);
+ }finally{await app.close();}
+});
+
+test('技能市场 card explains what a skill does and where to use it',async()=>{
+ const market={catalog:async()=>[{id:'muse/skills/storyboard',name:'分镜助手',category:'写作',version:'1.2',description:'把剧本拆成分镜列表。'}],
+  pending:async()=>({items:[],forbidden:false})};
+ const app=await serve({market});
+ try{
+  const page=await (await app.get('c','/console/skills')).text();
+  assert.match(page,/分镜助手/);
+  assert.match(page,/把剧本拆成分镜列表。/,'the catalog\'s own description is shown');
+  assert.match(page,/这里只陈列/,'the page says the console is for browsing');
+  assert.match(page,/Muse/,'and names where the skill is used');
+  assert.doesNotMatch(page,/<a[^>]+storyboard/,'no dead detail link');
  }finally{await app.close();}
 });
 

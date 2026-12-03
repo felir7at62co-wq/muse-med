@@ -22,6 +22,8 @@ export const SOURCES_CSS=`.sd{display:inline-flex;align-items:center;gap:6px;whi
 .up{color:var(--green)}.down{color:var(--danger)}.fresh{color:var(--accent)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chips a{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;background:var(--hover);color:var(--ink2);text-decoration:none;font-size:12px}.chips a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
 .grid3{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}.sk{padding:14px 16px;display:flex;flex-direction:column;gap:8px}.sk .who b{font-weight:500}
+.sk .desc{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.skguide{padding:0 2px}
 .pend{display:flex;flex-direction:column;padding:4px 8px 8px}.pend a{display:flex;align-items:center;gap:10px;padding:10px 8px;border-radius:10px;text-decoration:none}.pend a:hover{background:var(--hover)}
 @media (max-width:900px){.split{grid-template-columns:1fr}}`;
 
@@ -51,6 +53,10 @@ const FEEDBACK_CSS=`.fi{flex-direction:row;align-items:center;gap:10px}.fi .two{
 .cmpf span b{font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cmpf span small{color:var(--ink2)}.cmpf button{width:20px;height:20px;border:0;border-radius:50%;background:transparent;color:var(--ink2);cursor:pointer;font:inherit;line-height:1}
 .cmpf span.bad{background:var(--soft-danger,rgba(220,60,60,.12));color:var(--danger)}
 .cmpn{font-size:12px;color:var(--danger)}.cmpn:empty{display:none}
+.fsearch{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fsearch input[type=search]{flex:1;min-width:180px;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
+.fsearch .fscan{flex-basis:100%}
+.fsave{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 @media (max-width:900px){.fbx{height:auto;min-height:0}.fbx>.split{grid-template-rows:none}.fbx .fbl{max-height:46vh}.fbx .fd{height:auto;overflow:visible}.cmp{position:sticky;bottom:8px;z-index:5}.cmpk label{padding:0 8px}}`;
 const CLIP='<path d="M10.5 5.5 6.2 9.8a1.4 1.4 0 0 0 2 2l4.6-4.6a2.8 2.8 0 0 0-4-4L4.2 7.8a4.2 4.2 0 0 0 6 6l3.3-3.3"></path>';
 const SEND='<path d="M8 13V3.5M4 7.5l4-4 4 4"></path>';
@@ -61,13 +67,13 @@ const MASKED=`<span class="msk" role="img" aria-label="已打码" title="已打�
  * Feedback page body: filters, a weekly chart, the entries with who wrote them (a person's initial, or Muse's spider for
  * an entry Muse wrote itself), a detail panel with the attachments, and the input box that stays at the bottom of the window.
  * The regions marked `data-live-part` are read again when an entry is written or handled through the console.
- * @param {{base:string,filter:{status:string,kind:string},counts:Record<string,number>,items:object[],selected:object|null,weeks:{label:string,bug:number,suggestion:number}[],csrf:string,canManage:boolean,logo:string,draft:string,attachmentHref:(id:string,index:number)=>string,notice?:string|null}} data `filter.status` is ''|new|planned|resolved, `filter.kind` ''|bug|suggestion; `counts` has gateway statuses plus `all`; `weeks` run oldest first; each item carries `muse` and `masked` from feedback-intake.mjs; `draft` is the input box's request id; `notice` a refusal of the last send.
+ * @param {{base:string,filter:{status:string,kind:string},counts:Record<string,number>,q:string,scan:{total:number,scanned:number,truncated:boolean},items:object[],selected:object|null,weeks:{label:string,bug:number,suggestion:number}[],csrf:string,canManage:boolean,logo:string,draft:string,attachmentHref:(id:string,index:number)=>string,notice?:string|null}} data `filter.status` is ''|new|planned|resolved, `filter.kind` ''|bug|suggestion; `counts` has gateway statuses plus `all`, over the search result; `q` is the search term; `scan` says how much of the box the search read; `weeks` run oldest first; each item carries `muse` and `masked` from feedback-intake.mjs; `draft` is the input box's request id; `notice` a refusal of the last send.
  * @returns {string} Page body.
  */
-export function feedbackBody({base,filter,counts,items,selected,weeks,csrf,canManage,logo,draft,attachmentHref,notice=null,paging=null}){
+export function feedbackBody({base,filter,counts,q,scan,items,selected,weeks,csrf,canManage,logo,draft,attachmentHref,notice=null,paging=null}){
  // The page number stays while an entry is opened; a new filter starts again at page 1.
  const at=paging&&paging.number>1?String(paging.number):'';
- const page=`${base}/feedback`,link=changes=>page+query({status:filter.status,kind:filter.kind,page:at,...changes});
+ const page=`${base}/feedback`,link=changes=>page+query({status:filter.status,kind:filter.kind,q,page:at,...changes});
  const statuses=[['new','待看'],['planned','计划做'],['resolved','已解决'],['','全部']].map(([id,label])=>({label:`${label} ${number(id?counts[id]??0:counts.all??0)}`,on:filter.status===id,href:link({status:id,id:'',page:''})}));
  const kinds=[['','全部'],['bug','问题'],['suggestion','建议']].map(([id,label])=>({label,on:filter.kind===id,href:link({kind:id,id:'',page:''})}));
  const top=Math.max(1,...weeks.map(week=>Math.max(week.bug,week.suggestion)));
@@ -85,9 +91,10 @@ export function feedbackBody({base,filter,counts,items,selected,weeks,csrf,canMa
  const action=entry=>entry.action==='archive'?'归档':entry.action==='restore'?'恢复':STATE[entry.status]??entry.status;
  const handled=(selected?.history??[]).filter(entry=>entry&&typeof entry.at==='string').slice(-20);
  const history=handled.length?`<p class="note">处理记录</p><ul class="fh">${handled.map(entry=>`<li><span class="note">${escape(stamp(entry.at))}</span> ${escape(entry.byName??entry.by??'')} · ${escape(action(entry)??'')}${entry.via==='muse'?' · 经 Muse':''}${entry.reply?`<br><span class="note">${escape(String(entry.reply).split('\n')[0].slice(0,120))}</span>`:''}</li>`).join('')}</ul>`:'';
- const form=selected&&canManage?`<form method="post" action="${escape(page+'/update')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="id" value="${escape(selected.id)}"><input type="hidden" name="revision" value="${escape(selected.revision)}">
+ const form=selected&&canManage?`<form method="post" action="${escape(page+'/update')}" data-feedback-change><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="id" value="${escape(selected.id)}"><input type="hidden" name="revision" value="${escape(selected.revision)}">
 <select name="status" aria-label="状态">${Object.entries(STATE).map(([id,label])=>`<option value="${id}"${id===selected.status?' selected':''}>${label}</option>`).join('')}</select>
-<textarea name="reply" maxlength="2000" aria-label="回复">${escape(selected.reply)}</textarea><button class="btn" type="submit">保存</button></form>`:selected?.reply?`<p class="note">回复</p><p>${escape(selected.reply)}</p>`:'';
+<textarea name="reply" maxlength="2000" aria-label="回复">${escape(selected.reply)}</textarea><div class="fsave"><button class="btn" type="submit" data-feedback-save disabled>保存</button><span class="note" data-feedback-unchanged>没有改动</span></div>
+<noscript><style>[data-feedback-save]{display:none}</style><button class="btn" type="submit">保存</button></noscript></form>`:selected?.reply?`<p class="note">回复</p><p>${escape(selected.reply)}</p>`:'';
  const detail=selected?`<div class="card fd" data-live-part="detail" data-live="feedback"><span class="who">${who({...selected,muse:selected.muse})}<h2>${escape(selected.title)}</h2></span><span class="l1">${dot(selected.status,STATE[selected.status]??selected.status)}<span class="tag">${escape(KIND[selected.category]??'其他')}</span><span class="note">${writer(selected)} · ${escape(stamp(selected.createdAt))}</span>${selected.masked?MASKED:''}</span><p>${escape(selected.body)}</p>${files?`<div class="fa">${files}</div>`:''}${history}${form}</div>`:`<div class="card fd" data-live-part="detail" data-live="feedback"><p class="note">选一条查看</p></div>`;
  const kindsIn=[['bug','问题'],['suggestion','建议'],['other','其他']].map(([id,label])=>`<input type="radio" name="category" id="ck-${id}" value="${id}"${id==='suggestion'?' checked':''}><label for="ck-${id}">${label}</label>`).join('');
  const composer=`<form class="card cmp" method="post" action="${escape(page+'/new')}" data-composer><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="rid" value="${escape(draft)}">
@@ -96,9 +103,15 @@ export function feedbackBody({base,filter,counts,items,selected,weeks,csrf,canMa
 <textarea name="text" rows="1" maxlength="7600" required placeholder="写下问题或建议" aria-label="意见"></textarea>
 <span class="cmpk" role="radiogroup" aria-label="类型">${kindsIn}</span><button class="cmpb cmps" type="submit" aria-label="发送" title="发送">${icon(SEND)}</button></div>
 <span class="cmpn" role="status">${escape(notice??'')}</span></form><script src="${escape(base+'/assets/feedback.js')}" defer></script>`;
+ // The gateway's list has no text search, so the console answers from the whole box it read (server.mjs); when it could
+ // not read all of it, the note says how far the search went instead of letting a missing hit look like an absent entry.
+ const search=`<form class="fsearch" role="search" method="get" action="${escape(page)}">${filter.status?`<input type="hidden" name="status" value="${escape(filter.status)}">`:''}${filter.kind?`<input type="hidden" name="kind" value="${escape(filter.kind)}">`:''}
+<input type="search" name="q" value="${escape(q)}" placeholder="搜索标题、编号、提交人、正文" aria-label="搜索意见"><button class="btn" type="submit">搜索</button>${q?`<a class="btn" href="${escape(link({q:'',id:'',page:''}))}">清除</a>`:''}
+${q?scan?.truncated?`<span class="note fscan">本次在最近 ${number(scan.scanned)} 条里搜（意见箱共 ${number(scan.total)} 条）；更早的记录请用编号直接打开。</span>`:`<span class="note fscan">搜索范围为全部 ${number(scan?.scanned??counts.all)} 条。</span>`:''}</form>`;
  return `<style>${FEEDBACK_CSS}</style><div class="fbx"><div class="head" data-live-part="head" data-live="feedback"><h1>意见</h1><span class="sp"></span>${seg(statuses,'状态')}${seg(kinds,'类型')}</div>
+${search}
 <div class="card chart" data-live-part="chart" data-live="feedback"><div class="leg"><span><i style="background:var(--accent)"></i>问题</span><span><i style="background:var(--amber)"></i>建议</span></div><div class="wk">${bars}</div></div>
-<div class="split"><div class="card fbl" id="list" data-live-part="list" data-live="feedback">${rows||'<p class="note" style="padding:10px 12px">没有意见</p>'}${paging?pager({page:paging.number,pages:paging.pages,href:number=>link({page:number>1?String(number):'',id:''})}):''}</div>${detail}</div>
+<div class="split"><div class="card fbl" id="list" data-live-part="list" data-live="feedback">${rows||`<p class="note" style="padding:10px 12px">${q?'没有匹配的意见':'没有意见'}</p>`}${paging?pager({page:paging.number,pages:paging.pages,href:number=>link({page:number>1?String(number):'',id:''})}):''}</div>${detail}</div>
 ${composer}</div>`;
 }
 
@@ -106,8 +119,9 @@ const bytes=size=>!Number.isFinite(size)?'':size>=1048576?(size/1048576).toFixed
 
 
 /**
- * Skills page body: review queue (reviewers only), category chips and skill cards.
- * @param {{base:string,catalog:{id:string,name:string,category:string,version:string}[],pending:{id:string,name:string,publisher?:string,version?:string,createdAt?:string}[],category:string,canReview:boolean}} data `category` '' means all.
+ * Skills page body: review queue (reviewers only), category chips and skill cards. The published catalog is all this
+ * page reads, so a card shows the catalog's own description and the page says where a skill is installed and used.
+ * @param {{base:string,catalog:{id:string,name:string,category:string,version:string,description?:string}[],pending:{id:string,name:string,publisher?:string,version?:string,createdAt?:string}[],category:string,canReview:boolean}} data `category` '' means all.
  * @returns {string} Page body.
  */
 export function skillsBody({base,catalog,pending,category,canReview}){
@@ -115,9 +129,10 @@ export function skillsBody({base,catalog,pending,category,canReview}){
  const chip=(id,label,count)=>`<a href="${escape(base+'/skills'+query({category:id}))}"${category===id?' aria-current="page"':''}>${escape(label)} ${number(count)}</a>`;
  const chips=chip('','全部',catalog.length)+[...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([name,count])=>chip(name,name,count)).join('');
  const shown=category?catalog.filter(item=>(item.category||'其他')===category):catalog;
- const cards=shown.map(item=>`<div class="card sk"><span class="who"><span class="av sq" style="background:${tint(item.id)}" aria-hidden="true">${escape(initial(item.name))}</span><span class="two"><b>${escape(item.name)}</b><span>${escape(item.version?'v'+item.version:'')}</span></span></span><span><span class="tag">${escape(item.category||'其他')}</span></span></div>`).join('');
+ const cards=shown.map(item=>`<div class="card sk"><span class="who"><span class="av sq" style="background:${tint(item.id)}" aria-hidden="true">${escape(initial(item.name))}</span><span class="two"><b>${escape(item.name)}</b><span>${escape(item.version?'v'+item.version:'')}</span></span></span><span><span class="tag">${escape(item.category||'其他')}</span></span>${item.description?`<p class="note desc">${escape(item.description)}</p>`:''}</div>`).join('');
  const queue=canReview?`<div class="card"><p class="st" style="margin:12px 16px 0">等待审核 · ${number(pending.length)}</p><div class="pend">${pending.length?pending.map(item=>`<a href="/market/manage"><span class="two" style="flex:1"><b>${escape(item.name)}</b><span>${escape([item.publisher,item.version?'v'+item.version:''].filter(Boolean).join(' · '))}</span></span>${dot('new','待审核')}</a>`).join(''):'<p class="note" style="padding:6px 8px">没有待审核</p>'}</div></div>`:'';
  return `<div class="head"><h1>技能</h1><span class="sp"></span>${canReview?`<a class="btn" href="/market/manage">${icon(ICONS.records)}管理</a>`:''}</div>${queue}
+<p class="note skguide">这里只陈列；安装、更新和使用技能请在 Muse 客户端里打开「技能」。</p>
 <div class="chips" role="group" aria-label="分类">${chips}</div>
 <div class="grid3">${cards||'<p class="note">没有技能</p>'}</div>`;
 }
