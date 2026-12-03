@@ -21,7 +21,7 @@
 
 开发站是 `https://<开发域名>`。门口有一道检查：门口密码（basic auth，默认）或者只放行列出的地址。门口密码只在 nginx 那里核对，不会传到网关。用 bearer token 登录的桌面端过不了门口密码。
 
-进门以后用开发版账号登录。`./dev.sh accounts add <名字> --owner` 或 `--admin` 建一个；第一次的密码在服务器 `/etc/muse-dev/passwords/<名字>`，只有 root 能读。另有两个冒烟专用账号（`devprobeadmin`、`devprobemember`）。
+进门以后用开发版账号登录。`./dev.sh accounts add <名字> --owner` 或 `--admin` 建一个管理台主人或管理员账号，加 `--gateway-admin` 再给网关管理员标记；第一次的密码在服务器 `/etc/muse-dev/passwords/<名字>`，只有 root 能读。另有两个冒烟专用账号（`devprobeadmin`、`devprobemember`）。
 
 ## 第一次搭起来
 
@@ -32,7 +32,7 @@
 3. `./dev.sh setup <开发域名> basic`（或 `ip <地址>,<地址>`）建用户、目录、配置和单元。这一步什么都不启动。
 4. `./dev.sh deploy` 构建 main，启动开发版，跑冒烟。
 5. `./dev.sh nginx-apply` 申请证书并打开站点；`./dev.sh door <名字>` 加一个门口密码，输入时不显示。
-6. 每个人 `./dev.sh accounts add <名字> --owner`（或 `--admin`）。
+6. 照正式环境的主人和每位管理员，用同样的账号名 `./dev.sh accounts add <名字> --owner`（或 `--admin`，正式环境有网关管理员标记的再加 `--gateway-admin`）。
 7. `./dev.sh model-key` 装一个有花费上限的测试模型 key，输入时不显示。
 
 ## 跟着 main 走

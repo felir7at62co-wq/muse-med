@@ -7,7 +7,7 @@
 #   dev.sh deploy [commit]                build, activate and smoke one commit (default: main)
 #   dev.sh follow                         deploy main when dev runs another commit (for a scheduled task)
 #   dev.sh build [commit] | activate [release] | smoke | status | rollback
-#   dev.sh accounts add <username> [--admin | --owner]   a named dev account; its first password stays on the server
+#   dev.sh accounts add <username> [--owner | --admin] [--gateway-admin]   a named dev account; its first password stays on the server
 #   dev.sh door <name>                    add a door user; type the password (it is read from standard input, never echoed)
 #   dev.sh model-key                      install a test model key read from standard input
 #   dev.sh nginx-apply | nginx-undo       the dev site and its certificate
@@ -130,8 +130,8 @@ case "${1:-}" in
   activate) sync_tools; if [ -n "${2:-}" ]; then server activate "$2"; else server activate; fi;;
   status) server_ro status;;
   accounts)
-    [ "${2:-}" = add ] && [ -n "${3:-}" ] || die "usage: dev.sh accounts add <username> [--admin | --owner]"
-    sync_tools; server accounts add "$3" ${4:+"$4"};;
+    [ "${2:-}" = add ] && [ -n "${3:-}" ] || die "usage: dev.sh accounts add <username> [--owner | --admin] [--gateway-admin]"
+    sync_tools; server accounts add "$3" "${@:4}";;
   door|model-key)
     sync_tools
     [ -t 0 ] && { stty -echo; trap 'stty echo' EXIT; printf '%s: ' "$( [ "$1" = door ] && echo 'door password' || echo 'test model key')" >&2; }

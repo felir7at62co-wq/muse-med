@@ -21,7 +21,7 @@ Dev stays apart from production: its own users (`muse-dev-gateway`, `muse-dev-co
 
 The dev site is `https://<dev host>`. A door check stands in front of it: a door password (basic auth, the default) or an address allowlist. The door password stays at nginx and never reaches the gateway. Desktop apps that sign in with a bearer token cannot pass the password door.
 
-Behind the door, people sign in with dev accounts. `./dev.sh accounts add <name> --owner` or `--admin` creates one; its first password is in `/etc/muse-dev/passwords/<name>` on the server, readable only by root. Two probe accounts (`devprobeadmin`, `devprobemember`) exist for smoke.
+Behind the door, people sign in with dev accounts. `./dev.sh accounts add <name> --owner` or `--admin` creates one as the console's owner or an administrator, and `--gateway-admin` adds the gateway's administrator flag; its first password is in `/etc/muse-dev/passwords/<name>` on the server, readable only by root. Two probe accounts (`devprobeadmin`, `devprobemember`) exist for smoke.
 
 ## Set up once
 
@@ -32,7 +32,7 @@ Every step changes the server; run it only after the owner agrees.
 3. `./dev.sh setup <dev host> basic` (or `ip <address>,<address>`) creates the users, folders, settings and units. Nothing starts yet.
 4. `./dev.sh deploy` builds main, starts dev and runs smoke.
 5. `./dev.sh nginx-apply` gets the certificate and opens the site; `./dev.sh door <name>` adds a door password, typed without echo.
-6. `./dev.sh accounts add <name> --owner` (or `--admin`) for each person.
+6. `./dev.sh accounts add <name> --owner` (or `--admin`, plus `--gateway-admin` where production has that flag) for production's owner and each administrator, under the same usernames.
 7. `./dev.sh model-key` installs a test model key with a spending cap, typed without echo.
 
 ## Follow main

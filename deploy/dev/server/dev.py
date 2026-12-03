@@ -16,7 +16,8 @@ Modes (root, on the server; dev.sh calls them through the control connection):
   smoke                       probe the running dev environment; writes operations/smoke-<release>.json
   status                      read-only summary
   rollback                    activate the release that was current before the last activation
-  accounts add <username> [--admin] [--owner]   a named dev account; its first password goes to /etc/muse-dev/passwords/
+  accounts add <username> [--owner | --admin] [--gateway-admin]   a named dev account (console owner or administrator, gateway
+                              administrator flag); its first password goes to /etc/muse-dev/passwords/
   model-key                   read a test model key from standard input into the dev model directory and restart the gateway
   nginx-apply | nginx-undo    the dev site (certificate through certbot's webroot, then HTTPS with the door check)
   door <name>                 add or replace a door (basic auth) user; the password is read from standard input
@@ -1138,7 +1139,9 @@ def status():
                    ensure_ascii=False))
 
 
-def accounts_add(username: str, admin: bool, owner: bool):
+def accounts_add(username: str, admin: bool, owner: bool, gateway_admin: bool):
+    """A named dev account: the console's owner (also a gateway administrator) or one of its administrators, and the gateway's
+    administrator flag, as production's roles file and account store give them."""
     if not re.fullmatch(r'[A-Za-z0-9_.\-一-鿿]{2,40}', username):
         stop('the username must be 2-40 letters, digits, Chinese characters, _ . or -')
     if not L.current.is_symlink():
@@ -1151,7 +1154,7 @@ def accounts_add(username: str, admin: bool, owner: bool):
     password = secrets.token_urlsafe(12)
     run(['systemctl', 'stop', REG, GW])
     try:
-        out = json.loads(store_call(release, CREATE_JS, {'U': username, 'P': password, 'A': '1' if admin or owner else '0'}))
+        out = json.loads(store_call(release, CREATE_JS, {'U': username, 'P': password, 'A': '1' if owner or gateway_admin else '0'}))
     except RuntimeError as e:
         restart_all(release.name, host)
         stop(str(e))
@@ -1159,7 +1162,8 @@ def accounts_add(username: str, admin: bool, owner: bool):
     if owner or admin:
         update_roles(owner=out['id'] if owner else None, admin=out['id'] if admin and not owner else None)
     restart_all(release.name, host)
-    say(f'account {username} created ({"owner" if owner else "administrator" if admin else "member"}); its first password is in {target}')
+    role = 'owner' if owner else 'administrator' if admin else 'member'
+    say(f'account {username} created ({role}{", gateway administrator" if owner or gateway_admin else ""}); its first password is in {target}')
 
 
 def model_key():
@@ -1455,8 +1459,9 @@ def main(argv):
         smoke()
     elif mode == 'rollback' and not args:
         rollback()
-    elif mode == 'accounts' and len(args) >= 2 and args[0] == 'add' and set(args[2:]) <= {'--admin', '--owner'}:
-        accounts_add(args[1], '--admin' in args, '--owner' in args)
+    elif mode == 'accounts' and len(args) >= 2 and args[0] == 'add' and set(args[2:]) <= {'--admin', '--owner', '--gateway-admin'} \
+            and not {'--admin', '--owner'} <= set(args):
+        accounts_add(args[1], '--admin' in args, '--owner' in args, '--gateway-admin' in args)
     elif mode == 'model-key' and not args:
         model_key()
     elif mode == 'nginx-apply' and not args:
