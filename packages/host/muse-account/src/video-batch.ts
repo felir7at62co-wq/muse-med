@@ -66,7 +66,7 @@ const shotRecord = z.object({
   /**
    * The request last sent under the shot's current key, written to the file before it is sent. A loaded shot still `queued`
    * with it got no answer before the Host stopped and becomes uncertain; an uncertain shot without a job is read back by
-   * sending this request again unchanged under the same key.
+   * retaining its key and generation inputs. Legacy requests gain the shot's saved confirmation price before read-back.
    */
   sent: z.object({
     key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u).transform(value => brandString<MuseGenerationRequestId>(value)),
@@ -909,7 +909,8 @@ export class MuseVideoBatches {
   }
 
   /**
-   * Send each uncertain shot without a job once more exactly as it was sent, under its original key. The gateway answers an
+   * Read each uncertain shot without a job under its original key and generation inputs, adding the saved confirmation price
+   * to legacy requests before dispatch. The gateway answers an
    * accepted request with its original receipt and charges nothing again, and accepts a request it never received as that
    * shot's one submission; the shot is then followed like any running shot. A conflict, any other refusal or another unclear
    * answer leaves it uncertain until the batch runs again.
@@ -918,6 +919,10 @@ export class MuseVideoBatches {
     for (const { shot } of shotsOf(record)) {
       const { sent } = shot
       if (shot.state !== 'uncertain' || shot.job_id !== undefined || sent === undefined) continue
+      if (sent.body.expected_quote_fen === undefined) {
+        sent.body.expected_quote_fen = shot.estimate_fen
+        await this.flush(record)
+      }
       let receipt: MuseGenerationReceipt
       try { receipt = await this.options.client.submit('video', sent.key, sent.body, sent.carded, signal, this.labels(record)) }
       catch (_error) {

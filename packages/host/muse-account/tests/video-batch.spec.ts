@@ -302,7 +302,7 @@ it.each([500, null])('keeps the confirmed video quote %s in the persisted reques
   expect(client.videoEstimate).toHaveBeenCalledTimes(1)
 })
 
-it('reads an older uncertain request without adding a quote field or replacing its key', async () => {
+it('adds the original quote to an older uncertain request while retaining its key and generation inputs', async () => {
   const { client } = gateway()
   client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
   const { batches, make, folder } = await setup(client)
@@ -320,8 +320,74 @@ it('reads an older uncertain request without adding a quote field or replacing i
   await later.start(await later.replan(start.batch_id, {}), { sessionId: 'session-1', cwd: undefined })
   await settled(later, start.batch_id)
   const repeated = client.submit.mock.calls[1]
-  expect(repeated?.slice(0, 4)).toEqual(['video', original.key, original.body, original.carded])
-  expect(repeated?.[2]).not.toHaveProperty('expected_quote_fen')
+  expect(repeated?.slice(0, 4)).toEqual(['video', original.key, { ...original.body, expected_quote_fen: 500 }, original.carded])
+})
+
+it.each([500, 0, null].flatMap(confirmedFen => [false, true].map(accepted => ({ confirmedFen, accepted }))))(
+  'protects a legacy request with quote $confirmedFen after approval when already accepted is $accepted', async ({ confirmedFen, accepted }) => {
+    const { client, submitted } = gateway(() => ({ state: 'done', cost: { fen: confirmedFen, state: confirmedFen === null ? 'unpriced' : 'exact' } }))
+    const { batches, make, folder } = await setup(client)
+    const accept = client.submit.getMockImplementation()
+    if (accept === undefined) throw new Error('fixture has no submit implementation')
+    let originalReceipt: Awaited<ReturnType<typeof accept>> | undefined
+    const savedAtReadBack: Array<ShotsOnDisk[number]['sent']> = []
+    let first = true, currentFen: number | null = confirmedFen
+    client.videoEstimate.mockResolvedValue({ fen: confirmedFen, basis: 'original', items: [{ fen: confirmedFen, basis: 'original' }] })
+    client.submit.mockImplementation(async (...args) => {
+      if (first) {
+        first = false
+        if (accepted) originalReceipt = await accept(...args)
+        throw new MuseGenerationError('uncertain')
+      }
+      savedAtReadBack.push((await onDisk(folder, batchId))[0]!.sent)
+      if (originalReceipt !== undefined) return originalReceipt
+      const body = args[2]
+      const expected = 'expected_quote_fen' in body ? body.expected_quote_fen : undefined
+      if (expected !== undefined && expected !== currentFen) throw new MuseGenerationError('request-conflict', '价格变了，请重新确认')
+      return await accept(...args)
+    })
+    const startedBatch = await started(batches, [episode('1', [5])]), batchId = startedBatch.batch_id
+    await settled(batches, batchId)
+    await batches.dispose()
+    const file = join(folder, `${batchId}.json`), record = JSON.parse(await readFile(file, 'utf8')) as MuseVideoBatchRecord
+    const sent = record.episodes[0]!.shots[0]!.sent
+    if (sent === undefined) throw new Error('fixture has no sent request')
+    delete sent.body.expected_quote_fen
+    const legacy = structuredClone(sent)
+    await writeFile(file, JSON.stringify(record))
+    const later = await make(), draft = await later.replan(batchId, {})
+    currentFen = 700
+    await later.start(draft, { sessionId: 'session-1', cwd: undefined })
+    const view = await settled(later, batchId)
+    expect(submitted).toHaveLength(accepted ? 1 : 0)
+    expect(view).toMatchObject(accepted ? { state: 'done', totals: { done: 1 } } : { state: 'stopped', totals: { uncertain: 1 } })
+    expect(client.submit.mock.calls[1]?.slice(0, 4)).toEqual(['video', legacy.key,
+      { ...legacy.body, expected_quote_fen: confirmedFen }, legacy.carded])
+    expect(savedAtReadBack[0]?.body).toHaveProperty('expected_quote_fen', confirmedFen)
+    if (accepted) expect(later.view(batchId, '1').shots?.[0]?.job_id).toBe(originalReceipt?.job_id)
+    expect(client.videoEstimate).toHaveBeenCalledTimes(1)
+  },
+)
+
+it('leaves a legacy request with no reliable original quote for inspection without submitting', async () => {
+  const { client } = gateway()
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
+  const { batches, make, folder, warn } = await setup(client)
+  const start = await started(batches, [episode('1', [5])])
+  await settled(batches, start.batch_id)
+  await batches.dispose()
+  const file = join(folder, `${start.batch_id}.json`), record = JSON.parse(await readFile(file, 'utf8')) as MuseVideoBatchRecord
+  const shot = record.episodes[0]!.shots[0]!
+  if (shot.sent === undefined) throw new Error('fixture has no sent request')
+  delete shot.sent.body.expected_quote_fen
+  const { estimate_fen: _unavailable, ...withoutQuote } = shot
+  const missing = JSON.stringify({ ...record, episodes: [{ ...record.episodes[0], shots: [withoutQuote] }] })
+  await writeFile(file, missing)
+  const later = await make()
+  expect(() => later.view(start.batch_id)).toThrow(MuseGenerationError)
+  expect(warn).toHaveBeenCalled()
+  expect(await readFile(file, 'utf8')).toBe(missing)
+  expect(client.submit).toHaveBeenCalledTimes(1)
 })
 
 it('rejects a negative confirmed quote in a saved request while retaining the file for inspection', async () => {
