@@ -1,4 +1,7 @@
-/** Gateway connectors (消耗, 剧壳) use the production account plugin against a private loopback gateway; no connector token exists on this side. */
+/**
+ * Gateway connectors (消耗, 剧壳) use the production account plugin against a private loopback gateway; no connector token exists on
+ * this side. The second drama is on the console's 对照考试名单, so the gateway's search marks it and the download stops there.
+ */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -23,6 +26,7 @@ const DAYS = {
     row('十年送粮路，一朝恩情断', '外采', [1900, 0, 14100, 190, 40850])],
 }
 const SCRIPT = '第1集\n\n烟火里见真心 剧本正文。\n'
+const EXAM = '这部剧在做对照考试，考完再开放。现在请只根据成片来写。'
 
 /** Loader identity for the keyless connector conversation. */
 export const name = 'snapshot-muse-drama-connectors'
@@ -74,7 +78,12 @@ export async function apply(ctx) {
           return
         }
         if (path === '/drama-shell/search') {
-          assert.equal(url.searchParams.get('keyword'), '烟火里见真心')
+          const keyword = url.searchParams.get('keyword')
+          if (keyword === '以二十年为期') {
+            send(200, { items: [{ id: 2015, name: '以二十年为期', episodes: 60, status: 'online', market: 'domestic', group: '制作二组', summary: null, exam: EXAM }], page: 1, has_more: false })
+            return
+          }
+          assert.equal(keyword, '烟火里见真心')
           send(200, { items: [{ id: 2014, name: '烟火里见真心', episodes: 80, status: 'online', market: 'domestic', group: '制作一组', summary: '烟火人间。' }], page: 1, has_more: false })
           return
         }
@@ -103,7 +112,7 @@ export async function apply(ctx) {
   ctx.on('agent/turn-stopping', async ({ agent }) => {
     if (rejected) throw rejected
     const events = agent.session.snapshotEvents()
-    assert.deepEqual(events.filter(event => event.type === 'tool/call').map(event => event.data.name), ['drama_spend_query', 'drama_script_download'])
+    assert.deepEqual(events.filter(event => event.type === 'tool/call').map(event => event.data.name), ['drama_spend_query', 'drama_script_download', 'drama_script_download'])
     const report = id => {
       const text = visible.get(id)
       assert.ok(text, `Missing model-visible tool result ${id}`)
@@ -113,6 +122,7 @@ export async function apply(ctx) {
     assert.equal(spend.dramas[0].drama, '烟火里见真心')
     assert.deepEqual(spend.groups.map(item => item.audience), ['下沉熟龄男女', '全年龄段'])
     assert.equal(report('call_script').files[0].path, join('剧本库', '剧壳', '烟火里见真心', '第1集.txt'))
+    assert.deepEqual(report('call_exam'), { state: 'exam', id: '2015', name: '以二十年为期', guidance: EXAM })
     assert.ok(!JSON.stringify(events).includes(token))
     assert.ok(!JSON.stringify(events).includes('/storage/scripts/'), 'the signed link stays inside the tool')
     await writeFile(join(process.cwd(), 'connectors-proof.json'), JSON.stringify({ gatewayReads: reads, loginCookieOnly: true, connectorTokenOnDesktop: false }, null, 2) + '\n',

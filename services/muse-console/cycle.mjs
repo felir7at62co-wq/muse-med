@@ -1,12 +1,14 @@
 /**
  * Background work of the console process:
  * - every minute, this month's quota states, the stop list the gateway reads and the reminder queue;
- * - at least every 10 minutes and after every role or organization change, the viewers file and the money-tree file the gateway reads.
+ * - at least every 10 minutes and after every role or organization change, the viewers file, the money-tree file and the
+ *   对照考试名单 file the gateway reads (the list also writes its file at once when it changes, exams.mjs).
  * All files are written atomically. A failure is logged and retried on the next tick; it never stops the pages.
  */
 import {statSync} from 'node:fs';
 import {viewersDocument,writeAtomic} from './access.mjs';
 import {moneyTreeDocument,assignmentsOf} from './money-tree.mjs';
+import {writeExamFile} from './exams.mjs';
 import {effectivePeople,overridesOf,withManagers} from './people.mjs';
 import {clearMovedQuotas,quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoCardNotices,monthStart,listedAccount} from './quota.mjs';
 import {mediaByAccount,mediaWithoutCard} from './generations.mjs';
@@ -37,12 +39,14 @@ export const currentLeads=deps=>currentPeople(deps).leads;
 export const groupPeople=({org,state,owner})=>new Map([...currentPeople({org,state}).groups].filter(([id])=>id!==owner).map(([id,group])=>[id,new Set(group.people.keys())]));
 
 /**
- * Write the viewers file now, and the money-tree file after it; a failed money-tree write is logged and does not undo the viewers file.
+ * Write the viewers file now, after the money-tree and exam files; a failed money-tree or exam write is logged and does
+ * not stop the others. The exam file follows the library too: a script added since names more of a held drama.
  * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,now:number}} deps Configuration, stores and time.
  * @returns {boolean} False when no viewers file is configured.
  */
 export function writeViewers({config,org,state,now}){
  try{writeMoneyTree({config,org,state,now});}catch(error){console.error(JSON.stringify({level:'error',code:'money_tree_write_failed',reason:String(error?.message??'').slice(0,60)}));}
+ try{writeExamFile({config,state,now});}catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));}
  if(!config.viewersFile)return false;
  writeAtomic(config.viewersFile,JSON.stringify(viewersDocument({roles:config.roles,leads:currentLeads({org,state}),now,org:org.current()})));
  return true;

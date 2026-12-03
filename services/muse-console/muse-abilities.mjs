@@ -92,6 +92,8 @@ export const ROUTES={
  '/admin/people/undo':{ability:'people.undo'},
  '/skills':{never:'技能市场主人说先不做。'},
  '/scripts':{ability:'scripts.list'},
+ '/exams':{never:'对照考试名单只有主人和管理员在网页上加，Muse 不能改：考试的 Bot 不能自己把考题拿掉。'},
+ '/exams/remove':{never:'对照考试名单只有主人和管理员在网页上拿掉，Muse 不能改：考试的 Bot 不能自己把考题拿掉。'},
  '/scripts/upload':{never:'上传剧本是人在网页上贴正文或选文件；Muse 交稿走 POST /console/api/scripts（Host 的交稿工具），进的是同一个剧本库。'},
  '/releases':{never:'放行记录是给人查的台账；Muse 读自己的放行用 Host 的 transcribe_release（list），那里已经是同一份记录。'},
  '/api/connector-calls':{ability:'connectors.calls'},

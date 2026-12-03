@@ -28,6 +28,7 @@ import {feedbackRoute} from './feedback-http.mjs';
 import {openConnectorStore} from './connector-store.mjs';
 import {createConnectorUpstreams} from './connector-upstreams.mjs';
 import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions,upgradeConnectorBases} from './connectors-http.mjs';
+import {examFor,parseExamList} from './exam-list.mjs';
 import {createJubianReads} from './jubian-reads.mjs';
 import {createJubianSync,openJubianDb} from './jubian-sync.mjs';
 import {openShellCreates} from './shell-creates.mjs';
@@ -707,8 +708,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const jubianSync=jubianDb?createJubianSync({store:connectorStore,reads:jubianReads,db:jubianDb,root:connectorOptions.jubianImportRoot,
   secure:()=>String(connectorBases.jubian).startsWith('https://')||connectorOptions.plaintextAllowed.includes('jubian'),log:line=>console.error('[jubian-sync] '+line)}):undefined;
  const jubian=jubianReads?{reads:jubianReads,sync:jubianSync}:undefined;
+ // The console's 对照考试名单 (MUSE_EXAM_FILE, written by the console as MUSE_CONSOLE_EXAM_FILE): re-read when it changes.
+ const examList=watchedJson(process.env.MUSE_EXAM_FILE,parseExamList);
+ console.error(process.env.MUSE_EXAM_FILE?'[muse-connectors] exam list from '+process.env.MUSE_EXAM_FILE:'[muse-connectors] no exam list (MUSE_EXAM_FILE unset): no 剧壳 drama is held');
  const connectors=createConnectors({store:connectorStore,upstreams:createConnectorUpstreams({bases:connectorBases,timeoutMs:connectorOptions.timeoutMs}),
-  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,creates:shellCreates,jubian,readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
+  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,creates:shellCreates,jubian,exams:account=>examFor(examList(),account),readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
  // A host that gains a valid certificate is used over https from the next start; the probe carries no token.
  if(jubianSync){jubianSync.start();console.error('[jubian-sync] on'+(connectorOptions.jubianImportRoot?'; manuscripts to '+connectorOptions.jubianImportRoot:'; manuscripts not imported'));}
  // 剧变 clips of the video projects follow the 剧变 copy (state, charge, clips started on the 剧变 website); no 剧变 call of their own.

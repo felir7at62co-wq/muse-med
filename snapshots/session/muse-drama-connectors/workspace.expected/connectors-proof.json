@@ -5,7 +5,8 @@
     "/drama-shell/search",
     "/drama-shell/dramas/2014/scripts",
     "/drama-shell/files/7001/url",
-    "file"
+    "file",
+    "/drama-shell/search"
   ],
   "loginCookieOnly": true,
   "connectorTokenOnDesktop": false

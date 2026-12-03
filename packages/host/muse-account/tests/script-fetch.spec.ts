@@ -74,6 +74,16 @@ it('pages through every episode of one version and writes one Markdown file per 
   expect(await readdir(join(f.cwd, '底子'))).toEqual(['真千金驾到_统统闪开（剧本42·第3版）'])
 })
 
+it('returns the console\'s sentence for a script under exam and writes nothing', async () => {
+  const EXAM = '这部剧在做对照考试，考完再开放。现在请只根据成片来写。'
+  const ability = vi.fn<MuseConsoleClient['ability']>(async () => ({ version: 2, at: 1, do: 'scripts.read', result: {
+    script: { id: 42, title: '顾先生的失约挚爱', kind: 'shell', status: 'final', platform: null, work_id: null }, exam: EXAM, episodes: null } }))
+  const f = await fixture(ability)
+  expect(await f.call({ id: 42 })).toEqual({ state: 'exam', id: 42, title: '顾先生的失约挚爱', guidance: EXAM })
+  expect(ability).toHaveBeenCalledTimes(1)
+  expect(await readdir(f.cwd)).toEqual([])
+})
+
 it('turns console refusals and bad arguments into fixed codes and writes nothing', async () => {
   const ability = library(2)
   const f = await fixture(ability)

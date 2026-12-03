@@ -49,6 +49,7 @@ import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {feedbackPeople,withPeople} from './feedback-people.mjs';
 import {buildGraph} from './graph.mjs';
 import {knowledgeSchema} from './knowledge.mjs';
+import {examsSchema,addExam,removeExam,writeExamFile} from './exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {graphInput} from './graph-data.mjs';
 import {graphBody} from './pages/graph.mjs';
@@ -142,7 +143,7 @@ function allowSameOriginFrame(res){
  res.writeHead=(code,...rest)=>typeof rest[0]==='string'?writeHead(code,rest[0],allow(rest[1])):writeHead(code,allow(rest[0]));
 }
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,knowledgeSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,knowledgeSchema,examsSchema];
 
 /**
  * Who is asking and what they may see.
@@ -1214,6 +1215,30 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    feedbackChanged(updated?.ownerId);
    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'feedback',subject:id,after:{status:value.status??null,replied:!!value.reply}});
    redirect(res,base+'/feedback?id='+encodeURIComponent(id));return;
+  }
+  // 对照考试名单 (exams.mjs): add an entry (`shell`, `title`, `work`, `note`) or take one off (`id`); the gateway's copy is
+  // written at once, and again on the viewers file's schedule when that write fails.
+  if(path==='/exams'||path==='/exams/remove'){
+   let title,text;
+   try{
+    if(path==='/exams'){
+     const {entry,created}=addExam(ctx,{shellId:form.get('shell')??'',title:form.get('title')??'',workId:form.get('work')??'',note:form.get('note')??''});
+     title=created?'已加入对照考试名单':'名单里已经有这一条';
+     text=[entry.title&&'《'+entry.title+'》',entry.shellId&&'剧壳 '+entry.shellId,entry.workId].filter(Boolean).join('，')+'：Muse 现在读不到这部剧的剧本，网页上照常能看。';
+    }else{
+     const {removed}=removeExam(ctx,{id:Number(form.get('id'))});
+     title=removed?'已从对照考试名单拿掉':'名单里没有这一条';
+     text=removed?'Muse 又能读这部剧的剧本了。':'';
+    }
+   }catch(error){
+    const refusals={exam_marks_required:'剧壳编号、剧名、红果或上线编号至少填一个。',invalid_shell_id:'剧壳编号只能是字母、数字、下划线和短横线。',invalid_work_id:'红果或上线编号写成 hongguo:7301928 这样。',
+     invalid_title:'剧名最多 200 个字，要有字母或汉字。',invalid_note:'备注最多 200 个字。',exam_list_full:'名单最多 500 条，先拿掉考完的。'};
+    if(!Object.hasOwn(refusals,error?.message))throw error;
+    send(res,error.status,messagePage({title:'名单没有改',text:refusals[error.message],href:base+'/scripts',label:'回剧本库'}));return;
+   }
+   try{writeExamFile({config,state,now:ctx.now});}
+   catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));text+=' 剧壳那边的名单没写成，10 分钟内会再写一次。';}
+   send(res,200,messagePage({title,text,href:base+'/scripts',label:'回剧本库'}));return;
   }
   throw status('not_found',404);
  }

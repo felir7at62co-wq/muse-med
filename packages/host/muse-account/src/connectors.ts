@@ -17,10 +17,11 @@ export type MuseConnectorId = typeof MUSE_CONNECTORS[number]
 
 /** Fixed failures; gateway reply bodies are never retained beyond the gateway's own short Chinese reason. `forbidden` also
  * answers a write to a 剧壳 drama of another group; `create-uncertain` answers a 剧壳 create request whose earlier attempt got
- * no answer from 剧壳, so the drama may exist and the gateway did not create another. */
+ * no answer from 剧壳, so the drama may exist and the gateway did not create another; `exam` answers a read of the script
+ * files of a drama on the console's 对照考试名单. */
 export type MuseConnectorFailure =
   | 'sign-in-required' | 'not-connected' | 'expired' | 'not-configured' | 'upstream-failed' | 'rate-limited'
-  | 'invalid-input' | 'forbidden' | 'not-found' | 'invalid-response' | 'timeout' | 'unavailable' | 'create-uncertain'
+  | 'invalid-input' | 'forbidden' | 'not-found' | 'invalid-response' | 'timeout' | 'unavailable' | 'create-uncertain' | 'exam'
 
 /** Coded connector failure with the gateway's reason where it gave one. */
 export class MuseConnectorError extends Error {
@@ -58,7 +59,7 @@ const day = z.object({
 })
 const id = z.union([z.number().int().nonnegative(), text(64)])
 const shellDrama = z.object({ id, name: text(300), episodes: z.number().int().nonnegative().nullish(), status: text(60).nullish(),
-  market: text(60).nullish(), summary: text(4000).nullish(), group: text(200).nullish() })
+  market: text(60).nullish(), summary: text(4000).nullish(), group: text(200).nullish(), exam: text(200).nullish() })
 const search = z.object({ items: z.array(shellDrama).max(200), page: z.number().int().positive(), has_more: z.boolean() })
 const script = z.object({ id, name: text(300), bytes: z.number().int().nonnegative().nullish(), episode: z.number().int().nullish() })
 const scripts = z.object({ items: z.array(script).max(2000) })
@@ -81,7 +82,7 @@ const multipart = z.object({ object_key: text(1000), upload_id: text(1000), part
 export type MuseConnectorState = z.infer<typeof state>
 /** One day of nexus drama spend. */
 export type MuseNexusDay = z.infer<typeof day>
-/** One drama in the 剧壳 library. */
+/** One drama in the 剧壳 library; `exam`, the gateway's sentence, marks a drama under exam, whose files are not served. */
 export type MuseShellDrama = z.infer<typeof shellDrama>
 /** One 剧壳 search page. */
 export type MuseShellSearch = z.infer<typeof search>
@@ -122,7 +123,7 @@ export interface MuseShellFileFields {
 const CODES: Record<string, MuseConnectorFailure> = {
   connector_expired: 'expired', connector_not_connected: 'not-connected', connector_upstream_failed: 'upstream-failed',
   rate_limited: 'rate-limited', connector_not_configured: 'not-configured', invalid_request: 'invalid-input', forbidden: 'forbidden', not_found: 'not-found',
-  create_uncertain: 'create-uncertain',
+  create_uncertain: 'create-uncertain', exam_held: 'exam',
 }
 
 function byStatus(status: number): MuseConnectorFailure {

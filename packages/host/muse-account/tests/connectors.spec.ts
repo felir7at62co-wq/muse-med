@@ -51,7 +51,7 @@ it('reads the gateway with the Muse login only, names the web page, and maps the
   expect(init?.headers).toEqual({ cookie: '__Host-muse=login-token-1', origin, accept: 'application/json' })
   expect(reads.pageUrl('nexus')).toBe(`${origin}/console/connectors?c=nexus`)
   for (const [status, code, mapped] of [[409, 'connector_expired', 'expired'], [409, 'connector_not_connected', 'not-connected'], [502, 'connector_upstream_failed', 'upstream-failed'],
-    [429, 'rate_limited', 'rate-limited'], [503, 'connector_not_configured', 'not-configured'], [403, 'forbidden', 'forbidden']] as const) {
+    [429, 'rate_limited', 'rate-limited'], [503, 'connector_not_configured', 'not-configured'], [403, 'forbidden', 'forbidden'], [403, 'exam_held', 'exam']] as const) {
     fetcher.mockResolvedValueOnce(json(status, { code, reason: '原因' }))
     await expect(reads.nexusDay('2026-11-26')).rejects.toMatchObject({ code: mapped, reason: '原因' })
   }
@@ -222,4 +222,22 @@ it('searches 剧壳 and downloads a drama\'s scripts into the working folder wit
   const refused = await f.call('drama_script_download', { id: '9' })
   expect(refused).toMatchObject({ state: 'error', code: 'not-connected' })
   expect(refused.guidance).toContain('连接器')
+})
+
+it('says a drama under exam is held, without downloading, whether search marked it or the gateway refused its files', async () => {
+  const cwd = await realpath(await temp('muse-scripts-exam-'))
+  const f = await tools({ cwd })
+  const EXAM = '这部剧在做对照考试，考完再开放。现在请只根据成片来写。'
+  f.shellSearch.mockResolvedValue({ items: [{ id: 2014, name: '总裁老爹', episodes: 60, summary: null, exam: EXAM }], page: 1, has_more: false })
+  expect(await f.call('drama_script_search', { keyword: '总裁' })).toMatchObject({ state: 'ok', dramas: [{ id: '2014', name: '总裁老爹', episodes: 60, exam: EXAM }] })
+  expect(await f.call('drama_script_download', { name: '总裁老爹' })).toEqual({ state: 'exam', id: '2014', name: '总裁老爹', guidance: EXAM })
+  expect(f.shellScripts).not.toHaveBeenCalled()
+  f.shellScripts.mockRejectedValueOnce(new MuseConnectorError('exam', EXAM))
+  expect(await f.call('drama_script_download', { id: '2015' })).toEqual({ state: 'exam', id: '2015', guidance: EXAM })
+  // Put under exam between the listing and the link: what was saved stays, the rest is not fetched.
+  f.shellScripts.mockResolvedValueOnce({ items: [{ id: 1, name: '第1集.docx', bytes: 9, episode: 1 }, { id: 2, name: '第2集.docx', bytes: 9, episode: 2 }] })
+  f.shellFileUrl.mockRejectedValueOnce(new MuseConnectorError('exam', EXAM))
+  expect(await f.call('drama_script_download', { id: '9003', name: '新剧' })).toEqual({ state: 'exam', id: '9003', name: '新剧', guidance: EXAM, files: [] })
+  expect(f.shellFileUrl).toHaveBeenCalledTimes(1)
+  expect(await readdir(join(cwd, '剧本库', '剧壳', '新剧'))).toEqual([])
 })

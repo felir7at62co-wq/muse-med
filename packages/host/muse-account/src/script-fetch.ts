@@ -1,4 +1,8 @@
-/** `muse_script_fetch`: one version of a script-library script saved into the workspace as one Markdown file per episode. */
+/**
+ * `muse_script_fetch`: one version of a script-library script saved into the workspace as one Markdown file per episode.
+ * A script on the console's 对照考试名单 comes without episodes and with the console's sentence, which the tool returns
+ * as state `exam`.
+ */
 import { lstat, open, readdir, readFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -27,6 +31,7 @@ const page = z.object({
     script: z.object({
       id: z.number().int(), title: z.string().max(400), kind: z.string().max(40).nullish(), status: z.string().max(40).nullish(),
       platform: z.string().max(40).nullish(), work_id: z.string().max(200).nullish() }),
+    exam: z.string().max(200).nullish(),
     episodes: z.object({
       version: z.number().int().min(1), total: z.number().int().min(0).max(MAX_EPISODES), episodes: z.array(episode).max(PAGE),
     }).nullable(),
@@ -124,6 +129,8 @@ export function mountMuseScriptFetch(ctx: Context, client: Pick<MuseConsoleClien
           exec.signal.throwIfAborted()
           const read = page.parse(await client.ability('scripts.read',
             { id: args.id, ...version === undefined ? {} : { version }, from, count: PAGE }))
+          const exam = read.result.exam
+          if (exam != null && exam !== '') return { state: 'exam' as const, id: read.result.script.id, title: read.result.script.title, guidance: exam }
           if (read.result.episodes === null) throw new MuseConsoleError('not-found')
           script ??= read.result.script
           // The first page fixes the version, so a new version saved while paging cannot mix into this one.

@@ -1,7 +1,8 @@
 /** `/api/muse/connectors`: each person's connector tokens and the fixed reads made with them.
  * Runs after the gateway's session and Origin checks, so every call is the signed-in person's own. Replies never carry a
  * token or upstream text; failures are `{code, reason}` with a fixed code and a short Chinese reason. Every call that
- * reached an upstream or was answered from the day cache is recorded once when it ends.
+ * reached an upstream or was answered from the day cache is recorded once when it ends. A 剧壳 drama on the console's
+ * 对照考试名单 (exam-list.mjs) is marked in search and its script files are neither listed nor linked.
  */
 import {CONNECTORS} from './connector-store.mjs';
 import {ConnectorUpstreamError,probeHttpsBase} from './connector-upstreams.mjs';
@@ -18,6 +19,7 @@ const REASONS={
  invalid_request:'请求参数不对',
  not_found:'没找到',
  forbidden:'这个文件不能下载：只能取刚列出的剧本文件',
+ exam_held:'这部剧在做对照考试，考完再开放。现在请只根据成片来写。',
 };
 const PLAINTEXT_REFUSED='对方只有明文 http，管理员没有批准用明文发送 token，这个连接器暂停使用';
 const DAY=/^\d{4}-\d{2}-\d{2}$/;
@@ -52,13 +54,15 @@ export function resolveConnectorOptions(env,accountsDir){
  * `MUSE_CONNECTOR_PLAINTEXT_ALLOWED`); its reads and token saves answer 503 `connector_not_configured` before any upstream call.
  * @param {object} options `store` from openConnectorStore, `upstreams` from createConnectorUpstreams, `bases` per connector,
  *  `plaintextAllowed` connectors, `creates` from openShellCreates (the 剧壳 upload routes answer 503 without it), `jubian`
- *  (`{reads, sync}`: createJubianReads, and createJubianSync when the sync is on), bounds from resolveConnectorOptions, optional `now`.
+ *  (`{reads, sync}`: createJubianReads, and createJubianSync when the sync is on), `exams(account)` giving what is under exam
+ *  for that account (exam-list.mjs `examFor` over the console's file; nothing is held without it), bounds from
+ *  resolveConnectorOptions, optional `now`.
  * @returns {object} Service state shared by all requests.
  */
-export function createConnectors({store,upstreams,bases,plaintextAllowed=[],creates,jubian,readsPerMinute=60,writesPerMinute=300,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
+export function createConnectors({store,upstreams,bases,plaintextAllowed=[],creates,jubian,exams=()=>null,readsPerMinute=60,writesPerMinute=300,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
  // Read at every call: a startup https check may switch a base after the service is built.
  const secure=connector=>String(bases?.[connector]??'').startsWith('https://')||plaintextAllowed.includes(connector);
- return {store,upstreams,secure,creates,jubian,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),manageable:new Map(),
+ return {store,upstreams,secure,creates,jubian,exams,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),manageable:new Map(),
   rates:{read:{limit:readsPerMinute,accounts:new Map()},write:{limit:writesPerMinute,accounts:new Map()}}};
 }
 
@@ -100,6 +104,8 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
   if(!entry||time-entry.start>=60000){if(accounts.size>=10000)for(const [key,value]of accounts)if(time-value.start>=60000)accounts.delete(key);accounts.set(account,{start:time,count:1});return true;}
   entry.count++;return entry.count<=limit;};
  const record=(connector,endpoint,query,started,result,extra={})=>{try{store.record({account,connector,endpoint,query,at:started,result,ms:Math.round(now()-started),...extra});}catch(error){console.error('[muse-connectors] call record failed:',String(error?.message??error).slice(0,200));}};
+ // Whether a 剧壳 drama is under exam by its title, which only 剧壳 knows; asked only while something is held.
+ const titleHeld=async(token,exam,drama)=>exam!==null&&exam.name((await upstreams.shellWrite.drama(token,drama)).value.title);
  // Use the saved token for one upstream read; a 401 marks the token expired and is never retried.
  async function use(connector,endpoint,query,read){
   if(!current())return;
@@ -212,28 +218,44 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    const keyword=(url.searchParams.get('keyword')??'').trim(),page=Number(url.searchParams.get('page')??'1');
    if(!keyword||keyword.length>100||!Number.isSafeInteger(page)||page<1||page>500){fail(400,'invalid_request');return true;}
    const result=await use('drama-shell','drama-shell/search',{keyword,page},async token=>{const read=await upstreams.shell.search(token,keyword,page);return {...read,rows:read.value.items.length};});
-   if(result)send(200,result.value);return true;
+   // A drama under exam stays in the list, so an upload still finds it, with `exam` in place of its synopsis.
+   const exam=connectors.exams(account);
+   if(result)send(200,{...result.value,items:result.value.items.map(item=>exam&&(exam.shell(item.id)||exam.name(item.name))?{...item,summary:null,exam:REASONS.exam_held}:item)});
+   return true;
   }
   if(connector==='drama-shell'&&parts[1]==='dramas'&&parts[3]==='scripts'&&parts.length===4){
    const drama=parts[2];
    if(!/^[A-Za-z0-9_-]{1,64}$/.test(drama)){fail(400,'invalid_request');return true;}
-   const result=await use('drama-shell','drama-shell/scripts',{drama_id:drama},async token=>{const read=await upstreams.shell.scripts(token,drama);return {...read,rows:read.value.items.length};});
+   // A drama under exam lists no files: one held by 剧壳 id is refused before 剧壳 is asked.
+   const exam=connectors.exams(account);
+   if(exam?.shell(drama)){fail(403,'exam_held');return true;}
+   const result=await use('drama-shell','drama-shell/scripts',{drama_id:drama},async token=>{
+    if(await titleHeld(token,exam,drama))return {held:true,rows:0};
+    const read=await upstreams.shell.scripts(token,drama);return {...read,rows:read.value.items.length};
+   });
    if(!result)return true;
-   // Only script files this person just listed may be linked: a file id alone does not say what the file is.
+   if(result.held){fail(403,'exam_held');return true;}
+   // Only script files this person just listed may be linked: a file id alone does not say what the file is. Each keeps
+   // its drama, so a drama put under exam after the listing links none.
    let listing=connectors.scriptIds.get(account);
    if(listing?.revision!==revision){listing={revision,ids:new Map()};connectors.scriptIds.set(account,listing);}
    const {ids}=listing;
-   const until=now()+3600000;for(const item of result.value.items)ids.set(String(item.id),until);
-   for(const [id,expires]of ids)if(expires<now()||ids.size>5000)ids.delete(id);
+   const until=now()+3600000;for(const item of result.value.items)ids.set(String(item.id),{until,drama});
+   for(const [id,entry]of ids)if(entry.until<now()||ids.size>5000)ids.delete(id);
    send(200,result.value);return true;
   }
   if(connector==='drama-shell'&&parts[1]==='files'&&parts[3]==='url'&&parts.length===4){
    const file=parts[2];
    if(!/^[A-Za-z0-9_-]{1,64}$/.test(file)){fail(400,'invalid_request');return true;}
    const listing=connectors.scriptIds.get(account),listed=listing?.revision===revision?listing.ids.get(file):undefined;
-   if(!listed||listed<now()){fail(403,'forbidden');return true;}
-   const result=await use('drama-shell','drama-shell/file-url',{file_id:file},async token=>({...await upstreams.shell.fileUrl(token,file),rows:1}));
-   if(result)send(200,result.value);return true;
+   if(!listed||listed.until<now()){fail(403,'forbidden');return true;}
+   const exam=connectors.exams(account);
+   if(exam?.shell(listed.drama)){fail(403,'exam_held');return true;}
+   const result=await use('drama-shell','drama-shell/file-url',{file_id:file},async token=>
+    await titleHeld(token,exam,listed.drama)?{held:true,rows:0}:{...await upstreams.shell.fileUrl(token,file),rows:1});
+   if(!result)return true;
+   if(result.held){fail(403,'exam_held');return true;}
+   send(200,result.value);return true;
   }
   fail(404,'not_found');return true;
  }catch(error){
