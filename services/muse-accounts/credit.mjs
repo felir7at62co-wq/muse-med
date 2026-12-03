@@ -209,7 +209,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   const carried=Object.fromEntries(CARRIED.filter(name=>charge[name]!==null&&charge[name]!==undefined).map(name=>[name,charge[name]]));
   attempts.forEach((attempt,index)=>{
    const status=attempt?.upstream_status;
-   if(!attempt?.usage||typeof attempt.usage!=='object'||Number.isInteger(status)&&(status<200||status>=300))return;
+   if(attempt?.code!=='empty_answer'||!attempt.usage||!Number.isInteger(status)||status<200||status>=300)return;
    const {input,output,cached}=tokensOf(attempt.usage);
    if(!Number.isSafeInteger(input)&&!Number.isSafeInteger(output))return;
    const model=typeof attempt.model==='string'&&attempt.model?attempt.model:charge.model_requested;
@@ -284,14 +284,15 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    if(Number.isInteger(status)&&(status<200||status>=300)){store.release(key);return;}
    // A supplier that reported an error and produced no output charges nothing either. No output without a normal finish
    // is still charged until 剧变's own per-call charge says otherwise.
-   if(record?.upstream_error&&!(output>0)){store.release(key);return;}
+   if((record?.upstream_error||record?.upstream_answer_error)&&!(output>0)&&!record?.upstream_answer_output){store.release(key);return;}
    if(Number.isSafeInteger(input)||Number.isSafeInteger(output)){
     const price=chatYuan(priceModel,{input:input??0,cached,output:output??0});
     const micros=price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN);
     store.settle({key,micros,state:'estimated',units:{input:input??0,cached,output:output??0},labels:{...labels,price_version:price?.version??undefined,basis:basisOf(price)}});
    }else if(record?.upstream_status===200||record?.client_status===200){
     const price=chatYuan(priceModel,{input:Math.ceil(Math.max(0,bytes)/3),cached:0,output:0});
-    store.settle({key,micros:price?.yuan?Math.ceil(price.yuan*MICROS_PER_YUAN):0,state:'estimated',units:{},labels:{...labels,basis:'quote'}});
+    const priced=price?.yuan!==null&&price?.yuan!==undefined;
+    store.settle({key,micros:priced?Math.ceil(price.yuan*MICROS_PER_YUAN):0,state:'estimated',units:{},labels:{...labels,basis:priced?'quote':'unpriced'}});
    }else{store.release(key);return;}
    remind(charge.account);
   },
@@ -336,8 +337,8 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   },
   /**
    * Apply correction runs once each (owner 12-02 11:26: refunds as append-only corrections with a reason). A run names its
-   * rule; `dryRun` only reports what it would do. Rules: `chat-zero-output` refunds in full every estimated chat charge
-   * with no output tokens written before `before` (ISO time).
+   * rule; `dryRun` only reports the amounts. `chat-zero-output` refunds the remaining amount of estimated chat charges
+   * without output tokens before `before` (ISO time). Each write checks the remaining amount inside its transaction.
    * @param {Array<{id:string,rule:string,before?:string,reason:string,dryRun?:boolean}>} runs Correction runs.
    * @returns {Array<{id:string,applied:boolean,dryRun:boolean,charges:number,micros:number,people:Array<{account:string,charges:number,micros:number}>}>} What each run did or would do (skipped runs are left out).
    */
@@ -347,14 +348,22 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
     if(!run||typeof run.id!=='string'||store.meta('correction:'+run.id)!==null)continue;
     if(run.rule!=='chat-zero-output')throw new CreditError('unknown_correction_rule');
     const before=Date.parse(run.before??'');if(!Number.isFinite(before))throw new CreditError('invalid_correction_before');
-    const targets=store.zeroOutputChats({before}),people=new Map();
-    let micros=0;
-    for(const charge of targets){
-     if(!run.dryRun)store.correct({correctionId:run.id,chargeKey:charge.key,micros:-charge.micros,reason:run.reason});
-     micros-=charge.micros;const person=people.get(charge.account)??{account:charge.account,charges:0,micros:0};person.charges++;person.micros-=charge.micros;people.set(charge.account,person);
+    const people=new Map();
+    let micros=0,charges=0,after='';
+    for(;;){
+     const targets=store.zeroOutputChats({before,after});
+     if(!targets.length)break;
+     for(const charge of targets){
+      const moved=run.dryRun?-charge.micros:store.refundZeroOutput({correctionId:run.id,chargeKey:charge.key,before,reason:run.reason});
+      if(!moved)continue;
+      const person=people.get(charge.account)??{account:charge.account,charges:0,micros:0};
+      person.charges++;person.micros+=moved;people.set(charge.account,person);
+      charges++;micros+=moved;
+     }
+     after=targets.at(-1).key;
     }
     if(!run.dryRun)store.meta('correction:'+run.id,new Date(now()).toISOString());
-    out.push({id:run.id,applied:!run.dryRun,dryRun:!!run.dryRun,charges:targets.length,micros,people:[...people.values()].sort((a,b)=>a.micros-b.micros)});
+    out.push({id:run.id,applied:!run.dryRun,dryRun:!!run.dryRun,charges,micros,people:[...people.values()].sort((a,b)=>a.micros-b.micros)});
    }
    return out;
   },

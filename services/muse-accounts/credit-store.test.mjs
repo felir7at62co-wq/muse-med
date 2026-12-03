@@ -117,3 +117,26 @@ test('a version 1 ledger gains the meta table when opened and keeps its rows',()
  assert.equal(again.wallet('p:ann').received,5*Y);
  assert.equal(again.restamp({rule:'r',departments:new Map()}),0);
 });
+
+test('summaries apply refunds on the original date and keep pricing and service counts',()=>{
+ const clock={t:Date.parse('2026-12-01T10:00:00+08:00')},s=store(clock),from=clock.t;
+ s.settle({key:'chat:paid',micros:2*Y,account:'ann',kind:'chat',labels:{model_requested:'m',bot_name:'B',dept_id:'d:design',group_id:'g:lead'}});
+ s.settle({key:'asr:paid',micros:1000,units:{seconds:95.5},account:'ann',kind:'asr',labels:{basis:'list'}});
+ s.settle({key:'search:unpriced',micros:0,units:{searches:1},account:'ann',kind:'search',labels:{basis:'unpriced'}});
+ s.settle({key:'chat:other',micros:5*Y,account:'bob',kind:'chat'});
+ clock.t+=3*86_400_000;
+ s.correct({correctionId:'refund-1',chargeKey:'chat:paid',micros:-Y,reason:'partly refunded'});
+ s.correct({correctionId:'refund-2',chargeKey:'chat:paid',micros:-Y/2,reason:'partly refunded again'});
+ const scope={accounts:['ann'],from,to:from+1000};
+ const kinds=s.totals({...scope,by:'kind'});
+ assert.deepEqual(kinds.map(row=>[row.key,row.micros,row.calls,row.priced,row.unpriced,row.units]),
+  [['chat',Y/2,1,1,0,0],['asr',1000,1,1,0,95.5],['search',0,1,0,1,1]]);
+ for(const by of ['model','bot','group_id','dept_id']){
+  assert.equal(s.totals({...scope,by})[0].micros,Y/2);
+  assert.equal(s.totals({...scope,by})[0].calls,1);
+ }
+ assert.deepEqual(s.totals({...scope,by:'day'}).map(row=>[row.key,row.micros]),[['2026-12-01',Y/2+1000]]);
+ assert.equal(s.wallet('p:ann').spent,Y/2+1000);
+ assert.equal(s.charge('chat:paid').micros,2*Y);
+ assert.deepEqual(s.totals({accounts:[],by:'day'}),[]);
+});

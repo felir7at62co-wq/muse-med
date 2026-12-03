@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {createCreditStore,MICROS_PER_YUAN as Y} from './credit-store.mjs';
 import {createCredit,parseMoneyTree,parseMode} from './credit.mjs';
@@ -212,12 +215,14 @@ test('an attempt the chain moved past after an empty answer is its own charge, a
  const {store,credit}=setup();give(credit,'p:ann',500);
  credit.chatBegin({account:'ann',requestId:'e1',model:'gem',bytes:3000,maxTokens:1000,labels:{bot_name:'转写'}});
  const empty={model:'gem',upstream_status:200,code:'empty_answer',upstream_request_id:'skip000001',usage:{prompt_tokens:1_000_000,completion_tokens:0,total_tokens:1_000_000}};
- const filtered={model:'m2',upstream_status:400,code:'content_filter'};
- credit.chatFinish({requestId:'e1',bytes:3000,record:{requested_model:'gem',answered_model:'m',usage:{prompt_tokens:1_000_000,completion_tokens:0},model_fallbacks:[empty,filtered]}});
+ const filtered={model:'m2',upstream_status:400,code:'content_filter',usage:empty.usage};
+ const disconnected={...empty,upstream_status:null,code:'transport'};
+ credit.chatFinish({requestId:'e1',bytes:3000,record:{requested_model:'gem',answered_model:'m',usage:{prompt_tokens:1_000_000,completion_tokens:0},model_fallbacks:[empty,filtered,disconnected]}});
  const skipped=store.charge('chat:e1:f0');
  assert.equal(skipped.micros,100*Y);assert.equal(skipped.model_answered,'gem');assert.equal(skipped.upstream_request_id,'skip000001');
  assert.equal(skipped.bot_name,'转写');assert.equal(skipped.group_id,'g:lead');assert.equal(skipped.state,'estimated');
- assert.equal(store.charge('chat:e1:f1'),null,'a refused attempt reported no usage and costs nothing');
+ assert.equal(store.charge('chat:e1:f1'),null,'a refused attempt costs nothing even if it reports usage');
+ assert.equal(store.charge('chat:e1:f2'),null,'an interrupted attempt does not qualify as a completed empty answer');
  assert.equal(store.charge('chat:e1').micros,Y);assert.equal(store.wallet('p:ann').spent,101*Y);
  credit.chatBegin({account:'ann',requestId:'e2',model:'gem',bytes:3000,maxTokens:1000});
  credit.chatFinish({requestId:'e2',bytes:3000,record:{requested_model:'gem',upstream_status:503,client_status:503,model_fallbacks:[empty]}});
@@ -273,4 +278,42 @@ test('a correction run refunds charges for calls that returned nothing as append
  assert.equal(store.wallet('p:ann').spent,Y);assert.equal(store.charge('chat:z1').micros,2*Y,'the charge row stays as written');
  assert.deepEqual(store.corrections({account:'ann'}).map(item=>[item.chargeKey,item.micros,item.reason]),[['chat:z1',-2*Y,'没有产出的调用退回']]);
  assert.deepEqual(credit.applyCorrections([run]),[],'a run applies once');
+ const next={...run,id:'later-cutoff',before:'2031-01-01T00:00:00Z'};
+ assert.deepEqual(credit.applyCorrections([{...next,dryRun:true}]).map(item=>[item.charges,item.micros]),[[0,0]]);
+ assert.deepEqual(credit.applyCorrections([next]).map(item=>[item.charges,item.micros]),[[0,0]]);
+ assert.equal(store.wallet('p:ann').spent,Y);
+ assert.equal(store.corrections({account:'ann'}).length,1);
+});
+
+test('overlapping zero-output refund batches use the remaining amount at each write',t=>{
+ const root=mkdtempSync(join(tmpdir(),'muse-overlap-refunds-')),file=join(root,'ledger.sqlite'),connections=[];
+ t.after(()=>{for(const connection of connections)connection.close();rmSync(root,{recursive:true,force:true});});
+ let timestamp=Date.UTC(2026,11,1),now=()=>timestamp;
+ const open=()=>{const connection=createCreditStore(new DatabaseSync(file),{now});connections.push(connection);return connection;};
+ const first=open(),second=open();
+ first.settle({key:'chat:old',account:'ann',kind:'chat',micros:2*Y,units:{output:0}});
+ timestamp++;
+ first.settle({key:'chat:new',account:'ann',kind:'chat',micros:2*Y,units:{output:0}});
+ const accounts={get:()=>undefined,list:()=>[]},run=(id,before)=>({id,rule:'chat-zero-output',before:new Date(before).toISOString(),reason:'fixture'});
+ const other=createCredit({store:second,accounts,now});
+ let overlapping;
+ const refund=createCredit({accounts,now,store:{...first,zeroOutputChats(query){
+  const candidates=first.zeroOutputChats(query);
+  if(!overlapping){
+   assert.deepEqual(candidates.map(item=>item.micros),[2*Y,2*Y]);
+   [overlapping]=other.applyCorrections([run('other-batch',timestamp)]);
+   second.correct({correctionId:'manual-partial',chargeKey:'chat:new',micros:-Y/2,reason:'partial correction'});
+  }
+  return candidates;
+ }}});
+ const [result]=refund.applyCorrections([run('first-batch',timestamp+1)]);
+ assert.deepEqual([overlapping.charges,overlapping.micros],[1,-2*Y]);
+ assert.deepEqual([result.charges,result.micros,result.people],[1,-1.5*Y,[{account:'ann',charges:1,micros:-1.5*Y}]]);
+ assert.deepEqual(first.corrections({account:'ann'}).map(row=>[row.correctionId,row.chargeKey,row.micros]),
+  [['first-batch','chat:new',-1.5*Y],['manual-partial','chat:new',-Y/2],['other-batch','chat:old',-2*Y]]);
+ assert.equal(second.wallet('p:ann').spent,0);
+ assert.equal(second.spending({account:'ann'}).byKind[0].micros,0);
+ assert.equal(second.charge('chat:new').micros,2*Y);
+ assert.equal(second.correct({correctionId:'manual-extra',chargeKey:'chat:old',micros:-1,reason:'explicit correction'}),-1);
+ assert.equal(first.wallet('p:ann').spent,-1);
 });

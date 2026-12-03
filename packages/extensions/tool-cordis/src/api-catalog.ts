@@ -2947,15 +2947,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The ledger mode and the wallets.',
       },
       {
-        signature: 'async creditTransfers(wallet: string | undefined, signal?: AbortSignal): Promise<MuseCreditTransfers>',
+        signature: 'async creditTransfers(wallet: string | undefined, signal?: AbortSignal, expectedLogin?: string): Promise<MuseCreditTransfers>',
         description: 'The newest transfers into or out of one wallet the signed-in person may read. Host only.',
-        parameters: [{ name: 'wallet', description: 'Wallet id; omission reads the person\'s own.' }, { name: 'signal', description: 'Caller cancellation.' }],
+        parameters: [{ name: 'wallet', description: 'Wallet id; omission reads the person\'s own.' }, { name: 'signal', description: 'Caller cancellation.' }, { name: 'expectedLogin', description: 'Original login identifier when recovering a transfer receipt.' }],
         returns: 'Up to 50 transfers, newest first.',
       },
       {
         signature: 'async creditTransfer(request: MuseCreditTransferRequest, signal?: AbortSignal): Promise<MuseCreditTransferResult>',
         description: 'Move money within the signed-in person\'s reach, booked as done through Muse. Host only and never a Remote method: only Host code that has checked who asked may call it. Sent once; a lost answer is `uncertain`.',
-        parameters: [{ name: 'request', description: 'Request id, wallets, whole fen and an optional reason.' }, { name: 'signal', description: 'Caller cancellation.' }],
+        parameters: [{ name: 'request', description: 'Request id, original login, wallets, whole fen and an optional reason.' }, { name: 'signal', description: 'Caller cancellation.' }],
         returns: 'The legs booked and both wallets afterwards.',
       },
       {
@@ -9650,7 +9650,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseCreditTransferRequest',
-    declaration: 'export interface MuseCreditTransferRequest {\n    readonly requestId: string;\n    readonly from: string;\n    readonly to: string;\n    readonly fen: number;\n    readonly reason?: string;\n}',
+    declaration: 'export interface MuseCreditTransferRequest {\n    readonly requestId: string;\n    readonly from: string;\n    readonly to: string;\n    readonly fen: number;\n    readonly reason?: string;\n    readonly expectedLogin: string;\n}',
   },
   {
     name: 'MuseCreditTransferResult',

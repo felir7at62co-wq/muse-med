@@ -38,13 +38,14 @@ export const taken=async(read,path)=>{const result=await read(path);if(result.st
 
 /**
  * The tree of the wallets the viewer may see. A parent the viewer cannot see is left out and its children move up.
- * @param {Array<object>} items Answer of `/wallets`: `{id, kind, received_fen, given_fen, spent_fen, held_fen, left_fen, name?, group?, dept?}`.
+ * @param {Array<object>} items Wallets from `/wallets`. Person entries carry organization group and department IDs.
  * @param {{deptName:(id:string)=>string,nameOf:(account:string)=>string}} names Department and person names.
  * @returns {Array<object>} Rows in display order: `{id, kind, label, account?, depth, wallet, group?, dept?}`.
  */
 export function buildTree(items,{deptName,nameOf}){
- const byId=new Map(items.map(item=>[item.id,item]));
- const people=items.filter(item=>item.id.startsWith('p:'));
+ const qualified=(prefix,id)=>id?prefix+id:null;
+ const people=items.filter(item=>item.id.startsWith('p:')).map(item=>({...item,group:qualified('g:',item.group),dept:qualified('d:',item.dept)}));
+ const byId=new Map([...items,...people].map(item=>[item.id,item]));
  const person=id=>byId.get('p:'+id);
  const label=item=>{
   if(item.id==='company')return '公司';
@@ -60,31 +61,29 @@ export function buildTree(items,{deptName,nameOf}){
  const base=company?1:0;
  if(company)out.push(row(company,0));
  const groupsOf=dept=>items.filter(item=>item.id.startsWith('g:')&&(person(item.id.slice(2))?.dept??null)===dept);
- const peopleOf=(group,dept)=>people.filter(item=>(item.group??null)===group&&(group!==null||(item.dept??null)===dept));
+ const peopleOf=(group,dept)=>people.filter(item=>(byId.has(item.group)?item.group:null)===group&&(group!==null||item.dept===dept));
+ const addPerson=(member,depth)=>out.push(row(member,depth,{account:member.id.slice(2),group:member.group,dept:member.dept}));
  const addGroup=(item,depth,dept)=>{
   const lead=item.id.slice(2);
   out.push(row(item,depth,{lead,dept}));
   for(const member of peopleOf(item.id,dept).sort((a,b)=>(b.id==='p:'+lead)-(a.id==='p:'+lead)||label(a).localeCompare(label(b),'zh-CN')))
-   out.push(row(member,depth+1,{account:member.id.slice(2),group:item.id,dept}));
+   addPerson(member,depth+1);
  };
- const depts=new Set([...items.filter(item=>item.id.startsWith('d:')).map(item=>item.id),...items.filter(item=>item.dept).map(item=>item.dept)]);
+ const depts=new Set([...items.filter(item=>item.id.startsWith('d:')).map(item=>item.id),...people.map(item=>item.dept).filter(Boolean)]);
  const known=[...depts].map(id=>byId.get(id)??{id,placeholder:true}).sort(byLabelOf(label));
  for(const dept of known){
   const visible=!dept.placeholder;
   // A department wallet nobody belongs to any more and with nothing left only recorded money passing through (the opening
   // grants of 12-01 went through the city before the 部门 rule): it stays in the ledger and out of the tree.
-  if(visible&&!dept.left_fen&&!groupsOf(dept.id).length&&!peopleOf(null,dept.id).length)continue;
+  if(visible&&!dept.left_fen&&!groupsOf(dept.id).length&&!people.some(person=>person.dept===dept.id))continue;
   if(visible)out.push(row(dept,base,{dept:dept.id}));
   const depth=base+(visible?1:0);
   for(const group of groupsOf(dept.id).sort(byLabelOf(label)))addGroup(group,depth,dept.id);
-  for(const member of peopleOf(null,dept.id).sort(byLabelOf(label)))out.push(row(member,depth,{account:member.id.slice(2),group:null,dept:dept.id}));
+  for(const member of peopleOf(null,dept.id).sort(byLabelOf(label)))addPerson(member,depth);
  }
  // Groups and people with no department known.
  for(const group of groupsOf(null).sort(byLabelOf(label)))addGroup(group,base,null);
- for(const member of peopleOf(null,null).sort(byLabelOf(label)))out.push(row(member,base,{account:member.id.slice(2),group:null,dept:null}));
- // A person whose group or department wallet the viewer cannot see (a member sees only their own wallet) still shows, at the top level.
- const shown=new Set(out.map(item=>item.id));
- for(const member of people.filter(item=>!shown.has(item.id)).sort(byLabelOf(label)))out.push(row(member,base,{account:member.id.slice(2),group:member.group??null,dept:member.dept??null}));
+ for(const member of peopleOf(null,null).sort(byLabelOf(label)))addPerson(member,base);
  return out;
 }
 const byLabelOf=label=>(a,b)=>label(a).localeCompare(label(b),'zh-CN');

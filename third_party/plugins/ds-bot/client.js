@@ -61085,10 +61085,10 @@ function FailureCell({ node, sessionId, useRoster, useTurnClock, actions }) {
   const text = failureText2(data.code, { name: bot?.name ?? t("This Bot"), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse, message: data.message });
   const facts = failureFacts(data, blocked);
   const refused = data.code === "MUSE_QUOTA_EXHAUSTED";
-  (0, import_react92.useEffect)(() => {
-    if (refused) actions.refreshCredit?.();
-  }, [refused]);
   const current2 = bot !== void 0 && currentPart(bot) === sessionId && !later;
+  (0, import_react92.useEffect)(() => {
+    if (refused && current2) actions.refreshCredit?.();
+  }, [refused, current2]);
   const moveToAccount = () => {
     const model = accountModel(roster);
     if (model === void 0) {
@@ -61216,6 +61216,40 @@ var TURN_ERROR_CSS = `
 .bt-fail-copy{display:inline-flex;align-items:center;gap:4px}
 .bt-fail-copy svg{width:13px;height:13px}
 `;
+
+// src/client/account-credit.js
+function watchCredit(remote, intervalMs, publish, onError) {
+  let active = true;
+  let revision2 = 0;
+  const refresh = () => {
+    if (!active || typeof remote.museAccount?.credit !== "function") return;
+    const read = ++revision2;
+    void remote.museAccount.credit().then(
+      (result) => {
+        if (active && read === revision2) publish(result.ok ? result.value : null);
+      },
+      (error) => {
+        if (!active || read !== revision2) return;
+        publish(null);
+        onError(error);
+      }
+    );
+  };
+  const off = remote.$on("muse-account/session-changed", () => {
+    revision2 += 1;
+    publish(null);
+    refresh();
+  });
+  const timer = setInterval(refresh, intervalMs);
+  refresh();
+  return { refresh, dispose() {
+    if (!active) return;
+    active = false;
+    clearInterval(timer);
+    off();
+    publish(null);
+  } };
+}
 
 // src/client/palette.js
 var import_react93 = require("react");
@@ -66051,10 +66085,12 @@ function apply(ctx) {
     let live2 = true;
     museAccount = scope.remote.museAccount;
     let expiryAnnounced = false;
+    let userRead = 0;
     const read = () => {
+      const revision2 = ++userRead;
       void scope.remote.museAccount.status({}).then(
         (result) => {
-          if (!live2) return;
+          if (!live2 || revision2 !== userRead) return;
           const name = result.ok && result.value.state === "signed-in" ? result.value.username : "";
           const expiry = signInExpiry(result, expiryAnnounced);
           expiryAnnounced = expiry.announced;
@@ -66068,30 +66104,27 @@ function apply(ctx) {
       );
     };
     read();
-    const off = scope.remote.$on("muse-account/session-changed", read);
+    const off = scope.remote.$on("muse-account/session-changed", () => {
+      ui.set((state) => state.museUser ? { ...state, museUser: "" } : state);
+      read();
+    });
     scope.effect(() => () => {
       live2 = false;
       museAccount = null;
       off();
     }, "ds-bot: muse account name");
-    const readCredit = () => {
-      if (typeof scope.remote.museAccount.credit !== "function") return;
-      void scope.remote.museAccount.credit().then(
-        (result) => {
-          if (live2) ui.set((state) => ({ ...state, museCredit: result.ok ? result.value : null }));
-        },
+    scope.effect(() => {
+      const watch = watchCredit(
+        scope.remote,
+        CREDIT_READ_MS,
+        (museCredit) => ui.set((state) => ({ ...state, museCredit })),
         quietly("muse money")
       );
-    };
-    readCredit();
-    const creditTimer = setInterval(readCredit, CREDIT_READ_MS);
-    const offCredit = scope.remote.$on("muse-account/session-changed", readCredit);
-    actions.refreshCredit = readCredit;
-    scope.effect(() => () => {
-      clearInterval(creditTimer);
-      offCredit();
-      if (actions.refreshCredit === readCredit) actions.refreshCredit = void 0;
-      ui.set((state) => ({ ...state, museCredit: null }));
+      actions.refreshCredit = watch.refresh;
+      return () => {
+        if (actions.refreshCredit === watch.refresh) actions.refreshCredit = void 0;
+        watch.dispose();
+      };
     }, "ds-bot: muse money");
   });
   actions.notePendingApproval = (pending) => {

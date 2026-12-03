@@ -1137,6 +1137,40 @@ describe('FileSystemSkillProvider', () => {
 
   })
 
+  it.each(['removed with its parent', 'replaced at the same path'] as const)(
+    'refreshes a recursive root %s',
+    async (operation) => {
+      const home = await tempDir('skill-watch-root-identity')
+      const parent = join(home, '.agents')
+      const root = join(parent, 'skills')
+      await writeSkill(root, 'old-skill', 'Old description')
+      const ctx = new Context()
+      await ctx.plugin(SkillRegistry)
+      const fiber = await ctx.plugin(SkillFileSystem, {
+        includeDefaultRoots: false, customSkillDirs: [root], watchStrategy: 'recursive',
+        watchStabilityThresholdMs: 20, watchPollIntervalMs: 10,
+      })
+      const names = async (): Promise<string[]> => (await ctx.skills.list()).map(skill => skill.name)
+      try {
+        expect(await names()).toEqual(['old-skill'])
+        if (operation === 'removed with its parent') {
+          await rm(parent, { recursive: true })
+          expect(await waitFor(names, value => value.length === 0)).toEqual([])
+          await writeSkill(root, 'new-skill', 'New description')
+        } else {
+          const replacement = join(home, 'replacement')
+          await writeSkill(replacement, 'new-skill', 'New description')
+          await rename(root, join(home, 'detached'))
+          await rename(replacement, root)
+        }
+        expect(await waitFor(names, value => value.includes('new-skill'))).toEqual(['new-skill'])
+      } finally {
+        await fiber.dispose()
+      }
+    },
+    15_000,
+  )
+
   it('uses fs/observed as a synchronous first-party invalidation path without a watcher', async () => {
     const home = await tempDir('skill-observed-home')
     const root = join(home, '.agents/skills')

@@ -6,9 +6,8 @@
  *
  * An amount is an estimate (估) while its charge is in state `estimated` (not yet checked against the supplier's bill, which
  * every charge is until reconciliation) or its basis is `ratio`, `estimate` or `quote` (the other bases are `hold`, `list`,
- * `configured`, `unpriced`, `released`, `unrecorded`). `/summary` does not carry the basis, so a person's rows are read from their charges (the newest `CHARGE_CAP`
- * in the range) and a group's, department's or company's rows are marked when any of their charges is in state
- * `estimated`. A charge whose basis is `unpriced` is 未定价, never ¥0.
+ * `configured`, `unpriced`, `released`, `unrecorded`). `/summary` groups settled and held amounts, pricing counts and
+ * service units. The newest `CHARGE_CAP` personal charges supplement model and Bot units. Unpriced charges display 未定价.
  */
 import {serviceName,SERVICES,UNITS,buildTree,deptNameOf,taken,ACCOUNT,walletId} from './credit-data.mjs';
 
@@ -26,15 +25,17 @@ const isEstimate=charge=>charge.state==='estimated'||['ratio','estimate','quote'
  * @returns {Promise<{items:object[],partial:boolean}>} Charges; `partial` when older ones in the range were not read.
  */
 async function chargesIn(read,account,from,to){
- const items=[];let before=to;
+ const items=[];let before=to,key=null;
  for(;;){
-  const answer=await taken(read,'/api/muse/credit/charges?who='+q(account)+'&limit='+PAGE+'&before='+before);
+  const limit=Math.min(PAGE,CHARGE_CAP-items.length);
+  const query=new URLSearchParams({who:account,limit:String(limit),before:String(before),...key?{before_key:key}:{}});
+  const answer=await taken(read,'/api/muse/credit/charges?'+query);
   const page=answer.items??[];
   for(const item of page)if(item.created_at>=from&&item.created_at<to)items.push(item);
   const older=page.length&&page.at(-1).created_at<from;
-  if(!answer.next||older||!page.length)return {items,partial:false};
-  if(items.length>=CHARGE_CAP)return {items,partial:true};
-  before=answer.next;
+  if(answer.next==null||older||!page.length)return {items,partial:false};
+  if(items.length>=CHARGE_CAP||answer.next===before&&(answer.next_key??null)===key)return {items,partial:true};
+  before=answer.next;key=answer.next_key??null;
  }
 }
 
@@ -55,12 +56,29 @@ function addCharge(map,key,charge){
 
 /** Summary rows as figures; `extra` carries what the charges say about the same key. */
 const figures=(rows,extra,{partial=false}={})=>(rows??[]).map(row=>{
- const more=extra?.get(row.key);
+ const more=extra?.get(row.key),unpriced=row.unpriced??more?.unpriced??0,priced=row.priced??more?.priced??0;
+ const units=Number.isFinite(row.units)&&UNITS[row.key]?[{kind:row.key,value:row.units,partial:false}]
+  :more?[...more.units].map(([kind,value])=>({kind,value,partial})):[];
  return {key:row.key,calls:row.calls,fen:row.fen,held:row.held_fen,
-  estimated:more&&!partial?more.estimated:row.estimated>0,
-  unpriced:more?more.unpriced>0&&more.priced===0:false,someUnpriced:more?more.unpriced>0&&more.priced>0:false,
-  units:more?[...more.units].map(([kind,value])=>({kind,value,partial})):[]};
+  estimated:row.estimated>0||more?.estimated===true,unpriced:unpriced>0&&priced===0,someUnpriced:unpriced>0&&priced>0,units};
 });
+// Pool balances track allocations. Spending and holds belong to the visible people's wallets.
+function usageRows(items,rows){
+ const wallets=new Map(items.map(item=>[item.id,item])),totals=new Map();
+ for(const person of rows.filter(row=>row.kind==='person')){
+  const wallet=wallets.get(person.id);
+  const spent=Number.isFinite(wallet.spent_micros)?wallet.spent_micros:wallet.spent_fen*10_000;
+  const held=Number.isFinite(wallet.held_micros)?wallet.held_micros:wallet.held_fen*10_000;
+  for(const id of ['company',person.dept,person.group].filter(Boolean)){
+   const sum=totals.get(id)??{spent:0,held:0};
+   sum.spent+=spent;sum.held+=held;totals.set(id,sum);
+  }
+ }
+ return rows.map(row=>{
+  const sum=totals.get(row.id);
+  return sum?{...row,wallet:{...row.wallet,spent:sum.spent/10_000,held:sum.held/10_000}}:row;
+ });
+}
 const byKindOrder=(a,b)=>{const at=kind=>{const i=SERVICES.findIndex(([id])=>id===kind);return i<0?99:i;};return at(a.key)-at(b.key)||b.fen-a.fen;};
 
 /**
@@ -74,7 +92,7 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  let wallets;
  try{wallets=await taken(read,'/api/muse/credit/wallets');}
  catch(error){if(error.reason||error.status===502)return {error:error.reason?error.message:'额度服务连不上，请稍后再试',rows:[],focus:null,services:[],models:[],bots:[],days:[],tokens:null};throw error;}
- const items=wallets.items??[],rows=buildTree(items,{deptName,nameOf:names.nameOf});
+ const items=wallets.items??[],rows=usageRows(items,buildTree(items,{deptName,nameOf:names.nameOf}));
  const asked=focusAccount&&ACCOUNT.test(focusAccount)?focusAccount:ACCOUNT.test(params.get('who')??'')?params.get('who'):null;
  const wallet=walletId(params.get('wallet'))?params.get('wallet'):null;
  const focus=(asked?rows.find(row=>row.id==='p:'+asked):wallet?rows.find(row=>row.id===wallet):null)??(asked||wallet?null:rows[0]??null);

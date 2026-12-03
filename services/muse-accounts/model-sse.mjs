@@ -127,17 +127,19 @@ export async function* toolCallFinishBytes(source){
 }
 
 const ANSWER_TEXT=['content','reasoning_content','reasoning','refusal'];
+
+/** Identify provider output without retaining values. @param {object} choice Chat completion choice. @returns {boolean} Presence of text, reasoning or tools. */
+export function choiceHasOutput(choice){
+ const part=object(choice.delta)?choice.delta:object(choice.message)?choice.message:null;
+ return part!==null&&(ANSWER_TEXT.some(key=>typeof part[key]==='string'&&part[key].length>0)||Array.isArray(part.tool_calls)&&part.tool_calls.length>0
+  ||object(part.function_call)||Array.isArray(part.reasoning_details)&&part.reasoning_details.length>0);
+}
 // Whether a parsed Chat Completions body or stream chunk starts an answer: an error, a finish reason, or any answer text,
 // reasoning or tool call. Only clear emptiness (role-only deltas, usage-only chunks, empty choices) is held back.
 function startsAnswer(value){
  if(!object(value)||value.error!==undefined&&value.error!==null)return true;
  if(!Array.isArray(value.choices))return false;
- return value.choices.some(choice=>{
-  if(!object(choice)||choice.finish_reason!==null&&choice.finish_reason!==undefined)return true;
-  const part=object(choice.delta)?choice.delta:object(choice.message)?choice.message:null;
-  return part!==null&&(ANSWER_TEXT.some(key=>typeof part[key]==='string'&&part[key].length>0)||Array.isArray(part.tool_calls)&&part.tool_calls.length>0
-   ||object(part.function_call)||Array.isArray(part.reasoning_details)&&part.reasoning_details.length>0);
- });
+ return value.choices.some(choice=>!object(choice)||choice.finish_reason!=null||choiceHasOutput(choice));
 }
 
 /** Hold a model answer's bytes until the answer starts, so a model of the owner's chain that answers HTTP 200 with nothing

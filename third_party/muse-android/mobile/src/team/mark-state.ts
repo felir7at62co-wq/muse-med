@@ -63,6 +63,22 @@ export function mergeTeamState(prev: TeamState | null, next: TeamState): TeamSta
 type Requests = Record<string, { status?: string }[] | undefined> | undefined
 const hasPending = (list: { status?: string }[] | undefined) => Array.isArray(list) && list.some(request => request?.status === 'pending')
 
+/**
+ * Read an unsuperseded failure for the Bot's foreground Session.
+ * @param team - The latest team state with live turn data.
+ * @param bot - The Bot whose failure is being shown.
+ * @param sessionId - The conversation Session being shown.
+ * @param latestTurn - A newer local turn number, when available.
+ * @returns The current failure for that Session, if any.
+ */
+export function currentPartFailure(team: TeamState | null, bot: Bot, sessionId: string, latestTurn?: number) {
+  if (sessionId !== (bot.sessionId ?? bot.id)) return undefined
+  const failure = bot.failures?.[sessionId]
+  const latest = latestTurn ?? team?.botTails?.[bot.id]?.latestTurn ?? bot.latestTurn
+  if (typeof failure?.turn === 'number' && failure.turn >= 1 && typeof latest === 'number' && latest > failure.turn) return undefined
+  return failure
+}
+
 export function botMarkState(
   team: TeamState | null,
   bot: Bot,
@@ -85,9 +101,7 @@ export function botMarkState(
   const blocking = own.some(entry => entry.taskId === undefined) || fgComputer || card || question || handoff
   const waits = blocking || own.some(entry => entry.taskId !== undefined) || taskWaitingApproval || (team?.learning?.[id]?.length ?? 0) > 0
   // Last-turn failure or active credential/balance block (mark.js lastTurnFailed).
-  const failure = bot.failures?.[part]
-  const latestTurn = options?.latestTurn ?? team?.botTails?.[id]?.latestTurn ?? bot.latestTurn
-  const failed = bot.blocked !== undefined || (failure !== undefined && !(typeof failure.turn === 'number' && failure.turn >= 1 && typeof latestTurn === 'number' && latestTurn > failure.turn))
+  const failed = bot.blocked !== undefined || currentPartFailure(team, bot, part, options?.latestTurn) !== undefined
   // The computer's own word for what the Bot does (thinking, searching, waiting…).
   const said: unknown = team?.activity?.[id]
   const activity = typeof said === 'string' ? said : undefined
