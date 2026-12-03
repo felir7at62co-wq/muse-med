@@ -17,7 +17,7 @@ import {createOrganizationStore} from './org.mjs';
 import {formToken} from './forms.mjs';
 import {setLeadDepartment,viewersDocument} from './access.mjs';
 import {writeViewers,quotaTick} from './cycle.mjs';
-import {setQuota,setDepartmentQuota,setGroupQuota} from './quota.mjs';
+import {setQuota,setDepartmentQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
@@ -256,36 +256,24 @@ test('the usage answers keep the record figures installed Muse clients read, and
  }finally{await app.close();}
 });
 
-test('quota forms need the site origin and the session token; a used-up quota lands on the stop list',async()=>{
+test('the six monthly quota write entries are closed; the old amounts stay readable and still reach the stop list',async()=>{
  const app=await serve();
  try{
-  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1'},{token:null})).status,403);
-  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1'},{from:'https://evil.test'})).status,403);
-  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1'},{token:formToken(Buffer.alloc(32),'own')})).status,403);
-  assert.equal((await app.post('c','/console/quota/person',{account:'u3',yuan:'100'})).status,403);
-  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.234'})).status,400);
-  const done=await app.post('own','/console/quota/person',{account:'u3',yuan:'1'});
-  assert.equal(done.status,303);assert.equal(done.headers.get('location'),'/console/quota');
-  assert.deepEqual(JSON.parse(readFileSync(app.config.stopListFile,'utf8')).blocked,[],'nobody is listed while the gateway does not enforce');
-  assert.equal(JSON.parse(readFileSync(app.config.stopListFile,'utf8')).quotas,undefined,'no remaining amounts are published while only reminding');
-  assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,0,'no stop start is recorded before enforcement');
+  for(const path of ['/quota/groups','/quota/people','/quota/person','/quota/department','/quota/members','/leads'])
+   for(const who of ['own','adm','lead','c'])assert.equal((await app.post(who,'/console'+path,{})).status,410,path+' refuses '+who+"'s write");
+  assert.equal(app.state.prepare('SELECT count(*) n FROM quotas').get().n,0,'nothing was written');
+  assert.equal((await app.get('lead','/console/quota')).status,200,'the lead still reads the ledger page');
+  // The old amount is still read where it always was: the stop list the gateway consumes.
+  setQuota(app.state,{account:'u3',fen:100,actor:'u0',now:Date.now()});
   app.config.quotaEnforced=true;
-  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
-  const blocked=JSON.parse(readFileSync(app.config.stopListFile,'utf8'));
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,enforced:true,now:Date.now()});
+  const file=JSON.parse(readFileSync(app.config.stopListFile,'utf8'));
   // Enforced: the used-up quota, and everyone nobody gave a quota (the owner has no limit).
-  assert.deepEqual(blocked.blocked.map(item=>item.account+':'+item.kind),['u1:unallocated','u2:unallocated','u3:used_up','u4:unallocated']);
-  const own=blocked.blocked.find(item=>item.account==='u3');assert.equal(own.quota_fen,100);
+  assert.deepEqual(file.blocked.map(item=>item.account+':'+item.kind),['u1:unallocated','u2:unallocated','u3:used_up','u4:unallocated']);
+  const own=file.blocked.find(item=>item.account==='u3');assert.equal(own.quota_fen,100);
   assert.equal(own.reason,'生成额度用完了，生图、生视频先停；找组长 组长乙 加');assert.equal(own.lead_name,'组长乙');
-  assert.equal(blocked.blocked.find(item=>item.account==='u4').reason,'你还没有生成额度，生图、生视频先停；找主人或管理员分');
-  assert.deepEqual(Object.keys(blocked.quotas),['u3']);assert.equal(blocked.quotas.u3.quota_fen,100);assert.equal(typeof blocked.quotas.u3.unpriced,'number');
-  assert.equal(blocked.quotas.u3.used_fen,2000,'only the ¥20 image counts; u3\'s 11M chat tokens add nothing');
-  assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,4);
-  app.config.quotaEnforced=false;assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
-  assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,0,'turning enforcement off forgets start times');
-  app.config.quotaEnforced=true;assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
-  assert.equal(changes(app.state,{kinds:['quota']})[0].actor,'u0');
-  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:''})).status,303);
-  assert.equal(JSON.parse(readFileSync(app.config.stopListFile,'utf8')).blocked.find(item=>item.account==='u3').kind,'unallocated','a cleared quota leaves the person without one');
+  assert.deepEqual(Object.keys(file.quotas),['u3']);assert.equal(file.quotas.u3.quota_fen,100);
+  assert.equal(file.quotas.u3.used_fen,2000,'only the ¥20 image counts; u3\'s 11M chat tokens add nothing');
  }finally{await app.close();}
 });
 
@@ -295,7 +283,9 @@ test('lead assignments rewrite the viewers file the gateway reads',async()=>{
   writeViewers({config:app.config,org:app.org,state:app.state,now:1});
   // 一组 (u2, u3) open each other's pictures; 二组's u4 shares only 制作部 above them and sees neither.
   assert.deepEqual(JSON.parse(readFileSync(app.config.viewersFile,'utf8')),{version:1,generated_at:1,all:['u0','u1'],sees:{u2:['u3'],u3:['u2']}},'colleagues of one department, never of the department above');
-  assert.equal((await app.post('adm','/console/leads',{lead:'u4',department:'d1',action:'add'})).status,303);
+  // A lead assignment no longer has a form; the accounts page and scripts write the same assignment, and the file follows it.
+  setLeadDepartment(app.state,{lead:'u4',department:'d1',assign:true,actor:'u1',now:2});
+  writeViewers({config:app.config,org:app.org,state:app.state,now:2});
   const file=JSON.parse(readFileSync(app.config.viewersFile,'utf8'));
   assert.deepEqual(file.sees,{u2:['u3'],u3:['u2'],u4:['u2','u3']},'a lead also opens the pictures of the department they lead');
  }finally{await app.close();}
@@ -593,7 +583,7 @@ test('everyone keeps their own connector tokens through the gateway and sees onl
   assert.equal((await app.post('c','/console/connectors/token',{connector:'nexus',token:'x'},{token:'forged'})).status,403);
   assert.equal((await app.post('c','/console/connectors/token',{connector:'other',token:'x'})).status,400);
   assert.equal((await app.post('c','/console/connectors/delete',{connector:'nexus'})).status,303);assert.equal(saved.at(-1).removed,true);
-  assert.equal((await app.post('c','/console/quota/person',{account:'u3',yuan:'1'})).status,403,'other forms stay with administrators');
+  assert.equal((await app.post('c','/console/quota/person',{account:'u3',yuan:'1'})).status,410,'the retired monthly entry takes no writes from anyone');
   const own=await (await app.get('c','/console/connectors/calls')).text();
   assert.match(own,/2026-11-27/);assert.doesNotMatch(own,/丁的剧/);assert.doesNotMatch(own,/<select name="who"/);
   assert.equal((await app.get('c','/console/connectors/calls?who=u4')).status,403);
@@ -876,44 +866,27 @@ test('the task table: a lead adds and assigns rows of their group, members see t
  }finally{await app.close();}
 });
 
-test('two levels: administrators give a group its amount, the lead shares it out within it, and everyone sees who gave theirs',async()=>{
+test('a lead reads the ledger pages, and 我的用量 speaks of the ledger, not monthly quotas',async()=>{
  const app=await serve();
  try{
   // u2 (组长乙) leads 一组: u2 and u3.
   assert.match(await (await app.get('lead','/console/usage/person')).text(),/>额度</,'a lead has the quota page');
-  assert.equal((await app.post('lead','/console/quota/groups',{pool_u2:'1000'})).status,403,'a lead does not set the group\'s amount');
-  assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'1.234'})).status,400);
-  assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'100'})).status,303);
   assert.equal((await app.get('lead','/console/quota')).status,200,'the lead has the ledger page');
-  assert.equal((await app.post('lead','/console/quota/members',{q_u2:'30',q_u3:'50'})).status,303);
-  assert.deepEqual(app.state.prepare('SELECT account,monthly_fen,group_lead FROM quotas ORDER BY account').all().map(row=>[row.account,row.monthly_fen,row.group_lead]),[['u2',3000,'u2'],['u3',5000,'u2']]);
-  const over=await app.post('lead','/console/quota/members',{q_u2:'30',q_u3:'80'});
-  assert.equal(over.status,400);
-  assert.match(await over.text(),/分出去的比本组额度多了 ¥10，没有保存/);
-  assert.equal(app.state.prepare("SELECT monthly_fen FROM quotas WHERE account='u3'").get().monthly_fen,5000,'nothing of a refused save is kept');
-  assert.equal((await app.post('lead','/console/quota/members',{q_u4:'10'})).status,403,'only the group\'s people');
-  assert.equal((await app.post('c','/console/quota/members',{q_u3:'10'})).status,403);
   // 我的用量 reads the ledger: what the person received, spent, has held and has left; no quota words.
   const mine=await (await app.get('c','/console/usage/person')).text();
   assert.match(mine,/收到<\/span><span class="sv">¥1,500.00/);assert.match(mine,/剩<\/span><span class="sv big">¥100.00/);assert.doesNotMatch(mine,/没分|本月生成额度|不设上限/);
   assert.doesNotMatch(await (await app.get('d','/console/usage/person')).text(),/没分/);
-  // People outside groups get their quota on the same page.
-  assert.equal((await app.post('own','/console/quota/people',{add:'u4',add_yuan:'20'})).status,303);
-  assert.equal(app.state.prepare("SELECT monthly_fen FROM quotas WHERE account='u4'").get().monthly_fen,2000);
  }finally{await app.close();}
 });
 
-test('a person who changes groups loses the share their old lead gave, and an administrator who leads a group shares it out as its lead',async()=>{
+test('a person who changes groups loses the share their old lead gave',async()=>{
  const app=await serve();
  try{
   // 组长乙 (u2) leads 一组 with 丙 (u3); the administrator 管理员甲 (u1) also leads 二组, where 丁 (u4) is.
-  assert.equal((await app.post('adm','/console/leads',{lead:'u1',department:'d2',action:'add'})).status,303);
-  assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'100',pool_u1:'60'})).status,303);
-  assert.equal((await app.post('lead','/console/quota/members',{q_u3:'50'})).status,303);
-  assert.equal((await app.post('adm','/console/quota/members',{q_u4:'40'})).status,303);
+  setLeadDepartment(app.state,{lead:'u1',department:'d2',assign:true,actor:'u1',now:1});
+  setQuota(app.state,{account:'u3',fen:5000,actor:'u2',now:1,group:'u2'});
+  setQuota(app.state,{account:'u4',fen:4000,actor:'u1',now:1,group:'u1'});
   assert.deepEqual({...app.state.prepare("SELECT monthly_fen,group_lead FROM quotas WHERE account='u4'").get()},{monthly_fen:4000,group_lead:'u1'});
-  assert.equal((await app.post('adm','/console/quota/members',{q_u3:'10'})).status,403,'not another group\'s people');
-  assert.equal((await app.post('own','/console/quota/members',{q_u3:'10'})).status,403,'the owner leads no group');
   // 丙 moves to 二组: 乙's share is cleared and goes back to 一组; in 二组 nobody has given 丙 one yet.
   const moved=structuredClone(app.org.current());
   moved.members.find(member=>member.id==='u3').departmentPaths=[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]];
@@ -1225,25 +1198,6 @@ test('我的剧本: one person claims a script, the library says who is doing it
  }finally{await app.close();}
 });
 
-test('a lead shares out only their group: never the owner or an administrator, and a department amount stays a department amount',async()=>{
- const app=await serve();
- try{
-  setDepartmentQuota(app.state,{department:'d1',fen:50_000,actor:'u0',now:1});
-  setGroupQuota(app.state,{lead:'u2',fen:100_000,actor:'u0',now:1});
-  // The owner reaches the group through the organization, as a department assignment can put them there.
-  app.org.update({...answer,members:answer.members.map(member=>member.id==='u0'?{...member,departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]}:member)},Date.now());
-  setLeadDepartment(app.state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:2});
-  // What the page renders for people on the department's amount is the amount, not a personal share of this group.
-  assert.equal((await app.get('lead','/console/quota')).status,200);
-  assert.equal((await app.post('lead','/console/quota/members',{q_u2:'500',q_u3:'500'})).status,303);
-  assert.equal(app.state.prepare('SELECT count(*) n FROM quotas').get().n,0,'an amount left as it was writes nothing');
-  assert.equal((await app.post('lead','/console/quota/members',{q_u0:'0'})).status,403,'the owner is not the lead\'s to allocate');
-  assert.equal(app.state.prepare('SELECT count(*) n FROM quotas').get().n,0);
-  assert.equal((await app.post('lead','/console/quota/members',{q_u3:'600'})).status,303);
-  assert.deepEqual({...app.state.prepare('SELECT monthly_fen,group_lead FROM quotas WHERE account=?').get('u3')},{monthly_fen:60_000,group_lead:'u2'});
- }finally{await app.close();}
-});
-
 test('the task table offers the library\'s titles to every lead, the library being open to everyone',async()=>{
  const app=await serve();
  try{
@@ -1307,7 +1261,7 @@ test('a drama handed to someone in another group takes its task row to that grou
  const app=await serve();
  try{
   // 二组 needs a lead with members: 管理员甲 (u1) leads it, so 丁 (u4) is in 二组 and 丙 (u3) stays in 组长乙's 一组.
-  assert.equal((await app.post('own','/console/leads',{lead:'u1',department:'d2',action:'add'})).status,303);
+  setLeadDepartment(app.state,{lead:'u1',department:'d2',assign:true,actor:'u0',now:Date.now()});
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
   const row=()=>app.state.prepare('SELECT id,group_lead FROM tasks WHERE deleted_at IS NULL AND script_id=1').all().map(item=>({...item}));
@@ -1345,7 +1299,7 @@ test('the claimant\'s own lead may change a script, and the script maker\'s lead
  try{
   // 戊 joins 二组 and 丁 leads it; 丙 of 一组 wrote the script, 戊 took it.
   app.org.update({...answer,members:[...answer.members,{id:'u5',name:'戊',username:'e',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]},Date.now());
-  assert.equal((await app.post('own','/console/leads',{lead:'u4',department:'d2',action:'add'})).status,303);
+  setLeadDepartment(app.state,{lead:'u4',department:'d2',assign:true,actor:'u0',now:Date.now()});
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedBy:'u3',account:'u3',submittedAt:1,source:'folder'});
   const viewer=id=>contextOf({state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:id},{config:app.config,state:app.state,org:app.org,now:()=>Date.now()});
   await claimDrama(viewer('u5'),{id:1});
@@ -1363,7 +1317,7 @@ test('the claimant\'s own lead may change a script, and the script maker\'s lead
 test('a task row another change touched still follows its drama to the new group',async()=>{
  const app=await serve();
  try{
-  assert.equal((await app.post('own','/console/leads',{lead:'u1',department:'d2',action:'add'})).status,303);
+  setLeadDepartment(app.state,{lead:'u1',department:'d2',assign:true,actor:'u0',now:Date.now()});
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
   const id=app.state.prepare('SELECT id FROM tasks WHERE script_id=1 AND deleted_at IS NULL').get().id;
@@ -1377,7 +1331,7 @@ test('a task row another change touched still follows its drama to the new group
 test('a row that cannot follow its drama takes the claim back, and trying again moves it',async()=>{
  const app=await serve();
  try{
-  assert.equal((await app.post('own','/console/leads',{lead:'u1',department:'d2',action:'add'})).status,303);
+  setLeadDepartment(app.state,{lead:'u1',department:'d2',assign:true,actor:'u0',now:Date.now()});
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
   const id=app.state.prepare('SELECT id FROM tasks WHERE script_id=1 AND deleted_at IS NULL').get().id;

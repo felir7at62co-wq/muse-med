@@ -628,6 +628,9 @@ function consoleRoutes(){
  const read=name=>readFileSync(new URL('./'+name,import.meta.url),'utf8');
  const routes=new Set();
  for(const match of read('server.mjs').matchAll(/path==='([^']+)'/gu))routes.add(match[1]);
+ // The retired monthly quota entries keep their paths and answer 410, so they are still routes the console owns.
+ const retired=/const RETIRED_QUOTA_WRITES=new Set\(\[([^\]]*)\]\)/u.exec(read('server.mjs'))?.[1]??'';
+ for(const match of retired.matchAll(/'([^']+)'/gu))routes.add(match[1]);
  // The JSON answers are written as `name(ctx)`, `'name'(ctx)` or `name:ctx=>…` at one space of indent.
  const answers=read('answers.mjs').split('export const answers={')[1]?.split('\n};')[0]??'';
  for(const line of answers.split('\n')){

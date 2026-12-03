@@ -45,13 +45,13 @@ export const ROUTES={
  '/records':{ability:'records.list'},
  '/records.csv':{ability:'records.save'},
  '/quota':{ability:'quota.view'},
- '/quota/person':{ability:'quota.set_person'},
- '/quota/people':{ability:'quota.set_person'},
- '/quota/groups':{ability:'quota.set_group'},
- '/quota/members':{ability:'quota.set_person'},
+ '/quota/person':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
+ '/quota/people':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
+ '/quota/groups':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
+ '/quota/members':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
  '/quota/transfer':{never:'加额度和收回由网关的额度账本管，Muse 用自己的额度工具转，不走网页表单。'},
- '/quota/department':{ability:'quota.set_department'},
- '/leads':{ability:'quota.set_lead'},
+ '/quota/department':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
+ '/leads':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
  '/server':{ability:'server.status'},
  '/connectors':{ability:'connectors.states'},
  '/connectors/token':{never:'token 只在网页上填，不经过模型；Muse 给出网页链接。'},
@@ -132,7 +132,7 @@ export const ROUTE_PATTERNS=Object.freeze([
  */
 export const PLANNED_ABILITIES=Object.freeze([
  'computers.sign_out','connectors.delete','people.regroup','people.undo',
- 'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','scripts.download',
+ 'scripts.download',
 ]);
 
 /** HTTP status of each failure. */

@@ -306,10 +306,12 @@ test('a lead set to 组员 leaves the group 缺组长 with its people and shares
   const page=await (await app.get('own',taken.headers.get('location'))).text();
   assert.match(page,/组长乙组的组长改成「&lt;丙&gt;」/);assert.match(page,/<b>组长乙组<\/b> 组长 缺组长<i class="ar2" aria-hidden="true">→<\/i><em>&lt;丙&gt;<\/em>/);
   assert.match(page,/<summary class="gh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>&lt;丙&gt;组<\/b>/,'named after its lead again');
-  // The new lead shares the group's amount out as its lead: the shares go to the group of record.
+  // The monthly share entry is retired for the new lead too: it takes no write, and the share of record stays as it was.
   assert.equal((await app.get('c','/console/quota')).status,200,'the new lead has the ledger page');
-  assert.equal((await app.post('c','/console/quota/members',{q_u4:'20'})).status,303);
-  assert.deepEqual({...app.state.prepare('SELECT monthly_fen,group_lead,set_by FROM quotas WHERE account=?').get('u4')},{monthly_fen:2000,group_lead:'u2',set_by:'u3'});
+  const share=()=>app.state.prepare("SELECT monthly_fen,group_lead,set_by FROM quotas WHERE account='u4'").get()??null;
+  const before=share();
+  assert.equal((await app.post('c','/console/quota/members',{q_u4:'20'})).status,410);
+  assert.deepEqual(share(),before,'the retired entry writes nothing');
   // The task table: the new lead assigns the group's rows.
   assert.equal(rightsOf(app.ctxOf('c'),groupsOf(app.ctxOf('c'))).assigns({group:'u2'}),true);
   assert.equal(rightsOf(app.ctxOf('lead'),groupsOf(app.ctxOf('lead'))).assigns({group:'u2'}),false);
