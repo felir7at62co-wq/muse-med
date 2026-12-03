@@ -664,7 +664,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // ---- 额度 ----
  // The money ledger as the viewer sees it (credit-data.mjs): the gateway answers only what their role reaches, with their own session.
  async function quotaPage(res,ctx,{params=new URLSearchParams(),notice=null,done=null,values=null,code=200}={}){
-  if(ctx.scope.role==='member')throw status('administrator_required',403);
+  // A member opening the ledger page is sent to their own 用量: the same 剩, 占着 and 已花 with their own charges, not a refusal.
+  if(ctx.scope.role==='member'){res.writeHead(302,{...HEADERS,location:base+'/usage/person'});res.end();return;}
   const data=await creditData({read:path=>gateway.credit(ctx.viewer.session,path),params,names:ctx.names,viewer:{id:ctx.me.id,admin:manages(ctx.scope)},now:ctx.now});
   const body=creditBody({base,csrf:formToken(secret,ctx.viewer.session),data,notice,done,values,newId:()=>randomBytes(16).toString('hex')});
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'额度',body,css:CSS,logo:base+'/assets/muse-logo.png'}));

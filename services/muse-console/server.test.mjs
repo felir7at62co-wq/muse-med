@@ -189,7 +189,9 @@ test('members see only their own usage and records, and none of the management p
   assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/>额度</);assert.match(own,/我的用量/);
   assert.match(own,/<a href="\/computers">[^]*?我的电脑<\/a>/,'without the console page, 我的电脑 is the gateway\'s list');
   assert.equal((await app.get('c','/console/usage/person?id=u4')).status,403);
-  for(const path of ['/console/quota','/console/server'])assert.equal((await app.get('c',path)).status,403);
+  for(const path of ['/console/server'])assert.equal((await app.get('c',path)).status,403);
+  const ownLedger=await app.get('c','/console/quota');
+  assert.equal(ownLedger.status,302);assert.equal(ownLedger.headers.get('location'),'/console/usage/person','a member opening 额度 lands on their own 用量');
   const records=await (await app.get('c','/console/records?range=today')).text();
   assert.match(records,/&lt;丙&gt;/);assert.doesNotMatch(records,/>丁</);assert.doesNotMatch(records,/=cmd/);
   assert.match(await (await app.get('own','/console/records?range=today')).text(),/=cmd/);
@@ -1579,7 +1581,8 @@ test('the 额度 page is the money ledger as the viewer sees it, with the viewer
   assert.ok(app.ledger.calls.length>0&&app.ledger.calls.every(call=>call.session==='own'),'the gateway is called with the viewer\'s own session');
   const lead=await (await app.get('lead','/console/quota')).text();
   assert.match(lead,/组长乙 组/);assert.doesNotMatch(lead,/>丁</);assert.doesNotMatch(lead,/公司 ·/,'a lead sees only their group');
-  assert.equal((await app.get('c','/console/quota')).status,403);
+  const mine=await app.get('c','/console/quota');
+  assert.equal(mine.status,302);assert.equal(mine.headers.get('location'),'/console/usage/person','a member lands on their own 用量');
   assert.match((await (await app.get('own','/console/quota?who=u3&done=give&yuan=1000.00')).text()),/已加额度 ¥1,000\.00/);
   const raise=await (await app.get('own','/console/quota?who=u3')).text();
   assert.match(raise,/aria-current="true"/);assert.match(raise,/name="quick" value="1000"/);assert.match(raise,/name="quick" value="5000"/);
