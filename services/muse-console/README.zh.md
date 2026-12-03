@@ -56,6 +56,10 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 每次表单提交都要带主站自己的 `Origin`、跟本人登录绑定的令牌，内容不超过 16 KB（保存改过的一集的表单最多 2 MB）。每次改动都记下是谁改的。
 
+## 停用账号
+
+组织副本标了停用的账号，管理台会放掉它名下的每个剧本：剧本回到无人认领，30 天归档计时从释放时重算；并从它的任务行上撤掉这个人，行不删，组、阶段和日期不变。每次改动记「账号停用，自动释放」或「账号停用，退回组里」；停用的组长保留任务行，并记「组长待重新指派」。核对在组织副本刷新时、启动时和每十分钟各跑一次，幂等。不删除账号或历史，旧产出仍显示人名并标「已停用」。
+
 ## Muse interface
 
 一个人的 Muse 或别的 agent 从 `/console/api/` 读同一份数据（JSON）：`usage`、`person`、`records`、`generations`、`quota`、`people`、`systems`、`scripts`、`script`、`connector-calls`、`releases`。每次请求在 `x-muse-account-token` 里带这个人自己的账号令牌，拿到的跟他在浏览器里看到的一样。`usage` 用 `scope` 写明数字覆盖谁：主人和全权管理员是全员，否则是组长自己和本组成员，这样 agent 不会把一个组的数字当成全公司的。`usage` 和 `person` 保留已装好的 Muse 读的请求记录数字（`totals`、`series`、`people`、`models`），用量页上的额度账本数字放在 `ledger` 里（`rows`、`focus`、`services`、`models`、`bots`、`days`）。不认 cookie，带 `Origin` 的请求拒绝，每个账号每分钟最多 60 次。这个接口除了 `POST /console/api/releases`（见下）和 `POST /console/api/scripts` 都不改数据。Muse 用这一个交剧本，JSON 里写：`title`；`kind`，取 transcribe、swap、adapt、refine、original 之一；可选的 `status`，checking（不写就是它）或 final；`drama`（title、platform、workId）；`parent`（scriptId、version）；要给已有剧本加一版时写 `scriptId`；`scope`，取 whole 或 episodes；`bot`；`episodes`；可选的 `tags`（genre、audience、custom 三个列表，每类最多 12 个、每个最多 20 字，记成这个账号加的）。它只新加剧本或新加一版，同时记下出处：谁、哪个组、原剧、上一份；没给 parent 时，按 `drama.workId` 推断。它不删任何东西。剧本已经定稿时回 409 `final_locked`；那部剧别人认领了时回 409 `claimed_by_other`，带上 `claim`（account、name、at）；给没人认领的剧本加一版回 409 `claim_first`；剧已归档回 409 `archived`；任务表里这一行没法跟着新剧本的剧换到交稿人的组时回 409 `claim_row_not_moved`，这次什么都不存，可以再交一次。新交的剧本在这部剧没人认领时归交稿人，回包里 `claimed` 为 true。`scripts` 可以带 `status`（final、transcribing、adapting、checking、missing）、`mine=1` 和 `claimed=me`，每一行带上它的 `state` 和 `claim`，`script` 也带 `claim`。`tasks` 和 `tasks/history`（带 `task=<编号>` 或 `tags=1`）按页面一样的规矩读任务表。`tasks` 还带 `names`：回答里出现的人中，这个账号本来就看得到的人的名字（管理员看全员，组长看本组，组员看自己）。`script` 每次最多给 20 集，每个版本写着它改了哪几集。
