@@ -5,6 +5,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import App from '../src/App'
 import { en } from '../src/locales'
 
+// The animated layer needs a GPU; these tests only need to know whether the hero asked for it.
+vi.mock('../src/shader-stack', () => ({ default: () => <canvas data-testid="shader-canvas" /> }))
+
 const sha256 = 'a'.repeat(64)
 const win = { schemaVersion: 1, target: 'win-x64', version: '1.3.3', releasedAt: '2026-11-25T10:03:26.746Z', name: 'muse-med-1.3.3-win-x64.exe', size: 695243081, sha256,
   url: 'https://muse.tos-cn-beijing.volces.com/releases/1.3.3/win-x64/muse-med-1.3.3-win-x64.exe' }
@@ -23,6 +26,15 @@ function appearAs(userAgent: string, platform: string): void {
   Object.defineProperty(window.navigator, 'userAgent', { value: userAgent, configurable: true })
   Object.defineProperty(window.navigator, 'platform', { value: platform, configurable: true })
 }
+/** The hero's eyebrow and headline, the two lines that name what the page is for. */
+function heroTitle(): { eyebrow: string; headline: string } {
+  const headline = within(screen.getByTestId('hero')).getByRole('heading', { level: 1 })
+  return { eyebrow: headline.previousElementSibling?.textContent ?? '', headline: headline.textContent ?? '' }
+}
+function offerMotion(webgpu: boolean): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query }))
+  if (webgpu) Object.defineProperty(window.navigator, 'gpu', { value: {}, configurable: true })
+}
 function cardOf(name: string): HTMLElement {
   const heading = screen.getByRole('heading', { name })
   const card = heading.closest('article')
@@ -33,6 +45,7 @@ function cardOf(name: string): HTMLElement {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  Reflect.deleteProperty(window.navigator, 'gpu')
   document.documentElement.lang = 'zh-CN'
 })
 
@@ -185,6 +198,7 @@ describe('download page', () => {
       ['手机端（安卓）手机端（安卓）', '#mobile'],
     ])
     expect(choices.every(choice => choice.getAttribute('download') === null)).toBe(true)
+    expect(heroTitle()).toEqual({ eyebrow: 'MUSE 桌面端', headline: '把一整部短剧的工作，收进一台电脑。' })
     expect(screen.getByTestId('desktop-downloads').id).toBe('desktop')
     expect(screen.getByTestId('android-downloads').id).toBe('mobile')
     const order = screen.getByTestId('desktop-downloads').compareDocumentPosition(screen.getByTestId('android-downloads'))
@@ -198,6 +212,7 @@ describe('download page', () => {
     expect(await screen.findByText('0.2.0 · 最新')).toBeTruthy()
     const choices = within(screen.getByTestId('platform-choice')).getAllByRole('link')
     expect(choices.map(choice => choice.getAttribute('href'))).toEqual(['#mobile', '#desktop'])
+    expect(heroTitle()).toEqual({ eyebrow: 'MUSE', headline: '把一整部短剧的工作，交给 Muse。' })
     const order = screen.getByTestId('android-downloads').compareDocumentPosition(screen.getByTestId('desktop-downloads'))
     expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
@@ -206,7 +221,8 @@ describe('download page', () => {
     appearAs('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 'iPhone')
     stubFetch(async () => Response.json(withAndroid))
     render(<App />)
-    expect(await screen.findByText('还没有 iPhone 版')).toBeTruthy()
+    expect((await screen.findAllByText('还没有 iPhone 版')).length).toBe(2)
+    expect(heroTitle()).toEqual({ eyebrow: 'MUSE', headline: '把一整部短剧的工作，交给 Muse。' })
     const mobile = screen.getByTestId('android-downloads')
     const order = mobile.compareDocumentPosition(screen.getByTestId('desktop-downloads'))
     expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -214,8 +230,23 @@ describe('download page', () => {
     expect(cards.map(card => card.textContent)).toEqual(['iPhone', '安卓'])
     const iphone = cardOf('iPhone')
     expect(within(iphone).getByText('你的系统')).toBeTruthy()
+    expect(within(iphone).getByText('还没有 iPhone 版')).toBeTruthy()
+    expect(within(iphone).queryByText(/主屏幕|Safari/u)).toBeNull()
     expect(within(iphone).queryByRole('link')).toBeNull()
     expect(screen.queryByRole('link', { name: /iPhone|iOS/u })).toBeNull()
+  })
+
+  it('fills the first screen only when the hero can run its animation, and otherwise keeps the hero to its content', async () => {
+    appearAs('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')
+    stubFetch(async () => Response.json(feed))
+    offerMotion(false)
+    render(<App />)
+    expect(screen.getByTestId('hero').className).not.toMatch(/min-h-\[100svh\]/u)
+    cleanup()
+    offerMotion(true)
+    render(<App />)
+    expect(screen.getByTestId('hero').className).toMatch(/min-h-\[100svh\]/u)
+    expect(await screen.findByText('1.3.3 · 最新')).toBeTruthy()
   })
 
   it('keeps a card for a desktop platform with no release, says it is not out, and offers no dead download for it', async () => {

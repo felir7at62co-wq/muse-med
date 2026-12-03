@@ -45,8 +45,8 @@ Vite 把静态文件写入 `tmp/muse-download-web/`，资源路径前缀是 `/co
 <a id="rendering-and-fallbacks"></a>
 ## 渲染与兜底
 
-- 首屏动画用 `shaders`（MIT），需要 WebGPU。它下面永远垫着一张静止渐变；没有 WebGPU、系统开了「减少动态效果」、或者分包加载失败时，留下的就是这张渐变。遥测已关闭。
-- 认系统看 `navigator.userAgent`、`navigator.platform` 和 `navigator.userAgentData.architecture`。Intel 芯片的 Mac 会被告知只有 Apple 芯片的包；安卓手机的主按钮下载安卓版；iPhone 和认不出的系统看到的是「复制下载页链接」，iPhone 上的标签写「还没有 iPhone 版」，手机端那块里 iPhone 卡片排第一，只说明没有 App，不给下载入口。
+- 首屏动画用 `shaders`（MIT），需要 WebGPU。它下面永远垫着一张静止渐变；没有 WebGPU、系统开了「减少动态效果」、或者分包加载失败时，留下的就是这张渐变。只有开始放动画时首屏才占满一屏；只有渐变时，首屏按内容的高度。遥测已关闭。
+- 认系统看 `navigator.userAgent`、`navigator.platform` 和 `navigator.userAgentData.architecture`。Intel 芯片的 Mac 会被告知只有 Apple 芯片的包；安卓手机的主按钮下载安卓版；iPhone 和认不出的系统看到的是「复制下载页链接」，iPhone 上的标签写「还没有 iPhone 版」，手机端那块里 iPhone 卡片排第一，只写「还没有 iPhone 版」，不给下载入口。安卓手机和 iPhone 上，首屏的眉题和大标题不提桌面端。
 - `src/locales.ts` 保存页面上的每一条文案，中英各一份。`document.documentElement.lang` 以 `en` 开头，或地址带 `?lang=en` 时显示英文，其余情况显示中文。
 - 每张下载卡片显示版本、文件名、大小和 SHA-256；校验值可折叠展开，并带复制按钮。
 - 页面是公开的：管理台不登录就回答它，并标 `noindex`。安装包和宣传视频的地址指向公开对象存储，其余文件都由管理台自己的域名提供。

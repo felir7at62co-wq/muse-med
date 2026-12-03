@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { ArrowRight, Check, Clock, Copy as CopyIcon, Menu, Play, X } from 'lucide-react'
-import { ShaderBackdrop } from './background'
+import { ShaderBackdrop, canAnimate } from './background'
 import { copyFor, localeOf } from './locales'
 import { DESKTOP_TARGETS, PAGE_BASE, architectureOf, featuredTarget, fetchFeed, formatBytes, formatDay, isDesktop, isPhone, targetName, visitorOf } from './manifest'
 import { qrDataUrl } from './qr'
@@ -244,6 +244,8 @@ export default function App(): React.JSX.Element {
   const locale = useMemo<Locale>(() => localeOf(document.documentElement.lang, location.search), [])
   const copy = useMemo(() => copyFor(locale), [locale])
   const [menu, setMenu] = useState(false)
+  // Full screen only when the animated backdrop fills it; over the still gradient the hero keeps to its content.
+  const [animated] = useState(canAnimate)
   const [desktopFeed, retryDesktop] = useReleaseFeed('desktop')
   const [androidFeed, retryAndroid] = useReleaseFeed('android')
   const [linkCopied, setLinkCopied] = useState(false)
@@ -274,6 +276,8 @@ export default function App(): React.JSX.Element {
   const androidVisitor = visitor === 'android'
   const iosVisitor = visitor === 'ios'
   const mobileFirst = isPhone(visitor)
+  // A phone gets a headline without the desktop wording, broken after its comma at every width so its short second half stays whole.
+  const headline = mobileFirst ? copy.headlinePhone : copy.headline
   const featuredFeed = androidVisitor ? androidFeed : desktopFeed
   const featuredRelease = androidVisitor ? androidRelease : desktopReleases.find(release => release.target === featured)
   const mainTarget = featuredRelease?.target
@@ -303,7 +307,7 @@ export default function App(): React.JSX.Element {
 
   return (
     <div className="min-h-screen bg-[#EFEFEF] text-gray-900 antialiased">
-      <section className="relative flex min-h-[100svh] flex-col overflow-hidden">
+      <section className={`relative flex flex-col overflow-hidden ${animated ? 'min-h-[100svh]' : ''}`} data-testid="hero">
         <ShaderBackdrop />
         <header className="relative z-20 px-2 pt-2 sm:px-3 sm:pt-3">
           <div className="mx-auto w-full max-w-[1440px]">
@@ -345,10 +349,10 @@ export default function App(): React.JSX.Element {
         </header>
 
         <div className="relative z-20 flex flex-1 items-end">
-          <div className="mx-auto w-full max-w-[1440px] px-5 pb-14 sm:px-8 sm:pb-16 lg:px-12 lg:pb-20">
-            <p className="mb-5 text-[13px] tracking-wide text-gray-900 sm:mb-8 sm:text-[14px]">{copy.eyebrow}</p>
+          <div className={`mx-auto w-full max-w-[1440px] px-5 pb-14 sm:px-8 sm:pb-16 lg:px-12 lg:pb-20 ${animated ? '' : 'pt-16 sm:pt-20 lg:pt-28'}`}>
+            <p className="mb-5 text-[13px] tracking-wide text-gray-900 sm:mb-8 sm:text-[14px]">{mobileFirst ? copy.eyebrowPhone : copy.eyebrow}</p>
             <h1 className="text-[clamp(1.75rem,7vw,4.2rem)] font-medium leading-[1.08] tracking-[-0.03em] text-gray-900 sm:text-[clamp(2.5rem,5vw,4.2rem)]">
-              {copy.headline[0]}<br className="hidden sm:block" />{copy.headline[1]}
+              {headline[0]}<br className={mobileFirst ? undefined : 'hidden sm:block'} />{headline[1]}
             </h1>
             <div className="mt-8 flex flex-col items-start gap-4 sm:mt-12 sm:flex-row sm:items-center sm:gap-5">
               {visitor === 'mac-intel'
@@ -363,7 +367,7 @@ export default function App(): React.JSX.Element {
                     : <RollButton tone="orange">{heroLabel}</RollButton>}
               <span className="inline-flex w-fit items-center gap-2 rounded-[4px] bg-white px-3 py-2 text-[13px] font-medium shadow-[0_2px_8px_rgba(0,0,0,0.08)] sm:px-3.5">
                 <span className={`h-2 w-2 rounded-full ${featuredRelease && !heroStale ? 'bg-[#F26522]' : 'bg-gray-300'}`} aria-hidden="true" />
-                {featuredRelease && visitor !== 'mac-intel' ? `${featuredRelease.version}${heroStale ? '' : ` · ${copy.latest}`}` : iosVisitor ? copy.iphoneBadge : copy.heroBadge}
+                {featuredRelease && visitor !== 'mac-intel' ? `${featuredRelease.version}${heroStale ? '' : ` · ${copy.latest}`}` : iosVisitor ? copy.noIphone : copy.heroBadge}
                 {heroUnavailable && <button type="button" onClick={androidVisitor ? retryAndroid : retryDesktop} className="ml-1 text-[12px] text-gray-500 underline underline-offset-2">{copy.retry}</button>}
               </span>
             </div>
@@ -472,7 +476,7 @@ export default function App(): React.JSX.Element {
                   <h3 className="text-[17px] font-semibold text-gray-900">{copy.iphoneTitle}</h3>
                   {iosVisitor && <span className="rounded-full bg-gray-900 px-2 py-0.5 text-[10px] font-medium text-white">{copy.yourSystem}</span>}
                 </div>
-                <p className="text-[13.5px] leading-relaxed text-gray-600">{copy.iphoneBody}</p>
+                <p className="text-[13.5px] leading-relaxed text-gray-600">{copy.noIphone}</p>
               </article>
             )
             return (

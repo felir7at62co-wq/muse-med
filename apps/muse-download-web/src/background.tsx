@@ -21,6 +21,15 @@ function hasWebGPU(): boolean {
   return typeof navigator !== 'undefined' && 'gpu' in navigator
 }
 
+/**
+ * Whether the hero will try the animation, decided once at first render so the hero's height never jumps.
+ * A GPU the package later reports unusable still leaves the gradient under a full-height hero.
+ * @returns False when the visitor asked for less motion or the browser has no WebGPU.
+ */
+export function canAnimate(): boolean {
+  return !prefersReducedMotion() && hasWebGPU()
+}
+
 /** Keeps a failed chunk load or render from taking the page down; the gradient stays. */
 class Contained extends Component<{ children: ReactNode }, { failed: boolean }> {
   override state = { failed: false }
@@ -53,7 +62,7 @@ export function ShaderBackdrop(): React.JSX.Element {
   const [unavailable, setUnavailable] = useState(false)
 
   useEffect(() => {
-    if (prefersReducedMotion() || !hasWebGPU()) return undefined
+    if (!canAnimate()) return undefined
     // One frame after mount, so the headline and buttons paint before the WebGPU context is created.
     const frame = requestAnimationFrame(() => { setAble(true) })
     return () => { cancelAnimationFrame(frame) }
