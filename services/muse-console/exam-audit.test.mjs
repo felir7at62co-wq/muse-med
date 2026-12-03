@@ -271,3 +271,31 @@ test('the command reads the databases read-only, prints three columns or JSON, a
   assert.ok(Number.isNaN(parseTime('')));
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test('with the scorer\'s log, the report counts how often each original was scored and refused per UTC day in the window',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-exam-audit-scores-'));
+ try{
+  const path=join(dir,'state.sqlite'),state=openState(path,{schemas:STATE_SCHEMAS});
+  seed(state);state.close();
+  const sessions=join(dir,'sessions');mkdirSync(sessions);
+  // Lines as transcript_score.py appends them: the request's fields, its status and reason, served_at in UTC, the total only.
+  const served=(shell,status,at)=>JSON.stringify({id:'r-'+at,shell,folder:'顾先生转写',source:'library',by:'考生甲',requested_at:at,uid:0,status,
+   ...status==='scored'?{}:{reason:'剧壳-'+shell+' 今天已经打过 4 次分'},served_at:at,result:null,total:status==='scored'?{line_rate:0.9}:null});
+  const log=join(dir,'score-log.jsonl');
+  writeFileSync(log,[served('625','scored','2026-12-03T23:10:00+00:00'),served('625','scored','2026-12-03T23:50:00+00:00'),
+   served('625','rejected','2026-12-03T23:55:00+00:00'),served('625','scored','2026-12-04T00:05:00+00:00'),served('625','failed','2026-12-04T00:06:00+00:00'),
+   served('900','scored','2026-12-04T01:00:00+00:00'),served('625','scored','2026-12-04T02:00:00+00:00'),served('777','scored','2026-12-04T01:10:00+00:00'),
+   JSON.stringify({id:'bad-1',status:'rejected',reason:'请求不是 JSON',served_at:'2026-12-04T00:30:00+00:00'}),served('abc','scored','2026-12-04T00:40:00+00:00'),
+   '{"id":"r9","shell":"625","status":"sco'].join('\n'));
+  const run=(extra,from='2026-12-04 07:00',to='2026-12-04 09:30')=>execFileSync(process.execPath,[join(HERE,'exam-audit.mjs'),'--db',path,
+   '--sessions',sessions,'--from',from,'--to',to,...extra],{encoding:'utf8',stdio:'pipe'});
+  assert.deepEqual(JSON.parse(run(['--json','--scores',log])).scores,[
+   {shell:'625',title:'顾先生的失约挚爱',days:[{date:'2026-12-03',scored:2,rejected:1},{date:'2026-12-04',scored:1,rejected:0}]},
+   {shell:'777',title:null,days:[{date:'2026-12-04',scored:1,rejected:0}]},
+   {shell:'900',title:'豪门模板',days:[{date:'2026-12-04',scored:1,rejected:0}]}],'the day turns at 08:00 Beijing time, as the scorer\'s cap does');
+  assert.match(run(['--scores',log]),/\n\n干净\n- 无\n\n原稿打分次数（打分服务的记录，按 UTC 日期算，北京时间 8 点换日）\n- 剧壳-625《顾先生的失约挚爱》：2026-12-03 打分 2 次，被拒 1 次；2026-12-04 打分 1 次\n- 剧壳-777：2026-12-04 打分 1 次\n- 剧壳-900《豪门模板》：2026-12-04 打分 1 次\n$/);
+  assert.match(run(['--scores',log],'2026-12-05 08:00','2026-12-05 09:00'),/\n\n原稿打分次数（.+）\n- 无\n$/);
+  assert.equal(JSON.parse(run(['--json'])).scores,undefined,'without the log the report has no scores');
+  assert.throws(()=>run(['--scores',join(dir,'missing.jsonl')]),/ENOENT/,'a log that cannot be read stops the report');
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
