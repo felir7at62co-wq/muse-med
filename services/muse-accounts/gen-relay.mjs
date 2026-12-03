@@ -21,6 +21,7 @@ const UPLOAD_MIMES={image:['image/png','image/jpeg','image/webp'],video:['video/
 const FORBIDDEN='你没有权限看这条生成记录（只有本人、上级、主人和管理员能看）';
 const TEXT={
  clipNotRecorded:'片子记录没写上，这次没有出片，也没有扣钱',
+ jobNotRecorded:'任务记录没写上，这次没有生成，也没有扣钱',
  notConfigured:'生成服务还没配置好',upstream:'供应商暂时不可用，请稍后再试',allImage:'所有出图渠道暂时都不可用，请稍后再试',
  explicitImage:`这个模型的供应商暂时不可用；用 ${IMAGE_LOGICAL} 会自动换其他渠道`,
  uncertain:'没有收到供应商的明确回答，结果不确定；不会自动重交，以免重复扣费',interrupted:'网关重启，任务还没发给供应商，请重新提交',
@@ -29,6 +30,7 @@ const TEXT={
  deadline:'供应商长时间没有结果，结果不确定',lost:'供应商查不到这个任务，结果不确定',restarting:'网关正在重启，请稍后再试',busy:'生成任务太多，请稍后再试',
 };
 const CLIP_ADMISSION_FAILED=Object.freeze({status:'failed',error_kind:'interrupted',error_text:TEXT.clipNotRecorded,cost_fen:0,cost_state:'exact',cost_basis:'没有出结果，没有扣费'});
+const GEN_ADMISSION_FAILED=Object.freeze({...CLIP_ADMISSION_FAILED,error_text:TEXT.jobNotRecorded});
 /** Optional record label: what an output is for (the console groups project pages by it). */
 const PURPOSES=Object.freeze(['asset','shot','poster','other']);
 const WHY={upstream_quota:'余额或额度不足',supplier_refused:'供应商拒绝了这个模型',rate_limited:'请求太多',server_error:'供应商出错',unsent:'连不上供应商',not_configured:'没有配置钥匙'};
@@ -150,7 +152,7 @@ const delay=(ms,signal)=>new Promise(resolve=>{const timer=setTimeout(resolve,ms
 const REF=/^(?:gi_[0-9a-f]{24}|go_[0-9a-f]{24}_[0-9]{1,2})$/;
 const REQUEST_ID=/^[A-Za-z0-9_-]{1,64}$/,ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
 // Submit fields that do not change what is generated or charged; they stay out of the duplicate-request hash.
-const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode','clip']);
+const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode','clip','expected_quote_fen']);
 
 function text(value,{max,required,name}){
  if(value===undefined||value===null||value===''){if(required)throw invalid(`缺少 ${name}`);return undefined;}
@@ -311,7 +313,9 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     units:{images:count,requested_model:requested},params:{prompt,ratio,count,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),chain,explicit:requested!==IMAGE_LOGICAL,...body.based_on?{based_on:body.based_on}:{}}};
   }
   if(kind==='video'){
-   only(body,['request_id','project','purpose','episode','model','prompt','refs','first_frame','ratio','duration_sec','resolution','audio','based_on','carded','clip']);
+   only(body,['request_id','project','purpose','episode','model','prompt','refs','first_frame','ratio','duration_sec','resolution','audio','based_on','carded','clip',...quote?[]:['expected_quote_fen']]);
+   const expected=body.expected_quote_fen;
+   if(expected!==undefined&&expected!==null&&(!Number.isSafeInteger(expected)||expected<0))throw invalid('expected_quote_fen 要是非负整数或 null');
    if(body.model===undefined||body.model===VIDEO_LOGICAL)throw invalid('出视频要指定一个模型');
    const entry=typeof body.model==='string'?models.video.models.get(body.model):undefined;if(!entry)throw invalid('没有这个出视频模型');
    if(entry.unavailable)throw notAvailable('出视频',entry);
@@ -326,6 +330,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(first&&refs.length)throw invalid('首帧和参考图不能一起用');
    if(body.based_on!==undefined)await resolveRef(body.based_on,session);
    const price=pricing.video({model:entry.id,seconds:duration,resolution});
+   if(expected!==undefined&&expected!==price.fen)throw new HttpError(409,'quote_changed','价格变了，请看一眼新的报价再确认');
    const clip=body.clip===undefined?undefined:clipTarget(body.clip,session);
    return {...base,kind,provider:'jubian',model:entry.id,requested:entry.id,prompt,quote:price,basis:`剧变 ${entry.id}，${price.basis}`,...clip?{clip}:{},
     units:{seconds:duration,resolution,requested_model:entry.id},params:{prompt,ratio,duration_sec:duration,resolution,audio,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),
@@ -414,17 +419,18 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    ...output?.key?{media:{tos_key:output.key},...Number.isFinite(output.sec)?{seconds:output.sec}:{}}:{}});
  }
  function finish(row,params,fields){
-  const ok=store.update(row.id,{...fields,params_json:scrub(params),finished_at:now()},['running','queued']);
-  if(ok&&credit)try{credit.genSettle(row,fields);}catch(error){console.error(`[muse-credit] job ${row.id} charge was not settled: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
-  if(ok&&row.kind==='video')syncFinishedClip(row.id,fields);
+  const final={cost_fen:row.cost_fen,cost_state:row.cost_state,...fields};
+  const ok=store.update(row.id,{...final,params_json:scrub(params),finished_at:now()},['running','queued']);
+  if(ok&&credit)try{credit.genSettle(row,final);}catch(error){console.error(`[muse-credit] job ${row.id} charge was not settled: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
+  if(ok&&row.kind==='video')syncFinishedClip(row.id,final);
   if(ok&&fields.status!=='done')console.error(`[muse-gen] job ${row.id} ${row.kind} ${fields.status} ${fields.error_kind??''}`.trim());
   return ok;
  }
- function failClipAdmission(row,{releaseHold=true}={}){
-  if(releaseHold)credit?.genSettle(row,CLIP_ADMISSION_FAILED);
-  const clip=videoProjects?.clipByJob(row.id);
+ function failAdmission(row,{releaseHold=true}={}){
+  if(releaseHold)credit?.genSettle(row,GEN_ADMISSION_FAILED);
+  const clip=row.kind==='video'?videoProjects?.clipByJob(row.id):undefined;
   if(clip)videoProjects.updateClip(clip.id,{state:'failed',reason:TEXT.clipNotRecorded,cost_fen:0,cost_state:'exact'});
-  if(!store.update(row.id,{params_json:'{}'},['failed']))throw Error('Video clip admission failure could not be recorded');
+  if(!store.update(row.id,{params_json:'{}'},['failed']))throw Error('Generation admission failure could not be recorded');
  }
  function failure(row,params,kind,{attempts=[],model=row.model}={}){
   const charged=attempts.filter(item=>item.possible_double_charge).length;
@@ -434,7 +440,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   switch(kind){
    case 'deadline':return {status:'uncertain',error_kind:'uncertain',error_text:TEXT.deadline,...keep};
    case 'lost':return {status:'uncertain',error_kind:'uncertain',error_text:TEXT.lost,...keep};
-   case 'bad_response':return {status:'failed',error_kind:'upstream_failed',error_text:TEXT.badResponse,cost_basis:`${row.cost_basis??''}；供应商可能已扣费`};
+   case 'bad_response':return {status:'failed',error_kind:'upstream_failed',error_text:TEXT.badResponse,cost_fen:null,cost_state:'unpriced',cost_basis:`${row.cost_basis??''}；供应商可能已扣费`};
    case 'content_rejected':return {status:'failed',error_kind:'content_rejected',error_text:TEXT.content,...refund};
    case 'rejected':return {status:'failed',error_kind:'rejected',error_text:TEXT.rejected,...refund};
    case 'source_failed':case 'ref_missing':return {status:'failed',error_kind:'rejected',error_text:TEXT.refMissing,...refund};
@@ -657,7 +663,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   // Rows stored before this rule hashed everything except request_id, `carded` included; a retry still matches them with
   // `carded` as sent, flipped or absent.
   const legacy=plain(body)?[body,{...body,carded:true},{...body,carded:false},Object.fromEntries(Object.entries(body).filter(([key])=>key!=='carded'))]
-   .map(fields=>sha256(kind+'\n'+canonical(Object.fromEntries(Object.entries(fields).filter(([key])=>key!=='request_id'))))):[];
+   .map(fields=>sha256(kind+'\n'+canonical(Object.fromEntries(Object.entries(fields).filter(([key])=>key!=='request_id'&&key!=='expected_quote_fen'))))):[];
   const same=row=>row.params_hash===hash||legacy.includes(row.params_hash);
   // A repeated submit returns the original receipt before any other check, so a client can always recover its job id.
   if(typeof requestId==='string'&&REQUEST_ID.test(requestId)){
@@ -676,35 +682,34 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(clip)try{videoProjects.checkClip(clip);}catch(error){if(error instanceof VideoProjectError)throw new HttpError(error.status,error.code,error.reason);throw error;}
   const hold=()=>credit?.genHold({account:session.id,requestId:job.requestId,kind,model:job.model,quoteFen:job.quote.fen,labels:{...creditLabels(req.headers),...job.project?{project:String(job.project).slice(0,40)}:{}}});
   const quotaError=refused=>new HttpError(402,'quota_exhausted',refused.reason,{left_fen:refused.left_fen,quota_kind:refused.quota_kind,...refused.need_fen===undefined?{}:{need_fen:refused.need_fen},...refused.lead_name?{lead_name:refused.lead_name}:{}});
-  if(!clip){const refused=hold();if(refused)throw quotaError(refused);}
   const task={status:'queued',cost_fen:job.quote.fen,cost_state:job.quote.fen===null?'unpriced':'estimated',cost_basis:job.basis,params_json:JSON.stringify(job.params)};
-  // A staged video job cannot be sent during recovery, including after a rollback to an older gateway.
+  // A staged job cannot be sent during recovery, including after a rollback to an older gateway.
   const row={id,account_id:session.id,request_id:job.requestId,params_hash:hash,kind,provider:job.provider,model:job.model,project:job.project??null,purpose:job.purpose,episode:job.episode,
    prompt_preview:job.prompt===undefined?null:codePointPrefix(job.prompt,120),prompt_head:job.prompt===undefined?null:codePointPrefix(job.prompt,500),units_json:JSON.stringify(job.units),
    quote_fen:job.quote.fen,carded:job.carded?1:0,outputs_json:'[]',attempts_json:'[]',created_at:time,started_at:time,
-   ...clip?{...CLIP_ADMISSION_FAILED,finished_at:time,params_json:'{"clip_admission_pending":true}'}:task};
+   ...clip?CLIP_ADMISSION_FAILED:GEN_ADMISSION_FAILED,finished_at:time,params_json:clip?'{"clip_admission_pending":true}':'{"admission_pending":true}'};
   if(!store.insert(row)){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
   if(clip){
    try{videoProjects.insertClip(clip);}catch(error){
     console.error(`[muse-video-projects] clip of job ${id} was not recorded; the job is not sent: ${String(error?.code??error?.name??'error').slice(0,80)}`);
-    failClipAdmission(row,{releaseHold:false});
+    failAdmission(row,{releaseHold:false});
     throw new HttpError(500,'clip_not_recorded',TEXT.clipNotRecorded);
    }
-   let refused;
-   try{
-    refused=hold();
-    if(refused){
-     if(!videoProjects.discardProvisionalOurClip(id)||!store.discardClipAdmission(id))throw Error('Refused video admission could not be removed');
-    }else if(!store.update(id,{...task,error_kind:null,error_text:null,finished_at:null},['failed'])){
-     throw Error('Video clip admission could not be completed');
-    }
-   }catch(error){
-    console.error(`[muse-video-projects] admission of job ${id} failed; the job is not sent: ${String(error?.code??error?.name??'error').slice(0,80)}`);
-    failClipAdmission(row,{releaseHold:!refused});
-    throw new HttpError(500,'clip_not_recorded',TEXT.clipNotRecorded);
-   }
-   if(refused)throw quotaError(refused);
   }
+  let refused;
+  try{
+   refused=hold();
+   if(refused){
+    if(clip&&!videoProjects.discardProvisionalOurClip(id)||!store.discardAdmission(id))throw Error('Refused generation admission could not be removed');
+   }else if(!store.update(id,{...task,error_kind:null,error_text:null,finished_at:null},['failed'])){
+    throw Error('Generation admission could not be completed');
+   }
+  }catch(error){
+   console.error(`[muse-gen] admission of job ${id} failed; the job is not sent: ${String(error?.code??error?.name??'error').slice(0,80)}`);
+   failAdmission(row,{releaseHold:!refused});
+   throw new HttpError(500,clip?'clip_not_recorded':'job_not_recorded',clip?TEXT.clipNotRecorded:TEXT.jobNotRecorded);
+  }
+  if(refused)throw quotaError(refused);
   enqueue({id,kind,account_id:session.id});pump();
   answer(202,{job_id:id,request_id:job.requestId,state:'queued'});
  }
@@ -882,8 +887,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    * @throws {Error} Job or ledger recovery fails.
    */
   start(){
-   for(const row of store.pendingClipAdmissions()){
-    try{failClipAdmission(row);}catch(error){console.error(`[muse-video-projects] admission of job ${row.id} could not be recovered: ${String(error?.code??error?.name??'error').slice(0,80)}`);}
+   for(const row of store.pendingAdmissions()){
+    try{failAdmission(row);}catch(error){console.error(`[muse-gen] admission of job ${row.id} could not be recovered: ${String(error?.code??error?.name??'error').slice(0,80)}`);}
    }
    const recovered=store.recover({keepQueued:limits.queueTotal,interrupted:TEXT.interrupted,uncertain:TEXT.uncertain});
    credit?.reconcileGenHolds((account,requestId)=>store.byRequest(account,requestId));

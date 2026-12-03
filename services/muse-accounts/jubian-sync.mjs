@@ -68,7 +68,7 @@ export async function openJubianDb(dir){
  *  may carry a token), the manuscript import `root` (unset: manuscripts are not imported), and optional bounds: `peopleIntervalMs`,
  *  `manuscriptIntervalMs`, `refreshMs`, `probeLimit`, `probeFreshMs`, `activeMs`, `maxProjectPages`, `maxListPages`, `maxCallsPerPerson`,
  *  `maxManuscriptPages`, `maxDownloads`, `manuscriptRecheckMs`, `backoffMs`; `now`, `log`.
- * @returns {object} `people()`, `manuscripts()`, `refresh(account,{project})`, `start()`, `stop()`; rounds never overlap.
+ * @returns {object} Round operations, `stop()` for timers, and `close()` to drain admitted work; rounds never overlap.
  */
 export function createJubianSync({store,reads,db,secure=()=>true,root,peopleIntervalMs=30*MINUTE,manuscriptIntervalMs=4*60*MINUTE,refreshMs=2*MINUTE,
  probeLimit=20,probeFreshMs=25*MINUTE,activeMs=3*DAY_MS,maxProjectPages=10,maxListPages=10,maxCallsPerPerson=60,maxManuscriptPages=20,maxDownloads=20,
@@ -76,10 +76,13 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
  class Stop extends Error{constructor(reason){super(reason);this.reason=reason;}}
  class Expired extends Error{}
  class CredentialChanged extends Error{}
- let pausedUntil=0,timers=[],chain=Promise.resolve();
+ let pausedUntil=0,timers=[],chain=Promise.resolve(),closed=false,closing;
  const lastRefresh=new Map();
  // Rounds and refreshes run one after another, so two never read 剧变 for the same person at once.
- const serial=work=>{const turn=chain.then(work);chain=turn.catch(()=>{});return turn;};
+ const serial=work=>{
+  if(closed)return Promise.resolve({result:'closed'});
+  const turn=chain.then(work);chain=turn.catch(()=>{});return turn;
+ };
 
  // One person's round uses a single saved credential for every read, including signed downloads.
  function person(account){
@@ -366,6 +369,7 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
   }
  }
 
+ function stop(){for(const timer of timers){clearInterval(timer);clearTimeout(timer);}timers=[];}
  return {
   people:()=>serial(people),
   manuscripts:()=>serial(manuscripts),
@@ -373,6 +377,7 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
    * @returns {{started:boolean,reason?:string,done?:Promise<object>}} Whether a refresh started; `done` settles when it ends.
    */
   refresh(account,{project}={}){
+   if(closed)return {started:false,reason:'closed'};
    if(!secure())return {started:false,reason:'plaintext-not-allowed'};
    if(!usable(account))return {started:false,reason:'not-ready'};
    if(now()<pausedUntil)return {started:false,reason:'paused'};
@@ -385,12 +390,17 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
   },
   /** Start both rounds on their intervals; the first people round runs at once, the first manuscript round a minute later. */
   start(){
-   if(timers.length)return;
+   if(closed||timers.length)return;
    const guard=work=>()=>{work().catch(error=>log('round failed: '+String(error?.message??error).slice(0,120)));};
    timers=[setInterval(guard(()=>serial(people)),peopleIntervalMs),setInterval(guard(()=>serial(manuscripts)),manuscriptIntervalMs),setTimeout(guard(()=>serial(manuscripts)),MINUTE)];
    for(const timer of timers)timer.unref?.();
    guard(()=>serial(people))();
   },
-  stop(){for(const timer of timers){clearInterval(timer);clearTimeout(timer);}timers=[];},
+  stop,
+  /** Stop admitting rounds and wait for already admitted work to settle before its stores close. */
+  close(){
+   if(closing)return closing;
+   closed=true;stop();closing=chain.then(()=>undefined);return closing;
+  },
  };
 }

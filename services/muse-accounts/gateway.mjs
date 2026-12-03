@@ -577,7 +577,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  * @param options Listening gateway, provider service, and owned model resources.
  * @returns An idempotent close operation rejecting only after cleanup completes.
  */
-export function installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
+export function installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
 
  const sockets=new Set();let completion;
  const connection=socket=>{sockets.add(socket);socket.once('close',()=>sockets.delete(socket));};
@@ -588,6 +588,7 @@ export function installGatewayShutdown({creditStore,accountServer,asr,market,mod
   accountServer.stopAdmission();stopSweep();
   completion=(async()=>{
    let failure;
+   const jubianClosed=Promise.resolve().then(()=>jubianSync?.close()).catch(error=>{failure??=error;});
    try{await accountServer.closeFeishuLogin?.();}catch(error){failure??=error;}
    try{await accountServer.closeFeishuOrganization?.();}catch(error){failure??=error;}
    try{await accountServer.closeProductionBoard?.();}catch(error){failure??=error;}
@@ -600,7 +601,7 @@ export function installGatewayShutdown({creditStore,accountServer,asr,market,mod
    const closed=await Promise.allSettled([Promise.resolve().then(()=>studioRuntime?.close()),Promise.resolve().then(async()=>{await accountServer.closeNativeJubian?.();nativeDrained=true;}),closeServer(accountServer),...modelRelay?[closeServer(modelRelay)]:[]]);
    const stored=await Promise.allSettled([usageLedger?.flush(),sessionArchives?.flush(),flashRouting?.flush()]);
    if(nativeDrained){try{await nativeJubianAdmission?.close();}catch(error){failure??=error;}try{await productionFees?.close();}catch(error){failure??=error;}}
-   modelKeyPool?.close();try{await modelUsage?.close();}catch(error){failure??=error;}try{await genRelay?.close();}catch(error){failure??=error;}try{creditStore?.close();}catch(error){failure??=error;}try{await connectorStore?.close();}catch(error){failure??=error;}try{shellCreates?.close();}catch(error){failure??=error;}try{jubianDb?.close();}catch(error){failure??=error;}accountServer.off('connection',connection);
+   modelKeyPool?.close();try{await modelUsage?.close();}catch(error){failure??=error;}try{await genRelay?.close();}catch(error){failure??=error;}try{creditStore?.close();}catch(error){failure??=error;}await jubianClosed;try{videoProjects?.close();}catch(error){failure??=error;}try{await connectorStore?.close();}catch(error){failure??=error;}try{shellCreates?.close();}catch(error){failure??=error;}try{jubianDb?.close();}catch(error){failure??=error;}accountServer.off('connection',connection);
 
    signals.off('SIGTERM',signal);signals.off('SIGINT',signal);
    if(failure)throw failure;for(const result of [...closed,...stored])if(result.status==='rejected')throw result.reason;
@@ -775,7 +776,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const synchronize=()=>void board.sync().catch(()=>console.error('MUSE production source synchronization failed'));
   synchronize();productionTimer=setInterval(synchronize,config.intervalMs);productionTimer.unref();
  }
- installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);jubianSync?.stop();jubianClips?.stop();}});
+ installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);jubianClips?.stop();}});
  accountServer.listen(Number(process.env.MUSE_PORT||19388),'127.0.0.1',()=>{
   console.log('MUSE accounts gateway listening on loopback:'+accountServer.address().port);
   if(asr)void asr.start().catch(()=>console.error('MUSE ASR startup failed'));

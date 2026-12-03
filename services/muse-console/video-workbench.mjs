@@ -111,11 +111,15 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
    * @param {{origin:string}} context The site's public origin.
    * @returns {Promise<{fen:number|null,basis:string,model:string}>} Quote.
    */
-  async quote(cookie,job,{origin:publicOrigin}){return object(await write(cookie,'POST','/api/muse/gen/video/quote',job,publicOrigin));},
+  async quote(cookie,job,{origin:publicOrigin}){
+   const quote=object(await write(cookie,'POST','/api/muse/gen/video/quote',job,publicOrigin));
+   if(quote.fen!==null&&(!Number.isSafeInteger(quote.fen)||quote.fen<0))throw new SourceError('bad_response',200);
+   return quote;
+  },
   /**
    * Submit one video job; the gateway holds its quote first, and the same `request_id` never makes a second job.
    * @param {string} cookie Viewer's session cookie value.
-   * @param {object} job Video job fields with `request_id` and `carded: true`.
+   * @param {object} job Confirmed video job with `request_id`, `carded: true` and `expected_quote_fen`.
    * @param {{origin:string}} context The site's public origin.
    * @returns {Promise<{job_id:string,state:string}>} The accepted job.
    */
@@ -210,11 +214,11 @@ const unreadable=error=>error?.upstream===404&&error.detail==='not_found'?'视�
 
 /**
  * Everything one workbench view shows, read with the viewer's own sign-in.
- * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'assets'|'video'|'jobs',episode?:number|null,confirm?:string|null,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,newRequestId:()=>string,money?:boolean}} input
- *  Gateway source, the viewer's cookie and account, drama title, tab, episode number asked for, the shot to confirm, the drama's asset cards, a link signer, the site's public origin, a request id maker, and whether to read the viewer's money (a live region does not show it).
+ * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'assets'|'video'|'jobs',episode?:number|null,confirm?:string|null,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean}} input
+ *  Gateway source, viewer identity, current view, asset cards, link signer, public origin, a confirmation writer returning the request id, and whether to read the wallet.
  * @returns {Promise<object>} Fields for `workbenchBody` besides `base`, `csrf`, `why`, `kind`, `nameOf` and `now`.
  */
-export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,confirm=null,cards,sign,origin,newRequestId,money=true}){
+export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,confirm=null,cards,sign,origin,saveConfirmation,money=true}){
  const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),fulls:new Map(),me:null,confirm:null,error:null,cards:[],jobs:{clips:[],places:new Map(),byId:new Map()}};
  const items=cards.flatMap(card=>card.items??[]);
  out.me=source&&money?await quiet(source.me(cookie))??null:null;
@@ -262,8 +266,12 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
  const shot=confirm&&out.episode.shots.find(item=>item.id===confirm);
  if(shot&&(full.owner===viewer||(full.members??[]).includes(viewer))){
   const job=videoJob({project:full,episode:out.episode,shot,refs:shotRefs(shot,out.assets),replaces:shot.chosen_clip??shot.latest?.id??null});
-  out.confirm={shot:shot.id,requestId:newRequestId(),seconds:job.duration_sec};
-  try{out.confirm.quote=await source.quote(cookie,job,{origin});}
+  out.confirm={shot:shot.id,seconds:job.duration_sec,job};
+  try{
+   const quote=await source.quote(cookie,job,{origin});
+   out.confirm.quote=quote;
+   out.confirm.requestId=saveConfirmation({name,episode:out.episode.number,shot:shot.id,rev:shot.rev,job,quoteFen:quote.fen});
+  }
   catch(error){if(error?.name!=='SourceError')throw error;out.confirm.why=error.reason??'报不了价，请稍后再试';}
  }
  return out;

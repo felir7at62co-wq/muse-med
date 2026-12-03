@@ -61,3 +61,24 @@ test('shutdown failure still closes sockets and listeners and reports one owned 
  const controller=installGatewayShutdown({accountServer:server,signals,asr:{close:async()=>{calls++;throw Error('private internal failure');}},market:{close:async()=>marketClosed++},modelKeyPool:{close:()=>poolClosed++},stopSweep:()=>sweepStopped++});
  const first=controller.close(),second=controller.close();assert.equal(first,second);await assert.rejects(first,/internal failure/);assert.equal(server.listening,false);assert.equal(calls,1);assert.equal(marketClosed,1);assert.equal(poolClosed,1);assert.equal(sweepStopped,1);assert.equal(signals.listenerCount('SIGTERM'),0);assert.equal(signals.listenerCount('SIGINT'),0);
 });
+
+test('shutdown waits for generation and 剧变 readers before closing the video project stores',async()=>{
+ const server=http.createServer();server.stopAdmission=()=>{};
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const genStarted=Promise.withResolvers();let jubianStarted=false;
+ const genDone=Promise.withResolvers(),jubianDone=Promise.withResolvers(),closed=[];
+ const controller=installGatewayShutdown({accountServer:server,signals:new EventEmitter(),
+  genRelay:{close:async()=>{genStarted.resolve();await genDone.promise;closed.push('generation');}},
+  jubianSync:{close:async()=>{jubianStarted=true;await jubianDone.promise;closed.push('剧变同步');}},
+  videoProjects:{close:()=>closed.push('video projects')},jubianDb:{close:()=>closed.push('剧变数据库')},
+ });
+ const shutdown=controller.close();
+ try{
+  await genStarted.promise;assert.equal(jubianStarted,true);
+  genDone.resolve();await genDone.promise;
+  assert.deepEqual(closed,['generation']);
+ }finally{
+  genDone.resolve();jubianDone.resolve();await shutdown;
+ }
+ assert.deepEqual(closed,['generation','剧变同步','video projects','剧变数据库']);
+});
