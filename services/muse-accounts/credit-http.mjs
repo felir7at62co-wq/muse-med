@@ -71,7 +71,9 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
     for(const [key,micros] of corrections)if(!rows.some(row=>row.key===key))rows.push({key,calls:0,micros,held:0,estimated:0});
    }
    const names=by==='account'?Object.fromEntries(rows.map(row=>[row.key,credit.nameOf(row.key)])):undefined;
-   reply(res,200,{by,from,to,rows:rows.map(row=>({key:row.key,...names?{name:names[row.key]}:{},calls:row.calls,fen:row.micros/FEN,held_fen:row.held/FEN,estimated:row.estimated}))});return;
+   // Whole fen, rounded down, plus the exact micro-yuan, so a caller that sums several rows reaches the same total the
+   // gateway would: rounding each row first must not drift from rounding the sum.
+   reply(res,200,{by,from,to,rows:rows.map(row=>({key:row.key,...names?{name:names[row.key]}:{},calls:row.calls,micros:row.micros,fen:Math.floor(row.micros/FEN),held_fen:Math.floor(row.held/FEN),estimated:row.estimated}))});return;
   }
   if(path==='/api/muse/credit/charges'&&req.method==='GET'){
    const who=params.get('who')??'me',[account]=people(viewer,who==='all'?'me':who)??[viewer];

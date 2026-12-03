@@ -71,7 +71,8 @@ test('the body shows each row\'s money, says nobody is stopped in record mode, e
  assert.match(html,/现在只记账：花超了也没有人被拦住。/);assert.doesNotMatch(html,/用完就拦/);
  assert.match(html,/&lt;丙&gt;/);assert.doesNotMatch(html,/<丙>/);
  assert.match(html,/语言模型 ¥0\.1250/);assert.match(html,/生图 ¥0\.8000/);
- for(const word of ['发出','已花','占着','剩','能撑'])assert.match(html,new RegExp('>'+word+'<'));
+ for(const word of ['发出','占着','剩','能撑'])assert.match(html,new RegExp('>'+word+'<'));
+ assert.match(html,/>已花 · 本月</);assert.match(html,/制作 ¥3\.80<br>聊天 ¥0\.1200/);
  assert.match(html,/name="quick" value="1000">加 1000</);assert.match(html,/name="quick" value="5000">加 5000</);
  assert.match(html,/name="give_from" value="company"/);assert.match(html,/name="take_to" value="d:d0"/);
  assert.match(html,/主人 · 开局/);assert.match(html,/aria-current="true"/);

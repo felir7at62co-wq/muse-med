@@ -166,7 +166,15 @@ export async function creditData({read,params,names,viewer,now}){
  const row=rows.find(item=>item.id===focusId)??null;
  let focus=null;
  if(who||wallet)focus=await focusData({read,who,wallet,row,deptName,now,span,to,names,viewer});
- for(const item of rows)item.spentFen=item.kind==='person'?(byAccount?.get(item.account)??0):spendOfRow.get(item.id)?.actual??0;
+ // 已花 and its 制作 / 聊天 lines come from the same maps the 用量 page reads, so one row and one range print one figure
+ // and its two lines on both pages.
+ for(const item of rows){
+  const spent=item.kind==='person'?byAccount?.get(item.account):spendOfRow.get(item.id);
+  // Every row carries 已花 and its two lines, a zero window included, so both pages read one field and the two lines
+  // always add up to the figure above them.
+  item.spentFen=spent?.actual??0;
+  item.splitFen={made:spent?.made??0,chat:spent?.chat??0};
+ }
  const total=rows.find(item=>item.id==='company')?.spentFen??rows.reduce((sum,item)=>sum+item.spentFen,0);
  return {mode:wallets.mode??null,rows,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total};
 }

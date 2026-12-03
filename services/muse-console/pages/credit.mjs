@@ -4,6 +4,7 @@
  * from `layout` in html.mjs. Amounts are fen, typed in 元.
  */
 import {escape,yuan,time,pill,seg} from '../html.mjs';
+import {SPEND_LINES,ROUNDING,MONEY_LABEL} from '../spent.mjs';
 import {SERVICES,serviceName} from '../credit-data.mjs';
 
 /** Classes this body adds to the console stylesheet. */
@@ -86,7 +87,7 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
   const days=row.kind==='person'?(row.daysLeft===null?'—':row.daysLeft>=365?'一年以上':row.daysLeft+' 天'):'';
   const spent=spentOf(row);
   const line=`<div class="row crow ${row.kind}${focused?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(row.kind==='company'?base+'/quota?'+(data.range&&data.range!=='month'?'range='+data.range:''):href(row))}"${focused?' aria-current="true"':''}><b>${escape(row.label)}</b>${sub?`<span>${escape(sub)}</span>`:''}</a>
-<span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${fen(row.wallet.left)}</span><span class="num${spent?'':' off'}">${fen(spent)}</span><span class="num${row.wallet.held?'':' off'}">${fen(row.wallet.held)}</span>
+<span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${fen(row.wallet.left)}</span><span class="num${spent?'':' off'}">${fen(spent)}${spent?`<small class="est">${SPEND_LINES.made} ${fen(row.splitFen.made)}<br>${SPEND_LINES.chat} ${fen(row.splitFen.chat)}</small>`:''}</span><span class="num${row.wallet.held?'':' off'}">${fen(row.wallet.held)}</span>
 <span class="num${row.wallet.received?'':' off'}">${fen(row.kind==='company'?null:row.wallet.received)}</span><span class="num${row.wallet.given?'':' off'}">${fen(row.wallet.given)}</span><span class="num off" title="照最近 7 天的花法还能撑几天">${escape(days)}</span></div>`;
   return line+(focused?panel({base,csrf,focus:data.focus,row,newId:newId(),quick:data.quick,values}):'');
  });
@@ -97,8 +98,9 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
   href:base+'/quota?range='+item.id+[...data.focus?.account?['who='+encodeURIComponent(data.focus.account)]:data.focus?.id?.startsWith('d:')||data.focus?.id?.startsWith('g:')?['wallet='+encodeURIComponent(data.focus.id)]:[]].map((part,at)=>at?'&'+part:part).join('')})),'时间'):'';
  return `<div class="head"><h1>额度</h1>${data.mode?pill(state,label):''}<span class="sp"></span>${rangeSeg}</div>
 ${MODE_TEXT[data.mode]?`<p class="note cmode">${escape(MODE_TEXT[data.mode])}</p>`:''}
+<p class="note cmode">已花按所选周期结算的钱，${escape(ROUNDING)}；下面分${SPEND_LINES.made}和${SPEND_LINES.chat}两行，两行相加就是已花。剩、占着、收到是钱包余额，不随周期变。</p>
 ${message}
-${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:`<div class="card"><div class="tw"><div class="row crow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花</span><span class="num">占着</span><span class="num">收到</span><span class="num">发出</span><span class="num">能撑</span></div>
+${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:`<div class="card"><div class="tw"><div class="row crow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花 · ${MONEY_LABEL[data.range]??''}</span><span class="num">占着</span><span class="num">收到</span><span class="num">发出</span><span class="num">能撑</span></div>
 ${lines.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有可看的</span></div>'}</div></div>`}
 ${orphan}`;
 }
