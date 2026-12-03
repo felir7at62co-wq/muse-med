@@ -143,7 +143,8 @@ const pips=stage=>`<span class="pip s${stage.i}" role="img" aria-label="${escape
  * The task table page.
  * @param {object} data Everything the page shows: `base`, `csrf`, `state` (view and filters, see server.mjs; `state.filter` is
  *   the shared people filter, filters.mjs), `rows` (visible tasks with `stage`, `facts` and permissions, already narrowed to the filter's people), `tags`, `groups` (lead → name), `people` (pickers),
- *   `nameOf`, `today`, `can` (create, tags), `log` (the record column), `quota` (per person, for 人手), `notice`, `form` (values to show again).
+ *   `nameOf`, `disabledOf`, `today`, `can` (create, tags), `log` (the record column), `quota` (per person, for 人手),
+ *   `notice`, `form` (values to show again).
  * @returns {string} Page body.
  */
 export function tasksBody(data){
@@ -336,9 +337,9 @@ function peopleView(list,ctx){
 }
 
 // ---- 分派悬浮窗 ----
-function personPicks(name,ids,selected,{nameOf,multi=false,none=true}){
- const chosen=new Set([selected].flat().filter(Boolean));
- return `<div class="picks">${ids.map(id=>`<label><input type="${multi?'checkbox':'radio'}" name="${name}" value="${escape(id)}"${chosen.has(id)?' checked':''}>${av(id,nameOf)}${escape(nameOf(id))}</label>`).join('')}${!multi&&none?`<label class="np"><input type="radio" name="${name}" value=""${chosen.size?'':' checked'}>没人</label>`:''}</div>`;
+function personPicks(name,ids,selected,{nameOf,disabledOf,multi=false}){
+ const chosen=new Set([selected].flat().filter(id=>ids.includes(id)));
+ return `<div class="picks">${ids.map(id=>`<label><input type="${multi?'checkbox':'radio'}" name="${name}" value="${escape(id)}"${chosen.has(id)?' checked':''}>${av(id,nameOf)}${escape(nameOf(id))}${disabledOf(id)?'（已停用）':''}</label>`).join('')}${!multi?`<label class="np"><input type="radio" name="${name}" value=""${chosen.size?'':' checked'}>没人</label>`:''}</div>`;
 }
 function tagPicks(set,selected,{tags,canTags}){
  return `<div><div class="picks">${tags.sets[set].map(tag=>`<label class="tagp"><input type="radio" name="${set}" value="${tag.id}"${selected===tag.id?' checked':''}><span class="tg c-${tag.color}">${escape(tag.name)}</span></label>`).join('')}<label class="np"><input type="radio" name="${set}" value=""${selected?'':' checked'}>不选</label></div>
@@ -351,8 +352,12 @@ function weekPicks(value,today){
 }
 function assignDialog(row,ctx){
  if(!row.canAssign)return '';
- const {base,csrf,nameOf,groups,scripts,today,link,tags,can}=ctx,task=row.task,form=ctx.form?.id===task.id?ctx.form.values:task;
- const staff=[...new Set([...(ctx.members.get(task.group)??[]),task.group,task.editor,task.asset,...task.gens].filter(Boolean))];
+ const {base,csrf,nameOf,disabledOf,groups,scripts,today,link,tags,can}=ctx,task=row.task,form=ctx.form?.id===task.id?ctx.form.values:task;
+ const staff=[...(ctx.members.get(task.group)??[]),task.group,task.editor,task.asset,...task.gens].filter(id=>id&&!disabledOf(id));
+ const choices=(field,multi=false)=>{
+  const ids=[...new Set([...staff,...[task[field]].flat().filter(Boolean)])];
+  return ids.length?personPicks(field,ids,form[field],{nameOf,disabledOf,multi}):'<span class="note" style="line-height:32px">先选组别</span>';
+ };
  const close=escape(link({open:null})+'#t'+task.id);
  const groupChoices=[...groups].filter(([lead])=>can.allGroups||lead===task.group);
  return `<a class="shut" href="${close}" aria-label="关掉" tabindex="-1"></a><dialog open class="pop" aria-label="分派 ${escape(task.title)}">
@@ -360,9 +365,9 @@ function assignDialog(row,ctx){
 ${ctx.notice&&ctx.form?.id===task.id?`<p class="notice" role="alert">${escape(ctx.notice)}</p>`:''}
 <form method="post" action="${escape(base+'/tasks/'+task.id)}">${hidden('csrf',csrf)}${hidden('version',task.version)}${hidden('back',link({open:null}))}
 <div class="ar"><span>剧名</span><div class="ins"><input type="text" name="title" value="${escape(form.title)}" maxlength="200" required aria-label="剧名"><input type="text" name="rename" value="${escape(form.rename)}" maxlength="200" placeholder="改名" aria-label="改名"><input type="text" name="note" value="${escape(form.note)}" maxlength="500" placeholder="备注" aria-label="备注"></div></div>
-<div class="ar"><span>编辑</span>${staff.length?personPicks('editor',staff,form.editor,{nameOf}):'<span class="note" style="line-height:32px">先选组别</span>'}</div>
-<div class="ar"><span>生成</span>${staff.length?personPicks('gens',staff,form.gens,{nameOf,multi:true}):'<span class="note" style="line-height:32px">先选组别</span>'}</div>
-<div class="ar"><span>资产师</span>${staff.length?personPicks('asset',staff,form.asset,{nameOf}):'<span class="note" style="line-height:32px">先选组别</span>'}</div>
+<div class="ar"><span>编辑</span>${choices('editor')}</div>
+<div class="ar"><span>生成</span>${choices('gens',true)}</div>
+<div class="ar"><span>资产师</span>${choices('asset')}</div>
 <div class="ar"><span>组别</span><div class="picks">${groupChoices.map(([lead,name])=>`<label class="np"><input type="radio" name="group" value="${escape(lead)}"${form.group===lead?' checked':''}>${escape(name)}</label>`).join('')}${can.allGroups?`<label class="np"><input type="radio" name="group" value=""${form.group?'':' checked'}>不分组</label>`:''}</div></div>
 <div class="ar"><span>制作周</span>${weekPicks(form.week,today)}</div>
 <div class="ar"><span>日子</span><div class="ins"><input type="date" name="start" value="${escape(form.start??'')}" aria-label="开工"><input type="date" name="due" value="${escape(form.due??'')}" aria-label="交付"></div></div>
@@ -432,7 +437,7 @@ const dayText=(ms,today)=>{const date=new Date(ms+8*3_600_000).toISOString().sli
 function entryHtml(entry,index,ctx){
  const {base,csrf,link,state,log,nameOf,tags}=ctx,task=entry.task?log.tasksById.get(entry.task):null;
  const who=entry.via==='system'?`<span class="av mini sys" aria-hidden="true">${icon(ICONS.tasks)}</span><b>系统</b>`:`${av(entry.actor,nameOf,'mini')}<b>${escape(nameOf(entry.actor))}</b>`;
- const label=entry.note==='undo'?'<span class="tag">撤回</span>':entry.note==='back'?'<span class="tag">恢复</span>':entry.via==='muse'?'<span class="tag">Muse</span>':'';
+ const label=entry.note==='undo'?'撤回':entry.note==='back'?'恢复':entry.via==='system'?entry.note:entry.via==='muse'?'Muse':null;
  const target=state.rf===''?`<div class="hx">${task?`<a class="tgt${task.deletedAt?' gone':''}" href="${escape(link({rf:task.id,peek:null}))}">${escape(task.title)}</a>${task.style?tagChip(tags,task.style):''}`:entry.set?`<a class="tgt" href="${escape(link({rf:'tags',peek:null}))}">${escape(TAG_SETS[entry.set])}</a>`:''}</div>`:'';
  const acts=[];
  if(entry.undone)acts.push('<span class="note" style="padding-left:10px">已撤回</span>');
@@ -446,7 +451,7 @@ function entryHtml(entry,index,ctx){
    peek=`<div class="pk">${same?'<span class="note">现在就是这样</span>':`${cline(TAG_SETS[entry.set],result.after.tags.filter(tag=>!tag.deleted).sort((a,b)=>a.position-b.position).map(chipOf).join(' '))}${moved?cline('剧',`${number(moved)} 部跟着变`):''}`}<div class="rowb">${same?'':`<form method="post" action="${escape(base+'/tasks/restore')}">${hidden('csrf',csrf)}${hidden('set',entry.set)}${hidden('batch',entry.batches[0])}${hidden('back',link({peek:null}))}<button class="btn sm dark" type="submit">恢复</button></form>`}<a class="btn ghost sm" href="${escape(link({peek:null}))}">算了</a></div></div>`;
   }else peek=`<div class="pk">${entry.plan.map(change=>changeLine({kind:'set',...change},ctx)).join('')}<div class="rowb"><form method="post" action="${escape(base+'/tasks/restore')}">${hidden('csrf',csrf)}${hidden('task',entry.task)}${hidden('batch',entry.batches[0])}${hidden('back',link({peek:null}))}<button class="btn sm dark" type="submit">恢复</button></form><a class="btn ghost sm" href="${escape(link({peek:null}))}">算了</a></div></div>`;
  }
- return `<div class="he${entry.undone?' un':''}"><div class="hh">${who}${label}<span class="tm">${clock(entry.at)}</span></div>${target}<div class="hc">${entry.changes.map(change=>changeLine(change,ctx)).join('')}</div>${acts.length?`<div class="ha">${acts.join('')}</div>`:''}${peek}</div>`;
+ return `<div class="he${entry.undone?' un':''}"><div class="hh">${who}${label?`<span class="tag">${escape(label)}</span>`:''}<span class="tm">${clock(entry.at)}</span></div>${target}<div class="hc">${entry.changes.map(change=>changeLine(change,ctx)).join('')}</div>${acts.length?`<div class="ha">${acts.join('')}</div>`:''}${peek}</div>`;
 }
 function logBody(ctx){
  const {state,link,log,today}=ctx,task=typeof state.rf==='number'?log.tasksById.get(state.rf):null;

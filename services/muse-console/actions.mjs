@@ -19,6 +19,7 @@ import {clearMovedQuotas,restoreShare} from './quota.mjs';
 import {TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet} from './tasks.mjs';
 
 const refuse=(code,status)=>Object.assign(Error(code),{status});
+const stoppedNow=(ctx,id)=>ctx.org.current()?.members.some(member=>member.id===id&&member.disabled===true)===true;
 
 // ---- 剧本库 ----
 
@@ -48,6 +49,19 @@ export const mayShelve=ctx=>manages(ctx.scope)||ctx.leads.has(ctx.me.id);
  * @returns {boolean} Whether they may.
  */
 export const mayAssignClaims=ctx=>manages(ctx.scope)||ctx.leads.has(ctx.me.id);
+const claimTargets=ctx=>manages(ctx.scope)?ctx.names.members.map(member=>member.id):[...(ctx.leads.get(ctx.me.id)?.keys()??[])];
+
+/**
+ * Check who may receive a drama. Clearing the claim requires dispatch rights too.
+ * @param {object} ctx Request context.
+ * @param {string|null} target Account to receive it, or null to clear the claim.
+ * @returns {void}
+ * @throws {Error} 403 outside the viewer's dispatch scope, or 409 when the account is stopped.
+ */
+export function checkClaimTarget(ctx,target){
+ if(!mayAssignClaims(ctx)||target&&!claimTargets(ctx).includes(target))throw refuse('forbidden',403);
+ if(target&&stoppedNow(ctx,target))throw refuse('assignee_disabled',409);
+}
 /**
  * Whether the viewer withdraws 定稿: leads, the owner and full administrators (owner 11-28).
  * @param {object} ctx Request context.
@@ -61,8 +75,7 @@ export const mayWithdrawFinal=ctx=>manages(ctx.scope)||ctx.scope.role==='lead';
  */
 export function claimAssignees(ctx){
  if(!mayAssignClaims(ctx))return [];
- const everyone=manages(ctx.scope)?ctx.names.members.filter(member=>!member.disabled).map(member=>member.id):[...(ctx.leads.get(ctx.me.id)?.keys()??[])];
- return [...new Set(everyone)].map(id=>[id,ctx.names.nameOf(id)]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
+ return [...new Set(claimTargets(ctx))].filter(id=>!ctx.names.isDisabled(id)).map(id=>[id,ctx.names.nameOf(id)]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
 }
 
 const scriptOf=(ctx,id)=>{const found=getScript(ctx.state,Number(id));if(!found)throw refuse('not_found',404);return found;};
@@ -76,6 +89,7 @@ const recordScript=(ctx,id,change)=>recordChange(ctx.state,{at:ctx.now,actor:ctx
  */
 export function claimDrama(ctx,{id}){
  const found=scriptOf(ctx,id);
+ if(stoppedNow(ctx,ctx.me.id))throw refuse('assignee_disabled',409);
  // The claim and its task row are one change: a row that cannot move takes the claim back too, so retrying the claim
  // does the whole thing again.
  return transaction(ctx.state,()=>{
@@ -107,9 +121,8 @@ export function releaseDrama(ctx,{id}){
  */
 export function assignDrama(ctx,{id,to}){
  const found=scriptOf(ctx,id);
- if(!mayAssignClaims(ctx))throw refuse('forbidden',403);
- const target=to||null,allowed=manages(ctx.scope)?ctx.names.members.map(member=>member.id):[...(ctx.leads.get(ctx.me.id)?.keys()??[])];
- if(target&&!allowed.includes(target))throw refuse('forbidden',403);
+ const target=to||null;
+ checkClaimTarget(ctx,target);
  // The new claim and the row's move to the new group are one change; handing it to the person who already has it is
  // no change at all, so nothing is recorded.
  return transaction(ctx.state,()=>{
@@ -225,7 +238,7 @@ export function undoScriptTag(ctx,{id,entry,restore=false}){
 
 // ---- 任务表 ----
 
-const taskPlace=ctx=>{const place=groupsOf(ctx);return {place,rights:rightsOf(ctx,place),checks:{isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>place.groups.has(id)}};};
+const taskPlace=ctx=>{const place=groupsOf(ctx);return {place,rights:rightsOf(ctx,place),checks:{isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>place.groups.has(id),isDisabled:id=>stoppedNow(ctx,id)}};};
 const assignable=(ctx,rights,id)=>{
  const task=getTask(ctx.state,Number(id));
  if(!task||task.deletedAt||!rights.sees(task)||!rights.assigns(task))throw refuse(task?'forbidden':'not_found',task?403:404);
@@ -233,9 +246,9 @@ const assignable=(ctx,rights,id)=>{
 };
 
 /**
- * Add a row; a lead's row is always their own group's.
+ * Add a row for active crew. A lead's row is always in their own group.
  * @param {object} ctx Request context.
- * @param {{fields:Record<string,string>}} input Form values (title, group, script, episodes, style, sheet).
+ * @param {{fields:Record<string,unknown>}} input The task fields.
  * @returns {{id:number,batch:number}} The new row.
  */
 export function createTaskRow(ctx,{fields}){
@@ -244,31 +257,31 @@ export function createTaskRow(ctx,{fields}){
  return createTask(ctx.state,{actor:ctx.me.id,fields:rights.allGroups?fields:{...fields,group:place.headed},now:ctx.now,checks});
 }
 /**
- * Undo log entries, each of which the viewer may undo.
+ * Undo log entries the viewer may undo. If any would put a stopped account back on a task, the whole undo is refused.
  * @param {object} ctx Request context.
  * @param {{batches:number[]}} input The entries' batches (1–50).
  * @returns {object|null} The undo's own entry, or null when nothing of them still held.
  */
 export function undoTaskEntries(ctx,{batches}){
- const {rights}=taskPlace(ctx);
+ const {rights,checks}=taskPlace(ctx);
  if(!batches.length||batches.length>50||!batches.every(Number.isSafeInteger))throw refuse('invalid',400);
  for(const row of ctx.state.prepare(`SELECT DISTINCT task_id task,tag_set "set" FROM task_log WHERE batch IN (${batches.map(()=>'?').join(',')})`).all(...batches))
   if(!rights.undoes({task:row.task,set:row.set}))throw refuse('forbidden',403);
- return undoBatches(ctx.state,{batches,actor:ctx.me.id,now:ctx.now});
+ return undoBatches(ctx.state,{batches,actor:ctx.me.id,now:ctx.now,isDisabled:checks.isDisabled});
 }
 /**
- * Put a row, or a tag set, back as it was at a log entry.
+ * Put a row, or a tag set, back as it was at a log entry. A row restore that would add a stopped account is refused.
  * @param {object} ctx Request context.
  * @param {{batch:number,set?:string|null,task?:number|null}} input The entry, and the tag set or the row.
  * @returns {object|null} The restore's own entry, or null when it was already so.
  */
 export function restoreTaskEntry(ctx,{batch,set=null,task=null}){
- const {rights}=taskPlace(ctx);
+ const {rights,checks}=taskPlace(ctx);
  if(!Number.isSafeInteger(batch))throw refuse('invalid',400);
  if(set){if(!rights.tags||!Object.hasOwn(TAG_SETS,set))throw refuse('forbidden',403);return restoreSet(ctx.state,{set,batch,actor:ctx.me.id,now:ctx.now});}
  const row=getTask(ctx.state,Number(task));
  if(!row||!rights.undoes({task:row.id,set:null}))throw refuse('forbidden',403);
- return restoreTask(ctx.state,{task:row.id,batch,actor:ctx.me.id,now:ctx.now});
+ return restoreTask(ctx.state,{task:row.id,batch,actor:ctx.me.id,now:ctx.now,isDisabled:checks.isDisabled});
 }
 /**
  * Add, rename, recolour, move or delete a tag.
@@ -316,11 +329,13 @@ export function againTaskRow(ctx,{id,style}){
 export function saveTaskRow(ctx,{id,version,fields,newTags={}}){
  const {rights,checks}=taskPlace(ctx),task=assignable(ctx,rights,id),changes={...fields};
  if(!rights.allGroups)changes.group=task.group;
- for(const set of Object.keys(TAG_SETS)){
-  const name=(newTags[set]?.name??'').trim();
-  if(name&&rights.tags)changes[set]=String(addTag(ctx.state,{set,name,color:TAG_COLORS.includes(newTags[set].color)?newTags[set].color:'blue',actor:ctx.me.id,now:ctx.now}).id);
- }
- return saveTask(ctx.state,{id:task.id,version,actor:ctx.me.id,changes,now:ctx.now,checks});
+ return transaction(ctx.state,()=>{
+  for(const set of Object.keys(TAG_SETS)){
+   const name=(newTags[set]?.name??'').trim();
+   if(name&&rights.tags)changes[set]=String(addTag(ctx.state,{set,name,color:TAG_COLORS.includes(newTags[set].color)?newTags[set].color:'blue',actor:ctx.me.id,now:ctx.now}).id);
+  }
+  return saveTask(ctx.state,{id:task.id,version,actor:ctx.me.id,changes,now:ctx.now,checks});
+ });
 }
 
 // ---- 账号 ----

@@ -835,7 +835,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const scripts=state.prepare('SELECT id,title FROM scripts ORDER BY updated_at DESC LIMIT 300').all().map(row=>({id:row.id,title:row.title}));
   const log=st.rail==='log'||st.rail==='tags'&&!rights.tags?visibleLog(ctx,{rights,rf:st.rf,peek:st.peek}):{entries:[],tasksById:new Map()};
   if(st.rail==='tags'&&!rights.tags)st.rail='log';
-  const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,today:todayOf(ctx.now),
+  const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,today:todayOf(ctx.now),
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined}):null,
    mayBuild:manages(ctx.scope),building:candidateBuild!==null,segments,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
@@ -856,6 +856,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
   const back=tasksBack(form.get('back'));
   const done=(anchor='')=>redirect(res,back+anchor);
+  const rejectDisabled=error=>{
+   if(error?.message!=='assignee_disabled')return false;
+   send(res,409,messagePage({title:'没有改成',text:'要分派的人里有账号已停用。这次没有保存，请选择仍在使用的账号。',href:back,label:'返回任务表'}));
+   return true;
+  };
   if(path==='/tasks/new'){
    const fields=Object.fromEntries(['title','group','script','episodes','style','sheet'].filter(key=>form.has(key)).map(key=>[key,form.get(key)]));
    try{const made=createTaskRow(ctx,{fields});redirect(res,base+'/tasks?'+new URLSearchParams([...backParams(back)].filter(([key])=>key!=='new'))+'#t'+made.id);}
@@ -882,11 +887,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    await buildCandidatesNow();
    done();return;
   }
-  if(path==='/tasks/undo'){
-   undoTaskEntries(ctx,{batches:String(form.get('batches')??'').split(',').filter(item=>/^\d{1,9}$/.test(item)).map(Number).slice(0,50)});done();return;
-  }
-  if(path==='/tasks/restore'){
-   restoreTaskEntry(ctx,{batch:Number(form.get('batch')),set:form.get('set')||null,task:form.get('task')});done();return;
+  if(path==='/tasks/undo'||path==='/tasks/restore'){
+   try{
+    if(path==='/tasks/undo')undoTaskEntries(ctx,{batches:String(form.get('batches')??'').split(',').filter(item=>/^\d{1,9}$/.test(item)).map(Number).slice(0,50)});
+    else restoreTaskEntry(ctx,{batch:Number(form.get('batch')),set:form.get('set')||null,task:form.get('task')});
+   }catch(error){if(!rejectDisabled(error))throw error;return;}
+   done();return;
   }
   const tag=/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/.exec(path);
   if(tag){
@@ -902,6 +908,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const newTags=Object.fromEntries(Object.keys(TAG_SETS).map(set=>[set,{name:form.get('new_'+set)??'',color:form.get('new_'+set+'_color')??''}]));
   try{saveTaskRow(ctx,{id,version:Number(form.get('version')),fields,newTags});done('#t'+id);}
   catch(error){
+   if(rejectDisabled(error))return;
    if(error?.status===409&&error.message==='version_changed'){
     const last=state.prepare('SELECT actor FROM task_log WHERE task_id=? AND actor IS NOT NULL ORDER BY seq DESC LIMIT 1').get(id)?.actor;
     tasksPage(res,ctx,backParams(back),{form:{id,values:getTask(state,id)},notice:`刚被${last?ctx.names.nameOf(last):'别人'}改过，下面是现在的样子，你这次改的没有存，请再改一次。`,code:409});return;
@@ -963,7 +970,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',navScript,
    body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
-    claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
+    claim:claimShown(ctx,claim),mayClaim:!claim&&!archived&&!ctx.names.isDisabled(ctx.me.id),archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
     feishuScheduleHref:feishuSchedule&&manages(ctx.scope)&&part.episodes.length&&(version===null||version===part.version)?feishuScheduleHrefForScript(base,found.script,part.version):null,
     origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),...lineageFacts(found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf,who:whoFor(ctx),disabledOf:ctx.names.isDisabled})}));
@@ -1054,7 +1061,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      archive:()=>shelveDrama(ctx,{id,archive:true}),restore:()=>shelveDrama(ctx,{id,archive:false})})[claimPath[2]]();
    }catch(error){
     const notice={claimed_by_other:`这份剧本 ${ctx.names.nameOf(error?.claim?.account)} 在做，没有改。要换人，让组长或管理员改。`,archived:'这部剧已经归档。要做，先请组长、管理员或主人恢复。',claimed:'这部剧有人在做，不能归档。',
-     claim_row_not_moved:'任务表这一行刚被别人改过，没能跟着换到新组，这次也没有改。请再试一次。'}[error?.message];
+     claim_row_not_moved:'任务表这一行刚被别人改过，没能跟着换到新组，这次也没有改。请再试一次。',assignee_disabled:'账号已停用，不能接手这份剧本。'}[error?.message];
     if(error?.status!==409||!notice)throw error;
     scriptPage(res,ctx,getScript(state,id),{notice,code:409});return;
    }

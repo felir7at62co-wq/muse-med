@@ -26,7 +26,8 @@ import {SourceError} from './sources.mjs';
 import {handIn,addVersion,claimOfScript,getScript} from './scripts.mjs';
 import {backfillOrigins,guessAll} from './script-origins.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
-import {createTask,saveTask,getTask} from './tasks.mjs';
+import {createTask,saveTask,getTask,deleteTask} from './tasks.mjs';
+import {reconcileDisabledMembers} from './deactivate.mjs';
 import {saveCandidates} from './candidates.mjs';
 import {createFakeLedger,CREDIT_PEOPLE} from './test/credit-fake.mjs';
 
@@ -2156,18 +2157,128 @@ test('the script library header says what each figure covers and shows 样本不
  }finally{await app.close();}
 });
 
+test('a stopped assignment target is refused for a web dispatch and a previously prepared Muse dispatch',async()=>{
+ const app=await serve();
+ const muse=(path,body)=>app.get(null,'/console/api/muse/'+path,{method:'POST',headers:{'x-muse-account-token':'lead','content-type':'application/json'},body:JSON.stringify(body)});
+ try{
+  const at=Date.now(),id=addVersion(app.state,{scriptKey:'stopped:dispatch',meta:{title:'待改派的剧',kind:'transcribe'},
+   episodes:[{order:1,title:'',content:'第一集'}],submittedBy:'转写',submittedAt:at,source:'folder'}).id;
+  const path='/console/scripts/'+id;
+  const prepared=await muse('prepare',{ability:'scripts.assign',id,to:'u3'});
+  assert.equal(prepared.status,200);
+  const {token}=await prepared.json();
+  const openedBeforeStop=ownerCtx(app);
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},at);
+  const before=changes(app.state,{kinds:['script']});
+
+  const refused=await app.post('lead',path+'/assign',{to:'u3'});
+  assert.equal(refused.status,409);
+  const html=await refused.text();
+  assert.match(html,/账号已停用/);
+  const options=html.match(/<select name="to"[^>]*>[\s\S]*?<\/select>/)?.[0];
+  assert.ok(options);
+  assert.doesNotMatch(options,/<option value="u3"/);
+  const confirmed=await muse('commit',{token});
+  assert.equal(confirmed.status,409);
+  assert.equal((await confirmed.json()).error,'assignee_disabled');
+  assert.equal((await app.post('c',path+'/claim',{})).status,409,'a cached viewer cannot claim work for a stopped account');
+  assert.throws(()=>assignDrama(openedBeforeStop,{id,to:'u3'}),{status:409,message:'assignee_disabled'});
+  assert.equal(claimOfScript(app.state,id),null);
+  assert.deepEqual(changes(app.state,{kinds:['script']}),before);
+  assert.equal(app.state.prepare('SELECT count(*) n FROM tasks WHERE script_id=?').get(id).n,0);
+
+  assert.equal((await app.post('own',path+'/assign',{to:'u4'})).status,303);
+  assert.equal(claimOfScript(app.state,id)?.account,'u4');
+ }finally{await app.close();}
+});
+
+test('a stopped assignment target is refused for task edits and creation without writing tasks, tags or history',async()=>{
+ const app=await serve();
+ const muse=(path,body)=>app.get(null,'/console/api/muse/'+path,{method:'POST',headers:{'x-muse-account-token':'lead','content-type':'application/json'},body:JSON.stringify(body)});
+ try{
+  const at=Date.now(),{id}=createTask(app.state,{actor:'u2',fields:{title:'待分派的任务',group:'u2',editor:'u2',gens:['u2']},now:at-1000});
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},at);
+  const snapshot=()=>({
+   tasks:app.state.prepare('SELECT * FROM tasks ORDER BY id').all(),
+   tags:app.state.prepare('SELECT * FROM task_tags ORDER BY id').all(),
+   log:app.state.prepare('SELECT * FROM task_log ORDER BY seq').all(),
+  });
+  const before=snapshot(),version=getTask(app.state,id).version;
+  for(const [who,field] of [['lead','editor'],['lead','gens'],['own','asset']]){
+   const response=await app.post(who,'/console/tasks/'+id,{version,title:'这次不应保存',[field]:'u3',new_style:'这次不应建的标签'});
+   assert.equal(response.status,409);
+   assert.match(await response.text(),/账号已停用/);
+   assert.deepEqual(snapshot(),before);
+  }
+  const prepared=await muse('prepare',{ability:'tasks.create',fields:{title:'这次不应新建的任务',asset:'u3'}});
+  assert.equal(prepared.status,200);
+  const response=await muse('commit',{token:(await prepared.json()).token});
+  assert.equal(response.status,409);
+  assert.equal((await response.json()).error,'assignee_disabled');
+  assert.deepEqual(snapshot(),before);
+
+  const picker=await (await app.get('lead',`/console/tasks?view=table&open=${id}`)).text();
+  assert.match(picker,/<input type="radio" name="editor" value="u2" checked/);
+  assert.doesNotMatch(picker,/name="(?:editor|gens|asset)" value="u3"/);
+  const saved=await app.post('lead','/console/tasks/'+id,{version:getTask(app.state,id).version,title:'正常保存',editor:'u2',gens:'u2'});
+  assert.equal(saved.status,303);assert.equal(getTask(app.state,id).title,'正常保存');
+ }finally{await app.close();}
+});
+
+test('a stopped assignment target stays readable in task history and cannot return through restore or undo',async()=>{
+ const app=await serve();
+ try{
+  const at=Date.now();
+  const create=(title,crew)=>createTask(app.state,{actor:'u2',fields:{title,group:'u2',...crew},now:at-4000});
+  const active=create('停用后仍保留的任务',{editor:'u3',asset:'u3',gens:['u2','u3']});
+  const edited=create('已有新分派的任务',{editor:'u3',gens:['u2','u3']});
+  const moved=saveTask(app.state,{id:edited.id,version:1,actor:'u2',changes:{editor:'u2',gens:['u2']},now:at-3000});
+  const deleted=create('停用前已删除的任务',{asset:'u3'});
+  const gone=deleteTask(app.state,{id:deleted.id,actor:'u2',now:at-2000});
+  const ordinary=create('可正常撤回的任务',{});
+  const changed=saveTask(app.state,{id:ordinary.id,version:1,actor:'u2',changes:{title:'新名字'},now:at+1000});
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},at);
+  reconcileDisabledMembers({state:app.state,org:app.org,now:at});
+  assert.equal(getTask(app.state,active.id).editor,null);
+  assert.deepEqual(getTask(app.state,active.id).gens,['u2']);
+  const snapshot=()=>({
+   tasks:app.state.prepare('SELECT * FROM tasks ORDER BY id').all(),
+   log:app.state.prepare('SELECT * FROM task_log ORDER BY seq').all(),
+  });
+  const before=snapshot(),back='/console/tasks?rail=log&rf='+active.id;
+  for(const [action,fields] of [
+   ['restore',{task:active.id,batch:active.batch}],
+   ['undo',{batches:[moved.batch,changed.batch].join(',')}],
+   ['undo',{batches:String(gone.batch)}],
+  ]){
+   const refused=await app.post('lead','/console/tasks/'+action,{...fields,back});
+   assert.equal(refused.status,409,action);
+   const html=await refused.text();assert.match(html,/账号已停用/);assert.match(html,/返回任务表/);
+   assert.deepEqual(snapshot(),before,action+' is atomic');
+  }
+  const history=await (await app.get('lead',back)).text();
+  assert.match(history,/账号停用，退回组里/);
+  assert.match(history,/&lt;丙&gt;/);
+  assert.match(history,/恢复到这时/,'the old point is still available to read');
+  const preview=await (await app.get('lead',back+'&peek='+active.batch)).text();
+  assert.match(preview,/<div class="pk">[^]*?&lt;丙&gt;/);
+  assert.equal((await app.post('lead','/console/tasks/undo',{batches:String(changed.batch)})).status,303);
+  assert.equal(getTask(app.state,ordinary.id).title,'可正常撤回的任务');
+ }finally{await app.close();}
+});
+
 test('a disabled account keeps its name on old work, marked 已停用 in the script library, the feedback box and generation records',async()=>{
  const at=Date.now();
  const feedbackItems=[{id:'a'.repeat(32),ownerId:'u3',status:'new',category:'bug',title:'停用者提的意见',body:'x',createdAt:new Date(at-1000).toISOString(),revision:1,username:'c',attachments:[],history:[]},
   {id:'b'.repeat(32),ownerId:'u4',status:'new',category:'bug',title:'正常人的意见',body:'y',createdAt:new Date(at-2000).toISOString(),revision:1,username:'d',attachments:[],history:[]}];
  const app=await serve({feedbackItems});
  try{
-  // The organization copy switches u3 off; its name, work and amounts stay.
-  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},at);
   const stopped=addVersion(app.state,{scriptKey:'stopped:one',meta:{title:'停用者的剧',status:'checking',kind:'adapt'},episodes:[{order:1,title:'',content:'第一集'}],submittedBy:'丙',account:'u3',submittedAt:at,source:'muse'});
   const live=addVersion(app.state,{scriptKey:'live:one',meta:{title:'正常人的剧',status:'checking',kind:'adapt'},episodes:[{order:1,title:'',content:'第一集'}],submittedBy:'丁',account:'u4',submittedAt:at,source:'muse'});
   assert.equal((await app.post('c','/console/scripts/'+stopped.id+'/claim',{})).status,303);
   assert.equal((await app.post('d','/console/scripts/'+live.id+'/claim',{})).status,303);
+  // The organization copy switches u3 off; its name, work and amounts stay.
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},at);
   const tag='<span class="tag">已停用</span>';
 
   // 剧本库: the claimant's and the signature's names carry the mark; a live account's row does not.
