@@ -19,6 +19,7 @@ import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger, ProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { centsOf, JubianError, readProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { authenticationMethod } from './auth.ts'
+import { productionEpisodeNumber } from './production-scope.ts'
 import {
   MODEL_TASK_TYPES as TASKS, FAILED_STATUSES, SUCCESS_STATUSES, buildImageRequest, buildSubtitleEraseRequest,
   buildVideoUpscaleRequest, downloadMedia, readAssetListEntries, readAssetPage, readEpisodes, readGeneratedImage,
@@ -382,6 +383,8 @@ function imageCatalogueRead(value: unknown, allowedImageStandards: readonly numb
 
 /** The seams a method needs besides the provider transport, injectable for tests. */
 export interface MethodDeps {
+  /** Check current human episode restrictions before reservation and each fresh generation request. */
+  assertGeneration?: (episode: number | null) => void
   /** Effective Session directory used for creation when it contains a project binding. */
   creationWorkspaceDir?: string | undefined
   /** Bounded read-only discovery of existing sources on an original card. */
@@ -1362,6 +1365,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
       deps.signal?.throwIfAborted()
       const limits = deps.imageBatch ?? resolveImageBatchOptions()
       const requests = preparedImageBatch(args, deps.naming ?? resolveNaming(), limits.maxItems)
+      for (const request of requests) deps.assertGeneration?.(productionEpisodeNumber(request.item.episode))
       // Validate the batch-wide estimate after local item checks and before any
       // provider read; every unpriced item reserves this same amount.
       const estimate = estimatedCostReservation(args)
@@ -1545,8 +1549,11 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
               ...(args.image_aspect_ratio === undefined ? {} : { aspectRatio: args.image_aspect_ratio }),
               ...(args.parent_asset_id === undefined ? {} : { parentAssetId: args.parent_asset_id }) }, catalogueRows, selection)
           },
-          body => client.request({ method: args.parent_asset_id === undefined ? 'POST' : 'PUT',
-            path: '/aigc/asset', body: need(body) }),
+          (body) => {
+            deps.assertGeneration?.(productionEpisodeNumber(args.episode))
+            return client.request({ method: args.parent_asset_id === undefined ? 'POST' : 'PUT',
+              path: '/aigc/asset', body: need(body) })
+          },
           () => {
             const price = readImageDisplayPrice(catalogueRows, selection)
             const observedAt = new Date().toISOString()
@@ -1564,6 +1571,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
               deps.signal?.throwIfAborted()
               await managedReference?.beforeReserve()
               deps.signal?.throwIfAborted()
+              deps.assertGeneration?.(productionEpisodeNumber(args.episode))
             },
             ...(managedReference?.preDispatchRecovery === undefined ? {} : {
               preDispatchRecovery: managedReference.preDispatchRecovery,
@@ -2023,7 +2031,8 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       return { ...await submitVideoMethod(client, ledger, { preview_path: args.preview_path,
         project_dir: args.project_dir, storyboard_id: args.storyboard_id,
         idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
-        estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend), canonical_method: method }
+        estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend,
+      deps.assertGeneration), canonical_method: method }
     }
     case 'select_assets': {
       requireKey(args.idempotency_key)
@@ -2040,11 +2049,11 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       return await submitVideoMethod(client, ledger, { preview_path: args.preview_path,
         project_dir: args.project_dir, storyboard_id: args.storyboard_id,
         idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
-        estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend)
+        estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend, deps.assertGeneration)
     }
     case 'submit_video_batch':
       return { ...await submitVideoBatchMethod(client, ledger, { items: args.video_previews },
-        deps.videoBatch, deps.assertVideoModel, deps.beforeVideoSend) }
+        deps.videoBatch, deps.assertVideoModel, deps.beforeVideoSend, deps.assertGeneration) }
     case 'reconcile_video':
       return await recoverVideoSubmission(client, ledger, need(args.project_dir, 'project_dir'),
         requireKey(args.idempotency_key), deps.signal) ?? { status: 'reconcile_required', task_id: null }

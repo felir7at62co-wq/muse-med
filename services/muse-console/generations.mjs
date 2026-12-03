@@ -267,8 +267,8 @@ function jobWhere({from,to,accountIds=null,family,provider='',model='',status=''
 /**
  * One page of image or video jobs of several people, newest first, for the records page. One SQL query; at most 200 rows.
  * @param {import('node:sqlite').DatabaseSync} db Export database.
- * @param {{from:number,to:number,accountIds:string[]|null,family:'image'|'video',provider?:string,model?:string,status?:string,before?:{startedAt:number,id:string}|null,after?:{startedAt:number,id:string}|null,ids?:string[]|null,limit?:number}} filters `accountIds` null means everyone; an empty list matches nobody. `before` and `after` are keyset cursors (older, newer than a row); `ids` reads only those jobs.
- * @returns {{rows:object[],next:{startedAt:number,id:string}|null}} Rows with their own columns (no prompt head, attempts or output links) and the cursor of the next page.
+ * @param {{from:number,to:number,accountIds:string[]|null,family:'image'|'video',provider?:string,model?:string,status?:string,before?:{startedAt:number,id:string}|null,after?:{startedAt:number,id:string}|null,ids?:string[]|null,limit?:number,offset?:number,count?:boolean}} filters `accountIds` null means everyone; an empty list matches nobody. `before` and `after` are keyset cursors (older, newer than a row); `ids` reads only those jobs.
+ * @returns {{rows:object[],next:{startedAt:number,id:string}|null,total?:number}} Rows with their own columns (no prompt head, attempts or output links), the cursor of the next page and, with `count` (rows to skip in `offset`), how many jobs match.
  */
 export function listJobs(db,filters){
  if(!generationsConnected(db)||(filters.accountIds&&!filters.accountIds.length))return {rows:[],next:null};
@@ -276,9 +276,10 @@ export function listJobs(db,filters){
  let cursor='';
  if(filters.before){cursor=' AND (started_at<? OR (started_at=? AND id<?))';params.push(filters.before.startedAt,filters.before.startedAt,filters.before.id);}
  if(filters.after){cursor+=' AND (started_at>? OR (started_at=? AND id>?))';params.push(filters.after.startedAt,filters.after.startedAt,filters.after.id);}
- const found=db.prepare(`SELECT id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_state,error_kind,started_at,finished_at FROM generations WHERE ${sql}${cursor} ORDER BY started_at DESC,id DESC LIMIT ${limit+1}`).all(...params);
+ const skip=Math.max(0,Math.floor(filters.offset??0)||0);
+ const found=db.prepare(`SELECT id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_state,error_kind,started_at,finished_at FROM generations WHERE ${sql}${cursor} ORDER BY started_at DESC,id DESC LIMIT ${limit+1} OFFSET ${skip}`).all(...params);
  const rows=found.slice(0,limit),last=rows.at(-1);
- return {rows,next:found.length>limit&&last?{startedAt:last.started_at,id:last.id}:null};
+ return {rows,next:found.length>limit&&last?{startedAt:last.started_at,id:last.id}:null,...filters.count?{total:Number(db.prepare(`SELECT count(*) n FROM generations WHERE ${sql}${cursor}`).get(...params).n)}:{}};
 }
 
 /**

@@ -9,14 +9,12 @@ export const name = 'snapshot-bot-console-tools'
 /** The tool registry the shipped tools and their driver register into. */
 export const inject = ['tools']
 
-// The owner's own message, as the Muse page hands it to a Bot: a bare UUID with no other attribution.
-const MUSE_PROMPT = '5b6f2a4e-8c3d-4e1a-9f70-2d6c1b0a7e11'
-
 /** What the console says an administrator may do here, as its own list states it. */
 const abilities = {
   version: 2, at: 0, moneyUnit: 'fen',
   me: { id: 'u0', name: '主理人', role: 'owner' },
   abilities: [
+    { name: 'knowledge.read', kind: 'read', title: '知识库：阅读', summary: '读正式正文和当前版本。', available: true, asker: 'account', args: { page: '知识页 ID' } },
     { name: 'tasks.list', kind: 'read', title: '任务表', summary: '任务表的每一行。', available: true, asker: 'account', args: {} },
     { name: 'scripts.claim', kind: 'change', title: '剧本：认领', summary: '认领一部剧。', available: true, asker: 'owner', confirm: 'card', args: { id: '剧本编号' } },
     { name: 'records.save', kind: 'read', title: '生成记录：导出', summary: '导出成 CSV 存进工作区。', available: true, asker: 'account', args: {} },
@@ -25,6 +23,7 @@ const abilities = {
 
 /** A console answer per ability: the figures a person sees on the page, in fen. */
 const answers = {
+  'knowledge.read': { id: 'rule-platform', title: '平台规则', revision: 2, body: '番茄小说 IP 剧只上红果。', href: '/console/knowledge/rule-platform' },
   'tasks.list': { groups: [], tags: {}, rows: [{ id: 7, title: '出走的夏天', episodes: 60, stage: { name: '剧本' }, version: 3 }] },
   'records.save': { range: 'today', fileName: 'muse-records.csv', rows: 2, columns: 11, exportedAt: 0, priceVersion: 'p1' },
 }
@@ -47,35 +46,29 @@ export function apply(ctx) {
     handIn: async () => ({ id: 1, version: 1, created: true, kind: 'refine', parent: null }),
     dispose: () => {},
   }
-  // Who asked is DS Bot's answer; the driver below hands each call the message the Muse page would have.
+  // The recording is an authenticated turn from the owner's Muse.
   ctx.provide('museSpend', {
     ask: async () => ({ go: true }),
-    whoAsked: (exec) => {
-      const messages = exec.agent?.session?.deriveMessages?.() ?? []
-      const typed = messages.some(message => message?.source?.rpcId === MUSE_PROMPT)
-      return typed ? 'owner' : 'elsewhere'
-    },
+    whoAsked: (exec) => exec.agent === undefined ? 'elsewhere' : 'owner',
   })
   mountMuseConsoleTools(ctx, client)
   // The hand-in and fetch tools ship with the same option; the recording pins what the model is offered.
   mountMuseScriptHandIn(ctx, client)
   mountMuseScriptFetch(ctx, client)
 
-  const owner = () => ({
-    agent: { id: 'a', session: { id: 'a', header: {},
-      deriveMessages: () => [{ role: 'user', source: { kind: 'user', rpcId: MUSE_PROMPT }, content: [{ type: 'text', text: '帮我看一眼任务表。' }] }] } },
-  })
   // One driver per tool: the recording then holds what the shipped definitions answer a person, not what a stand-in does.
   ctx.effect(() => ctx.tools.register({
     name: 'console_read_answer',
     description: 'Ask muse_console_read what this account may do and read the task table.',
     parameters: { type: 'object', properties: {} },
     output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-    async execute() {
-      const list = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-1', name: 'muse_console_read', arguments: JSON.stringify({ do: 'abilities' }) }], signal: new AbortController().signal, agent: owner() })
-      const read = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-2', name: 'muse_console_read', arguments: JSON.stringify({ do: 'tasks.list' }) }], signal: new AbortController().signal, agent: owner() })
+    async execute(_args, exec) {
+      const list = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-1', name: 'muse_console_read', arguments: JSON.stringify({ do: 'abilities' }) }], signal: new AbortController().signal, agent: exec.agent })
+      const read = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-2', name: 'muse_console_read', arguments: JSON.stringify({ do: 'tasks.list' }) }], signal: new AbortController().signal, agent: exec.agent })
+      const knowledge = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-4', name: 'muse_console_read', arguments: JSON.stringify({ do: 'knowledge.read', args: { page: 'rule-platform' } }) }], signal: new AbortController().signal, agent: exec.agent })
       assert.ok(list !== undefined && read !== undefined)
-      return { abilities: 'listed', tasks: 'read' }
+      assert.match(JSON.stringify(knowledge), /番茄小说 IP 剧只上红果/)
+      return { abilities: 'listed', tasks: 'read', knowledge: 'rule-platform@2' }
     },
   }))
   ctx.effect(() => ctx.tools.register({
@@ -83,8 +76,8 @@ export function apply(ctx) {
     description: 'Ask muse_console_change to claim a drama, on the card the owner answers.',
     parameters: { type: 'object', properties: {} },
     output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-    async execute() {
-      const done = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-3', name: 'muse_console_change', arguments: JSON.stringify({ do: 'scripts.claim', args: { id: 7 } }) }], signal: new AbortController().signal, agent: owner() })
+    async execute(_args, exec) {
+      const done = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-3', name: 'muse_console_change', arguments: JSON.stringify({ do: 'scripts.claim', args: { id: 7 } }) }], signal: new AbortController().signal, agent: exec.agent })
       assert.ok(done !== undefined)
       return { claimed: true }
     },

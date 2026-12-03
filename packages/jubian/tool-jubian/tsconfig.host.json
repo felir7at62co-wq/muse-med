@@ -72,6 +72,7 @@
     "src/video-sources.ts",
     "src/prior-video-source.ts",
     "src/production.ts",
+    "src/production-scope.ts",
     "src/video-recovery-project.ts",
     "src/video-recovery.ts",
     "src/video-media-check.ts",
@@ -87,6 +88,7 @@
     "src/episode-ui-config.ts"
   ],
   "references": [
+    { "path": "../../goal/goal" },
     { "path": "../../core/agent-loop" },
     { "path": "../../workspace/workspace" },
     {

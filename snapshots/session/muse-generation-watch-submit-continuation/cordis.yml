@@ -29,6 +29,11 @@
                 defaultMaxTokens: 256000
                 reasoningEfforts: [off, low, high, max]
                 defaultReasoningEffort: max
+              - id: deepseek-v4-pro
+                contextWindow: 1000000
+                defaultMaxTokens: 256000
+                reasoningEfforts: [off, low, high, max]
+                defaultReasoningEffort: max
     - id: watch-fixture
       name: './watch-fixture.mjs'
     - id: tool-jubian

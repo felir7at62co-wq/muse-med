@@ -71,7 +71,8 @@ function fail(): never { throw new JubianError('CONTRACT_CHANGED') }
 
 /** Keep only SDK-redacted submission failures in the model-visible result. */
 function submissionFailure(error: unknown): { code: string; message: string } {
-  return error instanceof JubianError ? { code: error.code, message: error.message }
+  return error instanceof JubianError || (error instanceof HarnessError && error.code.startsWith('PRODUCTION_'))
+    ? { code: error.code, message: error.message }
     : { code: 'UNEXPECTED_ERROR', message: 'Video submission failed' }
 }
 
@@ -1160,6 +1161,7 @@ Promise<RecordedVideoReconciliation | undefined> {
  * @param reconcileOnly - When true, a missing intent refuses before any live rebuild or paid request.
  * @param signal - Optional cancellation of read-only reconciliation.
  * @param beforeSend - Host watch fence persisted before the paid transport begins.
+ * @param assertGeneration - Current human episode restrictions, checked before reservation and dispatch.
  * @returns Submission or reconciliation evidence, including unresolved outcomes without automatic resubmission.
  */
 export async function submitVideoMethod(client: JubianClient, ledger: JubianLedger, args: CostEstimate & {
@@ -1168,7 +1170,8 @@ export async function submitVideoMethod(client: JubianClient, ledger: JubianLedg
   storyboard_id?: number | undefined
   idempotency_key?: string | undefined
 }, assertModel?: (model: Record<string, unknown>) => void,
-reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>): Promise<Record<string, unknown>> {
+reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>,
+assertGeneration?: (episode: number | null) => void): Promise<Record<string, unknown>> {
   const key = need(args.idempotency_key)
   if (!key.trim()) throw new JubianError('CONTRACT_CHANGED')
   signal?.throwIfAborted()
@@ -1188,6 +1191,8 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   if (recorded !== undefined) return reconcileNativePreview(client, recorded, preview, previewPath, signal)
 
   if (reconcileOnly) throw new JubianError('CONTRACT_CHANGED', 'No recorded video submission for this key')
+  const assertScope = () => assertGeneration?.(nativeEpisodeScope(preview.payload).episodeCount ?? null)
+  assertScope()
   client.assertHistoryWritable()
   await assertNoEpisodePaidHold(previewPath, preview)
   const previewEntry = await lstat(previewPath)
@@ -1248,6 +1253,7 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
     async (payload): Promise<JubianResponse> => {
       let response: JubianResponse
       await beforeSend?.(key)
+      assertScope()
       state.sent = true
       try {
         response = await client.request({ method: 'PUT', path: '/aigc/storyboard',
@@ -1283,6 +1289,7 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
       async beforeReserve() {
         await assertNoEpisodePaidHold(previewPath, preview)
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
+        assertScope()
       } })
   const putSent = state.sent || result.replayed
   const putOutcome = result.outcome
@@ -1421,15 +1428,19 @@ function readLimiter(concurrency: number): <T>(operation: () => Promise<T>) => P
 }
 
 async function submitReservedVideo(client: JubianClient, ledger: JubianLedger, item: FrozenBatchItem,
-  beforeSend?: (key: string) => Promise<void>):
+  beforeSend?: (key: string) => Promise<void>, assertGeneration?: (episode: number | null) => void):
 Promise<{ response_sha256: string | null
   outcome: 'accepted' | 'unknown'
+  put_sent: boolean
   put_ambiguous: boolean
   put_error: { code: string; message: string } | null }> {
   let response: JubianResponse | undefined
   let errorDetail: { code: string; message: string } | null = null
+  let sent = false
   try {
     await beforeSend?.(item.idempotency_key)
+    assertGeneration?.(nativeEpisodeScope(item.preview.payload).episodeCount ?? null)
+    sent = true
     response = await client.request({ method: 'PUT', path: '/aigc/storyboard', body: item.preview.payload })
   }
   catch (error) { errorDetail = submissionFailure(error) }
@@ -1443,7 +1454,7 @@ Promise<{ response_sha256: string | null
     void error
   }
   return { response_sha256: response?.response_sha256 ?? null, outcome,
-    put_ambiguous: outcome === 'unknown', put_error: errorDetail }
+    put_sent: sent, put_ambiguous: sent && outcome === 'unknown', put_error: errorDetail }
 }
 
 interface VideoBatchReport {
@@ -1481,12 +1492,13 @@ function videoBatchReport(claims: Record<string, unknown>[]): VideoBatchReport {
  * @param options - Bounded deployment concurrency and batch size.
  * @param assertModel - Optional conversation choice check before reserving the complete batch.
  * @param beforeSend - Host watch fence persisted before each paid transport begins.
+ * @param assertGeneration - Current human episode restrictions, checked for the whole batch and each dispatch.
  * @returns Ordered per-item claims and aggregate status.
  */
 export async function submitVideoBatchMethod(client: JubianClient, ledger: JubianLedger,
   args: { items?: VideoBatchItem[] | undefined }, options = resolveVideoBatchOptions(),
   assertModel?: (model: Record<string, unknown>) => void,
-  beforeSend?: (key: string) => Promise<void>):
+  beforeSend?: (key: string) => Promise<void>, assertGeneration?: (episode: number | null) => void):
 Promise<VideoBatchReport> {
   client.assertHistoryWritable()
   const raw = args.items
@@ -1532,6 +1544,8 @@ Promise<VideoBatchReport> {
     return videoBatchReport(results)
   }
 
+  const assertScope = () => { for (const item of items) assertGeneration?.(nativeEpisodeScope(item.preview.payload).episodeCount ?? null) }
+  assertScope()
   await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview)))
 
   await Promise.all(items.map(item => limitedRead(async () => {
@@ -1582,6 +1596,7 @@ Promise<VideoBatchReport> {
     if (aggregate.status === 'refused') throw new JubianError('BUDGET_EXCEEDED', aggregate.reason)
     await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview)))
     for (const item of items) assertModel?.(object(JSON.parse(String(item.preview.payload.modelConfig))))
+    assertScope()
     budgetReceipts.push(...decisions.map(decision => checkedWriteBudget('storyboard_native_submit', decision)))
     return items.map((item, index) => {
       const budget = budgets[index] as { amount: string; unit: string }
@@ -1599,7 +1614,7 @@ Promise<VideoBatchReport> {
       const index = nextIndex++
       const item = items[index]
       if (item === undefined) break
-      sent[index] = await submitReservedVideo(client, ledger, item, beforeSend)
+      sent[index] = await submitReservedVideo(client, ledger, item, beforeSend, assertGeneration)
       earlyReads[index] = limitedRead(() => batchReadback(client, item))
     }
   }))
@@ -1623,7 +1638,7 @@ Promise<VideoBatchReport> {
       ? claimReport(claim) : null
     const submitted = report?.status === 'submitted'
     return { preview_path: item.preview_path, idempotency_key: item.idempotency_key,
-      storyboard_id: item.preview.storyboardId, replayed: false, put_sent: true,
+      storyboard_id: item.preview.storyboardId, replayed: false, put_sent: write.put_sent,
       budget: budgetReceipts[index] as WriteBudgetReceipt,
       outcome: write.outcome, response_sha256: write.response_sha256,
       status: submitted ? 'submitted' : 'reconcile_required',

@@ -176,7 +176,7 @@ test('生成任务 lists every clip with its place, and a 剧变 clip that match
  try{
   const html=await (await app.page('c',HREF+'&w=jobs')).text();
   assert.equal((html.match(/<tr data-key=/g)??[]).length,5);
-  assert.match(html,/<td>Muse（林晓）<\/td><td><span class="wtag us">我们<\/span><\/td><td>1 · 1<\/td>/);
+  assert.match(html,/<td>林晓 · Muse<\/td><td><span class="wtag us">我们<\/span><\/td><td>1 · 1<\/td>/);
   assert.match(html,/<span class="wmiss">没对上镜头<\/span> · 分镜卡 13/);
   assert.match(html,/href="\/console\/jubian\/project\?id=42">剧变项目<\/a>/);
   assert.match(html,/id="tr-cl_0000000000000005"[\s\S]*?<span>剧变分镜卡 13<\/span>[\s\S]*?没对上：有人在剧变网页上出的[\s\S]*?剧变资产<\/b><span>没对上我们的资产<\/span>/);

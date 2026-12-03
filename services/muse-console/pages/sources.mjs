@@ -2,7 +2,7 @@
  * Page bodies for the feedback, data-station and skills pages. Plain HTML strings without script; every dynamic value
  * passes through `escape`, and every status is a dot plus a word. Forms exist only where the viewer may act.
  */
-import {escape,number,time,seg,icon,ICONS,tint,initial} from '../html.mjs';
+import {escape,number,time,seg,icon,ICONS,tint,initial,pager} from '../html.mjs';
 
 /** Extra styles for these pages, appended to the shared console style. */
 export const SOURCES_CSS=`.sd{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.sd i{width:8px;height:8px;border-radius:50%;background:var(--line2);flex:none}
@@ -64,10 +64,12 @@ const MASKED=`<span class="msk" role="img" aria-label="已打码" title="已打�
  * @param {{base:string,filter:{status:string,kind:string},counts:Record<string,number>,items:object[],selected:object|null,weeks:{label:string,bug:number,suggestion:number}[],csrf:string,canManage:boolean,logo:string,draft:string,attachmentHref:(id:string,index:number)=>string,notice?:string|null}} data `filter.status` is ''|new|planned|resolved, `filter.kind` ''|bug|suggestion; `counts` has gateway statuses plus `all`; `weeks` run oldest first; each item carries `muse` and `masked` from feedback-intake.mjs; `draft` is the input box's request id; `notice` a refusal of the last send.
  * @returns {string} Page body.
  */
-export function feedbackBody({base,filter,counts,items,selected,weeks,csrf,canManage,logo,draft,attachmentHref,notice=null}){
- const page=`${base}/feedback`,link=changes=>page+query({status:filter.status,kind:filter.kind,...changes});
- const statuses=[['new','待看'],['planned','计划做'],['resolved','已解决'],['','全部']].map(([id,label])=>({label:`${label} ${number(id?counts[id]??0:counts.all??0)}`,on:filter.status===id,href:link({status:id,id:''})}));
- const kinds=[['','全部'],['bug','问题'],['suggestion','建议']].map(([id,label])=>({label,on:filter.kind===id,href:link({kind:id,id:''})}));
+export function feedbackBody({base,filter,counts,items,selected,weeks,csrf,canManage,logo,draft,attachmentHref,notice=null,paging=null}){
+ // The page number stays while an entry is opened; a new filter starts again at page 1.
+ const at=paging&&paging.number>1?String(paging.number):'';
+ const page=`${base}/feedback`,link=changes=>page+query({status:filter.status,kind:filter.kind,page:at,...changes});
+ const statuses=[['new','待看'],['planned','计划做'],['resolved','已解决'],['','全部']].map(([id,label])=>({label:`${label} ${number(id?counts[id]??0:counts.all??0)}`,on:filter.status===id,href:link({status:id,id:'',page:''})}));
+ const kinds=[['','全部'],['bug','问题'],['suggestion','建议']].map(([id,label])=>({label,on:filter.kind===id,href:link({kind:id,id:'',page:''})}));
  const top=Math.max(1,...weeks.map(week=>Math.max(week.bug,week.suggestion)));
  const bars=weeks.map(week=>{const text=`${week.label} 问题 ${week.bug} · 建议 ${week.suggestion}`;
   return `<div role="img" aria-label="${escape(text)}" title="${escape(text)}"><span class="pair"><i style="height:${(week.bug/top*100).toFixed(1)}%;background:var(--accent)"></i><i style="height:${(week.suggestion/top*100).toFixed(1)}%;background:var(--amber)"></i></span><small>${escape(week.label)}</small></div>`;}).join('');
@@ -96,7 +98,7 @@ export function feedbackBody({base,filter,counts,items,selected,weeks,csrf,canMa
 <span class="cmpn" role="status">${escape(notice??'')}</span></form><script src="${escape(base+'/assets/feedback.js')}" defer></script>`;
  return `<style>${FEEDBACK_CSS}</style><div class="fbx"><div class="head" data-live-part="head" data-live="feedback"><h1>意见</h1><span class="sp"></span>${seg(statuses,'状态')}${seg(kinds,'类型')}</div>
 <div class="card chart" data-live-part="chart" data-live="feedback"><div class="leg"><span><i style="background:var(--accent)"></i>问题</span><span><i style="background:var(--amber)"></i>建议</span></div><div class="wk">${bars}</div></div>
-<div class="split"><div class="card fbl" data-live-part="list" data-live="feedback">${rows||'<p class="note" style="padding:10px 12px">没有意见</p>'}</div>${detail}</div>
+<div class="split"><div class="card fbl" id="list" data-live-part="list" data-live="feedback">${rows||'<p class="note" style="padding:10px 12px">没有意见</p>'}${paging?pager({page:paging.number,pages:paging.pages,href:number=>link({page:number>1?String(number):'',id:''})}):''}</div>${detail}</div>
 ${composer}</div>`;
 }
 

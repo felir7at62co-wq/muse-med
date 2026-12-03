@@ -17,13 +17,13 @@ test('a release entry is read only when every field is usable',()=>{
 test('the reader answers once, keeps a platform it could read, and marks an older answer stale',async()=>{
  let fail=false,calls=0,clock=1_000;
  const source=createDownloadSource({now:()=>clock,origin:'https://objects.test',cacheMs:0,
-  fetch:async url=>{calls+=1;if(fail)throw Error('offline');return new Response(JSON.stringify(String(url).includes('win-x64')?win:{...win,target:'mac-arm64'}),{status:200});}});
+  fetch:async url=>{calls+=1;if(fail)throw Error('offline');return new Response(JSON.stringify(String(url).includes('win-x64')?win:{...win,target:String(url).includes('/android/')?'android':'mac-arm64'}),{status:200});}});
  const first=await source.read();
- assert.deepEqual(Object.keys(first.releases).sort(),['mac-arm64','win-x64']);
+ assert.deepEqual(Object.keys(first.releases).sort(),['android','mac-arm64','win-x64'],'the Android app is read beside the desktop installers');
  assert.equal(first.stale,false);
  fail=true;clock=9_000;
  const second=await source.read();
- assert.deepEqual(Object.keys(second.releases).sort(),['mac-arm64','win-x64'],'the earlier answer is still shown');
+ assert.deepEqual(Object.keys(second.releases).sort(),['android','mac-arm64','win-x64'],'the earlier answer is still shown');
  assert.equal(second.stale,true);
  assert.equal(second.readAt,new Date(1_000).toISOString(),'readAt is when the shown copy was read, not now');
  assert.ok(calls>=4);
@@ -38,7 +38,7 @@ test('a cached answer is reused until it expires',async()=>{
  let calls=0,clock=0;
  const source=createDownloadSource({now:()=>clock,cacheMs:60_000,fetch:async()=>{calls+=1;return new Response(JSON.stringify(win),{status:200});}});
  await source.read();await source.read();
- assert.equal(calls,2,'two platforms, one read each');
+ assert.equal(calls,3,'three platforms (Mac, Windows, Android), one read each');
  clock=61_000;await source.read();
- assert.equal(calls,4);
+ assert.equal(calls,6,'an expired answer reads every platform again');
 });

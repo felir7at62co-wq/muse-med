@@ -1,4 +1,7 @@
 {
+  "originalChatModel": "deepseek-v4-flash",
+  "continuationChatModel": "deepseek-v4-pro",
+  "continuationEffort": "high",
   "completionNoticeQueuedDuringOriginalTurn": true,
   "reconciledWhileNativeGuardHeld": true,
   "confirmedOriginalTask": "335343",

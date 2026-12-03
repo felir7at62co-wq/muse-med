@@ -8,8 +8,8 @@
 
 /** Public object store origin that holds the release feeds. */
 export const DOWNLOAD_ORIGIN = 'https://muse.tos-cn-beijing.volces.com'
-/** Platforms the page offers, in the order they are read. */
-const TARGETS = ['mac-arm64', 'win-x64']
+/** Platforms the page offers, in the order they are read: the desktop app, then the Android app. */
+const TARGETS = ['mac-arm64', 'win-x64', 'android']
 
 /**
  * Validate one platform's manifest.

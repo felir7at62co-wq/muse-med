@@ -13,7 +13,7 @@ const stamp=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?n
 const labels={requests:'请求次数',completedRequests:'已完成请求',failedRequests:'失败请求',pendingRequests:'处理中请求',unknownRequests:'结果未知请求',
  inputTokens:'已回报输入 token',outputTokens:'已回报输出 token',totalTokens:'已回报总 token'};
 const studioStates={authorized:'已许可未提交',reserved:'已预占',accepted:'已接收',completed:'本地记录完成',failed:'操作失败',unknown:'结果未知','operator-confirmed':'用户结束追踪','awaiting-review':'等待核对'};
-const studioSources={native:'原生生成',tts:'独立配音',fal:'视频后期',libtv:'LibTV API','libtv-cli':'LibTV CLI'};
+const studioSources={native:'原生生成',tts:'独立配音',fal:'视频后期',libtv:'历史记录','libtv-cli':'历史记录'};
 const studioKinds={image:'图片',video:'视频',text:'文本',stream:'流式文本',batch:'批量制作',novel:'小说改写',tts:'配音',audio:'音频',script:'剧本',storyboard:'分镜',upscale:'转高清',erase_subtitles:'去字幕','postproduction':'视频后期','agent-task':'整次任务','budget-reservation':'预算预占记录'};
 const studioLabels={operations:'制作提交记录',reportedUsageOperations:'有用量回报的操作',unreportedUsageOperations:'未回报用量的操作',usageErrorOperations:'用量记录异常的操作',supplierReports:'供应商用量快照',inputTokens:'已回报输入 token',outputTokens:'已回报输出 token',totalTokens:'已回报总 token'};
 
@@ -56,8 +56,8 @@ function studioReply(value){
 
 function budgetText(items){
  if(!items.length)return '未记录预算金额';
- const amount=(value,currency)=>{if(value===null)return '未回报';if(!['CNY','USD'].includes(currency))return number(value)+' 最小货币单位';const raw=BigInt(value);return (raw/100n).toLocaleString('zh-CN')+'.'+String(raw%100n).padStart(2,'0');};
- return items.map(item=>`${item.currency}：预占 ${amount(item.reservedMinor,item.currency)}，待核销 ${amount(item.heldMinor,item.currency)}，已核销 ${amount(item.settledMinor,item.currency)}${item.overflow?'（合计溢出）':''}`).join('；');
+ const amount=(value,currency)=>{if(value===null)return '未回报';if(!['CNY','USD','LTV'].includes(currency))return number(value)+' 最小货币单位';const raw=BigInt(value);return (raw/100n).toLocaleString('zh-CN')+'.'+String(raw%100n).padStart(2,'0');};
+ return items.map(item=>`${item.currency==='LTV'?'历史积分':item.currency}：预占 ${amount(item.reservedMinor,item.currency)}，待核销 ${amount(item.heldMinor,item.currency)}，已核销 ${amount(item.settledMinor,item.currency)}${item.overflow?'（合计溢出）':''}`).join('；');
 }
 
 /**
@@ -135,7 +135,10 @@ export function mountAccountData(root,{fetcher=window.fetch.bind(window),now=()=
   const coverage=['input','output','total'].map((key,index)=>{const item=data.summary.tokenCoverage[key];return `${['输入','输出','总计'][index]}字段：${item.reportedReports} 次回报、${item.unreportedReports} 次缺失${item.overflow?'（合计溢出，显示未回报）':''}`;}).join('；');
   message(root.querySelector('[data-studio-coverage]'),'已保存供应商快照中的字段覆盖：'+coverage+'。只求实际回报字段之和，不推算缺失总 token，不与中转用量合并。');
   message(root.querySelector('[data-studio-state-summary]'),'持久记录状态：'+Object.entries(studioStates).map(([key,label])=>`${label} ${data.summary.states[key]}`).join(' · ')+`。关联记录：图片 ${data.summary.resources.images} · 视频 ${data.summary.resources.videos} · 音频 ${data.summary.resources.audios} · 任务 ${data.summary.resources.tasks}（不是成功成片数）。`);
-  message(root.querySelector('[data-studio-sources]'),'渠道记录：'+Object.entries(studioSources).map(([key,label])=>`${label} ${data.summary.sources[key]}${data.coveredSources.includes(key)?'':'（尚未接入）'}`).join(' · '));
+  const channels=['native','tts','fal'].map(key=>`${studioSources[key]} ${data.summary.sources[key]}${data.coveredSources.includes(key)?'':'（尚未接入）'}`);
+  const historical=data.summary.sources.libtv+data.summary.sources['libtv-cli'];
+  if(historical)channels.push(`历史记录 ${historical}`);
+  message(root.querySelector('[data-studio-sources]'),'渠道记录：'+channels.join(' · '));
   message(root.querySelector('[data-studio-budget]'),budgetText(data.summary.budgetTotals)+'。金额来自预算账本；预占不是已扣费用，核销不是已验证的供应商账单。');
   const health=root.querySelector('[data-studio-health]');health.hidden=data.health.state==='ok';const issues=[];if(data.health.invalidUsageReports)issues.push(`${data.health.invalidUsageReports} 份供应商回报无效`);if(data.summary.usageErrorOperations)issues.push(`${data.summary.usageErrorOperations} 个操作的用量记录异常`);if(['input','output','total'].some(key=>data.summary.tokenCoverage[key].overflow))issues.push('部分 token 合计溢出');message(health,`制作平台用量观测异常：${issues.join('；')||'记录可能不完整'}。请核对原供应商记录，当前数值不能视为全部用量。`);
   const body=root.querySelector('[data-studio-items]');for(const item of data.items){const row=element('tr');cell(row,stamp(item.createdAt));const name=cell(row,item.operationId);name.append(element('small',studioSources[item.source]+' · '+(studioKinds[item.kind]??'其他制作操作')));cell(row,studioStates[item.state]);cell(row,number(item.inputTokens));cell(row,number(item.outputTokens));cell(row,number(item.totalTokens));cell(row,`${item.supplierReports} 份 · ${item.usageStatus==='error'?'记录异常':usageStates[item.usageStatus]}`);cell(row,`${item.resources.images} / ${item.resources.videos} / ${item.resources.audios} / ${item.resources.tasks}`);cell(row,budgetText(item.budgetTotals));cell(row,`${item.httpStatus??'未记录'}${item.errorCode?' · '+item.errorCode:''}`);body.append(row);}
