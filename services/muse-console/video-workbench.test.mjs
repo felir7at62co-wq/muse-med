@@ -47,6 +47,26 @@ test('reads and writes carry the viewer cookie, writes the public origin, and re
  const before=calls.length;await assert.rejects(source.projects('bad;cookie'),{code:'signin'});assert.equal(calls.length,before);
 });
 
+test('the Console reads all pages of a large episode and surfaces a stale continuation',async()=>{
+ const shots=Array.from({length:150},(_,index)=>({id:S(index+1),prompt:'字'.repeat(2400)}));
+ assert.ok(Buffer.byteLength(JSON.stringify({id:EP,shots}))>1024*1024);
+ let changed=false;
+ const {fetch,calls}=fake(({url,init})=>{
+  assert.equal(init.headers.cookie,'__Host-muse=tok');
+  if(!url.pathname.endsWith('/shots'))return json({code:'too_large'},413);
+  const cursor=url.searchParams.get('cursor'),offset=cursor===null?0:Number(cursor.split('.').at(-1));
+  if(changed&&offset>0)return json({code:'stale',reason:'这一集刚改过，请从第一页重新读取镜头'},409);
+  const body={episode_id:EP,number:1,shots:shots.slice(offset,offset+8),next_cursor:offset+8<shots.length?EP+'.1.'+(offset+8):null};
+  assert.ok(Buffer.byteLength(JSON.stringify(body))<1024*1024);
+  return json(body);
+ });
+ const source=createVideoProjectsSource({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch});
+ assert.deepEqual(await source.episode('tok',EP),{id:EP,number:1,shots});
+ assert.equal(calls.length,19);
+ changed=true;
+ await assert.rejects(source.episode('tok',EP),{upstream:409,detail:'stale',reason:'这一集刚改过，请从第一页重新读取镜头'});
+});
+
 test('a drama shows the viewer own project of its name first, then the newest one the viewer reads',()=>{
  const list=[{id:'a',name:'剧',owner:'u4'},{id:'b',name:'剧',owner:'u3'},{id:'c',name:'别的',owner:'u3',jubian_script_id:7}];
  assert.equal(pickProject(list,{name:'剧',viewer:'u3'}).id,'b');

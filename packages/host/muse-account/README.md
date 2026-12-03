@@ -134,6 +134,8 @@ Each batch is written to `<accountHome>/generation/batches/<batch_id>.json` with
 
 `video_project` reads and writes the projects, episodes, ordered shots and clips that the web console's workbench and the cut card share: get, list, create, update, delete, choose (a finished clip becomes the one a shot uses) and media (a signed link to our clip, or a 剧变 clip's task ids). It maps each call to one gateway route and returns the gateway's answer as sent, a refusal included with its `reason` and, for a stale `rev`, the `current` object. Our clips are recorded by `video_generate`; a clip made on 剧变 is recorded with create kind clip and its task ids. The same login backs the `museVideoProjects` service (project, episode and clip-media reads) that the edit card uses for a project folder linked to a video project.
 
+Use `list shot` with `episode_id` to read a long episode in order, up to eight shots per page. Pass `next_cursor` to read the following page. If the gateway returns `stale` after an edit, restart without a cursor. The Desktop cut reader follows the pages for you.
+
 <a id="data-station-douyin-downloads"></a>
 ### Data-station Douyin downloads
 

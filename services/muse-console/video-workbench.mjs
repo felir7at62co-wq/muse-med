@@ -12,6 +12,7 @@ import {jsonCaller,cookieHeader,SourceError} from './sources.mjs';
 
 const ID={project:/^pj_[0-9a-f]{16}$/,episode:/^ep_[0-9a-f]{16}$/,shot:/^sh_[0-9a-f]{16}$/,clip:/^cl_[0-9a-f]{16}$/,job:/^gj_[0-9a-f]{8,64}$/};
 const REQUEST=/^[A-Za-z0-9_-]{1,64}$/;
+const MAX_EPISODE_SHOTS=500;
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const need=(value,kind)=>{if(typeof value!=='string'||!ID[kind].test(value))throw new SourceError('invalid');return value;};
 /** Clip states that are still being made. */
@@ -48,7 +49,29 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
    * @param {string} id Episode id (`ep_…`).
    * @returns {Promise<object>} Episode.
    */
-  async episode(cookie,id){const body=object(await get(cookie,'episodes/'+need(id,'episode')));if(!Array.isArray(body.shots))throw new SourceError('bad_response',200);return body;},
+  async episode(cookie,id){
+   const path='episodes/'+need(id,'episode');
+   let page;
+   try{page=object(await get(cookie,path+'/shots'));}
+   catch(error){
+    if(error?.upstream!==404||error.reason!=='没有这个地址')throw error;
+    const legacy=object(await get(cookie,path));
+    if(!Array.isArray(legacy.shots))throw new SourceError('bad_response',200);
+    return legacy;
+   }
+   const shots=[],seen=new Set(),number=page.number;
+   for(;;){
+    const cursor=page.next_cursor;
+    if(page.episode_id!==id||!Number.isSafeInteger(number)||number<1||page.number!==number||
+     !Array.isArray(page.shots)||page.shots.length>8||!page.shots.every(plain)||shots.length+page.shots.length>MAX_EPISODE_SHOTS)
+     throw new SourceError('bad_response',200);
+    shots.push(...page.shots);
+    if(cursor===null)return {id,number,shots};
+    if(typeof cursor!=='string'||cursor.length>80||seen.has(cursor)||!page.shots.length)throw new SourceError('bad_response',200);
+    seen.add(cursor);
+    page=object(await get(cookie,path+'/shots?'+new URLSearchParams({cursor})));
+   }
+  },
   /**
    * Clips with their full trace, newest first.
    * @param {string} cookie Viewer's session cookie value.
@@ -210,7 +233,11 @@ export function videoJob({project,episode,shot,refs,replaces=null}){
 
 const quiet=async promise=>{try{return await promise;}catch(error){if(error?.name!=='SourceError')throw error;return undefined;}};
 /** The sentence a page shows when the video records cannot be read. */
-const unreadable=error=>error?.upstream===404&&error.detail==='not_found'?'视频项目还没开':'视频项目暂时读不到，请稍后再试';
+const unreadable=error=>{
+ if(error?.upstream===404&&error.detail==='not_found')return '视频项目还没开';
+ if(error?.upstream===409&&error.detail==='stale')return '这一集刚改过，请重新读取镜头';
+ return '视频项目暂时读不到，请稍后再试';
+};
 
 /**
  * Everything one workbench view shows, read with the viewer's own sign-in.
