@@ -13,12 +13,14 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
@@ -81,6 +83,46 @@ describe.skipIf(!hasPwsh)('pwsh tool over the real pwsh executor', () => {
   })
 
   const agent = () => ({ session: { header: { id: 'session-int', cwd: dir } } })
+
+  it.skipIf(process.platform !== 'win32')('protects an existing draft without restricting ordinary full-access work', async () => {
+    const workspace = join(dir, 'workspace')
+    const library = join(dir, "JianyingPro Drafts [director's cut]")
+    const episode = join(library, 'EP01')
+    const original = join(episode, 'draft_content.json')
+    const sibling = join(dir, 'JianyingPro Drafts 2')
+    await Promise.all([mkdir(workspace), mkdir(episode, { recursive: true }), mkdir(sibling)])
+    await writeFile(original, 'manually edited timeline')
+    await symlink(library, join(workspace, 'linked-library'), 'junction')
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access' })
+    ctx.sandboxPolicy.registerProtectedWriteRoot(library)
+    expect(ctx.sandboxPolicy.resolve().mode).toBe('danger-full-access')
+    const run = (command: string) => call('pwsh', { command, description: 'test draft preservation', workdir: workspace })
+    const quotedLibrary = "'" + library.replaceAll("'", "''") + "'"
+    for (const command of [
+      '$p=Join-Path ' + quotedLibrary + " 'EP01'; Remove-Item -LiteralPath $p -Recurse -Force",
+      'Get-Item -LiteralPath ' + quotedLibrary + ' | ri -Recurse -Force',
+      "foreach ($n in @('EP01')) { $p=Join-Path '.\\linked-library' $n; if(Test-Path $p) { Remove-Item $p -Recurse -Force } }",
+      'Remove-Item -Path .\\linked-library\\EP* -Recurse -Force',
+      'Remove-Item -LiteralPath .. -Recurse -Force',
+    ]) {
+      const result = await run(command)
+      expect(text(result)).toContain('Muse stopped Remove-Item')
+      expect(await readFile(original, 'utf8')).toBe('manually edited timeline')
+    }
+    // The apparently similar sibling is outside both the workspace and the draft library.
+    const allowed = await run([
+      "$sibling=Join-Path (Get-Item .).Parent.FullName 'JianyingPro Drafts 2'",
+      "$file=Join-Path $sibling 'temporary.txt'",
+      "'ordinary write' | Set-Content -LiteralPath $file -ErrorAction Stop",
+      'Get-Content -LiteralPath $file -ErrorAction Stop',
+      'Remove-Item -LiteralPath $file -Force -ErrorAction Stop',
+      'Get-Content -LiteralPath (Join-Path ' + quotedLibrary + " 'EP01\\draft_content.json')",
+    ].join('\n'))
+    expect(lf(text(allowed))).toBe('ordinary write\nmanually edited timeline\n')
+    expect(await readdir(sibling)).toEqual([])
+    expect(await readFile(original, 'utf8')).toBe('manually edited timeline')
+  }, 60_000)
 
   it('runs a command and returns stdout with no marker on a clean exit', async () => {
     const result = await call('pwsh', { command: 'Write-Output hi', description: 'say hi' }, agent())

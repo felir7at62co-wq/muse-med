@@ -6,7 +6,12 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import Tools from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import UserQuestions from '@deepseek-ai/dsh-user-questions'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
+import Sessions from '@deepseek-ai/dsh-session'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import type { SubprocessHandle } from '@deepseek-ai/dsh-subprocess'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -521,6 +526,57 @@ it('runs the draft bridge directly with managed argv and removes its tool on dis
     await f.dispose()
   }
 })
+
+it.runIf(process.platform === 'win32').each([true, false])(
+  'registers Windows editor libraries and preserves the old draft when creating a candidate; saved root=%s',
+  async (knownAtStartup) => {
+    const f = await fixture()
+    const editorLibrary = f.input.drafts_dir
+    const defaultLibrary = join(f.root, 'JianyingPro', 'User Data', 'Projects', 'com.lveditor.draft')
+    const original = join(editorLibrary, 'EP01 原草稿')
+    const originalContent = join(original, 'draft_content.json')
+    const spawn = f.ctx.subprocess.spawn.bind(f.ctx.subprocess)
+    const spy = vi.spyOn(f.ctx.subprocess, 'spawn').mockImplementation(spec => spawn({ ...spec,
+      argv: [process.execPath, '-e', fakePython, f.input.request_file, editorLibrary] }))
+    vi.stubEnv('LOCALAPPDATA', f.root)
+    try {
+      await mkdir(defaultLibrary, { recursive: true })
+      await writeFile(join(editorLibrary, 'root_meta_info.json'), '{}')
+      await mkdir(original)
+      await writeFile(originalContent, 'original editor state')
+      if (knownAtStartup) {
+        const settings = join(f.root, 'JianyingPro', 'User Data', 'Config')
+        await mkdir(settings, { recursive: true })
+        await writeFile(join(settings, 'globalSetting'), `[General]\ncurrentCustomDraftPath=${editorLibrary}\n`)
+      }
+      await f.ctx.plugin(Sessions)
+      await f.ctx.plugin(SessionProjections)
+      await f.ctx.plugin(AgentRegistry)
+      await f.ctx.plugin(UserQuestions)
+      const asked = vi.fn(() => { throw new Error('A routine draft must finish without a human') })
+      f.ctx.on('user-questions/request', asked)
+      await f.ctx.plugin(SandboxPolicy, { mode: 'danger-full-access', workspaceRoot: f.root })
+      expect(f.ctx.sandboxPolicy.getProtectedWriteRoots()).toEqual([])
+      const fiber = await f.ctx.plugin(Draft, f.config)
+      const bothLibraries = [defaultLibrary, editorLibrary].toSorted()
+      expect(f.ctx.sandboxPolicy.getProtectedWriteRoots().toSorted())
+        .toEqual(knownAtStartup ? bothLibraries : [defaultLibrary])
+
+      const result = await executeModelToolFixture(f.ctx, { name: 'jianying_draft',
+        arguments: f.input, callId: ToolCallId('protected-native-draft'), signal: f.signal })
+      expect(result.isError).toBe(false)
+      expect(asked).not.toHaveBeenCalled()
+      expect(f.ctx.sandboxPolicy.getProtectedWriteRoots().toSorted()).toEqual(bothLibraries)
+      expect(await readFile(originalContent, 'utf8')).toBe('original editor state')
+      expect(await readFile(join(editorLibrary, 'candidate-95', 'draft_content.json'), 'utf8')).toBe('{}\n')
+      await fiber.dispose()
+      expect(f.ctx.sandboxPolicy.getProtectedWriteRoots()).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+      spy.mockRestore()
+      await f.dispose()
+    }
+  })
 
 it('reads the saved custom draft root without treating case or separators as a mismatch', async () => {
   const f = await fixture()

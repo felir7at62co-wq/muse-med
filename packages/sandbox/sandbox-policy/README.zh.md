@@ -58,6 +58,10 @@ kind: "package-reference"
 
 注册与清理影响后续策略解析及下一次模型请求中记录的上下文。其他 Session（包括子 agent 的 Session）与无 agent 调用不会获得此授权。授权不随 Session 历史保存或继承；恢复或派生的 Session 需要自行注册。已经解析策略的操作与持久进程保留原权限，包括注册已被移除的目录。启动新进程才能使用当前授权。`read-only` 仍然只读。在 Windows 上，`write` 与 `edit` 执行额外目录授权，受沙箱限制的进程则忽略这些授权，保留工作区与私有临时目录访问权限；参见 [sandbox-local](../sandbox-local/README.zh.md#known-limitations-and-deferred-work)。
 
+### 注册受保护目录
+
+插件调用 `ctx.sandboxPolicy.registerProtectedWriteRoot(directory)` 注册本地目录的绝对路径。工具可通过 `ctx.sandboxPolicy.getProtectedWriteRoots()` 读取当前目录列表的快照，并在包括 `danger-full-access` 在内的各模式下执行自己的检查。沙箱模式与可写目录授权独立解析。每条路径在快照中只出现一次。调用返回的清理函数或卸载所属插件会移除相应注册。最后一次注册被移除后，该路径从列表中消失。
+
 ### 切换会话模式
 
 会话的模式可以在运行时通过 UI 策略控件或显式切换来更改；切换记录在会话日志中，并在该会话的下一次受限调用时生效。切换通过回放跨重启保留，每个会话保持自己的模式——两个会话绝不会看到彼此状态。切换后的会话继续以不可变的工作区 cwd 作为写入边界。
