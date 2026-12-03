@@ -95,7 +95,7 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
  // The same range switch the 用量 page offers: both pages' 已花 / 合计 cover the window it names.
  const rangeSeg=data.span?seg(data.ranges.map(item=>({label:item.label,on:item.id===data.range,
   href:base+'/quota?'+new URLSearchParams({view:'pools',range:item.id,...data.focus?.who?{who:data.focus.who}:data.focus?.id?.startsWith('d:')||data.focus?.id?.startsWith('g:')?{wallet:data.focus.id}:{}})})),'时间'):'';
- return `<div class="head"><h1>额度</h1>${data.mode?pill(state,label):''}<span class="sp"></span>${rangeSeg}<a class="btn" href="${escape(peopleHref)}">人员额度</a></div>
+ return `<div class="head"><h1>额度管理</h1>${data.mode?pill(state,label):''}<span class="sp"></span>${rangeSeg}<a class="btn" href="${escape(peopleHref)}">人员额度</a></div>
 ${MODE_TEXT[data.mode]?`<p class="note cmode">${escape(MODE_TEXT[data.mode])}</p>`:''}
 ${message}
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:`<div class="card"><div class="tw"><div class="row crow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花</span><span class="num">冻结中</span><span class="num">收到</span><span class="num">发出</span><span class="num">能撑</span></div>

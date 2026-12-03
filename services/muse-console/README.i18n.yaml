@@ -12,11 +12,14 @@
   en: 232ed9166042824d
   zh: 363e1cf8cea5992b
 /muse-console/pages:
-  en: 5bd3a248610294ad
-  zh: 0806f1f020cae144
+  en: 5e42d0c2fe0cccc3
+  zh: aaea865bd8ee6ecb
 /muse-console/roles:
   en: e1a2ab40a01b6819
   zh: 32b1246d85651592
+/muse-console/stopped-accounts:
+  en: f65a2aa323b80bcd
+  zh: c01a8661f5ab1ab2
 /muse-console/muse-interface:
   en: 84edadc8bafc348d
   zh: bdd027ef503ae512

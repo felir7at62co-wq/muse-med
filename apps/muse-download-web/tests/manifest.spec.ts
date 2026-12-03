@@ -48,6 +48,8 @@ describe('the visitor machine', () => {
     expect(targetName('mac-arm64')).toBe('Mac')
     expect(targetName('win-x64')).toBe('Windows')
     expect(targetName('android')).toBe('安卓')
+    expect(targetName('android', 'en')).toBe('Android')
+    expect(targetName('win-x64', 'en')).toBe('Windows')
   })
 })
 

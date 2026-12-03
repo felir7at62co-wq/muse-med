@@ -1,8 +1,8 @@
 /**
  * Server-rendered console pages in the console design's look (left navigation, cards, rows).
- * Every dynamic value passes through `escape`; dark mode follows the system setting. The one script a page loads is the
- * console's own `assets/live.js` (live.mjs), which updates the regions marked `data-live-part` in place and animates what
- * changed; the page works the same without it.
+ * Every dynamic value passes through `escape`; dark mode follows the system setting. Pages load only the console's own
+ * scripts: `assets/live.js` (live.mjs) updates the regions marked `data-live-part` in place, `assets/nav.js` opens the
+ * phone menu, and a page with its own script adds it here. The page works the same without them.
  */
 
 /** Escape text for HTML element content and quoted attribute values. */
@@ -66,11 +66,20 @@ a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2
 .brand{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;font-size:15px;font-weight:600;white-space:nowrap}
 .logo{flex:none;width:22px;height:22px;border-radius:6px;display:block}
 .nav{display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto;scrollbar-width:thin;margin:0 -4px;padding:1px 4px 3px}
+.navg{flex:none;display:flex;flex-direction:column;gap:2px}
+.navg+.navg{margin-top:8px}
+.navt{display:flex;align-items:center;gap:10px;width:100%;min-height:30px;padding:0 10px;border:0;border-radius:10px;background:none;color:var(--ink2);font:inherit;font-size:12px;font-weight:500;text-align:left;cursor:pointer}
+.cs{flex:none;display:flex;align-items:center;justify-content:center;width:16px;height:16px}
+.cv{width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);transition:transform .15s ease}
+.navg[data-collapsed] .cv{transform:rotate(-45deg)}
+.navg[data-collapsed] .navi{display:none}
+.navi{display:flex;flex-direction:column;gap:2px}
+.navpin,.navd{display:none}
 .nav a{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;border-radius:10px;color:var(--ink2);text-decoration:none;font-weight:450;white-space:nowrap}
 .nav a:hover{background:var(--hover);color:var(--ink)}
 .nav a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
 .nav a[aria-current=page] svg{color:var(--accent)}
-.nav hr{width:100%;border:0;border-top:.5px solid var(--line);margin:6px 0}
+.navbtn,.here{display:none}
 .cnt{margin-left:auto;font-size:11px;line-height:16px;padding:0 6px;border-radius:999px;background:var(--accent);color:#fff;font-weight:600}
 .foot{margin-top:auto;display:flex;align-items:center;gap:6px}
 .cap{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px 0 4px;border-radius:999px;background:var(--hover);font-weight:500;min-width:0;max-width:100%}
@@ -165,8 +174,10 @@ a.t,.two b a,.l1 a{color:var(--link);text-decoration:none}a.t:hover,.two b a:hov
 .lv-in{animation:lv-in .24s ease-out both,lv-tint .5s ease-out}.lv-chg{animation:lv-tint .5s ease-out}
 .pill,.pill i,.sv,.num,.dot{transition:background-color .25s ease,color .25s ease}
 .stk{transition:height .3s ease}.stk i{transition:flex-grow .3s ease}.kbar i,.track i,.sb i,.meter i{transition:width .3s ease,background-color .25s ease}
-@media (prefers-reduced-motion:reduce){.lv-in,.lv-chg{animation:none}.pill,.pill i,.sv,.num,.dot,.stk,.stk i,.kbar i,.track i,.sb i,.meter i{transition:none}}
-@media (max-width:760px){.app{align-content:flex-start}.side{position:static;height:auto;min-width:0;max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;align-items:center;gap:8px;padding:10px 12px}.brand span:last-child{display:none}.nav{flex:1;min-width:0;flex-direction:row;overflow-x:auto;scrollbar-width:none;margin:0;padding:0}.nav hr{display:none}.foot{display:none}.main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stat:first-child:nth-last-child(2n+1){grid-column:1 / -1}}`;
+@media (prefers-reduced-motion:reduce){.lv-in,.lv-chg{animation:none}.pill,.pill i,.sv,.num,.dot,.stk,.stk i,.kbar i,.track i,.sb i,.meter i,.cv{transition:none}}
+@media (max-width:760px){.app{align-content:flex-start}.side{position:static;height:auto;min-width:0;max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px}.brand{flex:1 1 auto;min-width:0;height:44px;padding:0;gap:8px}.brand .word{display:none}.brand .here{display:block;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink2);font-weight:500}.navbtn{display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 14px;border-radius:999px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;font-weight:500;cursor:pointer}.navbtn[aria-expanded=true]{background:var(--thumb);box-shadow:var(--thumb-shadow)}#console-nav{display:none}.navd{display:none;flex-basis:100%;min-width:0;max-height:calc(100dvh - 60px);overflow-y:auto;scrollbar-width:thin;margin:0;padding:0}.navd[data-open]{display:block;padding:4px 0 8px}.navd .navpin{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin-bottom:8px}.navd .navi{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px}.navd .navt{min-height:44px}.nav a{min-height:44px}.foot{display:none}.main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stat:first-child:nth-last-child(2n+1){grid-column:1 / -1}.seg a{height:40px;padding:0 14px}}
+@media (max-width:760px) and (hover:hover){.navbtn:hover{background:var(--hover)}}
+@media (hover:hover){.navt:hover{background:var(--hover);color:var(--ink)}}`;
 
 export const icon=path=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 export const ICONS={
@@ -191,32 +202,45 @@ export const ICONS={
  computers:'<rect x="2" y="2.5" width="12" height="8.5" rx="1.3"></rect><path d="M5.5 13.5h5M8 11v2.5"></path>',
  releases:'<path d="M8 2.2 13 4.1v3.7c0 2.9-2.1 4.9-5 6-2.9-1.1-5-3.1-5-6V4.1z"></path><path d="M5.7 8.1 7.3 9.7 10.4 6.5"></path>',
  assets:'<rect x="2.5" y="3" width="11" height="10" rx="1.5"></rect><circle cx="6" cy="6.6" r="1.3"></circle><path d="M3 12l3.4-3.2 2.4 2 2-1.6 2.7 2.3"></path>',
+ menu:'<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"></path>',
+ right:'<path d="M3 8h9.5M9.5 4.5 13 8l-3.5 3.5"></path>',
 };
 
 /**
  * Wrap a page body in the console shell: role-dependent navigation, the viewer and the page.
- * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number,newTab?:boolean}>>,title:string,body:string,css?:string,logo?:string,banner?:string,script?:string|null,embed?:boolean}} page Page parts; `nav` is a list of groups separated by rules, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image, `script` the address of the live-update script, if any; `embed` drops the sidebar for a page shown inside a Muse card (嵌入版).
+ * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:{groups:{id:string,title:string,items:{id:string,href:string,label:string,count?:number,newTab?:boolean}[],collapsed:boolean}[],pinned:{id:string,href:string,label:string,count?:number,newTab?:boolean}[]},title:string,body:string,css?:string,logo?:string,banner?:string,script?:string|string[]|null,navScript?:string|null,embed?:boolean}} page Page parts; `nav.groups` are the titled desktop groups (a `collapsed` group arrives folded, an empty one is not drawn), `nav.pinned` the entries the phone drawer opens on, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image; `script` is a page script address or several; `navScript` is the phone-menu script, left out when `embed` drops the sidebar; `embed` shows a page inside a Muse card (嵌入版).
  * @returns {string} Complete HTML document.
  */
-export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png',banner='',script=null,embed=false}){
+export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png',banner='',script=null,navScript=null,embed=false}){
  const link=item=>`<a href="${escape(item.href)}"${item.newTab?' target="_blank" rel="noopener"':''}${active===item.id?' aria-current="page"':''}>${icon(ICONS[item.id]??ICONS.records)}${escape(item.label)}${item.count?`<span class="cnt">${number(item.count)}</span>`:''}</a>`;
- const groups=nav.filter(group=>group.length).map(group=>group.map(link).join('')).join('<hr>');
+ const groups=nav.groups??[],pinned=nav.pinned??[];
+ // One titled group: the title folds it, and `collapsed` marks a group the role leaves folded until it is needed.
+ const group=(entry,prefix,items)=>items.length?`<div class="navg" data-group="${escape(entry.id)}"${entry.collapsed?' data-collapsed':''}><button class="navt" type="button" aria-expanded="${entry.collapsed?'false':'true'}" aria-controls="${prefix}-${escape(entry.id)}"><span class="cs" aria-hidden="true"><span class="cv"></span></span>${escape(entry.title)}</button><div class="navi" id="${prefix}-${escape(entry.id)}">${items.map(link).join('')}</div></div>`:'';
+ const sidebar=groups.map(entry=>group(entry,'nav',entry.items)).join('');
+ // The phone drawer opens on the entries read most; the groups below hold the rest, so no entry repeats.
+ const pinnedIds=new Set(pinned.map(item=>item.id));
+ const drawer=`${pinned.length?`<div class="navpin">${pinned.map(link).join('')}</div>`:''}${groups.map(entry=>group(entry,'navd',entry.items.filter(item=>!pinnedIds.has(item.id)))).join('')}`;
+ const activeLabel=[...groups.flatMap(entry=>entry.items),...pinned].find(item=>item.id===active)?.label??'';
+ const scripts=[...new Set([...(Array.isArray(script)?script:script?[script]:[]),...(embed||!navScript?[]:[navScript])])];
  const roleLabel={owner:'主人',admin:'管理员',lead:'组长',member:''}[viewer.role]??'';
- return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style>${script?`<script src="${escape(script)}" defer></script>`:''}</head>
-<body${embed?' class="embed"':''}><div class="app">${embed?'':`<nav class="side" aria-label="管理台"><div class="brand"><img class="logo" src="${escape(logo)}" alt="" width="22" height="22"><span>Muse 管理台</span></div>
-<div class="nav">${groups}</div>
+ return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style>${embed?'':`<noscript><style>.navg[data-collapsed] .navi{display:flex}.navt{cursor:default}.navt:hover{background:none;color:var(--ink2)}.navt .cs{visibility:hidden}@media (max-width:760px){.navbtn{display:none}.navd{display:block;padding:4px 0 8px}.navd .navpin{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px}.navd .navi,.navd .navg[data-collapsed] .navi{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px}}</style></noscript>`}${scripts.map(src=>`<script src="${escape(src)}" defer></script>`).join('')}</head>
+<body${embed?' class="embed"':''}><div class="app">${embed?'':`<nav class="side" aria-label="管理台"><div class="brand"><img class="logo" src="${escape(logo)}" alt="" width="22" height="22"><span class="word">Muse 管理台</span><span class="here" aria-hidden="true">${escape(activeLabel)}</span><button class="navbtn" type="button" aria-label="打开导航菜单" aria-expanded="false" aria-controls="console-drawer">${icon(ICONS.menu)}<span>菜单</span></button></div>
+<div class="nav" id="console-nav">${sidebar}</div>
+<div class="nav navd" id="console-drawer">${drawer}</div>
 <div class="foot"><span class="cap"><span class="av" style="background:${tint(viewer.id??viewer.name)}" aria-hidden="true">${escape(initial(viewer.name))}</span><b>${escape(viewer.name)}</b>${roleLabel?`<span class="tag">${roleLabel}</span>`:''}</span></div></nav>`}
 <main class="main">${banner}${body}</main></div></body></html>`;
 }
 
 /**
  * A full-page message such as sign-in required or forbidden.
- * @param {{title:string,text:string,href?:string,label?:string}} message Message parts.
+ * @param {{title:string,text:string,href?:string,label?:string,back?:string|null}} message Message parts; `back` is a
+ *  same-origin console address to return to, drawn as 上一页 only when the page knows one.
  * @returns {string} Complete HTML document.
  */
-export function messagePage({title,text,href,label}){
+export function messagePage({title,text,href,label,back=null}){
+ const lost=title==='没有权限'||title==='找不到页面';
  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)}</title><style>${STYLE}</style></head>
-<body><div class="card msg"><h1>${escape(title)}</h1>${text?`<p class="note" style="font-size:13px">${escape(text)}</p>`:''}${href?`<p style="margin:0"><a class="btn" href="${escape(href)}">${escape(label)}</a></p>`:''}</div></body></html>`;
+<body><div class="card msg"><h1>${escape(title)}</h1>${text?`<p class="note" style="font-size:13px">${escape(text)}</p>`:''}${title==='没有权限'?`<p class="note" style="font-size:13px">找管理员开通：把这一页的地址发给管理员，请对方调整你的账号权限</p>`:''}${href?`<p style="margin:0"><a class="btn" href="${escape(href)}">${escape(label)}</a></p>`:''}${lost?`<div style="display:flex;gap:8px;flex-wrap:wrap">${back?`<a class="btn" href="${escape(back)}">上一页</a>`:''}<a class="btn" href="/console/graph">回公司图</a></div>`:''}</div></body></html>`;
 }
 
 /**
@@ -269,10 +293,12 @@ const yuanOf=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:2
  * request (语言) or per image or video generation job (图片, 视频; 视频 also holds upscale and subtitle-erase jobs).
  * @param {object} data Prepared query results, the page's own filters, link builders, `placeOf` (a person's short
  *  部门 · 组 and full path), `bar` (the shared filter bar given the page's status switch and route and model selects) and
- *  `paging` (the numbered page shown, or null for an older page opened by `before`).
+ *  `paging` (the numbered page shown, or null for an older page opened by `before`) and `filter` (the shared people
+ *  filter, to tell an empty result of a filter from an empty record). Disabled accounts, which `disabledOf` names, keep
+ *  their names marked 已停用 beside them.
  * @returns {string} Page body.
  */
-export function recordsBody({base,totals,filters,options,rows,next,paging=null,nameOf,placeOf,bar,exportedAt,priceVersion,query}){
+export function recordsBody({base,totals,filters,filter=null,options,rows,next,paging=null,nameOf,placeOf,disabledOf=()=>false,bar,exportedAt,priceVersion,query}){
  // Live regions: the totals, the rows (new ones come in on top, the shown rows still running are re-read) and the copy time.
  // An older page (`before`) keeps its rows as they are.
  const topic=(filters.kind??'language')==='language'?'requests':'generations';
@@ -280,7 +306,7 @@ export function recordsBody({base,totals,filters,options,rows,next,paging=null,n
  const select=(name,label,values,current)=>`<label><span hidden>${label}</span><select name="${name}" aria-label="${label}"><option value="">${label}</option>${values.map(([value,text])=>`<option value="${escape(value)}"${value===current?' selected':''}>${escape(text)}</option>`).join('')}</select></label>`;
  const kind=filters.kind??'language',jobs=kind!=='language',tab=KIND_TABS.find(item=>item.id===kind)??KIND_TABS[0];
  const link=changes=>base+'/records?'+query({before:null,...changes});
- const who=row=>{const name=nameOf(row.account_id),place=placeOf(row.account_id);return `<span class="who"><span class="av" style="background:${tint(row.account_id)}" aria-hidden="true">${escape(initial(name))}</span>${nameAndDepartment(name,place.text,'',place.title)}</span>`;};
+ const who=row=>{const name=nameOf(row.account_id),place=placeOf(row.account_id);return `<span class="who"><span class="av" style="background:${tint(row.account_id)}" aria-hidden="true">${escape(initial(name))}</span>${nameAndDepartment(name,place.text,'',place.title)}${row.account_id&&disabledOf(row.account_id)?'<span class="tag">已停用</span>':''}</span>`;};
  let head,columns,lines;
  if(jobs){
   // Money is paid generation only; 估 marks the gateway's quote not yet settled, — a job nobody priced.
@@ -319,13 +345,16 @@ ${who(row)}
 ${pill(state,label)}</div>`;
   });
  }
+ const filtered=!!(filters.status||filters.provider||filters.model||filter?.active);
+ const empty=filtered?`<span class="note">当前筛选下没有生成记录，<a class="t" href="${escape(base+'/records?'+query({before:null,status:'',provider:'',model:'',dept:null,group:null,person:null,department:null,page:null}))}">清除筛选</a>看全部</span>`
+  :`<span class="note">还没有生成记录，<a class="t" href="${escape(base+'/projects')}">去项目</a>生成一次后这里会出现</span>`;
  return `<div class="head"><h1>生成记录</h1>${seg(KIND_TABS.map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id,status:'',provider:'',model:''})})),'种类')}<span class="sp"></span>
 <a class="btn" href="${escape(base+'/records.csv?'+query({before:null}))}">${icon(ICONS.download)}导出</a></div>
 <div class="stats" data-live-part="stats" data-live="${topic}" data-live-every="10">${head}</div>
 <div class="bar">${bar({before:seg([['','全部'],['failed','失败'],['active','进行中']].map(([id,label])=>({label,on:filters.status===id,href:link({status:id})})),'状态'),
  extras:select('provider','线路',options.providers.map(value=>[value,value]),filters.provider)+select('model','模型',options.models.map(value=>[value,value]),filters.model)})}</div>
 <div class="card" id="list"><div class="tw">${columns}
-<div class="lvc" data-live-part="rows"${filters.before||paging&&paging.number>1?'':` data-live="${topic}" data-live-mode="merge" data-live-max="300"`}>${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr" data-live-empty><span class="note">没有记录</span></div>'}</div></div>
+<div class="lvc" data-live-part="rows"${filters.before||paging&&paging.number>1?'':` data-live="${topic}" data-live-mode="merge" data-live-max="300"`}>${lines.length?lines.join(''):`<div class="row" style="grid-template-columns:1fr" data-live-empty>${empty}</div>`}</div></div>
 ${paging?pager({page:paging.number,pages:paging.pages,href:number=>base+'/records?'+query({before:null,page:number>1?String(number):null})}):next?`<div class="more"><a class="btn" href="${escape(base+'/records?'+query({before:next.startedAt+'.'+next.id}))}">更早</a></div>`:''}</div>
 <p class="note" data-live-part="at" data-live="${topic}" data-live-every="10">${escape(time(exportedAt))}</p>`;
 }
