@@ -103,8 +103,9 @@ export function normalizeTranscriptText(text: string): TranscriptText {
 export type ScreenplayLineKind = 'blank' | 'episode_heading' | 'scene_heading' | 'metadata' | 'action' | 'hook' | 'marker'
   | 'dialogue' | 'other'
 
-/** One classified line; dialogue keeps its speaker label and its speech without parentheticals. */
-export type ScreenplayLine = { kind: Exclude<ScreenplayLineKind, 'dialogue'> } | { kind: 'dialogue'; speaker: string; speech: string }
+/** Dialogue carries its speaker and speech without parentheticals. Cast metadata carries the normalized cast text. */
+export type ScreenplayLine = { kind: Exclude<ScreenplayLineKind, 'dialogue' | 'metadata'> }
+  | { kind: 'metadata'; cast?: string } | { kind: 'dialogue'; speaker: string; speech: string }
 
 /**
  * Classify one extracted manuscript line by its literal form, without judging content.
@@ -118,7 +119,10 @@ export function classifyScreenplayLine(raw: string): ScreenplayLine {
   if (!line) return { kind: 'blank' }
   if (isManuscriptEpisodeHeading(line)) return { kind: 'episode_heading' }
   if (/^\d+\s*[-—－]\s*\d+(?:\s|[.、]|$)/u.test(line)) return { kind: 'scene_heading' }
-  if (MANUSCRIPT_METADATA_LINE.test(line)) return { kind: 'metadata' }
+  if (MANUSCRIPT_METADATA_LINE.test(line)) {
+    const cast = /^(?:出场)?人物\s*[:：]\s*(.*)$/u.exec(line)?.[1]
+    return cast === undefined ? { kind: 'metadata' } : { kind: 'metadata', cast }
+  }
   if (/^[▲△]/u.test(line)) return { kind: 'action' }
   if (MANUSCRIPT_HOOK_MARKER.test(line)) return { kind: 'hook' }
   if (/^【[^】]*】/u.test(line)) return { kind: 'marker' }

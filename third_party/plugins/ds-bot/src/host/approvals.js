@@ -38,13 +38,14 @@ export function install(rt) {
     // A group's money card would be answered from the group chat, where others are; it stays on DSH's card.
     if (money && owner !== undefined) return next()
     const id = randomUUID()
+    const reason = String(request.reason ?? '')
     const entry = {
       id,
       sessionId,
       botId,
       ...(owner ? { roomId: owner.roomId } : {}),
       tool: String(request.toolName ?? ''),
-      reason: String(request.reason ?? '').slice(0, 500),
+      reason: money ? reason : reason.slice(0, 500),
       detail: rt.callDetail?.(sessionId, request.callId, request.toolName) ?? {},
       ...(money ? { money: true } : {}),
       at: Date.now(),

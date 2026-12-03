@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/muse-video-confirmed-quotes/guide.md
+/:
+  en: 46906a4702371969
+  zh: 69a1e40190baf7e1
+/update-the-gateway-before-hosts-that-send-confirmed-video-quotes:
+  en: a842cb00a17cc698
+  zh: cdec7992c8e0e874
+/update-the-gateway-before-hosts-that-send-confirmed-video-quotes/change:
+  en: beb467f38164fb57
+  zh: 4265a6dc5312e842
+/update-the-gateway-before-hosts-that-send-confirmed-video-quotes/migration:
+  en: afb1aed7289df7ec
+  zh: d6870e7d8b1091a0

@@ -45,6 +45,11 @@ it('measures every episode of a merged file in Chinese characters only, with dia
   expect(result.basis).toContain('heading_chars（「第N集」标题）、scene_chars（场次行）')
 })
 
+it('counts Markdown-formatted cast rows in the cast total', () => {
+  const result = checkEpisodes([{ path: 'one.md', sha256: 'b'.repeat(64), text: '第1集\n__人物：甲、乙__' }], [], {}, limits)
+  expect(result.episodes[0]).toMatchObject({ cast_chars: 4, other_chars: 0 })
+})
+
 it('measures a file without episode headings as one unit and marks no target when none is given', () => {
   const result = checkEpisodes([{ path: 'one.md', sha256: 'b'.repeat(64), text: '▲门开了。\n甲：你来了。' }], [], {}, limits)
   expect(result.episodes).toHaveLength(1)

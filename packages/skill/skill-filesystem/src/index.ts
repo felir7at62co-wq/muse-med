@@ -350,7 +350,7 @@ export class FileSystemSkillProvider implements SkillProvider {
 type SkillWatchEvent = 'add' | 'addDir' | 'change' | 'unlink' | 'unlinkDir'
 
 type RootWatchMode =
-  | { kind: 'root'; anchor: string }
+  | { kind: 'root'; anchor: string; dev: number; ino: number }
   | { kind: 'ancestor'; anchor: string; nextPath: string }
 
 interface RootWatchState {
@@ -597,10 +597,18 @@ class SkillWatchManager {
     watcher.on('error', (error) => {
       if (!closed) this.handleWatcherError(state, error)
     })
+    // Recursive FSEvents can miss the removal or replacement of the watched root.
+    const rootChanged = (current: Stats): void => {
+      if (!closed && (current.nlink === 0 || current.dev !== mode.dev || current.ino !== mode.ino)) {
+        this.handleWatchEvent(state, mode, 'unlinkDir', mode.anchor)
+      }
+    }
+    watchFile(state.root.path, { persistent: false, interval: this.config.pollIntervalMs }, rootChanged)
     return {
       mode,
       close() {
         closed = true
+        unwatchFile(state.root.path, rootChanged)
         for (const timer of pending.values()) clearTimeout(timer)
         pending.clear()
         watcher.close()
@@ -802,10 +810,11 @@ async function resolveRootWatchMode(root: string, followSymlinks: boolean): Prom
           && !followSymlinks
           && (await lstat(candidate)).isSymbolicLink()
         const anchor = preserveRootLink ? resolve(candidate) : await canonicalizeWatchPath(candidate)
-        if (candidate === root) return { kind: 'root', anchor }
+        const rootMode = { kind: 'root' as const, anchor, dev: info.dev, ino: info.ino }
+        if (candidate === root) return rootMode
         const firstSegment = relative(candidate, root).split(sep)[0]
         /* v8 ignore next -- candidate is a strict ancestor of root. */
-        if (firstSegment === undefined || firstSegment.length === 0) return { kind: 'root', anchor }
+        if (firstSegment === undefined || firstSegment.length === 0) return rootMode
         return { kind: 'ancestor', anchor, nextPath: join(anchor, firstSegment) }
       }
     } catch (error) {
@@ -845,9 +854,9 @@ async function observeRecursiveTarget(anchor: string, target: string, followSyml
 }
 
 function sameWatchMode(left: RootWatchMode, right: RootWatchMode): boolean {
-  return left.kind === right.kind
-    && left.anchor === right.anchor
-    && (left.kind === 'root' || (right.kind === 'ancestor' && left.nextPath === right.nextPath))
+  return left.anchor === right.anchor && (left.kind === 'root'
+    ? right.kind === 'root' && left.dev === right.dev && left.ino === right.ino
+    : right.kind === 'ancestor' && left.nextPath === right.nextPath)
 }
 
 function isRelevantWatchEvent(

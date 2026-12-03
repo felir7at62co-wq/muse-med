@@ -31,6 +31,7 @@ const MOBILE_ZH: Record<string, string> = {
   'Tools': '工具调用',
   'Steps': '步数', 'Context used': '上下文占用',
   'Retry': '重试',
+  'Your Muse quota is too low. Ask your group lead or an admin.': '你的 Muse 额度不足，请找组长或管理员加额度。',
   'Poke': '戳一戳',
   'Pet': '摸一摸',
   'Add photos': '添加照片', 'Not sent. Tap to retry': '未发出，点按重试', 'Latest messages': '最新消息', 'Forget {name}?': '忘记 {name}？', 'Clear diagnostics?': '清空诊断记录？',

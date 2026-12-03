@@ -71,6 +71,15 @@ test('openChat switches Bots in place from a container-level caller without popT
   assert.deepEqual(container.getState().routes[0].params, { kind: 'bot', id: 'b-coder' })
 })
 
+test('opening an inbox reply over an existing chat returns to the same inbox', () => {
+  const container = createContainer({ kind: 'bot', id: 'b-chief' })
+  container.dispatch(CommonActions.navigate('Needs'))
+  openChat(container, { kind: 'bot', id: 'b-writer' })
+  assert.deepEqual(container.getState().routes.map(route => route.name), ['Chat', 'Needs', 'Chat'])
+  container.dispatch(CommonActions.goBack())
+  assert.equal(container.getState().routes.at(-1)?.name, 'Needs')
+})
+
 test('openChat pops pushed details screens and nested Settings sheets back to the target chat', () => {
   const container = createContainer({ kind: 'bot', id: 'b-chief' })
   container.dispatch(CommonActions.navigate('BotDetails', { botId: 'b-chief' }))

@@ -7,11 +7,23 @@ import { test } from 'node:test'
 import { isComputerHandoff } from '../../../ds-bot/src/client/mark-states.js'
 import type { Bot, TeamState } from '../connection.ts'
 import { runningActivityOf, workPhrase } from '../ui/phrases.ts'
-import { botMarkState, botPreviewKind, botRunning, hasUnreadBotReply, isTopBlockInView, mergeTeamState, ownWorkOf, shouldCelebrateSettle, workMarkState } from './mark-state.ts'
+import {
+  botMarkState, botPreviewKind, botRunning, currentPartFailure, hasUnreadBotReply, isTopBlockInView, mergeTeamState,
+  ownWorkOf, shouldCelebrateSettle, workMarkState,
+} from './mark-state.ts'
 
 const reviewer = { id: 'reviewer', name: 'Reviewer', sessionId: 'reviewer-p2' } as Bot
 const team = (extra: Record<string, unknown>) => ({ bots: [reviewer], ...extra }) as unknown as TeamState
 const approval = (extra: Record<string, unknown>) => ({ id: 'a1', sessionId: 'reviewer-p2', botId: 'reviewer', tool: 'run_command', reason: 'rm', ...extra })
+
+test('a quota refusal belongs to its own foreground Session until a later turn starts', () => {
+  const refusal = { turn: 4, code: 'MUSE_QUOTA_EXHAUSTED', message: '额度不足，请找组长李四加额度后再试' }
+  const bot = { ...reviewer, failures: { 'reviewer-p2': refusal, reviewer: refusal }, latestTurn: 4 }
+  assert.deepEqual(currentPartFailure(team({}), bot, 'reviewer-p2'), refusal)
+  assert.equal(currentPartFailure(team({}), bot, 'reviewer'), undefined)
+  const after = team({ botTails: { reviewer: { latestTurn: 5 } } })
+  assert.equal(currentPartFailure(after, bot, 'reviewer-p2'), undefined)
+})
 
 test('a running Bot shows what the computer says it does', () => {
   for (const word of ['thinking', 'searching', 'working', 'sending']) {

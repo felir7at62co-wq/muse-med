@@ -134,6 +134,47 @@ it('asks once on the money card for every batch, a free one included, and never 
   expect(f.gateway.client.submit.mock.calls.every(call => call[3])).toBe(true)
 })
 
+it.each([500, 0, null])('pins the video quote %s while the actual tool waits for approval', async (confirmedFen) => {
+  const f = await fixture({ saved })
+  const entered = Promise.withResolvers<undefined>(), approval = Promise.withResolvers<{ go: boolean }>()
+  let currentFen: number | null = confirmedFen
+  f.gateway.client.videoEstimate.mockImplementation(async items => ({ fen: currentFen, basis: 'fixture price',
+    items: items.map(() => ({ fen: currentFen, basis: 'fixture price' })) }))
+  f.spend.ask.mockImplementation(async () => { entered.resolve(undefined); return await approval.promise })
+  const accept = f.gateway.client.submit.getMockImplementation()
+  if (accept === undefined) throw new Error('fixture has no submit implementation')
+  f.gateway.client.submit.mockImplementation(async (...args) => {
+    const body = args[2]
+    const confirmed = 'expected_quote_fen' in body ? body.expected_quote_fen : undefined
+    if (confirmed !== undefined && confirmed !== currentFen) throw new MuseGenerationError('request-conflict', '价格变了，请看一眼新的报价再确认')
+    return await accept(...args)
+  })
+  const making = f.call('video_generate', { episodes: [shots('1', 1, 5)] })
+  try {
+    await entered.promise
+    expect(f.gateway.client.submit).not.toHaveBeenCalled()
+    currentFen = 700
+    approval.resolve({ go: true })
+    const result = await making
+    const view = await done(f, result.batch_id)
+    expect(view).toMatchObject({ state: 'stopped', stop: { reason: 'failed', text: '价格变了，请看一眼新的报价再确认' } })
+    expect({ state: view?.state, stop: view?.stop }).toMatchInlineSnapshot(`
+      {
+        "state": "stopped",
+        "stop": {
+          "episode": "1",
+          "reason": "failed",
+          "shot": "1",
+          "text": "价格变了，请看一眼新的报价再确认",
+        },
+      }
+    `)
+    expect(f.gateway.client.submit.mock.calls[0]![2]).toHaveProperty('expected_quote_fen', confirmedFen)
+    expect(f.gateway.submitted).toHaveLength(0)
+    expect(f.gateway.client.videoEstimate.mock.calls[0]![0][0]).not.toHaveProperty('expected_quote_fen')
+  } finally { approval.resolve({ go: false }); await making }
+})
+
 it('sends a shot\'s video project place with its job and keeps it in the batch record', async () => {
   const f = await fixture({ saved, decide: () => ({ state: 'done', cost: { fen: 500, state: 'exact' } }) })
   const clip = { project_id: 'pj_0123456789abcdef', episode_id: 'ep_0123456789abcdef',

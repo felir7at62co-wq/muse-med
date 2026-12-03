@@ -106,7 +106,6 @@ export interface EpisodeCheckResult {
 }
 
 const HAN = /\p{Script=Han}/gu
-const CAST_LINE = /^[\s>*#-]*(?:人物|出场人物)\s*(?:\*\*)?\s*[:：]/u
 
 function han(text: string): string {
   return (text.normalize('NFKC').match(HAN) ?? []).join('')
@@ -127,7 +126,7 @@ function partOf(raw: string): LinePart | undefined {
   if (line.kind === 'dialogue') return { kind: 'dialogue', text: han(line.speech), all }
   if (line.kind === 'action') return { kind: 'action', text: han(raw.replace(/^[\s>*#-]*[▲△]/u, '')), all }
   const kind = line.kind === 'episode_heading' ? 'heading' : line.kind === 'scene_heading' ? 'scene'
-    : line.kind === 'metadata' && CAST_LINE.test(raw) ? 'cast' : line.kind === 'marker' || line.kind === 'hook' ? 'marker' : 'other'
+    : line.kind === 'metadata' && line.cast !== undefined ? 'cast' : line.kind === 'marker' || line.kind === 'hook' ? 'marker' : 'other'
   return { kind, text: han(raw), all }
 }
 

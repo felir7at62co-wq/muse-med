@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chmod, link, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, link, lstat, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { MuseAsrError, parseMuseAsrMetadata, type MuseAsrMetadata, type MuseAsrJob, type MuseAsrPurpose, type MuseAsrSegment, type MuseAccountStatus } from '@deepseek-ai/dsh-muse-account'
 
@@ -403,6 +403,35 @@ function updatedReceipt(receipt: Receipt, job: MuseAsrJob): Receipt {
   return { ...prior, status: job.status, ...metadataFields(job) }
 }
 
+/**
+ * Read media paths from receipts that can still produce a raw result in this project.
+ * @param project - Absolute project folder containing the tool's receipt directory.
+ * @returns Original media paths for admitted or recoverable work with staged audio.
+ */
+export async function pendingTranscriptionSources(project: string): Promise<string[]> {
+  const jobs = join(project, 'transcript', 'jobs')
+  const files = await readdir(jobs, { withFileTypes: true }).catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return []
+    throw error
+  })
+  const sources = new Set<string>()
+  for (const file of files) {
+    if (!file.isFile() || !/^[\w.-]+-v\d+\.json$/.test(file.name)) continue
+    const receipt = await readReceipt(join(jobs, file.name))
+    if (receipt.status === 'silent' || (receipt.status === 'failed' && !canResumeUpload(receipt))) continue
+    const staged = receipt.parts?.map(part => part.mp3) ?? [receipt.mp3]
+    for (const path of staged) {
+      // The release checker resolves the project directory even when start used an alias for it.
+      const exists = await lstat(join(jobs, basename(path))).then(file => file.isFile(), (error: unknown) => {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false
+        throw error
+      })
+      if (exists) { sources.add(receipt.source); break }
+    }
+  }
+  return [...sources]
+}
+
 /** Audio seconds and part count recorded when the receipt was created; absent on older receipts. */
 function durationFields(receipt: Receipt): Pick<AudioRunResult, 'audio_seconds' | 'segment_count'> {
   return {
@@ -423,7 +452,7 @@ function assertJobService(job: MuseAsrJob, previous: MuseAsrMetadata): void {
   }
 }
 
-function canResumeUpload(job: MuseAsrJob): boolean {
+function canResumeUpload(job: MuseAsrMetadata): boolean {
   return job.recovery === undefined ? job.error_code === undefined : job.recovery.next_action === 'resume_upload'
 }
 

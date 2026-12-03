@@ -24,7 +24,7 @@ import { appendFile, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { whoAsked } from './company.js'
-import { otherWorkspaces, scanProgress } from './progress.js'
+import { otherWorkspaces, scanTranscriptionBacklog } from './progress.js'
 import { output } from './tools.js'
 
 export const RELEASE_TOOL = 'transcribe_release'
@@ -204,6 +204,33 @@ export function install(rt) {
   // The most episodes one drama may have with a raw result and no script once a submission goes ahead; unset, no limit.
   const backlogCap = () => (Number.isSafeInteger(prefs().backlogCap) && prefs().backlogCap > 0 ? prefs().backlogCap : undefined)
 
+  // The team store reads the pending values from state when it saves. Starts wait for that write or its rollback.
+  let savingPrefs
+  const settingsChanged = '转写设置刚有变更，请重新提交以按最新设置检查。'
+  const readOnlyRefusal = () => {
+    const reason = rt.readOnly()
+    return reason === undefined ? undefined : JSON.stringify({ state: 'refused', reason: `当前 Host 无法保存转写设置。${reason}` })
+  }
+  async function saveRequiredPrefs(next) {
+    const state = rt.state.prefs ??= {}
+    const previous = state.transcribeRelease
+    const settled = Promise.withResolvers()
+    savingPrefs = settled.promise
+    state.transcribeRelease = next
+    try {
+      await rt.save({ required: true })
+    } catch (error) {
+      if (prefs() === next) {
+        if (previous === undefined) delete state.transcribeRelease
+        else state.transcribeRelease = previous
+      }
+      throw Object.assign(new Error('转写设置保存失败，请确认团队状态文件可写后重试。'), { code: 'bot/release-settings-save-failed', cause: error })
+    } finally {
+      savingPrefs = undefined
+      settled.resolve()
+    }
+  }
+
   const storeKind = rt.config?.transcribeReleaseStore ?? 'file'
   if (!RELEASE_STORES.includes(storeKind)) throw new Error(`ds-bot: transcribeReleaseStore must be one of ${RELEASE_STORES.join(', ')}, not ${storeKind}`)
   const fileStore = fileReleaseStore(file(), (...args) => rt.warn?.(...args))
@@ -242,6 +269,7 @@ export function install(rt) {
     if (migrated || prefs().migrated === true) return
     const rows = await fileStore.list()
     for (const row of rows) await target.append(row)
+    while (savingPrefs !== undefined) await savingPrefs
     rt.state.prefs ??= {}
     rt.state.prefs.transcribeRelease = { ...prefs(), migrated: true }
     await rt.save()
@@ -312,6 +340,8 @@ export function install(rt) {
   async function releasers() {
     if (Array.isArray(prefs().releasers)) return prefs().releasers.filter(id => rt.botOf(id) !== undefined)
     const ids = [...new Set([...(rt.state.mainBotIds ?? []), ...await slipBots()])].filter(id => rt.botOf(id) !== undefined)
+    while (savingPrefs !== undefined) await savingPrefs
+    if (Array.isArray(prefs().releasers)) return prefs().releasers.filter(id => rt.botOf(id) !== undefined)
     rt.state.prefs ??= {}
     rt.state.prefs.transcribeRelease = { ...prefs(), releasers: ids }
     await rt.save()
@@ -341,30 +371,26 @@ export function install(rt) {
     }
   }
 
+  const holdReason = async current => `全队停批中：${current.by ?? '?'} 于 ${current.at} 定的${current.reason === undefined ? '' : `（${current.reason}）`}，已停 ${lasted(current.at)}；恢复要 ${await releaserText()} 用 ${RELEASE_TOOL} 把 gate 改回 open。`
+  const reservations = new Set()
+  let admitting = Promise.resolve()
+
   /**
    * Decide one `audio_transcribe start`.
-   * @param {{exec: object, project: string, inputs: string[]}} request The call, its drama folder and media files.
-   * @returns {Promise<{go: true, releases: Record<string, string>, notice?: string} | {go: false, reason: string}>} The
-   *   release each input goes ahead under (`owner` for the person's own turn) and, under `warn`, what went ahead without
-   *   one; or why the call is refused.
+   * @param {{exec: object, project: string, inputs: string[], pendingSources?: (folder: string) => Promise<string[]>}} request
+   *   The call, its drama folder and media files, and the tool's reader of saved pending receipts.
+   * @returns {Promise<{go: true, releases: Record<string, string>, notice?: string, releaseReservation?: () => void} | {go: false, reason: string}>}
+   *   A release decision. The tool releases any reservation after the start settles.
    */
-  // The drama's backlog now and if these episodes go ahead: episodes with a raw result and no script in any copy of the
-  // drama. Undefined when the folders cannot be read in full, so missing data never blocks a submission.
-  async function backlogOf(root, numbers) {
-    const result = await scanProgress(root, { episodes: true, others: otherWorkspaces(rt), now: now() })
-    if (result.state !== 'done' || result.note !== undefined || result.dramas_not_listed !== undefined) return undefined
-    const raw = new Set(), script = new Set()
-    for (const row of result.dramas) {
-      for (const episode of row.episodes ?? []) {
-        if (episode.raw) raw.add(episode.n)
-        if (episode.script) script.add(episode.n)
-      }
-    }
-    const before = [...raw].filter(number => !script.has(number))
-    return { before: before.length, after: new Set([...before, ...numbers.filter(number => !script.has(number))]).size }
+  function checkTranscription(request) {
+    const check = admitting.then(() => decideTranscription(request))
+    admitting = check.then(() => {}, () => {})
+    return check
   }
 
-  async function checkTranscription({ exec, project, inputs }) {
+  async function decideTranscription({ exec, project, inputs, pendingSources }) {
+    while (savingPrefs !== undefined) await savingPrefs
+    exec.signal?.throwIfAborted()
     if (mode() === 'off') return { go: true, releases: {} }
     if (whoAsked(rt, exec) === 'owner') return { go: true, releases: Object.fromEntries(inputs.map(input => [input, 'owner'])) }
     const botId = await callerOf(exec)
@@ -372,23 +398,36 @@ export function install(rt) {
     const root = await realOf(project)
     const drama = dramaOf(root)
     const name = drama.title || basename(root)
-    // The team hold and the drama's backlog limit come before the grants: under enforce they refuse even a released
-    // episode; under warn the call goes ahead and the Bot is told.
-    const held = []
-    const current = gate()
-    if (current.state === 'hold') {
-      held.push(`全队停批中：${current.by ?? '?'} 于 ${current.at} 定的${current.reason === undefined ? '' : `（${current.reason}）`}，已停 ${lasted(current.at)}；恢复要 ${await releaserText()} 用 ${RELEASE_TOOL} 把 gate 改回 open。`)
-    }
-    const cap = backlogCap()
-    if (cap !== undefined) {
-      const counted = await backlogOf(root, inputs.map(episodeOf).filter(number => number !== undefined))
-      if (counted !== undefined && counted.after > cap && counted.after > counted.before) {
-        held.push(`《${name}》积压（有 raw、没正文）现在 ${counted.before} 集，这次提交后会到 ${counted.after} 集，超过每部剧 ${cap} 集的上限；先把正文写上来，再提交新的 ASR。`)
+    const firstGate = gate()
+    if (firstGate.state === 'hold' && mode() === 'enforce') return { go: false, reason: await holdReason(firstGate) }
+
+    const rows = await records()
+    while (savingPrefs !== undefined) await savingPrefs
+    let backlogNotice
+    const episodeNumbers = sources => sources.map(episodeOf).filter(number => number !== undefined)
+    const episodes = episodeNumbers(inputs)
+    if (backlogCap() !== undefined && episodes.length !== 0) {
+      // Snapshot reservations before reading receipts. Each released reservation is then either in this snapshot
+      // or already represented by the tool's saved receipt.
+      const counted = await scanTranscriptionBacklog(root, episodes, otherWorkspaces(rt), {
+        pending: pendingSources === undefined ? undefined : async folder => episodeNumbers(await pendingSources(folder)),
+        reservations: [...reservations],
+      })
+      while (savingPrefs !== undefined) await savingPrefs
+      const cap = backlogCap()
+      if (cap !== undefined && counted !== undefined && counted.after > cap && counted.after > counted.before) {
+        backlogNotice = `《${name}》积压（有 raw、没正文，含在途转写）现在 ${counted.before} 集，这次提交后会到 ${counted.after} 集，超过每部剧 ${cap} 集的上限；先把正文写上来，再提交新的 ASR。`
+        if (mode() === 'enforce') return { go: false, reason: backlogNotice }
       }
     }
-    if (held.length > 0 && mode() === 'enforce') return { go: false, reason: held.join('') }
-    const heldNotice = held.length === 0 ? '' : `${held.join('')}现在是提醒档：这次照常提交了。`
-    const rows = await records()
+
+    // A releaser can hold the team while the pending start reads release records and receipts.
+    const checkedMode = mode(), checkedCap = backlogCap()
+    const current = gate()
+    const pauseNotice = current.state === 'hold' ? await holdReason(current) : undefined
+    if (pauseNotice !== undefined && mode() === 'enforce') return { go: false, reason: pauseNotice }
+    const heldNotice = pauseNotice === undefined && backlogNotice === undefined ? ''
+      : `${pauseNotice ?? ''}${backlogNotice ?? ''}现在是提醒档：这次照常提交了。`
     const at = now()
     const { live, revoked, waiting } = standing(rows, at)
     const mine = row => row.scope === 'transcribe' && typeof row.project === 'string' && (row.project === root || sameDrama(dramaOf(row.project), drama))
@@ -399,7 +438,18 @@ export function install(rt) {
       if (grant === undefined) missing.push({ input, number })
       else releases[input] = grant.id
     }
-    if (missing.length === 0) return { go: true, releases, ...(heldNotice === '' ? {} : { notice: heldNotice }) }
+    const allow = (notice) => {
+      exec.signal?.throwIfAborted()
+      if (savingPrefs !== undefined || mode() !== checkedMode || backlogCap() !== checkedCap || gate().state !== current.state) {
+        return { go: false, reason: settingsChanged }
+      }
+      const answer = { go: true, releases, ...(notice === '' ? {} : { notice }) }
+      if (backlogCap() === undefined || pendingSources === undefined || episodes.length === 0) return answer
+      const reservation = { folder: root, episodes }
+      reservations.add(reservation)
+      return { ...answer, releaseReservation: () => { reservations.delete(reservation) } }
+    }
+    if (missing.length === 0) return allow(heldNotice)
     const numbers = missing.map(item => item.number).filter(number => number !== undefined)
     const unnamed = missing.filter(item => item.number === undefined).map(item => basename(item.input))
     const which = [numbers.length > 0 && `第 ${episodeText(numbers)} 集`, unnamed.length > 0 && `${unnamed.join('、')}（文件名里没有集号）`].filter(Boolean).join('和')
@@ -417,7 +467,7 @@ export function install(rt) {
     if (mode() === 'warn') {
       await append({ id: `u-${randomUUID().slice(0, 8)}`, at: beijing(at), action: 'unreleased', scope: 'transcribe', project: root, name,
         episodes: episodeText(numbers), by: { kind: 'bot', botId, name: botName(botId) }, session: exec.agent?.id, note: reason })
-      return { go: true, releases, notice: `${heldNotice}${reason}现在是提醒档：这次照常提交了，已记为未放行；改成拦截档后，这样的提交会被拒绝。` }
+      return allow(`${heldNotice}${reason}现在是提醒档：这次照常提交了，已记为未放行；改成拦截档后，这样的提交会被拒绝。`)
     }
     return { go: false, reason }
   }
@@ -562,6 +612,7 @@ export function install(rt) {
         const change = args.mode !== undefined || args.releasers !== undefined || args.backlog_cap !== undefined
         if (change) {
           if (whoAsked(rt, exec) !== 'owner') return JSON.stringify({ state: 'refused', reason: '只有主理人在 Muse 里亲手打字时能改放行设置。' })
+          while (savingPrefs !== undefined) await savingPrefs
           const next = { ...prefs() }
           if (args.mode !== undefined) next.mode = args.mode
           if (args.backlog_cap !== undefined) {
@@ -575,9 +626,9 @@ export function install(rt) {
             if (unknown.length > 0) return JSON.stringify({ state: 'refused', reason: `没有叫 ${unknown.join('、')} 的 Bot。` })
             next.releasers = args.releasers.map(name => bots.find(bot => bot.name === name || bot.id === name).id)
           }
-          rt.state.prefs ??= {}
-          rt.state.prefs.transcribeRelease = next
-          await rt.save()
+          const refused = readOnlyRefusal()
+          if (refused !== undefined) return refused
+          await saveRequiredPrefs(next)
         }
         return JSON.stringify({ state: 'done', mode: mode(), releasers: (await releasers()).map(botName), person_always: true,
           backlog_cap: backlogCap() ?? 'none', gate: gateShown() })
@@ -621,12 +672,13 @@ export function install(rt) {
         if (!['open', 'hold'].includes(args.gate)) return JSON.stringify({ state: 'refused', reason: 'gate 只能是 open 或 hold。' })
         const reason = typeof args.note === 'string' && args.note.trim() ? args.note.trim().slice(0, 400) : undefined
         if (args.gate === 'hold' && reason === undefined) return JSON.stringify({ state: 'refused', reason: '停批要在 note 里写理由，例如「积压 26，超过 20」。' })
+        while (savingPrefs !== undefined) await savingPrefs
         const previous = gate().state
         if (previous === args.gate) return JSON.stringify({ state: 'already', gate: gateShown() })
         const entry = { state: args.gate, at: beijing(at), by: actor.name, ...(reason === undefined ? {} : { reason }) }
-        rt.state.prefs ??= {}
-        rt.state.prefs.transcribeRelease = { ...prefs(), gate: entry, gateLog: [...(prefs().gateLog ?? []), entry].slice(-GATE_LOG_MAX) }
-        await rt.save()
+        const refused = readOnlyRefusal()
+        if (refused !== undefined) return refused
+        await saveRequiredPrefs({ ...prefs(), gate: entry, gateLog: [...(prefs().gateLog ?? []), entry].slice(-GATE_LOG_MAX) })
         return JSON.stringify({ state: 'done', previous, gate: gateShown() })
       }
       const by = { kind: actor.kind, name: actor.name, ...(actor.botId === undefined ? {} : { botId: actor.botId }), ...(actor.via === undefined ? {} : { via: actor.via }) }

@@ -4,7 +4,7 @@
  * may see; this file adds names, the per-service split, the days a person's money lasts and which moves the viewer may make.
  * Amounts are fen.
  */
-import {spentQuery,spentByAccount,whoFor} from './spent.mjs';
+import {spentByRow,whoFor} from './spent.mjs';
 import {SPEND_RANGES,spanOf} from './views.mjs';
 
 const DAY=86_400_000;
@@ -41,13 +41,14 @@ export const taken=async(read,path)=>{const result=await read(path);if(result.st
 
 /**
  * The tree of the wallets the viewer may see. A parent the viewer cannot see is left out and its children move up.
- * @param {Array<object>} items Answer of `/wallets`: `{id, kind, received_fen, given_fen, spent_fen, held_fen, left_fen, name?, group?, dept?}`.
+ * @param {Array<object>} items Wallets from `/wallets`. Person entries carry organization group and department IDs.
  * @param {{deptName:(id:string)=>string,nameOf:(account:string)=>string}} names Department and person names.
  * @returns {Array<object>} Rows in display order: `{id, kind, label, account?, depth, wallet, group?, dept?}`.
  */
 export function buildTree(items,{deptName,nameOf}){
- const byId=new Map(items.map(item=>[item.id,item]));
- const people=items.filter(item=>item.id.startsWith('p:'));
+ const qualified=(prefix,id)=>id?prefix+id:null;
+ const people=items.filter(item=>item.id.startsWith('p:')).map(item=>({...item,group:qualified('g:',item.group),dept:qualified('d:',item.dept)}));
+ const byId=new Map([...items,...people].map(item=>[item.id,item]));
  const person=id=>byId.get('p:'+id);
  const label=item=>{
   if(item.id==='company')return '公司';
@@ -63,31 +64,29 @@ export function buildTree(items,{deptName,nameOf}){
  const base=company?1:0;
  if(company)out.push(row(company,0));
  const groupsOf=dept=>items.filter(item=>item.id.startsWith('g:')&&(person(item.id.slice(2))?.dept??null)===dept);
- const peopleOf=(group,dept)=>people.filter(item=>(item.group??null)===group&&(group!==null||(item.dept??null)===dept));
+ const peopleOf=(group,dept)=>people.filter(item=>(byId.has(item.group)?item.group:null)===group&&(group!==null||item.dept===dept));
+ const addPerson=(member,depth)=>out.push(row(member,depth,{account:member.id.slice(2),group:member.group,dept:member.dept}));
  const addGroup=(item,depth,dept)=>{
   const lead=item.id.slice(2);
   out.push(row(item,depth,{lead,dept}));
   for(const member of peopleOf(item.id,dept).sort((a,b)=>(b.id==='p:'+lead)-(a.id==='p:'+lead)||label(a).localeCompare(label(b),'zh-CN')))
-   out.push(row(member,depth+1,{account:member.id.slice(2),group:item.id,dept}));
+   addPerson(member,depth+1);
  };
- const depts=new Set([...items.filter(item=>item.id.startsWith('d:')).map(item=>item.id),...items.filter(item=>item.dept).map(item=>item.dept)]);
+ const depts=new Set([...items.filter(item=>item.id.startsWith('d:')).map(item=>item.id),...people.map(item=>item.dept).filter(Boolean)]);
  const known=[...depts].map(id=>byId.get(id)??{id,placeholder:true}).sort(byLabelOf(label));
  for(const dept of known){
   const visible=!dept.placeholder;
   // A department wallet nobody belongs to any more and with nothing left only recorded money passing through (the opening
   // grants of 12-01 went through the city before the 部门 rule): it stays in the ledger and out of the tree.
-  if(visible&&!dept.left_fen&&!groupsOf(dept.id).length&&!peopleOf(null,dept.id).length)continue;
+  if(visible&&!dept.left_fen&&!groupsOf(dept.id).length&&!people.some(person=>person.dept===dept.id))continue;
   if(visible)out.push(row(dept,base,{dept:dept.id}));
   const depth=base+(visible?1:0);
   for(const group of groupsOf(dept.id).sort(byLabelOf(label)))addGroup(group,depth,dept.id);
-  for(const member of peopleOf(null,dept.id).sort(byLabelOf(label)))out.push(row(member,depth,{account:member.id.slice(2),group:null,dept:dept.id}));
+  for(const member of peopleOf(null,dept.id).sort(byLabelOf(label)))addPerson(member,depth);
  }
  // Groups and people with no department known.
  for(const group of groupsOf(null).sort(byLabelOf(label)))addGroup(group,base,null);
- for(const member of peopleOf(null,null).sort(byLabelOf(label)))out.push(row(member,base,{account:member.id.slice(2),group:null,dept:null}));
- // A person whose group or department wallet the viewer cannot see (a member sees only their own wallet) still shows, at the top level.
- const shown=new Set(out.map(item=>item.id));
- for(const member of people.filter(item=>!shown.has(item.id)).sort(byLabelOf(label)))out.push(row(member,base,{account:member.id.slice(2),group:member.group??null,dept:member.dept??null}));
+ for(const member of peopleOf(null,null).sort(byLabelOf(label)))addPerson(member,base);
  return out;
 }
 const byLabelOf=label=>(a,b)=>label(a).localeCompare(label(b),'zh-CN');
@@ -143,17 +142,12 @@ export async function creditData({read,params,names,viewer,now}){
   quiet('/api/muse/credit/summary?by=account&who=all&from='+(now-7*DAY)+'&to='+to),
   ...pools.map(item=>quiet('/api/muse/credit/summary?by=kind&who='+encodeURIComponent(whoFor(item))+'&from='+span.from+'&to='+span.to)),
  ]);
- const splits=new Map(pools.map((item,at)=>[item.id,(pooled[at]?.rows??[]).filter(entry=>entry.fen>0).map(entry=>({kind:entry.key,fen:entry.fen}))]));
+ const splits=new Map(pools.map((item,at)=>[item.id,(pooled[at]?.rows??[]).filter(entry=>entry.fen!==0).map(entry=>({kind:entry.key,fen:entry.fen}))]));
  // Every row's 已花 is this window's settled money from the one query the 用量 page's 合计 uses: same window, same
- // identity range, same rounding. A person's comes from the account map (which also carries corrections); a pool's
- // from `spentQuery`, because a pool wallet records no spent of its own and reading it would print ¥0 for the company
- // while its members spent money.
- const byAccount=await spentByAccount(read,span).catch(()=>null);
- const spendOfRow=new Map();
- await Promise.all(rows.filter(item=>item.kind!=='person').map(async item=>{
-  const spent=await spentQuery(read,{who:whoFor(item),from:span.from,to:span.to}).catch(()=>null);
-  if(spent)spendOfRow.set(item.id,spent);
- }));
+ // identity range, same rounding. All rows use the visible people's settled amounts; pool wallets record no spent.
+ let spendOfRow,failure=null;
+ try{spendOfRow=await spentByRow(read,span,rows);}
+ catch(error){if(!error.reason&&error.status!==502)throw error;failure=error.reason?error.message:'花费暂时查不到，请稍后再试';}
  const weekly=new Map((week?.rows??[]).map(entry=>[entry.key,entry.fen]));
  for(const item of rows)if(item.kind==='person'){
   const fen=weekly.get(item.account)??0;
@@ -166,9 +160,9 @@ export async function creditData({read,params,names,viewer,now}){
  const row=rows.find(item=>item.id===focusId)??null;
  let focus=null;
  if(who||wallet)focus=await focusData({read,who,wallet,row,deptName,now,span,to,names,viewer});
- for(const item of rows)item.spentFen=item.kind==='person'?(byAccount?.get(item.account)??0):spendOfRow.get(item.id)?.actual??0;
- const total=rows.find(item=>item.id==='company')?.spentFen??rows.reduce((sum,item)=>sum+item.spentFen,0);
- return {mode:wallets.mode??null,rows,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total};
+ for(const item of rows)item.spentFen=spendOfRow?.get(item.id)??null;
+ const total=spendOfRow?.get('company')??null;
+ return {mode:wallets.mode??null,rows,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total,...failure?{error:failure}:{}};
 }
 
 async function focusData({read,who,wallet,row,deptName,now,span,to,names}){

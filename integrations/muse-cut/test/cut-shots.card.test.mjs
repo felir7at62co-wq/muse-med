@@ -49,3 +49,16 @@ test('a shot whose clip is made again takes the new clip in place, and a clip co
   assert.ok(next.assets.some(asset => asset.src === '/c/b.mp4'))
   assert.equal(refilledDoc(next, again), undefined, 'once every shot plays its clip nothing changes')
 })
+
+test('a cut uses the original video ranges after deleting or reversing shots', () => {
+  const ranges = (order) => {
+    const packages = order.map((number, index) => ({
+      package: index + 1, name: `镜头 ${number}`, shots: [shot(`sh${number}`, 2000)],
+      status: 'ready', video: '/c/original.mp4', ms: 6000, part: { fromMs: (number - 1) * 2000, ms: 2000 },
+    }))
+    const state = activeEditorState(docOf({ ...episode, packages, shots: packages.flatMap(item => item.shots), cues: [] }))
+    return cutOf(1, state, []).segments.map(item => [item.id, item.srcInMs, item.srcOutMs])
+  }
+  assert.deepEqual(ranges([1, 3]), [['seg:sh1', 0, 2000], ['seg:sh3', 4000, 6000]])
+  assert.deepEqual(ranges([3, 2, 1]), [['seg:sh3', 4000, 6000], ['seg:sh2', 2000, 4000], ['seg:sh1', 0, 2000]])
+})

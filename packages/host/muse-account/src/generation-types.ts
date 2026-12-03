@@ -135,6 +135,8 @@ export interface MuseVideoRequest extends MuseGenerationCommon {
   readonly resolution?: string
   readonly audio?: boolean
   readonly based_on?: MuseGenerationRef
+  /** Confirmed quote for submission, including an unpriced `null`; ignored when quoting or recovering an accepted request. */
+  readonly expected_quote_fen?: number | null
 }
 
 /** Video upscale of one stored source. */

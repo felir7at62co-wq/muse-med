@@ -25,8 +25,29 @@ export const AMOUNT_NAMES=Object.freeze({quote:'报价',held:'冻结中',unprice
  * @returns {Promise<Map<string,number>>} Account → whole fen.
  */
 export async function spentByAccount(read,{from,to}){
+ const amounts=await accountMicros(read,{from,to});
+ return new Map([...amounts].map(([account,micros])=>[account,fenOfMicros(micros)]));
+}
+
+async function accountMicros(read,{from,to}){
  const answer=await taken(read,'/api/muse/credit/summary?by=account&who=all&from='+from+'&to='+to);
- return new Map((answer.rows??[]).map(row=>[row.key,roundFen(row.fen)]));
+ return new Map((answer.rows??[]).map(row=>[row.key,Math.round(row.fen*MICROS_PER_FEN)]));
+}
+
+/**
+ * Settled money for each visible wallet row, aggregating micro-yuan before rounding each row once.
+ * @param {(path:string)=>Promise<{status:number,body:any}>} read Gateway read as the viewer.
+ * @param {{from:number,to:number}} span Window.
+ * @param {Array<{id:string,kind:string,account?:string,dept?:string,group?:string}>} rows Visible wallet tree.
+ * @returns {Promise<Map<string,number>>} Wallet row ID to whole fen, including the visible people's total under `company`.
+ */
+export async function spentByRow(read,span,rows){
+ const accounts=await accountMicros(read,span),totals=new Map();
+ for(const person of rows.filter(row=>row.kind==='person')){
+  const amount=accounts.get(person.account)??0;
+  for(const id of [person.id,'company',person.dept,person.group].filter(Boolean))totals.set(id,(totals.get(id)??0)+amount);
+ }
+ return new Map([...rows.map(row=>[row.id,fenOfMicros(totals.get(row.id)??0)]),['company',fenOfMicros(totals.get('company')??0)]]);
 }
 
 /** Ledger charge kinds that are a paid generation; the rest is chat, speech and search. */
@@ -52,20 +73,16 @@ export const whoFor=row=>row.kind==='company'?'all':row.kind==='dept'?'dept:'+ro
  * Query one identity range's money for one window. Callers pass the answer straight to their page; nothing is recomputed.
  * @param {(path:string)=>Promise<{status:number,body:any}>} read Gateway read as the viewer.
  * @param {{who:string,from:number,to:number}} input Identity range and window.
- * @returns {Promise<{byKind:Array<{key:string,calls:number,fen:number,held:number,estimated:number,unpriced:boolean}>,actual:number,held:number,quote:number,generation:number,chat:number,other:number,total:number}>}
+ * @returns {Promise<{byKind:Array<{key:string,calls:number,fen:number,held_fen:number,estimated:number,priced:number,unpriced:number,units?:number}>,actual:number,held:number,quote:number,generation:number,chat:number,other:number,total:number}>}
  *  Settled money by kind and the four amounts; `actual` equals `total`.
  */
 export async function spentQuery(read,{who,from,to}){
  const query=encodeURIComponent(who);
  const answer=await taken(read,'/api/muse/credit/summary?by=kind&who='+query+'&from='+from+'&to='+to);
- // `/summary` carries no price basis, so 未定价 on a kind's row reads as "calls recorded and no money moved either way".
- // The per-charge list states 未定价 where the basis is known.
- const byKind=(answer.rows??[]).map(row=>{
-  const fen=roundFen(row.fen),held_fen=roundFen(row.held_fen);
-  return {key:row.key,calls:row.calls,fen,held_fen,estimated:row.estimated,unpriced:row.calls>0&&fen+held_fen===0};
- });
- const held=byKind.reduce((sum,row)=>sum+row.held_fen,0),total=byKind.reduce((sum,row)=>sum+row.fen,0);
- const sumOf=keys=>byKind.filter(row=>keys.has(row.key)).reduce((sum,row)=>sum+row.fen,0);
+ const rows=answer.rows??[],byKind=rows.map(row=>({...row,fen:roundFen(row.fen),held_fen:roundFen(row.held_fen)}));
+ const sum=(items,field)=>fenOfMicros(items.reduce((amount,row)=>amount+Math.round(row[field]*MICROS_PER_FEN),0));
+ const held=sum(rows,'held_fen'),total=sum(rows,'fen');
+ const sumOf=keys=>sum(rows.filter(row=>keys.has(row.key)),'fen');
  return {byKind,actual:total,held,quote:held,generation:sumOf(GENERATION),chat:sumOf(CHAT),other:sumOf(OTHER_PAID),total};
 }
 

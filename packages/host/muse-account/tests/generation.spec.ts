@@ -33,6 +33,16 @@ async function fixture(reply: (url: string, init: RequestInit) => Response | Pro
 const key = brandString<MuseGenerationRequestId>('batch-1')
 const ref = (value: string) => brandString<MuseGenerationRef>(value)
 
+it.each([500, null])('omits the confirmed video quote %s from quote requests and preserves it on submit', async (fen) => {
+  const { client, seen } = await fixture(url => url.endsWith('/quote') ? Response.json({ fen: 700, basis: 'changed' })
+    : Response.json({ job_id: 'job-1', request_id: 'batch-1', state: 'queued' }))
+  const body = { prompt: '视频镜头', model: 'seedance-2.0', expected_quote_fen: fen }
+  await client.quote('video', body)
+  await client.submit('video', key, body, true)
+  expect(JSON.parse(seen[0]!.init.body as string)).not.toHaveProperty('expected_quote_fen')
+  expect(JSON.parse(seen[1]!.init.body as string)).toHaveProperty('expected_quote_fen', fen)
+})
+
 it('submits with the login cookie, the request key and the card flag, and returns the receipt only', async () => {
   const { client, seen } = await fixture(() => Response.json({ job_id: 'job-1', request_id: 'batch-1', state: 'queued', supplier_task: 'x' }))
   const receipt = await client.submit('image', key, { prompt: '白底道具图', ratio: '3:4' }, true)

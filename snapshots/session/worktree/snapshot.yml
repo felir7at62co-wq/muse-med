@@ -9,6 +9,12 @@ header:
   pin: true
   systemPromptSource: text-turn
 platform: posix
+# Git commands use the scenario's repository configuration.
+environment:
+  GIT_CONFIG_COUNT: '0'
+  GIT_CONFIG_PARAMETERS: ''
+  GIT_CONFIG_GLOBAL: /dev/null
+  GIT_CONFIG_SYSTEM: /dev/null
 workspace:
   setup: git-worktree
   final: true

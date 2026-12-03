@@ -76,7 +76,7 @@ function panel({base,csrf,focus,row,newId,quick,values}){
  */
 export function creditBody({base,csrf,data,notice=null,done=null,newId,values=null}){
  const [state,label]=MODE[data.mode]??['off','—'];
- const href=row=>base+'/quota?'+(row.account?'who='+encodeURIComponent(row.account):'wallet='+encodeURIComponent(row.id));
+ const href=row=>base+'/quota?'+new URLSearchParams({range:data.range??'month',...row.kind==='company'?{}:row.account?{who:row.account}:{wallet:row.id}});
  // 已花 is the window's settled money from `spent.mjs`, the same figure the 用量 page prints as 合计 for the same row
  // and range. `剩` and `收到` stay wallet balances, which no range changes.
  const spentOf=row=>row.spentFen;
@@ -85,7 +85,7 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
   const sub=row.kind==='person'?'':splitText(data.splits.get(row.id)??[]);
   const days=row.kind==='person'?(row.daysLeft===null?'—':row.daysLeft>=365?'一年以上':row.daysLeft+' 天'):'';
   const spent=spentOf(row);
-  const line=`<div class="row crow ${row.kind}${focused?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(row.kind==='company'?base+'/quota?'+(data.range&&data.range!=='month'?'range='+data.range:''):href(row))}"${focused?' aria-current="true"':''}><b>${escape(row.label)}</b>${sub?`<span>${escape(sub)}</span>`:''}</a>
+  const line=`<div class="row crow ${row.kind}${focused?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(href(row))}"${focused?' aria-current="true"':''}><b>${escape(row.label)}</b>${sub?`<span>${escape(sub)}</span>`:''}</a>
 <span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${fen(row.wallet.left)}</span><span class="num${spent?'':' off'}">${fen(spent)}</span><span class="num${row.wallet.held?'':' off'}">${fen(row.wallet.held)}</span>
 <span class="num${row.wallet.received?'':' off'}">${fen(row.kind==='company'?null:row.wallet.received)}</span><span class="num${row.wallet.given?'':' off'}">${fen(row.wallet.given)}</span><span class="num off" title="照最近 7 天的花法还能撑几天">${escape(days)}</span></div>`;
   return line+(focused?panel({base,csrf,focus:data.focus,row,newId:newId(),quick:data.quick,values}):'');
@@ -94,7 +94,7 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
  const message=notice?`<p class="notice" role="alert">${escape(notice)}</p>`:done?`<p class="notice" role="status">${escape(DONE[done.op]??'已办')}${done.yuan?' '+escape(yuan(Number(done.yuan))):''}</p>`:'';
  // The same range switch the 用量 page offers: both pages' 已花 / 合计 cover the window it names.
  const rangeSeg=data.span?seg(data.ranges.map(item=>({label:item.label,on:item.id===data.range,
-  href:base+'/quota?range='+item.id+[...data.focus?.account?['who='+encodeURIComponent(data.focus.account)]:data.focus?.id?.startsWith('d:')||data.focus?.id?.startsWith('g:')?['wallet='+encodeURIComponent(data.focus.id)]:[]].map((part,at)=>at?'&'+part:part).join('')})),'时间'):'';
+  href:base+'/quota?'+new URLSearchParams({range:item.id,...data.focus?.who?{who:data.focus.who}:data.focus?.id?.startsWith('d:')||data.focus?.id?.startsWith('g:')?{wallet:data.focus.id}:{}})})),'时间'):'';
  return `<div class="head"><h1>额度</h1>${data.mode?pill(state,label):''}<span class="sp"></span>${rangeSeg}</div>
 ${MODE_TEXT[data.mode]?`<p class="note cmode">${escape(MODE_TEXT[data.mode])}</p>`:''}
 ${message}

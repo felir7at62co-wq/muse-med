@@ -512,16 +512,17 @@ export class MuseAccountService extends TypertRemoteService {
    * The newest transfers into or out of one wallet the signed-in person may read. Host only.
    * @param wallet - Wallet id; omission reads the person's own.
    * @param signal - Caller cancellation.
+   * @param expectedLogin - Original login identifier when recovering a transfer receipt.
    * @returns Up to 50 transfers, newest first.
    */
-  async creditTransfers(wallet: string | undefined, signal?: AbortSignal): Promise<MuseCreditTransfers> {
-    return await this.ledger().transfers(wallet, signal)
+  async creditTransfers(wallet: string | undefined, signal?: AbortSignal, expectedLogin?: string): Promise<MuseCreditTransfers> {
+    return await this.ledger().transfers(wallet, signal, expectedLogin)
   }
 
   /**
    * Move money within the signed-in person's reach, booked as done through Muse. Host only and never a Remote method:
    * only Host code that has checked who asked may call it. Sent once; a lost answer is `uncertain`.
-   * @param request - Request id, wallets, whole fen and an optional reason.
+   * @param request - Request id, original login, wallets, whole fen and an optional reason.
    * @param signal - Caller cancellation.
    * @returns The legs booked and both wallets afterwards.
    */

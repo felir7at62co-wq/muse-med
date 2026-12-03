@@ -95,7 +95,7 @@ test('settled money is the window\'s charges plus its refunds, never the running
  assert.equal(spent.generation,2_600);
  assert.equal(spent.chat,300,'chat is 900 − 600');
  const kinds=new Map(spent.byKind.map(row=>[row.key,row]));
- assert.equal(kinds.get('image').unpriced,true,'an unpriced kind says so');
+ assert.equal(kinds.get('image').unpriced,1,'the unpriced count is preserved');
  assert.equal(kinds.get('video').fen,2_600,'a re-priced charge counts its new amount');
  // Someone with no charge in this window has no row, which reads as 0 on the page.
 });
@@ -184,4 +184,18 @@ test('every grouping includes a refund in its booking window exactly once',async
    assert.equal(answer.body.rows.reduce((sum,row)=>sum+row.fen,0),expected,by+' '+range);
   }
  }
+});
+
+test('the usage table shows the chosen window rather than lifetime spending',async()=>{
+ const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>Date.UTC(2026,10,15)});
+ store.transfer({requestKey:'open:ann',legs:[{from:'company',to:'p:ann',micros:fen(100)}],actor:'system',via:'opening'});
+ store.settle({key:'chat:prior',account:'ann',kind:'chat',micros:fen(60),state:'exact'});
+ const {read}=gateway(store),span=spanOf('month',NOW);
+ const data=await usageLedger({read,params:new URLSearchParams(),names,span,chatTokens:()=>({total:0,models:new Map()})});
+ const html=usageBody({base:'/console',range:'month',ranges:SPEND_RANGES,span,data});
+ const row=[...html.matchAll(/<div class="row urow person[^>]*>([\s\S]*?)<\/div>/g)].find(match=>match[1].includes('id=ann'));
+ assert.ok(row,'the visible person row');
+ const amounts=[...row[1].matchAll(/<span class="num[^"]*">([^<]*)<\/span>/g)].map(match=>match[1]);
+ assert.equal(amounts[1],'¥0.00','this month has no settled calls');
+ assert.equal(store.wallet('p:ann').spent,fen(60),'the lifetime wallet is retained');
 });
