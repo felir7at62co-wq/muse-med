@@ -232,6 +232,19 @@ describe('selection-only save', () => {
     expect(putCalls(provider)).toEqual([])
   })
 
+  it('leaves an existing audio-only card in its saved mode when no image is selected', async () => {
+    const audio = { materialType: 'audio', materialKey: 'old-voice', sortOrder: 1,
+      materialUrl: 'https://assets.example.test/original.wav' }
+    const config = { ...MODEL_CONFIG, platformId: 'FZ_HUAN_CHANG', modelId: 'doubao-seedance-2.5',
+      genType: 4, materialList: [audio], prompt: '声音参考：@[旧声线](old-voice)' }
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {},
+      storyboard: { ...STORYBOARD, modelConfig: JSON.stringify(config), storyboardMaterialList: [audio] } }
+    expect(await selectAssetsMethod(clientFor(provider), ledger,
+      { storyboard_id: 916953, idempotency_key: 'retain-voice', selections: [] }))
+      .toMatchObject({ status: 'already_applied', applied: false })
+    expect(putCalls(provider)).toEqual([])
+  })
+
   it('audits preexisting related tasks and reports a newly created task as a billing violation', async () => {
     const provider: FakeProvider = { calls: [], tasks: [{ id: 1, scriptId: 2708, storyboardId: 999999 },
       { id: 2, scriptId: 2708, storyboardId: 916953 }], subtasks: {},
