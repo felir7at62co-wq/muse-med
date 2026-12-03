@@ -16,11 +16,12 @@
  * itself once a script of the family, or one made from a script it gives, is final and has a version Muse handed in after
  * the entry was added. 考题 (`exam`) never opens; only removing it ends it. `hide` (`script` or `video`) chooses the
  * sentence Muse is told; with `video` Muse is told not to look for the video either and to write from what it was given.
- * No video entry point applies the list: an adaptation exam keeps video tools away from the Bot taking it.
+ * No video entry point applies the list: the Bot taking an exam keeps every tool, its identity prompt tells it what not to
+ * look for, and exam-audit.mjs finds afterwards the tool calls that reached a held family.
  *
  * The owner and full administrators add, open and remove entries on the web; Muse has no ability for the list, so a Bot
- * cannot take its own exam off it. Graders read the scripts an entry holds with exam-originals.mjs, a command over the
- * state database run by a scoring program under an account no Bot can use.
+ * cannot take its own exam off it. Graders read the scripts an entry holds with exam-originals.mjs, a read-only command
+ * over the state database.
  */
 import {manages,writeAtomic} from './access.mjs';
 import {dramaKey,MADE_FROM_KINDS} from './scripts.mjs';
@@ -32,6 +33,8 @@ export const EXAM_CATEGORIES=Object.freeze(['learn','exam']);
 export const EXAM_HIDES=Object.freeze(['script','video']);
 /** Most entries the list keeps. */
 export const EXAM_MAX=500;
+/** Most scripts an entry holds before adding it asks to be confirmed: a popular base brings every 换梗 made from it. */
+export const EXAM_WIDE=20;
 
 const HEADS={learn:'这部剧在做对照考试，考完再开放。',exam:'这部剧是对照考试的考题，剧本不开放。'};
 const TAILS={script:'现在请只根据成片来写。',video:'成片也别找，现在请只根据给你的底子来写。'};
@@ -91,15 +94,18 @@ export function listExams(db){
 /**
  * Add one drama family to the list. Only the owner and full administrators may; the change is logged.
  * @param {{state:import('node:sqlite').DatabaseSync,scope:object,me:{id:string},now:number}} ctx Request context.
- * @param {{category?:string,hide?:string,shells?:string,names?:string,works?:string,giveShells?:string,giveScripts?:string,note?:string}} input
+ * @param {{category?:string,hide?:string,shells?:string,names?:string,works?:string,giveShells?:string,giveScripts?:string,note?:string,wide?:boolean}} input
  *  Form fields: `category` learn|exam and `hide` script|video (both required); the 剧壳 ids, names and data station work
- *  ids of the family (at least one, at most 20 of each); the 剧壳 ids and library script ids it gives; why it is listed.
- * @returns {{entry:object,created:boolean}} The entry, and false when the same entry was already listed.
+ *  ids of the family (at least one, at most 20 of each); the 剧壳 ids and library script ids it gives; why it is listed; and
+ *  whether the person confirmed holding more than `EXAM_WIDE` scripts.
+ * @returns {{entry:object,created:boolean,held:number}} The entry, false when the same entry was already listed, and how many
+ *  library scripts it holds now.
  * @throws {Error} 403 `administrator_required`; 400 `invalid_category`, `invalid_hide`, `exam_marks_required`, `too_many_marks`,
  *  `invalid_shell_id`, `invalid_work_id`, `invalid_title`, `invalid_script_id`, `give_script_not_found`, `give_conflict` or
- *  `invalid_note`; 409 `exam_list_full`.
+ *  `invalid_note`; 409 `exam_list_full`, or `exam_wide` with `held` and `base` (the script most of them were made from, with
+ *  how many) when it would hold more than `EXAM_WIDE` unconfirmed; nothing is stored then.
  */
-export function addExam(ctx,{category,hide,shells,names,works,giveShells,giveScripts,note}={}){
+export function addExam(ctx,{category,hide,shells,names,works,giveShells,giveScripts,note,wide=false}={}){
  if(!manages(ctx.scope))throw fail('administrator_required',403);
  if(!EXAM_CATEGORIES.includes(category))throw fail('invalid_category',400);
  if(!EXAM_HIDES.includes(hide))throw fail('invalid_hide',400);
@@ -120,13 +126,20 @@ export function addExam(ctx,{category,hide,shells,names,works,giveShells,giveScr
   if(give.scripts.some(id=>!ctx.state.prepare('SELECT 1 FROM scripts WHERE id=?').get(id)))throw fail('give_script_not_found',400);
   const [holdJson,giveJson]=[JSON.stringify(hold),JSON.stringify(give)];
   const same=ctx.state.prepare('SELECT id FROM exam_dramas WHERE category=? AND hide=? AND hold_json=? AND give_json=?').get(category,hide,holdJson,giveJson);
-  if(same)return {entry:listExams(ctx.state).find(row=>row.id===same.id),created:false};
+  const heldBy=id=>examFamilies(ctx.state,{records:ctx.records?.()??null}).find(family=>family.entry.id===id).scripts;
+  if(same)return {entry:listExams(ctx.state).find(row=>row.id===same.id),created:false,held:heldBy(same.id).size};
   if(ctx.state.prepare('SELECT count(*) total FROM exam_dramas').get().total>=EXAM_MAX)throw fail('exam_list_full',409);
   const {id}=ctx.state.prepare('INSERT INTO exam_dramas(category,hide,title,hold_json,give_json,note,added_by,added_at) VALUES(?,?,?,?,?,?,?,?) RETURNING id')
    .get(category,hide,titles[0]??null,holdJson,giveJson,why,ctx.me.id,ctx.now);
+  const scripts=heldBy(id);
+  if(scripts.size>EXAM_WIDE&&!wide){
+   const base=ctx.state.prepare(`SELECT p.id,p.title,count(*) count FROM scripts s JOIN scripts p ON p.id=s.parent_id
+    WHERE s.id IN (SELECT value FROM json_each(?)) GROUP BY p.id ORDER BY count DESC,p.id LIMIT 1`).get(JSON.stringify([...scripts]));
+   throw Object.assign(fail('exam_wide',409),{held:scripts.size,base:base?{id:base.id,title:base.title,count:base.count}:null});
+  }
   const entry=listExams(ctx.state).find(row=>row.id===id);
   recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'exam',subject:String(id),after:entry});
-  return {entry,created:true};
+  return {entry,created:true,held:scripts.size};
  });
 }
 
@@ -170,10 +183,15 @@ export function removeExam(ctx,{id}){
  });
 }
 
-// A script's own marks: the 剧壳 id of an import, the names it goes by (an official script also by its 剧目 and 上线剧名),
-// and the work id of the drama it is a copy of. A script made from another carries its source's work id, which says
-// nothing about the script itself, so it brings none.
-function marksOf(row){
+/**
+ * A script's own marks: the 剧壳 id of an import, the names it goes by (an official script also by its 剧目 and 上线剧名),
+ * and the work id of the drama it is a copy of. A script made from another carries its source's work id, which says
+ * nothing about the script itself, so it brings none.
+ * @param {{script_key:string,title:string,kind:string|null,work_id:string|null,drama_key:string|null,origin_json:string|null,
+ *  parent_id:number|null,drama_work_id:string|null}} row A `scripts` row with its `script_origin` work id.
+ * @returns {{shell:string|null,names:string[],works:string[]}} Its 剧壳 id, drama keys and work ids.
+ */
+export function marksOf(row){
  let origin={};
  try{origin=JSON.parse(row.origin_json??'{}')??{};}catch{/* an unreadable origin only loses its extra names */}
  const official=row.kind==='shell'||row.kind==='jubian',made=row.parent_id!==null||MADE_FROM_KINDS.includes(row.kind);
@@ -198,9 +216,10 @@ function spendNames(records){
  * Every entry with its family as the library stands now.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
  * @param {{records?:import('node:sqlite').DatabaseSync|null}} [sources] The export database, for the spend table's 剧目 and 上线剧名.
- * @returns {Array<{entry:ReturnType<typeof listExams>[number],note:string,scripts:Set<number>,shells:Set<string>,names:Set<string>,works:Set<string>,
- *  open:null|{by:string,at:number}|{by:'hand-in',script:number,version:number}}>} Per entry: the scripts it holds, the 剧壳 ids and
- *  drama keys the gateway holds for it, the data station work ids it reaches, and why a 学习 entry is open: the administrator who marked it, or the final script that
+ * @returns {Array<{entry:ReturnType<typeof listExams>[number],note:string,scripts:Set<number>,shells:Set<string>,names:Set<string>,
+ *  works:Set<string>,given:Set<number>,open:null|{by:string,at:number}|{by:'hand-in',script:number,version:number}}>} Per entry:
+ *  the scripts it holds, the 剧壳 ids and drama keys the gateway holds for it, the data station work ids it reaches, the scripts
+ *  it gives (by script id or 剧壳 id), and why a 学习 entry is open: the administrator who marked it, or the final script that
  *  opened it and its version, the one to grade (a final script takes no more versions until a person withdraws its 定稿).
  */
 export function examFamilies(db,{records=null}={}){
@@ -255,7 +274,7 @@ export function examFamilies(db,{records=null}={}){
    const done=[...scripts,...madeFromGiven].find(id=>byId.get(id).status==='final'&&(handedIn.get(id)??-Infinity)>entry.addedAt);
    if(done!==undefined)open={by:'hand-in',script:done,version:byId.get(done).current_version};
   }
-  return {entry,note:examNote(entry.category,entry.hide),scripts,shells,names,works,open};
+  return {entry,note:examNote(entry.category,entry.hide),scripts,shells,names,works,given,open};
  });
 }
 

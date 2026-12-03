@@ -4,9 +4,8 @@
  * the entry, its sentence, whether it is open, and each held script's current version with every episode. It opens the
  * databases read-only and works the same after the entry opened.
  *
- * It is for a scoring program that compares a handed-in script with the original and prints only numbers. Run it under an
- * account that can read the state database and that no Bot can use (for example through a sudo rule that allows only the
- * scoring program); run from a Bot's own shell, the text would reach the conversation.
+ * It is for a scoring program that compares a handed-in script with the original and prints only numbers. A Bot that runs
+ * it, or reads the state database, during its exam shows it in its tool calls, and exam-audit.mjs marks that exam void.
  */
 import {realpathSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';

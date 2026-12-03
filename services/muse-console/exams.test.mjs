@@ -16,7 +16,7 @@ import {createOrganizationStore} from './org.mjs';
 import {formToken} from './forms.mjs';
 import {addVersion,dramaKey} from './scripts.mjs';
 import {loadConfig} from './config.mjs';
-import {addExam,openExam,removeExam,listExams,examFamilies,examHolds,examDocument,examNote} from './exams.mjs';
+import {addExam,openExam,removeExam,listExams,examFamilies,examHolds,examDocument,examNote,EXAM_WIDE} from './exams.mjs';
 import {examOriginals} from './exam-originals.mjs';
 
 const PUBLIC='https://muse.test';
@@ -306,13 +306,13 @@ test('the owner and administrators keep the list on the 对照考试 page, the g
   // Adding comes back to the page, which shows what went through and the new row.
   const added=await app.post('tok-adm','/exams',fields);
   const [listed]=listExams(app.state);
-  assert.equal(added.status,303);assert.equal(added.headers.get('location'),`/console/exams?done=added&id=${listed.id}#e${listed.id}`);
+  assert.equal(added.status,303);assert.equal(added.headers.get('location'),`/console/exams?done=added&id=${listed.id}&held=2#e${listed.id}`);
   assert.deepEqual([listed.hold.names,listed.give.scripts,listed.addedBy],[['豪门爆款'],[ids.template],'u1']);
   const file=JSON.parse(readFileSync(app.examFile,'utf8'));
   assert.deepEqual(file.holds.map(group=>group.note),[examNote('learn','video')]);
   assert.ok(file.holds[0].names.includes(dramaKey('豪门爆款二')));
-  const shown=(await html('tok-adm',`/exams?done=added&id=${listed.id}`)).text;
-  assert.match(shown,/已加入对照考试名单/);assert.match(shown,new RegExp(`id="e${listed.id}" data-did="1"`));
+  const shown=(await html('tok-adm',`/exams?done=added&id=${listed.id}&held=2`)).text;
+  assert.match(shown,/已加入对照考试名单，Muse 现在读不到这一族的剧本。这一条拦下 2 个剧本/);assert.match(shown,new RegExp(`id="e${listed.id}" data-did="1"`));
   assert.match(shown,/2 个剧本/);assert.match(shown,/剧本和成片/);assert.match(shown,/《豪门模板》/);assert.match(shown,/标交卷/);assert.match(shown,/改编考试/);
   // A refusal shows the page again with why, and what was typed.
   const bad=await app.post('tok-own','/exams',{...fields,title:'',work:'111'});
@@ -320,6 +320,17 @@ test('the owner and administrators keep the list on the 对照考试 page, the g
   assert.equal(bad.status,400);assert.match(badText,/hongguo:7301928/);assert.match(badText,/name="work" value="111"/);assert.match(badText,/<option value="video" selected>/);
   const unnamed=await app.post('tok-own','/exams',{...fields,category:''});
   assert.equal(unnamed.status,400);assert.match(await unnamed.text(),/学习或考题/);
+  // An entry that would hold many scripts asks first, and 仍然加入 adds it as typed.
+  for(let n=0;n<EXAM_WIDE;n++){const id=addVersion(app.state,{scriptKey:'muse:wide'+n,meta:{title:'豪门换梗'+n,kind:'swap',status:'checking'},episodes:episode('换梗'),account:'u3',submittedAt:20+n,source:'muse'}).id;
+   app.state.prepare('UPDATE scripts SET parent_id=?,parent_version=1 WHERE id=?').run(ids.template,id);}
+  const wideFields={category:'exam',hide:'script',shell:'',title:'豪门爆款二',work:'',give_shell:'',give_script:'',note:''};
+  const asked=await app.post('tok-own','/exams',wideFields),askedText=await asked.text();
+  assert.equal(asked.status,409);assert.equal(listExams(app.state).length,1,'nothing is stored before 仍然加入');
+  assert.match(askedText,new RegExp(`这一条会连带拦住 ${EXAM_WIDE+2} 个剧本，其中 ${EXAM_WIDE+2} 个是从《豪门模板》做出来的`));
+  assert.match(askedText,/name="wide" value="1"[^]*name="title" value="豪门爆款二"[^]*仍然加入/);
+  const confirmed=await app.post('tok-own','/exams',{...wideFields,wide:'1'});
+  assert.equal(confirmed.status,303);assert.match(confirmed.headers.get('location'),new RegExp(`held=${EXAM_WIDE+2}`));
+  removeExam(owner(app.state),{id:listExams(app.state).at(-1).id});
   // The library shows the owner and administrators 考试中 on the held rows and the way to the page; nobody else sees either.
   const library=(await html('tok-adm','/scripts')).text;
   assert.match(library,/href="\/console\/exams">对照考试<\/a>/);

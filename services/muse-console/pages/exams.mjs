@@ -8,19 +8,20 @@ import {escape,day,chip,pill} from '../html.mjs';
 import {SCRIPTS_CSS} from './scripts.mjs';
 
 /** What a form that went through says at the top of the page, by the `done` value it came back with. */
-export const EXAM_DONE={added:'已加入对照考试名单。Muse 现在读不到这一族的剧本，网页上照常能看',same:'名单里已经有这一条',
+export const EXAM_DONE={added:'已加入对照考试名单，Muse 现在读不到这一族的剧本',same:'名单里已经有这一条',
  opened:'已交卷，开放了。Muse 又能读这一族的剧本了',already:'这一条已经开放了',removed:'已从对照考试名单拿掉。Muse 又能读这一族的剧本了',missing:'名单里没有这一条'};
 
 const EXAMS_CSS=`.exintro{margin:0;font-size:13px;line-height:20px;color:var(--ink2);max-width:780px}
 .exadd{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px}.exadd input,.exadd select{height:34px;padding:0 10px;border-radius:10px;border:.5px solid var(--line2);background:var(--main);color:var(--ink);font:inherit;min-width:0}
 .exadd .c{flex:0 0 88px}.exadd .h{flex:0 0 132px}.exadd .t{flex:2 1 180px}.exadd .s{flex:1 1 96px}.exadd .w{flex:1 1 140px}.exadd .g{flex:1 1 140px}.exadd .n{flex:1 1 120px}.exadd .btn.go{flex:none;margin-left:auto;height:34px;padding:0 20px}
-.exdone,.exerr{margin:0;padding:8px 12px;border-radius:10px;font-size:12px;color:var(--ink);animation:ac-fade .16s ease-out backwards}.exdone{background:var(--soft)}.exerr{background:color-mix(in srgb,var(--danger) 12%,transparent)}
+.exdone,.exerr,.exwarn{margin:0;padding:8px 12px;border-radius:10px;font-size:12px;color:var(--ink);animation:ac-fade .16s ease-out backwards}.exdone{background:var(--soft)}.exerr{background:color-mix(in srgb,var(--danger) 12%,transparent)}
+.exwarn{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;background:color-mix(in srgb,var(--amber) 14%,transparent)}.exwarn p{margin:0;flex:1 1 320px}.exwarn form{display:inline-flex}
 /* Column minimums, gaps and padding add up to min-width, so the table scrolls only below it. */
 .exr{grid-template-columns:minmax(180px,1.6fr) 48px 76px minmax(100px,1fr) minmax(120px,1fr) minmax(120px,1fr) minmax(96px,.8fr) 132px;min-width:1016px;position:relative;isolation:isolate}
 .exr .two{align-items:flex-start}.exr .two>*{max-width:100%}.exr .acts{display:flex;justify-content:flex-end;gap:6px}.exr .acts form{display:inline-flex}.exr .gv a{color:var(--link);text-decoration:none}.exr .gv a:hover{text-decoration:underline;text-underline-offset:2px}
 .exr::after{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;background:var(--soft);opacity:0}
 .exr[data-did]{animation:ac-in calc(var(--ac-t)*.7) ease-out backwards}.exr[data-did]::after{animation:ac-untint calc(var(--ac-t)*6) ease-in}
-@media (prefers-reduced-motion:reduce){.exr[data-did]{animation:ac-fade .15s ease-out backwards}.exr[data-did]::after{animation:none}.exdone,.exerr{animation:ac-fade .15s ease-out backwards}}
+@media (prefers-reduced-motion:reduce){.exr[data-did]{animation:ac-fade .15s ease-out backwards}.exr[data-did]::after{animation:none}.exdone,.exerr,.exwarn{animation:ac-fade .15s ease-out backwards}}
 @media (pointer:coarse){.exadd input,.exadd select,.exadd .btn.go{height:40px}}`;
 
 const scriptLink=(base,id,title)=>`<a href="${escape(base+'/scripts/'+id)}">剧本${escape(id)}${title?'《'+escape(title)+'》':''}</a>`;
@@ -51,16 +52,23 @@ ${entry.category==='exam'?chip('orange','考题'):chip('teal','学习')}<span>${
 /**
  * The 对照考试 page body.
  * @param {{base:string,families:object[],csrf:string,titleOf:(id:number)=>string|null,nameOf:(id:string)=>string,done?:string|null,
- *  doneId?:number|null,late?:boolean,error?:string|null,values?:Record<string,string>}} data `examFamilies` of every entry, the form
- *  token, script titles and account names, what a form just did (`EXAM_DONE` key) and on which entry, whether 剧壳's copy of the list
- *  failed to write, the refusal to show, and the values to show again after it.
+ *  doneId?:number|null,held?:number|null,late?:boolean,error?:string|null,wide?:{held:number,base:{id:number,title:string,count:number}|null}|null,
+ *  values?:Record<string,string>}} data `examFamilies` of every entry, the form token, script titles and account names, what a form
+ *  just did (`EXAM_DONE` key), on which entry and how many scripts an added one holds, whether 剧壳's copy of the list failed to
+ *  write, the refusal to show, an entry that would hold more than `EXAM_WIDE` scripts (`addExam`) waiting for 仍然加入, and the
+ *  values to show again after either.
  * @returns {string} Page body.
  */
-export function examsBody({base,families,csrf,titleOf,nameOf,done=null,doneId=null,late=false,error=null,values={}}){
+export function examsBody({base,families,csrf,titleOf,nameOf,done=null,doneId=null,held=null,late=false,error=null,wide=null,values={}}){
  const value=name=>escape(values[name]??'');
  const option=(name,item,label,fallback)=>`<option value="${item}"${(values[name]??fallback)===item?' selected':''}>${label}</option>`;
- const said=error?`<p class="exerr" role="alert">${escape(error)}</p>`
-  :Object.hasOwn(EXAM_DONE,done??'')?`<p class="exdone" role="status">${escape(EXAM_DONE[done])}${late?'。剧壳那边的名单没写成，10 分钟内会再写一次':''}</p>`:'';
+ const hidden=(name,item)=>`<input type="hidden" name="${name}" value="${escape(item)}">`;
+ // Adding an entry that holds many scripts again with `wide`, as typed; changing a field in the form below checks it again.
+ const again=wide?`<form method="post" action="${escape(base+'/exams')}">${hidden('csrf',csrf)}${hidden('wide','1')}${['category','hide','title','shell','work','give_shell','give_script','note'].map(name=>hidden(name,values[name]??'')).join('')}<button class="btn sm go">仍然加入</button></form>`:'';
+ const from=wide?.base&&wide.base.count>1?`，其中 ${wide.base.count} 个是从《${wide.base.title}》做出来的`:'';
+ const said=wide?`<div class="exwarn" role="alert"><p>${escape(`这一条会连带拦住 ${wide.held} 个剧本${from}。考试期间 Muse 都读不到它们，确定要拦这么多就点「仍然加入」`)}</p>${again}</div>`
+  :error?`<p class="exerr" role="alert">${escape(error)}</p>`
+  :Object.hasOwn(EXAM_DONE,done??'')?`<p class="exdone" role="status">${escape(EXAM_DONE[done])}${done==='added'&&held!==null?`。这一条拦下 ${held} 个剧本`:''}${late?'。剧壳那边的名单没写成，10 分钟内会再写一次':''}</p>`:'';
  const rows=families.map(family=>examRow(family,{base,csrf,titleOf,nameOf,did:family.entry.id===doneId&&(done==='added'||done==='opened')}));
  return `<style>${SCRIPTS_CSS}${EXAMS_CSS}</style><div class="head"><h1>对照考试</h1><span class="sp"></span><a class="btn sm" href="${escape(base+'/scripts')}">← 回剧本库</a></div>
 <p class="exintro">名单上的剧，Muse 读不到剧本和剧壳文件，网页照常能看。学习题交卷后开放，考题一直不开放。成片、切片和热评不靠名单，靠考试 Bot 的提示词和事后核对。</p>
