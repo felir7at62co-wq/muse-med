@@ -103,7 +103,10 @@ test('android-native plugin patches MainApplication and AndroidManifest idempote
   assert.equal(app.receiver.length, 2)
   assert.equal(app.receiver[0].$['android:exported'], 'true')
   // Re-running patchManifest does not duplicate entries.
-  const again = patchManifest(patchedManifest)
+  const again = patchManifest(patchedManifest, 'http://127.0.0.1:19611/')
+  assert.deepEqual(again.manifest.application[0]['meta-data'], [{
+    $: { 'android:name': 'cn.aigcpipeline.muse.GATEWAY_ORIGIN', 'android:value': 'http://127.0.0.1:19611' },
+  }])
   assert.equal(again.manifest.application[0].provider.length, 1)
   assert.equal(again.manifest.application[0].service.length, 2)
   assert.equal(again.manifest.application[0].receiver.length, 2)
