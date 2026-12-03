@@ -292,32 +292,61 @@ test('every Muse sees a held drama listed with its entry\'s sentence and no text
  }finally{await app.close();}
 });
 
-test('the owner and administrators add, open and remove entries on the web, the gateway file follows at once, and nobody else may',async()=>{
+test('the owner and administrators keep the list on the 对照考试 page, the gateway file follows at once, and nobody else may',async()=>{
  const app=await serve();
  try{
   const ids=seed(app.state);
+  const html=async(token,path)=>{const response=await app.page(token,path);return {status:response.status,text:await response.text()};};
   const fields={category:'learn',hide:'video',shell:'',title:'豪门爆款',work:'',give_shell:'',give_script:String(ids.template),note:'改编考试'};
+  // Nobody else opens the page or changes the list.
+  assert.equal((await html('tok-c','/exams')).status,403);
   const refused=await app.post('tok-c','/exams',fields);
   assert.equal(refused.status,403);assert.deepEqual(listExams(app.state),[]);
+  assert.match((await html('tok-adm','/exams')).text,/名单是空的/);
+  // Adding comes back to the page, which shows what went through and the new row.
   const added=await app.post('tok-adm','/exams',fields);
-  assert.equal(added.status,200);assert.match(await added.text(),/已加入对照考试名单/);
   const [listed]=listExams(app.state);
+  assert.equal(added.status,303);assert.equal(added.headers.get('location'),`/console/exams?done=added&id=${listed.id}#e${listed.id}`);
   assert.deepEqual([listed.hold.names,listed.give.scripts,listed.addedBy],[['豪门爆款'],[ids.template],'u1']);
   const file=JSON.parse(readFileSync(app.examFile,'utf8'));
   assert.deepEqual(file.holds.map(group=>group.note),[examNote('learn','video')]);
   assert.ok(file.holds[0].names.includes(dramaKey('豪门爆款二')));
+  const shown=(await html('tok-adm',`/exams?done=added&id=${listed.id}`)).text;
+  assert.match(shown,/已加入对照考试名单/);assert.match(shown,new RegExp(`id="e${listed.id}" data-did="1"`));
+  assert.match(shown,/2 个剧本/);assert.match(shown,/剧本和成片/);assert.match(shown,/《豪门模板》/);assert.match(shown,/标交卷/);assert.match(shown,/改编考试/);
+  // A refusal shows the page again with why, and what was typed.
   const bad=await app.post('tok-own','/exams',{...fields,title:'',work:'111'});
-  assert.equal(bad.status,400);assert.match(await bad.text(),/hongguo:7301928/);
+  const badText=await bad.text();
+  assert.equal(bad.status,400);assert.match(badText,/hongguo:7301928/);assert.match(badText,/name="work" value="111"/);assert.match(badText,/<option value="video" selected>/);
   const unnamed=await app.post('tok-own','/exams',{...fields,category:''});
   assert.equal(unnamed.status,400);assert.match(await unnamed.text(),/学习或考题/);
+  // The library shows the owner and administrators 考试中 on the held rows and the way to the page; nobody else sees either.
+  const library=(await html('tok-adm','/scripts')).text;
+  assert.match(library,/href="\/console\/exams">对照考试<\/a>/);
+  const rowOf=id=>library.slice(library.indexOf(`id="s${id}"`)).split('id="s')[1];
+  for(const id of [ids.hit,ids.sibling])assert.match(rowOf(id),/考试中/);
+  assert.doesNotMatch(rowOf(ids.template),/考试中/,'the given base is not held');
+  const member=(await html('tok-c','/scripts')).text;
+  assert.doesNotMatch(member,/考试中|对照考试/);
+  // 标交卷 opens a 学习 entry; a 考题 never opens and says so on the page.
   assert.equal((await app.post('tok-c','/exams/open',{id:String(listed.id)})).status,403);
   const opened=await app.post('tok-own','/exams/open',{id:String(listed.id)});
-  assert.equal(opened.status,200);assert.match(await opened.text(),/已交卷/);
+  assert.equal(opened.status,303);assert.match(opened.headers.get('location'),/done=opened/);
   assert.deepEqual(JSON.parse(readFileSync(app.examFile,'utf8')).holds,[]);
+  const after=(await html('tok-own',`/exams?done=opened&id=${listed.id}`)).text;
+  assert.match(after,/已交卷，开放了/);assert.match(after,/已开放/);assert.match(after,/主人 标交卷/);assert.doesNotMatch(after,/>标交卷</);
+  const {entry:exam}=addExam(owner(app.state),entry({category:'exam',shells:'625'}));
+  const never=await app.post('tok-own','/exams/open',{id:String(exam.id)});
+  assert.equal(never.status,409);assert.match(await never.text(),/考题一直不开放/);
+  // 拿掉 takes it off.
   assert.equal((await app.post('tok-c','/exams/remove',{id:String(listed.id)})).status,403);
-  const removed=await app.post('tok-own','/exams/remove',{id:String(listed.id)});
-  assert.equal(removed.status,200);assert.match(await removed.text(),/已从对照考试名单拿掉/);
+  for(const id of [listed.id,exam.id]){
+   const removed=await app.post('tok-own','/exams/remove',{id:String(id)});
+   assert.equal(removed.status,303);assert.equal(removed.headers.get('location'),`/console/exams?done=removed&id=${id}`);
+  }
   assert.deepEqual(listExams(app.state),[]);
+  const gone=(await html('tok-own','/exams?done=removed&id='+exam.id)).text;
+  assert.match(gone,/已从对照考试名单拿掉/);assert.match(gone,/名单是空的/);
   // Muse has no ability for the list, so a Bot cannot take its own exam off it or hand it in.
   const abilities=(await app.api('tok-own','muse/abilities')).body.abilities.map(item=>item.name);
   assert.ok(!abilities.some(name=>name.startsWith('exam')));

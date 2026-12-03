@@ -49,7 +49,8 @@ import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {feedbackPeople,withPeople} from './feedback-people.mjs';
 import {buildGraph} from './graph.mjs';
 import {knowledgeSchema} from './knowledge.mjs';
-import {examsSchema,addExam,openExam,removeExam,writeExamFile} from './exams.mjs';
+import {examsSchema,addExam,openExam,removeExam,writeExamFile,examFamilies,heldFor} from './exams.mjs';
+import {examsBody} from './pages/exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {graphInput} from './graph-data.mjs';
 import {graphBody} from './pages/graph.mjs';
@@ -194,14 +195,17 @@ export function contextOf(viewer,deps){
   const startedOf=task=>(started??=startedReader(ctx))(task);
   const stopped=new Set((ctx.org.current()?.members??[]).filter(member=>member.disabled===true).map(member=>member.id));
   const mine=groupOf(ctx.me.id),select=!!mine&&place.groups.has(mine)&&!ctx.names.isDisabled(ctx.me.id);
+  // 考试中 (exams.mjs) is shown to the owner and full administrators only, who keep the list.
+  let held=null;
+  const examOf=id=>manages(ctx.scope)&&(held??=heldFor(ctx))(id)!==null;
   return row=>{
-   if(!row.claim)return {claim:null,hold:null,may:{select,release:false,holdTask:false},release:[]};
+   if(!row.claim)return {claim:null,hold:null,may:{select,release:false,holdTask:false},release:[],exam:examOf(row.id)};
    const claim={...claimShown(ctx,row.claim),disabled:stopped.has(row.claim.account)};
    const live=tasksOf(row.id).map(task=>({task,started:startedOf(task)}));
    const hold={tasks:live.map(item=>({id:rights.sees(item.task)?item.task.id:null,started:item.started})),started:live.some(item=>item.started),...guideOf(live.map(item=>item.task),rights.sees)};
    const may={select:false,release:mayReleaseHold(ctx,row.claim),holdTask:!!row.claim.group&&(manages(ctx.scope)||!!place.members.get(row.claim.group)?.has(ctx.me.id))};
    const release=may.release?live.map(({task})=>({id:task.id,title:task.title,groupName:task.group?place.groups.get(task.group)??null:null,editor:task.editor,gens:task.gens,asset:task.asset,start:task.start,due:task.due,weekName:task.week?weekName(task.week):null})):[];
-   return {claim,hold,may,release};
+   return {claim,hold,may,release,exam:examOf(row.id)};
   };
  }
  // A library address a form comes back to: the list or a script page of this console, nothing else.
@@ -433,9 +437,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const mayUpload=entry==='tasks'||admin||!!mine;
   const panel=mayUpload?{entry,rid:randomBytes(12).toString('hex'),groups:entry==='tasks'&&admin?[...place.groups]:[],...upload??{}}:null;
   const body=()=>scriptsBody({base,scriptSrc:libraryScript,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,tab,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,who:whoFor(ctx),facts:libraryFacts(ctx),
-   csrf:formToken(secret,ctx.viewer.session),back,did,error,upload:panel,title:'剧本库',filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})});
+   csrf:formToken(secret,ctx.viewer.session),back,did,error,upload:panel,exams:admin?base+'/exams':null,title:'剧本库',filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})});
   if(params.has('part')){answerParts(res,ctx,new URL(base+'/scripts?'+params,'http://console.invalid'),body);return;}
   page(res,ctx,{active:'scripts',title:'剧本库',body:body(),code});
+ }
+ // The 对照考试 page: every entry with its family, what a form just did, or why it did not with the typed values.
+ function examsPage(res,ctx,{done=null,doneId=null,late=false,error=null,values={},code=200}={}){
+  if(!manages(ctx.scope))throw status('administrator_required',403);
+  const families=examFamilies(state,{records:ctx.records?.()??null}),title=state.prepare('SELECT title FROM scripts WHERE id=?');
+  const titles=new Map(),titleOf=id=>{if(!titles.has(id))titles.set(id,title.get(id)?.title??null);return titles.get(id);};
+  page(res,ctx,{active:'scripts',title:'对照考试',code,body:examsBody({base,families,csrf:formToken(secret,ctx.viewer.session),titleOf,nameOf:ctx.names.nameOf,done,doneId,late,error,values})});
  }
  // Opening a 剧变 page asks the gateway to read the viewer's own 剧变 data again (with a project the viewer sees, that project in
  // full); the gateway reads with the viewer's own token and allows one ask per two minutes, and the page updates on the next copy.
@@ -1216,38 +1227,34 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'feedback',subject:id,after:{status:value.status??null,replied:!!value.reply}});
    redirect(res,base+'/feedback?id='+encodeURIComponent(id));return;
   }
-  // 对照考试名单 (exams.mjs): add an entry, mark a 学习 entry handed in, or take one off (`id`); the gateway's copy is written
-  // at once, and again on the viewers file's schedule when that write fails.
+  // 对照考试名单 (exams.mjs): add an entry, mark a 学习 entry handed in, or take one off (`id`), then back to the 对照考试 page.
+  // The gateway's copy is written at once, and again on the viewers file's schedule when that write fails.
   if(path==='/exams'||path==='/exams/open'||path==='/exams/remove'){
-   let title,text;
+   const field=name=>form.get(name)??'';
+   let done,id;
    try{
     if(path==='/exams'){
-     const field=name=>form.get(name)??'';
      const {entry,created}=addExam(ctx,{category:field('category'),hide:field('hide'),shells:field('shell'),names:field('title'),works:field('work'),
       giveShells:field('give_shell'),giveScripts:field('give_script'),note:field('note')});
-     title=created?'已加入对照考试名单':'名单里已经有这一条';
-     text=[entry.title&&'《'+entry.title+'》',...entry.hold.shells.map(id=>'剧壳 '+id),...entry.hold.works].filter(Boolean).join('，')
-      +(entry.category==='exam'?'：这是考题，一直不开放。':'：交卷后开放。')+'Muse 现在读不到这一族的剧本，网页上照常能看。';
+     done=created?'added':'same';id=entry.id;
     }else if(path==='/exams/open'){
-     const {state:opened}=openExam(ctx,{id:Number(form.get('id'))});
-     title={opened:'已交卷，开放了',already:'这一条已经开放了',missing:'名单里没有这一条'}[opened];
-     text=opened==='opened'?'Muse 又能读这一族的剧本了。':'';
+     id=Number(field('id'));done=openExam(ctx,{id}).state;
     }else{
-     const {removed}=removeExam(ctx,{id:Number(form.get('id'))});
-     title=removed?'已从对照考试名单拿掉':'名单里没有这一条';
-     text=removed?'Muse 又能读这一族的剧本了。':'';
+     id=Number(field('id'));done=removeExam(ctx,{id}).removed?'removed':'missing';
     }
    }catch(error){
-    const refusals={invalid_category:'选一个类别：学习或考题。',invalid_hide:'选藏什么：只藏剧本，或剧本和成片。',exam_marks_required:'剧壳编号、剧名、红果或上线编号至少填一个。',
-     too_many_marks:'每一栏最多 20 个。',invalid_shell_id:'剧壳编号只能是字母、数字、下划线和短横线。',invalid_work_id:'红果或上线编号写成 hongguo:7301928 这样。',
-     invalid_title:'剧名每个最多 200 个字，要有字母或汉字。',invalid_script_id:'给出的剧本写剧本编号，比如 87 或 剧本87。',give_script_not_found:'给出的剧本编号在剧本库里没有。',
-     give_conflict:'同一个剧壳编号不能既藏又给。',invalid_note:'备注最多 200 个字。',exam_list_full:'名单最多 500 条，先拿掉考完的。',exam_never_opens:'考题一直不开放；确实不考了就拿掉这一条。'};
-    if(!Object.hasOwn(refusals,error?.message))throw error;
-    send(res,error.status,messagePage({title:'名单没有改',text:refusals[error.message],href:base+'/scripts',label:'回剧本库'}));return;
+    const refusals={invalid_category:'选一个类别：学习或考题',invalid_hide:'选藏什么：只藏剧本，或剧本和成片',exam_marks_required:'剧名、剧壳编号、红果编号至少填一个',
+     too_many_marks:'每一栏最多 20 个',invalid_shell_id:'剧壳编号只能是字母、数字、下划线和短横线',invalid_work_id:'红果编号写成 hongguo:7301928 这样',
+     invalid_title:'剧名每个最多 200 个字，要有字母或汉字',invalid_script_id:'给出的剧本写剧本编号，比如 87 或 剧本87',give_script_not_found:'给出的剧本编号在剧本库里没有',
+     give_conflict:'同一个剧壳编号不能既藏又给',invalid_note:'备注最多 200 个字',exam_list_full:'名单最多 500 条，先拿掉考完的',exam_never_opens:'考题一直不开放；确实不考了就拿掉这一条'};
+    if(!Object.hasOwn(refusals,error?.message)||error.status===403)throw error;
+    const values=path==='/exams'?Object.fromEntries(['category','hide','title','shell','work','give_script','note'].map(name=>[name,field(name)])):{};
+    examsPage(res,ctx,{error:refusals[error.message],values,code:error.status});return;
    }
+   let late=false;
    try{writeExamFile({config,state,records,now:ctx.now});}
-   catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));text+=' 剧壳那边的名单没写成，10 分钟内会再写一次。';}
-   send(res,200,messagePage({title,text,href:base+'/scripts',label:'回剧本库'}));return;
+   catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));late=true;}
+   redirect(res,base+'/exams?'+new URLSearchParams({done,...Number.isSafeInteger(id)&&id>0?{id:String(id)}:{},...late?{late:'1'}:{}})+(Number.isSafeInteger(id)&&id>0&&done!=='removed'?'#e'+id:''));return;
   }
   throw status('not_found',404);
  }
@@ -1489,6 +1496,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const admin=manages(ctx.scope),category=params.get('category')??'';
     const pending=admin?await sources.market.pending(ctx.viewer.session).catch(()=>({items:[]})):{items:[]};
     page(res,ctx,{active:'skills',title:'技能市场',body:skillsBody({base,catalog:await sources.market.catalog(),pending:pending.items??[],category,canReview:admin&&!pending.forbidden})});return;
+   }
+   if(path==='/exams'){
+    const id=Number(params.get('id'));
+    examsPage(res,ctx,{done:params.get('done'),doneId:Number.isSafeInteger(id)?id:null,late:params.get('late')==='1'});return;
    }
    if(path==='/scripts'){
     // 「我的剧本」 is gone (owner 12-03; the shared library is the only inventory): its old address opens 我们组的.

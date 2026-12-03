@@ -359,14 +359,15 @@ const actForm=({base,id,action,act,label,cls,csrf,back,button='btn sm scr-act'})
 /**
  * One row of the library list, the same for the page and for the row a page script or a live update reads again.
  * @param {object} row A row from `listScripts`.
- * @param {{base:string,heat?:Map<string,number>,who:ReturnType<typeof whoReader>,claim:object|null,hold?:{tasks:object[],started:boolean}|null,may?:{select:boolean,release:boolean,holdTask:boolean},release?:object[],csrf?:string,back?:string,did?:string|null,error?:string|null,nameOf:(account:string)=>string,disabledOf?:(account:string)=>boolean}} data
+ * @param {{base:string,heat?:Map<string,number>,who:ReturnType<typeof whoReader>,claim:object|null,hold?:{tasks:object[],started:boolean}|null,may?:{select:boolean,release:boolean,holdTask:boolean},release?:object[],csrf?:string,back?:string,did?:string|null,error?:string|null,nameOf:(account:string)=>string,disabledOf?:(account:string)=>boolean,exam?:boolean}} data
  *  The row's hold as shown (`claimShown`), its task rows, what the viewer may do, the rows a 放回 would withdraw, the form
- *  token and where forms come back to, the action that just went through (its animation plays once) and why one did not.
+ *  token and where forms come back to, the action that just went through (its animation plays once) and why one did not, and
+ *  whether it shows 考试中 (held by the 对照考试名单; given to the owner and full administrators only).
  *  Under the title every row has the same two lines, who holds it and what to do (我来做, or the next step for the
  *  holding group), so an action never changes the row's height.
  * @returns {string} The row, keyed `s<id>` for live updates, with its 放回 box when the viewer may put it back.
  */
-export function scriptRow(row,{base,heat=new Map(),who,claim,hold=null,may={select:false,release:false,holdTask:false},release=[],csrf='',back='',did=null,error=null,nameOf,disabledOf=()=>false}){
+export function scriptRow(row,{base,heat=new Map(),who,claim,hold=null,may={select:false,release:false,holdTask:false},release=[],csrf='',back='',did=null,error=null,nameOf,disabledOf=()=>false,exam=false}){
  const [state,label]=STATUS[row.state??row.status]??['off',row.status];
  const total=row.episodes_total||row.episodes,share=total?Math.min(100,100*row.episodes/total):0;
  const low=row.cpm!==null&&row.cpm<LOW_DENSITY;
@@ -384,7 +385,7 @@ export function scriptRow(row,{base,heat=new Map(),who,claim,hold=null,may={sele
  if(signed)meta.push(escape(signed)+(row.submitted_account&&disabledOf(row.submitted_account)?' '+STOPPED:''));
  if(stamp)meta.push(escape(stamp));
  // Title, who holds it, what to do, then the script's own line.
- return `<div class="row scr hov${claim?' held':''}" id="s${id}" data-key="s${id}"${did?` data-did="${escape(did)}"`:''}><span class="two"><b><a href="${escape(base+'/scripts/'+id)}">${escape(row.title)}</a></b><span class="st">${claimChip(claim,hold)}</span><span class="act">${lead}${again}${put}</span><span class="l1">${officialChip(row.kind)}${row.archived?chip('gray','已归档'):''}<span>${meta.join(' · ')}</span></span>${said?`<span class="rowerr" role="alert">${typeof said==='string'?escape(said):said.html}</span>`:''}</span>
+ return `<div class="row scr hov${claim?' held':''}" id="s${id}" data-key="s${id}"${did?` data-did="${escape(did)}"`:''}><span class="two"><b><a href="${escape(base+'/scripts/'+id)}">${escape(row.title)}</a></b><span class="st">${claimChip(claim,hold)}</span><span class="act">${lead}${again}${put}</span><span class="l1">${officialChip(row.kind)}${exam?chip('orange','考试中'):''}${row.archived?chip('gray','已归档'):''}<span>${meta.join(' · ')}</span></span>${said?`<span class="rowerr" role="alert">${typeof said==='string'?escape(said):said.html}</span>`:''}</span>
 ${originCell(base,row.lineage)}${audienceChips(row.tags??{genre:[],audience:[],custom:[]})}
 <span class="rbody"><span class="track"><i style="width:${share.toFixed(1)}%"></i></span><span class="note">${number(row.episodes)}/${total?number(total):'—'}</span></span>
 <span class="num">${number(row.chars)}</span>
@@ -421,15 +422,15 @@ ${error?`<p class="err" role="alert" tabindex="-1">${escape(error.text)}</p>`:''
 const WHO_TABS=[['all','全部'],['free','没人做'],['ours','我们组的'],['purchase','商务购本']];
 /**
  * The script library list.
- * @param {{base:string,rows:object[],stats:{final:number,episodes:number,chars:number,sample:number,medianCpm:number|null,lowDensity:number},status?:string,sort?:string,q?:string,next?:string|null,page?:{number:number,pages:number}|null,who?:ReturnType<typeof whoReader>,heat?:Map<string,number>,disabledOf?:(account:string)=>boolean,tab?:'all'|'free'|'ours'|'purchase',facts?:(row:object)=>object,csrf?:string,back?:string,did?:{kind:string,id:number}|null,error?:{code:string,id:number}|null,upload?:object|null}} data
+ * @param {{base:string,rows:object[],stats:{final:number,episodes:number,chars:number,sample:number,medianCpm:number|null,lowDensity:number},status?:string,sort?:string,q?:string,next?:string|null,page?:{number:number,pages:number}|null,who?:ReturnType<typeof whoReader>,heat?:Map<string,number>,disabledOf?:(account:string)=>boolean,tab?:'all'|'free'|'ours'|'purchase',facts?:(row:object)=>object,csrf?:string,back?:string,did?:{kind:string,id:number}|null,error?:{code:string,id:number}|null,upload?:object|null,exams?:string|null}} data
  *  Rows from `listScripts`, figures from `scriptStats`, current filter (`''`, `mine`, `final`, `transcribing`, `adapting`,
  *  `checking`), sort and search, next cursor, heat ranks by work id or title, the 谁在做 tab (全部, 没人做, 我们组的, 商务购本),
  *  each row's hold, task rows and rights (`scriptRow`), the form token and the address forms come back to, the action
- *  that just went through or why it did not, the upload panel (`uploadPanel`; null hides 上传剧本), and the address of the
- *  page script (versioned by the server).
+ *  that just went through or why it did not, the upload panel (`uploadPanel`; null hides 上传剧本), the address of the
+ *  对照考试 page (null hides its button), and the address of the page script (versioned by the server).
  * @returns {string} Page body.
  */
-export function scriptsBody({base,scriptSrc=base+'/assets/library.js',rows,stats,status='',sort='heat',q='',next=null,page=null,heat=new Map(),tab='all',nameOf=id=>id,who=whoReader({nameOf}),claimOf=claim=>claim&&{...claim,name:nameOf(claim.account)},disabledOf=()=>false,facts=row=>({claim:claimOf(row.claim)}),csrf='',back='',did=null,error=null,upload=null,title='剧本库',filters={},options={groups:[],tags:[],methods:[],audiences:[]}}){
+export function scriptsBody({base,scriptSrc=base+'/assets/library.js',rows,stats,status='',sort='heat',q='',next=null,page=null,heat=new Map(),tab='all',nameOf=id=>id,who=whoReader({nameOf}),claimOf=claim=>claim&&{...claim,name:nameOf(claim.account)},disabledOf=()=>false,facts=row=>({claim:claimOf(row.claim)}),csrf='',back='',did=null,error=null,upload=null,exams=null,title='剧本库',filters={},options={groups:[],tags:[],methods:[],audiences:[]}}){
  const keep=tab==='all'?null:tab;
  const link=changes=>base+'/scripts'+query({status,sort,q,who:keep,...filters,...changes});
  const lines=rows.map(row=>scriptRow(row,{base,heat,who,nameOf,disabledOf,csrf,back,...facts(row),did:did?.id===row.id?did.kind:null,error:error?.id===row.id?error.code:null}));
@@ -437,7 +438,7 @@ export function scriptsBody({base,scriptSrc=base+'/assets/library.js',rows,stats
  const sample=stats.sample,cpmNote='有字/分钟数据的剧本内';
  const cpmStat=sample>=3?stat('字/分钟 中位数 · '+number(stats.lowDensity)+' 部偏薄',stats.medianCpm===null?'—':number(Math.round(stats.medianCpm)),'',cpmNote)
   :stat('字/分钟 中位数','样本不足','',cpmNote);
- return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(title)}</h1><span class="sp"></span>${seg(SORTS.map(([id,text])=>({label:text,on:sort===id,href:link({sort:id})})),'排序')}${upload?`<a class="btn sm dark" href="#upload" data-open="upload">上传剧本</a>`:''}</div>
+ return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(title)}</h1><span class="sp"></span>${seg(SORTS.map(([id,text])=>({label:text,on:sort===id,href:link({sort:id})})),'排序')}${exams?`<a class="btn sm" href="${escape(exams)}">对照考试</a>`:''}${upload?`<a class="btn sm dark" href="#upload" data-open="upload">上传剧本</a>`:''}</div>
 ${upload?uploadPanel({base,csrf,...upload}):''}
 <div class="stats">${stat('定稿',number(stats.final),' big')}${stat('集数',number(stats.episodes))}${stat('字数',number(stats.chars))}${cpmStat}</div>
 <div class="bar">${seg(FILTERS.map(([id,text])=>({label:text,on:status===id,href:link({status:id})})),'状态')}
