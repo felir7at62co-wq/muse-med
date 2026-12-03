@@ -6,7 +6,8 @@
  * `POST /scripts`, where Muse hands in a script (scripts.mjs `handIn`): it adds a script or a version, never deletes, and
  * `POST /releases`, where the Host's release tool appends one release row (releases.mjs). The task table is read with
  * `tasks` and `tasks/history` under the page's rules.
- * Browser cookies are ignored and a request that carries an `Origin` is refused, so a web page cannot read it.
+ * Browser cookies are ignored and a request that carries an `Origin` is refused, so a web page cannot read it. `x-muse-bot-id`
+ * names the Bot of the calling Muse session; only a grading Bot on the 对照考试名单 reads what the list holds (exams.mjs).
  * Answers carry metadata, names and figures; never conversation content, keys or tokens. Episode text of scripts is
  * returned at most 20 episodes per request.
  */
@@ -21,6 +22,7 @@ import {recordsData} from './pagedata.mjs';
 import {answerMuse,storeOf,createMuseFeedback} from './muse-api.mjs';
 import {recordsQuery} from './muse-abilities.mjs';
 import {appendRelease,RELEASE_BODY_MAX} from './releases.mjs';
+import {BOT_ID} from './exams.mjs';
 import {putAssetCard,ASSET_CARD_BODY_MAX} from './asset-cards.mjs';
 
 const VERSION=2;
@@ -55,7 +57,9 @@ export async function answerApi(req,res,{path,params,deps,headers}){
   const viewer=await deps.gateway.viewer(deps.config.cookieName+'='+token);
   if(viewer.state==='anonymous'){send(401,{error:'sign_in_required'});return;}
   if(!allow(deps,viewer.account.id,name==='releases'||name==='asset-cards'?'releases':'')){send(429,{error:'rate_limited'},{'retry-after':'60'});return;}
-  const ctx={...contextOf(viewer,deps),params};
+  // The Bot of the calling session as Muse labels it; only a grading Bot on the 对照考试名单 changes an answer (exams.mjs).
+  const label=req.headers['x-muse-bot-id'];
+  const ctx={...contextOf(viewer,deps),params,bot:typeof label==='string'&&BOT_ID.test(label)?label:null};
   if(muse){
    // The body of `prepare` and `commit` is JSON; the inbox is reached with the viewer's own cookie.
    const body=req.method==='POST'?await readJson(req,64*1024):{};

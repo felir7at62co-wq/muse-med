@@ -94,7 +94,7 @@ it('reads a shared ability from a chat app turn', async () => {
   const { ctx, client } = await setup({ who: 'chat' })
   const outcome = text(await run(ctx, 'muse_console_read', { do: 'tasks.list', args: { view: 'table' } }))
   expect(outcome).toContain('done')
-  expect(client.ability).toHaveBeenCalledWith('tasks.list', { view: 'table' })
+  expect(client.ability).toHaveBeenCalledWith('tasks.list', { view: 'table' }, { bot: undefined })
 })
 
 it('lets the person, this account and a chat app read; only someone else gets nothing', async () => {

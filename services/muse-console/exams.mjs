@@ -19,6 +19,11 @@
  * No video entry point applies the list: the Bot taking an exam keeps every tool, its identity prompt tells it what not to
  * look for, and exam-audit.mjs finds afterwards the tool calls that reached a held family.
  *
+ * Grading Bots (阅卷 Bot) are the exception: DS Bot ids the owner and full administrators list, whose Muse calls the list
+ * does not hold, so they read the originals to judge structure and write trope cards. Muse labels each call with the Bot of
+ * its session (`x-muse-bot-id`, set by the desktop host, never by the model); exam-audit.mjs checks what a grading Bot sends
+ * out instead. Without grading Bots every call is held alike.
+ *
  * The owner and full administrators add, open and remove entries on the web; Muse has no ability for the list, so a Bot
  * cannot take its own exam off it. Graders read the scripts an entry holds with exam-originals.mjs, a read-only command
  * over the state database.
@@ -35,6 +40,10 @@ export const EXAM_HIDES=Object.freeze(['script','video']);
 export const EXAM_MAX=500;
 /** Most scripts an entry holds before adding it asks to be confirmed: a popular base brings every 换梗 made from it. */
 export const EXAM_WIDE=20;
+/** Most grading Bots the list keeps (the gateway reads at most as many). */
+export const GRADERS_MAX=50;
+/** A DS Bot id as Muse labels a call with it (`x-muse-bot-id`, services/muse-accounts/credit-labels.mjs). */
+export const BOT_ID=/^[A-Za-z0-9_.:-]{1,64}$/;
 
 const HEADS={learn:'这部剧在做对照考试，考完再开放。',exam:'这部剧是对照考试的考题，剧本不开放。'};
 const TAILS={script:'现在请只根据成片来写。',video:'成片也别找，现在请只根据给你的底子来写。'};
@@ -56,11 +65,12 @@ const namesOf=value=>text(value).split(/[\r\n,、;]+/).map(item=>item.trim()).fi
 const unique=list=>[...new Set(list)].sort();
 
 /**
- * Create the list's table; a table from the first list (12-03, one drama per entry) becomes 学习 entries that hide the script.
+ * Create the list's tables; a table from the first list (12-03, one drama per entry) becomes 学习 entries that hide the script.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
  * @returns {void}
  */
 export function examsSchema(db){
+ db.exec('CREATE TABLE IF NOT EXISTS exam_graders(bot TEXT PRIMARY KEY,note TEXT,added_by TEXT NOT NULL,added_at INTEGER NOT NULL)');
  const create=`CREATE TABLE IF NOT EXISTS exam_dramas(id INTEGER PRIMARY KEY,category TEXT NOT NULL CHECK(category IN ('learn','exam')),
   hide TEXT NOT NULL CHECK(hide IN ('script','video')),title TEXT,hold_json TEXT NOT NULL,give_json TEXT NOT NULL,note TEXT,
   added_by TEXT NOT NULL,added_at INTEGER NOT NULL,opened_by TEXT,opened_at INTEGER)`;
@@ -161,6 +171,58 @@ export function openExam(ctx,{id}){
   ctx.state.prepare('UPDATE exam_dramas SET opened_by=?,opened_at=? WHERE id=?').run(ctx.me.id,ctx.now,id);
   recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'exam',subject:String(id),before:entry,after:listExams(ctx.state).find(row=>row.id===id)});
   return {state:'opened'};
+ });
+}
+
+/**
+ * The grading Bots, oldest first.
+ * @param {import('node:sqlite').DatabaseSync} db Console state database.
+ * @returns {Array<{bot:string,note:string|null,addedBy:string,addedAt:number}>} DS Bot id, why it is listed, who added it and when.
+ */
+export function listGraders(db){
+ return db.prepare('SELECT * FROM exam_graders ORDER BY added_at,bot').all().map(row=>({bot:row.bot,note:row.note,addedBy:row.added_by,addedAt:row.added_at}));
+}
+
+/**
+ * List one grading Bot. Only the owner and full administrators may; the change is logged.
+ * @param {{state:import('node:sqlite').DatabaseSync,scope:object,me:{id:string},now:number}} ctx Request context.
+ * @param {{bot?:string,note?:string}} input Form fields: the DS Bot id and why it is listed.
+ * @returns {{grader:ReturnType<typeof listGraders>[number],created:boolean}} The grading Bot, and false when it was already listed.
+ * @throws {Error} 403 `administrator_required`; 400 `invalid_bot_id` or `invalid_note`; 409 `graders_full`.
+ */
+export function addGrader(ctx,{bot,note}={}){
+ if(!manages(ctx.scope))throw fail('administrator_required',403);
+ const id=text(bot).trim(),why=text(note).trim()||null;
+ if(!BOT_ID.test(id))throw fail('invalid_bot_id',400);
+ if(why!==null&&(why.length>200||CONTROL.test(why)))throw fail('invalid_note',400);
+ return transaction(ctx.state,()=>{
+  const listed=listGraders(ctx.state),found=listed.find(row=>row.bot===id);
+  if(found)return {grader:found,created:false};
+  if(listed.length>=GRADERS_MAX)throw fail('graders_full',409);
+  ctx.state.prepare('INSERT INTO exam_graders(bot,note,added_by,added_at) VALUES(?,?,?,?)').run(id,why,ctx.me.id,ctx.now);
+  const grader=listGraders(ctx.state).find(row=>row.bot===id);
+  recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'exam',subject:'grader:'+id,after:grader});
+  return {grader,created:true};
+ });
+}
+
+/**
+ * Take one grading Bot off the list, so the list holds its calls like any other. Only the owner and full administrators
+ * may; the change is logged.
+ * @param {{state:import('node:sqlite').DatabaseSync,scope:object,me:{id:string},now:number}} ctx Request context.
+ * @param {{bot?:string}} input The DS Bot id.
+ * @returns {{removed:boolean}} False when it was not listed.
+ * @throws {Error} 403 `administrator_required`.
+ */
+export function removeGrader(ctx,{bot}={}){
+ if(!manages(ctx.scope))throw fail('administrator_required',403);
+ const id=text(bot).trim();
+ return transaction(ctx.state,()=>{
+  const found=listGraders(ctx.state).find(row=>row.bot===id);
+  if(!found)return {removed:false};
+  ctx.state.prepare('DELETE FROM exam_graders WHERE bot=?').run(id);
+  recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'exam',subject:'grader:'+id,before:found});
+  return {removed:true};
  });
 }
 
@@ -299,11 +361,14 @@ export function examHolds(db,sources){
 }
 
 /**
- * The sentence Muse is told for a held script, or null; computed once for the request. Every account is kept alike.
- * @param {{state:import('node:sqlite').DatabaseSync,records?:()=>import('node:sqlite').DatabaseSync}} ctx Request context.
+ * The sentence Muse is told for a held script, or null; computed once for the request. Every account is kept alike; a call
+ * labelled with a grading Bot on the list is held nothing.
+ * @param {{state:import('node:sqlite').DatabaseSync,records?:()=>import('node:sqlite').DatabaseSync,bot?:string|null}} ctx Request
+ *  context, with the DS Bot id the call is labelled with.
  * @returns {(id:number)=>string|null} Sentence by script id.
  */
 export function heldFor(ctx){
+ if(ctx.bot&&listGraders(ctx.state).some(row=>row.bot===ctx.bot))return ()=>null;
  const holds=listExams(ctx.state).length?examHolds(ctx.state,{records:ctx.records?.()??null}):null;
  return id=>holds?.scripts.get(id)??null;
 }
@@ -312,12 +377,13 @@ export function heldFor(ctx){
  * The document the gateway's 剧壳 connector reads (`parseExamList` in services/muse-accounts/exam-list.mjs).
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
  * @param {{records?:import('node:sqlite').DatabaseSync|null,now:number}} input The export database (see `examFamilies`) and the time.
- * @returns {{version:1,generated_at:number,holds:Array<{note:string,shells:string[],names:string[]}>}} Document.
+ * @returns {{version:1,generated_at:number,holds:Array<{note:string,shells:string[],names:string[]}>,grader_bots?:string[]}} Document;
+ *  `grader_bots` only when grading Bots are listed.
  */
 export function examDocument(db,{records=null,now}){
- const holds=examHolds(db,{records});
+ const holds=examHolds(db,{records}),graders=listGraders(db).map(row=>row.bot);
  return {version:1,generated_at:now,holds:[...holds?.groups??[]].map(([note,group])=>({note,shells:[...group.shells].filter(id=>SHELL_ID.test(id)).sort(),names:[...group.names].sort()}))
-  .filter(group=>group.shells.length||group.names.length).sort((a,b)=>a.note.localeCompare(b.note))};
+  .filter(group=>group.shells.length||group.names.length).sort((a,b)=>a.note.localeCompare(b.note)),...graders.length?{grader_bots:graders}:{}};
 }
 
 /**

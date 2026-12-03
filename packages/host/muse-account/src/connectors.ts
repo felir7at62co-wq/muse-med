@@ -8,6 +8,7 @@
  */
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
+import { museCallLabelHeaders, type MuseCallLabels } from './call-labels.ts'
 import { readMuseSession } from './session.ts'
 
 /** Connectors the gateway proxies. */
@@ -178,28 +179,31 @@ export class MuseConnectorClient {
    * Search the 剧壳 library by drama name.
    * @param keyword - Words in the drama name.
    * @param page - Page from 1.
+   * @param labels - The Bot the call is for, so a grading Bot sees dramas under exam unmarked.
    * @returns One page of dramas.
    */
-  async shellSearch(keyword: string, page: number): Promise<MuseShellSearch> {
-    return await this.read(`/api/muse/connectors/drama-shell/search?${new URLSearchParams({ keyword, page: String(page) })}`, search)
+  async shellSearch(keyword: string, page: number, labels: MuseCallLabels = {}): Promise<MuseShellSearch> {
+    return await this.read(`/api/muse/connectors/drama-shell/search?${new URLSearchParams({ keyword, page: String(page) })}`, search, undefined, 'POST', labels)
   }
 
   /**
    * Script files of one 剧壳 drama.
    * @param dramaId - 剧壳 drama id.
+   * @param labels - The Bot the call is for, so a grading Bot lists the files of a drama under exam.
    * @returns The drama's script files.
    */
-  async shellScripts(dramaId: string): Promise<MuseShellScripts> {
-    return await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}/scripts`, scripts)
+  async shellScripts(dramaId: string, labels: MuseCallLabels = {}): Promise<MuseShellScripts> {
+    return await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}/scripts`, scripts, undefined, 'POST', labels)
   }
 
   /**
    * A short-lived signed link to one script file; the gateway refuses files that are not scripts.
    * @param fileId - 剧壳 file id.
+   * @param labels - The Bot the call is for, so a grading Bot links a script file of a drama under exam.
    * @returns The link and when it expires.
    */
-  async shellFileUrl(fileId: string): Promise<MuseShellLink> {
-    return await this.read(`/api/muse/connectors/drama-shell/files/${encodeURIComponent(fileId)}/url`, link)
+  async shellFileUrl(fileId: string, labels: MuseCallLabels = {}): Promise<MuseShellLink> {
+    return await this.read(`/api/muse/connectors/drama-shell/files/${encodeURIComponent(fileId)}/url`, link, undefined, 'POST', labels)
   }
 
   /**
@@ -316,8 +320,8 @@ export class MuseConnectorClient {
     this.stop.abort()
   }
 
-  // A GET, or `body` as JSON by POST or the given method.
-  private async read<T>(path: string, schema: z.ZodType<T>, body?: object, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
+  // A GET, or `body` as JSON by POST or the given method; `labels` become the call-label headers.
+  private async read<T>(path: string, schema: z.ZodType<T>, body?: object, method: 'POST' | 'PUT' = 'POST', labels: MuseCallLabels = {}): Promise<T> {
     let session
     try { session = await readMuseSession(this.options.sessionFile, this.origin) }
     catch (_error) { throw new MuseConnectorError('unavailable') }
@@ -327,7 +331,7 @@ export class MuseConnectorClient {
     try {
       response = await (this.options.fetcher ?? fetch)(new URL(path, this.origin), {
         redirect: 'manual', signal: AbortSignal.any([this.stop.signal, timeout]),
-        headers: { cookie: session.cookie, origin: this.origin, accept: 'application/json', ...body === undefined ? {} : { 'content-type': 'application/json' } },
+        headers: { cookie: session.cookie, origin: this.origin, accept: 'application/json', ...museCallLabelHeaders(labels), ...body === undefined ? {} : { 'content-type': 'application/json' } },
         ...body === undefined ? {} : { method, body: JSON.stringify(body) },
       })
     } catch (_error) {

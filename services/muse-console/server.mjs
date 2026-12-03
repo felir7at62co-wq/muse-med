@@ -49,7 +49,7 @@ import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {feedbackPeople,withPeople} from './feedback-people.mjs';
 import {buildGraph} from './graph.mjs';
 import {knowledgeSchema} from './knowledge.mjs';
-import {examsSchema,addExam,openExam,removeExam,writeExamFile,examFamilies,heldFor} from './exams.mjs';
+import {examsSchema,addExam,openExam,removeExam,addGrader,removeGrader,listGraders,writeExamFile,examFamilies,heldFor} from './exams.mjs';
 import {examsBody} from './pages/exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {graphInput} from './graph-data.mjs';
@@ -446,7 +446,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(!manages(ctx.scope))throw status('administrator_required',403);
   const families=examFamilies(state,{records:ctx.records?.()??null}),title=state.prepare('SELECT title FROM scripts WHERE id=?');
   const titles=new Map(),titleOf=id=>{if(!titles.has(id))titles.set(id,title.get(id)?.title??null);return titles.get(id);};
-  page(res,ctx,{active:'scripts',title:'对照考试',code,body:examsBody({base,families,csrf:formToken(secret,ctx.viewer.session),titleOf,nameOf:ctx.names.nameOf,done,doneId,held,late,error,wide,values})});
+  page(res,ctx,{active:'scripts',title:'对照考试',code,body:examsBody({base,families,graders:listGraders(state),csrf:formToken(secret,ctx.viewer.session),titleOf,nameOf:ctx.names.nameOf,done,doneId,held,late,error,wide,values})});
  }
  // Opening a 剧变 page asks the gateway to read the viewer's own 剧变 data again (with a project the viewer sees, that project in
  // full); the gateway reads with the viewer's own token and allows one ask per two minutes, and the page updates on the next copy.
@@ -1227,9 +1227,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'feedback',subject:id,after:{status:value.status??null,replied:!!value.reply}});
    redirect(res,base+'/feedback?id='+encodeURIComponent(id));return;
   }
-  // 对照考试名单 (exams.mjs): add an entry, mark a 学习 entry handed in, or take one off (`id`), then back to the 对照考试 page.
-  // The gateway's copy is written at once, and again on the viewers file's schedule when that write fails.
-  if(path==='/exams'||path==='/exams/open'||path==='/exams/remove'){
+  // 对照考试名单 (exams.mjs): add an entry, mark a 学习 entry handed in, or take one off (`id`); list a grading Bot or take
+  // it off (`bot`); then back to the 对照考试 page. The gateway's copy is written at once, and again on the viewers file's
+  // schedule when that write fails.
+  if(path==='/exams'||path==='/exams/open'||path==='/exams/remove'||path==='/exams/graders'||path==='/exams/graders/remove'){
    const field=name=>form.get(name)??'';
    let done,id,held=null;
    try{
@@ -1239,6 +1240,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      done=made.created?'added':'same';id=made.entry.id;held=made.created?made.held:null;
     }else if(path==='/exams/open'){
      id=Number(field('id'));done=openExam(ctx,{id}).state;
+    }else if(path==='/exams/graders'){
+     done=addGrader(ctx,{bot:field('bot'),note:field('grader_note')}).created?'grader_added':'grader_same';
+    }else if(path==='/exams/graders/remove'){
+     done=removeGrader(ctx,{bot:field('bot')}).removed?'grader_removed':'grader_missing';
     }else{
      id=Number(field('id'));done=removeExam(ctx,{id}).removed?'removed':'missing';
     }
@@ -1246,16 +1251,19 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const refusals={invalid_category:'选一个类别：学习或考题',invalid_hide:'选藏什么：只藏剧本，或剧本和成片',exam_marks_required:'剧名、剧壳编号、红果编号至少填一个',
      too_many_marks:'每一栏最多 20 个',invalid_shell_id:'剧壳编号只能是字母、数字、下划线和短横线',invalid_work_id:'红果编号写成 hongguo:7301928 这样',
      invalid_title:'剧名每个最多 200 个字，要有字母或汉字',invalid_script_id:'给出的剧本写剧本编号，比如 87 或 剧本87',give_script_not_found:'给出的剧本编号在剧本库里没有',
-     give_conflict:'同一个剧壳编号不能既藏又给',invalid_note:'备注最多 200 个字',exam_list_full:'名单最多 500 条，先拿掉考完的',exam_never_opens:'考题一直不开放；确实不考了就拿掉这一条'};
+     give_conflict:'同一个剧壳编号不能既藏又给',invalid_note:'备注最多 200 个字',exam_list_full:'名单最多 500 条，先拿掉考完的',exam_never_opens:'考题一直不开放；确实不考了就拿掉这一条',
+     invalid_bot_id:'Bot 编号只能是字母、数字和 _ . : -，最多 64 个字符',graders_full:'阅卷 Bot 最多 50 个，先拿掉不用的'};
     if((!Object.hasOwn(refusals,error?.message)&&error?.message!=='exam_wide')||error.status===403)throw error;
-    const values=path==='/exams'?Object.fromEntries(['category','hide','title','shell','work','give_shell','give_script','note'].map(name=>[name,field(name)])):{};
+    const typed=path==='/exams'?['category','hide','title','shell','work','give_shell','give_script','note']:path==='/exams/graders'?['bot','grader_note']:[];
+    const values=Object.fromEntries(typed.map(name=>[name,field(name)]));
     if(error?.message==='exam_wide'){examsPage(res,ctx,{wide:{held:error.held,base:error.base},values,code:409});return;}
     examsPage(res,ctx,{error:refusals[error.message],values,code:error.status});return;
    }
    let late=false;
    try{writeExamFile({config,state,records,now:ctx.now});}
    catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));late=true;}
-   redirect(res,base+'/exams?'+new URLSearchParams({done,...Number.isSafeInteger(id)&&id>0?{id:String(id)}:{},...held===null?{}:{held:String(held)},...late?{late:'1'}:{}})+(Number.isSafeInteger(id)&&id>0&&done!=='removed'?'#e'+id:''));return;
+   const anchor=done.startsWith('grader_')?'#graders':Number.isSafeInteger(id)&&id>0&&done!=='removed'?'#e'+id:'';
+   redirect(res,base+'/exams?'+new URLSearchParams({done,...Number.isSafeInteger(id)&&id>0?{id:String(id)}:{},...held===null?{}:{held:String(held)},...late?{late:'1'}:{}})+anchor);return;
   }
   throw status('not_found',404);
  }

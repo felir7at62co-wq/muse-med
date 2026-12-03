@@ -1,7 +1,9 @@
 /**
- * Report-only labels on paid account-gateway calls: the Bot and the Session a call was made for, and a generation batch.
- * The gateway records them beside each charge in the money ledger; the payer is always the signed-in account, so a label
- * never changes who pays or whether a call is allowed.
+ * Labels on account-gateway calls: the Bot and the Session a call was made for, and a generation batch. On paid calls the
+ * gateway records them beside each charge in the money ledger; the payer is always the signed-in account, so a label never
+ * changes who pays. Console reads and 剧壳 reads carry the Bot label too: a grading Bot named on the 对照考试名单 reads the
+ * scripts the list holds from every other Bot (services/muse-accounts/exam-list.mjs, services/muse-console/exams.mjs).
+ * The Bot comes from the Host's Bot team for the calling Session, never from tool arguments.
  */
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'

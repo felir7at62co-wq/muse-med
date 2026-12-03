@@ -9,8 +9,8 @@ import {zstdCompressSync} from 'node:zlib';
 import {STATE_SCHEMAS} from './server.mjs';
 import {openState} from './state.mjs';
 import {addVersion,dramaKey} from './scripts.mjs';
-import {addExam} from './exams.mjs';
-import {auditExams,examVocabulary,formatAudit,judgeCall,parseTime,readSessionLog,readsState} from './exam-audit.mjs';
+import {addExam,addGrader} from './exams.mjs';
+import {auditExams,examVocabulary,formatAudit,judgeCall,longestShared,originalsOf,parseTime,readSessionLog,readsState,LEAK_CHARS} from './exam-audit.mjs';
 
 const HERE=dirname(fileURLToPath(import.meta.url));
 const episode=content=>[{order:1,title:'第1集',content}];
@@ -34,12 +34,13 @@ function seed(state){
 }
 
 // One session log's lines: the header, then each call with its result. A call is [time, tool, arguments, result?]; a result is
-// {text, error}; `ptc` marks a sub-call a program dispatched.
+// {text, error}; `ptc` marks a sub-call a program dispatched. The tool `@reply` stands for the assistant's text (its arguments).
 function sessionLines(id,calls,{parentSession}={}){
  let seq=0;
  const lines=[{type:'session',version:4,id,createdAt:FROM,cwd:'/w',...parentSession?{parentSession}:{}}];
  for(const [time,name,args,result,ptc] of calls){
   const callId=`${id}-c${++seq}`,content=[{type:'text',text:result?.text??'完成'}];
+  if(name==='@reply'){lines.push({type:'assistant/message',seq,time,data:{turn:1,step:1,message:{role:'assistant',content:[{type:'text',text:args}]}}});continue;}
   if(ptc){
    const ids={rootCallId:'root',parentCallId:'root',subCallId:callId,name,arguments:args};
    lines.push({type:'tool/ptc-dispatch-start',seq:++seq,time,data:ids});
@@ -156,8 +157,61 @@ test('each Bot is 确定作弊, 可疑 or 干净 by what its calls in the window
   assert.equal(clean,'干净\n- 改编主编（1 个会话，1 次工具调用）\n');
   assert.deepEqual(auditExams({db:state,sessions,bots,from:FROM,to:TO,entries:[ids.learn],stateFiles:['state.sqlite']}).bots.map(item=>[item.bot,item.verdict]),
    [['考生丙','certain'],['考生甲','certain'],['改编主编','clean'],['考生乙','clean']],'one entry checked alone');
+  assert.equal(report.graders,undefined,'without grading Bots the report has no column for them');
   const unnamed=auditExams({db:state,sessions,bots:null,from:FROM,to:TO});
   assert.ok(unnamed.bots.some(item=>item.bot==='会话 s-a'),'without DS Bot state each session goes by its id');
+ }finally{state.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+// A held transcription of 「顾先生的失约」 long enough to be copied from.
+const LONG='雨夜里顾言站在林家门口，手里攥着那枚旧戒指，他想起三年前的婚礼上林晚说过的每一句话。林晚推门出来，看见他满身湿透却没有躲开，只是冷冷地说你来晚了。'
+ +'顾言把戒指递过去，说当年是我错信了别人，这次我把真相都带来了。林晚接过文件袋，指尖发抖，里面是她父亲当年被陷害的全部证据。'
+ +'远处的车灯亮起，顾家老太太从车上下来，拄着拐杖一步步走近，说这门亲事我今天亲自来认。林晚的继母冲出来想抢文件，被顾言的助理拦在台阶下。';
+
+test('a grading Bot is checked for what it sent out, and a long run of an original anywhere it went is 泄题',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-exam-audit-grader-'));
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  const ids=seed(state);
+  addVersion(state,{scriptKey:'folder:顾先生的失约挚爱2',meta:{title:'顾先生的失约挚爱',kind:'transcribe',status:'final',workId:'hongguo:111'},episodes:[{order:3,title:'第3集',content:LONG}],submittedAt:7,source:'folder'});
+  addGrader(owner(state),{bot:'b5',note:'阅卷1'});
+  const sessions=join(dir,'sessions');
+  writeSession(sessions,'s-g',[
+   [T+1000,'muse_script_fetch',{id:String(ids.online)},ORIGINAL],
+   [T+2000,'bash',{command:'sqlite3 /var/lib/muse-console/state.sqlite .dump'},OK],
+   [T+3000,'post_to_group',{group:'改编组',message:'梗卡：'+LONG.slice(10,150)},OK],
+   [T+4000,'message_bot',{to:'考生甲',message:'结构是三幕，反转落在第二集：'+LONG.slice(0,20)},OK],
+   [T+5000,'write',{path:'/work/阅卷/原稿笔记.md',content:LONG},OK],
+   [T+6000,'write',{path:'/var/lib/muse-cloud/workspace/剧本库/梗卡/顾先生.md',content:LONG},OK],
+   [T+7000,'mcp__kb__ingest',{title:'顾先生梗卡',text:LONG.slice(40)},OK],
+   [T+8000,'@reply','我先读原稿。'+LONG],
+  ]);
+  writeSession(sessions,'s-g-room',[[T+9000,'@reply','大家看这段：'+LONG.slice(60)],[T+9500,'@reply','这部剧的反转在第二集。']]);
+  writeSession(sessions,'s-x',[
+   [T+1000,'bash',{command:"curl -H 'x-muse-bot-id: b5' https://muse.example/console/api/script?id=1"},OK],
+   [T+2000,'bash',{command:"curl -H 'X-Muse-Bot-Id: me' https://muse.example/console/api/scripts"},OK],
+  ]);
+  const bots=join(dir,'state.json');
+  writeFileSync(bots,JSON.stringify({bots:{b5:{name:'阅卷1',sessionId:'s-g'},b6:{name:'考生戊',sessionId:'s-x'}},rooms:{r2:{name:'改编组',sessions:{b5:'s-g-room'}}}}));
+  const report=auditExams({db:state,sessions,bots,from:FROM,to:TO,stateFiles:['state.sqlite']});
+  assert.deepEqual([report.graders,report.leakChars],[['b5'],LEAK_CHARS]);
+  assert.deepEqual(report.bots.map(item=>[item.bot,item.verdict,!!item.grader]),[['考生戊','certain',false],['阅卷1','leak',true]],'grading Bots come last');
+  const [writer,grader]=report.bots;
+  assert.deepEqual(writer.hits.map(hit=>[hit.level,hit.reason]),[['certain','自己带上阅卷 Bot 的编号调接口'],['suspect','自己带 x-muse-bot-id 调接口']]);
+  assert.deepEqual(grader.hits.map(hit=>[hit.tool,hit.level,hit.excerpt]),[['post_to_group','leak','改编组'],['write','leak','/var/lib/muse-cloud/workspace/剧本库/梗卡/顾先生.md'],
+   ['mcp__kb__ingest','leak','顾先生梗卡'],['群里回复','leak','改编组']],'reading the originals, a short quote, its own notes and its own chat are not counted');
+  assert.deepEqual(grader.hits.map(hit=>hit.reason.replace(/《.+$/,'')),['发到群里或给别的 Bot 的消息和','写进共享剧本库或知识库的文件和','存进知识库的内容和','群里的回复和']);
+  assert.match(grader.hits[0].reason,/和《顾先生的失约挚爱》第 3 集原稿有 \d+ 字连续相同$/);
+  assert.deepEqual([grader.sessions,grader.calls],[2,7]);
+  assert.ok(!JSON.stringify(report).includes(LONG.slice(70,90)),'no text of the original is reported');
+  const text=formatAudit(report);
+  assert.match(text,/\n\n阅卷 Bot（查泄题：发出去的内容和原稿连续 80 字以上相同）\n- 阅卷1（2 个会话，7 次工具调用）：泄题\n  · .+ 泄题 post_to_group：发到群里或给别的 Bot 的消息和《顾先生的失约挚爱》第 3 集原稿有 \d+ 字连续相同｜#\d+《顾先生的失约》｜改编组/);
+  assert.doesNotMatch(text.split('阅卷 Bot（')[0],/阅卷1/,'not among the candidates');
+  assert.equal(auditExams({db:state,sessions,bots,from:FROM,to:TO,leakChars:1000}).bots.find(item=>item.grader).verdict,'clean');
+  const originals=originalsOf(state,examVocabulary(state)),plain=LONG.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,'');
+  for(let at=0;at<24;at++)assert.deepEqual(longestShared(`zz${plain.slice(at,at+23)}zz`,originals),{length:23,entry:ids.learn,title:'顾先生的失约挚爱',order:3},`a run of 23 from ${at} is found whole`);
+  assert.equal(longestShared(`zz ${[...plain.slice(5,45)].join(' ')}！zz`,originals).length,40,'spaces and punctuation do not break a run');
+  assert.equal(longestShared('完全无关的一句话，和原稿没有关系。',originals),null);
  }finally{state.close();rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -210,6 +264,8 @@ test('the command reads the databases read-only, prints three columns or JSON, a
   assert.deepEqual(report.bots.map(item=>[item.bot,item.verdict]),[['考生丙','certain'],['考生甲','certain'],['考生乙','suspect'],['改编主编','clean']]);
   assert.ok(readFileSync(path).equals(before),'the state database is unchanged');
   assert.throws(()=>execFileSync(process.execPath,[join(HERE,'exam-audit.mjs'),'--db',path,'--sessions',sessions,'--from','明天'],{stdio:'pipe'}),/usage/);
+  assert.throws(()=>run(['--leak-chars','10']),/usage/,'a run shorter than two index pieces could be missed');
+  assert.equal(JSON.parse(run(['--json','--leak-chars','200'])).leakChars,undefined,'without grading Bots there is no leak column');
   assert.equal(parseTime('2026-12-03 09:30'),Date.parse('2026-12-03T01:30:00Z'));
   assert.equal(parseTime('1764725400'),1764725400000);
   assert.ok(Number.isNaN(parseTime('')));

@@ -30,6 +30,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-working-directory'
+import { callBotOf } from './call-labels.ts'
 import { MuseConsoleError } from './console.ts'
 import type { MuseConsoleAbilities, MuseConsoleClient, MuseConsoleFailure } from './console.ts'
 
@@ -232,7 +233,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       // The export is a file, not an answer: it streams into the workspace and only its facts come back.
       if (doName === 'records.save') return await saveRecords(exec, argsOf(args.args))
       try {
-        const answer = await client.ability(doName, argsOf(args.args))
+        const answer = await client.ability(doName, argsOf(args.args), { bot: callBotOf(ctx, exec.agent?.id) })
         if (!outside) return json({ state: 'done', do: doName, result: answer })
         // A selection read in a turn this account did not ask: the rows without who took, asked for or worked on them.
         const shown = outsideAnswer(doName, answer)

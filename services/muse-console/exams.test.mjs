@@ -16,7 +16,7 @@ import {createOrganizationStore} from './org.mjs';
 import {formToken} from './forms.mjs';
 import {addVersion,dramaKey} from './scripts.mjs';
 import {loadConfig} from './config.mjs';
-import {addExam,openExam,removeExam,listExams,examFamilies,examHolds,examDocument,examNote,EXAM_WIDE} from './exams.mjs';
+import {addExam,openExam,removeExam,listExams,examFamilies,examHolds,examDocument,examNote,EXAM_WIDE,addGrader,removeGrader,listGraders,GRADERS_MAX} from './exams.mjs';
 import {examOriginals} from './exam-originals.mjs';
 
 const PUBLIC='https://muse.test';
@@ -255,7 +255,7 @@ async function serve(){
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
- const api=async(token,path)=>{const response=await fetch(origin+'/console/api/'+path,{headers:{'x-muse-account-token':token}});return {status:response.status,body:await response.json()};};
+ const api=async(token,path,headers={})=>{const response=await fetch(origin+'/console/api/'+path,{headers:{'x-muse-account-token':token,...headers}});return {status:response.status,body:await response.json()};};
  const page=(token,path)=>fetch(origin+'/console'+path,{redirect:'manual',headers:{cookie:'__Host-muse='+token}});
  const post=(token,path,fields)=>fetch(origin+'/console'+path,{method:'POST',redirect:'manual',
   headers:{cookie:'__Host-muse='+token,origin:PUBLIC,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({...fields,csrf:formToken(secret,token)}).toString()});
@@ -289,6 +289,55 @@ test('every Muse sees a held drama listed with its entry\'s sentence and no text
   // A person reads the official script on the web as before.
   const web=await app.page('tok-c','/scripts/'+ids.shell);
   assert.equal(web.status,200);assert.ok((await web.text()).includes('原稿正文'));
+ }finally{await app.close();}
+});
+
+test('grading Bots are listed by DS Bot id by the owner and full administrators only, logged, and named in the gateway file',()=>{
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  seed(state);
+  addExam(owner(state),entry({shells:'625'}));
+  assert.equal(examDocument(state,{now:1}).grader_bots,undefined,'without grading Bots the file is as it was');
+  for(const role of ['member','lead']){
+   const ctx={state,scope:{role},me:{id:'u3'},now:1};
+   assert.throws(()=>addGrader(ctx,{bot:'bot-grader'}),{status:403,message:'administrator_required'});
+   assert.throws(()=>removeGrader(ctx,{bot:'bot-grader'}),{status:403});
+  }
+  const admin={state,scope:{role:'admin'},me:{id:'u1'},now:2};
+  for(const [fields,code] of [[{bot:''},'invalid_bot_id'],[{bot:'bot/1'},'invalid_bot_id'],[{bot:'b'.repeat(65)},'invalid_bot_id'],[{bot:'b1',note:'x'.repeat(201)},'invalid_note']])
+   assert.throws(()=>addGrader(admin,fields),{status:400,message:code},code);
+  assert.deepEqual(addGrader(admin,{bot:' 9f1c-2a.b:c ',note:'阅卷1'}),{grader:{bot:'9f1c-2a.b:c',note:'阅卷1',addedBy:'u1',addedAt:2},created:true});
+  assert.equal(addGrader(admin,{bot:'9f1c-2a.b:c'}).created,false,'listed once');
+  assert.deepEqual(examDocument(state,{now:3}).grader_bots,['9f1c-2a.b:c']);
+  for(let n=1;n<GRADERS_MAX;n++)addGrader(admin,{bot:'g'+n});
+  assert.throws(()=>addGrader(admin,{bot:'one-more'}),{status:409,message:'graders_full'});
+  assert.deepEqual(removeGrader(owner(state,4),{bot:'9f1c-2a.b:c'}),{removed:true});
+  assert.deepEqual(removeGrader(owner(state,4),{bot:'9f1c-2a.b:c'}),{removed:false});
+  assert.equal(listGraders(state).length,GRADERS_MAX-1);
+  const log=state.prepare("SELECT actor,subject,before IS NOT NULL removed FROM changes WHERE kind='exam' AND subject LIKE 'grader:9f1c%' ORDER BY id").all().map(row=>({...row}));
+  assert.deepEqual(log,[{actor:'u1',subject:'grader:9f1c-2a.b:c',removed:0},{actor:'u0',subject:'grader:9f1c-2a.b:c',removed:1}]);
+ }finally{state.close();}
+});
+
+test('a call labelled with a grading Bot reads what the list holds, and every other call is held as before',async()=>{
+ const app=await serve();
+ try{
+  const ids=seed(app.state);
+  addExam(owner(app.state),entry({category:'exam',shells:'625'}));
+  const read=async(path,bot)=>{const answer=await app.api('tok-own',path,bot===undefined?{}:{'x-muse-bot-id':bot});return answer.body.result??answer.body;};
+  const sentence=examNote('exam','script');
+  // Without grading Bots, a label changes nothing.
+  assert.equal((await read('script?id='+ids.shell,'bot-grader')).exam,sentence);
+  addGrader(owner(app.state),{bot:'bot-grader',note:'阅卷1'});
+  for(const path of ['script?id='+ids.shell,'muse/abilities/scripts.read?id='+ids.online]){
+   const graded=await read(path,'bot-grader');
+   assert.equal(graded.exam,undefined,path);assert.ok(JSON.stringify(graded.episodes).includes(path.startsWith('script')?'原稿正文':'转写一'),path);
+  }
+  assert.equal((await read('scripts?q='+encodeURIComponent('顾先生'),'bot-grader')).rows.find(item=>item.id===ids.shell).exam,undefined);
+  // Another Bot, no label, or a label that is not an id: held.
+  for(const bot of ['bot-writer',undefined,'bot/grader'])assert.equal((await read('script?id='+ids.shell,bot)).exam,sentence,String(bot));
+  removeGrader(owner(app.state),{bot:'bot-grader'});
+  assert.equal((await read('script?id='+ids.shell,'bot-grader')).exam,sentence,'taken off, it is held again');
  }finally{await app.close();}
 });
 
@@ -358,6 +407,21 @@ test('the owner and administrators keep the list on the 对照考试 page, the g
   assert.deepEqual(listExams(app.state),[]);
   const gone=(await html('tok-own','/exams?done=removed&id='+exam.id)).text;
   assert.match(gone,/已从对照考试名单拿掉/);assert.match(gone,/名单是空的/);
+  // Grading Bots: listed and taken off on the same page, said in their own card, and written to the gateway file at once.
+  assert.match(gone,/id="graders"[^]*阅卷 Bot[^]*name="bot"/);
+  assert.equal((await app.post('tok-c','/exams/graders',{bot:'bot-grader',grader_note:''})).status,403);
+  const listedBot=await app.post('tok-adm','/exams/graders',{bot:'bot-grader',grader_note:'阅卷1'});
+  assert.equal(listedBot.status,303);assert.equal(listedBot.headers.get('location'),'/console/exams?done=grader_added#graders');
+  assert.deepEqual(JSON.parse(readFileSync(app.examFile,'utf8')).grader_bots,['bot-grader']);
+  const withBot=(await html('tok-adm','/exams?done=grader_added')).text;
+  assert.match(withBot,/id="graders"[^]*已加入阅卷 Bot，它照常读得到名单上的剧本[^]*<code title="bot-grader">bot-grader<\/code><span>阅卷1<\/span><span>管理员 · /);
+  const badBot=await app.post('tok-adm','/exams/graders',{bot:'bot grader',grader_note:'阅卷2'});
+  const badBotText=await badBot.text();
+  assert.equal(badBot.status,400);assert.match(badBotText,/id="graders"[^]*Bot 编号只能是字母/);assert.match(badBotText,/name="bot" value="bot grader"/);
+  const takenOff=await app.post('tok-own','/exams/graders/remove',{bot:'bot-grader'});
+  assert.equal(takenOff.headers.get('location'),'/console/exams?done=grader_removed#graders');
+  assert.equal(JSON.parse(readFileSync(app.examFile,'utf8')).grader_bots,undefined);
+  assert.match((await html('tok-own','/exams?done=grader_missing')).text,/阅卷 Bot 里没有这个编号/);
   // Muse has no ability for the list, so a Bot cannot take its own exam off it or hand it in.
   const abilities=(await app.api('tok-own','muse/abilities')).body.abilities.map(item=>item.name);
   assert.ok(!abilities.some(name=>name.startsWith('exam')));

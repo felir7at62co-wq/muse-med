@@ -2,11 +2,13 @@
  * Runs after the gateway's session and Origin checks, so every call is the signed-in person's own. Replies never carry a
  * token or upstream text; failures are `{code, reason}` with a fixed code and a short Chinese reason. Every call that
  * reached an upstream or was answered from the day cache is recorded once when it ends. A 剧壳 drama on the console's
- * 对照考试名单 (exam-list.mjs) is marked in search with its entry's sentence, and its script files are neither listed nor linked.
+ * 对照考试名单 (exam-list.mjs) is marked in search with its entry's sentence, and its script files are neither listed nor linked,
+ * except for a grading Bot the list names, by the DS Bot id in the call's `x-muse-bot-id` label.
  */
 import {CONNECTORS} from './connector-store.mjs';
 import {ConnectorUpstreamError,probeHttpsBase} from './connector-upstreams.mjs';
 import {shellWriteRoute} from './connectors-shell-write.mjs';
+import {creditLabels} from './credit-labels.mjs';
 import {JUBIAN_DEFAULT_BASE} from './jubian-reads.mjs';
 
 const REASONS={
@@ -53,8 +55,8 @@ export function resolveConnectorOptions(env,accountsDir){
  * `MUSE_CONNECTOR_PLAINTEXT_ALLOWED`); its reads and token saves answer 503 `connector_not_configured` before any upstream call.
  * @param {object} options `store` from openConnectorStore, `upstreams` from createConnectorUpstreams, `bases` per connector,
  *  `plaintextAllowed` connectors, `creates` from openShellCreates (the 剧壳 upload routes answer 503 without it), `jubian`
- *  (`{reads, sync}`: createJubianReads, and createJubianSync when the sync is on), `exams()` giving what is under exam now
- *  (exam-list.mjs `examFor` over the console's file; nothing is held without it), bounds from
+ *  (`{reads, sync}`: createJubianReads, and createJubianSync when the sync is on), `exams(bot)` giving what is under exam now
+ *  for a call from that DS Bot id or null (exam-list.mjs `examFor` over the console's file; nothing is held without it), bounds from
  *  resolveConnectorOptions, optional `now`.
  * @returns {object} Service state shared by all requests.
  */
@@ -92,6 +94,8 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
  const live=()=>currentSession()?.token===session.token;
  const url=new URL(req.url,'http://localhost'),parts=path.split('/').slice(4).map(part=>{try{return decodeURIComponent(part);}catch(error){return '\u0000';}});
  const connector=parts[0],revision=CONNECTORS.includes(connector)?store.revision(account,connector):null;
+ // The Bot whose session made the call, labelled by the Muse desktop host; only a grading Bot on the exam list changes anything.
+ const bot=creditLabels(req.headers).bot_id??null;
  const sameCredential=()=>store.revision(account,connector)===revision;
  const current=()=>{
   if(!live()){res.destroy();return false;}
@@ -219,7 +223,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    if(!keyword||keyword.length>100||!Number.isSafeInteger(page)||page<1||page>500){fail(400,'invalid_request');return true;}
    const result=await use('drama-shell','drama-shell/search',{keyword,page},async token=>{const read=await upstreams.shell.search(token,keyword,page);return {...read,rows:read.value.items.length};});
    // A drama under exam stays in the list, so an upload still finds it, with `exam` in place of its synopsis.
-   const exam=connectors.exams();
+   const exam=connectors.exams(bot);
    const note=item=>exam===null?null:exam.shell(item.id)??exam.name(item.name);
    if(result)send(200,{...result.value,items:result.value.items.map(item=>note(item)===null?item:{...item,summary:null,exam:note(item)})});
    return true;
@@ -228,7 +232,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    const drama=parts[2];
    if(!/^[A-Za-z0-9_-]{1,64}$/.test(drama)){fail(400,'invalid_request');return true;}
    // A drama under exam lists no files: one held by 剧壳 id is refused before 剧壳 is asked.
-   const exam=connectors.exams(),byId=exam?.shell(drama)??null;
+   const exam=connectors.exams(bot),byId=exam?.shell(drama)??null;
    if(byId!==null){held(byId);return true;}
    const result=await use('drama-shell','drama-shell/scripts',{drama_id:drama},async token=>{
     const note=await titleHeld(token,exam,drama);
@@ -251,7 +255,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    if(!/^[A-Za-z0-9_-]{1,64}$/.test(file)){fail(400,'invalid_request');return true;}
    const listing=connectors.scriptIds.get(account),listed=listing?.revision===revision?listing.ids.get(file):undefined;
    if(!listed||listed.until<now()){fail(403,'forbidden');return true;}
-   const exam=connectors.exams(),byId=exam?.shell(listed.drama)??null;
+   const exam=connectors.exams(bot),byId=exam?.shell(listed.drama)??null;
    if(byId!==null){held(byId);return true;}
    const result=await use('drama-shell','drama-shell/file-url',{file_id:file},async token=>{
     const note=await titleHeld(token,exam,listed.drama);

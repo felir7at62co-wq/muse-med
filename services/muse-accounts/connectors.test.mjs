@@ -198,7 +198,7 @@ test('a 剧壳 drama on the exam list stays in search with its entry\'s sentence
  const LEARN=examNote('learn','script'),EXAM=examNote('exam','video');
  const list=(...holds)=>parseExamList({version:1,generated_at:1,holds:holds.map(hold=>({shells:[],names:[],...hold}))});
  let current=list({note:LEARN,names:[dramaKey('别的剧')]});
- const f=await gateway(t,{exams:()=>examFor(current)});await f.put('drama-shell','tok-shell');
+ const f=await gateway(t,{exams:bot=>examFor(current,bot)});await f.put('drama-shell','tok-shell');
  const search=()=>f.call('/api/muse/connectors/drama-shell/search?keyword='+encodeURIComponent('总裁')+'&page=1');
  const scripts=()=>f.call('/api/muse/connectors/drama-shell/dramas/2014/scripts'),link=()=>f.call('/api/muse/connectors/drama-shell/files/11/url');
  const asked=path=>f.up.state.hits.get('/shell'+path)??0,held=note=>({status:403,body:{code:'exam_held',reason:note}});
@@ -217,6 +217,15 @@ test('a 剧壳 drama on the exam list stays in search with its entry\'s sentence
  assert.deepEqual(await link(),held(LEARN));
  assert.equal((await search()).body.items[0].exam,LEARN);
  assert.deepEqual([asked('/dramas/2014'),asked('/dramas/2014/files'),asked('/files/11/url')],[3,1,0]);
+ // A grading Bot the list names, by the Bot label the desktop host sends, reads it; any other Bot, or a call without one, does not.
+ current={...list({note:LEARN,shells:['2014']}),graders:new Set(['bot-grader'])};
+ const as=bot=>({headers:{'x-muse-bot-id':bot}});
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/dramas/2014/scripts',as('bot-grader'))).status,200);
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/files/11/url',as('bot-grader'))).status,200);
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/search?keyword='+encodeURIComponent('总裁')+'&page=1',as('bot-grader'))).body.items[0].summary,'简介');
+ assert.deepEqual(await f.call('/api/muse/connectors/drama-shell/dramas/2014/scripts',as('bot-writer')),held(LEARN));
+ assert.deepEqual(await f.call('/api/muse/connectors/drama-shell/files/11/url',as('bot grader')),held(LEARN));
+ assert.deepEqual(await scripts(),held(LEARN));
  // Once the console leaves it out (an open 学习 entry, or a script an entry gives), it reads as usual again.
  current=list();
  assert.equal((await search()).body.items[0].summary,'简介');
@@ -232,13 +241,21 @@ test('the exam file is checked whole, and an empty list holds nothing',()=>{
   {version:1,generated_at:1,holds:[{note,shells:[2014],names:[]}]},{version:1,generated_at:1,holds:[{note,shells:[],names:['']}]},
   {version:1,generated_at:1,holds:[{note,shells:[],names:['x'.repeat(101)]}]},{version:1,generated_at:1,holds:[{note,shells:[]}]},
   {version:1,generated_at:1,holds:Array.from({length:101},()=>({note,shells:[],names:[]}))},
-  {version:1,generated_at:1,holds:[{note,shells:Array.from({length:20001},(_,i)=>String(i)),names:[]}]}])
+  {version:1,generated_at:1,holds:[{note,shells:Array.from({length:20001},(_,i)=>String(i)),names:[]}]},
+  {version:1,generated_at:1,holds:[],grader_bots:'bot-grader'},{version:1,generated_at:1,holds:[],grader_bots:['bot/grader']},
+  {version:1,generated_at:1,holds:[],grader_bots:[7]},{version:1,generated_at:1,holds:[],grader_bots:Array.from({length:51},(_,i)=>'g'+i)}])
   assert.throws(()=>parseExamList(value),/invalid exam list/,JSON.stringify(value).slice(0,200));
  assert.equal(examFor(undefined),null);
  assert.equal(examFor(parseExamList({version:1,generated_at:1,holds:[]})),null);
  const other=examNote('exam','script');
  const exam=examFor(parseExamList({version:1,generated_at:1,holds:[{note,shells:['2014'],names:[dramaKey('顾先生的失约挚爱')]},{note:other,shells:['2014','2016'],names:[]}]}));
  assert.deepEqual([exam.shell(2014),exam.shell('2016'),exam.shell('2015'),exam.name('顾先生的「失约」挚爱'),exam.name('顾先生'),exam.name(null)],[note,other,null,note,null,null]);
+ // Grading Bots: nothing is held for one of them; without the field, a Bot id changes nothing.
+ const graded=parseExamList({version:1,generated_at:1,holds:[{note,shells:['2014'],names:[]}],grader_bots:['9f1c-2a.b:c']});
+ assert.deepEqual([...graded.graders],['9f1c-2a.b:c']);
+ assert.equal(examFor(graded,'9f1c-2a.b:c'),null);
+ assert.equal(examFor(graded,'other').shell(2014),note);assert.equal(examFor(graded).shell(2014),note);
+ assert.equal(examFor(parseExamList({version:1,generated_at:1,holds:[{note,shells:['2014'],names:[]}]}),'9f1c-2a.b:c').shell(2014),note);
 });
 
 test('reads are bounded per person, and malformed input is refused before any upstream call',async t=>{

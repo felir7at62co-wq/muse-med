@@ -10,6 +10,7 @@ import { lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { callBotOf } from './call-labels.ts'
 import { MuseConnectorError, type MuseConnectorClient, type MuseConnectorFailure, type MuseShellDrama } from './connectors.ts'
 import { beijingDay, NEXUS_CHANNELS, shiftDay, type MuseNexusSpend, type NexusAnswer } from './nexus.ts'
 
@@ -245,11 +246,11 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     presentCall: args => ({ card: 'generic', title: args.keyword, kind: 'read' }),
-    async execute(args) {
+    async execute(args, exec) {
       try {
         const keyword = args.keyword.trim(), page = args.page ?? 1
         if (keyword === '' || keyword.length > 100 || !Number.isSafeInteger(page) || page < 1 || page > 10_000) throw new MuseConnectorError('invalid-input')
-        const found = await client.shellSearch(keyword, page)
+        const found = await client.shellSearch(keyword, page, { bot: callBotOf(ctx, exec.agent?.id) })
         remember(found.items)
         return { state: 'ok' as const, page: found.page, hasMore: found.has_more, dramas: found.items.map(listed),
           notes: [found.items.length === 0 ? '没找到。换个关键词，或只写剧名里最有特点的几个字。' : '用 drama_script_download 填 id 下剧本；同名的剧先看所属组和集数再选。'] }
@@ -272,6 +273,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
       try {
         const cwd = exec.agent?.session.header.cwd
         if (cwd === undefined) return { state: 'error' as const, code: 'no-workspace', guidance: '需要在一个有工作目录的对话里下载剧本。' }
+        const labels = { bot: callBotOf(ctx, exec.agent?.id) }
         const name = args.name?.trim() ?? ''
         const id = args.id?.trim() ?? ''
         let drama: MuseShellDrama
@@ -280,7 +282,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
           drama = { id, name: titles.get(id) ?? name }
         } else {
           if (name === '' || name.length > 100) throw new MuseConnectorError('invalid-input')
-          const found = await client.shellSearch(name, 1)
+          const found = await client.shellSearch(name, 1, labels)
           remember(found.items)
           const exact = found.items.filter(item => item.name === name)
           const only = exact.length === 1 ? exact[0] : undefined
@@ -292,7 +294,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
           drama = only
         }
         let scripts: Awaited<ReturnType<typeof client.shellScripts>>['items']
-        try { scripts = (await client.shellScripts(String(drama.id))).items }
+        try { scripts = (await client.shellScripts(String(drama.id), labels)).items }
         catch (error) {
           if (error instanceof MuseConnectorError && error.code === 'exam') return examined(String(drama.id), drama.name, error.reason)
           throw error
@@ -318,7 +320,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
           }
           if (script.bytes != null && script.bytes > options.maxScriptBytes) { problems.push(`${script.name}：文件太大，没有下。`); continue }
           try {
-            const signed = await client.shellFileUrl(String(script.id))
+            const signed = await client.shellFileUrl(String(script.id), labels)
             const bytes = await download(signed.url, path, options, exec.signal)
             files.push({ path: relative(root, path), bytes, ...script.episode == null ? {} : { episode: script.episode } })
           } catch (error) {

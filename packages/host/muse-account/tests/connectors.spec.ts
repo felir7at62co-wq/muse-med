@@ -125,7 +125,7 @@ it('reads at most the configured days, and stops at an expired connection withou
   await expect(spend.query({ from: '2026-11-01', to: '2026-12-01', limit: 5 })).rejects.toMatchObject({ code: 'invalid-input' })
 })
 
-async function tools(options: { cwd?: string } = {}) {
+async function tools(options: { cwd?: string; bot?: { id: string; name: string } } = {}) {
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   const query = vi.fn<MuseNexusSpend['query']>()
@@ -133,6 +133,8 @@ async function tools(options: { cwd?: string } = {}) {
   const shellScripts = vi.fn<MuseConnectorClient['shellScripts']>()
   const shellFileUrl = vi.fn<MuseConnectorClient['shellFileUrl']>()
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
+    // A stand-in for DS Bot's Bot team, which names the Bot of the calling session.
+    if (options.bot !== undefined) scope.provide('museCallLabels', { bot: () => options.bot } as never)
     mountMuseConnectorTools(scope, { query }, { shellSearch, shellScripts, shellFileUrl },
       { scriptDirectory: '剧本库/剧壳', maxScriptBytes: 1_000, maxScriptFiles: 3, downloadTimeoutMs: 10_000, now: () => NOW })
   } })
@@ -197,7 +199,7 @@ it('searches 剧壳 and downloads a drama\'s scripts into the working folder wit
   await mkdir(join(cwd, '剧本库', '剧壳', '总裁老爹的试心局'), { recursive: true })
   await writeFile(join(cwd, '剧本库', '剧壳', '总裁老爹的试心局', '_越界.txt'), '别人的')
   const saved = await f.call('drama_script_download', { name: '总裁老爹的试心局' })
-  expect(f.shellScripts).toHaveBeenCalledWith('2014')
+  expect(f.shellScripts).toHaveBeenCalledWith('2014', { bot: undefined })
   expect(saved).toMatchObject({ state: 'ok', id: '2014', folder: join('剧本库', '剧壳', '总裁老爹的试心局'),
     files: [{ path: join('剧本库', '剧壳', '总裁老爹的试心局', '第1集.docx'), bytes: 9, episode: 1 }] })
   expect(await readFile(join(cwd, '剧本库', '剧壳', '总裁老爹的试心局', '第1集.docx'), 'utf8')).toBe('剧本 /1')
@@ -222,6 +224,29 @@ it('searches 剧壳 and downloads a drama\'s scripts into the working folder wit
   const refused = await f.call('drama_script_download', { id: '9' })
   expect(refused).toMatchObject({ state: 'error', code: 'not-connected' })
   expect(refused.guidance).toContain('连接器')
+})
+
+it('labels 剧壳 reads with the Bot the Bot team names for the session, so a grading Bot can read a drama under exam', async () => {
+  const cwd = await realpath(await temp('muse-scripts-bot-'))
+  const grader = { id: 'bot-grader', name: '阅卷' }
+  const f = await tools({ cwd, bot: grader })
+  f.shellSearch.mockResolvedValue({ items: [{ id: 2014, name: '总裁老爹', episodes: 60 }], page: 1, has_more: false })
+  f.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '第1集.docx', bytes: 9, episode: 1 }] })
+  f.shellFileUrl.mockRejectedValue(new MuseConnectorError('unavailable'))
+  await f.call('drama_script_search', { keyword: '总裁' })
+  await f.call('drama_script_download', { name: '总裁老爹' })
+  expect(f.shellSearch.mock.calls.map(call => call[2])).toEqual([{ bot: grader }, { bot: grader }])
+  expect(f.shellScripts).toHaveBeenCalledWith('2014', { bot: grader })
+  expect(f.shellFileUrl).toHaveBeenCalledWith('1', { bot: grader })
+})
+
+it('sends the Bot label with a 剧壳 read only when there is one', async () => {
+  const { client: reads, fetcher } = await client(() => json(200, { items: [], page: 1, has_more: false }))
+  const plain = { cookie: '__Host-muse=login-token-1', origin, accept: 'application/json' }
+  await reads.shellSearch('总裁', 1, { bot: { id: 'bot-grader', name: '阅卷' } })
+  expect(fetcher.mock.calls[0]![1]?.headers).toEqual({ ...plain, 'x-muse-bot-id': 'bot-grader', 'x-muse-bot-name': encodeURIComponent('阅卷') })
+  await reads.shellSearch('总裁', 1)
+  expect(fetcher.mock.calls[1]![1]?.headers).toEqual(plain)
 })
 
 it('says a drama under exam is held, without downloading, whether search marked it or the gateway refused its files', async () => {

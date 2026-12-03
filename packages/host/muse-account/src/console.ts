@@ -8,6 +8,7 @@
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseAccountJson } from './account-details.ts'
+import { museCallLabelHeaders, type MuseCallLabels } from './call-labels.ts'
 import { readMuseSession } from './session.ts'
 
 /** Fixed failures; response bodies and the account token are never retained. */
@@ -163,11 +164,12 @@ export class MuseConsoleClient {
    * Perform one read ability.
    * @param name - Ability name from the list.
    * @param args - Its arguments.
+   * @param labels - The Bot the read is for, so a grading Bot reads scripts under exam.
    * @returns The console's own answer.
    */
-  async ability(name: string, args: Record<string, unknown>): Promise<unknown> {
+  async ability(name: string, args: Record<string, unknown>, labels: MuseCallLabels = {}): Promise<unknown> {
     const found = queryOf(args)
-    return this.call(`abilities/${encodeURIComponent(name)}${found}`, undefined)
+    return this.call(`abilities/${encodeURIComponent(name)}${found}`, undefined, 'muse/', labels)
   }
 
   /**
@@ -273,13 +275,13 @@ export class MuseConsoleClient {
     return { token, timeout, signal: AbortSignal.any([this.stop.signal, timeout]) }
   }
 
-  private async call(path: string, body: Record<string, unknown> | undefined, prefix = 'muse/'): Promise<unknown> {
+  private async call(path: string, body: Record<string, unknown> | undefined, prefix = 'muse/', labels: MuseCallLabels = {}): Promise<unknown> {
     const { token, timeout, signal } = await this.signedIn()
     try {
       // Node fetch adds no Origin header, which the console refuses on account-token requests.
       const response = await (this.options.fetcher ?? fetch)(new URL(`${this.options.consolePath}/${prefix}${path}`, this.origin), {
         method: body === undefined ? 'GET' : 'POST', redirect: 'manual', signal,
-        headers: { 'x-muse-account-token': token, accept: 'application/json', ...body === undefined ? {} : { 'content-type': 'application/json' } },
+        headers: { 'x-muse-account-token': token, accept: 'application/json', ...museCallLabelHeaders(labels), ...body === undefined ? {} : { 'content-type': 'application/json' } },
         ...body === undefined ? {} : { body: JSON.stringify(body) },
       })
       if (!response.ok) {

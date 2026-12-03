@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
+import { callBotOf } from './call-labels.ts'
 import { CONSOLE_FAILURES } from './console-tools.ts'
 import { MuseConsoleError, type MuseConsoleClient } from './console.ts'
 import { plainFolder, safeName } from './novel-tools.ts'
@@ -120,6 +121,7 @@ export function mountMuseScriptFetch(ctx: Context, client: Pick<MuseConsoleClien
       try { root = await realpath(cwd) } catch (_error) {
         return { state: 'failed' as const, code: 'workspace-required', guidance: '当前对话的工作目录找不到了。' }
       }
+      const labels = { bot: callBotOf(ctx, exec.agent?.id) }
       try {
         const episodes: Episode[] = []
         let script: z.infer<typeof page>['result']['script'] | undefined
@@ -128,7 +130,7 @@ export function mountMuseScriptFetch(ctx: Context, client: Pick<MuseConsoleClien
         for (;;) {
           exec.signal.throwIfAborted()
           const read = page.parse(await client.ability('scripts.read',
-            { id: args.id, ...version === undefined ? {} : { version }, from, count: PAGE }))
+            { id: args.id, ...version === undefined ? {} : { version }, from, count: PAGE }, labels))
           const exam = read.result.exam
           if (exam != null && exam !== '') return { state: 'exam' as const, id: read.result.script.id, title: read.result.script.title, guidance: exam }
           if (read.result.episodes === null) throw new MuseConsoleError('not-found')

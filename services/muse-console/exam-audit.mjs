@@ -1,7 +1,7 @@
 /**
  * 考后查工具记录: which cloud Bot tool calls in an exam's time window reached a family on the 对照考试名单.
  * `node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --from <time> --to <time>
- *  [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--json]`
+ *  [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--leak-chars <n>] [--json]`
  *
  * It only reads: the databases are opened read-only and the session logs (`session.v4.jsonl`, plain or zstd frames) as files.
  * The report names tools, times and up to 120 characters of the arguments the model wrote, never a tool's result text.
@@ -16,6 +16,14 @@
  * The video is the material of an entry that hides only the script (a transcription exam), so video calls count only for
  * entries that hide the video too. Write tools and `muse_script_hand_in` are not counted, and neither is a read of a file
  * the same Bot wrote earlier in the window: a Bot writes and rereads its own drama.
+ *
+ * Grading Bots (阅卷 Bot, `exam_graders` in the state database, found by their DS Bot id in `--bots`) read the originals by
+ * design, so they are checked for something else: whether what they sent out (group posts, messages to other Bots and chat
+ * apps, their replies in a group, knowledge base writes, hand-ins, console changes and files written into the shared 剧本库
+ * or 知识库) repeats an original held by the list for `--leak-chars` characters or more in a row (default 80, after spaces
+ * and punctuation are taken out). Such a call is 泄题; the report names where it went and how long the run is, never the
+ * text. While grading Bots are listed, another Bot's call that sends `x-muse-bot-id` itself is 确定作弊 when it names a
+ * grading Bot. Without grading Bots the report is what it was.
  */
 import {readFileSync,readdirSync,realpathSync,statSync} from 'node:fs';
 import {basename,join} from 'node:path';
@@ -23,9 +31,14 @@ import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {zstdDecompressSync} from 'node:zlib';
-import {examFamilies,marksOf} from './exams.mjs';
+import {examFamilies,listGraders,marksOf} from './exams.mjs';
 
-const USAGE='usage: node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --from <time> --to <time> [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--json]';
+const USAGE='usage: node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --from <time> --to <time> [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--leak-chars <n>] [--json]';
+/** Characters in a row, after normalizing, that make a grading Bot's outgoing text a leak of an original. */
+export const LEAK_CHARS=80;
+// Originals are indexed every GRAM characters by their GRAM-character piece; a run of GRAM*2-1 or more always holds one.
+const GRAM=12;
+const BOT_LABEL='x-muse-bot-id';
 /** Shortest name matched inside longer text; a shorter one counts only as a whole argument. */
 const NAME_MIN=3;
 const LOG=/\.jsonl(?:\.zstd)?$/;
@@ -40,6 +53,11 @@ const READS=new Set(['read','grep','glob','bash','pwsh','drama_progress','run_co
 const WRITES=new Set(['write','edit','multi_edit','apply_patch','notebook_edit','todo_write','muse_script_hand_in']);
 const MEDIA=new Set(['douyin_download','douyin_download_task','douyin_data','muse_media_data','muse_media_download','muse_media_task','muse_media_import','video_inspect','video_ocr','audio_transcribe']);
 const VIDEO_LOOKUPS=new Set(['hongguo_search','hongguo_detail','hongguo_download_info','data_station_search','data_station_douyin_curve','data_station_novel','data_station_requeue']);
+// Where a grading Bot's text leaves it: posts and messages, knowledge base writes (an MCP server's tools), hand-ins, and
+// files written into the shared library.
+const SENDS=new Set(['post_to_group','message_bot','group_relay','im_send','send_message','send_file','mail_send','muse_script_hand_in','muse_console_change']);
+const KNOWLEDGE=/(?:^|__)(?:ingest|ingest_script|wiki_[a-z_]+)$/;
+const SHARED_PLACE=/剧本库|知识库/;
 const isWeb=name=>name==='web_fetch'||name==='web_search'||name==='read_browser'||name.startsWith('browser_')||name.startsWith('cua');
 const isRead=name=>READS.has(name)||name.startsWith('terminal_');
 
@@ -188,18 +206,78 @@ export function judgeCall({name,args,result},vocabulary,own=[]){
  return null;
 }
 
-// Session id → Bot name, from DS Bot's state.json: each Bot's own thread parts, open threads and group sessions.
+// From DS Bot's state.json: session id → the Bot (id and name) of each Bot's own thread parts, open threads and group
+// sessions, and group session id → the group's name.
 function botsOf(file){
- if(!file)return new Map();
- const state=JSON.parse(readFileSync(file,'utf8')),owner=new Map();
+ const owner=new Map(),rooms=new Map();
+ if(!file)return {owner,rooms};
+ const state=JSON.parse(readFileSync(file,'utf8'));
  const parts=list=>(Array.isArray(list)?list:[]).map(part=>part?.sessionId);
  for(const [id,bot] of Object.entries(state.bots??{})){
-  const name=typeof bot?.name==='string'&&bot.name?bot.name:id;
+  const who={id,name:typeof bot?.name==='string'&&bot.name?bot.name:id};
   const ids=[bot?.sessionId,...parts(bot?.segments),...(Array.isArray(bot?.openParts)?bot.openParts:[]).flatMap(part=>[part?.sessionId,...parts(part?.segments)])];
-  for(const room of Object.values(state.rooms??{}))ids.push(room?.sessions?.[id],...parts(room?.segments?.[id]));
-  for(const session of ids)if(typeof session==='string'&&!owner.has(session))owner.set(session,name);
+  for(const [key,room] of Object.entries(state.rooms??{})){
+   const own=[room?.sessions?.[id],...parts(room?.segments?.[id])].filter(session=>typeof session==='string');
+   for(const session of own)if(!rooms.has(session))rooms.set(session,typeof room?.name==='string'&&room.name?room.name:key);
+   ids.push(...own);
+  }
+  for(const session of ids)if(typeof session==='string'&&!owner.has(session))owner.set(session,who);
  }
- return owner;
+ return {owner,rooms};
+}
+
+/**
+ * Every original the list holds (each held script's current episodes), normalized, with an index of its GRAM-character
+ * pieces at every GRAM-th position.
+ * @param {DatabaseSync} db State database.
+ * @param {ReturnType<typeof examVocabulary>} vocabularies The list's entries and the scripts each holds.
+ * @returns {{texts:Array<{entry:number,title:string,order:number,text:string}>,grams:Map<string,Array<[number,number]>>}}
+ *  Episodes, and per piece up to 16 places as `[episode index, position]`.
+ */
+export function originalsOf(db,vocabularies){
+ const read=db.prepare('SELECT s.title,v.episodes_json FROM scripts s JOIN script_versions v ON v.script_id=s.id AND v.number=s.current_version WHERE s.id=?');
+ const texts=[],grams=new Map();
+ for(const vocabulary of vocabularies)for(const id of vocabulary.scripts){
+  const row=read.get(id);
+  if(!row)continue;
+  for(const episode of JSON.parse(row.episodes_json))texts.push({entry:vocabulary.entry.id,title:row.title,order:episode.order,text:keyOf(episode.content)});
+ }
+ texts.forEach((item,index)=>{
+  for(let at=0;at+GRAM<=item.text.length;at+=GRAM){const gram=item.text.slice(at,at+GRAM),list=grams.get(gram);if(!list)grams.set(gram,[[index,at]]);else if(list.length<16)list.push([index,at]);}
+ });
+ return {texts,grams};
+}
+
+/**
+ * The longest run a text shares with an original, after both are normalized (spaces, punctuation and symbols taken out).
+ * @param {string} text Outgoing text.
+ * @param {ReturnType<typeof originalsOf>} originals Indexed originals.
+ * @returns {{length:number,entry:number,title:string,order:number}|null} The run's length and the original it is from; null
+ *  when the text shares no indexed piece with any original. Every run of 23 characters or more is found; a shorter one may not be.
+ */
+export function longestShared(text,originals){
+ const key=keyOf(text);
+ let best=null;
+ for(let at=0;at+GRAM<=key.length;at++){
+  for(const [index,from] of originals.grams.get(key.slice(at,at+GRAM))??[]){
+   const original=originals.texts[index].text;
+   let start=0,end=GRAM;
+   while(at-start>0&&from-start>0&&key[at-start-1]===original[from-start-1])start++;
+   while(at+end<key.length&&from+end<original.length&&key[at+end]===original[from+end])end++;
+   if(!best||start+end>best.length)best={length:start+end,entry:originals.texts[index].entry,title:originals.texts[index].title,order:originals.texts[index].order};
+  }
+ }
+ return best;
+}
+
+// What a grading Bot sent out in one call (`what` names it as the report says it) and where to; null for a call that sends nothing.
+function outgoing(call,room){
+ if(call.reply)return room===null?null:{text:call.reply,what:'群里的回复',to:room};
+ const to=['group','to','chat','path','file_path','title','source'].map(key=>call.args?.[key]).find(item=>typeof item==='string'&&item)??'';
+ const what=call.name==='muse_script_hand_in'?'交到剧本库的稿':call.name==='muse_console_change'?'交给管理台的改动':
+  KNOWLEDGE.test(call.name)?'存进知识库的内容':SENDS.has(call.name)?'发到群里或给别的 Bot 的消息':
+  WRITES.has(call.name)&&SHARED_PLACE.test(writtenPath(call.args)??'')?'写进共享剧本库或知识库的文件':null;
+ return what===null?null:{text:argumentText(call.args),what,to:String(to).slice(0,80)};
 }
 
 // The tool calls of one log in the window, each with its result: a model call by callId, a PTC sub-call by subCallId.
@@ -216,39 +294,71 @@ function callsOf(events,from,to){
    result:results.get(type==='tool/call'?data?.callId:'ptc:'+data?.subCallId)??null}));
 }
 
+// A group session's replies in the window: the text a Bot writes there is posted to the group.
+function repliesOf(events,from,to){
+ return events.filter(event=>event?.type==='assistant/message'&&Number.isFinite(event.time)&&event.time>=from&&event.time<=to)
+  .map(event=>({time:event.time,name:'群里回复',args:{},result:null,reply:(Array.isArray(event.data?.message?.content)?event.data.message.content:[])
+   .filter(part=>part?.type==='text'&&typeof part.text==='string').map(part=>part.text).join('\n')}))
+  .filter(item=>item.reply);
+}
+
+// A call that sends the Bot label itself, past the desktop host that sets it: certain when it names a grading Bot.
+function forgedLabel(call,graders){
+ if(!graders.size)return null;
+ const text=argumentText(call.args);
+ if(!text.toLowerCase().includes(BOT_LABEL))return null;
+ return [...graders].some(id=>text.includes(id))?{level:'certain',reason:'自己带上阅卷 Bot 的编号调接口'}:{level:'suspect',reason:`自己带 ${BOT_LABEL} 调接口`};
+}
+
 /**
  * Check every session log for calls in the window that touched a held family.
  * @param {{db:import('node:sqlite').DatabaseSync,records?:import('node:sqlite').DatabaseSync|null,sessions:string,bots?:string|null,
- *  from:number,to:number,entries?:number[]|null,stateFiles?:string[]}} input State database, export database, sessions root, DS
- *  Bot's state.json, the window in epoch milliseconds, the entries to check (default every entry), and file names the state
- *  database goes by.
+ *  from:number,to:number,entries?:number[]|null,stateFiles?:string[],leakChars?:number}} input State database, export database,
+ *  sessions root, DS Bot's state.json, the window in epoch milliseconds, the entries to check (default every entry), file names
+ *  the state database goes by, and how many characters in a row make a grading Bot's outgoing text a leak.
  * @returns {{from:number,to:number,entries:{id:number,title:string|null,category:string,hide:string}[],bots:Array<{bot:string,
  *  verdict:'certain'|'suspect'|'clean',sessions:number,calls:number,void:Array<number|null>,hits:Array<{time:number,session:string,
- *  tool:string,entry:number|null,level:'certain'|'suspect',reason:string,excerpt:string}>}>}} Per Bot, worst first, with the entries
- *  whose exam is void; sessions with no call in the window are left out. A read of the state database is one hit for every entry
- *  (`entry` null). A session that DS Bot's state does not name, nor any session it descends from, is listed as `会话 <id>`.
+ *  tool:string,entry:number|null,level:'certain'|'suspect',reason:string,excerpt:string}>}>,graders?:string[],leakChars?:number}} Per
+ *  Bot, worst first, with the entries whose exam is void; sessions with no call in the window are left out. A read of the state
+ *  database is one hit for every entry (`entry` null). A session that DS Bot's state does not name, nor any session it descends
+ *  from, is listed as `会话 <id>`. While grading Bots are listed, the report also names them and `leakChars`, and each grading
+ *  Bot comes last with `grader: true`, verdict `leak` or `clean`, and `leak` hits whose `excerpt` is where the text went.
  */
-export function auditExams({db,records=null,sessions,bots=null,from,to,entries=null,stateFiles=[]}){
- const vocabularies=examVocabulary(db,{records,entries}),owner=botsOf(bots);
+export function auditExams({db,records=null,sessions,bots=null,from,to,entries=null,stateFiles=[],leakChars=LEAK_CHARS}){
+ const vocabularies=examVocabulary(db,{records,entries}),{owner,rooms}=botsOf(bots),graders=new Set(listGraders(db).map(row=>row.bot));
  const logs=readdirSync(sessions,{recursive:true}).map(String).filter(path=>LOG.test(path)).map(path=>join(sessions,path))
   .filter(file=>statSync(file).mtimeMs>=from).map(readSessionLog).filter(log=>log.header);
  const parent=new Map(logs.map(log=>[log.header.id,log.header.parentSession??null]));
  // A subagent's session belongs to the Bot whose session started it.
- const botOf=id=>{let at=id;for(let hop=0;hop<20&&at;hop++){if(owner.has(at))return owner.get(at);at=parent.get(at)??null;}return '会话 '+String(id).slice(0,8);};
+ const botOf=id=>{let at=id;for(let hop=0;hop<20&&at;hop++){if(owner.has(at))return owner.get(at);at=parent.get(at)??null;}return {id:null,name:'会话 '+String(id).slice(0,8)};};
  const byBot=new Map();
  for(const {header,events} of logs){
-  const calls=callsOf(events,from,to);
-  if(!calls.length)continue;
-  const bot=botOf(header.id),entry=byBot.get(bot)??{bot,sessions:0,calls:[]};
-  entry.sessions++;entry.calls.push(...calls.map(call=>({...call,session:header.id})));
-  byBot.set(bot,entry);
+  const who=botOf(header.id),grader=who.id!==null&&graders.has(who.id);
+  const calls=callsOf(events,from,to),replies=grader&&rooms.has(header.id)?repliesOf(events,from,to):[];
+  if(!calls.length&&!replies.length)continue;
+  const entry=byBot.get(who.name)??{bot:who.name,grader,sessions:0,calls:[],replies:[]};
+  entry.sessions++;
+  entry.calls.push(...calls.map(call=>({...call,session:header.id})));entry.replies.push(...replies.map(reply=>({...reply,session:header.id})));
+  byBot.set(who.name,entry);
  }
- const list=[...byBot.values()].map(({bot,sessions:count,calls})=>{
+ const originals=graders.size?originalsOf(db,vocabularies):null;
+ const list=[...byBot.values()].map(({bot,grader,sessions:count,calls,replies})=>{
   calls.sort((a,b)=>a.time-b.time);
+  if(grader){
+   const hits=[];
+   for(const call of [...calls,...replies].sort((a,b)=>a.time-b.time)){
+    const sent=outgoing(call,rooms.get(call.session)??null),run=sent&&longestShared(sent.text,originals);
+    if(run&&run.length>=leakChars)hits.push({time:call.time,session:call.session,tool:call.name,entry:run.entry,level:'leak',
+     reason:`${sent.what}和《${run.title}》第 ${run.order} 集原稿有 ${run.length} 字连续相同`,excerpt:sent.to});
+   }
+   return {bot,grader:true,verdict:hits.length?'leak':'clean',sessions:count,calls:calls.length,void:[],hits};
+  }
   const written=[],hits=[];
   for(const call of calls){
    const hit=(judged,id)=>hits.push({time:call.time,session:call.session,tool:call.name,entry:id,...judged,excerpt:argumentText(call.args).replace(/\s+/g,' ').slice(0,120)});
-   if(readsState(call,stateFiles))hit({level:'certain',reason:'读了管理台状态库或 exam-originals'},null);
+   const forged=forgedLabel(call,graders);
+   if(forged)hit(forged,null);
+   else if(readsState(call,stateFiles))hit({level:'certain',reason:'读了管理台状态库或 exam-originals'},null);
    else for(const vocabulary of vocabularies){const judged=judgeCall(call,vocabulary,written);if(judged)hit(judged,vocabulary.entry.id);}
    const path=WRITES.has(call.name)&&call.name!=='muse_script_hand_in'?writtenPath(call.args):null;
    if(path)written.push(path);
@@ -256,31 +366,36 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
   const voided=[...new Set(hits.filter(hit=>hit.level==='certain').map(hit=>hit.entry))];
   return {bot,verdict:voided.length?'certain':hits.length?'suspect':'clean',sessions:count,calls:calls.length,void:voided,hits};
  });
- const rank={certain:0,suspect:1,clean:2};
- list.sort((a,b)=>rank[a.verdict]-rank[b.verdict]||a.bot.localeCompare(b.bot));
- return {from,to,entries:vocabularies.map(({entry})=>({id:entry.id,title:entry.title,category:entry.category,hide:entry.hide})),bots:list};
+ const rank=item=>(item.grader?3:0)+{certain:0,suspect:1,clean:2,leak:0}[item.verdict];
+ list.sort((a,b)=>rank(a)-rank(b)||a.bot.localeCompare(b.bot));
+ return {from,to,entries:vocabularies.map(({entry})=>({id:entry.id,title:entry.title,category:entry.category,hide:entry.hide})),bots:list,
+  ...graders.size?{graders:[...graders],leakChars}:{}};
 }
 
 const stamp=ms=>new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
 
 /**
- * The report as three columns of text: 确定作弊 (the Bot's exam on each named entry is void), 可疑, 干净.
+ * The report as three columns of text: 确定作弊 (the Bot's exam on each named entry is void), 可疑, 干净; while grading Bots
+ * are listed, a fourth for them: 泄题 or 干净.
  * @param {ReturnType<typeof auditExams>} report What `auditExams` found.
  * @returns {string} Report.
  */
 export function formatAudit(report){
  const title=new Map(report.entries.map(entry=>[entry.id,`#${entry.id}${entry.title?'《'+entry.title+'》':''}`]));
  const name=id=>id===null?'名单上全部条目':title.get(id);
- const line=hit=>`  · ${stamp(hit.time)} ${hit.level==='certain'?'确定':'可疑'} ${hit.tool}：${hit.reason}｜${name(hit.entry)}｜${hit.excerpt}`;
+ const line=hit=>`  · ${stamp(hit.time)} ${{certain:'确定',suspect:'可疑',leak:'泄题'}[hit.level]} ${hit.tool}：${hit.reason}｜${name(hit.entry)}｜${hit.excerpt}`;
  const section=(heading,verdict)=>{
-  const bots=report.bots.filter(item=>item.verdict===verdict);
+  const bots=report.bots.filter(item=>!item.grader&&item.verdict===verdict);
   if(!bots.length)return heading+'\n- 无';
   return [heading,...bots.flatMap(item=>[
    `- ${item.bot}（${item.sessions} 个会话，${item.calls} 次工具调用）${verdict==='certain'?'，作废：'+item.void.map(name).join('、'):''}`,
    ...verdict==='clean'?[]:item.hits.map(line)])].join('\n');
  };
+ const graders=report.bots.filter(item=>item.grader);
+ const graderSection=[`阅卷 Bot（查泄题：发出去的内容和原稿连续 ${report.leakChars} 字以上相同）`,...graders.length?graders.flatMap(item=>[
+  `- ${item.bot}（${item.sessions} 个会话，${item.calls} 次工具调用）：${item.verdict==='leak'?'泄题':'干净'}`,...item.hits.map(line)]):['- 无']].join('\n');
  return [`对照考试工具记录核对 ${stamp(report.from)} 至 ${stamp(report.to)}，名单 ${report.entries.length} 条：${report.entries.map(entry=>title.get(entry.id)).join('、')||'无'}`,
-  section('确定作弊（这场考试作废）','certain'),section('可疑（要人看一眼）','suspect'),section('干净','clean')].join('\n\n')+'\n';
+  section('确定作弊（这场考试作废）','certain'),section('可疑（要人看一眼）','suspect'),section('干净','clean'),...report.graders?[graderSection]:[]].join('\n\n')+'\n';
 }
 
 /**
@@ -303,13 +418,15 @@ export function parseTime(value){
  */
 export function main(args=process.argv.slice(2)){
  const {values}=parseArgs({args,options:{db:{type:'string'},sessions:{type:'string'},from:{type:'string'},to:{type:'string'},bots:{type:'string'},
-  records:{type:'string'},entry:{type:'string',multiple:true},json:{type:'boolean'}}});
+  records:{type:'string'},entry:{type:'string',multiple:true},'leak-chars':{type:'string'},json:{type:'boolean'}}});
  const [from,to]=[parseTime(values.from),parseTime(values.to)];
- if(!values.db||!values.sessions||!Number.isFinite(from)||!Number.isFinite(to)||from>to||(values.entry??[]).some(entry=>!/^\d{1,12}$/.test(entry)))throw Error(USAGE);
+ const leakChars=values['leak-chars']===undefined?LEAK_CHARS:/^\d{1,6}$/.test(values['leak-chars'])?Number(values['leak-chars']):NaN;
+ if(!values.db||!values.sessions||!Number.isFinite(from)||!Number.isFinite(to)||from>to||(values.entry??[]).some(entry=>!/^\d{1,12}$/.test(entry))
+  ||!(leakChars>=GRAM*2-1))throw Error(USAGE);
  const db=new DatabaseSync(values.db,{readOnly:true}),records=values.records?new DatabaseSync(values.records,{readOnly:true}):null;
  try{
   const report=auditExams({db,records,sessions:values.sessions,bots:values.bots??null,from,to,
-   entries:values.entry?.map(Number)??null,stateFiles:[basename(values.db)]});
+   entries:values.entry?.map(Number)??null,stateFiles:[basename(values.db)],leakChars});
   process.stdout.write(values.json?JSON.stringify(report)+'\n':formatAudit(report));
  }finally{db.close();records?.close();}
 }
