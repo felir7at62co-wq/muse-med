@@ -157,7 +157,7 @@ export function tasksBody(data){
  const view=state.view==='candidates'?candidatesView(ctx):state.view==='table'?tableView(shown,ctx):state.view==='board'?boardView(shown,ctx):state.view==='people'?peopleView(shown,ctx):timelineView(shown,ctx);
  const views=[['timeline','时间线'],['table','表格'],['board','看板'],['people','人手'],['candidates','候选']];
  const head=`<div class="head"><h1>任务表</h1><span class="sp"></span>${seg(views.map(([id,label])=>({label,on:state.view===id,href:link({view:id==='timeline'?null:id,open:null,new:null})})),'看法')}
-<a class="btn" href="${escape(link({rail:state.rail?null:'log',rf:null,peek:null,set:null,paint:null,drop:null}))}"${state.rail?' aria-current="page"':''}>${icon(GLYPH.clock)}记录</a>${can.create?`<a class="btn go" href="${escape(link({new:'1',open:null}))}">${icon(GLYPH.plus)}新建</a>`:''}</div>`;
+<a class="btn" href="${escape(link({rail:state.rail?null:'log',rf:null,peek:null,set:null,paint:null,drop:null}))}"${state.rail?' aria-current="page"':''}>${icon(GLYPH.clock)}记录</a>${can.create?`<a class="btn" href="${escape(base+'/scripts?upload=tasks#upload')}">上传剧本并建任务</a><a class="btn go" href="${escape(link({new:'1',open:null}))}">${icon(GLYPH.plus)}新建</a>`:''}</div>`;
  const filters=`<div class="bar">${seg([{label:'全部',on:!state.sheet,href:link({sheet:null})},...tags.sets.sheet.map(tag=>({label:escape(tag.name),on:state.sheet===tag.id,href:link({sheet:tag.id})}))],'分表')}
 ${can.tags?`<a class="ib" href="${escape(link({rail:'tags',set:'sheet'}))}" aria-label="管理分表" title="管理分表">${icon(GLYPH.pen)}</a>`:''}
 ${state.filter?filterBar(state.filter,{action:base+'/tasks',href:link,keep:Object.entries(state.link).filter(([key])=>!FILTER_KEYS.includes(key))}):''}

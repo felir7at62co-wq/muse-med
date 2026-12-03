@@ -10,8 +10,8 @@
  */
 import {manages} from './access.mjs';
 import {recordChange,transaction} from './state.mjs';
-import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode} from './scripts.mjs';
-import {groupsOf,rightsOf,taskForClaim} from './taskdata.mjs';
+import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode,uploadScript} from './scripts.mjs';
+import {groupsOf,groupOfReader,rightsOf,taskForClaim,dramaTasksReader,startedReader} from './taskdata.mjs';
 import {setTags,undoTagEntry,restoreTagEntry} from './script-origins.mjs';
 import {writePeople,undoPeople,overridesOf,withManagers,noteQuota,quotaNotes,LEADLESS} from './people.mjs';
 import {currentPeople,groupPeople,writeViewers,quotaTick} from './cycle.mjs';
@@ -69,68 +69,183 @@ export function checkClaimTarget(ctx,target){
  */
 export const mayWithdrawFinal=ctx=>manages(ctx.scope)||ctx.scope.role==='lead';
 /**
- * The people the viewer may hand a drama to, by name.
+ * The people the viewer may hand a drama to, by name: people in a group (a drama is held for a group, owner 12-03), all
+ * of them for the owner and full administrators, a lead's own members for a lead.
  * @param {object} ctx Request context.
  * @returns {[string,string][]} Account and name, sorted by name; empty when the viewer hands nothing on.
  */
 export function claimAssignees(ctx){
  if(!mayAssignClaims(ctx))return [];
- return [...new Set(claimTargets(ctx))].filter(id=>!ctx.names.isDisabled(id)).map(id=>[id,ctx.names.nameOf(id)]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
+ const groupOf=groupOfReader(groupsOf(ctx));
+ return [...new Set(claimTargets(ctx))].filter(id=>!ctx.names.isDisabled(id)&&groupOf(id)!==null).map(id=>[id,ctx.names.nameOf(id)]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
 }
 
 const scriptOf=(ctx,id)=>{const found=getScript(ctx.state,Number(id));if(!found)throw refuse('not_found',404);return found;};
 const recordScript=(ctx,id,change)=>recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(id),...change});
+const placeOf=ctx=>{const place=groupsOf(ctx);return {place,groupOf:groupOfReader(place)};};
 
 /**
- * Claim a script's drama for the viewer; their group's task table gets a row for it.
+ * The group the viewer selects for: the group they lead, else the first one listing them.
+ * @param {object} ctx Request context.
+ * @returns {string} The group.
+ * @throws {Error} 409 `no_group` when the viewer is in no group.
+ */
+function ownGroup(ctx){
+ const {place,groupOf}=placeOf(ctx),group=groupOf(ctx.me.id);
+ if(!group||!place.groups.has(group))throw refuse('no_group',409);
+ return group;
+}
+
+// Hold a drama for a group and give the group its task row, as one change.
+function holdFor(ctx,{found,account,group,via}){
+ const made=claimScript(ctx.state,{id:found.script.id,account,group,now:ctx.now});
+ let task=null;
+ if(made.changed){recordScript(ctx,found.script.id,{after:{claim:account,group}});task=taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account,group,via});}
+ return {...made,task:task?.id??null};
+}
+
+/**
+ * Select a script's drama for the viewer's group (owner 12-03, 选中即进任务): the group holds it and its task table gets a
+ * row for it, as one change; any member selects for their group.
  * @param {object} ctx Request context.
  * @param {{id:number}} input Any script of the drama.
- * @returns {{changed:boolean,claim:{account:string,at:number}}} The claim afterwards.
+ * @returns {{changed:boolean,claim:{account:string,at:number,group:string|null},task:number|null}} The hold afterwards and the row made.
+ * @throws {Error} 409 `no_group`, `held_by_other_group` (with `claim`), `archived`, `claim_row_not_moved`.
  */
 export function claimDrama(ctx,{id}){
  const found=scriptOf(ctx,id);
  if(stoppedNow(ctx,ctx.me.id))throw refuse('assignee_disabled',409);
- // The claim and its task row are one change: a row that cannot move takes the claim back too, so retrying the claim
- // does the whole thing again.
- return transaction(ctx.state,()=>{
-  const made=claimScript(ctx.state,{id:found.script.id,account:ctx.me.id,now:ctx.now});
-  if(made.changed){recordScript(ctx,found.script.id,{after:{claim:ctx.me.id}});taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:ctx.me.id});}
-  return made;
- });
+ const group=ownGroup(ctx);
+ // The hold and its task row are one change: a row that cannot move takes the hold back too, so selecting again does
+ // the whole thing again.
+ return transaction(ctx.state,()=>holdFor(ctx,{found,account:ctx.me.id,group,via:'library'}));
 }
+
 /**
- * Give a drama up (its claimant) or take it back (the claimant's lead, administrators, the owner).
+ * Whether the viewer puts a held drama back (owner 12-03): whoever selected it, the lead of the group it is held for,
+ * the owner and full administrators. A claim not yet read into a group keeps its earlier rule (its claimant's lead).
+ * @param {object} ctx Request context.
+ * @param {{account:string,group:string|null}} claim The hold.
+ * @returns {boolean} Whether they may.
+ */
+export function mayReleaseHold(ctx,claim){
+ if(!claim)return false;
+ if(claim.account===ctx.me.id||manages(ctx.scope))return true;
+ return claim.group?groupsOf(ctx).heads.get(claim.group)===ctx.me.id:!!ctx.leads.get(ctx.me.id)?.has(claim.account);
+}
+
+/**
+ * What putting a drama back would withdraw: its live task rows, each with whether it has started. A started row keeps
+ * the drama held.
  * @param {object} ctx Request context.
  * @param {{id:number}} input Any script of the drama.
- * @returns {{changed:boolean,claim:{account:string,at:number}|null}} The claim before.
+ * @returns {{tasks:Array<{task:object,started:boolean}>,blocked:boolean}} The rows, oldest first, and whether any started.
+ */
+export function releasePlan(ctx,{id}){
+ const found=scriptOf(ctx,id),started=startedReader(ctx);
+ const tasks=dramaTasksReader(ctx)(found.script.id).map(task=>({task,started:started(task)}));
+ return {tasks,blocked:tasks.some(item=>item.started)};
+}
+
+/**
+ * Put a drama back (owner 12-03, 放回): the rows that have not started are withdrawn (deleted, so the task log keeps them
+ * and an undo brings them back), the hold goes and the drama is free again, its 30 days counted from now; all as one
+ * change. A drama whose row has started is put back only after that row is withdrawn in the task table.
+ * @param {object} ctx Request context.
+ * @param {{id:number}} input Any script of the drama.
+ * @returns {{changed:boolean,claim:{account:string,at:number,group:string|null}|null,tasks:number[]}} The hold before and the rows withdrawn.
+ * @throws {Error} 404 when nobody holds it; 403 `forbidden`; 409 `task_started` (with `tasks`, the started rows).
  */
 export function releaseDrama(ctx,{id}){
  const found=scriptOf(ctx,id),claim=found.script.claim;
  if(!claim)throw refuse('not_found',404);
- const own=claim.account===ctx.me.id;
- if(!own&&!(manages(ctx.scope)||ctx.leads.get(ctx.me.id)?.has(claim.account)))throw refuse('forbidden',403);
- const done=releaseClaim(ctx.state,{id:found.script.id,account:ctx.me.id,now:ctx.now,force:!own});
- recordScript(ctx,found.script.id,{before:{claim:claim.account},after:{claim:null}});
- return done;
+ if(!mayReleaseHold(ctx,claim))throw refuse('forbidden',403);
+ return putBack(ctx,found,claim);
 }
+// The rows that have not started go, then the hold; a started row stops it all.
+function putBack(ctx,found,claim){
+ return transaction(ctx.state,()=>{
+  const plan=releasePlan(ctx,{id:found.script.id});
+  if(plan.blocked)throw Object.assign(Error('task_started'),{status:409,tasks:plan.tasks.filter(item=>item.started).map(item=>item.task.id)});
+  for(const {task} of plan.tasks)deleteTask(ctx.state,{id:task.id,actor:ctx.me.id,now:ctx.now});
+  const done=releaseClaim(ctx.state,{id:found.script.id,account:ctx.me.id,now:ctx.now,force:claim.account!==ctx.me.id});
+  const withdrawn=plan.tasks.map(item=>item.task.id);
+  recordScript(ctx,found.script.id,{before:{claim:claim.account,group:claim.group},after:{claim:null,tasks:withdrawn}});
+  return {...done,tasks:withdrawn};
+ });
+}
+
 /**
- * Hand a drama to someone, or clear it (`to` null); the new claimant's group gets a task row for it.
+ * Give a drama a task row again (进任务): for a drama its group holds without a live row, by anyone of that group.
+ * @param {object} ctx Request context.
+ * @param {{id:number}} input Any script of the drama.
+ * @returns {{task:number|null}} The row made, or null when one was there.
+ * @throws {Error} 404 when nobody holds it; 403 for someone outside the group it is held for.
+ */
+export function holdTaskDrama(ctx,{id}){
+ const found=scriptOf(ctx,id),claim=found.script.claim;
+ if(!claim?.group)throw refuse('not_found',404);
+ if(!manages(ctx.scope)&&!groupsOf(ctx).members.get(claim.group)?.has(ctx.me.id))throw refuse('forbidden',403);
+ return transaction(ctx.state,()=>({task:taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:claim.account,group:claim.group,via:'library'})?.id??null}));
+}
+
+/**
+ * Hand a drama to someone, or clear it (`to` null, which puts it back as 放回 does: its rows that have not started are
+ * withdrawn); a drama handed on is held for that person's group, which gets a task row for it.
  * @param {object} ctx Request context.
  * @param {{id:number,to:string|null}} input Any script of the drama and the account to give it to.
- * @returns {{changed:boolean,claim:{account:string,at:number}|null}} The claim afterwards.
+ * @returns {{changed:boolean,claim:{account:string,at:number,group:string|null}|null}} The hold afterwards.
+ * @throws {Error} 403 `forbidden`; 409 `no_group` when that person is in no group, `task_started` when clearing a drama whose row started.
  */
 export function assignDrama(ctx,{id,to}){
  const found=scriptOf(ctx,id);
  const target=to||null;
  checkClaimTarget(ctx,target);
- // The new claim and the row's move to the new group are one change; handing it to the person who already has it is
+ const group=target?placeOf(ctx).groupOf(target):null;
+ if(target&&!group)throw refuse('no_group',409);
+ if(!target){const claim=found.script.claim;if(!claim)return {changed:false,claim:null};putBack(ctx,found,claim);return {changed:true,claim:null};}
+ // The new hold and the row's move to the new group are one change; handing it to the person who already has it is
  // no change at all, so nothing is recorded.
  return transaction(ctx.state,()=>{
-  const before=found.script.claim,done=assignClaim(ctx.state,{id:found.script.id,to:target,now:ctx.now});
+  const before=found.script.claim,done=assignClaim(ctx.state,{id:found.script.id,to:target,group,now:ctx.now});
   if(!done.changed)return done;
-  if(target)taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:target});
-  recordScript(ctx,found.script.id,{before:{claim:before?.account??null},after:{claim:target}});
+  if(target)taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:target,group,via:'library'});
+  recordScript(ctx,found.script.id,{before:{claim:before?.account??null,group:before?.group??null},after:{claim:target,group}});
   return done;
+ });
+}
+
+/**
+ * Upload a script on the web (owner 12-03), from one of two places. From 剧本库 (`entry` 'library') anyone in a group,
+ * and the owner and full administrators, adds it to the shared library unselected; `select` selects it for the
+ * uploader's group straight away. From 任务表 (`entry` 'tasks', 上传剧本并建任务) those who add task rows add it and hold
+ * it for a group with its row: a lead for their own group, the owner and administrators for the group they name.
+ * @param {object} ctx Request context.
+ * @param {{entry:'library'|'tasks',title:string,text:string,source:string,rid:string,into?:number|null,select?:boolean,group?:string|null}} input
+ * @returns {{id:number,created:boolean,episodes:number,before:number,claim:object|null,task:number|null}} The script, whether this try stored it, its episodes, the characters before its first episode, and its hold and row.
+ * @throws {Error} 403 `forbidden`; 400 `group_required` and the upload's refusals (`uploadScript`); 409 those of selecting.
+ */
+export function uploadScriptFor(ctx,{entry,title,text,source,rid,into=null,select=false,group:named=null}){
+ const {place,groupOf}=placeOf(ctx),admin=manages(ctx.scope),mine=groupOf(ctx.me.id);
+ let group=null;
+ if(entry==='tasks'){
+  if(!rightsOf(ctx,place).create)throw refuse('forbidden',403);
+  group=admin?named:place.headed;
+  if(!group||!place.groups.has(group))throw refuse('group_required',400);
+ }else{
+  if(!admin&&!mine)throw refuse('forbidden',403);
+  if(select)group=ownGroup(ctx);
+ }
+ return transaction(ctx.state,()=>{
+  const stored=uploadScript(ctx.state,{title,text,source,rid,into,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),
+   mayAddToAny:admin,heldByOthers:claim=>claim.group===null?claim.account!==ctx.me.id:!place.members.get(claim.group)?.has(ctx.me.id),now:ctx.now});
+  if(stored.created){
+   setTags(ctx.state,{id:stored.id,kind:'source',values:[source],actor:ctx.me.id,now:ctx.now});
+   recordScript(ctx,stored.id,{after:{uploaded:{source,entry}}});
+  }
+  const found=getScript(ctx.state,stored.id);
+  const held=group?holdFor(ctx,{found,account:ctx.me.id,group,via:entry==='tasks'?'upload':'library'}):null;
+  return {...stored,claim:held?.claim??found.script.claim,task:held?.task??null};
  });
 }
 /**

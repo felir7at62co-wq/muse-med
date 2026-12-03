@@ -39,7 +39,7 @@ export async function graphInput(ctx,{state,records,sources,gateway,scriptOf}){
  const dramas=[];
  for(let cursor,page=0;page<40;page++){
   const listing=listScripts(state,{cursor,limit:50});
-  dramas.push(...listing.rows.map(row=>({id:row.id,title:row.title,identity:row.work_id?'work:'+row.platform+':'+row.work_id:'script:'+row.id,kind:row.kind,status:row.status,episodes:row.episodes_total??row.episodes,claim:row.claim,workId:row.work_id,platform:row.platform})));
+  dramas.push(...listing.rows.map(row=>({id:row.id,title:row.title,identity:row.work_id?'work:'+row.platform+':'+row.work_id:'script:'+row.id,kind:row.kind,status:row.status,episodes:row.episodes_total??row.episodes,hold:row.claim,workId:row.work_id,platform:row.platform})));
   if(!listing.next)break;cursor=listing.next;
  }
  const tasks=allTasks(state).map(task=>({id:task.id,title:task.title,script:task.script,editor:task.editor,group:task.group,due:task.due,delivered:task.delivered}));

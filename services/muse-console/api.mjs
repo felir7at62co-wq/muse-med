@@ -15,7 +15,7 @@ import {manages} from './access.mjs';
 import {transaction} from './state.mjs';
 import {handIn} from './scripts.mjs';
 import {handInTags,handInLineage,systemGuess,guessAudience} from './script-origins.mjs';
-import {taskForClaim} from './taskdata.mjs';
+import {taskForClaim,groupOfPerson} from './taskdata.mjs';
 import {answers,named,RECORDS_CSV_HEADER,recordsCsvLine} from './answers.mjs';
 import {recordsData} from './pagedata.mjs';
 import {answerMuse,storeOf,createMuseFeedback} from './muse-api.mjs';
@@ -96,9 +96,10 @@ export async function answerApi(req,res,{path,params,deps,headers}){
     // The new script and the task row its claim adds are one change: a row that cannot follow its drama to the
     // claimant's group takes the hand-in back too, so Muse can send it again.
     stored=transaction(ctx.state,()=>{
-     const made=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),canEditAny:manages(ctx.scope),now:ctx.now,members:new Set(ctx.leads.get(ctx.me.id)?.keys()??[])});
-     // A new script holds its drama for whoever started it, and that person's group gets a task row.
-     if(made.claimed)taskForClaim(ctx,{scriptId:made.id,title:String(body.title),account:ctx.me.id});
+     // A new script holds its drama for the group of whoever started it (none when they are in no group), and that group gets a task row.
+     const holdGroup=groupOfPerson(ctx,ctx.me.id);
+     const made=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),holdGroup,canEditAny:manages(ctx.scope),now:ctx.now,members:new Set(ctx.leads.get(ctx.me.id)?.keys()??[])});
+     if(made.claimed)taskForClaim(ctx,{scriptId:made.id,title:String(body.title),account:ctx.me.id,group:holdGroup,via:'muse'});
      // Tags Muse brings are the account's; 受众 is guessed from the platform where Muse brought none.
      handInLineage(ctx.state,{id:made.id,lineage:made.lineage,actor:ctx.me.id,now:ctx.now});
      handInTags(ctx.state,{id:made.id,tags:body.tags,actor:ctx.me.id,now:ctx.now,segments:ctx.segments??null});

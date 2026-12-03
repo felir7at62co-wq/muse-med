@@ -24,7 +24,7 @@ test('the company, its departments, groups and people are linked by 属于, each
 
 test('dramas: one node per title, who is on it, its project and characters, the board work it comes from, and a late task in red',()=>{
  const graph=buildGraph({base:'/console',people,today:'2026-12-02',
-  dramas:[{id:7,title:'《闪婚后》',status:'final',episodes:80,claim:{account:'u2'},platform:'hongguo'},{id:8,title:'闪婚后',status:'checking'}],
+  dramas:[{id:7,title:'《闪婚后》',status:'final',episodes:80,hold:{account:'u2',group:'u1'},platform:'hongguo'},{id:8,title:'闪婚后',status:'checking'}],
   tasks:[{id:3,title:'闪婚后',script:null,editor:'u1',group:'u1',due:'2026-12-01',delivered:false},{id:4,title:'新剧',editor:null,group:null,due:'2026-12-09'}],
   projects:[{name:'闪婚后',members:['u3'],script:null},{name:'散图',members:['u4'],script:null}],
   roles:[{project:'闪婚后',name:'傅总'},{project:'没有这个项目',name:'谁'}],
@@ -32,7 +32,7 @@ test('dramas: one node per title, who is on it, its project and characters, the 
  assert.equal(graph.counts.drama,2,'《闪婚后》 and 闪婚后 are one drama; the task with no script is its own');
  const drama=find(graph,'drama:7');
  assert.ok(drama.late);assert.ok(drama.facts.some(([key])=>key==='逾期'));assert.equal(drama.href,'/console/scripts/7');
- assert.ok(linked(graph,'person:u2','drama:7','在做'),'the claim');assert.ok(linked(graph,'person:u1','drama:7','在做'),'the task editor');
+ assert.ok(linked(graph,'person:u2','drama:7','在做'),'the hold');assert.ok(linked(graph,'person:u1','drama:7','在做'),'the task editor');
  assert.ok(linked(graph,'group:lead:u1','drama:7','在做'),'the task group');assert.ok(linked(graph,'person:u3','drama:7','在做'),'a project member');
  assert.ok(find(graph,'project:散图'),'a project with no drama stands alone');
  assert.ok(linked(graph,'drama:7','role:闪婚后:傅总','有'));assert.equal(graph.counts.role,1,'a character of an unknown project is left out');
