@@ -5,7 +5,9 @@ Runs as root on the cloud server. It calls DS Bot's `POST /api/bot` on the tailn
 changes did (`/root/remix-create3.py`, `/root/muse-schedule-edit.py`): the latest launch token in the muse-cloud journal
 is exchanged for the session cookie, and neither is printed. No restart is needed, and nothing changes without `apply`.
 
-  team_sprint.py plan    <payload.json>            show every change and write the full texts beside the payload
+  team_sprint.py plan    <payload.json> [--after plan-<earlier>.json ...]
+                                                   show every change and write the full texts beside the payload;
+                                                   --after first lays an earlier planned batch over the live state
   team_sprint.py apply   <payload.json>            save what it replaces, then change it
   team_sprint.py restore <before-*.json> [--apply] put back what an apply replaced; new Bots are deleted
 
@@ -89,8 +91,32 @@ def live():
     return st, sch, {b["name"]: b for b in st["bots"]}
 
 
-def build(payload, st, sch, bots):
+def overlay(bots, plan_path):
+    """Lays the Bot texts and new Bots of an earlier plan over `bots`, to plan a batch that follows it; never for apply.
+
+    Returns the titles of the schedules that plan creates."""
+    titles = set()
+    for s in json.load(open(plan_path)):
+        if s["op"] in ("schedule-create", "schedule-recreate"):
+            titles.add(s["new"]["title"])
+        if s["op"] == "update-bot":
+            bots[s["bot"]] = {**bots[s["bot"]], "instructions": s["new"]}
+        elif s["op"] == "create-bot":
+            b = s["body"]
+            bots[b["name"]] = {"id": "(planned)", "name": b["name"], "instructions": b["instructions"], "capabilities": s["capabilities"]}
+    return titles
+
+
+def build(payload, st, sch, bots, planned=()):
     """Returns the full list of steps with old and new values; changes nothing."""
+    need = payload.get("requires", {})
+    for name in need.get("bots", []):
+        if name not in bots:
+            raise SystemExit(f"STOP: this batch needs the Bot {name}; apply the batch that creates it first")
+    active = {t["title"] for t in sch["tasks"] if t["status"] == "active"} | set(planned)
+    for title in need.get("schedules", []):
+        if title not in active:
+            raise SystemExit(f"STOP: this batch needs the active schedule {title}; apply the batch that creates it first")
     steps = []
     edited = {}
     for e in payload.get("bot_edits", []):
@@ -446,7 +472,13 @@ def main():
         return
     payload = json.load(open(args[1]))
     st, sch, bots = live()
-    steps = build(payload, st, sch, bots)
+    afters = [args[i + 1] for i, a in enumerate(args) if a == "--after"]
+    if afters and args[0] == "apply":
+        raise SystemExit("STOP: --after is for plan only; apply reads the live state")
+    planned = set()
+    for earlier in afters:
+        planned |= overlay(bots, earlier)
+    steps = build(payload, st, sch, bots, planned)
     describe(steps, os.path.join(os.path.dirname(os.path.abspath(args[1])), f"plan-{os.path.basename(args[1])}"))
     if args[0] == "apply":
         if payload.get("draft"):
