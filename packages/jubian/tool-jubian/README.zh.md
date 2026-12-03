@@ -583,6 +583,8 @@ submit -> receive the accepted task id -> do other work -> re-read subtasks
 
 `jubian_storyboard(method="reconcile_video", project_dir, idempotency_key)` 只读取原始已记录提交。它核对项目、冻结预览与请求指纹，并排除提交前已经存在的任务。旧记录缺少恢复元数据时保持未知；恢复不会发明 key、发送生成 PUT 或新增预算预留。
 
+v2 归属索引全零时，Muse 在写锁内核对原任务成功回执、已受理的付费记录和归属，并对照索引完整长度或仍可读的 v1 键清单。核对通过后先备份损坏字节，再恢复索引。v2 缺失且 v1 全零、JSON 损坏或历史不全时，暂停新付费提交并保留记录供核对。两份索引都丢失但仍有检查点时，原任务可继续只读回查，待核清归属后再恢复新付款。迁移旧检查点时，可能已发送但缺少预留记录的键会暂停所属项目的新付款。项目仍未知时，暂停各项目的新付款，直到核清归属。
+
 两种后台入口默认关闭且互斥。`videoRecoverySettings: true` 提供经过认证的 `jubianVideoRecovery` 方法 `status`、`configure`、`review`、`adopt` 和 `deliverApprovedMp4`。`videoRecovery` 则固定绝对 `projectDir`、绝对 `ffmpegPath` 及可选原始 `keys`；它需要 subprocess 与 working-directory 服务，并增加 `jubian_video_review`。固定入口的复核写入要求当前有效工作目录属于配置项目，且用户最新真实消息完整等于 `approve <key> <digest>` 或 `reject <key> <digest>`。同时配置两种入口会在加载时失败。
 
 Settings 入口可用绝对路径 `videoRecoveryFfmpegPath` 覆盖解码器；省略时使用可用的 Host 启动解码器。`videoRecoveryDecodeTimeoutMs` 独立配置解码期限；省略时使用固定配置的 `decodeTimeoutMs` 或既有 watch 期限，同时指定两种期限覆盖会被拒绝。终止宽限和输出收集上限分别由 `videoRecoveryDecodeGraceMs` 与 `videoRecoveryDecodeMaxOutputBytes` 配置；无效已提供值在工作者启动前拒绝。原生解码只允许捕获的 MOV/MP4 文件，分别检查画面与音轨。解码通过是技术证据，不代表画面审核通过。

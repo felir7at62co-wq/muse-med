@@ -63,6 +63,42 @@ it('rejects a file changed between lstat and open', async () => {
   finally { spy.mockRestore() }
 })
 
+it('distinguishes file IDs that round to the same number and retries a stable input with the existing receipt', async () => {
+  const f = await fixture(), lstat = files.lstat, open = files.open
+  const inspectedId = 1n << 54n, openedId = inspectedId + 1n
+  expect(Number(inspectedId)).toBe(Number(openedId))
+  const pathStat = vi.spyOn(files, 'lstat').mockImplementation(async (...args) => {
+    const stats = await lstat(...args)
+    Object.defineProperty(stats, 'ino', { value: typeof stats.ino === 'bigint' ? inspectedId : Number(inspectedId) })
+    return stats
+  })
+  const fileOpen = vi.spyOn(files, 'open').mockImplementation(async (...args) => {
+    const file = await open(...args), original = file.stat.bind(file)
+    vi.spyOn(file, 'stat').mockImplementation(async (...options) => {
+      const stats = await original(...options)
+      Object.defineProperty(stats, 'ino', { value: typeof stats.ino === 'bigint' ? openedId : Number(openedId) })
+      return stats
+    })
+    return file
+  })
+  try { await expect(hashEpisodeFile(f.path, f.signal)).rejects.toThrow('changed while opening') }
+  finally { fileOpen.mockRestore(); pathStat.mockRestore() }
+  const current = await lstat(f.path)
+  expect(await hashEpisodeFile(f.path, f.signal)).toEqual({ path: f.path, bytes: 17,
+    sha256: createHash('sha256').update('exact local bytes').digest('hex'),
+    ino: current.ino, dev: current.dev, mtimeMs: current.mtimeMs, ctimeMs: current.ctimeMs })
+})
+
+it('rejects an in-place write before open even when the file identity is unchanged', async () => {
+  const f = await fixture(), open = files.open
+  const spy = vi.spyOn(files, 'open').mockImplementation(async (...args) => {
+    await writeFile(f.path, 'replacement')
+    return open(...args)
+  })
+  try { await expect(hashEpisodeFile(f.path, f.signal)).rejects.toThrow('changed while opening') }
+  finally { spy.mockRestore() }
+})
+
 it('closes its actual descriptor after a read cancellation', async () => {
   const f = await fixture(), open = files.open, controller = new AbortController()
   let opened: Awaited<ReturnType<typeof open>> | undefined

@@ -87,10 +87,12 @@ const indexedRunSchema = z.object({
   noSend: z.boolean(),
   dispatchFinished: z.boolean(),
   successor: runId.optional(),
+  recovered: z.literal(true).optional(),
 }).strict()
 const ownershipV2Schema = z.object({ version: z.literal(2), keys: z.record(runId, ownerSchema),
   runs: z.record(runId, indexedRunSchema) }).strict()
-type OwnershipIndex = z.infer<typeof ownershipV2Schema>
+// observationOnly is an in-memory view of surviving checkpoints; it must never be published as a complete index.
+type OwnershipIndex = z.infer<typeof ownershipV2Schema> & { observationOnly?: true }
 interface PaidEvidence {
   idempotency_key: string
   method?: string
@@ -99,12 +101,20 @@ interface PaidEvidence {
   outcome?: string | null
 }
 
-class ZeroIndex extends Error {}
+function parseIndexJson(bytes: Buffer, name: string): unknown {
+  try { return JSON.parse(bytes.toString('utf8')) }
+  catch { throw new SyntaxError(`Generation watch index ${name} is not valid JSON; retain it for review`) }
+}
 
-async function primaryIndex(root: string): Promise<OwnershipIndex> {
-  const bytes = await readFile(join(root, 'ownership.v2.json'))
-  if (bytes.every(byte => byte === 0)) throw new ZeroIndex('归属索引内容为空，需核对原提交记录。')
-  return ownershipV2Schema.parse(JSON.parse(bytes.toString('utf8')))
+async function readIndexFile<T>(root: string, name: string, schema: z.ZodType<T>): Promise<T | 'zero-filled' | undefined> {
+  let bytes: Buffer
+  try { bytes = await readFile(join(root, name)) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+  if (bytes.length > 0 && bytes.every(byte => byte === 0)) return 'zero-filled'
+  return schema.parse(parseIndexJson(bytes, name))
 }
 
 async function durableWrite(path: string, content: string | Uint8Array): Promise<void> {
@@ -132,6 +142,10 @@ function sameIndexedInputs(indexed: z.infer<typeof indexedRunSchema>, run: Gener
 export class GenerationWatchOwnershipConflict extends Error {
   constructor(detail?: string) { super('Generation watch ownership is ambiguous; retain the original records for review'
     + (detail === undefined ? '' : ': ' + detail)) }
+}
+
+function requireCompleteHistory(index: OwnershipIndex): void {
+  if (index.observationOnly) throw new GenerationWatchOwnershipConflict('both ownership indexes are missing; retain the checkpoints and reconcile the original records')
 }
 
 /** Media evidence returned by the verified provider operation. */
@@ -307,13 +321,12 @@ export class GenerationWatchStore {
     legacyProject: (key: string, previewPath: string) => Promise<number | undefined>): Promise<string[]> {
     // The atomic index, not each per-run checkpoint, owns startedKeys. A budget check
     // reads one snapshot; it need not reopen every past episode's files on every charge.
-    let index: OwnershipIndex
-    try { index = await primaryIndex(this.root) }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-      if (!(error instanceof ZeroIndex)) throw error
+    let index: OwnershipIndex | 'zero-filled' | undefined = await readIndexFile(this.root, 'ownership.v2.json', ownershipV2Schema)
+    if (index === undefined || index === 'zero-filled') {
+      await mkdir(this.root, { recursive: true, mode: 0o700 })
       index = await withFileLock(join(this.root, 'ownership.v1.json'), () => this.readIndex(records))
     }
+    requireCompleteHistory(index)
     this.validateIndex(index)
     const known = new Set(records.map(record => record.idempotency_key))
     const keys: string[] = []
@@ -322,27 +335,23 @@ export class GenerationWatchStore {
       if (known.has(key) || !entry.startedKeys.includes(key)) continue
       const saved = entry.paidProjects?.[key], project = saved ?? await legacyProject(key, owner.previewPath)
       if (saved === undefined && project !== undefined) await this.markDispatchStarted(owner.runId, key, project)
-      if (project === scriptId) keys.push(key)
+      if (project === scriptId || (project === undefined && entry.recovered === true)) keys.push(key)
     }
     return keys
   }
 
   private async readIndex(paid?: readonly PaidEvidence[]): Promise<OwnershipIndex> {
-    let index: OwnershipIndex
-    try { index = await primaryIndex(this.root) }
-    catch (error) {
-      if (error instanceof ZeroIndex) return this.restoreZeroIndex(paid)
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      let legacy: z.infer<typeof ownershipSchema>
-      try { legacy = ownershipSchema.parse(JSON.parse(await readFile(join(this.root, 'ownership.v1.json'), 'utf8'))) }
-      catch (legacyError) {
-        if ((legacyError as NodeJS.ErrnoException).code !== 'ENOENT') throw legacyError
-        legacy = { version: 1, keys: {} }
-      }
-      index = { version: 2, keys: legacy.keys, runs: {} }
+    const current = await readIndexFile(this.root, 'ownership.v2.json', ownershipV2Schema)
+    if (current === 'zero-filled') return this.restoreZeroIndex(paid)
+    const legacy = current === undefined ? await readIndexFile(this.root, 'ownership.v1.json', ownershipSchema) : undefined
+    if (legacy === 'zero-filled') {
+      // v1 has no dispatch or predecessor history. Its length cannot account for a missing v2.
+      throw new GenerationWatchOwnershipConflict('ownership.v1.json is zero-filled and ownership.v2.json is missing')
     }
+    const index: OwnershipIndex = current ?? { version: 2, keys: legacy?.keys ?? {}, runs: {} }
     const unreadable: string[] = []
     const history = await this.listAll((id) => { unreadable.push(id) })
+    if (current === undefined && legacy === undefined && history.length) index.observationOnly = true
     for (const id of unreadable) {
       if (index.runs[id] === undefined) throw new GenerationWatchOwnershipConflict()
     }
@@ -358,7 +367,11 @@ export class GenerationWatchStore {
           || owner.previewPath !== pack.previewPath)) throw new GenerationWatchOwnershipConflict()
         index.keys[pack.key] = { runId: run.id, sessionId: run.sessionId, previewPath: pack.previewPath }
       }
-      index.runs[run.id] = indexedRun(run, true)
+      const entry = indexedRun(run, true)
+      // A checkpoint without its v2 dispatch entry cannot prove that any enrolled key was unsent.
+      entry.recovered = true
+      entry.startedKeys = run.packs.map(pack => pack.key)
+      index.runs[run.id] = entry
     }
     // A v1 key without its readable original record cannot be migrated by inference.
     for (const owner of Object.values(index.keys)) {
@@ -405,7 +418,7 @@ export class GenerationWatchStore {
     for (const [name, expected] of [['ownership.v1.json', encoded(legacy)], ['ownership.v2.json', encoded(index)]] as const) {
       const bytes = await readFile(join(this.root, name))
       if (!bytes.every(byte => byte === 0)) {
-        const prior = ownershipSchema.parse(JSON.parse(bytes.toString('utf8')))
+        const prior = ownershipSchema.parse(parseIndexJson(bytes, name))
         if (Object.keys(prior.keys).length !== Object.keys(index.keys).length || Object.entries(prior.keys).some(([key, owner]) => {
           const restored = index.keys[key]
           return restored?.runId !== owner.runId || restored.sessionId !== owner.sessionId || restored.previewPath !== owner.previewPath
@@ -459,6 +472,7 @@ export class GenerationWatchStore {
   }
 
   private async saveIndex(index: OwnershipIndex): Promise<void> {
+    requireCompleteHistory(index)
     this.validateIndex(index)
     await durableWrite(join(this.root, 'ownership.v2.json'), encoded(index))
     await durableWrite(join(this.root, 'ownership.v1.json'), encoded({ version: 1, keys: index.keys }))
@@ -487,6 +501,10 @@ export class GenerationWatchStore {
         }
       }
       const existing = await this.load(candidate.id)
+      if (index.observationOnly && known !== undefined && existing !== undefined && predecessor === undefined) {
+        signal?.throwIfAborted()
+        return false
+      }
       if (create && known !== undefined && existing === undefined && !allowReserved) {
         // An interrupted index/checkpoint publication is not a new dispatch permission.
         throw new GenerationWatchOwnershipConflict()

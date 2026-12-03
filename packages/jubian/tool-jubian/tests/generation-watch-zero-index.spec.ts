@@ -88,3 +88,43 @@ it.each(['no-reader', 'no-history', 'missing-record', 'wrong-method', 'unknown-p
     await expect(store.fencedKeys([f.first.key], new AbortController().signal)).rejects.toThrow('ownership is ambiguous')
     expect(await readFile(f.v2)).toEqual(before)
   })
+
+it('keeps a zeroed v1 with missing v2 intact when a previous attempt could have disappeared', async () => {
+  const f = await fixture()
+  await rm(f.v2)
+  await rm(join(f.root, f.original + '.json'))
+  const store = new GenerationWatchStore(f.root, async () => f.records)
+  const fresh = { ...f.run, id: 'f'.repeat(64), packs: [{ ...f.first, key: 'e'.repeat(64) }] }
+  await expect(store.unpricedVideoKeys(7241, f.records, async () => 7241)).rejects.toThrow('ownership.v2.json is missing')
+  await expect(store.claimAndCreate(fresh)).rejects.toThrow('ownership.v2.json is missing')
+  expect(await readFile(f.v1)).toEqual(Buffer.alloc(f.legacy.length))
+  expect(await store.load(fresh.id)).toBeUndefined()
+  await expect(readFile(f.v2)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('requires the complete run history even when the surviving paid key and v1 length both match', async () => {
+  const f = await fixture()
+  await rm(join(f.root, f.original + '.json'))
+  const store = new GenerationWatchStore(f.root, async () => f.records)
+  const fresh = { ...f.run, id: 'f'.repeat(64), packs: [{ ...f.first, key: 'e'.repeat(64) }] }
+  await expect(store.unpricedVideoKeys(7241, f.records, async () => 7241)).rejects.toThrow('ownership.v2.json')
+  await expect(store.claimAndCreate(fresh)).rejects.toThrow('ownership.v2.json')
+  expect(await readFile(f.v2)).toEqual(Buffer.alloc(f.primary.length))
+  expect(await store.load(fresh.id)).toBeUndefined()
+})
+
+it('observes an existing paid run with both indexes missing without publishing or accepting a fresh claim', async () => {
+  const f = await fixture()
+  await Promise.all([f.v1, f.v2, join(f.root, f.original + '.json')].map(path => rm(path)))
+  const store = new GenerationWatchStore(f.root, async () => f.records)
+  const original = { ...f.run, id: f.successor, packs: [f.result] }
+  const fresh = { ...f.run, id: 'd'.repeat(64), packs: [{ ...f.first, key: 'e'.repeat(64) }] }
+  expect(await store.claimAndCreate(original)).toBe(false)
+  expect(await store.mayObserve(original.id)).toBe(true)
+  expect(await store.fencedKeys([f.first.key], new AbortController().signal)).toEqual(new Set([f.first.key]))
+  await expect(store.unpricedVideoKeys(7241, f.records, async () => 7241)).rejects.toThrow('both ownership indexes are missing')
+  await expect(store.claimAndCreate(fresh)).rejects.toThrow('both ownership indexes are missing')
+  await expect(store.markDispatchStarted(original.id, f.first.key, 7241)).rejects.toThrow('both ownership indexes are missing')
+  await Promise.all([f.v1, f.v2].map(path => expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })))
+  expect(await store.load(fresh.id)).toBeUndefined()
+})
