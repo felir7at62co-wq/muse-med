@@ -2235,6 +2235,23 @@ test('a stopped assignment target stays readable in task history and cannot retu
  }finally{await app.close();}
 });
 
+test('a stopped account carries 已停用 beside its name on its ledger, the usage tree and its personal usage',async()=>{
+ const app=await serve();
+ try{
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},Date.now());
+  const tag=/<span class="tag">已停用<\/span>/;
+  const ledger=await (await app.get('own','/console/quota?who=u3')).text();
+  assert.match(ledger,/人员详情/);
+  assert.match(ledger,tag,'the ledger detail names the stopped person with the mark');
+  const tree=await (await app.get('own','/console/usage?state=disabled')).text();
+  assert.match(tree,tag,'the usage tree marks the stopped row');
+  const personal=await (await app.get('own','/console/usage/person?id=u3')).text();
+  assert.match(personal,tag,'the personal usage page marks the name');
+  const live=await (await app.get('own','/console/usage/person?id=u4')).text();
+  assert.doesNotMatch(live,tag,'a running account is not marked');
+ }finally{await app.close();}
+});
+
 test('a disabled account keeps its name on old work, marked 已停用 in the script library, the feedback box and generation records',async()=>{
  const at=Date.now();
  const feedbackItems=[{id:'a'.repeat(32),ownerId:'u3',status:'new',category:'bug',title:'停用者提的意见',body:'x',createdAt:new Date(at-1000).toISOString(),revision:1,username:'c',attachments:[],history:[]},

@@ -82,7 +82,8 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
   if(!data.error&&!grant){
    const edit=params.get('grant'),who=params.get('who');
    // A link to a 停用 person still opens their ledger row: the list hides them, the link does not.
-   const row=data.rows.find(item=>item.account===(edit??who))??(who&&retired.has(who)?everyone.find(item=>item.account===who&&!data.rows.some(row=>row.account===who)):null);
+   const outside=who&&!data.rows.some(item=>item.account===who)?everyone.find(item=>item.account===who):null;
+   const row=data.rows.find(item=>item.account===(edit??who))??(outside?{...outside,disabled:true}:null);
    if(edit&&row?.source)grant={stage:'edit',person:row,...values};
    else if(who&&!edit&&row){
     const full=await personCreditData({read:reader(ctx),row,now:ctx.now,range});
