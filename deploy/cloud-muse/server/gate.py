@@ -15,7 +15,8 @@ Subcommands:
   bindings-from-state STATE.json              print the Feishu bindings of a saved state file (to build --earlier-feishu)
   live-check [--expected SHA]                 the post-release checks that need no before.json (read-only)
   journal --pid PID                           startup journal classification for one service PID
-  runner-pause STATE / runner-restore STATE   pause transcription (recording whether we did) / undo only our pause
+  runner-pause STATE / runner-restore STATE   pause transcription (recording whether we did) / undo only our pause;
+                                              a retired runner is reported and its control.json left as it is
   runner                                      runner and desk summary (read-only)
   probe --unit U --port P --profile DIR       rehearsal: isolated service serves its client and Bot state
   login-link                                  print the current one-time login URL (pipe it; never to a terminal)
@@ -45,6 +46,8 @@ PRODUCTION_CFG = pathlib.Path('/opt/muse/production/config.json')
 if not PRODUCTION_CFG.exists() and pathlib.Path('/opt/muse/production/desk.json').exists():
     PRODUCTION_CFG = pathlib.Path('/opt/muse/production/desk.json')
 RUNNER_APP = '/srv/muse-hit-worker/app/agent_runner.py'
+RUNNER_UNIT = 'muse-agent-production.service'
+RUNNER_RETIRED = f'transcription runner: the old batch runner was retired on 2026-11-23 ({RUNNER_UNIT} not found)'
 SCHEDULE_WINDOW_S = 210
 SECRET = re.compile(r'token|http://100\.|login|cookie', re.I)
 PROBLEM = re.compile(r'error|warn|fail|exception|ENOENT|EACCES|refused|denied|unhandled', re.I)
@@ -103,6 +106,12 @@ def is_active(unit):
     return subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True).stdout.strip()
 
 
+def runner_retired():
+    """True when systemd no longer knows the batch runner unit: its unit file moved to the 11-23 archive."""
+    return subprocess.run(['systemctl', 'show', RUNNER_UNIT, '-p', 'LoadState', '--value'],
+                          capture_output=True, text=True).stdout.strip() == 'not-found'
+
+
 def unit_env():
     import shlex
     return dict(item.split('=', 1) for item in shlex.split(cmd('systemctl', 'show', UNIT, '-p', 'Environment', '--value')))
@@ -127,7 +136,7 @@ def bot_view(client):
 def runner_summary():
     cfg = read(PRODUCTION_CFG)
     board = pathlib.Path(cfg['workspaceRoot']) / '.production'
-    active = is_active('muse-agent-production.service')
+    active = is_active(RUNNER_UNIT)
     status_path = board / 'status.json'
     status = read(status_path)
     control = read(board / 'control.json')
@@ -162,6 +171,10 @@ def write_json_atomic(path, value, owner='muse-cloud', mode=0o644):
 
 
 def runner_pause(state_file):
+    if runner_retired():
+        pathlib.Path(state_file).write_text(json.dumps({'at': now_iso(), 'wePaused': False, 'retired': True}) + '\n')
+        print(RUNNER_RETIRED + '; nothing to pause')
+        return
     control_path = pathlib.Path(read(PRODUCTION_CFG)['workspaceRoot']) / '.production/control.json'
     if not control_path.exists():
         pathlib.Path(state_file).write_text(json.dumps({'at': now_iso(), 'wePaused': False, 'absent': True}) + '\n')
@@ -186,7 +199,9 @@ def runner_restore(state_file):
         print('transcription runner: already restored at', state['restoredAt'])
         return
     if not state.get('wePaused'):
-        print('transcription runner: this release did not pause it; left paused as found')
+        # Older records have no 'retired' key; systemd tells whether the runner is gone.
+        print((RUNNER_RETIRED + '; nothing to restore') if state.get('retired') or runner_retired()
+              else 'transcription runner: this release did not pause it; left paused as found')
         return
     control_path = pathlib.Path(read(PRODUCTION_CFG)['workspaceRoot']) / '.production/control.json'
     control = read(control_path)

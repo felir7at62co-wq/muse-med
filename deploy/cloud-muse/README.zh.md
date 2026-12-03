@@ -108,6 +108,6 @@ python3 media_restore.py status <id>
 2. 若配置目录已经交换，移开失败版本，将 `profiles/muse-cloud.before-<S 的前 10 个字符>` 恢复为 `profiles/muse-cloud`。把保全的用户自定义层复制到恢复后的目录。
 3. 确认安装的发布 drop-in 与本次准备的文件一致后再移除。恢复上一版发布 drop-in、本次保存的 webhook drop-in（若存在），以及 `$OPS/backup/cloud.patch.yml.before`。只有 `$OPS/station-events-retired.created` 表明本次发布创建了 `station-events-retired.conf`，才移除该文件。
 4. 重新加载 systemd，确认 `ExecStart` 指向上一版本。启动服务，将提供的客户端与 `before.json` 中的哈希比对。
-5. 仅在 `$OPS/runner-pause.json` 记录了 `"wePaused": true` 时，才将运行器 `control.json` 中的 `"paused"` 设为 `false`。
+5. 仅在 `$OPS/runner-pause.json` 记录了 `"wePaused": true` 时，才将运行器 `control.json` 中的 `"paused"` 设为 `false`。批量运行器已于 2026-11-23 退役：找不到 `muse-agent-production.service` 时，记录写的是 `"retired": true`，`control.json` 保持原样。
 
 在恢复窗口内保留回滚配置目录和备份。状态归档包含机密文件。若在线或预览服务仍引用旧版目录，应继续保留该版本。

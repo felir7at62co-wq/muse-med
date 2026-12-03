@@ -108,6 +108,6 @@ If the rollback script cannot run, read `$OPS/prepared.json`, `$OPS/before.json`
 2. When a profile swap occurred, move the failed profile aside and restore `profiles/muse-cloud.before-<first 10 characters of S>` to `profiles/muse-cloud`. Copy the preserved owner layer back into the restored profile.
 3. Remove the installed release drop-in only if it matches this operation's staged file. Restore the previous release drop-in, this operation's saved station webhook drop-in if present, and `$OPS/backup/cloud.patch.yml.before`. Remove `station-events-retired.conf` only if `$OPS/station-events-retired.created` records that this release created it.
 4. Reload systemd and verify `ExecStart` points to the previous release. Start the unit, then compare the served client with the hash in `before.json`.
-5. Set `"paused": false` in the runner's `control.json` only if `$OPS/runner-pause.json` records `"wePaused": true`.
+5. Set `"paused": false` in the runner's `control.json` only if `$OPS/runner-pause.json` records `"wePaused": true`. The batch runner was retired on 2026-11-23: when `muse-agent-production.service` is not found, the record says `"retired": true` and `control.json` stays as it is.
 
 Keep rollback profiles and backups during the recovery window. The state archive contains secret files. Retain older releases while a running or preview unit still references them.
