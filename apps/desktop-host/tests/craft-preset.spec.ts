@@ -232,6 +232,7 @@ it('gives the lean preset a data-first 换梗 skill and a refine skill that clea
   expect(retrope?.content).toMatch(/超过 10 集时先按看点表写《分集大纲》.*约 10 集一份分给子代理/su)
   // 2026-11-30 first team run: every seam fault fell between batches, so each batch hands back a seam comparison and a saved self-check.
   expect(retrope?.content).toMatch(/每批的第一集接着上一批最后一集的结尾往下写，不把上一集收尾的动作或台词再演一遍.*接缝对照/su)
+  expect(retrope?.content).toMatch(/`unchanged_lines` 的命中；它默认只计至少 6 个汉字.*更短的行直接和对应底子比对/u)
   expect(retrope?.content).toMatch(/每批的字数、重合比例和接缝对照存进工作区/u)
   expect(retrope?.content).toMatch(/同一个说话人在同一个镜头里连着说的话写成一行，中途切给别人的反应才插 ▲ 行/u)
   expect(retrope?.content).toMatch(/做自制剧时每集 800–1000 个汉字，集界可以和原集不同/u)

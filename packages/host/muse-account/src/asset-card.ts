@@ -64,11 +64,13 @@ export interface AssetVersion {
   readonly ref?: string | undefined
   /** This version in the drama's 剧变 asset library, once it was the version in use. */
   readonly jubian?: AssetJubian | undefined
+  /** Receipts for earlier categories of this asset, kept when the asset's category changes. */
+  readonly jubian_history?: Partial<Record<AssetCategory, AssetJubian>> | undefined
 }
 
 /**
  * Where a version stands in the drama's 剧变 asset library: `syncing` while it is uploaded, published and reviewed by 剧变
- * (`status` is `hosting` while 剧变's review or cast flag is not there yet), `done` once storyboard cards and videos can use it,
+ * (`status` is `hosting` while review, casting, or channel IDs need verification), `done` once storyboard cards and videos can use it,
  * `failed` with the reason, and `no-project` when the project names no 剧变 project. Records written before publication
  * existed mark `done` once registered and carry no `material_id`.
  */
@@ -78,6 +80,8 @@ export interface AssetJubian {
   readonly url?: string | undefined
   readonly status?: string | undefined
   readonly script_id?: number | undefined
+  /** Include this category in the key when publishing an image already published under a different category. */
+  readonly key_category?: AssetCategory | undefined
   /** The 剧变 image asset; later versions of the same item become versions of this asset. */
   readonly asset_id?: string | null | undefined
   /** The version's ID in that asset's version list. */
@@ -259,7 +263,8 @@ export function assetCardFrom(value: unknown): AssetCard {
         ...optional('request_id', optionalString(version['request_id'])), ...optional('job_id', optionalString(version['job_id'])),
         ...(cost === undefined ? {} : { cost_fen: fen(cost) ?? null }), ...optional('file', optionalString(version['file'])),
         ...optional('reason', optionalString(version['reason'])), ...optional('ref', optionalString(version['ref'])),
-        ...optional('jubian', jubianFrom(version['jubian'])) }
+        ...optional('jubian', jubianFrom(version['jubian'])),
+        ...optional('jubian_history', jubianHistoryFrom(version['jubian_history'])) }
     })
     const picked = raw['picked']
     return { id: raw['id'], category: category as AssetCategory, name: raw['name'], prompt: raw['prompt'],
@@ -276,12 +281,30 @@ const JUBIAN_STATES = ['syncing', 'done', 'failed', 'no-project'] as const
 function jubianFrom(value: unknown): AssetJubian | undefined {
   if (!isObject(value) || !JUBIAN_STATES.includes(value['state'] as AssetJubian['state'])) return undefined
   const script = value['script_id'], asset = value['asset_id'], material = value['material_id'], hosted = value['hs_asset_id'], parent = value['parent_asset_id']
+  const category = ASSET_CATEGORIES.find(kind => kind === value['key_category'])
   return { state: value['state'] as AssetJubian['state'], ...optional('url', optionalString(value['url'])),
     ...optional('status', optionalString(value['status'])), ...(typeof script === 'number' ? { script_id: script } : {}),
+    ...optional('key_category', category),
     ...(typeof asset === 'string' || asset === null ? { asset_id: asset } : {}),
     ...(typeof material === 'number' || material === null ? { material_id: material } : {}),
     ...(typeof hosted === 'string' || hosted === null ? { hs_asset_id: hosted } : {}), ...optional('publish_key', optionalString(value['publish_key'])),
     ...(Number.isSafeInteger(parent) || parent === null ? { parent_asset_id: parent as number | null } : {}), ...optional('reason', optionalString(value['reason'])) }
+}
+
+function jubianHistoryFrom(value: unknown): AssetVersion['jubian_history'] {
+  if (!isObject(value)) return undefined
+  const entries = ASSET_CATEGORIES.flatMap((category) => {
+    const receipt = jubianFrom(value[category])
+    return receipt === undefined ? [] : [[category, receipt] as const]
+  })
+  return entries.length === 0 ? undefined : Object.fromEntries(entries)
+}
+
+/** Keep previous receipts without presenting them as publications of the new category. */
+function reclassifyVersion(version: AssetVersion, previous: AssetCategory, category: AssetCategory): AssetVersion {
+  const { [category]: current, ...history } = version.jubian_history ?? {}
+  if (version.jubian !== undefined) history[previous] = version.jubian
+  return { ...version, jubian: current, jubian_history: Object.keys(history).length === 0 ? undefined : history }
 }
 
 function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
@@ -443,13 +466,19 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         retry = false
         await syncVersion(sync, project, item, version, version.file)
         const after = (await inTurn(project, async () => await load(project)))?.items.find(each => each.id === id)
-        if (after?.picked === version.n) return
+        if (after?.picked === version.n && after.category === item.category) return
       }
     })
   }
   const syncVersion = async (sync: AssetSyncService, project: string, item: AssetItem, version: AssetVersion,
     file: string): Promise<void> => {
-    const set = async (jubian: AssetJubian): Promise<void> => { await changeVersion(project, item.id, version.n, () => ({ jubian })) }
+    const keyCategory = version.jubian?.key_category
+      ?? (version.jubian === undefined && version.jubian_history !== undefined ? item.category : undefined)
+    const set = async (jubian: AssetJubian): Promise<void> => {
+      const receipt = { ...jubian, ...optional('key_category', keyCategory) }
+      await changeVersion(project, item.id, version.n, (current, live) => live.category === item.category
+        ? { jubian: receipt } : { jubian_history: { ...current.jubian_history, [item.category]: receipt } })
+    }
     let url = version.jubian?.url
     // The target and key of the first publication of this image, kept on the version: a retry, even after another version of
     // the asset reached 剧变 meanwhile, publishes under the same parent and key, so 剧变 sees one write.
@@ -469,7 +498,9 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         const parent = item.versions.map(each => each.n === version.n ? undefined : each.jubian)
           .filter(each => each?.state === 'done' && typeof each.material_id === 'number' && typeof each.asset_id === 'string')
           .map(each => Number(each?.asset_id)).find(each => Number.isSafeInteger(each) && each > 0)
-        const digest = createHash('sha256').update(`${project}\0${item.id}\0${String(version.n)}\0${url}\0${String(parent ?? '')}`).digest('hex').slice(0, 32)
+        const keyHash = createHash('sha256').update(`${project}\0${item.id}\0${String(version.n)}\0${url}\0${String(parent ?? '')}`)
+        if (keyCategory !== undefined) keyHash.update(`\0${keyCategory}`)
+        const digest = keyHash.digest('hex').slice(0, 32)
         kept = { publish_key: `muse-asset-publish-${digest}`, parent_asset_id: parent ?? null }
         await set({ state: 'syncing', url, ...kept })
       }
@@ -484,7 +515,9 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         if (published.state === 'matchable') { await set({ state: 'done', status: 'matchable', ...ids }); return }
         if (published.state === 'refused') { await set({ state: 'failed', ...ids, ...optional('reason', published.reason) }); return }
         if (Date.now() >= deadline) {
-          await set({ state: 'failed', ...ids, reason: `剧变过了 ${Math.round(options.followMs / 60_000)} 分钟还没审核完这张图；在资产卡上再存一次即可接着查，不会重复写入` })
+          const reason = published.reason
+            ?? `剧变过了 ${Math.round(options.followMs / 60_000)} 分钟还没审核完这张图；在资产卡上再存一次即可接着查，不会重复写入`
+          await set({ state: 'failed', ...ids, reason })
           return
         }
         await set({ state: 'syncing', status: 'hosting', ...ids, ...optional('reason', published.reason) })
@@ -621,8 +654,11 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
             items = [...items, item]
             toQuote.add(item.id)
           } else {
-            const changed = known.prompt !== fields.prompt || known.ratio !== (fields.ratio ?? known.ratio) || files !== undefined
-            items = items.map(item => (item.id === known.id ? { ...item, ...fields } : item))
+            const changed = known.category !== fields.category || known.prompt !== fields.prompt
+              || known.ratio !== (fields.ratio ?? known.ratio) || files !== undefined
+            const versions = known.category === fields.category ? known.versions
+              : known.versions.map(version => reclassifyVersion(version, known.category, fields.category))
+            items = items.map(item => (item.id === known.id ? { ...item, ...fields, versions } : item))
             if (changed || known.quote_fen === undefined) toQuote.add(known.id)
           }
         }
@@ -686,10 +722,9 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
             // A repeat of the same request reads the original receipt: the version it made stays the one version.
             const again = item.versions.find(version => version.request_id === outcome.request_id)
             const n = again?.n ?? item.versions.reduce((most, version) => Math.max(most, version.n), 0) + 1
-            const version: AssetVersion = outcome.job_id === undefined
+            const version: AssetVersion = again?.state === 'done' ? again : outcome.job_id === undefined
               ? { n, state: 'failed', at, request_id: outcome.request_id, quote_fen: outcome.fen, reason: outcome.reason ?? outcome.code ?? 'unavailable' }
-              : { n, state: again?.state === 'done' ? 'done' : 'making', at: again?.at ?? at, request_id: outcome.request_id, job_id: outcome.job_id, quote_fen: outcome.fen,
-                ...(again?.state === 'done' ? { file: again.file, cost_fen: again.cost_fen } : {}) }
+              : { n, state: 'making', at: again?.at ?? at, request_id: outcome.request_id, job_id: outcome.job_id, quote_fen: outcome.fen }
             if (outcome.job_id !== undefined) submitted += 1
             return { ...item,
               versions: again === undefined ? [...item.versions, version] : item.versions.map(each => (each.n === n ? version : each)) }

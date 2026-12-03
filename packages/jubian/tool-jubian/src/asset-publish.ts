@@ -2,7 +2,7 @@
  * Publish one uploaded image so a storyboard card and a video can use it the way they use an image 剧变 generated itself.
  *
  * Binding an image and submitting a video both require the asset's cast version in the project's version list to carry
- * `isUsed=1`, an `Active` hosting status with a hosting ID, and the same URL as its asset. 剧变 sets these on its own
+ * `isUsed=1`, an `Active` hosting status with a hosting ID, the same URL as its asset, and consistent channel IDs. 剧变 sets these on its own
  * generations. An uploaded image gets them here, in the order 剧变's own asset page uses:
  * - a new image asset is registered (`POST /aigc/asset`, `isLocal: 1`), or the image is added as a version of an existing
  *   asset (`POST /aigc/material` with the asset's hosting group);
@@ -14,12 +14,15 @@
  *
  * @module
  */
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { JubianError, type JubianClient, type JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { trustedSubjectId, wireText } from '@deepseek-ai/dsh-jubian-api'
+import { resolveMaterialChannelIds, responseRecords, trustedSubjectId, wireText } from '@deepseek-ai/dsh-jubian-api'
 import { registerImageAsset, type AssetRegistrationScanOptions } from './asset-register.ts'
 import { productionRows } from './project-inventory.ts'
-import { need, requireKey, writeUnderLedger } from './write.ts'
+import { bodyHash, need, requireKey, writeUnderLedger } from './write.ts'
 
 type Row = Record<string, unknown>
 
@@ -39,8 +42,8 @@ export interface AssetPublishRequest {
 
 /**
  * `matchable`: a storyboard card and a video can use the version now. `hosting`: 剧变's hosting review or cast flag is not
- * there yet; calling again with the same request continues without writing twice. `refused`: 剧变 refused the image or the
- * asset does not fit; the reason says which.
+ * there yet, or the generation channel IDs need verification. Calling again with the same request continues without
+ * writing twice. `refused`: 剧变 refused the image or the asset does not fit; the reason says which.
  */
 export type AssetPublishState = 'matchable' | 'hosting' | 'refused'
 
@@ -125,11 +128,31 @@ async function parentOf(client: JubianClient, request: AssetPublishRequest, asse
 async function versionOf(client: JubianClient, scriptId: number, assetId: number, url: string, signal?: AbortSignal):
 Promise<Row | undefined> {
   const answer = await client.request({ method: 'GET',
-    path: `/aigc/material/getGeneratedImageByAssetId?assetId=${assetId}&scriptId=${scriptId}`, ...(signal === undefined ? {} : { signal }) })
-  const rows: unknown[] = Array.isArray(answer.data) ? answer.data : []
-  const matches = rows.map(record).filter((row): row is Row => row !== undefined && row.assetUrl === url)
+    path: `/aigc/material/getGeneratedImageByAssetId?assetId=${assetId}`, ...(signal === undefined ? {} : { signal }) })
+  const rows = responseRecords(answer.data)
+  if (rows.some(row => (row.assetId !== undefined && positive(row.assetId) !== assetId)
+    || (row.scriptId !== undefined && positive(row.scriptId) !== scriptId))) {
+    throw new JubianError('CONTRACT_CHANGED', `资产 ${assetId} 的版本列表含有其他资产或项目的记录`)
+  }
+  const matches = rows.filter(row => (row.assetUrl ?? row.url ?? row.materialUrl) === url)
   if (matches.length > 1) throw new JubianError('CONTRACT_CHANGED', `资产 ${assetId} 有多个版本是同一张图`)
   return matches[0]
+}
+
+/** Claim one existing-asset version under the ledger writer lock before dispatch. */
+async function reservePublicationTarget(ledger: JubianLedger, scriptId: number, assetId: number, url: string, key: string): Promise<void> {
+  const target = bodyHash({ scriptId, assetId, url }).slice('sha256:'.length)
+  const path = join(ledger.root, 'asset-publication-targets', `${target}.v1`)
+  const marker = `${bodyHash({ key })}\n`
+  const existing = await readFile(path, 'utf8').catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+    throw new JubianError('CONTRACT_CHANGED', '无法读取发布记录，请保留原发布 key 并核对账本')
+  })
+  if (existing === marker) return
+  if (existing !== undefined) {
+    throw new JubianError('INVALID_ARGUMENT', `资产 ${assetId} 的这张图已有发布记录，请沿用原发布 key 核对`)
+  }
+  await writeFileAtomic(path, marker, { mode: 0o600, dirMode: 0o700 })
 }
 
 /**
@@ -145,8 +168,10 @@ Promise<Row | undefined> {
 export async function publishImageAsset(client: JubianClient, ledger: JubianLedger, request: AssetPublishRequest,
   options: AssetPublishOptions): Promise<AssetPublication> {
   const key = requireKey(request.key), { scriptId, url } = request, signal = options.signal
+  const cancellation = signal === undefined ? {} : { signal }
+  signal?.throwIfAborted()
   const waiting = (assetId: number | null, reason: string, row?: Row): AssetPublication => ({ state: 'hosting', scriptId, assetId,
-    materialId: row === undefined ? null : positive(row.id),
+    materialId: row === undefined ? null : positive(row.id ?? row.materialId),
     hsAssetId: row === undefined ? null : String(trustedSubjectId(row.hsAssetId) ?? '') || null, reason })
   let assetId: number
   if (request.parentAssetId === undefined) {
@@ -161,10 +186,18 @@ export async function publishImageAsset(client: JubianClient, ledger: JubianLedg
   } else {
     assetId = request.parentAssetId
     const parent = await parentOf(client, request, assetId, signal)
+    if (await ledger.find(key) === undefined && await versionOf(client, scriptId, assetId, url, signal) !== undefined
+      && await ledger.find(key) === undefined) {
+      throw new JubianError('INVALID_ARGUMENT', `资产 ${assetId} 已存在这张图的版本，请核对原发布 key`)
+    }
     await writeUnderLedger(client, ledger, key, 'asset_register', () => ({ scriptId, assetId, assetName: request.name,
       assetUrl: url, hsGroupId: wireText(parent.groupId) ?? null, hsAssetType: 'Image' }),
-    async body => await client.request({ method: 'POST', path: '/aigc/material', body: need(body) }),
-    undefined, { scriptId, verifyReplayBody: true })
+    async body => await client.request({ method: 'POST', path: '/aigc/material', body: need(body), ...cancellation }),
+    undefined, { scriptId, verifyReplayBody: true, beforeReserve: async () => {
+      signal?.throwIfAborted()
+      await reservePublicationTarget(ledger, scriptId, assetId, url, key)
+      signal?.throwIfAborted()
+    } })
   }
   const deadline = Date.now() + options.waitMs
   let version: Row
@@ -173,7 +206,7 @@ export async function publishImageAsset(client: JubianClient, ledger: JubianLedg
     const found = await versionOf(client, scriptId, assetId, url, signal)
     const hosting = found === undefined ? '' : hostingOf(found)
     if (found !== undefined && hosting === 'failed') {
-      return { state: 'refused', scriptId, assetId, materialId: positive(found.id), hsAssetId: null,
+      return { state: 'refused', scriptId, assetId, materialId: positive(found.id ?? found.materialId), hsAssetId: null,
         reason: '剧变素材库的审核没有通过这张图；换一张图再传' }
     }
     if (found !== undefined && hosting === 'active' && trustedSubjectId(found.hsAssetId) !== null) { version = found; break }
@@ -183,19 +216,26 @@ export async function publishImageAsset(client: JubianClient, ledger: JubianLedg
     }
     await delay(options.pollMs, undefined, signal === undefined ? {} : { signal })
   }
-  const materialId = positive(version.id)
+  const materialId = positive(version.id ?? version.materialId)
   if (materialId === null) throw new JubianError('CONTRACT_CHANGED', `资产 ${assetId} 的版本没有编号`)
-  if (Number(version.isUsed) !== 1) {
+  if (wireText(version.isUsed)?.trim() !== '1') {
     await writeUnderLedger(client, ledger, `${key}-confirm`, 'confirm_casting', () => undefined,
-      async () => await client.request({ method: 'GET', path: `/aigc/material/confirm/${materialId}` }), undefined, { scriptId })
+      async () => await client.request({ method: 'GET', path: `/aigc/material/confirm/${materialId}`, ...cancellation }), undefined, { scriptId })
   }
   const cast = (await productionRows(client, scriptId, 'material', options.inventory.pageSize, options.inventory.pageLimit, signal))
-    .filter(row => positive(row.assetId) === assetId && Number(row.isUsed) === 1)
+    .filter(row => positive(row.assetId) === assetId && wireText(row.isUsed)?.trim() === '1')
   const parent = await parentOf(client, request, assetId, signal)
   const [used, ...more] = cast
   const hsAssetId = trustedSubjectId(used?.hsAssetId)
-  if (used === undefined || more.length > 0 || hostingOf(used) !== 'active' || hsAssetId === null || used.assetUrl !== url || parent.url !== url) {
+  if (used === undefined || more.length > 0 || positive(used.id ?? used.materialId) !== materialId
+    || positive(used.scriptId) !== scriptId || hostingOf(used) !== 'active' || hsAssetId === null
+    || String(hsAssetId) !== String(trustedSubjectId(version.hsAssetId)) || used.assetUrl !== url
+    || (parent.url ?? parent.assetUrl) !== url) {
     return waiting(assetId, '确认出演后，剧变还没有把这张图记为这个资产在用的版本；稍后用同一个 key 再发一次', version)
+  }
+  try { resolveMaterialChannelIds(used, parent) } catch (error) {
+    if (!(error instanceof JubianError)) throw error
+    return waiting(assetId, '剧变尚未提供一致的素材渠道编号，分镜暂不能绑定；核对该版本后用同一个 key 再查', version)
   }
   return { state: 'matchable', scriptId, assetId, materialId, hsAssetId: String(hsAssetId) }
 }
@@ -232,7 +272,7 @@ export interface AssetPublishMethodOptions extends AssetPublishOptions {
 }
 
 const NEXT = 'matchable 的版本现在就能用 jubian_storyboard select_assets 绑进分镜卡并用于出视频；'
-  + 'hosting 表示剧变还在审核或还没把这一版记为在用，稍后用同一个 key 原样再发一次即可，不会重复写入；'
+  + 'hosting 表示审核、出演状态或分镜所需的渠道编号仍待核对，按原因处理并沿用原 key；'
   + 'refused 说明了原因，换图或换资产后用新 key 再发。'
 
 function requestOf(scriptId: number, item: AssetPublishItem): AssetPublishRequest {

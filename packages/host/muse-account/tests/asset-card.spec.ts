@@ -249,6 +249,38 @@ it('publishes the version in use of characters, scenes and props into 剧变, an
   expect(await f.call('muse_asset_card', { project: 'drama' })).toMatchObject({ items: [{ id: 'a1', jubian_asset_id: '41' }, {}, {}] })
 })
 
+it('publishes under the new category and keeps the old publication receipt', async () => {
+  const sync = fakeSync()
+  sync.publish.mockImplementation(async ({ kind, parentAssetId }) => {
+    const assetId = kind === 'character' ? 41 : 52
+    if (parentAssetId !== undefined && parentAssetId !== assetId) throw new Error('wrong category')
+    return { state: 'matchable', scriptId: 2708, assetId, materialId: 900, hsAssetId: 'hs-900' }
+  })
+  const f = await fixture('yes', sync)
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
+  const saved = await f.card()
+  const at = new Date().toISOString()
+  await writeFile(join(f.project, 'assets', 'asset-card.json'), JSON.stringify({ ...saved, items: saved.items.map(item => ({
+    ...item, picked: 1, versions: [
+      { n: 1, state: 'done', at, quote_fen: 60, file: 'assets/角色/陈山-v1.png' },
+      { n: 2, state: 'done', at, quote_fen: 60, file: 'assets/角色/陈山-v2.png' },
+    ],
+  })) }))
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
+  await f.call('muse_asset_card', { project: 'drama', items: [{ id: 'a1', category: 'scene', name: '山神庙', prompt: '山神庙' }] })
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.asset_id === '52')
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 2 } })).status).toBe(200)
+  await f.until(async () => (await f.card()).items[0]?.versions[1]?.jubian?.state === 'done')
+  expect((await f.card()).items[0]).toMatchObject({ picked: 2, category: 'scene', versions: [
+    { jubian_history: { character: { asset_id: '41', state: 'done' } } },
+    { jubian: { asset_id: '52', state: 'done' } },
+  ] })
+  const sceneCalls = sync.publish.mock.calls.filter(([request]) => request.kind === 'scene')
+  expect(sceneCalls[0]?.[0].parentAssetId).toBeUndefined()
+  expect(sceneCalls[0]?.[0].key).not.toBe(sync.publish.mock.calls[0]?.[0].key)
+  expect(sceneCalls[1]?.[0]).toMatchObject({ parentAssetId: 52 })
+})
+
 it('keeps the uploaded image after a failed publication and publishes it again under the same key when picked again', async () => {
   const sync = fakeSync()
   sync.publish.mockRejectedValueOnce(new Error('剧变暂时连不上'))
