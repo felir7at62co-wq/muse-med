@@ -16,7 +16,7 @@ import {createGatewayReader,cookieValue} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
 import {openRecords,exportedAt} from './records.mjs';
 import {layout,messagePage,recordsBody,escape} from './html.mjs';
-import {directory} from './views.mjs';
+import {directory,spanOf} from './views.mjs';
 import {filterOf,filterBar,FILTER_CSS} from './filters.mjs';
 import {answerApi} from './api.mjs';
 import {recordsCsv,jobsCsv} from './answers.mjs';
@@ -29,7 +29,8 @@ import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} fr
 import {recordsData,callsData,routeHealth,quotaStatus,ledgerUsageData,personProjects} from './pagedata.mjs';
 import {usageBody,personBody,USAGE_CSS} from './pages/usage.mjs';
 import {creditBody,CREDIT_CSS} from './pages/credit.mjs';
-import {creditData,fenOfYuan,walletId} from './credit-data.mjs';
+import {creditData,fenOfYuan,walletId,taken} from './credit-data.mjs';
+import {spentByAccount,spentQuery} from './spent.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
@@ -439,7 +440,20 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return {month,placement,people,shown,counts,filter,filters:{q,dept:filter.dept,group:filter.group,person:filter.person,role,state}};
  }
  const groupKey=person=>(person.department?.id??'')+'|'+(person.group?.id??'');
- function accountsBodyOf(ctx,params,{notice=null,picked=null}={}){
+ // The 账号 page prints the same wallet figures as 额度 and 用量: 剩 and 占着 from the wallet, 本月已花 from the one spent
+ // query (chat included), for the month both pages default to. A gateway that does not answer leaves them unknown, never 0.
+ async function accountMoney(ctx){
+  const read=path=>gateway.credit(ctx.viewer.session,path),span=spanOf('month',ctx.now),quiet=promise=>promise.catch(()=>null);
+  const [wallets,spent,total]=await Promise.all([
+   quiet(taken(read,'/api/muse/credit/wallets')),quiet(spentByAccount(read,span)),quiet(spentQuery(read,{who:'all',...span})),
+  ]);
+  const people=new Map((wallets?.items??[]).filter(item=>item.id.startsWith('p:')).map(item=>{
+   const money=spent?.get(item.id.slice(2));
+   return [item.id.slice(2),{left:item.left_fen??null,held:item.held_fen??0,spent:money?.actual??null}];
+  }));
+  return {people,spent:total?.actual??null,unpriced:total?total.byKind.reduce((sum,kind)=>sum+(kind.unpriced?kind.calls:0),0):null};
+ }
+ function accountsBodyOf(ctx,params,{notice=null,picked=null,figures=null}={}){
   const view=accountsView(ctx,params),{people,month}=view;
   const {q,role,state:shownState}=view.filters,others=Object.fromEntries(Object.entries({q,role,state:shownState}).filter(([,value])=>value&&value!=='all'));
   const filterHtml=filterBar(view.filter,{action:base+'/admin',href:changes=>base+'/admin?'+new URLSearchParams({...others,...view.filter.query(changes)}),
@@ -447,15 +461,15 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    extras:`<input type="search" name="q" value="${escape(q)}" placeholder="搜索" aria-label="搜姓名、登录名或职位">`});
   // Bigger departments and groups first; the unplaced last.
   const bySize=list=>list.map(item=>item.groups?{...item,groups:bySize(item.groups)}:item).sort((a,b)=>(a.id===null)-(b.id===null)||b.total-a.total||a.name.localeCompare(b.name,'zh-CN'));
-  const spent=[...month.spend.values()],place=groupsOf(ctx);
+  const place=groupsOf(ctx);
   const batch=/^\d{1,9}$/.test(params.get('batch')??'')?peopleLog(state,{batch:Number(params.get('batch'))})[0]??null:null;
   const pick=picked??new Set((params.get('pick')??'').split(',').filter(Boolean).slice(0,200));
   return accountsBody({base,csrf:formToken(secret,ctx.viewer.session),tree:bySize(tree(view.shown,person=>person.account,view.placement,{zero:()=>0,add:sum=>sum+1})),filterHtml,...view.filters,counts:view.counts,
-   monthFen:spent.reduce((sum,item)=>sum+item.totalFen,0),unpriced:spent.reduce((sum,item)=>sum+item.unpriced,0),notice,picked:pick,done:batch,
+   ledger:figures,notice,picked:pick,done:batch,
    targets:[...place.groups].map(([id,name])=>({id,name})),people:people.filter(person=>!person.disabled).map(person=>({id:person.account,name:person.name})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN')),
    log:peopleLog(state,{limit:30}),nameOf:ctx.names.nameOf});
  }
- const accountsPage=(res,ctx,params,options)=>page(res,ctx,{active:'accounts',title:'账号',code:options?.code,body:accountsBodyOf(ctx,params,options)});
+ const accountsPage=async(res,ctx,params,options={})=>page(res,ctx,{active:'accounts',title:'账号',code:options.code,body:accountsBodyOf(ctx,params,{...options,figures:await accountMoney(ctx)})});
  // The selection bar's form: the people ticked one by one, plus everyone shown under a ticked group or department.
  async function accountsPost(req,res,ctx,path){
   if(!mayRegroup(ctx))throw status('administrator_required',403);
@@ -465,10 +479,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const picks=new Set(form.getAll('pick').slice(0,200));
   const notices={nobody:'先勾选要改的人。',invalid_group:'选一个组。',invalid_manager:'选一个上级。',owner_protected:'主人不进任何组，也不改。',unknown_person:'名单里没有这个人，可能刚同步掉了。',
    superseded:'这条之后又改过了，不能撤回。',one_lead:'一个缺组长的组只能选一个人接手。',undone:'这条已经撤回过了。',not_found:'没有这条记录。'};
-  const again=error=>{const notice=notices[error?.message];if(!notice||![400,403,404,409].includes(error?.status))throw error;accountsPage(res,ctx,filters,{notice,picked:picks,code:error.status});};
+  const again=async error=>{const notice=notices[error?.message];if(!notice||![400,403,404,409].includes(error?.status))throw error;await accountsPage(res,ctx,filters,{notice,picked:picks,code:error.status});};
   if(path==='/admin/people/undo'){
    let undone;
-   try{undone=undoPeopleChange(ctx,{batch:/^\d{1,9}$/.test(form.get('batch')??'')?Number(form.get('batch')):0});}catch(error){again(error);return;}
+   try{undone=undoPeopleChange(ctx,{batch:/^\d{1,9}$/.test(form.get('batch')??'')?Number(form.get('batch')):0});}catch(error){await again(error);return;}
    // The page says what came back, quota shares included.
    redirect(res,back({batch:undone.batch}));return;
   }
@@ -481,8 +495,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   try{
    if(input.value===null&&['group','manager'].includes(input.field))throw Object.assign(Error(input.field==='group'?'invalid_group':'invalid_manager'),{status:400});
    made=regroupPeople(ctx,{accounts:[...picks],...input});
-  }catch(error){again(error);return;}
-  if(!made.batch){accountsPage(res,ctx,filters,{notice:'都已经是这样了，没有改。',picked:picks});return;}
+  }catch(error){await again(error);return;}
+  if(!made.batch){await accountsPage(res,ctx,filters,{notice:'都已经是这样了，没有改。',picked:picks});return;}
   redirect(res,back({batch:made.batch}));
  }
 
@@ -1157,8 +1171,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
    if(path==='/admin'){
     if(!manages(ctx.scope))throw status('administrator_required',403);
-    if(params.has('part')){answerParts(res,ctx,url,()=>accountsBodyOf(ctx,params));return;}
-    page(res,ctx,{active:'accounts',title:'账号',body:accountsBodyOf(ctx,params)});return;
+    const figures=await accountMoney(ctx);
+    if(params.has('part')){answerParts(res,ctx,url,()=>accountsBodyOf(ctx,params,{figures}));return;}
+    page(res,ctx,{active:'accounts',title:'账号',body:accountsBodyOf(ctx,params,{figures})});return;
    }
    if(path==='/computers'&&sources.computers){page(res,ctx,{active:'computers',title:'我的电脑',body:computersBody({computers:await sources.computers.list(viewer.session)})});return;}
    if(path==='/connectors/calls'&&sources.connectors){

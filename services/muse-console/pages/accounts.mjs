@@ -1,6 +1,7 @@
 /**
  * 账号 (用户管理): everyone the viewer may see, arranged 部门 → 组 → 人 (owner 11-29), each person with their 角色,
- * 职位, 上级, this month's quota and spend. Filters by 部门, 组 and 角色, quick filters for the people still to place,
+ * 职位, 上级, the wallet's 剩 and 本月已花 (the same figures 额度 and 用量 print), a link from the name to their ledger
+ * row, and whether the account is 停用. Filters by 部门, 组 and 角色, quick filters for the people still to place,
  * and a search over name, sign-in name and 职位.
  *
  * The owner and full administrators tick people (one by one, or a whole group or department) and use the bar above the
@@ -26,6 +27,7 @@ export const ACCOUNTS_CSS=`.acc{grid-template-columns:16px minmax(170px,1.4fr) 7
 .pill.admin{background:color-mix(in srgb,var(--amber) 16%,transparent);color:var(--amber)}
 .pill.lead{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
 .off{color:var(--ink2)}
+.acc a.nl{color:inherit;text-decoration:none}.acc a.nl:hover .nm{text-decoration:underline}
 .dep{margin-top:4px;position:relative;min-width:0}.dep>.dh{display:flex;align-items:center;gap:10px;padding:12px 16px 10px;border-bottom:.5px solid var(--line);cursor:pointer;list-style:none}.dep>.dh b{font-size:15px;font-weight:600}
 .dep:not([open])>.dh{border-bottom:0}summary.dh::-webkit-details-marker,summary.gh::-webkit-details-marker{display:none}
 .car{flex:none;width:16px;height:16px;display:inline-grid;place-content:center;color:var(--ink2)}.car::before{content:'';width:6px;height:6px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:rotate(-45deg);transition:transform .2s}
@@ -63,18 +65,21 @@ const ROLE_TONES={owner:'owner',admin:'admin',lead:'lead',member:''};
 const money=fen=>fen===null||fen===undefined?'—':'¥'+number((fen/100).toFixed(2));
 const initials=name=>[...String(name??'')].slice(-2).join('');
 const hue=value=>{let sum=0;for(const char of String(value??''))sum=(sum*31+char.codePointAt(0))%360;return sum;};
-const HEAD='<div class="row acc th"><span></span><span>人</span><span>角色</span><span>职位</span><span>上级</span><span style="text-align:right">本月额度</span><span style="text-align:right">本月用量</span><span>状态</span></div>';
+const HEAD='<div class="row acc th"><span></span><span>人</span><span>角色</span><span>职位</span><span>上级</span><span style="text-align:right">剩</span><span style="text-align:right">本月已花</span><span>状态</span></div>';
 const count=n=>`<span class="n">${number(n)} 人</span>`;
 const hidden=(name,value)=>`<input type="hidden" name="${name}" value="${escape(value)}">`;
 /** The quick filters: people still to place first, then the disabled. */
 const STATES=[['nogroup','未分组'],['nodept','未分部门'],['unset','没分额度'],['disabled','停用']];
 const ARROW='<i class="ar2" aria-hidden="true">→</i>';
 
-function personRow(person,picked){
+function personRow(person,picked,ledger,base){
  const box=person.fixed?'<span></span>':`<input class="ck" type="checkbox" name="pick" value="${escape(person.account)}" aria-label="选 ${escape(person.name)}"${picked.has(person.account)?' checked':''}>`;
- return `<div class="row acc" data-key="p:${escape(person.account)}"${person.fixed?' data-fixed':''}>${box}<span class="who"><span class="av" style="background:hsl(${hue(person.account)} 45% 55%)">${escape(initials(person.name))}</span><span class="two" title="${escape(person.username||'')}"><b class="nm">${escape(person.name)}</b><span>${escape(person.place||'')}</span></span></span>
+ // 剩 and 本月已花 are the wallet figures the 额度 and 用量 pages print; an unreachable ledger shows —, never ¥0.00.
+ const wallet=ledger?.people.get(person.account)??null;
+ const href=base+'/quota?who='+encodeURIComponent(person.account);
+ return `<div class="row acc" data-key="p:${escape(person.account)}"${person.fixed?' data-fixed':''}>${box}<span class="who"><span class="av" style="background:hsl(${hue(person.account)} 45% 55%)">${escape(initials(person.name))}</span><span class="two" title="${escape(person.username||'')}"><a class="nl" href="${escape(href)}"><b class="nm">${escape(person.name)}</b></a><span>${escape(person.place||'')}</span></span></span>
 <span><span class="pill ${ROLE_TONES[person.role]??''}">${ROLE_LABELS[person.role]??ROLE_LABELS.member}</span></span><span class="${person.jobTitle?'':'off'}">${escape(person.jobTitle||'—')}</span><span class="${person.manager?'':'off'}">${escape(person.manager||'—')}</span>
-<span class="num ${person.quotaFen===null?'off':''}">${money(person.quotaFen)}</span><span class="num ${person.usedFen?'':'off'}">${money(person.usedFen)}</span><span>${person.disabled?'<span class="sd failed"><i></i>停用</span>':person.kind==='unset'?'<span class="note">没分额度</span>':'<span class="sd ok"><i></i>正常</span>'}</span></div>`;
+<span class="num ${wallet?.left===null||wallet?.left===undefined?'off':''}">${wallet?money(wallet.left):money(null)}</span><span class="num ${wallet?.spent?'':'off'}">${wallet?money(wallet.spent):money(null)}</span><span>${person.disabled?'<span class="sd failed"><i></i>停用</span>':person.kind==='unset'?'<span class="note">没分额度</span>':'<span class="sd ok"><i></i>正常</span>'}</span></div>`;
 }
 
 /** One change of a batch as the record shows it. */
@@ -96,10 +101,10 @@ function logEntry(entry,ctx){
 
 /**
  * The account list with its selection bar and change record.
- * @param {{base:string,csrf:string,tree:object[],departments:{id:string,name:string}[],groups:{id:string,name:string}[],q:string,dept:string,group:string,role:string,state:string,counts:object,monthFen:number,unpriced:number,notice:string|null,picked:Set<string>,done:object|null,targets:{id:string,name:string}[],people:{id:string,name:string}[],log:object[],nameOf:(id:string)=>string}} data `tree` from `placement.tree` over the shown people (`account`, `name`, `username`, `role`, `jobTitle`, `manager`, `quotaFen`, `usedFen`, `kind`, `disabled`, `fixed` for the owner, whom nobody changes); the departments and groups to filter by; filters and totals; the people ticked; the batch just made (`done`, from `peopleLog`); the groups people can move to, everyone who can be a 上级, and the record.
+ * @param {{base:string,csrf:string,tree:object[],departments:{id:string,name:string}[],groups:{id:string,name:string}[],q:string,dept:string,group:string,role:string,state:string,counts:object,ledger:{people:Map<string,{left:number|null,held:number,spent:number|null}>,spent:number|null,unpriced:number|null}|null,notice:string|null,picked:Set<string>,done:object|null,targets:{id:string,name:string}[],people:{id:string,name:string}[],log:object[],nameOf:(id:string)=>string}} data `tree` from `placement.tree` over the shown people (`account`, `name`, `username`, `role`, `jobTitle`, `manager`, `kind`, `disabled`, `fixed` for the owner, whom nobody changes); `ledger` holds the wallet's 剩 and 本月已花 per account and the company total (null when the ledger did not answer); the departments and groups to filter by; filters and totals; the people ticked; the batch just made (`done`, from `peopleLog`); the groups people can move to, everyone who can be a 上级, and the record.
  * @returns {string} Page body.
  */
-export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='',role,state,counts,monthFen,unpriced,notice,picked,done,targets,people,log,nameOf}){
+export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='',role,state,counts,ledger=null,notice,picked,done,targets,people,log,nameOf}){
  const expand=!!(q||dept||group||person||role&&role!=='all'||state&&state!=='all');
  const href=changes=>base+'/admin?'+new URLSearchParams(Object.entries({q,dept,group,person,role,state,...changes}).filter(([,value])=>value&&value!=='all').map(([key,value])=>[key,String(value)])).toString();
  const keep=Object.entries({q,dept,group,person,role,state}).filter(([,value])=>value&&value!=='all').map(([name,value])=>hidden(name,value)).join('');
@@ -111,8 +116,8 @@ export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='
  // or filter narrows the list; assets/accounts.js keeps what this browser opened or shut. A box in a summary ticks the
  // whole group or department without folding it.
  const caret='<i class="car" aria-hidden="true"></i>';
- const groupBlock=(department,g)=>g.id===null&&department.groups.length===1?`<div class="gb" data-key="g:${escape(g.id??'')}">${g.items.map(person=>personRow(person,picked)).join('')}</div>`
-  :`<details class="gb" data-key="g:${escape((department.id??'')+'|'+(g.id??''))}"${expand?' open':''}><summary class="gh">${caret}${open(g.items)?groupBox(department,g):''}<b>${escape(g.name)}</b>${leadName(g)&&!g.name.includes(leadName(g))?`<span class="note">组长 ${escape(leadName(g))}</span>`:''}${count(g.total)}</summary>${g.items.map(person=>personRow(person,picked)).join('')}</details>`;
+ const groupBlock=(department,g)=>g.id===null&&department.groups.length===1?`<div class="gb" data-key="g:${escape(g.id??'')}">${g.items.map(person=>personRow(person,picked,ledger,base)).join('')}</div>`
+  :`<details class="gb" data-key="g:${escape((department.id??'')+'|'+(g.id??''))}"${expand?' open':''}><summary class="gh">${caret}${open(g.items)?groupBox(department,g):''}<b>${escape(g.name)}</b>${leadName(g)&&!g.name.includes(leadName(g))?`<span class="note">组长 ${escape(leadName(g))}</span>`:''}${count(g.total)}</summary>${g.items.map(person=>personRow(person,picked,ledger,base)).join('')}</details>`;
  const sections=tree.map(department=>`<details class="card dep" data-key="d:${escape(department.id??'')}" open><summary class="dh">${caret}${open(department.groups.flatMap(g=>g.items))?`<input class="ck" type="checkbox" name="alld" value="${escape(department.id??'')}" aria-label="全选 ${escape(department.name)}">`:''}<b>${escape(department.name)}</b>${count(department.total)}</summary>
 <div class="tw">${HEAD}${department.groups.map(g=>groupBlock(department,g)).join('')}</div></details>`).join('');
  const choose=(name,placeholder,options)=>`<select name="${name}" aria-label="${placeholder}"><option value="" selected disabled>${placeholder}</option>${options.map(item=>`<option value="${escape(item.id)}">${escape(item.name)}</option>`).join('')}</select>`;
@@ -125,7 +130,7 @@ export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='
  const first=done?.rows[0],doneText=!first?'':first.field==='head'?`${first.after.subject??''}的组长改成「${first.after.label}」`:`${number(done.rows.length)} 人的${PEOPLE_FIELDS[first.field]}改成「${first.after.label}」`;
  const doneLine=done?`<div class="notice dn" role="status"><span>${escape([doneText,...(done.quota??[]).map(item=>quotaText(item,nameOf))].join('；'))}</span>${done.canUndo?undoForm({base,csrf,keep,entry:done}):''}</div>`:'';
  const record=`<div class="card" id="log" data-live-part="log" data-live="org" data-live-every="5"><div class="lgh"><b>记录</b></div>${log.length?log.map(entry=>logEntry(entry,{base,csrf,keep,nameOf})).join(''):'<div class="lg"><span class="note">还没有改动</span></div>'}</div>`;
- return `<style>${ACCOUNTS_CSS}</style><div class="head"><h1>账号</h1><span class="sp"></span><span class="note" data-live-part="month" data-live="generations" data-live-every="8">本月已用 ${escape(money(monthFen))}${unpriced?` · ${number(unpriced)} 次未定价`:''}</span><a class="btn ghost sm" href="#log">记录</a></div>
+ return `<style>${ACCOUNTS_CSS}</style><div class="head"><h1>账号</h1><span class="sp"></span><span class="note" data-live-part="month" data-live="quota,generations" data-live-every="8">本月已花 ${money(ledger?.spent??null)}${ledger?.unpriced?` · ${number(ledger.unpriced)} 次未定价`:''}</span><a class="btn ghost sm" href="#log">记录</a></div>
 ${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}${doneLine}
 <div class="stats s5" data-live-part="stats" data-live="org,quota" data-live-every="5"><div class="stat"><span class="sl">账号</span><span class="sv big">${number(counts.people)}</span></div><div class="stat"><span class="sl">部门</span><span class="sv">${number(counts.departments)}</span></div><div class="stat"><span class="sl">组长</span><span class="sv">${number(counts.leads)}</span></div><div class="stat"><span class="sl">停用</span><span class="sv${counts.disabled?' bad':''}">${number(counts.disabled)}</span></div><div class="stat"><span class="sl">没分额度</span><span class="sv${counts.unset?' warn':''}">${number(counts.unset)}</span></div></div>
 <div class="bar">${seg([['all','全部'],...ROLE_ORDER.map(id=>[id,ROLE_LABELS[id]])].map(([id,label])=>({label,on:role===id,href:href({role:id})})),'角色')}
