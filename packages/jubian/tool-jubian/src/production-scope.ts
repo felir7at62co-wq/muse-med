@@ -166,7 +166,7 @@ export class JubianProductionScope extends Service {
 
   private state(agent: Agent): Scope {
     const root = this.root(agent)
-    let state = this.projection.stateOf(root)
+    let state: Scope = this.projection.stateOf(root)
     const owner = this.ctx.agents.get(root.id)
     for (const message of [...owner?.inbox.nextStep ?? [], ...owner?.inbox.nextTurn ?? []]) {
       const pending = nextScope(state, message)
