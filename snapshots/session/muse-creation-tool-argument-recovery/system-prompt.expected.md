@@ -293,6 +293,15 @@ interface ToolArgsMap {
     /** 集号（正整数，如 3）；compile 必填，写入时补成两位，如 03。validate/preview 也接受：给了就同时判定所挂资产登记的 episodes 是否覆盖这一集。 */
     episode?: number;
   } & Record<string, JsonValue>;
+  /** 只读列出本集全部已编译分包的选源与审看片证据。先完成各包 automatable_evidence_missing 内可独立补齐的材料和待核画面。listening_pending 仅列出明确记录为 awaiting_human_listening 的说话人或音画同步。返回的是声明清单，正式源片、人工试听和交付各自仍需实际复验。 */
+  drama_source_review_readiness: {
+    /** 项目根目录。仅读取项目内分包、选源和审核 JSON。 */
+    project: string;
+    /** 正整数集号。 */
+    episode: number;
+    /** 可选的当前选源清单（相对 project 或绝对路径）。省略时读取 editing/<集>-sources.json。 */
+    shots?: string;
+  } & Record<string, JsonValue>;
   /** 按用户决定禁用或解除禁用具体视频版本。ban 必须提供本地 video 和至少一个 labels 标签（如人物对调、字幕错误），reason 可选，不要求审图证据。内部按 SHA256 标识，同字节副本共享禁用，新生成不同字节不受影响。unban 不等于审核通过；list/inspect 可读标签和原因。只在 drama_render prepare/render 拦截，verify 报告风险不删文件；不拦截通用 ffmpeg。 */
   drama_video: {
     method: "ban" | "unban" | "list" | "inspect";
@@ -2903,6 +2912,7 @@ interface ToolOutputMap {
       warnings: number;
     };
   };
+  drama_source_review_readiness: JsonValue;
   drama_video: {
     method: string;
     project: string;
