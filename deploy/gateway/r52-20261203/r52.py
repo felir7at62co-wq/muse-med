@@ -3,10 +3,12 @@ the live r51 release (r52-build.sh). Since r51's a7e7e660b5: the ledger charges 
 charge a basis, books refunds as corrections and charges each model the chain moved past on its own; a person's 部门 is the nearest
 Feishu department ending in 「部」; video clips are signed and held per job and generation holds are reconciled on restart; the video
 project routes reach the account server; the company CLI route is gone; and COMMIT's Studio cloud files refuse LibTV API, CLI and
-subtitle submissions at the Studio proxy. COMMIT is main 249f54a61c, so r52 also carries the reviewed fixes merged after the first
-r52 build (2c03633dfb): a video submit accepts the console's expected_quote_fen and answers 409 quote_changed when the price moved,
-generation admission is recorded before the hold, zero-output refunds are capped inside the write, summaries carry micro-yuan and
-priced/unpriced counts, charge pages carry a tie-break key, a person's transfers can be read by request_id, and episode shots page.
+subtitle submissions at the Studio proxy. COMMIT is on main 8894dc448c, so r52b also carries the reviewed fixes merged after the
+first r52 build (2c03633dfb): a video submit accepts the console's expected_quote_fen and answers 409 quote_changed when the price
+moved, generation admission is recorded before the hold, zero-output refunds are capped inside the write, summaries carry micro-yuan
+and priced/unpriced counts, charge pages carry a tie-break key, a person's transfers can be read by request_id, and episode shots
+page. It also carries main's 对照考试名单 reader (exam-list.mjs, with grader_bots), which holds no drama while the unit sets no
+MUSE_EXAM_FILE; the live unit sets none, and the list's console and gateway switch together later.
 r52b adds the ledger fix after r52 (20261204-r52) was undone on 12-04: every ledger write waits up to 5 s for another connection's
 write lock, and only the gateway migrates or backfills; the registration-credit worker loads the live gateway's credit-store.mjs, and
 r52's version rescanned every charge under the write lock at each of the worker's opens, so the gateway's holds and settles failed.
@@ -53,7 +55,7 @@ marks above (and the two ASR limits, only when asked), reads the ledger only to 
 import http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
-COMMIT = 'f0e93a260d09ec7e347512d0d0b98a3fd9ddee4c'
+COMMIT = '768c46894d2a4e5c04cf6701cff1cd5f1613f408'
 UNIT = 'muse-minimal-accounts.service'
 R = '/opt/muse/platform/releases'; SUB = 'gateway/services/muse-accounts'
 LIVE = f'{R}/20261202-r51'; NEW = f'{R}/20261204-r52b'

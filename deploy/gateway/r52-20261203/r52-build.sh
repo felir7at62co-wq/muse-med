@@ -10,9 +10,10 @@
 # --name-status a7e7e660b5 COMMIT -- services/muse-accounts plus the three cloud files, as changed/added/removed lines relative to
 # gateway/). Writes only $NEW (through $NEW.partial) and files under $OPS; never touches the unit, its drop-ins, /etc, /var/lib or
 # another release. The earlier builds stay on the server unused: 20261203-r52 (2c03633dfb; main's console sends expected_quote_fen,
-# which it refuses) and 20261204-r52 (main 249f54a61c; undone 12-04 00:56 because its ledger open blocked the gateway's writes).
+# which it refuses), 20261204-r52 (main 249f54a61c; undone 12-04 00:56 because its ledger open blocked the gateway's writes) and
+# 20261204-r52b-f0e93a260d (the same ledger fix on 249f54a61c; moved aside on 12-04 so that r52b is rebuilt on main 8894dc448c).
 set -euo pipefail
-COMMIT=f0e93a260d09ec7e347512d0d0b98a3fd9ddee4c; C10=${COMMIT:0:10}
+COMMIT=768c46894d2a4e5c04cf6701cff1cd5f1613f408; C10=${COMMIT:0:10}
 R=/opt/muse/platform/releases; LIVE=$R/20261202-r51; NEW=$R/20261204-r52b; PARTIAL=$NEW.partial
 SUB=gateway/services/muse-accounts; CLOUD=gateway/integrations/localminidrama/cloud
 OPS=/opt/muse/platform/operations/gateway-r52b-20261204; IN=$OPS/incoming
