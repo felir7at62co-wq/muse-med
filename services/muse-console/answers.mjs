@@ -25,6 +25,7 @@ import {listReleases,apiFilter} from './releases.mjs';
 import {assetCardsOf} from './asset-cards.mjs';
 import {whoFor,releaseWho} from './who.mjs';
 import {heldFor} from './exams.mjs';
+import {exactMicros,MICROS_PER_YUAN} from './generations.mjs';
 
 const fail=(code,status)=>Object.assign(Error(code),{status});
 
@@ -54,6 +55,8 @@ export const JOBS_CSV_HEADER=['时间','人','部门','项目','集','种类','�
 const JOB_LABEL={queued:'排队',running:'进行中',done:'成功',failed:'失败',canceled:'取消',uncertain:'结果不明'};
 const JOB_KIND={image:'图片',video:'视频',upscale:'画质提升',erase:'字幕擦除'};
 const jobPrice=row=>row.cost_fen===null||row.cost_fen===undefined||row.cost_state==='unpriced'?'未定价':row.cost_state==='exact'?'实价':'估价';
+// Yuan as text: four decimals for an amount settled at 剧变's own charge, two for a whole-fen cost.
+const jobYuan=row=>{const micros=exactMicros(row);return micros===null?(row.cost_fen/100).toFixed(2):(micros/MICROS_PER_YUAN).toFixed(4);};
 
 /**
  * One exported generation job as a CSV line: who, which project, model, state and money; never the prompt.
@@ -62,7 +65,7 @@ const jobPrice=row=>row.cost_fen===null||row.cost_fen===undefined||row.cost_stat
  * @returns {string} The line.
  */
 export const jobsCsvLine=(ctx,row)=>[new Date(row.started_at).toISOString(),ctx.names.nameOf(row.account_id),ctx.names.departmentOf(row.account_id),row.project,row.episode,JOB_KIND[row.kind]??row.kind,row.model,row.provider,
- JOB_LABEL[row.status]??row.status,jobPrice(row)==='未定价'?'':(row.cost_fen/100).toFixed(2),jobPrice(row)].map(csvCell).join(',');
+ JOB_LABEL[row.status]??row.status,jobPrice(row)==='未定价'?'':jobYuan(row),jobPrice(row)].map(csvCell).join(',');
 
 /**
  * Generation jobs as the records page exports them (image or video tab).
@@ -103,10 +106,10 @@ export function holdReader(ctx){
 }
 
 function job(row,names){
- const priced=row.cost_fen!==null&&row.cost_fen!==undefined&&row.cost_state!=='unpriced';
+ const priced=row.cost_fen!==null&&row.cost_fen!==undefined&&row.cost_state!=='unpriced',micros=exactMicros(row);
  return {id:row.id,startedAt:row.started_at,account:row.account_id,name:names.nameOf(row.account_id),department:names.departmentOf(row.account_id),kind:row.kind,provider:row.provider,model:row.model,state:row.status,
   project:row.project??null,episode:row.episode??null,purpose:row.purpose??null,prompt:row.prompt_preview??'',fen:priced?Number(row.cost_fen):null,costState:priced?(row.cost_state==='exact'?'exact':'estimated'):'unpriced',
-  errorKind:row.error_kind??null,durationMs:row.finished_at?Number(row.finished_at)-Number(row.started_at):null};
+  ...micros===null?{}:{micros},errorKind:row.error_kind??null,durationMs:row.finished_at?Number(row.finished_at)-Number(row.started_at):null};
 }
 
 function record(row,names){

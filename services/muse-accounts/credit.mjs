@@ -66,16 +66,18 @@ export function parseMoneyTree(value){
 
 /**
  * Money rules.
- * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, openingBefore?, now?}`: `mode` and `tree` are
+ * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, openingBefore?, supplierUnmatchedMs?, onSupplierSettled?, now?}`: `mode` and `tree` are
  * getters (see `watchedJson`); `organization` has `getSnapshot()` (the gateway's Feishu sync); `accounts` has `get(id)`, `list()` and `ownerId`;
  * `notify({accounts, text})` delivers a reminder; `link(account)` is the page a reminder points to; `openingBefore` (ms) gives an account created
  * before it the opening grant on its first paid call if the batch (`opening`) has not reached it yet. `supplierUnmatchedMs`, when set, makes
  * every chat and image charge that names 剧变's request id wait for 剧变's own charge (`supplierCharges`): it stays `estimated` (pending
  * reconciliation) until 剧变's amount settles it, and one that 剧变's call log has not named within `supplierUnmatchedMs` is reported, not settled.
+ * `onSupplierSettled({key, micros})` runs synchronously after the ledger write each time a charge's amount becomes 剧变's: when 剧变's amount
+ * settles it and when a reconciliation by 剧变 corrects it (`micros` is then the corrected total). A throw is logged once and never undoes the write.
  * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrSettle`, `searchCharge`), 剧变's own charges
  * (`supplierResume`, `supplierCharges`, `supplierSweep`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
  */
-export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,now=Date.now}){
+export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,onSupplierSettled=()=>{},now=Date.now}){
  const mode=()=>CREDIT_MODES.includes(modeOf())?modeOf():'off';
  const tree=()=>{const value=treeOf();return value&&now()-value.generatedAt<=3600000?value:undefined;};
  const account=id=>accounts.get(id);
@@ -253,9 +255,15 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
  // charge `estimated` with its request id, so `supplierResume` rebuilds `awaiting` after a restart.
  const awaiting=new Map(),early=new Map(),settled=new Map(),SUPPLIER_LIMIT=50000;
  const bounded=(map,id,value)=>{map.delete(id);map.set(id,value);while(map.size>SUPPLIER_LIMIT)map.delete(map.keys().next().value);};
+ let settledHookFailed=false;
+ function supplierBooked(key,micros){
+  try{onSupplierSettled({key,micros});}
+  catch(error){void error;if(!settledHookFailed){settledHookFailed=true;console.error("[muse-credit] a call record did not take 剧变's amount; the ledger keeps it");}}
+ }
  function supplierSettle(key,micros,requestId){
   const result=store.settle({key,micros,state:'exact',labels:{basis:'supplier'}});
   if(result)bounded(settled,requestId,{key,micros,corrections:0});
+  if(result?.micros===micros)supplierBooked(key,micros);
  }
  function awaitSupplier(key,requestId,model,basis,micros,at=now()){
   if(supplierUnmatchedMs===null||typeof requestId!=='string'||!requestId)return;
@@ -340,7 +348,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   /**
    * Charge chat and image calls what 剧变 charged (`parseSupplierLog` entries): a waiting charge is settled `exact` at 剧变's amount with
    * basis `supplier`; an entry for a call not settled yet waits for it; a changed entry for a charge already settled this way
-   * (剧变 reconciling with its own supplier) is booked as a correction of the difference.
+   * (剧变 reconciling with its own supplier) is booked as a correction of the difference. Each settlement and correction then calls `onSupplierSettled`.
    * @param {{requestId:string,micros:number}[]} entries 剧变's charges in micro-yuan.
    * @returns {number} Charges settled or corrected.
    */
@@ -353,8 +361,9 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
     if(done){
      if(done.micros!==micros){
       const corrections=done.corrections+1;
-      store.correct({correctionId:'supplier-'+corrections,chargeKey:done.key,micros:micros-done.micros,reason:'剧变 reconciled'});
+      const moved=store.correct({correctionId:'supplier-'+corrections,chargeKey:done.key,micros:micros-done.micros,reason:'剧变 reconciled'});
       bounded(settled,requestId,{key:done.key,micros,corrections});changed++;
+      if(moved)supplierBooked(done.key,micros);
      }
      continue;
     }

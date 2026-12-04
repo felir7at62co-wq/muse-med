@@ -59,8 +59,8 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  // Paid generation is what counts toward quota (owner 11-28): u3 made one ¥20 image today.
  generationsSchema(db);
  db.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,cost_fen,cost_state,outputs_json,started_at,finished_at,updated_at) VALUES('gq','u3','image','jubian','gpt-image-2.6','done',2000,'exact','[]',?,?,?)").run(now-500,now-400,now-400);
- const job=db.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_state,outputs_json,started_at,finished_at,updated_at) VALUES(?,?,?,'jubian',?,?,?,?,?,?,?,'exact',?,?,?,?)");
- for(const item of jobs)job.run(item.id,item.account,item.kind??'image',item.model??'gpt-image-2.6',item.status??'done',item.project??null,item.purpose??null,item.episode??null,item.prompt??'',item.fen??40,JSON.stringify(item.outputs??[]),now-item.ago,now-item.ago+1000,now-item.ago+1000);
+ const job=db.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_micros,cost_state,outputs_json,started_at,finished_at,updated_at) VALUES(?,?,?,'jubian',?,?,?,?,?,?,?,?,'exact',?,?,?,?)");
+ for(const item of jobs)job.run(item.id,item.account,item.kind??'image',item.model??'gpt-image-2.6',item.status??'done',item.project??null,item.purpose??null,item.episode??null,item.prompt??'',item.fen??40,item.micros??null,JSON.stringify(item.outputs??[]),now-item.ago,now-item.ago+1000,now-item.ago+1000);
  db.prepare("INSERT INTO meta(key,value) VALUES('generations.exported_at',?)").run(String(now));
  callsSchema(db);
  const call=db.prepare('INSERT INTO connector_calls(id,account_id,connector,endpoint,query_json,at,result,rows,bytes,ms,cached) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
@@ -164,7 +164,7 @@ test('公司图 opens first for everyone, draws the company, and shows money onl
 });
 
 test('生成记录 switches between 语言, 图片 and 视频, each seeing the same people as the language list',async()=>{
- const jobs=[{id:'i1',account:'u3',project:'<图>',episode:3,purpose:'shot',prompt:'<script>x</script> 近景',fen:40,ago:3000},
+ const jobs=[{id:'i1',account:'u3',project:'<图>',episode:3,purpose:'shot',prompt:'<script>x</script> 近景',fen:40,micros:395100,ago:3000},
   {id:'i2',account:'u4',project:'丁的剧',prompt:'丁的图',fen:50,ago:2500},
   {id:'v1',account:'u3',kind:'video',model:'seedance-2.0',project:'<图>',episode:3,prompt:'推镜',fen:600,ago:2000},
   {id:'v2',account:'u3',kind:'upscale',model:'real-esrgan',status:'failed',prompt:'提画质',fen:0,ago:1500},
@@ -179,6 +179,7 @@ test('生成记录 switches between 语言, 图片 and 视频, each seeing the s
   assert.match(images,/gpt-image-2\.6/);assert.match(images,/&lt;图&gt;/);assert.match(images,/第 3 集 · 镜头/);assert.match(images,/&lt;script&gt;x&lt;\/script&gt; 近景/);assert.doesNotMatch(images,/<script>x/);
   assert.doesNotMatch(images,/seedance|real-esrgan/,'videos are not in the image list');
   assert.match(images,/¥20\.00/,'the ¥20 image of the base fixture is listed');
+  assert.match(images,/¥0\.3951<\/span>/,'an image settled at 剧变\'s own charge shows that amount, as the ledger pages do');assert.match(images,/¥0\.50<\/span>/);
   const videos=await page('own','?kind=video&range=today');
   assert.match(videos,/seedance-2\.0/);assert.match(videos,/画质提升/);assert.match(videos,/¥7\.00/);assert.doesNotMatch(videos,/gpt-image/);assert.match(videos,/class="pill p-bad"/);
   // A member sees only their own jobs.
@@ -204,6 +205,7 @@ test('生成记录 switches between 语言, 图片 and 视频, each seeing the s
   assert.match(csv,/^时间,人,部门,项目,集,种类,模型/);assert.equal(csv.trim().split('\n').length,4);assert.doesNotMatch(csv,/推镜/);assert.match(csv,/画质提升/);
   const own=await (await app.get('c','/console/records.csv?kind=image&range=today')).text();
   assert.equal(own.trim().split('\n').length,3,'header and the member\'s two images');
+  assert.match(own,/,0\.3951,实价/);assert.match(own,/,20\.00,实价/);
  }finally{await app.close();}
 });
 

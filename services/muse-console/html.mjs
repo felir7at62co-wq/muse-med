@@ -4,6 +4,7 @@
  * scripts: `assets/live.js` (live.mjs) updates the regions marked `data-live-part` in place, `assets/nav.js` opens the
  * phone menu, and a page with its own script adds it here. The page works the same without them.
  */
+import {exactMicros,MICROS_PER_YUAN} from './generations.mjs';
 
 /** Escape text for HTML element content and quoted attribute values. */
 export const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -303,7 +304,8 @@ export function recordsBody({base,totals,filters,filter=null,options,rows,next,p
  const who=row=>{const name=nameOf(row.account_id),place=placeOf(row.account_id);return `<span class="who"><span class="av" style="background:${tint(row.account_id)}" aria-hidden="true">${escape(initial(name))}</span>${nameAndDepartment(name,place.text,'',place.title)}${row.account_id&&disabledOf(row.account_id)?'<span class="tag">已停用</span>':''}</span>`;};
  let head,columns,lines;
  if(jobs){
-  // Money is paid generation only; 估 marks the gateway's quote not yet settled, — a job nobody priced.
+  // Money is paid generation only; 估 marks the gateway's quote not yet settled, — a job nobody priced. A job settled at 剧变's own
+  // charge shows that amount as the ledger pages do; the total adds whole-fen costs.
   const spend=`<span class="sw" style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:${tab.color}"></span>${escape(tab.label)} · 花费${totals.unpriced?' · '+number(totals.unpriced)+' 条未定价':totals.estimated?' · 含 '+number(totals.estimated)+' 条估价':''}`;
   head=`<div class="stat"><span class="sl">${spend}</span><span class="sv big">${totals.fen||!totals.unpriced?escape(yuanOf(totals.fen)):'—'}</span></div>
 <a class="stat" href="${escape(link({status:''}))}"><span class="sl">任务 · ${number(totals.people)} 人</span><span class="sv">${number(totals.jobs)}</span></a>
@@ -311,13 +313,13 @@ export function recordsBody({base,totals,filters,filter=null,options,rows,next,p
 <a class="stat" href="${escape(link({status:'active'}))}"><span class="sl">进行中</span><span class="sv">${number(totals.active)}</span></a>`;
   columns='<div class="row rec job th"><span>时间</span><span>人</span><span>项目</span><span>模型</span><span style="text-align:right">花费</span><span></span></div>';
   lines=rows.map(row=>{
-   const [state,label]=JOB_STATE[row.status]??['off',row.status],priced=row.cost_fen!==null&&row.cost_fen!==undefined&&row.cost_state!=='unpriced';
+   const [state,label]=JOB_STATE[row.status]??['off',row.status],priced=row.cost_fen!==null&&row.cost_fen!==undefined&&row.cost_state!=='unpriced',micros=exactMicros(row);
    const place=[row.episode?'第 '+number(row.episode)+' 集':'',PURPOSE[row.purpose]??''].filter(Boolean).join(' · ');
    return `<div class="row rec job" ${keyed(row,row.status==='queued'||row.status==='running')}><span class="two"><b class="tm" style="font-weight:400">${clock(row.started_at)}</b><span>${escape(day(row.started_at))}</span></span>
 ${who(row)}
 <span class="two"><b>${row.project?escape(row.project):'<span class="note" style="font-weight:400">没归项目</span>'}</b><span>${escape(place)||'&nbsp;'}</span></span>
 <span class="two"><span class="l1"><span class="tag">${escape(row.provider)}</span><b>${escape(row.model)}</b>${JOB_NOTE[row.kind]?chip('teal',JOB_NOTE[row.kind]):''}</span><span title="${escape(row.prompt_preview??'')}">${escape(row.prompt_preview||'—')}</span></span>
-<span class="num${priced?'':' off'}">${priced?escape(yuanOf(row.cost_fen))+(row.cost_state==='exact'?'':'<span class="est">估</span>'):'—'}</span>
+<span class="num${priced?'':' off'}">${priced?escape(micros===null?yuanOf(row.cost_fen):yuan(micros/MICROS_PER_YUAN))+(row.cost_state==='exact'?'':'<span class="est">估</span>'):'—'}</span>
 ${pill(state,label)}</div>`;
   });
  }else{

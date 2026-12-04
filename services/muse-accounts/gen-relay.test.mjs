@@ -522,6 +522,33 @@ test('a finished image job keeps 剧变 request id beside its token usage, so it
  assert.equal(units.upstream_request_id,'202611280740386271597238268d9d6vGCWsZsS');assert.equal(units.tokens_in,82);
 });
 
+test('剧变\'s own charge for an image reaches its job as exact micro-yuan with a whole-fen ceiling; other keys and unfinished jobs stay as they were',async t=>{
+ const upstream='202611280740386271597238268d9d6vGCWsZsS',relay={};
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true});
+ const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce',supplierUnmatchedMs:600000,onSupplierSettled:charge=>relay.current.supplierSettled(charge)});
+ credit.transfer({actor:'acct',requestId:'fund-supplier',from:'company',to:'p:acct',fen:10000,via:'console'});
+ const s=await setup(t,{credit,jubian:fakeJubian({images:success({requestId:upstream})})});relay.current=s.relay;
+ t.after(()=>ledger.close());
+ const first=await s.call('POST','/api/muse/gen/image',{body:{request_id:'supplier-1',prompt:PROMPT,carded:false}});
+ const estimate='剧变 gpt-image-2.6-sunburst，按 token：输入 82、输出 229（按价目倍率折算）';
+ assert.deepEqual((await s.settled(first.body.job_id)).cost,{fen:5,yuan:'0.05',state:'estimated',basis:estimate});
+ assert.equal(credit.supplierCharges([{requestId:upstream,micros:84100}]),1);
+ assert.equal(ledger.charge('gen:acct:supplier-1').micros,84100);
+ assert.deepEqual((await s.job(first.body.job_id)).cost,{fen:9,yuan:'0.09',state:'exact',basis:estimate+'；按剧变实际扣费 ¥0.0841 结算',micros:84100});
+ assert.equal(credit.supplierCharges([{requestId:upstream,micros:41000}]),1,'剧变 reconciles the call');
+ const listed=(await s.call('GET','/api/muse/gen/jobs')).body.items.find(item=>item.job_id===first.body.job_id);
+ assert.deepEqual(listed.cost,{fen:5,yuan:'0.05',state:'exact',basis:estimate+'；按剧变实际扣费 ¥0.0410 结算',micros:41000},'the list shows the corrected total, and the basis names it once');
+ const row=s.store.get(first.body.job_id);assert.deepEqual([row.cost_micros,row.cost_fen,row.cost_state],[41000,5,'exact']);
+ assert.equal(s.relay.supplierSettled({key:'chat:supplier-1',micros:1}),false);
+ assert.equal(s.relay.supplierSettled({key:'gen:acct:unknown',micros:1}),false);
+ s.store.insert({id:'gj_'+'9'.repeat(24),account_id:'acct',request_id:'still-running',params_hash:'h',kind:'image',provider:'jubian',model:'m',status:'running',cost_fen:20,cost_state:'estimated',
+  units_json:'{}',outputs_json:'[]',attempts_json:'[]',params_json:'{}',carded:0,created_at:1,started_at:1});
+ assert.equal(s.relay.supplierSettled({key:'gen:acct:still-running',micros:1}),false);
+ assert.equal(s.store.byRequest('acct','still-running').cost_micros,null);
+ await s.relay.close();
+ assert.equal(s.relay.supplierSettled({key:'gen:acct:supplier-1',micros:1}),false,'a closed relay records nothing');
+});
+
 test('a refused image attempt keeps 剧变 request id in its stored attempt and out of the job view',async t=>{
  const id='202611280740386271597238268d9d6vGCWsZsS';
  const s=await setup(t,{jubian:fakeJubian({images:async()=>{throw new JubianGenError('content_rejected',{status:400,requestId:id});}})});

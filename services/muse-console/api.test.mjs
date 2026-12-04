@@ -14,7 +14,7 @@ import {createTask,saveTask} from './tasks.mjs';
 import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
-import {exportGenerations,mediaByAccount} from './generations.mjs';
+import {exportGenerations,mediaByAccount,generationQuery,listGenerations,listJobs} from './generations.mjs';
 import {callsSchema} from './connectors.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
@@ -177,6 +177,26 @@ test('generation copy keeps the purpose and episode tags and refuses a table mis
   const broken=new DatabaseSync(join(dir,'b.sqlite'));broken.exec('CREATE TABLE generations(id TEXT,updated_at INTEGER)');
   assert.throws(()=>exportGenerations(broken,target,{retentionMs:1e12,now:2}),/generation_columns_missing/);
   source.close();broken.close();target.close();
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('generation copy carries the amount 剧变\'s own charge settled, also into an export made before that column, and the lists show it',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-gen-micros-'));
+ try{
+  const source=gatewayTable(join(dir,'g.sqlite')),target=openExport(join(dir,'e.sqlite'));
+  source.exec('ALTER TABLE generations ADD COLUMN cost_micros INTEGER');
+  target.exec(`CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,kind TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,
+   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,purpose TEXT,episode INTEGER,
+   started_at INTEGER NOT NULL,finished_at INTEGER,updated_at INTEGER NOT NULL)`);
+  const add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,started_at,updated_at,cost_fen,cost_micros,cost_state) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
+  add.run('a','u1','image','jubian','m','done',1000,1000,9,84100,'exact');add.run('b','u1','image','jubian','m','done',1100,1100,5,null,'estimated');
+  assert.equal(exportGenerations(source,target,{retentionMs:1e12,now:2000}).copied,2);
+  const query=generationQuery(new URLSearchParams({from:new Date(0).toISOString(),to:new Date(5000).toISOString()}),{viewer:'u1',canSee:()=>true,now:5000});
+  const items=listGenerations(target,query,{nameOf:id=>id}).items;
+  assert.deepEqual(items.map(item=>[item.id,item.cost]),[['b',{fen:5,state:'estimated',records:1}],['a',{fen:9,state:'exact',records:1,micros:84100}]]);
+  assert.deepEqual(listJobs(target,{from:0,to:5000,accountIds:null,family:'image'}).rows.map(row=>[row.id,row.cost_micros]),[['b',null],['a',84100]]);
+  assert.equal(mediaByAccount(target,{from:0,to:5000}).get('u1').imageFen,14,'spend sums keep whole fen');
+  source.close();target.close();
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 

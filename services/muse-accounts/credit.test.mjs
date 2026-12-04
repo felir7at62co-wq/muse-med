@@ -24,12 +24,12 @@ const organization={getSnapshot:()=>({updatedAt:'x',departments:[{id:'od-city',n
  accounts:{lead:{departmentIds:['od-team']},ann:{departmentIds:['od-team']},bob:{departmentIds:['od-ops']}}})};
 const moneyTree=at=>parseMoneyTree({version:1,generated_at:at,groups:{lead:['ann']},departments:{'od-sales':{heads:['lead']}}});
 
-function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)},supplierUnmatchedMs=null,db=new DatabaseSync(':memory:')}={}){
+function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)},supplierUnmatchedMs=null,onSupplierSettled,db=new DatabaseSync(':memory:')}={}){
  const store=createCreditStore(db,{migrate:true,now:()=>clock.t});
  const sent=[];
  const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
  const state={mode};
- const credit=createCredit({store,pricing,mode:()=>state.mode,tree:()=>moneyTree(clock.t),organization,accounts,notify:message=>{sent.push(message);},link:id=>'https://x/'+id,supplierUnmatchedMs,now:()=>clock.t});
+ const credit=createCredit({store,pricing,mode:()=>state.mode,tree:()=>moneyTree(clock.t),organization,accounts,notify:message=>{sent.push(message);},link:id=>'https://x/'+id,supplierUnmatchedMs,onSupplierSettled,now:()=>clock.t});
  return {store,credit,sent,state,clock,accounts};
 }
 const give=(credit,to,yuan,id=to)=>credit.transfer({actor:'admin',requestId:'r-'+id,from:'company',to,fen:yuan*100,via:'console'});
@@ -105,7 +105,8 @@ test('a chat request is charged at the price of the model that answered, from me
 const gemRecord=(id,extra={})=>({requested_model:'m',answered_model:'gem',forwarded_model:'gem',usage:{prompt_tokens:2000,completion_tokens:500,prompt_cache_hit_tokens:1000},upstream_request_id:id,...extra});
 
 test('a chat charge settles again at 剧变\'s own amount when its call-log entry arrives, before or after the answer',()=>{
- const {store,credit}=setup({supplierUnmatchedMs:600000});give(credit,'p:ann',500);
+ const booked=[];
+ const {store,credit}=setup({supplierUnmatchedMs:600000,onSupplierSettled:charge=>booked.push(charge)});give(credit,'p:ann',500);
  credit.chatBegin({account:'ann',requestId:'c1',model:'gem',bytes:3000,maxTokens:1000});
  credit.chatFinish({requestId:'c1',bytes:3000,record:gemRecord('jubian0001',{model_fallbacks:[{model:'m',forwarded_model:'m',code:'empty_answer',upstream_status:200,usage:{prompt_tokens:1000,completion_tokens:0},upstream_request_id:'jubian0003'}]})});
  assert.equal(store.charge('chat:c1').micros,400000);assert.equal(store.charge('chat:c1:f0').micros,1000);
@@ -120,10 +121,12 @@ test('a chat charge settles again at 剧变\'s own amount when its call-log entr
  credit.chatFinish({requestId:'c2',bytes:3000,record:gemRecord('jubian0002')});
  assert.equal(store.charge('chat:c2').micros,900);assert.equal(store.charge('chat:c2').basis,'supplier');
  assert.equal(store.wallet('p:ann').spent,26970);
+ assert.deepEqual(booked,[{key:'chat:c1',micros:26000},{key:'chat:c1:f0',micros:70},{key:'chat:c2',micros:900}],'every settlement at 剧变\'s amount is announced once the ledger holds it');
 });
 
 test('剧变 reconciling a call it already charged books each change of its amount as a correction',()=>{
- const {store,credit}=setup({supplierUnmatchedMs:600000});give(credit,'p:ann',500);
+ const booked=[];
+ const {store,credit}=setup({supplierUnmatchedMs:600000,onSupplierSettled:({micros})=>booked.push(micros)});give(credit,'p:ann',500);
  credit.chatBegin({account:'ann',requestId:'c1',model:'gem',bytes:3000,maxTokens:1000});
  credit.chatFinish({requestId:'c1',bytes:3000,record:gemRecord('jubian0001')});
  credit.supplierCharges([{requestId:'jubian0001',micros:26000}]);
@@ -133,6 +136,17 @@ test('剧变 reconciling a call it already charged books each change of its amou
  assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:26000}]),1);
  assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:20000}]),1);
  assert.equal(store.wallet('p:ann').spent,20000);
+ assert.deepEqual(booked,[26000,20000,26000,20000],'each correction announces the corrected total; an unchanged entry announces nothing');
+});
+
+test('a call record that cannot take 剧变\'s amount leaves the ledger settled and corrected, and is logged once',t=>{
+ const logs=[],original=console.error;console.error=(...args)=>logs.push(args.join(' '));t.after(()=>{console.error=original;});
+ const {store,credit}=setup({supplierUnmatchedMs:600000,onSupplierSettled:()=>{throw Error('record closed');}});give(credit,'p:ann',500);
+ for(const id of ['1','2']){credit.chatBegin({account:'ann',requestId:'c'+id,model:'gem',bytes:3000,maxTokens:1000});credit.chatFinish({requestId:'c'+id,bytes:3000,record:gemRecord('jubian000'+id)});}
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:26000},{requestId:'jubian0002',micros:900}]),2);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:20000}]),1);
+ assert.equal(store.charge('chat:c1').state,'exact');assert.equal(store.charge('chat:c2').state,'exact');assert.equal(store.wallet('p:ann').spent,20900);
+ assert.deepEqual(logs.filter(line=>line.startsWith('[muse-credit]')),["[muse-credit] a call record did not take 剧变's amount; the ledger keeps it"]);
 });
 
 test('a chat charge 剧变 never lists stays estimated after the wait, reported with its amount in one journal line',t=>{
@@ -187,7 +201,8 @@ test('after a restart, charges the ledger still holds estimated with 剧变\'s r
 });
 
 test('an image made through 剧变 settles again at 剧变\'s amount; one without 剧变\'s request id does not wait',()=>{
- const {store,credit}=setup({supplierUnmatchedMs:600000});give(credit,'p:ann',500);
+ const booked=[];
+ const {store,credit}=setup({supplierUnmatchedMs:600000,onSupplierSettled:charge=>booked.push(charge)});give(credit,'p:ann',500);
  credit.genHold({account:'ann',requestId:'i1',kind:'image',model:'gemini-3.1-flash-image',quoteFen:20});
  credit.genSettle({account_id:'ann',request_id:'i1',model:'gemini-3.1-flash-image',units_json:'{}'},
   {status:'done',cost_fen:18,cost_state:'estimated',units_json:'{"images":1,"upstream_request_id":"jubianimg01"}'});
@@ -196,6 +211,7 @@ test('an image made through 剧变 settles again at 剧变\'s amount; one withou
  assert.equal(credit.supplierCharges([{requestId:'jubianimg01',micros:41000}]),1);
  charge=store.charge('gen:ann:i1');
  assert.equal(charge.state,'exact');assert.equal(charge.micros,41000);assert.equal(charge.basis,'supplier');assert.deepEqual(charge.units,{images:1,upstream_request_id:'jubianimg01'});
+ assert.deepEqual(booked,[{key:'gen:ann:i1',micros:41000}]);
  credit.genHold({account:'ann',requestId:'e1',kind:'erase',model:'mediakit-erase',quoteFen:31});
  credit.genSettle({account_id:'ann',request_id:'e1',model:'mediakit-erase',units_json:'{}'},{status:'done',cost_fen:31,cost_state:'exact',units_json:'{"seconds":10,"upstream_request_id":"no spaces!"}'});
  assert.equal(store.charge('gen:ann:e1').upstream_request_id,null);
@@ -208,6 +224,7 @@ test('an image made through 剧变 settles again at 剧变\'s amount; one withou
  assert.equal(credit.supplierCharges([{requestId:'jubianvid01',micros:2400000}]),0);
  charge=store.charge('gen:ann:v1');assert.equal(charge.state,'estimated');assert.equal(charge.micros,2330000);assert.equal(charge.basis,'list');
  assert.equal(credit.supplierResume(),0,'a restart does not wait for a video either');
+ assert.equal(booked.length,1,'a list-priced charge is never announced');
 });
 
 test('without the call log, 剧变 entries change nothing and nothing waits',()=>{

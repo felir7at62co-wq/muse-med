@@ -5,6 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {openGenStore,codePointPrefix,GEN_STATES,GEN_KINDS} from './gen-store.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
 import {creditLabels} from './credit-labels.mjs';
+import {MICROS_PER_YUAN} from './credit-store.mjs';
 import {createJubianGen,JubianGenError,outcomeUnknown,PORTRAIT_ID} from './jubian-gen.mjs';
 import {VideoProjectError} from './video-projects-store.mjs';
 
@@ -196,6 +197,10 @@ const notAvailable=(what,entry)=>new HttpError(400,'model_unavailable',`${what}�
 const canonical=value=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':plain(value)?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonical(value[key])).join(',')+'}':JSON.stringify(value);
 const sha256=text=>createHash('sha256').update(text).digest('hex');
 const yuan=fen=>fen===null||fen===undefined?null:(fen/100).toFixed(2);
+const MICROS_PER_FEN=MICROS_PER_YUAN/100;
+// A cost basis ends with the exact amount once 剧变's own charge settled the job; a later correction replaces that ending.
+const SUPPLIER_BASIS=/(?:^|；)按剧变实际扣费 ¥\d+\.\d{4} 结算$/u;
+const supplierBasis=(basis,micros)=>[(basis??'').replace(SUPPLIER_BASIS,''),`按剧变实际扣费 ¥${(micros/MICROS_PER_YUAN).toFixed(4)} 结算`].filter(Boolean).join('；');
 const money=fen=>'¥'+(fen/100).toFixed(2);
 const month=ms=>{const d=new Date(ms+8*3600000);return String(d.getUTCFullYear())+String(d.getUTCMonth()+1).padStart(2,'0');};
 const iso=ms=>Number.isSafeInteger(ms)?new Date(ms).toISOString():null;
@@ -239,7 +244,7 @@ function sniffImage(bytes){
 /** Create the relay over opened parts. Parts that are missing turn their routes into 503 `gen_not_configured`.
  * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, credit?, viewers?, videoProjects?, models?, thumbs?, now?, random?, limits?}`; `videoProjects`
  *  (video-projects-store.mjs) records the clip of a video job that names one; `credit` (credit.mjs) holds its quote, settles final costs and reconciles held charges on startup.
- * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `stopAdmission()`, `close()`, `status()`.
+ * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `supplierSettled({key, micros})`, `stopAdmission()`, `close()`, `status()`.
  */
 export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
  const limits={imageTotal:8,imagePerAccount:3,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:400,queuePerAccount:40,pollTracked:5000,
@@ -499,9 +504,10 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  }
 
  // ---- views ----
+ // A cost 剧变's own charge settled also carries its exact `micros`; `fen` and `yuan` (two decimals, as clients parse it) show the whole-fen ceiling.
  function costView(row){
-  const fen=row.cost_state==='unpriced'?null:row.cost_fen;
-  return {fen:fen??null,yuan:yuan(fen),state:row.cost_state,basis:row.cost_basis??''};
+  const fen=row.cost_state==='unpriced'?null:row.cost_fen,micros=row.cost_state==='exact'&&Number.isSafeInteger(fen)&&Number.isSafeInteger(row.cost_micros)?row.cost_micros:undefined;
+  return {fen:fen??null,yuan:yuan(fen),state:row.cost_state,basis:row.cost_basis??'',...micros===undefined?{}:{micros}};
  }
  function videoPrice(id){
   const parts=[];let perSecond=null;
@@ -1082,6 +1088,18 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(running.length>=limits.pollTracked)console.error('[muse-gen] more running provider tasks than the poll limit; the rest resume after a restart');
    timer=setInterval(tick,limits.tickMs);timer.unref?.();pump();
    return {...recovered,queued:queued.length,polling:running.length};
+  },
+  /**
+   * Record on a finished job the amount its `gen:<account>:<request_id>` ledger charge now holds from 剧变's own charge: `cost_micros` takes
+   * it, `cost_fen` its whole-fen ceiling and `cost_state` `exact`, and the basis ends with the amount in yuan to four decimals. Chat keys, unknown or unfinished jobs and a closed relay change nothing.
+   * @param {{key:string,micros:number}} charge Ledger charge key and its amount in micro-yuan, as `onSupplierSettled` (credit.mjs) passes them.
+   * @returns {boolean} Whether a job record changed.
+   */
+  supplierSettled({key,micros}){
+   const [kind,accountId,requestId]=key.split(':');
+   if(closed||kind!=='gen'||requestId===undefined)return false;
+   const row=store.byRequest(accountId,requestId);if(!row)return false;
+   return store.update(row.id,{cost_micros:micros,cost_fen:Math.ceil(micros/MICROS_PER_FEN),cost_state:'exact',cost_basis:supplierBasis(row.cost_basis,micros)},['done','failed','canceled']);
   },
   /** Refuse new submits and uploads (shutdown begins). @returns {void} */
   stopAdmission(){admitting=false;},

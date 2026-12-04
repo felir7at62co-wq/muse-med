@@ -669,6 +669,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  // Money ledger (owner 12-01): every paid call is held, charged and limited per person. An empty MUSE_CREDIT_DB turns it off;
  // the mode file (off|record|enforce) switches it without a restart, and a missing mode file means off.
  let credit,creditHttp,creditStore,supplierOptions=null;
+ // The generation relay opens later; until then, and when it is unavailable, 剧变's settled amounts reach only the ledger.
+ let genRelay;
  if(process.env.MUSE_CREDIT_DB!==''){
   const creditDir=join(dirname(accountFile),'credit');
   // The gateway is the ledger's only migrating opener; other processes that load this module open it without writing.
@@ -681,7 +683,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
    tree:watchedJson(process.env.MUSE_MONEY_TREE_FILE,parseMoneyTree),organization:feishuOrgSync,accounts:store,
    notify:feishuConfig?.appType==='custom'?createFeishuNotifier({config:feishuConfig,accounts:store}):async()=>{throw Error('no Feishu app');},
    link:id=>consoleOrigin+'/quota?who='+encodeURIComponent(id),openingBefore:Date.parse(process.env.MUSE_CREDIT_OPENING_BEFORE??''),
-   supplierUnmatchedMs:supplierOptions?.unmatchedMs??null});
+   supplierUnmatchedMs:supplierOptions?.unmatchedMs??null,onSupplierSettled:charge=>genRelay?.supplierSettled(charge)});
   creditHttp=createCreditHttp({credit,store:creditStore,accounts:store});
   // While charging, startup waits at most 3 s for 剧变's keyless price list, so the first calls are priced; off waits for nothing.
   if(credit.mode()!=='off')await Promise.race([creditPricing.ready(),new Promise(resolve=>setTimeout(resolve,3000).unref())]);
@@ -693,7 +695,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  let globalModels,modelRelay,modelSecret;
  if(modelConfig){const {Config,discoverModels}=await import('../node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js');globalModels=await openGlobalModels(process.env.MUSE_MODEL_CONFIG+'.native',{legacyConfig:modelConfig,schema:restrictModelSchema(Config.toJSON()),discover:discoverModels,textOnly:textOnlyModels});modelSecret=(await readFile(process.env.MUSE_MODEL_SECRET,'utf8')).trim();if(modelSecret.length<32)throw Error('Invalid model relay secret');}
  // 剧变's address and key for its logs: the route/model MUSE_CREDIT_SUPPLIER_LOG names. The readers start after the connector store
- // opens, because the owner's 剧变 access token lives there.
+ // opens, because the owner's 剧变 access token lives there, and so after the generation relay, whose image jobs 剧变's amounts settle.
  const supplierTarget=credit&&supplierOptions?globalModels?.resolve(supplierOptions.route,supplierOptions.model):undefined;
  if(credit&&supplierOptions&&(!supplierTarget||typeof supplierTarget.baseURL!=='string'||typeof supplierTarget.apiKey!=='string'||!supplierTarget.apiKey))throw Error('MUSE_CREDIT_SUPPLIER_LOG names no model route with an address and a key');
  const supplierOrigin=supplierTarget?new URL(supplierTarget.baseURL).origin:undefined;
@@ -714,7 +716,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   try{videoProjects=await openVideoProjectStore(process.env.MUSE_VIDEO_PROJECTS_DB||join(dirname(accountFile),'video-projects','video-projects.sqlite'));}
   catch(error){console.error('[muse-video-projects] store is unavailable ('+String(error?.message??'error').slice(0,200)+')');}
  }
- let genRelay;
  try{genRelay=await openGenRelay({env:process.env,accountFile,globalModels,stopList:quotaStop,credit,viewers:genViewers,videoProjects,tosModule:{createTosClient,loadTosConfig},mediaKitModule:{createMediaKit,loadMediaKitConfig}});}
  catch(error){console.error('[muse-gen] Generation relay is unavailable ('+String(error?.message??'error').slice(0,200)+'); check MUSE_GEN_DB and MUSE_GEN_MODELS_FILE');}
  if(videoProjects)videoProjectsHttp=createVideoProjectsHttp({store:videoProjects,viewers:genViewers,presign:genRelay?.presignOutput});

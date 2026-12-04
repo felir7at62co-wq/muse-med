@@ -1,4 +1,5 @@
-/** Generation records: one private SQLite file (`generations` jobs, `generation_inputs` uploads, `portraits` with their `portrait_grants`) the console copies read-only by `updated_at`. */
+/** Generation records: one private SQLite file (`generations` jobs, `generation_inputs` uploads, `portraits` with their `portrait_grants`) the console copies read-only by `updated_at`.
+ * A job's `cost_micros` is null until 剧变's own charge settles its ledger charge; it then holds that amount and `cost_fen` its whole-fen ceiling. */
 import {mkdir,lstat,open} from 'node:fs/promises';
 import {dirname,isAbsolute} from 'node:path';
 
@@ -8,9 +9,9 @@ export const GEN_STATES=Object.freeze(['queued','running','done','failed','cance
 /** Job kinds. */
 export const GEN_KINDS=Object.freeze(['image','video','upscale','erase']);
 const COLUMNS=['id','account_id','request_id','params_hash','kind','provider','model','status','progress','project','purpose','episode','prompt_preview','prompt_head','units_json',
- 'quote_fen','cost_fen','cost_state','cost_basis','carded','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','created_at','started_at','finished_at','updated_at'];
-const UPDATABLE=new Set(['model','provider','status','progress','units_json','cost_fen','cost_state','cost_basis','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','started_at','finished_at']);
-const LIST_COLUMNS='id,account_id,request_id,kind,provider,model,status,progress,project,purpose,episode,prompt_preview,prompt_head,units_json,cost_fen,cost_state,cost_basis,outputs_json,attempts_json,error_kind,error_text,created_at,started_at,finished_at';
+ 'quote_fen','cost_fen','cost_micros','cost_state','cost_basis','carded','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','created_at','started_at','finished_at','updated_at'];
+const UPDATABLE=new Set(['model','provider','status','progress','units_json','cost_fen','cost_micros','cost_state','cost_basis','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','started_at','finished_at']);
+const LIST_COLUMNS='id,account_id,request_id,kind,provider,model,status,progress,project,purpose,episode,prompt_preview,prompt_head,units_json,cost_fen,cost_micros,cost_state,cost_basis,outputs_json,attempts_json,error_kind,error_text,created_at,started_at,finished_at';
 
 /** First code points of a text, never cutting a surrogate pair.
  * @param {string} text Source text.
@@ -44,7 +45,7 @@ export async function openGenStore(file,{now=Date.now}={}){
    db.exec(`BEGIN IMMEDIATE;
     CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,request_id TEXT NOT NULL,params_hash TEXT NOT NULL,
      kind TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,progress REAL,project TEXT,purpose TEXT,episode INTEGER,
-     prompt_preview TEXT,prompt_head TEXT,units_json TEXT NOT NULL DEFAULT '{}',quote_fen INTEGER,cost_fen INTEGER,cost_state TEXT NOT NULL,cost_basis TEXT,
+     prompt_preview TEXT,prompt_head TEXT,units_json TEXT NOT NULL DEFAULT '{}',quote_fen INTEGER,cost_fen INTEGER,cost_micros INTEGER,cost_state TEXT NOT NULL,cost_basis TEXT,
      carded INTEGER NOT NULL DEFAULT 0,upstream_task_id TEXT,outputs_json TEXT NOT NULL DEFAULT '[]',attempts_json TEXT NOT NULL DEFAULT '[]',error_kind TEXT,error_text TEXT,params_json TEXT NOT NULL DEFAULT '{}',
      created_at INTEGER NOT NULL,started_at INTEGER,finished_at INTEGER,updated_at INTEGER NOT NULL);
     CREATE UNIQUE INDEX generations_request ON generations(account_id,request_id);
@@ -65,6 +66,13 @@ export async function openGenStore(file,{now=Date.now}={}){
    CREATE TABLE IF NOT EXISTS portrait_grants(char_id TEXT NOT NULL,account_id TEXT NOT NULL,project_id TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL,PRIMARY KEY(char_id,account_id,project_id));
    CREATE INDEX IF NOT EXISTS portrait_grants_account ON portrait_grants(account_id,created_at);
    CREATE INDEX IF NOT EXISTS portrait_grants_project ON portrait_grants(project_id,created_at);`);
+  // A nullable column added in place keeps `user_version`, so a gateway that knows only this version still opens the file;
+  // such a gateway names its columns in every insert, update and list and ignores extra fields of `SELECT *` rows.
+  const lacksMicros=()=>!db.prepare("SELECT 1 FROM pragma_table_info('generations') WHERE name='cost_micros'").get();
+  if(lacksMicros()){
+   db.exec('BEGIN IMMEDIATE;');
+   try{if(lacksMicros())db.exec('ALTER TABLE generations ADD COLUMN cost_micros INTEGER;');db.exec('COMMIT;');}catch(error){db.exec('ROLLBACK');throw error;}
+  }
   db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
  }catch(error){db.close();throw error;}
 
