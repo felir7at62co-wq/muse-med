@@ -75,6 +75,8 @@ On macOS, installation creates `/usr/local/bin/dsh` and requests administrator a
 
 Command registration is optional after installing Desktop. Use **Manage dsh Command… → Remove** before uninstalling Desktop to remove its CLI registration; the application uninstaller does not remove it. Finish CLI commands before updating or uninstalling Desktop. The CLI runtime version follows the installed Desktop release. See [bundled command runtime](#bundled-command-runtime) for Desktop plugin commands and runtime limitations.
 
+A packaged Muse also writes the [`muse` command](../../packages/host/muse-account/README.md) at each start: `bin/muse` in the product home (`~/.muse/bin/muse`; `muse.cmd` on Windows) runs the command with this installation's Electron in Node mode, sets `MUSE_VERSION` to the Muse release, and points `MUSE_SESSION_FILE` at the product home's saved sign-in unless it is already set, so it follows every update, move and product home after the next start. Desktop puts that folder first on the Host's PATH, so agent shells and terminal tabs find `muse` without registration; another terminal needs the folder on its own PATH. When the launcher cannot be written, Muse runs without the command. Edits to the launcher do not last.
+
 <a id="closing-the-window-and-quitting"></a>
 
 ## Closing the window and quitting

@@ -75,6 +75,8 @@ macOS 安装会创建 `/usr/local/bin/dsh`；目录权限需要时，系统会�
 
 命令注册是安装 Desktop 后的可选操作。卸载 Desktop 前，请通过**管理 dsh 命令… → 移除**删除其 CLI 注册；应用卸载程序不会移除该注册。更新或卸载 Desktop 前请结束 CLI 命令。CLI 运行时版本随已安装的 Desktop 版本变化。Desktop 插件命令与运行时限制见[内置命令运行时](#bundled-command-runtime)。
 
+打包后的 Muse 每次启动还会写 [`muse` 命令](../../packages/host/muse-account/README.zh.md)：产品主目录下的 `bin/muse`（`~/.muse/bin/muse`；Windows 上是 `muse.cmd`）用这次安装的 Electron 以 Node 模式运行命令，把 `MUSE_VERSION` 设为 Muse 的版本；`MUSE_SESSION_FILE` 没设时，把它指向产品主目录里保存的登录。所以每次更新、移动应用或换产品主目录后，下次启动就跟上。Desktop 把这个文件夹放在 Host 的 PATH 最前面，代理的 shell 和终端标签不用注册就能用 `muse`；别的终端要用，得自己把这个文件夹加进 PATH。写不了启动脚本时，Muse 照常运行，只是没有这个命令。改启动脚本的内容不会保留。
+
 <a id="closing-the-window-and-quitting"></a>
 
 ## 关闭窗口与退出

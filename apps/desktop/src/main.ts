@@ -65,6 +65,7 @@ import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './upd
 import { desktopUpdateErrorSummary, presentDesktopUpdate } from './update-presentation.ts'
 import { desktopErrorState } from './startup-error.ts'
 import { productHomeFor } from './product-home.ts'
+import { museCommandLauncher, withMuseCommandPath, writeMuseCommand } from './muse-command.ts'
 import { DesktopMandatoryUpdatePolicy, resolveDesktopPolicyConfig, type DesktopPolicyState } from './mandatory-update-policy.ts'
 import { desktopClientCommitHash, desktopClientMetadata, desktopClientVersion, desktopCoreVersion } from './client-metadata.ts'
 import { readDesktopLoginShellEnvironment, resolveDesktopLoginShellConfig } from './login-shell-environment.ts'
@@ -497,6 +498,24 @@ async function main(): Promise<void> {
     for (const failure of result.failures) console.warn(`desktop login shell: ${failure.shell} failed (${failure.reason})`)
     return result.environment
   })
+  /**
+   * Write this installation's `muse` launcher and put its folder first on PATH, so the Host's shells and terminal tabs
+   * find the command. Muse runs without it when the launcher cannot be written.
+   * @param environment - The Host's environment so far.
+   * @param museHome - The product home.
+   * @returns The environment with the launcher's folder on PATH, or unchanged.
+   */
+  const withMuseCommand = async (environment: NodeJS.ProcessEnv, museHome: string): Promise<NodeJS.ProcessEnv> => {
+    const launcher = museCommandLauncher({ productHome: museHome, executable: process.execPath, runtimeDir: resources.dsh,
+      version: desktopClientVersion(), platform: process.platform })
+    try {
+      await writeMuseCommand(launcher)
+    } catch (error) {
+      console.warn('desktop: the muse command could not be written; Muse shells run without it:', error)
+      return environment
+    }
+    return withMuseCommandPath(environment, launcher.directory, process.platform)
+  }
   let hostEnvironment: NodeJS.ProcessEnv = process.env
   const prepareHostEnvironment = async (): Promise<void> => {
     hostEnvironment = await loginShell
@@ -516,6 +535,9 @@ async function main(): Promise<void> {
       MUSE_HONGGUO_BYTEVC2_PATH: join(bytevc2Runtime, process.platform === 'win32' ? 'librempeg.exe' : 'librempeg'),
       ...(deviceName === undefined ? {} : { MUSE_DESKTOP_DEVICE_NAME: deviceName }),
     }
+    // A packaged start sets MUSE_HOME to the product home; its `muse` launcher puts the command on the Host's PATH.
+    const museHome = process.env.MUSE_HOME
+    if (app.isPackaged && museHome !== undefined) hostEnvironment = await withMuseCommand(hostEnvironment, museHome)
   }
   let quitting = false
   let startup: Promise<void> | undefined
