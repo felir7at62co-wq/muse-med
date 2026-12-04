@@ -30,7 +30,8 @@ import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { readMediaPostprocess } from './mediakit.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { assertPaidVideoIntent, confirmImplicitVideoTargets, paidVideoIntent, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
+import { assertPaidVideoIntent, captureEpisodeContext, confirmImplicitVideoTargets, paidVideoIntent,
+  preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 import { VoiceFallback } from './video-voice-fallback.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -671,6 +672,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   if (config.requireVideoIntent) ctx.inject(['sessionProjections'], async (scope) => {
     const handle = await scope.sessionProjections.register(paidVideoIntent)
     scope.fiber.assertActive()
+    scope.on('session/event', (session, event) => {
+      if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
+      const current = handle.stateOf(session)
+      if (current.messageId === event.data.id) captureEpisodeContext(ledger.root, session.id, current)
+    })
     scope.effect(() => {
       intentHandles.add(handle)
       return () => { intentHandles.delete(handle) }
@@ -1519,6 +1525,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const dispatch = async (beforeVideoSend?: (key: string) => Promise<void>) => {
           const result = await storyboardMethod(client, ledger, input, {
             naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir, warnings,
+            onVideoPrepared: preparedVideoRecorder(ctx, intent, agent, ledger.root, warnings),
             postprocess: mediaKit(), defaultErasureRouting: config.mediaKitPostprocess === true, readJubianCredential,
             projectInventoryLimits: projectShare,
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
