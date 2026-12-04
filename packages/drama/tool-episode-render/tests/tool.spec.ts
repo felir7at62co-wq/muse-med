@@ -161,6 +161,15 @@ it('checks an unattended render against timed source OCR without enabling OCR fo
   expect(JSON.stringify(oldCandidate.content)).toContain('缺少完整的单集续跑来源回执')
   expect(ocr).toHaveBeenCalledOnce()
   expect(await readFile(paths.output, 'utf8')).toBe('previous candidate')
+
+  const strictDelivery = { ...delivery, audio: { require_music_decision: true } }
+  await writeFile(join(project, 'project_config.json'), JSON.stringify({
+    jubian_script_id: 1, project_bible: { delivery: strictDelivery },
+  }))
+  await expect(tool.execute(args, { ...runContext(), agent: manual })).rejects.toThrow('整集原声 master')
+  await expect(executeToolFixture(ctx, { ...runContext(), agent: owner, name: 'drama_render', arguments: args }))
+    .resolves.toMatchObject({ isError: true, error: { info: { code: 'RENDER_BGM_EVIDENCE_REQUIRED' } } })
+  expect(ocr).toHaveBeenCalledOnce()
 }, 30_000)
 
 /** A project prepared far enough for `render` and `verify` to run. */

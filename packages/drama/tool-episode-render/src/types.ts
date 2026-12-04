@@ -679,6 +679,8 @@ export interface RenderSettings {
   readonly unattendedReview?: boolean
   /** Host verified the active production request and allows the otherwise strict candidate to wait for human listening. */
   readonly deferListening?: boolean
+  /** Host verified that strict music inputs are for the current unattended production request. */
+  readonly strictMusicPreflight?: boolean
 }
 
 /** One audio mix: the three gains and the two boundaries the graph cuts at. */

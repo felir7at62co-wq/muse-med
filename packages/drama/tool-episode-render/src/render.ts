@@ -67,6 +67,7 @@ import { measureSubtitleLayout, subtitleVisualChecks } from './subtitle-layout.t
 import { assertRenderResumeDirectory, assertRenderResumeInputs, findRenderResumeCandidate, readRenderResumeFile,
   renderMusicStem, renderResumeRequest, type RenderResumeRequest } from './render-resume.ts'
 import { preflightPreparedSourceSubtitles, type ScanSource } from './source-subtitles-preflight.ts'
+import { preflightRenderMusicDecision, renderMusicEvidenceError } from './render-music-preflight.ts'
 
 /** Microseconds in one second. */
 const MICROSECONDS_PER_SECOND = 1_000_000
@@ -220,6 +221,20 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   if (captured !== undefined && clips.length !== timeline.clips.length) {
     throw new Error('drama_render render 的 resume 只支持完整单集时间线。')
   }
+  const bodyEndSeconds = bodyEndSecondsOf(clips)
+  const strictMusic = policy.delivery.audio?.require_music_decision === true
+  const scopedMusic = strictMusic && settings.strictMusicPreflight === true
+  const loadProfile = () => input.mixProfile === undefined ? undefined
+    : loadAudioMixProfile(input.project, input.mixProfile, effectiveSettings)
+  const scopedProfile = scopedMusic ? await loadProfile() : undefined
+  const preflightMusic = scopedMusic ? await preflightRenderMusicDecision({
+    project: input.project, episode: input.episode, bodyEnd: bodyEndSeconds, timelinePath: input.timelinePath,
+    mode: scopedProfile?.mode === 'no_bgm' ? 'none' : 'music',
+    gain: scopedProfile?.mode === 'no_bgm' ? 0 : scopedProfile?.music_gain ?? effectiveSettings.bgmVolume,
+    ...(input.bgmPlan === undefined ? {} : { plan: input.bgmPlan }),
+    ...(input.bgm === undefined || scopedProfile?.mode === 'no_bgm' ? {} : { bed: input.bgm }),
+    ...(input.bgmGeneration === undefined ? {} : { generation: input.bgmGeneration }),
+  }) : undefined
   const selectedVideos = clips.map(clip => resolve(paths.videoDir, shotFileName(clip.shot)))
   const beforeEncode = unattendedPreflight === undefined ? undefined : await preflightPreparedSourceSubtitles(
     paths, document, clips, await readSubtitleCues(input.subtitleSrt), unattendedPreflight)
@@ -255,11 +270,9 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     throw new Error('Host 指定的源片审核未在严格交付策略下核验。')
   }
   await assertVideosAllowed(input.project, [...selectedVideos, ...(endingAssets === undefined ? [] : [endingAssets.effect])])
-  const bodyEndSeconds = bodyEndSecondsOf(clips)
   const totalSeconds = bodyEndSeconds + policy.endingSeconds
   const expectedDurationSeconds = Number(totalSeconds.toFixed(6))
-  const profile = input.mixProfile === undefined ? undefined
-    : await loadAudioMixProfile(input.project, input.mixProfile, effectiveSettings)
+  const profile = scopedMusic ? scopedProfile : await loadProfile()
   const bgm = profile?.mode === 'no_bgm' ? undefined : input.bgm
   if (bgm === undefined && profile?.mode !== 'no_bgm') {
     throw new Error('drama_render render 需要 bgm；无新增配乐请显式使用 no_bgm 音频配置。')
@@ -303,14 +316,13 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const expectedPictureClock = sourcesSupportClock ? plannedClock : undefined
 
   let resumeRequest: RenderResumeRequest | undefined
-  const strictMusic = policy.delivery.audio?.require_music_decision === true
-  const music = !strictMusic ? undefined : {
+  const music = preflightMusic?.binding ?? (!strictMusic ? undefined : {
     mode: bgm === undefined ? 'none' as const : 'music' as const,
     gain: bgm === undefined ? 0 : profile?.music_gain ?? effectiveSettings.bgmVolume,
     ...(input.bgmPlan === undefined ? {} : { plan_path: input.bgmPlan }),
     ...(bgm === undefined ? {} : { bed_path: bgm,
       ...(input.bgmGeneration === undefined ? {} : { generation_path: input.bgmGeneration }) }),
-  }
+  })
   const emitsStem = profile !== undefined && bgm !== undefined
   const mix = { bodyEndSeconds, totalSeconds, endingSeconds: policy.endingSeconds,
     masterVolume: effectiveSettings.masterVolume, bgmVolume: effectiveSettings.bgmVolume,
@@ -321,14 +333,18 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const plannedAudioEndSample = Math.round(plannedFrames * DELIVERY_AUDIO_SAMPLE_RATE / fps)
   let output = input.output
   if (captured !== undefined) {
+    const musicPlanPath = music?.plan_path ?? (bgm === undefined ? undefined : input.bgmPlan)
     const more = [paths.masterAudio, ...selectedVideos, ...(strictSpeech || sourceQa !== undefined ? [paths.sources] : []),
       ...(localDialoguePatch ? [subtitleClockPath(input.subtitleSrt)] : []),
       ...(sourceQa?.files.map(file => input.sourceQaStage?.stagedPath(file.path) ?? file.path) ?? []),
       ...(bgm === undefined ? [] : [bgm]),
-      ...((strictMusic || bgm !== undefined) && input.bgmPlan !== undefined ? [input.bgmPlan] : []),
+      ...(musicPlanPath === undefined ? [] : [musicPlanPath]),
       ...(music?.generation_path === undefined ? [] : [music.generation_path]),
       ...(endingAssets === undefined ? [] : [endingAssets.audio, endingAssets.effect])]
     const files = [...captured, ...await Promise.all(more.map(file => readRenderResumeFile(file)))]
+    if (preflightMusic?.files.some(file => files.find(saved => saved.path === file.path)?.sha256 !== file.sha256)) {
+      throw renderMusicEvidenceError('配乐计划或合成输入在预检后发生变化')
+    }
     if (files.some(file => beforeEncode?.hashes.has(file.path) && beforeEncode.hashes.get(file.path) !== file.sha256)) {
       throw new Error('源片 OCR 完成后选源发生变化，请重新 prepare。')
     }
@@ -338,7 +354,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     })) {
       throw new Error('源片复验后文件发生变化，请重新执行OCR与审看核验。')
     }
-    const { channel: _channel, ...effective } = effectiveSettings
+    const { channel: _channel, strictMusicPreflight: _strictMusicPreflight, ...effective } = effectiveSettings
     resumeRequest = renderResumeRequest(files, [input.project, input.episode, input.lastShot, effective, policy.delivery,
       policy.endingSeconds, policy.addWatermark, endingEffectFit,
       audioMixFilter({ ...mix, deliverySampleClock: { bodyEndSample, endSample: plannedAudioEndSample } }),

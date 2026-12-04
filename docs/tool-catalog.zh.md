@@ -7467,7 +7467,7 @@ Source: [`packages/drama/tool-bgm-compose/src/index.ts`](../packages/drama/tool-
     },
     "bgm_generation": {
       "type": "string",
-      "description": "audio_preview 可选，严格配乐 render 采用配乐时必填：drama_bgm 返回的 generation.json，SHA-256 须匹配本次 BGM。试听报告另外显示逐曲源响度和实际增益。"
+      "description": "audio_preview 可选。严格配乐 render 使用 drama_bgm 的 generation.json，SHA-256 须匹配本次 BGM。明确无人值守时可核对所选 WAV 的同名收据。试听报告另外显示逐曲源响度和实际增益。"
     },
     "audio": {
       "type": "string",
