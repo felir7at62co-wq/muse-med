@@ -307,6 +307,24 @@ export interface MuseVideoBatchShot {
   readonly earlier_fen?: number | undefined
   /** Set on every uncertain shot: the gateway may have accepted and charged it although its result is not known. */
   readonly possibly_charged?: true | undefined
+  /** Progress the supplier last reported while the shot runs, 0 to 1; present only when it reported one. */
+  readonly progress?: number | undefined
+  /** Times of the shot's latest request, present once it was sent. */
+  readonly timing?: MuseVideoShotTiming | undefined
+}
+
+/**
+ * Times of a shot's latest request, ISO 8601. From `sent_at` to `accepted_at` this Host waits for the gateway's receipt; from
+ * `job_started_at` to `job_finished_at` the gateway and its supplier make the clip, as the gateway reported; from
+ * `job_finished_at` to `ended_at` this Host has not yet read the end, at most one poll interval. A shot sent before these times
+ * were kept has only the ones recorded since.
+ */
+export interface MuseVideoShotTiming {
+  readonly sent_at?: string | undefined
+  readonly accepted_at?: string | undefined
+  readonly job_started_at?: string | undefined
+  readonly job_finished_at?: string | undefined
+  readonly ended_at?: string | undefined
 }
 
 /** A batch's estimate and the spending line it stops at. */
@@ -336,6 +354,8 @@ export interface MuseVideoBatchView {
   readonly spent: { readonly fen: number; readonly yuan: string; readonly state: 'final' | 'running' | 'partly-unpriced' }
   readonly stop?: MuseVideoBatchStop | undefined
   readonly started_at: string
+  /** When the latest start or resume ran the batch; `started_at` for a batch written before this was kept. */
+  readonly run_started_at: string
   readonly finished_at: string | null
   /** Present only when one episode was asked for. */
   readonly shots?: readonly MuseVideoBatchShot[] | undefined

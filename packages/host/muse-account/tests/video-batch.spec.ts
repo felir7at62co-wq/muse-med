@@ -111,9 +111,13 @@ it('submits in plan order within the concurrency, follows every job to its end, 
   expect(view).toMatchObject({ state: 'done', totals: { done: 5, running: 0, queued: 0 }, spent: { fen: 2300, yuan: '23.00', state: 'final' },
     estimate: { fen: 2300, stop_at_fen: 2760, guard: 'on' } })
   expect(view.stop).toBeUndefined()
+  const time = expect.any(String) as string
+  const ended = { sent_at: time, accepted_at: time, ended_at: time }
   expect(batches.view(start.batch_id, '2').shots).toEqual([
-    { shot: '1', seq: 4, state: 'done', job_id: `job-${start.batch_id}-4`, seconds: 4, outputs: [{ ref: `out-${start.batch_id}-4`, sec: 4 }], cost_fen: 400 },
-    { shot: '2', seq: 5, state: 'done', job_id: `job-${start.batch_id}-5`, seconds: 4, outputs: [{ ref: `out-${start.batch_id}-5`, sec: 4 }], cost_fen: 400 }])
+    { shot: '1', seq: 4, state: 'done', job_id: `job-${start.batch_id}-4`, seconds: 4, outputs: [{ ref: `out-${start.batch_id}-4`, sec: 4 }], cost_fen: 400,
+      timing: ended },
+    { shot: '2', seq: 5, state: 'done', job_id: `job-${start.batch_id}-5`, seconds: 4, outputs: [{ ref: `out-${start.batch_id}-5`, sec: 4 }], cost_fen: 400,
+      timing: ended }])
   await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
   expect(notify.mock.calls[0]![0]).toBe('session-1')
   expect(notify.mock.calls[0]![1].split('\n')).toEqual([`视频批次 ${start.batch_id}（雨夜）出完了：5 镜全部完成。`, '已花 ¥23.00（报价 ¥23.00）。',
@@ -126,6 +130,24 @@ it('submits in plan order within the concurrency, follows every job to its end, 
   const again = await make()
   expect(again.view(start.batch_id).state).toBe('done')
   expect(notify).toHaveBeenCalledTimes(1)
+})
+
+it('keeps when each shot was sent, accepted and ended, the gateway\'s own times, and the supplier\'s progress while it runs', async () => {
+  let release = false
+  const { client } = gateway(() => release
+    ? { state: 'done', started_at: '2026-12-04T01:36:47.000Z', finished_at: '2026-12-04T01:39:20.000Z' } : { progress: 0.4 })
+  const { batches } = await setup(client)
+  const start = await started(batches, [episode('1', [5])])
+  await vi.waitFor(() => { expect(batches.view(start.batch_id, '1').shots?.[0]?.progress).toBe(0.4) })
+  expect(Object.keys(batches.view(start.batch_id, '1').shots?.[0]?.timing ?? {}).sort()).toEqual(['accepted_at', 'sent_at'])
+  release = true
+  const view = await settled(batches, start.batch_id)
+  expect(view.run_started_at).toBe(view.started_at)
+  const shot = batches.view(start.batch_id, '1').shots?.[0]
+  expect(shot).not.toHaveProperty('progress')
+  expect(shot?.timing).toMatchObject({ job_started_at: '2026-12-04T01:36:47.000Z', job_finished_at: '2026-12-04T01:39:20.000Z' })
+  const { sent_at: sent = '', accepted_at: accepted = '', ended_at: ended = '' } = shot?.timing ?? {}
+  expect([view.run_started_at <= sent, sent <= accepted, accepted <= ended, ended !== '']).toEqual([true, true, true, true])
 })
 
 it('names the jobs of shots whose request asked for no sound', async () => {
@@ -275,6 +297,9 @@ it('resumes with new keys for failed shots only and prices what is left with the
   expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2', '-2-r1', '-3', '-4'])
   expect(client.submit.mock.calls.map(call => call[1].slice(start.batch_id.length))).toEqual(['-1', '-2', '-2-r1', '-3', '-4'])
   expect(view).toMatchObject({ state: 'done', params: { model: 'seedance-2.5' }, totals: { done: 4 } })
+  // The resume is the latest run, and the failed shot's times are those of its new request.
+  expect(view.run_started_at >= view.started_at).toBe(true)
+  expect((batches.view(start.batch_id, '1').shots?.[1]?.timing?.sent_at ?? '') >= view.run_started_at).toBe(true)
   await vi.waitFor(() => { expect(notify.mock.calls.map(call => call[0])).toEqual(['session-1', 'session-2']) })
 })
 
@@ -314,8 +339,9 @@ it('reads back an uncertain submission on resume with its exact request and key 
   const start = await started(batches, [episode('1', [5, 5])])
   expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', stop: { reason: 'uncertain', shot: '1' },
     totals: { uncertain: 1, queued: 1, possibly_charged: 1 } })
-  expect(batches.view(start.batch_id, '1').shots).toEqual([{ shot: '1', seq: 1, state: 'uncertain', seconds: 5, possibly_charged: true },
-    { shot: '2', seq: 2, state: 'queued', seconds: 5 }])
+  // An uncertain submission has only the time it was sent.
+  expect(batches.view(start.batch_id, '1').shots).toEqual([{ shot: '1', seq: 1, state: 'uncertain', seconds: 5, possibly_charged: true,
+    timing: { sent_at: expect.any(String) as string } }, { shot: '2', seq: 2, state: 'queued', seconds: 5 }])
   // A later Host takes the request from the file; the person changed the model, which applies to the remaining shots only.
   await batches.dispose()
   const later = await make()
@@ -362,11 +388,16 @@ it('adds the original quote to an older uncertain request while retaining its ke
   const sent = record.episodes[0]!.shots[0]!.sent
   if (sent === undefined) throw new Error('fixture has no sent request')
   delete sent.body.expected_quote_fen
+  // A file written before run and shot times were kept.
+  delete record.run_started_at
+  delete record.episodes[0]!.shots[0]!.timing
   const original = structuredClone(sent)
   await writeFile(file, JSON.stringify(record))
   const later = await make()
+  expect(later.view(start.batch_id).run_started_at).toBe(record.started_at)
   await later.start(await later.replan(start.batch_id, {}), { sessionId: 'session-1', cwd: undefined })
   await settled(later, start.batch_id)
+  expect(Object.keys(later.view(start.batch_id, '1').shots?.[0]?.timing ?? {}).sort()).toEqual(['accepted_at', 'ended_at'])
   const repeated = client.submit.mock.calls[1]
   expect(repeated?.slice(0, 4)).toEqual(['video', original.key, { ...original.body, expected_quote_fen: 500 }, original.carded])
 })

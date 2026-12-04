@@ -77,6 +77,11 @@ const shotRecord = z.object({
   cost: z.object({ fen: fen.nullable(), state: z.enum(['exact', 'estimated', 'unpriced']) }).optional(),
   /** Known cost of earlier failed attempts. */
   earlier_fen: fen,
+  /** Progress the supplier last reported while the shot ran, 0 to 1. */
+  progress: z.number().min(0).max(1).optional(),
+  /** Times of the request last sent under the shot's current key, as `MuseVideoShotTiming` describes them. */
+  timing: z.object({ sent_at: z.string().optional(), accepted_at: z.string().optional(), job_started_at: z.string().optional(),
+    job_finished_at: z.string().optional(), ended_at: z.string().optional() }).optional(),
 })
 const batchRecord = z.object({
   version: z.literal(1),
@@ -88,6 +93,8 @@ const batchRecord = z.object({
   episodes: z.array(z.object({ episode: z.string().min(1).max(20), shots: z.array(shotRecord).min(1) })).min(1),
   stop: stop.optional(),
   created_at: z.string(), started_at: z.string(), finished_at: z.string().nullable(),
+  /** When the latest start or resume ran the batch; absent in batches written before it was kept. */
+  run_started_at: z.string().optional(),
   /** Whether the end notice reached the confirming conversation. */
   notified: z.boolean(),
 })
@@ -285,6 +292,7 @@ export function videoUnavailable(models: readonly MuseGenerationModel[]): { read
 }
 
 const round = (value: number): number => Math.round(value * 1000) / 1000
+const now = (): string => new Date().toISOString()
 const yuan = (amount: number): string => (amount / 100).toFixed(2)
 const shotsOf = (record: MuseVideoBatchRecord) => record.episodes.flatMap(episode => episode.shots.map(shot => ({ episode, shot })))
 const sumOrNull = (values: ReadonlyArray<number | null>): number | null =>
@@ -314,7 +322,9 @@ function shotRow(shot: ShotRecord): MuseVideoBatchShot {
       ...(output.sec === undefined ? {} : { sec: output.sec }) })) }),
     ...(shot.cost?.fen === undefined || shot.cost.fen === null ? {} : { cost_fen: shot.cost.fen }),
     ...(shot.earlier_fen === 0 ? {} : { earlier_fen: shot.earlier_fen }),
-    ...(shot.state === 'uncertain' ? { possibly_charged: true as const } : {}) }
+    ...(shot.state === 'uncertain' ? { possibly_charged: true as const } : {}),
+    ...(shot.progress === undefined ? {} : { progress: shot.progress }),
+    ...(shot.timing === undefined ? {} : { timing: { ...shot.timing } }) }
 }
 
 /**
@@ -336,7 +346,7 @@ function summary(record: MuseVideoBatchRecord, overrun: number): MuseVideoBatchS
       stop_at_fen: estimate === null ? null : stopLine(estimate, overrun), guard: estimate === null ? 'off-unpriced' : 'on' },
     spent: { fen: spent, yuan: yuan(spent), state: running ? 'running' : exact ? 'final' : 'partly-unpriced' },
     ...(record.stop === undefined ? {} : { stop: structuredClone(record.stop) }),
-    started_at: record.started_at, finished_at: record.finished_at,
+    started_at: record.started_at, run_started_at: record.run_started_at ?? record.started_at, finished_at: record.finished_at,
   }
 }
 
@@ -353,7 +363,8 @@ function batchView(record: MuseVideoBatchRecord, overrun: number, episode?: stri
   if (episode !== undefined && chosen === undefined) throw new MuseGenerationError('invalid-input', `这一批没有「${episode}」这一集。`)
   return { batch_id: rest.batch_id, state: rest.state, project: rest.project, params: rest.params,
     episodes: record.episodes.map(episodeRow), totals, estimate: rest.estimate, spent: rest.spent,
-    ...(rest.stop === undefined ? {} : { stop: rest.stop }), started_at: rest.started_at, finished_at: rest.finished_at,
+    ...(rest.stop === undefined ? {} : { stop: rest.stop }), started_at: rest.started_at, run_started_at: rest.run_started_at,
+    finished_at: rest.finished_at,
     ...(chosen === undefined ? {} : { shots: chosen.shots.map(shotRow) }) }
 }
 
@@ -770,6 +781,8 @@ export class MuseVideoBatches {
       delete shot.sent
       delete shot.cost
       delete shot.outputs
+      delete shot.progress
+      delete shot.timing
     }
     const shown = (value: string | boolean | null) => value === null ? '默认' : value === true ? '带声音' : value === false ? '不带声音' : value
     const names: ReadonlyArray<[keyof MuseVideoBatchParams, string]> = [['model', '模型'], ['resolution', '清晰度'], ['ratio', '画幅'],
@@ -805,6 +818,7 @@ export class MuseVideoBatches {
     const record = this.commit(draft)
     const now = new Date().toISOString()
     if (draft.base === undefined || draft.record.state === 'awaiting') record.started_at = now
+    record.run_started_at = now
     record.state = 'running'
     record.session_id = origin.sessionId ?? record.session_id
     record.cwd ??= origin.cwd ?? null
@@ -1015,6 +1029,7 @@ export class MuseVideoBatches {
       }
       shot.state = 'running'
       shot.job_id = receipt.job_id
+      shot.timing = { ...shot.timing, accepted_at: now() }
       await this.flush(record)
     }
   }
@@ -1069,16 +1084,19 @@ export class MuseVideoBatches {
     const key = brandString<MuseGenerationRequestId>(`${record.batch_id}-${shot.seq}${shot.retries === 0 ? '' : `-r${shot.retries}`}`)
     signal.throwIfAborted()
     shot.sent = { key, body, carded: true }
+    shot.timing = { sent_at: now() }
     await this.flush(record)
     try {
       const receipt = await this.options.client.submit('video', key, body, true, signal, this.labels(record))
       shot.state = 'running'
       shot.job_id = receipt.job_id
+      shot.timing.accepted_at = now()
     } catch (error) {
       signal.throwIfAborted()
       // A refusal the gateway names was not accepted, so the same key is sent again after the wait it asked for.
       if (error instanceof MuseGenerationError && error.code === 'rate-limited') {
         delete shot.sent
+        delete shot.timing
         await this.flush(record)
         await sleep(error.retryAfter === undefined ? this.options.pollMs : error.retryAfter * 1000, undefined, { signal })
         return
@@ -1101,8 +1119,15 @@ export class MuseVideoBatches {
       try { job = await this.options.client.job(shot.job_id, signal) }
       catch (_error) { signal.throwIfAborted(); continue }
       const where = { episode: episode.episode, shot: shot.shot, job_id: shot.job_id }
+      if (job.state === 'queued' || job.state === 'running') {
+        if (job.progress !== undefined && job.progress !== shot.progress) { shot.progress = job.progress; this.touch(record) }
+        continue
+      }
+      delete shot.progress
+      shot.timing = { ...shot.timing,
+        ...(job.started_at === undefined || job.started_at === null ? {} : { job_started_at: job.started_at }),
+        ...(job.finished_at === undefined || job.finished_at === null ? {} : { job_finished_at: job.finished_at }), ended_at: now() }
       switch (job.state) {
-        case 'queued': case 'running': continue
         case 'done':
           shot.state = 'done'
           shot.outputs = job.outputs.map(output => ({ ref: output.ref, ...(output.sec === undefined ? {} : { sec: output.sec }) }))
