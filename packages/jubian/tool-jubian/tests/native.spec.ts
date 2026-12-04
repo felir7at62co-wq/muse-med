@@ -21,8 +21,8 @@ it('checks provider episode identity against named packs before matching operato
   for (const storyboardName of ['EP08-P02', '第8集-分镜2', '第8集第2镜']) {
     expect(target({ storyboardName, episodeCount: 8 })).toMatchObject({ episode: 8, pack: 2 })
   }
-  expect(() => target({ storyboardName: 'EP08-P02', episodeCount: 7 })).toThrow('集号不一致')
-  expect(target({ storyboardName: '院子', episodeCount: 8 })).toMatchObject({ episode: 8 })
+  expect(target({ storyboardName: 'EP08-P02', episodeCount: 7 })).toMatchObject({ episode: 8, pack: 2 })
+  expect(target({ storyboardName: '院子', episodeCount: 8 })).toMatchObject({ episode: null })
   expect(target({})).toMatchObject({ episode: null })
 })
 

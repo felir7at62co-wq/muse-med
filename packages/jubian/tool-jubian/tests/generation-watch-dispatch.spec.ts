@@ -52,6 +52,8 @@ async function host(options: {
   requireVideoIntent?: boolean
   humanRequest?: string
   sharedLedger?: string
+  numberedBoards?: boolean
+  sharedCanvas?: boolean
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
   const scriptId = options.projectId ?? 2708
@@ -84,6 +86,15 @@ async function host(options: {
     if (path === '/admin/aigc/video/task/42') data = { id: 42, scriptId, episodeCount: 9, taskType: 1, taskStatus: 'failed', realCost: '0.0' }
     else if (path === '/aigc/storyboard/1') data = board
     else if (path === '/aigc/storyboard/2') data = { ...board, id: 2, storyboardName: 'EP09-P2' }
+    else if (options.sharedCanvas && /^\/aigc\/storyboard\/20[1-4]$/u.test(path)) {
+      const id = Number(path.split('/').at(-1))
+      const titles: Record<number, string> = { 201: 'EP26-P1', 202: 'EP26-P2', 203: 'EP27-P1', 204: '庭院' }
+      data = { ...board, id, episodeCount: 5, storyboardName: titles[id] }
+    }
+    else if (options.numberedBoards && /^\/aigc\/storyboard\/1\d\d$/u.test(path)) {
+      const id = Number(path.split('/').at(-1)), episodeCount = id - 100
+      data = { ...board, id, episodeCount, episodeId: id + 100, storyboardName: `EP${episodeCount}-P1` }
+    }
     else if (path === '/model/charge/getSelectList') data = [{ id: 11, standardId: 11,
       modelId: model.modelId, platformId: model.platformId, genTypes: [{ id: 7, type: 3 }],
       videoStandards: [{ id: 91, ratio: '9:16', resolution: '720p', genNum: 1 }] }]
@@ -175,6 +186,48 @@ it.each(['submit_video', 'submit_video_batch', 'generate'])('keeps real manual b
   expect(f.requests.filter(call => call.method === 'PUT')).toEqual([])
 })
 
+it('authorizes only already prepared original previews in a shared provider canvas', async () => {
+  const f = await host({ requireVideoIntent: true, recorded: false, sharedCanvas: true,
+    humanRequest: '在第五集容器建后面几集的卡，建好告诉我' })
+  const say = async (text: string) => {
+    f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await f.agent.whenIdle()
+  }
+  const prepare = async (id: number, method = 'prepare_video') => {
+    const reply = await f.invoke({ method, storyboard_id: id, project_dir: f.root })
+    expect(reply.isError, JSON.stringify(reply.content)).toBe(false)
+    const frozen = reply.value as typeof f.plan
+    return { preview_path: frozen.preview_path, idempotency_key: frozen.idempotencyKey }
+  }
+  const make = async (plan: Awaited<ReturnType<typeof prepare>>) => f.invoke({ method: 'submit_video', ...plan })
+  const old = await prepare(201)
+  expect((await make(old)).isError).toBe(true)
+  await say('先预览，再报价')
+  const eligible = await prepare(203, 'generate')
+  expect((await make(eligible)).isError).toBe(true)
+  await say('预览好的卡可以提交')
+  const later = await prepare(202)
+  for (const disallowed of [old, later]) {
+    const result = await make(disallowed)
+    expect(JSON.stringify(result.content)).toContain('不在用户本轮批准')
+  }
+  expect((await f.invoke({ method: 'submit_video_batch', video_previews: [eligible, later] })).isError).toBe(true)
+  expect(f.requests.filter(r => r.method === 'PUT')).toHaveLength(0)
+  const posted = await make(eligible)
+  expect(posted.isError, JSON.stringify(posted.content)).toBe(false)
+  await say('先不动')
+  const unnamed = await prepare(204)
+  expect((await make(later)).isError).toBe(true)
+  await say('做第五集')
+  expect((await make(unnamed)).isError).toBe(true)
+  expect((await make(later)).isError).toBe(true)
+  await say('先跑26p2')
+  expect((await make(old)).isError).toBe(true)
+  expect((await make(unnamed)).isError).toBe(true)
+  expect((await make(later)).isError).toBe(false)
+  expect(f.requests.filter(r => r.method === 'PUT')).toHaveLength(2)
+})
+
 it('submits a scoped human production request once and only reads it after a later binding-only request', async () => {
   const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '将第9集生出来，并导出剪映草稿' })
   const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
@@ -200,6 +253,80 @@ it('continues approved episodes in an unattended project after one episode is re
   const result = await f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
+})
+
+it.each([
+  ['从第6集开始，先做五集', '', [6, 7, 8, 9, 10]],
+  ['先做五集', '从第六集开始', [6, 7, 8, 9, 10]],
+  ['从第六集开始', '先做五集', [6, 7, 8, 9, 10]],
+  ['做第五集', '', [5]],
+  ['从第六集开始', '只要五集', [6, 7, 8, 9, 10]],
+  ['从第六集开始', '这次最多五集', [6, 7, 8, 9, 10]],
+  ['从6开始先做5集', '', [6, 7, 8, 9, 10]],
+  ['按顺序完成《测试剧》第01～30集，剧变项目900000123。\n从第六集开始，先做五集。\n实际付费生成已经授权。现在开始。', '', [6, 7, 8, 9, 10]],
+] as const)('limits paid provider requests to the named ordinal or count for %s %s', async (original, clarification, allowed) => {
+  const f = await host({ recorded: false, requireVideoIntent: true, numberedBoards: true, projectId: 900000123, humanRequest: original })
+  const submit = async (episode: number) => {
+    const prepared = await f.invoke({ method: 'prepare_video', storyboard_id: 100 + episode, project_dir: f.root })
+    expect(prepared.isError, JSON.stringify(prepared.content)).toBe(false)
+    const plan = prepared.value as typeof f.plan
+    return f.invoke({ method: 'submit_video', preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })
+  }
+  if (clarification) {
+    const declined = await submit(30)
+    expect(declined.isError).toBe(true)
+    if (original === '先做五集') expect(JSON.stringify(declined.content)).toContain('尚未指定')
+    expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(0)
+    f.agent.followup(createUserMessage({ content: [{ type: 'text', text: clarification }], source: { kind: 'user' } }))
+    await f.agent.whenIdle()
+  }
+  f.agent.followup(createUserMessage({ content: [{ type: 'text', text: '继续' }], source: { kind: 'user' } }))
+  await f.agent.whenIdle()
+  for (const episode of [5, 6, 7, 8, 9, 10, 11, 30]) {
+    const result = await submit(episode)
+    expect(result.isError, `第${episode}集 ${JSON.stringify(result.content)}`).toBe(!allowed.some(n => n === episode))
+  }
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(allowed.length)
+})
+
+it('leaves concurrent submissions at zero and opens no repeated question cards for a count without a trusted start', async () => {
+  const f = await host({ requireVideoIntent: true, recorded: false, humanRequest: '先做五集' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const results = await Promise.all([f.invoke({ method: 'submit_video_batch', video_previews: [item] }),
+    f.invoke({ method: 'submit_video', ...item })])
+  expect(results.every(result => result.isError && JSON.stringify(result.content).includes('尚未指定'))).toBe(true)
+  expect(ask).not.toHaveBeenCalled()
+  expect(f.requests.filter(call => call.method === 'PUT')).toEqual([])
+})
+
+it('cannot carry an earlier count or start into a different project in the same workspace when the remaining half arrives', async () => {
+  const f = await host({ requireVideoIntent: true, recorded: false, numberedBoards: true, humanRequest: '先做五集' })
+  const saved = await f.ctx.sessionPersistence.open(f.agent.session.id, 'read')
+  let pending: ReturnType<typeof paidVideoIntent.stateSchema.parse>
+  try {
+    const events = (await saved.read()).events
+    pending = events.reduce<ReturnType<typeof paidVideoIntent.stateSchema.parse>>(
+      (before, event) => paidVideoIntent.apply(before, event), paidVideoIntent.init(saved.header, saved.inheritedEventCount))
+  } finally { await saved.close() }
+  expect(pending.episodeCount).toBe(5)
+  await writeFile(join(f.root, 'project_config.json'), JSON.stringify({ jubian_script_id: 999000123 }))
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '从第六集开始' }] }))
+  await f.agent.whenIdle()
+  const live = await f.ctx.sessionPersistence.open(f.agent.session.id, 'read')
+  try {
+    await f.ctx.sessions.flush(f.agent.session)
+    const state = (await live.read()).events.reduce<ReturnType<typeof paidVideoIntent.stateSchema.parse>>(
+      (before, event) => paidVideoIntent.apply(before, event), paidVideoIntent.init(live.header, live.inheritedEventCount))
+    expect(state.scopeSourceId).toBe(pending.grantId)
+    await expect(assertPaidVideoIntent(f.ctx, { stateOf: () => state }, f.agent,
+      { projectDir: f.root, scriptId: 999000123, episode: 7 }, f.ledger.root)).rejects.toThrow('前一条')
+    await writeFile(join(f.root, 'project_config.json'), JSON.stringify({ jubian_script_id: f.board.scriptId }))
+    await expect(assertPaidVideoIntent(f.ctx, { stateOf: () => state }, f.agent,
+      { projectDir: f.root, scriptId: f.board.scriptId, episode: 7 }, f.ledger.root)).rejects.toThrow('项目绑定已改变')
+  } finally { await live.close() }
+  expect(f.requests.filter(call => call.method === 'PUT')).toEqual([])
 })
 
 it('does not transfer an existing series grant when the bound project in the same directory changes', async () => {

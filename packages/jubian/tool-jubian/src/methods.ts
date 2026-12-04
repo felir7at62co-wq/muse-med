@@ -33,7 +33,7 @@ import { AUTOMATIC_ERASE_MODEL, defaultSubtitleBox, MEDIAKIT_UPSCALE_MODEL, reso
   SUBTITLE_ERASE_MODELS } from '@deepseek-ai/dsh-jubian-api'
 import type { ImageAspectRatio, ImageModelSelection, ImageModelSelectors, ImageStyle, MediaKind,
   SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
-import { positiveInteger, prepareVideoMethod, recoverVideoSubmission, resolveGenerateMethod, selectAssetsMethod, submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from './native.ts'
+import { namedVideoPack, positiveInteger, prepareVideoMethod, recoverVideoSubmission, resolveGenerateMethod, selectAssetsMethod, submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from './native.ts'
 import type { VideoBatchItem, VideoBatchOptions } from './native.ts'
 import { createFolderMethod, moveMethod, renameMethod } from './folders.ts'
 import { composedAssetName, resolveNaming, taskPrefix } from './naming.ts'
@@ -359,6 +359,8 @@ export interface MethodDeps {
   assertVideoModel?: (model: Record<string, unknown>) => void
   /** Host-owned permission for the next video generation. Existing operations remain reconcilable. */
   assertVideoIntent?: (target: VideoPaymentTarget) => Promise<void>
+  /** Called with a frozen native preview, before returning it to the conversation. */
+  onVideoPrepared?: ((target: VideoPaymentTarget) => void) | undefined
   /** Current working directory of the Session that requested a provider retry. */
   retryProjectDir?: string | undefined
   /** Model chosen by the calling Session for selection readback. */
@@ -1557,7 +1559,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           if (deps.assertVideoIntent && (task.task_type === 1 || task.task_type === null)) {
             const projectDir = need(deps.retryProjectDir, '重试视频需要原项目会话')
             const binding = await validateProjectBinding(projectDir, task.script_id)
-            target = { projectDir, scriptId: binding.script_id, episode: task.episode_count, retryId: taskId }
+            target = { projectDir, scriptId: binding.script_id, ...namedVideoPack(task.task_name), retryId: taskId }
             await deps.assertVideoIntent(target)
           }
           return undefined
@@ -1801,7 +1803,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         const storyboard_id = need(args.storyboard_id, 'storyboard_id')
         const project_dir = need(args.project_dir, 'project_dir')
         return { ...await prepareVideoMethod(client, ledger, { storyboard_id, project_dir,
-          content_duration_ms: args.content_duration_ms }, deps.promptRiskReview, deps.videoSources, deps.signal),
+          content_duration_ms: args.content_duration_ms }, deps.promptRiskReview, deps.videoSources, deps.signal, deps.onVideoPrepared),
         canonical_method: method }
       }
       requireKey(args.idempotency_key)
@@ -1822,7 +1824,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       // Free and read-only on the provider: the only write is the local preview.
       return await prepareVideoMethod(client, ledger, { storyboard_id: args.storyboard_id,
         project_dir: args.project_dir, content_duration_ms: args.content_duration_ms },
-      deps.promptRiskReview, deps.videoSources, deps.signal)
+      deps.promptRiskReview, deps.videoSources, deps.signal, deps.onVideoPrepared)
     case 'submit_video': {
       requireKey(args.idempotency_key)
       return await submitVideoMethod(client, ledger, { preview_path: args.preview_path,

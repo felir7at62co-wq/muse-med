@@ -23,6 +23,7 @@ export type { FolderNode } from './folder.ts'
 export { RESOLUTION_ORDER, VIDEO_TASK_TYPES, needsUpscale, readSubtaskPage, readTaskList, readTaskPage,
   resolutionRank } from './video.ts'
 export type { SubtitleBox, VideoSubtask, VideoTask, VideoVersionRecord } from './video.ts'
+export { episodeNumber } from './episode-number.ts'
 export { readStoryboard, withGenerationDisabled, withGenerationEnabled } from './storyboard.ts'
 export type { StoryboardView } from './storyboard.ts'
 export { buildImageRequest, imageCandidates, readImageDisplayPrice, requestedImageStyle, resolveImageModel, resolveImageStyle,

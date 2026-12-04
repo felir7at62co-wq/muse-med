@@ -147,23 +147,24 @@ export async function resolveGenerateMethod(ledger: JubianLedger, args: {
   return 'submit_video'
 }
 
+/** Read the logical pack from the provider's numbered title. A canvas can contain several episodes.
+ * @param name - Saved storyboard or task name read from the provider.
+ * @returns Verified logical episode and pack when the provider names them unambiguously.
+ */
+export function namedVideoPack(name: unknown): Pick<VideoPaymentTarget, 'episode' | 'pack'> {
+  const title = typeof name === 'string'
+    ? /^EP(\d+)[-_]P(\d+)$/iu.exec(name) ?? /^第(\d+)集[-_ ]?(?:分镜|第)(\d+)镜?$/u.exec(name) : null
+  return title ? { episode: Number(title[1]), pack: Number(title[2]) } : { episode: null }
+}
+
 /** Read the addressed video job identity from a validated frozen preview.
  * @param path - Canonical preview path in the project.
  * @param preview - Validated preview.
  * @returns Project, episode and available shot identifiers.
  */
 export function paymentTarget(path: string, preview: NativeVideoPreview): VideoPaymentTarget {
-  const episode = nativeEpisodeScope(preview.payload).episodeCount
-  const name = preview.payload.storyboardName
-  const title = typeof name === 'string'
-    ? /^EP(\d+)[-_]P(\d+)$/iu.exec(name) ?? /^第(\d+)集[-_ ]?(?:分镜|第)(\d+)镜?$/u.exec(name) : null
-  const namedEpisode = title ? Number(title[1]) : null
-  if (episode !== null && namedEpisode !== null && namedEpisode !== episode) {
-    throw new JubianError('CONTRACT_CHANGED', '分镜卡名称与已保存的集号不一致。请先核对目标卡片。')
-  }
   return { projectDir: projectRootOfPreview(path), scriptId: preview.scriptId, key: preview.idempotencyKey,
-    storyboardId: preview.storyboardId,
-    episode: episode ?? namedEpisode, ...(title ? { pack: Number(title[2]) } : {}) }
+    storyboardId: preview.storyboardId, ...namedVideoPack(preview.payload.storyboardName) }
 }
 
 /** Read one paged envelope, refusing a page whose rows cannot be listed. */
@@ -751,6 +752,7 @@ async function assertProjectNoEpisodePaidHold(projectRoot: string, preview: Nati
  * @param review - Resolved optional literal-term review settings.
  * @param sourceOptions - Optional bounded existing-video scan settings, resolved before reading history.
  * @param signal - Foreground cancellation for advisory history reads.
+ * @param onPrepared - Optional Host recorder of the successfully frozen native selection.
  * @returns The persisted preview, its path and advisory findings; existing-video evidence is not part of its fingerprint.
  * @throws {JubianError} When a live identity or setting fails.
  * @throws {JubianProjectBindingError} When the local project binding fails.
@@ -760,7 +762,7 @@ export async function prepareVideoMethod(client: JubianClient, ledger: JubianLed
   project_dir?: string | undefined
   content_duration_ms?: number | undefined
 }, review?: PromptRiskReviewOptions, sourceOptions?: VideoSourceOptions,
-signal?: AbortSignal): Promise<Record<string, unknown>> {
+signal?: AbortSignal, onPrepared?: (target: VideoPaymentTarget) => void): Promise<Record<string, unknown>> {
   const storyboardId = positiveInteger(need(args.storyboard_id))
   const preview = await livePreview(client, storyboardId, new Date().toISOString())
   const binding = await validateProjectBinding(need(args.project_dir), preview.scriptId)
@@ -789,6 +791,7 @@ signal?: AbortSignal): Promise<Record<string, unknown>> {
     : { status: 'no_dialogue_detected', message: '未从本卡提示词识别到明确对白；如实际有对白，请人工核对。' }
   const assetReferenceReview = await reviewAssetReferences(binding.project_root, String(modelConfig.prompt),
     () => nativeEpisodeScope(preview.payload).episodeCount, preview)
+  onPrepared?.(paymentTarget(destination, preview))
   return { ...preview, preview_path: destination, content_duration_ms: contentDurationMs,
     existing_video_sources: existingVideoSources,
     storyboard_duration_seconds: duration,
