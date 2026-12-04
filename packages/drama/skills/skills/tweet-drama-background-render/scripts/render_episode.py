@@ -148,8 +148,9 @@ def choose_encoder(fps: float = FPS) -> tuple[str, list[str], str]:
     ], reason
 
 
-def parse_srt(path: Path) -> list[tuple[str, str, str]]:
-    text = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+def parse_srt(path: Path, *, subtitle_bytes: bytes | None = None) -> list[tuple[str, str, str]]:
+    text = (path.read_bytes() if subtitle_bytes is None else subtitle_bytes).decode('utf-8-sig')
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
     result = []
     for block in re.split(r"\n\s*\n", text.strip()):
         lines = block.splitlines()
@@ -195,7 +196,8 @@ def ass_font_family(specific_name: str, fallback: str) -> str:
 
 
 def write_ass(srt: Path, ass: Path, add_watermark: bool = True,
-              width: int = WIDTH, height: int = HEIGHT, delivery: dict | None = None) -> None:
+              width: int = WIDTH, height: int = HEIGHT, delivery: dict | None = None, *,
+              subtitle_bytes: bytes | None = None) -> None:
     """Write speech cues and only the delivery policy's requested AI notice."""
     scale = DESIGN_WIDTH / min(width, height)
     design_width, design_height = (math.floor(value * scale + 0.5) for value in (width, height))
@@ -236,7 +238,7 @@ Style: Default,{subtitle_family},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000
 Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 """
     events = []
-    for start, end, text in parse_srt(srt):
+    for start, end, text in parse_srt(srt, subtitle_bytes=subtitle_bytes):
         def ass_time(value: str) -> str:
             h, m, sec = value.split(":")
             return f"{int(h)}:{int(m):02d}:{float(sec):05.2f}"
@@ -362,7 +364,8 @@ def render(args: argparse.Namespace) -> dict:
             setattr(args, field, (project / path).resolve())
     if not args.bgm.is_file():
         raise FileNotFoundError(args.bgm)
-    timeline = json.loads(args.timeline.read_text(encoding="utf-8"))
+    timeline_bytes = args.timeline.read_bytes()
+    timeline = json.loads(timeline_bytes.decode('utf-8'))
     policy = _delivery_policy.resolve_delivery(timeline, project)
     _delivery_policy.ending_effect_fit(timeline)
     effect_timing = None
@@ -406,7 +409,8 @@ def render(args: argparse.Namespace) -> dict:
             subtitle_warnings.append(f'字幕对齐待核：{note}；Muse 核听并决定是否调整，渲染继续。')
     for warning in subtitle_warnings:
         print(f'提示：{warning}', file=sys.stderr)
-    parse_srt(subtitle_srt)
+    subtitle_bytes = subtitle_srt.read_bytes()
+    parse_srt(subtitle_srt, subtitle_bytes=subtitle_bytes)
     body_end_us = max(int(item["start_us"]) + int(item["duration_us"]) for item in clips)
     body_end = body_end_us / 1_000_000
     total_duration = body_end + ending_duration
@@ -475,9 +479,9 @@ def render(args: argparse.Namespace) -> dict:
     concat_file.write_text("\n".join(f"file '{p.as_posix()}'" for p in rendered), encoding="utf-8")
     base = cache / "base.mp4"
     run([FFMPEG, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy", str(base)])
-    ass = cache / "display.ass"
-    write_ass(args.subtitle_srt, ass, policy["add_watermark"], width, height, policy)
-    subtitled = cache / "subtitled.mp4"
+    ass = staging / "display.ass"
+    write_ass(subtitle_srt, ass, policy["add_watermark"], width, height, policy, subtitle_bytes=subtitle_bytes)
+    subtitled = staging / "subtitled.mp4"
     ass_filter = subtitle_filter(ass, width, height, fps)
     run([FFMPEG, "-y", "-v", "error", "-i", str(base), "-t", f"{total_duration:.6f}", "-vf", ass_filter,
          "-an", "-r", f"{fps:g}", "-c:v", encoder, *encoder_args, str(subtitled)])
@@ -514,12 +518,19 @@ def render(args: argparse.Namespace) -> dict:
     assert_decodes_throughout(output, actual)
     if check_videos(project, sources) != source_hashes:
         raise ValueError('Video sources changed during render; rerun with current bytes')
+    if subtitle_srt.read_bytes() != subtitle_bytes or args.timeline.read_bytes() != timeline_bytes:
+        raise ValueError('Subtitle or timeline changed during render; keep the previous output and rerun with the current inputs')
     check_videos(project, [output])
+    ass.replace(cache / "display.ass")
+    subtitled.replace(cache / "subtitled.mp4")
     output.replace(final_output)
     staging.rmdir()
     output = final_output
     identity.write_text(json.dumps(cache_inputs), encoding='utf-8')
-    return {"episode": episode, "status": "succeeded", "output": str(output), "encoder": encoder,
+    return {"episode": episode, "status": "succeeded", "delivery_status": "candidate",
+            "subtitle_sha256": hashlib.sha256(subtitle_bytes).hexdigest(),
+            "timeline_sha256": hashlib.sha256(timeline_bytes).hexdigest(),
+            "output": str(output), "encoder": encoder,
             "gpu_requested": True, "gpu_used": encoder == "h264_nvenc",
             "encoder_fallback_reason": encoder_fallback_reason,
             "codec": "h264", "fps": fps, "target_bitrate": TARGET_BITRATE,
