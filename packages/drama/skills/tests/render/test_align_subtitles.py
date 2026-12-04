@@ -475,12 +475,18 @@ class ModelSourceTests(unittest.TestCase):
 
 
 class OfflineSilentShotTests(unittest.TestCase):
-    def run_silent_shot(self, recognized):
+    def run_silent_shot(self, recognized, *, split_audio=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             video = root / 'shot.mp4'
             video.write_bytes(b'offline-test')
-            (root / 'shots.json').write_text(json.dumps({'shots': [{'shot': 1, 'video': 'shot.mp4'}]}))
+            shot = {'shot': 1, 'video': video.name}
+            audio = video
+            if split_audio:
+                audio = root / 'original.wav'
+                audio.write_bytes(b'separate-recorded-audio')
+                shot['audio'] = audio.name
+            (root / 'shots.json').write_text(json.dumps({'shots': [shot]}))
             (root / 'lines.json').write_text(json.dumps({'shots': [{'shot': 1, 'lines': []}]}))
             args = ['align_subtitles.py', '--project', str(root), '--episode', '1',
                     '--shots', str(root / 'shots.json'), '--lines', str(root / 'lines.json'),
@@ -497,7 +503,7 @@ class OfflineSilentShotTests(unittest.TestCase):
                 if recognized:
                     self.assertIn("提示", output.getvalue())
             transcribe.assert_called_once()
-            self.assertEqual(transcribe.call_args.args[0], video.resolve())
+            self.assertEqual(transcribe.call_args.args[0], audio.resolve())
             return json.loads((root / 'aligned.json').read_text(encoding='utf-8'))
 
     def test_offline_model_detects_unplanned_speech_in_declared_silent_shot(self):
@@ -540,6 +546,12 @@ class OfflineSilentShotTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, '离线识别期间变化'):
                     ALIGN.main()
             self.assertEqual(result.read_bytes(), b'previous result')
+
+    def test_offline_transcribes_and_hashes_the_selected_sound(self):
+        result = self.run_silent_shot([], split_audio=True)
+        self.assertEqual(result['shots'][0]['strategy'], 'no_lines')
+        self.assertEqual(result['shots'][0]['source_sha256'],
+                         hashlib.sha256(b'separate-recorded-audio').hexdigest())
 
     def test_offline_model_checks_a_truly_silent_shot(self):
         result = self.run_silent_shot([])
@@ -642,6 +654,22 @@ class CloudCorrectionTests(unittest.TestCase):
                       ]}
         return video, receipt, transcript, correction
 
+    def test_split_audio_refuses_picture_receipt_and_changed_audio(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            video, receipt, _, _ = self.source(root)
+            audio = root / 'original.wav'
+            audio.write_bytes(b'original audio')
+            with self.assertRaisesRegex(SystemExit, '不属于'):
+                ALIGN._read_cloud_alignment(video, receipt, selected_audio=audio)
+
+            job = json.loads(receipt.read_text(encoding='utf-8'))
+            job.update(source=str(audio), sourceSha256=hashlib.sha256(audio.read_bytes()).hexdigest())
+            receipt.write_text(json.dumps(job), encoding='utf-8')
+            audio.write_bytes(b'changed audio')
+            with self.assertRaisesRegex(SystemExit, '内容已变化'):
+                ALIGN._read_cloud_alignment(video, receipt, selected_audio=audio)
+
     def test_reviewed_first_and_last_words_keep_the_full_measured_span(self):
         with tempfile.TemporaryDirectory() as tmp:
             video, receipt, transcript, correction = self.source(Path(tmp))
@@ -660,12 +688,16 @@ class CloudCorrectionTests(unittest.TestCase):
             for path, data in before.items():
                 self.assertEqual(path.read_bytes(), data)
 
-    def test_cli_writes_corrected_cues_and_evidence_without_recognition(self):
+    def test_cli_aligns_and_corrects_against_the_selected_sound_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             video, receipt, transcript, correction = self.source(root)
-            audio = root / 'replacement.wav'
-            audio.write_bytes(b'distinct audio not transcribed')
+            audio = root / 'original.wav'
+            audio.write_bytes(b'separate-recorded-audio')
+            source_sha256 = hashlib.sha256(audio.read_bytes()).hexdigest()
+            job = json.loads(receipt.read_text(encoding='utf-8'))
+            receipt.write_text(json.dumps({**job, 'source': str(audio), 'sourceSha256': source_sha256}), encoding='utf-8')
+            correction['source_sha256'] = source_sha256
             (root / 'shots.json').write_text(json.dumps({'shots': [{'shot': 1, 'video': video.name, 'audio': audio.name}]}))
             (root / 'lines.json').write_text(json.dumps({'shots': [{'shot': 1, 'lines': ['程昭宁你回来啦']}]}))
             (root / 'receipts.json').write_text(json.dumps({'shots': [{'shot': 1, 'receipt': str(receipt)}]}))
@@ -686,7 +718,7 @@ class CloudCorrectionTests(unittest.TestCase):
             self.assertEqual(result['cues'], [{'start': 0.2, 'end': 2.8, 'text': '程昭宁你回来啦'}])
             self.assertNotIn('script_text_differences', result)
             self.assertEqual(result['source_sha256'], correction['source_sha256'])
-            self.assertNotEqual(result['source_sha256'], hashlib.sha256(audio.read_bytes()).hexdigest())
+            self.assertNotEqual(result['source_sha256'], hashlib.sha256(video.read_bytes()).hexdigest())
             self.assertEqual(result['correction_evidence']['transcript_sha256'], correction['transcript_sha256'])
             self.assertEqual(transcript.read_bytes(), before)
 

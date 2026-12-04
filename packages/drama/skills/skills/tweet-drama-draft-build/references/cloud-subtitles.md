@@ -1,10 +1,10 @@
 # Cloud transcript subtitles
 
-Use completed cloud recognition for the selected source video. Correct display text against the script and audible performance while retaining measured timing. Keep receipts and raw recognition JSON unchanged; save corrections in derived lines, alignment and SRT files.
+Use completed cloud recognition for the sound selected for each shot. Correct display text against the script and audible performance while retaining measured timing. Keep receipts and raw recognition JSON unchanged; save corrections in derived lines, alignment and SRT files.
 
 ## Reuse and source identity
 
-For each shot, reuse the existing `audio_transcribe` receipt whose source path and SHA-256 match the selected video. Continue an unfinished job with its original receipt. Start recognition only when usable evidence is missing and the existing authorization covers the cost; do not submit another job just to correct spelling. A receipt without usable timing is not aligned evidence.
+For each shot, reuse the existing `audio_transcribe` receipt whose source path and SHA-256 match the selected audio. When a shot declares a separate `audio` file, use that file for recognition. The `video` file still sets the shot duration. Continue an unfinished job with its original receipt. Start recognition only when usable evidence is missing and the existing authorization covers the cost; do not submit another job just to correct spelling. A receipt without usable timing is not aligned evidence.
 
 `align_subtitles.py` reads a completed or silent `jobs/<stem>-vN.json` receipt and the corresponding `raw/<stem>-vN.json` segments. Words use `text`, `start` and `end` in seconds. Record one receipt per shot:
 
@@ -24,10 +24,10 @@ Pass these same source, lines and alignment files to `drama_render` with `method
 
 Use the script to resolve recognition errors such as names or homophones, not to substitute words that the video never spoke. Verify actual omissions, changed words, repetitions and extra speech against the source audio. Keep unresolved differences visible without modifying the formal script.
 
-For a verified spelling correction, add `--corrections <corrections.json>` to the cloud-reuse command. Bind each correction to the actual source video and original raw-transcript bytes:
+For a verified spelling correction, add `--corrections <corrections.json>` to the cloud-reuse command. Bind each correction to the selected audio source and original raw-transcript bytes:
 
 ```json
-{"shots":[{"shot":1,"source_sha256":"<video SHA-256>","transcript_sha256":"<raw JSON SHA-256>","corrections":[{"word_index":0,"original":"城","replacement":"程","reason":"Verified the character name against the script and source audio"}]}]}
+{"shots":[{"shot":1,"source_sha256":"<selected audio source SHA-256>","transcript_sha256":"<raw JSON SHA-256>","corrections":[{"word_index":0,"original":"城","replacement":"程","reason":"Verified the character name against the script and source audio"}]}]}
 ```
 
 `word_index` is zero-based across raw `segments[].words` in order, including punctuation words. `original` must exactly match that raw word; normalized replacement text must be nonempty and the same length. This explicit spelling interface cannot add or remove speech. The output's `correction_evidence` records original/replacement text, unchanged word times, hashes and reasons with `listening_verified: false`. Stale identities retain a missing-evidence finding; malformed or duplicate mappings fail. Neither outcome authorizes a new paid request or changing raw evidence.
