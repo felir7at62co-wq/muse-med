@@ -85,7 +85,13 @@ expectedHost = '127.0.0.1:' + server.address().port;
 const origin = 'http://' + expectedHost;
 const id = 'local-preview-admin';
 const account = { id, name: '本地预览', admin: true };
-const gateway = { async viewer() { return { state: 'signed-in', session: 'local-preview', account }; } };
+// The preview has no money ledger: every ledger read is refused with the reason the 额度 and 用量 pages then show.
+const gateway = {
+  async viewer() { return { state: 'signed-in', session: 'local-preview', account }; },
+  async credit() {
+    return { status: 503, body: { code: 'credit_unavailable', reason: '本地预览没有接网关的额度账本，额度和用量要连上网关才有数据' } };
+  },
+};
 const org = { current() { return { members: [account], organization: { departments: [] } }; } };
 const feishuSchedule = createFeishuSchedule({
   api, scope: 'local-preview', mapping, viewUrl: origin + '/preview-source', publicOrigin: origin, journal,
