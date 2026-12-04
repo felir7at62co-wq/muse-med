@@ -2755,23 +2755,35 @@ describe('schema DSL optional and nested contracts', () => {
     expect(result.content[0]).toMatchObject({ text: 'Error: kaboom' })
   })
 
-  it('reports messages from throws of objects without message property', async () => {
+  it('reports the fields of a thrown object without a message property', async () => {
     const ctx = await setup()
     ctx.tools.register({
       ...echoTool,
       name: 'object-no-message',
       async execute() {
         // testing object throw without .message
-        throw { code: 500 }
+        throw { reason: 'reviewer_failed', detail: { attempts: 2 } }
       },
     })
     const result = await executeToolFixture(ctx, { signal: testToolSignal, callId: ToolCallId('c1'), name: 'object-no-message', arguments: {} })
     expect(result.isError).toBe(true)
-    const firstContent = result.content[0]!
-    expect(firstContent.type).toBe('text')
-    if (firstContent.type === 'text') {
-      expect(firstContent.text).toBe('Error: [object Object]')
-    }
+    expect(result.content[0]).toMatchObject({ type: 'text', text: 'Error: {"reason":"reviewer_failed","detail":{"attempts":2}}' })
+  })
+
+  it('falls back to the default string for a thrown object JSON cannot write', async () => {
+    const ctx = await setup()
+    ctx.tools.register({
+      ...echoTool,
+      name: 'object-cycle',
+      async execute() {
+        const failure: Record<string, unknown> = { reason: 'cycle' }
+        failure.self = failure
+        throw failure
+      },
+    })
+    const result = await executeToolFixture(ctx, { signal: testToolSignal, callId: ToolCallId('c2'), name: 'object-cycle', arguments: {} })
+    expect(result.isError).toBe(true)
+    expect(result.content[0]).toMatchObject({ type: 'text', text: 'Error: [object Object]' })
   })
 })
 
