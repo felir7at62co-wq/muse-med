@@ -54,6 +54,7 @@ async function host(options: {
   sharedLedger?: string
   numberedBoards?: boolean
   sharedCanvas?: boolean
+  sourceEpisodes?: number
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
   const scriptId = options.projectId ?? 2708
@@ -107,6 +108,10 @@ async function host(options: {
   })
   resources.restoreTransport = () => { transport.mockRestore() }
   await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: scriptId }))
+  if (options.sourceEpisodes) {
+    await mkdir(join(root, 'source'))
+    await writeFile(join(root, 'source', 'source_script.txt'), Array.from({ length: options.sourceEpisodes }, (_, i) => `第${i + 1}集\n正文`).join('\n'))
+  }
   const configured = await configurationFixture({ hmr: false, rows: [
     { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
     { id: 'native', name: 'cordis:native-executor' },
@@ -184,6 +189,52 @@ it.each(['submit_video', 'submit_video_batch', 'generate'])('keeps real manual b
   expect(await f.ledger.records()).toHaveLength(0)
   expect(await f.store.listAll()).toHaveLength(0)
   expect(f.requests.filter(call => call.method === 'PUT')).toEqual([])
+})
+
+it.each([
+  ['把这部50集剧从头到尾做完', undefined, [1, 25, 49, 50]],
+  ['把这部剧全部做完', 50, [1, 25, 49, 50]],
+  ['把这部剧全自动做完', 50, [1, 25, 49, 50]],
+  ['把这部剧做成整部成片', 50, [1, 25, 49, 50]],
+  ['帮我构思怎么把这部剧做成整部成片', 50, []],
+  ['给这部剧写大纲', 50, []],
+  ['把这部五十集剧从头到尾做完，但先做五集', 50, [1, 5]],
+  ['把这部剧全部做完', undefined, []],
+] as const)('preserves the whole-series or first-batch boundary across ordinary progress and restart: %s', async (text, total, yes) => {
+  const f = await host({ requireVideoIntent: true, recorded: false, numberedBoards: true, humanRequest: text,
+    ...(total ? { sourceEpisodes: total } : {}) })
+  const expected = new Set<number>(yes)
+  const say = async (message: string) => {
+    f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: message }] }))
+    await f.agent.whenIdle()
+  }
+  await say('目前进度如何？')
+  const ids = expected.has(5) ? [1, 5, 6, 25, 49, 50, 51] : [1, 25, 49, 50, 51]
+  for (const episode of ids) {
+    const prepared = await f.invoke({ method: 'prepare_video', storyboard_id: episode + 100, project_dir: f.root })
+    const plan = prepared.value as typeof f.plan
+    const result = await f.invoke({ method: 'submit_video', preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })
+    expect(result.isError, `episode ${episode} ${JSON.stringify(result.content)}`).toBe(!expected.has(episode))
+  }
+  expect(f.requests.filter(r => r.method === 'PUT')).toHaveLength(expected.size)
+  await f.ctx.sessions.flush(f.agent.session)
+  const open = await f.ctx.sessionPersistence.open(f.agent.session.id, 'read')
+  try {
+    const restored = (await open.read()).events.reduce<ReturnType<typeof paidVideoIntent.stateSchema.parse>>(
+      (s, ev) => paidVideoIntent.apply(s, ev), paidVideoIntent.init(open.header, open.inheritedEventCount))
+    const check = (episode: number, scriptId = f.board.scriptId) => assertPaidVideoIntent(f.ctx, { stateOf: () => restored }, f.agent,
+      { projectDir: f.root, scriptId, episode }, f.ledger.root)
+    await expect(check(51)).rejects.toThrow()
+    if (expected.has(50)) {
+      await expect(check(50)).resolves.toBeUndefined()
+      await expect(check(50, f.board.scriptId + 1)).rejects.toThrow('项目绑定已改变')
+    }
+  } finally { await open.close() }
+  await say('先不动')
+  const item = await f.invoke({ method: 'prepare_video', storyboard_id: 130, project_dir: f.root })
+  const plan = item.value as typeof f.plan
+  expect((await f.invoke({ method: 'submit_video', preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })).isError).toBe(true)
+  expect(f.requests.filter(r => r.method === 'PUT')).toHaveLength(expected.size)
 })
 
 it('authorizes only already prepared original previews in a shared provider canvas', async () => {
@@ -330,7 +381,7 @@ it('cannot carry an earlier count or start into a different project in the same 
 })
 
 it('does not transfer an existing series grant when the bound project in the same directory changes', async () => {
-  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '无人值守生成整部剧' })
+  const f = await host({ recorded: false, requireVideoIntent: true, sourceEpisodes: 9, humanRequest: '无人值守生成整部剧' })
   const submit = (plan: typeof f.plan) => f.invoke({ method: 'submit_video',
     preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })
   expect((await submit(f.plan)).isError).toBe(false)
