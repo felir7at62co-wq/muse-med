@@ -127,14 +127,17 @@ export function validateGenModels(value){
 /** Resolve generation settings from the environment.
  * @param {object} env Deployment environment.
  * @param {object} context `{accountFile}` absolute path of the account file; the database defaults beside `model-usage/`.
- * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, unavailable?:Map<string,string>}} Settings.
+ * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, unavailable?:Map<string,string>}} Settings;
+ *  `refusedHoldMs` (`MUSE_GEN_REFUSED_HOLD_MINUTES`, whole minutes 1–10080, default 360) is how long a video model 剧变 refused stays unavailable.
  * @throws {Error} Invalid values.
  */
 export function resolveGenConfig(env,{accountFile}){
  const dbFile=env.MUSE_GEN_DB||join(dirname(accountFile),'generations','generations.sqlite');
  const thumbs=env.MUSE_GEN_THUMBS??'on';if(!['on','off'].includes(thumbs))throw Error('Invalid MUSE_GEN_THUMBS; use on or off');
  const unavailable=parseGenUnavailable(env.MUSE_GEN_UNAVAILABLE);
- return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',...unavailable.size?{unavailable}:{}};
+ const hold=env.MUSE_GEN_REFUSED_HOLD_MINUTES??'360';
+ if(!/^[0-9]{1,5}$/.test(hold)||Number(hold)<1||Number(hold)>10080)throw Error('Invalid MUSE_GEN_REFUSED_HOLD_MINUTES; use whole minutes 1–10080');
+ return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,...unavailable.size?{unavailable}:{}};
 }
 
 class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
@@ -191,7 +194,7 @@ function sniffImage(bytes){
  */
 export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
  const limits={imageTotal:8,imagePerAccount:3,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:400,queuePerAccount:40,pollTracked:5000,
-  rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,...overrides};
+  rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,refusedHoldMs:6*3600000,...overrides};
  const imageQueue=[],submitQueue=[],activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map();
  const controller=new AbortController();
  let imageRunning=0,submitRunning=0,pollRunning=0,closed=false,admitting=true,timer,sticky,catalog={ids:null,at:-Infinity,task:undefined};
@@ -205,9 +208,12 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(!models.image.models.has(model)&&!models.video.models.has(model))return;
   const previous=health.get(model);
   if(kind===undefined)health.set(model,{status:'available',last_at:now()});
-  else if(MOVE_KINDS.includes(kind)||outcomeUnknown(kind))health.set(model,{status:'failing',last_error_kind:kind,last_at:now()});
+  else if(MOVE_KINDS.includes(kind)||outcomeUnknown(kind))health.set(model,{status:'failing',last_error_kind:kind,last_at:now(),...kind==='supplier_refused'&&models.video.models.has(model)?{held_until:now()+limits.refusedHoldMs}:{}});
   else health.set(model,{status:previous?.status??'available',last_error_kind:kind,last_at:now()});
  }
+ // A video model 剧变 refused (supplier_refused) is listed unavailable and refused at submit until `held_until`; a later success clears it.
+ const heldUntil=id=>{const until=health.get(id)?.held_until;return until!==undefined&&until>now()?until:null;};
+ const heldReason=until=>`供应商拒绝了这个模型，${new Date(until+8*3600000).toISOString().slice(5,16).replace('T',' ')} 后再试`;
  const stickyModel=()=>sticky&&now()-sticky.since<models.image.cooldownMs?sticky.model:undefined;
  function imageOrder(chain){const start=chain.indexOf(stickyModel());return start>0?[...chain.slice(start),...chain.slice(0,start)]:[...chain];}
  function imageSucceeded(model){
@@ -319,6 +325,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(body.model===undefined||body.model===VIDEO_LOGICAL)throw invalid('出视频要指定一个模型');
    const entry=typeof body.model==='string'?models.video.models.get(body.model):undefined;if(!entry)throw invalid('没有这个出视频模型');
    if(entry.unavailable)throw notAvailable('出视频',entry);
+   if(heldUntil(entry.id)!==null)throw new HttpError(400,'model_unavailable',`出视频模型 ${entry.id} 暂不可用：${heldReason(heldUntil(entry.id))}`);
    const prompt=text(body.prompt,{max:8000,required:true,name:'prompt'});
    const ratio=body.ratio??'9:16',duration=body.duration_sec??5,resolution=body.resolution??'720p',audio=body.audio??entry.audio;
    if(!entry.ratios.includes(ratio))throw invalid('这个模型不支持这个比例');
@@ -370,7 +377,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const q=pricing.image({model:entry.id,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:1,refs:0});
   return {unit:'image',yuan_per_unit:q.fen===null?null:q.fen/100,basis:q.basis};
  }
- const statusView=entry=>entry.unavailable?{status:'unavailable',reason:entry.unavailable.reason}:healthView(entry.id);
+ const statusView=entry=>entry.unavailable?{status:'unavailable',reason:entry.unavailable.reason}:heldUntil(entry.id)!==null?{status:'unavailable',reason:heldReason(heldUntil(entry.id)),until:iso(heldUntil(entry.id))}:healthView(entry.id);
  const healthView=id=>{const h=health.get(id);return h?{status:h.status,...h.last_error_kind?{last_error_kind:h.last_error_kind}:{},last_at:iso(h.last_at)}:{status:'unknown'};};
  function alternatives(model){
   const ids=catalog.ids,out=[];
@@ -731,7 +738,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(item.ratio!==undefined&&!entry.ratios.includes(item.ratio))throw invalid(`第 ${index+1} 项：这个模型不支持这个比例`);
    if(!entry.durations.includes(item.duration_sec))throw invalid(`第 ${index+1} 项：时长不对`);
    if(!Number.isSafeInteger(item.shots)||item.shots<1||item.shots>10000)throw invalid(`第 ${index+1} 项：shots 要是 1–10000`);
-   if(entry.unavailable){missing??=`第 ${index+1} 项（${entry.id}）暂不可用：${entry.unavailable.reason}`;items.push({fen:null,yuan:null,basis:`暂不可用：${entry.unavailable.reason}`,unavailable:{reason:entry.unavailable.reason}});return;}
+   const off=entry.unavailable?.reason??(heldUntil(entry.id)!==null?heldReason(heldUntil(entry.id)):null);
+   if(off!==null){missing??=`第 ${index+1} 项（${entry.id}）暂不可用：${off}`;items.push({fen:null,yuan:null,basis:`暂不可用：${off}`,unavailable:{reason:off}});return;}
    const q=pricing.video({model:entry.id,seconds:item.duration_sec,resolution});
    if(q.fen===null){missing??=`第 ${index+1} 项（${entry.id}）算不出价：${q.basis}`;items.push({fen:null,yuan:null,basis:q.basis});return;}
    const fen=q.fen*item.shots;total+=fen;
@@ -940,7 +948,7 @@ export async function openGenRelay({env=process.env,accountFile,globalModels,sto
  try{
   // The keyless price list is fetched only when 剧变 is configured; startup waits at most 3 s for it.
   if(jubian.configured())await Promise.race([pricing.ready(),delay(3000)]);
-  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models,thumbs:config.thumbs,now});
+  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models,thumbs:config.thumbs,now,limits:{refusedHoldMs:config.refusedHoldMs}});
   const recovered=relay.start();
   console.log(`[muse-gen] ready: storage ${tos?'on':'off'}, MediaKit ${mediakit?'on':'off'}, 剧变 ${jubian.configured()?'on':'off'}; recovered ${recovered.queued} queued, ${recovered.polling} polling, ${recovered.uncertain} uncertain`);
   return relay;

@@ -16,8 +16,10 @@ export function mediakitUpscaleCoefficient(resolution,fps=null){
  const row=UPSCALE_ROWS[String(resolution).toLowerCase()];if(!row)return null;
  return row*(Number.isFinite(fps)&&fps>60?4:Number.isFinite(fps)&&fps>30?2:1);
 }
-// Seedance billing tokens = seconds × width × height × 24 fps / 1024 (Volcengine formula; 剧变's own examples match it).
-const VIDEO_PIXELS={'480p':854*480,'720p':1280*720,'1080p':1920*1080,'2k':2560*1440,'4k':3840*2160};
+// Seedance billing tokens = frames × width × height / 1024 (Volcengine formula), with seconds × 24 + 1 frames (a 5-second clip is 121).
+// Pixels per resolution are the largest output size over the aspect ratios: Seedance 2.0's 480p clips are 496×864 (12-05: 5 s 9:16
+// reported 50,638 tokens). 720p and 1080p are not yet measured and stay at the nominal size.
+const VIDEO_PIXELS={'480p':496*864,'720p':1280*720,'1080p':1920*1080,'2k':2560*1440,'4k':3840*2160};
 const fenOf=yuan=>Number.isFinite(yuan)&&yuan>=0?Math.ceil(yuan*100-1e-9):null;
 const money=fen=>'¥'+(fen/100).toFixed(2);
 
@@ -28,7 +30,7 @@ const money=fen=>'¥'+(fen/100).toFixed(2);
  */
 export function videoTokenEstimate(resolution,seconds){
  const pixels=VIDEO_PIXELS[String(resolution).toLowerCase()];
- return pixels&&Number.isFinite(seconds)&&seconds>0?Math.ceil(seconds*pixels*24/1024):null;
+ return pixels&&Number.isFinite(seconds)&&seconds>0?Math.ceil((Math.round(seconds*24)+1)*pixels/1024):null;
 }
 
 function tokenize(text){

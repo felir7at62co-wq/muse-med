@@ -34,8 +34,8 @@ test('billing expressions refuse anything outside the small grammar',()=>{
 });
 
 test('Seedance token estimate follows the provider formula',()=>{
- assert.equal(videoTokenEstimate('480p',5),48038);
- assert.equal(videoTokenEstimate('720p',5),108000);
+ assert.equal(videoTokenEstimate('480p',5),50639);
+ assert.equal(videoTokenEstimate('720p',5),108900);
  assert.equal(videoTokenEstimate('8k',5),null);
 });
 
@@ -55,7 +55,7 @@ test('quotes and costs come from the cached list; unknown prices stay null and n
  assert.equal(pricing.image({model:'nobody',quoteTokens:{input:1,output:1},count:1}).fen,null);
  assert.equal(pricing.image({model:'broken',quoteTokens:{input:1,output:1},count:1}).fen,null);
  const video=pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'720p'});
- assert.equal(video.fen,497);assert.match(video.basis,/720p 5 秒/);
+ assert.equal(video.fen,501);assert.match(video.basis,/720p 5 秒/);
  assert.deepEqual(pricing.videoCost({model:'doubao-seedance-2-0-260128',tokens:48038,resolution:'480p',quoteFen:497}),{fen:221,state:'exact'});
  assert.deepEqual(pricing.videoCost({model:'doubao-seedance-2-0-260128',resolution:'480p',quoteFen:497}),{fen:497,state:'estimated'});
  assert.deepEqual(pricing.videoCost({model:'nobody',tokens:1,resolution:'480p',quoteFen:null}),{fen:null,state:'unpriced'});
@@ -72,7 +72,7 @@ test('a failed refresh keeps the last good list; no list means unpriced',async()
  await pricing.ready();ok=false;clock=70000;
  pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'720p'});await pricing.ready();
  assert.equal(warned,1);
- assert.equal(pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'720p'}).fen,497);
+ assert.equal(pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'720p'}).fen,501);
  const huge=createGenPricing({maxBytes:10,fetchImpl:async()=>respond(PRICE_LIST),onWarn:()=>{}});await huge.ready();
  assert.equal(huge.status().loaded,false);
 });
