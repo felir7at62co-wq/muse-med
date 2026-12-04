@@ -35,10 +35,13 @@ import {
 
 const temporary: string[] = []
 const publication = vi.hoisted(() => ({ target: '', rollbackTarget: '', rollback: '', cleanupFailure: false,
-  replaceRead: '', reads: 0, removeClockAfter: '', removeClock: '' }))
+  replaceRead: '', reads: 0, removeClockAfter: '', removeClock: '', freeBytes: 0 }))
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>()
-  return { ...actual, writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
+  return { ...actual, statfs: async (path: string) => {
+    const values = await actual.statfs(path)
+    return publication.freeBytes === 0 ? values : Object.assign(values, { bsize: 1, bavail: publication.freeBytes })
+  }, writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
     await actual.writeFile(...args)
     if (typeof args[0] === 'string' && publication.removeClock && basename(args[0]) === publication.removeClockAfter) {
       await actual.unlink(publication.removeClock)
@@ -75,6 +78,7 @@ afterEach(async () => {
   publication.rollbackTarget = ''
   publication.rollback = ''
   publication.cleanupFailure = false
+  publication.freeBytes = 0
   publication.replaceRead = ''
   publication.reads = 0
   publication.removeClockAfter = ''
@@ -292,7 +296,7 @@ function renderChannel(prepared: Prepared, options: {
   return stubChannel(handlers)
 }
 
-type ClockScenario = 'verified' | 'unavailable source frame' | 'short ending' | 'missing burned video' | 'short burn' | 'output changed'
+type ClockScenario = 'verified' | 'unavailable source frame' | 'short ending' | 'missing burned video' | 'short burn' | 'output changed' | 'short concat' | 'short output' | 'short audio'
 
 function deliveryClockChannel(prepared: Prepared, scenario: ClockScenario) {
   const base = renderChannel(prepared, { resume: true, durationSeconds: 4 })
@@ -304,17 +308,22 @@ function deliveryClockChannel(prepared: Prepared, scenario: ClockScenario) {
     if (command !== 'ffprobe') return await base.channel.run(command, args)
     if (args.includes('-show_frames')) {
       let count = name === 'ending.mp4' ? 120 : name.startsWith('shot_') ? 60 : 240
-      if (name === 'ending.mp4' && scenario === 'short ending') count -= 1
+      if ((name === 'ending.mp4' && scenario === 'short ending') || (name === 'concat.txt' && scenario === 'short concat')
+        || (name === 'output.mp4' && scenario === 'short output')) count -= 1
       const frames = Array.from({ length: count }, (_, pts) => ({ pts }))
       clocks.push({ path, frames: count })
       if (name === 'output.mp4' && scenario === 'output changed') await writeFile(path, 'changed during output verification')
       return { code: 0, stderr: '', stdout: JSON.stringify({ frames, streams: [{ time_base: '1/60',
-        avg_frame_rate: '60/1', r_frame_rate: '60/1', duration_ts: count, nb_frames: String(count) }] }) }
+        avg_frame_rate: '60/1', r_frame_rate: '60/1', ...(name === 'concat.txt' ? {} : { duration_ts: count, nb_frames: String(count) }) }] }) }
     }
     if (sources.includes(path)) {
       const frames = scenario === 'unavailable source frame' ? 60 : 72
       return { code: 0, stderr: '', stdout: probeJson({ durationSeconds: frames / 60, video: { fps: 60, startSeconds: 0,
         frameCount: frames, durationSeconds: frames / 60 } }) }
+    }
+    if (name === 'output.mp4') {
+      return { code: 0, stderr: '', stdout: probeJson({ durationSeconds: 4, video: { fps: 60 },
+        audio: { startSeconds: 0, durationSeconds: scenario === 'short audio' ? 3.9 : 4 } }) }
     }
     if (name === 'subtitled.mp4') {
       const frames = scenario === 'short burn' ? 239 : scenario === 'unavailable source frame' ? 241 : 240
@@ -1392,6 +1401,45 @@ describe('renderEpisode', () => {
       expect(channel.clocks.at(-1)).toMatchObject({ path: f.output, frames: 240 })
       expect(channel.calls.filter(call => call.args.includes('+faststart'))).toHaveLength(1)
     })
+
+  it('streams the verified picture into the final mux when the cache volume cannot hold both full intermediates', async () => {
+    const f = await preparedProject()
+    await writeFile(f.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: 1_000_000 },
+      { shot: 2, startUs: 1_000_000, durationUs: 1_000_000 }], 2))
+    publication.freeBytes = 128 * 1024 ** 2 + 20
+    const channel = deliveryClockChannel(f, 'verified')
+    const result = await render(f, channel, false, undefined, { resume: true })
+    expect(result.ok).toBe(true)
+    const mux = channel.calls.find(call => call.args.includes('+faststart'))
+    expect(mux?.args.slice(0, 10)).toEqual(['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-protocol_whitelist', 'file', '-i'])
+    expect(mux?.args.slice(mux.args.indexOf('-fs'), mux.args.indexOf('-fs') + 2)).toEqual(['-fs', '20'])
+    expect(mux?.args[mux.args.indexOf('-filter_complex') + 1]).toContain('atrim=end_sample=192000,alimiter')
+    expect(channel.clocks.map(({ path, frames }) => [basename(path), frames])).toEqual([
+      ['shot_001.mp4', 60], ['shot_002.mp4', 60], ['ending.mp4', 120], ['concat.txt', 240], ['output.mp4', 240],
+    ])
+    expect(channel.calls.filter(call => call.command === 'ffmpeg').map(call => basename(call.args.at(-1) ?? '')))
+      .not.toContain('base.mp4')
+    expect(channel.calls.filter(call => call.command === 'ffmpeg').map(call => basename(call.args.at(-1) ?? '')))
+      .not.toContain('subtitled.mp4')
+    const receipt = await readSourceRecord(sourceRecordPathFor(result.output))
+    expect(receipt?.delivery_inputs?.picture_clock).toMatchObject({ status: 'verified_cfr', total_frames: 240 })
+  })
+
+  it.each([
+    ['short concat', 'RENDER_FRAME_CLOCK'], ['short output', 'RENDER_FRAME_CLOCK'],
+    ['short audio', 'RENDER_AUDIO_CLOCK'], ['no output space', 'RENDER_STORAGE'],
+  ] as const)('preserves the existing delivery on a limited-space %s', async (scenario, expectedCode) => {
+    const f = await preparedProject()
+    await writeFile(f.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: 1_000_000 },
+      { shot: 2, startUs: 1_000_000, durationUs: 1_000_000 }], 2))
+    await writePlaceholder(f.output, 'previously delivered MP4')
+    publication.freeBytes = 128 * 1024 ** 2 + (scenario === 'no output space' ? 0 : 20)
+    const channel = deliveryClockChannel(f, scenario === 'no output space' ? 'verified' : scenario)
+    await expect(render(f, channel, false, undefined, { resume: true })).rejects.toHaveProperty('code', expectedCode)
+    expect(await readFile(f.output, 'utf8')).toBe('previously delivered MP4')
+    expect((await readdir(dirname(f.output))).filter(path => path.endsWith('.mp4'))).toEqual([basename(f.output)])
+    expect((await readdir(dirname(f.output))).filter(path => path.startsWith('.drama-render-'))).toEqual([])
+  })
 
   it.each([
     ['short ending', 'RENDER_FRAME_CLOCK'], ['missing burned video', 'RENDER_AUDIO_CLOCK'],

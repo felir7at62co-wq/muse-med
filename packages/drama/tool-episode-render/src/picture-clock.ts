@@ -120,7 +120,7 @@ const rate = z.string().regex(/^[1-9]\d{0,8}\/[1-9]\d{0,8}$/u).transform((text) 
 })
 const clockProbeSchema = z.object({
   streams: z.tuple([z.object({ time_base: rate, avg_frame_rate: rate, r_frame_rate: rate,
-    duration_ts: frameIndex, nb_frames: z.string().regex(/^\d{1,5}$/u) })]),
+    duration_ts: frameIndex.optional(), nb_frames: z.string().regex(/^\d{1,5}$/u).optional() })]),
   frames: z.array(z.object({ pts: frameIndex })).min(1).max(maxFrames),
 })
 
@@ -130,9 +130,12 @@ const clockProbeSchema = z.object({
  * @param path - Local encoded MP4 to measure.
  * @param fps - Expected integer constant frame rate.
  * @param frames - Expected frame count on this clip's zero-based clock.
+ * @param input - MP4 for ordinary verification, or the generated local concatenation list when streaming.
  */
-export async function requirePictureFrameGrid(toolkit: MediaToolkit, path: string, fps: number, frames: number): Promise<void> {
-  const args = ['-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0', '-select_streams', 'v:0',
+export async function requirePictureFrameGrid(toolkit: MediaToolkit, path: string, fps: number, frames: number,
+  input: 'mov' | 'concat' = 'mov'): Promise<void> {
+  const format = input === 'mov' ? ['-f', 'mov', '-enable_drefs', '0'] : ['-f', 'concat', '-safe', '0']
+  const args = ['-v', 'error', '-protocol_whitelist', 'file', ...format, '-select_streams', 'v:0',
     '-read_intervals', `%+${String(maxSeconds + 1)}`, '-show_streams', '-show_frames',
     '-show_entries', 'stream=time_base,avg_frame_rate,r_frame_rate,duration_ts,nb_frames:frame=pts', '-of', 'json=compact=1', path]
   const outcome = await toolkit.channel.run(toolkit.ffprobe, args)
@@ -152,9 +155,11 @@ export async function requirePictureFrameGrid(toolkit: MediaToolkit, path: strin
   const [avgNum, avgDen] = stream.avg_frame_rate
   const [nominalNum, nominalDen] = stream.r_frame_rate
   const exactFps = BigInt(fps)
+  // A concat list has no final container header. Each segment and the published MP4 still require the complete header and grid.
+  const completeHeader = stream.duration_ts !== undefined && Number(stream.nb_frames) === frames
+    && BigInt(stream.duration_ts) * baseNum * exactFps === BigInt(frames) * baseDen
   if (avgNum !== exactFps * avgDen || nominalNum !== exactFps * nominalDen
-    || parsed.data.frames.length !== frames || Number(stream.nb_frames) !== frames
-    || BigInt(stream.duration_ts) * baseNum * exactFps !== BigInt(frames) * baseDen
+    || parsed.data.frames.length !== frames || (input === 'mov' && !completeHeader)
     || parsed.data.frames.some(({ pts }, index) => BigInt(pts) * baseNum * exactFps !== BigInt(index) * baseDen)) {
     throw new HarnessError('实际画面的帧数或时间戳与交付时间线不一致，请重新渲染并复验。', 'RENDER_FRAME_CLOCK')
   }
