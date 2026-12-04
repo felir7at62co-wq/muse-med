@@ -34,6 +34,7 @@ async function fixture(options: {
   reportTool?: 'video_inspect' | 'video_source_review'
   characterChecks?: CharacterChecks
   decodedTime?: number
+  uncertainties?: readonly string[]
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-source-qa-consumer-')), ctx = new Context()
   fixtures.push({ ctx, root })
@@ -51,11 +52,13 @@ async function fixture(options: {
   if (info === undefined) throw new Error('Missing fixture media')
   const review: VideoReview = { id: VideoReviewId('original-review'), episode: '50', path: mediaPath,
     source_version: info.version, duration: 3, scanned_until: 3, scan_complete: true,
-    frames: [{ id: 'F00001', time: 1, reasons: ['fixture'], exposed: true,
+    frames: (options.uncertainties ?? ['']).map((uncertainty, index) => ({
+      id: `F${String(index + 1).padStart(5, '0')}`, time: 1 + index / 100, reasons: ['fixture'], exposed: true,
       ...options.decodedTime === undefined ? {} : { decoded_time: options.decodedTime },
       image: { attachmentId: 'fixture-frame', mediaType: 'image/png', bytes: 1, width: 1, height: 1 },
-      observation: { visible: '测试画面中的人物站在门口', change: '人物转头', uncertainty: '',
-        ...options.characterChecks === undefined ? {} : { character_checks: options.characterChecks } } }] }
+      observation: { visible: '测试画面中的人物站在门口', change: '人物转头', uncertainty,
+        ...options.characterChecks === undefined ? {} : { character_checks: options.characterChecks } },
+    })) }
   saveReview(readReviews, session, review)
   const issue = (name: string, value: Record<string, JsonValue>, isError = false) => {
     const callId = ToolCallId(randomUUID())
@@ -286,7 +289,7 @@ it('requires the same initiating Session for observation evidence', async () => 
 })
 
 it.each(['incomplete scan', 'unscanned tail', 'no frames', 'unexposed image', 'missing image',
-  'missing observation', 'uncertainty'] as const)('rejects incomplete observation evidence: %s', async (kind) => {
+  'missing observation'] as const)('rejects incomplete observation evidence: %s', async (kind) => {
   const f = await fixture({ ocr: false })
   const review = structuredClone(f.review)
   const frame = review.frames[0]!
@@ -296,9 +299,25 @@ it.each(['incomplete scan', 'unscanned tail', 'no frames', 'unexposed image', 'm
   if (kind === 'unexposed image') frame.exposed = false
   if (kind === 'missing image') delete frame.image
   if (kind === 'missing observation') delete frame.observation
-  if (kind === 'uncertainty') frame.observation!.uncertainty = '手部是否接触墙面仍需补看。'
   saveReview(f.readReviews, f.session, review)
-  await expect(f.verifyObservation()).rejects.toThrow('SOURCE_QA_REVIEW')
+  await expect(f.verifyObservation()).rejects.toThrow('SOURCE_QA_REVIEW: 当前视频仍需video_inspect完整scan、next实际看图及observe')
+})
+
+it('refuses a complete issued report with unresolved observations and lists a bounded batch from the same review', async () => {
+  const f = await fixture({ uncertainties: ['无新增疑点', ...Array.from({ length: 9 }, () => '手部是否接触墙面仍需补看。')] })
+  const guidance = 'SOURCE_QA_REVIEW: review_id=original-review 已完成扫描，仍有 9 帧的观察待核实。'
+    + '请在原审看会话中用 video_inspect 对同一 review_id 按批次上限 revisit 缓存原图，'
+    + '从 frame_ids=["F00002","F00003","F00004","F00005"] 开始，再用 observe 更新实际观察。'
+  await expect(f.verifyObservation()).rejects.toThrow(guidance)
+  await expect(f.verify()).rejects.toThrow(guidance)
+})
+
+it('validates the artifact, issuance and source before offering unresolved observation guidance', async () => {
+  const f = await fixture({ ocr: false, report: false, uncertainties: ['手部是否接触墙面仍需补看。'] })
+  await expect(f.verifyObservation()).rejects.toThrow('报告路径不是当前会话')
+  await expect(f.verifyObservation({ ...f.observation, inspectionSha256: '0'.repeat(64) })).rejects.toThrow('SOURCE_QA_ARTIFACT')
+  await appendFile(f.observation.mediaPath, 'changed source')
+  await expect(f.verifyObservation()).rejects.toThrow('SOURCE_QA_CHANGED')
 })
 
 it.each(['missing', 'failed', 'pending'] as const)('requires successful committed observation issuance: %s', async (kind) => {
