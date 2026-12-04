@@ -33,12 +33,12 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianLedger,
+import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianError, JubianLedger,
   readProjectBudget, reconcileUpscaleBatchCharges, updateProjectBudget, updateUpscaleBatchBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
 import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
 import { readUpscaleCharges } from './upscale-orders.ts'
-import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileMixedVideoBatch, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
+import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileMixedVideoBatch, reconcileRecordedVideo, recordVideoAssetNote, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
 import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
@@ -1320,12 +1320,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     parameters: {
       method: { type: 'string', required: true,
         enum: ['list', 'get', 'create', 'create_batch', 'save', 'edit_preview', 'edit_batch_preview', 'edit_apply', 'generate', 'select_assets', 'prepare_video', 'submit_video',
-          'submit_video_batch', 'reconcile_video', 'erase_subtitle', 'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'],
+          'submit_video_batch', 'record_asset_note', 'reconcile_video', 'erase_subtitle', 'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'],
         description: 'list=按 script_id 分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；'
           + 'save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；'
           + 'select_assets=写入选定资产（免费，强制 isGenerate=0）；'
           + 'prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；'
           + 'submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；'
+          + 'record_asset_note=为这张分镜的一个素材提醒保存实际理由（本地、免费），传原 preview_path、原 idempotency_key、asset_name、reason；只更新对应条目；'
           + 'reconcile_video=按project_dir和原idempotency_key只读恢复已有意图，缺证据保持unknown，绝不新建key或重发生成PUT；'
           + 'delete_preview=检查删除目标；delete_apply=按检查结果删除卡（不可恢复）；'
           + 'erase_subtitle=去字幕（按实时目录计价、异步）；audio_preview=预览原卡音频引用替换；audio_apply=应用并真实回读（免费，不新建、不生成）；'
@@ -1389,13 +1390,21 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       project_dir: { ...ARGS.project_dir,
         description: 'audio_preview / audio_apply 必填；prepare_video / generate 准备阶段必填、submit_video 可选：项目目录须含 project_config.json，且 jubian_script_id 必须等于实时 scriptId。' },
       preview_path: { ...ARGS.preview_path,
-        description: 'audio_apply 必填：audio_preview 返回的 preview_path；submit_video / generate 提交阶段使用 prepare_video 返回的路径。原样传入，不猜测或手写文件名；新 generate 不带此项时仅准备预览。' },
+        description: 'audio_apply 必填：audio_preview 返回的 preview_path；submit_video / generate 提交阶段和 record_asset_note 使用 prepare_video 返回的路径。原样传入，不猜测或手写文件名；新 generate 不带此项时仅准备预览。' },
       video_previews: ARGS.video_previews,
+      asset_name: { type: 'string', description: 'record_asset_note 必填：资产提醒的精确名称。' },
+      reason: { type: 'string', description: 'record_asset_note 必填：依据该镜剧本填写实际理由。' },
       ...VIDEO_ESTIMATE_ARGS,
     },
     output: storyboardOutput(generationBindings),
     execute: async (args, exec) => {
       const dispatchInput = async (input: MethodArgs): Promise<Record<string, unknown>> => {
+        if (input.method === 'record_asset_note') {
+          const workspace = exec.agent && ctx.get('workingDirectory')?.get(exec.agent.session)
+          if (!workspace) throw new JubianError('INVALID_ARGUMENT', '请在原项目工作区的制作会话记录素材理由。')
+          const item = { preview_path: need(input.preview_path, 'preview_path'), idempotency_key: requireKey(input.idempotency_key) }
+          return await recordVideoAssetNote(item, workspace, need(input.asset_name, 'asset_name'), need(input.reason, 'reason'), exec.signal)
+        }
         const warnings = new Set<string>()
         const historyReadOnly = client.isHistoryReadOnly()
         if (!historyReadOnly && (config.generationWatch || config.sessionVideoSelection) && input.method === 'submit_video_batch') {

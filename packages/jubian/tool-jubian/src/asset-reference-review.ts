@@ -9,6 +9,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { assetCoversEpisode, type NativeOrderedAsset } from '@deepseek-ai/dsh-jubian-api'
 
@@ -173,11 +174,62 @@ export const ASSET_REFERENCE_NOTES = 'video_tasks/asset-reference-notes.json'
 /** Shortest accepted explanation; a placeholder such as "ok" is not a reason. */
 const MIN_REASON_LENGTH = 4
 
+function noteRecord(value: unknown): Record<string, unknown> {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>
+  throw new TypeError('Expected an asset note object')
+}
+
+async function readNoteFile(path: string): Promise<Record<string, unknown>> {
+  try {
+    const parsed: unknown = JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/u, ''))
+    return noteRecord(parsed)
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return {}
+    throw error
+  }
+}
+
 async function readNotes(projectRoot: string): Promise<Record<string, unknown>> {
   try {
-    const parsed: unknown = JSON.parse((await readFile(join(projectRoot, ASSET_REFERENCE_NOTES), 'utf8')).replace(/^\uFEFF/u, ''))
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+    return await readNoteFile(join(projectRoot, ASSET_REFERENCE_NOTES))
   } catch { return {} }
+}
+
+/**
+ * Resolve one review finding without rewriting unrelated entries.
+ * @param projectRoot - Existing project owning the validated preview under video_tasks.
+ * @param storyboardId - Card ID from that preview.
+ * @param assetName - Exact asset name in the review.
+ * @param reason - Project-specific explanation from the shot script.
+ * @param review - The verified preview's asset findings.
+ * @param signal - Cancellation while waiting for the notes file lock.
+ * @returns Whether a changed reason was saved.
+ */
+export async function recordAssetReferenceNote(projectRoot: string, storyboardId: number, assetName: string, reason: string,
+  review: AssetReferenceReview, signal?: AbortSignal): Promise<boolean> {
+  if (reason.trim().length < MIN_REASON_LENGTH) {
+    throw new JubianError('INVALID_ARGUMENT', '请按实际分镜填写这项资产提醒的具体理由。')
+  }
+  const matchesReview = review.unmentioned.some(item => item.name === assetName)
+    || review.off_episode.some(item => item.name === assetName && item.bound_asset_id === undefined)
+  if (review.status !== 'review' || !matchesReview
+    || review.off_episode.some(item => item.name === assetName && item.bound_asset_id !== undefined)) {
+    throw new JubianError('INVALID_ARGUMENT', '该资产不是这份预览中可记录理由的提醒。已确认错绑的场景需要重新选择资产。')
+  }
+  const path = join(projectRoot, ASSET_REFERENCE_NOTES)
+  return await withFileLock(path, async () => {
+    let notes: Record<string, unknown>, card: Record<string, unknown>
+    try {
+      notes = await readNoteFile(path)
+      card = Object.hasOwn(notes, storyboardId) ? noteRecord(notes[storyboardId]) : {}
+    } catch {
+      throw new JubianError('CONTRACT_CHANGED', `无法读入原 ${ASSET_REFERENCE_NOTES} 或这张分镜的已有备注，原文件未改动。`)
+    }
+    const next = reason.trim()
+    if (card[assetName] === next) return false
+    await writeFileAtomic(path, `${JSON.stringify({ ...notes, [storyboardId]: { ...card, [assetName]: next } }, null, 2)}\n`, { mode: 0o600 })
+    return true
+  }, signal === undefined ? undefined : { signal })
 }
 
 /**
@@ -208,8 +260,8 @@ export async function assertAssetReferencesSettled(projectRoot: string, storyboa
     return typeof reason !== 'string' || reason.trim().length < MIN_REASON_LENGTH
   })
   if (missing.length === 0) return
-  const example = JSON.stringify({ [String(storyboardId)]: { [missing[0] as string]: '仅为台词提及，不出镜，不需要参考图' } })
   throw new JubianError('INVALID_ARGUMENT', `ASSET_REFERENCE_UNSETTLED: 分镜 ${String(storyboardId)} 有未处理的资产提醒：${missing.join('、')}。`
     + '没有发送 PUT，没有收费。二选一：补 @ 并 select_assets 回读后重新 prepare_video；'
-    + `或在项目的 ${ASSET_REFERENCE_NOTES} 中按分镜 ID 为每项写明理由，例如 ${example}。理由会保留，供人工逐集复核。`)
+    + '或按分镜核实后，用 jubian_storyboard 的 record_asset_note 逐项传原 preview_path、原 idempotency_key、资产全名 asset_name 和具体 reason。'
+    + `这会只写对应条目到 ${ASSET_REFERENCE_NOTES}。请勿直接重写整个文件。`)
 }

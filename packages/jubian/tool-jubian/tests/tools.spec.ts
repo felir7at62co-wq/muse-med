@@ -9,6 +9,7 @@ import { JubianImageRoutes } from '../src/image.ts'
 import { JubianToken } from '../src/token.ts'
 import { JubianBudgets } from '../src/budget.ts'
 import * as Methods from '../src/methods.ts'
+import * as Native from '../src/native.ts'
 import { JubianVideoSelection } from '../src/video-session.ts'
 import * as ReferenceBridge from '../src/character-reference-qa-bridge.ts'
 import * as ReferenceStore from '../src/character-reference-qa-authorization.ts'
@@ -530,7 +531,7 @@ describe('tool-jubian registration', () => {
     // three methods and their arguments must be visible in the schema.
     expect((storyboard.properties as Record<string, { enum?: string[] }>).method!.enum)
       .toEqual(['list', 'get', 'create', 'create_batch', 'save', 'edit_preview', 'edit_batch_preview', 'edit_apply',
-        'generate', 'select_assets', 'prepare_video', 'submit_video', 'submit_video_batch', 'reconcile_video', 'erase_subtitle',
+        'generate', 'select_assets', 'prepare_video', 'submit_video', 'submit_video_batch', 'record_asset_note', 'reconcile_video', 'erase_subtitle',
         'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'])
     expect((storyboard.properties as Record<string, Record<string, unknown>>).selections!).toMatchObject(
       { type: 'array',
@@ -705,6 +706,25 @@ it('keeps reads and preparation outside paid-watch enrollment and refuses submis
   await expect(board.execute({ method: 'submit_video', preview_path: '/unused/preview.json', idempotency_key: 'original' }, { agent, signal }))
     .rejects.toThrow('Generation watch requires the Host Session controller and persistence')
   expect(executor).toHaveBeenCalledTimes(2)
+})
+it('routes a storyboard note through the current agent workspace without enrolling a generation watch', async () => {
+  const record = vi.spyOn(Native, 'recordVideoAssetNote').mockResolvedValue({ status: 'recorded', put_sent: false })
+  onTestFinished(() => { record.mockRestore() })
+  const workspace = vi.fn(() => 'bound-workspace')
+  const { registered } = await mount({ config: { generationWatch: true }, services: { workingDirectory: { get: workspace } } })
+  const board = registered.find(tool => tool.name === 'jubian_storyboard')!
+  const signal = new AbortController().signal, session = { id: 'asset-note-fixture' }
+  const preview = { preview_path: 'video_tasks/original.json', idempotency_key: 'original' }
+  const reason = '角色只在旁白中被提及'
+  const args = { method: 'record_asset_note', ...preview, asset_name: '师父', reason }
+  await expect(board.execute(args, { signal })).rejects.toThrow('原项目工作区的制作会话')
+  const exec = { agent: { session }, signal }
+  const withoutWorkspace = (await mount()).registered.find(tool => tool.name === 'jubian_storyboard')!
+  await expect(withoutWorkspace.execute(args, exec)).rejects.toThrow('原项目工作区的制作会话')
+  await expect(board.execute(args, exec)).resolves.toEqual({ status: 'recorded', put_sent: false })
+  expect(workspace).toHaveBeenCalledWith(session)
+  expect(record).toHaveBeenCalledWith(preview, 'bound-workspace', '师父', reason, signal)
+  expect(record).toHaveBeenCalledTimes(1)
 })
 it('requires a conversation and an active video-selection service at registered tool entry points', async () => {
   const tools = (await mount({ config: { sessionVideoSelection: true } })).registered
