@@ -280,7 +280,7 @@ it('leaves non-enforcing deployments on their existing free preparation contract
   const prepared = await f.invoke({ method: 'prepare_video', storyboard_id: 1, project_dir: f.root })
   expect(prepared.value).not.toHaveProperty('video_submission_scope')
   const check = await f.invoke({ method: 'check_video_scope', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
-  expect(check.value).toMatchObject({ put_sent: false, items: [{ status: 'unavailable' }] })
+  expect(check.isError).toBe(true)
 })
 
 it.each(['submit_video', 'submit_video_batch', 'generate'])('keeps real manual binding instructions out of paid %s dispatch', async (method) => {

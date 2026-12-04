@@ -1319,8 +1319,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '缺少数字 materialAssetId 时只从唯一匹配的正式主体素材读取父资产；映射不明则提示人工核对，绝不把 asset-... 用作数字父资产 ID。'
       + '按精确模型 ID 解析当前目录；不支持、匹配不唯一或超过该模型时长上限时拒绝，不自动换模型，'
       + '同步完成后的预览准备仅在 <project_dir>/video_tasks/ 原子写一份 *.storyboard-native.prepared.json，不创建任务、不收费；'
-      + 'video_submission_scope 是本会话对该冻结预览的当前制作范围核对。旧会话曾称未授权或准备要求用户补短口令时，先以原路径和原键调用 check_video_scope。'
-      + 'covered 时沿原键对账并按现有预算和素材规则继续；not_covered 时保留预览。此检查不提交、不代表订单或预算已通过。'
+      + (config.requireVideoIntent
+        ? 'video_submission_scope 是本会话对该冻结预览的当前制作范围核对。旧会话曾称未授权或准备要求用户补短口令时，先以原路径和原键调用 check_video_scope。'
+          + 'covered 时沿原键对账并按现有预算和素材规则继续；not_covered 时保留预览。此检查不提交、不代表订单或预算已通过。'
+        : '')
       + 'submit_video 的 idempotency_key 必须等于该 preview 自带的 idempotencyKey（指纹），'
       + 'PUT 前做远端任务全量双快照对账，确认无冲突后最多执行一次 PUT /aigc/storyboard（isGenerate=1），'
       + '随后第二次快照回读每个子项的 assetId/materialName/imageUrl 与顺序；'
@@ -1345,13 +1347,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     parameters: {
       method: { type: 'string', required: true,
         enum: ['list', 'get', 'create', 'create_batch', 'save', 'edit_preview', 'edit_batch_preview', 'edit_apply', 'generate', 'select_assets', 'prepare_video', 'submit_video',
-          'submit_video_batch', 'check_video_scope', 'reconcile_video', 'erase_subtitle', 'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'],
+          'submit_video_batch', ...(config.requireVideoIntent ? ['check_video_scope'] : []),
+          'reconcile_video', 'erase_subtitle', 'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'],
         description: 'list=按 script_id 分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；'
           + 'save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；'
           + 'select_assets=写入选定资产（免费，强制 isGenerate=0）；'
           + 'prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；'
           + 'submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；'
-          + 'check_video_scope=只读核对当前会话对原冻结预览的制作范围，传原 preview_path 和 idempotency_key 或 video_previews 列表；'
+          + (config.requireVideoIntent
+            ? 'check_video_scope=只读核对当前会话对原冻结预览的制作范围，传原 preview_path 和 idempotency_key 或 video_previews 列表；' : '')
           + 'reconcile_video=按project_dir和原idempotency_key只读恢复已有意图，缺证据保持unknown，绝不新建key或重发生成PUT；'
           + 'delete_preview=检查删除目标；delete_apply=按检查结果删除卡（不可恢复）；'
           + 'erase_subtitle=去字幕（按实时目录计价、异步）；audio_preview=预览原卡音频引用替换；audio_apply=应用并真实回读（免费，不新建、不生成）；'
@@ -1450,7 +1454,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             const target = paymentTarget(pack.preview_path, pack.preview, need(items[index], 'video_previews').preview_path)
             const identity = { idempotency_key: pack.idempotency_key, script_id: target.scriptId,
               storyboard_id: pack.preview.storyboardId, episode: target.episode }
-            if (!config.requireVideoIntent || !intent || !agent) return { ...identity, status: 'unavailable',
+            if (!intent || !agent) return { ...identity, status: 'unavailable',
               reason: '当前宿主或调用方没有可核对的会话制作授权。' }
             try {
               await assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, undefined, false)

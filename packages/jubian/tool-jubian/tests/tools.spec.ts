@@ -429,6 +429,17 @@ describe('tool-jubian registration', () => {
         'jubian_storyboard', 'jubian_video', 'jubian_watch'])
   })
 
+  it.each([true, false])('publishes frozen scope checks only when the Host enforces operator intent (enabled=%s)', async (enabled) => {
+    const { registered } = await mount({ config: { requireVideoIntent: enabled } })
+    const storyboard = registered.find(tool => tool.name === 'jubian_storyboard')
+    expect(storyboard).toBeDefined()
+    const methods = storyboard?.parameters.properties as { method: { enum: string[]; description: string } }
+    expect(methods.method.enum.includes('check_video_scope')).toBe(enabled)
+    expect(methods.method.description.includes('check_video_scope')).toBe(enabled)
+    expect(storyboard?.description.includes('check_video_scope')).toBe(enabled)
+    expect(storyboard?.description.includes('video_submission_scope')).toBe(enabled)
+  })
+
   it('states the paid and side-effecting nature in the description itself', async () => {
     const tools = (await mount()).registered
     const byName = new Map(tools.map(tool => [tool.name, tool.description]))
@@ -530,7 +541,7 @@ describe('tool-jubian registration', () => {
     // three methods and their arguments must be visible in the schema.
     expect((storyboard.properties as Record<string, { enum?: string[] }>).method!.enum)
       .toEqual(['list', 'get', 'create', 'create_batch', 'save', 'edit_preview', 'edit_batch_preview', 'edit_apply',
-        'generate', 'select_assets', 'prepare_video', 'submit_video', 'submit_video_batch', 'check_video_scope', 'reconcile_video', 'erase_subtitle',
+        'generate', 'select_assets', 'prepare_video', 'submit_video', 'submit_video_batch', 'reconcile_video', 'erase_subtitle',
         'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'])
     expect((storyboard.properties as Record<string, Record<string, unknown>>).selections!).toMatchObject(
       { type: 'array',
