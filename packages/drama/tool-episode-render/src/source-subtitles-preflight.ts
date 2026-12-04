@@ -100,7 +100,13 @@ async function readEvidence(ref: EvidenceRef): Promise<RawScan | undefined> {
   return undefined
 }
 
-/** Reuse completed ranges that the Host issued for these source bytes, and run missing ranges through normal tool policy. */
+/**
+ * Reuse completed ranges that the Host issued for these source bytes, and run missing ranges through normal tool policy.
+ * @param ctx - Host context providing the tool execution pipeline.
+ * @param parent - Current tool call, including its initiating session and cancellation signal.
+ * @param ledger - Optional Host ledger for reusing completed ranges in that session.
+ * @returns A source scanner that reports verified OCR ranges and whether coverage is complete.
+ */
 export function createSourceSubtitleScanner(ctx: Context, parent: ToolRunContext, ledger?: IssuedReceiptLedger): ScanSource {
   const pipeline = new ToolExecutionPipeline(ctx)
   const session = parent.agent?.session
@@ -165,7 +171,15 @@ function sourceChanged(path: string): HarnessError {
   return new HarnessError(`选源已变化：${path}。请重新 prepare 后核对当前画面。`, 'SOURCE_SUBTITLE_PRECHECK_SOURCE_CHANGED')
 }
 
-/** Bind preflight to the manifest's original media and the renderer's prepared copy of each selected shot. */
+/**
+ * Bind preflight to the manifest's original media and the renderer's prepared copy of each selected shot.
+ * @param paths - Project and episode paths used to resolve original and prepared media.
+ * @param document - Current shot manifest.
+ * @param clips - Prepared timeline clips selected for the episode.
+ * @param cues - Dialogue cues on the episode timeline.
+ * @param scan - Source scanner carrying the current tool call's cancellation signal.
+ * @returns Verified prepared-media hashes and warnings for incomplete evidence.
+ */
 export async function preflightPreparedSourceSubtitles(paths: EpisodePaths, document: unknown, clips: Timeline['clips'],
   cues: readonly SubtitleCue[], scan: ScanSource): ReturnType<typeof preflightSourceSubtitles> {
   const rows = new Map(parseShotManifest(document, paths.sources).map(row => [row.shot, row]))
@@ -187,7 +201,14 @@ async function projectMedia(root: string, file: string): Promise<string | undefi
   return undefined
 }
 
-/** Identify overlapping old dialogue before an unattended render can add a second layer. */
+/**
+ * Identify overlapping old dialogue before an unattended render can add a second layer.
+ * @param project - Project root containing the original and prepared media.
+ * @param clips - Selected clips with their original and prepared paths and episode offsets.
+ * @param cues - Dialogue cues on the episode timeline.
+ * @param scanSource - OCR scanner for the verified original media bytes.
+ * @returns Verified prepared-media hashes and warnings for incomplete evidence.
+ */
 export async function preflightSourceSubtitles(project: string, clips: readonly SourceClip[], cues: readonly SubtitleCue[],
   scanSource: ScanSource): Promise<{ hashes: ReadonlyMap<string, string>; warnings: string[] }> {
   const findings: string[] = []
