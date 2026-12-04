@@ -164,8 +164,8 @@ export async function buildEpisodeCues(input: CueBuildInput): Promise<BuiltCues>
         id: 'subtitle_line_coverage',
         detail: `镜头 ${String(shot.source.shot)} 声明了 ${String(lines.length)} 条台词，`
           + '但对齐文档里没有这一镜的时间。',
-        fix: `对 ${shot.video} 重跑一次语音识别，把这一镜的结果补进 ${input.alignmentPath}；`
-          + '不要用估算时间给这一镜排字幕。',
+        fix: `先查找 ${shot.audio} 的同源转写收据，再把这一镜的结果补进 ${input.alignmentPath}。`
+          + '缺少有效收据时按现有授权对所选声音转写，保留待核的时码。',
       })
       continue
     }

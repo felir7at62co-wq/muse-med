@@ -1,7 +1,7 @@
 """Place one episode's script lines onto their real positions in each shot.
 
 The script retains the declared dialogue and aligns it to word timestamps from
-Muse cloud transcription receipts. Source SHA-256 must match the current shot.
+Muse cloud transcription receipts. Source SHA-256 must match the selected audio.
 Fully matched lines retain their measured spans. Invalid, overlapping or
 out-of-clip anchors fail rather than being compressed into an aligned result.
 Explicit local model arguments remain available for an offline installation;
@@ -586,11 +586,11 @@ def _read_cloud_alignment(video: Path, receipt_path: Path, allow_empty: bool = F
                           correction: dict | None = None, selected_audio: Path | None = None) -> tuple:
     """Read timed words, optional correction evidence, and the verified source digest."""
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    audio = (selected_audio or video).resolve()
     local = receipt.get("kind") == "muse_offline_word_timing"
     if local:
         if receipt.get("recognition") == "no_reliable_words":
             raise SystemExit("本地未识别到可靠字词，本段实际声音仍待核听。")
-        audio = (selected_audio or video).resolve()
         root = Path(receipt.get("project", "")).resolve()
         source, words = receipt.get("source"), receipt.get("transcript")
         transcript = receipt_path.parent / "words.json"
@@ -608,11 +608,11 @@ def _read_cloud_alignment(video: Path, receipt_path: Path, allow_empty: bool = F
             raise SystemExit("本地转写的声音或逐词时间已变化，请重新转写。")
         allow_empty = False
     else:
-        if receipt.get("status") not in ("complete", "silent") or Path(receipt.get("source", "")).resolve() != video.resolve():
+        if receipt.get("status") not in ("complete", "silent") or Path(receipt.get("source", "")).resolve() != audio:
             raise SystemExit("云转写收据未完成或不属于当前镜头。")
-        source_sha256 = sha256_of(video)
+        source_sha256 = sha256_of(audio)
         if receipt.get("sourceSha256") != source_sha256:
-            raise SystemExit("镜头内容已变化或旧收据缺少源文件摘要，请对当前视频重新转写。")
+            raise SystemExit("镜头所选声音内容已变化或旧收据缺少源文件摘要，请优先查找当前音源已有的转写收据。")
         stem, version = receipt.get("stem"), receipt.get("version")
         if not isinstance(stem, str) or not re.fullmatch(r"[\w.-]+", stem) or not isinstance(version, int) or version < 1:
             raise SystemExit("云转写收据的文件标识无效。")
@@ -763,9 +763,11 @@ def main() -> None:
             placed.append({"shot": shot, "strategy": "missing_evidence", "cues": [], "warnings": [message]})
             strategies.append("missing_evidence")
             continue
+        selected_audio = (project / entry["audio"]).resolve() if entry.get("audio") else video
+        if not selected_audio.is_file():
+            raise SystemExit(f"缺少该镜选定声音：{selected_audio}")
         if cloud_receipts is not None:
             try:
-                selected_audio = (project / entry["audio"]).resolve() if entry.get("audio") else video
                 chars, correction_evidence, source_sha256 = _read_cloud_alignment(
                     video, cloud_receipts[shot], allow_empty=not lines, correction=corrections.get(shot), selected_audio=selected_audio)
             except SystemExit as error:
@@ -775,10 +777,10 @@ def main() -> None:
                 strategies.append("missing_evidence")
                 continue
         else:
-            source_sha256 = sha256_of(video)
+            source_sha256 = sha256_of(selected_audio)
             with tempfile.TemporaryDirectory(prefix="align-") as work:
-                chars = transcribe(video, Path(work), model)
-            if sha256_of(video) != source_sha256:
+                chars = transcribe(selected_audio, Path(work), model)
+            if sha256_of(selected_audio) != source_sha256:
                 raise SystemExit(f"镜头 {shot} 在离线识别期间变化，请对当前成片重新转写。")
         duration = probe_seconds(video)
         if any(item[2] > duration + 0.25 for item in chars):

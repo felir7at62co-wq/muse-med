@@ -555,6 +555,12 @@ describe('drama_render subtitles', () => {
         { text: '第二句', start: 1.8, end: 2.6 },
       ] },
     ] })
+    const audio = join(project, 'media', 'original-p2.wav')
+    await writePlaceholder(audio, 'selected audio for shot two')
+    await writeFile(shots, JSON.stringify({ shots: [
+      { shot: 1, video: 'media/p1.mp4' },
+      { shot: 2, video: 'media/p2.mp4', audio },
+    ] }))
     const stub = stubChannel([cueProbes(project)])
     const report = await runDramaRender({
       method: 'subtitles', project, episode: 2, shots, lines: plan, alignment: aligned, subtitleSrt: subtitle,
@@ -562,7 +568,7 @@ describe('drama_render subtitles', () => {
 
     expect(report.ok).toBe(true)
     expect(report.warnings.join('\n')).toContain('对齐文档里没有这一镜的时间')
-    expect(report.warnings.join('\n')).toContain('重跑一次语音识别')
+    expect(report.warnings.join('\n')).toContain(audio)
     expect(report.written).toEqual([`${subtitle}.draft.srt`, `${subtitle}.draft.srt.clock.json`,
       `${subtitle}.review.txt`, `${subtitle}.draft.srt.review.txt`])
     expect(await readFile(`${subtitle}.draft.srt`, 'utf8')).toContain('第一句')
