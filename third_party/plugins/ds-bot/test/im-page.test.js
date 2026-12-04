@@ -218,3 +218,25 @@ test('dsh-im accounts that no connection takes are listed with a Bot picker that
   act(() => add.click())
   assert.equal(opened, 1)
 })
+
+test('a group row sets whether its Bot reads every message; a private row has no such choice', async t => {
+  const page = openConnection(t, connection(chats))
+  const rows = page.rows()
+  const choices = row => [...row.querySelectorAll('button[aria-pressed]')].map(button => [button.textContent, button.getAttribute('aria-pressed')])
+  assert.deepEqual(choices(rows['Ops group']), [['Only when @', 'true'], ['Every message', 'false']])
+  assert.deepEqual(choices(rows.Owner), [])
+  const always = [...rows['Ops group'].querySelectorAll('button[aria-pressed]')].find(button => button.textContent === 'Every message')
+  await act(async () => always.click())
+  assert.deepEqual(page.sent, [['im_test', { chatKey: 'chat-group', responseMode: 'all' }]])
+})
+
+test('access sets who can talk only for private chats; groups set only who may use commands', async t => {
+  const page = openConnection(t, connection(chats))
+  const labels = [...page.container.querySelectorAll('.bt-set-section')]
+    .find(section => section.querySelector('h3')?.textContent === 'Access')
+    .querySelectorAll('[role=group], [aria-label]')
+  const names = [...labels].map(node => node.getAttribute('aria-label')).filter(Boolean)
+  assert.ok(names.includes('Private chats: who can talk'))
+  assert.ok(names.includes('Groups: commands and approvals'))
+  assert.ok(!names.some(name => name.startsWith('Groups: who')))
+})

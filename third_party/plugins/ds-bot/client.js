@@ -309,6 +309,9 @@ var JA = {
   "Approved people": "承認済みの人",
   "Everyone who can talk": "話せる人全員",
   "Only me": "自分だけ",
+  "Replies": "返信",
+  "Only when @": "@ のときだけ",
+  "Every message": "すべてのメッセージ",
   "New chats": "新しいチャット",
   "A Bot each": "それぞれに Bot",
   "To the default Bot": "デフォルトの Bot へ",
@@ -3367,6 +3370,9 @@ var KO = {
   "Approved people": "승인된 사람",
   "Everyone who can talk": "대화 가능한 모든 사람",
   "Only me": "나만",
+  "Replies": "답장",
+  "Only when @": "@할 때만",
+  "Every message": "모든 메시지",
   "New chats": "새 채팅",
   "A Bot each": "각각의 Bot",
   "To the default Bot": "기본 Bot으로",
@@ -6464,6 +6470,9 @@ var ES = {
   "Approved people": "Personas aprobadas",
   "Everyone who can talk": "Quien pueda hablar",
   "Only me": "Solo yo",
+  "Replies": "Respuestas",
+  "Only when @": "Solo con @",
+  "Every message": "Cada mensaje",
   "New chats": "Chats nuevos",
   "A Bot each": "Un Bot para cada uno",
   "To the default Bot": "Al Bot predeterminado",
@@ -9559,6 +9568,9 @@ var FR = {
   "Approved people": "Personnes approuvées",
   "Everyone who can talk": "Quiconque peut parler",
   "Only me": "Moi seulement",
+  "Replies": "Réponses",
+  "Only when @": "Seulement avec @",
+  "Every message": "Chaque message",
   "New chats": "Nouveaux chats",
   "A Bot each": "Un Bot chacun",
   "To the default Bot": "Au Bot par défaut",
@@ -12617,6 +12629,9 @@ var DE = {
   "Approved people": "Freigegebene Personen",
   "Everyone who can talk": "Alle, die schreiben dürfen",
   "Only me": "Nur ich",
+  "Replies": "Antworten",
+  "Only when @": "Nur bei @",
+  "Every message": "Jede Nachricht",
   "New chats": "Neue Chats",
   "A Bot each": "Je ein eigener Bot",
   "To the default Bot": "An den Standard-Bot",
@@ -15690,6 +15705,9 @@ var ZH = {
   "Approved people": "已批准的人",
   "Everyone who can talk": "能说话的人",
   "Only me": "只有我",
+  "Replies": "回话",
+  "Only when @": "只有 @ 才回",
+  "Every message": "一直在线",
   "New chats": "新聊天",
   "A Bot each": "各建一个 Bot",
   "To the default Bot": "交给默认 Bot",
@@ -52707,11 +52725,11 @@ function Requests({ conn, run: run2, busy, actions, withSource = false }) {
   ));
 }
 var ACCESS_SCENES = [
-  ["direct", "Private chats: who can talk", "Private chats: commands and approvals"],
-  ["group", "Groups: who can talk", "Groups: commands and approvals"]
+  ["direct", "Private chats: who can talk", "Private chats: commands and approvals", [["all", "Everyone who can talk"], ["owner", "Only me"]]],
+  ["group", null, "Groups: commands and approvals", [["all", "Approved people"], ["owner", "Only me"]]]
 ];
 var WHO = [["paired", "Approved people"], ["everyone", "Everyone"]];
-var COMMANDS = [["all", "Everyone who can talk"], ["owner", "Only me"]];
+var GROUP_REPLIES = [["mention", "Only when @"], ["all", "Every message"]];
 var NEW_CHATS = [["own", "A Bot each"], ["default", "To the default Bot"]];
 var IDLE_DAYS = [["0", "Off"], ["7", "7 days"], ["30", "30 days"], ["90", "90 days"]];
 var idleOptions = (days) => IDLE_DAYS.some(([id]) => id === String(days)) ? IDLE_DAYS : [...IDLE_DAYS, [String(days), t("30 days").replace("30", String(days))]].sort((a, b2) => Number(a[0]) - Number(b2[0]));
@@ -52737,9 +52755,9 @@ function Access({ conn, busy, run: run2, actions }) {
     (0, import_react71.createElement)(
       "div",
       { className: "bt-set-card" },
-      ACCESS_SCENES.flatMap(([scene, whoLabel, commandLabel]) => [
-        (0, import_react71.createElement)(Choice2, { key: `${scene}-who`, label: whoLabel, options: WHO, value: access[scene].who, disabled: busy, onPick: (who) => run2(actions.imUpdate(conn.id, { access: { [scene]: { who } } })) }),
-        (0, import_react71.createElement)(Choice2, { key: `${scene}-commands`, label: commandLabel, options: COMMANDS, value: access[scene].commands, disabled: busy, onPick: (commands) => run2(actions.imUpdate(conn.id, { access: { [scene]: { commands } } })) })
+      ACCESS_SCENES.flatMap(([scene, whoLabel, commandLabel, commandOptions]) => [
+        whoLabel === null ? null : (0, import_react71.createElement)(Choice2, { key: `${scene}-who`, label: whoLabel, options: WHO, value: access[scene].who, disabled: busy, onPick: (who) => run2(actions.imUpdate(conn.id, { access: { [scene]: { who } } })) }),
+        (0, import_react71.createElement)(Choice2, { key: `${scene}-commands`, label: commandLabel, options: commandOptions, value: access[scene].commands, disabled: busy, onPick: (commands) => run2(actions.imUpdate(conn.id, { access: { [scene]: { commands } } })) })
       ])
     )
   );
@@ -52846,6 +52864,19 @@ function DetailView({ conn, status, roster, actions, onBack, renderFeishuSetting
           (0, import_react71.createElement)(
             "span",
             { className: "bt-set-control" },
+            chat.kind === "group" ? (0, import_react71.createElement)(
+              Segmented,
+              { label: `${t("Replies")} · ${chatName(conn, key, chat)}`, value: chat.responseMode ?? "mention" },
+              GROUP_REPLIES.map(([id, label]) => (0, import_react71.createElement)("button", {
+                key: id,
+                type: "button",
+                "aria-pressed": (chat.responseMode ?? "mention") === id,
+                disabled: busy,
+                onClick: () => {
+                  if ((chat.responseMode ?? "mention") !== id) void run2(actions.imChat(conn.id, { chatKey: key, responseMode: id }));
+                }
+              }, t(label)))
+            ) : null,
             (0, import_react71.createElement)(TargetMenu, {
               value: chat.target ?? null,
               roster,

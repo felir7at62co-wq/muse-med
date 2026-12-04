@@ -261,14 +261,17 @@ function Requests({ conn, run, busy, actions, withSource = false }) {
       h('button', { type: 'button', className: 'bt-send bt-soft-sm', disabled: busy, onClick: () => run(actions.imPair(conn.id, request.id, true)) }, t('Allow')))))
 }
 
-// Who may talk to an IM bot and who may use its commands, set for private chats and for
-// groups. Commands are /stop, /new and answering an approval.
+// Who may talk to an IM bot and who may use its commands. Commands are /stop, /new and
+// answering an approval. Anyone may talk in a group, where the Bot is told whether each
+// sender is approved, so groups set only who may use commands, among approved people.
 const ACCESS_SCENES = [
-  ['direct', 'Private chats: who can talk', 'Private chats: commands and approvals'],
-  ['group', 'Groups: who can talk', 'Groups: commands and approvals'],
+  ['direct', 'Private chats: who can talk', 'Private chats: commands and approvals', [['all', 'Everyone who can talk'], ['owner', 'Only me']]],
+  ['group', null, 'Groups: commands and approvals', [['all', 'Approved people'], ['owner', 'Only me']]],
 ]
 const WHO = [['paired', 'Approved people'], ['everyone', 'Everyone']]
-const COMMANDS = [['all', 'Everyone who can talk'], ['owner', 'Only me']]
+// Whether a group's Bot reads only the messages that @ it, or every message and answers
+// when it has something to add.
+const GROUP_REPLIES = [['mention', 'Only when @'], ['all', 'Every message']]
 // Who answers a chat seen for the first time.
 const NEW_CHATS = [['own', 'A Bot each'], ['default', 'To the default Bot']]
 // Days a Bot made for a chat may stay unused before it is deleted; 0 keeps them. A
@@ -288,9 +291,9 @@ function Access({ conn, busy, run, actions }) {
   return h('section', { className: 'bt-set-section' },
     h('h3', null, t('Access')),
     h('div', { className: 'bt-set-card' },
-      ACCESS_SCENES.flatMap(([scene, whoLabel, commandLabel]) => [
-        h(Choice, { key: `${scene}-who`, label: whoLabel, options: WHO, value: access[scene].who, disabled: busy, onPick: who => run(actions.imUpdate(conn.id, { access: { [scene]: { who } } })) }),
-        h(Choice, { key: `${scene}-commands`, label: commandLabel, options: COMMANDS, value: access[scene].commands, disabled: busy, onPick: commands => run(actions.imUpdate(conn.id, { access: { [scene]: { commands } } })) }),
+      ACCESS_SCENES.flatMap(([scene, whoLabel, commandLabel, commandOptions]) => [
+        whoLabel === null ? null : h(Choice, { key: `${scene}-who`, label: whoLabel, options: WHO, value: access[scene].who, disabled: busy, onPick: who => run(actions.imUpdate(conn.id, { access: { [scene]: { who } } })) }),
+        h(Choice, { key: `${scene}-commands`, label: commandLabel, options: commandOptions, value: access[scene].commands, disabled: busy, onPick: commands => run(actions.imUpdate(conn.id, { access: { [scene]: { commands } } })) }),
       ])))
 }
 
@@ -358,6 +361,11 @@ function DetailView({ conn, status, roster, actions, onBack, renderFeishuSetting
             h('span', { className: 'bt-im-name' }, chatName(conn, key, chat)),
             h('span', { className: 'bt-tag' }, chat.kind === 'group' ? t('Group') : t('Direct'))),
           h('span', { className: 'bt-set-control' },
+            chat.kind === 'group' ? h(Segmented, { label: `${t('Replies')} · ${chatName(conn, key, chat)}`, value: chat.responseMode ?? 'mention' },
+              GROUP_REPLIES.map(([id, label]) => h('button', {
+                key: id, type: 'button', 'aria-pressed': (chat.responseMode ?? 'mention') === id, disabled: busy,
+                onClick: () => { if ((chat.responseMode ?? 'mention') !== id) void run(actions.imChat(conn.id, { chatKey: key, responseMode: id })) },
+              }, t(label)))) : null,
             h(TargetMenu, {
               value: chat.target ?? null, roster, rooms: true, label: t('Bound to'), disabled: busy,
               // A private chat without a target of its own answers through the IM bot's Bot, and so does a group set to follow it.
