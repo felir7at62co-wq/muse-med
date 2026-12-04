@@ -401,9 +401,10 @@ class DoorMode(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             layout = dev.Layout(tmp)
             write(layout.etc / 'dev.json', json.dumps({'host': 'dev.example.cn', 'door': 'basic', 'allow': []}) + '\n')
-            with mock.patch.object(dev, 'L', layout), mock.patch.object(dev, 'nginx_apply', apply), mock.patch.object(dev, 'say'):
+            with mock.patch.object(dev, 'L', layout), mock.patch.object(dev, 'nginx_apply', apply), mock.patch.object(dev, 'say'), \
+                    mock.patch.object(dev.os, 'geteuid', return_value=0):
                 try:
-                    dev.door_mode(mode)
+                    dev.main(['door-mode', mode])
                 except SystemExit:
                     pass
                 return json.loads((layout.etc / 'dev.json').read_text())
@@ -419,6 +420,10 @@ class DoorMode(unittest.TestCase):
             raise SystemExit(1)
         self.assertEqual(self.run_mode('open', refuse)['door'], 'basic')
         self.assertEqual(self.run_mode('ip', lambda: None)['door'], 'basic')
+
+    def test_main_names_no_local_after_a_step_function(self):
+        functions = {name for name, value in vars(dev).items() if callable(value)}
+        self.assertEqual(sorted(set(dev.main.__code__.co_varnames) & functions), [])
 
 
 class ModelKey(unittest.TestCase):

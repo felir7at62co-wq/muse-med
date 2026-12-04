@@ -1718,9 +1718,9 @@ def main(argv):
     elif mode == 'retire-old-undo' and not args:
         retire_old_undo()
     elif mode == 'setup' and args and args[0].startswith('--host='):
-        door_mode = next((a.split('=', 1)[1] for a in args if a.startswith('--door=')), 'basic')
+        door_kind = next((a.split('=', 1)[1] for a in args if a.startswith('--door=')), 'basic')
         allow = next((a.split('=', 1)[1].split(',') for a in args if a.startswith('--allow=')), [])
-        setup(args[0].split('=', 1)[1], door_mode, allow)
+        setup(args[0].split('=', 1)[1], door_kind, allow)
     elif mode == 'build' and len(args) == 1:
         build(args[0])
     elif mode == 'activate' and len(args) <= 1:
