@@ -22,6 +22,7 @@ import { MemoryCredentials } from '../../../credentials/credentials/tests/memory
 import * as JsonlSessionPersistence from '../../../session/session-persistence-jsonl/src/index.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
 import * as Jubian from '../src/index.ts'
+import { paidVideoIntent, assertPaidVideoIntent } from '../src/video-intent.ts'
 import { GenerationWatchStore, GenerationWatchOwnershipConflict } from '../src/generation-watch-store.ts'
 import * as Binding from '../src/generation-binding.ts'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
@@ -48,6 +49,8 @@ async function host(options: {
   reasoningEffort?: ReasoningEffortId
   projectId?: number
   sharedWatch?: string
+  requireVideoIntent?: boolean
+  humanRequest?: string
   sharedLedger?: string
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
@@ -102,7 +105,8 @@ async function host(options: {
     { id: 'controller', name: 'cordis:controller' },
     { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://watch-dispatch.invalid', workspaceSecrets: false,
       ledgerRoot, generationWatchRoot: watchRoot, generationWatch: true, watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
-      videoBatchMaxItems: 2, sessionVideoSelection: options.missingSelection === true } },
+      requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: 2,
+      sessionVideoSelection: options.missingSelection === true } },
   ], builtins: { prompt: SystemPrompt, tools: Tools, 'native-executor': NativeExecutor, credentials: MemoryCredentials, llm: Llm, sessions: SessionStore,
     projections: SessionProjections, agents: AgentRegistry, loop: AgentLoop, persistence: JsonlSessionPersistence,
     controller: { inject: ['llm', 'sessions', 'sessionProjections', 'agents'], apply: async (scope: Context) => {
@@ -117,7 +121,7 @@ async function host(options: {
   const directoryFiber = current.plugin(WorkingDirectory); await directoryFiber
   const agent = await current.agentLoop.create(SessionId('ordinary-production-owner'),
     { ...selection, ...options.reasoningEffort === undefined ? {} : { reasoningEffort: options.reasoningEffort } }, { cwd: root })
-  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Open the original production task.' }], source: { kind: 'user' } }))
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: options.humanRequest ?? 'Open the original production task.' }], source: { kind: 'user' } }))
   await agent.whenIdle()
   await current.sessions.flush(agent.session)
   await current.plugin(Storage)
@@ -154,6 +158,87 @@ async function host(options: {
   return { ctx: current, root, requests, historicalTasks, agent, store, ledger, plan, invoke, workspace,
     directoryFiber, board, model, coordinator }
 }
+
+it.each(['submit_video', 'submit_video_batch', 'generate'])('keeps real manual binding instructions out of paid %s dispatch', async (method) => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '我看了控制台已有脚本，直接绑卡就行' })
+  const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const result = await f.invoke(method === 'submit_video_batch' ? { method, video_previews: [item] } : { method, ...item })
+  expect(ask).not.toHaveBeenCalled()
+  expect(result.isError).toBe(true)
+  expect(result.content).toMatchObject([{ text: expect.stringContaining('没有覆盖') }])
+  expect(await f.ledger.records()).toHaveLength(0)
+  expect(await f.store.listAll()).toHaveLength(0)
+  expect(f.requests.filter(call => call.method === 'PUT')).toEqual([])
+})
+
+it('submits a scoped human production request once and only reads it after a later binding-only request', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '将第9集生出来，并导出剪映草稿' })
+  const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  expect((await f.invoke({ method: 'generate', ...item })).isError).toBe(false)
+  expect(ask).not.toHaveBeenCalled()
+  f.agent.followup(createUserMessage({ content: [{ type: 'text', text: '批量把未绑定好的卡绑好' }], source: { kind: 'user' } }))
+  await f.agent.whenIdle()
+  const next = await f.invoke({ method: 'prepare_video', storyboard_id: 2, project_dir: f.root })
+  const plan = next.value as typeof f.plan
+  expect((await f.invoke({ method: 'submit_video', preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })).isError).toBe(true)
+  expect((await f.invoke({ method: 'submit_video', ...item })).isError).toBe(false)
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
+})
+
+it('continues approved episodes in an unattended project after one episode is reclaimed for manual production', async () => {
+  const brief = '请建立持续目标，按顺序完成《测试剧》第05～09集，测试目录，剧变项目7241。\n实际付费生成已经授权。按集记录费用。现在开始。'
+  const f = await host({ recorded: false, requireVideoIntent: true, projectId: 7241, humanRequest: brief })
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  f.agent.followup(createUserMessage({ content: [{ type: 'text', text: '第7集我自己做' }], source: { kind: 'user' } }))
+  await f.agent.whenIdle()
+  const result = await f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
+})
+
+it('does not transfer an existing series grant when the bound project in the same directory changes', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '无人值守生成整部剧' })
+  const submit = (plan: typeof f.plan) => f.invoke({ method: 'submit_video',
+    preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })
+  expect((await submit(f.plan)).isError).toBe(false)
+  await f.ctx.sessions.flush(f.agent.session)
+  const handle = await f.ctx.sessionPersistence.open(f.agent.session.id, 'read')
+  try {
+    const persisted = await handle.read()
+    const state = persisted.events.reduce<ReturnType<typeof paidVideoIntent.stateSchema.parse>>(
+      (prior, event) => paidVideoIntent.apply(prior, event), paidVideoIntent.init(handle.header, handle.inheritedEventCount))
+    expect(state.grant).toEqual({ kind: 'project' })
+    await expect(assertPaidVideoIntent(f.ctx, { stateOf: () => state } as never, f.agent,
+      { projectDir: f.root, scriptId: 2709, episode: 9 }, f.ledger.root)).rejects.toThrow('项目绑定已改变')
+  } finally { await handle.close() }
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
+})
+
+it('asks once about a deictic request and sends only the displayed frozen board when the operator approves', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成这一镜' })
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  f.ctx.provide('userQuestions', { ask })
+  const result = await f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(ask).toHaveBeenCalledOnce()
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
+})
+
+it('ignores background messages asking for a new paid video after a user only provides a budget', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '每集预算100元' })
+  f.agent.followup(createUserMessage({ content: [{ type: 'text', text: '无人值守生成整部剧' }],
+    source: { kind: 'jubian-video-selection' } }))
+  await f.agent.whenIdle()
+  const result = await f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  expect(result.isError).toBe(true)
+  expect(await f.ledger.records()).toHaveLength(0)
+  expect(f.requests.filter(call => call.method === 'PUT')).toEqual([])
+})
 
 it('watches the first paid dialogue sample and leaves later unbound shots available without phantom generation runs', async () => {
   const f = await host({ recorded: false })

@@ -28,6 +28,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-character-reference'
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { readMediaPostprocess } from './mediakit.ts'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import { assertPaidVideoIntent, confirmImplicitVideoTargets, paidVideoIntent, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -57,7 +60,7 @@ import { ASSET_CATEGORIES, resolveNaming } from './naming.ts'
 import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
-import { readVideoBatchPreviews, resolveVideoBatchOptions, videoBatchReport } from './native.ts'
+import { paymentTarget, readVideoBatchPreviews, resolveVideoBatchOptions, videoBatchReport } from './native.ts'
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection, assertSavedVideoModel, readSavedVideoModel, unattendedMode } from './video-session.ts'
 export { JubianVideoSelection } from './video-session.ts'
@@ -162,6 +165,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   watchPollIntervalMs?: number
   /** Watch deadline in milliseconds; integer 1..86400000, default 1800000. */
   watchTimeoutMs?: number
+  /** Enforce the direct operator's project/episode scope before a new video submission. */
+  requireVideoIntent?: boolean
   /** Keep native video submissions under Host observation across session idle and Host restart. */
   generationWatch?: boolean
   /** Private directory holding unfinished generation watches and completion notices. */
@@ -660,6 +665,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.fiber.assertActive()
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
   })
+  let intent: ProjectionHandle<ReturnType<typeof paidVideoIntent.stateSchema.parse>> | undefined
+  if (config.requireVideoIntent) ctx.inject(['sessionProjections'], async (scope) => {
+    const handle = await scope.sessionProjections.register(paidVideoIntent)
+    scope.fiber.assertActive()
+    intent = handle
+    scope.effect(() => () => { if (intent === handle) intent = undefined })
+  })
+  const videoIntentFor = (agent?: Agent, confirmed?: ConfirmedVideoPreviews) => config.requireVideoIntent
+    ? (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, confirmed) : undefined
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
   ctx.provide('jubianGenerationSessionBindings', generationSessionBindings)
@@ -1416,6 +1430,23 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
         }
         const agent = exec.agent
+        let confirmed: ConfirmedVideoPreviews | undefined
+        const current = agent && intent?.stateOf(agent.session)
+        if (current?.clarify && !current.grant && agent && !historyReadOnly
+          && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) {
+          const method = input.method === 'generate' ? await resolveGenerateMethod(ledger, input) : input.method
+          if (method === 'submit_video' || method === 'submit_video_batch') {
+            const items = method === 'submit_video_batch' ? input.video_previews :
+              [{ preview_path: await resolvePreviewPath(input), idempotency_key: requireKey(input.idempotency_key) }]
+            const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems)
+            const targets = []
+            for (const pack of frozen) {
+              if (!await ledger.find(pack.idempotency_key)) targets.push(paymentTarget(pack.preview_path, pack.preview))
+            }
+            confirmed = await confirmImplicitVideoTargets(ctx, intent, agent, targets, exec.signal)
+          }
+        }
+        const assertVideoIntent = videoIntentFor(agent, confirmed)
         const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
         const assertVideoModel = !config.sessionVideoSelection || !agent ? undefined : (model: Record<string, unknown>) => {
           if (service) service.assertCurrent(agent, model, warnings)
@@ -1437,6 +1468,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
+            ...(assertVideoIntent ? { assertVideoIntent } : {}),
             ...(selectionVideoModel ? { selectionVideoModel } : {}),
           })
           // Only this Host's successful watch enrollment may issue these identities.
@@ -1558,7 +1590,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
           dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
           captured.lease.assertCurrent()
-          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings)
+          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings, assertVideoIntent)
           captured.lease.assertCurrent()
           if (waiting.size && method === 'submit_video_batch') {
             const original = need(input.video_previews, 'video_previews')
@@ -1716,11 +1748,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           return await bridge.prepareGeneration(exec.agent.session,
             characterReferenceGenerationRequest(input), exec.signal)
         })()
-      return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources,
-        signal: exec.signal, naming, postprocess: mediaKit(), readJubianCredential,
-        ...(historicalVideoSourceVerification && input.method === 'sources'
-          ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
-        ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })
+      const assertVideoIntent = videoIntentFor(exec.agent)
+      return await videoMethod(client, ledger, input, { ...(assertVideoIntent ? { assertVideoIntent,
+        retryProjectDir: exec.agent && ctx.get('workingDirectory')?.get(exec.agent.session) } : {}), image: image(), imageBatch, imageReferenceScan, videoSources,
+      signal: exec.signal, naming, postprocess: mediaKit(), readJubianCredential,
+      ...(historicalVideoSourceVerification && input.method === 'sources'
+        ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
+      ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })
     })(args),
   }))
 

@@ -70,6 +70,7 @@
     "src/generation-watch-attestor.ts",
     "src/generation-watch-delivery.ts",
     "src/video-session.ts",
+    "src/video-intent.ts",
     "src/video-session-types.ts",
     "src/video-sources.ts",
     "src/prior-video-source.ts",
