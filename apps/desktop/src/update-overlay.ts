@@ -1,4 +1,4 @@
-/** Isolated update documents share their owner's native window and input lifetime. */
+/** Isolated shell documents (update dialogs and the boot scene) share their owner's native window and input lifetime. */
 import { WebContentsView, type BrowserWindow, type WebContents, type View } from 'electron'
 import type { EventEmitter } from 'node:events'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'

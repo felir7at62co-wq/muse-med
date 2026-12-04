@@ -77,6 +77,7 @@ import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
 import { DesktopUpdateOverlays } from './update-overlay.ts'
+import { DesktopBootScene } from './boot-scene.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
@@ -499,9 +500,11 @@ async function main(): Promise<void> {
   let hostEnvironment: NodeJS.ProcessEnv = process.env
   const prepareHostEnvironment = async (): Promise<void> => {
     hostEnvironment = await loginShell
+    bootScene.complete('environment')
     const hongguo = await timed('hongguo-prepare', () => prepareDesktopFanqieEnvironment({
       primaryRuntime,
     }))
+    bootScene.complete('tools')
     const bytevc2Runtime = app.isPackaged ? join(process.resourcesPath, 'runtime', 'bytevc2')
       : resolve(process.env.DSH_DESKTOP_BYTEVC2_RUNTIME_DIR ?? resolve(primaryRuntime, '..', 'bytevc2'))
     // The account's computer list names this installation; a name set in the environment wins.
@@ -584,6 +587,14 @@ async function main(): Promise<void> {
   const currentDialogWindow = (): BrowserWindow | undefined => welcomeWindow ?? mainWindow
   const updateOverlays = new DesktopUpdateOverlays()
   const updateDialog = new DesktopUpdateDialog(fileURLToPath(new URL('./preload-update-dialog.cjs', import.meta.url)), () => locale, updateOverlays)
+  const bootScene = new DesktopBootScene(fileURLToPath(new URL('./preload-boot.cjs', import.meta.url)), () => locale, updateOverlays)
+  // Set when the boot scene, not the workspace, made the main window visible; a failed start hides it again.
+  let bootRevealed = false
+  const closeBootScene = (): void => {
+    bootScene.close()
+    if (bootRevealed && !enteredWorkspace && mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
+    bootRevealed = false
+  }
   const isMandatory = (): boolean => mandatoryPolicy?.state.blocking === true
   const ordinaryMessageBox = async (options: UpdateDialogOptions,
     parent = currentDialogWindow()): Promise<Electron.MessageBoxReturnValue> => {
@@ -709,6 +720,7 @@ async function main(): Promise<void> {
     return {
       start: async () => {
         const ready = await timed('desktop-host-start', () => host.start(), value => ({ hostPid: value.pid }))
+        bootScene.complete('host')
         const cookie = await authenticateWebHost(ready.url)
         hostCookie = cookie
         hostUrl = ready.url
@@ -716,6 +728,7 @@ async function main(): Promise<void> {
         injections = ready.injections
         welcomeBackend = await connectDesktopWelcome(new URL('/', ready.url).href,
           authenticatedWebHostRequest(ready.url, cookie), () => Promise.resolve(cookie))
+        bootScene.complete('connect')
         analyticsEnabled = await welcomeBackend.analyticsEnabled().catch(() => false)
         if (!reportedLaunch) { reportedLaunch = true; void track('desktop_app_launch', {}) }
         stopAccount?.()
@@ -850,7 +863,7 @@ async function main(): Promise<void> {
       await navigateMain(applicationUrl)
       await backend.start(async () => {
         await Promise.all([
-          timed('profile-apply', () => manager.applyRelease()),
+          timed('profile-apply', () => manager.applyRelease()).then(() => { bootScene.complete('profile') }),
           prepareHostEnvironment(),
         ])
       })
@@ -858,6 +871,7 @@ async function main(): Promise<void> {
       if (backend.host !== undefined) updateJournal?.action('workspace-ready')
       // The existing Web document resumes through the boot IPC response.
     })().catch((error: unknown) => {
+      closeBootScene()
       updateJournal?.action('workspace-failed')
       reportFatal(error, 'main')
       throw error
@@ -1652,6 +1666,8 @@ async function main(): Promise<void> {
     if (activate) window.show()
     else window.showInactive()
     enteredWorkspace = true
+    // The Web document finishes booting only after this startup step returns, so the landing must not be awaited.
+    if (bootScene.isOpen) void bootScene.land(window)
     if (welcomeWindow !== undefined) {
       welcomeWindow.close()
       window.webContents.send(DESKTOP_IPC.enterWorkspace)
@@ -1670,6 +1686,7 @@ async function main(): Promise<void> {
   let openingWelcome: Promise<void> | undefined
   const showWelcome = (): Promise<void> => {
     if (quitting) return Promise.resolve()
+    closeBootScene()
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) {
       if (!welcomeWindow.isVisible()) void track('auth_page_view', {})
       welcomeWindow.show()
@@ -1735,6 +1752,7 @@ async function main(): Promise<void> {
   const openInitialWindow = async (): Promise<void> => {
     if (quitting || recovery.active) return
     const state = await readWelcomeState()
+    bootScene.complete('settings')
     if (isQuitting() || backend.state.phase !== 'ready') return
     nativeTheme.themeSource = state.themePreference
     locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages)
@@ -1791,6 +1809,7 @@ async function main(): Promise<void> {
     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
     updateSchedule.dispose()
     updateDialog.dispose()
+    bootScene.dispose()
     mandatoryUI?.dispose()
     void Promise.all([stopOperationReports(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
       backend.close().then(async () => { await operationJournal?.drain(500) }, async (error: unknown) => {
@@ -1811,6 +1830,7 @@ async function main(): Promise<void> {
       updateJournal?.action('quit-requested')
       tray?.dispose()
       updateDialog.dispose()
+      bootScene.dispose()
       mandatoryUI?.dispose()
       // Installation preparation already awaited Platform storage cleanup.
       void platformView.dispose().catch((error: unknown) => { console.error(error) })
@@ -1828,6 +1848,13 @@ async function main(): Promise<void> {
   })
 
   mainWindow = createMainWindow()
+  // Cold start: the boot scene shows the main window as soon as its own document has loaded, while the Host starts.
+  const bootWindow = mainWindow
+  void bootScene.show(bootWindow).then((loaded) => {
+    if (!loaded || quitting || enteredWorkspace || recovery.active || bootWindow.isDestroyed() || bootWindow.isVisible()) return
+    bootRevealed = true
+    bootWindow.show()
+  })
   if (typeof manifest !== 'object' || manifest === null) throw new Error('desktop policy: invalid application manifest')
   if (process.platform === 'win32' && app.isPackaged && 'dshDesktopAppId' in manifest
     && typeof manifest.dshDesktopAppId === 'string' && manifest.dshDesktopAppId.trim() !== '') {

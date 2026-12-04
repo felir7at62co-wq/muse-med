@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self'">
+    <title></title>
+    <link rel="stylesheet" href="boot.css">
+  </head>
+  <body class="boot-scene">
+    <script src="shell-theme.js"></script>
+    <main id="scene" role="status" aria-live="polite" hidden>
+      <div id="stage" class="stage"></div>
+      <p id="caption" class="caption"></p>
+      <div id="dots" class="dots" aria-hidden="true"></div>
+      <p id="note" class="note"></p>
+    </main>
+    <div id="flyer" class="flyer" aria-hidden="true"></div>
+    <script src="boot-cast.js"></script>
+    <script src="boot.js"></script>
+  </body>
+</html>

@@ -105,6 +105,8 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
     return h('div', { className: 'bt-tile-wrap' }, h('button', {
       type: 'button', className: 'bt-tile', 'aria-label': label, 'aria-current': active ? 'page' : undefined,
       'data-bot-id': id, title: waitPreview || preview || bot.name, onClick: () => actions.openSession(id), onContextMenu,
+      // Muse: the desktop boot scene lands its spider on this tile's avatar (apps/desktop/src/preload-boot-tile.ts).
+      'data-main-bot-tile': '',
     },
     h(BotAvatar, { bot, size: 60, state, main: true, im, rig: true }),
     h('span', { className: 'bt-tile-name' }, bot.name),

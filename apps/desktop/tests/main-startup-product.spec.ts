@@ -361,6 +361,15 @@ vi.mock('../src/web-document.ts', async importOriginal => ({
   authenticateWebHost: vi.fn(async () => 'session=test'),
   forwardWebRequest: vi.fn(async () => new Response('', { status: 200 })),
 }))
+// The boot scene has its own spec; product startup runs without it.
+vi.mock('../src/boot-scene.ts', () => ({ DesktopBootScene: class {
+  readonly isOpen = false
+  show() { return Promise.resolve(false) }
+  complete() {}
+  land() { return Promise.resolve() }
+  close() {}
+  dispose() {}
+} }))
 vi.mock('../src/update-coordinator.ts', () => ({
   DesktopUpdateCoordinator: class {
     state: { phase: string; version?: string } = { phase: 'idle' }

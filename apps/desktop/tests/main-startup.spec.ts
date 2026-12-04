@@ -393,6 +393,14 @@ vi.mock('../src/update-dialog.ts', () => ({ DesktopUpdateDialog: class {
   readonly focus = harness.shellDialog.focus
   dispose() {}
 } }))
+vi.mock('../src/boot-scene.ts', () => ({ DesktopBootScene: class {
+  readonly isOpen = false
+  show() { return Promise.resolve(false) }
+  complete() {}
+  land() { return Promise.resolve() }
+  close() {}
+  dispose() {}
+} }))
 vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class {
   selectedChannel: 'nightly' | 'stable' = 'nightly'
   revision = 0

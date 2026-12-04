@@ -1,0 +1,91 @@
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+/* The base matches the main window's chrome fill, so the caption strip and the scene read as one surface. */
+body.boot-scene {
+  --bg: #f9fafb; --wall: #f1f2f5; --floor: #e8eaef; --ink: #0f1115; --mute: #5b626d; --track: #dcdfe5;
+  --spot: #ffd666; --thread: #15171b; --strip: #2a2d33; --hole: #f1f2f5; --shadow: rgba(0, 0, 0, 0.13);
+  display: grid; place-items: center; overflow: hidden; background-color: var(--bg); color: var(--ink); color-scheme: light;
+  transition: background-color 300ms linear 250ms;
+}
+body.boot-scene[data-ds-dark-theme] {
+  --bg: #1b1b1c; --wall: #232427; --floor: #2b2d31; --ink: #f2f3f5; --mute: #a2a8b2; --track: #3a3d43;
+  --thread: #e7e8ea; --strip: #0b0c0e; --hole: #2b2d31; --shadow: rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+main { width: min(640px, calc(100vw - 64px)); display: flex; flex-direction: column; align-items: center; opacity: 0; transition: opacity 200ms linear; }
+main.ready { opacity: 1; }
+[hidden] { display: none !important; }
+.stage { width: 100%; aspect-ratio: 2 / 1; }
+.stage > svg { display: block; width: 100%; height: 100%; }
+.caption { margin: 24px 0 0; min-height: 22px; font-size: 15px; line-height: 22px; text-align: center; transition: opacity 110ms linear; }
+.caption.swap { opacity: 0; transition-duration: 70ms; }
+.dots { display: flex; gap: 8px; margin-top: 12px; }
+.dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--track); transition: background-color 200ms linear, opacity 200ms linear, transform 200ms cubic-bezier(0.4, 0, 0.2, 1); }
+.dots i.done { background: var(--ink); opacity: 0.55; }
+.dots i.now { background: var(--ink); transform: scale(1.25); }
+.note { margin: 10px 0 0; min-height: 20px; font-size: 13px; line-height: 20px; color: var(--mute); text-align: center; opacity: 0; transition: opacity 150ms linear; }
+.note.shown { opacity: 1; }
+
+/* Stage: seven production stages stand in a row; the spotlight and the reel follow the earliest unfinished step. */
+.instant .stage * { transition: none !important; }
+.wall { fill: var(--wall); }
+.floor { fill: var(--floor); }
+.cone { transition: transform 600ms cubic-bezier(0.4, 0, 0.2, 1), opacity 300ms linear; }
+.cone path { fill: var(--spot); fill-opacity: 0.16; }
+.cone ellipse { fill: var(--spot); fill-opacity: 0.45; }
+.bot { transition: transform 500ms cubic-bezier(0.4, 0, 0.2, 1), opacity 300ms linear; }
+.bot .shadow { fill: var(--shadow); }
+.bob { transform-box: fill-box; transform-origin: 50% 100%; }
+.bot.now .bob { animation: bob 780ms ease-in-out infinite; }
+/* The Bot view's working badge: a green dot while the Bot works. */
+.busy { fill: #2fbf71; stroke: var(--wall); stroke-width: 3; opacity: 0; transition: opacity 200ms linear; }
+.bot.now .busy { opacity: 1; }
+.label { font-size: 13px; fill: var(--mute); text-anchor: middle; transition: fill 200ms linear; }
+.label.lit { fill: var(--ink); }
+.reel { transition: transform 650ms cubic-bezier(0.4, 0, 0.2, 1), opacity 200ms linear; }
+.reel .wheel { transform-box: fill-box; transform-origin: center; animation: spin 2.4s linear infinite; }
+.reel circle { fill: var(--hole); }
+.reel .disc { fill: var(--strip); }
+.hang { transition: transform 700ms cubic-bezier(0.4, 0, 0.2, 1); }
+.hang.gone { visibility: hidden; }
+.swing { transform-origin: 0 0; animation: swing 3.2s ease-in-out infinite; }
+.thread { stroke: var(--thread); stroke-width: 1.2; }
+.muse .bt-torso { transform-origin: 50px 77px; animation: sp-bob 1.56s ease-in-out infinite; }
+.muse .bt-leg[data-leg^="near"] { animation: sp-type 780ms ease-in-out infinite; }
+.muse .bt-leg[data-leg^="far"] { animation: sp-paddle 1.56s ease-in-out infinite; }
+.muse .bt-leg[data-leg="near-middle"] { animation-delay: -260ms; }
+.muse .bt-leg[data-leg="near-right"] { animation-delay: -520ms; }
+.muse .bt-leg[data-leg="far-lower"] { animation-delay: -500ms; }
+.muse .bt-leg[data-leg="far-right"] { animation-delay: -1000ms; }
+.bt-leg[data-leg="far-upper"], .bt-leg[data-leg="far-lower"], .bt-leg[data-leg="near-left"] { --out: 1; }
+.bt-leg[data-leg="far-right"], .bt-leg[data-leg="near-middle"], .bt-leg[data-leg="near-right"] { --out: -1; }
+@keyframes bob { 0%, 100% { transform: none; } 50% { transform: translateY(-3px) scale(1.02, 0.98); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes swing { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
+@keyframes sp-bob { 0%, 100% { transform: none; } 25% { transform: translateY(-0.7px) rotate(-0.9deg); } 75% { transform: translateY(0.5px) rotate(0.9deg); } }
+@keyframes sp-type { 0%, 44%, 100% { transform: none; } 20% { transform: translateY(-2.8px) rotate(calc(var(--out) * 6deg)); } }
+@keyframes sp-paddle { 0%, 100% { transform: none; } 50% { transform: rotate(calc(var(--out) * 4deg)); } }
+
+/* Hand-off: the stages fade one after another while Muse flies onto the Main Bot tile, then the page shows through. */
+.flyer { position: fixed; left: 0; top: 0; width: 0; height: 0; opacity: 0; pointer-events: none; transform-origin: 0 0; }
+.flyer svg { display: block; width: 100%; height: 100%; }
+.flyer.flying { transition: transform 600ms cubic-bezier(0.4, 0, 0.2, 1); }
+.flyer.gone { opacity: 0 !important; transition: opacity 150ms linear; }
+body.leaving { background-color: transparent; }
+body.leaving main { opacity: 0; transition: opacity 300ms linear 250ms; }
+body.leaving .caption, body.leaving .dots, body.leaving .note { opacity: 0; transition: opacity 200ms linear; }
+body.leaving .bot { opacity: 0 !important; transition: opacity 200ms linear calc(var(--i) * 40ms) !important; }
+body.leaving .cone, body.leaving .reel { opacity: 0 !important; }
+body.leaving.quick, body.leaving.quick main { transition-duration: 200ms; transition-delay: 0s; }
+
+/* Reduced motion: nothing moves; changes are 150ms fades. */
+@media (prefers-reduced-motion: reduce) {
+  .stage *, .dots i { animation: none !important; transition-property: opacity !important; transition-duration: 150ms !important; transition-delay: 0s !important; }
+  .caption { transition: none; }
+  body.boot-scene, main, body.leaving main { transition-duration: 150ms; transition-delay: 0s; }
+  .flyer { display: none; }
+}

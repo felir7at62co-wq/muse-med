@@ -13,6 +13,7 @@ import { installMandatoryUpdateOverlay } from './preload-mandatory-overlay.ts'
 import { createDesktopBrowserBridge } from './preload-browser.ts'
 import { STANDALONE_STUDIO_ARG } from './standalone-studio.ts'
 import { installAttentionAudio } from './preload-attention.ts'
+import { installMainTileReport } from './preload-boot-tile.ts'
 import type { FileDragHandle } from '@deepseek-ai/dsh-util-file-drag'
 
 function createProductApi(): DshDesktopProductApi {
@@ -95,7 +96,10 @@ function createProductApi(): DshDesktopProductApi {
   }
 }
 
-if (location.protocol === `${SCHEME}:` && location.hostname === 'app' && process.isMainFrame) installAttentionAudio()
+if (location.protocol === `${SCHEME}:` && location.hostname === 'app' && process.isMainFrame) {
+  installAttentionAudio()
+  installMainTileReport()
+}
 
 if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   contextBridge.exposeInMainWorld('dshOnboarding', {

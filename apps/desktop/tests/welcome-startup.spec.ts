@@ -184,6 +184,14 @@ vi.mock('../src/update-dialog.ts', () => ({ DesktopUpdateDialog: class {
   constructor(_preload: string, locale: () => DesktopLocale) { state.dialogLocale = locale }
   dispose() {}
 } }))
+vi.mock('../src/boot-scene.ts', () => ({ DesktopBootScene: class {
+  readonly isOpen = false
+  show() { return Promise.resolve(false) }
+  complete() {}
+  land() { return Promise.resolve() }
+  close() {}
+  dispose() {}
+} }))
 vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class {
   state = { phase: 'idle' }
   check = vi.fn(async () => this.state)
