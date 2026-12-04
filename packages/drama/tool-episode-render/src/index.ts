@@ -239,6 +239,8 @@ interface DramaRenderArguments {
   force?: boolean
   /** Whether `render` resumes from an exact verified candidate and preserves existing outputs. */
   resume?: boolean
+  /** Keep a resumable render as a working preview in an unattended task. */
+  candidateOnly?: boolean
 }
 
 /** What every resolved call carries. */
@@ -506,6 +508,7 @@ export function resolveCall(args: DramaRenderArguments): ResolvedCall {
       output: resolve(project, args.output ?? paths.output),
       force: args.force ?? false,
       ...(args.resume === true ? { resume: true } : {}),
+      ...(args.candidateOnly === true ? { candidateOnly: true } : {}),
     }
   }
   if (args.method === 'subtitle_overlay') {
@@ -829,6 +832,7 @@ export async function runDramaRender(
       output: call.output,
       force: call.force,
       ...(call.resume === true ? { resume: true } : {}),
+      ...(call.candidateOnly === true ? { candidateOnly: true } : {}),
       ...(sourceQaVerifier === undefined ? {} : { sourceQaVerifier }),
       ...(sourceQaStage === undefined ? {} : { sourceQaStage }),
       ...(sourceQaExpectedSha === undefined ? {} : { sourceQaExpectedSha }),
@@ -1338,7 +1342,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       force: { type: 'boolean',
         description: 'render 是否忽略 exports/.render_cache 里的逐镜缓存并全部重编；默认 false。' },
       resume: { type: 'boolean', description: 'render 可选：仅用于完整单集。独立复核并复用输入完全一致的已有候选。'
-        + '没有可复用收据时保留已有文件并另存候选。以返回的 output 为实际成片路径。' },
+        + '没有可复用收据时保留已有文件并另存候选。以返回的 output 为实际成片路径。无人值守短剧的完整续渲染在编码前复核正式交付所需的源片证据。' },
+      candidate_only: { type: 'boolean', description: 'render 可选：工作预览设 true，保留续渲染能力并跳过无人值守任务新增的正式源片预检。项目本身的严格要求仍适用。' },
       draft: { type: 'string', description: 'stage_delivery 必填。本集 02_剪映草稿 下由 jianying_draft 返回的实际草稿目录。' },
     },
     output: {
@@ -1347,7 +1352,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     },
     execute: async ({ subtitle_srt, subtitle_plan, last_shot, ending_audio, ending_effect, bgm_plan,
       mix_profile, start_seconds, duration_seconds, intended_use, bgm_generation,
-      speech_transcripts, speech_decisions, ...args }, exec) => {
+      speech_transcripts, speech_decisions, candidate_only, ...args }, exec) => {
       const session = exec.agent?.session
       const unattended = unattendedReviewMode(ctx)
       const unattendedProduction = (args.method === 'render' || args.method === 'stage_delivery') && isTaskUnattended(ctx, exec.agent)
@@ -1355,7 +1360,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       const reviewSettings = unattended ? { ...settings, unattendedReview: true }
         : args.method === 'stage_delivery' && unattendedProduction ? { ...settings, deferListening: true } : settings
       const renderSettings = args.method === 'render' && unattendedProduction
-        ? { ...reviewSettings, strictMusicPreflight: true } : reviewSettings
+        ? { ...reviewSettings, strictMusicPreflight: true, strictSourcePreflight: true } : reviewSettings
       const withProof = async (detail: string, verify: (scope: ProofScope, signal: AbortSignal) => void | Promise<void>) => {
         const state = (status: 'waiting' | 'resumed' | 'cancelled') => {
           ctx.logger.info('EP%s %s: %s (%s)', args.episode, detail, status, exec.callId)
@@ -1396,6 +1401,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         ...(last_shot === undefined ? {} : { lastShot: last_shot }),
         ...(ending_audio === undefined ? {} : { endingAudio: ending_audio }),
         ...(ending_effect === undefined ? {} : { endingEffect: ending_effect }),
+        ...(candidate_only === undefined ? {} : { candidateOnly: candidate_only }),
       }, renderSettings, (binding, projectRoot) => withProof(
         'SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少源片复验服务', async (scope, signal) => {
           if (binding.localDialoguePatch !== undefined) {

@@ -400,6 +400,74 @@ describe('renderEpisode', () => {
     await expect(readFile(prepared.output)).resolves.toBeDefined()
   })
 
+  it('binds source QA and external subtitle evidence for unattended delivery when the project has no strict flags', async () => {
+    const prepared = await reviewedProject(), channel = renderChannel(prepared, { resume: true })
+    await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241 }))
+    const capture = await captureEpisodeSourceReview(prepared.project, '02', prepared.timeline,
+      { ...settings, unattendedReview: true }, prepared.verifier)
+    if (capture === undefined) throw new Error('Missing the captured source QA')
+    prepared.verifier.mockClear()
+    const scan = Object.assign(vi.fn(), { signal: new AbortController().signal })
+    const result = await render(prepared, channel, false, undefined, { resume: true, sourceQaVerifier: prepared.verifier,
+      sourceSubtitleScan: scan, settings: { ...settings, strictSourcePreflight: true } })
+    const receipt = await readSourceRecord(sourceRecordPathFor(result.output))
+    expect(receipt?.delivery_inputs).toMatchObject({ source_qa_sha256: capture.sourceQaSha256, subtitle_display: 'external' })
+    expect(prepared.verifier).toHaveBeenCalledTimes(2)
+    expect(scan).not.toHaveBeenCalled()
+    for (const file of capture.files) expect(receipt?.input_files).toContainEqual(file)
+  })
+
+  it.each([false, true])('checks source assessments and diagnoses overlapping dialogue before encoding (duplicate: %s)', async duplicate => {
+    const prepared = await reviewedProject(), channel = renderChannel(prepared, { resume: true })
+    await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241 }))
+    const reviewPath = join(prepared.project, 'reviews', 'ep02-p01.json')
+    const review = JSON.parse(await readFile(reviewPath, 'utf8'))
+    await writeFile(reviewPath, JSON.stringify({ ...review, content_review: {
+      ...review.content_review, voice_and_speaker: 'unverified', av_sync: 'unverified',
+    } }))
+    const dialogue = '给我女儿买几件衣服'
+    await writePlaceholder(prepared.subtitle, srtDocument([{ start: '00:00:01,680', end: '00:00:03,580', text: dialogue }]))
+    const scan = Object.assign(vi.fn<NonNullable<RenderInput['sourceSubtitleScan']>>().mockImplementation(async (_root, path) => ({
+      complete: true, ranges: [{ path: 'native-ocr.json', scan: { schema_version: 1, evidence_algorithm: 'decoded-pts-spatial-v2',
+        path, source_version: 'current', duration_seconds: 5.05, interval: { start_seconds: 0, end_seconds: 5.05 },
+        scan_status: 'complete', coverage: { failed_frame_count: 0, planned_frame_count: 1, processed_frame_count: 1,
+          frame_interval_seconds: 0.5 }, frames: [{ timestamp_seconds: 2, image_height: 180, lines: duplicate
+            ? [{ text: dialogue, bounding_box: { y: 124, height: 10 } }] : [] }] } }],
+    })), { signal: new AbortController().signal })
+    const result = render(prepared, channel, false, undefined, { resume: true, sourceQaVerifier: prepared.verifier,
+      sourceSubtitleScan: scan, settings: { ...settings, strictSourcePreflight: true } })
+    if (duplicate) {
+      await expect(result).rejects.toMatchObject({ code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED',
+        message: expect.stringContaining('镜头 1 / P1') })
+    } else {
+      await expect(result).rejects.toMatchObject({ code: 'SOURCE_CONTENT_REVIEW_REQUIRED',
+        message: expect.stringContaining('待核字段为 voice_and_speaker、av_sync') })
+    }
+    expect(scan).toHaveBeenCalledOnce()
+    expect(channel.calls).toEqual([])
+    expect(prepared.verifier).not.toHaveBeenCalled()
+    await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it.each(['ordinary', 'candidate', 'partial'] as const)('keeps an unreviewed %s render available for preview', async mode => {
+    const prepared = await preparedProject()
+    const channel = renderChannel(prepared, mode === 'partial' ? { durationSeconds: 7.05 } : { resume: true })
+    await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241 }))
+    await writeFile(prepared.paths.sources, JSON.stringify({ shots: [1, 2].map(shot => ({
+      shot, package: shot, video: join(prepared.paths.videoDir, shotFileName(shot)),
+    })) }))
+    const scan = Object.assign(vi.fn().mockResolvedValue({ complete: true, ranges: [] }), { signal: new AbortController().signal })
+    const result = await render(prepared, channel, false, undefined, {
+      ...(mode === 'partial' ? { lastShot: 1 } : { resume: true }),
+      ...(mode === 'candidate' ? { candidateOnly: true } : {}),
+      ...(mode === 'ordinary' ? {} : { settings: { ...settings, strictSourcePreflight: true }, sourceSubtitleScan: scan }),
+    })
+    expect(result.ok).toBe(true)
+    const record = await readSourceRecord(sourceRecordPathFor(result.output))
+    expect(record?.delivery_inputs?.source_qa_sha256).toBeUndefined()
+    expect(scan).toHaveBeenCalledTimes(mode === 'ordinary' ? 0 : 1)
+  })
+
   it('refuses to burn subtitles over a working picture whose own review confirmed existing dialogue', async () => {
     const prepared = await reviewedProject(), channel = renderChannel(prepared, { resume: true })
     await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({ project_bible: { visual_medium: 'photorealistic' } }))

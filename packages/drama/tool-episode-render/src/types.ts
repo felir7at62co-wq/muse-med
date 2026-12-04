@@ -681,6 +681,8 @@ export interface RenderSettings {
   readonly deferListening?: boolean
   /** Host verified that strict music inputs are for the current unattended production request. */
   readonly strictMusicPreflight?: boolean
+  /** Host verified the unattended task for a resumable render intended for formal short-drama delivery. */
+  readonly strictSourcePreflight?: boolean
 }
 
 /** One audio mix: the three gains and the two boundaries the graph cuts at. */

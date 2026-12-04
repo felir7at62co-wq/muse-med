@@ -52,7 +52,7 @@ import { episodePaths, pathExists, shotFileName } from './paths.ts'
 import { deliveryFrameCut, planDeliveryPictureClock, requirePictureFrameGrid, requireRenderedPicturePts } from './picture-clock.ts'
 import type { DeliveryFrameCut } from './picture-clock.ts'
 import { parseShotManifest, readJsonDocument, pictureClockFrames, verifyPreparedSubtitleClock } from './prepare.ts'
-import { assertNoKnownBurnedDialogue, verifySelectedSourceReviews } from './approved-sources.ts'
+import { assertNoKnownBurnedDialogue, pendingEpisodeSourceReview, verifySelectedSourceReviews } from './approved-sources.ts'
 import { isLocalDialoguePatchOutput, summarizeSourceQa, type SourceQaVerifier, type SourceQaStagedAccess } from './source-qa.ts'
 import { buildRenderPreview, renderPreviewWarnings } from './preview.ts'
 import { buildReport, NO_MEDIA, NO_TAIL_FRAME, type ReportInput } from './report.ts'
@@ -109,6 +109,8 @@ export interface RenderInput {
   readonly force: boolean
   /** Whether to reuse verified output or matching shot checkpoints and publish a new candidate exclusively. */
   readonly resume?: boolean
+  /** An unattended resumable output is a working preview. Explicit project policy still applies. */
+  readonly candidateOnly?: boolean
   /** Host access to actual OCR execution and durable visual observation evidence. */
   readonly sourceQaVerifier?: SourceQaVerifier
   /** Private staged source evidence retaining its original logical project paths. */
@@ -193,13 +195,16 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     input.project, timeline.delivery, settings.defaultSubtitleVisual, settings.enforceSubtitleVisual,
   )
   const effectiveSettings = deliveryRenderSettings(settings, policy.delivery)
-  const strictSpeech = policy.delivery.subtitle?.require_speech_coverage === true
+  const wantsDelivery = settings.strictSourcePreflight === true && input.resume === true && input.candidateOnly !== true
+  const shortDrama = (wantsDelivery || settings.unattendedReview === true || input.sourceSubtitleScan !== undefined)
+    && await findShortDramaProject(input.project) !== undefined
+  const taskDelivery = wantsDelivery && shortDrama
+  const strictSpeech = policy.delivery.subtitle?.require_speech_coverage === true || taskDelivery
   const strictSources = policy.delivery.require_source_review === true
     || (input.sourceQaStage !== undefined && input.sourceQaExpectedSha !== undefined)
-    || (settings.unattendedReview === true && await findShortDramaProject(input.project) !== undefined)
-  const unattendedPreflight = !strictSources && input.sourceSubtitleScan !== undefined
-    && await findShortDramaProject(input.project) !== undefined ? input.sourceSubtitleScan : undefined
-  const document = strictSources || unattendedPreflight !== undefined || await pathExists(paths.sources)
+    || (settings.unattendedReview === true && shortDrama) || taskDelivery
+  const scanner = shortDrama ? input.sourceSubtitleScan : undefined
+  const document = strictSources || scanner !== undefined || await pathExists(paths.sources)
     ? await readJsonDocument(paths.sources, '已准备选源') : undefined
   const selections: readonly unknown[] = document !== null && typeof document === 'object' && 'shots' in document
     && Array.isArray(document.shots) ? document.shots : []
@@ -237,13 +242,21 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     ...(input.bgmGeneration === undefined ? {} : { generation: input.bgmGeneration }),
   }) : undefined
   const selectedVideos = clips.map(clip => resolve(paths.videoDir, shotFileName(clip.shot)))
-  const beforeEncode = unattendedPreflight === undefined ? undefined : await preflightPreparedSourceSubtitles(
-    paths, document, clips, await readSubtitleCues(input.subtitleSrt), unattendedPreflight)
+  const scanSubtitles = scanner === undefined ? undefined : async () => await preflightPreparedSourceSubtitles(
+    paths, document, clips, await readSubtitleCues(input.subtitleSrt), scanner)
+  const beforeEncode = strictSources ? undefined : await scanSubtitles?.()
   subtitleWarnings.push(...beforeEncode?.warnings ?? [])
   const sourceQa = !strictSources || document === undefined ? undefined : await (async () => {
     const rows = parseShotManifest(document, paths.sources)
     const reviewPaths = input.sourceQaStage === undefined ? paths : episodePaths(input.sourceQaStage.project, input.episode)
     const reviews = await verifySelectedSourceReviews(reviewPaths, rows, true, true, input.sourceQaVerifier, input.sourceQaStage)
+      .catch(async (error: unknown) => {
+        if (taskDelivery && (pendingEpisodeSourceReview(error) !== undefined
+          || (error instanceof HarnessError && error.code === 'SOURCE_CONTENT_REVIEW_REQUIRED'))) {
+          await scanSubtitles?.()
+        }
+        throw error
+      })
     const approved = new Map(reviews.map(review => [review.shot, review]))
     const prepared = document as { shots: { shot: number; sha256?: string; review_sha256?: string; audio_sha256?: string }[] }
     if (rows.length !== clips.length || prepared.shots.some((row) => {
@@ -355,7 +368,8 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     })) {
       throw new Error('源片复验后文件发生变化，请重新执行OCR与审看核验。')
     }
-    const { channel: _channel, strictMusicPreflight: _strictMusicPreflight, ...effective } = effectiveSettings
+    const { channel: _channel, strictMusicPreflight: _strictMusicPreflight,
+      strictSourcePreflight: _strictSourcePreflight, ...effective } = effectiveSettings
     resumeRequest = renderResumeRequest(files, [input.project, input.episode, input.lastShot, effective, policy.delivery,
       policy.endingSeconds, policy.addWatermark, endingEffectFit,
       audioMixFilter({ ...mix, deliverySampleClock: { bodyEndSample, endSample: plannedAudioEndSample } }),

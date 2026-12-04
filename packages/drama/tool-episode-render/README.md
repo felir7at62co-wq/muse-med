@@ -29,7 +29,9 @@ Mount the plugin as one row of a short-drama preset; basic methods need the tool
 
 A replacement worker can reuse native offline word timing, pronunciation and local-edit receipts for the same project. Source adoption reads the original review Session and checks the current source, report and OCR. A replacement soundtrack invalidates the affected clip and its dependent final output.
 
-During a Host-classified unattended production task, candidate rendering scans selected shots that will receive dialogue subtitles with the local OCR tool before encoding. Dialogue found in the source at matching subtitle times returns the affected shot or package, timestamps and the OCR artifact for review and repair. Staging also checks the current prepared selection when an older candidate lacks its source receipt or mandatory observations. Completed ranges are reusable for the exact source bytes. Incomplete scans remain review findings. Formal source acceptance continues to require its own coverage and observation evidence.
+For a Host-classified unattended short-drama task, a full `render` with `resume: true` checks the same current source review required by `stage_delivery` before encoding and binds the verified evidence in the render receipt. Review the actual source picture and sound for each outstanding item, including speaker and audiovisual sync when flagged. Final human listening is recorded separately. Use `candidate_only: true` with `resume: true` for a working preview when the project permits one.
+
+In an unattended task, working previews without strict source review use local OCR before encoding on shots that will receive dialogue subtitles. The same check can diagnose matching burned-in dialogue when a delivery render is blocked by missing source assessments. It returns the affected shot or package, timestamps and OCR artifact when source dialogue overlaps scheduled subtitles. Staging can also check the prepared selection when an older candidate lacks a source receipt or mandatory observations. Completed ranges can be reused for identical source bytes. Incomplete scans leave the source pending.
 
 ```yaml
 - id: tool-episode-render
@@ -113,6 +115,7 @@ The project owns one `video-bans.json`: `{version:1,videos:[{sha256,labels,reaso
 | `output` | `verify`, `stage_delivery` (`render` and `subtitle_overlay` optional) | The delivered file, or a new project-local overlay SRT; explicit overlay exports use `<output>.decision-report.json` and never replace either file |
 | `force` | optional | `render` ignores its per-shot cache and re-encodes every clip |
 | `resume` | optional, full-episode `render` | Reuse a verified delivery for the exact current inputs, or publish a new candidate under the project |
+| `candidate_only` | optional, `render` | Keep a resumable render as a working preview in an unattended task, subject to project review requirements |
 
 With `resume: true`, render binds the selected videos, master audio, timeline, source SRT, supplied mix and subtitle plans, active music and ending files, and effective settings to a request SHA-256. Reuse requires a matching source record for the same episode and path and an independent `verify` pass. Current-file checks also cover derived display subtitles and glyph reports before reuse or publication. An occupied path without matching evidence is preserved and a new candidate is allocated. Repeat the call with the same requested `output`, and use the returned `output` for downstream work. An explicit subtitle overlay is resolved again for the draft handoff.
 
