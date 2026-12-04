@@ -115,9 +115,9 @@ function docSource(ctx,key){
  * @param {number} [limit] Most pages.
  * @returns {Array<{id:string,title:string,href:string,source:string,sourceTitle:string,updated:string|null,readers:string|null,index:boolean,dir:string,own:boolean,author:string|null,refs:Record<string,string[]>,links:string[]}>}
  *  Pages, each with whether it is a folder's README (`index`), its folder within the source (`dir`, '' at the top),
- *  whether the source is the owner's own (`own`: a source with no default privacy), who wrote it (frontmatter `author`,
- *  or for a page under `Bot/<name>/` that Bot's name, the folder being that Bot's own) and the ids of the readable pages it
- *  links to.
+ *  whether the source is the owner's own (`own`: a source with no default privacy), who wrote it (the page's `author`:
+ *  frontmatter or, in a git source, its newest commit's author, knowledge-pages.mjs; else for a page under `Bot/<name>/`
+ *  that Bot's name, the folder being that Bot's own) and the ids of the readable pages it links to.
  */
 export function graphPages(ctx,limit=GRAPH_PAGES){
  const docs=docsOf(ctx);

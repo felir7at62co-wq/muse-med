@@ -15,7 +15,9 @@
  * `shells`, drama titles `dramas`, data station `works` (`hongguo:123`), task-table `tasks`, `people` and `groups` (account
  * or group ids, or names) and `bots` (Bot names). The Agents who write a page draw these links; 公司图 and
  * `knowledge.links` turn them into edges. `author` names who wrote the page (a Bot or a person, as written; 公司图 shows
- * it). A page without `privacy` takes its source's `default`; a source whose default is null
+ * it). A page that names none takes, when its source directory is the top of a git working tree, the author of the newest
+ * commit that touched it: the cloud Bots commit their own pages under their names, so the storage layer records the writer.
+ * A page without `privacy` takes its source's `default`; a source whose default is null
  * (the owner's projection) shows only pages that say it themselves. A page whose frontmatter cannot be read, or whose
  * `privacy` is a word not listed here, is never shown.
  *
@@ -32,6 +34,7 @@
  * Which way the text went is not known: an owner page that quotes a company page holds the company page as well.
  */
 import {readdirSync,readFileSync,lstatSync,existsSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {join,isAbsolute,posix} from 'node:path';
 import {createHash} from 'node:crypto';
 import {inDepartments,manages} from './access.mjs';
@@ -62,6 +65,11 @@ export const REF_FIELDS=Object.freeze(['scripts','shells','dramas','works','task
 const REFS_MAX=50;
 /** Pages returned by one listing call before `next` is needed. */
 export const DOCS_PAGE=50;
+/** Longest one `git` call reading a source's commits may take, in milliseconds. */
+export const GIT_TIMEOUT_MS=10_000;
+/** Most output one `git log` of a source may print, in bytes. */
+export const GIT_BYTES_MAX=64*1024*1024;
+const AUTHOR_MAX=40;
 
 const fail=message=>{throw Error('Invalid knowledge sources: '+message);};
 
@@ -280,7 +288,7 @@ function pageOf(source,path,bytes){
   privacy===null?'no_privacy':!PRIVACY.includes(privacy)?'privacy':privacy==='private-local'?'private':null;
  const title=typeof fields.title==='string'&&fields.title.trim()?fields.title.trim():firstHeading(body)??posix.basename(path,'.md');
  return {...base,title:title.slice(0,200),summary:typeof fields.summary==='string'?fields.summary.slice(0,400):null,
-  updated:typeof fields.updated==='string'?fields.updated.slice(0,40):null,author:typeof fields.author==='string'&&fields.author.trim()?fields.author.trim().slice(0,40):null,
+  updated:typeof fields.updated==='string'?fields.updated.slice(0,40):null,author:typeof fields.author==='string'&&fields.author.trim()?fields.author.trim().slice(0,AUTHOR_MAX):null,
   privacy:refused?null:privacy,
   departments:listOf(fields.departments).map(String).slice(0,20),peopleDefault,
   ...Object.fromEntries(REF_FIELDS.map(key=>[key,listOf(fields[key]).map(value=>String(value).trim()).filter(Boolean).slice(0,REFS_MAX)])),refused};
@@ -299,6 +307,39 @@ function manifestOf(root){
   return {generatedAt:Number.isSafeInteger(value?.generated_at)?value.generated_at:null,fromCommit:typeof value?.from_commit==='string'?value.from_commit.slice(0,64):null,
    pages:Array.isArray(value?.pages)?value.pages.length:0};
  }catch(error){if(error instanceof SyntaxError)return {generatedAt:null,fromCommit:null,pages:0};throw error;}
+}
+
+/**
+ * Run git in a source directory. The call changes no git configuration and trusts no directory git itself would refuse,
+ * so a working tree owned by another user than the console's fails instead of being read.
+ * @param {string} root Source directory, the top of a git working tree.
+ * @param {string[]} args Git arguments.
+ * @returns {string} Standard output; a non-zero exit, a missing `git`, a timeout or too much output throws the
+ *  `execFileSync` error, which carries `status`.
+ */
+export const runGit=(root,args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8',timeout:GIT_TIMEOUT_MS,maxBuffer:GIT_BYTES_MAX,stdio:['ignore','pipe','pipe']});
+
+/** Arguments of the `git log` that `lastAuthors` reads: every commit reachable from HEAD, newest first, with its markdown files. */
+export const AUTHOR_LOG=Object.freeze(['log','--no-renames','--format=%x1e%an','--name-only','-z','HEAD','--','*.md']);
+
+/**
+ * The author of the newest commit that touched each path.
+ * @param {string} log Output of `git` with `AUTHOR_LOG`: per commit, a record separator and the author name, then the files
+ *  it touched, every field ending in NUL.
+ * @returns {Map<string,string>} Author name, trimmed and cut to the length a frontmatter `author` keeps, by path below the
+ *  working tree; a path whose newest commit has a blank author is left out.
+ */
+export function lastAuthors(log){
+ const out=new Map(),seen=new Set();
+ let author=null;
+ for(const field of log.split('\0')){
+  if(field.startsWith('\x1e')){author=field.slice(1).trim().slice(0,AUTHOR_MAX)||null;continue;}
+  const path=field.startsWith('\n')?field.slice(1):field;
+  if(!path||seen.has(path))continue;
+  seen.add(path);
+  if(author!==null)out.set(path,author);
+ }
+ return out;
 }
 
 /**
@@ -321,12 +362,16 @@ export function ownerCopies(pages,min=COPY_CHARS){
 }
 
 /**
- * Pages of every configured source, read again at most once per `ttlMs`; each page carries `copies`.
- * @param {{sources:ReturnType<typeof parseKnowledgeSources>,now?:()=>number,ttlMs?:number,maxBytes?:number}} options Sources (each with its own
- *  page limit) and the size limit.
+ * Pages of every configured source, read again at most once per `ttlMs`; each page carries `copies`. In a source whose
+ * directory holds `.git`, a page whose frontmatter names no `author` takes the author of the newest commit that touched it
+ * (`lastAuthors`), read again only when the source's HEAD moved. When git fails there (missing, refusing a tree owned by
+ * another user, timing out), the pages are still shown without commit authors and one `knowledge_authors_failed` warning
+ * is logged until a read succeeds again.
+ * @param {{sources:ReturnType<typeof parseKnowledgeSources>,now?:()=>number,ttlMs?:number,maxBytes?:number,git?:typeof runGit}} options Sources
+ *  (each with its own page limit), the size limit and the git runner.
  * @returns {{sources:Function,pages:Function,page:Function,status:Function,version:Function}} Store.
  */
-export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes=PAGE_BYTES_MAX}){
+export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes=PAGE_BYTES_MAX,git=runGit}){
  const byId=new Map(sources.map(source=>[source.id,source]));
  let cache={at:-Infinity,value:null},copies={print:null,value:new Map()};
  // The copy check runs again only when a shown page's content or privacy changed.
@@ -335,13 +380,36 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
   if(print!==copies.print)copies={print,value:ownerCopies(shown)};
   return copies.value;
  };
+ // Commit authors by source id: the HEAD they were read at ('' before the first commit, null after git failed).
+ const commits=new Map();
+ const authorsOf=source=>{
+  if(!existsSync(join(source.path,'.git'))){commits.delete(source.id);return null;}
+  const known=commits.get(source.id);
+  try{
+   let head='';
+   // `rev-parse --verify -q` exits 1 when the tree has no commit yet; any other exit is a failure.
+   try{head=git(source.path,['rev-parse','--verify','-q','HEAD']).trim();}catch(error){if(error?.status!==1)throw error;}
+   if(known?.head===head)return known.authors;
+   const authors=head?lastAuthors(git(source.path,AUTHOR_LOG)):new Map();
+   commits.set(source.id,{head,authors});
+   return authors;
+  }catch(error){
+   // Only a git call's own outcome is contained here: execFileSync errors carry `status`, other errors are bugs.
+   if(!Object.hasOwn(error??{},'status'))throw error;
+   if(known?.head!==null)console.warn(JSON.stringify({level:'warn',code:'knowledge_authors_failed',source:source.id,
+    reason:String(error.code??'exit '+error.status).slice(0,40),detail:String(error.stderr??'').trim().split('\n')[0].slice(0,160)}));
+   commits.set(source.id,{head:null,authors:null});
+   return null;
+  }
+ };
  const readable=(state,scope,org,page)=>page.privacy!==null&&mayRead(scope,page,org)&&page.copies.every(id=>{const from=state.byId.get(id);return from!==undefined&&mayRead(scope,from,org);});
  const read=()=>{
   if(cache.value&&now()-cache.at<ttlMs)return cache.value;
   const value=new Map();
   for(const source of sources){
    try{
-    const {pages,skipped}=readSource(source,{maxBytes});
+    const {pages,skipped}=readSource(source,{maxBytes}),authors=authorsOf(source);
+    if(authors)for(const page of pages)page.author??=authors.get(page.path)??null;
     value.set(source.id,{source,pages,byPath:new Map(pages.map(page=>[page.path,page])),skipped,manifest:manifestOf(source.path),error:null});
    }catch(error){
     // The whole directory is missing or unreadable (the copy has not run yet, or permissions changed): reported per source.
@@ -351,7 +419,8 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
   }
   const all=[...value.values()].flatMap(entry=>entry.pages),found=copiesOf(all.filter(page=>page.privacy!==null));
   for(const page of all)page.copies=found.get(page.id)??[];
-  cache={at:now(),value:{entries:value,byId:new Map(all.map(page=>[page.id,page]))}};
+  const version=createHash('sha256').update(copies.print+'\n'+sources.map(source=>commits.get(source.id)?.head??'').join('\n')).digest('hex');
+  cache={at:now(),value:{entries:value,byId:new Map(all.map(page=>[page.id,page])),version}};
   return cache.value;
  };
  return {
@@ -390,9 +459,10 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
     refused:pages.filter(page=>page.privacy===null).length,copied:pages.filter(page=>page.privacy!==null&&page.copies.length).length,manifest}));
   },
   /**
-   * A fingerprint of every shown page's id, content and privacy, as of the last read.
-   * @returns {string} Fingerprint; it changes when a shown page arrives, leaves, or changes its text or privacy.
+   * A fingerprint of every shown page's id, content and privacy and of each git source's HEAD, as of the last read.
+   * @returns {string} Fingerprint; it changes when a shown page arrives, leaves, or changes its text or privacy, and when a
+   *  git source gets a commit, which may change a page's commit author.
    */
-  version(){read();return copies.print;},
+  version(){return read().version;},
  };
 }

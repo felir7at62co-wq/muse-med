@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,symlinkSync,rmSync,chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {parseFrontmatter,parseKnowledgeSources,loadKnowledgeSources,createKnowledgePages,mayRead,docId,docTarget,linkedPath,ownerCopies,COPY_CHARS,readersOf,PAGES_DEFAULT,PAGES_LIMIT} from './knowledge-pages.mjs';
+import {execFileSync} from 'node:child_process';
+import {parseFrontmatter,parseKnowledgeSources,loadKnowledgeSources,createKnowledgePages,mayRead,docId,docTarget,linkedPath,ownerCopies,COPY_CHARS,readersOf,PAGES_DEFAULT,PAGES_LIMIT,
+ lastAuthors,runGit} from './knowledge-pages.mjs';
 import {loadConfig} from './config.mjs';
 
 const owner={role:'owner',id:'u0'},admin={role:'admin',id:'u1'},lead={role:'lead',id:'u2'},member={role:'member',id:'u3'},other={role:'member',id:'u4'};
@@ -201,5 +203,82 @@ test('a source reads at most the pages its entry sets, in file-name order',()=>{
   const store=createKnowledgePages({sources:parseKnowledgeSources({version:1,sources:[{id:'cloud',title:'云上笔记',path:join(root,'cloud'),default:'company',pages:2}]})});
   assert.deepEqual(store.pages({scope:owner,org}).map(page=>page.title),['a','b']);
   assert.equal(store.status()[0].pages,2);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('the newest commit that touched a path names its author; a blank author names no one',()=>{
+ const log='\x1e视频转写主编\0\n转写/第1集.md\0转写/第2集.md\0\0\x1e \0\n草稿.md\0\0\x1e剧本助手\0\nBot/剧本助手/决定.md\0转写/第1集.md\0草稿.md\0';
+ assert.deepEqual([...lastAuthors(log)],[['转写/第1集.md','视频转写主编'],['转写/第2集.md','视频转写主编'],['Bot/剧本助手/决定.md','剧本助手']]);
+ assert.equal(lastAuthors('').size,0);
+});
+
+test('in a git source a page without frontmatter author takes its newest commit\'s author, read again when HEAD moves',()=>{
+ const root=mkdtempSync(join(tmpdir(),'knowledge-authors-'));
+ try{
+  const kb=join(root,'kb'),plain=join(root,'plain');
+  mkdirSync(kb);
+  // The commit author is the writer; the committer differs so a mix-up would show.
+  const git=(args,author='x')=>execFileSync('git',['-C',kb,...args],{stdio:'pipe',env:{...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',
+   GIT_AUTHOR_NAME:author,GIT_AUTHOR_EMAIL:'a@example.invalid',GIT_COMMITTER_NAME:'技术管理',GIT_COMMITTER_EMAIL:'c@example.invalid'}});
+  git(['init','-q','-b','main']);
+  write(kb,'Bot/剧本助手/决定.md','---\ntitle: 决定\n---\n');
+  write(kb,'转写/第1集.md','---\ntitle: 第1集\n---\n');
+  write(kb,'规矩.md','---\ntitle: 规矩\nauthor: 主人\n---\n');
+  write(plain,'Bot/剧本助手/笔记.md','---\ntitle: 笔记\n---\n');
+  const calls=[];
+  const store=createKnowledgePages({ttlMs:0,git:(dir,args)=>{calls.push(args[0]);return runGit(dir,args);},sources:parseKnowledgeSources({version:1,sources:[
+   {id:'kb',title:'知识库',path:kb,default:'company'},{id:'plain',title:'拷贝',path:plain,default:'company'}]})});
+  const authors=()=>Object.fromEntries(store.pages({scope:owner,org}).map(page=>[page.source+':'+page.path,page.author]));
+  // No commit yet: no author, and no log read; a directory without .git never runs git.
+  assert.deepEqual(authors(),{'kb:Bot/剧本助手/决定.md':null,'kb:规矩.md':'主人','kb:转写/第1集.md':null,'plain:Bot/剧本助手/笔记.md':null});
+  assert.deepEqual(calls,['rev-parse']);
+  const empty=store.version();
+
+  git(['add','-A']);git(['commit','-q','-m','one'],'剧本助手');
+  assert.deepEqual(authors(),{'kb:Bot/剧本助手/决定.md':'剧本助手','kb:规矩.md':'主人','kb:转写/第1集.md':'剧本助手','plain:Bot/剧本助手/笔记.md':null});
+  assert.notEqual(store.version(),empty,'a commit changes the version even when no page text changed');
+
+  write(kb,'转写/第1集.md','---\ntitle: 第1集\n---\n改了\n');
+  write(kb,'转写/第2集.md','---\ntitle: 第2集\n---\n');
+  git(['add','-A']);git(['commit','-q','-m','two'],'视频转写主编');
+  write(kb,'草稿.md','---\ntitle: 草稿\n---\n');
+  calls.length=0;
+  assert.deepEqual(authors(),{'kb:Bot/剧本助手/决定.md':'剧本助手','kb:规矩.md':'主人','kb:草稿.md':null,'kb:转写/第1集.md':'视频转写主编','kb:转写/第2集.md':'视频转写主编',
+   'plain:Bot/剧本助手/笔记.md':null});
+  assert.deepEqual(calls,['rev-parse','log']);
+  calls.length=0;
+  authors();
+  assert.deepEqual(calls,['rev-parse'],'the log is read again only when HEAD moved');
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('when git fails on a source that holds .git, its pages are shown without commit authors and one warning is logged per failure',t=>{
+ const root=mkdtempSync(join(tmpdir(),'knowledge-authors-fail-'));
+ try{
+  write(root,'kb/.git/HEAD','ref: refs/heads/main\n');
+  write(root,'kb/Bot/剧本助手/决定.md','---\ntitle: 决定\n---\n');
+  write(root,'kb/规矩.md','---\ntitle: 规矩\nauthor: 主人\n---\n');
+  const warn=t.mock.method(console,'warn',()=>{});
+  const refused=Object.assign(Error('Command failed'),{status:128,stderr:'fatal: detected dubious ownership in repository at \'/x\'\nmore\n'});
+  let mode='fail';
+  const store=createKnowledgePages({ttlMs:0,sources:parseKnowledgeSources({version:1,sources:[{id:'kb',title:'知识库',path:join(root,'kb'),default:'company'}]}),
+   git:(dir,args)=>{
+    if(mode==='fail')throw refused;
+    if(mode==='bug')throw TypeError('not a git outcome');
+    return args[0]==='rev-parse'?'a'.repeat(40)+'\n':'\x1e剧本助手\0\nBot/剧本助手/决定.md\0规矩.md\0';
+   }});
+  const authors=()=>store.pages({scope:owner,org}).map(page=>page.author);
+  assert.deepEqual(authors(),[null,'主人']);
+  assert.deepEqual(authors(),[null,'主人']);
+  assert.equal(warn.mock.callCount(),1);
+  assert.deepEqual(JSON.parse(warn.mock.calls[0].arguments[0]),{level:'warn',code:'knowledge_authors_failed',source:'kb',reason:'exit 128',
+   detail:'fatal: detected dubious ownership in repository at \'/x\''});
+  mode='ok';
+  assert.deepEqual(authors(),['剧本助手','主人']);
+  mode='fail';
+  assert.deepEqual(authors(),[null,'主人']);
+  assert.equal(warn.mock.callCount(),2,'a new failure after a good read warns again');
+  mode='bug';
+  assert.throws(()=>authors(),TypeError);
  }finally{rmSync(root,{recursive:true,force:true});}
 });
