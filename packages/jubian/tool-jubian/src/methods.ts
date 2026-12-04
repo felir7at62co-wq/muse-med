@@ -111,6 +111,8 @@ export interface MethodArgs {
   storyboard_id?: number
   task_id?: number
   asset_name?: string
+  /** Shot-specific evidence for a review finding that does not require rebinding. */
+  reason?: string
   asset_type?: number
   /** Shared audio registration's stable character identity; supplied together with voice_period_id. */
   character_id?: string

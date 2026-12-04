@@ -11,7 +11,7 @@ import { stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import { bodyHash } from '../src/write.ts'
 import { assertNewNativeDispatchAllowed, positiveInteger, prepareVideoMethod, reconcileRecordedVideo, recoverVideoSubmission,
-  planFreshVideoVoices, readVideoBatchPreviews, resolveVideoBatchOptions, selectAssetsMethod,
+  planFreshVideoVoices, readVideoBatchPreviews, recordVideoAssetNote, resolveVideoBatchOptions, selectAssetsMethod,
   submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from '../src/native.ts'
 
 const URL_LEAD = 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/lead.jpg'
@@ -877,6 +877,27 @@ describe('prepare_video', () => {
     const detail: unknown = expect.stringContaining('ASSET_REFERENCE_UNSETTLED: 分镜 916953 有未处理的资产提醒：玉佩')
     await expect(submit).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', detail })
     expect(putCalls(provider)).toEqual([])
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it('records an original preview note locally, only from the same project and with the original key', async () => {
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...STORYBOARD,
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, prompt: `${PROMPT} 玉佩仅在台词里提到。` }) } }
+    const directory = await project()
+    const other = await project(2708, 'other-workspace')
+    await writeFile(join(directory, 'assets_manifest.json'), JSON.stringify({ items: [{ type: 'prop', name: '玉佩' }] }))
+    const preview = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: directory })
+    const item = { preview_path: String(preview.preview_path), idempotency_key: String(preview.idempotencyKey) }
+    const reason = '只在台词里提到，玉佩没有出镜'
+    const callCount = provider.calls.length
+    await expect(recordVideoAssetNote({ ...item, idempotency_key: 'wrong' }, directory, '玉佩', reason))
+      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    await expect(recordVideoAssetNote(item, other, '玉佩', reason)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    await expect(readFile(join(directory, 'video_tasks', 'asset-reference-notes.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(recordVideoAssetNote(item, directory, '玉佩', reason)).resolves.toMatchObject({
+      status: 'recorded', script_id: 2708, storyboard_id: 916953, put_sent: false,
+    })
+    expect(provider.calls).toHaveLength(callCount)
     expect(await ledger.records()).toEqual([])
   })
 

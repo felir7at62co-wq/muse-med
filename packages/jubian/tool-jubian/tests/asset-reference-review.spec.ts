@@ -1,9 +1,9 @@
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { mkdir } from 'node:fs/promises'
-import { ASSET_REFERENCE_NOTES, assertAssetReferencesSettled, reviewAssetReferences } from '../src/asset-reference-review.ts'
+import { ASSET_REFERENCE_NOTES, assertAssetReferencesSettled, recordAssetReferenceNote,
+  reviewAssetReferences } from '../src/asset-reference-review.ts'
 
 async function project(manifest?: unknown, raw?: string): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'asset-reference-review-'))
@@ -134,5 +134,48 @@ describe('assertAssetReferencesSettled', () => {
     const root = await project(manifest)
     await notes(root, { 7: { 林: '只在台词里提到，不出镜', 玉佩: '道具已在画面描述里，无需参考图', 天台: '剧本第2集确实回到天台' } })
     await expect(assertAssetReferencesSettled(root, 7, '林看着玉佩。@[天台](roof)', () => 2)).resolves.toBeUndefined()
+  })
+
+  it('preserves historical P4/P6 and concurrent P1/P6 notes, including other assets on the same card', async () => {
+    const root = await project({ items: [
+      { type: 'character', name: '全剧｜角色｜蒋驰', aliases: ['蒋驰'] },
+      { type: 'prop', name: '合同附件' },
+    ] })
+    const legacy = { 3083301: { '庄园客厅（日）': '第2集 P4 绑定的全剧日景与剧本核对一致' },
+      3083303: { '庄园客厅（日）': '第2集 P6 绑定的全剧日景与剧本核对一致' } }
+    await notes(root, legacy)
+    const p1 = '下午裴砚辞让蒋驰备车。'
+    const p6 = '裴砚辞独自翻看蒋驰送来的合同附件。'
+    const review1 = await reviewAssetReferences(root, p1, () => 10)
+    const review6 = await reviewAssetReferences(root, p6, () => 10)
+    const character = '全剧｜角色｜蒋驰'
+    const reason1 = '旁白只提到备车，蒋驰不出镜'
+    const reason6 = '旁白提到合同经蒋驰送来，镜头只有裴砚辞'
+    const propReason = '镜头强调裴砚辞的动作，附件无特写要求'
+    expect(await Promise.all([
+      recordAssetReferenceNote(root, 3083690, character, reason1, review1),
+      recordAssetReferenceNote(root, 3202114, character, reason6, review6),
+      recordAssetReferenceNote(root, 3202114, '合同附件', propReason, review6),
+    ])).toEqual([true, true, true])
+    const file = join(root, ASSET_REFERENCE_NOTES)
+    const current = await readFile(file, 'utf8')
+    expect(JSON.parse(current)).toEqual({ ...legacy,
+      3083690: { [character]: reason1 }, 3202114: { [character]: reason6, 合同附件: propReason } })
+    await expect(recordAssetReferenceNote(root, 3202114, character, reason6, review6)).resolves.toBe(false)
+    await expect(readFile(file, 'utf8')).resolves.toBe(current)
+    await expect(assertAssetReferencesSettled(root, 3083690, p1, () => 10)).resolves.toBeUndefined()
+    await expect(assertAssetReferencesSettled(root, 3202114, p6, () => 10)).resolves.toBeUndefined()
+  })
+
+  it('preserves an unreadable file and refuses to waive a confirmed wrong scene', async () => {
+    const root = await project({ script_id: 7241, items: [scene(11, ['1-3']), scene(12, ['4-50']),
+      { type: 'prop', name: '玉佩' }] })
+    const review = await reviewAssetReferences(root, `${mention} 玉佩。`, () => 4, selected(11))
+    const reason = '剧本并未要求该场景使用参考图'
+    await expect(recordAssetReferenceNote(root, 7, '门厅', reason, review)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    await expect(readFile(join(root, ASSET_REFERENCE_NOTES), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await notes(root, undefined, '{\u0000')
+    await expect(recordAssetReferenceNote(root, 7, '玉佩', reason, review)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    await expect(readFile(join(root, ASSET_REFERENCE_NOTES), 'utf8')).resolves.toBe('{\u0000')
   })
 })

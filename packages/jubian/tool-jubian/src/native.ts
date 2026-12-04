@@ -46,7 +46,7 @@ import type { CostEstimate, WriteBudgetReceipt } from './write.ts'
 import type { VideoModelOption } from './video-session-types.ts'
 import { atomicWriteJson } from './json-file.ts'
 import { assertSelectionReady, clearReselection } from './reselection.ts'
-import { assertAssetReferencesSettled, reviewAssetReferences } from './asset-reference-review.ts'
+import { assertAssetReferencesSettled, recordAssetReferenceNote, reviewAssetReferences } from './asset-reference-review.ts'
 export { atomicWriteJson } from './json-file.ts'
 
 /** The provider's page cap for task and material listings. */
@@ -1403,6 +1403,30 @@ async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
   await validateProjectBinding(projectRootOfPreview(previewPath), preview.scriptId)
   if (key !== preview.idempotencyKey) throw new JubianError('CONTRACT_CHANGED', 'Video preview key differs from its fingerprint')
   return { ...item, preview_path: previewPath, idempotency_key: key, preview, beforeTaskIds: [] }
+}
+
+/**
+ * Record evidence for one asset finding from an existing preview in the session's current project.
+ * @param item - Original preview path and its key.
+ * @param workspace - Current session working directory.
+ * @param assetName - Exact name from the review.
+ * @param reason - Evidence from the shot script.
+ * @param signal - Cancellation signal for writing the note.
+ * @returns Local note status without dispatching any provider request.
+ */
+export async function recordVideoAssetNote(item: VideoBatchItem, workspace: string, assetName: string, reason: string,
+  signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const { preview, preview_path } = await batchPreview({ ...item, preview_path: resolve(workspace, item.preview_path) })
+  const projectRoot = projectRootOfPreview(preview_path)
+  if (await realpath(workspace) !== projectRoot) {
+    throw new JubianError('INVALID_ARGUMENT', '请在这份分镜预览对应的项目工作区记录素材理由。')
+  }
+  const model = object(JSON.parse(String(preview.payload.modelConfig)))
+  const review = await reviewAssetReferences(projectRoot, String(model.prompt),
+    () => nativeEpisodeScope(preview.payload).episodeCount, preview)
+  const changed = await recordAssetReferenceNote(projectRoot, preview.storyboardId, assetName, reason, review, signal)
+  return { status: changed ? 'recorded' : 'already_recorded', script_id: preview.scriptId, storyboard_id: preview.storyboardId,
+    asset_name: assetName, put_sent: false }
 }
 
 /**
