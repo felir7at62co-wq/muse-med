@@ -9,7 +9,7 @@ it('enables MediaKit post-processing on the Desktop Jubian tool', () => {
   const jubian = rows.filter(row => row.id === 'tool-jubian')
   expect(jubian).toHaveLength(1)
   expect(jubian[0]).toMatchObject({
-    name: '@deepseek-ai/dsh-tool-jubian', config: { mediaKitPostprocess: true },
+    name: '@deepseek-ai/dsh-tool-jubian', config: { mediaKitPostprocess: true, requireVideoIntent: true },
   })
   const account = rows.find(row => row.id === 'muse-account')
   expect(account?.name).toBe('@deepseek-ai/dsh-muse-account')

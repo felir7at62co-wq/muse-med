@@ -198,6 +198,7 @@
           maxMatches: 100
         sessionVideoSelection: true
         generationWatch: true
+        requireVideoIntent: true
         defaultVideoModel:
           modelId: doubao-seedance-2.5
           platformId: FZ_HUAN_CHANG
