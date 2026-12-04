@@ -37,7 +37,7 @@ Every step changes the server; run it only after the owner agrees.
 
 ## Follow main
 
-`./dev.sh deploy [commit]` builds one commit (default `main`), activates it and runs smoke. `./dev.sh follow` does the same only when main has moved.
+`./dev.sh deploy [commit]` builds one commit (default `main`), activates it and runs smoke; a commit that is not on main, such as a branch to try before it merges, needs `ALLOW_OFF_MAIN=1`. `./dev.sh follow` deploys main only when main has moved since it last reached dev (recorded in `~/.muse-dev/followed-main`), so a commit deployed by hand stays until main moves or someone runs `./dev.sh deploy main`.
 
 `./dev.sh schedule-on <HH:MM>` runs `follow` every day at that time on this Mac's clock, under launchd, from a copy of the committed `deploy/dev` in `~/.muse-dev/follow`. A failed run shows a macOS notification; every run writes to `~/Library/Logs/muse-dev-follow.log`. The Mac must be awake with the master connection open. Run `schedule-on` again after `deploy/dev` changes; `./dev.sh schedule-off` removes the schedule and the copy.
 
@@ -67,7 +67,7 @@ Promotion needs the owner's consent for that release. It copies the dev release 
 | `./dev.sh status` | Read-only: current release, commit, base, releases. |
 | `./dev.sh build [commit]` / `activate [release]` / `smoke` | The three parts of `deploy`, one at a time. |
 
-`dev.sh` runs on the machine that holds this repository and reaches the server only through the running master connection (`~/.ssh/muse-server-control`, changed with `MUSE_RELEASE_MASTER`). Changing steps run on the server under `systemd-run`, so a dropped connection does not stop them halfway. A commit that is not on main needs `ALLOW_OFF_MAIN=1`. `MUSE_DEV_REPO` points git at another checkout of the same repository; the daily copy sets it to the main checkout.
+`dev.sh` runs on the machine that holds this repository and reaches the server only through the running master connection (`~/.ssh/muse-server-control`, changed with `MUSE_RELEASE_MASTER`). Changing steps run on the server under `systemd-run`, so a dropped connection does not stop them halfway. `MUSE_DEV_REPO` points git at another checkout of the same repository; the daily copy sets it to the main checkout.
 
 ## Tests
 

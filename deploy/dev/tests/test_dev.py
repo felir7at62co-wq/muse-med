@@ -433,6 +433,52 @@ class Script(unittest.TestCase):
             self.assertFalse(plist_path.exists())
             self.assertFalse(copy.parent.exists())
 
+    def test_follow_keeps_a_commit_deployed_by_hand_until_main_moves(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            repo, home, fake = t / 'repo', t / 'home', t / 'bin'
+            shutil.copytree(DEV, repo / 'deploy' / 'dev', ignore=shutil.ignore_patterns('__pycache__'))
+            git(repo, 'init', '-q', '-b', 'main')
+            git(repo, 'add', '-A')
+            git(repo, 'commit', '-qm', 'tools')
+            # The server reports the commit in $HOME/have; every changing call fails and is logged, so a deploy stops at its first step.
+            write(fake / 'ssh', '#!/bin/sh\ncase "$*" in\n  *"-O check"*) exit 0;;\n'
+                  '  *"\'status\'"*) printf \'{"commit": "%s"}\\n\' "$(cat "$HOME/have")";;\n'
+                  '  *) echo "$*" >> "$HOME/ssh.log"; exit 1;;\nesac\n')
+            (fake / 'ssh').chmod(0o755)
+            home.mkdir()
+            env = {**os.environ, 'HOME': str(home), 'PATH': f'{fake}{os.pathsep}{os.environ["PATH"]}',
+                   'MUSE_RELEASE_MASTER': str(t / 'socket')}
+            env.pop('MUSE_DEV_REPO', None)
+            followed, log = home / '.muse-dev' / 'followed-main', home / 'ssh.log'
+
+            def follow(have):
+                (home / 'have').write_text(have)
+                return subprocess.run(['bash', str(repo / 'deploy' / 'dev' / 'dev.sh'), 'follow'], env=env, capture_output=True, text=True, timeout=60)
+
+            first = git(repo, 'rev-parse', 'HEAD').strip()
+            result = follow(first)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('already runs main', result.stdout)
+            self.assertEqual(followed.read_text().strip(), first)
+
+            git(repo, 'checkout', '-qb', 'trial')
+            git(repo, 'commit', '-q', '--allow-empty', '-m', 'trial')
+            trial = git(repo, 'rev-parse', 'HEAD').strip()
+            git(repo, 'checkout', '-q', 'main')
+            result = follow(trial)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('dev stays', result.stdout)
+            self.assertFalse(log.exists())
+
+            git(repo, 'commit', '-q', '--allow-empty', '-m', 'main moves')
+            moved = git(repo, 'rev-parse', 'HEAD').strip()
+            result = follow(trial)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f'deploying main {moved[:10]}', result.stdout)
+            self.assertTrue(log.exists())
+            self.assertEqual(followed.read_text().strip(), first)
+
 
 if __name__ == '__main__':
     unittest.main()

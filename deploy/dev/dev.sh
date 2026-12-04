@@ -5,7 +5,8 @@
 #   dev.sh retire-old | retire-old-undo   stop the old muse-dev-accounts gateway and move its data aside (or put it back)
 #   dev.sh setup <host> [basic | ip <address>[,<address>...]]   users, folders, settings and units; nothing starts
 #   dev.sh deploy [commit]                build, activate and smoke one commit (default: main)
-#   dev.sh follow                         deploy main when dev runs another commit
+#   dev.sh follow                         deploy main when main has moved since it last reached dev; a commit deployed by hand
+#                                         stays until then
 #   dev.sh schedule-on <HH:MM> | schedule-off   run `follow` every day at <HH:MM> on this Mac's clock under launchd, from a copy of
 #                                         the committed deploy/dev in ~/.muse-dev/follow (or remove that schedule and copy)
 #   dev.sh build [commit] | activate [release] | smoke | status | rollback
@@ -36,6 +37,7 @@ FOLLOW_LABEL=cn.muse.dev-follow
 FOLLOW_DIR="$HOME/.muse-dev/follow"
 FOLLOW_PLIST="$HOME/Library/LaunchAgents/$FOLLOW_LABEL.plist"
 FOLLOW_LOG="$HOME/Library/Logs/muse-dev-follow.log"
+FOLLOWED="$HOME/.muse-dev/followed-main"  # the last main commit that reached dev
 die(){ echo "STOP: $*" >&2; exit 1; }
 case "${1:-}" in
   schedule-on|schedule-off|scheduled-follow) ;;
@@ -113,17 +115,26 @@ build(){
   server build "$c10"
 }
 
+record_followed(){ mkdir -p "$(dirname "$FOLLOWED")"; echo "$1" > "$FOLLOWED"; }
+
 deploy(){
-  build "${1:-main}"
+  local commit
+  commit="$(commit_of "${1:-main}")"
+  build "$commit"
   server activate
   server smoke
+  if [ "$commit" = "$(commit_of main)" ]; then record_followed "$commit"; fi
 }
 
 follow(){
   local want have
   want="$(commit_of main)"
   have="$(server_ro status | last_json commit)"
-  if [ "$want" = "$have" ]; then echo "dev already runs main ${want:0:10}"; return 0; fi
+  if [ "$want" = "$have" ]; then record_followed "$want"; echo "dev already runs main ${want:0:10}"; return 0; fi
+  if [ "$want" = "$(cat "$FOLLOWED" 2>/dev/null || true)" ]; then
+    echo "dev runs ${have:0:10}; main ${want:0:10} has not moved since it last reached dev, so dev stays (dev.sh deploy main replaces it)"
+    return 0
+  fi
   echo "dev runs ${have:0:10}; deploying main ${want:0:10}"
   deploy "$want"
 }
@@ -210,5 +221,5 @@ case "${1:-}" in
     if [ "$1" = door ]; then server door "${2:?name}"; else server model-key; fi;;
   promote-check) server_ro promote-check "${2:?release}";;
   promote-copy|promote-activate) sync_tools; server "$1" "${2:?release}";;
-  *) sed -n '2,17p' "$0" >&2; exit 2;;
+  *) sed -n '2,18p' "$0" >&2; exit 2;;
 esac
