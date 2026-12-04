@@ -33,10 +33,11 @@ export function installPreparedQualityReview(ctx: Context, definition: ToolDefin
     try { config = JSON.parse(value.payload.modelConfig) }
     catch (_error) { return decision } // Native preparation owns malformed provider configuration errors.
     if (config === null || typeof config !== 'object' || !('prompt' in config) || typeof config.prompt !== 'string') return decision
+    const additional = decision.additionalContexts ? { additionalContexts: decision.additionalContexts } : {}
     if (!config.prompt.includes('【镜头')) {
       const legacyLine = config.prompt.split(/\r?\n/u).findIndex(row => legacyShotHeading.test(row))
       if (legacyLine === -1) return decision
-      return { ...decision,
+      return { kind: 'accept', ...additional,
         value: { ...value, first_pass_review: { status: 'needs_review', scope: 'actual_prepared_prompt',
           media_acceptance: false, evidence_kind: 'legacy_headings_only', declared_shots: [],
           unchecked: ['source_mapping_and_exact_speech', 'action_and_prop_continuity', 'generated_visuals_and_audio'],
@@ -63,7 +64,7 @@ export function installPreparedQualityReview(ctx: Context, definition: ToolDefin
       findings.push({ code: 'prepared_budget_exceeds_duration', severity: 'warning', shot: 0, line: 0,
         message: `镜头内容合计${performanceSeconds}秒${hasEstimates ? '（包含估算，须自然试读并排演）' : '（已声明）'}，加${NATURAL_HOLD_SECONDS}秒收束超过实际卡片${config.duration}秒；按原文表演核对时长或拆包，不删动作、台词或加速凑时长。` })
     }
-    return { kind: 'accept', ...(decision.additionalContexts ? { additionalContexts: decision.additionalContexts } : {}),
+    return { kind: 'accept', ...additional,
       value: { ...value, first_pass_review: { status: findings.length ? 'needs_review' : 'text_checks_passed',
         scope: 'actual_prepared_prompt', media_acceptance: false,
         evidence_kind: 'plan_text_only', declared_shots: plan.declarations,
