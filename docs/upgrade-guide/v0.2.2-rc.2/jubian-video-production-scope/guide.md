@@ -14,5 +14,5 @@ Previously, a selected model, prepared storyboard and available budget allowed t
 ## Migration
 
 1. Open the original project directory and prepare the storyboard cards as usual.
-2. When you want to produce videos, name the episode or production scope in the project conversation. For example, “生成第17集” covers the matching episode, and “无人值守生成整部剧” covers the current project. The existing budget controls still apply. An interactive request with an implicit target can confirm the actual cards together.
+2. When you want to produce videos, name the episode or production scope in the project conversation. For example, “生成第17集” covers the matching episode, and “把这部剧全部做完” covers the current project’s source episodes and any confirmed assignment. When the total is unavailable, name it once, for example “把这部50集剧从头到尾做完”. A smaller first batch takes precedence. The existing budget controls still apply. An interactive request with an implicit target can confirm the actual cards together.
 3. Check the submission receipt. A manual editing or preview request should produce no new paid order. A repeated status check uses the original job.

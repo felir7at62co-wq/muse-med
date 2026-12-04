@@ -20,7 +20,7 @@ function input(parts: string[], seq = 0): SessionEvent {
     source: { kind: 'user' }, content: parts.map(text => ({ type: 'text', text })) }) }
 }
 const state = (text: string, prev: State = blank(directory)) => paidVideoIntent.apply(prev, input([text]))
-const permanent = state('无人值守生成整部剧')
+const permanent = state('把这部50集剧从头到尾做完')
 function agentFixture(name: string, origin?: SessionHeader['origin'], parent?: string, pending?: 'user' | 'notice'): Agent {
   const id = SessionId(name), session = Session.create(id, [], { ...header, id,
     ...(origin ? { origin } : {}), ...(parent ? { parentSession: SessionId(parent) } : {}) })
@@ -42,6 +42,13 @@ const ctx = new Context()
 
 it('parses exact operator scopes and rejects invalid episode, pack and record bounds', () => {
   expect(state('请现在将第08集P2生成。').grant).toEqual({ kind: 'episodes', first: 8, last: 8, pack: 2 })
+  expect(state('把这部剧全自动做完，从第六集开始，先做五集').grant).toEqual({ kind: 'project', first: 6, last: 10 })
+  expect(state('按确定的剧本生成第六至十集并交付').grant).toEqual({ kind: 'project', first: 6, last: 10 })
+  expect(state('按定稿剧本制作第 1 至 50 集并交付，先做五集').grant).toEqual({ kind: 'project', first: 1, last: 5 })
+  for (const invalid of ['按确认剧本制作第9至8集并交付', '按定稿剧本制作第0至3集并交付', '把这部10000集剧全部做完', '把这部0集剧全部做完', '把这部剧全部做完，试试看',
+    '把这部3集剧全部做完，从第6集开始，先做5集', '把这部剧全部做完，从第0集开始，先做3集', '把这部剧全部做完，先做0集']) {
+    expect(state(invalid).grant, invalid).toBeNull()
+  }
   expect(state('生成第8集第2镜').grant).toEqual({ kind: 'episodes', first: 8, last: 8, pack: 2 })
   expect(state('提交分镜卡#123').grant).toEqual({ kind: 'storyboard', id: 123 })
   expect(state('重试原任务123').grant).toEqual({ kind: 'retry', id: 123 })
