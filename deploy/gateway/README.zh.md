@@ -147,6 +147,10 @@ r52 在 2026-12-04 00:43 到 00:56 上线后被撤回：注册送额度进程会
 
 r52c 是 r52b 加两个网关修复，没有别的改动：声线槽位的校验接受 Muse 桌面端 1.3.7 在 `acquire` 时发的 `registration_sha256`（r52b 回 400 `invalid_request`，桌面端就停止登记声线，那个说话人之后的对白镜头全被扣住）；发给 `gemini-*` 上游模型的请求，工具参数里不再带非字符串的 `enum` 值（Gemini 会拒掉整个请求）。账本、视频项目库、`store.mjs`、`credit-store.mjs`、`package.json` 和 Studio 云端文件都和 r52b 一样，所以 `activate` 和 `undo` 不改任何数据库标签或标记。它的二十七个 z 的附加配置只把单元指向 r52c。脚本在 [`r52c-20261204/`](r52c-20261204/)；暂存沿用 r52 的单元名、端口和目录，所以要先跑 `r52.py stage-stop`。`activate` 重启前先把线上账本复制到 `/var/backups/muse-credit/<时间>/`，r52c 起不来时回到 r52b；`r52c.py undo` 把附加配置挪开，重启一次回到 r52b。
 
+## r52d 发布脚本
+
+r52d 是 r52c 再加聊天按剧变实际扣的钱扣（主人 12-04），网关没有别的改动：它的附加配置还设了 `MUSE_CREDIT_SUPPLIER_LOG=jubian/deepseek-v4.1-flash`，网关用 jubian 路由的 key 读剧变的调用记录，把每笔聊天扣费按剧变的金额再结算一次，价格依据记为 `supplier`（剧变的所有路由用同一个 key，所以一份记录就覆盖全部聊天）；10 分钟内剧变没列出的扣费保留价目表金额。账本结构、视频项目库、`store.mjs`、`credit-store.mjs`、`package.json` 和 Studio 云端文件都和 r52b 一样，所以 `activate` 和 `undo` 不改任何数据库标签或标记；已经按剧变金额结算的扣费，`undo` 之后保持不变。暂存的调用记录路由指向一个 `.invalid` 主机，所以暂存的读取器会启动、会失败，但碰不到剧变；`stage-check` 要求恰好一行启动日志和一行读不到的日志。`after` 另外统计调用记录的日志行，以及切换以来按价格依据分的聊天扣费笔数。脚本在 [`r52d-20261204/`](r52d-20261204/)；暂存沿用 r52 的单元名、端口和目录，所以要先跑 `r52c.py stage-stop`。`activate` 重启前先把线上账本复制到 `/var/backups/muse-credit/<时间>/`，r52d 起不来时回到 r52b；`r52d.py undo` 把附加配置挪开，重启一次回到 r52b。
+
 ## 主人钱包检查
 
 [`wallet-check/`](wallet-check/) 是 2026-12-02 装在 `/opt/muse/platform/wallet-check/` 的只读检查，用来每小时看一次主人的账本钱包（主脑要求低于 ¥2000 和低于 ¥1000 时各说一声）。`owner-wallet.sh` 以网关用户运行 `owner-wallet.mjs`，只读打开 `credit/credit.sqlite`，只打印已花、冻结、剩余三个数（元）。不读钥匙，不改任何东西。
