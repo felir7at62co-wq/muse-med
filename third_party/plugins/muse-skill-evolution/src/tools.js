@@ -8,7 +8,7 @@ import { assertSkillWriteAllowed } from './permissions.js'
  * @param {object} store - Owned Skill storage.
  * @param {object} options - Complete output character budget.
  */
-export function mountEvolutionTools(ctx, store, { outputMaxChars, enabled, autoApplyOwned, maxReviewsPerDay, autoSubmitFeedback, maxFeedbackPerDay }) {
+export function mountEvolutionTools(ctx, store, { outputMaxChars, enabled, autoApplyOwned, summary, autoSubmitFeedback, maxFeedbackPerDay }) {
   const bounded = (action, data, offset) => {
     if (!Array.isArray(data)) {
       const result = { action, state: 'ready', data }
@@ -26,9 +26,9 @@ export function mountEvolutionTools(ctx, store, { outputMaxChars, enabled, autoA
   }
   ctx.tools.register(defineTool({
     name: 'muse_skill_evolution',
-    description: 'Inspect learned Skills, review proposals, apply a proposal, reject it, or restore an owned version, or inspect automatic product feedback receipts. A submitted receipt only confirms inbox intake, not a PR or fix. Changes affect only this plugin\'s muse-learned Skills. Inspect the current hash before apply or undo; user-edited and unrelated Skills are never overwritten. Learning does not alter the model or grant tool permissions.',
+    description: 'Inspect learned Skills, review proposals, apply a proposal, reject it, or restore an owned version, or inspect automatic product feedback receipts and exam Skill candidates. A submitted receipt only confirms inbox intake, not a PR or fix. An exam candidate is a locked single-place change to an examinable Skill; the exam desk decides adoption and this tool never applies it. Changes affect only this plugin\'s muse-learned Skills. Inspect the current hash before apply or undo; user-edited and unrelated Skills are never overwritten. Learning does not alter the model or grant tool permissions.',
     parameters: {
-      action: { type: 'string', required: true, enum: ['status', 'list', 'proposals', 'view', 'apply', 'reject', 'history', 'undo', 'feedback'], description: 'Read status, list Skills or proposals, view content, apply/reject a proposal, list versions, restore a saved version, or read automatic feedback candidates and receipts.' },
+      action: { type: 'string', required: true, enum: ['status', 'list', 'proposals', 'view', 'apply', 'reject', 'history', 'undo', 'feedback', 'candidates'], description: 'Read status, list Skills or proposals, view content, apply/reject a proposal, list versions, restore a saved version, read automatic feedback candidates and receipts, or list exam Skill candidates with their inbox receipts.' },
       id: { type: 'string', description: 'Proposal ID for view, apply or reject.' },
       name: { type: 'string', description: 'Exact learned Skill name for view, history or undo.' },
       baselineHash: { type: 'string', description: 'Current SHA-256 from list/view. Required by undo; apply also validates its proposal baseline.' },
@@ -54,11 +54,14 @@ export function mountEvolutionTools(ctx, store, { outputMaxChars, enabled, autoA
             if (run.feedback !== undefined) feedbackStates[run.feedback.state] = (feedbackStates[run.feedback.state] ?? 0) + 1
             else if (run.feedbackProblem !== undefined) feedbackStates.rejected = (feedbackStates.rejected ?? 0) + 1
           }
-          result = { enabled, autoApplyOwned, maxReviewsPerDay, autoSubmitFeedback, maxFeedbackPerDay, feedbackStates, ...store.state(), reviewStates, ...(latest ? { latestRun } : {}) }
+          const candidateStates = {}
+          for (const candidate of store.candidates()) candidateStates[candidate.state] = (candidateStates[candidate.state] ?? 0) + 1
+          result = { enabled, autoApplyOwned, autoSubmitFeedback, maxFeedbackPerDay, ...summary(), feedbackStates, candidateStates, ...store.state(), reviewStates, ...(latest ? { latestRun } : {}) }
           break
         }
         case 'feedback': result = store.runs().filter(run => run.feedback !== undefined || run.feedbackProblem !== undefined).map(run => ({ runId: run.id, source: run.source,
           ...(run.feedback === undefined ? {} : { feedback: run.feedback }), ...(run.feedbackProblem === undefined ? {} : { feedbackProblem: run.feedbackProblem }) })); break
+        case 'candidates': result = store.candidates().sort((a, b) => (b.droppedAt ?? b.at).localeCompare(a.droppedAt ?? a.at)); break
         case 'list': result = await store.list(); break
         case 'proposals': result = store.proposals().map(({ content: _content, ...proposal }) => proposal); break
         case 'view':

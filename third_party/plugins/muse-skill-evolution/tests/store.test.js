@@ -255,11 +255,12 @@ test('management status hides review excerpts and read-only tools retain proposa
   await store.recordRun({ id: 'review-run', state: 'queued', lines: ['PRIVATE EXCERPT'], work: ['PRIVATE WORK'], source: { sessionId: 'source' } })
   let definition, mode = 'read-only'
   const ctx = { tools: { register(value) { definition = value } }, sandboxPolicy: { resolve: () => ({ mode }) } }
-  mountEvolutionTools(ctx, store, { outputMaxChars: 24000, enabled: true, autoApplyOwned: true, maxReviewsPerDay: 4 })
+  mountEvolutionTools(ctx, store, { outputMaxChars: 24000, enabled: true, autoApplyOwned: true, summary: () => ({ reviewsToday: 7, queuedTurns: 0 }) })
   const execute = (action, args = {}) => definition.execute({ action, ...args }, { agent: { session: { id: 'source' } } })
   const status = await execute('status')
   assert.equal(status.data.enabled, true)
-  assert.equal(status.data.maxReviewsPerDay, 4)
+  assert.equal(status.data.reviewsToday, 7)
+  assert.equal(status.data.maxReviewsPerDay, undefined)
   assert.doesNotMatch(JSON.stringify(status), /PRIVATE/)
   await assert.rejects(execute('apply', { id: candidate.id }), /read-only/)
   await assert.rejects(execute('reject', { id: candidate.id }), /read-only/)

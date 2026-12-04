@@ -166,7 +166,7 @@ export async function apply(ctx) {
   })
   await ctx.plugin(evolution, evolution.Config({
     home: join(cwd, '.dsh', 'evolution'), skillsRoot: join(cwd, 'skills'),
-    idleMs: 0, minToolCalls: 2, maxReviewsPerDay: 2, autoSubmitFeedback: true, maxFeedbackPerDay: 2,
+    idleMs: 0, minToolCalls: 2, autoSubmitFeedback: true, maxFeedbackPerDay: 2,
   })).await()
   await ctx.inject(['museSkillEvolution'], inner => { runtime = inner.get('museSkillEvolution') }).await()
 

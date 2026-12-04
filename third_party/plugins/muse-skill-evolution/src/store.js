@@ -14,6 +14,19 @@ const ownedName = name => isSkillName(name) && name.startsWith('muse-learned-') 
 const versionId = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value)
 const sha = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 const own = (value, key) => Object.hasOwn(value, key) ? value[key] : undefined
+const RUN_STATES = ['queued', 'running', 'none', 'proposed', 'applied', 'failed', 'blocked', 'expired', 'submitted']
+const CANDIDATE_STATES = ['submitted', 'accepted', 'rejected', 'drop-failed']
+const candidateKey = value => typeof value === 'string' && /^[a-f0-9]{12}$/.test(value)
+const runKey = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+/** Exam-inbox candidates are additive state: earlier plugin versions retain the key without reading it. */
+const validateCandidate = (id, record) => {
+  if (!object(record) || record.id !== id || !candidateKey(id) || typeof record.skill !== 'string' || !record.skill || !sha(record.base)
+    || typeof record.old !== 'string' || !record.old || typeof record.new !== 'string' || typeof record.why !== 'string' || typeof record.expect !== 'string'
+    || !Array.isArray(record.evidence) || !record.evidence.every(item => typeof item === 'string') || typeof record.review !== 'string' || !record.review
+    || !CANDIDATE_STATES.includes(record.state) || !['after-exam', 'turn'].includes(record.origin)
+    || record.file !== undefined && !/^skill-\d{8}T\d{6}Z-[a-f0-9]{8}\.json$/.test(record.file)
+    || record.receipt !== undefined && (!object(record.receipt) || !['accepted', 'rejected'].includes(record.receipt.status) || typeof record.receipt.reason !== 'string')) throw new Error('Invalid exam candidate record')
+}
 const validateFeedbackProblem = record => {
   if (Object.hasOwn(record, 'feedbackProblem') && (!object(record.feedbackProblem) || record.feedbackProblem.state !== 'rejected'
     || record.feedbackProblem.code !== 'invalid-feedback' || Object.keys(record.feedbackProblem).length !== 2)) throw new Error('Invalid feedback validation outcome')
@@ -52,6 +65,10 @@ function validateState(state) {
       if (record.feedback.request.sessionId !== record.source?.sessionId) throw new Error('Feedback source does not match its original run')
     }
     if (record.feedback?.state === 'duplicate' && state.runs[record.feedback.duplicateOf]?.feedback?.hash !== record.feedback.hash) throw new Error('Invalid duplicate feedback reference')
+  }
+  if (state.candidates !== undefined) {
+    if (!object(state.candidates)) throw new Error('Invalid exam candidate index')
+    for (const [id, record] of Object.entries(state.candidates)) validateCandidate(id, record)
   }
   if (state.root !== undefined && (typeof state.root !== 'string' || !isAbsolute(state.root))) throw new Error('Invalid generated Skill root')
   if (state.lastRecovery !== undefined && (!object(state.lastRecovery) || state.lastRecovery.state !== 'blocked'
@@ -186,13 +203,28 @@ export function createEvolutionStore(options, io = { writeAtomic: writeFileAtomi
     state: () => ({ revision: state.revision, skills: Object.keys(state.skills).length, versions: Object.keys(state.versions).length,
       proposals: Object.values(state.proposals).filter(proposal => ['pending', 'blocked'].includes(proposal.state)).length,
       retainedProposals: Object.keys(state.proposals).length, capacities: { maxSkills, maxRuns, maxProposals, maxVersions },
-      runs: Object.keys(state.runs).length, ...(state.lastRecovery ? { lastRecovery: clone(state.lastRecovery) } : {}) }),
+      runs: Object.keys(state.runs).length, candidates: Object.keys(state.candidates ?? {}).length,
+      ...(state.lastRecovery ? { lastRecovery: clone(state.lastRecovery) } : {}) }),
     get: id => clone(own(state.proposals, id)),
     proposals: () => clone(Object.values(state.proposals)),
     history: name => clone((own(state.skills, name)?.versions ?? []).map(id => state.versions[id])),
     runs: () => clone(Object.values(state.runs)),
+    candidates: () => clone(Object.values(state.candidates ?? {})),
+    /** Insert or replace one exam-inbox candidate by its inbox identity. */
+    recordCandidate: record => run(async () => {
+      validateCandidate(record?.id, record)
+      const next = clone(state); next.candidates = { ...(next.candidates ?? {}), [record.id]: clone(record) }; await persist(next)
+      return clone(record)
+    }),
+    /** Keep the exact after-exam model input beside the index for later audit. */
+    saveInput: (runId, record) => run(async () => {
+      if (!runKey(runId) || !object(record)) throw new Error('Invalid review input record')
+      const file = join(home, 'inputs', `${runId}.json`)
+      await io.writeAtomic(file, JSON.stringify(record), { mode: 0o600, dirMode: 0o700 })
+      return file
+    }),
     recordRun: record => run(async () => {
-      if (!object(record) || typeof record.id !== 'string' || !record.id || !['queued', 'running', 'none', 'proposed', 'applied', 'failed', 'blocked'].includes(record.state)) throw new Error('Invalid Skill review run')
+      if (!object(record) || typeof record.id !== 'string' || !record.id || !RUN_STATES.includes(record.state)) throw new Error('Invalid Skill review run')
       if (!Object.hasOwn(state.runs, record.id) && Object.keys(state.runs).length >= maxRuns) throw new Error('The configured review run limit was reached; retained runs were not removed')
       validateFeedbackProblem(record)
       if (Object.hasOwn(record, 'feedback')) validateFeedbackRecord(record.feedback)
@@ -257,6 +289,7 @@ export function createEvolutionStore(options, io = { writeAtomic: writeFileAtomi
       const proposal = { id: randomUUID(), action: candidate.action, name, description: candidate.description.trim(), content: candidate.content.trim(), why: candidate.why.trim(),
         state: 'pending', at: new Date().toISOString(), source: clone(candidate.source ?? {}),
         ...(candidate.baseHash === undefined ? {} : { baseHash: candidate.baseHash }),
+        ...(object(candidate.edit) && typeof candidate.edit.old === 'string' && typeof candidate.edit.new === 'string' ? { edit: { old: candidate.edit.old, new: candidate.edit.new } } : {}),
         ...(candidate.reviewSessionId === undefined ? {} : { reviewSessionId: candidate.reviewSessionId }) }
       const next = clone(state); next.proposals[proposal.id] = proposal; await persist(next); return clone(proposal)
     }),

@@ -219,7 +219,7 @@ test('read-only management retains both earlier parse rejections and confirmed r
   await f.addRun('newest')
   let tool
   const ctx = { tools: { register(value) { tool = value } }, sandboxPolicy: { resolve: () => ({ mode: 'read-only' }) } }
-  mountEvolutionTools(ctx, f.store, { outputMaxChars: 24000, enabled: true, autoApplyOwned: true, maxReviewsPerDay: 4, autoSubmitFeedback: true, maxFeedbackPerDay: 4 })
+  mountEvolutionTools(ctx, f.store, { outputMaxChars: 24000, enabled: true, autoApplyOwned: true, summary: () => ({ reviewsToday: 0, queuedTurns: 0 }), autoSubmitFeedback: true, maxFeedbackPerDay: 4 })
   const result = await tool.execute({ action: 'feedback' }, { agent: { session: { id: 'reader' } } })
   assert.equal(result.total, 2)
   assert.equal(result.items[0].feedback.state, 'submitted')

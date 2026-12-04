@@ -86,6 +86,9 @@ export async function apply(ctx) {
       assert.ok(evidence.work.includes('Tool result: completed'))
       assert.ok(evidence.work.includes('Assistant: VERIFIED_FILE_WRITTEN_AND_READ'))
       assert.ok(!evidence.work.some(line => line.includes('CHAT_ONLY')))
+      const outputs = evidence.work.filter(line => line.startsWith('Tool output: '))
+      assert.ok(outputs.some(line => line.includes('<path>…/verified.txt</path>')), 'Review evidence keeps the head of each tool result')
+      assert.ok(!outputs.some(line => line.includes(cwd)), 'Tool output reaches the reviewer without private directories')
     } else {
       const catalog = options.messages.findLast(message => message.source?.kind === 'skill-catalog')
       if (catalog?.source.entries.some(entry => entry.name === skillName)) catalogSeen = true
@@ -101,7 +104,7 @@ export async function apply(ctx) {
   })
   await ctx.plugin(evolution, evolution.Config({
     home: join(cwd, '.dsh', 'evolution'), skillsRoot: join(cwd, 'skills'),
-    idleMs: 0, minToolCalls: 2, maxReviewsPerDay: 1,
+    idleMs: 0, minToolCalls: 2,
   })).await()
   let runtime
   await ctx.inject(['museSkillEvolution'], inner => { runtime = inner.get('museSkillEvolution') }).await()

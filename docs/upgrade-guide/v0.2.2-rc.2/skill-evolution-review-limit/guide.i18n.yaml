@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/skill-evolution-review-limit/guide.md
+/:
+  en: cc59a978eda9d848
+  zh: 6e9a5951decb1f56
+/skill-review-daily-limit-removed:
+  en: 2f550a1d7fcc178f
+  zh: 1df47eb920722181
+/skill-review-daily-limit-removed/change:
+  en: 799ad4457d1882d3
+  zh: fd415a372dd41c26
+/skill-review-daily-limit-removed/migration:
+  en: 182e634775abf3d6
+  zh: bb01031c7b216344
