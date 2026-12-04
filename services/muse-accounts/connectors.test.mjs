@@ -196,7 +196,8 @@ test('剧壳 search and script lists map fixed fields, and links are given only 
 });
 
 test('a 剧壳 drama on the exam list stays in search with its entry\'s sentence, and its script files are neither listed nor linked',async t=>{
- const LEARN=examNote('learn','script'),EXAM=examNote('exam','video');
+ const LEARN=examNote('learn','script'),EXAM=examNote('exam','video'),logged=[];
+ t.mock.method(console,'error',line=>{logged.push(String(line));});
  const list=(...holds)=>parseExamList({version:1,generated_at:1,holds:holds.map(hold=>({shells:[],names:[],...hold}))});
  let current=list({note:LEARN,names:[dramaKey('别的剧')]});
  const f=await gateway(t,{exams:bot=>examFor(current,bot)});await f.put('drama-shell','tok-shell');
@@ -218,6 +219,10 @@ test('a 剧壳 drama on the exam list stays in search with its entry\'s sentence
  assert.deepEqual(await link(),held(LEARN));
  assert.equal((await search()).body.items[0].exam,LEARN);
  assert.deepEqual([asked('/dramas/2014'),asked('/dramas/2014/files'),asked('/files/11/url')],[3,1,0]);
+ // Each hold logs its kind and count, and nothing that names the drama.
+ const holds=logged.filter(line=>line.startsWith('[muse-connectors] exam list held'));
+ assert.deepEqual(holds,['a 剧壳 file link (1','a 剧壳 script listing (2','a 剧壳 script listing (3','a 剧壳 file link (4'].map(part=>`[muse-connectors] exam list held ${part} since the gateway started)`));
+ assert.ok(holds.every(line=>!/2014|总裁|11\b/.test(line)&&!line.includes(EXAM)&&!line.includes(LEARN)));
  // A grading Bot the list names, by the Bot label the desktop host sends, reads it; any other Bot, or a call without one, does not.
  current={...list({note:LEARN,shells:['2014']}),graders:new Set(['bot-grader'])};
  const as=bot=>({headers:{'x-muse-bot-id':bot}});

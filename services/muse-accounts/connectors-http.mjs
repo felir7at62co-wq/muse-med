@@ -61,13 +61,14 @@ export function resolveConnectorOptions(env,accountsDir){
  *  (`{reads, sync}`: createJubianReads, and createJubianSync when the sync is on), `exams(bot)` giving what is under exam now
  *  for a call from that DS Bot id or null (exam-list.mjs `examFor` over the console's file; nothing is held without it), `billing`
  *  (`{owner, test({user, token})}`: the owner account id and supplier-charges `testSupplierAccess` bound to 剧变's origin; absent
- *  without an owner account or 剧变 call log), bounds from resolveConnectorOptions, optional `now`.
+ *  without an owner account or 剧变 call log), bounds from resolveConnectorOptions, optional `now`, and `log` for the exam-hold
+ *  line (default `console.error`).
  * @returns {object} Service state shared by all requests.
  */
-export function createConnectors({store,upstreams,bases,plaintextAllowed=[],creates,jubian,billing,exams=()=>null,readsPerMinute=60,writesPerMinute=300,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
+export function createConnectors({store,upstreams,bases,plaintextAllowed=[],creates,jubian,billing,exams=()=>null,readsPerMinute=60,writesPerMinute=300,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now,log=line=>console.error(line)}){
  // Read at every call: a startup https check may switch a base after the service is built.
  const secure=connector=>String(bases?.[connector]??'').startsWith('https://')||plaintextAllowed.includes(connector);
- return {store,upstreams,secure,creates,jubian,billing,exams,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),manageable:new Map(),
+ return {store,upstreams,secure,creates,jubian,billing,exams,todayCacheMs,pastCacheMs,now,log,examHolds:0,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),manageable:new Map(),
   rates:{read:{limit:readsPerMinute,accounts:new Map()},write:{limit:writesPerMinute,accounts:new Map()}}};
 }
 
@@ -115,7 +116,8 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
  const record=(connector,endpoint,query,started,result,extra={})=>{try{store.record({account,connector,endpoint,query,at:started,result,ms:Math.round(now()-started),...extra});}catch(error){console.error('[muse-connectors] call record failed:',String(error?.message??error).slice(0,200));}};
  // The exam sentence for a 剧壳 drama held by its title, which only 剧壳 knows; asked only while something is held.
  const titleHeld=async(token,exam,drama)=>exam===null?null:exam.name((await upstreams.shellWrite.drama(token,drama)).value.title);
- const held=note=>send(403,{code:'exam_held',reason:note});
+ // Each exam hold logs its kind and the running count only: never the drama, its id, the entry's sentence or the caller.
+ const held=(note,what)=>{connectors.log(`[muse-connectors] exam list held a 剧壳 ${what} (${++connectors.examHolds} since the gateway started)`);send(403,{code:'exam_held',reason:note});};
  // Use the saved token for one upstream read; a 401 marks the token expired and is never retried.
  async function use(connector,endpoint,query,read){
   if(!current())return;
@@ -243,14 +245,14 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    if(!/^[A-Za-z0-9_-]{1,64}$/.test(drama)){fail(400,'invalid_request');return true;}
    // A drama under exam lists no files: one held by 剧壳 id is refused before 剧壳 is asked.
    const exam=connectors.exams(bot),byId=exam?.shell(drama)??null;
-   if(byId!==null){held(byId);return true;}
+   if(byId!==null){held(byId,'script listing');return true;}
    const result=await use('drama-shell','drama-shell/scripts',{drama_id:drama},async token=>{
     const note=await titleHeld(token,exam,drama);
     if(note!==null)return {held:note,rows:0};
     const read=await upstreams.shell.scripts(token,drama);return {...read,rows:read.value.items.length};
    });
    if(!result)return true;
-   if(result.held){held(result.held);return true;}
+   if(result.held){held(result.held,'script listing');return true;}
    // Only script files this person just listed may be linked: a file id alone does not say what the file is. Each keeps
    // its drama, so a drama put under exam after the listing links none.
    let listing=connectors.scriptIds.get(account);
@@ -266,13 +268,13 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    const listing=connectors.scriptIds.get(account),listed=listing?.revision===revision?listing.ids.get(file):undefined;
    if(!listed||listed.until<now()){fail(403,'forbidden');return true;}
    const exam=connectors.exams(bot),byId=exam?.shell(listed.drama)??null;
-   if(byId!==null){held(byId);return true;}
+   if(byId!==null){held(byId,'file link');return true;}
    const result=await use('drama-shell','drama-shell/file-url',{file_id:file},async token=>{
     const note=await titleHeld(token,exam,listed.drama);
     return note!==null?{held:note,rows:0}:{...await upstreams.shell.fileUrl(token,file),rows:1};
    });
    if(!result)return true;
-   if(result.held){held(result.held);return true;}
+   if(result.held){held(result.held,'file link');return true;}
    send(200,result.value);return true;
   }
   fail(404,'not_found');return true;
