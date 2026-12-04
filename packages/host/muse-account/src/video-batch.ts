@@ -204,7 +204,7 @@ export interface MuseVideoBatchOptions {
   readonly overrun: number
   /** Upload one image named relative to a working folder; identical bytes reuse their reference. */
   readonly upload: (cwd: string, path: string, signal: AbortSignal) => Promise<MuseGenerationRef>
-  /** Put the end notice into the confirming conversation; resolves whether it was delivered. */
+  /** Give a notice to the confirming conversation; resolves whether it was delivered. */
   readonly notify: (sessionId: string, text: string, summary: string) => Promise<boolean>
   /** The Bot a Session belongs to, for the money ledger's report labels. */
   readonly botOf?: (sessionId: string) => MuseCallBot | undefined
@@ -442,7 +442,67 @@ const STOP_WORDS: Readonly<Record<NonNullable<MuseVideoBatchRecord['stop']>['rea
   interrupted: '本机 Muse 重启时这一批还在出',
 }
 
+/** Stops told at once while shots are still in flight: the ones the conversation did not ask for. */
+const TOLD_AT_ONCE: Readonly<Record<NonNullable<MuseVideoBatchRecord['stop']>['reason'], boolean>> = {
+  failed: true, uncertain: true, 'over-estimate': true, 'stopped-by-person': false, interrupted: false,
+}
+
 const episodeWords = (label: string): string => /^\d+$/u.test(label) ? `第 ${label} 集` : `「${label}」`
+const batchName = (record: MuseVideoBatchRecord): string => `视频批次 ${record.batch_id}${record.project === null ? '' : `（${record.project}）`}`
+
+/**
+ * Why a batch stopped, in a notice's words: the reason, the shot, the gateway's sentence and what that shot cost.
+ * @param halted - The batch's stop.
+ * @returns The sentence.
+ */
+function stopReason(halted: NonNullable<MuseVideoBatchRecord['stop']>): string {
+  const where = halted.episode === undefined ? '' : `，${episodeWords(halted.episode)}${halted.shot === undefined ? '' : `「${halted.shot}」`}`
+  const said = halted.text === undefined ? '' : `：${halted.text.replace(/[。.!！]+$/u, '')}`
+  const charged = halted.cost_fen === undefined ? '' : halted.cost_fen === null ? '这一镜扣没扣费还不知道。'
+    : halted.cost_fen === 0 ? '这一镜没有扣费。' : `这一镜扣了 ¥${yuan(halted.cost_fen)}。`
+  return `原因：${STOP_WORDS[halted.reason]}${where}${said}。${charged}`
+}
+
+type OtherModel = NonNullable<NonNullable<MuseVideoBatchRecord['stop']>['alternatives']>[number]
+const PRICE_UNITS: Readonly<Record<NonNullable<NonNullable<OtherModel['price']>['unit']>, string>> = { image: '张', second: '秒', token: 'token' }
+
+/**
+ * One model the gateway offered with a stop, with its price and whether it is failing too.
+ * @param model - The offered model.
+ * @returns The model id followed by its price in brackets.
+ */
+function otherModel(model: OtherModel): string {
+  const perUnit = model.price?.yuan_per_unit
+  const unit = model.price?.unit === undefined ? '' : `/${PRICE_UNITS[model.price.unit]}`
+  const priced = perUnit === undefined || perUnit === null ? '价格未知' : `¥${perUnit}${unit}`
+  return `${model.id}（${priced}${model.status === 'failing' ? '，也在出错' : ''}）`
+}
+
+/**
+ * The resume hint naming the other video models the gateway offered with a stop, and how the person picks one.
+ * @param halted - The batch's stop, when it has one.
+ * @returns The hint, or an empty string when the gateway named no other model.
+ */
+function otherModels(halted: MuseVideoBatchRecord['stop']): string {
+  return halted?.alternatives === undefined || halted.alternatives.length === 0 ? ''
+    : `；网关提到的其他模型有 ${halted.alternatives.map(otherModel).join('、')}。要换模型，先用 ask_user_question 把这些模型和价格列给对方选，再把选中的 model 给 resume`
+}
+
+/**
+ * The notice told at once when a running batch stops submitting while shots are still in flight: why, what is still being
+ * made, and what to tell the person now. The end notice follows when those shots have ended.
+ * @param record - A running batch with a stop and shots in flight.
+ * @param overrun - Fraction by which spending may pass the estimate before the batch stops.
+ * @returns The notice text and its one-line summary.
+ */
+function stopNoticeOf(record: MuseVideoBatchRecord & { stop: NonNullable<MuseVideoBatchRecord['stop']> }, overrun: number): { text: string; summary: string } {
+  const { totals } = summary(record, overrun)
+  const name = batchName(record)
+  const others = otherModels(record.stop)
+  const head = `${name}停止提交新镜头：出完 ${totals.done}/${totals.shots} 镜，还有 ${totals.running} 镜已提交、在出，出完会再发一条通知。${stopReason(record.stop)}`
+  const next = `下一步：现在就把原因${others === '' ? '' : '和可换的模型'}告诉对方，不用等在出的镜头。下一条通知说这一批停了以后，接着出用 video_batch resume，会在卡片上再问一次${others}；不出了就停在这里。`
+  return { text: `${head}\n${next}`, summary: `${name}停止提交` }
+}
 
 /**
  * The notice told to the confirming conversation when a batch ends, stops, or was interrupted by a Host stop: what
@@ -454,13 +514,9 @@ const episodeWords = (label: string): string => /^\d+$/u.test(label) ? `第 ${la
 function noticeOf(record: MuseVideoBatchRecord, overrun: number): { text: string; summary: string } {
   const all = shotsOf(record).map(entry => entry.shot)
   const { estimate, spent, totals } = summary(record, overrun)
-  const name = `视频批次 ${record.batch_id}${record.project === null ? '' : `（${record.project}）`}`
+  const name = batchName(record)
   const { stop: halted } = record
-  const where = halted?.episode === undefined ? '' : `，${episodeWords(halted.episode)}${halted.shot === undefined ? '' : `「${halted.shot}」`}`
-  const said = halted?.text === undefined ? '' : `：${halted.text.replace(/[。.!！]+$/u, '')}`
-  const charged = halted?.cost_fen === undefined ? '' : halted.cost_fen === null ? '这一镜扣没扣费还不知道。'
-    : halted.cost_fen === 0 ? '这一镜没有扣费。' : `这一镜扣了 ¥${yuan(halted.cost_fen)}。`
-  const why = halted === undefined ? '' : `原因：${STOP_WORDS[halted.reason]}${where}${said}。${charged}`
+  const why = halted === undefined ? '' : stopReason(halted)
   const head = record.state === 'done' ? `${name}出完了：${all.length} 镜全部完成。`
     : `${name}${record.state === 'interrupted' ? '中断了' : '停了'}：出完 ${totals.done}/${all.length} 镜。${why}`
   const priced = spent.state === 'partly-unpriced' ? '，有镜头未定价，没算进去' : ''
@@ -469,11 +525,9 @@ function noticeOf(record: MuseVideoBatchRecord, overrun: number): { text: string
     ? `中断时有 ${totals.running} 镜已提交、还没拿到结果，没人在跟；video_batch resume 或 stop 都会接着跟到底，stop 不再提交新的镜头。` : ''
   const unsure = totals.possibly_charged === 0 ? ''
     : `${totals.possibly_charged} 镜结果不确定，可能已扣费；它们只会用原编号原样再发去找回，不会重出。`
-  const others = halted?.alternatives === undefined || halted.alternatives.length === 0 ? ''
-    : `；要换模型就在 resume 里给 model，网关提到的其他模型有 ${halted.alternatives.map(model => model.id).join('、')}（价格见 video_batch get）`
   const next = record.state === 'done'
-    ? '下一步：video_batch get 加 episode 拿每镜的 job_id 和结果编号，generation_job save 存到本机；需要时用 video_upscale 提升画质、subtitle_erase 擦字幕。'
-    : `下一步：先用 video_batch get 看清楚再告诉对方。接着出用 video_batch resume，会在卡片上再问一次${others}；不出了就停在这里。`
+    ? '下一步：现在就把视频交给对方，不等对方来问：video_batch get 加 episode 拿每镜的 job_id，generation_job save 存到本机，回复里给出存好的视频；需要时用 video_upscale 提升画质、subtitle_erase 擦字幕。'
+    : `下一步：先用 video_batch get 看清楚再告诉对方。接着出用 video_batch resume，会在卡片上再问一次${otherModels(halted)}；不出了就停在这里。`
   const state = record.state === 'done' ? '出完了' : record.state === 'interrupted' ? '中断了' : '停了'
   return { text: [head, money, flying, unsure, next].filter(line => line !== '').join('\n'), summary: `${name}${state}` }
 }
@@ -495,6 +549,8 @@ export class MuseVideoBatches {
   /** Every runner until it settled, including one that is writing its end or telling its conversation. */
   private readonly tasks = new Set<Promise<void>>()
   private readonly writers = new Map<string, Writer>()
+  /** Stops already told while their shots were in flight; a start or resume clears the stop, so its next one is told again. */
+  private readonly toldStops = new WeakSet<NonNullable<MuseVideoBatchRecord['stop']>>()
   private readonly lifetime = new AbortController()
   private closed = false
 
@@ -905,6 +961,7 @@ export class MuseVideoBatches {
       for (;;) {
         await this.fill(record, signal)
         if (!shotsOf(record).some(({ shot }) => shot.state === 'running')) break
+        await this.tellStop(record)
         await sleep(this.options.pollMs, undefined, { signal })
         await this.follow(record, signal)
       }
@@ -1077,6 +1134,19 @@ export class MuseVideoBatches {
     this.halt(record, { reason: 'over-estimate',
       text: `已花 ¥${yuan(spent)}，加上在出镜头冻结中的 ¥${yuan(flying)}，超过了保护线 ¥${yuan(line)}（报价 ¥${yuan(estimate)} 多 `
         + `${Math.round(this.options.overrun * 100)}%）。${projected}还有 ${left} 镜没提交。` })
+  }
+
+  /**
+   * Tell the confirming conversation once, without waiting for the shots still in flight, that the batch stopped submitting
+   * for a failed or uncertain shot or the spending line. A stop the conversation asked for is told only at the end.
+   */
+  private async tellStop(record: MuseVideoBatchRecord): Promise<void> {
+    const { stop } = record
+    if (stop === undefined || !TOLD_AT_ONCE[stop.reason] || record.session_id === null || this.toldStops.has(stop)) return
+    this.toldStops.add(stop)
+    const notice = stopNoticeOf({ ...record, stop }, this.options.overrun)
+    try { await this.options.notify(record.session_id, notice.text, notice.summary) }
+    catch (error) { this.options.warn(`muse-account: the stop of video batch ${record.batch_id} could not be told to its conversation`, error) }
   }
 
   /** End a batch with nothing in flight, write it, and tell the confirming conversation once. */

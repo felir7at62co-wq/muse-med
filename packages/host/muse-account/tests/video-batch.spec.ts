@@ -117,7 +117,7 @@ it('submits in plan order within the concurrency, follows every job to its end, 
   await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
   expect(notify.mock.calls[0]![0]).toBe('session-1')
   expect(notify.mock.calls[0]![1].split('\n')).toEqual([`视频批次 ${start.batch_id}（雨夜）出完了：5 镜全部完成。`, '已花 ¥23.00（报价 ¥23.00）。',
-    expect.stringMatching(/^下一步：video_batch get 加 episode .*generation_job save 存到本机/u) as string])
+    '下一步：现在就把视频交给对方，不等对方来问：video_batch get 加 episode 拿每镜的 job_id，generation_job save 存到本机，回复里给出存好的视频；需要时用 video_upscale 提升画质、subtitle_erase 擦字幕。'])
   expect(notify.mock.calls[0]![2]).toBe(`视频批次 ${start.batch_id}（雨夜）出完了`)
   await batches.dispose()
   const saved = JSON.parse(await readFile(join(folder, `${start.batch_id}.json`), 'utf8')) as { state: string; notified: boolean }
@@ -140,13 +140,35 @@ it('stops the whole batch at a failed shot, follows the shots already submitted,
   expect(view).toMatchObject({ state: 'stopped', totals: { done: 1, failed: 1, queued: 2 },
     stop: { reason: 'failed', episode: '1', shot: '1', job_id: `job-${start.batch_id}-1`, text: 'seedance-2.0 的供应商额度不足 …', alternatives } })
   expect(JSON.stringify(view)).not.toMatch(/https?:/u)
-  await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
-  const told = notify.mock.calls[0]![1]
+  await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(2) })
+  // The failure is told while shot 2 is still being made; the end notice follows once it has ended.
+  expect(notify.mock.calls[0]![1].split('\n')).toEqual([
+    `视频批次 ${start.batch_id}（雨夜）停止提交新镜头：出完 0/4 镜，还有 1 镜已提交、在出，出完会再发一条通知。原因：有镜头失败，第 1 集「1」：seedance-2.0 的供应商额度不足 …。这一镜扣没扣费还不知道。`,
+    '下一步：现在就把原因和可换的模型告诉对方，不用等在出的镜头。下一条通知说这一批停了以后，接着出用 video_batch resume，会在卡片上再问一次；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。要换模型，先用 ask_user_question 把这些模型和价格列给对方选，再把选中的 model 给 resume；不出了就停在这里。'])
+  expect(notify.mock.calls[0]![2]).toBe(`视频批次 ${start.batch_id}（雨夜）停止提交`)
+  const told = notify.mock.calls[1]![1]
   expect(told).toContain(`视频批次 ${start.batch_id}（雨夜）停了：出完 1/4 镜。原因：有镜头失败，第 1 集「1」：seedance-2.0 的供应商额度不足 …。`)
   expect(told).toContain('这一镜扣没扣费还不知道。')
   expect(view.stop?.cost_fen).toBeNull()
   expect(told).toContain('已花 ¥')
-  expect(told).toContain('接着出用 video_batch resume，会在卡片上再问一次；要换模型就在 resume 里给 model，网关提到的其他模型有 seedance-2.5')
+  expect(told).toContain('接着出用 video_batch resume，会在卡片上再问一次；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。要换模型，先用 ask_user_question')
+})
+
+it('tells a failure at once only to a confirming conversation that can still be reached, and keeps running when that fails', async () => {
+  const decide: Parameters<typeof gateway>[0] = (key, reads) => key.endsWith('-1')
+    ? { state: 'failed', error: { kind: 'upstream', text: '额度不足' } } : reads >= 3 ? { state: 'done' } : undefined
+  const outside = await setup(gateway(decide).client)
+  const draft = await outside.batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script', episodes: [episode('1', [5, 5])] })
+  const lone = await outside.batches.start(draft, { sessionId: undefined, cwd: undefined })
+  expect(await settled(outside.batches, lone.batch_id)).toMatchObject({ state: 'stopped', totals: { done: 1, failed: 1 } })
+  expect(outside.notify).not.toHaveBeenCalled()
+  const closed = await setup(gateway(decide).client)
+  closed.notify.mockRejectedValueOnce(new Error('conversation closed'))
+  const start = await started(closed.batches, [episode('1', [5, 5])])
+  expect(await settled(closed.batches, start.batch_id)).toMatchObject({ state: 'stopped', totals: { done: 1, failed: 1 } })
+  expect(closed.warn).toHaveBeenCalledWith(`muse-account: the stop of video batch ${start.batch_id} could not be told to its conversation`, expect.any(Error))
+  await vi.waitFor(() => { expect(closed.notify).toHaveBeenCalledTimes(2) })
+  expect(closed.notify.mock.calls[1]![1]).toContain('停了：出完 1/2 镜')
 })
 
 it('marks a submission without a clear answer uncertain and stops, and stops at a refused submission with its reason', async () => {
@@ -177,10 +199,14 @@ it('waits as asked after a rate limit and submits the same shot again under the 
 
 it('stops when spending passes the estimate by more than the allowed share', async () => {
   const { client, submitted } = gateway(key => key.endsWith('-1') ? { state: 'done', cost: { fen: 1400, state: 'exact' } } : undefined)
-  const { batches } = await setup(client)
+  const { batches, notify } = await setup(client)
   const start = await started(batches, [episode('1', [5, 5, 5])])
   // 1,400 spent and 500 in flight pass 1,500 × 1.2.
   await vi.waitFor(() => { expect(batches.view(start.batch_id).stop?.reason).toBe('over-estimate') })
+  // The stop is told while shot 2 is still in flight; no other model is offered, so only the reason is to be passed on.
+  await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
+  expect(notify.mock.calls[0]![1]).toMatch(/^视频批次 \S+（雨夜）停止提交新镜头：出完 1\/3 镜，还有 1 镜已提交、在出.*原因：花费超过了报价的保护线：已花 ¥14\.00/u)
+  expect(notify.mock.calls[0]![1]).toContain('下一步：现在就把原因告诉对方，不用等在出的镜头。')
   expect(batches.view(start.batch_id).estimate).toMatchObject({ fen: 1500, stop_at_fen: 1800, guard: 'on' })
   // The done shot cost 1,400 against its 500 estimate, so the whole batch would come to about 1,500 × 1,400 / 500.
   expect(batches.view(start.batch_id).stop?.text)
@@ -189,16 +215,24 @@ it('stops when spending passes the estimate by more than the allowed share', asy
 })
 
 it('stops submitting when the person stops, follows what is in flight, and drops an awaiting batch with its file', async () => {
-  let release = false
-  const { client, submitted } = gateway(() => release ? { state: 'done' } : undefined)
-  const { batches, folder } = await setup(client)
+  let release = false, stopped = false, readsAfterStop = 0
+  const { client, submitted } = gateway(() => {
+    if (stopped) readsAfterStop += 1
+    return release ? { state: 'done' } : undefined
+  })
+  const { batches, folder, notify } = await setup(client)
   const start = await started(batches, [episode('1', [5, 5, 5, 5])])
   await vi.waitFor(() => { expect(submitted).toHaveLength(2) })
   const stopping = await batches.stop(start.batch_id)
+  stopped = true
   expect(stopping).toMatchObject({ state: 'running', stop: { reason: 'stopped-by-person' }, totals: { running: 2, queued: 2 } })
+  // A stop the conversation asked for is not told while its shots are in flight, only at the end: two polls passed it by.
+  await vi.waitFor(() => { expect(readsAfterStop).toBeGreaterThanOrEqual(4) })
+  expect(notify).not.toHaveBeenCalled()
   release = true
   expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', totals: { done: 2, queued: 2 },
     stop: { reason: 'stopped-by-person' } })
+  await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
   expect(submitted).toHaveLength(2)
   const awaiting = await batches.quote(await batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 5,
     episodes: [episode('1', [5])] }))

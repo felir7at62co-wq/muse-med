@@ -1,6 +1,7 @@
 /**
  * Video tools: each Bot's saved video parameters, batch production confirmed once on the owner's money card whatever it
- * costs, and the batch query. Batches run in the background and tell the confirming conversation when they end.
+ * costs, and the batch query. Batches run in the background and tell the confirming conversation when a shot stops them
+ * and when they end, starting a turn there when none is running.
  */
 import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -29,7 +30,7 @@ const NO_VIDEO_MODEL = 'The gateway lists video models but none can be used now;
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     /**
-     * The end of a background video batch, told to the conversation that confirmed it; readers keep it as ordinary context.
+     * A background video batch's stop or end, told to the conversation that confirmed it; readers keep it as ordinary context.
      * @persistenceAttribution
      */
     'muse-video-batch': { readonly kind: 'muse-video-batch'; readonly form: 'notice'; readonly summary: string }
@@ -55,7 +56,7 @@ const savedSettings = z.object({ model: z.string().min(1), resolution: z.string(
   seconds: z.union([z.literal('script'), z.number().positive()]), audio: z.boolean().optional(), saved_at: z.string() })
 
 const NOT_A_BOT = 'This conversation is not a Bot\'s own chat, so no video defaults can be saved here. Pass model, resolution, ratio and audio on each video_generate call and give every shot its duration_sec.'
-const STARTED = 'The batch runs in the background; nothing more is asked unless it stops. When it ends or stops, a notice with its cost and next steps is added to this conversation; the notice does not start a turn, so it is read with the next message here. To follow the batch before that, read video_batch get (with episode for each shot\'s job_id and result refs), or tell the person to come back and ask. generation_job save with a shot\'s job_id saves its clip.'
+const STARTED = 'The batch runs in the background; nothing more is asked unless it stops. A notice with the reason, cost and next steps comes to this conversation when the batch ends or stops, and at once when a failed or uncertain shot or the spending line stops it while other shots are still being made. A notice starts a turn here if none is running: tell the person then, without waiting for their next message. Do not poll; to answer the person in between, read video_batch get (with episode for each shot\'s job_id and result refs). generation_job save with a shot\'s job_id saves its clip.'
 const UNGUARDED = 'This batch is unpriced (未定价), so spending never stops it: only a failed or uncertain shot, or a stop, does. Tell the person.'
 /** What is left after the person did not confirm a start or resume. */
 const NOT_CONFIRMED = {
@@ -63,7 +64,7 @@ const NOT_CONFIRMED = {
   awaiting: 'Nothing was submitted or charged; the awaiting batch is kept, so call video_generate with its batch_id once the person agrees.',
   resume: 'Nothing was submitted or charged; the batch stays as it was. Call video_batch resume again once the person agrees.',
 } as const
-const STOPPED = 'Nothing more is submitted. Shots already submitted are followed to their end; then a notice is added to this conversation without starting a turn.'
+const STOPPED = 'Nothing more is submitted. Shots already submitted are followed to their end; then a notice comes to this conversation and starts a turn here if none is running.'
 
 /**
  * Guidance for a result, with what to tell the person about uncertain shots when the batch has any.
@@ -86,8 +87,9 @@ function noticeMessage(text: string, summary: string) {
 }
 
 /**
- * Build the delivery of a batch's end notice: it is injected into the confirming conversation's next step as logged context,
- * reading a conversation that is not open through the session controller; it does not start a turn.
+ * Build the delivery of a batch notice: it steers the confirming conversation, reading a conversation that is not open
+ * through the session controller. An idle conversation starts a turn with the notice, so the agent tells the person without
+ * waiting for their next message; a running turn reads it at its next step.
  * @param ctx - Plugin scope; `agents` and `sessionController` are read when a notice is sent.
  * @returns The delivery, resolving whether the conversation received the notice.
  */
@@ -100,14 +102,14 @@ export function videoBatchNotifier(ctx: Context): (sessionId: string, text: stri
       if (resolved === undefined || 'error' in resolved) return false
       agent = resolved.agent
     }
-    agent.inject(noticeMessage(text, summary))
+    agent.steer(noticeMessage(text, summary))
     return true
   }
 }
 
 /**
  * Tell each conversation about its batches that a Host stop interrupted, when it is opened, and now for conversations
- * already open. The notice is injected as logged context and does not start a turn.
+ * already open. The notice steers the conversation like {@link videoBatchNotifier}'s.
  * @param ctx - Plugin scope; the listener is removed with it, and `agents` is read for conversations already open.
  * @param batches - The Host's video batches, loaded.
  * @returns Completion after conversations already open were told.
@@ -116,14 +118,14 @@ export async function tellInterruptedVideoBatches(ctx: Context, batches: MuseVid
   ctx.on('agent/created', async ({ agent }) => {
     await batches.noticeInterrupted((sessionId, text, summary) => {
       if (sessionId !== agent.session.id) return false
-      agent.inject(noticeMessage(text, summary))
+      agent.steer(noticeMessage(text, summary))
       return true
     })
   })
   await batches.noticeInterrupted((sessionId, text, summary) => {
     const agent = ctx.get('agents')?.get(SessionId(sessionId))
     if (agent === undefined) return false
-    agent.inject(noticeMessage(text, summary))
+    agent.steer(noticeMessage(text, summary))
     return true
   })
 }

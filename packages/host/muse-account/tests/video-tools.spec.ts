@@ -69,6 +69,18 @@ const shots = (label: string, count: number, seconds?: number) => ({ episode: la
   shots: Array.from({ length: count }, (_, index) => ({ shot: `${index + 1}`, prompt: `第${label}集第${index + 1}镜`,
     ...(seconds === undefined ? {} : { duration_sec: seconds }) })) })
 const saved = { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', seconds: 'script', audio: true, saved_at: '2026-11-27T10:00:00.000Z' }
+type Agent = Awaited<ReturnType<typeof fixture>>['agent']
+/**
+ * Batch notices a conversation received, in order, from its log. `turned` says a turn started after the notice arrived,
+ * which a notice does in an idle conversation; this fixture has no model, so that turn ends in an error at once.
+ */
+const notices = (agent: Agent) => {
+  const events = agent.session.ownEvents()
+  return events.flatMap((event, index) => event.type !== 'agent/inbox/spliced' ? []
+    : event.data.inserted.filter(message => message.source.kind === 'muse-video-batch').map(message => ({
+      source: message.source, text: JSON.stringify(message.content),
+      turned: events.slice(index + 1).some(later => later.type === 'turn/start') })))
+}
 const done = async (f: Awaited<ReturnType<typeof fixture>>, id: unknown) => {
   await vi.waitFor(async () => { expect((await f.call('video_batch', { action: 'get', batch_id: id })).view?.state).toMatch(/^(done|stopped)$/u) },
     { timeout: 5000, interval: 2 })
@@ -316,18 +328,18 @@ it('reads, lists, stops and resumes batches, asking again only for a resume, and
   expect(stopped).toMatchObject({ state: 'stopped', stop: { reason: 'failed', episode: '1', shot: '2', text: '额度不足', alternatives: [{ id: 'seedance-2.5' }] } })
   expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id, episode: '1' })).view).toMatchObject({ shots: [
     { shot: '1', state: 'done', outputs: [{ ref: `out-${String(started.batch_id)}-1` }] }, { shot: '2', state: 'failed' }, { shot: '3', state: 'queued' }] })
-  await vi.waitFor(() => { expect(f.agent.inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')).toHaveLength(1) })
-  const notice = f.agent.inbox.nextStep.find(message => message.source.kind === 'muse-video-batch')!
-  expect(notice.source).toMatchObject({ kind: 'muse-video-batch', form: 'notice' })
-  expect(JSON.stringify(notice.content)).toContain(`视频批次 ${String(started.batch_id)}（雨夜）停了：出完 1/3 镜。原因：有镜头失败，第 1 集「2」：额度不足。`)
-  expect(f.agent.session.ownEvents().some(event => event.type === 'agent/inbox/spliced' && JSON.stringify(event.data).includes('muse-video-batch'))).toBe(true)
+  // The idle conversation starts a turn with the notice instead of waiting for the person's next message.
+  await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }]) })
+  const [notice] = notices(f.agent)
+  expect(notice?.source).toMatchObject({ kind: 'muse-video-batch', form: 'notice' })
+  expect(notice?.text).toContain(`视频批次 ${String(started.batch_id)}（雨夜）停了：出完 1/3 镜。原因：有镜头失败，第 1 集「2」：额度不足。`)
   const resumed = await f.call('video_batch', { action: 'resume', batch_id: started.batch_id, model: 'seedance-2.5' })
   expect(resumed).toMatchObject({ state: 'resumed', view: { state: 'running', params: { model: 'seedance-2.5' } } })
   expect((f.spend.ask.mock.calls[1]![0] as { reason: string }).reason.split('\n').slice(0, 4)).toEqual(['续出确认 · 雨夜',
     `批次 ${String(started.batch_id)} 接着出，其中 1 个镜头是重出失败的（这次重出 ¥5.00）`, '第 1 集（1 集）· 镜头 2 个 · 总时长 10 秒', '改动 模型 seedance-2.0 → seedance-2.5'])
   expect((await done(f, started.batch_id))?.state).toBe('done')
   expect(f.gateway.client.submit.mock.calls.map(call => call[1].slice(String(started.batch_id).length))).toEqual(['-1', '-2', '-2-r1', '-3'])
-  await vi.waitFor(() => { expect(f.agent.inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')).toHaveLength(2) })
+  await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }, { turned: true }]) })
   expect(await f.call('video_batch', { action: 'resume', batch_id: started.batch_id })).toMatchObject({ state: 'failed', code: 'invalid-input' })
   expect((await f.call('video_batch', { action: 'list' })).batches).toMatchObject([{ batch_id: started.batch_id, state: 'done', totals: { done: 3 } }])
   const quoted = await f.call('video_generate', { quote: true, episodes: [shots('1', 1, 5)] })
@@ -335,6 +347,26 @@ it('reads, lists, stops and resumes batches, asking again only for a resume, and
   expect(await f.call('video_batch', { action: 'get', batch_id: quoted.batch_id })).toMatchObject({ state: 'failed', code: 'not-found' })
   expect(await f.call('video_batch', { action: 'get' })).toMatchObject({ state: 'failed', code: 'invalid-input' })
   expect(f.spend.ask).toHaveBeenCalledTimes(2)
+})
+
+it('tells the idle conversation at once, in a turn of its own, when a shot fails while another is still being made', async () => {
+  const alternatives = [{ id: 'seedance-2.5', price: { yuan_per_unit: 0.8 }, status: 'available' as const },
+    { id: 'kling-3', price: { unit: 'second' as const, yuan_per_unit: null }, status: 'failing' as const }]
+  let release = false
+  const f = await fixture({ saved, decide: key => key.endsWith('-1')
+    ? { state: 'failed', error: { kind: 'upstream_unavailable', text: '供应商拒绝了这次请求', alternatives } }
+    : release ? { state: 'done' } : undefined })
+  const started = await f.call('video_generate', { project: '雨夜', episodes: [shots('1', 2, 5)] })
+  expect(String(started.guidance)).toContain('starts a turn here if none is running: tell the person then, without waiting for their next message')
+  await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }]) })
+  // Shot 2 is still being made: the person hears the reason and the other models now, not when the batch ends.
+  expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id })).view?.state).toBe('running')
+  expect(notices(f.agent)[0]?.text).toContain('停止提交新镜头：出完 0/2 镜，还有 1 镜已提交、在出，出完会再发一条通知。原因：有镜头失败，第 1 集「1」：供应商拒绝了这次请求。')
+  expect(notices(f.agent)[0]?.text).toContain('网关提到的其他模型有 seedance-2.5（¥0.8）、kling-3（价格未知，也在出错）。要换模型，先用 ask_user_question 把这些模型和价格列给对方选，再把选中的 model 给 resume')
+  release = true
+  await done(f, started.batch_id)
+  await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }, { turned: true }]) })
+  expect(notices(f.agent)[1]?.text).toContain(`视频批次 ${String(started.batch_id)}（雨夜）停了：出完 1/2 镜。`)
 })
 
 it('says plainly that an uncertain shot may already have been charged and is read back on resume, never resubmitted', async () => {
@@ -345,8 +377,8 @@ it('says plainly that an uncertain shot may already have been charged and is rea
   const read = await f.call('video_batch', { action: 'get', batch_id: started.batch_id, episode: '1' })
   expect(read.view).toMatchObject({ shots: [{ shot: '1', state: 'uncertain', possibly_charged: true }, { shot: '2', state: 'queued' }] })
   expect(String(read.guidance)).toMatch(/^1 uncertain shot\(s\) may already have been charged.*only read back, never resubmitted/u)
-  await vi.waitFor(() => { expect(f.agent.inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')).toHaveLength(1) })
-  expect(JSON.stringify(f.agent.inbox.nextStep.map(message => message.content))).toContain('1 镜结果不确定，可能已扣费；它们只会用原编号原样再发去找回，不会重出。')
+  await vi.waitFor(() => { expect(notices(f.agent)).toHaveLength(1) })
+  expect(notices(f.agent)[0]?.text).toContain('1 镜结果不确定，可能已扣费；它们只会用原编号原样再发去找回，不会重出。')
   expect(await f.call('video_batch', { action: 'resume', batch_id: started.batch_id })).toMatchObject({ state: 'resumed' })
   // The resume's money card names the shot read back and what it costs if the first request never arrived.
   expect(f.spend.ask).toHaveBeenLastCalledWith(expect.objectContaining({ reason: expect.stringContaining('另有 1 镜上次结果不确定') as string }))
@@ -379,13 +411,13 @@ it('tells a conversation about its batch that a restart interrupted, when it is 
   open.push(later)
   await later.load()
   await tellInterruptedVideoBatches(f.ctx, later)
-  const notices = (inbox: typeof f.agent.inbox) => inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')
-  expect(notices(f.agent.inbox)).toHaveLength(1)
-  expect(JSON.stringify(notices(f.agent.inbox)[0]?.content)).toContain(`视频批次 ${String(started.batch_id)}（雨夜）中断了：出完 0/2 镜。`)
+  expect(notices(f.agent)).toHaveLength(1)
+  expect(notices(f.agent)[0]?.text).toContain(`视频批次 ${String(started.batch_id)}（雨夜）中断了：出完 0/2 镜。`)
   const opened = await f.driver.create(SessionId(elsewhere), {}, { cwd: f.cwd })
-  expect(notices(opened.inbox)).toHaveLength(1)
-  expect(JSON.stringify(notices(opened.inbox)[0]?.content)).toContain(`视频批次 ${String(other.batch_id)}（雨夜）中断了`)
-  expect(notices(f.agent.inbox)).toHaveLength(1)
+  // The conversation opened later is told too, and starts a turn with it like an open one.
+  await vi.waitFor(() => { expect(notices(opened)).toMatchObject([{ turned: true }]) })
+  expect(notices(opened)[0]?.text).toContain(`视频批次 ${String(other.batch_id)}（雨夜）中断了`)
+  await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }]) })
 })
 
 it('says on the card and in the result that a batch without a price has no spending stop', async () => {
