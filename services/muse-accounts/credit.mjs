@@ -346,7 +346,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    return rows.length;
   },
   /**
-   * Charge chat and image calls what 剧变 charged (`parseSupplierLog` entries): a waiting charge is settled `exact` at 剧变's amount with
+   * Charge chat and image calls what 剧变 charged (entries of `createSupplierCharges`, a settled task's under its pre-charge's request id): a waiting charge is settled `exact` at 剧变's amount with
    * basis `supplier`; an entry for a call not settled yet waits for it; a changed entry for a charge already settled this way
    * (剧变 reconciling with its own supplier) is booked as a correction of the difference. Each settlement and correction then calls `onSupplierSettled`.
    * @param {{requestId:string,micros:number}[]} entries 剧变's charges in micro-yuan.

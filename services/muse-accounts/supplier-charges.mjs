@@ -14,16 +14,25 @@
  * `windowMs / reads`, reads miss entries however they are spaced. Two reads that share no request id mean entries were missed
  * between them; that is reported once per streak, and again when reads overlap.
  *
+ * An asynchronous task (a Seedance video) is logged twice, and both entries name `other.task_id`: at submit, a consume entry with
+ * `other.is_task` and no `other.actual_quota` (its `request_id` is the submit's) pre-charges as 1080p with 729000 tokens, 37.179
+ * 元 for Seedance 2.0 on 12-05; when the task ends, an entry under a new request id, a refund (type 6) on 12-05, carries the
+ * task's whole charge as `other.actual_quota`. The reader never hands over a pre-charge: it remembers the pre-charge's request id
+ * by task id and hands over the settlement's `actual_quota` under that request id, so the refund offsets the pre-charge. A
+ * settlement whose pre-charge it never read (the pre-charge fell out of the newest 1000 between reads, or came before this start)
+ * is dropped.
+ *
  * With the owner's 剧变 access token (connector `jubian-billing`: the token and the 剧变 user id it belongs to), the gateway reads
  * the owner's personal log instead (`GET <origin>/api/log/self`): consume entries between two times, 100 per page, newest first,
  * limited only by 剧变's per-address limit for its whole `/api`. Each read covers the time since the last complete read plus an
- * overlap, so no entry is missed while the token works; {@link createSupplierSource} switches between the two logs.
+ * overlap, so no entry is missed while the token works; {@link createSupplierSource} switches between the two logs. The personal
+ * log is asked for consume entries only, so it skips a task's pre-charge like the call log but never sees the task's settlement.
  */
 import {UPSTREAM_REQUEST_ID} from './model-request-metadata.mjs';
 import {MICROS_PER_YUAN} from './credit-store.mjs';
 import {ConnectorUpstreamError} from './connector-upstreams.mjs';
 
-const CONSUME=2,MAX_BYTES=16*1024*1024,MAX_SEEN=20000,MAX_QUIET_MS=3600000,COVER_SHARE=0.6;
+const CONSUME=2,REFUND=6,TASK_ID=/^[A-Za-z0-9_-]{1,128}$/,MAX_BYTES=16*1024*1024,MAX_SEEN=20000,MAX_QUIET_MS=3600000,COVER_SHARE=0.6;
 /** Connector id of the owner's 剧变 access token. */
 export const SUPPLIER_ACCESS_CONNECTOR='jubian-billing';
 // 剧变 (new-api) answers at most 100 entries per page of the personal log.
@@ -63,7 +72,21 @@ export function resolveSupplierChargeOptions(env){
 }
 
 /**
- * The consume entries of one call-log answer, checked field by field; anything else in an entry is ignored.
+ * An entry's `other` detail: 剧变's free-form JSON, parsed when it is a string of at most 64 KiB.
+ * @param {object} row Call-log entry.
+ * @returns {object|null} The parsed object, or null when it is absent, too long or unreadable.
+ */
+function detailOf(row){
+ if(typeof row.other!=='string'||row.other.length>65536)return null;
+ try{const value=JSON.parse(row.other);return value&&typeof value==='object'?value:null;}
+ catch(error){void error;/* `other` is free-form; an unreadable one counts as absent. */return null;}
+}
+const microsOf=(quota,quotaPerYuan)=>Math.ceil(quota*MICROS_PER_YUAN/quotaPerYuan);
+const modelOf=row=>typeof row.model_name==='string'?row.model_name.slice(0,200):null;
+
+/**
+ * The consume entries of one call-log answer, checked field by field; anything else in an entry is ignored. Task entries
+ * (`other.is_task`) are left to parseSupplierTasks.
  * @param {unknown} body Parsed JSON answer.
  * @param {{quotaPerYuan:number}} options 剧变's quota per 元.
  * @returns {{requestId:string,micros:number,model:string|null,reconciled:boolean}[]} Calls with 剧变's charge in micro-yuan.
@@ -75,11 +98,33 @@ export function parseSupplierLog(body,{quotaPerYuan}){
  for(const row of body.data){
   if(!row||typeof row!=='object'||row.type!==CONSUME||typeof row.request_id!=='string'||!UPSTREAM_REQUEST_ID.test(row.request_id))continue;
   if(!Number.isSafeInteger(row.quota)||row.quota<0)continue;
-  let reconciled=false;
-  if(typeof row.other==='string'&&row.other.length<=65536){try{reconciled=JSON.parse(row.other)?.upstream_reconcile==='done';}catch(error){void error;/* `other` is 剧变's free-form detail; an unreadable one only leaves `reconciled` false. */}}
-  out.push({requestId:row.request_id,micros:Math.ceil(row.quota*MICROS_PER_YUAN/quotaPerYuan),model:typeof row.model_name==='string'?row.model_name.slice(0,200):null,reconciled});
+  const detail=detailOf(row);
+  if(detail?.is_task===true)continue;
+  out.push({requestId:row.request_id,micros:microsOf(row.quota,quotaPerYuan),model:modelOf(row),reconciled:detail?.upstream_reconcile==='done'});
  }
  return out;
+}
+
+/**
+ * The task entries of a call-log answer that parseSupplierLog accepted: pre-charges (consume entries with `other.is_task`, a
+ * `task_id` and no `actual_quota`) and settlements (consume or refund entries with `other.is_task`, a `task_id` and a whole
+ * `actual_quota`), newest first as the log lists them.
+ * @param {{data:unknown[]}} body Call-log answer.
+ * @param {{quotaPerYuan:number}} options 剧变's quota per 元.
+ * @returns {{preCharges:{task:string,requestId:string}[],settlements:{task:string,micros:number,model:string|null}[]}} Pre-charges by
+ *   the submit's request id, and each settled task's whole charge in micro-yuan.
+ */
+export function parseSupplierTasks(body,{quotaPerYuan}){
+ const preCharges=[],settlements=[];
+ for(const row of body.data){
+  if(!row||typeof row!=='object'||row.type!==CONSUME&&row.type!==REFUND)continue;
+  const detail=detailOf(row);
+  if(detail?.is_task!==true||typeof detail.task_id!=='string'||!TASK_ID.test(detail.task_id))continue;
+  if(detail.actual_quota!==undefined){
+   if(Number.isSafeInteger(detail.actual_quota)&&detail.actual_quota>=0)settlements.push({task:detail.task_id,micros:microsOf(detail.actual_quota,quotaPerYuan),model:modelOf(row)});
+  }else if(row.type===CONSUME&&typeof row.request_id==='string'&&UPSTREAM_REQUEST_ID.test(row.request_id))preCharges.push({task:detail.task_id,requestId:row.request_id});
+ }
+ return {preCharges,settlements};
 }
 
 /**
@@ -122,12 +167,12 @@ export function retryAfterMs(value,at){
 export function createSupplierCharges({origin,apiKey,maxIntervalMs,reads,windowMs,quotaPerYuan,onEntries,onTick=()=>{},fetch:request=globalThis.fetch,timeoutMs=15000,now=Date.now,setTimeout:later=setTimeout,clearTimeout:cancel=clearTimeout}){
  const url=new URL('/api/log/token',origin);
  if(url.protocol!=='https:')throw Error('the 剧变 call log must be read over https');
- const paceMs=Math.ceil(windowMs/reads),sent=[],seen=new Map();
+ const paceMs=Math.ceil(windowMs/reads),sent=[],seen=new Map(),taskRequests=new Map();
  let failing=false,quietUntil=0,coveredMs=null,previousIds=null,gaps=0,timer,run=0;
  async function poll(){
   if(now()<quietUntil)return 0;
   sent.push(now());if(sent.length>reads)sent.shift();
-  let entries,coverage;
+  let entries,coverage,tasks;
   try{
    const response=await request(url,{headers:{authorization:'Bearer '+apiKey,accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(timeoutMs)});
    if(!response.ok){
@@ -136,7 +181,7 @@ export function createSupplierCharges({origin,apiKey,maxIntervalMs,reads,windowM
     throw Object.assign(Error('status'),{status:wait===null?response.status:`${response.status}, next read in ${Math.ceil(wait/1000)} s`});
    }
    const text=await response.text();if(text.length>MAX_BYTES)throw Error('answer too large');
-   const body=JSON.parse(text);entries=parseSupplierLog(body,{quotaPerYuan});coverage=logCoverage(body);
+   const body=JSON.parse(text);entries=parseSupplierLog(body,{quotaPerYuan});coverage=logCoverage(body);tasks=parseSupplierTasks(body,{quotaPerYuan});
   }catch(error){
    // A failed fetch is a TypeError whose cause names the network error (ENOTFOUND, ECONNRESET, ...); the code says more.
    if(!failing)console.error('[muse-credit] 剧变 call log unreadable ('+String(error?.status??error?.cause?.code??error?.name??'error')+'); charges stay estimated until it reads again');
@@ -148,6 +193,15 @@ export function createSupplierCharges({origin,apiKey,maxIntervalMs,reads,windowM
    if(!gaps++)console.error('[muse-credit] 剧变 call log moved past entries between two reads; calls in between stay estimated, unmatched');
   }else if(previousIds&&gaps){console.log(`[muse-credit] 剧变 call log reads overlap again after ${gaps} gap(s)`);gaps=0;}
   previousIds=coverage.requestIds;
+  // A task's pre-charge is never a charge of its own; its settlement is handed over under the pre-charge's request id.
+  for(const {task,requestId} of tasks.preCharges)if(!taskRequests.has(task))taskRequests.set(task,requestId);
+  while(taskRequests.size>MAX_SEEN)taskRequests.delete(taskRequests.keys().next().value);
+  const settledTasks=new Set();
+  for(const {task,micros,model} of tasks.settlements){
+   const requestId=taskRequests.get(task);
+   if(requestId===undefined||settledTasks.has(task))continue;
+   settledTasks.add(task);entries.push({requestId,micros,model,reconciled:false});
+  }
   const fresh=entries.filter(entry=>seen.get(entry.requestId)!==entry.micros);
   for(const entry of fresh){seen.delete(entry.requestId);seen.set(entry.requestId,entry.micros);}
   while(seen.size>MAX_SEEN)seen.delete(seen.keys().next().value);

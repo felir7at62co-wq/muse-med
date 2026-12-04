@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSupplierCharges,createSupplierSelfLog,createSupplierSource,logCoverage,parseSelfLogPage,parseSupplierLog,readSupplierAccess,resolveSupplierChargeOptions,supplierAccessSecret,testSupplierAccess} from './supplier-charges.mjs';
+import {createSupplierCharges,createSupplierSelfLog,createSupplierSource,logCoverage,parseSelfLogPage,parseSupplierLog,parseSupplierTasks,readSupplierAccess,resolveSupplierChargeOptions,supplierAccessSecret,testSupplierAccess} from './supplier-charges.mjs';
 import {ConnectorUpstreamError} from './connector-upstreams.mjs';
 
 const row=(requestId,quota,extra={})=>({id:1,type:2,request_id:requestId,quota,model_name:'gemini-4-argon',other:'{}',...extra});
@@ -255,4 +255,45 @@ test('the reader switch runs the personal log while the access token can be used
  assert.equal(lines.length,3);
  const only=createSupplierSource({tokenLog:reader('token'),selfLog:null,useSelf:()=>true,log:()=>{},setInterval:()=>({unref(){}}),clearInterval:()=>{}});
  only.start();assert.equal(only.active(),'token');
+});
+
+// Field values as 剧变 logged one Seedance 2.0 task on 12-05: a pre-charge at submit, then a refund under a new request id.
+const TASK='task_kUiei38B81jXudlWVpqjSKIf34njCdti',SUBMIT='202612042241237033458498268d9d6g7w69lz8',REFUND_ID='202612042245184991272328268d9d6OCrnvDaP';
+const preCharge=(task=TASK,requestId=SUBMIT)=>row(requestId,18589500,{model_name:'doubao-seedance-2-0-260128',created_at:1796424094,
+ other:JSON.stringify({billing_mode:'tiered_expr',is_task:true,matched_tier:'1080p',task_id:task,usage_facts:{resolution:'1080p',tokens:729000,video_input:'none'}})});
+const refund=(task=TASK,actual=1164674,requestId=REFUND_ID)=>row(requestId,18589500-actual,{type:6,model_name:'doubao-seedance-2-0-260128',created_at:1796424318,
+ other:JSON.stringify({actual_quota:actual,billing_mode:'tiered_expr',is_task:true,matched_tier:'480p_720p',pre_consumed_quota:18589500,task_id:task,usage_facts:{resolution:'480p',tokens:50638,video_input:'none'}})});
+
+test('a task pre-charge is no charge of its own; its settlement names the task and the whole amount',()=>{
+ const body=answer([refund(),preCharge(),row('abcdefgh01',5),
+  row('abcdefgh02',7,{other:JSON.stringify({is_task:true})}),
+  row('abcdefgh03',9,{other:JSON.stringify({is_task:true,task_id:'bad id'})}),
+  refund('task_negative',-1,'abcdefgh04'),
+  row('abcdefgh05',3,{type:6,other:JSON.stringify({is_task:true,task_id:'task_refund_only'})})]);
+ assert.deepEqual(parseSupplierLog(body,{quotaPerYuan:500000}).map(entry=>entry.requestId),['abcdefgh01']);
+ assert.deepEqual(parseSupplierTasks(body,{quotaPerYuan:500000}),{
+  preCharges:[{task:TASK,requestId:SUBMIT}],
+  settlements:[{task:TASK,micros:2329348,model:'doubao-seedance-2-0-260128'}]});
+ assert.deepEqual(parseSelfLogPage(answer({page:1,page_size:100,total:2,items:[preCharge(),row('abcdefgh01',5)]}),{quotaPerYuan:500000}).entries.map(entry=>entry.requestId),['abcdefgh01'],'the personal log skips a pre-charge too');
+});
+
+test('a task settlement is handed over under its pre-charge\'s request id, from the same read or a later one, once per amount',async t=>{
+ t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
+ const replies=[],handed=[];
+ const fetch=async()=>replies.shift();
+ const ok=data=>({ok:true,status:200,text:async()=>JSON.stringify(answer(data))});
+ const reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k-test',maxIntervalMs:90000,reads:16,windowMs:1200000,quotaPerYuan:500000,onEntries:entries=>handed.push(entries.map(entry=>entry.requestId+'='+entry.micros)),fetch});
+ replies.push(ok([preCharge(),preCharge('task_b','202612042250000000000000268d9d6aaaaaaaa'),row('abcdefgh01',5)]));
+ assert.equal(await reader.poll(),1,'pre-charges wait for their settlement');
+ replies.push(ok([refund(),row('abcdefgh01',5)]));
+ assert.equal(await reader.poll(),1,'the pre-charge was read before and has since fallen out of the log');
+ replies.push(ok([refund('task_b',0,'abcdefgh09'),refund(),preCharge(),refund('task_unread',500000,'abcdefgh08'),row('abcdefgh01',5)]));
+ assert.equal(await reader.poll(),1,'a failed task settles at 0; a settlement whose pre-charge was never read is dropped');
+ replies.push(ok([refund(TASK,1200000,'abcdefgh07'),refund()]));
+ assert.equal(await reader.poll(),1,'the newest settlement of a task wins');
+ assert.deepEqual(handed,[['abcdefgh01=10'],[SUBMIT+'=2329348'],['202612042250000000000000268d9d6aaaaaaaa=0'],[SUBMIT+'=2400000']]);
+ const fresh=createSupplierCharges({origin:'https://gw.example',apiKey:'k-test',maxIntervalMs:90000,reads:16,windowMs:1200000,quotaPerYuan:500000,onEntries:entries=>handed.push(entries.map(entry=>entry.requestId+'='+entry.micros)),fetch});
+ replies.push(ok([refund(),preCharge()]));
+ assert.equal(await fresh.poll(),1,'after a restart a pre-charge still in the log is paired in the same read');
+ assert.deepEqual(handed.at(-1),[SUBMIT+'=2329348']);
 });
