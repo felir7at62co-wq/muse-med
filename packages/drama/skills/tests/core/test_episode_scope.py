@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/tweet-drama-core/scripts"))
-from episode_coverage import _non_speech_kind, _source_speech, audit_project, paid_ready, write_pass_records
+from episode_coverage import _non_speech_kind, _source_speech, audit_project, paid_ready, register_scope, write_pass_records
 from pipeline_state import PipelineState
 
 
@@ -58,6 +58,60 @@ class EpisodeScopeTests(unittest.TestCase):
     def scope(self, ids):
         self.manifest["work_scope"] = {"episode_ids": ids}
         self.save_manifest()
+
+    def test_register_adds_only_named_source_and_preserves_signed_episode(self):
+        self.put_json("project_config.json", {"jubian_script_id": 17})
+        for ep in ("01", "10", "11"):
+            self.add_episode(ep)
+        self.scope(["01"])
+        self.assertEqual(write_pass_records(self.root, ["01"])["accept_status"], "passed")
+        receipt = self.root / "shots_and_matches/ep01-coverage-acceptance.json"
+        signed = receipt.read_bytes()
+        manifest = self.root / "episodes/manifest.json"
+        self.assertEqual(register_scope(self.root, ["10"], 17)["added"], ["10"])
+        first = manifest.read_bytes()
+        expected = {**self.manifest, "work_scope": {"episode_ids": ["01", "10"]}}
+        self.assertEqual(json.loads(first), expected)
+        self.assertEqual(register_scope(self.root, ["10"], 17)["added"], [])
+        self.assertEqual(manifest.read_bytes(), first)
+        self.assertEqual(receipt.read_bytes(), signed)
+        self.assertTrue(audit_project(self.root)["episodes"]["01"]["accepted"])
+        self.assertEqual(paid_ready(self.root, ["10"])["status"], "blocked")
+
+    def test_register_refuses_wrong_binding_source_missing_hash_and_legacy_receipt(self):
+        self.put_json("project_config.json", {"jubian_script_id": "17"})
+        self.add_episode("01")
+        self.add_episode("10")
+        self.scope(["01"])
+        manifest = self.root / "episodes/manifest.json"
+        before = manifest.read_bytes()
+        for ids, binding in [(["10"], 18), ([], 17), (["010"], 17), (["11"], 17)]:
+            with self.subTest(ids=ids, binding=binding), self.assertRaises(ValueError):
+                register_scope(self.root, ids, binding)
+        self.put("episodes/10.txt", "different source")
+        with self.assertRaisesRegex(ValueError, "SHA"):
+            register_scope(self.root, ["10"], 17)
+        self.add_episode("10")
+        self.put_json("shots_and_matches/ep01-coverage-acceptance.json",
+                      {"version": 1, "manifest_sha256": hashlib.sha256(before).hexdigest()})
+        with self.assertRaisesRegex(ValueError, "accept 01"):
+            register_scope(self.root, ["10"], 17)
+        self.assertEqual(manifest.read_bytes(), before)
+
+    def test_register_cli_concurrent_additions_are_preserved(self):
+        self.put_json("project_config.json", {"jubian_script_id": 17})
+        for ep in ("01", "10", "11"):
+            self.add_episode(ep)
+        self.scope(["01"])
+        script = Path(__file__).resolve().parents[2] / "skills/tweet-drama-core/scripts/episode_coverage.py"
+        cmd = [sys.executable, "-B", str(script), str(self.root), "register-scope"]
+        children = [subprocess.Popen([*cmd, ep, "--project-id", "17"], stdout=subprocess.PIPE) for ep in ("10", "11")]
+        for child in children:
+            out, _ = child.communicate(timeout=20)
+            self.assertEqual(child.returncode, 0)
+            self.assertEqual(json.loads(out.decode(sys.stdout.encoding or "utf-8"))["status"], "passed")
+        self.assertEqual(json.loads((self.root / "episodes/manifest.json").read_bytes())["work_scope"]["episode_ids"],
+                         ["01", "10", "11"])
 
     def editing_inputs(self, ep, prefix=""):
         video = f"video/{ep}/shot_001.mp4"

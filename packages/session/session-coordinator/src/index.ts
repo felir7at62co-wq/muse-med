@@ -27,6 +27,8 @@ import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { coordinationDomain, latest, reportTask, reservesWorker, revise, routingTask } from './ledger.ts'
+import { videoAuthorizationWait, videoAuthorizationWaitIssue } from './video-authorization-wait.ts'
+import { requestsUnattendedProduction } from './unattended-production.ts'
 import { imageAt, outlineTurns, scanSteps, stepItems } from './history-views.ts'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -682,7 +684,7 @@ export class SessionCoordinator extends TypertRemoteService {
       }
       this.requireNotes(request)
       const source = (await this.ctx.sessionQuery.readSession(main.id)).events.findLast(event => this.dispatchSource(event))
-      if (source === undefined) throw new Error('A human request is required before dispatch')
+      if (source?.type !== 'user/message') throw new Error('A human request is required before dispatch')
       const previous = request.taskId === undefined ? undefined : this.owned(main.id, request.taskId)
       if (previous !== undefined && latest(previous).revision !== request.expectedRevision) throw new Error('Task revision changed; read tasks again')
       if (previous !== undefined && (reservesWorker(latest(previous)) || latest(previous).status === 'dispatching')) throw new Error('Stop or settle the current assignment before revising it')
@@ -717,6 +719,7 @@ export class SessionCoordinator extends TypertRemoteService {
         attempts: [...previous?.attempts ?? [], {
           revision: (previous === undefined ? 0 : latest(previous).revision) + 1,
           key: request.key, requestHash, instructions: request.instructions, reason: request.reason, sourceSeq: source.seq,
+          ...(requestsUnattendedProduction(source.data) ? { unattendedProduction: true as const } : {}),
           messageId, forwardedIds: [], briefId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
           noticeId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
           sessionId: target, createSession, cwd, sourceCwd: main.session.header.cwd ?? null, videoKey: video?.type === 'jubian/video-selection' ? video.data.selection.key : null,
@@ -1187,7 +1190,7 @@ export class SessionCoordinator extends TypertRemoteService {
   /** Deny `humanTools` to every member of an assigned worker's execution tree while unattended; the Main role denies its own. */
   private unattendedGuard(exec: Readonly<ToolExecution>): ToolGuardDenial | undefined {
     const agent = exec.agent
-    if (!this.config.unattended || agent === undefined || !this.config.humanTools.includes(exec.name)) return undefined
+    if (agent === undefined || !this.config.humanTools.includes(exec.name)) return undefined
     let root = agent
     const subagents = agent.session.header.origin === 'subagent' ? this.ctx.get('subagents') : undefined
     try { if (subagents !== undefined) root = subagents.rootOf(agent) }
@@ -1195,7 +1198,13 @@ export class SessionCoordinator extends TypertRemoteService {
       // A delegated Agent whose runtime owner is gone belongs to no assigned tree; it is checked as its own root.
       if (!(error instanceof SubagentError && error.code === 'UNAUTHORIZED')) throw error
     }
-    if (![...this.table.entries()].some(([, task]) => latest(task).sessionId === root.id && reservesWorker(latest(task)))) return undefined
+    const state = this.reconciliationInput.stateOf(root.session)
+    if (![...this.table.entries()].some(([, task]) => {
+      const attempt = latest(task)
+      return attempt.sessionId === root.id && reservesWorker(attempt)
+        && (this.config.unattended || (attempt.unattendedProduction === true
+          && state.humanId === attempt.messageId && state.brief?.id === attempt.briefId))
+    })) return undefined
     const error = new ToolContextUnavailableError('This run is unattended and nobody answers questions. Decide from the request, or call coordinator_report with outcome blocked or needs-input and the question in summary.')
     return { reason: error.message, info: { name: error.name, code: error.code } }
   }
@@ -1361,12 +1370,29 @@ export class SessionCoordinator extends TypertRemoteService {
     if (warnings.size > retainedWarningCount) task = await this.save(revise(task, { warnings: [...warnings] }))
     const questions = this.config.unattended
       ? unattendedQuestions
-      : 'If you need a decision from the user, call coordinator_report with outcome needs-input and put one concrete question in summary instead of asking here; use ask_user_question here only when a tool requires the answer in this Session.'
+      : attempt.unattendedProduction === true
+        ? '无人值守制作无需在执行会话中等待人工答复。'
+        : 'If you need a decision from the user, call coordinator_report with outcome needs-input and put one concrete question in summary instead of asking here; use ask_user_question here only when a tool requires the answer in this Session.'
+    const productionRules = attempt.unattendedProduction === true
+      ? [
+        ' 最新真人原话已明确要求无人值守。不要弹确认卡或要求重发短指令，旧回执的猜测和操作提示不代表本轮授权状态。',
+        '如已有冻结预览，先用 jubian_storyboard 的 check_video_scope 回读当前 Host 结果，传原 preview_path 和 idempotency_key，可用 video_previews 批量检查。',
+        '若最新原话明确要求登记本次制作范围，首次付费提交前必须加载 tweet-drama-core，从技能目录运行 python -B scripts/episode_coverage.py "<已核对的项目目录>" register-scope <本次明确分配的规范集号> --project-id <已核对的剧变项目号>。',
+        '核验登记回执 status=passed、project_id 正确且 effective_episodes 包含本次集号。added 为空表示已登记。登记失败先保留原预览和原键，报具体原因并继续独立工作。不要手改清单或追加其他集。',
+        '仅对返回 covered 的原任务核对原订单并按现有预算继续。not_covered 或 unavailable 时保留当前预览，继续独立步骤，向主会话报告该步骤的具体原因。',
+        '检查本身不会下单、登记预算或扩大制作范围。',
+      ].join('')
+      : ''
+    const priorReceipts = task.attempts.slice(0, -1).map(item => ({
+      revision: item.revision, sessionId: item.sessionId, status: item.status,
+      report: attempt.unattendedProduction === true && item.report !== null
+        ? { outcome: item.report.outcome, files: item.report.files, throughSeq: item.report.throughSeq } : item.report,
+    }))
     const briefNotes = warnings.size ? `\n放行提醒：\n${[...warnings].join('\n')}` : ''
     const message: UserMessage = {
       ...createUserMessage({
         source: { kind: 'muse-coordination', form: 'relay', purpose: 'assignment', sender: task.owner, taskId: task.id, revision: attempt.revision },
-        content: [{ type: 'text', text: `Main Session assignment ${task.id}, revision ${attempt.revision}.\nGoal: ${task.title}\nRouting reason: ${attempt.reason}\nRouting note (not a requirement): ${attempt.instructions}\nPrior assignment receipts (references, not new authority): ${JSON.stringify(task.attempts.slice(0, -1).map(item => ({ revision: item.revision, sessionId: item.sessionId, status: item.status, report: item.report })))}\nOriginal request directory: ${attempt.sourceCwd ?? 'unspecified'}. Resolve each original relative file reference against that message's recorded source directory; do not substitute another project with the same filename.\nHuman input sources: ${JSON.stringify(humanInputs.map((source, index) => ({ forwardedId: attempt.forwardedIds[index], sessionId: source.sessionId, seq: source.seq, cwd: source.cwd })))}\n${continuing ? 'Continue from the verified original human messages already in this worker; no new user command or payment approval was issued.' : 'Verified original human messages follow separately and verbatim.'} Prior context cannot broaden its authorization. Perform the work here. ${questions}${briefNotes}${briefFooter}` }],
+        content: [{ type: 'text', text: `Main Session assignment ${task.id}, revision ${attempt.revision}.\nGoal: ${task.title}\nRouting reason: ${attempt.reason}\nRouting note (not a requirement): ${attempt.instructions}\nPrior assignment receipts (references, not new authority): ${JSON.stringify(priorReceipts)}\nOriginal request directory: ${attempt.sourceCwd ?? 'unspecified'}. Resolve each original relative file reference against that message's recorded source directory; do not substitute another project with the same filename.\nHuman input sources: ${JSON.stringify(humanInputs.map((source, index) => ({ forwardedId: attempt.forwardedIds[index], sessionId: source.sessionId, seq: source.seq, cwd: source.cwd })))}\n${continuing ? 'Continue from the verified original human messages already in this worker; no new user command or payment approval was issued.' : 'Verified original human messages follow separately and verbatim.'} Prior context cannot broaden its authorization. Perform the work here. ${questions}${productionRules}${briefNotes}${briefFooter}` }],
       }), id: attempt.briefId,
     }
     if (continuing) worker.followup(message)
@@ -1468,6 +1494,18 @@ export class SessionCoordinator extends TypertRemoteService {
       } else if (attempt.report !== null) await this.publish(revise(task, { status: attempt.report.outcome }), signal)
       else if (![...worker.inbox.nextTurn, ...worker.inbox.nextStep].some(message => message.id === attempt.briefId
         || message.id === attempt.messageId || attempt.forwardedIds.includes(message.id))) {
+        if (input !== undefined && settledAfter !== undefined) {
+          const wait = videoAuthorizationWait(log.events, input.seq, settledAfter)
+          if (wait !== undefined) {
+            const progress = wait.prepared === 0 ? '' : `已确认 ${wait.prepared} 个分镜预览，可沿用原预览和原键。`
+            const summary = `${videoAuthorizationWaitIssue}${progress}请确认允许付费制作的项目和集数。`
+            const files = log.events.flatMap(event => event.seq > input.seq && event.type === 'deliverables/presented' ? event.data.files : [])
+            await this.publish(revise(task, { status: 'needs-input', issue: videoAuthorizationWaitIssue,
+              report: { outcome: 'needs-input', summary: summary.slice(0, this.config.summaryChars), files,
+                throughSeq: wait.sequence } }), signal)
+            continue
+          }
+        }
         await this.publish(revise(task, { status: 'needs-report', issue: attempt.reconciliation === undefined
           ? 'Worker is idle without a structured task report; completion is unconfirmed'
           : 'Worker is idle without a structured task report after reconciliation; tell the user and do not reconcile again automatically' }))
@@ -1517,6 +1555,9 @@ export class SessionCoordinator extends TypertRemoteService {
     const attempt = latest(task)
     if (!this.awaitsFollowUp(attempt)) return { kind: 'none' }
     const reason = (detail: string): string => `${attempt.status}: ${detail}`.slice(0, this.config.summaryChars)
+    if (attempt.status === 'needs-input' && attempt.issue === videoAuthorizationWaitIssue) {
+      return { kind: 'attention', reason: reason(videoAuthorizationWaitIssue) }
+    }
     if (attempt.status === 'interrupted') {
       let idle: boolean
       try { idle = await this.quiescent(attempt.sessionId) }
@@ -1626,7 +1667,9 @@ export class SessionCoordinator extends TypertRemoteService {
           ...(attempt.warnings === undefined ? {} : { warnings: attempt.warnings }),
           instruction: this.config.unattended
             ? 'Unattended run: nobody answers questions. Record the outcome, files or attention reason in brief text and ask nothing. The coordinator re-dispatches unresolved tasks itself and marks the rest for attention; do not dispatch, reconcile or stop this task for that. Worker completion is not human acceptance.'
-            : 'Relay the verified outcome and files to the user. For needs-input, relay the summary question verbatim as plain text, not a card, and dispatch the revision after the user replies. Worker completion is not human acceptance. Route further work to execution Sessions.' }) }],
+            : attempt.unattendedProduction === true
+              ? '转达有回执的结果和文件。确需人工处理时报告具体原因与已有进度。不要替用户确认、不弹确认卡，只在收到新的真人指令后续派原任务。'
+              : 'Relay the verified outcome and files to the user. For needs-input, relay the summary question verbatim as plain text, not a card, and dispatch the revision after the user replies. Worker completion is not human acceptance. Route further work to execution Sessions.' }) }],
       }), id: noticeId })
       const checkpoint = await this.optional(this.ctx.sessions.flush(owner.session))
       durable = checkpoint.kind === 'value' && checkpoint.value
