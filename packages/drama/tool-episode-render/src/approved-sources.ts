@@ -24,6 +24,7 @@ export class PendingSourceListening extends PendingEpisodeSourceReview {
   }
 }
 
+/** Guidance for clearing a pending source listening review. */
 export const SOURCE_LISTENING_NEXT = '保留已选画面、原声和订单，核听所列分包后更新对应审核。'
   + '有可见口型时核对口型，无可见口型时核对声音角色、对白起止和画面事件。'
   + '听校确认有问题时才修对应分包。补齐审核后重新 prepare、render resume=true，核对同版草稿后归档。'
