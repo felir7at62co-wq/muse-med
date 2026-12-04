@@ -270,3 +270,39 @@ it('reads one drama\'s daily Douyin topic curve and tells an unknown work from a
   replies[at] = Response.json({ ...curve, points: [{ day: '12/1', viewCount: 1 }] })
   await expect(client.douyinCurve('hongguo:1', 7)).rejects.toThrow()
 })
+
+it('reads rank options, a ranking over dates, the collection by heat and both Douyin lists with the member token', async () => {
+  const options = { categories: [{ id: 'ai', label: 'AI 剧', hint: null }], defaults: { platform: 'hongguo', list: 'all' }, maxRangeDays: 92,
+    platforms: [{ id: 'hongguo', label: '红果', categories: true, defaultList: 'all', lists: [{ id: 'all', label: '全部收录', kind: 'collected', category: null }] }] }
+  const { client, fetcher } = await fixture((url) => {
+    if (url.includes('/rank/options')) return Response.json(options)
+    if (url.includes('/boards/period')) return Response.json({ platform: 'hongguo', board: '综合收藏榜', origin: 'live', period: 'range', date: '2026-12-04',
+      start: '2026-11-28', end: '2026-12-04', daysInPeriod: 7, days: [{ date: '2026-11-28', observedAt: 'x' }], previous: null, category: 'ai',
+      items: [{ position: 1, daysOnBoard: 1, averageRank: 2, bestRank: 2, lastDate: '2026-11-28', work: { ...work, rankChange: null } }] })
+    if (url.includes('/works')) return Response.json({ items: [{ ...work, board: '', rank: null, observedAt: 'x', firstCollectedAt: '2026-12-01T00:00:00Z' }],
+      total: 1, page: 1, limit: 20, categories: [], boards: [] })
+    if (url.includes('/douyin-topic/board')) return Response.json({ from: '2026-12-03', to: '2026-12-03', days: ['2026-12-03'], previous: '2026-12-02', category: null,
+      items: [{ position: 1, work, topic: { hashtagId: '9', name: '#好一个乖乖女' }, gain: -5, gainDays: 1, views: 100, viewsDay: '2026-12-03', rising: false, rankChange: null }] })
+    return Response.json({ items: [], total: 0, page: 2, limit: 10 })
+  })
+  expect(await client.rankOptions()).toEqual(options)
+  expect((await client.rankBoard({ platform: 'hongguo', board: '综合收藏榜', from: '2026-11-28', to: '2026-12-04', category: 'ai' })).items[0]?.daysOnBoard).toBe(1)
+  expect((await client.catalog({ platform: 'hongguo', category: 'ai', from: '2026-12-01', q: ' 乖乖女 ', page: 1, limit: 20 })).items[0]?.firstCollectedAt).toBe('2026-12-01T00:00:00Z')
+  expect((await client.douyinGain({})).items[0]?.gain).toBe(-5)
+  expect(await client.douyinCollection({ to: '2026-12-03', q: '', page: 2, limit: 10 })).toEqual({ items: [], total: 0, page: 2, limit: 10 })
+  expect(fetcher.mock.calls.map((_call, index) => sent(fetcher, index).url.slice(prefix.length))).toEqual([
+    '/rank/options',
+    `/boards/period?${new URLSearchParams({ platform: 'hongguo', board: '综合收藏榜', from: '2026-11-28', to: '2026-12-04', category: 'ai' })}`,
+    `/works?${new URLSearchParams({ origin: 'live', platform: 'hongguo', sort: 'heat', page: '1', limit: '20', from: '2026-12-01', category: 'ai', q: '乖乖女' })}`,
+    '/douyin-topic/board',
+    `/douyin-collection?${new URLSearchParams({ sort: 'heat', page: '2', limit: '10', to: '2026-12-03' })}`,
+  ])
+  expect(sent(fetcher).headers.get('x-muse-account-token')).toBe(token)
+})
+
+it('tells a rank route the station has not opened from a list it holds no collection for', async () => {
+  const { client } = await fixture(url => Response.json({ error: url.includes('/rank/options') ? '接口不存在' : '没有采集记录' }, { status: 404 }))
+  await expect(client.rankOptions()).rejects.toEqual(new MuseDataError('novel-not-offered'))
+  await expect(client.rankBoard({ platform: 'hongguo', board: '综合收藏榜' })).rejects.toEqual(new MuseDataError('not-found'))
+  await expect(client.douyinGain({ from: '2026-12-01', to: '2026-12-02' })).rejects.toEqual(new MuseDataError('not-found'))
+})

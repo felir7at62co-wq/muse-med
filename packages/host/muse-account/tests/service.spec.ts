@@ -17,7 +17,7 @@ import { MuseConnectorError } from '../src/connectors.ts'
 import { MuseAccountService, type MuseAccountServiceOptions } from '../src/service.ts'
 import { MuseAsrClient } from '../src/asr.ts'
 import { readMuseSession, writeMuseSession } from '../src/session.ts'
-import type { MuseAccountStatus } from '../src/types.ts'
+import type { MuseAccountStatus, MuseRankFilter, MuseRankOptions } from '../src/types.ts'
 
 const contexts: Context[] = []
 const homes: string[] = []
@@ -49,10 +49,15 @@ it('serves the 数据 tab through the data-station client, with fixed failure co
   const summary = { stock: 0, queued: 1, active: 0, failures: 0, rejected: 0, candidates: 1 }
   const stock = { summary, items: [], total: 0, page: 1, limit: 50 }
   const works = { items: [], total: 0, page: 1, limit: 20 }
+  const rankOptions: MuseRankOptions = { categories: [], defaults: { platform: 'hongguo', list: 'all' }, maxRangeDays: 92, platforms: [{ id: 'hongguo', label: '红果',
+    categories: true, defaultList: 'all', lists: [{ id: 'all', label: '全部收录', kind: 'collected', category: null }, { id: '综合收藏榜', label: '综合收藏', kind: 'board', category: null }] }] }
+  const filter: MuseRankFilter = { platform: 'hongguo', list: 'all', category: null, from: null, to: null, q: '', page: 1, limit: 20 }
   const data = {
     boards: vi.fn(async () => boards), period: vi.fn(async () => period), stock: vi.fn(async () => stock),
     rush: vi.fn(async () => { throw new MuseDataError('sign-in-required') }), collector: vi.fn(async () => { throw new Error('socket closed') }),
     work: vi.fn(async () => { throw new MuseDataError('invalid-input') }), works: vi.fn(async () => works),
+    rankOptions: vi.fn(async () => rankOptions), rankBoard: vi.fn(async () => { throw new MuseDataError('not-found') }),
+    catalog: vi.fn(async () => ({ ...works, items: [] })), douyinGain: vi.fn(), douyinCollection: vi.fn(),
   }
   const context = new Context(); contexts.push(context)
   await context.plugin(MuseAccountService, { controller, data })
@@ -66,6 +71,11 @@ it('serves the 数据 tab through the data-station client, with fixed failure co
   await expect(service.dataWork('fanqie:1')).rejects.toMatchObject({ code: 'muse-data/invalid-input', details: {} })
   await expect(service.dataRush('hongguo:1')).rejects.toMatchObject({ code: 'muse-data/sign-in-required', message: 'MUSE data station: sign-in-required', details: {} })
   await expect(service.dataCollector()).rejects.toMatchObject({ code: 'muse-data/unavailable', details: {} })
+  expect(await service.dataRankOptions()).toBe(rankOptions)
+  expect(await service.dataRank(filter)).toMatchObject({ kind: 'collected', period: 'all', labels: { platform: '红果', list: '全部收录', category: null }, total: 0, items: [] })
+  expect(data.catalog).toHaveBeenCalledWith({ platform: 'hongguo', q: '', page: 1, limit: 20 })
+  await expect(service.dataRank({ ...filter, list: '综合收藏榜' })).rejects.toMatchObject({ code: 'muse-data/not-found', details: {} })
+  await expect(service.dataRank({ ...filter, limit: 51 })).rejects.toMatchObject({ code: 'muse-data/invalid-input', details: {} })
 })
 
 it('reports local identity read failures without refreshing Desktop consumers or exposing storage details', async () => {
@@ -278,7 +288,7 @@ it('publishes account setup and explicit inbox submission over the authenticated
   await context.plugin(MuseAccountService, { controller })
   const service = context.get('museAccount') as MuseAccountService
 
-  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'credit', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'credit', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
   await expect(service.feedback({ sessionId: 'session' as never, target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/unavailable', details: {} })
   await expect(service.login({ username: 'writer', password: 'secret-value', registerIfMissing: false }))
@@ -318,7 +328,7 @@ it('forwards the receipt purpose through the Host service without adding transcr
     expect(await service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay')).toEqual({ id, status: 'processing', purpose: 'screenplay', service_version: 'standard-v2' })
     await service.audioStatus(id)
     expect(headers.map(row => row.get('x-muse-asr-purpose'))).toEqual(['screenplay', null])
-    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'credit', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'credit', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
     const controller = new AbortController(), reason = new Error('cancelled service call')
     controller.abort(reason)
     await expect(service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay', controller.signal)).rejects.toBe(reason)

@@ -692,6 +692,111 @@ export interface MuseDataPeriod {
   readonly items: readonly { readonly position: number | null; readonly work: MuseDataWork }[]
 }
 
+/** A rank category (大类): 漫剧, AI 剧 or 真人剧; only Hongguo and Douyin lists have them. */
+export type MuseRankCategory = 'manju' | 'ai' | 'real'
+
+/**
+ * How the station reads a rank list: `collected` is a platform's whole collection (全部收录), `board` a collected ranking,
+ * `douyin-gain` the Douyin daily-gain list (抖音日增榜) and `douyin-collected` Douyin's whole collection.
+ */
+export type MuseRankListKind = 'collected' | 'board' | 'douyin-gain' | 'douyin-collected'
+
+/** The station's rank filter choices (`/rank/options`), which the drawer, the rank card and `data_station_rank` all follow. */
+export interface MuseRankOptions {
+  readonly categories: readonly { readonly id: MuseRankCategory; readonly label: string; readonly hint: string | null }[]
+  /** Platforms in display order. */
+  readonly platforms: readonly {
+    readonly id: MuseDataPlatform
+    readonly label: string
+    /** False when the platform's works carry no category. */
+    readonly categories: boolean
+    readonly lists: readonly {
+      /** `all` for the whole collection, `douyin-gain` for the Douyin daily-gain list, otherwise the ranking name. */
+      readonly id: string
+      readonly label: string
+      readonly kind: MuseRankListKind
+      /** The only category the list ranks; with a category chosen, only lists whose category is null or that category show. */
+      readonly category: MuseRankCategory | null
+    }[]
+    readonly defaultList: string
+  }[]
+  readonly defaults: { readonly platform: MuseDataPlatform; readonly list: string }
+  /** Most days one range may span. */
+  readonly maxRangeDays: number
+}
+
+/**
+ * One rank read by IDs. `from` and `to` are Beijing dates (`YYYY-MM-DD`), inclusive and both set or both null; null on a
+ * ranking means its latest collected day, on a whole collection every collection date. `q` filters by title and tags.
+ */
+export interface MuseRankFilter {
+  readonly platform: MuseDataPlatform
+  readonly list: string
+  readonly category: MuseRankCategory | null
+  readonly from: string | null
+  readonly to: string | null
+  readonly q: string
+  readonly page: number
+  /** Works per page, 1–50. */
+  readonly limit: number
+}
+
+/** One work of a rank read. */
+export interface MuseRankItem {
+  /** Rank in the list: the official rank of one day, or the station's position over a range; null on a whole collection. */
+  readonly position: number | null
+  /** Station work ID (`hongguo:<id>`), or `douyin-mix:<id>` for a Douyin collection that matches no Hongguo drama. */
+  readonly id: string
+  readonly title: string
+  /** The work's category where the station states it or the filter fixed it. */
+  readonly category: MuseRankCategory | null
+  readonly tags: readonly string[]
+  /** One value per column of the read, in column order; null where the station has none. */
+  readonly values: readonly (number | null)[]
+  /** One-day ranking: rank change against the previous collected day, positive moved up; null when unknown or new. */
+  readonly change: number | null
+  /** Range ranking: collected days the work was listed, and its mean official rank over them. */
+  readonly daysOnBoard: number | null
+  readonly averageRank: number | null
+  /** Whole collection: when the station first collected the work (ISO). */
+  readonly firstCollectedAt: string | null
+  /** Douyin lists: whether the topic's views grew every recent day. */
+  readonly rising: boolean | null
+}
+
+/** A column of a rank read: a platform metric key (`heat`, `collection`, …), `words`, or `gain` / `views` on Douyin lists. */
+export interface MuseRankColumn {
+  readonly key: string
+  readonly label: string
+}
+
+/** One rank read: the filter it answers, with labels, what dates it covers and one page of works. */
+export interface MuseRankView {
+  readonly filter: MuseRankFilter
+  readonly kind: MuseRankListKind
+  readonly labels: { readonly platform: string; readonly list: string; readonly category: string | null }
+  /** `day` and `range` are the dates read; `all` is a whole collection over every collection date. */
+  readonly period: 'day' | 'range' | 'all'
+  /** The Beijing dates read, inclusive; null for `all`. */
+  readonly from: string | null
+  readonly to: string | null
+  /** Calendar days in the dates read, and the days the station holds a reading for; null for a whole collection. */
+  readonly days: number | null
+  readonly covered: number | null
+  readonly columns: readonly MuseRankColumn[]
+  /** Works that match in all. */
+  readonly total: number
+  readonly items: readonly MuseRankItem[]
+}
+
+/** The presentation metadata of a `data_station_rank` result, which the rank card draws. */
+export interface MuseRankCard {
+  readonly kind: 'muse_rank_card'
+  readonly view: MuseRankView
+  /** The `muse rank` request for the view's filter, which the card's 让 Muse 看这份 puts in the message box. */
+  readonly command: string
+}
+
 /** A transcription job's stage. */
 export type MuseDataJobState = 'queued' | 'downloading' | 'transcribing' | 'checking' | 'published' | 'failed' | 'needs-attention' | 'rejected'
 

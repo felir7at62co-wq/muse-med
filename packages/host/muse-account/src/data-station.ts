@@ -5,7 +5,7 @@ import { museGatewayOrigin } from './gateway.ts'
 import { readMuseSession } from './session.ts'
 import type {
   MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock,
-  MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest,
+  MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest, MuseRankCategory, MuseRankOptions,
 } from './types.ts'
 
 /** Fixed failures; station response bodies and the account token are never retained. */
@@ -56,6 +56,43 @@ const WORK_ID = /^(?:hongguo|fanqie|qimao|douyin|lvpaopao):[0-9A-Za-z_-]{1,64}$/
 const period = z.object({
   platform: z.enum(PLATFORMS), board: label, period: z.enum(['day', 'week', 'month']), date: z.string().max(32),
   items: z.array(z.object({ position: count.nullable(), work })).max(2000),
+})
+const category = z.enum(['manju', 'ai', 'real'])
+const beijingDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u)
+const rankOptions = z.object({
+  categories: z.array(z.object({ id: category, label, hint: label.nullable() })).max(20),
+  platforms: z.array(z.object({
+    id: z.enum(PLATFORMS), label, categories: z.boolean(),
+    lists: z.array(z.object({ id: label, label, kind: z.enum(['collected', 'board', 'douyin-gain', 'douyin-collected']), category: category.nullable() })).max(200),
+    defaultList: label,
+  })).max(PLATFORMS.length),
+  defaults: z.object({ platform: z.enum(PLATFORMS), list: label }),
+  maxRangeDays: count.min(1).max(3660),
+})
+const rankBoard = z.object({
+  platform: z.enum(PLATFORMS), board: label, period: z.enum(['day', 'week', 'month', 'range']), start: beijingDay, end: beijingDay,
+  daysInPeriod: count, days: z.array(z.object({ date: beijingDay })).max(4000), category: category.nullable().optional(),
+  items: z.array(z.object({
+    position: count.nullable(), daysOnBoard: count, averageRank: z.number().nonnegative().nullable(), bestRank: count.nullable(),
+    work: work.extend({ rankChange: z.number().int().nullable().optional() }),
+  })).max(5000),
+})
+const catalog = z.object({
+  items: z.array(recorded.extend({ firstCollectedAt: z.string().max(64) })).max(100), total: count, page: count, limit: count,
+})
+const douyinGain = z.object({
+  from: beijingDay, to: beijingDay, days: z.array(beijingDay).max(4000), category: category.nullable(),
+  items: z.array(z.object({
+    position: count, work, topic: z.object({ hashtagId: z.string().max(64), name: label.nullable() }), gain: z.number().int(),
+    gainDays: count, views: count.nullable(), rising: z.boolean(), rankChange: z.number().int().nullable(),
+  })).max(5000),
+})
+const douyinCollection = z.object({
+  items: z.array(z.object({
+    id: z.string().max(160), title: label, category: category.nullable(), firstCollectedAt: z.string().max(64), work: work.nullable(),
+    topic: z.object({ views: count.nullable(), gain: z.number().int().nullable(), rising: z.boolean() }).nullable(),
+  })).max(100),
+  total: count, page: count, limit: count,
 })
 const stage = z.enum(['queued', 'downloading', 'transcribing', 'checking', 'published', 'failed', 'needs-attention', 'rejected'])
 const job = z.object({
@@ -129,10 +166,30 @@ export type MuseDataTopicCurve = z.infer<typeof topicCurve>
 export type MuseDataDouyinClips = z.infer<typeof douyinClips>
 /** A saved audience note. */
 export type MuseDataAudienceNote = z.infer<typeof audienceNote>
+/** Beijing dates of one rank read, inclusive; absent means the station's default for the list. */
+export interface MuseRankSpan {
+  readonly from?: string
+  readonly to?: string
+  readonly category?: MuseRankCategory
+}
+/** One collected ranking over a day or a range; positions are official on one day and the station's own over a range. */
+export type MuseRankBoard = z.infer<typeof rankBoard>
+/** One page of a platform's whole collection by heat, each work with when the station first collected it. */
+export type MuseRankCatalog = z.infer<typeof catalog>
+/** The Douyin daily-gain list (抖音日增榜): Hongguo dramas by the growth of their Douyin topic's views over the dates read. */
+export type MuseDouyinGainBoard = z.infer<typeof douyinGain>
+/** One page of Douyin's whole collection (抖音全部收录). */
+export type MuseDouyinCollection = z.infer<typeof douyinCollection>
 /** Largest original-novel file the station publishes (its `maxFileBytes` ceiling). */
 export const NOVEL_MAX_BYTES = 20 * 1024 * 1024
 /** The station's answer for a member route it does not open to desktop Muse. */
 const NOT_OFFERED = '接口不存在'
+
+function spanQuery(query: URLSearchParams, span: MuseRankSpan): void {
+  if (span.from !== undefined) query.set('from', span.from)
+  if (span.to !== undefined) query.set('to', span.to)
+  if (span.category !== undefined) query.set('category', span.category)
+}
 
 function failure(code: number, write: boolean): MuseDataFailure {
   switch (code) {
@@ -256,6 +313,64 @@ export class MuseDataStationClient {
     const words = request.q?.trim() ?? ''
     if (words !== '') query.set('q', words)
     return works.parse(await this.exchange(`/works?${query}`))
+  }
+
+  /**
+   * The station's rank filter choices: categories, platforms in order with their lists, defaults and the longest range.
+   * @returns The choices; `novel-not-offered` while the station does not open the route.
+   */
+  async rankOptions(): Promise<MuseRankOptions> {
+    return rankOptions.parse(await this.exchange('/rank/options', undefined, true))
+  }
+
+  /**
+   * One collected ranking over its latest collected day, one day, or a range.
+   * @param request - Platform, ranking name, optional Beijing dates and category.
+   * @returns The ranking; `not-found` when the station holds no collection for it.
+   */
+  async rankBoard(request: MuseRankSpan & { readonly platform: MuseDataPlatform; readonly board: string }): Promise<MuseRankBoard> {
+    const query = new URLSearchParams({ platform: request.platform, board: request.board })
+    spanQuery(query, request)
+    return rankBoard.parse(await this.exchange(`/boards/period?${query}`, undefined, true))
+  }
+
+  /**
+   * One page of a platform's whole collection (全部收录) by heat, optionally of works first collected within dates.
+   * @param request - Platform, optional dates, category and words, and page.
+   * @returns One page of works and how many match.
+   */
+  async catalog(
+    request: MuseRankSpan & { readonly platform: MuseDataPlatform; readonly q: string; readonly page: number; readonly limit: number },
+  ): Promise<MuseRankCatalog> {
+    const query = new URLSearchParams({ origin: 'live', platform: request.platform, sort: 'heat', page: String(request.page), limit: String(request.limit) })
+    spanQuery(query, request)
+    if (request.q.trim() !== '') query.set('q', request.q.trim())
+    return catalog.parse(await this.exchange(`/works?${query}`))
+  }
+
+  /**
+   * The Douyin daily-gain list (抖音日增榜) over its latest read day, one day, or a range.
+   * @param request - Optional Beijing dates and category.
+   * @returns The list; `novel-not-offered` while the station does not open the route.
+   */
+  async douyinGain(request: MuseRankSpan): Promise<MuseDouyinGainBoard> {
+    const query = new URLSearchParams()
+    spanQuery(query, request)
+    return douyinGain.parse(await this.exchange(query.size === 0 ? '/douyin-topic/board' : `/douyin-topic/board?${query}`, undefined, true))
+  }
+
+  /**
+   * One page of Douyin's whole collection (抖音全部收录) by its latest topic views, optionally of dramas first collected within dates.
+   * @param request - Optional dates, category and words, and page.
+   * @returns One page of dramas and how many match; `novel-not-offered` while the station does not open the route.
+   */
+  async douyinCollection(
+    request: MuseRankSpan & { readonly q: string; readonly page: number; readonly limit: number },
+  ): Promise<MuseDouyinCollection> {
+    const query = new URLSearchParams({ sort: 'heat', page: String(request.page), limit: String(request.limit) })
+    spanQuery(query, request)
+    if (request.q.trim() !== '') query.set('q', request.q.trim())
+    return douyinCollection.parse(await this.exchange(`/douyin-collection?${query}`, undefined, true))
   }
 
   /**

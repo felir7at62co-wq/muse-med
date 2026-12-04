@@ -13,6 +13,7 @@ import type { MuseFeedbackRequest, MuseFeedbackReceipt } from './types.ts'
 import type { MuseDesktopRemote } from './desktop-remote.ts'
 import { MuseVoiceSlotError, type MuseVoiceSlotRequest, type MuseVoiceSlotsClient } from './voice-slots.ts'
 import { museDataFailure, type MuseDataStationClient } from './data-station.ts'
+import { readRank, type MuseRankStation } from './data-rank.ts'
 import { MuseConnectorError, MUSE_CONNECTORS, type MuseConnectorClient, type MuseConnectorId } from './connectors.ts'
 import { MuseAdminError, museAdminFailure, type MuseAdminConsoleClient } from './admin-console.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -30,6 +31,7 @@ import { MuseCreditError, type MuseCreditClient, type MuseCreditTransferRequest,
 import type { MuseCreditMe, MuseCreditSummary, MuseCreditTransferResult, MuseCreditTransfers, MuseCreditWallets } from './types.ts'
 import type { MuseAdministratorChange, MuseAdministratorChangeRequest, MuseAdministratorConfirmRequest, MuseAdministratorConfirmation, MuseAdministrators } from './types.ts'
 import type { MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock, MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest } from './types.ts'
+import type { MuseRankFilter, MuseRankOptions, MuseRankView } from './types.ts'
 import type { MuseConnectorStates, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
 
 /** Account operations implemented by the product-home controller. */
@@ -54,7 +56,7 @@ export interface MuseAccountServiceOptions {
   readonly remote?: Pick<MuseDesktopRemote, 'refresh' | 'pause'>
   readonly voiceSlots?: Pick<MuseVoiceSlotsClient, 'request'>
   /** Data-station reads and 立即转写 for the 数据 drawer tab; absent where the product does not offer it. */
-  readonly data?: Pick<MuseDataStationClient, 'boards' | 'period' | 'stock' | 'rush' | 'collector' | 'work' | 'works'>
+  readonly data?: Pick<MuseDataStationClient, 'boards' | 'period' | 'stock' | 'rush' | 'collector' | 'work' | 'works'> & MuseRankStation
   /** Administrator reads of company systems, people, usage and model-request records; absent where the product does not offer them. */
   readonly admin?: Pick<MuseAdminConsoleClient, 'systems' | 'people' | 'usage' | 'records'>
   /** The list of the signed-in account's generations from the console's copy; absent where the product does not offer it. */
@@ -205,6 +207,25 @@ export class MuseAccountService extends TypertRemoteService {
   @Remote('dataWorks')
   async dataWorks(request: MuseDataWorksRequest): Promise<MuseDataWorks> {
     return await this.withData(data => data.works(request))
+  }
+
+  /**
+   * The data station's rank filter choices (数据榜), which the data drawer and the rank card draw their filters from.
+   * @returns Categories, platforms in order with their lists, defaults and the longest range.
+   */
+  @Remote('dataRankOptions')
+  async dataRankOptions(): Promise<MuseRankOptions> {
+    return await this.withData(data => data.rankOptions())
+  }
+
+  /**
+   * One data-station rank list (数据榜) as the signed-in member, as the data drawer and the rank card show it.
+   * @param filter - Platform, list and category IDs, optional Beijing dates, words and page.
+   * @returns One page of the list with what it covers.
+   */
+  @Remote('dataRank')
+  async dataRank(filter: MuseRankFilter): Promise<MuseRankView> {
+    return await this.withData(async data => await readRank(data, await data.rankOptions(), filter))
   }
 
   /**

@@ -641,7 +641,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const station = new MuseDataStationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.dataStationPath,
       requestTimeoutMs: config.dataRequestTimeoutMs, maxReplyBytes: config.dataMaxReplyBytes })
     ctx.effect(() => () => { station.dispose() }, 'muse-account: stop data-station reads')
-    mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize })
+    mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize, now: () => new Date() })
     mountMuseNovelTool(ctx, station, NOVEL_WAIT)
     data = station
   }

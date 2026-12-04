@@ -27,8 +27,11 @@ async function fixture(pageSize = 10) {
   const douyinCurve = vi.fn<MuseDataStationClient['douyinCurve']>()
   const douyinClips = vi.fn<MuseDataStationClient['douyinClips']>()
   const saveAudience = vi.fn<MuseDataStationClient['saveAudience']>()
+  const rank = { rankOptions: vi.fn<MuseDataStationClient['rankOptions']>(), rankBoard: vi.fn<MuseDataStationClient['rankBoard']>(),
+    catalog: vi.fn<MuseDataStationClient['catalog']>(), douyinGain: vi.fn<MuseDataStationClient['douyinGain']>(),
+    douyinCollection: vi.fn<MuseDataStationClient['douyinCollection']>() }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseDataTools(scope, { works, rush, douyinCurve, douyinClips, saveAudience }, { pageSize })
+    mountMuseDataTools(scope, { works, rush, douyinCurve, douyinClips, saveAudience, ...rank }, { pageSize, now: () => new Date('2026-12-04T04:00:00Z') })
   } })
   await fiber.await()
   let next = 0
@@ -43,8 +46,8 @@ async function fixture(pageSize = 10) {
 
 it('registers deferred Chinese search and requeue tools, presents their calls and removes them on unload', async () => {
   const f = await fixture(15)
-  const [schema] = f.ctx.tools.schemas()
-  expect(f.ctx.tools.schemas().map(row => row.name)).toEqual(['data_station_search', 'data_station_requeue', 'data_station_douyin_curve',
+  const schema = f.ctx.tools.schemas().find(row => row.name === 'data_station_search')
+  expect(f.ctx.tools.schemas().map(row => row.name)).toEqual(['data_station_rank', 'data_station_search', 'data_station_requeue', 'data_station_douyin_curve',
     'data_station_douyin_clips'])
   expect(f.ctx.tools.schemas().every(row => row.deferLoading)).toBe(true)
   expect(schema?.deferLoading).toBe(true)
