@@ -363,7 +363,7 @@ async function validateAssignedDrafts(events: readonly SessionEvent[], briefSeq:
     return
   }
   const projectKey = pathKey(await realpath(project))
-  const presented = new Map<number, string>()
+  const presented = new Map<number, { file: string; owner: string }>()
   for (const event of events) {
     if (event.seq <= briefSeq || event.type !== 'deliverables/presented') continue
     for (const item of event.data.files) {
@@ -372,7 +372,7 @@ async function validateAssignedDrafts(events: readonly SessionEvent[], briefSeq:
       const episode = Number(/^第(\d+)集\.mp4$/iu.exec(basename(file))?.[1])
       if (!(episode > 0)) continue
       const owner = await formalProject(file)
-      if (owner !== undefined && pathKey(await realpath(owner)) === projectKey) presented.set(episode, file)
+      if (owner !== undefined && pathKey(await realpath(owner)) === projectKey) presented.set(episode, { file, owner })
     }
   }
   const requested = requirement.episodes.length > 0 ? requirement.episodes
@@ -381,12 +381,23 @@ async function validateAssignedDrafts(events: readonly SessionEvent[], briefSeq:
   const pending: string[] = []
   for (const episode of requested) {
     signal.throwIfAborted()
-    const file = presented.get(episode)
-    if (file === undefined) {
+    const selection = presented.get(episode)
+    if (selection === undefined) {
       pending.push(`第 ${episode} 集缺少已归档成片、同版草稿及回执`)
       continue
     }
-    try { await verify(file, project) }
+    try {
+      const { file, owner } = selection
+      try { await verify(file, owner) }
+      catch (error) {
+        // Present records the physical path. The staged receipt can still use the assigned workspace's Windows short name.
+        if (!(error instanceof Error) || !error.message.startsWith('short_drama_delivery_scope: 回执不属于本集交付路径。')
+          || samePath(owner, project)) throw error
+        const equivalent = resolve(project, relative(owner, file))
+        if (!inside(project, equivalent) || !samePath(await realpath(equivalent), await realpath(file))) throw error
+        await verify(equivalent, project)
+      }
+    }
     catch (error) {
       signal.throwIfAborted()
       pending.push(`第 ${episode} 集 ${String(error instanceof Error ? error.message : error).slice(0, 240)}`)
