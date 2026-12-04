@@ -1,6 +1,8 @@
 // 公司图 (pages/graph.mjs): draws the embedded graph with the vendored sigma.js and graphology (assets/vendor/graph-kit.js).
 // Everything is drawn at once; search, the kind filter, zoom and a click that lights a node's neighbours keep it readable.
 // The details panel names the node, its facts and its neighbours by edge, and opens the console page it comes from.
+// A node can be dragged and its neighbours follow; when the knowledge pages change, the page reads its graph again and
+// new nodes grow in (see "Motion" below).
 (()=>{
  'use strict';
  const kit=window.MuseGraphKit,box=document.querySelector('[data-graph]'),panel=document.querySelector('[data-graph-panel]'),source=document.getElementById('graph-data');
@@ -14,8 +16,12 @@
   const [r,g,b,a]=color,mix=(top,bottom)=>Math.round(top*a+bottom*(1-a));return '#'+[mix(r,under[0]),mix(g,under[1]),mix(b,under[2])].map(v=>v.toString(16).padStart(2,'0')).join('');};
  // Colours per kind from the page's own palette, read again when the theme changes.
  const palette=()=>({company:css('--ink'),dept:css('--ink'),group:css('--ink2'),person:css('--ink2'),bot:css('--k-image'),drama:css('--accent'),
-  project:css('--link'),role:css('--k-language'),work:css('--amber'),skill:css('--green'),page:css('--green'),late:css('--danger'),dim:css('--line2'),label:css('--ink'),edge:css('--line2')});
+  project:css('--link'),role:css('--k-language'),work:css('--amber'),skill:css('--green'),page:css('--green'),late:css('--danger'),dim:css('--line2'),label:css('--ink'),edge:css('--line2'),card:css('--card')});
  let colors=palette();
+ // Blend two solid colours (#rrggbb), t=1 being all `to`; a node or edge fading in starts as the card it is drawn on.
+ const mix=(from,to,t)=>{const a=/^#([0-9a-f]{6})$/i.exec(from),b=/^#([0-9a-f]{6})$/i.exec(to);if(!a||!b)return from;
+  const channel=(hex,at)=>parseInt(hex.slice(at,at+2),16);
+  return '#'+[0,2,4].map(at=>Math.round(channel(a[1],at)*(1-t)+channel(b[1],at)*t).toString(16).padStart(2,'0')).join('');};
  const graph=new kit.Graph({multi:true});
  for(const node of data.nodes)graph.addNode(node.id,{x:node.x,y:node.y,size:node.size,label:node.label,kind:node.kind,late:!!node.late,fen:node.fen,facts:node.facts,href:node.href,knowledgeHref:node.knowledgeHref,base:node.size});
  for(const edge of data.edges)if(graph.hasNode(edge.source)&&graph.hasNode(edge.target))graph.addEdge(edge.source,edge.target,{label:edge.label,size:0.6});
@@ -33,12 +39,15 @@
     else if(state.neighbours.has(id))out.forceLabel=true;
     else{out.color=colors.dim;out.label='';}
    }else if(state.query&&String(attrs.label).includes(state.query)){out.highlighted=true;out.forceLabel=true;}
+   if(attrs.grow!==undefined)out.size=Math.max(0.1,out.size*attrs.grow);
+   if(attrs.fade!==undefined)out.color=mix(out.color,colors.card,attrs.fade);
    return out;
   },
   edgeReducer:(id,attrs)=>{
    const [source,target]=graph.extremities(id),out={...attrs,color:colors.edge,label:''};
    if(hidden.has(graph.getNodeAttribute(source,'kind'))||hidden.has(graph.getNodeAttribute(target,'kind'))){out.hidden=true;return out;}
    if(state.selected){if(source===state.selected||target===state.selected){out.label=attrs.label;out.forceLabel=true;out.color=colors.label;out.size=1;}else out.hidden=true;}
+   if(attrs.fade!==undefined)out.color=mix(out.color,colors.card,attrs.fade);
    return out;
   }});
  const camera=renderer.getCamera();
@@ -75,8 +84,10 @@
   const clear=el('button','收起','btn ghost sm');clear.type='button';clear.addEventListener('click',()=>select(null));actions.append(clear);
   panel.replaceChildren(title,facts,...blocks,actions);
  }
- renderer.on('clickNode',({node})=>select(node));
- renderer.on('clickStage',()=>select(null));
+ // A press that dragged a node is not a click on it or on the empty stage.
+ let dragged=false;
+ renderer.on('clickNode',({node})=>{if(dragged){dragged=false;return;}select(node);});
+ renderer.on('clickStage',()=>{if(dragged){dragged=false;return;}select(null);});
  renderer.on('enterNode',()=>{box.style.cursor='pointer';});
  renderer.on('leaveNode',()=>{box.style.cursor='';});
  // Search: matching nodes are lit while typing; a list under the box takes arrow keys and Enter, so the graph is usable
@@ -144,6 +155,131 @@
  // ?focus=<node id> (a chat card's board=graph) opens on that node: drama:<script>, person:<account>, group:lead:<account>, …
  const focus=new URLSearchParams(location.search).get('focus');
  if(focus&&graph.hasNode(focus))requestAnimationFrame(()=>select(focus,{move:true}));
+ // ---- Motion ----
+ // 动效 (remembered by this browser) decides whether changes move at all; with it on, the system's reduced-motion
+ // setting turns growing and travelling into a short fade, and a hidden tab changes at once.
+ const motionButton=document.querySelector('[data-motion]'),MOTION_KEY='muse.graph.motion';
+ let motionOn=true;
+ try{motionOn=localStorage.getItem(MOTION_KEY)!=='off';}catch(_error){/* storage refused (private window): 动效 stays on */}
+ motionButton?.setAttribute('aria-pressed',String(motionOn));
+ motionButton?.addEventListener('click',()=>{
+  motionOn=!motionOn;motionButton.setAttribute('aria-pressed',String(motionOn));
+  try{localStorage.setItem(MOTION_KEY,motionOn?'on':'off');}catch(_error){/* storage refused: the choice lasts for this page */}
+ });
+ const styleNow=()=>!motionOn||document.hidden?'none':window.matchMedia('(prefers-reduced-motion: reduce)').matches?'fade':'grow';
+ // Running tweens by key; each step sets graph attributes and sigma redraws.
+ const tweens=new Map();let frame=0;
+ function tick(at){
+  frame=0;
+  for(const [key,item] of tweens){const t=Math.max(0,Math.min(1,(at-item.start)/item.ms));item.step(t);if(t>=1){tweens.delete(key);item.done?.();}}
+  if(tweens.size)frame=requestAnimationFrame(tick);
+ }
+ const tween=(key,ms,step,done)=>{tweens.get(key)?.done?.();tweens.set(key,{start:performance.now(),ms,step,done});if(!frame)frame=requestAnimationFrame(tick);};
+ const easeOutBack=t=>{const c1=1.70158,c3=c1+1;return 1+c3*(t-1)**3+c1*(t-1)**2;};
+
+ // Dragging a node: its neighbours follow on a spring, a well-linked one (a group, a department) less, so the picture
+ // bends where it is pulled. Positions last until the page is loaded again.
+ let drag=null;
+ const follow=new Map();
+ const settle=()=>{for(const [id,target] of follow)if(graph.hasNode(id))graph.mergeNodeAttributes(id,target);follow.clear();};
+ // Each frame a following node closes a fifth of the way to its target, which leaves nothing visible after 0.6 s.
+ const spring=()=>tween('follow',600,()=>{for(const [id,target] of follow)if(graph.hasNode(id)){const at=graph.getNodeAttributes(id);graph.mergeNodeAttributes(id,{x:at.x+(target.x-at.x)*0.2,y:at.y+(target.y-at.y)*0.2});}},settle);
+ renderer.on('downNode',({node})=>{
+  drag={id:node,moved:false};dragged=false;
+  // A fixed frame keeps the camera from refitting the whole graph while a node moves.
+  if(!renderer.getCustomBBox())renderer.setCustomBBox(renderer.getBBox());
+ });
+ renderer.on('moveBody',({event})=>{
+  if(!drag)return;
+  const to=renderer.viewportToGraph(event),from=graph.getNodeAttributes(drag.id),dx=to.x-from.x,dy=to.y-from.y,smooth=styleNow()==='grow';
+  drag.moved=true;graph.mergeNodeAttributes(drag.id,{x:to.x,y:to.y});
+  for(const other of graph.neighbors(drag.id)){
+   const pull=0.35/Math.max(1,graph.degree(other)/4),at=follow.get(other)??graph.getNodeAttributes(other),target={x:at.x+dx*pull,y:at.y+dy*pull};
+   if(smooth)follow.set(other,target);else graph.mergeNodeAttributes(other,target);
+  }
+  if(follow.size&&!tweens.has('follow'))spring();
+  event.preventSigmaDefault();event.original.preventDefault();event.original.stopPropagation();
+ });
+ const release=()=>{if(drag){dragged=drag.moved;drag=null;}};
+ renderer.on('upNode',release);renderer.on('upStage',release);
+
+ // New knowledge. The push (`/live`, topic knowledge) names nothing; the page waits at least 2 seconds so a burst of
+ // writes is one redraw, then reads its graph again with the viewer's own sign-in (`/graph/data`: the same graph,
+ // under the same rights, as the page itself). Nodes that arrived grow in beside a neighbour already drawn with one
+ // ripple, new lines fade in, nodes that left fade out, and nothing already drawn moves.
+ const base=box.dataset.base,count=document.querySelector('[data-graph-count]');
+ const countText=()=>graph.order.toLocaleString('zh-CN')+' 个点 · '+graph.size.toLocaleString('zh-CN')+' 条线';
+ let redrawTimer=0,reading=false,again=false,noteTimer=0,note='';
+ const showCount=()=>{if(count)count.textContent=countText()+note;};
+ const later=()=>{clearTimeout(redrawTimer);redrawTimer=setTimeout(redraw,2500);};
+ async function redraw(){
+  if(reading){again=true;return;}
+  reading=true;let next=null;
+  try{next=await fetch(base+'/graph/data',{credentials:'same-origin',headers:{accept:'application/json'}}).then(response=>response.ok?response.json():null);}
+  catch(_error){/* offline or signed out: the graph stays as drawn until the next push */}
+  reading=false;
+  if(next&&Array.isArray(next.nodes)&&Array.isArray(next.edges))apply(next);
+  if(again){again=false;later();}
+ }
+ function ripple(id){
+  const attrs=graph.getNodeAttributes(id);if(hidden.has(attrs.kind))return;
+  const at=renderer.graphToViewport({x:attrs.x,y:attrs.y}),ring=el('span',undefined,'gr');
+  ring.style.left=at.x+'px';ring.style.top=at.y+'px';ring.style.borderColor=colorOf(attrs);
+  ring.addEventListener('animationend',()=>ring.remove(),{once:true});box.append(ring);
+ }
+ function apply(next){
+  const style=styleNow(),server=new Map(next.nodes.map(node=>[node.id,node])),arrived=[],leaving=[],fresh=[];
+  const edgeKey=(source,target,label)=>source+'\n'+target+'\n'+label;
+  for(const node of next.nodes){
+   const attrs={label:node.label,kind:node.kind,late:!!node.late,fen:node.fen,facts:node.facts,href:node.href,knowledgeHref:node.knowledgeHref,base:node.size,size:node.size};
+   if(graph.hasNode(node.id)){graph.mergeNodeAttributes(node.id,attrs);continue;}
+   // Beside a neighbour already drawn, as far from it as the server's layout puts them apart; alone, where the server puts it.
+   const near=next.edges.map(edge=>edge.source===node.id?edge.target:edge.target===node.id?edge.source:null).find(id=>id!==null&&graph.hasNode(id)&&server.has(id));
+   const from=near===undefined?null:server.get(near),at=near===undefined?null:graph.getNodeAttributes(near);
+   graph.addNode(node.id,{...attrs,x:at?at.x+node.x-from.x:node.x,y:at?at.y+node.y-from.y:node.y,...style==='none'?{}:{fade:1},...style==='grow'?{grow:0}:{}});
+   arrived.push(node.id);
+  }
+  graph.forEachNode(id=>{if(!server.has(id))leaving.push(id);});
+  const wanted=new Map(next.edges.filter(edge=>server.has(edge.source)&&server.has(edge.target)).map(edge=>[edgeKey(edge.source,edge.target,edge.label),edge]));
+  const stale=[];
+  graph.forEachEdge((id,attrs,source,target)=>{const key=edgeKey(source,target,attrs.label);if(wanted.has(key))wanted.delete(key);else if(server.has(source)&&server.has(target))stale.push(id);});
+  for(const id of stale)graph.dropEdge(id);
+  for(const edge of wanted.values())fresh.push(graph.addEdge(edge.source,edge.target,{label:edge.label,size:0.6,...style==='none'?{}:{fade:1}}));
+  if(state.selected&&leaving.includes(state.selected))select(null);
+  const gone=()=>{for(const id of leaving)if(graph.hasNode(id))graph.dropNode(id);showCount();};
+  if(style==='none'){gone();}
+  else{
+   const ms=style==='grow'?800:150,stamp=performance.now();
+   if(style==='grow')for(const id of arrived.slice(0,12))ripple(id);
+   tween('arrive:'+stamp,ms,t=>{
+    const size=style==='grow'?easeOutBack(t):1,shade=1-Math.min(1,style==='grow'?t*2:t);
+    for(const id of arrived)if(graph.hasNode(id))graph.mergeNodeAttributes(id,{grow:size,fade:shade});
+    for(const id of fresh)if(graph.hasEdge(id))graph.setEdgeAttribute(id,'fade',shade);
+    for(const id of leaving)if(graph.hasNode(id))graph.setNodeAttribute(id,'fade',1-shade);
+   },()=>{
+    for(const id of arrived)if(graph.hasNode(id)){graph.removeNodeAttribute(id,'grow');graph.removeNodeAttribute(id,'fade');}
+    for(const id of fresh)if(graph.hasEdge(id))graph.removeEdgeAttribute(id,'fade');
+    gone();
+   });
+  }
+  if(state.selected)select(state.selected);
+  for(const button of document.querySelectorAll('[data-kind]')){
+   const kind=button.dataset.kind,text=[...button.childNodes].find(node=>node.nodeType===3);
+   if(text&&Number.isFinite(next.counts?.[kind]))text.nodeValue=kindLabel(kind)+' '+next.counts[kind].toLocaleString('zh-CN');
+  }
+  // The count says how many arrived for 8 seconds; it is read out to screen readers (aria-live).
+  note=arrived.length?' · 新进来 '+arrived.length+' 个':'';showCount();
+  clearTimeout(noteTimer);noteTimer=setTimeout(()=>{note='';showCount();},8000);
+ }
+ if(base!==undefined&&window.EventSource&&window.fetch){
+  const stream=new EventSource(base+'/live?topics=knowledge');
+  stream.addEventListener('change',event=>{
+   let item=null;
+   try{item=JSON.parse(event.data);}catch(_error){/* not an event this page reads */}
+   if(item?.topic==='knowledge')later();
+  });
+  addEventListener('pagehide',()=>stream.close());
+ }
  // The theme can change while the page is open.
  window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',()=>{colors=palette();renderer.setSetting('labelColor',{color:colors.label});renderer.setSetting('edgeLabelColor',{color:colors.label});renderer.refresh();});
 })();

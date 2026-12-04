@@ -2,7 +2,8 @@
  * 公司图 page: the whole company drawn at once (owner 2026-12-02 「一打开就全画出来」), with search, a filter by kind,
  * zoom, a click that lights a node's neighbours, and a details panel that opens the console page it comes from. The
  * graph itself is drawn by assets/graph.js with the vendored sigma.js and graphology (assets/vendor/graph-kit.js) from
- * the JSON embedded in the page.
+ * the JSON embedded in the page. Nodes can be dragged; when the knowledge pages change the page reads the same graph
+ * again as JSON (`/graph/data`, `graphPayload`) and draws what arrived with motion, which 动效 turns off.
  * @module
  */
 import {escape,number} from '../html.mjs';
@@ -34,7 +35,18 @@ const GRAPH_CSS=`.gh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .gp .chips button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gp .chips i{width:7px;height:7px;border-radius:50%;flex:none}
 .gp .btn{height:28px;padding:0 12px;font-size:12px}.gp .btn.ghost{background:none;color:var(--ink2);padding:0 10px}
+.gr{position:absolute;width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;border:2px solid var(--green);pointer-events:none;z-index:1;animation:gr .8s ease-out forwards}
+@keyframes gr{from{transform:scale(.4);opacity:.7}to{transform:scale(2.6);opacity:0}}
 @media (max-width:900px){.gw{grid-template-columns:1fr}.gc{height:70vh}}`;
+
+/**
+ * The graph as the page's script reads it, embedded in the page and answered by `/graph/data`.
+ * @param {{nodes:object[],edges:object[],counts:Record<string,number>}} graph The graph for this viewer.
+ * @returns {{nodes:object[],edges:object[],counts:Record<string,number>,kinds:Record<string,string>}} Nodes, edges, counts and the label of each kind.
+ */
+export function graphPayload(graph){
+ return {nodes:graph.nodes,edges:graph.edges,counts:graph.counts,kinds:Object.fromEntries(GRAPH_KINDS)};
+}
 
 /**
  * Page body.
@@ -45,12 +57,12 @@ export function graphBody({base,graph,spend,missing}){
  const kinds=GRAPH_KINDS.filter(([kind])=>graph.counts[kind]>0);
  const chips=kinds.filter(([kind])=>kind!=='company').map(([kind,label])=>`<button type="button" class="gk" data-kind="${kind}" aria-pressed="true"><i data-dot="${kind}"></i>${escape(label)} ${number(graph.counts[kind])}</button>`).join('');
  // `<` in the JSON is escaped so no text in it can end the script element.
- const json=JSON.stringify({nodes:graph.nodes,edges:graph.edges,kinds:Object.fromEntries(GRAPH_KINDS)}).replace(/</g,'\\u003c');
+ const json=JSON.stringify(graphPayload(graph)).replace(/</g,'\\u003c');
  return `<style>${GRAPH_CSS}</style><div class="head"><h1>公司图</h1></div>
-<div class="gh"><div class="gsbox"><input class="gs" type="search" placeholder="找人、组、剧、榜单" aria-label="搜索" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="graph-suggest" data-graph-search><ul class="gsl" id="graph-suggest" role="listbox" aria-label="搜索结果" data-graph-suggest hidden></ul></div>${chips}${spend?'<button type="button" class="gk" data-spend aria-pressed="false">按花费</button>':''}</div>
+<div class="gh"><div class="gsbox"><input class="gs" type="search" placeholder="找人、组、剧、榜单" aria-label="搜索" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="graph-suggest" data-graph-search><ul class="gsl" id="graph-suggest" role="listbox" aria-label="搜索结果" data-graph-suggest hidden></ul></div>${chips}${spend?'<button type="button" class="gk" data-spend aria-pressed="false">按花费</button>':''}<button type="button" class="gk" data-motion aria-pressed="true">动效</button></div>
 ${missing.length?`<p class="note">这次没读到：${escape(missing.join('、'))}</p>`:''}
-<div class="gw"><div class="card gc" data-graph role="application" aria-label="公司图。用上面的搜索框找人、组、剧和榜单，方向键选择、回车打开；也可以用鼠标点节点。"><div class="gz"><button type="button" data-zoom="in" aria-label="放大">+</button><button type="button" data-zoom="out" aria-label="缩小">−</button><button type="button" data-zoom="fit" aria-label="看全部">⤢</button></div>
-<span class="gn">${number(graph.nodes.length)} 个点 · ${number(graph.edges.length)} 条线</span></div>
+<div class="gw"><div class="card gc" data-graph data-base="${escape(base)}" role="application" aria-label="公司图。用上面的搜索框找人、组、剧和榜单，方向键选择、回车打开；也可以用鼠标点节点。"><div class="gz"><button type="button" data-zoom="in" aria-label="放大">+</button><button type="button" data-zoom="out" aria-label="缩小">−</button><button type="button" data-zoom="fit" aria-label="看全部">⤢</button></div>
+<span class="gn" data-graph-count aria-live="polite">${number(graph.nodes.length)} 个点 · ${number(graph.edges.length)} 条线</span></div>
 <div class="card gp" data-graph-panel aria-live="polite"><p class="note">点一个点看详情</p></div></div>
 <script type="application/json" id="graph-data">${json}</script>
 <script src="${escape(base+'/assets/vendor/graph-kit.js')}" defer></script><script src="${escape(base+'/assets/graph.js')}" defer></script>`;

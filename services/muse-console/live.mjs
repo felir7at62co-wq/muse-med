@@ -15,9 +15,10 @@ import {dayStart} from './export.mjs';
  * that account (a change without one reaches the owner and full administrators only), `managers` topics reach the
  * owner and full administrators, `everyone` topics everyone signed in. `video` names no data: the gateway's video
  * records change where the console cannot see, so main() sends it as a clock and an open 工作台 re-reads at the pace its
- * region asks (`data-live-every`), with the viewer's own sign-in.
+ * region asks (`data-live-every`), with the viewer's own sign-in. `knowledge` names no page either: main() sends it when
+ * a knowledge page arrived, left or changed, and an open 公司图 reads its graph again with the viewer's own sign-in.
  */
-export const TOPICS=Object.freeze({requests:'account',generations:'account',quota:'account',org:'managers',scripts:'everyone',tasks:'everyone',jubian:'everyone',releases:'account',feedback:'account',assets:'account',video:'everyone'});
+export const TOPICS=Object.freeze({requests:'account',generations:'account',quota:'account',org:'managers',scripts:'everyone',tasks:'everyone',jubian:'everyone',releases:'account',feedback:'account',assets:'account',video:'everyone',knowledge:'everyone'});
 // Items named in one event at most; a burst touching more items says only the topic.
 const MAX_IDS=20;
 // Items one topic gathers between two sends; more in one window are dropped, the topic itself is still sent.

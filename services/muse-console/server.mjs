@@ -56,7 +56,7 @@ import {examsBody} from './pages/exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {createKnowledgePages} from './knowledge-pages.mjs';
 import {graphInput} from './graph-data.mjs';
-import {graphBody} from './pages/graph.mjs';
+import {graphBody,graphPayload} from './pages/graph.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,holdTaskDrama,mayReleaseHold,uploadScriptFor,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptKinds,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
 import {loadSegments} from './segments.mjs';
@@ -489,14 +489,15 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
  // One feedback list per viewer for 30 seconds: the gateway answers what that viewer may see, so copies are never shared.
  const feedbackLists=new Map();
- // 公司图 per viewer (key: account and role), rebuilt after five minutes; the page and Muse's knowledge.links read one copy.
+ // 公司图 per viewer (key: account and role), rebuilt after five minutes or as soon as a knowledge page arrived, left or
+ // changed; the page, its live redraw (/graph/data) and Muse's knowledge.links read one copy.
  const graphs=new Map();
  async function graphFor(ctx){
   const key=ctx.me.id+'\n'+ctx.scope.role,hit=graphs.get(key);
-  const audience=ctx.scope.all?null:[...ctx.scope.sees].sort().join('\n');
-  if(hit&&hit.audience===audience&&ctx.now-hit.at<300_000)return hit;
+  const audience=ctx.scope.all?null:[...ctx.scope.sees].sort().join('\n'),pages=knowledgePages.version();
+  if(hit&&hit.audience===audience&&hit.pages===pages&&ctx.now-hit.at<300_000)return hit;
   const input=await graphInput(ctx,{state,records,sources,gateway,scriptOf:scriptsForData()});
-  const built={at:ctx.now,audience,graph:buildGraph(input),missing:[...new Set(input.missing)]};
+  const built={at:ctx.now,audience,pages,graph:buildGraph(input),missing:[...new Set(input.missing)]};
   graphs.set(key,built);if(graphs.size>300)for(const [entry,item] of graphs)if(ctx.now-item.at>=300_000)graphs.delete(entry);
   return built;
  }
@@ -1358,6 +1359,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     // Streams end after about ten minutes (spread so they do not all reconnect at once) and the browser opens a new one.
     openStream(req,res,{bus:live,viewer:listener(ctx),topics,since,headers:HEADERS,lifetimeMs:(8+4*Math.random())*60_000,now:live.now,...stream});return;
    }
+   // 公司图's live redraw (assets/graph.js): the page's own graph as JSON, the same copy under the same viewer's rights.
+   if(path==='/graph/data'){
+    const built=await graphFor(ctx);
+    send(res,200,JSON.stringify(graphPayload(built.graph)),'application/json; charset=utf-8',{'cache-control':'no-store'});return;
+   }
    const csrf=formToken(secret,viewer.session);
    await alerts.warm(viewer);
    if(path==='/'){res.writeHead(302,{...HEADERS,location:base+'/graph'});res.end();return;}
@@ -1635,7 +1641,17 @@ async function main(){
  const live=createLiveBus(),watcher=createWatcher({records,state,org,bus:live});
  // 受众分组: a broken segments file stops the start, like any other misconfiguration.
  const segments=loadSegments(config.segmentsFile??undefined);
- const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live,segments,feishuSchedule});
+ // Knowledge pages: read by the console and watched here, so an open 公司图 redraws when a page arrives, leaves or changes.
+ const knowledgePages=createKnowledgePages({sources:config.knowledgeSources??[]});
+ let knowledgeSeen=null;
+ const knowledgeCheck=()=>{
+  try{
+   const version=knowledgePages.version();
+   if(knowledgeSeen!==null&&version!==knowledgeSeen)live.publish('knowledge');
+   knowledgeSeen=version;
+  }catch(error){console.error(JSON.stringify({level:'error',code:'knowledge_check_failed',reason:String(error?.message??'').slice(0,60)}));}
+ };
+ const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live,segments,feishuSchedule,knowledgePages});
  const server=createServer(app);
  // 选题数据包 at 08:30 Beijing, checked every 10 minutes; a failed build is tried again at the next check.
  const candidates=()=>{if(!candidatesDue(state,Date.now()))return;app.buildCandidates().catch(error=>console.error(JSON.stringify({level:'error',code:'candidates_failed',reason:String(error?.message??'').slice(0,60)})));};
@@ -1654,8 +1670,8 @@ async function main(){
   // Spend of each script's original drama, from the copy of the gateway's per-drama table.
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };
- const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000),setInterval(candidates,600_000),setInterval(reconcile,600_000),setInterval(()=>live.publish('video'),4_000)];
- viewers();holds();tick();sync();watcher.check();collector?.start();candidates();reconcile();
+ const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000),setInterval(candidates,600_000),setInterval(reconcile,600_000),setInterval(()=>live.publish('video'),4_000),setInterval(knowledgeCheck,60_000)];
+ viewers();holds();tick();sync();watcher.check();knowledgeCheck();collector?.start();candidates();reconcile();
  server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version,exportedAt:db?exportedAt(db):null})));
  const stop=()=>{for(const timer of timers)clearInterval(timer);live.close();collector?.stop();server.close();server.closeAllConnections();feishuJournal?.close();db?.close();state.close();setTimeout(()=>process.exit(0),2000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);

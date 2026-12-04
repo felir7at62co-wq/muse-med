@@ -10,6 +10,22 @@ const owner={role:'owner',id:'u0'},admin={role:'admin',id:'u1'},lead={role:'lead
 const org={members:[{id:'u3',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]},{id:'u4',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const write=(root,path,text)=>{const file=join(root,...path.split('/'));mkdirSync(join(file,'..'),{recursive:true});writeFileSync(file,text);};
 
+test('version changes when a shown page arrives, changes its text or privacy, or leaves, and stays put otherwise',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'kb-version-'));
+ try{
+  write(dir,'a.md','---\ntitle: A\n---\n一');
+  const store=createKnowledgePages({sources:parseKnowledgeSources({version:1,sources:[{id:'s',title:'S',path:dir,default:'company'}]}),ttlMs:0});
+  const first=store.version();
+  assert.equal(typeof first,'string');assert.equal(store.version(),first,'nothing changed');
+  write(dir,'b.md','---\ntitle: B\n---\n二');const added=store.version();assert.notEqual(added,first);
+  write(dir,'b.md','---\ntitle: B\n---\n三');const changed=store.version();assert.notEqual(changed,added);
+  write(dir,'b.md','---\ntitle: B\nprivacy: admins\n---\n三');assert.notEqual(store.version(),changed,'privacy is part of it');
+  write(dir,'c.md','---\ntitle: C\nprivacy: nobody-knows\n---\n不显示');const withRefused=store.version();
+  rmSync(join(dir,'c.md'));assert.equal(store.version(),withRefused,'a page that is never shown does not count');
+  rmSync(join(dir,'b.md'));assert.equal(store.version(),first,'back to the first set');
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
 test('frontmatter reads the plain YAML the libraries write and refuses any line it cannot read',()=>{
  const page=parseFrontmatter('---\ntitle: "转写口径"\nprivacy: company\nsources: ["S01", "S02"]\ndepartments:\n  - 一组\n  - "d2"\n# 注释\nempty: \n---\n# 正文\n');
  assert.deepEqual(page.fields,{title:'转写口径',privacy:'company',sources:['S01','S02'],departments:['一组','d2'],empty:[]});

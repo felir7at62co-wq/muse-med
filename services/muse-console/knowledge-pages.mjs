@@ -322,7 +322,7 @@ export function ownerCopies(pages,min=COPY_CHARS){
  * Pages of every configured source, read again at most once per `ttlMs`; each page carries `copies`.
  * @param {{sources:ReturnType<typeof parseKnowledgeSources>,now?:()=>number,ttlMs?:number,maxBytes?:number}} options Sources (each with its own
  *  page limit) and the size limit.
- * @returns {{sources:Function,pages:Function,page:Function,status:Function}} Store.
+ * @returns {{sources:Function,pages:Function,page:Function,status:Function,version:Function}} Store.
  */
 export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes=PAGE_BYTES_MAX}){
  const byId=new Map(sources.map(source=>[source.id,source]));
@@ -387,5 +387,10 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
    return [...read().entries.values()].map(({source,pages,error,manifest})=>({id:source.id,title:source.title,error,pages:pages.filter(page=>page.privacy!==null).length,
     refused:pages.filter(page=>page.privacy===null).length,copied:pages.filter(page=>page.privacy!==null&&page.copies.length).length,manifest}));
   },
+  /**
+   * A fingerprint of every shown page's id, content and privacy, as of the last read.
+   * @returns {string} Fingerprint; it changes when a shown page arrives, leaves, or changes its text or privacy.
+   */
+  version(){read();return copies.print;},
  };
 }

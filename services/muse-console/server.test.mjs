@@ -2321,6 +2321,33 @@ test('Muse reads 公司图 through knowledge.links: pages join the web by what t
  }finally{await app.close();}
 });
 
+test('公司图\'s live redraw reads the page\'s own graph as JSON: a page the viewer may not read is no node and no line',async()=>{
+ const pages=(dir,path,text)=>{const file=join(dir,'kb',...path.split('/'));mkdirSync(join(file,'..'),{recursive:true});writeFileSync(file,text);};
+ const app=await serve({knowledgeSources:dir=>{
+  pages(dir,'company/剧/复盘.md','---\ntitle: 复盘\ndramas: [雨夜来信]\n---\n见[预算](../管理/预算.md)。\n');
+  pages(dir,'company/管理/预算.md','---\ntitle: 预算\nprivacy: admins\ndramas: [雨夜来信]\n---\n钱。\n');
+  return [{id:'company',title:'公司',path:join(dir,'kb','company'),default:'company'}];
+ }});
+ const review=docId('company','剧/复盘.md'),budget=docId('company','管理/预算.md');
+ try{
+  handIn(app.state,{body:{title:'雨夜来信',kind:'transcribe',status:'final',episodes:[{order:1,content:'正文'}]},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:Date.now()});
+  const read=async who=>{
+   const response=await app.get(who,'/console/graph/data');
+   assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/^application\/json/);assert.equal(response.headers.get('cache-control'),'no-store');
+   return response.json();
+  };
+  const touches=(graph,id)=>graph.edges.some(edge=>edge.source===id||edge.target===id);
+  const lead=await read('lead'),admin=await read('adm');
+  assert.ok(lead.nodes.some(node=>node.id===review));
+  assert.ok(!lead.nodes.some(node=>node.id===budget),'an admins page is not this lead\'s');
+  assert.ok(!touches(lead,budget),'no line reaches the hidden page, the link from 复盘 included');
+  assert.ok(admin.nodes.some(node=>node.id===budget)&&touches(admin,budget),'an administrator gets the page and its lines');
+  const html=await (await app.get('lead','/console/graph')).text();
+  assert.deepEqual(JSON.parse(/<script type="application\/json" id="graph-data">([^]*?)<\/script>/.exec(html)[1]),lead,'the same graph the page embeds');
+  assert.match(html,/data-motion aria-pressed="true">动效<\/button>/);assert.match(html,/data-graph data-base="\/console"/);
+ }finally{await app.close();}
+});
+
 test('owner pages on the server: only the owner and the owner\'s Bots read them, Muse is told not to pass them on, and a note that copies one is held from everyone else',async()=>{
  const pages=(dir,path,text)=>{const file=join(dir,'kb',...path.split('/'));mkdirSync(join(file,'..'),{recursive:true});writeFileSync(file,text);};
  const secret=Array.from({length:90},(_,at)=>String.fromCodePoint(0x4e00+at*7)).join('');
