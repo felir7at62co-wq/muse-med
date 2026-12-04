@@ -57,6 +57,7 @@ kind: "package-reference"
 | （无） | 开启：供应商回 402，或回 401/403 且说明余额用尽（`insufficient_user_quota`、余额不足、额度不足）时，聊天回 503 `upstream_unavailable` 并带 `Retry-After: 3600`，不再原样转出供应商的状态码；一小时比客户端重试策略最长的等待还长，所以桌面端马上停止重试，有别的路由能用这个模型时换过去。供应商说没有这个模型的通道（`model_not_found` 或「No available channel」）时也一样回 503。回复里写明 `reason`（`quota` 或 `no_channel`）和请求的 `model`，提示语写明是哪个模型、为什么，并建议换 `deepseek-v4.1-flash`。网关还在内存里记这两种拒绝：一个模型 5 分钟内被拒 2 次、中间没有成功，`/api/desktop-models/providers` 就给它加 `unavailable: {reason, since, until}`，description 前面加「暂不可用：…」；任何账号成功一次就去掉，否则最后一次拒绝后 10 分钟去掉，网关重启也清空 | 不能配置 |
 | `MUSE_MODEL_CONNECT_RETRIES`、`MUSE_MODEL_CONNECT_RETRY_DELAY_MS`、`MUSE_MODEL_DNS_CACHE_MS` | 开启：模型请求在发出任何字节前连接失败时，250 毫秒后重试一次；供应商地址缓存 30 秒 | `MUSE_MODEL_CONNECT_RETRIES=0` 关闭重试，`MUSE_MODEL_DNS_CACHE_MS=0` 关闭缓存；`MUSE_MODEL_CONNECT_RETRY_DELAY_MS` 设等待时间（0 表示立刻重试） |
 | `MUSE_GEN_DB` | 开启：启动时在账号文件旁建 `generations/generations.sqlite`（目录 0700，文件 0600），并拉取剧变的公开价目；对象存储的变量配好之前，出图和出视频接口回 503 `gen_not_configured`（它们还用模型目录里的剧变钥匙）；画质提升和擦字幕还需要 MediaKit 的变量 | 改成其他数据库路径 |
+| `MUSE_SHUTDOWN_DRAIN_MS`、`MUSE_SHUTDOWN_DEADLINE_MS` | 开启：收到 SIGTERM 或 SIGINT 后，进行中的请求最多再给 10 秒，进程最迟在信号后 20 秒退出 | 在各自范围内改成别的毫秒数；见[监听与停止](#listening-and-shutdown) |
 | 市场策略 `web` | `bots-and-skills`：正式环境的 Bot 与 Skill 页面 | `skills` 需要构建好的市场浏览器模块，且目录服务在 `/me` 中返回 `accountId`；见 [Skill 市场代理](#skill-market-proxy) |
 
 `deployment/` 下的补丁工具只接受已退役的 `20261117-r24-native-company` 和 `20261117-r25-account-profile` 输入。
@@ -209,9 +210,16 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 
 ## Release inputs
 
-网关开始监听后，启动日志报告实际回环端口。隔离部署检查可设置 `MUSE_PORT=0`，由操作系统分配可用端口。
+网关开始监听后，启动日志写一行，分别说明网关和模型中转用的是 systemd 传来的套接字（inherited socket）还是自己占的端口（own port），行末是实际回环端口。隔离部署检查可设置 `MUSE_PORT=0`，由操作系统分配可用端口。
 
 网关需要 Node 22 或更新版本，以及账号、模型、知识库路由使用的发布根目录 DSH 依赖。云端工作区模式和管理员运行时上下文还需要对应版本的 `muse-runtime` 与 `global` 发布目录；桌面工作区模式不启动云端 Agent。复制进每个新的不可变发布目录后，在本目录运行 `npm ci --omit=dev`；`package-lock.json` 锁定 TOS SDK 和 WebSocket 传输依赖。启用 ASR 时，服务器必须具备 `ffprobe`。账号数据库、知识库文件、凭据和 ASR 任务账本不得复制进发布树。
+
+<a id="listening-and-shutdown"></a>
+### 监听与停止
+
+用 systemd 套接字激活时（[`deploy/gateway`](../../deploy/gateway/README.zh.md#socket-activation)），网关在 systemd 传来的套接字上监听：名为 `web` 的给网关，名为 `model` 的给模型中转。没收到套接字的监听器照旧自己占端口：`127.0.0.1:MUSE_PORT`，以及 `MUSE_MODEL_HOST:MUSE_MODEL_PORT`。[`systemd-listeners.mjs`](systemd-listeners.mjs) 在启动时读一次 `LISTEN_PID`、`LISTEN_FDS` 和 `LISTEN_FDNAMES`，只在 `LISTEN_PID` 是网关自己的进程号时使用，并把它们从环境变量里删掉，子进程不会继承。变量格式不对、套接字叫别的名字，或有 `model` 套接字却没设 `MUSE_MODEL_CONFIG` 时，启动会停下；传来的套接字端口和 `MUSE_PORT`、`MUSE_MODEL_PORT` 不一致，或端口已被别的进程占用时，进程写一行 `cannot listen` 并以状态码 1 退出。
+
+收到 SIGTERM 或 SIGINT 时，网关先在两个监听器上停止接受新连接，并停止接收任务。进行中的请求最多再跑 `MUSE_SHUTDOWN_DRAIN_MS`（默认 10000，范围 0 到 120000）；之后剩下的连接全部断开，包括空闲的 keep-alive 连接和桌面隧道这类已升级的连接。与此同时，网关持有的服务和存储按原来的顺序关闭。第一次信号后 `MUSE_SHUTDOWN_DEADLINE_MS`（默认 20000，范围 1000 到 600000，必须大于排空时间）时，即使清理没做完，进程也会退出：清理没做完或失败时状态码为 1，成功后为 0。超出范围的值会阻止启动。该单元的 `TimeoutStopSec` 要大于这个期限。监听器关闭后到达的请求，在套接字激活下会在内核队列里等下一个进程；没有套接字激活时，连接会被拒绝，直到下一个进程开始监听。
 
 ### 桌面端浏览器登录
 

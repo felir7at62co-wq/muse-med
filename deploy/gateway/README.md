@@ -65,6 +65,28 @@ The script prints states and counts only; it never opens the connector key file,
 
 [`next-release.conf`](next-release.conf) lists the `Environment=` lines the next gateway release writes into its own drop-in. The release scripts copy them into the new drop-in, and the release then empties this file back to `[Service]`.
 
+<a id="socket-activation"></a>
+## Socket activation
+
+[`socket-activation/`](socket-activation/) holds two socket units and a drop-in for `muse-minimal-accounts.service`. `muse-minimal-accounts-web.socket` holds `127.0.0.1:19389`, nginx's upstream and the unit's `MUSE_PORT`, and passes it to the gateway as the socket named `web`. `muse-minimal-accounts-model.socket` holds the model relay address and passes it as `model`; write the unit's `MUSE_MODEL_PORT` (and its `MUSE_MODEL_HOST` when that is not `127.0.0.1`) into the file first, since systemd refuses to load it while the placeholder remains. `10-socket-activation.conf` lists both in `Sockets=` and sets `TimeoutStopSec=30`; its name sorts before every release drop-in, so the release scripts still find their own drop-in last. The gateway side, including the shutdown drain and deadline, is in [Listening and shutdown](../../services/muse-accounts/README.md#listening-and-shutdown).
+
+Install in this order:
+
+1. The running release must already contain `services/muse-accounts/systemd-listeners.mjs`: an older gateway ignores the passed sockets and fails with `EADDRINUSE` on the ports systemd holds.
+2. Write the model relay port into `muse-minimal-accounts-model.socket`.
+3. Copy both socket files to `/etc/systemd/system/` and `10-socket-activation.conf` to `/etc/systemd/system/muse-minimal-accounts.service.d/`, then run `systemctl daemon-reload`.
+4. Run `systemctl enable muse-minimal-accounts-web.socket muse-minimal-accounts-model.socket` without `--now`: the running gateway still holds both ports.
+5. Switch over with one ordinary outage: `systemctl stop muse-minimal-accounts.service`, then `systemctl start muse-minimal-accounts-web.socket muse-minimal-accounts-model.socket`, then `systemctl start muse-minimal-accounts.service`.
+6. Check that the gateway's startup line reads `(web inherited socket, model relay inherited socket)` and that `systemctl show -p TimeoutStopUSec muse-minimal-accounts.service` prints `30s`; a later drop-in that sets `TimeoutStopSec=` overrides this one.
+
+`systemctl restart muse-minimal-accounts.service` restarts only the gateway. systemd keeps both sockets open, so requests that arrive while the old process drains and the new one starts wait in the kernel queue (`Backlog=1024` per socket) instead of receiving 502, and the new process answers them once it listens. Each waits for the drain (at most `MUSE_SHUTDOWN_DRAIN_MS`, 10 s by default) plus the startup time; keep that sum below nginx's `proxy_read_timeout` (60 s unless the site sets another), or the waiting requests receive 504.
+
+Stopping the gateway requires stopping the socket units too: `systemctl stop muse-minimal-accounts-web.socket muse-minimal-accounts-model.socket muse-minimal-accounts.service`. While a socket still listens, the next request on it starts the service again. `systemctl disable` on both sockets keeps them from listening after a reboot. To return to the gateway's own ports, stop the sockets and the service as above, disable both sockets, remove the drop-in, run `systemctl daemon-reload`, and start the service.
+
+A failed start leaves the queued requests hanging: nginx is already connected to the socket, so each request waits until its `proxy_read_timeout` and then receives 504. When the service then reaches its start limit, systemd also stops the sockets and new requests are refused with 502 again. Read the journal after every restart.
+
+The next release script must not SIGKILL the previous process at 25 s, as `r52g-20261204/r52g.py` (`health(kill_after=25)`) and `server/switch.py` do. The gateway ends itself within `MUSE_SHUTDOWN_DEADLINE_MS` (20 s by default) and systemd's `TimeoutStopSec=30` ends it otherwise; a kill at 25 s cuts a longer shutdown, such as one with a raised deadline, in the middle of its store flush. Let the stop timeout be the only kill, and wait at least `TimeoutStopSec` plus the startup time before declaring a start failed. The released scripts stay unchanged.
+
 ## Release r40 scripts
 
 The r40 release of 2026-11-28 changed more than the two directories the drivers above replace: it also added a model directory and a drop-in of its own with the public model settings. Its server scripts are in [`r40-20261127/`](r40-20261127/); the commit, paths, model ids and drop-in name are fixed in them for that release.

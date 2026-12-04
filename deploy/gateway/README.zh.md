@@ -65,6 +65,28 @@
 
 [`next-release.conf`](next-release.conf) 列出下一次网关发版要写进自己 drop-in 的 `Environment=` 行。发版脚本把它们抄进新的 drop-in，发完把这个文件清回只剩 `[Service]`。
 
+<a id="socket-activation"></a>
+## 套接字激活
+
+[`socket-activation/`](socket-activation/) 放着两个套接字单元和 `muse-minimal-accounts.service` 的一个 drop-in。`muse-minimal-accounts-web.socket` 占住 `127.0.0.1:19389`（nginx 的上游，也是该单元的 `MUSE_PORT`），以名为 `web` 的套接字交给网关。`muse-minimal-accounts-model.socket` 占住模型中转地址，以 `model` 交给网关；先把该单元的 `MUSE_MODEL_PORT`（以及不是 `127.0.0.1` 时的 `MUSE_MODEL_HOST`）写进文件，占位符还在时 systemd 拒绝加载它。`10-socket-activation.conf` 把两个套接字写进 `Sockets=`，并设 `TimeoutStopSec=30`；它的文件名排在所有发版 drop-in 之前，发版脚本找到的最后一个 drop-in 仍是它们自己的。网关这一侧（含停止时的排空和期限）见[监听与停止](../../services/muse-accounts/README.zh.md#listening-and-shutdown)。
+
+按这个顺序安装：
+
+1. 正在运行的发布版必须已经带 `services/muse-accounts/systemd-listeners.mjs`：更早的网关不理会传来的套接字，会在 systemd 占住的端口上以 `EADDRINUSE` 失败。
+2. 把模型中转端口写进 `muse-minimal-accounts-model.socket`。
+3. 把两个套接字文件复制到 `/etc/systemd/system/`，把 `10-socket-activation.conf` 复制到 `/etc/systemd/system/muse-minimal-accounts.service.d/`，再运行 `systemctl daemon-reload`。
+4. 运行 `systemctl enable muse-minimal-accounts-web.socket muse-minimal-accounts-model.socket`，不加 `--now`：正在运行的网关还占着这两个端口。
+5. 切换一次，中断和平常重启一样：先 `systemctl stop muse-minimal-accounts.service`，再 `systemctl start muse-minimal-accounts-web.socket muse-minimal-accounts-model.socket`，再 `systemctl start muse-minimal-accounts.service`。
+6. 核对网关的启动日志写着 `(web inherited socket, model relay inherited socket)`，并且 `systemctl show -p TimeoutStopUSec muse-minimal-accounts.service` 输出 `30s`；后面的 drop-in 若设了 `TimeoutStopSec=`，会盖过这里的值。
+
+`systemctl restart muse-minimal-accounts.service` 只重启网关。systemd 一直开着两个套接字，所以旧进程排空、新进程启动期间到达的请求在内核队列里等（每个套接字 `Backlog=1024`），不会收到 502，新进程开始监听后接着回答它们。每个请求要等排空（最多 `MUSE_SHUTDOWN_DRAIN_MS`，默认 10 秒）加上启动时间；这个和要小于 nginx 的 `proxy_read_timeout`（站点没另设时为 60 秒），否则等着的请求会收到 504。
+
+停掉网关时套接字单元也要一起停：`systemctl stop muse-minimal-accounts-web.socket muse-minimal-accounts-model.socket muse-minimal-accounts.service`。套接字还在监听时，下一个请求会把服务重新拉起来。对两个套接字运行 `systemctl disable`，重启机器后它们就不再监听。要回到网关自己占端口：按上面停掉套接字和服务，disable 两个套接字，删掉 drop-in，运行 `systemctl daemon-reload`，再启动服务。
+
+启动失败时，排队的请求会挂着：nginx 已经连上了套接字，每个请求要等到 `proxy_read_timeout` 才收到 504。服务随后达到启动次数上限时，systemd 连套接字也停掉，新请求又会被拒绝、收到 502。每次重启后都要看日志。
+
+下一个发版脚本不能在 25 秒时 SIGKILL 旧进程，`r52g-20261204/r52g.py`（`health(kill_after=25)`）和 `server/switch.py` 现在都这样做。网关会在 `MUSE_SHUTDOWN_DEADLINE_MS`（默认 20 秒）内自己退出，否则由 systemd 的 `TimeoutStopSec=30` 结束；25 秒时的强杀会把更长的停止过程（例如调高了期限的）截断在写盘中途。只让停止超时去强杀，并且至少等 `TimeoutStopSec` 加上启动时间再判定启动失败。已发布的脚本保持不变。
+
 ## r40 发布脚本
 
 2026-11-28 的 r40 发布改动的不只是上面脚本替换的两个目录：它还新增了一个模型目录，以及一个自带公开模型设置的 drop-in。它的服务器脚本放在 [`r40-20261127/`](r40-20261127/)；提交、路径、模型 ID 和 drop-in 名称都按那次发布写死在脚本里。

@@ -1,0 +1,14 @@
+# Muse account gateway web listener (deploy/gateway/README.md#socket-activation): systemd holds nginx's upstream
+# 127.0.0.1:19389, which must equal the unit's MUSE_PORT, across gateway restarts and passes it to
+# muse-minimal-accounts.service as the socket named web.
+[Unit]
+Description=Muse account gateway web socket
+
+[Socket]
+ListenStream=127.0.0.1:19389
+FileDescriptorName=web
+Service=muse-minimal-accounts.service
+Backlog=1024
+
+[Install]
+WantedBy=sockets.target

@@ -76,6 +76,8 @@ import {accountProfile} from './account-profile.mjs';
 import {renderAccountData} from './account-data-page.mjs';
 import {desktopPicker} from './desktop-picker.mjs';
 import {createVoiceSlots,createJubianVoiceVerifier,resolveVoiceSlotOptions} from './voice-slots.mjs';
+import {SystemdListenerError,listenNamed,takeSystemdListeners} from './systemd-listeners.mjs';
+import {drainServers,resolveShutdownTimes,runWithDeadline,trackServer} from './shutdown-drain.mjs';
 
 /** Load account Wiki storage and administrator grants without opening legacy vector files.
  * @param {object} environment Gateway environment containing the KB directory and credential-file paths.
@@ -580,21 +582,20 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
 }
 
 /**
- * Stop task admission and release owned sockets and signals after synchronous responses settle.
- * @param options Listening gateway, provider service, and owned model resources.
+ * Stop accepting on the gateway and model relay listeners and stop task admission, let in-flight requests finish for up to `times.drainMs`, then destroy the remaining connections, upgraded sockets included, while owned services and stores close in order.
+ * The first SIGTERM or SIGINT also arms the deadline: the process exits `times.deadlineMs` after it even when cleanup has not finished.
+ * @param options Gateway and model relay servers that have not accepted a connection yet, provider services, owned stores, and `times` (`drainMs`, `deadlineMs`) from resolveShutdownTimes, by default its defaults.
  * @returns An idempotent close operation rejecting only after cleanup completes.
  */
-export function installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
+export function installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,times=resolveShutdownTimes({}),exit=code=>process.exit(code),stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
 
- const sockets=new Set();let completion;
- const connection=socket=>{sockets.add(socket);socket.once('close',()=>sockets.delete(socket));};
- accountServer.on('connection',connection);
- const closeServer=server=>new Promise((resolve,reject)=>{server.close(error=>error?reject(error):resolve());server.closeAllConnections();});
+ const tracked=[accountServer,...modelRelay?[modelRelay]:[]].map(trackServer);let completion,deadline;
  function close(){
   if(completion)return completion;
   accountServer.stopAdmission();stopSweep();
   completion=(async()=>{
    let failure;
+   const drained=drainServers(tracked,times);drained.catch(()=>{});// Its rejection is reported with the other close results below.
    const jubianClosed=Promise.resolve().then(()=>jubianSync?.close()).catch(error=>{failure??=error;});
    try{await accountServer.closeFeishuLogin?.();}catch(error){failure??=error;}
    try{await accountServer.closeFeishuOrganization?.();}catch(error){failure??=error;}
@@ -602,23 +603,25 @@ export function installGatewayShutdown({creditStore,accountServer,asr,market,mod
    try{await accountServer.closeWebSearch?.();}catch(error){failure??=error;}
    try{await asr?.close();}catch(error){failure??=error;}
    try{await market?.close();}catch(error){failure??=error;}
-   for(const socket of sockets)socket.destroy();
    let nativeDrained=false;
-   const closed=await Promise.allSettled([Promise.resolve().then(()=>studioRuntime?.close()),Promise.resolve().then(async()=>{await accountServer.closeNativeJubian?.();nativeDrained=true;}),closeServer(accountServer),...modelRelay?[closeServer(modelRelay)]:[]]);
+   const closed=await Promise.allSettled([Promise.resolve().then(()=>studioRuntime?.close()),Promise.resolve().then(async()=>{await accountServer.closeNativeJubian?.();nativeDrained=true;}),drained]);
    const stored=await Promise.allSettled([usageLedger?.flush(),sessionArchives?.flush(),flashRouting?.flush()]);
    if(nativeDrained){try{await nativeJubianAdmission?.close();}catch(error){failure??=error;}try{await productionFees?.close();}catch(error){failure??=error;}}
-   modelKeyPool?.close();try{await modelUsage?.close();}catch(error){failure??=error;}try{await genRelay?.close();}catch(error){failure??=error;}try{creditStore?.close();}catch(error){failure??=error;}await jubianClosed;try{videoProjects?.close();}catch(error){failure??=error;}try{await connectorStore?.close();}catch(error){failure??=error;}try{shellCreates?.close();}catch(error){failure??=error;}try{jubianDb?.close();}catch(error){failure??=error;}accountServer.off('connection',connection);
+   modelKeyPool?.close();try{await modelUsage?.close();}catch(error){failure??=error;}try{await genRelay?.close();}catch(error){failure??=error;}try{creditStore?.close();}catch(error){failure??=error;}await jubianClosed;try{videoProjects?.close();}catch(error){failure??=error;}try{await connectorStore?.close();}catch(error){failure??=error;}try{shellCreates?.close();}catch(error){failure??=error;}try{jubianDb?.close();}catch(error){failure??=error;}for(const entry of tracked)entry.dispose();
 
    signals.off('SIGTERM',signal);signals.off('SIGINT',signal);
    if(failure)throw failure;for(const result of [...closed,...stored])if(result.status==='rejected')throw result.reason;
   })();
   return completion;
  }
- function signal(){void close().catch(()=>{process.exitCode=1;onError();});}
+ function signal(){deadline??=runWithDeadline(close,{deadlineMs:times.deadlineMs,exit,onExpired:()=>console.error('MUSE gateway shutdown passed its '+times.deadlineMs+' ms deadline; exiting')});void deadline.catch(()=>{process.exitCode=1;onError();});}
  signals.on('SIGTERM',signal);signals.on('SIGINT',signal);
  return {close};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href){
+ // Socket activation first, so no child process inherits LISTEN_*; both settings fail before any store opens.
+ const systemdListeners=takeSystemdListeners(),shutdownTimes=resolveShutdownTimes();
+ for(const name of systemdListeners.keys())if(name!=='web'&&name!=='model')throw new SystemdListenerError(`systemd passed a socket named ${name}; the gateway listens only on sockets named web and model`);
  if(process.env.MUSE_DESKTOP_MODEL_TRANSPORT!==undefined&&process.env.MUSE_DESKTOP_MODEL_TRANSPORT!=='relay')throw Error('MUSE_DESKTOP_MODEL_TRANSPORT only accepts relay: Desktop direct model access was removed and supplier credentials never leave the gateway. Remove the setting and rotate every supplier key that direct access distributed');
  for(const name of ['MUSE_DESKTOP_MODEL_MAX_ACTIVE','MUSE_DESKTOP_MODEL_MAX_TOTAL'])if(process.env[name]!==undefined)throw Error(name+' is no longer supported; remove it to use unrestricted model relay concurrency');
  for(const name of ['MUSE_ZHIPU_DIRECT_TOKEN_MS','MUSE_ZHIPU_DIRECT_REQUEST_MS','MUSE_ZHIPU_DIRECT_CHECK_MS','MUSE_ZHIPU_DIRECT_GRACE_MS','MUSE_USAGE_RATE_PER_MINUTE'])if(process.env[name]!==undefined)throw Error(name+' is no longer supported; Desktop direct model access and its usage reports were removed');
@@ -686,6 +689,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  }
 
  const modelConfig=process.env.MUSE_MODEL_CONFIG?await openModelConfig(process.env.MUSE_MODEL_CONFIG):undefined;
+ if(systemdListeners.has('model')&&!modelConfig)throw new SystemdListenerError('systemd passed the model socket, but MUSE_MODEL_CONFIG is unset; remove that socket from Sockets= or configure the model relay');
  let globalModels,modelRelay,modelSecret;
  if(modelConfig){const {Config,discoverModels}=await import('../node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js');globalModels=await openGlobalModels(process.env.MUSE_MODEL_CONFIG+'.native',{legacyConfig:modelConfig,schema:restrictModelSchema(Config.toJSON()),discover:discoverModels,textOnly:textOnlyModels});modelSecret=(await readFile(process.env.MUSE_MODEL_SECRET,'utf8')).trim();if(modelSecret.length<32)throw Error('Invalid model relay secret');}
  // 剧变's address and key for its logs: the route/model MUSE_CREDIT_SUPPLIER_LOG names. The readers start after the connector store
@@ -798,7 +802,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const consolePages=resolveConsolePages(process.env.MUSE_CONSOLE_PAGES);
  if(consolePages)console.error('[muse-accounts] /admin and administrators\' /feedback pages go to '+consolePages);
  const accountServer=createAccountServer({store,connectors,runtime,workspaceMode,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},botTeamOptions:botTeamDb?{file:botTeamDb,...process.env.MUSE_BOT_STATUS_TTL_MS?{statusTtlMs:Number(process.env.MUSE_BOT_STATUS_TTL_MS)}:{}}:undefined,feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,selfRegistration,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelUsage,usageLedger,genRelay,sessionArchives,studioRuntime,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,adminAccess,adminHosts,consolePages,modelAvailability:createModelAvailability(),modelFallback,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,desktopRefusedRatePerMinute,voiceSlots,market,credit,creditHttp,videoProjectsHttp,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
- if(modelConfig)modelRelay=createModelRelay({config:modelConfig,credit,fallback:modelFallback,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,secret:modelSecret,accounts:store,keyPool:modelKeyPool,keyPoolPolicy:modelKeyPoolPolicy,modelUsage,usageLedger}).listen(Number(process.env.MUSE_MODEL_PORT),process.env.MUSE_MODEL_HOST);
+ if(modelConfig)modelRelay=createModelRelay({config:modelConfig,credit,fallback:modelFallback,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,secret:modelSecret,accounts:store,keyPool:modelKeyPool,keyPoolPolicy:modelKeyPoolPolicy,modelUsage,usageLedger});
  let sweepInterval,orgTimer,productionTimer;
  if(process.env.MUSE_PRODUCTION_BOARD_CONFIG||process.env.MUSE_PRODUCTION_BOARD_DB){
   if(!process.env.MUSE_PRODUCTION_BOARD_CONFIG||!process.env.MUSE_PRODUCTION_BOARD_DB||!accountServer.botCoordination||!feishuConfig)throw Error('Production board requires its mapping, database, Bot coordination and existing Feishu identity');
@@ -810,12 +814,16 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const synchronize=()=>void board.sync().catch(()=>console.error('MUSE production source synchronization failed'));
   synchronize();productionTimer=setInterval(synchronize,config.intervalMs);productionTimer.unref();
  }
- installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);jubianClips?.stop();}});
- accountServer.listen(Number(process.env.MUSE_PORT||19388),'127.0.0.1',()=>{
-  console.log('MUSE accounts gateway listening on loopback:'+accountServer.address().port);
+ installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,times:shutdownTimes,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);jubianClips?.stop();}});
+ // Each listener uses its systemd socket (web, model) when one was passed, otherwise its own port. A listen failure exits
+ // explicitly: Node 24.23 drops an exception thrown from a tick queued after `await fs.promises.realpath()`, as startup does here.
+ const listenFailed=listener=>error=>{console.error('MUSE accounts gateway cannot listen ('+listener+'): '+error.message);process.exit(1);};
+ const modelSource=modelRelay&&listenNamed(modelRelay,systemdListeners,'model',{port:Number(process.env.MUSE_MODEL_PORT),host:process.env.MUSE_MODEL_HOST},{onFailure:listenFailed('model relay')});
+ const webSource=listenNamed(accountServer,systemdListeners,'web',{port:Number(process.env.MUSE_PORT||19388),host:'127.0.0.1'},{onFailure:listenFailed('web'),onListening:()=>{
+  console.log('MUSE accounts gateway (web '+webSource+(modelSource?', model relay '+modelSource:'')+') listening on loopback:'+accountServer.address().port);
   if(asr)void asr.start().catch(()=>console.error('MUSE ASR startup failed'));
   if(feishuOrgSync){const sync=()=>void feishuOrgSync.refresh().catch(()=>console.error('MUSE organization synchronization failed'));sync();orgTimer=setInterval(sync,orgInterval);orgTimer.unref();}
- });
+ }});
  if(credit){
   // One-time opening grant (owner 12-01): accounts created before MUSE_CREDIT_OPENING_BEFORE get it once, booked through their
   // department; it waits for the first organization sync and runs again later for anyone missed. Newcomers get nothing from it.

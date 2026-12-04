@@ -197,12 +197,12 @@ test('timeout and close release owned upstream connections and reject later work
  assert.equal((await request(base,'/api/market/v1/catalog')).status,503);
 });
 
-test('gateway shutdown awaits the optional market close operation',async()=>{
+test('gateway shutdown stops listening first and awaits the optional market close operation',async()=>{
  const server=http.createServer((_req,res)=>res.end());server.stopAdmission=()=>{};await listen(server);
- const signals=new (await import('node:events')).EventEmitter(),release=Promise.withResolvers(),entered=Promise.withResolvers();let calls=0;
+ const signals=new (await import('node:events')).EventEmitter(),release=Promise.withResolvers(),entered=Promise.withResolvers();let calls=0,settled=false;
  const controller=installGatewayShutdown({accountServer:server,signals,market:{close:async()=>{calls++;entered.resolve();await release.promise;}}});
- const pending=controller.close();
- try{await entered.promise;assert.equal(calls,1);assert.equal(server.listening,true);}
+ const pending=controller.close();void pending.finally(()=>{settled=true;});
+ try{await entered.promise;assert.equal(calls,1);assert.equal(server.listening,false);await new Promise(resolve=>setImmediate(resolve));assert.equal(settled,false);}
  finally{release.resolve();await pending;}
  assert.equal(server.listening,false);assert.equal(signals.listenerCount('SIGTERM'),0);
 });
