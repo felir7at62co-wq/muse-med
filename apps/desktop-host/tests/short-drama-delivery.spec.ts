@@ -37,6 +37,7 @@ const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).diges
 // Pure file-binding cases substitute the independent observation verifier; Loader cases use the real Host.
 const verifiedContent: ContentReviewVerifier = async () => {}
 const fileFailure = vi.hoisted(() => ({ path: undefined as string | undefined,
+  resolveFailure: undefined as { path: string; reason: unknown } | undefined,
   rewriteBeforeRead: undefined as string | undefined, invalidStream: undefined as string | undefined,
   stringStream: undefined as string | undefined, readPaths: [] as string[] }))
 vi.mock('node:fs/promises', async () => {
@@ -44,6 +45,9 @@ vi.mock('node:fs/promises', async () => {
   return { ...actual, lstat: async (...args: Parameters<typeof actual.lstat>) => {
     if (args[0] === fileFailure.path) throw Object.assign(new Error('permission denied for test input'), { code: 'EACCES' })
     return await actual.lstat(...args)
+  }, realpath: async (...args: Parameters<typeof actual.realpath>) => {
+    if (fileFailure.resolveFailure?.path === args[0]) throw fileFailure.resolveFailure.reason
+    return await actual.realpath(...args)
   }, readFile: async (...args: Parameters<typeof actual.readFile>) => {
     if (args[0] === fileFailure.rewriteBeforeRead) {
       fileFailure.rewriteBeforeRead = undefined
@@ -64,6 +68,7 @@ vi.mock('node:fs', async () => {
 })
 let serial = 0
 afterEach(async () => {
+  fileFailure.resolveFailure = undefined
   fileFailure.readPaths.length = 0
   vi.unstubAllEnvs()
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
@@ -846,11 +851,11 @@ it('preserves modified draft status and the caller verifier for a staged upload 
   expect(verifier).toHaveBeenCalled()
 })
 
-it.skipIf(process.platform === 'win32')('rejects an upload directory redirected outside the project', async () => {
+it('rejects an upload directory redirected outside the project', async () => {
   const f = await fixture(), outside = join(f.root, 'outside-upload'), upload = join(f.episode, '00-交付上传')
   await mkdir(outside)
   await writeFile(join(outside, '41.mp4'), await readFile(f.video))
-  await symlink(outside, upload, 'dir')
+  await symlink(outside, upload, process.platform === 'win32' ? 'junction' : 'dir')
   await expect(validateShortDramaDelivery([join(upload, '41.mp4')], signal, undefined, verifiedContent))
     .rejects.toMatchObject({ name: 'ShortDramaUploadError', code: 'SHORT_DRAMA_UPLOAD_SCOPE' })
 })
@@ -975,6 +980,18 @@ it('retains a candidate-only repair of episodes 5–7 and reports each missing d
   expect(await readFile(candidate, 'utf8')).toBe('existing repair output')
 })
 
+it('reports a missing project binding only for scoped short-drama delivery', async () => {
+  const f = await fixture(), h = await formalHost(f)
+  const session = h.owner.session, cwd = join(f.root, 'unlinked')
+  await mkdir(cwd)
+  const check = (text: string) => h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), session.seq, cwd, {
+    originalMessages: async () => [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })], session, signal,
+  })
+  await expect(check('保存第 41 集 MP4 和剪映草稿')).rejects.toThrow('没找到当前短剧项目的有效绑定')
+  await expect(check('保存每集成片和剪映草稿')).rejects.toThrow('没找到当前短剧项目的有效绑定')
+  await expect(check('给我导出成片和剪映草稿')).resolves.toBeUndefined()
+})
+
 it('checks the real staged draft at completion, leaves other episodes alone, and accepts the restored pair', async () => {
   const f = await fixture(1, '_probe/repair-staging'), h = await formalHost(f, true, { unattended: true })
   const session = h.owner.session, briefSeq = session.seq
@@ -983,7 +1000,9 @@ it('checks the real staged draft at completion, leaves other episodes alone, and
   const contentReview = await verifyEpisodeContentReview({ project: f.project, episode: '41', output: f.working,
     outputSha256: sha('candidate-video'), duration: 2, sources: [{ shot: 1, sha256: sha('current-source'), duration: 2 }],
     cuts: [], verifier: verifiedContent, unattended: true })
-  const copy = join(f.draft, 'native-draft-only-source.mp4'), copyBytes = 'editable draft retains these bytes'
+  const sourceFolder = join(f.draft, 'materials'), copy = join(sourceFolder, 'native-draft-only-source.mp4')
+  const copyBytes = 'editable draft retains these bytes'
+  await mkdir(sourceFolder)
   await writeFile(copy, copyBytes)
   const draftRecord = await readFixture<FixtureDraft>(f.draftSource)
   draftRecord.materials.push({ path: copy, sha256: sha(copyBytes) })
@@ -992,18 +1011,33 @@ it('checks the real staged draft at completion, leaves other episodes alone, and
     draft_source_sha256: draftSha, content_review: contentReview })
   const presented = await h.execute('present', f.video)
   expect(presented.isError, JSON.stringify(presented.content)).toBe(false)
+  const other = await fixture()
+  session.append('deliverables/presented', { turn: 1, callId: ToolCallId('auxiliary-export'),
+    files: [{ path: join(dirname(f.video), 'comparison.mp4') }, { path: other.video }] })
   const check = (request: string, revised?: string) => h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), briefSeq, f.root, {
     originalMessages: async () => [request, ...(revised === undefined ? [] : [revised])]
       .map(text => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })), session, signal,
   })
   const request = '第 1–9 集已交付，不用重做。请做第 41 集。保存成片和可编辑剪映草稿。'
   await expect(check(request)).resolves.toBeUndefined()
+  await expect(check('保存本集成片和对应可编辑剪映草稿。')).resolves.toBeUndefined()
   await expect(check('先输出第 41 集 MP4 和草稿，参考第 3 集。')).resolves.toBeUndefined()
   await expect(check('保存第 41～42 集成片与同版剪映草稿。')).rejects.toThrow(/第 42 集缺少/u)
   await expect(check('把整部剧做完。保存成片和对应可编辑剪映草稿。')).rejects.toThrow('没有可核对的交付集号')
   await rm(copy)
   await expect(check(request)).rejects.toThrow(/第 41 集.*草稿引用素材缺失.*native-draft-only-source\.mp4/u)
   await writeFile(copy, copyBytes)
+  fileFailure.resolveFailure = { path: copy, reason: Object.assign(new Error('共享素材访问被拒绝'), { code: 'EACCES' }) }
+  await expect(check(request)).rejects.toThrow(/第 41 集.*共享素材访问被拒绝/u)
+  fileFailure.resolveFailure = { path: copy, reason: '素材提供方返回未分类错误' }
+  await expect(check(request)).rejects.toThrow(/第 41 集.*素材提供方返回未分类错误/u)
+  fileFailure.resolveFailure = undefined
+  const displaced = join(f.root, 'outside-draft-materials')
+  await rename(sourceFolder, displaced)
+  await symlink(displaced, sourceFolder, process.platform === 'win32' ? 'junction' : 'dir')
+  await expect(check(request)).rejects.toThrow(/第 41 集.*草稿引用素材已变化或越出项目/u)
+  await rm(sourceFolder)
+  await rename(displaced, sourceFolder)
   const native = join(f.draft, 'draft_meta_info.json'), bytes = await readFile(native)
   await rm(native)
   await expect(check(request)).rejects.toThrow(/第 41 集.*草稿缺失/u)
