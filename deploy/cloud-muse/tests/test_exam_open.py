@@ -539,11 +539,14 @@ def test_a_learning_drama_whose_original_is_not_a_script_still_opens_without_a_c
     assert '对照：没有，原稿台词行太少' in (d / '索引.md').read_text(encoding='utf-8')
 
 
-AB = 'AB-20261205-1'
-DRAWN = dict(event='drawn', at='2026-12-05T09:00:00+08:00', number=AB, candidate='abc123def456', skill='转写技能', shell=LSHELL,
-             entry=2, episodes='1-3')
-REVEALED = dict(event='revealed', at='2026-12-06T10:00:00+08:00', number=AB, map=dict(X='B', Y='A'))
-OUTCOME = dict(event='outcome', at='2026-12-06T10:00:00+08:00', number=AB, better='Y', result='loss')
+AB, CAND = 'AB-20261205-1', 'abc123def456'
+# The lines exam_ops writes for one round: locked names no round, slip says only the side.
+LOCKED = dict(at='2026-12-05T08:50:00+08:00', event='locked', candidate=CAND, skill='转写技能', base_sha256='0' * 64, by='muse-skill-evolution')
+DRAWN = dict(at='2026-12-05T09:00:00+08:00', event='drawn', candidate=CAND, number=AB, shell=LSHELL, family=LSHELL)
+SLIP_X = dict(at='2026-12-05T09:00:00+08:00', event='slip', candidate=CAND, number=AB, side='X')
+REVEALED = dict(at='2026-12-06T10:00:00+08:00', event='revealed', candidate=CAND, number=AB, map=dict(X='B', Y='A'))
+OUTCOME = dict(at='2026-12-06T10:00:00+08:00', event='outcome', candidate=CAND, skill='转写技能', number=AB, family=LSHELL,
+               result='loss', wins=0, losses=1, map=dict(X='B', Y='A'), score=dict(X=80.0, Y=70.0), better='Y')
 
 
 def ab_log(world, *events):
@@ -554,10 +557,10 @@ def ab_log(world, *events):
 
 
 def ab_pass(world, p, rate, changed=None):
-    """A held AB pass of the 学习 drama's episodes 1–2 (one line changed when `changed`), scored at `rate`."""
+    """A held AB pass of the 学习 drama's episodes 1–3 (one line changed when `changed`), scored at `rate`."""
     base = world['home'] / 'held' / '2026-12-05' / ('%s-%s' % (AB, p))
     (base / 'episodes').mkdir(parents=True)
-    for ep in (1, 2):
+    for ep in (1, 2, 3):
         lines = [changed if changed and (ep, k) == (1, 1) else line for k, line in enumerate(LEARN[ep])]
         (base / 'episodes' / ('第%d集.md' % ep)).write_text('\n'.join(lines) + '\n', encoding='utf-8')
     row = dict(id='ab' + p, shell=LSHELL, folder='%s-%s' % (AB, p), source='production', by='exam-ops', status='scored',
@@ -572,18 +575,18 @@ def test_a_revealed_skill_comparison_goes_into_the_learning_folder_as_ab_x_and_a
     learning_drama(world, HAND_IN)
     ab_pass(world, 'X', 80.0, changed='海伯：太阳很好，晒得雪白。')
     ab_pass(world, 'Y', 70.0)
-    ab_log(world, DRAWN, REVEALED, OUTCOME)
+    ab_log(world, LOCKED, DRAWN, SLIP_X, REVEALED, OUTCOME)
     code, _, _ = run(world)
     d, rec = learn_dir(world), record(world)['学习-2']
     assert code == 0 and rec['ab'] == [AB] and rec['abWaiting'] == []
     assert {'AB-X/对照.md', 'AB-X/稿.md', 'AB-Y/对照.md', 'AB-Y/稿.md'} <= set(pages(d))
     index = (d / '索引.md').read_text(encoding='utf-8')
     assert '\n- 新写法是 X 遍（候选 abc123def456，技能 转写技能）\n' in index and '考务判：Y 遍好，新写法输。' in index
+    assert '题号 %s，做第 1–3 集' % AB in index
     assert '80.0%' in index and '70.0%' in index and '[对照](AB-X/对照.md)' in index
     x, y = (d / 'AB-X' / '稿.md').read_text(encoding='utf-8'), (d / 'AB-Y' / '稿.md').read_text(encoding='utf-8')
     assert '> 技能对照 %s 的 X 遍：新写法' % AB in x and '晒得雪白' in x and '> 技能对照 %s 的 Y 遍：现行技能' % AB in y
-    diff = (d / 'AB-X' / '对照.md').read_text(encoding='utf-8')
-    assert '本集：台词对上率' in diff and '## 第3集' not in diff
+    assert '本集：台词对上率' in (d / 'AB-X' / '对照.md').read_text(encoding='utf-8')
     assert sorted(p.name for p in (world['home'] / 'held' / '2026-12-05').iterdir()) == ['%s-X' % AB, '%s-Y' % AB]
 
 
@@ -592,7 +595,7 @@ def test_a_skill_comparison_not_yet_revealed_waits_and_a_later_run_adds_it(world
     learning_drama(world, HAND_IN)
     ab_pass(world, 'X', 80.0)
     ab_pass(world, 'Y', 70.0)
-    ab_log(world, DRAWN)
+    ab_log(world, LOCKED, DRAWN, SLIP_X)
     run(world)
     d, rec = learn_dir(world), record(world)['学习-2']
     index = (d / '索引.md').read_text(encoding='utf-8')
@@ -600,24 +603,49 @@ def test_a_skill_comparison_not_yet_revealed_waits_and_a_later_run_adds_it(world
     commits = git(world['kb'], 'rev-list', '--count', 'HEAD')
     run(world, '2026-12-07T12:15:00+08:00')
     assert git(world['kb'], 'rev-list', '--count', 'HEAD') == commits
-    ab_log(world, REVEALED)
+    ab_log(world, REVEALED, OUTCOME)
     code, _, _ = run(world, '2026-12-07T12:30:00+08:00')
     rec = record(world)['学习-2']
     assert code == 0 and rec['stage'] == 'released' and rec['ab'] == [AB] and rec['abWaiting'] == []
-    assert (d / 'AB-X' / '对照.md').exists() and '考务判：还没判。' in (d / '索引.md').read_text(encoding='utf-8')
+    assert (d / 'AB-X' / '对照.md').exists() and '考务判：Y 遍好，新写法输。' in (d / '索引.md').read_text(encoding='utf-8')
     assert git(world['kb'], 'log', '-1', '--format=%s').startswith('考后：学习《%s》补上技能对照 %s' % (LTITLE, AB))
     assert '补上技能对照 %s' % AB in (world['ws'] / '转写监督' / '考后待写.md').read_text(encoding='utf-8')
 
 
-def test_a_sunday_exam_in_the_ab_log_says_which_passes_used_the_new_version(world):
+SUNDAY_OUTCOME = dict(at='2026-12-07T11:00:00+08:00', event='outcome', candidate=CAND, skill='转写技能', number='转写-' + SHEET,
+                      family=SHELL, result='win', wins=1, losses=0, score=[60.0, 61.0, 70.0, 72.0])
+SUNDAY_LINE = '- 技能对照：第 3、4 遍用新写法，其余用现行技能（候选 abc123def456，技能 转写技能）；新写法赢。'
+
+
+def sunday_candidate(world):
+    """The exam's slip carries a candidate, as exam_ops writes it when a 转写 candidate is under test."""
+    path = world['home'] / 'state.json'
+    state = json.loads(path.read_text(encoding='utf-8'))
+    state['slips'][0]['candidate'] = CAND
+    path.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+
+
+def test_a_sunday_exam_with_a_settled_candidate_says_which_passes_used_the_new_version(world):
     four_scored(world)
     allow_open(world)
-    ab_log(world, dict(event='revealed', number='转写-' + SHEET, candidate='abc123def456', skill='转写技能',
-                       map={'1': 'A', '2': 'A', '3': 'B', '4': 'B'}),
-           dict(event='outcome', number='转写-' + SHEET, result='win'))
+    sunday_candidate(world)
+    ab_log(world, SUNDAY_OUTCOME)
     code, rec, _ = run(world)
-    assert code == 0 and rec['abWaiting'] == []
-    assert '- 技能对照：第 3、4 遍用新写法，其余用现行技能（候选 abc123def456，技能 转写技能）；新写法赢。' in (kb_dir(world) / '索引.md').read_text(encoding='utf-8')
+    assert code == 0 and rec['candidate'] == CAND and rec['abWaiting'] == []
+    assert SUNDAY_LINE in (kb_dir(world) / '索引.md').read_text(encoding='utf-8')
+
+
+def test_a_sunday_exam_opened_before_its_outcome_gets_the_line_later(world):
+    four_scored(world)
+    allow_open(world)
+    sunday_candidate(world)
+    code, rec, _ = run(world)
+    assert code == 0 and rec['stage'] == 'released' and rec['abWaiting'] == ['转写-' + SHEET]
+    assert '技能对照' not in (kb_dir(world) / '索引.md').read_text(encoding='utf-8')
+    ab_log(world, SUNDAY_OUTCOME)
+    code, rec, _ = run(world, '2026-12-07T12:30:00+08:00')
+    assert code == 0 and rec['abWaiting'] == [] and SUNDAY_LINE in (kb_dir(world) / '索引.md').read_text(encoding='utf-8')
+    assert '补上技能对照' in git(world['kb'], 'log', '-1', '--format=%s')
 
 
 def test_without_any_exam_sheet_there_is_nothing_to_open(world):
