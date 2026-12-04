@@ -477,6 +477,13 @@ async function taskMediaRequest(client: JubianClient, taskId: number, fallbackSc
   } }
 }
 
+/**
+ * Model-visible explanation of the stored generation flag, used by the tool description and both creation results.
+ * The provider stores `isGenerate=1` on every storyboard it holds, so a created card reads back 1 although creation sent 0.
+ */
+export const STORED_GENERATION_FLAG_NOTE = '剧变对每张分镜卡都存 isGenerate=1，含刚建、从未生成的卡，创建时提交的 0 读回也是 1；'
+  + 'is_generate 不表示卡生成过或会被生成。用户要在剧变网页上批量生成时，提醒先核对勾选范围。'
+
 /** Provider statuses that mean a task is still moving and a retry would race it. */
 const ACTIVE_STATUSES = ['submit', 'submitted', 'pending', 'queued', 'running', 'processing']
 
@@ -1925,7 +1932,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         next: '整批创建免费，不生成。供应商直接返回的卡 ID 请用 get 核对；reconciliation.status=verified_matching_card 指已核对项目、分集及卡片内容的既有卡。'
           + '以 reconcile_required 识别待对账项，保留原 key 和 body，已有匹配卡可以复用，状态未知不换 key 重建。'
           + 'outcome=not_sent 表示账本没有本项发送记录，修正原因后可用原 key 重提；'
-          + 'outcome=unknown 表示可能已发送，按 reconcile_required 只读对账，不换 key 重建。' }
+          + 'outcome=unknown 表示可能已发送，按 reconcile_required 只读对账，不换 key 重建。' + STORED_GENERATION_FLAG_NOTE }
     }
 
     case 'list': {
@@ -1981,7 +1988,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       }
       const result = await writeUnderLedger(client, ledger, args.idempotency_key, 'storyboard_create', () => ({ ...request, isGenerate: 0 }),
         sent => client.request({ method: 'POST', path: '/aigc/storyboard', body: need(sent) }))
-      return { ...result }
+      return { ...result, next: STORED_GENERATION_FLAG_NOTE }
     }
     case 'save': {
       requireKey(args.idempotency_key)

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { JubianClient, JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from '../src/methods.ts'
+import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, STORED_GENERATION_FLAG_NOTE, storyboardMethod, videoMethod } from '../src/methods.ts'
 import type { MethodArgs, MethodDeps } from '../src/methods.ts'
 import type { ExcludedImageRow } from '../src/image.ts'
 import * as Native from '../src/native.ts'
@@ -2825,6 +2825,19 @@ describe('jubian_storyboard', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]).toMatchObject({ method: 'POST', body: { ...body, isGenerate: 0 } })
     expect(body.isGenerate).toBe(1)
+  })
+
+  it('says in both creation results that a new card reads back isGenerate=1 although creation sent 0', async () => {
+    // 2026-12-03 feedback: a card created with isGenerate=0 read back 1. The provider stores 1 on every card.
+    const { client, calls } = stubClient(({ method }) => method === 'GET' ? { rows: [], total: 0 } : 25)
+    const single = await storyboardMethod(client, ledger, { method: 'create', idempotency_key: 'flag-single', body: createBody })
+    const batch = await storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708,
+      storyboards: [{ idempotency_key: 'flag-batch', body: { ...createBody, storyboardName: 'P2', sortOrder: 1 } }] })
+    expect(single).toMatchObject({ outcome: 'accepted', data: 25, next: STORED_GENERATION_FLAG_NOTE })
+    expect(batch).toMatchObject({ returned: 1 })
+    expect((batch as { next: string }).next.endsWith(STORED_GENERATION_FLAG_NOTE)).toBe(true)
+    expect(STORED_GENERATION_FLAG_NOTE).toContain('创建时提交的 0 读回也是 1')
+    expect(calls.filter(call => call.method === 'POST').map(call => call.body?.isGenerate)).toEqual([0, 0])
   })
 
   it('saves with generation disabled', async () => {

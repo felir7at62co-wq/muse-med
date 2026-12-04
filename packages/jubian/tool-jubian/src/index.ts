@@ -39,7 +39,7 @@ import { JUBIAN_TOKEN_REF, JubianError, configuredJubianClient, JubianLedger, re
 import { museVoiceCoordinator } from './voice-coordination.ts'
 import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
 import { assertNewNativeDispatchAllowed, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
-import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
+import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, STORED_GENERATION_FLAG_NOTE, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
 import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
 import { projectMethod, type ProjectArgs } from './project.ts'
@@ -1328,6 +1328,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   registerJubianTool(defineTool({
     name: 'jubian_storyboard',
     description: '剧变（Jubian）分镜查询、原位修改与提交。list/get/create/save/edit 免费（写入强制 isGenerate=0）。'
+      + STORED_GENERATION_FLAG_NOTE
       + '**付费提交只跟用户的话走，工具不读对话：用户说了生成、重生、重跑、提交或出片，才对用户点名的卡 submit_video、submit_video_batch 或带 preview_path 的 generate；'
       + '只要求修改（改提示词、换资产、锁脸、改时长等）时，edit_apply 回读后把改动告诉用户并停下。一次提交授权只管这一次，之后再改要用户再说；「继续」不等于同意提交。'
       + '用户在本会话说过不要提交、改好不准提交或我检查，或叫停过，之后每次改完都停下，等用户说提交。**'
