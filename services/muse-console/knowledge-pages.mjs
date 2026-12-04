@@ -48,8 +48,10 @@ export const COPY_CHARS=80;
 export const SOURCES_MAX=10;
 /** Largest page read, in bytes. */
 export const PAGE_BYTES_MAX=256*1024;
-/** Most pages read from one source. */
-export const PAGES_MAX=5000;
+/** Pages read from a source whose entry does not set `pages`. */
+export const PAGES_DEFAULT=5000;
+/** Most pages a source entry may set in `pages`. */
+export const PAGES_LIMIT=50000;
 /** Deepest directory read below a source. */
 const DEPTH_MAX=8;
 const SOURCE_ID=/^[a-z][a-z0-9-]{0,31}$/;
@@ -64,8 +66,9 @@ const fail=message=>{throw Error('Invalid knowledge sources: '+message);};
 
 /**
  * Validate the sources file (`MUSE_CONSOLE_KNOWLEDGE_SOURCES`).
- * @param {unknown} value Parsed JSON: `{version:1,sources:[{id,title,path,default,skip?}]}`.
- * @returns {ReadonlyArray<Readonly<{id:string,title:string,path:string,default:string|null,skip:ReadonlyArray<string>}>>} Sources in file order.
+ * @param {unknown} value Parsed JSON: `{version:1,sources:[{id,title,path,default,skip?,pages?}]}`.
+ * @returns {ReadonlyArray<Readonly<{id:string,title:string,path:string,default:string|null,skip:ReadonlyArray<string>,pages:number}>>} Sources
+ *  in file order; `pages` is the most pages read from the source, `PAGES_DEFAULT` when the entry does not set it.
  */
 export function parseKnowledgeSources(value){
  if(!value||typeof value!=='object'||value.version!==1||!Array.isArray(value.sources))fail('the file must be {"version":1,"sources":[…]}');
@@ -73,14 +76,15 @@ export function parseKnowledgeSources(value){
  const ids=new Set(),paths=new Set();
  return Object.freeze(value.sources.map(item=>{
   if(!item||typeof item!=='object')fail('each source must be an object');
-  const {id,title,path,skip=[]}=item;
+  const {id,title,path,skip=[],pages=PAGES_DEFAULT}=item;
   if(typeof id!=='string'||!SOURCE_ID.test(id)||ids.has(id))fail('source id must be unique lowercase text');
   if(typeof title!=='string'||!title.trim()||title.length>20||CONTROL.test(title))fail('source '+id+' needs a title of at most 20 characters');
   if(typeof path!=='string'||!isAbsolute(path)||paths.has(path))fail('source '+id+' needs its own absolute path');
   if(!Object.hasOwn(item,'default')||(item.default!==null&&!SHOWN_PRIVACY.includes(item.default)))fail('source '+id+' default must be company, leads, admins, owner or null');
   if(!Array.isArray(skip)||skip.length>20||skip.some(name=>typeof name!=='string'||!name||name.includes('/')||name.startsWith('.')||CONTROL.test(name)))fail('source '+id+' skip must list top-level directory names');
+  if(!Number.isSafeInteger(pages)||pages<1||pages>PAGES_LIMIT)fail('source '+id+' pages must be a whole number from 1 to '+PAGES_LIMIT);
   ids.add(id);paths.add(path);
-  return Object.freeze({id,title:title.trim(),path,default:item.default,skip:Object.freeze([...skip])});
+  return Object.freeze({id,title:title.trim(),path,default:item.default,skip:Object.freeze([...skip]),pages});
  }));
 }
 
@@ -227,7 +231,7 @@ export function docTarget(key){
  return SOURCE_ID.test(source)&&path&&docId(source,path)===key?{source,path}:null;
 }
 
-function readSource(source,{maxBytes,maxPages}){
+function readSource(source,{maxBytes}){
  const pages=[],skipped={hidden:0,link:0,other:0,large:0,unreadable:0,more:0};
  const walk=(dir,rel,depth)=>{
   for(const entry of readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)){
@@ -241,7 +245,7 @@ function readSource(source,{maxBytes,maxPages}){
     continue;
    }
    if(!entry.isFile()||!entry.name.endsWith('.md')){skipped.other++;continue;}
-   if(pages.length>=maxPages){skipped.more++;continue;}
+   if(pages.length>=source.pages){skipped.more++;continue;}
    const file=join(dir,entry.name);
    let bytes;
    try{
@@ -316,10 +320,11 @@ export function ownerCopies(pages,min=COPY_CHARS){
 
 /**
  * Pages of every configured source, read again at most once per `ttlMs`; each page carries `copies`.
- * @param {{sources:ReturnType<typeof parseKnowledgeSources>,now?:()=>number,ttlMs?:number,maxBytes?:number,maxPages?:number}} options Sources and limits.
+ * @param {{sources:ReturnType<typeof parseKnowledgeSources>,now?:()=>number,ttlMs?:number,maxBytes?:number}} options Sources (each with its own
+ *  page limit) and the size limit.
  * @returns {{sources:Function,pages:Function,page:Function,status:Function}} Store.
  */
-export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes=PAGE_BYTES_MAX,maxPages=PAGES_MAX}){
+export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes=PAGE_BYTES_MAX}){
  const byId=new Map(sources.map(source=>[source.id,source]));
  let cache={at:-Infinity,value:null},copies={print:null,value:new Map()};
  // The copy check runs again only when a shown page's content or privacy changed.
@@ -334,7 +339,7 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
   const value=new Map();
   for(const source of sources){
    try{
-    const {pages,skipped}=readSource(source,{maxBytes,maxPages});
+    const {pages,skipped}=readSource(source,{maxBytes});
     value.set(source.id,{source,pages,byPath:new Map(pages.map(page=>[page.path,page])),skipped,manifest:manifestOf(source.path),error:null});
    }catch(error){
     // The whole directory is missing or unreadable (the copy has not run yet, or permissions changed): reported per source.

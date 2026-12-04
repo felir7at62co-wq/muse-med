@@ -24,7 +24,7 @@ import {readdirSync,readFileSync,lstatSync,existsSync,mkdirSync,writeFileSync,re
 import {join,resolve,dirname,basename,relative,isAbsolute} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
-import {parseFrontmatter,linkedPath,PRIVACY,PAGE_BYTES_MAX,PAGES_MAX,REF_FIELDS} from './knowledge-pages.mjs';
+import {parseFrontmatter,linkedPath,PRIVACY,PAGE_BYTES_MAX,PAGES_DEFAULT,REF_FIELDS} from './knowledge-pages.mjs';
 
 /** Top-level directories that never leave the library. */
 export const NEVER_DIRS=Object.freeze(['raw','meta','scripts','企业']);
@@ -65,7 +65,7 @@ export function decideLibrary(from){
    const privacy=fields.privacy;
    if(privacy!==undefined&&(typeof privacy!=='string'||!PRIVACY.includes(privacy))){withheld.unknown++;problems.push({path,problem:'privacy 不认识：'+String(privacy).slice(0,40)});continue;}
    if(!PROJECTED_PRIVACY.includes(privacy)){withheld.private++;continue;}
-   if(chosen.length>=PAGES_MAX){withheld.more++;continue;}
+   if(chosen.length>=PAGES_DEFAULT){withheld.more++;continue;}
    chosen.push({path,privacy,fields,body});
   }
  };

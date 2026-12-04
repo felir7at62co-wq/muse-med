@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,symlinkSync,rmSync,chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {parseFrontmatter,parseKnowledgeSources,loadKnowledgeSources,createKnowledgePages,mayRead,docId,docTarget,linkedPath,ownerCopies,COPY_CHARS,readersOf} from './knowledge-pages.mjs';
+import {parseFrontmatter,parseKnowledgeSources,loadKnowledgeSources,createKnowledgePages,mayRead,docId,docTarget,linkedPath,ownerCopies,COPY_CHARS,readersOf,PAGES_DEFAULT,PAGES_LIMIT} from './knowledge-pages.mjs';
 import {loadConfig} from './config.mjs';
 
 const owner={role:'owner',id:'u0'},admin={role:'admin',id:'u1'},lead={role:'lead',id:'u2'},member={role:'member',id:'u3'},other={role:'member',id:'u4'};
@@ -54,12 +54,14 @@ test('relative links resolve inside one source; external, absolute and escaping 
 
 test('the sources file is validated at load and a bad one stops the console',()=>{
  const good={version:1,sources:[{id:'company',title:'公司',path:'/srv/kb/company',default:'company'},{id:'owner',title:'主人',path:'/srv/kb/owner',default:null,skip:['草稿']}]};
- assert.deepEqual(parseKnowledgeSources(good).map(source=>[source.id,source.default,source.skip]),[['company','company',[]],['owner',null,['草稿']]]);
+ assert.deepEqual(parseKnowledgeSources(good).map(source=>[source.id,source.default,source.skip,source.pages]),[['company','company',[],PAGES_DEFAULT],['owner',null,['草稿'],PAGES_DEFAULT]]);
+ assert.equal(parseKnowledgeSources({version:1,sources:[{id:'cloud',title:'云上',path:'/srv/kb/cloud',default:'company',pages:PAGES_LIMIT}]})[0].pages,PAGES_LIMIT);
  const bad=[{},{version:2,sources:[]},{version:1,sources:[{id:'A',title:'x',path:'/a',default:null}]},
   {version:1,sources:[{id:'a',title:'x',path:'relative',default:null}]},{version:1,sources:[{id:'a',title:'x',path:'/a'}]},
   {version:1,sources:[{id:'a',title:'x',path:'/a',default:'everyone'}]},{version:1,sources:[{id:'a',title:'x',path:'/a',default:'private-local'}]},
   {version:1,sources:[{id:'a',title:'x',path:'/a',default:null},{id:'a',title:'y',path:'/b',default:null}]},
-  {version:1,sources:[{id:'a',title:'x',path:'/a',default:null,skip:['a/b']}]}];
+  {version:1,sources:[{id:'a',title:'x',path:'/a',default:null,skip:['a/b']}]},
+  ...[0,1.5,PAGES_LIMIT+1,'10',null].map(pages=>({version:1,sources:[{id:'a',title:'x',path:'/a',default:null,pages}]}))];
  for(const value of bad)assert.throws(()=>parseKnowledgeSources(value),/Invalid knowledge sources/,JSON.stringify(value));
  assert.deepEqual(loadKnowledgeSources(null),[]);
  const dir=mkdtempSync(join(tmpdir(),'muse-kb-config-'));
@@ -172,5 +174,15 @@ test('a page about named people without privacy or departments is read by leads 
   const page=store.page({scope:admin,org:people},'cloud','成绩单.md');
   assert.equal(page.privacy,'leads');assert.equal(page.peopleDefault,true);assert.equal(readersOf(page),'组长以上可读 · 限写到的人所在部门');
   assert.equal(readersOf(store.page({scope:admin,org:people},'cloud','写明部门.md')),'全员可读 · 限 二组');
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('a source reads at most the pages its entry sets, in file-name order',()=>{
+ const root=mkdtempSync(join(tmpdir(),'knowledge-pages-limit-'));
+ try{
+  for(const name of ['a','b','c'])write(root,'cloud/'+name+'.md','---\ntitle: '+name+'\n---\n');
+  const store=createKnowledgePages({sources:parseKnowledgeSources({version:1,sources:[{id:'cloud',title:'云上笔记',path:join(root,'cloud'),default:'company',pages:2}]})});
+  assert.deepEqual(store.pages({scope:owner,org}).map(page=>page.title),['a','b']);
+  assert.equal(store.status()[0].pages,2);
  }finally{rmSync(root,{recursive:true,force:true});}
 });
