@@ -360,7 +360,7 @@ test('HTTP route supports cookie and bearer sessions, rejects CSRF and missing c
 });
 
 test('HTTP route accepts the pinned registration identity that Muse desktop 1.3.7 sends on acquire', async t => {
-  // Muse 1.3.7 (main d04186b49d) sends the MuseVoiceSlotRequest fields below on every new voice acquire.
+  // Muse 1.3.7 sends the MuseVoiceSlotRequest fields below on every new voice acquire.
   // A gateway that answered 400 left the desktop holding every later dialogue shot of that role unsubmitted.
   const f = await fixture(t), http = await httpFixture(t, {voiceSlots: f.service}), cookie = await http.login('alice');
   const registration = 'sha256:' + createHash('sha256').update(JSON.stringify({name: '少主童年', url: 'https://media.test/reference.wav'})).digest('hex');
