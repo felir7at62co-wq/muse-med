@@ -61,7 +61,12 @@ export type ScanSource = ((project: string, path: string, bytes: string) => Prom
   ranges: { path: string; scan: RawScan }[]
 }>) & { readonly signal: AbortSignal }
 
-/** Check the Host's current task identity without giving the model a new setting to toggle. */
+/**
+ * Check whether the caller belongs to a current unattended production assignment.
+ * @param ctx - Host scope with an optional coordinator service.
+ * @param agent - Actual live caller whose assignment is being checked.
+ * @returns True when the coordinator verifies this caller's current unattended production scope.
+ */
 export function isTaskUnattended(ctx: Pick<Context, 'get'>, agent: ToolRunContext['agent']): boolean {
   const coordinator: unknown = (ctx.get as (name: string) => unknown)('sessionCoordinator')
   if (!agent || coordinator === null || typeof coordinator !== 'object') return false
@@ -94,7 +99,13 @@ async function readEvidence(ref: EvidenceRef): Promise<RawScan | undefined> {
   return undefined
 }
 
-/** Reuse completed ranges that the Host issued for these source bytes, and run missing ranges through normal tool policy. */
+/**
+ * Reuse completed ranges that the Host issued for these source bytes, and run missing ranges through normal tool policy.
+ * @param ctx - Host context providing the tool execution pipeline.
+ * @param parent - Current tool call, including its initiating session and cancellation signal.
+ * @param ledger - Optional Host ledger for reusing completed ranges in that session.
+ * @returns A source scanner that reports verified OCR ranges and whether coverage is complete.
+ */
 export function createSourceSubtitleScanner(ctx: Context, parent: ToolRunContext, ledger?: IssuedReceiptLedger): ScanSource {
   const pipeline = new ToolExecutionPipeline(ctx)
   const session = parent.agent?.session
@@ -168,7 +179,14 @@ async function projectMedia(root: string, file: string): Promise<string | undefi
   return undefined
 }
 
-/** Identify overlapping old dialogue before an unattended render can add a second layer. */
+/**
+ * Identify overlapping old dialogue before an unattended render can add a second layer.
+ * @param project - Project root containing the original and prepared media.
+ * @param clips - Selected clips with their original and prepared paths and episode offsets.
+ * @param cues - Dialogue cues on the episode timeline.
+ * @param scanSource - OCR scanner for the verified original media bytes.
+ * @returns Verified prepared-media hashes and warnings for incomplete evidence.
+ */
 export async function preflightSourceSubtitles(project: string, clips: readonly SourceClip[], cues: readonly SubtitleCue[],
   scanSource: ScanSource): Promise<{ hashes: ReadonlyMap<string, string>; warnings: string[] }> {
   const findings: string[] = []
