@@ -114,7 +114,7 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
     record('failed');
     if(error instanceof CredentialChanged)throw error;
     assertCurrent();
-    if(error instanceof ConnectorUpstreamError&&(error.status===429||error.status>=500)){pausedUntil=now()+backoffMs;throw new Stop('upstream-busy');}
+    if(error instanceof ConnectorUpstreamError&&(error.status===429||error.status>=500)){pausedUntil=now()+backoffMs;log(`剧变 answered ${error.status} to ${endpoint}; sync paused for ${Math.round(backoffMs/MINUTE)} min`);throw new Stop('upstream-busy');}
     if(optional)return null;
     throw error;
    }
@@ -257,15 +257,17 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
  }
 
  async function people(){
-  if(!secure())return {result:'plaintext-not-allowed'};
-  if(now()<pausedUntil)return {result:'paused'};
-  const results=[];
-  for(const holder of store.holders('jubian')){
+  if(!secure()){log('people round skipped: plain http to 剧变 is not allowed');return {result:'plaintext-not-allowed'};}
+  if(now()<pausedUntil){log('people round skipped: paused');return {result:'paused'};}
+  const results=[],holders=[...store.holders('jubian')];
+  for(const holder of holders){
    if(!usable(holder.account_id))continue;
    const outcome=await syncPerson(holder.account_id);
    results.push(outcome.result);
    if(outcome.result==='upstream-busy'||outcome.result==='paused')break;
   }
+  const tally=new Map();for(const result of results)tally.set(result,(tally.get(result)??0)+1);
+  log(`people: ${holders.length} connected, ${results.length} read${tally.size?' ('+[...tally].map(([result,n])=>n+' '+result).join(', ')+')':''}`);
   return {result:'ok',people:results.length,outcomes:results};
  }
 
@@ -311,8 +313,8 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
 
  async function manuscripts(){
   if(!root)return {result:'no-root'};
-  if(!secure())return {result:'plaintext-not-allowed'};
-  if(now()<pausedUntil)return {result:'paused'};
+  if(!secure()){log('manuscript round skipped: plain http to 剧变 is not allowed');return {result:'plaintext-not-allowed'};}
+  if(now()<pausedUntil){log('manuscript round skipped: paused');return {result:'paused'};}
   const started=now(),run=db.prepare("INSERT INTO jubian_runs(kind,at) VALUES('manuscripts',?)").run(started).lastInsertRowid;
   const counts={listed:0,imported:0,unchanged:0,skipped:0,waiting:0};let calls=0;
   const finish=result=>{db.prepare('UPDATE jubian_runs SET finished_at=?,result=?,calls=? WHERE id=?').run(now(),result,calls,run);return {result,...counts};};
@@ -359,7 +361,7 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
     }
    }
    for(const who of whos.values())calls+=who.calls;
-   log(`manuscripts: ${counts.listed} listed, ${counts.imported} imported, ${counts.unchanged} unchanged, ${counts.skipped} skipped, ${counts.waiting} waiting`);
+   log(`manuscripts: ${whos.size} people ready, ${counts.listed} listed, ${counts.imported} imported, ${counts.unchanged} unchanged, ${counts.skipped} skipped, ${counts.waiting} waiting`);
    return finish('ok');
   }catch(error){
    for(const who of whos.values())calls+=who.calls;
