@@ -53,8 +53,8 @@ it('reuses parsed metadata, refreshes only published works and preserves it afte
     await repository.initialize({ seedDemo: false });
     await repository.ingestBatch(batch([liveWork()]));
     const query = vi.spyOn(database, 'query');
-    const reads = () => query.mock.calls.filter(call => call[0] === 'SELECT payload FROM works').length;
-    const refreshes = () => query.mock.calls.filter(call => String(call[0]).startsWith('SELECT payload FROM works WHERE id = ANY')).length;
+    const reads = () => query.mock.calls.filter(call => call[0] === 'SELECT w.payload, f.first_seen_at FROM works w LEFT JOIN work_first_seen f ON f.work_id=w.id').length;
+    const refreshes = () => query.mock.calls.filter(call => String(call[0]).startsWith('SELECT w.payload, f.first_seen_at FROM works w LEFT JOIN work_first_seen f ON f.work_id=w.id WHERE w.id = ANY')).length;
     try {
       await repository.listWorks(); await repository.listWorks(); await repository.facets();
       expect(reads()).toBe(1);
@@ -147,9 +147,10 @@ describe('persistent library and observation history', () => {
     expect(detail?.observations.map(item => item.rank)).toEqual([10, 6, 5]);
   });
 
-  it('filters by platform, origin, category and title with stable pagination', async () => {
-    await repository.ingestBatch(batch([liveWork({ sourceId: '2', title: '古风第二部', category: '古风' })]));
-    const filtered = await repository.listWorks({ platform: 'hongguo', origin: 'live', q: '古风', category: '古风', page: 1, limit: 1 });
+  it('filters by platform, origin, 大类 and title with stable pagination', async () => {
+    await repository.ingestBatch(batch([liveWork({ sourceId: '2', title: '古风第二部', category: '古风', tags: ['古风', '真人剧'] })]));
+    await repository.ingestBatch(batch([liveWork({ sourceId: '3', title: '古风第三部', category: '古风', tags: ['古风', '漫剧'] })]));
+    const filtered = await repository.listWorks({ platform: 'hongguo', origin: 'live', q: '古风', category: 'real', page: 1, limit: 1 });
     expect(filtered.total).toBe(1);
     expect(filtered.items[0]?.sourceId).toBe('2');
     expect((await repository.listWorks({ page: 2, limit: 1 })).items).toHaveLength(1);

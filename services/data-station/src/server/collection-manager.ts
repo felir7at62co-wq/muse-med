@@ -72,7 +72,7 @@ export class CollectionManager {
   async request(platform: Platform, scheduled = false): Promise<boolean> {
     if (this.closing) throw new Error('数据站正在停止，请稍后重试');
     const collect = this.collectors[platform];
-    if (!collect) throw new Error('该平台尚未配置真实采集器');
+    if (!collect) throw new Error('这个平台还没配置采集');
     if (this.active.has(platform)) return false;
     let release: () => void = () => {};
     const done = new Promise<void>(resolve => { release = resolve; });

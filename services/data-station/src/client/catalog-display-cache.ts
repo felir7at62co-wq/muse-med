@@ -1,16 +1,25 @@
 import { z } from 'zod';
 import type { BoardDayList, BoardPeriodView, CatalogResponse, Platform, SessionInfo, TopicFacets } from '../shared/types';
-import { DATA_PLATFORMS } from '../shared/types';
 import { platformSchema, workSchema } from '../shared/work-schema';
+import { MAX_LISTED_DAYS } from '../shared/board-period';
+import { RANK_CATEGORIES, type RankCategory, type RankOptions } from '../shared/rank';
+import { DATE_PRESETS } from './rank-dates';
 
 const prefix = 'muse-data:catalog-display:v1:';
 const maxBytes = 2_000_000;
 const maxAgeMs = 24 * 3_600_000;
 
-const boardSchema = z.object({ boards: z.array(z.string().max(200)).max(300), defaultBoard: z.string().max(200).nullable() }).strict();
+const categorySchema = z.enum(RANK_CATEGORIES);
+const optionsSchema = z.object({
+  categories: z.array(z.object({ id: categorySchema, label: z.string().max(40), hint: z.string().max(40).nullable() }).strict()).max(RANK_CATEGORIES.length),
+  platforms: z.array(z.object({ id: platformSchema, label: z.string().max(40), categories: z.boolean(), defaultList: z.string().max(200),
+    lists: z.array(z.object({ id: z.string().max(200), label: z.string().max(200), kind: z.enum(['collected', 'douyin-collected', 'board', 'douyin-gain']),
+      category: categorySchema.nullable() }).strict()).max(300) }).strict()).max(10),
+  defaults: z.object({ platform: platformSchema, list: z.string().max(200) }).strict(), maxRangeDays: z.number().int().min(1).max(MAX_LISTED_DAYS),
+}).strict();
 const topicSchema = z.object({ id: z.string().max(120), label: z.string().max(120), group: z.string().max(120), source: z.enum(['platform', 'text']), evidence: z.string().max(1000) });
 const catalogSchema = z.object({
-  items: z.array(workSchema.safeExtend({ topics: z.array(topicSchema).max(200).optional() })).max(100),
+  items: z.array(workSchema.safeExtend({ topics: z.array(topicSchema).max(200).optional(), firstCollectedAt: z.string().datetime({ offset: true }).optional() })).max(100),
   total: z.number().int().nonnegative(), page: z.number().int().positive(), limit: z.number().int().positive().max(100),
   categories: z.array(z.string().max(200)).max(500), boards: z.array(z.string().max(200)).max(300),
   batch: z.object({ observedAt: z.string().datetime({ offset: true }), previousObservedAt: z.string().datetime({ offset: true }).nullable() }).strict().nullable().optional(),
@@ -18,31 +27,36 @@ const catalogSchema = z.object({
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const boardDaySchema = z.object({ date: dateSchema, observedAt: z.string().datetime({ offset: true }) }).strict();
 const periodSchema = z.object({
-  platform: platformSchema, board: z.string().max(200), origin: z.enum(['live', 'demo']), period: z.enum(['day', 'week', 'month']),
-  date: dateSchema, start: dateSchema, end: dateSchema, daysInPeriod: z.number().int().min(1).max(31),
-  days: z.array(boardDaySchema).max(31), previous: boardDaySchema.nullable(),
-  items: z.array(z.object({ position: z.number().int().positive().nullable(), daysOnBoard: z.number().int().min(1).max(31),
+  platform: platformSchema, board: z.string().max(200), origin: z.enum(['live', 'demo']), period: z.enum(['day', 'week', 'month', 'range']),
+  date: dateSchema, start: dateSchema, end: dateSchema, daysInPeriod: z.number().int().min(1).max(MAX_LISTED_DAYS),
+  days: z.array(boardDaySchema).max(MAX_LISTED_DAYS), previous: boardDaySchema.nullable(),
+  // Copies stored before views named their 大类 hold every row.
+  category: categorySchema.nullable().default(null),
+  items: z.array(z.object({ position: z.number().int().positive().nullable(), daysOnBoard: z.number().int().min(1).max(MAX_LISTED_DAYS),
     averageRank: z.number().positive().nullable(), bestRank: z.number().int().positive().nullable(), lastDate: dateSchema,
     work: workSchema.safeExtend({ topics: z.array(topicSchema).max(200).optional() }) }).strict()).max(1000),
 }).strict();
 const facetsSchema = z.object({ groups: z.array(z.object({ id: z.string().max(120), label: z.string().max(120),
   items: z.array(z.object({ id: z.string().max(120), label: z.string().max(120), count: z.number().int().nonnegative() })).max(500),
 })).max(30) }).strict();
-const selectionSchema = z.object({ board: z.string().max(200), page: z.number().int().min(1).max(100_000),
-  sort: z.enum(['rank', 'rising', 'recent', 'plays', 'published']), tag: z.string().max(120), period: z.enum(['day', 'week', 'month']).optional(),
-  format: z.enum(['真人剧', '漫剧', 'AI剧']).optional() }).strict();
+const dateChoiceSchema = z.object({ preset: z.enum(DATE_PRESETS), from: dateSchema.optional(), to: dateSchema.optional() }).strict();
+/** One platform's last list, page, sort, topic and date choice. */
+const selectionSchema = z.object({ list: z.string().max(200), page: z.number().int().min(1).max(100_000),
+  sort: z.enum(['heat', 'recent']), tag: z.string().max(120), date: dateChoiceSchema }).strict();
 const saved = <T extends z.ZodType>(value: T) => z.object({ key: z.string().max(2000), savedAt: z.number().finite(), value }).strict();
 const envelopeSchema = z.object({ version: z.literal(1), origin: z.string().max(2000), userId: z.string().max(500), role: z.enum(['admin', 'member']),
-  platform: platformSchema, selections: z.partialRecord(platformSchema, selectionSchema),
-  directories: z.array(saved(boardSchema)).max(4), catalogs: z.array(saved(catalogSchema)).max(12), facets: z.array(saved(facetsSchema)).max(12),
+  platform: platformSchema, category: categorySchema.nullable().default(null), selections: z.partialRecord(platformSchema, selectionSchema),
+  options: saved(optionsSchema).nullable().default(null), catalogs: z.array(saved(catalogSchema)).max(12), facets: z.array(saved(facetsSchema)).max(12),
   periods: z.array(saved(periodSchema)).max(12).default([]),
 }).strict();
 type Envelope = z.infer<typeof envelopeSchema>;
-type Selection = z.infer<typeof selectionSchema>;
-export type BoardDirectory = z.infer<typeof boardSchema>;
+/** A platform's remembered filter choices. */
+export type Selection = z.infer<typeof selectionSchema>;
 export interface DisplaySnapshot<T> { value: T; savedAt: number; }
 /** A board period held for display; `version` is the data version it was read at, or -1 for a copy restored from storage. */
 export interface PeriodSnapshot extends DisplaySnapshot<BoardPeriodView> { version: number; }
+/** A 全部收录 page held for display, versioned like `PeriodSnapshot`. */
+export interface CatalogSnapshot extends DisplaySnapshot<CatalogResponse> { version: number; }
 type CacheStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 /** Opens optional browser storage; blocked storage never prevents fresh network reads. */
@@ -59,6 +73,7 @@ export class CatalogDisplayCache {
   private data: Envelope;
   /** This tab's board periods and day lists by request query, so returning to a board needs no request. */
   private readonly periods = new Map<string, PeriodSnapshot>();
+  private readonly catalogs = new Map<string, CatalogSnapshot>();
   private readonly days = new Map<string, { value: BoardDayList; version: number }>();
   private readonly pending = new Map<string, Promise<unknown>>();
 
@@ -66,7 +81,7 @@ export class CatalogDisplayCache {
     private readonly actor: Pick<SessionInfo, 'id' | 'role'>, private readonly now: () => number = Date.now) {
     this.scope = JSON.stringify([origin, actor.id, actor.role]);
     this.key = prefix + encodeURIComponent(this.scope);
-    this.data = { version: 1, origin, userId: actor.id, role: actor.role, platform: 'hongguo', selections: {}, directories: [], catalogs: [], facets: [], periods: [] };
+    this.data = { version: 1, origin, userId: actor.id, role: actor.role, platform: 'hongguo', category: null, selections: {}, options: null, catalogs: [], facets: [], periods: [] };
     try {
       const raw = storage?.getItem(this.key);
       if (!raw) return;
@@ -102,12 +117,23 @@ export class CatalogDisplayCache {
     return entry && age >= 0 && age < maxAgeMs ? { value: entry.value, savedAt: entry.savedAt } : null;
   }
 
-  get platform(): Platform { return DATA_PLATFORMS.some(platform => platform === this.data.platform) ? this.data.platform : 'hongguo'; }
+  /** The platform chosen last; the page falls back to the options' default when it is no longer listed. */
+  get platform(): Platform { return this.data.platform; }
+  /** The 大类 chosen last, shared by every platform that has 大类. */
+  get category(): RankCategory | null { return this.invalid ? null : this.data.category; }
   selection(platform: Platform): Selection | undefined { return this.invalid ? undefined : this.data.selections[platform]; }
-  directory(platform: Platform): DisplaySnapshot<BoardDirectory> | null { return this.fresh(this.data.directories, platform); }
-  catalog(query: string): DisplaySnapshot<CatalogResponse> | null {
+  /** The filter bar's options as last read, for up to 24 hours. */
+  options(): DisplaySnapshot<RankOptions> | null { return this.data.options ? this.fresh([this.data.options], this.data.options.key) : null; }
+  /**
+   * Returns a 全部收录 page by its request query from this tab's memory, else a stored copy marked for revalidation.
+   * @param query `/api/works` request query.
+   */
+  catalog(query: string): CatalogSnapshot | null {
+    if (this.invalid) return null;
+    const held = this.catalogs.get(query);
+    if (held) return held;
     const snapshot = this.fresh(this.data.catalogs, query);
-    return snapshot && this.matchesQuery(query, snapshot.value) ? snapshot : null;
+    return snapshot && this.matchesQuery(query, snapshot.value) ? { ...snapshot, version: -1 } : null;
   }
   facet(query: string): DisplaySnapshot<TopicFacets> | null { return this.fresh(this.data.facets, query); }
 
@@ -119,21 +145,32 @@ export class CatalogDisplayCache {
     this.persist();
   }
 
-  saveDirectory(platform: Platform, value: BoardDirectory): void {
+  /** Remembers the chosen 大类. */
+  rememberCategory(category: RankCategory | null): void {
     if (this.invalid) return;
-    const parsed = boardSchema.safeParse(value);
-    if (!parsed.success) return;
-    this.data.directories = this.data.directories.filter(entry => entry.key !== platform);
-    this.data.directories.push({ key: platform, savedAt: this.now(), value: parsed.data });
+    this.data.category = category;
     this.persist();
   }
 
-  /** Stores only source display fields; script metadata, file bytes and personal records are excluded. */
-  saveCatalog(query: string, value: CatalogResponse): number {
+  saveOptions(value: RankOptions): void {
+    if (this.invalid) return;
+    const parsed = optionsSchema.safeParse(value);
+    if (!parsed.success) return;
+    this.data.options = { key: 'rank-options', savedAt: this.now(), value: parsed.data };
+    this.persist();
+  }
+
+  /**
+   * Holds a 全部收录 page for this tab and stores only its source display fields; script metadata, file bytes and personal records stay in memory.
+   * @param version Data version the page was read at.
+   * @returns The save time.
+   */
+  saveCatalog(query: string, value: CatalogResponse, version: number): number {
     const savedAt = this.now();
-    if (this.invalid || query.length > 2000) return savedAt;
+    if (this.invalid || query.length > 2000 || !this.matchesQuery(query, value)) return savedAt;
+    this.catalogs.set(query, { value, savedAt, version });
     const parsed = catalogSchema.safeParse(value);
-    if (!parsed.success || !this.matchesQuery(query, parsed.data)) return savedAt;
+    if (!parsed.success) return savedAt;
     this.data.catalogs = this.data.catalogs.filter(entry => entry.key !== query).slice(-11);
     this.data.catalogs.push({ key: query, savedAt, value: parsed.data });
     this.persist();
@@ -151,7 +188,7 @@ export class CatalogDisplayCache {
 
   /**
    * Returns a board period by its request query from this tab's memory, else a stored copy marked for revalidation.
-   * @param query Board period request query (platform, board, origin, period and optional date).
+   * @param query Board request query (platform, board, origin, and optional range and 大类).
    */
   period(query: string): PeriodSnapshot | null {
     if (this.invalid) return null;
@@ -191,12 +228,14 @@ export class CatalogDisplayCache {
   }
 
   /** Invalidates this instance as well as disk data so late requests cannot repopulate a signed-out account. */
-  clear(): void { this.invalid = true; this.periods.clear(); this.days.clear(); this.pending.clear(); this.remove(); }
+  clear(): void { this.invalid = true; this.periods.clear(); this.catalogs.clear(); this.days.clear(); this.pending.clear(); this.remove(); }
 
   private matchesPeriod(query: string, value: BoardPeriodView): boolean {
     const params = new URLSearchParams(query);
+    const from = params.get('from'), to = params.get('to');
+    const period = from === null || from === to ? 'day' : 'range';
     return value.platform === params.get('platform') && value.board === params.get('board') && value.origin === (params.get('origin') ?? 'live')
-      && value.period === (params.get('period') ?? 'day') && (!params.has('date') || value.date === params.get('date'))
+      && value.period === period && (from === null || value.start === from && value.end === to) && value.category === (params.get('category') ?? null)
       && value.items.every(item => item.work.platform === value.platform && item.work.origin === value.origin && item.work.board === value.board);
   }
 

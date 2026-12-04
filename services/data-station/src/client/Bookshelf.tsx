@@ -63,7 +63,7 @@ export function Bookshelf({ version, onChanged, openDetail, notify }: { version:
     {loading ? <Loading /> : failed ? <Empty title="书架暂时无法读取" description={error} action={<button className="button button-soft" onClick={onChanged}>重试</button>} /> : <>
       {(error || originalError) && <div className="facet-error" role="alert">{error ? `剧本书架暂时无法读取：${error}` : `原小说书架暂时无法读取：${originalError}`}<button onClick={onChanged}>重试</button></div>}
       {scriptList}{originalList}
-      {!scripts.length && !originals.length && !error && !originalError && <Empty title="书架里还没有作品" description="在作品列表下载真实剧本或原小说后，会自动显示在这里。" />}
+      {!scripts.length && !originals.length && !error && !originalError && <Empty title="书架里还没有作品" description="在作品列表下载剧本或原小说后，会自动显示在这里。" />}
     </>}
   </section>;
 }

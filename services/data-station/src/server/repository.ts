@@ -8,8 +8,12 @@ import { PLATFORMS } from '../shared/types.ts';
 import { platformSchema, workSchema } from '../shared/work-schema.ts';
 import { buildTopicFacets, classifyTopics } from './taxonomy.ts';
 import { availableBoards, compareBoardBatches, listBoardBatches, projectBoardBatch, projectBoardWorks } from './board-catalog.ts';
-import { listBoardDays, projectBoardPeriod } from './board-periods.ts';
+import { listBoardDays, projectBoardPeriod, type BoardSelection } from './board-periods.ts';
 import { projectBoardThemes } from './board-themes.ts';
+import type { RankCategory } from '../shared/rank.ts';
+import { beijingDate } from '../shared/board-period.ts';
+import { workHeat } from '../shared/themes.ts';
+import { dramaCategory } from './rank-settings.ts';
 
 const platforms: readonly Platform[] = PLATFORMS;
 /** Upper bound on held board periods and on held day lists. */
@@ -17,7 +21,16 @@ const CACHED_BOARD_VIEWS = 300;
 const batchSchema = z.object({ platform: platformSchema, works: z.array(workSchema).min(1).max(20_000), coverage: z.string().min(1).max(2_000), observedAt: z.string().datetime({ offset: true }) });
 
 interface WorkRow { payload: Work; }
+interface CollectedWorkRow { payload: Work; first_seen_at: Date | string | null; }
 interface SelectionRow { payload: Selection; }
+/** Current records with their first collection time; callers append a WHERE or ORDER BY clause. */
+const COLLECTED_WORKS = 'SELECT w.payload, f.first_seen_at FROM works w LEFT JOIN work_first_seen f ON f.work_id=w.id';
+
+/** A current record with derived topics and its first collection time. */
+function collectedWork(row: CollectedWorkRow): Work {
+  return { ...row.payload, topics: classifyTopics(row.payload),
+    firstCollectedAt: row.first_seen_at === null ? row.payload.observedAt : new Date(row.first_seen_at).toISOString() };
+}
 
 function queryWorks(works: Work[], query: CatalogQuery): CatalogResponse {
   const q = query.q?.toLocaleLowerCase().trim();
@@ -27,9 +40,12 @@ function queryWorks(works: Work[], query: CatalogQuery): CatalogResponse {
   const boards = [...new Set(scoped.map(work => work.board).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   const inBoard = scoped.filter(work => !query.board || work.board === query.board);
   const categories = [...new Set(inBoard.map(work => work.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
-  const filtered = inBoard.filter(work => (!query.category || work.category === query.category)
+  const collectedOn = (work: Work) => beijingDate(work.firstCollectedAt ?? work.observedAt);
+  const filtered = inBoard.filter(work => (!query.category || dramaCategory(work) === query.category)
+    && (!query.from || collectedOn(work) >= query.from) && (!query.to || collectedOn(work) <= query.to)
     && (!query.tag || (query.tag === 'unclassified' ? !work.topics?.length : work.topics?.some(topic => topic.id === query.tag))));
   filtered.sort((a, b) => {
+    if (query.sort === 'heat') return (workHeat(b) ?? -Infinity) - (workHeat(a) ?? -Infinity) || a.id.localeCompare(b.id);
     if (query.sort === 'plays' && query.platform === 'douyin') {
       const plays = (work: Work) => work.metrics.find(metric => metric.key === 'video_plays')?.value ?? -Infinity;
       return plays(b) - plays(a) || a.id.localeCompare(b.id);
@@ -81,6 +97,8 @@ export class DataRepository {
       CREATE TABLE IF NOT EXISTS selections (work_id text PRIMARY KEY REFERENCES works(id), payload jsonb NOT NULL);
       CREATE TABLE IF NOT EXISTS collector_status (platform text PRIMARY KEY, payload jsonb NOT NULL);
       CREATE TABLE IF NOT EXISTS data_settings (key text PRIMARY KEY, value jsonb NOT NULL);
+      -- When each work was first collected; observations hold the same history, but reading their minimum per list would scan it all.
+      CREATE TABLE IF NOT EXISTS work_first_seen (work_id text PRIMARY KEY REFERENCES works(id), first_seen_at timestamptz NOT NULL);
     `);
     const version = await this.database.query<{ value: string }>("SELECT value FROM data_meta WHERE key='schema_version'");
     if (version.rows[0] && !['1', '2'].includes(version.rows[0].value)) throw new Error('Unsupported data database schema version');
@@ -88,11 +106,18 @@ export class DataRepository {
     for (const platform of platforms) {
       const status: CollectorStatus = {
         platform, state: platform === 'hongguo' ? 'idle' : 'not_configured', lastSuccessAt: null, lastAttemptAt: null,
-        message: platform === 'hongguo' ? '尚未采集，可手动获取红果公开榜单' : '数据源尚未接入，当前仅展示示例作品',
-        coverage: platform === 'hongguo' ? '红果公开榜单；实际覆盖以采集结果为准' : '无真实采集覆盖', count: 0,
+        message: platform === 'hongguo' ? '尚未采集，可手动获取红果公开榜单' : '还没接上这个平台的采集',
+        coverage: platform === 'hongguo' ? '红果公开榜单；实际覆盖以采集结果为准' : '还没采集到数据', count: 0,
       };
       await this.database.query('INSERT INTO collector_status(platform,payload) VALUES($1,$2::jsonb) ON CONFLICT DO NOTHING', [platform, JSON.stringify(status)]);
     }
+    // Rows created by earlier releases keep their first defaults until a collection replaces them; reword only those untouched defaults.
+    await this.database.query(`UPDATE collector_status SET payload = payload || jsonb_build_object('coverage', '还没采集到数据') WHERE payload->>'coverage' = '无真实采集覆盖'`);
+    await this.database.query(`UPDATE collector_status SET payload = payload || jsonb_build_object('message', '还没接上这个平台的采集') WHERE payload->>'message' = '数据源尚未接入，当前仅展示示例作品'`);
+    // Works stored before this table, or by a release without it, take their earliest observation; each lookup reads one work's index range.
+    await this.database.query(`INSERT INTO work_first_seen(work_id,first_seen_at)
+      SELECT w.id, coalesce((SELECT min(o.observed_at) FROM observations o WHERE o.work_id=w.id), (w.payload->>'observedAt')::timestamptz)
+      FROM works w WHERE NOT EXISTS (SELECT 1 FROM work_first_seen f WHERE f.work_id=w.id)`);
     const seeded = await this.database.query("SELECT key FROM data_meta WHERE key='demo_seeded'");
     if (options.seedDemo !== false && seeded.rows.length === 0) {
       const today = new Date();
@@ -133,8 +158,8 @@ export class DataRepository {
   private async worksById(): Promise<ReadonlyMap<string, Work>> {
     if (!this.worksSnapshot) {
       this.staleWorks.clear();
-      const loading = this.database.query<WorkRow>('SELECT payload FROM works')
-        .then(result => new Map(result.rows.map(row => [row.payload.id, { ...row.payload, topics: classifyTopics(row.payload) }])));
+      const loading = this.database.query<CollectedWorkRow>(COLLECTED_WORKS)
+        .then(result => new Map(result.rows.map(row => [row.payload.id, collectedWork(row)])));
       this.worksSnapshot = loading;
       void loading.catch(() => { if (this.worksSnapshot === loading) this.worksSnapshot = null; });
     }
@@ -146,8 +171,8 @@ export class DataRepository {
       // Refreshes run in order; a failure drops the snapshot so the next read reloads everything instead of serving stale rows.
       this.refreshing = this.refreshing.then(async () => {
         try {
-          const result = await this.database.query<WorkRow>('SELECT payload FROM works WHERE id = ANY($1::text[])', [ids]);
-          for (const row of result.rows) works.set(row.payload.id, { ...row.payload, topics: classifyTopics(row.payload) });
+          const result = await this.database.query<CollectedWorkRow>(`${COLLECTED_WORKS} WHERE w.id = ANY($1::text[])`, [ids]);
+          for (const row of result.rows) works.set(row.payload.id, collectedWork(row));
         } catch {
           if (this.worksSnapshot === snapshot) this.worksSnapshot = null;
         }
@@ -183,7 +208,7 @@ export class DataRepository {
   }
 
   private async writeWorks(transaction: Pick<PGlite, 'query'>, works: Work[]): Promise<void> {
-    for (const input of works) {
+    for (const { firstCollectedAt: _derived, ...input } of works) {
       let work: Work = { ...input, topics: classifyTopics(input) };
       const observation: Observation = { observedAt: work.observedAt, board: work.board, rank: work.rank, metrics: input.metrics, origin: work.origin, sourceUpdatedAt: work.sourceUpdatedAt };
       // A catalog listing carries no metrics; the current record keeps metrics measured earlier, with their measurement time.
@@ -202,6 +227,8 @@ export class DataRepository {
       await transaction.query(`INSERT INTO observations(work_id,board,origin,observed_at,payload)
         VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT DO NOTHING RETURNING work_id`,
         [work.id, work.board, work.origin, work.observedAt, JSON.stringify(observation)]);
+      await transaction.query(`INSERT INTO work_first_seen(work_id,first_seen_at) VALUES($1,$2)
+        ON CONFLICT(work_id) DO UPDATE SET first_seen_at=least(work_first_seen.first_seen_at, EXCLUDED.first_seen_at)`, [work.id, work.observedAt]);
     }
     for (const id of new Set(works.map(work => work.id))) {
       const current = await transaction.query<WorkRow>('SELECT payload FROM works WHERE id=$1', [id]);
@@ -264,7 +291,7 @@ export class DataRepository {
   async listWorks(query: CatalogQuery = {}): Promise<CatalogResponse> {
     if (query.at !== undefined && (!query.board || !query.origin)) throw new Error('A batch time requires a board and one data origin');
     const all = await this.allWorks();
-    const scope = queryWorks(all, { ...query, board: undefined, category: undefined, tag: undefined, page: 1, limit: Number.MAX_SAFE_INTEGER }).items;
+    const scope = queryWorks(all, { ...query, board: undefined, category: undefined, tag: undefined, from: undefined, to: undefined, page: 1, limit: Number.MAX_SAFE_INTEGER }).items;
     let works = scope;
     let batch: BoardBatch | null | undefined;
     if (query.board && query.origin) {
@@ -302,6 +329,16 @@ export class DataRepository {
     return found;
   }
 
+  /**
+   * Current records by id, with derived topics and first collection time.
+   * @param ids Work ids; unknown ids are left out.
+   * @returns Shared current records; callers must not modify them.
+   */
+  async worksByIds(ids: readonly string[]): Promise<ReadonlyMap<string, Work>> {
+    const works = await this.worksById();
+    return new Map(ids.flatMap(id => { const work = works.get(id); return work ? [[id, work] as const] : []; }));
+  }
+
   /** Lists collection times of one platform's board within one origin, newest first. */
   async boardBatches(scope: { platform: Platform; board: string; origin: DataOrigin }): Promise<BoardBatchList> {
     return listBoardBatches(this.database, scope);
@@ -321,17 +358,23 @@ export class DataRepository {
   }
 
   /**
-   * Computes one platform's day, week or month board from the last collection of each collected day.
+   * Computes one platform's day, week, month or date-range board from the last collection of each collected day,
+   * optionally limited to one 大类 of Hongguo dramas.
    * Results are shared until the board gains an observation or a listed work changes; callers must not modify them.
+   * @param query Scope; `from` and `to` (both or neither) replace `period` and `date`, and the default is the latest day.
    * @returns The view, or null when the board has never been collected for that platform and origin.
    */
-  async boardPeriod(query: { platform: Platform; board: string; origin: DataOrigin; period: BoardPeriod; date?: string }): Promise<BoardPeriodView | null> {
-    const key = JSON.stringify([query.platform, query.board, query.origin, query.period, query.date ?? null]);
+  async boardPeriod(query: { platform: Platform; board: string; origin: DataOrigin; period?: BoardPeriod; date?: string; from?: string; to?: string; category?: RankCategory }): Promise<BoardPeriodView | null> {
+    const selection: BoardSelection = query.from !== undefined && query.to !== undefined ? { from: query.from, to: query.to }
+      : { period: query.period ?? 'day', ...(query.date !== undefined ? { date: query.date } : {}) };
+    const category = query.category;
+    const filter = category ? { category, keep: (work: Work) => dramaCategory(work) === category } : undefined;
+    const key = JSON.stringify([query.platform, query.board, query.origin, selection, category ?? null]);
     const held = this.periodCache.get(key);
     if (held) return held.value;
     const entry: { board: string; ids: ReadonlySet<string> | null; value: Promise<BoardPeriodView | null> } = { board: query.board, ids: null, value: Promise.resolve(null) };
     entry.value = this.worksById().then(works => projectBoardPeriod(this.database, id => works.get(id),
-      { platform: query.platform, board: query.board, origin: query.origin }, query.period, query.date));
+      { platform: query.platform, board: query.board, origin: query.origin }, selection, filter));
     DataRepository.bound(this.periodCache);
     this.periodCache.set(key, entry);
     entry.value.then(view => { entry.ids = new Set(view?.items.map(item => item.work.id) ?? []); },
@@ -383,10 +426,10 @@ export class DataRepository {
 
   /** Returns the current work and its matching-board, matching-origin history. An explicit empty board selects catalog observations. */
   async getWork(id: string, board?: string): Promise<WorkDetail | null> {
-    const result = await this.database.query<WorkRow>('SELECT payload FROM works WHERE id=$1', [id]);
-    const stored = result.rows[0]?.payload;
+    const result = await this.database.query<CollectedWorkRow>(`${COLLECTED_WORKS} WHERE w.id=$1`, [id]);
+    const stored = result.rows[0];
     if (!stored) return null;
-    let work = { ...stored, topics: classifyTopics(stored) };
+    let work = collectedWork(stored);
     if (board !== undefined) {
       const projected = (await projectBoardWorks(this.database, [work], board, work.origin, true))[0];
       if (!projected) return null;

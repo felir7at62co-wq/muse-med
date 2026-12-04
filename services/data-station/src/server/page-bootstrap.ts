@@ -1,17 +1,16 @@
-/** First-screen data embedded in the served page, so a signed-in visit shows its default board without further requests. */
+/** First-screen data embedded in the served page, so a signed-in visit shows the filter bar and its default list without further requests. */
 import type { BoardDirectory, BoardPeriodView, DataOrigin, PageBootstrap, Platform, SessionInfo } from '../shared/types.ts';
 import { PAGE_BOOTSTRAP_ELEMENT } from '../shared/types.ts';
+import { COLLECTED_PAGE_SIZE, type RankOptions } from '../shared/rank.ts';
 import type { DataRepository } from './repository.ts';
 import type { ScriptLibrary } from './script-library.ts';
+import { rankOptions, type RankSettings } from './rank-settings.ts';
 
 /** Board opened first per platform when it has been collected; otherwise the first board name. */
 const PREFERRED_BOARDS: Record<Platform, string> = {
   hongguo: '综合热播榜', lvpaopao: '绿泡泡 · 口碑榜', douyin: '公开短剧作品监测（视频粒度，非榜单）',
   qimao: '男生榜 · 大热榜 · 日榜', fanqie: '男频 · 阅读榜 · 都市脑洞',
 };
-
-/** Platform whose board the page embeds; the client opens it unless the visitor last chose another. */
-export const BOOTSTRAP_PLATFORM: Platform = 'hongguo';
 
 /**
  * Lists a platform's collected board names and the board opened first.
@@ -37,19 +36,39 @@ export async function withScripts(view: BoardPeriodView, scripts: ScriptLibrary 
 }
 
 /**
- * Builds the first-screen data for a confirmed account: the latest live day of the bootstrap platform's default board.
+ * Builds the 数据榜 filter options from the settings and each listed catalog platform's collected boards.
+ * @param repository Data store.
+ * @param settings Validated 数据榜 settings.
+ */
+export async function readRankOptions(repository: DataRepository, settings: RankSettings): Promise<RankOptions> {
+  const listed = settings.platforms.map(platform => platform.id).filter(platform => platform !== 'douyin');
+  const boards = Object.fromEntries(await Promise.all(listed.map(async platform => [platform, (await boardDirectory(repository, platform, 'live')).boards] as const)));
+  return rankOptions(settings, boards);
+}
+
+/**
+ * Builds the first-screen data for a confirmed account: the filter options and the default list, read as the page's
+ * first request would read it (a 全部收录's first page by heat, or a board's latest live day with its collected days).
  * @param repository Data store.
  * @param scripts Script library, when configured.
  * @param session Confirmed account and server mode.
- * @returns The embedded data; board fields are null when the platform has no collected board.
+ * @param settings Validated 数据榜 settings.
+ * @returns The embedded data; list fields are null when the default list has nothing collected or is a Douyin list.
  */
-export async function buildPageBootstrap(repository: DataRepository, scripts: ScriptLibrary | undefined, session: SessionInfo): Promise<PageBootstrap> {
-  const platform = BOOTSTRAP_PLATFORM;
-  const directory = await boardDirectory(repository, platform, 'live');
-  if (!directory.defaultBoard) return { session, platform, directory: null, period: null, days: null };
-  const scope = { platform, board: directory.defaultBoard, origin: 'live' as const };
-  const [view, days] = await Promise.all([repository.boardPeriod({ ...scope, period: 'day' }), repository.boardDays(scope)]);
-  return { session, platform, directory, period: view ? await withScripts(view, scripts) : null, days: view ? days : null };
+export async function buildPageBootstrap(repository: DataRepository, scripts: ScriptLibrary | undefined, session: SessionInfo, settings: RankSettings): Promise<PageBootstrap> {
+  const rank = await readRankOptions(repository, settings);
+  const platform = rank.defaults.platform;
+  const list = rank.platforms.find(item => item.id === platform)?.lists.find(item => item.id === rank.defaults.list);
+  const empty = { session, rank, platform, catalog: null, period: null, days: null };
+  if (list?.kind === 'collected') {
+    const result = await repository.listWorks({ platform, origin: 'live', sort: 'heat', page: 1, limit: COLLECTED_PAGE_SIZE });
+    const metadata = await scripts?.metadataForWorks(result.items.map(work => work.id));
+    return { ...empty, catalog: { ...result, items: result.items.map(work => ({ ...work, script: metadata?.[work.id] ?? null })) } };
+  }
+  if (list?.kind !== 'board') return empty;
+  const scope = { platform, board: list.id, origin: 'live' as const };
+  const [view, days] = await Promise.all([repository.boardPeriod(scope), repository.boardDays(scope)]);
+  return view ? { ...empty, period: await withScripts(view, scripts), days } : empty;
 }
 
 /**

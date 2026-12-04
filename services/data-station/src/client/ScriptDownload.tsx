@@ -46,5 +46,5 @@ export function ScriptDownload({ script, notify, onChanged, label = '下载剧�
     } catch (error) { notify(error instanceof Error ? error.message : '下载失败', true); }
     finally { setBusy(false); }
   };
-  return <button className={`button script-download ${script ? 'button-soft' : 'script-unavailable'}`} data-testid="script-download" disabled={pending || !script || busy} onClick={() => void download()} title={pending ? '连接后核对当前剧本文件状态' : script?.fileName || '尚未关联真实剧本文件'}>{busy ? <LoaderCircle className="spin" size={14} /> : script ? <Download size={14} /> : null}{pending ? '剧本待核对' : busy ? '下载中…' : script ? label : '暂无剧本'}</button>;
+  return <button className={`button script-download ${script ? 'button-soft' : 'script-unavailable'}`} data-testid="script-download" disabled={pending || !script || busy} onClick={() => void download()} title={pending ? '连接后核对当前剧本文件状态' : script?.fileName || '还没有剧本文件'}>{busy ? <LoaderCircle className="spin" size={14} /> : script ? <Download size={14} /> : null}{pending ? '剧本待核对' : busy ? '下载中…' : script ? label : '暂无剧本'}</button>;
 }

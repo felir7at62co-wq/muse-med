@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Pause, Play } from 'lucide-react';
-import type { DouyinSearchState } from '../shared/douyin-search';
+import type { DouyinSearchAdminView } from '../shared/douyin-search';
 import { request } from './api';
 import { dateText } from './components';
 
@@ -14,9 +14,11 @@ function share(used: number, limit: number): string {
 /**
  * Administrator panel for the Douyin limits, each for one account: searches per hour and per day, topic reads per day,
  * usage per account and a stop switch. The accounts themselves are managed in {@link DouyinAccountPanel}.
+ * Without a Douyin search service there is nothing to limit, and the panel says so.
  */
 export function DouyinSearchPanel({ notify }: { notify: Notify }) {
-  const [state, setState] = useState<DouyinSearchState | null>(null);
+  const [view, setView] = useState<DouyinSearchAdminView | null>(null);
+  const state = view?.configured ? view : null;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [perHour, setPerHour] = useState('');
@@ -24,8 +26,8 @@ export function DouyinSearchPanel({ notify }: { notify: Notify }) {
   const [topicPerDay, setTopicPerDay] = useState('');
   useEffect(() => {
     let closed = false;
-    const load = () => request<DouyinSearchState>('/api/admin/douyin-search')
-      .then(value => { if (!closed) { setState(value); setError(''); } })
+    const load = () => request<DouyinSearchAdminView>('/api/admin/douyin-search')
+      .then(value => { if (!closed) { setView(value); setError(''); } })
       .catch((reason: Error) => { if (!closed) setError(reason.message); });
     void load();
     const timer = setInterval(() => { void load(); }, 60_000);
@@ -35,7 +37,7 @@ export function DouyinSearchPanel({ notify }: { notify: Notify }) {
     [state?.perHour, state?.perDay, state?.topicPerDay]);
   const change = async (body: Record<string, unknown>, done: string) => {
     setBusy(true);
-    try { setState(await request<DouyinSearchState>('/api/admin/douyin-search', { method: 'PUT', body: JSON.stringify(body) })); notify(done); }
+    try { setView(await request<DouyinSearchAdminView>('/api/admin/douyin-search', { method: 'PUT', body: JSON.stringify(body) })); notify(done); }
     catch (reason) { notify(reason instanceof Error ? reason.message : '保存失败', true); }
     finally { setBusy(false); }
   };
@@ -45,11 +47,13 @@ export function DouyinSearchPanel({ notify }: { notify: Notify }) {
     if (!Number.isInteger(topic) || topic < 1 || topic > 10_000) { notify('话题读取每天 1–10000 次', true); return; }
     void change({ perHour: hour, perDay: day, topicPerDay: topic }, '上限已保存');
   };
-  const label = !state ? '正在读取' : state.stopped ? '已手动暂停' : '正常';
+  const label = !view ? '正在读取' : !state ? '未接入' : state.stopped ? '已手动暂停' : '正常';
   const tone = !state ? '' : state.stopped ? 'state-failed' : 'state-success';
   return <section className="panel discovery-panel" data-testid="douyin-search-panel">
     <div className="panel-heading"><div><h2>抖音搜索限额</h2><p>上限按每个抖音号算，多登记一个号就多一份：成员的抖音搜索、Muse 里的搜索和储备看板找话题都算搜索；读话题播放量另算一份每天的上限。命中缓存的搜索不占额度，视频下载不算。</p></div></div>
     {error && <p className="settings-error" role="alert">{error}</p>}
+    {view && !view.configured && <div className="lvpaopao-body"><div className="discovery-title"><strong>搜索状态</strong><span className="state-pill" data-testid="douyin-search-state"><span />{label}</span></div>
+      <p className="muted small" data-testid="douyin-search-off">数据站还没接上抖音搜索服务，所以这里没有限额可设。运维按部署说明接好后，这里会显示每个号的用量。</p></div>}
     {state && <div className="lvpaopao-body">
       <div className="discovery-title"><strong>搜索状态</strong><span className={`state-pill ${tone}`} data-testid="douyin-search-state"><span />{label}</span></div>
       <div className="search-usage">

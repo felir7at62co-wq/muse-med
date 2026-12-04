@@ -15,11 +15,12 @@
 | `GET /api/session` | 当前用户、角色及 `local-preview` / `server` 模式 |
 | `GET /api/boards?platform=...` | 平台内榜单目录 `boards` 及默认榜单 `defaultBoard`；不受关键词或题材过滤影响 |
 | `GET /api/boards/days?platform=...&board=...` | 该平台该榜单有采集的北京时间日期 `days`（新到旧），每项含 `date` 与当天最后一次采集时间 `observedAt`，最多 400 天；还有更早日期时 `truncated` 为 `true` |
-| `GET /api/boards/period?platform=...&board=...&period=day\|week\|month&date=YYYY-MM-DD` | 该榜单的日榜、周榜或月榜完整名单，一次返回全部成员 |
+| `GET /api/rank/options` | 数据榜筛选条的全部选项：大类、平台顺序、各平台的榜单、默认选择和起止日期最多几天，见下文「数据榜筛选项」 |
+| `GET /api/boards/period?platform=...&board=...&period=day\|week\|month&date=YYYY-MM-DD` | 该榜单的日榜、周榜或月榜完整名单，一次返回全部成员；也可用 `from`、`to` 指定起止日期，用 `category` 只看一个大类 |
 | `GET /api/boards/themes?platform=...&board=...&windowDays=30` | 每个题材在榜的作品与它们的热度合计，按采集日列出；省略 `board` 用该平台默认榜单 |
 | `GET /api/boards/batches?platform=...&board=...` | 该平台该榜单的采集批次时间 `batches`（新到旧），最多 2000 个；还有更早批次时 `truncated` 为 `true` |
 | `GET /api/boards/compare?platform=...&board=...&from=...&to=...` | 同一平台、榜单、来源中较早批次 `from` 与较晚批次 `to` 的成员和名次对比 |
-| `GET /api/works` | 分页作品；支持 `platform`、`board`、`at`、`tag`、`q`、`sort`、`page`、`limit`，默认真实来源 |
+| `GET /api/works` | 分页作品；支持 `platform`、`board`、`at`、`tag`、`q`、`sort`、`page`、`limit`，以及全部收录用的 `category`、`from`、`to`，默认真实来源 |
 | `GET /api/facets` | 当前平台、榜单、批次、关键词范围中的题材分组和作品数 |
 | `GET /api/works/:workId?board=...` | 作品、指定榜单的真实观测历史和已绑定剧本 |
 | `GET /api/covers/:workId` | 对应作品封面；不接受任意 URL |
@@ -27,7 +28,9 @@
 
 `platform` 为 `hongguo`、`douyin`、`qimao` 或 `fanqie`。作品 ID 是平台与原始字符串 ID 组成的稳定标识，例如 `hongguo:7702763145030290457`；路径参数必须 URL 编码。指标使用原始名称与数值，缺失为 `null`。细分类包含 `source` 和原始 `evidence`，不把关键词线索当作确认结论。
 
-`sort` 的 `rank`、`rising`、`recent` 用于名次、相邻批次变化和最近采集。抖音另支持 `plays`（本库 `video_plays` 降序，未知排后）与 `published`（原始发布时间降序）；这两个值必须同时指定 `platform=douyin`，不能跨平台或改写 `rank`。播放口径只指精选页单条视频，没有 DTK 主站指标或整剧累计的隐式合并。
+`sort` 的 `rank`、`rising`、`recent` 用于名次、相邻批次变化和最近采集；`heat` 按平台热度从高到低（口径同下文「题材」，未知排最后），必须同时指定 `platform`。抖音另支持 `plays`（本库 `video_plays` 降序，未知排后）与 `published`（原始发布时间降序）；这两个值必须同时指定 `platform=douyin`，不能跨平台或改写 `rank`。播放口径只指精选页单条视频，没有 DTK 主站指标或整剧累计的隐式合并。
+
+每个作品带 `firstCollectedAt`：数据站第一次收录它的时间（ISO），换算成北京日期就是收录日期。`from`、`to` 按收录日期筛选，两头都算，可以只给一头，`from` 晚于 `to` 返回 400。`category` 是大类 `manju`（漫剧）、`ai`（AI 剧）或 `real`（真人剧），只用于红果，必须同时指定 `platform=hongguo`。大类先看红果自己的剧种标签（`漫剧`、`AI剧`、`真人剧`），再看作品所在的剧种热播榜，再看发现它的官方分类页；都对不上的作品不属于任何大类。
 
 若官方榜单包含作品而对应官方详情明确不可用，作品可以返回 `title: null`，必须同时带 `metadataStatus: "unavailable"` 与非空 `metadataNote`。其来源 ID、官方名次和观察指标保留；`verified` 或缺少状态的空标题均拒绝入库。展示层的“作品资料暂不可用”不是书名，不存回 `title`，也不用于题材推导。CSV 的空书名不替换为占位文案，另提供资料状态、说明列。
 
@@ -35,9 +38,11 @@
 
 网页的关键词搜索不带 `board`，覆盖当前平台全部已采作品及仍保留的掉榜记录；筛选和导出使用同一范围，清空关键词后恢复原具体榜。搜索结果打开详情时也不带 `board`，读取作品最后已知观测和相应历史；显式指定榜单的详情可读取作品在该榜的最后一次真实观察，即使已经掉榜。历史记录不占据当前榜单名次，不能据此计算连续涨跌。
 
-### 日榜、周榜与月榜
+### 日榜、周榜、月榜与起止日期
 
 日期均为北京时间（Asia/Shanghai，固定 UTC+8）的日历日。`period` 默认 `day`；省略 `date` 时取该榜最近有采集的一天，响应的 `date` 给出实际日期。该平台该榜单该来源从未采集时返回 404；日期格式不对或不存在时返回 400。
+
+`from`、`to` 指定起止日期，两头都算，必须一起给，最多 `maxRangeDays` 天（默认 92），不能和 `period`、`date` 同用，否则返回 400。两天相同时就是那一天的日榜；不同时 `period` 为 `range`，按下面周榜、月榜的规则合算，`start`、`end` 是起止日期，`date` 是 `to`。`category` 只看一个大类（红果和抖音才有，其他平台返回 400），响应的 `category` 给出所选大类，没选时为 `null`：日榜照旧显示官方名次，筛掉的名次留空号；周榜、月榜、起止日期按留下的作品重新排名。
 
 - **日榜**：取该日最后一次采集的完整名单、官方名次和指标。排名变化只对比前一个日历日的最后一次采集；前一天没有采集时 `previous` 为 `null`，所有变化为 `null`，不跨过空缺日去对比更早的日期。
 - **周榜、月榜**：本站按日榜计算，不是平台官方榜单。周期是包含 `date` 的周一至周日或自然月，只使用其中有采集的日期（`days`），`daysInPeriod` 是周期总天数，页面据此显示“覆盖 N/7 天”。排序依次为上榜天数（多者在前）、已知名次的平均值（小者在前）、最高名次（小者在前）；三项都相同的作品共用同一个 `position`，下一名按人数顺延。`work` 的名次、指标和采集时间取作品在本期最后上榜日（`lastDate`）的数据，`rankChange` 恒为 `null`。
@@ -45,6 +50,14 @@
 当天或整个周期没有采集时返回 200，`days` 与 `items` 为空，不补造数据。每项 `items` 含 `position`（日榜为官方名次，来源未给时为 `null`；周、月榜为本站排名）、`daysOnBoard`、`averageRank`、`bestRank`（无已知名次时为 `null`）、`lastDate` 与 `work`（含剧本信息）。只统计同一平台、榜单、来源的观察，示例数据和其他平台的同名榜单不计入。查询沿榜单、来源、时间索引逐日定位，开销随所查天数增长，不随全部历史增长。
 
 网页一次读取所选周期的完整名单，在浏览器内完成分页、本榜搜索与题材筛选；同一账号的标签页按平台、榜单、周期、日期保留已读结果，切回时不再请求，首个榜单显示后在后台预读该平台其他榜单的同一日期。
+
+### 数据榜筛选项
+
+管理台 /data、数据站网页和桌面 Muse 的「数据」栏都按 `GET /api/rank/options` 画同一条筛选条，字段见 `src/shared/rank.ts` 的 `RankOptions`。
+
+- **大类**：`categories` 列出漫剧（3D 漫剧）、AI 剧（AI 真人短剧）、真人剧。平台的 `categories` 为假时大类置灰。
+- **榜单**：每个平台的 `lists` 按顺序给出 `id`、`label`、`kind` 和 `category`。`all` 是全部收录，读 `/api/works`（抖音读 `/api/douyin-collection`）；`douyin-gain` 是抖音日增榜，读 `/api/douyin-topic/board`；其他 `id` 是榜名，读 `/api/boards/period`。`category` 不为空的榜只收这一个大类（红果三个剧种热播榜）；选了大类时只留 `category` 为空或等于所选的榜。
+- **设置**：大类名称、平台顺序、各平台列出的榜、榜单显示名、默认选择和 `maxRangeDays` 都在 `src/server/rank-settings.ts` 的默认设置里，`MUSE_DATA_RANK_FILE` 指向的 JSON 文件可以整项替换（只接受绝对路径的普通文件，不跟随符号链接，最多 256 KiB）。启动时校验，不对就不启动。默认：红果列出全部收录、漫剧热播、AI 热播、真人热播、综合新剧、综合收藏，综合热播和综合必看照常采集但不列出；抖音只有全部收录和抖音日增榜，旧的作者精选页视频不进数据榜；绿泡泡、番茄、七猫列出全部收录和采集到的各个榜（设置里的 `*`）。设置里写了但还没采集到的榜不列出。
 
 ### 题材（题材大盘）
 
@@ -111,6 +124,21 @@
 作品搜索、账号搜索和合集的成功页按（搜索类型、规范化后的搜索词或合集编号、原样的翻页位置）在数据库表 `douyin_search_cache` 里保留 `MUSE_DATA_DOUYIN_SEARCH_CACHE_HOURS`（默认 24）小时：搜索词按全角半角、大小写和连续空白规范化后比较，翻页位置是不透明值，按原样比较。命中缓存的请求不发往 DTK、不占整站搜索额度，但仍计入成员每分钟次数。账号因验证暂停或管理员停止搜索期间，缓存里的页也不返回：数据站先判断暂停和停止、再看缓存，按已暂停回答，不显示旧结果；额度用完但没停止时，缓存照常回答。失败的搜索和数据站解析不了的页不缓存。
 
 搜索词无效返回 400；每个成员每分钟超过 20 次或同时进行的搜索超过 4 个返回 429；超出整站每小时或每天额度返回 429，`code: "SEARCH_BUDGET"`；管理员暂停搜索返回 503，`code: "SEARCH_STOPPED"`；账号因抖音要求验证而暂停返回 503，`code: "SEARCH_PAUSED"` 并带 `resumeAt`（几点恢复），这一次不会换账号重试；账号记录损坏、需要管理员修复返回 503，`code: "SEARCH_IDENTITY_INVALID"`；DTK 连不上返回 503；排队超过一分钟返回 504；其他上游失败返回 502。错误正文为固定中文提示 `error`，不转发上游内容。
+
+## 抖音日增榜与抖音全部收录
+
+只用数据站已经在读的两个来源：每天的话题播放量（`douyin_topic_daily`，见 [hit-transcription.md](hit-transcription.md)）和成员搜索真去抖音读到的页。这些接口不发抖音请求，旧的作者采集也不会重开。数据站没有配置 DTK 时返回 503。返回字段见 `src/shared/rank.ts`。
+
+| 方法与路径 | 内容 |
+|---|---|
+| `GET /api/douyin-topic/board?from=&to=&category=` | 抖音日增榜（`DouyinGainBoard`）。`from`、`to` 规则同榜单的起止日期，都不给时取有读数的最近一天；从没读过话题时返回 404。 |
+| `GET /api/douyin-collection?from=&to=&category=&q=&sort=&page=&limit=` | 抖音全部收录的一页（`DouyinCollectionPage`）。`from`、`to` 按收录日期筛，可以只给一头；`q` 搜剧名、话题名和合集名；`sort` 为 `heat`（最新话题播放量，默认）、`recent`（收录早晚，新的在前）或 `gain`（最新一天的涨幅）；`limit` 为 1–100。 |
+| `GET /api/douyin-collection/:id/days?days=` | 一部剧最近 `days` 天（1–365，默认 30）每天的记录，从早到晚：话题读数 `views`、`gain`，搜索看到的 `posts`、`likes`、`episodes`；那天哪个来源都没有就不出这一行。全部收录里没有这部剧时返回 404。 |
+
+- **日增**：某天的涨幅是当天读数减前一天读数，两天都要有读数、而且是同一个话题；缺一天就没有涨幅，也不补。日增榜按所选日子的涨幅合计从大到小排，一样的同名次；所选日子里一天涨幅都算不出的剧不上榜。只看一天时，`previous` 是前一天（那天有读数时），`rankChange` 是前一天的名次减今天的名次。`rising` 表示最近 `MUSE_DATA_DOUYIN_TOPIC_RISING_DAYS` 天每天都在涨。
+- **收录**：有话题读数的红果剧都收进来；成员搜索每读到一页新的（缓存里读出的页不算），帖子对得上红果剧的记在那部剧下，带合集但对不上红果剧的记在合集下（`douyin-mix:<合集编号>`）。合集后来对上了红果剧，就并到那部剧下，收录时间取早的那次。数据站启动时把搜索缓存里还在的页按它们当初读到的时间补记一遍。
+- **留存**：话题读数每天一行；搜索看到的也每天一行（`douyin_seen_days`），同一天再看到就合进那一行，最多记 500 条帖子。之前的日子不改。
+- **收录日期**：`firstCollectedAt` 是两个来源里最早的一次，`lastSeenDate` 是最近一次读到的北京日期。大类取对上的红果剧的大类；对不上红果剧的合集没有大类，选了大类时不显示。
 
 ### Muse 桌面端
 

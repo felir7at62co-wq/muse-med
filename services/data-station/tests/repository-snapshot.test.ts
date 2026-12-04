@@ -27,9 +27,9 @@ describe('in-memory work snapshot', () => {
       const listed = await repository.listWorks({ platform: 'qimao', origin: 'live' });
       expect(listed.total).toBe(3);
       expect(listed.items.map(work => work.title).sort()).toEqual(['作品 2', '改名 1', '新发现 3']);
-      const reads = query.mock.calls.map(([sql]) => String(sql)).filter(sql => sql.includes('SELECT payload FROM works'));
-      expect(reads).toEqual(['SELECT payload FROM works WHERE id = ANY($1::text[])']);
-      expect(query.mock.calls.find(([sql]) => String(sql).includes('WHERE id = ANY'))![1]).toEqual([['qimao:3', 'qimao:1']]);
+      const reads = query.mock.calls.map(([sql]) => String(sql)).filter(sql => sql.includes('FROM works w LEFT JOIN work_first_seen'));
+      expect(reads).toEqual(['SELECT w.payload, f.first_seen_at FROM works w LEFT JOIN work_first_seen f ON f.work_id=w.id WHERE w.id = ANY($1::text[])']);
+      expect(query.mock.calls.find(([sql]) => String(sql).includes('WHERE w.id = ANY'))![1]).toEqual([['qimao:3', 'qimao:1']]);
     } finally { await database.close(); }
   });
 

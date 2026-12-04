@@ -94,3 +94,6 @@ export interface DouyinSearchState extends DouyinSearchSettings {
   /** The same counts per account that read anything in the last day. */
   accounts: DouyinAccountUsage[];
 }
+
+/** `GET /api/admin/douyin-search`: the limits and usage, or `configured: false` while the station has no Douyin search service. */
+export type DouyinSearchAdminView = (DouyinSearchState & { configured: true }) | { configured: false };

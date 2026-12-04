@@ -8,12 +8,16 @@ import { DataRepository } from '../src/server/repository.ts';
 import { createApp } from '../src/server/app.ts';
 import { CatalogDisplayCache } from '../src/client/catalog-display-cache.ts';
 import { parsePageBootstrap, seedDisplayCache } from '../src/client/page-bootstrap.ts';
-import { boardDaysQuery, periodQuery } from '../src/client/board-queries.ts';
+import { boardDaysQuery, collectedQuery, periodQuery } from '../src/client/board-queries.ts';
+import { resolveRankSettings } from '../src/server/rank-settings.ts';
 import { PAGE_BOOTSTRAP_ELEMENT, type PageBootstrap, type Platform, type Work } from '../src/shared/types.ts';
 
 const host = 'http://127.0.0.1:4317';
 const hot = '综合热播榜';
 const bj = (local: string) => new Date(`${local.replace(' ', 'T')}:00.000+08:00`).toISOString();
+/** Settings whose default list is the 综合热播 board, so the page embeds a board instead of 全部收录. */
+const boardFirst = resolveRankSettings({ defaults: { platform: 'hongguo', list: hot },
+  platforms: [{ id: 'hongguo', label: '红果', lists: ['all', hot, '综合新剧榜'], defaultList: hot }] });
 
 function work(platform: Platform, sourceId: string, board: string, rank: number | null, observedAt: string, title = `首屏作品${sourceId.slice(-2)}`): Work {
   return {
@@ -52,10 +56,11 @@ describe('first-screen page data', () => {
   }, 30_000);
   afterAll(async () => { await database.close(); await rm(directory, { recursive: true, force: true }); });
 
-  it('serves the page without board data while the default platform has none', async () => {
-    const { app } = createApp({ repository, staticRoot });
+  it('serves the filter options without board data while the default board has none', async () => {
+    const { app } = createApp({ repository, staticRoot, rank: boardFirst });
     const data = embedded(await (await app.request(`${host}/`)).text());
-    expect(data).toMatchObject({ session: { id: 'local-preview', role: 'admin', mode: 'local-preview' }, platform: 'hongguo', directory: null, period: null, days: null });
+    expect(data).toMatchObject({ session: { id: 'local-preview', role: 'admin', mode: 'local-preview' }, platform: 'hongguo', catalog: null, period: null, days: null });
+    expect(data!.rank.platforms[0]!.lists.map(list => list.id)).toEqual(['all']);
   });
 
   it('embeds the latest day of the default board with its day list, script fields and escaped text', async () => {
@@ -66,16 +71,32 @@ describe('first-screen page data', () => {
       works: [work('hongguo', '9300000000000000002', hot, 1, bj('2026-11-13 21:00'), title), work('hongguo', '9300000000000000001', hot, 2, bj('2026-11-13 21:00'))] });
     await repository.ingestBatch({ platform: 'hongguo', observedAt: bj('2026-11-13 21:05'), coverage: '首屏测试',
       works: [work('hongguo', '9300000000000000003', '综合新剧榜', 1, bj('2026-11-13 21:05'))] });
-    const { app } = createApp({ repository, staticRoot });
+    const { app } = createApp({ repository, staticRoot, rank: boardFirst });
     const html = await (await app.request(`${host}/`)).text();
     expect(html).not.toContain('</script><script>alert(1)');
     const data = embedded(html)!;
-    expect(data.directory).toEqual({ boards: expect.arrayContaining([hot, '综合新剧榜']), defaultBoard: hot });
+    expect(data.rank).toEqual(await (await app.request(`${host}/api/rank/options`)).json());
+    expect(data.rank.platforms[0]!.lists.map(list => list.id)).toEqual(['all', hot, '综合新剧榜']);
+    expect(data.catalog).toBeNull();
     expect(data.period).toMatchObject({ platform: 'hongguo', board: hot, period: 'day', date: '2026-11-13', previous: { date: '2026-11-12' } });
     expect(data.period!.items.map(item => [item.work.title, item.position, item.work.rankChange, item.work.script])).toEqual([[title, 1, 1, null], ['首屏作品01', 2, -1, null]]);
     expect(data.days!.days.map(day => day.date)).toEqual(['2026-11-13', '2026-11-12']);
     const period = await (await app.request(`${host}/api/boards/period?${new URLSearchParams({ platform: 'hongguo', board: hot })}`)).json();
     expect(period).toEqual(data.period);
+  });
+
+  it('embeds the first 全部收录 page by heat, as the page asks for it, under the default settings', async () => {
+    const { app } = createApp({ repository, staticRoot });
+    const data = embedded(await (await app.request(`${host}/`)).text())!;
+    expect([data.rank.defaults, data.period, data.days]).toEqual([{ platform: 'hongguo', list: 'all' }, null, null]);
+    const query = collectedQuery({ platform: 'hongguo', sort: 'heat', page: 1, category: null, range: null, q: '', tag: '' });
+    expect(data.catalog).toEqual(await (await app.request(`${host}/api/works?${query}`)).json());
+    // Heat is the current record's 热度; equal heat falls back to the id.
+    expect(data.catalog!.items.map(item => item.sourceId)).toEqual(['9300000000000000001', '9300000000000000002', '9300000000000000003']);
+    const cache = new CatalogDisplayCache(new MemoryStorage(), 'http://127.0.0.1:4318', data.session);
+    seedDisplayCache(cache, parsePageBootstrap(JSON.stringify(data))!, 0);
+    expect(cache.catalog(query)?.version).toBe(0);
+    expect(cache.options()?.value).toEqual(data.rank);
   });
 
   it('compresses pages and data, keeps hashed assets cached and leaves file downloads uncompressed', async () => {
@@ -98,20 +119,21 @@ describe('first-screen page data', () => {
   });
 
   it('seeds a display cache so the embedded board needs no request, and ignores malformed data', async () => {
-    const { app } = createApp({ repository, staticRoot });
+    const { app } = createApp({ repository, staticRoot, rank: boardFirst });
     const text = /<script type="application\/json" id="muse-data-bootstrap">(.*?)<\/script>/s.exec(await (await app.request(`${host}/`)).text())![1]!;
     const data = parsePageBootstrap(text)!;
     const cache = new CatalogDisplayCache(new MemoryStorage(), 'http://127.0.0.1:4318', data.session);
     seedDisplayCache(cache, data, 0);
-    expect(cache.directory('hongguo')?.value.defaultBoard).toBe(hot);
-    expect(cache.period(periodQuery('hongguo', hot, 'day', ''))).toMatchObject({ version: 0, value: { date: '2026-11-13' } });
-    expect(cache.period(periodQuery('hongguo', hot, 'day', '2026-11-13'))?.version).toBe(0);
+    expect(cache.options()?.value.defaults).toEqual({ platform: 'hongguo', list: hot });
+    expect(cache.period(periodQuery('hongguo', hot, null, null))).toMatchObject({ version: 0, value: { date: '2026-11-13' } });
+    expect(cache.period(periodQuery('hongguo', hot, { from: '2026-11-13', to: '2026-11-13' }, null))?.version).toBe(0);
     expect(cache.boardDays(boardDaysQuery('hongguo', hot))?.version).toBe(0);
     expect(parsePageBootstrap('{')).toBeNull();
     expect(parsePageBootstrap(JSON.stringify({ ...data, session: { ...data.session, role: 'owner' } }))).toBeNull();
+    expect(parsePageBootstrap(JSON.stringify({ ...data, rank: undefined }))).toBeNull();
     const empty = new CatalogDisplayCache(new MemoryStorage(), 'http://127.0.0.1:4318', data.session);
     seedDisplayCache(empty, { ...data, days: null }, 0);
-    expect(empty.period(periodQuery('hongguo', hot, 'day', ''))).toBeNull();
+    expect(empty.period(periodQuery('hongguo', hot, null, null))).toBeNull();
   });
 });
 

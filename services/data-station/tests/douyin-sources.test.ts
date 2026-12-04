@@ -23,7 +23,7 @@ describe('persistent public Douyin source management', () => {
   let tick = 0;
   beforeAll(async () => { database = new PGlite(); repository = new DataRepository(database); await repository.initialize({ seedDemo: false }); });
   beforeEach(async () => {
-    await database.exec("DELETE FROM data_settings WHERE key='douyin_public_sources_v1'; DELETE FROM observations; DELETE FROM works;");
+    await database.exec("DELETE FROM data_settings WHERE key='douyin_public_sources_v1'; DELETE FROM observations; DELETE FROM work_first_seen; DELETE FROM works;");
     verify.mockReset().mockResolvedValue(validation);
     store = new DouyinSourceStore(database, verify, () => new Date(Date.parse(date) + tick++));
   });

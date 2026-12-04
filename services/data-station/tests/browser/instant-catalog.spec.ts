@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { BoardPeriodView, PageBootstrap, Platform, SessionInfo, Work } from '../../src/shared/types';
+import type { RankOptions } from '../../src/shared/rank';
 import { servePage } from './page-fixture';
 
 const at = '2026-11-13T06:00:00.000Z';
@@ -20,12 +21,16 @@ async function fixture(page: Page, admin = false, options: { embed?: SessionInfo
   });
   const periodView = (platform: Platform, board: string, period: string, actor: SessionInfo, revision: number): BoardPeriodView => ({
     platform, board, origin: 'live', period: period as BoardPeriodView['period'], date: '2026-11-13',
-    start: '2026-11-13', end: '2026-11-13', daysInPeriod: 1, days: [{ date: '2026-11-13', observedAt: at }], previous: null,
+    start: '2026-11-13', end: '2026-11-13', daysInPeriod: 1, days: [{ date: '2026-11-13', observedAt: at }], previous: null, category: null,
     items: [{ position: 1, daysOnBoard: 1, averageRank: 1, bestRank: 1, lastDate: '2026-11-13', work: makeWork(platform, board, actor, revision) }] });
+  // Each platform opens on its first board, so these tests exercise held and restored board views.
+  const rank = (): RankOptions => ({ categories: [{ id: 'manju', label: '漫剧', hint: null }, { id: 'ai', label: 'AI 剧', hint: null }, { id: 'real', label: '真人剧', hint: null }],
+    platforms: (['hongguo', 'qimao'] as const).map(platform => ({ id: platform, label: platform === 'hongguo' ? '红果' : '七猫', categories: platform === 'hongguo', defaultList: boards(platform)[0]!,
+      lists: [{ id: 'all', label: '全部收录', kind: 'collected' as const, category: null }, ...boards(platform).map(id => ({ id, label: id, kind: 'board' as const, category: null }))] })),
+    defaults: { platform: 'hongguo', list: boards('hongguo')[0]! }, maxRangeDays: 92 });
   // `embed` stands for the account the server confirmed when it rendered the page.
-  const embedded = (actor: SessionInfo): PageBootstrap => ({ session: actor, platform: 'hongguo',
-    directory: { boards: boards('hongguo'), defaultBoard: boards('hongguo')[0]! }, period: periodView('hongguo', boards('hongguo')[0]!, 'day', actor, state.revision),
-    days: { days: [{ date: '2026-11-13', observedAt: at }], truncated: false } });
+  const embedded = (actor: SessionInfo): PageBootstrap => ({ session: actor, rank: rank(), platform: 'hongguo', catalog: null,
+    period: periodView('hongguo', boards('hongguo')[0]!, 'day', actor, state.revision), days: { days: [{ date: '2026-11-13', observedAt: at }], truncated: false } });
   await servePage(page, options.embed ? { embed: () => embedded(options.embed!) } : {});
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
@@ -44,19 +49,19 @@ async function fixture(page: Page, admin = false, options: { embed?: SessionInfo
         lastAttemptAt: at, message: `进度读取${state.collectorReads}`, coverage: '独立测试范围' }]);
     }
     if (/\/run$/.test(url.pathname)) { state.collectionStarts++; return json({ started: true }); }
-    if (['/api/boards', '/api/works', '/api/facets', '/api/boards/period', '/api/boards/days'].includes(url.pathname)) {
-      if (url.pathname === '/api/boards') state.directoryReads++;
+    if (['/api/rank/options', '/api/works', '/api/facets', '/api/boards/period', '/api/boards/days'].includes(url.pathname)) {
+      if (url.pathname === '/api/rank/options') state.directoryReads++;
       // Background reads of the other board are not counted, so a count measures reloads of the shown board.
       if (url.pathname === '/api/works' || url.pathname === '/api/boards/period' && url.searchParams.get('board') === boards(url.searchParams.get('platform')!)[0]) state.worksReads++;
       if (state.holdData) await new Promise<void>(resolve => dataWaiters.push(resolve));
       if (state.failure) return route.fulfill({ status: state.failure, contentType: 'application/json', body: '{"error":"隔离测试请求失败"}' });
+      if (url.pathname === '/api/rank/options') return json(rank());
       const platform = url.searchParams.get('platform') as Platform;
       const directory = boards(platform);
-      if (url.pathname === '/api/boards') return json({ boards: directory, defaultBoard: directory[0] });
       if (url.pathname === '/api/facets') return json({ groups: [{ id: 'setting', label: '设定', items: [{ id: 'system', label: '系统', count: 1 }] }] });
       const board = url.searchParams.get('board') || directory[0]!;
       if (url.pathname === '/api/boards/days') return json({ days: [{ date: '2026-11-13', observedAt: at }], truncated: false });
-      if (url.pathname === '/api/boards/period') return json(periodView(platform, board, url.searchParams.get('period') ?? 'day', actor, revision));
+      if (url.pathname === '/api/boards/period') return json(periodView(platform, board, 'day', actor, revision));
       return json({ items: [makeWork(platform, board, actor, revision)], total: 1, page: Number(url.searchParams.get('page') || 1), limit: 10,
         boards: directory, categories: ['都市'] });
     }
@@ -105,7 +110,7 @@ test('first visit waits for data while a repeat visit restores the selected boar
   await expect(page.getByTestId('work-row')).toHaveCount(0);
   control.releaseData();
   await expect(page.getByTestId('work-row')).toContainText('alice-hongguo综合榜-版本1');
-  await page.getByRole('button', { name: '七猫小说', exact: true }).click();
+  await page.getByRole('group', { name: '平台筛选' }).getByRole('button', { name: '七猫', exact: true }).click();
   await page.getByRole('group', { name: '榜单筛选' }).getByRole('button', { name: 'qimao新作榜', exact: true }).click();
   await expect(page.getByTestId('work-row')).toContainText('alice-qimao新作榜-版本1');
   await expect(page.getByTestId('topic-filters').getByRole('button', { name: /系统/ })).toBeVisible();

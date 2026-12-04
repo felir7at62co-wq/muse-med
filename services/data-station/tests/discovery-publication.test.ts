@@ -42,7 +42,7 @@ describe('atomic discovery publication and catalog observations', () => {
       const original = work('1');
       await repository.ingestBatch(page([original]));
       const query = vi.spyOn(database, 'query');
-      const snapshotReads = () => query.mock.calls.filter(call => call[0] === 'SELECT payload FROM works').length;
+      const snapshotReads = () => query.mock.calls.filter(call => call[0] === 'SELECT w.payload, f.first_seen_at FROM works w LEFT JOIN work_first_seen f ON f.work_id=w.id').length;
       const before = await repository.listWorks({ origin: 'live' });
       expect(snapshotReads()).toBe(1);
       const incoming = page([work('1', { observedAt: SECOND, title: '未提交的更改' }), work('2', { observedAt: SECOND })]);

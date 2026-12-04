@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { servePage } from './page-fixture';
+import { rankOptions, servePage } from './page-fixture';
 import type { DouyinAccount, DouyinPage, DouyinPost } from '../../src/shared/douyin-search';
 
 const mix = { id: '7529749968874113060', name: 'AI短剧系列', episode: 238, episodes: 372 };
@@ -16,7 +16,7 @@ async function fixture(page: Page, options: { enabled?: boolean } = {}) {
     const url = new URL(route.request().url());
     const json = (value: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
     if (url.pathname === '/api/session') return json({ id: 'member-a', name: 'member-a', role: 'member', mode: 'local-preview' });
-    if (url.pathname === '/api/boards') return json({ boards: [], defaultBoard: null });
+    if (url.pathname === '/api/rank/options') return json(rankOptions({}));
     if (url.pathname === '/api/facets') return json({ groups: [] });
     if (url.pathname === '/api/works') return json({ items: [], total: 0, page: 1, limit: 10, categories: [], boards: [] });
     if (url.pathname === '/api/douyin/status') return json({ enabled: options.enabled ?? true });

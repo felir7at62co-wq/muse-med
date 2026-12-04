@@ -154,7 +154,8 @@ curl -s -H "$H" -F lease=… -F 'checks={"passed":true}' -F 'file=@剧本.docx' 
 | 方法与路径 | 对应网页接口 |
 | --- | --- |
 | `GET /api/muse-client/data/boards?platform=` | 平台的榜单目录 |
-| `GET /api/muse-client/data/boards/period?platform=&board=&period=&date=` | 一个榜单的日/周/月榜 |
+| `GET /api/muse-client/data/rank/options` | 数据榜筛选项 |
+| `GET /api/muse-client/data/boards/period?platform=&board=&period=&date=` | 一个榜单的日/周/月榜；也接受 `from`、`to`、`category` |
 | `GET /api/muse-client/data/works?…`、`/works/:id`、`/facets?…` | 作品搜索、详情、题材 |
 | `GET /api/muse-client/data/hits/board?filter=&q=&page=&limit=` | 储备看板 |
 | `POST /api/muse-client/data/hits/:workId/rush` | 立即转写，请求人记为该成员。**只为并入管理台以前发布的桌面 Muse（`dataRush`）保留**；网页 `POST /api/hits/:workId/rush` 和管理台 socket 一律 404。等不带 `dataRush` 的桌面版发布、旧客户端都不用了，再删掉这一行对应的路由、`HitStore.rush` 和 `app.ts` 里的路线 |
@@ -167,6 +168,8 @@ curl -s -H "$H" -F lease=… -F 'checks={"passed":true}' -F 'file=@剧本.docx' 
 | `GET /api/muse-client/data/originals/:id/chapters` | 这个原文版本的章节目录：`{chapters:[{index, title, characters}]}`，标题和 TXT 里一致，`characters` 是来源给的每章字数，没有时为 `null` |
 | `POST /api/muse-client/data/bookshelf/originals` | 把一个原文版本记进本人书架，和网页一样 |
 | `GET /api/muse-client/data/lvpaopao/status` | 绿泡泡采集端状态 |
+| `GET /api/muse-client/data/douyin-topic/board?from=&to=&category=` | 抖音日增榜 |
+| `GET /api/muse-client/data/douyin-collection?…`、`/douyin-collection/:id/days?days=` | 抖音全部收录和一部剧每天的记录 |
 
 ### 储备推送（唤醒云端 Muse 主 Bot）
 

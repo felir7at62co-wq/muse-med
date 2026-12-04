@@ -23,6 +23,7 @@ import {setQuota,setDepartmentQuota,setGroupQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
+import {RANK_OPTIONS} from './test/rank-options.mjs';
 import {handIn,addVersion,claimOfScript,getScript,getEpisodes} from './scripts.mjs';
 import {backfillOrigins,guessAll} from './script-origins.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
@@ -1148,7 +1149,9 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
  const ranks={'2026-11-26':[3,1],'2026-11-27':[2,null],'2026-11-28':[1,2]};
  const viewOf=date=>dayView(date,[['hongguo:1','<盛夏芬德拉>'],['hongguo:2','新剧']].map(([id,title],index)=>({position:ranks[date][index],daysOnBoard:1,averageRank:null,bestRank:null,lastDate:date,work:work(id,title,ranks[date][index],{rankChange:index===0?1:null})})).filter(item=>item.position!==null));
  const data={
-  boards:async(viewer,{platform,period,date,board})=>{seen.push(viewer.session);return {platform,board:'热播榜',boards:['热播榜','新剧榜'],view:viewOf(date??'2026-11-28')};},
+  rankOptions:async()=>RANK_OPTIONS,
+  period:async(viewer,{from})=>{seen.push(viewer.session);return viewOf(from??'2026-11-28');},
+  collected:async()=>({items:[],total:0,page:1,limit:50}),
   days:async()=>days.map(date=>({date,observedAt:date+'T10:00:00Z'})),
   day:async(cookie,{date})=>viewOf(date),
   work:async(cookie,{id})=>({work:work(id,'x',1),observations:[{observedAt:'2026-11-26T02:00:00Z',rank:3},{observedAt:'2026-11-27T02:00:00Z',rank:2},{observedAt:'2026-11-28T02:00:00Z',rank:1}]}),
@@ -1165,7 +1168,7 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
  try{
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   addVersion(app.state,{scriptKey:'web:换梗',meta:{title:'新剧换梗',workId:'hongguo:2',status:'checking',kind:'swap'},episodes:[{order:1,title:'',content:'y'}],submittedAt:2,source:'muse'});
-  const board=await (await app.get('c','/console/data')).text();
+  const board=await (await app.get('c','/console/data?list=%E7%83%AD%E6%92%AD%E6%A6%9C')).text();
   assert.deepEqual(seen,['c'],'read with the viewer\'s own session');
   assert.match(board,/&lt;盛夏芬德拉&gt;/);assert.ok(!board.includes('<盛夏芬德拉>'));
   assert.match(board,/aria-label="近 3 天名次 3、2、1"/,'the last collected days, oldest first');
@@ -1174,9 +1177,10 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   assert.match(board,/<a class="open" href="[^"]*open=hongguo%3A1#w-hongguo%3A1" aria-expanded="false">&lt;盛夏芬德拉&gt;<\/a>/);
   assert.match(board,/id="w-hongguo:2"[^]*?<span class="sd none"><i><\/i>没有<\/span>/,'an adaptation made from a drama is not our copy of it');
   assert.match(board,/新上榜/);assert.match(board,/↑ 1/);assert.match(board,/12.3万/);
-  assert.match(board,/href="\/console\/data\?platform=hongguo&amp;board=%E7%83%AD%E6%92%AD%E6%A6%9C&amp;period=day&amp;date=2026-11-27"/,'one day back');
+  assert.match(board,/href="\/console\/data\?platform=hongguo&amp;list=%E7%83%AD%E6%92%AD%E6%A6%9C&amp;from=2026-11-27&amp;to=2026-11-27" aria-label="往前"/,'one day back');
+  assert.match(board,/<span data-rank-range>最新采集日 2026-11-28<\/span>/);assert.match(board,/来自平台公开榜单 · 当天最后一次采集/);
   assert.doesNotMatch(board,/转写<\/button>|立即转写/,'no transcription button (owner 11-27)');
-  const opened=await (await app.get('c','/console/data?open=hongguo%3A1')).text();
+  const opened=await (await app.get('c','/console/data?list=%E7%83%AD%E6%92%AD%E6%A6%9C&open=hongguo%3A1')).text();
   assert.match(opened,/aria-label="近 30 天名次"/);
   assert.match(opened,/<b>抖音切片<\/b><span class="note">2 条 · 12\/01 09:40<\/span>/);
   assert.ok(opened.indexOf('&lt;她当场撕了婚书&gt;')<opened.indexOf('第二条'),'by likes, and escaped');assert.match(opened,/@某某短剧 · 11-28/);
@@ -1298,7 +1302,7 @@ test('a collector status timeout still leaves the data board settings available'
 test('a data station that does not answer turns the 数据榜 pages into one notice, and leaves every other page as it is',async()=>{
  const {SourceError}=await import('./sources.mjs');
  const down=async()=>{throw new SourceError('unreachable');};
- const data={boards:down,days:down,day:down,work:down,themes:down,hits:down,settings:down,collectors:down,saveSettings:down,collect:down,douyinAccounts:down,lvpaopao:down,lvpaopaoScreen:down};
+ const data={rankOptions:down,period:down,collected:down,boards:down,days:down,day:down,work:down,themes:down,hits:down,settings:down,collectors:down,saveSettings:down,collect:down,douyinAccounts:down,lvpaopao:down,lvpaopaoScreen:down};
  const app=await serve({data});
  try{
   for(const path of ['/console/data','/console/data?view=reserve','/console/data?view=topics']){
@@ -1314,6 +1318,48 @@ test('a data station that does not answer turns the 数据榜 pages into one not
   assert.equal((await app.get('own','/console/data/lvpaopao/screen')).status,503);
   assert.equal((await app.get('c','/console/usage/person')).status,200,'the rest of the console is unaffected');
   assert.equal((await app.get('c','/console/scripts')).status,200);
+ }finally{await app.close();}
+});
+
+test('全部收录 pages every collected work with its first-collected day, and Douyin\'s two lists come from the topic readings',async()=>{
+ const seen=[],work=(id,title,extra={})=>({id,sourceId:id.split(':')[1],platform:'hongguo',title,tags:['都市'],topics:[],metrics:[{key:'heat',label:'热度',value:2_000_000}],rank:null,rankChange:null,...extra});
+ const data={
+  rankOptions:async()=>RANK_OPTIONS,
+  collected:async(viewer,query)=>{seen.push(['collected',query]);return {items:[work('hongguo:1','<盛夏>',{firstCollectedAt:'2026-12-01T17:00:00Z'})],total:120,page:query.page,limit:50};},
+  douyinGain:async(viewer,query)=>{seen.push(['gain',query]);return {from:'2026-12-03',to:'2026-12-03',days:['2026-12-03'],previous:'2026-12-02',category:null,
+   items:[{position:1,work:work('hongguo:1','<盛夏>'),topic:{hashtagId:'7',name:'盛夏话题'},gain:3_000_000,gainDays:1,views:90_000_000,viewsDay:'2026-12-03',rising:true,rankChange:2},
+    {position:2,work:work('hongguo:2','新剧'),topic:{hashtagId:'8',name:null},gain:10_000,gainDays:1,views:500_000,viewsDay:'2026-12-03',rising:false,rankChange:null}]};},
+  douyinCollection:async(viewer,query)=>{seen.push(['collection',query]);return {items:[
+   {id:'hongguo:1',title:'<盛夏>',category:'real',firstCollectedAt:'2026-11-20T02:00:00Z',lastSeenDate:'2026-12-03',sources:['topic','search'],work:work('hongguo:1','<盛夏>'),
+    topic:{hashtagId:'7',name:'盛夏话题',views:90_000_000,day:'2026-12-03',gain:3_000_000,rising:true},mixes:[],search:{day:'2026-12-02',posts:4,likes:12_000}},
+   {id:'douyin-mix:9',title:'合集剧',category:null,firstCollectedAt:'2026-12-02T02:00:00Z',lastSeenDate:'2026-12-02',sources:['search'],work:null,topic:null,mixes:[{id:'9',name:'合集剧全集',episodes:60,author:'某号'}],search:{day:'2026-12-02',posts:1,likes:null}}],total:2,page:1,limit:50};},
+  douyinDays:async(viewer,{id})=>{seen.push(['days',id]);return {id,days:[{day:'2026-12-02',views:87_000_000,gain:null,posts:4,likes:12_000,episodes:null},{day:'2026-12-03',views:90_000_000,gain:3_000_000,posts:null,likes:null,episodes:null}]};},
+ };
+ const app=await serve({data});
+ try{
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏>',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  const home=await (await app.get('c','/console/data')).text();
+  assert.match(home,/<b class="ttl">红果 · 全部收录<\/b><span class="note">共 120 部<\/span>/,'the default view is 红果 · 全部收录');
+  assert.match(home,/&lt;盛夏&gt;/);assert.match(home,/<span class="tm" data-first-collected>2026-12-02<\/span>/,'the Beijing day it was first collected');
+  assert.match(home,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have">/);assert.match(home,/第 1 \/ 3 页/);
+  assert.deepEqual(seen.at(-1),['collected',{platform:'hongguo',sort:'heat',page:1,limit:50,category:null}]);
+  await app.get('c','/console/data?category=manju&sort=recent&page=2&from=2026-11-28&to=2026-12-04');
+  assert.deepEqual(seen.at(-1),['collected',{platform:'hongguo',sort:'recent',page:2,limit:50,category:'manju',from:'2026-11-28',to:'2026-12-04'}]);
+  await app.get('c','/console/data?q=%E7%9B%9B%E5%A4%8F&from=2026-11-28&to=2026-12-04');
+  assert.deepEqual(seen.at(-1),['collected',{platform:'hongguo',sort:'heat',page:1,limit:50,category:null,q:'盛夏'}],'a search covers every first-collected date');
+  const tooLong=await (await app.get('c','/console/data?from=2026-01-01&to=2026-12-01')).text();
+  assert.match(tooLong,/选的日期读不了：最多选 92 天/);assert.equal(seen.at(-1)[1].page,1,'and nothing was read for it');
+  const gain=await (await app.get('c','/console/data?platform=douyin&list=douyin-gain&open=hongguo%3A1')).text();
+  assert.match(gain,/<b class="ttl">抖音 · 抖音日增榜<\/b>/);assert.match(gain,/#盛夏话题/);assert.match(gain,/\+300万/);assert.match(gain,/9,000万/);assert.match(gain,/↑ 2/);assert.match(gain,/新上榜/);
+  assert.match(gain,/<span data-rank-range>最新采集日 2026-12-03<\/span>/);assert.match(gain,/aria-label="近 2 天抖音日增"/,'the opened drama\'s topic day by day');
+  assert.match(gain,/搜索看到<\/span><span>2026-12-02 · 4 条 · 赞 1.2万/);
+  assert.deepEqual(seen.filter(item=>item[0]==='days'),[['days','hongguo:1']],'only the opened row is read');
+  const collection=await (await app.get('c','/console/data?platform=douyin&sort=gain')).text();
+  assert.deepEqual(seen.at(-1),['collection',{sort:'gain',page:1,limit:50,category:null}]);
+  assert.match(collection,/<b class="ttl">抖音 · 全部收录<\/b><span class="note">共 2 部<\/span>/);
+  assert.match(collection,/#盛夏话题 · 话题、搜索/);assert.match(collection,/合集 合集剧全集 · 搜索/);
+  assert.match(collection,/id="w-douyin-mix:9"[^]*?<span class="note">—<\/span>/,'a 合集 that matches no 红果 drama has no script column');
+  assert.match(collection,/来自每天的抖音话题读数和成员搜索过的抖音页面/);
  }finally{await app.close();}
 });
 
@@ -1649,13 +1695,13 @@ test('the data board links 「我们」 to the library for everyone, and never c
   themes:[{id:'revenge',label:'复仇',group:'plot',count:1,heat:9,change:null,since:null,series:[{date:'2026-11-28',count:1,heat:9}],works:[{id:'hongguo:1',title:'盛夏',rank:1}]}]};
  const frozen=JSON.stringify(shared);
  const work={id:'hongguo:1',sourceId:'1',platform:'hongguo',title:'盛夏',tags:[],topics:[],metrics:[],rank:1,rankChange:null};
- const data={themes:async()=>shared,
-  boards:async()=>({platform:'hongguo',board:'热播榜',boards:['热播榜'],view:{date:'2026-11-28',start:'2026-11-28',end:'2026-11-28',days:[{date:'2026-11-28',observedAt:'2026-11-28T10:00:00Z'}],previous:null,items:[{position:1,work}]}}),
+ const data={themes:async()=>shared,rankOptions:async()=>RANK_OPTIONS,
+  period:async()=>({period:'day',date:'2026-11-28',start:'2026-11-28',end:'2026-11-28',days:[{date:'2026-11-28',observedAt:'2026-11-28T10:00:00Z'}],previous:null,items:[{position:1,work}]}),
   days:async()=>[{date:'2026-11-28',observedAt:'2026-11-28T10:00:00Z'}],day:async()=>null};
  const app=await serve({data});
  try{
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
-  const inside=await (await app.get('c','/console/data')).text(),outside=await (await app.get('d','/console/data')).text();
+  const inside=await (await app.get('c','/console/data?list=%E7%83%AD%E6%92%AD%E6%A6%9C')).text(),outside=await (await app.get('d','/console/data?list=%E7%83%AD%E6%92%AD%E6%A6%9C')).text();
   assert.match(inside,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/);
   assert.match(outside,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/,'the library is open to everyone (owner 11-29)');
   const topicInside=await (await app.get('c','/console/data?view=topics')).text();

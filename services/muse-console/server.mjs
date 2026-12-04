@@ -43,6 +43,7 @@ import {createFeedbackSource,createDataSource,createMarketSource,createComputers
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
 import {dataBoardBody,reserveBody,dataSettingsBody,settingsNotice,topicsBody,stationDownBody} from './pages/data.mjs';
+import {rankChoice,beijingDay} from './rank-choice.mjs';
 import {accountsBody} from './pages/accounts.mjs';
 import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
 import {createAlerts,alertBanner,ALERT_CSS} from './alerts.mjs';
@@ -679,44 +680,67 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   redirect(res,back({batch:made.batch}));
  }
 
+ // 榜单: the shared filter bar's choice (rank-choice.mjs) read from the station, with our scripts beside each drama. A
+ // board's single day carries the 7-day rank trend; an opened board row its last 30 days, Douyin topic and clips; an
+ // opened Douyin row its topic day by day.
  async function dataBoardPage(ctx,params){
-  const cookie=dataViewer(ctx),platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
-  const period=['day','week','month'].includes(params.get('period'))?params.get('period'):'day';
-  const wanted=/^20\d{2}-\d{2}-\d{2}$/.test(params.get('date')??'')?params.get('date'):undefined,board=(params.get('board')??'').slice(0,200)||undefined;
-  const answer=await sources.data.boards(cookie,{platform,period,date:wanted,board});
-  const view=answer.view,scriptOf=scriptsForData();
-  const base={platform,boards:answer.boards,board:answer.board,period,q:(params.get('q')??'').trim().slice(0,50),open:params.get('open')??null};
-  if(!view)return {...base,date:'',rows:[],detail:null,updatedAt:null,notice:answer.board?'这个榜单还没有采集记录':'这个平台还没有榜单'};
-  const days=await sources.data.days(cookie,{platform,board:answer.board});
-  const latest=days[0]?.date??view.date;
-  // Day: the previous and next collected days; week and month: the period before and after.
-  const at=days.findIndex(day=>day.date===view.date);
-  const older=period==='day'?(at<0?null:days[at+1]?.date??null):shiftDate(view.start,-1)>=(days.at(-1)?.date??view.start)?shiftDate(view.start,-1):null;
-  const newer=period==='day'?(at>0?days[at-1].date:null):shiftDate(view.end,1)<=latest?shiftDate(view.end,1):null;
-  // The 7-day trend: the ranks of the last 7 collected days up to the shown day.
+  const viewer=dataViewer(ctx),options=await sources.data.rankOptions(viewer),today=beijingDay(ctx.now);
+  const choice=rankChoice(options,params,today),{platform,category,list,range,q,open}=choice,scriptOf=scriptsForData();
+  const page={options,choice,today,shown:range,rows:[],total:0,detail:null,updatedAt:null};
+  if(choice.problem)return {...page,empty:'选的日期读不了：'+choice.problem};
+  const meta=work=>[...(work.topics??[]).map(topic=>topic.label),...(work.tags??[])].filter((value,index,all)=>value&&all.indexOf(value)===index).slice(0,3).join(' · ');
+  const matches=row=>!q||row.title.includes(q);
+  const quiet=read=>read.catch(error=>{if(error?.name!=='SourceError')throw error;return null;});
+  const douyinDetail=async rows=>open&&rows.some(row=>row.id===open)?quiet(sources.data.douyinDays(viewer,{id:open,days:30})):null;
+  if(list.kind==='collected'||list.kind==='douyin-collected'){
+   // A search covers every first-collected date, as on the station's own page.
+   const query={sort:choice.sort,page:choice.page,limit:50,category,...q?{q}:range??{}};
+   if(list.kind==='collected'){
+    const answer=await sources.data.collected(viewer,{platform:platform.id,...query});
+    return {...page,total:answer.total,rows:answer.items.map(work=>({id:work.id,title:work.title??'（无标题）',meta:meta(work),metrics:(work.metrics??[]).filter(metric=>metric&&typeof metric.label==='string'),
+     script:scriptOf(work),firstCollectedAt:work.firstCollectedAt??null}))};
+   }
+   const answer=await sources.data.douyinCollection(viewer,query);
+   if(!answer)return {...page,empty:'数据站还没接上抖音话题读数'};
+   const rows=answer.items.map(item=>({id:item.id,title:item.title,topicName:item.topic?.name??null,mixes:(item.mixes??[]).map(mix=>mix.name).filter(Boolean).join('、'),
+    meta:[item.topic?.name?'#'+item.topic.name:null,...(item.mixes??[]).slice(0,1).map(mix=>'合集 '+mix.name),(item.sources??[]).map(source=>({topic:'话题',search:'搜索'})[source]).filter(Boolean).join('、')].filter(Boolean).join(' · '),
+    matched:!!item.work,script:item.work?scriptOf(item.work):null,views:item.topic?.views??null,gain:item.topic?.gain??null,rising:!!item.topic?.rising,firstCollectedAt:item.firstCollectedAt}));
+   return {...page,total:answer.total,rows,detail:await douyinDetail(rows)};
+  }
+  if(list.kind==='douyin-gain'){
+   const board=await sources.data.douyinGain(viewer,{...range??{},category});
+   if(!board)return {...page,empty:range?'这段时间没有抖音话题读数':'还没有抖音话题读数',latest:!!range};
+   const daily=board.from===board.to;
+   const rows=board.items.slice(0,200).map(item=>({id:item.work.id,rank:item.position,title:item.work.title??'（无标题）',topicName:item.topic?.name??null,
+    meta:[item.topic?.name?'#'+item.topic.name:null,meta(item.work)].filter(Boolean).join(' · '),script:scriptOf(item.work),gain:item.gain,gainDays:item.gainDays,views:item.views,
+    change:daily?item.rankChange??null:null,isNew:daily&&board.previous!==null&&item.rankChange===null})).filter(matches);
+   return {...page,shown:{from:board.from,to:board.to},daily,rows,detail:await douyinDetail(rows),notice:board.items.length>200?'只列日增最多的 200 部':null};
+  }
+  const view=await sources.data.period(viewer,{platform:platform.id,board:list.id,...range??{},category});
+  if(!view)return {...page,empty:range?range.from===range.to?'当天未采集':'这段时间未采集':'这个榜单还没有采集记录',latest:!!range};
+  const daily=view.period==='day',end=view.end??view.date;
+  // The 7-day trend: each row's official rank on the last 7 collected days up to the shown one.
   let trend=new Map();
-  if(period==='day'){
+  if(daily){
+   const days=await sources.data.days(viewer,{platform:platform.id,board:list.id}),at=days.findIndex(day=>day.date===view.date);
    const shown=at<0?[{date:view.date}]:days.slice(at,at+7).reverse();
-   const views=await Promise.all(shown.map(day=>day.date===view.date?view:sources.data.day(cookie,{platform,board:answer.board,date:day.date}).catch(()=>null)));
+   const views=await Promise.all(shown.map(day=>day.date===view.date?view:sources.data.day(viewer,{platform:platform.id,board:list.id,date:day.date}).catch(()=>null)));
    trend=new Map(view.items.map(item=>[item.work.id,views.map(dayView=>dayView?.items.find(entry=>entry.work.id===item.work.id)?.position??null)]));
   }
-  const rows=view.items.slice(0,200).map(item=>({id:item.work.id,rank:item.position??null,title:item.work.title??'（无标题）',
-   meta:[...(item.work.topics??[]).map(topic=>topic.label),...item.work.tags].filter((value,index,list)=>value&&list.indexOf(value)===index).slice(0,3).join(' · '),
-   metrics:(item.work.metrics??[]).filter(metric=>metric&&typeof metric.label==='string'),change:period==='day'?item.work.rankChange??null:null,isNew:period==='day'&&view.previous!==null&&item.work.rankChange===null&&item.position!==null,
-   ranks:trend.get(item.work.id)??[],script:scriptOf(item.work),daysOnBoard:item.daysOnBoard,averageRank:item.averageRank??null,bestRank:item.bestRank??null}));
+  const rows=view.items.slice(0,200).map(item=>({id:item.work.id,rank:item.position??null,title:item.work.title??'（无标题）',meta:meta(item.work),
+   metrics:(item.work.metrics??[]).filter(metric=>metric&&typeof metric.label==='string'),change:daily?item.work.rankChange??null:null,isNew:daily&&view.previous!==null&&item.work.rankChange===null&&item.position!==null,
+   ranks:trend.get(item.work.id)??[],script:scriptOf(item.work),daysOnBoard:item.daysOnBoard,averageRank:item.averageRank??null,bestRank:item.bestRank??null})).filter(matches);
   let detail=null;
-  if(base.open&&rows.some(row=>row.id===base.open)){
-   const work=await sources.data.work(cookie,{id:base.open,board:answer.board});
+  if(open&&rows.some(row=>row.id===open)){
+   const work=await sources.data.work(viewer,{id:open,board:list.id});
    if(work){
     const lastOfDay=new Map();for(const observation of work.observations)lastOfDay.set(beijingDate(observation.observedAt),observation.rank??null);
-    const end=view.date,from=shiftDate(end,-29),series=[];
-    for(let date=from;date<=end;date=shiftDate(date,1))series.push({date,rank:lastOfDay.has(date)?lastOfDay.get(date):null});
+    const series=[];
+    for(let date=shiftDate(end,-29);date<=end;date=shiftDate(date,1))series.push({date,rank:lastOfDay.has(date)?lastOfDay.get(date):null});
     const ranks=series.map(day=>day.rank).filter(rank=>rank!==null);
-    // 抖音逐日 (视频线 第 7 项): the drama's Douyin topic over the same 30 days, when the station reads it; nothing otherwise.
-    // 抖音切片: the clips, hot comments and 「观众在说」 under the curve, when the station collects them; nothing otherwise.
-    const quiet=read=>read.catch(error=>{if(error?.name!=='SourceError')throw error;return null;});
-    const [douyin,clips]=await Promise.all([sources.data.douyinDaily?quiet(sources.data.douyinDaily(cookie,{id:base.open,days:30})):null,
-     sources.data.douyinClips?quiet(sources.data.douyinClips(cookie,{id:base.open})):null]);
+    // 抖音逐日 and 抖音切片 under the curve, when the station reads them; nothing otherwise.
+    const [douyin,clips]=await Promise.all([sources.data.douyinDaily?quiet(sources.data.douyinDaily(viewer,{id:open,days:30})):null,
+     sources.data.douyinClips?quiet(sources.data.douyinClips(viewer,{id:open})):null]);
     detail={days:series,metrics:work.work.metrics??[],first:work.observations[0]?beijingDate(work.observations[0].observedAt):null,onBoard:ranks.length,best:ranks.length?Math.min(...ranks):null,
      topics:(work.work.topics??[]).map(topic=>topic.label).join('、'),sourceUrl:/^https:\/\//.test(work.work.sourceUrl??'')?work.work.sourceUrl:null,
      douyin:douyin?.points?.length?{topic:douyin.topicName??null,points:douyin.points}:null,
@@ -724,7 +748,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
   }
   const last=view.days?.at(-1);
-  return {...base,date:view.date,start:view.start,end:view.end,older,newer,rows,detail,updatedAt:last?.observedAt?Date.parse(last.observedAt):null,notice:null};
+  return {...page,shown:range??{from:view.date,to:view.date},daily,rows,detail,updatedAt:last?.observedAt?Date.parse(last.observedAt):null};
  }
 
  // The data station is its own process: when it does not answer, the 数据榜 pages say so in the usual frame, with the
