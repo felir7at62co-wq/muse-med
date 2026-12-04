@@ -31,7 +31,9 @@ import {createTask,saveTask,getTask,deleteTask} from './tasks.mjs';
 import {reconcileDisabledMembers} from './deactivate.mjs';
 import {saveCandidates} from './candidates.mjs';
 import {createFakeLedger,CREDIT_PEOPLE} from './test/credit-fake.mjs';
-import {parseKnowledgeSources,docId} from './knowledge-pages.mjs';
+import {parseKnowledgeSources,docId,createKnowledgePages} from './knowledge-pages.mjs';
+import {createLiveBus} from './live.mjs';
+import {writeSamplePages} from './test/knowledge-graph-sample.mjs';
 import {knowledgeReads} from './knowledge.mjs';
 import {addExam,addGrader,examNote} from './exams.mjs';
 
@@ -47,7 +49,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -107,7 +109,9 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
   },get:async()=>null,update:async()=>({ok:true,ownerId:'u3'}),
   create:async(cookie,entry,context)=>{if(entry.requestId==='console-'+'9'.repeat(24))throw new SourceError('rate_limited',429);if(entry.requestId==='console-'+'8'.repeat(24))throw Object.assign(new SourceError('rate_limited',429),{reason:'今天已提交 20 条意见，请明天再试'});const item={id:String(created.length+1).padStart(32,'e'),ownerId:accounts[cookie],username:cookie,status:'new',revision:1,createdAt:new Date(now).toISOString(),attachments:[],history:[],...entry};created.push({cookie,entry,context,item});return item;},
   attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,...download?{download}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{}}}));
+ // `knowledgeTtl` reads the knowledge pages again that often (0: every request), so a test can add pages while it runs.
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,...download?{download}:{},...live?{live}:{},
+  ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -139,7 +143,9 @@ test('公司图 opens first for everyone, draws the company, and shows money onl
   const graphOf=async who=>{const page=await (await app.get(who,'/console/graph')).text();return {page,data:JSON.parse(/<script type="application\/json" id="graph-data">([^]*?)<\/script>/.exec(page)[1])};};
   const owner=await graphOf('own');
   assert.match(owner.page,/<nav[^]*?<a href="\/console\/graph" aria-current="page">[^]*?公司图<\/a>/,'the first item, and current');
-  assert.match(owner.page,/src="\/console\/assets\/vendor\/graph-kit\.js" defer/);
+  const version=/<script src="\/console\/assets\/graph\.js\?v=([0-9a-f]{10})" defer><\/script>/.exec(owner.page)?.[1];
+  assert.ok(version,'one script of the console\'s own, addressed by its content');
+  assert.doesNotMatch(owner.page,/<script[^>]+src="(?!\/console\/)/,'no script from anywhere else');
   const node=(data,id)=>data.nodes.find(item=>item.id===id);
   assert.ok(node(owner.data,'company'));assert.ok(node(owner.data,'person:u3'));
   assert.equal(node(owner.data,'person:u3').fen,70000,'administrators see everyone\'s month');
@@ -158,9 +164,93 @@ test('公司图 opens first for everyone, draws the company, and shows money onl
   assert.equal((await app.post('own','/console/admin/people',{op:'group',to:'none',pick:'u3'})).status,303);
   assert.equal((await app.get('lead','/console/usage/person?id=u3')).status,403);
   assert.equal(node((await graphOf('lead')).data,'person:u3').fen,undefined,'a lead with the same role no longer receives the removed member\'s amount');
-  const script=await app.get('c','/console/assets/graph.js');assert.equal(script.status,200);
-  const kit=await app.get('c','/console/assets/vendor/graph-kit.js');assert.equal(kit.status,200);assert.match(await kit.text(),/MuseGraphKit/);
+  const script=await app.get('c','/console/assets/graph.js?v='+version);assert.equal(script.status,200);
+  assert.equal(script.headers.get('cache-control'),'public, max-age=31536000, immutable');
+  const text=await script.text();
+  assert.match(text,/getContext\('2d'\)/);assert.doesNotMatch(text,/getContext\(\s*['"](?:experimental-)?webgl/i,'drawn on a 2D canvas, so a browser without WebGL draws it too');
+  assert.equal((await app.get('c','/console/assets/graph.js?v=0000000000')).headers.get('cache-control'),'public, max-age=3600');
+  assert.equal((await app.get('c','/console/assets/vendor/graph-kit.js')).status,404,'no drawing library is served');
  }finally{await app.close();}
+});
+
+// 公司图 drawn from the sample the owner approved (test/knowledge-graph-sample.mjs): 41 pages for everyone, one more for a
+// lead in 一组, two more for administrators, one more for the owner.
+const samplePages=dir=>{writeSamplePages(join(dir,'kb','company'));return [{id:'company',title:'公司',path:join(dir,'kb','company'),default:'company'}];};
+const pageIds=graph=>graph.nodes.filter(node=>node.kind==='page').map(node=>node.id).sort();
+const within=(narrowed,own)=>{
+ const nodes=new Set(own.nodes.map(node=>node.id)),edges=new Set(own.edges.map(edge=>edge.source+'\n'+edge.target+'\n'+edge.label));
+ const fen=new Map(own.nodes.map(node=>[node.id,node.fen]));
+ return narrowed.nodes.every(node=>nodes.has(node.id)&&(node.fen===undefined||fen.get(node.id)!==undefined))&&narrowed.edges.every(edge=>edges.has(edge.source+'\n'+edge.target+'\n'+edge.label));
+};
+
+test('公司图 按谁看: the four accounts draw 41, 42, 44 and 45 pages, a narrower role never shows more than the viewer\'s own, and a wider one is refused',async()=>{
+ const app=await serve({knowledgeSources:samplePages});
+ try{
+  const read=async(who,as)=>{const response=await app.get(who,'/console/graph/data'+(as===undefined?'':'?as='+encodeURIComponent(as)));return {status:response.status,graph:response.status===200?await response.json():await response.json().catch(()=>null)};};
+  const own={};
+  for(const [who,count] of [['c',41],['lead',42],['adm',44],['own',45]]){own[who]=(await read(who)).graph;assert.equal(pageIds(own[who]).length,count,who+' reads '+count+' pages');}
+  assert.equal(new Set([...pageIds(own.c),...pageIds(own.lead),...pageIds(own.adm)]).size,44,'the owner\'s memo reaches nobody else');
+  // Each narrower role: never more than the viewer's own graph, and the pages are the ones that role reads.
+  for(const [who,as,like] of [['own','admin','adm'],['own','lead',null],['own','member','c'],['adm','lead',null],['adm','member','c'],['lead','member','c']]){
+   const narrowed=await read(who,as);
+   assert.equal(narrowed.status,200,who+' as '+as);
+   assert.ok(within(narrowed.graph,own[who]),who+' as '+as+' stays within '+who+'\'s own graph');
+   if(like)assert.deepEqual(pageIds(narrowed.graph),pageIds(own[like]),who+' as '+as+' reads what '+like+' reads');
+   else assert.equal(pageIds(narrowed.graph).length,41,who+' as a lead outside 一组 reads no 一组 page');
+   assert.equal(narrowed.graph.counts.page,pageIds(narrowed.graph).length,'counts follow what is left');
+  }
+  assert.ok((await read('lead','member')).graph.nodes.every(node=>node.fen===undefined),'a lead looking as a member sees no money');
+  assert.ok((await read('own','lead')).graph.nodes.filter(node=>node.fen!==undefined).every(node=>node.id==='person:u0'),'the owner looking as a lead sees only their own spend');
+  assert.deepEqual((await read('lead','lead')).graph,own.lead,'the viewer\'s own role is the own graph');
+  assert.deepEqual((await read('lead','')).graph,own.lead);
+  // A member may look only as a member; nobody may look wider than their own role; an unknown role is a bad request.
+  assert.equal((await read('c','member')).status,200);
+  for(const as of ['lead','admin','owner'])assert.equal((await read('c',as)).status,403,'member as '+as);
+  assert.equal((await read('lead','admin')).status,403);assert.equal((await read('lead','owner')).status,403);assert.equal((await read('adm','owner')).status,403);
+  for(const as of ['boss','Member','member ','0'])assert.equal((await read('lead',as)).status,400,JSON.stringify(as));
+  assert.deepEqual((await read('c','owner')).graph,{error:'role_too_wide'});
+  // The page offers the viewer's own role and the narrower ones, and opens on the one asked for.
+  const page=async(who,query='')=>app.get(who,'/console/graph'+query);
+  const options=html=>[.../<select data-graph-as[^>]*>([^]*?)<\/select>/.exec(html)?.[1].matchAll(/<option value="(\w+)"( selected)?>([^<]+)<\/option>/g)??[]].map(match=>[match[1],match[3],!!match[2]]);
+  assert.deepEqual(options(await (await page('own')).text()),[['owner','主人',true],['admin','管理员',false],['lead','组长',false],['member','员工',false]]);
+  const asMember=await (await page('own','?as=member')).text();
+  assert.deepEqual(options(asMember).find(option=>option[2]),['member','员工',true]);
+  assert.match(asMember,/data-graph-count aria-live="polite">[^<]* · 按员工能看的<\/span>/);
+  assert.deepEqual(pageIds(JSON.parse(/<script type="application\/json" id="graph-data">([^]*?)<\/script>/.exec(asMember)[1])),pageIds(own.c),'the page embeds the narrowed graph');
+  assert.deepEqual(options(await (await page('lead')).text()).map(option=>option[0]),['lead','member']);
+  assert.doesNotMatch(await (await page('c')).text(),/data-graph-as/,'a member has nothing to choose');
+  assert.equal((await page('c','?as=lead')).status,403);assert.equal((await page('lead','?as=admin')).status,403);assert.equal((await page('own','?as=boss')).status,400);
+ }finally{await app.close();}
+});
+
+test('公司图 按谁看 keeps the viewer\'s own departments, and knowledge pushed while the page is open is read again under the chosen role',async()=>{
+ const live=createLiveBus({coalesceMs:10});
+ const app=await serve({knowledgeSources:samplePages,knowledgeTtl:0,live});
+ const write=(path,text)=>{const file=join(app.dir,'kb','company',...path.split('/'));mkdirSync(join(file,'..'),{recursive:true});writeFileSync(file,text);};
+ const read=async(who,as)=>pageIds(await (await app.get(who,'/console/graph/data'+(as?'?as='+as:''))).json());
+ try{
+  // Two company pages narrowed to one group each: a lead in 一组 looking as a member reads 一组's, never 二组's.
+  write('小组/一组周会.md','---\ntitle: 一组周会\ndepartments: [一组]\n---\n在 [小组](README.md) 里。\n');
+  write('小组/二组周会.md','---\ntitle: 二组周会\ndepartments: [二组]\n---\n在 [小组](README.md) 里。\n');
+  const first=docId('company','小组/一组周会.md'),second=docId('company','小组/二组周会.md');
+  const leadAsMember=await read('lead','member');
+  assert.ok(leadAsMember.includes(first)&&!leadAsMember.includes(second),'only the lead\'s own department');
+  assert.ok((await read('d')).includes(second),'二组 reads its own page');
+  const adminAsMember=await read('adm','member');
+  assert.ok(!adminAsMember.includes(first)&&!adminAsMember.includes(second),'an administrator in no department looking as a member reads neither');
+  // A page for leads in 一组 arrives: the push names nothing, and the redraw it starts reads under the chosen role.
+  const since=live.now();
+  write('小组/一组复盘.md','---\ntitle: 一组第 49 周复盘\nprivacy: leads\ndepartments: [一组]\n---\n照 [编导一组](编导一组.md) 的写法写下一部。\n');
+  const review=docId('company','小组/一组复盘.md');
+  live.publish('knowledge');
+  let heard=null;
+  for(let tries=0;tries<100&&!heard?.topics?.length;tries++){await new Promise(resolve=>setTimeout(resolve,20));heard=await (await app.get('lead','/console/live?topics=knowledge&since='+since)).json();}
+  assert.deepEqual(heard.topics,['knowledge']);
+  assert.doesNotMatch(JSON.stringify(heard),/复盘|小组|doc-/,'the push names no page');
+  assert.ok((await read('lead')).includes(review),'the lead\'s own graph has the new page');
+  assert.ok(!(await read('lead','member')).includes(review),'looking as a member, the redraw leaves it out');
+  assert.ok(!(await read('c')).includes(review)&&!(await read('d')).includes(review),'members never get it');
+ }finally{live.close();await app.close();}
 });
 
 test('生成记录 switches between 语言, 图片 and 视频, each seeing the same people as the language list',async()=>{

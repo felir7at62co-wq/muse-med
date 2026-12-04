@@ -55,7 +55,7 @@ import {examsSchema,addExam,openExam,removeExam,addGrader,removeGrader,listGrade
 import {examsBody} from './pages/exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {createKnowledgePages} from './knowledge-pages.mjs';
-import {graphInput} from './graph-data.mjs';
+import {graphInput,viewScope,withinGraph,VIEW_ROLES} from './graph-data.mjs';
 import {graphBody,graphPayload} from './pages/graph.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,holdTaskDrama,mayReleaseHold,uploadScriptFor,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptKinds,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
@@ -97,7 +97,9 @@ const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 const READER_EPISODES=400,READER_CHARS=3_000_000;
 // What 公司图 says it could not read this time.
 const GRAPH_SOURCES={projects:'项目',board:'榜单',skills:'技能目录',ledger:'账本'};
-const LIBRARY=readFileSync(new URL('./assets/library.js',import.meta.url)),LIBRARY_VERSION=createHash('sha256').update(LIBRARY).digest('hex').slice(0,10),READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),LVPAOPAO=readFileSync(new URL('./assets/lvpaopao.js',import.meta.url)),GRAPH_JS=readFileSync(new URL('./assets/graph.js',import.meta.url)),GRAPH_KIT=readFileSync(new URL('./assets/vendor/graph-kit.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
+const LIBRARY=readFileSync(new URL('./assets/library.js',import.meta.url)),LIBRARY_VERSION=createHash('sha256').update(LIBRARY).digest('hex').slice(0,10),READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),LVPAOPAO=readFileSync(new URL('./assets/lvpaopao.js',import.meta.url)),GRAPH_JS=readFileSync(new URL('./assets/graph.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
+// 公司图's script, addressed by its content hash like the live script below, so a release never pairs new markup with an old copy.
+const GRAPH_VERSION=createHash('sha256').update(GRAPH_JS).digest('hex').slice(0,10);
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
 // The shell's phone menu and the task table's timeline, addressed by content for the same reason.
@@ -500,6 +502,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const built={at:ctx.now,audience,pages,graph:buildGraph(input),missing:[...new Set(input.missing)]};
   graphs.set(key,built);if(graphs.size>300)for(const [entry,item] of graphs)if(ctx.now-item.at>=300_000)graphs.delete(entry);
   return built;
+ }
+ // 公司图 as the viewer asked to see it (按谁看, `?as=`): their own graph, or a narrower role's graph cut to what their own
+ // graph holds; `status` refuses a role that does not exist (400) or is wider than their own (403).
+ async function graphView(ctx,as){
+  const view=viewScope(ctx.scope,as);
+  if('status' in view)return view;
+  const own=await graphFor(ctx);
+  if(!view.narrowed)return {...own,as:ctx.scope.role};
+  const narrowed=await graphFor({...ctx,scope:view.scope});
+  return {...narrowed,graph:withinGraph(narrowed.graph,own.graph),as:view.scope.role};
  }
  const viewerKey=session=>createHash('sha256').update(session).digest('hex');
  async function feedbackItems(ctx){
@@ -1314,8 +1326,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/library.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIBRARY_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIBRARY);return;}
    if(url.pathname===base+'/assets/reader.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(READER);return;}
    if(url.pathname===base+'/assets/feedback.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(COMPOSER);return;}
-   if(url.pathname===base+'/assets/graph.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(GRAPH_JS);return;}
-   if(url.pathname===base+'/assets/vendor/graph-kit.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=86400'});res.end(GRAPH_KIT);return;}
+   if(url.pathname===base+'/assets/graph.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===GRAPH_VERSION?'public, max-age=31536000, immutable':'public, max-age=3600'});res.end(GRAPH_JS);return;}
    if(url.pathname===base+'/assets/lvpaopao.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(LVPAOPAO);return;}
    if(url.pathname===base+'/assets/quota.js'&&req.method==='GET'){send(res,200,QUOTA_SCRIPT,'text/javascript; charset=utf-8');return;}
    if(url.pathname===base+'/assets/accounts.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(FOLDS);return;}
@@ -1359,9 +1370,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     // Streams end after about ten minutes (spread so they do not all reconnect at once) and the browser opens a new one.
     openStream(req,res,{bus:live,viewer:listener(ctx),topics,since,headers:HEADERS,lifetimeMs:(8+4*Math.random())*60_000,now:live.now,...stream});return;
    }
-   // 公司图's live redraw (assets/graph.js): the page's own graph as JSON, the same copy under the same viewer's rights.
+   // 公司图's live redraw and 按谁看 (assets/graph.js): the page's own graph as JSON, the same copy under the same viewer's
+   // rights, narrowed to the role `as` names.
    if(path==='/graph/data'){
-    const built=await graphFor(ctx);
+    const built=await graphView(ctx,url.searchParams.get('as'));
+    if('status' in built){send(res,built.status,JSON.stringify({error:built.status===400?'unknown_role':'role_too_wide'}),'application/json; charset=utf-8',{'cache-control':'no-store'});return;}
     send(res,200,JSON.stringify(graphPayload(built.graph)),'application/json; charset=utf-8',{'cache-control':'no-store'});return;
    }
    const csrf=formToken(secret,viewer.session);
@@ -1369,9 +1382,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/'){res.writeHead(302,{...HEADERS,location:base+'/graph'});res.end();return;}
    if(path==='/spend'){res.writeHead(302,{...HEADERS,location:base+(ctx.scope.role==='member'?'/usage/person':'/usage')});res.end();return;}
    if(path==='/graph'){
-    // One graph per viewer for five minutes: it reads the board lists and, for those who may, the ledger.
-    const built=await graphFor(ctx);
-    page(res,ctx,{active:'graph',title:'公司图',body:graphBody({base,graph:built.graph,spend:built.graph.nodes.some(node=>node.fen!==undefined),missing:built.missing.map(name=>GRAPH_SOURCES[name.split(':')[0]]??name)})});return;
+    // One graph per viewer and role for five minutes: it reads the board lists and, for those who may, the ledger.
+    const built=await graphView(ctx,url.searchParams.get('as'));
+    if('status' in built)throw status(built.status===400?'unknown_role':'role_too_wide',built.status);
+    page(res,ctx,{active:'graph',title:'公司图',body:graphBody({base,graph:built.graph,spend:built.graph.nodes.some(node=>node.fen!==undefined),missing:built.missing.map(name=>GRAPH_SOURCES[name.split(':')[0]]??name),
+     as:built.as,roles:VIEW_ROLES.slice(0,VIEW_ROLES.indexOf(ctx.scope.role)+1),script:base+'/assets/graph.js?v='+GRAPH_VERSION})});return;
    }
    if(path==='/services'){res.writeHead(302,{...HEADERS,location:base+'/server'});res.end();return;}
    if(path==='/usage'){

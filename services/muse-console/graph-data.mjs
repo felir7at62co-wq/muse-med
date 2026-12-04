@@ -9,6 +9,10 @@
  * group only, and a member none at all — for a member the ledger is not asked about money. Bots are read with the
  * viewer's own sign-in too, so the gateway decides whose Bots each viewer may see. A source that cannot be read is left
  * out, never invented.
+ *
+ * 按谁看 (`?as=`, owner 12-04): a viewer may read the graph as their own role or a narrower one, never a wider one. The
+ * narrowed scope keeps the viewer's own account, so department rules still follow the viewer (a lead looking as a member
+ * reads their own departments' pages only), and the server keeps of that graph only what the viewer's own graph holds.
  * @module
  */
 import {placementOf} from './placement.mjs';
@@ -22,6 +26,46 @@ import {graphPages} from './knowledge.mjs';
 
 const BOARD_PLATFORMS=['hongguo','fanqie','qimao'],BOARD_TOP=15,ACTIVE_ACCOUNTS=40,DAY=86_400_000;
 const EVERYONE=Object.freeze({all:true,role:'admin'});
+
+/** The roles 公司图 can be read as (按谁看), narrowest first. */
+export const VIEW_ROLES=Object.freeze(['member','lead','admin','owner']);
+
+/**
+ * The scope 公司图 is read with when the viewer asks to see it as a role (`?as=`).
+ * @param {{role:'owner'|'admin'|'lead'|'member',id:string,all:boolean,sees:Set<string>|null}} scope The viewer's own scope.
+ * @param {string|null} as The role asked for; null or empty for the viewer's own.
+ * @returns {{scope:{role:string,id:string,all:boolean,sees:Set<string>|null},narrowed:boolean}|{status:400|403}} The scope to
+ *  read with and whether it is narrower than the viewer's own; or the refusal: 400 for a role that does not exist, 403 for
+ *  one wider than the viewer's own.
+ */
+export function viewScope(scope,as){
+ if(as===null||as===''||as===scope.role)return {scope,narrowed:false};
+ const rank=VIEW_ROLES.indexOf(as);
+ if(rank<0)return {status:400};
+ if(rank>VIEW_ROLES.indexOf(scope.role))return {status:403};
+ // A narrowed lead (an administrator looking as one) sees only their own account's spend; a member always does.
+ const all=as==='admin';
+ return {scope:{role:as,id:scope.id,all,sees:all?null:new Set([scope.id])},narrowed:true};
+}
+
+/**
+ * What a graph read with a narrowed scope keeps: the nodes and edges the viewer's own graph also holds, spend only where
+ * the viewer's own graph carries it, and the counts of what is left, so 按谁看 never shows more than the viewer may see.
+ * @param {{nodes:object[],edges:object[],counts:Record<string,number>}} view Graph read with the narrowed scope.
+ * @param {{nodes:object[],edges:object[]}} mine Graph read with the viewer's own scope.
+ * @returns {{nodes:object[],edges:object[],counts:Record<string,number>}} The part of `view` within `mine`.
+ */
+export function withinGraph(view,mine){
+ const own=new Map(mine.nodes.map(node=>[node.id,node])),key=edge=>edge.source+'\n'+edge.target+'\n'+edge.label,ownEdges=new Set(mine.edges.map(key));
+ const nodes=view.nodes.filter(node=>own.has(node.id)).map(node=>{
+  if(node.fen===undefined||own.get(node.id).fen!==undefined)return node;
+  const {fen:_fen,...rest}=node;return rest;
+ });
+ const kept=new Set(nodes.map(node=>node.id));
+ const edges=view.edges.filter(edge=>kept.has(edge.source)&&kept.has(edge.target)&&ownEdges.has(key(edge)));
+ const counts=Object.fromEntries(Object.keys(view.counts).map(kind=>[kind,nodes.filter(node=>node.kind===kind).length]));
+ return {nodes,edges,counts};
+}
 
 /**
  * Gather the graph's input for one viewer.
