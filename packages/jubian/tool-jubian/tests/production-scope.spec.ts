@@ -1,4 +1,4 @@
-/** Offline authority checks over real Sessions and the registered Agent driver. */
+/** Offline production-stop checks over real Sessions and the registered Agent driver. */
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -12,7 +12,7 @@ import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import GoalService from '@deepseek-ai/dsh-goal'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
-import { JubianProductionScope, productionEpisodeNumber } from '../src/production-scope.ts'
+import { JubianProductionScope } from '../src/production-scope.ts'
 
 async function harness(script = [textResponse('已暂停，可查询已有结果。'), textResponse('在原范围内继续。')] as ConstructorParameters<typeof MockAdapter>[0]) {
   const ctx = new Context()
@@ -36,73 +36,50 @@ function append(session: Session, text: string, source: MessageSource = { kind: 
   session.append('user/message', createUserMessage({ content: [{ type: 'text', text }], source }), { surfaceOp: 'append' })
 }
 
-it.each([['6', 6], ['第十五集', 15], ['第六集', 6], ['EP016', 16], ['３２', 32], ['第九十九集', 99],
-  ['全剧', null], ['episode-id-9001', null], ['0', null], ['16–30', null]] as const)(
-  'reads episode label %s without substituting a provider id', (input, expected) => {
-    expect(productionEpisodeNumber(input)).toBe(expected)
-  })
-
-it('keeps the human range through batch confirmation, completion notices and later automatic rounds', async () => {
+it('leaves the choice of episodes to the Agent once the user names a range', async () => {
   const { scope, agent } = await harness()
   append(agent.session, '请制作第6–10集。')
-  append(agent.session, '再加上第11–15集。')
-  append(agent.session, '全部提交。')
   append(agent.session, '任务完成，继续生成第16–30集', { kind: 'jubian-generation-watch', form: 'notice', summary: '已完成' })
-  for (const episode of [6, 7, 10, 11, 15]) expect(() => { scope.assertAllowed(agent, episode) }).not.toThrow()
-  for (const episode of [5, 16, 30]) expect(() => { scope.assertAllowed(agent, episode) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_SCOPE_EXCEEDED' }))
-  expect(() => { scope.assertAllowed(agent, null) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_SCOPE_UNKNOWN' }))
-  append(agent.session, '用户授权做第16–30集？')
-  append(agent.session, '例如“制作第16–30集”只是引用，不是我的要求。')
-  expect(() => { scope.assertAllowed(agent, 16) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_SCOPE_EXCEEDED' }))
-  append(agent.session, '继续制作第16–18集。')
-  expect(() => { scope.assertAllowed(agent, 18) }).not.toThrow()
-  expect(() => { scope.assertAllowed(agent, 19) }).toThrow()
-})
-
-it('keeps a noncontiguous requested list and Chinese episode range', async () => {
-  const { scope, agent } = await harness()
-  append(agent.session, '只做第六至第十集。')
-  expect(() => { scope.assertAllowed(agent, 8) }).not.toThrow()
-  append(agent.session, '改为只制作第2、4、8集。')
-  for (const number of [2, 4, 8]) expect(() => { scope.assertAllowed(agent, number) }).not.toThrow()
-  expect(() => { scope.assertAllowed(agent, 3) }).toThrow()
-  append(agent.session, '做第6–10集，之前第11–30集已经完成；不要逐集询问。')
-  expect(() => { scope.assertAllowed(agent, 8) }).not.toThrow()
-  expect(() => { scope.assertAllowed(agent, 16) }).toThrow()
-  append(agent.session, '请再制作5集。')
-  expect(() => { scope.assertAllowed(agent, 5) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_SCOPE_UNKNOWN' }))
-  append(agent.session, '第6–10集')
-  expect(() => { scope.assertAllowed(agent, 6) }).not.toThrow()
-  append(agent.session, '制作第6–10集，画面里的人物暂停一秒。')
   expect(scope.isPaused(agent)).toBe(false)
+  expect(() => { scope.assertNotPaused(agent) }).not.toThrow()
 })
 
-it('does not reinterpret a provider episode ID in a card request as a human episode range', async () => {
-  const { scope, agent } = await harness()
-  append(agent.session, 'Submit approved card 916953. The historical task has the previous episode ID 400.')
-  expect(() => { scope.assertAllowed(agent, 1) }).not.toThrow()
-})
+it.each(['继续制作第16–18集。', '第6–10集', '做第6–10集，之前第11–30集已经完成；不要逐集询问。', '只做第2,4,8集', '只做第2，4，8集', '那就做第十六集吧'])(
+  'restarts a stopped production on an explicit request naming episodes: %s', async (instruction) => {
+    const { scope, agent } = await harness()
+    append(agent.session, '暂停。')
+    append(agent.session, instruction)
+    expect(() => { scope.assertNotPaused(agent) }).not.toThrow()
+  })
 
-it('reads the current root restriction for a preexisting child and after projection restoration', async () => {
+it.each(['请再制作5集。', '用户授权做第16–30集？', '例如“制作第16–30集”只是引用，不是我的要求。', '第15集已经完成。', '第6–10集的字幕再大一点',
+  'Submit approved card 916953. The historical task has the previous episode ID 400.'])(
+  'keeps production stopped when the message only counts, asks, quotes or recalls episodes: %s', async (instruction) => {
+    const { scope, agent } = await harness()
+    append(agent.session, '暂停。')
+    append(agent.session, instruction)
+    expect(() => { scope.assertNotPaused(agent) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
+  })
+
+it('reads the current root stop for a preexisting child and after projection restoration', async () => {
   const { ctx, scope, agent, adapter } = await harness()
   append(agent.session, '制作第6–10集。')
   const handle = await ctx.agents.create({ sessionId: SessionId('scope-child'), agentOptions: { provider: 'mock', model: 'mock' },
     meta: { origin: 'subagent', parentSession: agent.session.id } })
   const child = handle.agent
   append(child.session, '制作第1–30集。')
-  expect(() => { scope.assertAllowed(child, 16) }).toThrow()
-  append(agent.session, '再加上第11–15集。')
-  expect(() => { scope.assertAllowed(child, 15) }).not.toThrow()
+  expect(() => { scope.assertNotPaused(child) }).not.toThrow()
   append(agent.session, '暂停。')
-  expect(() => { scope.assertAllowed(child, 15) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
+  expect(() => { scope.assertNotPaused(child) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
+  append(child.session, '继续制作第1–30集。')
+  expect(() => { scope.assertNotPaused(child) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
   child.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '继续制作第15集' }] }))
   await child.whenIdle()
   expect(adapter.requests).toHaveLength(0)
   const restored = Session.create(agent.id, agent.session.snapshotEvents(), agent.session.header)
   expect(scope.isPaused({ ...agent, session: restored })).toBe(true)
   append(agent.session, '继续，全部提交。')
-  expect(() => { scope.assertAllowed(child, 15) }).not.toThrow()
-  expect(() => { scope.assertAllowed(child, 16) }).toThrow()
+  expect(() => { scope.assertNotPaused(child) }).not.toThrow()
 })
 
 it('retains a user stop from the actual Agent cancellation event', async () => {
@@ -112,7 +89,7 @@ it('retains a user stop from the actual Agent cancellation event', async () => {
   agent.cancel({ kind: 'user' })
   await agent.whenIdle()
   expect(scope.isPaused(agent)).toBe(true)
-  expect(() => { scope.assertAllowed(agent, 6) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
+  expect(() => { scope.assertNotPaused(agent) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
 })
 
 it('keeps background and delegated generation paused with the root goal', async () => {
@@ -121,10 +98,9 @@ it('keeps background and delegated generation paused with the root goal', async 
   append(agent.session, '制作第6–15集。')
   const goal = ctx.goals.create(agent, { objective: 'Finish the authorized episodes', maxGoalRounds: 5 })
   const paused = ctx.goals.pause(agent, { id: goal.id, revision: goal.revision })
-  expect(() => { scope.assertAllowed(agent, 6) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
+  expect(() => { scope.assertNotPaused(agent) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
   ctx.goals.resume(agent, { id: paused.id, revision: paused.revision })
-  expect(() => { scope.assertAllowed(agent, 15) }).not.toThrow()
-  expect(() => { scope.assertAllowed(agent, 16) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_SCOPE_EXCEEDED' }))
+  expect(() => { scope.assertNotPaused(agent) }).not.toThrow()
 })
 
 it('observes a queued pause before the parent admits it and cannot resume from a queued grant', async () => {
@@ -132,14 +108,14 @@ it('observes a queued pause before the parent admits it and cannot resume from a
   append(agent.session, '制作第6–15集。')
   agent.inbox.append('next-turn', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '暂停全部制作' }] }))
   agent.inbox.append('next-turn', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '继续第16–30集' }] }))
-  expect(() => { scope.assertAllowed(agent, 6) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
+  expect(() => { scope.assertNotPaused(agent) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
 })
 
 it.each(['停', '先停', '请先暂停', '停一下', '暂停全部制作', '取消', '不要继续', '别继续'])('honors the direct stop instruction %s', async (text) => {
   const { agent, scope } = await harness()
   append(agent.session, '制作第6–15集。')
   append(agent.session, text)
-  expect(() => { scope.assertAllowed(agent, 6) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
+  expect(() => { scope.assertNotPaused(agent) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
 })
 
 it('pauses an automatic notice before a model request but still answers a real user', async () => {
@@ -170,7 +146,7 @@ it.each(['第十集先不要生成', '第十集不用做了', '暂时不要生�
     const { scope, agent } = await harness()
     append(agent.session, '制作第6–15集。')
     append(agent.session, instruction)
-    expect(() => { scope.assertAllowed(agent, 10) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
+    expect(() => { scope.assertNotPaused(agent) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
     const restored = Session.create(agent.id, agent.session.snapshotEvents(), agent.session.header)
     expect(scope.isPaused({ ...agent, session: restored })).toBe(true)
   })
@@ -181,28 +157,14 @@ it.each(['继续吗？', '继续吗', '可以恢复么', '是否恢复制作？'
     append(agent.session, '制作第6–15集。')
     append(agent.session, '暂停。')
     append(agent.session, question)
-    expect(() => { scope.assertAllowed(agent, 6) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
+    expect(() => { scope.assertNotPaused(agent) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
   })
 
-
-it('separates a current range from history after a normalized Chinese comma', async () => {
-  const { scope, agent } = await harness()
-  append(agent.session, '做第6–10集，之前第11–30集已经完成。')
-  expect(() => { scope.assertAllowed(agent, 6) }).not.toThrow()
-  expect(() => { scope.assertAllowed(agent, 16) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_SCOPE_EXCEEDED' }))
-})
 
 it('keeps an episode-first refusal in a later comma-separated clause', async () => {
   const { scope, agent } = await harness()
   append(agent.session, '制作第6–15集，第十集先不要生成。')
-  expect(() => { scope.assertAllowed(agent, 10) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
-})
-
-it.each(['只做第2,4,8集', '只做第2，4，8集'])('retains a numbered list through comma normalization: %s', async (instruction) => {
-  const { scope, agent } = await harness()
-  append(agent.session, instruction)
-  for (const number of [2, 4, 8]) expect(() => { scope.assertAllowed(agent, number) }).not.toThrow()
-  expect(() => { scope.assertAllowed(agent, 3) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_SCOPE_EXCEEDED' }))
+  expect(() => { scope.assertNotPaused(agent) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_PAUSED' }))
 })
 
 
@@ -223,5 +185,28 @@ it('finishes a human query after a tool read while keeping the following notice 
   agent.followup(createUserMessage({ source: { kind: 'jubian-generation-watch', form: 'notice', summary: '完成' },
     content: [{ type: 'text', text: '已有任务完成，继续制作。' }] }))
   await agent.whenIdle()
+  expect(adapter.requests).toHaveLength(2)
+})
+
+it('refuses production when a child cannot reach its root conversation', async () => {
+  const { ctx, scope } = await harness()
+  const create = async (id: string, parent: string) => (await ctx.agents.create({ sessionId: SessionId(id),
+    agentOptions: { provider: 'mock', model: 'mock' }, meta: { origin: 'subagent', parentSession: SessionId(parent) } })).agent
+  const orphan = await create('orphan-child', 'missing-parent')
+  expect(() => { scope.assertNotPaused(orphan) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_SCOPE_UNAVAILABLE' }))
+  const first = await create('cycle-a', 'cycle-b')
+  await create('cycle-b', 'cycle-a')
+  expect(() => { scope.isPaused(first) }).toThrow(expect.objectContaining({ code: 'PRODUCTION_SCOPE_UNAVAILABLE' }))
+})
+
+it('lets an automatic notice continue while the user has not stopped, and a queued notice cannot stop work', async () => {
+  const { agent, scope, adapter } = await harness([textResponse('继续处理。'), textResponse('继续处理。')])
+  const notice = (text: string) => createUserMessage({ source: { kind: 'jubian-generation-watch', form: 'notice', summary: '完成' },
+    content: [{ type: 'text', text }] })
+  agent.inbox.append('next-turn', notice('暂停。'))
+  expect(scope.isPaused(agent)).toBe(false)
+  agent.followup(notice('已有任务完成。'))
+  await agent.whenIdle()
+  // The queued notice and the follow-up each run a model request because nothing is paused.
   expect(adapter.requests).toHaveLength(2)
 })

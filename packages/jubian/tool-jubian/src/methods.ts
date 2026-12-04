@@ -19,7 +19,6 @@ import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger, ProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { centsOf, JubianError, readProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { authenticationMethod } from './auth.ts'
-import { productionEpisodeNumber } from './production-scope.ts'
 import {
   MODEL_TASK_TYPES as TASKS, FAILED_STATUSES, SUCCESS_STATUSES, buildImageRequest, buildSubtitleEraseRequest,
   buildVideoUpscaleRequest, downloadMedia, readAssetListEntries, readAssetPage, readEpisodes, readGeneratedImage,
@@ -383,8 +382,8 @@ function imageCatalogueRead(value: unknown, allowedImageStandards: readonly numb
 
 /** The seams a method needs besides the provider transport, injectable for tests. */
 export interface MethodDeps {
-  /** Check current human episode restrictions before reservation and each fresh generation request. */
-  assertGeneration?: (episode: number | null) => void
+  /** Check the current human production stop before reservation and each fresh generation request. */
+  assertGeneration?: () => void
   /** Effective Session directory used for creation when it contains a project binding. */
   creationWorkspaceDir?: string | undefined
   /** Bounded read-only discovery of existing sources on an original card. */
@@ -1365,7 +1364,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
       deps.signal?.throwIfAborted()
       const limits = deps.imageBatch ?? resolveImageBatchOptions()
       const requests = preparedImageBatch(args, deps.naming ?? resolveNaming(), limits.maxItems)
-      for (const request of requests) deps.assertGeneration?.(productionEpisodeNumber(request.item.episode))
+      deps.assertGeneration?.()
       // Validate the batch-wide estimate after local item checks and before any
       // provider read; every unpriced item reserves this same amount.
       const estimate = estimatedCostReservation(args)
@@ -1550,7 +1549,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
               ...(args.parent_asset_id === undefined ? {} : { parentAssetId: args.parent_asset_id }) }, catalogueRows, selection)
           },
           (body) => {
-            deps.assertGeneration?.(productionEpisodeNumber(args.episode))
+            deps.assertGeneration?.()
             return client.request({ method: args.parent_asset_id === undefined ? 'POST' : 'PUT',
               path: '/aigc/asset', body: need(body) })
           },
@@ -1571,7 +1570,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
               deps.signal?.throwIfAborted()
               await managedReference?.beforeReserve()
               deps.signal?.throwIfAborted()
-              deps.assertGeneration?.(productionEpisodeNumber(args.episode))
+              deps.assertGeneration?.()
             },
             ...(managedReference?.preDispatchRecovery === undefined ? {} : {
               preDispatchRecovery: managedReference.preDispatchRecovery,

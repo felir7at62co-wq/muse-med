@@ -1,9 +1,0 @@
-- id: flat-child-fixture
-  disabled: true
-- id: tool-jubian
-  config:
-    baseUrl: https://production-scope.invalid/prod-api
-    workspaceSecrets: false
-- insert:
-    - id: production-scope-fixture
-      name: ./scope-fixture.mjs

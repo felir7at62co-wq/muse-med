@@ -46,6 +46,24 @@ class PaidAuthorizationTests(unittest.TestCase):
         ):
             self.assertIn(required, text)
 
+    def test_paid_video_scope_is_recorded_and_stopping_is_left_to_judgment(self):
+        core = (SKILLS / 'tweet-drama-core/SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('references/production-quality.md', core)
+        text = (SKILLS / 'tweet-drama-core/references/production-quality.md').read_text(encoding='utf-8')
+        for removed in ('按已有授权直接推进下一项', '若只需用户回复“继续”便能执行，直接执行'):
+            self.assertNotIn(removed, text)
+        for required in (
+            '付费出视频按用户最近一次说的范围做',
+            '用户明确说的整部剧、无人值守制作',
+            '`work_scope.episode_ids`',
+            '剩余额度都不代表用户要做这些集',
+            '先问清楚再开始付费生成',
+            '接着做范围内的下一项，不必等用户回复“继续”',
+            '什么时候停下由你判断',
+            '通常该汇报已提交的集号、分包数和费用',
+        ):
+            self.assertIn(required, text)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -234,7 +234,7 @@ async function project(scriptId = 2708, name = 'project'): Promise<string> {
 const putCalls = (provider: FakeProvider): typeof provider.calls =>
   provider.calls.filter(call => call.method === 'PUT')
 
-describe('human episode scope at native submission', () => {
+describe('human production stop at native submission', () => {
   async function authority() {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
@@ -249,7 +249,7 @@ describe('human episode scope at native submission', () => {
     const session = agent.session
     const say = (text: string) => session.append('user/message', createUserMessage({
       source: { kind: 'user' }, content: [{ type: 'text', text }] }), { surfaceOp: 'append' })
-    return { ctx, say, check: (number: number | null) => { ctx.jubianProductionScope.assertAllowed(agent, number) } }
+    return { ctx, say, check: () => { ctx.jubianProductionScope.assertNotPaused(agent) } }
   }
 
   async function prepared(episodes: number[]) {
@@ -288,19 +288,31 @@ describe('human episode scope at native submission', () => {
     } finally { await a.ctx.fiber.dispose() }
   })
 
-  it('refuses a batch containing episode 16 before reservations or any new provider call', async () => {
+  it('leaves the episode choice to the Agent when a batch goes past the range the user named', async () => {
     const a = await authority()
     try {
       a.say('制作第6–15集。')
       const f = await prepared([15, 16])
+      const result = await submitVideoBatchMethod(f.client, ledger, { items: f.items },
+        { concurrency: 1, maxItems: 10 }, undefined, undefined, a.check)
+      expect(result.submitted).toBe(2)
+      expect(putCalls(f.provider).map(call => call.body?.episodeCount)).toEqual([15, 16])
+    } finally { await a.ctx.fiber.dispose() }
+  })
+
+  it('refuses a paused submission before reservations or any new provider call', async () => {
+    const a = await authority()
+    try {
+      a.say('制作第6–15集。')
+      const f = await prepared([15, 16])
+      a.say('暂停。')
       const before = await ledger.records()
       await expect(submitVideoBatchMethod(f.client, ledger, { items: f.items }, undefined, undefined, undefined, a.check))
-        .rejects.toMatchObject({ code: 'PRODUCTION_SCOPE_EXCEEDED' })
+        .rejects.toMatchObject({ code: 'PRODUCTION_PAUSED' })
+      await expect(submitVideoMethod(f.client, ledger, f.items[1]!, undefined, false, undefined, undefined, a.check))
+        .rejects.toMatchObject({ code: 'PRODUCTION_PAUSED' })
       expect(f.provider.calls).toEqual([])
       expect(await ledger.records()).toEqual(before)
-      await expect(submitVideoMethod(f.client, ledger, f.items[1]!, undefined, false, undefined, undefined, a.check))
-        .rejects.toMatchObject({ code: 'PRODUCTION_SCOPE_EXCEEDED' })
-      expect(f.provider.calls).toEqual([])
     } finally { await a.ctx.fiber.dispose() }
   })
 
@@ -317,7 +329,7 @@ describe('human episode scope at native submission', () => {
         { put_sent: false, put_ambiguous: false, put_error: { code: 'PRODUCTION_PAUSED' } },
         { put_sent: false, put_ambiguous: false, put_error: { code: 'PRODUCTION_PAUSED' } },
       ])
-      expect(() => { a.check(7) }).toThrow(HarnessError)
+      expect(() => { a.check() }).toThrow(HarnessError)
     } finally { await a.ctx.fiber.dispose() }
   })
 })

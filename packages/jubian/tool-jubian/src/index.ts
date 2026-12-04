@@ -724,10 +724,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   })
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   ctx.plugin(JubianProductionScope)
-  const assertGeneration = (agent: Agent, episode: number | null) => {
+  const assertGeneration = (agent: Agent) => {
     const authority = ctx.get('jubianProductionScope')
     if (authority === undefined) throw new ToolContextUnavailableError('Generation requires the original conversation and its production scope.')
-    authority.assertAllowed(agent, episode)
+    authority.assertNotPaused(agent)
   }
   const generationSessionBindings = new GenerationSessionBindings(ctx)
   const episodeUi = EpisodeUiConfig.parse({ episodePollIntervalMs: config.episodePollIntervalMs })
@@ -1475,7 +1475,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
-            ...(agent ? { assertGeneration: (episode: number | null) => { assertGeneration(agent, episode) } } : {}),
+            ...(agent ? { assertGeneration: () => { assertGeneration(agent) } } : {}),
             ...(selectionVideoModel ? { selectionVideoModel } : {}),
             ...(agent ? { cardReads: { store: cardReads, reader: agent.session.id } } : {}),
           })
@@ -1689,7 +1689,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       using release = releaseOnUserMessage(ctx, exec.agent)
       return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources, episodeDownloads,
         signal: exec.signal, release: release.signal, naming,
-        ...(agent ? { assertGeneration: (episode: number | null) => { assertGeneration(agent, episode) } } : {}),
+        ...(agent ? { assertGeneration: () => { assertGeneration(agent) } } : {}),
         ...(historicalVideoSourceVerification && input.method === 'sources'
           ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
         ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })

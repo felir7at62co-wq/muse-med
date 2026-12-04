@@ -1,17 +1,16 @@
 ---
 kind: upgrade-guide
-description: Fresh Jubian generation respects the root user’s episode limits and pause instructions.
+description: Fresh Jubian generation stops while the root user has paused production.
 ---
-# Jubian generation uses the user’s episode range
+# Jubian generation stops while the user pauses
 
 English | [中文](guide.zh.md)
 
 ## Change
 
-Fresh video and image generation stops outside the root user's stated episode range. Background notifications and child prompts cannot extend that range or lift a pause. Existing original-key reconciliation remains available.
+Fresh video and image generation stops while the root user has paused production, including through a paused goal or a preview-only instruction. Background notifications and child prompts cannot lift a pause. The tool does not refuse a submission because of its episode number; the Agent keeps to the episodes the user named. Existing original-key reconciliation remains available.
 
 ## Migration
 
-1. State a concrete episode range once, such as “制作第6–10集”; add another range explicitly when required. “全部提交” continues within the retained range.
-2. Keep the real episode number in native previews. For scoped image generation, supply the `episode` label. A provider episode ID is not an episode number.
-3. After pausing, explicitly resume in the root conversation. Confirm that an out-of-range submission reports `PRODUCTION_SCOPE_EXCEEDED` before a new request is sent.
+1. To stop production, say so in the root conversation, such as “暂停” or “第十集先不要生成”. Resume with an explicit instruction, such as “继续” or “做第16集”; a question such as “继续吗？” does not resume.
+2. Confirm that a paused submission reports `PRODUCTION_PAUSED` before any new request is sent.

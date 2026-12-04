@@ -1161,7 +1161,7 @@ Promise<RecordedVideoReconciliation | undefined> {
  * @param reconcileOnly - When true, a missing intent refuses before any live rebuild or paid request.
  * @param signal - Optional cancellation of read-only reconciliation.
  * @param beforeSend - Host watch fence persisted before the paid transport begins.
- * @param assertGeneration - Current human episode restrictions, checked before reservation and dispatch.
+ * @param assertGeneration - Current human production stop, checked before reservation and dispatch.
  * @returns Submission or reconciliation evidence, including unresolved outcomes without automatic resubmission.
  */
 export async function submitVideoMethod(client: JubianClient, ledger: JubianLedger, args: CostEstimate & {
@@ -1171,7 +1171,7 @@ export async function submitVideoMethod(client: JubianClient, ledger: JubianLedg
   idempotency_key?: string | undefined
 }, assertModel?: (model: Record<string, unknown>) => void,
 reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>,
-assertGeneration?: (episode: number | null) => void): Promise<Record<string, unknown>> {
+assertGeneration?: () => void): Promise<Record<string, unknown>> {
   const key = need(args.idempotency_key)
   if (!key.trim()) throw new JubianError('CONTRACT_CHANGED')
   signal?.throwIfAborted()
@@ -1191,7 +1191,7 @@ assertGeneration?: (episode: number | null) => void): Promise<Record<string, unk
   if (recorded !== undefined) return reconcileNativePreview(client, recorded, preview, previewPath, signal)
 
   if (reconcileOnly) throw new JubianError('CONTRACT_CHANGED', 'No recorded video submission for this key')
-  const assertScope = () => assertGeneration?.(nativeEpisodeScope(preview.payload).episodeCount ?? null)
+  const assertScope = () => assertGeneration?.()
   assertScope()
   client.assertHistoryWritable()
   await assertNoEpisodePaidHold(previewPath, preview)
@@ -1428,7 +1428,7 @@ function readLimiter(concurrency: number): <T>(operation: () => Promise<T>) => P
 }
 
 async function submitReservedVideo(client: JubianClient, ledger: JubianLedger, item: FrozenBatchItem,
-  beforeSend?: (key: string) => Promise<void>, assertGeneration?: (episode: number | null) => void):
+  beforeSend?: (key: string) => Promise<void>, assertGeneration?: () => void):
 Promise<{ response_sha256: string | null
   outcome: 'accepted' | 'unknown'
   put_sent: boolean
@@ -1439,7 +1439,7 @@ Promise<{ response_sha256: string | null
   let sent = false
   try {
     await beforeSend?.(item.idempotency_key)
-    assertGeneration?.(nativeEpisodeScope(item.preview.payload).episodeCount ?? null)
+    assertGeneration?.()
     sent = true
     response = await client.request({ method: 'PUT', path: '/aigc/storyboard', body: item.preview.payload })
   }
@@ -1492,13 +1492,13 @@ function videoBatchReport(claims: Record<string, unknown>[]): VideoBatchReport {
  * @param options - Bounded deployment concurrency and batch size.
  * @param assertModel - Optional conversation choice check before reserving the complete batch.
  * @param beforeSend - Host watch fence persisted before each paid transport begins.
- * @param assertGeneration - Current human episode restrictions, checked for the whole batch and each dispatch.
+ * @param assertGeneration - Current human production stop, checked for the whole batch and each dispatch.
  * @returns Ordered per-item claims and aggregate status.
  */
 export async function submitVideoBatchMethod(client: JubianClient, ledger: JubianLedger,
   args: { items?: VideoBatchItem[] | undefined }, options = resolveVideoBatchOptions(),
   assertModel?: (model: Record<string, unknown>) => void,
-  beforeSend?: (key: string) => Promise<void>, assertGeneration?: (episode: number | null) => void):
+  beforeSend?: (key: string) => Promise<void>, assertGeneration?: () => void):
 Promise<VideoBatchReport> {
   client.assertHistoryWritable()
   const raw = args.items
@@ -1544,7 +1544,7 @@ Promise<VideoBatchReport> {
     return videoBatchReport(results)
   }
 
-  const assertScope = () => { for (const item of items) assertGeneration?.(nativeEpisodeScope(item.preview.payload).episodeCount ?? null) }
+  const assertScope = () => assertGeneration?.()
   assertScope()
   await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview)))
 
