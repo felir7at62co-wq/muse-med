@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { AFTER_EXAM_SYSTEM, afterExamInput, candidateId, dropCandidate, examinableSkills, frontmatter, occurrences, parseChange, readReceipt, readyMaterial } from '../src/after-exam.js'
+import { AFTER_EXAM_SYSTEM, afterExamInput, candidateId, dropCandidate, examinableSkills, frontmatter, mentions, occurrences, parseChange, readReceipt, readyMaterial } from '../src/after-exam.js'
 import { examTree, SKILL_TEXT } from './exam-tree.js'
 
 const sha256 = data => createHash('sha256').update(data).digest('hex')
@@ -14,9 +14,9 @@ test('only completed opened folders are material, and only their review, index a
   assert.deepEqual(folders.map(folder => folder.folder), ['转写-20261130-示例剧'])
   const [material] = folders
   assert.deepEqual(material.pages.map(page => page.path), ['知识库/考后/转写-20261130-示例剧/复盘.md', '知识库/考后/转写-20261130-示例剧/索引.md',
-    '知识库/考后/转写-20261130-示例剧/第1遍/对照.md'])
+    '知识库/考后/转写-20261130-示例剧/第1遍/对照.md', '知识库/考后/转写-20261130-示例剧/第2遍/对照-第1-5集.md'])
   assert.doesNotMatch(JSON.stringify(material), /NEVER_READ|LEARNING_NOT_READY/)
-  assert.deepEqual(material.names, ['示例剧', '9001'])
+  assert.deepEqual(material.names, ['示例剧', '9001', '770001'])
   assert.equal(material.reviewSha256, sha256(await readFile(join(tree.opened, '复盘.md'))))
   assert.equal(material.pages[2].sha256, sha256(await readFile(join(tree.opened, '第1遍', '对照.md'))))
 })
@@ -26,6 +26,7 @@ test('the review marker is configurable and frontmatter lists are read', async t
   assert.deepEqual(await readyMaterial({ ...tree.afterExam, doneMarker: 'state: final' }), [])
   assert.deepEqual(frontmatter('---\na: "x"\nb:\n  - one\n  - two\nc: [three, four]\n---\nbody'), { a: 'x', b: ['one', 'two'], c: ['three', 'four'] })
   assert.deepEqual(frontmatter('no frontmatter'), {})
+  assert.deepEqual(frontmatter('---\ndramas: ["甲, 乙", "丙"]\nshells: [9001, 9002]\n---\n'), { dramas: ['甲, 乙', '丙'], shells: ['9001', '9002'] })
 })
 
 test('the examinable list gives each Skill its exact bytes, hash and retired changes, or a reason to wait', async t => {
@@ -50,7 +51,7 @@ test('the input keeps the whole Skill and review, shortens a late page and lists
   const input = JSON.parse(roomy.text)
   assert.equal(input.skills[0].text, SKILL_TEXT)
   assert.deepEqual(input.retired, [{ skill: 'drama-transcribing', old: 'Keep sound effects in brackets.', new: 'Drop sound effects.' }])
-  assert.deepEqual(roomy.evidence.map(page => page.truncated), [false, false, false])
+  assert.deepEqual(roomy.evidence.map(page => page.truncated), [false, false, false, false])
   const long = { ...material, pages: [...material.pages.slice(0, 2), { ...material.pages[2], text: '对照行。'.repeat(3000) }, { path: '知识库/考后/x/第3遍/对照.md', sha256: 'f'.repeat(64), text: 'late' }] }
   const tight = afterExamInput(long, skills, [{ skill: 'drama-transcribing', old: 'a', new: 'b', receipt: { status: 'rejected' } }], { ...tree.afterExam, inputMaxChars: 6000 })
   assert.ok(AFTER_EXAM_SYSTEM.length + tight.text.length <= 6000)
@@ -77,6 +78,10 @@ test('a change must replace exactly one passage of a listed Skill with new, gene
   assert.equal(code({ new: 'Mark the speaker before every line.' }), 'unchanged')
   assert.equal(code({ new: 'In 示例剧 always mark the speaker.' }), 'names-material')
   assert.equal(code({ why: 'shell 9001 showed it' }), 'names-material')
+  assert.equal(parseChange(change({ expect: '作品 770001 的说话人标错' }), skills, [], ['770001'], options).code, 'names-material')
+  assert.equal(parseChange(change({ expect: '19001 处说话人标错' }), skills, [], names, options).code, undefined)
+  assert.equal(mentions('第 9001 集', '9001'), true)
+  assert.equal(mentions('共 90012 字', '9001'), false)
   assert.equal(code({ new: `Use ${'K'.repeat(40)} as the marker.` }), 'invalid-change-text')
   assert.equal(code({ expect: 'x'.repeat(options.expectMaxChars + 1) }), 'invalid-change-text')
   assert.equal(code({ old: 'Keep sound effects in brackets.', new: 'Drop sound effects.' }), 'repeated')
@@ -88,7 +93,7 @@ test('a change must replace exactly one passage of a listed Skill with new, gene
 test('candidates are dropped under a final name with the agreed fields, and receipts are read back', async t => {
   const tree = await examTree(t)
   const id = candidateId({ skill: 'drama-transcribing', base: sha256(SKILL_TEXT), old: 'o', next: 'n' })
-  assert.equal(id, sha256(`drama-transcribing\n${sha256(SKILL_TEXT)}\no\nn`).slice(0, 12))
+  assert.equal(id, sha256(`drama-transcribing\0${sha256(SKILL_TEXT)}\0o\0n`).slice(0, 12))
   const body = { version: 1, kind: 'skill-candidate', skill: 'drama-transcribing', base_sha256: sha256(SKILL_TEXT), old: 'o', new: 'n', why: 'w', expect: 'e',
     evidence: ['知识库/考后/转写-20261130-示例剧/复盘.md'], by: 'muse-skill-evolution', review: 'r'.repeat(64), created_at: '2026-12-05T10:00:00+08:00' }
   const { file, receipt } = await dropCandidate(tree.dropBox, body, new Date('2026-12-05T02:00:00.123Z'))
@@ -100,6 +105,6 @@ test('candidates are dropped under a final name with the agreed fields, and rece
   assert.equal(await readReceipt(tree.receiptBox, file), undefined)
   await writeFile(join(tree.receiptBox, file), JSON.stringify({ version: 1, file: 'skill-other.json', status: 'accepted', candidate: id, reason: '' }))
   assert.equal(await readReceipt(tree.receiptBox, file), undefined)
-  await writeFile(join(tree.receiptBox, file), JSON.stringify({ version: 1, file, status: 'rejected', candidate: id, reason: '技能已经更新，按新版重出' }))
-  assert.deepEqual(await readReceipt(tree.receiptBox, file), { status: 'rejected', candidate: id, reason: '技能已经更新，按新版重出' })
+  await writeFile(join(tree.receiptBox, file), JSON.stringify({ version: 1, file, receipt: '0123456789', status: 'rejected', candidate: '', reason: '技能已经更新，按新版重出' }))
+  assert.deepEqual(await readReceipt(tree.receiptBox, file), { status: 'rejected', candidate: '', reason: '技能已经更新，按新版重出' })
 })

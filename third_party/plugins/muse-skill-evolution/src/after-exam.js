@@ -15,6 +15,7 @@ const RECEIPT_MAX_BYTES = 64 * 1024
 /** Material pages read from one opened folder; drafts (`稿`) and full originals (`原稿`) are deliberately excluded. */
 const COMPARISON_DIRECTORY = '对照'
 const COMPARISON_FILE = '对照.md'
+const COMPARISON_PART = '对照-'
 const EXCLUDED_DIRECTORIES = new Set(['原稿', '稿'])
 
 /** Tool-free proposal instructions for the after-exam step. */
@@ -43,12 +44,22 @@ export function occurrences(text, passage) {
 }
 
 /**
- * Identify one candidate exactly as the exam inbox does.
+ * Identify one candidate exactly as the exam inbox does: the four fields joined by NUL, which no field may contain.
  * @param {object} change - Skill name, base file hash and the exact old and new passages.
  * @returns {string} First 12 hexadecimal characters of the candidate SHA-256.
  */
 export function candidateId({ skill, base, old, next }) {
-  return sha256(`${skill}\n${base}\n${old}\n${next}`).slice(0, 12)
+  return sha256([skill, base, old, next].join('\0')).slice(0, 12)
+}
+
+/**
+ * Whether text names one drama, shell or work; numeric ids count only as whole numbers, as the exam inbox checks them.
+ * @param {string} text - Proposed change text.
+ * @param {string} name - Name or id from the folder's index frontmatter.
+ * @returns {boolean} True when the text contains it.
+ */
+export function mentions(text, name) {
+  return /^\d+$/u.test(name) ? new RegExp(`(?<!\\d)${name}(?!\\d)`, 'u').test(text) : text.includes(name)
 }
 
 /**
@@ -70,9 +81,17 @@ export function frontmatter(text) {
     const value = pair[2].trim()
     if (value === '') { fields[pair[1]] = []; list = pair[1]; continue }
     list = undefined
-    fields[pair[1]] = /^\[.*\]$/u.test(value) ? value.slice(1, -1).split(',').map(unquote).filter(Boolean) : unquote(value)
+    fields[pair[1]] = /^\[.*\]$/u.test(value) ? flowList(value, unquote) : unquote(value)
   }
   return fields
+}
+
+function flowList(value, unquote) {
+  try {
+    const parsed = JSON.parse(value)
+    if (Array.isArray(parsed)) return parsed.filter(item => item !== null && item !== '').map(String)
+  } catch (error) { if (!(error instanceof SyntaxError)) throw error }
+  return value.slice(1, -1).split(',').map(unquote).filter(Boolean)
 }
 
 async function info(path) {
@@ -136,12 +155,18 @@ export async function readyMaterial(options) {
         }
         continue
       }
-      const data = await readInside(root, join(directory, child.name, COMPARISON_FILE), options.fileMaxBytes)
-      if (data !== undefined && text(data) !== undefined) pages.push({ name: `${child.name}/${COMPARISON_FILE}`, data })
+      // A long comparison is split beside it as 对照-第a-b集.md.
+      for (const page of (await readdir(join(directory, child.name), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }))) {
+        if (!page.isFile() || (page.name !== COMPARISON_FILE && !(page.name.startsWith(COMPARISON_PART) && page.name.endsWith('.md')))) continue
+        const data = await readInside(root, join(directory, child.name, page.name), options.fileMaxBytes)
+        if (data !== undefined && text(data) !== undefined) pages.push({ name: `${child.name}/${page.name}`, data })
+      }
     }
     const meta = frontmatter(indexText)
     const listed = key => (Array.isArray(meta[key]) ? meta[key] : typeof meta[key] === 'string' ? [meta[key]] : []).map(value => String(value).trim())
-    const names = [...listed('dramas').filter(value => value.length >= 2), ...listed('shells').concat(listed('works')).filter(value => value.length >= 3)]
+    // Works are written as `<source>:<id>`; the bare id is what a change could leak.
+    const works = listed('works').map(value => value.slice(value.lastIndexOf(':') + 1))
+    const names = [...listed('dramas').filter(value => value.length >= 2), ...listed('shells').concat(works).filter(value => value.length >= 3)]
     folders.push({ folder: entry.name, reviewSha256: sha256(review), names: [...new Set(names)],
       pages: pages.map(page => ({ path: `${options.evidencePrefix}/${entry.name}/${page.name}`, sha256: sha256(page.data), text: text(page.data) })) })
   }
@@ -241,7 +266,7 @@ export function parseChange(reply, skills, proposed, names, options) {
   if (candidate.old === candidate.new) return rejected('unchanged')
   const count = occurrences(skill.text, candidate.old)
   if (count !== 1) return rejected(count === 0 ? 'old-not-found' : 'old-not-unique')
-  if (names.some(name => ['new', 'why', 'expect'].some(key => candidate[key].includes(name)))) return rejected('names-material')
+  if (names.some(name => ['new', 'why', 'expect'].some(key => mentions(candidate[key], name)))) return rejected('names-material')
   const same = item => item.old === candidate.old && item.new === candidate.new || item.old === candidate.new && item.new === candidate.old
   if (skill.retired.some(same) || proposed.some(item => item.skill === skill.name && same(item))) return rejected('repeated')
   return { action: 'change', skill: skill.name, old: candidate.old, new: candidate.new, why: candidate.why.trim(), expect: candidate.expect.trim() }

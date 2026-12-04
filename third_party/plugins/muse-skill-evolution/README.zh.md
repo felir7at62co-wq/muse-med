@@ -38,11 +38,11 @@ Muse 从新完成的工具任务中学习可复用流程。本独立插件沿用
 
 ## 考后提案
 
-设 `afterExam.enabled:true`，并给出绝对路径 `afterExam.root`、`afterExam.skillsFile` 和 `afterExam.dropBox`，已开卷的考试材料就能用来改进可考技能。插件每隔 `afterExam.scanMs`（默认五分钟）读取 `root` 下一层的文件夹。文件夹里有 `索引.md`，且 `复盘.md` 的 frontmatter 带有 `afterExam.doneMarker`（默认 `status: done`）时才算就绪。就绪文件夹只读 `复盘.md`、`索引.md`、`对照/` 里的 Markdown 页面和各子文件夹的 `对照.md`。从不读 `原稿/` 或 `稿/`，不跟随任何符号链接，超过 `fileMaxBytes` 的文件跳过。同一份 `复盘.md` 内容只复盘一次，复盘改动后会重新排队。考后复盘排在普通回合之前，不等任何 Bot 空闲，其他 Bot 的活动也不会取消它。
+设 `afterExam.enabled:true`，并给出绝对路径 `afterExam.root`、`afterExam.skillsFile` 和 `afterExam.dropBox`，已开卷的考试材料就能用来改进可考技能。插件每隔 `afterExam.scanMs`（默认五分钟）读取 `root` 下一层的文件夹。文件夹里有 `索引.md`，且 `复盘.md` 的 frontmatter 带有 `afterExam.doneMarker`（默认 `status: done`）时才算就绪。就绪文件夹只读 `复盘.md`、`索引.md`、`对照/` 里的 Markdown 页面，以及各子文件夹的 `对照.md` 和分页的 `对照-*.md`。从不读 `原稿/` 或 `稿/`，不跟随任何符号链接，超过 `fileMaxBytes` 的文件跳过。同一份 `复盘.md` 内容只复盘一次，复盘改动后会重新排队。考后复盘排在普通回合之前，不等任何 Bot 空闲，其他 Bot 的活动也不会取消它。
 
 `skillsFile` 里的可考清单（`{version:1, skills:[{name, path, retired}]}`）列出每个技能和存放其当前正文的文件。一次无工具、只走一步的复盘先拿到所有清单技能的完整正文、已退役的改动和已经提过的候选，再按顺序拿材料页面，直到 `afterExam.inputMaxChars`。放不下的那一页会截短，后面的页面在保存的输入里记为省略。请求前，完整输入保存在 `<home>/inputs/` 下。路线依次取 `afterExam.provider` 和 `afterExam.model`、复盘路线、Host 默认模型。没有路线或清单读不到时，文件夹留到下次扫描，`status` 会写明原因。
 
-回答只能是不改，或替换一个清单技能里恰好一处原文。以下改动会被拒绝：原文找不到或出现不止一次、改后与原文相同、提到该文件夹 `索引.md` frontmatter 里列出的剧名、剧壳或作品名、超过长度上限、与已退役或已提过的改动重复。通过的改动先写成临时 `.tmp-` 文件，再改名为 `dropBox` 里的 `skill-<UTC 时间>-<随机串>.json`。字段为 `version:1`、`kind:"skill-candidate"`、`skill`、`base_sha256`（技能文件原始字节的 SHA-256）、`old`、`new`、`why`、`expect`、`evidence`（读过的页面）、`by`、`review` 和 `created_at`。同一改动不会投递两次。普通回合复盘对清单技能提出的更新也投到这个收件箱，`evidence` 为空，不进提案列表。
+回答只能是不改，或替换一个清单技能里恰好一处原文。以下改动会被拒绝：原文找不到或出现不止一次、改后与原文相同、提到该文件夹 `索引.md` frontmatter 里列出的剧名、剧壳或作品编号（数字编号按整数比对）、超过长度上限、与已退役或已提过的改动重复。通过的改动先写成临时 `.tmp-` 文件，再改名为 `dropBox` 里的 `skill-<UTC 时间>-<随机串>.json`。字段为 `version:1`、`kind:"skill-candidate"`、`skill`、`base_sha256`（技能文件原始字节的 SHA-256）、`old`、`new`、`why`、`expect`、`evidence`（读过的页面）、`by`、`review` 和 `created_at`。同一改动不会投递两次。普通回合复盘对清单技能提出的更新也投到这个收件箱，`evidence` 为空，不进提案列表。
 
 是否采用由考试台决定。`receiptBox`（默认是 `dropBox` 旁边的 `.exam-drop-done`）里出现同名回执时，候选标为 `accepted` 或 `rejected`；写入失败的候选在下次扫描时重试。`muse_skill_evolution` 的 `action:candidates` 列出保留的候选和回执。插件自己从不修改可考技能。
 
