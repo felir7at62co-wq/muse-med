@@ -1442,6 +1442,12 @@ export class SessionCoordinator extends TypertRemoteService {
         '仅对返回 covered 的原任务核对原订单并按现有预算继续。not_covered 或 unavailable 时保留当前预览，继续独立步骤，向主会话报告该步骤的具体原因。',
         '检查本身不会下单、登记预算或扩大制作范围。',
         '收到 SOURCE_SUBTITLE_REPAIR_REQUIRED 时按回执处理对应源片和秒点，沿用当前去字幕流程、原订单和预算。回读并复查净片，只替换受影响的镜头，再输出同版成片与草稿。',
+        '正式重渲染前先核对实际选片、同源转写和配乐回执。沿用同一计划、时间线和 WAV 时复用真实 bgm_generation；缺有效收据再用原生 drama_bgm compose，保留已认可曲目。',
+        '源片审看或声文回执不足时，把这两项拆成逐包任务。用 video_source_review 观察采用画面，用同源词级转写和 drama_render speech_coverage 核对显示字幕。每包完成立即保存真实证据，续跑只补未完成或已换源的包。',
+        '从 transcript/jobs 找出本任务已受理的同源转写回执，逐镜核对当前原声的路径和 SHA。回执 JSON 是上次查询的快照。尚未完成的原任务在报告等待前须逐个调用 audio_transcribe，method=inspect，传原 project 和 receipt，wait_seconds=0。回执里的 processing 或 no_query+wait 不能代替本次查询。',
+        '以本次 inspect 返回为准。完成后复用同源逐词文件写 speech_transcripts 映射；仍在处理时按工具返回的间隔用原回执续查，并继续独立步骤。若本次原生结果为 no_query+inspect_receipt，停止轮询该项，保留回执并报告原因。已受理的同源任务禁止重新 start、用 status 恢复上传或更换任务 ID。仅缺少同源原任务时才按已有授权补转写。',
+        '没有说话人标签的词可用于核对台词和时码。角色身份、声线及人工试听仍须各自证据。',
+        '这些本地补证步骤可直接继续。只有明确工具不可用、同源证据无法核实或超出授权时，才报告具体未完成项。人工试听仍未发生时记录待听，不写已经通过。',
         '正式成片由 drama_render stage_delivery 归档并回读。归档失败时保留候选在工作目录，继续能完成的复核，不手动复制候选到交付目录。',
       ].join('')
       : ''
