@@ -9,7 +9,11 @@ import { fileSha256 } from './cache.ts'
 import type { RenderResumeFile } from './render-resume.ts'
 import type { DeliveryRenderInputs } from './source-record.ts'
 
-/** Point to the native repair without choosing another track or publishing a receipt. */
+/**
+ * Explain how to repair failed music evidence with the native composer.
+ * @param reason - Cause of the failed evidence check.
+ * @returns The render error with recovery guidance for the current music decision.
+ */
 export function renderMusicEvidenceError(reason: unknown): HarnessError {
   const detail = reason instanceof Error ? reason.message : String(reason)
   return new HarnessError(`严格配乐预检未通过：${detail}。采用配乐时请保留当前选曲和时间线，使用本地 drama_bgm compose 得到同源 WAV 和收据后续跑。明确不加配乐时请使用 no_bgm 和本集空段计划。`,

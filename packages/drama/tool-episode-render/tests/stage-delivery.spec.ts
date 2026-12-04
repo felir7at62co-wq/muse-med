@@ -766,8 +766,8 @@ describe('stageEpisodeDelivery', () => {
     expect(result.delivery_package).toMatchObject({ status: 'candidate' })
     expect(result.warnings).toContain('待人工复核：' + LISTENING_PENDING)
     const receipt: unknown = JSON.parse(await readFile(f.receipt, 'utf8'))
-    expect(receipt).toMatchObject({ status: 'candidate', content_review: { pending: [LISTENING_PENDING] },
-      speech_evidence_sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) })
+    expect(receipt).toMatchObject({ status: 'candidate', content_review: { pending: [LISTENING_PENDING] } })
+    expect(receipt).toHaveProperty('speech_evidence_sha256', expect.stringMatching(/^[a-f0-9]{64}$/u))
     expect(receipt).not.toHaveProperty('speech_pending')
   })
 
