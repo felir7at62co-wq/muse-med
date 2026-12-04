@@ -29,7 +29,6 @@ import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-characte
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { readMediaPostprocess } from './mediakit.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { assertPaidVideoIntent, confirmImplicitVideoTargets, paidVideoIntent, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -665,15 +664,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.fiber.assertActive()
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
   })
-  let intent: ProjectionHandle<ReturnType<typeof paidVideoIntent.stateSchema.parse>> | undefined
   if (config.requireVideoIntent) ctx.inject(['sessionProjections'], async (scope) => {
     const handle = await scope.sessionProjections.register(paidVideoIntent)
     scope.fiber.assertActive()
-    intent = handle
-    scope.effect(() => () => { if (intent === handle) intent = undefined })
+    scope.effect(() => scope.provide('jubianPaidVideoIntent', handle))
   })
   const videoIntentFor = (agent?: Agent, confirmed?: ConfirmedVideoPreviews) => config.requireVideoIntent
-    ? (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, confirmed) : undefined
+    ? (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, ctx.get('jubianPaidVideoIntent'), agent, target, ledger.root, confirmed) : undefined
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
   ctx.provide('jubianGenerationSessionBindings', generationSessionBindings)
@@ -1431,6 +1428,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         }
         const agent = exec.agent
         let confirmed: ConfirmedVideoPreviews | undefined
+        const intent = ctx.get('jubianPaidVideoIntent')
         const current = agent && intent?.stateOf(agent.session)
         if (current?.clarify && !current.grant && agent && !historyReadOnly
           && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) {

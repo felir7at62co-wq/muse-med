@@ -13,7 +13,7 @@ const directory = join(tmpdir(), 'series')
 const board: VideoPaymentTarget = { projectDir: directory, scriptId: 7241, episode: 8, storyboardId: 123, pack: 2, key: 'p2' }
 const blank = (cwd?: string, inherited = 0) => paidVideoIntent.init({ cwd } as SessionHeader, SessionLogOffset(inherited))
 function input(parts: string[], seq = 0): SessionEvent {
-  return { seq: SessionSeq(seq), time: seq, type: 'user/message', data: createUserMessage({
+  return { seq: SessionSeq(seq), time: seq, type: 'user/message', surfaceOp: 'append', data: createUserMessage({
     source: { kind: 'user' }, content: parts.map(text => ({ type: 'text', text })) }) }
 }
 const state = (text: string, prev: State = blank(directory)) => paidVideoIntent.apply(prev, input([text]))

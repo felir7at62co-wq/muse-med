@@ -22,6 +22,10 @@ const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number()
 type State = z.infer<typeof stateSchema>
 type Grant = z.infer<typeof grant>
 
+declare module '@deepseek-ai/cordis' {
+  interface Context { jubianPaidVideoIntent: ProjectionHandle<State> }
+}
+
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionStateMap { jubianPaidVideoIntent: State }
 }

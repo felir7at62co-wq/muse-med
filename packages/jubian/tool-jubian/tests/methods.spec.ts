@@ -1625,11 +1625,11 @@ describe('jubian_video', () => {
     expect(await ledger.records()).toEqual([])
   })
 
-  it('checks scoped video authorization on a new retry and only replays an already authorized retry', async () => {
+  it.each([1, null])('checks scoped video authorization on a new type %s retry and only replays an already authorized retry', async (taskType) => {
     await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708 }))
     const { client, calls } = stubClient(request => request.path.includes('sub/list')
       ? { rows: [{ id: 99, taskStatus: 'failed' }] }
-      : { id: 42, scriptId: 2708, episodeCount: 9, taskType: 1, taskStatus: 'failed', realCost: '0.0' })
+      : { id: 42, scriptId: 2708, episodeCount: 9, taskType, taskStatus: 'failed', realCost: '0.0' })
     const args = { method: 'retry', task_id: 42, idempotency_key: 'operator-retry' }
     const assertVideoIntent = vi.fn(async () => { throw new Error('preview only') })
     const deps = { retryProjectDir: root, assertVideoIntent }

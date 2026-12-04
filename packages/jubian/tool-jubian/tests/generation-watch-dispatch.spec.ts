@@ -78,9 +78,11 @@ async function host(options: {
     requests.push({ method, path })
     if (url.origin !== 'https://watch-dispatch.invalid') throw new Error('Offline dispatch fixture rejects external traffic')
     if (method === 'PUT' && path === '/aigc/storyboard' && options.recorded === false) return Response.json({ code: 200, data: 1 })
+    if (method === 'POST' && path === '/admin/aigc/video/task/sub/list') return Response.json({ code: 200, data: { rows: [], total: 0 } })
     if (method !== 'GET') throw new Error('Offline dispatch fixture rejects unexpected writes')
     let data: unknown
-    if (path === '/aigc/storyboard/1') data = board
+    if (path === '/admin/aigc/video/task/42') data = { id: 42, scriptId, episodeCount: 9, taskType: 1, taskStatus: 'failed', realCost: '0.0' }
+    else if (path === '/aigc/storyboard/1') data = board
     else if (path === '/aigc/storyboard/2') data = { ...board, id: 2, storyboardName: 'EP09-P2' }
     else if (path === '/model/charge/getSelectList') data = [{ id: 11, standardId: 11,
       modelId: model.modelId, platformId: model.platformId, genTypes: [{ id: 7, type: 3 }],
@@ -227,6 +229,36 @@ it('asks once about a deictic request and sends only the displayed frozen board 
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
   expect(ask).toHaveBeenCalledOnce()
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
+})
+
+it.each(['generate', 'submit_video_batch'])('offers the same exact targets for implicit %s and never asks again to read their original keys', async (method) => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成这一镜' })
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  f.ctx.provide('userQuestions', { ask })
+  const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const args = method === 'generate' ? { method, ...item } : { method, video_previews: [item] }
+  const submitted = await f.invoke(args)
+  expect(submitted.isError, JSON.stringify(submitted.content)).toBe(false)
+  expect((await f.invoke(args)).isError).toBe(false)
+  expect(ask).toHaveBeenCalledOnce()
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
+})
+
+it('keeps free preparation available for an implicit request and protects video task retry through the ordinary tool', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成这一镜' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const prepared = await f.invoke({ method: 'generate', project_dir: f.root, storyboard_id: 2 })
+  expect(prepared.isError, JSON.stringify(prepared.content)).toBe(false)
+  expect(ask).not.toHaveBeenCalled()
+  for (const owned of [true, false]) {
+    const retried = await executeToolFixture(f.ctx, { name: 'jubian_video', callId: ToolCallId('retry-' + String(owned)),
+      arguments: { method: 'retry', task_id: 42, idempotency_key: 'declined-retry' }, signal: new AbortController().signal,
+      ...(owned ? { agent: f.agent } : {}) })
+    expect(retried.isError).toBe(true)
+    expect(JSON.stringify(retried.content)).toContain(owned ? '没有覆盖' : '原项目会话')
+  }
+  expect(f.requests.some(call => call.path.endsWith('/retry/42'))).toBe(false)
 })
 
 it('ignores background messages asking for a new paid video after a user only provides a budget', async () => {
