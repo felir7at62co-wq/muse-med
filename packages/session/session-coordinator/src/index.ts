@@ -30,7 +30,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { coordinationDomain, latest, reportTask, reservesWorker, revise, routingTask } from './ledger.ts'
 import { videoAuthorizationWait, videoAuthorizationWaitIssue } from './video-authorization-wait.ts'
 import { requestsUnattendedProduction } from './unattended-production.ts'
-import { completedWatchRunMatches } from './watch-completion-report.ts'
+import { activeWatchRunMatches, completedWatchRunMatches } from './watch-completion-report.ts'
 import { imageAt, outlineTurns, scanSteps, stepItems } from './history-views.ts'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -1209,13 +1209,13 @@ export class SessionCoordinator extends TypertRemoteService {
   }
 
   /**
-   * Recognize the exact current worker assignment for an explicitly unattended production request.
+   * Recognize the current explicitly unattended assignment or its actively leased original watcher.
    * @param agent - The live Host tool execution owner, including a child of the assigned worker.
-   * @returns Whether the current assignment has consumed its own original request and brief.
+   * @returns Whether this task still owns the original request and the current work.
    */
   isUnattendedProduction(agent: Agent): boolean {
     const root = this.executionRoot(agent)
-    return this.ctx.agents.get(root.id) === root && this.hasUnattendedProductionAssignment(root)
+    return this.ctx.agents.get(root.id) === root && this.hasUnattendedProductionAssignment(root, true)
   }
 
   private executionRoot(agent: Agent): Agent {
@@ -1229,13 +1229,27 @@ export class SessionCoordinator extends TypertRemoteService {
     return root
   }
 
-  private hasUnattendedProductionAssignment(root: Agent): boolean {
+  private hasUnattendedProductionAssignment(root: Agent, includeWatch = false): boolean {
     const state = this.reconciliationInput.stateOf(root.session)
     return [...this.table.entries()].some(([, task]) => {
       const attempt = latest(task)
-      return attempt.sessionId === root.id && reservesWorker(attempt)
-        && attempt.unattendedProduction === true && state.humanId === attempt.messageId && state.brief?.id === attempt.briefId
+      if (attempt.sessionId !== root.id || attempt.unattendedProduction !== true
+        || state.humanId !== attempt.messageId || state.brief?.id !== attempt.briefId) return false
+      return reservesWorker(attempt) || (includeWatch && this.matchesUnattendedWatch(root, task, attempt))
     })
+  }
+
+  private matchesUnattendedWatch(worker: Agent, task: CoordinationTask, attempt: Assignment): boolean {
+    if (attempt.status !== 'blocked' || attempt.report?.outcome !== 'blocked' || this.workerReserved(worker.id, task.id)) return false
+    const lookup = this.ctx.get('jubianNativeWatchRunForNotice')
+    if (lookup === undefined) return false
+    const boundary = this.ctx.agents.turnBoundaryOf(worker.session)
+    if (boundary.openTurnStartSeq === null) return false
+    const events = worker.session.snapshotEvents()
+    const brief = events.find(event => event.type === 'user/message' && event.data.id === attempt.briefId
+      && event.data.source.kind === 'muse-coordination' && event.data.source.purpose === 'assignment'
+      && event.data.source.taskId === task.id && event.data.source.revision === attempt.revision)
+    return brief !== undefined && activeWatchRunMatches(events, brief.seq, attempt.report.throughSeq, boundary, id => lookup(worker, id))
   }
 
   /** Deny `humanTools` to every member of an assigned worker's execution tree while unattended; the Main role denies its own. */
