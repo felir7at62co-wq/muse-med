@@ -49,6 +49,8 @@ import { DesktopCommandManager } from './command-management.ts'
 import { UpgradeBackupNotice } from './upgrade-backup-notice.ts'
 import { serveWebDocument, authenticateWebHost, authenticatedWebHostRequest, forwardWebRequest } from './web-document.ts'
 import { DesktopFatalRecovery } from './fatal-recovery.ts'
+import { inspectDesktopCredentialsRecovery } from './credentials-recovery.ts'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
 import { OperationJournal } from './operation-journal.ts'
 import { runOperationReportJob, type OperationReportJobResult } from './operation-report-job.ts'
@@ -165,6 +167,13 @@ const recovery = new DesktopFatalRecovery({
   messages: () => currentDesktopLocale().messages,
   show: options => dialog.showMessageBox(options),
   stop: () => { shuttingDown = true; return stopForRecovery() },
+  inspectCredentials: (error, source) => {
+    if (!app.isPackaged || backendReady || source !== 'host' || !(error instanceof DesktopHostFatalError)) return undefined
+    return inspectDesktopCredentialsRecovery(resolveDshHome(), error.message).catch((_error: unknown) => {
+      // A failed inspection leaves the original Host diagnostic and its recovery actions available.
+      return undefined
+    })
+  },
   disablePlugins: async () => {
     const manager = new DesktopProjectManager(activeDesktopPaths(), runtimeResources())
     const backupPath = await manager.disableAllPlugins()
