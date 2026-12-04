@@ -4,7 +4,7 @@ import http from 'node:http';
 import {mkdir,mkdtemp,readFile,rm,writeFile,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {openConnectorStore,readConnectorKey} from './connector-store.mjs';
+import {openConnectorStore,readConnectorKey,tokenExpiry} from './connector-store.mjs';
 import {ConnectorUpstreamError,createConnectorUpstreams,probeHttpsBase} from './connector-upstreams.mjs';
 import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions,upgradeConnectorBases} from './connectors-http.mjs';
 import {examFor,parseExamList} from './exam-list.mjs';
@@ -286,6 +286,18 @@ test("the owner alone sees and saves the 剧变 access token, sealed with the us
   assert.equal((await other.call('/api/muse/connectors/jubian-billing/token',{method:'DELETE'})).status,404);
  }
  assert.deepEqual(tested,[42,42]);
+});
+
+test('a token that is a JWT reports the expiry it states, and any other token reports none',async t=>{
+ const jwt=exp=>['eyJhbGciOiJIUzI1NiJ9',Buffer.from(JSON.stringify({sub:'1',exp})).toString('base64url'),'signature'].join('.');
+ assert.equal(tokenExpiry(jwt(1_800_000_000)),1_800_000_000_000);
+ for(const token of ['tok-plain','a.b.c','x.'+Buffer.from('{"exp":"soon"}').toString('base64url')+'.y',jwt(0),jwt(1.5),'x.!!.y'])assert.equal(tokenExpiry(token),null,token);
+ const f=await gateway(t),exp=Math.floor(Date.now()/1000)+86400;f.up.state.shellToken=jwt(exp);
+ const saved=await f.put('drama-shell',jwt(exp));assert.equal(saved.body.state,'ready');assert.equal(saved.body.expires_at,exp*1000);
+ await f.put('nexus','tok-nexus');
+ const listed=(await f.call('/api/muse/connectors')).body.connectors;
+ assert.deepEqual(listed.map(item=>[item.id,item.expires_at]),[['nexus',null],['drama-shell',exp*1000],['jubian',null]]);
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/token',{method:'DELETE'})).body.expires_at,null);
 });
 
 test('reads are bounded per person, and malformed input is refused before any upstream call',async t=>{

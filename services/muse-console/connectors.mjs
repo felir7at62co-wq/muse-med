@@ -136,13 +136,14 @@ function queryOf(text){
 /**
  * Gateway connector state reader and token writer, always with the viewer's own session cookie.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
- * @returns {{list:(cookie:string)=>Promise<Array<{id:string,state:string,checkedAt:number|null,reason:string|null}>>,save:(cookie:string,id:string,token:string,context:{origin:string,user?:string})=>Promise<object>,remove:(cookie:string,id:string,context:{origin:string})=>Promise<void>,refreshJubian:(cookie:string,options:{project?:number},context:{origin:string})=>Promise<object>}} Calls; failures are `SourceError`.
+ * @returns {{list:(cookie:string)=>Promise<Array<{id:string,state:string,checkedAt:number|null,reason:string|null,expiresAt:number|null}>>,save:(cookie:string,id:string,token:string,context:{origin:string,user?:string})=>Promise<object>,remove:(cookie:string,id:string,context:{origin:string})=>Promise<void>,refreshJubian:(cookie:string,options:{project?:number},context:{origin:string})=>Promise<object>}} Calls; failures are `SourceError`.
  */
 export function createConnectorSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=20_000}){
  const call=jsonCaller({origin,fetch:request,timeoutMs});
- // r41 answers `{id, state, checked_at (ms), reason}` per connector.
- const entry=item=>({id:item.id,state:CONNECTOR_STATES.includes(item?.state)?item.state:'failed',checkedAt:Number.isSafeInteger(item?.checked_at)&&item.checked_at>0?item.checked_at:null,
-  reason:typeof item?.reason==='string'&&item.reason?item.reason.replace(/[\x00-\x1f\x7f]/g,' ').slice(0,120):null});
+ // The gateway answers `{id, state, checked_at (ms), reason, expires_at (ms, the expiry a JWT token states; absent before it)}`.
+ const time=value=>Number.isSafeInteger(value)&&value>0?value:null;
+ const entry=item=>({id:item.id,state:CONNECTOR_STATES.includes(item?.state)?item.state:'failed',checkedAt:time(item?.checked_at),
+  reason:typeof item?.reason==='string'&&item.reason?item.reason.replace(/[\x00-\x1f\x7f]/g,' ').slice(0,120):null,expiresAt:time(item?.expires_at)});
  const check=(id,publicOrigin)=>{if(!IDS.has(id)||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');};
  return {
   async list(cookie){

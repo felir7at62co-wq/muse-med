@@ -22,19 +22,21 @@ const query=params=>{const search=new URLSearchParams();for(const [key,value] of
 
 /**
  * The connector cards. The 剧变 access token card (shown when the gateway lists it, to the owner only) also takes the 剧变 user id.
- * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null}>,focus?:string|null,error?:{id:string,code:string}|null}} data Base path, form token, the viewer's states from the gateway (one card for each connector it keeps), the card asked for with `?c=`, and the last failed save.
+ * A token that states its expiry shows it; within `warnMs` of it the card says 快到期, and past it 已过期.
+ * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null,expiresAt?:number|null}>,now?:number,warnMs?:number,focus?:string|null,error?:{id:string,code:string}|null}} data Base path, form token, the viewer's states from the gateway (one card for each connector it keeps), the time and warning lead time, the card asked for with `?c=`, and the last failed save.
  * @returns {string} Page body.
  */
-export function connectorsBody({base,csrf,states,focus=null,error=null}){
+export function connectorsBody({base,csrf,states,now=Date.now(),warnMs=3*86_400_000,focus=null,error=null}){
  const byId=new Map(states.map(item=>[item.id,item]));
  const cards=CONNECTORS.filter(({id})=>byId.has(id)).map(({id,name})=>{
-  const item=byId.get(id),[dot,label]=STATES[item.state]??STATES.failed;
+  const item=byId.get(id),ends=item.state!=='none'&&Number.isSafeInteger(item.expiresAt)?item.expiresAt:null;
+  const [dot,label]=ends!==null&&item.state!=='expired'&&ends<=now?STATES.expired:ends!==null&&item.state==='ready'&&ends-now<warnMs?['warn','快到期']:STATES[item.state]??STATES.failed;
   const access=id===ACCESS_CONNECTOR;
   const failed=error?.id===id?(access&&(error.code==='invalid'||error.code==='invalid_request')?'没存上：用户 ID 或令牌格式不对':ERRORS[error.code]??ERRORS.unavailable):null;
   // 剧变 refuses a wrong user id the same way as a wrong token, so the access card says which two to check instead of 已过期.
   const told=item.reason&&(item.state==='failed'||access&&item.state==='expired');
   return `<div class="card cc${focus===id?' on':''}" id="${escape(id)}"><h2 class="c-${TINTS[id]??'gray'}"><i aria-hidden="true"></i>${escape(name)}</h2>
-<span class="st2">${pill(dot,told?item.reason:label)}${item.checkedAt?`<span class="note">${escape(time(item.checkedAt))}</span>`:''}</span>
+<span class="st2">${pill(dot,told?item.reason:label)}${item.checkedAt?`<span class="note">${escape(time(item.checkedAt))}</span>`:''}${ends!==null&&item.state!=='expired'?`<span class="note">${escape(time(ends))} 到期</span>`:''}</span>
 ${access?'<span class="note">剧变 API 控制台 → 个人设置 → 系统访问令牌。网关加密保存，用它按每次调用读剧变实收来对账；只有你看得到这张卡。</span>':''}
 <form method="post" action="${escape(base+'/connectors/token')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}">${access?'<input class="uid" type="text" name="user" inputmode="numeric" pattern="[1-9][0-9]{0,9}" autocomplete="off" required maxlength="10" aria-label="剧变用户 ID" placeholder="用户 ID">':''}<input type="password" name="token" autocomplete="off" required maxlength="4096" aria-label="${escape(name)} token" placeholder="${access?'访问令牌':'token'}"><button class="btn" type="submit">测试连接</button></form>
 ${item.state!=='none'?`<form method="post" action="${escape(base+'/connectors/delete')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}"><button class="btn" type="submit">删除</button></form>`:''}

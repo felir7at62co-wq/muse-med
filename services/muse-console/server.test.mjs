@@ -2446,7 +2446,7 @@ test('the top line names the connector, what stops, and where to fix it; several
   assert.match(page,/href="\/console\/connectors\?c=nexus"/);
   assert.match(page,/去连接器/);
   assert.match(page,/剧壳连接器连不上/);
-  assert.match(page,/剧壳查剧会停；出图、出片和转写照常/);
+  assert.match(page,/剧壳查剧和剧壳导入会停；出图、出片和转写照常/);
   assert.match(page,/<details[^>]*>/);
   assert.match(page,/<summary[^>]*>[^]*?2 条告警/);
  }finally{await app.close();}
