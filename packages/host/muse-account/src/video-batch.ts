@@ -38,7 +38,7 @@ const price = z.object({ unit: z.enum(['image', 'second', 'token']).optional(), 
 const stop = z.object({
   reason: z.enum(['failed', 'uncertain', 'over-estimate', 'stopped-by-person', 'interrupted']),
   episode: z.string().optional(), shot: z.string().optional(), job_id: jobId.optional(), text: z.string().optional(),
-  hint: z.string().optional(), cost_fen: fen.nullable().optional(),
+  kind: z.string().optional(), hint: z.string().optional(), cost_fen: fen.nullable().optional(),
   alternatives: z.array(z.object({ id: z.string(), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional() }))
     .optional(),
 })
@@ -550,6 +550,22 @@ function otherModels(halted: MuseVideoBatchRecord['stop']): string {
     : `；网关提到的其他模型有 ${halted.alternatives.map(otherModel).join('、')}。要换模型，先用 ask_user_question 把这些模型和价格列给对方选，再把选中的 model 给 resume`
 }
 
+/** The gateway's failure kind for a shot that the supplier's content review refused. */
+const CONTENT_REJECTED = 'content_rejected'
+
+/**
+ * The two choices offered after the supplier's content review refused a shot: a rewritten prompt in a new batch, or another
+ * model for the rest of this batch. Both are confirmed on the money card again.
+ * @param when - When the batch can go on, as a clause ending in a comma, or an empty string when it can go on now.
+ * @returns The guidance.
+ */
+function reviewChoices(when: string): string {
+  return '用 ask_user_question 让对方选「改提示词」还是「换模型」，同一句话在不同模型上审核松紧不同。'
+    + `改提示词：和对方改好这一镜的提示词或参考图，${when}用 video_generate 把它和还没出的镜头另出一批，原来这一批不再 resume。`
+    + `换模型：用 video_settings get 把这一批以外能用的模型、价格和说明列给对方选，说明写着审核较严的放后面；${when}把选中的 model 给 video_batch resume。`
+    + '两样都会在卡片上再确认一次；不出了就停在这里。'
+}
+
 /**
  * The notice told at once when a running batch stops submitting while shots are still in flight: why, what is still being
  * made, and what to tell the person now. The end notice follows when those shots have ended.
@@ -562,7 +578,9 @@ function stopNoticeOf(record: MuseVideoBatchRecord & { stop: NonNullable<MuseVid
   const name = batchName(record)
   const others = otherModels(record.stop)
   const head = `${name}停止提交新镜头：出完 ${totals.done}/${totals.shots} 镜，还有 ${totals.running} 镜已提交、在出，出完会再发一条通知。${stopReason(record.stop)}`
-  const next = `下一步：现在就把原因${others === '' ? '' : '和可换的模型'}告诉对方，不用等在出的镜头。下一条通知说这一批停了以后，接着出用 video_batch resume，会在卡片上再问一次${others}；不出了就停在这里。`
+  const next = record.stop.kind === CONTENT_REJECTED
+    ? `下一步：现在就把原因告诉对方，不用等在出的镜头，并${reviewChoices('下一条通知说这一批停了以后，')}`
+    : `下一步：现在就把原因${others === '' ? '' : '和可换的模型'}告诉对方，不用等在出的镜头。下一条通知说这一批停了以后，接着出用 video_batch resume，会在卡片上再问一次${others}；不出了就停在这里。`
   return { text: `${head}\n${next}`, summary: `${name}停止提交` }
 }
 
@@ -589,7 +607,9 @@ function noticeOf(record: MuseVideoBatchRecord, overrun: number): { text: string
     : `${totals.possibly_charged} 镜结果不确定，可能已扣费；它们只会用原编号原样再发去找回，不会重出。`
   const next = record.state === 'done'
     ? '下一步：现在就把视频交给对方，不等对方来问：video_batch get 加 episode 拿每镜的 job_id，generation_job save 存到本机，回复里给出存好的视频；需要时用 video_upscale 提升画质、subtitle_erase 擦字幕。'
-    : `下一步：先用 video_batch get 看清楚再告诉对方。接着出用 video_batch resume，会在卡片上再问一次${otherModels(halted)}；不出了就停在这里。`
+    : halted?.kind === CONTENT_REJECTED
+      ? `下一步：先用 video_batch get 看清楚，再把原因告诉对方，并${reviewChoices('')}`
+      : `下一步：先用 video_batch get 看清楚再告诉对方。接着出用 video_batch resume，会在卡片上再问一次${otherModels(halted)}；不出了就停在这里。`
   const state = record.state === 'done' ? '出完了' : record.state === 'interrupted' ? '中断了' : '停了'
   return { text: [head, money, flying, unsure, next].filter(line => line !== '').join('\n'), summary: `${name}${state}` }
 }
@@ -1213,7 +1233,7 @@ export class MuseVideoBatches {
           shot.cost = jobCost(job)
           // Only an exact cost is told as charged; an estimate is held for a possible charge and stays unknown here.
           this.halt(record, { reason: 'failed', ...where, cost_fen: shot.cost.state === 'exact' ? shot.cost.fen : null,
-            text: unlinked(job.error?.text ?? (job.state === 'canceled' ? '任务被取消了。' : '任务失败了。')),
+            ...(job.error === undefined ? {} : { kind: job.error.kind }), text: unlinked(job.error?.text ?? (job.state === 'canceled' ? '任务被取消了。' : '任务失败了。')),
             ...(job.error?.hint === undefined ? {} : { hint: job.error.hint }),
             ...(job.error?.alternatives === undefined ? {} : { alternatives: job.error.alternatives }) })
           break

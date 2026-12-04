@@ -212,6 +212,39 @@ it('stops the whole batch at a failed shot, follows the shots already submitted,
   expect(told).toContain('接着出用 video_batch resume，会在卡片上再问一次；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。要换模型，先用 ask_user_question')
 })
 
+it('offers a rewritten prompt in a new batch or another model on resume, both on the card again, when content review refused a shot', async () => {
+  const { client } = gateway((key, reads) => key.endsWith('-1')
+    ? { state: 'failed', cost: { fen: 0, state: 'exact' }, error: { kind: 'content_rejected', text: '内容没有通过供应商审核，请修改提示词或参考图' } }
+    : reads >= 3 ? { state: 'done' } : undefined)
+  const { batches, notify } = await setup(client)
+  const start = await started(batches, [episode('1', [5, 5, 5])])
+  expect((await settled(batches, start.batch_id)).stop).toMatchObject({ reason: 'failed', kind: 'content_rejected', cost_fen: 0 })
+  await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(2) })
+  expect(notify.mock.calls[0]![1].split('\n')).toEqual([
+    `视频批次 ${start.batch_id}（雨夜）停止提交新镜头：出完 0/3 镜，还有 1 镜已提交、在出，出完会再发一条通知。原因：有镜头失败，第 1 集「1」：内容没有通过供应商审核，请修改提示词或参考图。这一镜没有扣费。`,
+    '下一步：现在就把原因告诉对方，不用等在出的镜头，并用 ask_user_question 让对方选「改提示词」还是「换模型」，同一句话在不同模型上审核松紧不同。'
+      + '改提示词：和对方改好这一镜的提示词或参考图，下一条通知说这一批停了以后，用 video_generate 把它和还没出的镜头另出一批，原来这一批不再 resume。'
+      + '换模型：用 video_settings get 把这一批以外能用的模型、价格和说明列给对方选，说明写着审核较严的放后面；下一条通知说这一批停了以后，把选中的 model 给 video_batch resume。'
+      + '两样都会在卡片上再确认一次；不出了就停在这里。'])
+  const told = notify.mock.calls[1]![1].split('\n')
+  expect(told[0]).toBe(`视频批次 ${start.batch_id}（雨夜）停了：出完 1/3 镜。原因：有镜头失败，第 1 集「1」：内容没有通过供应商审核，请修改提示词或参考图。这一镜没有扣费。`)
+  expect(told.at(-1)).toBe('下一步：先用 video_batch get 看清楚，再把原因告诉对方，并用 ask_user_question 让对方选「改提示词」还是「换模型」，同一句话在不同模型上审核松紧不同。'
+    + '改提示词：和对方改好这一镜的提示词或参考图，用 video_generate 把它和还没出的镜头另出一批，原来这一批不再 resume。'
+    + '换模型：用 video_settings get 把这一批以外能用的模型、价格和说明列给对方选，说明写着审核较严的放后面；把选中的 model 给 video_batch resume。'
+    + '两样都会在卡片上再确认一次；不出了就停在这里。')
+})
+
+it('keeps no failure kind for a job that ended without the gateway\'s error, and says that it failed or was canceled', async () => {
+  for (const [state, text] of [['failed', '任务失败了。'], ['canceled', '任务被取消了。']] as const) {
+    const { client } = gateway(key => key.endsWith('-1') ? { state } : undefined)
+    const { batches } = await setup(client)
+    const start = await started(batches, [episode('1', [5])])
+    const { stop } = await settled(batches, start.batch_id)
+    expect(stop).toMatchObject({ reason: 'failed', text })
+    expect(stop?.kind).toBeUndefined()
+  }
+})
+
 it('tells a failure at once only to a confirming conversation that can still be reached, and keeps running when that fails', async () => {
   const decide: Parameters<typeof gateway>[0] = (key, reads) => key.endsWith('-1')
     ? { state: 'failed', error: { kind: 'upstream', text: '额度不足' } } : reads >= 3 ? { state: 'done' } : undefined

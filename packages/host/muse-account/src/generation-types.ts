@@ -269,6 +269,8 @@ export interface MuseVideoBatchStop {
   readonly episode?: string | undefined
   readonly shot?: string | undefined
   readonly job_id?: MuseGenerationJobId | undefined
+  /** For a failed job, the gateway's failure kind, such as `content_rejected` when the supplier's content review refused the shot. */
+  readonly kind?: string | undefined
   readonly text?: string | undefined
   readonly hint?: string | undefined
   readonly alternatives?: readonly MuseGenerationAlternative[] | undefined
