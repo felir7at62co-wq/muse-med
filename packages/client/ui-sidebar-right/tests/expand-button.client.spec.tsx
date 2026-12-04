@@ -4,7 +4,7 @@ import { contextMenuHook } from '@deepseek-ai/dsh-client-test-runtime'
  * Mobile devices preserve the header control's identity; desktops release
  * its header space while open.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { useSyncExternalStore } from 'react'
 import * as uiPrimitives from '@deepseek-ai/dsh-client-ui-primitives'
@@ -59,12 +59,15 @@ function mountButton(shortcuts: readonly ShortcutCatalogEntry[] = [], mobile = f
 }
 
 describe('ExpandButton', () => {
-  it('advertises the configured expand binding', async () => {
+  it('advertises the configured expand binding', () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
     const { instance, control, view } = mountButton([{ id: 'sidebar.right.toggle' as never, label: 'Toggle', aliases: [],
       binding: null, keys: ['Ctrl', 'B'], aria: 'Control+B', modified: true, conflicts: [], issue: null }], true)
     expect(control()?.getAttribute('aria-keyshortcuts')).toBe('Control+B')
     fireEvent.pointerEnter(control()!)
-    const tooltip = await view.findByRole('tooltip')
+    act(() => { vi.advanceTimersByTime(500) })
+    const tooltip = view.getByRole('tooltip')
     expect(tooltip.textContent).toContain('chrome.expand')
     expect(Array.from(tooltip.querySelectorAll('kbd'), key => key.textContent)).toEqual(['Ctrl', 'B'])
     act(() => { instance.actions.setExpanded(SESSION, true) })
