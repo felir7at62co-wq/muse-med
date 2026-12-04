@@ -592,21 +592,28 @@ def print_report(res, out=None):
 
 
 def asr_segments(folder, ep):
-    """ASR segments [(start, norm text, feats)] of one episode from transcript/raw/000N-vK.json, highest version."""
-    if not folder or not os.path.isdir(folder):
-        return []
-    best = None
-    for n in os.listdir(folder):
-        m = re.match(r"^0*(\d{1,4})-v(\d+)\.json$", n)
-        if m and int(m.group(1)) == ep and (best is None or int(m.group(2)) > best[0]):
-            best = (int(m.group(2)), n)
-    if not best:
+    """ASR segments [(start, norm text, feats)] of one episode from transcript/raw/000N-vK.json, highest version. The folder and
+    the file are opened without following a symlink, because the root opening task runs this over folders Bots wrote."""
+    if not folder:
         return []
     try:
-        with open(os.path.join(folder, best[1]), encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
+        dir_fd = os.open(folder, O_DIR)
+    except OSError:
         return []
+    try:
+        best = None
+        for n in os.listdir(dir_fd):
+            m = re.match(r"^0*(\d{1,4})-v(\d+)\.json$", n)
+            if m and int(m.group(1)) == ep and (best is None or int(m.group(2)) > best[0]):
+                best = (int(m.group(2)), n)
+        if not best:
+            return []
+        try:
+            data = json.loads(read_small(dir_fd, best[1], MAX_FILE_BYTES * 4).decode("utf-8"))
+        except (OSError, InputError, ValueError):
+            return []
+    finally:
+        os.close(dir_fd)
     out = []
     for s in data if isinstance(data, list) else data.get("segments", []):
         if isinstance(s, dict) and isinstance(s.get("text"), str) and isinstance(s.get("start"), (int, float)):

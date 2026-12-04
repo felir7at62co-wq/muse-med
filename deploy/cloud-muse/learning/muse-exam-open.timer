@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 15 minutes, see whether a transcription exam can be opened
+
+[Timer]
+OnCalendar=*-*-* *:07/15:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

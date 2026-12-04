@@ -7,6 +7,7 @@ import datetime
 import json
 import os
 import pathlib
+import sqlite3
 import subprocess
 from contextlib import redirect_stderr, redirect_stdout
 
@@ -32,13 +33,27 @@ def load():
 kc = load()
 
 
+def add_entry(db_path, category, shells, names, works, opened_at=None):
+    db = sqlite3.connect(db_path)
+    hold = json.dumps(dict(shells=shells, names=names, works=works), ensure_ascii=False)
+    cur = db.execute("INSERT INTO exam_dramas(category,hide,title,hold_json,give_json,added_by,added_at,opened_at) "
+                     "VALUES(?,'script',?,?,'{}','t',0,?)", (category, names[0] if names else None, hold, opened_at))
+    db.commit()
+    db.close()
+    return cur.lastrowid
+
+
 @pytest.fixture()
 def world(tmp_path):
-    lst = dict(summary=dict(exam=['901']), entries=[
-        dict(shell='901', category='exam', names=EXAM_NAMES, shells=['901'], works=['hongguo:7600000000000000901']),
-        dict(shell='902', category='learn', names=LEARN_NAMES, shells=['902'], works=['hongguo:7600000000000000902']),
-    ])
-    (tmp_path / 'list.json').write_text(json.dumps(lst, ensure_ascii=False), encoding='utf-8')
+    db = tmp_path / 'state.sqlite'
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE exam_dramas(id INTEGER PRIMARY KEY,category TEXT NOT NULL,hide TEXT NOT NULL,title TEXT,"
+                "hold_json TEXT NOT NULL,give_json TEXT NOT NULL,note TEXT,added_by TEXT NOT NULL,added_at INTEGER NOT NULL,"
+                "opened_by TEXT,opened_at INTEGER)")
+    con.commit()
+    con.close()
+    add_entry(db, 'exam', ['901'], EXAM_NAMES, ['hongguo:7600000000000000901', 'douyin:7400000000000000901'])
+    add_entry(db, 'learn', ['902'], LEARN_NAMES, ['hongguo:7600000000000000902'])
     orig = tmp_path / 'originals' / '剧壳-901'
     orig.mkdir(parents=True)
     (orig / '第001集.md').write_text(ORIGINAL, encoding='utf-8')
@@ -48,7 +63,7 @@ def world(tmp_path):
     (kb / 'README.md').write_text('# 知识库\n', encoding='utf-8')
     git(kb, 'init', '-q')
     commit(kb, 'start')
-    return dict(root=tmp_path, kb=kb, list=tmp_path / 'list.json', originals=tmp_path / 'originals', log=tmp_path / 'log')
+    return dict(root=tmp_path, kb=kb, db=db, originals=tmp_path / 'originals', log=tmp_path / 'log')
 
 
 def git(kb, *args):
@@ -65,14 +80,14 @@ def commit(kb, message):
 def run(world, *extra):
     out = io.StringIO()
     with redirect_stdout(out):
-        code = kc.main(['--list', str(world['list']), '--kb', str(world['kb']), '--originals', str(world['originals']),
+        code = kc.main(['--console-db', str(world['db']), '--kb', str(world['kb']), '--originals', str(world['originals']),
                         '--log-dir', str(world['log']), *extra])
     log = ''.join(p.read_text(encoding='utf-8') for p in sorted(world['log'].glob('*.txt')))
     return code, out.getvalue(), log
 
 
 def hits_for(world, text):
-    exams = kc.load_exams(str(world['list']))
+    exams = kc.load_exams(str(world['db']))
     return [(kind, detail) for _, kind, detail in kc.find_hits(text, exams, kc.Originals(str(world['originals']), exams))]
 
 
@@ -96,8 +111,9 @@ def test_a_shell_id_counts_next_to_剧壳_or_on_a_shells_line_but_not_as_a_bare_
     assert hits_for(world, '这一集花了 901 元，剧壳-9011 是另一部') == []
 
 
-def test_a_hongguo_id_is_matched_exactly(world):
-    assert ('红果编号', '7600000000000000901') in hits_for(world, 'works: [hongguo:7600000000000000901]')
+def test_a_work_id_of_any_platform_is_matched_exactly(world):
+    assert ('作品编号', 'hongguo:7600000000000000901') in hits_for(world, 'works: [hongguo:7600000000000000901]')
+    assert ('作品编号', 'douyin:7400000000000000901') in hits_for(world, '抖音 7400000000000000901 那一集')
     assert hits_for(world, '17600000000000000901') == []
 
 
@@ -141,7 +157,7 @@ def test_since_skips_older_commits_but_still_reads_the_working_tree(world):
 def test_the_report_names_no_drama_id_or_path_and_the_log_has_the_details(world):
     (world['kb'] / '转写' / '雾港来信.md').write_text('港口的第七封信，剧壳-901，hongguo:7600000000000000901', encoding='utf-8')
     code, out, log = run(world, '--history')
-    assert code == 1 and '考题第 1 部' in out
+    assert code == 1 and '考题条目 #1' in out
     for secret in ['雾港', '港口', '901', '7600000000000000901', '.md']:
         assert secret not in out
     assert '剧壳-901' in log and '雾港来信.md' in log
@@ -156,10 +172,36 @@ def test_a_symlink_in_the_knowledge_base_is_not_followed(world, tmp_path):
     assert code == 0
 
 
-def test_a_missing_list_stops_without_a_verdict(world):
-    world['list'].unlink()
+def test_an_opened_exam_is_no_longer_checked_unless_asked_for(world):
+    con = sqlite3.connect(world['db'])
+    con.execute("UPDATE exam_dramas SET opened_at=1, opened_by='root:exam_ops' WHERE id=1")
+    con.commit()
+    con.close()
+    (world['kb'] / '转写' / 'opened.md').write_text('港口的第七封信的复盘，剧壳-901', encoding='utf-8')
+    code, out, _ = run(world, '--since', TOMORROW)
+    assert code == 0 and '没有命中' in out
+    code, out, _ = run(world, '--since', TOMORROW, '--entry', '1')
+    assert code == 1 and '考题条目 #1' in out
+
+
+def test_a_second_exam_is_reported_under_its_own_entry_number(world):
+    add_entry(world['db'], 'exam', [], ['灯塔守夜人的女儿'], ['douyin:7400000000000000903'])
+    (world['kb'] / '转写' / 'other.md').write_text('灯塔守夜人的女儿', encoding='utf-8')
+    code, out, _ = run(world, '--since', TOMORROW)
+    assert code == 1 and '考题条目 #3' in out and '#1' not in out
+
+
+def test_an_entry_the_console_does_not_have_stops_without_a_verdict(world):
+    err = io.StringIO()
+    with redirect_stderr(err):
+        code, _, _ = run(world, '--entry', '7')
+    assert code == 2 and '#7' in err.getvalue()
+
+
+def test_a_missing_console_database_stops_without_a_verdict(world):
+    world['db'].unlink()
     err = io.StringIO()
     with redirect_stdout(io.StringIO()), redirect_stderr(err):
-        code = kc.main(['--list', str(world['list']), '--kb', str(world['kb']), '--originals', str(world['originals']),
+        code = kc.main(['--console-db', str(world['db']), '--kb', str(world['kb']), '--originals', str(world['originals']),
                         '--log-dir', str(world['log'])])
-    assert code == 2 and '考题名单' in err.getvalue()
+    assert code == 2 and '考试名单' in err.getvalue()

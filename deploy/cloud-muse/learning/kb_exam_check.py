@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 """Report knowledge-base content that names a held-out exam drama or copies its original, without changing anything.
 
-Exam dramas must never reach the cloud workspace's 知识库/: Bots read it straight from disk, and a commit stays readable in .git,
-so a leak is handled by replacing the exam, not by rewriting history. This check, run as root, reads the root-only exam list and
-the held originals and scans the knowledge base's working tree (待合并/ included) and the content that commits added.
+A drama under exam must not reach the cloud workspace's 知识库/ until its exam is opened: Bots read it straight from disk, and a
+commit stays readable in .git, so a leak is handled by replacing the exam, not by rewriting history. This check, run as root,
+reads the console's exam list (`exam_dramas` in its state database, read-only) and the held originals, and scans the knowledge
+base's working tree (drafts included) and the content that commits added.
 
-  kb_exam_check.py [--since YYYY-MM-DD | --history] [--list FILE] [--kb DIR] [--originals DIR] [--log-dir DIR]
+  kb_exam_check.py [--since YYYY-MM-DD | --history] [--entry ID]... [--console-db FILE] [--kb DIR] [--originals DIR] [--log-dir DIR]
 
-A hit is an exam drama's name (folded, three characters or more), its 剧壳 id next to 剧壳 or on a `shells` line, one of its
-hongguo ids, or a run of at least 80 folded characters shared with its original. Standard output names no drama, id or path,
-only counts per exam slot (its place in the list's `summary.exam`), so it can go into the morning report; the details go to
-<log-dir>/<date>.txt, which only root can read. git runs as the knowledge base's owner, so a hostile repository config runs
-nothing as root. Exit status: 0 with no hit, 1 with hits, 2 on a usage or input error.
+The exams checked are the console's 考题 entries (`category='exam'`) not yet opened; once an exam is opened or removed, its
+drama may be written into the knowledge base. `--entry` checks only the given entries, opened or not, which the opening task
+uses for its last check. A hit is an exam drama's name (folded, three characters or more), its 剧壳 id next to 剧壳 or on a
+`shells` line, one of its work ids (any platform: hongguo, douyin), or a run of at least 80 folded characters shared with its
+original. Standard output names no drama, id or path, only counts per console entry number, so it can go into the morning
+report; the details go to <log-dir>/<date>.txt, which only root can read. git runs as the knowledge base's owner, so a hostile
+repository config runs nothing as root. Exit status: 0 with no hit, 1 with hits, 2 on a usage or input error.
 """
-import argparse, datetime, json, os, re, stat, subprocess, sys, unicodedata
+import argparse, datetime, json, os, re, sqlite3, stat, subprocess, sys, unicodedata
 
-LIST = "/var/lib/muse-exam/exam-list.json"
+CONSOLE_DB = "/var/lib/muse-console/state/state.sqlite"
 KB = "/var/lib/muse-cloud/workspace/知识库"
 ORIGINALS = "/var/lib/muse-shell-import"
 LOG_DIR = "/var/lib/muse-exam/kb-check"
@@ -39,23 +42,29 @@ def fold(text):
     return "".join(c for c in t if not (c.isspace() or unicodedata.category(c)[0] in "PS")).lower()
 
 
-def load_exams(path):
-    """Exam entries of the list in `summary.exam` order: slot number, 剧壳 id, folded names, hongguo ids."""
+def load_exams(path, entries=None):
+    """The console's 考题 entries not yet opened, or the given entry ids opened or not: slot (the entry id), 剧壳 ids, folded
+    names, and work ids as (platform, id)."""
     try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-        order = [str(s) for s in data["summary"]["exam"]]
-        entries = {str(e["shell"]): e for e in data["entries"] if e.get("category") == "exam"}
+        db = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        try:
+            rows = db.execute("SELECT id, hold_json, opened_at FROM exam_dramas WHERE category='exam' ORDER BY id").fetchall()
+        finally:
+            db.close()
         exams = []
-        for slot, shell in enumerate(order, 1):
-            e = entries[shell]
-            names = sorted({k for k in (fold(n) for n in e.get("names", [])) if len(k) >= NAME_MIN})
-            works = sorted({w.split(":", 1)[1] for w in e.get("works", []) if ":" in w})
-            exams.append(dict(slot=slot, shell=shell, shells=sorted({str(s) for s in e.get("shells", [shell])} | {shell}),
-                              names=names, works=works))
-        return exams
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        raise InputError("读不了考题名单 %s：%s" % (path, type(e).__name__))
+        for entry_id, hold_json, opened_at in rows:
+            if (entry_id not in entries) if entries else opened_at is not None:
+                continue
+            hold = json.loads(hold_json)
+            names = sorted({k for k in (fold(n) for n in hold.get("names", [])) if len(k) >= NAME_MIN})
+            works = sorted({tuple(w.split(":", 1)) for w in hold.get("works", []) if ":" in w})
+            exams.append(dict(slot=entry_id, shells=sorted({str(s) for s in hold.get("shells", [])}), names=names, works=works))
+    except (sqlite3.Error, ValueError, TypeError, AttributeError) as e:
+        raise InputError("读不了管理台的考试名单 %s：%s" % (path, type(e).__name__))
+    missing = set(entries or ()) - {e["slot"] for e in exams}
+    if missing:
+        raise InputError("管理台没有这些考题条目：%s" % "、".join("#%d" % i for i in sorted(missing)))
+    return exams
 
 
 def read_text(dir_fd, name):
@@ -117,14 +126,15 @@ class Originals:
     def __init__(self, root, exams):
         self.texts, self.index = {}, {}
         for e in exams:
-            folder = os.path.join(root, "剧壳-" + e["shell"])
-            try:
-                text = fold("".join(t for _, t in walk(folder)))
-            except OSError as err:
-                raise InputError("读不了原稿 剧壳-%s：%s" % (e["shell"], type(err).__name__))
-            self.texts[e["slot"]] = text
-            for p in range(0, len(text) - SEGMENT + 1, SEGMENT):
-                self.index.setdefault(text[p:p + SEGMENT], []).append((e["slot"], p))
+            for shell in e["shells"]:
+                try:
+                    text = fold("".join(t for _, t in walk(os.path.join(root, "剧壳-" + shell))))
+                except OSError as err:
+                    raise InputError("读不了原稿 剧壳-%s：%s" % (shell, type(err).__name__))
+                key = (e["slot"], shell)
+                self.texts[key] = text
+                for p in range(0, len(text) - SEGMENT + 1, SEGMENT):
+                    self.index.setdefault(text[p:p + SEGMENT], []).append((key, p))
 
     def longest_runs(self, folded):
         """{slot: longest run shared with that original}, for runs of at least RUN_MIN characters."""
@@ -136,8 +146,8 @@ class Originals:
                 i += 1
                 continue
             jump = 0
-            for slot, p in hits:
-                orig = self.texts[slot]
+            for key, p in hits:
+                orig, slot = self.texts[key], key[0]
                 a, b = i, p
                 while a > 0 and b > 0 and folded[a - 1] == orig[b - 1]:
                     a, b = a - 1, b - 1
@@ -161,13 +171,13 @@ def find_hits(text, exams, originals):
             if k in folded:
                 hits.append((e["slot"], "剧名", k))
         for s in e["shells"]:
-            near = re.search(r"剧壳\s*[-－—]?\s*0*%s(?!\d)" % s, plain)
-            listed = re.search(r"(?im)^[^\n]*shells?\b[^\n]*(?<!\d)%s(?!\d)" % s, plain)
+            near = re.search(r"剧壳\s*[-－—]?\s*0*%s(?![0-9A-Za-z])" % re.escape(s), plain)
+            listed = re.search(r"(?im)^[^\n]*shells?\b[^\n]*(?<![0-9A-Za-z])%s(?![0-9A-Za-z])" % re.escape(s), plain)
             if near or listed:
                 hits.append((e["slot"], "剧壳编号", s))
-        for w in e["works"]:
-            if re.search(r"(?<!\d)%s(?!\d)" % w, plain):
-                hits.append((e["slot"], "红果编号", w))
+        for platform, w in e["works"]:
+            if re.search(r"(?<![0-9A-Za-z])%s(?![0-9A-Za-z])" % re.escape(w), plain):
+                hits.append((e["slot"], "作品编号", "%s:%s" % (platform, w)))
     for slot, n in sorted(originals.longest_runs(folded).items()):
         hits.append((slot, "原文", "%d 字连续相同" % n))
     return hits
@@ -229,7 +239,7 @@ def summary(day, files, diffs, hits, scope):
     per = {}
     for where, slot, kind, _ in hits:
         per.setdefault(slot, {}).setdefault(kind, set()).add(where)
-    parts = ["考题第 %d 部：%s" % (slot, "、".join("%s %d 处" % (k, len(w)) for k, w in sorted(kinds.items())))
+    parts = ["考题条目 #%d：%s" % (slot, "、".join("%s %d 处" % (k, len(w)) for k, w in sorted(kinds.items())))
              for slot, kinds in sorted(per.items())]
     return "知识库考题核对 %s（%s）：看了 %d 个文件、%d 处提交改动，命中 %d 处。%s。细节在 root 才能读的记录里；按规矩换题。" % (
         day, scope, files, diffs, len({h[0] for h in hits}), "；".join(parts))
@@ -239,11 +249,11 @@ def write_log(log_dir, day, line, hits, exams):
     """Write the details where only root can read them; returns the path."""
     os.makedirs(log_dir, mode=0o700, exist_ok=True)
     path = os.path.join(log_dir, day + ".txt")
-    shells = {e["slot"]: e["shell"] for e in exams}
+    shells = {e["slot"]: "、".join("剧壳-" + s for s in e["shells"]) or "没有剧壳" for e in exams}
     with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "a", encoding="utf-8") as f:
         f.write(line + "\n")
         for where, slot, kind, detail in hits:
-            f.write("  考题第 %d 部（剧壳-%s）%s %s：%s\n" % (slot, shells[slot], kind, detail, where))
+            f.write("  考题条目 #%d（%s）%s %s：%s\n" % (slot, shells[slot], kind, detail, where))
     return path
 
 
@@ -252,7 +262,8 @@ def main(argv=None):
     when = ap.add_mutually_exclusive_group()
     when.add_argument("--since", help="只看这天以后的提交（YYYY-MM-DD）；默认昨天")
     when.add_argument("--history", action="store_true", help="看全部提交（装的时候跑一次）")
-    ap.add_argument("--list", default=LIST)
+    ap.add_argument("--entry", type=int, action="append", help="只查这些管理台考题条目（开放了也查）")
+    ap.add_argument("--console-db", default=CONSOLE_DB)
     ap.add_argument("--kb", default=KB)
     ap.add_argument("--originals", default=ORIGINALS)
     ap.add_argument("--log-dir", default=LOG_DIR)
@@ -262,7 +273,7 @@ def main(argv=None):
     try:
         if not a.history:
             datetime.date.fromisoformat(since)
-        exams = load_exams(a.list)
+        exams = load_exams(a.console_db, a.entry)
         files, diffs, hits = check(exams, a.kb, a.originals, since, a.history)
     except (InputError, ValueError) as e:
         print("停：%s" % e, file=sys.stderr)
