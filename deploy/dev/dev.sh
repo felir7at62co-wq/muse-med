@@ -11,7 +11,8 @@
 #                                         the committed deploy/dev in ~/.muse-dev/follow (or remove that schedule and copy)
 #   dev.sh build [commit] | activate [release] | smoke | status | rollback
 #   dev.sh accounts add <username> [--owner | --admin] [--gateway-admin]   a named dev account; its first password stays on the server
-#   dev.sh accounts password <username>   set a dev account's password (typed without echo, or one line on standard input)
+#   dev.sh accounts password <username> [--generate]   set a dev account's password (typed without echo, or one line on
+#                                         standard input), or let the server make one and keep it in /etc/muse-dev/passwords/
 #   dev.sh accounts disable | enable <username>   stop a dev account signing in and take it off the console administrators, or undo
 #   dev.sh door <name> [--generate]       add a door user; type the password (read from standard input, never echoed), or let the
 #                                         server make one and keep it in /etc/muse-dev/passwords/door-<name>
@@ -19,6 +20,7 @@
 #                                         the server (owner's choice, 12-04)
 #   dev.sh spend-record                   record the dev gateway's 剧变 request ids now (muse-dev-spend.timer does it every 10 min)
 #   dev.sh nginx-apply | nginx-undo       the dev site and its certificate
+#   dev.sh door-mode basic | open         the door password, or no door (only the gateway's sign-in); door users stay
 #   dev.sh promote-check <release> | promote-copy <release> | promote-activate <release> | promote-undo
 #
 # Settings (environment):
@@ -199,6 +201,7 @@ check(){
 case "${1:-}" in
   check) check;;
   retire-old|retire-old-undo|rollback|nginx-apply|nginx-undo|promote-undo|smoke|spend-record) sync_tools; server "$1";;
+  door-mode) sync_tools; server door-mode "${2:?basic or open}" </dev/null;;
   setup)
     [ -n "${2:-}" ] || die "usage: dev.sh setup <host> [basic | ip <address>[,...]]"
     sync_tools
@@ -221,10 +224,11 @@ case "${1:-}" in
       add:?*) sync_tools; server accounts add "$3" "${@:4}";;
       password:?*)
         sync_tools
+        if [ "${4:-}" = --generate ]; then server accounts password "$3" --generate </dev/null; exit; fi
         [ -t 0 ] && { stty -echo; trap 'stty echo' EXIT; printf 'password for %s: ' "$3" >&2; }
         server accounts password "$3";;
       disable:?*|enable:?*) sync_tools; server accounts "$2" "$3" </dev/null;;
-      *) die "usage: dev.sh accounts add <username> [--owner | --admin] [--gateway-admin] | password <username> | disable <username> | enable <username>";;
+      *) die "usage: dev.sh accounts add <username> [--owner | --admin] [--gateway-admin] | password <username> [--generate] | disable <username> | enable <username>";;
     esac;;
   door|model-key)
     sync_tools
@@ -234,5 +238,5 @@ case "${1:-}" in
     if [ "$1" = door ]; then server door "${2:?name}"; else server model-key; fi;;
   promote-check) server_ro promote-check "${2:?release}";;
   promote-copy|promote-activate) sync_tools; server "$1" "${2:?release}";;
-  *) sed -n '2,22p' "$0" >&2; exit 2;;
+  *) sed -n '2,24p' "$0" >&2; exit 2;;
 esac

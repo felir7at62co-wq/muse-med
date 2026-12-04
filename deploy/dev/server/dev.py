@@ -18,13 +18,15 @@ Modes (root, on the server; dev.sh calls them through the control connection):
   rollback                    activate the release that was current before the last activation
   accounts add <username> [--owner | --admin] [--gateway-admin]   a named dev account (console owner or administrator, gateway
                               administrator flag); its first password goes to /etc/muse-dev/passwords/
-  accounts password <username>   set a dev account's password from standard input (one line); the file in passwords/ follows
+  accounts password <username> [--generate]   set a dev account's password from standard input (one line), or make a random
+                              one here; the file in passwords/ follows
   accounts disable | enable <username>   stop a dev account signing in and take it off the dev console's administrators, or undo it
   model-key                   read a test model key from standard input into the dev model directory and restart the gateway
   model-key --from-production copy production's 剧变 providers and their one key into the dev model directory, restart the gateway
   spend-record                append the dev gateway's model requests, with the 剧变 request ids they caused, from the journal to
                               /var/lib/muse-dev/spend/jubian-requests.jsonl (muse-dev-spend.timer runs it every 10 minutes)
   nginx-apply | nginx-undo    the dev site (certificate through certbot's webroot, then HTTPS with the door check)
+  door-mode basic | open      the door password, or no door (only the gateway's sign-in); door users stay
   door <name> [--generate]    add or replace a door (basic auth) user; the password is read from standard input, or with
                               --generate made here and kept in /etc/muse-dev/passwords/door-<name>
   promote-check <release>     read-only: whether the release may go to production and what changes there
@@ -241,8 +243,8 @@ def settings(layout: Layout = None) -> dict:
         value = json.loads((layout.etc / 'dev.json').read_text())
     except (OSError, ValueError):
         stop(f'{layout.etc}/dev.json is missing; run setup first')
-    if not re.fullmatch(r'[a-z0-9.-]{3,200}', value.get('host', '')) or value.get('door') not in ('basic', 'ip'):
-        stop(f'{layout.etc}/dev.json needs a host and door "basic" or "ip"')
+    if not re.fullmatch(r'[a-z0-9.-]{3,200}', value.get('host', '')) or value.get('door') not in DOORS:
+        stop(f'{layout.etc}/dev.json needs a host and door "basic", "ip" or "open"')
     return value
 
 
@@ -254,8 +256,12 @@ def render(template: str, host: str) -> str:
     return template.replace('@HOST@', host)
 
 
+DOORS = ('basic', 'ip', 'open')
+
+
 def nginx_site(host: str, door: str, allow=(), with_tls: bool = True) -> str:
-    """The dev site. `door` "basic" asks for a door password; "ip" lets only `allow` in. Without TLS it only answers ACME."""
+    """The dev site. `door` "basic" asks for a door password; "ip" lets only `allow` in; "open" leaves only the gateway's own
+    sign-in. Without TLS it only answers ACME."""
     template = (TOOLS / 'nginx' / 'muse-dev.conf.in').read_text()
     text = render(template, host)
     if door == 'basic':
@@ -267,8 +273,10 @@ def nginx_site(host: str, door: str, allow=(), with_tls: bool = True) -> str:
             if not re.fullmatch(r'[0-9a-fA-F:.]+(/[0-9]{1,3})?', a):
                 raise ValueError('invalid address ' + a)
         rule = ''.join(f'    allow {a};\n' for a in allow) + '    deny all;\n'
+    elif door == 'open':
+        rule = ''
     else:
-        raise ValueError('door must be basic or ip')
+        raise ValueError('door must be basic, ip or open')
     text = text.replace('    # @DOOR@\n', rule)
     if not with_tls:
         text = text.split('# @TLS@\n', 1)[0].rstrip() + '\n'
@@ -1212,12 +1220,13 @@ def accounts_add(username: str, admin: bool, owner: bool, gateway_admin: bool):
     say(f'account {username} created ({role}{", gateway administrator" if owner or gateway_admin else ""}); its first password is in {target}')
 
 
-def accounts_password(username: str):
-    """Set a dev account's password from standard input (one line); /etc/muse-dev/passwords/<username> then holds it."""
+def accounts_password(username: str, generate: bool = False):
+    """Set a dev account's password from standard input (one line), or with `generate` make a random one here;
+    /etc/muse-dev/passwords/<username> then holds it."""
     check_username(username)
     if username in PROBES:
         stop('the probe accounts keep their passwords in probe.json')
-    password = sys.stdin.readline().rstrip('\n')
+    password = secrets.token_urlsafe(12) if generate else sys.stdin.readline().rstrip('\n')
     if not 1 <= len(password) <= 128:
         stop('expected one line holding a password of 1-128 characters')
 
@@ -1473,6 +1482,22 @@ def nginx_undo():
     say('dev site removed; nginx reloaded (the certificate stays)')
 
 
+def door_mode(mode: str):
+    """Switch the dev site between the door password ("basic") and no door ("open": only the gateway's sign-in). Door users and
+    their password files stay, so switching back takes effect at once. dev.json goes back if nginx refuses the new site."""
+    if mode not in ('basic', 'open'):
+        stop('door-mode takes basic or open')
+    s = settings()
+    previous = (L.etc / 'dev.json').read_text()
+    write_text(L.etc / 'dev.json', json.dumps({**s, 'door': mode}) + '\n')
+    try:
+        nginx_apply()
+    except SystemExit:
+        write_text(L.etc / 'dev.json', previous)
+        raise
+    say(f'door {s["door"]} -> {mode}' + ('; anyone reaching the site now sees the sign-in page' if mode == 'open' else ''))
+
+
 def door(name: str, generate: bool = False):
     """Add or replace a door user. The password comes from standard input (one line), or with `generate` is made here and kept
     only in /etc/muse-dev/passwords/door-<name> (root, 0600); nginx keeps its apr1 hash."""
@@ -1707,8 +1732,8 @@ def main(argv):
     elif mode == 'accounts' and len(args) >= 2 and args[0] == 'add' and set(args[2:]) <= {'--admin', '--owner', '--gateway-admin'} \
             and not {'--admin', '--owner'} <= set(args):
         accounts_add(args[1], '--admin' in args, '--owner' in args, '--gateway-admin' in args)
-    elif mode == 'accounts' and len(args) == 2 and args[0] == 'password':
-        accounts_password(args[1])
+    elif mode == 'accounts' and len(args) in (2, 3) and args[0] == 'password' and args[2:] in ([], ['--generate']):
+        accounts_password(args[1], args[2:] == ['--generate'])
     elif mode == 'accounts' and len(args) == 2 and args[0] in ('disable', 'enable'):
         accounts_disable(args[1], args[0] == 'disable')
     elif mode == 'model-key' and not args:
@@ -1719,6 +1744,8 @@ def main(argv):
         nginx_apply()
     elif mode == 'nginx-undo' and not args:
         nginx_undo()
+    elif mode == 'door-mode' and len(args) == 1:
+        door_mode(args[0])
     elif mode == 'door' and (len(args) == 1 or len(args) == 2 and args[1] == '--generate'):
         door(args[0], len(args) == 2)
     elif mode == 'promote-copy' and len(args) == 1:

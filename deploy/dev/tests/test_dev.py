@@ -14,6 +14,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 DEV = Path(__file__).resolve().parents[1]
@@ -60,7 +61,15 @@ class Rendering(unittest.TestCase):
         with self.assertRaises(ValueError):
             dev.nginx_site('dev.example.cn', 'ip', ['all; allow 0.0.0.0/0'])
         with self.assertRaises(ValueError):
-            dev.nginx_site('dev.example.cn', 'open')
+            dev.nginx_site('dev.example.cn', 'none')
+
+    def test_open_door_leaves_only_the_gateway_sign_in(self):
+        site = dev.nginx_site('dev.example.cn', 'open')
+        self.assertNotIn('auth_basic', site)
+        self.assertNotIn('deny all', site)
+        self.assertNotIn('@', site.replace('$request_uri', ''))
+        self.assertIn('location = /auth/feishu/callback { return 404; }', site)
+        self.assertEqual(site.count('proxy_pass '), site.count('proxy_set_header Authorization "";'))
 
     def test_site_without_tls_only_answers_acme(self):
         site = dev.nginx_site('dev.example.cn', 'basic', with_tls=False)
@@ -385,6 +394,31 @@ class Members(unittest.TestCase):
             dev.safe_members(self.tar(self.member('p/a.mjs'), comment='d' * 40), 'c' * 40, 'p/')
         with self.assertRaisesRegex(ValueError, 'must hold exactly'):
             dev.safe_members(self.tar(self.member('p/a.mjs')), 'c' * 40, 'p/', exact={'b.mjs'})
+
+
+class DoorMode(unittest.TestCase):
+    def run_mode(self, mode, apply):
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = dev.Layout(tmp)
+            write(layout.etc / 'dev.json', json.dumps({'host': 'dev.example.cn', 'door': 'basic', 'allow': []}) + '\n')
+            with mock.patch.object(dev, 'L', layout), mock.patch.object(dev, 'nginx_apply', apply), mock.patch.object(dev, 'say'):
+                try:
+                    dev.door_mode(mode)
+                except SystemExit:
+                    pass
+                return json.loads((layout.etc / 'dev.json').read_text())
+
+    def test_open_and_back_rewrites_only_the_door(self):
+        seen = []
+        self.assertEqual(self.run_mode('open', lambda: seen.append(dev.settings()['door'])),
+                         {'host': 'dev.example.cn', 'door': 'open', 'allow': []})
+        self.assertEqual(seen, ['open'])
+
+    def test_a_refused_site_puts_the_door_back(self):
+        def refuse():
+            raise SystemExit(1)
+        self.assertEqual(self.run_mode('open', refuse)['door'], 'basic')
+        self.assertEqual(self.run_mode('ip', lambda: None)['door'], 'basic')
 
 
 class ModelKey(unittest.TestCase):
