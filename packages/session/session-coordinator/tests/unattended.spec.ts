@@ -454,6 +454,74 @@ describe('unattended Main Session', () => {
     expect(await receipts(test, task.id)).toContain('Relay the verified outcome and files to the user.')
   })
 
+  it('uses the latest unattended production request to supersede a stale short-command receipt in the original worker', async () => {
+    const oldAdvice = '宿主只认短命令，请让用户在执行会话点选「无人值守生成第10集」'
+    const preview = { preview_path: 'video_tasks/ep10.storyboard-native.prepared.json', idempotency_key: 'a'.repeat(64) }
+    const steps = new Map<number, number>()
+    const script: Script = Array.from({ length: 60 }, () => (options) => {
+      const assignment = options.messages.findLast(message => message.role === 'user'
+        && message.source?.kind === 'muse-coordination' && message.source.purpose === 'assignment')
+      const source = assignment?.source
+      if (source?.kind !== 'muse-coordination') return textResponse('已记录回执')
+      const step = (steps.get(source.revision) ?? 0) + 1
+      steps.set(source.revision, step)
+      if (source.revision === 1) return textResponse('原预览尚未回执')
+      if (source.revision === 3 && step === 2) {
+        return toolCallResponse('current-frozen-scope', 'jubian_storyboard', { method: 'check_video_scope', ...preview })
+      }
+      if (source.revision > 2 && step === 1) return toolCallResponse(`legacy-ask-${source.revision}`, 'ask_user_question', {})
+      if (step === (source.revision === 2 ? 1 : source.revision === 3 ? 3 : 2)) {
+        return toolCallResponse(`scope-report-${source.revision}`, 'coordinator_report', { task_id: source.taskId, revision: source.revision,
+          outcome: source.revision === 2 ? 'needs-input' : 'completed', summary: source.revision === 2 ? oldAdvice : '本轮已完成' })
+      }
+      return textResponse('已结案')
+    })
+    let questions = 0
+    const checks: unknown[] = []
+    const test = await fixture({ unattended: false }, script, ({ ctx }) => {
+      ctx.tools.register(defineTool({ name: 'ask_user_question', description: 'Test the legacy follow-up question',
+        parameters: {}, output: { schema: { type: 'string' }, render: (_args, result) => [{ type: 'text', text: result }] },
+        async execute() { questions++; return 'answered' } }))
+      ctx.tools.register(defineTool({ name: 'jubian_storyboard', description: 'Read the existing frozen order only',
+        parameters: { method: { type: 'string', required: true }, preview_path: { type: 'string', required: true },
+          idempotency_key: { type: 'string', required: true } },
+        output: { schema: { type: 'string' }, render: (_args, result) => [{ type: 'text', text: result }] },
+        async execute(args) { checks.push(args); return '{"items":[{"status":"covered"}]}' } }))
+    })
+    async function human(text: string) {
+      test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await test.main.whenIdle()
+    }
+    await human('核对第10集原预览，确认后我再处理。')
+    const initial = await test.service.dispatch(test.main, { ...request, instructions: '派发无人值守制作任务' })
+    const pending = await waitTask(test, item => item.id === initial.id && latest(item).status === 'needs-report')
+    const sessionId = latest(pending).sessionId
+    expect(latest(await test.service.stop(test.main.id, initial.id, 1)).status).toBe('stopped')
+    await human('仍然只核对第10集，先告诉我实际卡点。')
+    await test.service.dispatch(test.main, { ...request, key: 'old-worker-report', taskId: initial.id, expectedRevision: 1, sessionId })
+    const old = await waitTask(test, item => item.id === initial.id && latest(item).status === 'needs-input')
+    expect(latest(old).unattendedProduction).toBeUndefined()
+    await human('请从主会话派发一个无人值守制作任务，把《样例剧》第10集从定稿做到可交付。剧变项目7241。' +
+      '只做第10集，先查原订单，别重做前9集。交付成片和可编辑剪映草稿。')
+    await test.service.dispatch(test.main, { ...request, key: 'revised-production', taskId: initial.id, expectedRevision: 2, sessionId })
+    const revised = await waitTask(test, item => item.id === initial.id && latest(item).status === 'completed')
+    expect(latest(revised).unattendedProduction).toBe(true)
+    expect(latest(revised).sessionId).toBe(sessionId)
+    const events = (await test.ctx.sessionQuery.readSession(sessionId)).events
+    const brief = events.find(event => event.type === 'user/message' && event.data.id === latest(revised).briefId)
+    expect(JSON.stringify(brief)).toContain('check_video_scope')
+    expect(JSON.stringify(brief)).not.toContain(oldAdvice)
+    expect(JSON.stringify(events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'legacy-ask-3')))
+      .toContain('This run is unattended and nobody answers questions.')
+    expect(checks).toEqual([{ method: 'check_video_scope', ...preview }])
+    expect(questions).toBe(0)
+    await human('第10集接下来由我手动确认，遇到选择就问我。')
+    await test.service.dispatch(test.main, { ...request, key: 'manual-production', taskId: initial.id, expectedRevision: 3, sessionId })
+    const manual = await waitTask(test, item => item.id === initial.id && latest(item).revision === 4 && latest(item).status === 'completed')
+    expect(latest(manual).unattendedProduction).toBeUndefined()
+    expect(questions).toBe(1)
+  })
+
   it('denies questions to Main and to an assigned worker, but not to another Session', async () => {
     let asked = 0
     const test = await fixture({ redispatchLimit: 0 }, undefined, (setupTest) => {

@@ -31,6 +31,8 @@ export interface Assignment {
   readonly instructions: string
   readonly reason: string
   readonly sourceSeq: number
+  /** The verified current Main input explicitly asked to run this production without interactive questions. */
+  readonly unattendedProduction?: true | undefined
   /** Existing worker input and log position recorded at reconciliation; reconciliation never replays its business command. */
   readonly reconciliation?: {
     readonly throughSeq: number
