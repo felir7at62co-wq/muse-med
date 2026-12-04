@@ -10,6 +10,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { JobId, JobOutcome } from '@deepseek-ai/dsh-jobs'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import Goals from '../../../goal/goal/src/index.ts'
 import Coordinator, { type Config } from '../src/index.ts'
 import { latest, revise } from '../src/ledger.ts'
 import { mainSessionPrompt } from '../src/prompt.ts'
@@ -332,6 +333,95 @@ describe('unattended Main Session', () => {
     expect(JSON.stringify(brief)).toContain('This run is unattended: nobody answers questions here or in Main')
     expect(JSON.stringify(brief)).not.toContain('use ask_user_question here only when')
   })
+
+  it.each(['authorization', 'authorization without preview receipt', 'successful retry', 'prepared only', 'timer', 'transport error'] as const)(
+    'routes the verified video authorization wait without treating %s as wider authority', async (scenario) => {
+      const held = scenario === 'authorization' || scenario === 'authorization without preview receipt'
+      const originalKey = 'a'.repeat(64), preparedPath = 'video_tasks/ep10.storyboard-native.prepared.json'
+      const attempts = new Map<number, number>()
+      const script: Script = Array.from({ length: 60 }, () => (options) => {
+        const assignment = options.messages.findLast(message => message.role === 'user'
+          && message.source?.kind === 'muse-coordination' && message.source.purpose === 'assignment')
+        const source = assignment?.source
+        if (source?.kind !== 'muse-coordination') return textResponse('已记录回执')
+        const step = (attempts.get(source.revision) ?? 0) + 1
+        attempts.set(source.revision, step)
+        const submission = { method: 'submit_video', script_id: 7241, preview_path: preparedPath, idempotency_key: originalKey }
+        if (source.revision === 2) {
+          if (step === 1) return toolCallResponse('send-on-confirmation', 'jubian_storyboard', submission)
+          if (step === 2) return toolCallResponse('report-on-confirmation', 'coordinator_report', {
+            task_id: source.taskId, revision: 2, outcome: 'completed', summary: '沿用原预览完成这一集',
+          })
+          return textResponse('已结案')
+        }
+        if (step === 1) return toolCallResponse('prepare-ep10', 'jubian_storyboard', { method: 'prepare_video', script_id: 7241 })
+        if (step === 2 && scenario !== 'prepared only') return toolCallResponse('first-ep10-send', 'jubian_storyboard', submission)
+        if (step === 3 && scenario === 'successful retry') return toolCallResponse('retry-ep10-send', 'jubian_storyboard', submission)
+        const waitStep = scenario === 'prepared only' ? 2 : scenario === 'successful retry' ? 4 : 3
+        if (step === waitStep) return toolCallResponse('yield-ep10', 'fixture_goal_wait', {})
+        return textResponse('已有预览仍在，等待后续')
+      })
+      const submitted: string[] = []
+      let attempt = 0
+      let confirmed = false
+      const test = await fixture({ redispatchLimit: held ? 1 : 0 }, script)
+      await test.ctx.plugin(Goals)
+      test.ctx.tools.register(defineTool({ name: 'jubian_storyboard', description: 'Isolated native provider receipt',
+        parameters: { method: { type: 'string', required: true }, script_id: { type: 'integer', required: true },
+          idempotency_key: { type: 'string' }, preview_path: { type: 'string' } },
+        output: { schema: { type: 'string' }, render: (_args, result) => [{ type: 'text', text: result }] },
+        async execute(args) {
+          if (args.method === 'prepare_video' && scenario === 'authorization without preview receipt') return '现有预览待回读'
+          if (args.method === 'prepare_video') return JSON.stringify({ version: 1, operation: 'prepare_storyboard_native_video',
+            status: 'prepared', scriptId: args.script_id, storyboardId: 3083690, idempotencyKey: originalKey, preview_path: preparedPath })
+          if (!confirmed && !(scenario === 'successful retry' && attempt > 0)) {
+            attempt++
+            if (scenario === 'transport error') throw Error('transport interrupted')
+            throw Error('Jubian tool call is missing an argument it cannot run without: 当前会话没有覆盖这个视频任务的制作指令，保留已有预览。')
+          }
+          submitted.push(args.idempotency_key ?? '')
+          return JSON.stringify({ task_id: 99, put_sent: true })
+        } }))
+      test.ctx.tools.register(defineTool({ name: 'fixture_goal_wait', description: 'Write a real goal wait event', parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, result) => [{ type: 'text', text: result }] },
+        async execute(_args, { agent }) {
+          if (agent === undefined) throw Error('Goal fixture needs an owning Session')
+          if (scenario === 'authorization') {
+            agent.session.append('deliverables/presented', {
+              turn: 1, callId: ToolCallId('prepared-episode-files'), files: [{ path: '/worker/ep10-prepared.json' }],
+            })
+          }
+          const goal = test.ctx.goals.create(agent, { objective: '制作本次批准的第10集' })
+          test.ctx.goals.wait(agent, goal, scenario === 'timer' ? { reason: 'timer', message: '复查任务', wakeAt: Date.now() + 60_000 }
+            : { reason: 'input', message: '这里只等待下一次输入' })
+          return 'wait recorded'
+        } }))
+      const task = await test.service.dispatch(test.main, { ...request, title: '第10集正式交付' })
+      const parked = await waitTask(test, row => row.id === task.id && latest(row).attention !== undefined)
+      expect(parked.attempts).toHaveLength(1)
+      if (!held) {
+        expect(latest(parked).status).toBe('needs-report')
+        return
+      }
+      expect(latest(parked)).toMatchObject({ status: 'needs-input', report: { outcome: 'needs-input' } })
+      if (scenario === 'authorization') {
+        expect(latest(parked).report?.summary).toContain('已确认 1 个分镜预览')
+        expect(latest(parked).report?.files).toEqual([{ path: '/worker/ep10-prepared.json' }])
+      } else {
+        expect(latest(parked).report?.summary).not.toContain('已确认')
+      }
+      expect(latest(parked).attention?.reason).toContain('当前会话的制作授权未覆盖本次提交')
+      expect(await receipts(test, task.id)).toContain('请确认允许付费制作的项目和集数')
+      expect(submitted).toEqual([])
+      confirmed = true
+      test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '确认仅项目7241第10集付费制作。' }] }))
+      await test.main.whenIdle()
+      await test.service.dispatch(test.main, { ...request, key: 'confirmed-ep10', taskId: task.id,
+        expectedRevision: 1, sessionId: latest(parked).sessionId })
+      const finished = await waitTask(test, row => row.id === task.id && latest(row).status === 'completed')
+      expect(finished.attempts.map(row => row.status)).toEqual(['needs-input', 'completed'])
+      expect(submitted).toEqual([originalKey])
+    }, 35_000)
 
   it('re-dispatches a failed report and leaves a completed re-dispatch unmarked', async () => {
     let failures = 0

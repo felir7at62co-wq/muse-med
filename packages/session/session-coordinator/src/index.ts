@@ -27,6 +27,7 @@ import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { coordinationDomain, latest, reportTask, reservesWorker, revise, routingTask } from './ledger.ts'
+import { videoAuthorizationWait, videoAuthorizationWaitIssue } from './video-authorization-wait.ts'
 import { imageAt, outlineTurns, scanSteps, stepItems } from './history-views.ts'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -1468,6 +1469,18 @@ export class SessionCoordinator extends TypertRemoteService {
       } else if (attempt.report !== null) await this.publish(revise(task, { status: attempt.report.outcome }), signal)
       else if (![...worker.inbox.nextTurn, ...worker.inbox.nextStep].some(message => message.id === attempt.briefId
         || message.id === attempt.messageId || attempt.forwardedIds.includes(message.id))) {
+        if (input !== undefined && settledAfter !== undefined) {
+          const wait = videoAuthorizationWait(log.events, input.seq, settledAfter)
+          if (wait !== undefined) {
+            const progress = wait.prepared === 0 ? '' : `已确认 ${wait.prepared} 个分镜预览，可沿用原预览和原键。`
+            const summary = `${videoAuthorizationWaitIssue}${progress}请确认允许付费制作的项目和集数。`
+            const files = log.events.flatMap(event => event.seq > input.seq && event.type === 'deliverables/presented' ? event.data.files : [])
+            await this.publish(revise(task, { status: 'needs-input', issue: videoAuthorizationWaitIssue,
+              report: { outcome: 'needs-input', summary: summary.slice(0, this.config.summaryChars), files,
+                throughSeq: wait.sequence } }), signal)
+            continue
+          }
+        }
         await this.publish(revise(task, { status: 'needs-report', issue: attempt.reconciliation === undefined
           ? 'Worker is idle without a structured task report; completion is unconfirmed'
           : 'Worker is idle without a structured task report after reconciliation; tell the user and do not reconcile again automatically' }))
@@ -1517,6 +1530,9 @@ export class SessionCoordinator extends TypertRemoteService {
     const attempt = latest(task)
     if (!this.awaitsFollowUp(attempt)) return { kind: 'none' }
     const reason = (detail: string): string => `${attempt.status}: ${detail}`.slice(0, this.config.summaryChars)
+    if (attempt.status === 'needs-input' && attempt.issue === videoAuthorizationWaitIssue) {
+      return { kind: 'attention', reason: reason(videoAuthorizationWaitIssue) }
+    }
     if (attempt.status === 'interrupted') {
       let idle: boolean
       try { idle = await this.quiescent(attempt.sessionId) }
