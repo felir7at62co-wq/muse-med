@@ -77,14 +77,16 @@ function command(text: string): Grant | null {
   const full = /^(?:全自动|无人值守|自动)?(?:开始)?(?:制作|生成|跑完|完成)(?:本项目的?|本剧的?)?(?:整部剧|整剧|全剧|全季)(?:的?视频|并交付)?$/u
   const finish = /^(?:请)?(?:把|将)?这部(?:(\d+)集的?)?(?:剧|短剧)(?:(?:从头到尾|全部|全都|整部|全自动)(?:做完|跑完|生成完|制作完|完成)|做成整部成片)$/u
   const end = finish.exec(String(main))
-  if (end || full.test(String(main))) {
-    const last = end?.[1] === undefined ? undefined : episodeNumber(end[1])
-    if (end?.[1] !== undefined && (!last || last > 9999)) return null
-    if (!tail.length) return last ? { kind: 'project', last } : { kind: 'project' }
+  const script = /^按(?:定稿|(?:已)?确定|(?:已)?确认)的?剧本(?:制作|生成)第\s*(\d+)\s*集?\s*(?:至|到|[-~–—])\s*第?\s*(\d+)\s*集(?:并交付)?$/u.exec(String(main))
+  if (end || script || full.test(String(main))) {
+    const lower = Number(script?.[1] ?? 1), lastText = script?.[2] ?? end?.[1]
+    const last = lastText === undefined ? undefined : episodeNumber(lastText)
+    if (lower < 1 || lastText !== undefined && (!last || last > 9999 || last < lower)) return null
+    if (!tail.length) return { kind: 'project', ...(lower > 1 ? { first: lower } : {}), ...(last ? { last } : {}) }
     const limit = /^(?:但)?(?:从第?(\d+)集?开始[,，]?)?(?:先(?:只)?做|只要|这次最多)(\d+)集$/u.exec(tail.join(','))
     if (!limit) return null
-    const first = Number(limit[1] ?? 1), count = Number(limit[2]), capped = Math.min(last ?? 9999, first + count - 1)
-    return first > 0 && count > 0 && capped >= first ? { kind: 'project', first, last: capped } : null
+    const first = Number(limit[1] ?? lower), count = Number(limit[2]), capped = Math.min(last ?? 9999, first + count - 1)
+    return first >= lower && count > 0 && capped >= first ? { kind: 'project', first, last: capped } : null
   }
   const exact = /^(?:提交(?:生成)?分镜卡|重试(?:原)?任务)\s*#?(\d+)$/u.exec(action)
   if (exact && Number.isSafeInteger(Number(exact[1])) && Number(exact[1]) > 0) {

@@ -237,6 +237,26 @@ it.each([
   expect(f.requests.filter(r => r.method === 'PUT')).toHaveLength(expected.size)
 })
 
+it('submits each of the fifty explicitly requested source episodes once and leaves episode 51 untouched', async () => {
+  const f = await host({ requireVideoIntent: true, recorded: false, numberedBoards: true, sourceEpisodes: 50,
+    humanRequest: '按定稿剧本制作第 1 至 50 集并交付' })
+  await writeFile(join(f.ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
+    projects: { [f.board.scriptId]: { limit: '100', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
+  const written = () => f.requests.filter(r => r.method === 'PUT').length
+  for (let episode = 1; episode <= 51; episode++) {
+    const prepared = await f.invoke({ method: 'prepare_video', storyboard_id: 100 + episode, project_dir: f.root })
+    const plan = prepared.value as typeof f.plan
+    const input = { method: 'submit_video', preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+    const result = await f.invoke(input)
+    expect(result.isError, `episode ${episode}`).toBe(episode === 51)
+    expect(written()).toBe(Math.min(episode, 50))
+    if (episode === 50) {
+      expect((await f.invoke(input)).isError).toBe(false)
+      expect(written()).toBe(50)
+    }
+  }
+}, 60_000)
+
 it('authorizes only already prepared original previews in a shared provider canvas', async () => {
   const f = await host({ requireVideoIntent: true, recorded: false, sharedCanvas: true,
     humanRequest: '在第五集容器建后面几集的卡，建好告诉我' })
