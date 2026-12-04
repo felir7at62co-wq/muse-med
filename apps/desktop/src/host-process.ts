@@ -383,8 +383,14 @@ export class DesktopHostProcess {
       else if (message.type === 'platform-session') this.onPlatformSession?.(message.session)
       else if (message.type === 'attention-sound') this.onAttentionSound?.(message.kind)
       else if (message.type === 'shutdown-complete') {
-        if (this.stopping) this.shutdownCompleted = true
-        else this.fail(new Error('muse-med host acknowledged an unrequested shutdown'))
+        if (!this.stopping) {
+          this.fail(new Error('muse-med host acknowledged an unrequested shutdown'))
+          return
+        }
+        this.shutdownCompleted = true
+        if (child.connected) child.send({ type: 'shutdown-received' }, (error) => {
+          if (error !== null) this.fail(error)
+        })
       } else if (message.type === 'fatal') this.fail(new DesktopHostFatalError(message.message, message.diagnostic))
       else {
         const request = this.controlRequests.get(message.requestId)
@@ -496,7 +502,7 @@ export class DesktopHostProcess {
     this.stopping = true
     this.onPlatformSession?.(null)
     if (child.connected)
-      child.send({ type: 'shutdown' }, (error) => {
+      child.send({ type: 'shutdown', confirmReceipt: true }, (error) => {
         if (error !== null) this.fail(error)
       })
     const exited = this.exitPromise ?? Promise.resolve()

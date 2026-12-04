@@ -189,14 +189,14 @@ async function main(): Promise<void> {
     if (!process.connected || process.send === undefined) { resolve(); return }
     process.send(message, (error) => { if (error === null) resolve(); else reject(error) })
   })
-  const stop = (): Promise<void> => stopping ??= (async () => {
+  const stop = (confirmReceipt = false): Promise<void> => stopping ??= (async () => {
     for (const abort of dragReads.values()) abort.abort()
     await Promise.allSettled(dragTasks)
-    await shutdownDesktopHost(application, () => send({ type: 'shutdown-complete' }))
+    await shutdownDesktopHost(application, () => send({ type: 'shutdown-complete' }), confirmReceipt)
   })()
   process.on('message', (message: unknown) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return
-    if (message.type === 'shutdown') { void stop(); return }
+    if (message.type === 'shutdown') { void stop('confirmReceipt' in message && message.confirmReceipt === true); return }
     if (message.type === 'file-drag-cancel') {
       if ('requestId' in message && typeof message.requestId === 'number') dragReads.get(message.requestId)?.abort()
       return

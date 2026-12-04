@@ -1,9 +1,13 @@
 import { EventEmitter } from 'node:events'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { AppUpdater } from 'electron-updater'
 import type { DesktopUpdater, DesktopUpdateFeedPolicy } from '../src/update-coordinator.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
+import { DesktopHostProcess, DesktopHostUncleanExitError } from '../src/host-process.ts'
 import { parseDesktopRelease } from '../src/release.ts'
 import type { DesktopUpdateState } from '../src/ipc.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
@@ -104,6 +108,55 @@ it('hands an authorized Windows update to the visible installer and requests aut
   await f.coordinator.install('1.1.0-rc.2')
   expect(f.quitAndInstall).toHaveBeenCalledWith(false, true)
   expect(f.beforeRestart).toHaveBeenCalledOnce()
+})
+
+it.each([true, false])('uses the real Host receipt to decide the installer handoff, completed teardown: %s', async (clean) => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-update-receipt-'))
+  const entry = join(root, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib')
+  const marker = join(root, 'receipt.txt')
+  const host = new DesktopHostProcess(process.execPath, root, root)
+  try {
+    await mkdir(entry, { recursive: true })
+    await writeFile(join(entry, '../package.json'), JSON.stringify({ type: 'module' }))
+    await writeFile(join(entry, 'index.js'), `
+      import { writeFileSync } from 'node:fs'
+      import { shutdownDesktopHost } from ${JSON.stringify(new URL('../../desktop-host/src/shutdown.ts', import.meta.url).href)}
+      process.on('message', message => {
+        if (message.type === 'shutdown-received') writeFileSync(${JSON.stringify(marker)}, 'observed')
+        if (message.type !== 'shutdown') return
+        if (!${clean}) process.exit(0)
+        const application = Promise.resolve({ shutdown: { shutdown: async () => {} } })
+        void shutdownDesktopHost(application, () => new Promise((resolve, reject) => {
+          process.send({type: 'shutdown-complete'}, error => error === null ? resolve() : reject(error))
+        }), message.confirmReceipt === true)
+      })
+      process.send({ type: 'ready', hostProtocolVersion: ${DESKTOP_HOST_PROTOCOL_VERSION}, url: 'http://127.0.0.1:1/' })
+    `)
+    await host.start()
+    const f = fixture(undefined, [], false, 'win32')
+    f.beforeRestart.mockImplementation(async () => {
+      try { await host.stop(true) }
+      catch (error) {
+        if (!(error instanceof DesktopHostUncleanExitError)) throw error
+        throw new DesktopUpdatePreparationError('stop-failed', zh.updateStopFailed, error.message)
+      }
+      expect(await readFile(marker, 'utf8')).toBe('observed')
+      return true
+    })
+    await f.coordinator.check()
+    await f.coordinator.download('1.1.0-rc.2')
+    const state = await f.coordinator.install('1.1.0-rc.2')
+    expect(f.quitAndInstall).toHaveBeenCalledTimes(clean ? 1 : 0)
+    if (clean) {
+      expect(state.phase).toBe('installing')
+    } else {
+      expect(state).toMatchObject({ phase: 'error', failedOperation: 'install' })
+      expect(state.phase === 'error' && state.technicalDetails).toContain('exit 0, signal null, shutdown acknowledged false')
+    }
+  } finally {
+    await host.stop()
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
 })
 
 describe('manual macOS installation authorization', () => {

@@ -316,28 +316,59 @@ ${HTTP_HOST}`)
 
   it('accepts a cleaned Host exit despite leftover plugin handles only after shutdown acknowledgement', async () => {
     const shutdownModule = new URL('../../desktop-host/src/shutdown.ts', import.meta.url).href
+    const disposalModule = new URL('../../cli/src/process-shutdown.ts', import.meta.url).href
     const runtime = projectWithHost(`
       import { shutdownDesktopHost } from ${JSON.stringify(shutdownModule)}
+      import { createProcessShutdown } from ${JSON.stringify(disposalModule)}
       import { writeFileSync } from 'node:fs'
       import { join } from 'node:path'
       // Simulate a disposed plugin whose incidental timer would prevent natural Node exit.
       setInterval(() => {}, 1000)
       process.send({ type: 'ready', hostProtocolVersion: ${DESKTOP_HOST_PROTOCOL_VERSION}, url: 'http://127.0.0.1:1/' })
-      const application = Promise.resolve({ shutdown: { shutdown: async () => {
-        await new Promise(resolve => setTimeout(resolve, 20))
+      const application = Promise.resolve({ shutdown: createProcessShutdown(async () => {
         writeFileSync(join(process.argv[3], 'stopped'), 'cleaned')
-      } } })
+      }) })
       process.on('message', message => {
+        if (message.type === 'shutdown-received') writeFileSync(join(process.argv[3], 'receipt-observed'), '')
         if (message.type !== 'shutdown') return
         void shutdownDesktopHost(application, () => new Promise((resolve, reject) => {
           process.send({ type: 'shutdown-complete' }, error => error === null ? resolve() : reject(error))
-        }))
+        }), message.confirmReceipt === true)
       })
     `)
     const host = hostProcess(runtime)
     await host.start()
     await host.stop(true)
     expect(existsSync(join(runtime, 'stopped'))).toBe(true)
+    expect(existsSync(join(runtime, 'receipt-observed'))).toBe(true)
+  })
+
+  it.each(['rejects', 'times out'] as const)('reports a nonzero exit and refuses installation when application teardown %s', async (outcome) => {
+    const shutdownModule = new URL('../../desktop-host/src/shutdown.ts', import.meta.url).href
+    const disposalModule = new URL('../../cli/src/process-shutdown.ts', import.meta.url).href
+    const runtime = projectWithHost(`
+      import { shutdownDesktopHost } from ${JSON.stringify(shutdownModule)}
+      import { createProcessShutdown } from ${JSON.stringify(disposalModule)}
+      import { writeFileSync } from 'node:fs'
+      import { join } from 'node:path'
+      process.send({ type: 'ready', hostProtocolVersion: ${DESKTOP_HOST_PROTOCOL_VERSION}, url: 'http://127.0.0.1:1/' })
+      const application = Promise.resolve({ shutdown: createProcessShutdown(
+        () => new Promise((_resolve, reject) => {
+          ${outcome === 'rejects' ? "reject(new Error('simulated session flush failure'))" : ''}
+        }), undefined, undefined, 100) })
+      process.on('message', message => {
+        if (message.type !== 'shutdown') return
+        void shutdownDesktopHost(application, async () => {
+          writeFileSync(join(process.argv[3], 'unexpected-receipt'), '')
+        }, message.confirmReceipt === true)
+      })
+    `)
+    const host = hostProcess(runtime)
+    await host.start()
+    const error = await host.stop(true).then(() => undefined, (error: unknown) => error)
+    expect(error).toBeInstanceOf(DesktopHostUncleanExitError)
+    expect(String(error)).toContain('exit 1, signal null, shutdown acknowledged false')
+    expect(existsSync(join(runtime, 'unexpected-receipt'))).toBe(false)
   })
 
   it('passes external dependencies and package-manager paths to the Host', async () => {

@@ -5,8 +5,8 @@ export const PROCESS_SHUTDOWN_TIMEOUT_MS = 5_000
 
 /** Process-exit controller shared by normal completion and Unix signal handlers. */
 export interface ProcessShutdown {
-  /** Start or join graceful disposal before allowing natural completion with `code`. */
-  shutdown(code: number): Promise<void>
+  /** Start or join disposal. On forced exit, use `failureCode` when the consumer requires an explicit failure status. */
+  shutdown(code: number, failureCode?: number): Promise<void>
   /** Start graceful disposal followed by exit, or force exit when shutdown is already running. */
   interrupt(code: number): void
 }
@@ -49,22 +49,22 @@ export function createProcessShutdown(
     complete(code)
   }
 
-  const start = (code: number, forceAfterDispose: boolean): Promise<void> => {
+  const start = (code: number, forceAfterDispose: boolean, failureCode = code): Promise<void> => {
     if (pending !== undefined) return pending
-    timeout = setTimeout(() => { forceExitOnce(code) }, timeoutMs)
+    timeout = setTimeout(() => { forceExitOnce(failureCode) }, timeoutMs)
     pending = Promise.resolve().then(dispose).then(
       () => {
         if (forceAfterDispose) forceExitOnce(code)
         else completeOnce(code)
       },
-      () => { forceExitOnce(code) },
+      () => { forceExitOnce(failureCode) },
     )
     return pending
   }
 
   return {
-    shutdown(code) {
-      return start(code, false)
+    shutdown(code, failureCode) {
+      return start(code, false, failureCode)
     },
     interrupt(code) {
       if (pending !== undefined) {
