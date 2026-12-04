@@ -10,9 +10,21 @@ import { JubianClient, JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian
 import { stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import { bodyHash } from '../src/write.ts'
-import { assertNewNativeDispatchAllowed, positiveInteger, prepareVideoMethod, reconcileRecordedVideo, recoverVideoSubmission,
+import { assertNewNativeDispatchAllowed, paymentTarget, positiveInteger, prepareVideoMethod, reconcileRecordedVideo, recoverVideoSubmission,
   planFreshVideoVoices, readVideoBatchPreviews, resolveVideoBatchOptions, selectAssetsMethod,
   submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from '../src/native.ts'
+
+it('checks provider episode identity against named packs before matching operator scope', () => {
+  const path = join(tmpdir(), 'demo', 'video_tasks', 'pack', 'preview.json')
+  const target = (payload: Record<string, unknown>) => paymentTarget(path,
+    { scriptId: 12, storyboardId: 34, idempotencyKey: 'sample', payload } as NativeVideoPreview)
+  for (const storyboardName of ['EP08-P02', '第8集-分镜2', '第8集第2镜']) {
+    expect(target({ storyboardName, episodeCount: 8 })).toMatchObject({ episode: 8, pack: 2 })
+  }
+  expect(() => target({ storyboardName: 'EP08-P02', episodeCount: 7 })).toThrow('集号不一致')
+  expect(target({ storyboardName: '院子', episodeCount: 8 })).toMatchObject({ episode: 8 })
+  expect(target({})).toMatchObject({ episode: null })
+})
 
 const URL_LEAD = 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/lead.jpg'
 const URL_GUEST = 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/guest.jpg'

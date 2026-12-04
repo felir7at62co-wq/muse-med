@@ -41,10 +41,11 @@ function command(text: string): Grant | null {
   const generate = '(?:生成(?:视频)?|制作(?:成片)?|提交(?:视频)?生成|生出来|做成成片|做完)'
   const match = new RegExp('^(?:全自动|无人值守|自动)?(?:把|将)?' + subject + generate + '$', 'iu').exec(action)
     ?? new RegExp('^(?:全自动|无人值守|自动)?(?:开始)?' + generate + subject + '(?:的?视频|的?成片)?$', 'iu').exec(action)
-  if (!match || (match[3] ?? match[4]) === '0') return null
-  const first = Number(match[1]), last = Number(match[2] ?? match[1]), pack = Number(match[3] ?? match[4] ?? 0)
+  if (!match) return null
+  const first = Number(match[1]), last = Number(match[2] ?? match[1])
+  const packText = match[3] ?? match[4], pack = packText === undefined ? null : Number(packText)
   return Number.isSafeInteger(first) && first > 0 && Number.isSafeInteger(last) && last >= first
-    && Number.isSafeInteger(pack) && (!pack || first === last) ? { kind: 'episodes', first, last, pack: pack || null } : null
+    && (pack === null || (Number.isSafeInteger(pack) && pack > 0 && first === last)) ? { kind: 'episodes', first, last, pack } : null
 }
 
 // A production brief names its project and episode interval separately from the affirmative payment sentence.
@@ -57,9 +58,8 @@ function productionBrief(text: string): { projectId: number; grant: Grant } | un
     || /(?:暂停|暂缓|先不|不要|禁止|不得|不许|不可)(?:自动|再|直接|单独|擅自|付费|批量|实际|任何|本次|本轮|视频)*\s*(?:生成|提交|下单|付款|付费|执行)/u.test(t)
     || /仅预览|只预览|等我确认|手动提交|由我提交|以下是示例|举例说明|以下是引用|只授权|只允许|以下是参考/u.test(t)) return
   const matches = [...t.matchAll(/按顺序完成《[^》\n]+》第(\d+)[~至到–—-](\d+)集[,，][^。\n]*?剧变项目\s*(\d+)\s*[。\n]/gu)]
-  if (matches.length !== 1) return
-  const [target] = matches
-  if (!target) return
+  const [target, duplicate] = matches
+  if (!target || duplicate) return
   const first = Number(target[1]), last = Number(target[2]), projectId = Number(target[3])
   if ([first, last, projectId].every(n => Number.isSafeInteger(n) && n > 0) && first <= last) {
     return { projectId, grant: { kind: 'episodes', first, last, pack: null } }
@@ -79,7 +79,8 @@ export const paidVideoIntent = {
     const blocks = event.data.content
     const [part, extra] = blocks.filter(block => block.type === 'text')
     const text = !extra && part ? part.text.trim() : ''
-    if (/^(?:继续|继续制作|继续刚才的任务|continue)[。.!！]?$/iu.test(text)) return state
+    if (/^(?:继续|继续制作|继续刚才的任务|continue)[。.!！]?$/iu.test(text)
+      || /^(?:不打断[,， ]*)?(?:现在|目前|当前)?(?:什么进度|进度(?:如何|怎么样|到哪了))[?？。]?$/u.test(text)) return state
     const exclusion = /^(?:第(\d+)集(?:我|我们)(?:自己|手动)(?:做|制作)|(?:跳过|暂停)第(\d+)集)[。.!！]?$/u.exec(text)
     if (exclusion) return { ...state, excluded: [...new Set([...state.excluded, Number(exclusion[1] ?? exclusion[2])])],
       human: true, messageId: event.data.id, clarify: false }
@@ -148,24 +149,24 @@ export async function assertPaidVideoIntent(ctx: Context, projection: Projection
     })
   }
   const pendingOperator = (owner: Agent) => [...owner.inbox.nextStep, ...owner.inbox.nextTurn].some(input => input.source.kind === 'user')
-  if (agent && projection && !pendingOperator(agent)) {
-    const own = projection.stateOf(agent.session)
-    if (agent.session.header.origin !== 'subagent') {
-      if (permits(own)) {
-        await pin(agent.session.id, own)
-        if (!pendingOperator(agent) && permits(projection.stateOf(agent.session))) return
-      }
-    } else {
-      const parentId = agent.session.header.parentSession
-      const parent = parentId && ctx.get('agents')?.get(parentId)
-      if (parent && !pendingOperator(parent)) {
-        const active = projection.stateOf(parent.session)
-        if (permits(active) && (!own.human || permits(own))) {
-          await pin(parent.session.id, active)
+  if (agent && projection) {
+    const parent = agent.session.header.parentSession
+    const owner = agent.session.header.origin === 'subagent' ? parent && ctx.get('agents')?.get(parent) : agent
+    if (owner) {
+      const scope = () => {
+        if (pendingOperator(agent) || pendingOperator(owner)) return
+        const active = projection.stateOf(owner.session)
+        if (!permits(active)) return
+        if (owner !== agent) {
           const local = projection.stateOf(agent.session)
-          if (!pendingOperator(parent) && !pendingOperator(agent)
-            && permits(projection.stateOf(parent.session)) && (!local.human || permits(local))) return
+          if (local.human && !permits(local)) return
         }
+        return active
+      }
+      const approved = scope()
+      if (approved) {
+        await pin(owner.session.id, approved)
+        if (scope()?.grantId === approved.grantId) return
       }
     }
   }
@@ -184,8 +185,12 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Proj
   agent: Agent, targets: readonly VideoPaymentTarget[], signal: AbortSignal): Promise<ConfirmedVideoPreviews | undefined> {
   const current = projection?.stateOf(agent.session)
   const cwd = current?.cwd, first = targets[0]
-  if (!current?.clarify || current.grant || !current.messageId || !cwd || !first || agent.session.header.origin === 'subagent'
-    || targets.some(item => !item.key || relative(cwd, item.projectDir) !== '')) return
+  if (!current?.clarify || current.grant || !current.messageId || !cwd || !first || agent.session.header.origin === 'subagent') return
+  const keys = new Set<string>()
+  for (const item of targets) {
+    if (!item.key || item.scriptId !== first.scriptId || relative(cwd, item.projectDir) !== '') return
+    keys.add(item.key)
+  }
   const questions = ctx.get('userQuestions')
   if (!questions) return
   const label = '提交以上分镜生成视频（计费）'
@@ -194,5 +199,5 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Proj
     question: `剧变项目 ${first.scriptId}，本次准备了 ${list}。现在提交这 ${targets.length} 张卡生成视频吗？`,
     options: [{ label: '仅保留预览' }, { label }] }] })
   if (answer.answers[0]?.selected.length !== 1 || answer.answers[0].selected[0] !== label) return
-  return { messageId: current.messageId, keys: new Set(targets.flatMap(item => item.key ? [item.key] : [])) }
+  return { messageId: current.messageId, keys }
 }

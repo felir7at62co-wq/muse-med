@@ -154,7 +154,9 @@ export async function resolveGenerateMethod(ledger: JubianLedger, args: {
  */
 export function paymentTarget(path: string, preview: NativeVideoPreview): VideoPaymentTarget {
   const episode = nativeEpisodeScope(preview.payload).episodeCount
-  const title = typeof preview.payload.storyboardName === 'string' ? /^EP0*(\d+)[-_]P0*(\d+)$/iu.exec(preview.payload.storyboardName) : null
+  const name = preview.payload.storyboardName
+  const title = typeof name === 'string'
+    ? /^EP(\d+)[-_]P(\d+)$/iu.exec(name) ?? /^第(\d+)集[-_ ]?(?:分镜|第)(\d+)镜?$/u.exec(name) : null
   const namedEpisode = title ? Number(title[1]) : null
   if (episode !== null && namedEpisode !== null && namedEpisode !== episode) {
     throw new JubianError('CONTRACT_CHANGED', '分镜卡名称与已保存的集号不一致。请先核对目标卡片。')
