@@ -187,7 +187,6 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
       if (!await ctx.sessions.flush(agent.session)) throw new Error('Generation notice settlement did not persist')
       return prior
     }
-    if (ctx.get('jubianProductionScope')?.isPaused(agent)) return 'pending'
     const binding = run.binding
     if (!await ctx.sessions.flush(agent.session)) throw new Error('Original video submission did not persist')
     const before = await ctx.sessionPersistence.stat(sessionId)

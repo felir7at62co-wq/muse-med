@@ -27,13 +27,12 @@ import { resolveAssetPublishSettings } from './asset-publish.ts'
 import { CardReads } from './card-reads.ts'
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-character-reference'
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
-import { defineTool, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { releaseOnUserMessage } from '@deepseek-ai/dsh-tools/user-message-release'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { JUBIAN_TOKEN_REF, JubianError, configuredJubianClient, JubianLedger, readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
@@ -62,7 +61,6 @@ import { modelMethod } from './model-settings.ts'
 import { resolveVideoBatchOptions } from './native.ts'
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection } from './video-session.ts'
-import { JubianProductionScope } from './production-scope.ts'
 export { JubianVideoSelection } from './video-session.ts'
 export { productionRows, readProductionLibrary, productionCard, publishProductionCard } from './production.ts'
 export type { ProductionLibraryEntry, ProductionCardInput } from './production.ts'
@@ -723,12 +721,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
   })
   const generationBindings = new WeakMap<object, GenerationPresentation>()
-  ctx.plugin(JubianProductionScope)
-  const assertGeneration = (agent: Agent) => {
-    const authority = ctx.get('jubianProductionScope')
-    if (authority === undefined) throw new ToolContextUnavailableError('Generation requires the original conversation and its production scope.')
-    authority.assertNotPaused(agent)
-  }
   const generationSessionBindings = new GenerationSessionBindings(ctx)
   const episodeUi = EpisodeUiConfig.parse({ episodePollIntervalMs: config.episodePollIntervalMs })
   if (config.sessionVideoSelection !== undefined && typeof config.sessionVideoSelection !== 'boolean') {
@@ -913,7 +905,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   if (config.generationWatch !== undefined && typeof config.generationWatch !== 'boolean') {
     throw new TypeError('generationWatch must be a boolean')
   }
-  if (config.generationWatch) ctx.inject(['agents', 'agentLoop', 'tools', 'sessionProjections', 'sessionController', 'sessions', 'sessionPersistence', 'jubianProductionScope'], async (scope) => {
+  if (config.generationWatch) ctx.inject(['agents', 'agentLoop', 'tools', 'sessionProjections', 'sessionController', 'sessions', 'sessionPersistence'], async (scope) => {
     const projection = await registerGenerationWatchDelivery(scope)
     const deliver = createNativeGenerationDelivery(scope, projection, generationSessionBindings)
     scope.effect(() => {
@@ -1336,11 +1328,14 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   registerJubianTool(defineTool({
     name: 'jubian_storyboard',
     description: '剧变（Jubian）分镜查询、原位修改与提交。list/get/create/save/edit 免费（写入强制 isGenerate=0）。'
+      + '**付费提交只跟用户的话走，工具不读对话：用户说了生成、重生、重跑、提交或出片，才对用户点名的卡 submit_video、submit_video_batch 或带 preview_path 的 generate；'
+      + '只要求修改（改提示词、换资产、锁脸、改时长等）时，edit_apply 回读后把改动告诉用户并停下。一次提交授权只管这一次，之后再改要用户再说；「继续」不等于同意提交。'
+      + '用户在本会话说过不要提交、改好不准提交或我检查，或叫停过，之后每次改完都停下，等用户说提交。**'
       + '返回字段：get 的已存提示词在 storyboard.model_config.prompt，分集 ID 在 storyboard.snapshot.episodeId；'
       + 'create_batch 的逐项回执在 results，data 保留供应商原值，数字 data 即新卡 ID，不要假定 data.id 存在。'
       + '写镜头脚本或视频包提示词，先按剧情、对白、表演与节奏确定内容分包，再 list/get 当前项目和分集的已有视频卡并原位填写。'
       + '用户已给定提示词并要求原样或只替换资产占位时，仅机械替换已核实的占位，保留其余文字、格式、时态、服装和台词；按原参考图映射绑定，不追加人物或用途描述，不因正文提到姓名扩绑未出演的人。'
-      + '已有卡数量不决定包数，多余空卡保留不用，不为填满空卡拆包；已有卡不足或用户明确要求新增时，才 create/create_batch。'
+      + '已有卡数量不决定包数，多余空卡保留不用，不为填满空卡拆包；已有卡不足或用户明确要新卡、重建卡时，才 create/create_batch；提交遇到 reconcile_conflict 不能靠新建卡绕过。'
       + '单卡用 edit_preview，多卡用 edit_batch_preview 查看 before/after，再 edit_apply；保持分镜 ID，不因本地新建视频包、秒数或提示词变化重复建卡。'
       + STORYBOARD_WRITE_REMINDER + '单卡与批量预览均返回此提醒，由 Agent 自主检查后保存。'
       + '配置词表时，写卡预览与 prepare_video 的 prompt_risk_review 返回命中词、卡号和上下文，仅提示、不拦截。'
@@ -1382,7 +1377,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         enum: ['list', 'get', 'create', 'create_batch', 'save', 'edit_preview', 'edit_batch_preview', 'edit_apply', 'generate', 'select_assets', 'prepare_video', 'submit_video',
           'submit_video_batch', 'reconcile_video', 'erase_subtitle', 'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'],
         description: 'list=按 script_id 分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；'
-          + 'save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；'
+          + 'save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费，不生成）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；'
           + 'select_assets=写入选定资产（免费，强制 isGenerate=0）；'
           + 'prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；'
           + 'submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；'
@@ -1475,7 +1470,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
-            ...(agent ? { assertGeneration: () => { assertGeneration(agent) } } : {}),
             ...(selectionVideoModel ? { selectionVideoModel } : {}),
             ...(agent ? { cardReads: { store: cardReads, reader: agent.session.id } } : {}),
           })
@@ -1675,7 +1669,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       } } : VIDEO_OUTPUT,
     execute: async (args, exec) => await guarded('jubian_video', async (received) => {
       const input = videoOperationArguments(received)
-      const agent = exec.agent
       if (historicalVideoSourceVerification && input.method === 'sources') historicalVideoSources.delete(args)
       const characterReferenceGeneration = input.character_reference === undefined
         ? undefined
@@ -1689,7 +1682,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       using release = releaseOnUserMessage(ctx, exec.agent)
       return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources, episodeDownloads,
         signal: exec.signal, release: release.signal, naming,
-        ...(agent ? { assertGeneration: () => { assertGeneration(agent) } } : {}),
         ...(historicalVideoSourceVerification && input.method === 'sources'
           ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
         ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })

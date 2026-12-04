@@ -11,7 +11,6 @@ import { JubianBudgets } from '../src/budget.ts'
 import { JubianGenerationStatus } from '../src/generation-status.ts'
 import * as Methods from '../src/methods.ts'
 import { JubianVideoSelection } from '../src/video-session.ts'
-import { JubianProductionScope } from '../src/production-scope.ts'
 import * as ReferenceBridge from '../src/character-reference-qa-bridge.ts'
 import * as ReferenceStore from '../src/character-reference-qa-authorization.ts'
 import * as Find from '../src/find.ts'
@@ -378,7 +377,7 @@ describe('tool-jubian registration', () => {
   it('mounts account and conversation Remote services and the generation status service beside the tools', async () => {
     const { mounted } = await mount()
     expect(mounted).toEqual([
-      JubianProductionScope, JubianToken, JubianBudgets, JubianGenerationStatus, JubianImageRoutes, JubianVideoSelection,
+      JubianToken, JubianBudgets, JubianGenerationStatus, JubianImageRoutes, JubianVideoSelection,
     ])
   })
 
