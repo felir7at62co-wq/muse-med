@@ -184,13 +184,7 @@ export interface MuseGenerationPage {
 export type MuseGenerationPrice = MuseVideoPriceView
 
 /** One exact model the person may name, with its options and its status from the latest real call. */
-export interface MuseGenerationModel extends MuseVideoModelView {
-  /**
-   * Present on a model that must not be used: the gateway lists it with `status: "unavailable"` and this is its reason, or the
-   * gateway gave a status Muse does not know and this sentence says so. Such a model has no `status`.
-   */
-  readonly unavailable?: { readonly reason: string } | undefined
-}
+export type MuseGenerationModel = MuseVideoModelView
 
 /** Exact models of one kind; images also have a logical model that walks its channel chain. */
 export interface MuseGenerationModelFamily {

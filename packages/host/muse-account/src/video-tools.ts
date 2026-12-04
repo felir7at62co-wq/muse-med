@@ -17,7 +17,7 @@ import {
   GENERATION_RATIOS, generationFailure, generationProject, generationResult, type MuseGenerationSaver,
 } from './generation-tools.ts'
 import type {
-  MuseVideoBatchEdits, MuseVideoBatchId, MuseVideoBatchParams, MuseVideoBatchView, MuseVideoSettings,
+  MuseGenerationModel, MuseVideoBatchEdits, MuseVideoBatchId, MuseVideoBatchParams, MuseVideoBatchView, MuseVideoSettings,
 } from './generation-types.ts'
 import {
   parseVideoBatchId, videoBatchId, videoDurationRange, videoParamsProblem, videoUnavailable, type MuseVideoBatchDraft,
@@ -54,6 +54,32 @@ interface BotSettings {
 const savedSettings = z.object({ model: z.string().min(1), resolution: z.string().optional(),
   ratio: z.enum(['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']).optional(),
   seconds: z.union([z.literal('script'), z.number().positive()]), audio: z.boolean().optional(), saved_at: z.string() })
+
+/**
+ * The video settings a Bot keeps after the person picks a model in the Bot's settings: the model, with each saved choice it
+ * also takes. A resolution, ratio or sound the model does not offer is dropped, and a fixed length outside its lengths
+ * returns to `script`, so the saved settings stay valid for the new model.
+ * @param models - The gateway's video models.
+ * @param before - What the Bot saved, as stored; a value that is not saved video settings keeps nothing.
+ * @param model - The model picked.
+ * @returns The settings to save, with `saved_at` now.
+ * @throws MuseGenerationError `invalid-input` with the person's sentence when the gateway does not list the model or lists it
+ * as unavailable.
+ */
+export function videoModelSettings(models: readonly MuseGenerationModel[], before: unknown, model: string): MuseVideoSettings {
+  const chosen = models.find(entry => entry.id === model)
+  const problem = videoParamsProblem(models, { model, resolution: null, ratio: null, audio: null })
+  if (chosen === undefined || problem !== undefined) throw new MuseGenerationError('invalid-input', problem)
+  const parsed = savedSettings.safeParse(before), kept = parsed.success ? parsed.data : undefined
+  const offers = (value: string | undefined, choices: readonly string[] | undefined): value is string =>
+    value !== undefined && (choices === undefined || choices.includes(value))
+  const resolution = kept?.resolution, ratio = kept?.ratio, range = videoDurationRange(models, model)
+  const fixed = kept?.seconds === 'script' ? undefined : kept?.seconds
+  const seconds = fixed !== undefined && (range === undefined || (fixed >= range.min && fixed <= range.max)) ? fixed : 'script'
+  const audio = kept?.audio === true && chosen.audio === false ? undefined : kept?.audio
+  return { model, ...(offers(resolution, chosen.resolutions) ? { resolution } : {}), ...(offers(ratio, chosen.ratios) ? { ratio } : {}),
+    seconds, ...(audio === undefined ? {} : { audio }), saved_at: new Date().toISOString() }
+}
 
 const NOT_A_BOT = 'This conversation is not a Bot\'s own chat, so no video defaults can be saved here. Pass model, resolution, ratio and audio on each video_generate call and give every shot its duration_sec.'
 const STARTED = 'The batch runs in the background; nothing more is asked unless it stops. A notice with the reason, cost and next steps comes to this conversation when the batch ends or stops, and at once when a failed or uncertain shot or the spending line stops it while other shots are still being made. A notice starts a turn here if none is running: tell the person then, without waiting for their next message. Do not poll; to answer the person in between, read video_batch get (with episode for each shot\'s job_id and result refs). generation_job save with a shot\'s job_id saves its clip.'

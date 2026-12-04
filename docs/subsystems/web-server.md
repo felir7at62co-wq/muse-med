@@ -334,6 +334,15 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 @Remote('videoModels') async videoModels(): Promise<MuseVideoModelView[]>
 
 /**
+ * The video settings a Bot keeps after the person picks a video model in the Bot's settings; nothing is saved here.
+ * This Host-only method is absent from the renderer's Remote interface; the caller saves the answer as the Bot's `video` setting.
+ * @param saved - The Bot's saved video settings, as stored.
+ * @param model - The model picked.
+ * @returns The model with each saved choice it also takes.
+ */
+async videoModelSettings(saved: unknown, model: string): Promise<MuseVideoSettings>
+
+/**
  * A new estimate for a video batch that awaits confirmation, with scalar edits; nothing is saved or asked.
  * @param batchId - The awaiting batch, as `video_generate` with `quote` returned it.
  * @param edits - Model, resolution, ratio, sound and an episode range.

@@ -19,8 +19,9 @@ import { MuseAdminError, museAdminFailure, type MuseAdminConsoleClient } from '.
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { museGenerationRecordsFailure, type MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
-import type { MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef } from './generation-types.ts'
+import type { MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef, MuseVideoSettings } from './generation-types.ts'
 import { parseVideoBatchId, type MuseVideoBatches } from './video-batch.ts'
+import { videoModelSettings } from './video-tools.ts'
 import type {
   MuseGenerationJobView, MuseGenerationMediaItem, MuseGenerationMediaSize, MuseGenerationRecords, MuseGenerationRecordsRequest,
   MuseVideoBatchReading, MuseVideoEstimateEdits, MuseVideoModelView,
@@ -375,6 +376,17 @@ export class MuseAccountService extends TypertRemoteService {
   @Remote('videoModels')
   async videoModels(): Promise<MuseVideoModelView[]> {
     return await this.withGenerations(this.videoBatches, async batches => [...await batches.models()])
+  }
+
+  /**
+   * The video settings a Bot keeps after the person picks a video model in the Bot's settings; nothing is saved here.
+   * This Host-only method is absent from the renderer's Remote interface; the caller saves the answer as the Bot's `video` setting.
+   * @param saved - The Bot's saved video settings, as stored.
+   * @param model - The model picked.
+   * @returns The model with each saved choice it also takes.
+   */
+  async videoModelSettings(saved: unknown, model: string): Promise<MuseVideoSettings> {
+    return await this.withGenerations(this.videoBatches, async batches => videoModelSettings(await batches.models(), saved, model))
   }
 
   /**

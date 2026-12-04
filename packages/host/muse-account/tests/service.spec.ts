@@ -613,10 +613,16 @@ it('reads video batches, their estimates and the video models through the batche
   expect(batches.estimate).toHaveBeenCalledWith('vb0123456789', { ratio: '9:16', from_episode: '1', to_episode: '10' })
   await expect(service.videoEstimate('vb0123456789', { ratio: '5:4' })).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
   await expect(service.videoBatch('not-a-batch')).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
+  expect(await service.videoModelSettings({ model: 'old', ratio: '9:16', seconds: 'script', saved_at: 'x' }, 'seedance-2'))
+    .toEqual({ model: 'seedance-2', ratio: '9:16', seconds: 'script', saved_at: expect.any(String) as string })
+  await expect(service.videoModelSettings(undefined, 'kling-9')).rejects.toMatchObject({ code: 'muse-gen/invalid-input',
+    details: { reason: '网关现在没有视频模型 kling-9。能用的：seedance-2。' } })
   const without = new Context()
   contexts.push(without)
   await without.plugin(MuseAccountService, { controller })
   await expect((without.get('museAccount') as MuseAccountService).videoModels()).rejects.toMatchObject({ code: 'muse-gen/not-offered' })
+  await expect((without.get('museAccount') as MuseAccountService).videoModelSettings(undefined, 'seedance-2'))
+    .rejects.toMatchObject({ code: 'muse-gen/not-offered' })
 })
 
 it.each([

@@ -15,7 +15,7 @@ import type { MuseGenerationSaver } from '../src/generation-tools.ts'
 import type { MuseGenerationJobId, MuseGenerationRef } from '../src/generation-types.ts'
 import { MuseVideoBatches, videoBatchId } from '../src/video-batch.ts'
 import { writeMuseSession } from '../src/session.ts'
-import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from '../src/video-tools.ts'
+import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier, videoModelSettings } from '../src/video-tools.ts'
 import { videoGateway } from './video-gateway-fixture.ts'
 
 const contexts: Context[] = [], roots: string[] = [], open: MuseVideoBatches[] = []
@@ -190,6 +190,24 @@ it('lists a closed model beside an open one without the closed notice, and names
   expect(await f.call('video_settings', { action: 'set', model: 'kling-9' })).toMatchObject({ state: 'failed', code: 'invalid-input',
     reason: '网关现在没有视频模型 kling-9。能用的：seedance-2.5。' })
   expect(await f.call('video_settings', { action: 'set', model: 'seedance-2.5' })).toMatchObject({ state: 'saved' })
+})
+
+it('keeps each saved choice a newly picked model also takes, and refuses a model that cannot be used', () => {
+  const models = [{ id: 'narrow', resolutions: ['480p'], ratios: ['9:16'], durations: [4, 8], audio: false },
+    { id: 'open', status: 'available' as const }, { id: 'closed', unavailable: { reason: '维护中' } }]
+  const before = { model: 'open', resolution: '720p', ratio: '16:9', seconds: 10, audio: true, saved_at: 'x' }
+  const time = expect.any(String) as string
+  expect(videoModelSettings(models, before, 'narrow')).toEqual({ model: 'narrow', seconds: 'script', saved_at: time })
+  expect(videoModelSettings(models, { ...before, resolution: '480p', ratio: '9:16', seconds: 6, audio: false }, 'narrow'))
+    .toEqual({ model: 'narrow', resolution: '480p', ratio: '9:16', seconds: 6, audio: false, saved_at: time })
+  expect(videoModelSettings(models, { ...before, seconds: 'script' }, 'open'))
+    .toEqual({ model: 'open', resolution: '720p', ratio: '16:9', seconds: 'script', audio: true, saved_at: time })
+  expect(videoModelSettings(models, before, 'open')).toMatchObject({ seconds: 10 })
+  // A value that is not saved video settings keeps nothing.
+  expect(videoModelSettings(models, { model: 'open' }, 'open')).toEqual({ model: 'open', seconds: 'script', saved_at: time })
+  expect(() => videoModelSettings(models, before, 'closed')).toThrow(expect.objectContaining({ code: 'invalid-input',
+    reason: 'closed 暂不可用：维护中。能用的：narrow、open。' }))
+  expect(() => videoModelSettings(models, before, 'kling-9')).toThrow(expect.objectContaining({ code: 'invalid-input' }))
 })
 
 it('tells the agent in plain words when the gateway\'s answer cannot be read', async () => {

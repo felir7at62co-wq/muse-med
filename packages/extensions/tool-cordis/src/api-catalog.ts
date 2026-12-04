@@ -2893,6 +2893,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The models, by id.',
       },
       {
+        signature: 'async videoModelSettings(saved: unknown, model: string): Promise<MuseVideoSettings>',
+        description: 'The video settings a Bot keeps after the person picks a video model in the Bot\'s settings; nothing is saved here. This Host-only method is absent from the renderer\'s Remote interface; the caller saves the answer as the Bot\'s `video` setting.',
+        parameters: [{ name: 'saved', description: 'The Bot\'s saved video settings, as stored.' }, { name: 'model', description: 'The model picked.' }],
+        returns: 'The model with each saved choice it also takes.',
+      },
+      {
         signature: '@Remote(\'videoEstimate\') async videoEstimate(batchId: string, edits: MuseVideoEstimateEdits): Promise<MuseVideoBatchReading>',
         description: 'A new estimate for a video batch that awaits confirmation, with scalar edits; nothing is saved or asked.',
         parameters: [{ name: 'batchId', description: 'The awaiting batch, as `video_generate` with `quote` returned it.' }, { name: 'edits', description: 'Model, resolution, ratio, sound and an episode range.' }],
@@ -9777,6 +9783,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MuseGenerationMediaSize = \'thumb\' | \'full\';',
   },
   {
+    name: 'MuseGenerationRatio',
+    declaration: 'export type MuseGenerationRatio = \'1:1\' | \'2:3\' | \'3:2\' | \'3:4\' | \'4:3\' | \'9:16\' | \'16:9\' | \'21:9\';',
+  },
+  {
     name: 'MuseGenerationRecord',
     declaration: 'export interface MuseGenerationRecord {\n    readonly id: string;\n    readonly kind: string;\n    readonly status: MuseGenerationRecordState;\n    readonly who?: {\n        readonly account: string;\n        readonly name: string;\n    } | null | undefined;\n    readonly project?: string | null | undefined;\n    readonly purpose?: string | null | undefined;\n    readonly episode?: number | null | undefined;\n    readonly model?: string | null | undefined;\n    readonly prompt_preview?: string | null | undefined;\n    readonly startedAt?: string | number | null | undefined;\n    readonly finishedAt?: string | number | null | undefined;\n    readonly cost?: {\n        readonly fen: number | null;\n        readonly state: \'exact\' | \'estimated\' | \'unpriced\';\n        readonly records?: number | null | undefined;\n    } | null | undefined;\n    readonly outputs: readonly MuseGenerationRecordOutput[];\n    readonly moreOutputs?: number | null | undefined;\n    readonly error?: {\n        readonly kind: string;\n        readonly text: string;\n    } | null | undefined;\n}',
   },
@@ -9834,11 +9844,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseVideoModelView',
-    declaration: 'export interface MuseVideoModelView {\n    readonly id: string;\n    readonly price?: MuseVideoPriceView | undefined;\n    readonly status?: \'available\' | \'failing\' | \'unknown\' | undefined;\n    readonly last_error_kind?: string | undefined;\n    readonly last_at?: string | undefined;\n    readonly ratios?: readonly string[] | undefined;\n    readonly counts?: readonly number[] | undefined;\n    readonly durations?: readonly number[] | undefined;\n    readonly resolutions?: readonly string[] | undefined;\n    readonly audio?: boolean | undefined;\n}',
+    declaration: 'export interface MuseVideoModelView {\n    readonly id: string;\n    readonly price?: MuseVideoPriceView | undefined;\n    readonly status?: \'available\' | \'failing\' | \'unknown\' | undefined;\n    readonly last_error_kind?: string | undefined;\n    readonly last_at?: string | undefined;\n    readonly ratios?: readonly string[] | undefined;\n    readonly counts?: readonly number[] | undefined;\n    readonly durations?: readonly number[] | undefined;\n    readonly resolutions?: readonly string[] | undefined;\n    readonly audio?: boolean | undefined;\n    readonly unavailable?: {\n        readonly reason: string;\n    } | undefined;\n}',
   },
   {
     name: 'MuseVideoPriceView',
     declaration: 'export interface MuseVideoPriceView {\n    readonly unit?: \'image\' | \'second\' | \'token\' | undefined;\n    readonly yuan_per_unit?: number | null | undefined;\n    readonly basis?: string | undefined;\n}',
+  },
+  {
+    name: 'MuseVideoSettings',
+    declaration: 'export interface MuseVideoSettings {\n    readonly model: string;\n    readonly resolution?: string | undefined;\n    readonly ratio?: MuseGenerationRatio | undefined;\n    readonly seconds: \'script\' | number;\n    readonly audio?: boolean | undefined;\n    readonly saved_at: string;\n}',
   },
   {
     name: 'MuseVoiceLeaseId',

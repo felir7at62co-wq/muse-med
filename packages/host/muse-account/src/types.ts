@@ -444,6 +444,11 @@ export interface MuseVideoModelView {
   readonly durations?: readonly number[] | undefined
   readonly resolutions?: readonly string[] | undefined
   readonly audio?: boolean | undefined
+  /**
+   * Present on a model that must not be used: the gateway lists it with `status: "unavailable"` and this is its reason, or the
+   * gateway gave a status Muse does not know and this sentence says so. Such a model has no `status`.
+   */
+  readonly unavailable?: { readonly reason: string } | undefined
 }
 
 /** Scalar changes to an awaiting video batch, for a new estimate; episode labels bound a range in plan order. */
