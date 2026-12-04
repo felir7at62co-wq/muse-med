@@ -882,7 +882,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // 选题数据包: built once a day by main()'s timer, or now by an administrator; one build at a time.
  let candidateBuild=null;
  function buildCandidatesNow(){
-  candidateBuild??=collectCandidates({state,records,data:sources.data??null,now:now(),segments,exams:Boolean(config.examFile)})
+  candidateBuild??=collectCandidates({state,records,data:sources.data??null,now:now(),segments,exams:Boolean(config.examFile),perLine:config.candidatesPerLine})
    .then(result=>{console.log(JSON.stringify({level:'info',code:'candidates_built',day:result.day,rows:result.rows,gaps:result.gaps}));return result;})
    .finally(()=>{candidateBuild=null;});
   return candidateBuild;

@@ -89,6 +89,13 @@ function graphExtras(env){
  return [...new Set(named)];
 }
 
+function wholeNumber(env,name,fallback,min,max){
+ const raw=env[name]?.trim();
+ const value=raw?Number(raw):fallback;
+ if(!Number.isSafeInteger(value)||value<min||value>max)fail(`${name} must be a whole number from ${min} to ${max}`);
+ return value;
+}
+
 function flag(env,name){
  const value=(env[name]??'false').trim();
  if(value!=='true'&&value!=='false')fail(name+' must be true or false');
@@ -172,5 +179,7 @@ export function loadConfig(env=process.env){
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
   quotaEnforced:flag(env,'MUSE_CONSOLE_QUOTA_ENFORCED'),
   connectors:flag(env,'MUSE_CONSOLE_CONNECTORS'),
+  // Rows per candidate line and day, and per 剧种 in A 线 (owner 12-04: 50, adjustable without a release; read at startup).
+  candidatesPerLine:wholeNumber(env,'MUSE_CONSOLE_CANDIDATES_PER_LINE',50,1,500),
  });
 }

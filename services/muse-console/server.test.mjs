@@ -758,6 +758,9 @@ test('the data station is only read through the site itself or loopback, since r
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'http://127.0.0.1:19617'}).dataOrigin,'http://127.0.0.1:19617');
   for(const bad of ['https://evil.test','https://muse.test/data','http://muse.test'])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:bad}),/MUSE_CONSOLE_DATA_ORIGIN/);
   assert.equal(loadConfig(env).dataSocket,null);
+  assert.equal(loadConfig(env).candidatesPerLine,50,'50 rows per candidate line unless set (owner 12-04)');
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_CANDIDATES_PER_LINE:' 80 '}).candidatesPerLine,80);
+  for(const bad of ['0','501','12.5','fifty'])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_CANDIDATES_PER_LINE:bad}),/MUSE_CONSOLE_CANDIDATES_PER_LINE must be a whole number from 1 to 500/);
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_SOCKET:'/run/muse-data/station.sock',MUSE_CONSOLE_DATA_ORIGIN:'https://muse.test'}).dataSocket,'/run/muse-data/station.sock','the socket and the fallback origin may both be set');
   for(const bad of ['run/station.sock','/run/'+'x'.repeat(100)])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DATA_SOCKET:bad}),/MUSE_CONSOLE_DATA_SOCKET/);
   assert.deepEqual(loadConfig(env).roles,{owner:'u0',admins:['u1']});

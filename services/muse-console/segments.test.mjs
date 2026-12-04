@@ -94,7 +94,7 @@ test('a candidate takes a person\'s 受众 from the library, else the system\'s 
   {audience_segment:'熟龄女性·家庭婚姻',audience_source:'system',audience_evidence:[{kind:'平台标签',value:'婆婆、离婚',source:'红果',observedAt:'2026-11-30T00:00:00Z'}]});
  assert.deepEqual(audienceOf(segments,{title:'星际',tags:[],platform:'红果'}),{audience_segment:'未定',audience_source:'system',audience_evidence:[]});
  const db=fresh();const id=hand(db,'挖矿三年终归家');guessAll(db,2,segments);
- const {rows}=buildCandidates({now:Date.now(),segments,library:libraryRows(db,{heat:new Map([['挖矿三年终归家',4]])}),spend:null,douyin:null,
+ const {rows}=buildCandidates({perLine:30,now:Date.now(),segments,library:libraryRows(db,{heat:new Map([['挖矿三年终归家',4]])}),spend:null,douyin:null,
   hits:[{work:{id:'w',title:'闪婚后豪门总裁追妻',tags:['3D漫剧'],observedAt:'2026-11-30T00:00:00Z'},evaluation:null}],books:[]});
  const a=rows.find(row=>row.line==='A'),c=rows.find(row=>row.line==='C');
  assert.equal(a.data.audience_segment,'全年龄·甜宠豪门');
