@@ -4,7 +4,7 @@ import { closeSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync }
 import { mkdir, readFile } from 'node:fs/promises'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type {} from '@deepseek-ai/dsh-user-questions'
-import { dirname, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative, win32 } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
@@ -16,7 +16,7 @@ import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts
 const grant = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('project'), first: z.number().optional(), last: z.number().optional() }),
   z.object({ kind: z.literal('prepared'), round: z.string() }),
-  z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(), pack: z.number().nullable() }),
+  z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(), pack: z.number().nullable(), directory: z.string().optional() }),
   z.object({ kind: z.literal('storyboard'), id: z.number() }),
   z.object({ kind: z.literal('retry'), id: z.number() }),
 ])
@@ -154,9 +154,47 @@ function productionBrief(text: string): { projectId: number; grant: Grant } | un
   return { projectId, grant: { kind: 'episodes', first: start, last: start + (length - 1), pack: null } }
 }
 
+// A direct request to produce a named episode from the final script can include project metadata,
+// technical delivery requirements and explicit exclusions. None of the tail can grant another job.
+function episodeDelivery(text: string): { projectId: number; grant: Grant } | undefined {
+  const end = text.search(/[。\n]/u)
+  if (end < 0) return
+  const request = productionText(text.slice(0, end))
+    .replace(/^(?:请|麻烦)(?:你)?\s*/u, '')
+    .replace(/^从主会话(?:派发|安排)(?:1个)?(?:无人值守|全自动)?制作任务[, ]+/u, '')
+  const match = /^(?:把|将)?《[^《》\n]+》\s*第\s*(\d+)\s*集\s*从(?:已)?定稿(?:剧本)?(?:做到|制作到|做成)(?:可交付(?:的?成片)?|交付成片)$/u.exec(request)
+    ?? /^按(?:已)?定稿(?:剧本)?(?:把|将)?《[^《》\n]+》\s*第\s*(\d+)\s*集\s*(?:做成|制作成|生成)(?:可交付的?成片|交付成片)$/u.exec(request)
+  if (!match) return
+  const episode = Number(match[1]), raw = text.slice(end + 1), body = productionText(raw).replaceAll('\n', '。')
+  // Find the project as a standalone instruction field; IDs in paths, budgets and delivery specs are unrelated.
+  const projects = [...body.matchAll(/(?:^|[。,;])\s*剧变项目\s*(?:ID|编号)?\s*[:是为]?\s*(\d+)\s*(?=$|[。,;])/giu)]
+  const projectId = Number(projects[0]?.[1])
+  if (projects.length !== 1 || !Number.isSafeInteger(projectId) || projectId < 1 || !Number.isSafeInteger(episode) || episode < 1) return
+  // Preserve the actual path spelling, including full-width punctuation in directory names.
+  const directories = [...raw.matchAll(/(?:^|[。；;，,\n])\s*工作区(?:目录|路径)?\s*(?:是|为|在|[:：])?\s*(.+?)(?=\s*[,，]\s*剧变项目|[。；;\n]|$)/gu)]
+  const directory = directories[0]?.[1]?.trim()
+  if (directories.length > 1 || directory !== undefined && !isAbsolute(directory) && !win32.isAbsolute(directory)) return
+  // A production brief is never a way to convert a request for review/quotation or a deferred purchase into payment.
+  if (/[?？\x60“”「」"]|示例|举例|转述|假设|引用|仅作演示|仅作模拟/u.test(body)
+    || /(?:待|等|经|需要?)(?:我|用户|人工|本人)(?:的|再次|另行)?(?:确认|同意|批准|授权|下一步|通知)|(?:确认|同意|批准)后再/u.test(body)
+    || /(?:手动|由我|我自己|我来|我会)[^。,;]{0,8}(?:提交|生成|付费|下单)|(?:提交|下单|付费)[^。,;]{0,8}(?:我来|我自己|人工操作|先问我)/u.test(body)
+    || /(?:先别|先不|暂时不|暂不|暂缓|暂停|停止|不要|不能|不得|禁止|不许|不授权|不允许|不必|无需|勿|别|不)[^。,;]{0,8}(?:付费|扣费|付款|下单|提交|生成|执行|动手|开工|出片|制作)/u.test(body)
+    || /(?:只|仅)(?:需|需要|做|想要|要)?(?:先)?(?:做|出|给|看)?(?:一下)?(?:准备|方案|规划|分析|报价|预览|分镜|建卡|改卡|查单|测试可行性)|只供参考/u.test(body)) return
+  for (const clause of body.split(/[。,;]/u)) {
+    if (/^(?:只|仅)(?:做|制作|生成|授权)第/u.test(clause.trim())
+      && !new RegExp('^(?:只|仅)(?:做|制作|生成|授权)第0*' + String(episode) + '集$', 'u').test(clause.trim())) return
+    const ordinals = [...clause.matchAll(/第\s*(\d+)\s*集/gu)].map(m => Number(m[1]))
+    if (/^(?:别|不要|勿)(?:重做|提前开始)/u.test(clause.trim())) {
+      const prior = /重做前(\d+)集/u.exec(clause)
+      if (ordinals.includes(episode) || prior && Number(prior[1]) >= episode) return
+    } else if (ordinals.some(n => n !== episode)) return
+  }
+  return { projectId, grant: { kind: 'episodes', first: episode, last: episode, pack: null, directory } }
+}
+
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 3,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 4,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null }),
   apply(state, event) {
@@ -176,7 +214,7 @@ export const paidVideoIntent = {
     const count = countInstruction(text, state)
     if (count) return { ...state, ...count, human: true, messageId: event.data.id,
       grantId: event.data.id, clarify: false }
-    const brief = productionBrief(text)
+    const brief = productionBrief(text) ?? (!extra && part ? episodeDelivery(part.text) : undefined)
     const clauses = text.split(/[,，。.!！\n]/u).map(s => s.trim()).filter(Boolean)
     const readyClause = /^(?:已经?|先前)?(?:pre|预览|准备)(?:好|完成)了?的(?:分镜卡?|卡片?)?(?:可以|现在|直接)?提交(?:开始跑|生成|开跑)?了?$/iu
     const outputClause = /^(?:跑完|完成|生成)(?:之后|以后|后)?你?(?:把|将)?(?:视频|成片)下载(?:下来)?(?:放进|放到|保存到)?.*$/u
@@ -278,7 +316,8 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       case 'prepared': return Boolean(target.key && target.storyboardId)
       case 'retry': return scope.id === target.retryId
       case 'storyboard': return scope.id === target.storyboardId
-      case 'episodes': return target.episode !== null && scope.first <= target.episode && scope.last >= target.episode
+      case 'episodes': return (scope.directory === undefined || sameVideoProjectDirectory(scope.directory, target.projectDir))
+        && target.episode !== null && scope.first <= target.episode && scope.last >= target.episode
         && (scope.pack === null || scope.pack === target.pack)
     }
   }

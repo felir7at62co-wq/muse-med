@@ -359,6 +359,39 @@ it('submits a scoped human production request once and only reads it after a lat
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
 })
 
+it.each(['submit_video', 'submit_video_batch', 'generate'])('submits only the named final-script episode once through %s', async (method) => {
+  const f = await host({ recorded: false, requireVideoIntent: true, numberedBoards: true, humanRequest: '先改卡和预览' })
+  const submit = (plan: typeof f.plan) => {
+    const item = { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+    return f.invoke(method === 'submit_video_batch' ? { method, video_previews: [item] } : { method, ...item })
+  }
+  const ep10 = await f.invoke({ method: 'prepare_video', storyboard_id: 110, project_dir: f.root })
+  expect(ep10.isError).toBe(false)
+  const plan = ep10.value as typeof f.plan
+  expect((await submit(plan)).isError).toBe(true)
+  const text = '请从主会话派发一个无人值守制作任务，把《测试剧》第10集从定稿做到可交付。'
+    + '工作区是 ' + f.root + '，剧变项目' + String(f.board.scriptId) + '。只做第10集；先查原订单，别重做前9集或提前开始第11集。'
+    + '按项目预算自行分镜、核对素材、生成并逐镜转高清、自检。交付成片和同版可编辑草稿，把实际路径和费用报回主会话。'
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+  await f.agent.whenIdle()
+  expect((await submit(f.plan)).isError).toBe(true)
+  const originalBudget = await readFile(join(f.ledger.root, 'authorization.json'), 'utf8')
+  const limited = JSON.parse(originalBudget) as { projects: Record<number, { limit: string }> }
+  limited.projects[f.board.scriptId]!.limit = '0.01'
+  await writeFile(join(f.ledger.root, 'authorization.json'), JSON.stringify(limited))
+  await submit(plan)
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(0)
+  await writeFile(join(f.ledger.root, 'authorization.json'), originalBudget)
+  const result = await submit(plan)
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect((await f.ledger.find(plan.idempotencyKey))?.outcome).toBe('accepted')
+  const repeated = await submit(plan)
+  if (repeated.isError) expect(JSON.stringify(repeated.content)).toContain('reconcile_video')
+  const original = await f.invoke({ method: 'reconcile_video', project_dir: f.root, idempotency_key: plan.idempotencyKey })
+  expect(original.isError, JSON.stringify(original.content)).toBe(false)
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
+})
+
 it('continues approved episodes in an unattended project after one episode is reclaimed for manual production', async () => {
   const brief = '请建立持续目标，按顺序完成《测试剧》第05～09集，测试目录，剧变项目900000123。\n实际付费生成已经授权。按集记录费用。现在开始。'
   const f = await host({ recorded: false, requireVideoIntent: true, projectId: 900000123, humanRequest: brief })

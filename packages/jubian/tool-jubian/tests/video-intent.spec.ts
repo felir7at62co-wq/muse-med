@@ -42,6 +42,40 @@ async function ledger() {
 }
 const ctx = new Context()
 
+it('recognizes affirmative final-script delivery briefs and keeps preparations, examples and competing scopes unpaid', async () => {
+  const start = '请从主会话派发一个无人值守制作任务，把《测试剧》第十集从定稿做到可交付。'
+  const project = '剧变项目编号900000123。'
+  const directoryField = '工作区是 ' + directory + '，'
+  const requirements = '只做第十集；按这次授权登记本集制作范围，先查原订单，别重做前九集或提前开始第十一集。'
+    + '按项目预算自行分镜、生成并逐镜转高清。交付验过的 MP4 和同版草稿，把费用报回主会话。'
+  const root = await ledger(), target = { ...board, episode: 10 }
+  const grant = { kind: 'episodes', first: 10, last: 10, pack: null }
+  for (const good of [start + directoryField + project + requirements,
+    '请按定稿剧本把《测试剧》第 10 集做成可交付成片。\n' + directoryField + project + '仅制作第010集。勿提前开始第11集。']) {
+    const active = state(good)
+    expect(active).toMatchObject({ projectId: target.scriptId, grant: { ...grant, directory } })
+    await expect(assertPaidVideoIntent(ctx, projection(active), operator, target, root)).resolves.toBeUndefined()
+    for (const change of [{ episode: 9 }, { episode: 11 }, { scriptId: target.scriptId + 1 }]) {
+      await expect(assertPaidVideoIntent(ctx, projection(active), operator, { ...target, ...change }, root)).rejects.toThrow('没有覆盖')
+    }
+  }
+  expect(state(start + project)).toMatchObject({ projectId: target.scriptId, grant })
+  const other = state(start + '工作区是 ' + root + '，' + project)
+  await expect(assertPaidVideoIntent(ctx, projection(other), operator, target, root)).rejects.toThrow('没有覆盖')
+  const reverse = state(start + '剧变项目900000123，工作区目录为 ' + root + '。')
+  await expect(assertPaidVideoIntent(ctx, projection(reverse), operator, target, root)).rejects.toThrow('没有覆盖')
+  for (const bad of ['请分析这条指令：' + start + project, start.replace('做到可交付', '评估报价') + project,
+    start + '项目预算900000123。', start + project + project, start + project.replace('900000123', '0'),
+    start + project.replace('900000123', '9999999999999999999999'), start.replace('十集', '零集') + project,
+    start.replace('十集', '9999999999999999999999集') + project, start + '工作区是 ./elsewhere，' + project,
+    start + directoryField + project + '工作区是 ' + root + '。', start + project + '只做第11集。',
+    start + project + '仅授权第10到12集。', start + project + '先生成第11集。', start + project + '别重做第十集。',
+    start + project + '别重做前十集。', start + project + '我想留个示例。', start + project + '可以吗？',
+    start + project + '需要用户确认才可开始。', start + project + '视频由我手动提交。', start + project + '先别动手，等我通知。',
+    start + project + '仅作演示。', start + project + '暂不下单。', start + project + '本次仅做预览。',
+    start + project + '先只做准备。', start + project + '这里是报价，不要付费。']) expect(state(bad).grant, bad).toBeNull()
+})
+
 it('preserves exact prepared receipts through a project alias and refuses a different or missing directory', async () => {
   const root = await ledger(), actual = join(root, 'project'), alias = join(root, 'alias'), other = join(root, 'other')
   await mkdir(actual)
