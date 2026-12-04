@@ -12,6 +12,7 @@ import { workspaceDomainSpec } from '@deepseek-ai/dsh-workspace'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { saveReview } from '../../../packages/perception/tool-video-inspect/src/review-state.ts'
+import { episodeSourceBindingFacts } from '../src/episode-render-descriptor.ts'
 import { createEpisodeSourceAuthorityFixture as fixture } from './fixtures/episode-source-authority.ts'
 
 vi.mock('../src/workspace-handoff.ts', () => ({ assertWorkspaceMigrationHandoff: vi.fn(async () => undefined) }))
@@ -152,6 +153,32 @@ it.each(['preset', 'missing', 'host'] as const)('loads local repair verification
   await expect(authority.verify(evidence, signal)).rejects.toThrow(expected[owner])
   expect(selected).toHaveBeenCalledTimes(owner === 'preset' ? 1 : 0)
   expect(other).toHaveBeenCalledTimes(owner === 'host' ? 1 : 0)
+  authority.release()
+})
+
+it('requires its leased project when verifying native upscale evidence and binds the chain to the staged claim', async () => {
+  const h = await fixture(), signal = new AbortController().signal
+  const authority = await h.factory(h.agent.id, h.project, signal)
+  const source = (taskId: number, path: string) => ({ taskId, path, subtaskId: taskId + 1, resultId: taskId + 2,
+    sha256: 'a'.repeat(64), receiptPath: `${path}.receipt.json`, urlSha256: 'b'.repeat(64) })
+  const jubianEraseUpscale = { projectDir: h.project, scriptId: 1, storyboardId: 2,
+    original: source(100, join(h.project, 'original.mp4')), erasure: source(200, join(h.project, 'erased.mp4')),
+    upscaled: source(300, h.binding.mediaPath), evidenceSessionId: SessionId('previous-producer') }
+  const evidence = { ...h.binding, jubianEraseUpscale }
+  await expect(authority.verify(evidence, signal)).rejects.toThrow('SOURCE_QA_HOST_UNAVAILABLE')
+  const verify = vi.fn(async () => {})
+  h.ctx.provide('episodeLocalSourceVerification', verify)
+  await authority.verify(evidence, signal)
+  expect(verify).toHaveBeenCalledExactlyOnceWith(h.agent.session, evidence, expect.any(AbortSignal))
+  const sibling = join(h.root, 'different-package-project')
+  await mkdir(sibling)
+  await expect(authority.verify({ ...evidence, jubianEraseUpscale: { ...jubianEraseUpscale, projectDir: sibling } }, signal))
+    .rejects.toThrow('SOURCE_QA_PROJECT')
+  expect(verify).toHaveBeenCalledOnce()
+  const staged = episodeSourceBindingFacts(evidence)
+  expect(staged).toEqual({ ...h.binding, processingSha256: expect.stringMatching(/^[a-f0-9]{64}$/u) })
+  expect(episodeSourceBindingFacts({ ...evidence, jubianEraseUpscale: { ...jubianEraseUpscale, storyboardId: 3 } }))
+    .not.toEqual(staged)
   authority.release()
 })
 

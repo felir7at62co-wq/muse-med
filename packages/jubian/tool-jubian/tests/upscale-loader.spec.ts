@@ -1,4 +1,5 @@
 /** Live upscale prices reach the default budget through the real Loader and recorded tool pipeline. */
+import { createHash } from 'node:crypto'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { access, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -13,11 +14,13 @@ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
+import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
 import { seriesBudgetLimit } from '../src/budget-settings.ts'
+import { JUBIAN_PROCESSING_SOURCE_META_KEY } from '../src/erase-upscale-source.ts'
 import * as Jubian from '../src/index.ts'
 
 const mediaKit = { modelId: 'AI MediaKit', platformId: 'AI_MEDIA_KIT', standardId: 27, videoStandardId: 165 }
@@ -144,12 +147,21 @@ it.each([
     agent.followup(createUserMessage({ source: { kind: 'user' },
       content: [{ type: 'text', text: 'Upscale task 42 once using the offline provider, then read the project budget.' }] }))
     await agent.whenIdle()
-    const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
-      .map(event => event.data.message)
+    const events = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
+    const results = events.map(event => event.data.message)
     expect(results).toHaveLength(pilot ? 5 : priced ? 3 : 2)
     expect(results[0]).toMatchObject({ toolCallId: ToolCallId('upscale-submit'), isError: !priced })
     const first = results[0]?.content[0]
     if (first?.type !== 'text') throw new Error('Missing recorded upscale result')
+    const metadata = events[0]?.data.meta ?? {}
+    if (!pilot && priced) {
+      expect(metadata).toHaveProperty(TOOL_BODY_META_KEY, { [JUBIAN_PROCESSING_SOURCE_META_KEY]: {
+        stage: 'upscale', scriptId: 2708, inputTaskId: 42, taskId: 429001,
+        source: { subtaskId: 990, resultId: 1007193, urlSha256: createHash('sha256').update('https://media.example.test/source.mp4').digest('hex') },
+      } })
+      expect(events[1]?.data.meta ?? {}).not.toHaveProperty(TOOL_BODY_META_KEY)
+    } else expect(metadata).not.toHaveProperty(TOOL_BODY_META_KEY)
+    expect(first.text).not.toContain(JUBIAN_PROCESSING_SOURCE_META_KEY)
     if (pilot) {
       expect(JSON.parse(first.text)).toMatchObject({ processing_job_key: jobKey, status: 'accepted' })
       expect(first.text).not.toContain('offline-upscale-token')

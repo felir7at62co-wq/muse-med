@@ -3,6 +3,9 @@ import { createHash } from 'node:crypto'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type { JubianEraseUpscaleSourceInput } from '@deepseek-ai/dsh-tool-jubian'
+import { z } from 'zod'
 import { fileSha256 } from './cache.ts'
 import type { EpisodePaths } from './paths.ts'
 import type { ShotSource } from './types.ts'
@@ -106,6 +109,60 @@ async function verifyDownload(project: string, receiptPath: unknown, media: stri
 
 const positiveId = (id: unknown): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0
 
+const jubianProcessing = z.object({ source_task_id: z.number().int().positive(), operation_task_id: z.number().int().positive(),
+  subtask_id: z.number().int().positive(), result_id: z.number().int().positive(),
+  output_url_sha256: z.hash('sha256'), download_receipt_path: z.string().min(1) })
+const jubianErasure = jubianProcessing.extend({ stage: z.literal('erase_subtitle'), provider: z.literal('jubian').optional() })
+const jubianUpscale = jubianProcessing.extend({ provider: z.literal('jubian'), source_path: z.string().min(1), source_sha256: z.hash('sha256'),
+  original_subtask_id: z.number().int().positive(), original_result_id: z.number().int().positive(),
+  evidence_session_id: z.string().min(1).max(200).transform(SessionId).optional() }).strict()
+
+async function verifyJubianEraseUpscaleFiles(project: string, review: Record<string, unknown>, row: ShotSource,
+  videoSha256: string, audioSha256: string | undefined, label: string, scriptId: unknown, task: unknown,
+  capture: (path: string, sha256: string) => void, staged?: SourceQaStagedAccess): Promise<JubianEraseUpscaleSourceInput> {
+  const erasure = jubianErasure.safeParse(review.subtitle_erasure).data
+  const upscale = jubianUpscale.safeParse(review.video_upscale).data
+  const invalid = () => new HarnessError(`${label} 去字幕后转高清的正式选源需要同一分包的原片、去字幕片和高清片。`
+    + '回读原生处理会话与三份下载回执，使用实际下载路径和摘要，保留原片作独立原声。', 'SOURCE_ERASE_UPSCALE_REVIEW')
+  if (!erasure || !upscale || !positiveId(scriptId) || !record(task) || (task.package ?? task.index) !== row.package
+    || !Array.isArray(task.shots) || !task.shots.includes(row.shot) || !positiveId(task.storyboard_id)
+    || (review.storyboard_id !== undefined && review.storyboard_id !== task.storyboard_id)
+    || task.task_id !== erasure.source_task_id || upscale.source_task_id !== erasure.operation_task_id
+    || review.subtitle_cleanup !== 'clean' || !hasSeparateAudio(project, row) || audioSha256 === undefined
+    || new Set([audioSha256, upscale.source_sha256, videoSha256]).size !== 3) throw invalid()
+
+  const projectDir = staged?.project ?? await realpath(project)
+  const [originalPath, erasedPath, selectedPath, config] = await Promise.all([
+    evidenceFile(project, row.audio, label, staged), evidenceFile(project, upscale.source_path, label, staged),
+    evidenceFile(project, row.video, label, staged), evidenceFile(project, 'project_config.json', label, staged),
+  ])
+  if (resolve(project, row.audio) !== originalPath || resolve(project, upscale.source_path) !== erasedPath
+    || resolve(project, row.video) !== selectedPath) throw invalid()
+  const [configBytes, erasedSha256] = await Promise.all([
+    staged === undefined ? readFile(config) : staged.read(config),
+    staged === undefined ? fileSha256(erasedPath) : staged.hash(erasedPath),
+  ])
+  const projectConfig = document(configBytes, config)
+  if ((projectConfig.jubian_script_id ?? projectConfig.script_id) !== scriptId
+    || (projectConfig.script_id ?? projectConfig.jubian_script_id) !== scriptId || erasedSha256 !== upscale.source_sha256) throw invalid()
+  const [original, erased, selected] = await Promise.all([
+    verifyDownload(project, review.original_download_receipt_path, originalPath, audioSha256, label, capture, undefined, staged),
+    verifyDownload(project, erasure.download_receipt_path, erasedPath, erasedSha256, label, capture, erasure.output_url_sha256, staged),
+    verifyDownload(project, upscale.download_receipt_path, selectedPath, videoSha256, label, capture, upscale.output_url_sha256, staged),
+  ])
+  if (erased.erasureOrigin !== undefined || selected.erasureOrigin !== undefined) throw invalid()
+  capture(config, digest(configBytes))
+  capture(erasedPath, erasedSha256)
+  return { projectDir, scriptId, storyboardId: task.storyboard_id,
+    original: { taskId: erasure.source_task_id, subtaskId: upscale.original_subtask_id, resultId: upscale.original_result_id,
+      path: originalPath, sha256: audioSha256, receiptPath: original.receiptPath, urlSha256: original.urlSha256 },
+    erasure: { taskId: erasure.operation_task_id, subtaskId: erasure.subtask_id, resultId: erasure.result_id,
+      path: erasedPath, sha256: erasedSha256, receiptPath: erased.receiptPath, urlSha256: erased.urlSha256 },
+    upscaled: { taskId: upscale.operation_task_id, subtaskId: upscale.subtask_id, resultId: upscale.result_id,
+      path: selectedPath, sha256: videoSha256, receiptPath: selected.receiptPath, urlSha256: selected.urlSha256 },
+    ...(upscale.evidence_session_id === undefined ? {} : { evidenceSessionId: upscale.evidence_session_id }) }
+}
+
 function localPatchPending(label: string): HarnessError {
   return new HarnessError(`${label} 局部修音候选须在原制作会话完成同片原声、读音和源片复验后才可交付。`, 'SOURCE_DIALOGUE_PATCH_PENDING')
 }
@@ -177,7 +234,7 @@ async function verifyLocalClipFiles(paths: EpisodePaths, review: Record<string, 
 }
 
 async function verifyContentEvidence(project: string, review: Record<string, unknown>, row: ShotSource,
-  videoSha256: string, audioSha256: string | undefined, label: string, scriptId: unknown, capture: (path: string, sha256: string) => void,
+  videoSha256: string, audioSha256: string | undefined, label: string, scriptId: unknown, task: unknown, capture: (path: string, sha256: string) => void,
   staged: SourceQaStagedAccess | undefined, verifyDialoguePatch?: () => Promise<LocalDialoguePatchSourceBinding>,
   verifyLocalClip?: () => Promise<LocalClipRepairBinding>,
 ): Promise<SourceProcessingEvidence | undefined> {
@@ -199,6 +256,8 @@ async function verifyContentEvidence(project: string, review: Record<string, unk
   for (const frame of reviewedFrames) capture(frame, await (staged === undefined ? fileSha256(frame) : staged.hash(frame)))
   if (verifyDialoguePatch !== undefined) return { localDialoguePatch: await verifyDialoguePatch() }
   if (verifyLocalClip !== undefined) return { localRepair: await verifyLocalClip() }
+  if (review.video_upscale !== undefined) return { jubianEraseUpscale: await verifyJubianEraseUpscaleFiles(
+    project, review, row, videoSha256, audioSha256, label, scriptId, task, capture, staged) }
   if (review.subtitle_cleanup !== 'clean') {
     if (hasSeparateAudio(project, row) && audioSha256 !== undefined && audioSha256 !== videoSha256) {
       throw new Error(`${label} 独立原声音轨缺少可验证的原片复验，不能按未处理片归档。`)
@@ -423,7 +482,7 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
       const verifyClip = review.local_clip_repair !== undefined
         ? () => verifyLocalClipFiles(paths, review, row, videoSha256, audioSha256, label, capture, staged) : undefined
       const processing = await verifyContentEvidence(paths.project, review, row, videoSha256, audioSha256, label,
-        plan?.script_id, capture, staged, verifyPatch, verifyClip)
+        plan?.script_id, videoTasks[Number(row.package) - 1], capture, staged, verifyPatch, verifyClip)
       if (review.source_qa === undefined && review.subtitle_cleanup === 'not_required' && !separate && !patchDeclared
         && !review.local_clip_repair && !review.video_upscale && !review.source_clock_conform) {
         throw new PendingEpisodeSourceReview(`${label} 原片无需去字幕，未提供 source_qa。`

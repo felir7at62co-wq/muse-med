@@ -9,6 +9,12 @@
   ],
   "references": [
     {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../jubian/tool-jubian/tsconfig.host.json"
+    },
+    {
       "path": "../../session/session-projection"
     },
     {

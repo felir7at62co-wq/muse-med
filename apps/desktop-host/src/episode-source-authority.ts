@@ -233,11 +233,16 @@ export async function createEpisodeSourceAuthorityResolver(ctx: Context): Promis
               throw new Error('SOURCE_QA_PROJECT: source or Session evidence is outside its original authorized root')
             }
           }
-          if (evidence.localRepair || evidence.localDialoguePatch) {
+          const chain = evidence.jubianEraseUpscale
+          if (chain) {
+            const chainProject = await ctx.fs.resolve(chain.projectDir, { cwd: projectPath, signal: verifying })
+            if (chainProject.targetKey !== project.targetKey) throw Error('SOURCE_QA_PROJECT: native processing belongs to another project')
+          }
+          if (evidence.localRepair || evidence.localDialoguePatch || chain) {
             const presets = ctx.get('agentPresets')
             const composed = agent.session.header.agentPreset !== undefined || presets?.composedPreset(agent.ctx) !== undefined
             const verifyLocal = composed ? presets?.serviceFor(agent, 'episodeLocalSourceVerification') : ctx.get('episodeLocalSourceVerification')
-            if (!verifyLocal) throw Error('SOURCE_QA_HOST_UNAVAILABLE: 等待局部剪辑、修音回执核验服务。')
+            if (!verifyLocal) throw Error('SOURCE_QA_HOST_UNAVAILABLE: 等待源片处理回执核验服务。')
             await verifyLocal(agent.session, evidence, verifying)
           }
           await verifySourceQa(sourceSession, evidence, verifying)

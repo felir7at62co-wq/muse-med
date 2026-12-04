@@ -69,7 +69,7 @@ export type { SourceQaStagedAccess } from './source-qa.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Verify clip and dialogue repair receipts before the background renderer reuses a source. */
+    /** Verify native source processing receipts before the background renderer reuses a source. */
     episodeLocalSourceVerification: (session: Parameters<VideoSourceQaVerifier>[0],
       binding: SourceQaEvidenceBinding, signal: AbortSignal) => Promise<void>
   }
@@ -1191,6 +1191,12 @@ export function apply(ctx: Context, config: Config = {}): void {
   type ProofScope = NonNullable<typeof sourceQaScope>
   const waiters = new Set<(scope: ProofScope) => void>()
   const lifetime = new AbortController()
+  const verifyJubianChain: Context['episodeLocalSourceVerification'] = async (session, binding, signal) => {
+    if (binding.jubianEraseUpscale === undefined) return
+    const verify = ctx.get('jubianEraseUpscaleSource')
+    if (verify === undefined) throw Error('SOURCE_ERASE_UPSCALE_HOST_UNAVAILABLE: 当前 Muse 未启用原生去字幕和转高清回执核验。')
+    await verify(session, binding.jubianEraseUpscale, signal)
+  }
   ctx.effect(() => () => { lifetime.abort(new Error('SOURCE_QA_HOST_UNAVAILABLE: 渲染宿主已卸载。')) })
   const readScope = async (signal: AbortSignal, unattended: boolean, detail: string) => {
     if (sourceQaScope) return sourceQaScope
@@ -1235,6 +1241,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         if (!verifyLocalClip) throw Error('SOURCE_LOCAL_CLIP: 局部裁切核验服务未启用。')
         verifyLocalClip(session, binding.localRepair, signal)
       }
+      await verifyJubianChain(session, binding, signal)
       signal.throwIfAborted()
     })
     scope.effect(() => {
@@ -1412,6 +1419,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             if (scope.verifyLocalClip === undefined) throw Error('SOURCE_LOCAL_CLIP: 当前 Muse 未启用局部裁切的源片复验。')
             scope.verifyLocalClip(session, binding.localRepair, signal)
           }
+          await verifyJubianChain(session, binding, signal)
           await scope.verify(session, { ...binding, ...projectRoot === undefined ? {} : { project: projectRoot } }, signal)
         }),
       undefined, undefined, undefined,

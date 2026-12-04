@@ -5,6 +5,7 @@ import { lstat, open, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileSha256 } from './cache.ts'
 import type { LocalClipRepairBinding } from './local-clip-evidence.ts'
+import type { JubianEraseUpscaleSourceInput } from '@deepseek-ai/dsh-tool-jubian'
 import { normalizeOcrText } from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
 import { z } from 'zod'
 
@@ -67,10 +68,12 @@ export interface SourceQaEvidenceBinding {
   readonly localDialoguePatch?: LocalDialoguePatchSourceBinding
   /** When present, the Host verifies the exact `drama_repair_clip` result in the reviewing Session. */
   readonly localRepair?: LocalClipRepairBinding
+  /** Read-only native Jubian proof of the exact original, cleaned intermediate and selected HD download. */
+  readonly jubianEraseUpscale?: JubianEraseUpscaleSourceInput
 }
 
-/** Local processing whose originating tool execution the Host must establish for the selected media. */
-export type SourceProcessingEvidence = Pick<SourceQaEvidenceBinding, 'localDialoguePatch' | 'localRepair'>
+/** Processing whose native tool execution the Host must establish for the selected media. */
+export type SourceProcessingEvidence = Pick<SourceQaEvidenceBinding, 'localDialoguePatch' | 'localRepair' | 'jubianEraseUpscale'>
 
 /** Host-owned access to actual OCR execution and durable video observation records. */
 export type SourceQaVerifier = (binding: SourceQaEvidenceBinding, project?: string) => Promise<void>
@@ -376,7 +379,7 @@ function verifyTextDecisions(evidence: Evidence, decisions: readonly ObjectValue
 
 async function evidence(project: string, value: unknown, expectedMedia: string, expectedSha256: string,
   verifier: SourceQaVerifier, staged?: SourceQaStagedAccess, processing: SourceProcessingEvidence = {}): Promise<Evidence> {
-  const { localDialoguePatch, localRepair } = processing
+  const { localDialoguePatch, localRepair, jubianEraseUpscale } = processing
   if (!object(value) || value.media_sha256 !== expectedSha256) fail('复验没有绑定本次实际源片。')
   const media = await projectFile(project, value.media_path, staged)
   if (fileKey(media) !== fileKey(await projectFile(project, expectedMedia, staged))) fail('复验没有绑定本次实际源片。')
@@ -398,7 +401,8 @@ async function evidence(project: string, value: unknown, expectedMedia: string, 
   const binding: SourceQaEvidenceBinding = { mediaPath: media, mediaSha256: expectedSha256,
     ocrPath: ocr.path, ocrSha256: ocr.sha256, inspectionPath: inspection.path, inspectionSha256: inspection.sha256,
     sessionId: text(value.inspection.session_id, '审看会话'), reviewId: text(value.inspection.review_id, '审看ID'),
-    ...(localDialoguePatch === undefined ? {} : { localDialoguePatch }), ...(localRepair === undefined ? {} : { localRepair }) }
+    ...(localDialoguePatch === undefined ? {} : { localDialoguePatch }), ...(localRepair === undefined ? {} : { localRepair }),
+    ...(jubianEraseUpscale === undefined ? {} : { jubianEraseUpscale }) }
   if (inspection.value.id !== binding.reviewId) fail('审看ID与实际报告不符。')
   await verifier(binding, project)
   const files = [{ path: media, sha256: expectedSha256 }, { path: ocr.path, sha256: ocr.sha256 },
@@ -415,8 +419,9 @@ async function evidenceSet(project: string, value: unknown, expectedMedia: strin
   if (!refs.length) fail('复验缺少OCR文件。')
   const first = await evidence(project, { ...value, ocr: refs[0] }, expectedMedia, expectedSha256, verifier, staged, processing)
   const parts: [Evidence, ...Evidence[]] = [first]
+  const { jubianEraseUpscale: _verifiedChain, ...remaining } = processing
   for (let index = 1; index < refs.length; index++) {
-    parts.push(await evidence(project, { ...value, ocr: refs[index] }, expectedMedia, expectedSha256, verifier, staged, processing))
+    parts.push(await evidence(project, { ...value, ocr: refs[index] }, expectedMedia, expectedSha256, verifier, staged, remaining))
   }
   let end = 0
   for (const part of parts) {
@@ -452,9 +457,7 @@ export async function verifySourceQa(input: {
   originalSha256: string
   verifier?: SourceQaVerifier
   staged?: SourceQaStagedAccess
-  localDialoguePatch?: LocalDialoguePatchSourceBinding
-  localRepair?: LocalClipRepairBinding
-}): Promise<SourceQaVerification> {
+} & SourceProcessingEvidence): Promise<SourceQaVerification> {
   if (input.staged !== undefined && input.staged.project !== input.project) fail('暂存证据属于另一项目。')
   const qa = input.review.source_qa
   if (!object(qa) || qa.version !== 1 || !object(qa.selected)) fail('缺少当前源片的source_qa记录。先对实际源片运行video_ocr完整扫描（间隔0.5秒），再优先用video_source_review，或已启用完整模式的video_inspect执行scan→next实际查看图片→observe。按渲染工具README记录工具返回的真实路径、摘要和身份后重验。')
@@ -475,9 +478,16 @@ export async function verifySourceQa(input: {
     || repair.output.sha256 !== input.videoSha256 || repair.output.sha256 !== input.originalSha256)) {
     fail('局部裁切候选必须在原制作会话核验工具输出的同片画面和原声。')
   }
+  const chain = input.jubianEraseUpscale
+  if (chain !== undefined && (patch !== undefined || repair !== undefined || input.review.subtitle_cleanup !== 'clean'
+    || fileKey(chain.projectDir) !== fileKey(input.staged?.project ?? await realpath(input.project))
+    || fileKey(chain.original.path) !== fileKey(resolve(input.project, input.originalPath)) || chain.original.sha256 !== input.originalSha256
+    || fileKey(chain.upscaled.path) !== fileKey(resolve(input.project, input.videoPath)) || chain.upscaled.sha256 !== input.videoSha256)) {
+    fail('去字幕后转高清的原片和高清片必须与当前选源及原声完全一致。')
+  }
   const selectedParts = await evidenceSet(input.project, qa.selected, input.videoPath, input.videoSha256,
     input.verifier, input.staged, { ...(patch === undefined ? {} : { localDialoguePatch: patch }),
-      ...(repair === undefined ? {} : { localRepair: repair }) })
+      ...(repair === undefined ? {} : { localRepair: repair }), ...(chain === undefined ? {} : { jubianEraseUpscale: chain }) })
   const [selected] = selectedParts
   const files = selectedParts.flatMap(part => part.files)
   let originalParts: readonly [Evidence, ...Evidence[]] | undefined

@@ -21,7 +21,7 @@ declare module '@deepseek-ai/cordis' {
 
 const id = z.number().int().positive()
 const projectId = z.union([id, z.string().regex(/^[1-9]\d*$/u).transform(Number).pipe(id)])
-const projectConfig = z.object({ script_id: projectId.optional(), jubian_script_id: projectId.optional() })
+export const projectConfig = z.object({ script_id: projectId.optional(), jubian_script_id: projectId.optional() })
 const digest = z.hash('sha256')
 const path = z.string().min(1).max(32767).refine(isAbsolute)
 const identity = z.object({ scriptId: id, episodeId: id, storyboardId: id, taskId: id, subtaskId: id, firstResultId: id })
@@ -48,9 +48,9 @@ const stateSchema = z.object({
 type State = z.infer<typeof stateSchema>
 type Pending = z.infer<typeof pending>
 
-function samePath(first: string, second: string): boolean { return relative(first, second) === '' }
+export function samePath(first: string, second: string): boolean { return relative(first, second) === '' }
 
-function contained(root: string, file: string): boolean {
+export function contained(root: string, file: string): boolean {
   const inside = relative(root, file)
   return inside !== '' && inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside)
 }
@@ -136,7 +136,7 @@ function sameVersion(before: Stats, after: Stats): boolean {
     && before.ctimeMs === after.ctimeMs && before.mtimeMs === after.mtimeMs
 }
 
-async function currentDigest(file: string, bytes: number, signal: AbortSignal): Promise<string | undefined> {
+export async function currentDigest(file: string, bytes: number, signal: AbortSignal): Promise<string | undefined> {
   const before = await lstat(file)
   if (!before.isFile() || before.size !== bytes) return undefined
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)

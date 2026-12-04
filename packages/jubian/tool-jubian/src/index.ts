@@ -86,6 +86,9 @@ import { createNativeGenerationDelivery } from './generation-watch-native-delive
 import { resolveVideoSourceOptions } from './video-sources.ts'
 import type { HistoricalVideoSourceEvidence } from './video-sources.ts'
 import { createHistoricalVideoSourceVerifier } from './prior-video-source.ts'
+import { createJubianEraseUpscaleSourceVerifier, JUBIAN_PROCESSING_SOURCE_META_KEY,
+  type AcceptedJubianProcessingSource } from './erase-upscale-source.ts'
+export type { JubianEraseUpscaleSourceInput, JubianEraseUpscaleSourceVerifier } from './erase-upscale-source.ts'
 export type { HistoricalVideoSourceIdentity } from './video-sources.ts'
 export type { HistoricalVideoSourceReceipt, HistoricalVideoSourceVerifier } from './prior-video-source.ts'
 import { mountVideoRecovery, resolveVideoRecovery, type VideoRecoveryConfig } from './video-recovery-config.ts'
@@ -434,7 +437,8 @@ type GenerationPresentation = {
     | { method: string; preview_path: string; idempotency_key: string } | undefined
 }
 
-const storyboardOutput = (generationBindings: WeakMap<object, GenerationPresentation>) => ({
+const storyboardOutput = (generationBindings: WeakMap<object, GenerationPresentation>,
+  processingSources: WeakMap<object, AcceptedJubianProcessingSource>) => ({
   schema: { type: 'object', additionalProperties: true, properties: {
     verified_free: { type: 'boolean', enum: [true], description: '本次仅免费去字幕请求已核实零价，或原 key 已有已核实的零价凭据；完成状态须另行回读。' },
     existing_video_sources: VIDEO_SOURCES_SCHEMA,
@@ -459,6 +463,8 @@ const storyboardOutput = (generationBindings: WeakMap<object, GenerationPresenta
   render: OUTPUT.render,
   preserveBodyMeta: true,
   presentationMeta: (args: unknown, value: Record<string, unknown>) => {
+    const source = args !== null && typeof args === 'object' ? processingSources.get(args) : undefined
+    if (source !== undefined) return { [JUBIAN_PROCESSING_SOURCE_META_KEY]: source }
     if (typeof value.generation_watch_id !== 'string') return undefined
     const captured = args !== null && typeof args === 'object' ? generationBindings.get(args) : undefined
     if (captured?.submission === undefined) return undefined
@@ -655,10 +661,16 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   }
   const historicalVideoSourceVerification = config.historicalVideoSourceVerification === true
   const historicalVideoSources = new WeakMap<object, readonly HistoricalVideoSourceEvidence[]>()
+  const processingSources = new WeakMap<object, AcceptedJubianProcessingSource>()
   if (historicalVideoSourceVerification) ctx.inject(['sessionProjections'], async (scope) => {
     const verify = await createHistoricalVideoSourceVerifier(scope)
     scope.fiber.assertActive()
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
+  })
+  ctx.inject(['sessionProjections'], async (scope) => {
+    const verify = await createJubianEraseUpscaleSourceVerifier(scope)
+    scope.fiber.assertActive()
+    scope.effect(() => scope.provide('jubianEraseUpscaleSource', verify))
   })
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
@@ -1393,8 +1405,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       video_previews: ARGS.video_previews,
       ...VIDEO_ESTIMATE_ARGS,
     },
-    output: storyboardOutput(generationBindings),
+    output: storyboardOutput(generationBindings, processingSources),
     execute: async (args, exec) => {
+      processingSources.delete(args)
       const dispatchInput = async (input: MethodArgs): Promise<Record<string, unknown>> => {
         const warnings = new Set<string>()
         const historyReadOnly = client.isHistoryReadOnly()
@@ -1434,6 +1447,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir, warnings,
             postprocess: mediaKit(), defaultErasureRouting: config.mediaKitPostprocess === true, readJubianCredential,
             projectInventoryLimits: projectShare,
+            ...(input.method === 'erase_subtitle'
+              ? { recordAcceptedProcessingSource: (fact) => { processingSources.set(args, fact) } } : {}),
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
@@ -1700,13 +1715,16 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       resolution: { type: 'string', description: 'upscale 可选：所选高清模型目录中的输出分辨率，默认1080p。' },
       idempotency_key: ARGS.idempotency_key,
     },
-    output: historicalVideoSourceVerification ? { ...VIDEO_OUTPUT, preserveBodyMeta: true,
+    output: { ...VIDEO_OUTPUT, preserveBodyMeta: true,
       presentationMeta: (args) => {
+        const source = processingSources.get(args)
+        if (source !== undefined) return { [JUBIAN_PROCESSING_SOURCE_META_KEY]: source }
         const rows = historicalVideoSources.get(args)
         return rows === undefined ? undefined : { historical_video_sources: rows.map(row => ({ ...row })) }
-      } } : VIDEO_OUTPUT,
+      } },
     execute: async (args, exec) => await guarded('jubian_video', async (received) => {
       const input = videoOperationArguments(received, qaCharacterReferenceStore !== undefined)
+      processingSources.delete(args)
       if (historicalVideoSourceVerification && input.method === 'sources') historicalVideoSources.delete(args)
       const characterReferenceGeneration = input.character_reference === undefined
         ? undefined
@@ -1718,6 +1736,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         })()
       return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources,
         signal: exec.signal, naming, postprocess: mediaKit(), readJubianCredential,
+        ...(input.method === 'upscale' ? { recordAcceptedProcessingSource: (fact) => { processingSources.set(args, fact) } } : {}),
         ...(historicalVideoSourceVerification && input.method === 'sources'
           ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
         ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })

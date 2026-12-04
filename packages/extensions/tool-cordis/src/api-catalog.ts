@@ -2275,6 +2275,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'jubianEraseUpscaleSource',
+    summary: 'Read existing Jubian tool results and verify the exact local video and download receipt for each stage.',
+    description: 'Read existing Jubian tool results and verify the exact local video and download receipt for each stage.',
+    methods: [],
+  },
+  {
     key: 'jubianGenerationSessionBindings',
     summary: 'Plugin-owned execution guards shared only by one live Agent and exact recorded binding.',
     description: 'Plugin-owned execution guards shared only by one live Agent and exact recorded binding.',

@@ -154,9 +154,10 @@ export function episodeFactsHash(value: unknown): Sha256 { return brandString<Sh
  * @returns The stable facts captured in the private worker descriptor.
  */
 export function episodeSourceBindingFacts(binding: SourceQaEvidenceBinding) {
-  const { localDialoguePatch, localRepair, ...media } = binding
-  return localDialoguePatch || localRepair
-    ? { ...media, processingSha256: episodeFactsHash([localDialoguePatch ?? null, localRepair ?? null]) } : media
+  const { localDialoguePatch, localRepair, jubianEraseUpscale, ...media } = binding
+  return localDialoguePatch || localRepair || jubianEraseUpscale
+    ? { ...media, processingSha256: episodeFactsHash([localDialoguePatch ?? null, localRepair ?? null,
+      ...(jubianEraseUpscale === undefined ? [] : [jubianEraseUpscale])]) } : media
 }
 
 type AnyEpisodeDescriptor = EpisodeRenderDescriptor | EpisodeRenderDescriptorV2 | EpisodeRenderDescriptorV3 | EpisodeRenderDescriptorV4
