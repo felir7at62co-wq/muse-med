@@ -531,3 +531,212 @@ def test_a_sealed_prediction_that_cannot_be_scored_says_why(tmp_path):
                  for n in (1, 2))
     assert bad['prediction'] == {'ok': False, 'items': 0, 'problem': '每条要有 item（非空字符串）和 p（0 到 1）'}
     assert none['prediction']['problem'] == '没交 预测.json' and none['files'] == {}
+
+
+SKILL_TEXT = '# 转写\n\n一、逐集写稿。\n二、台词照原声。\n三、动作行只写推动剧情的动作。\n'
+
+
+def ab_setup(tmp):
+    m = load(tmp)
+    home = pathlib.Path(m.HOME)
+    m.AB_SKILLS, m.AB_LOG, m.AB_TEXTS, m.VERSIONS = (str(home / x) for x in ('ab-skills.json', 'ab-log.jsonl', 'ab', 'skill-versions'))
+    m.BOTS = str(tmp / 'bot-state.json')
+    pathlib.Path(m.BOTS).write_text(json.dumps({'capabilities': {'items': [
+        {'name': 'drama-transcribing', 'kind': 'skill', 'description': '整剧转写', 'content': SKILL_TEXT}]}}, ensure_ascii=False),
+        encoding='utf-8')
+    for s in ('44', '55', '66'):
+        (tmp / 'originals' / f'剧壳-{s}').mkdir(parents=True)
+    console(m, exams=['11', '22', '33'], learns=[('44', None), ('55', None), ('66', None)])
+    pathlib.Path(m.STATE).write_text(json.dumps({'learned': [{'shell': '44', 'date': '2026-12-01', 'at': '2026-12-01T10:05:00+08:00'}]}),
+                                     encoding='utf-8')
+    m.scores = []
+    m.request_score = lambda folder, shell, episodes: m.scores.append((folder, shell, episodes)) or f'req-{len(m.scores)}'
+
+    def save_skill(name, text):
+        st = json.loads(pathlib.Path(m.BOTS).read_text(encoding='utf-8'))
+        for c in st['capabilities']['items']:
+            if c['name'] == name:
+                c['content'] = text
+        pathlib.Path(m.BOTS).write_text(json.dumps(st, ensure_ascii=False), encoding='utf-8')
+    m.save_skill = save_skill
+    ws(tmp, '知识库', '考后', '转写').mkdir(parents=True)
+    ws(tmp, '知识库', '考后', '转写', '复盘-1.md').write_text('台词被改过三次\n', encoding='utf-8')
+    assert m.main(['ab-skills', '--add', 'drama-transcribing']) == 0
+    return m
+
+
+def hand_in_candidate(tmp, old='二、台词照原声。', new='二、台词照原声，一个字不改。', **fields):
+    base = hashlib.sha256(ws(tmp, 'tools', 'ab-skills', 'drama-transcribing.md').read_bytes()).hexdigest()
+    c = {'version': 1, 'kind': 'skill-candidate', 'skill': 'drama-transcribing', 'base_sha256': base, 'old': old, 'new': new,
+         'why': '复盘里台词被改过三次', 'expect': '台词错少一类', 'evidence': ['知识库/考后/转写/复盘-1.md'], 'by': '视频转写主编',
+         **fields}
+    name = f'skill-20261204T000000Z-{len(list(ws(tmp, ".exam-drop").iterdir())):08x}.json'
+    ws(tmp, '.exam-drop', name).write_text(json.dumps(c, ensure_ascii=False), encoding='utf-8')
+    return name
+
+
+def receipt_of(tmp, name):
+    return json.loads(ws(tmp, '.exam-drop-done', name).read_text(encoding='utf-8'))
+
+
+def ab_state(m):
+    return json.loads(pathlib.Path(m.STATE).read_text(encoding='utf-8'))['ab']
+
+
+def ab_events(m):
+    return [json.loads(line) for line in pathlib.Path(m.AB_LOG).read_text(encoding='utf-8').splitlines()]
+
+
+def score(m, folder, total):
+    with open(m.SCORE_LOG, 'a', encoding='utf-8') as f:
+        f.write(json.dumps({'folder': folder, 'source': 'production', 'status': 'scored', 'total': total}) + '\n')
+
+
+def play_round(m, tmp, new_wins):
+    """Run the open round to its reveal: hand in and score X and Y, then a blind review that picks the new pass or the old."""
+    rnd = [r for r in ab_state(m)['rounds'] if r['stage'] != 'done'][-1]
+    for side, total in (('X', 70), ('Y', 80)):
+        folder = ws(tmp, '转写生产', f"{rnd['number']}-{side}")
+        (folder / 'episodes' / '第1集.md').write_text(f'{side} 遍第 1 集\n', encoding='utf-8')
+        (folder / '交卷.md').write_text('交卷\n', encoding='utf-8')
+        assert m.main(['ab']) == 0
+        assert m.scores[-1][0] == f"{rnd['number']}-{side}" and m.main(['ab']) == 0
+        assert [s for s in m.scores if s[0] == f"{rnd['number']}-{side}"] == [m.scores[-1]]
+        score(m, f"{rnd['number']}-{side}", total)
+        assert m.main(['ab']) == 0
+        assert not folder.exists()
+    review = ws(tmp, '考务', rnd['number'])
+    waiting = (review / '待盲评.md').read_text(encoding='utf-8')
+    assert 'X 70，Y 80' in waiting and '新技能是' not in waiting and '丁剧' not in waiting
+    assert (review / 'X' / '第1集.md').read_text(encoding='utf-8') == 'X 遍第 1 集\n'
+    new_side = next(k for k, v in rnd['map'].items() if v == 'B')
+    better = new_side if new_wins else ('Y' if new_side == 'X' else 'X')
+    (review / '盲评.md').write_text(f"---\nnumber: {rnd['number']}\nbetter: {better}   # 盲评\nfewer: [台词]\nmore: []\n"
+                                    "scores_agree: true\n---\n\n第 1 集好一些。\n", encoding='utf-8')
+    assert m.main(['ab']) == 0
+    return rnd, (review / '结果.md').read_text(encoding='utf-8')
+
+
+def test_a_skill_candidate_is_locked_before_its_drama_is_drawn_and_each_pass_gets_one_version(tmp_path):
+    m = ab_setup(tmp_path)
+    mirror = ws(tmp_path, 'tools', 'ab-skills', 'drama-transcribing.md')
+    assert mirror.read_text(encoding='utf-8') == SKILL_TEXT and oct(mirror.stat().st_mode & 0o777) == '0o644'
+    name = hand_in_candidate(tmp_path)
+    assert m.main(['ab']) == 0
+    got = receipt_of(tmp_path, name)
+    assert got['status'] == 'accepted' and not ws(tmp_path, '.exam-drop', name).exists()
+    events = [e['event'] for e in ab_events(m)]
+    assert events.index('locked') < events.index('drawn') < events.index('slip')
+    [cand], [rnd] = ab_state(m)['candidates'], ab_state(m)['rounds']
+    assert cand['id'] == got['candidate'] and cand['status'] == 'drawn' and rnd['shell'] in ('55', '66')
+    texts = {'A': SKILL_TEXT, 'B': SKILL_TEXT.replace('二、台词照原声。', '二、台词照原声，一个字不改。')}
+    folder = ws(tmp_path, '转写生产', f"{rnd['number']}-X")
+    assert (folder / '技能.md').read_text(encoding='utf-8') == texts[rnd['map']['X']] and (folder / 'episodes').is_dir()
+    assert not ws(tmp_path, '转写生产', f"{rnd['number']}-Y").exists()
+    sheet = ws(tmp_path, '考场', rnd['number'], '考试单.md').read_text(encoding='utf-8')
+    title = {'55': '戊剧·红果', '66': '己剧·红果'}[rnd['shell']]
+    assert title in sheet and f"{rnd['number']}-X" in sheet and '候选' not in sheet and '新' not in sheet
+    report = ws(tmp_path, '转写监督', '技能对照.md').read_text(encoding='utf-8')
+    assert cand['id'] in report and '戊剧' not in report and '己剧' not in report
+    assert '一个字不改' in ws(tmp_path, '转写监督', '在考候选.md').read_text(encoding='utf-8')
+
+
+def test_wins_on_two_dramas_put_the_candidate_into_the_live_skill_and_keep_the_old_text(tmp_path):
+    m = ab_setup(tmp_path)
+    hand_in_candidate(tmp_path)
+    assert m.main(['ab']) == 0
+    first, result = play_round(m, tmp_path, new_wins=True)
+    assert '这一部算赢' in result and '赢过 1 部' in result
+    [cand] = ab_state(m)['candidates']
+    [second] = [r for r in ab_state(m)['rounds'] if r['stage'] != 'done']
+    assert cand['status'] == 'drawn' and second['shell'] != first['shell']
+    _, result = play_round(m, tmp_path, new_wins=True)
+    live = json.loads(pathlib.Path(m.BOTS).read_text(encoding='utf-8'))['capabilities']['items'][0]['content']
+    assert '一个字不改' in live and '已上线' in result
+    old = pathlib.Path(m.VERSIONS, 'drama-transcribing', hashlib.sha256(SKILL_TEXT.encode()).hexdigest() + '.md')
+    assert old.read_text(encoding='utf-8') == SKILL_TEXT
+    assert ws(tmp_path, 'tools', 'ab-skills', 'drama-transcribing.md').read_text(encoding='utf-8') == live
+    assert ab_state(m)['candidates'][0]['status'] == 'adopted' and [e for e in ab_events(m) if e['event'] == 'adopted']
+
+
+def test_two_losses_retire_the_candidate_and_the_same_replacement_is_not_taken_again(tmp_path):
+    m = ab_setup(tmp_path)
+    hand_in_candidate(tmp_path)
+    assert m.main(['ab']) == 0
+    play_round(m, tmp_path, new_wins=False)
+    _, result = play_round(m, tmp_path, new_wins=False)
+    assert '已退回' in result
+    retired = json.loads(pathlib.Path(m.AB_SKILLS).read_text(encoding='utf-8'))['skills'][0]['retired']
+    assert [(r['old'], r['new']) for r in retired] == [('二、台词照原声。', '二、台词照原声，一个字不改。')]
+    name = hand_in_candidate(tmp_path)
+    assert m.main(['ab']) == 0
+    assert receipt_of(tmp_path, name) == {**receipt_of(tmp_path, name), 'status': 'rejected', 'reason': '这条输过两次'}
+    live = json.loads(pathlib.Path(m.BOTS).read_text(encoding='utf-8'))['capabilities']['items'][0]['content']
+    assert live == SKILL_TEXT
+
+
+def test_a_candidate_is_sent_back_for_a_stale_base_a_hidden_drama_missing_evidence_or_one_already_under_test(tmp_path):
+    m = ab_setup(tmp_path)
+    cases = [(dict(base_sha256='0' * 64), '技能已经更新，按新版重出'),
+             (dict(new='二、台词照原声，戊剧那样。'), '带了考题信息'),
+             (dict(evidence=[]), '材料没开放：要写 evidence（知识库/考后/ 下面已开放的文件）'),
+             (dict(evidence=['知识库/转写/复盘-1.md']), '材料没开放：evidence 要在 知识库/考后/ 下面'),
+             (dict(old='、'), 'old 找不到或不唯一')]
+    names = [(hand_in_candidate(tmp_path, **fields), why) for fields, why in cases]
+    assert m.main(['ab']) == 0
+    assert [receipt_of(tmp_path, n)['reason'] for n, _ in names] == [why for _, why in names]
+    assert ab_state(m)['candidates'] == [] and ab_state(m)['rounds'] == []
+    first = hand_in_candidate(tmp_path)
+    second = hand_in_candidate(tmp_path, old='一、逐集写稿。', new='一、逐集写稿，一集一个子代理。')
+    assert m.main(['ab']) == 0
+    assert receipt_of(tmp_path, first)['status'] == 'accepted' and receipt_of(tmp_path, second)['reason'] == '已有一条在考'
+
+
+def test_the_sunday_sheet_carries_the_candidate_and_passes_three_and_four_against_one_and_two_count_once(tmp_path):
+    m = ab_setup(tmp_path)
+    hand_in_candidate(tmp_path)
+    assert m.main(['ab']) == 0
+    day = datetime.date(2026, 12, 6)
+    assert m.main(['slip', '--date', day.isoformat()]) == 0
+    slip = json.loads(pathlib.Path(m.STATE).read_text(encoding='utf-8'))['slips'][-1]
+    [cand] = ab_state(m)['candidates']
+    assert slip['candidate'] == cand['id'] and slip['passes'] == '甲剧·红果-9011-考20261206'
+    for n, total in ((1, 60), (2, 62), (3, 70), (4, 71)):
+        score(m, f"{slip['passes']}-第{n}遍", total)
+    assert m.main(['ab']) == 0 and m.main(['ab']) == 0
+    [cand] = ab_state(m)['candidates']
+    assert cand['wins'] == ['11'] and cand['status'] == 'drawn'
+    assert [e['family'] for e in ab_events(m) if e['event'] == 'outcome'] == ['11']
+
+
+def test_the_proposal_job_leaves_skill_candidates_and_files_still_being_written_for_ab(tmp_path):
+    m = ab_setup(tmp_path)
+    name = hand_in_candidate(tmp_path)
+    ws(tmp_path, '.exam-drop', '.tmp-skill-x.json').write_text('{', encoding='utf-8')
+    assert m.main(['propose']) == 0
+    assert ws(tmp_path, '.exam-drop', name).exists() and ws(tmp_path, '.exam-drop', '.tmp-skill-x.json').exists()
+
+
+def test_the_tool_hands_in_a_skill_candidate_against_the_published_copy(tmp_path, capsys):
+    spec = importlib.util.spec_from_file_location('exam_propose_under_test', SOURCE.parent / 'exam_propose.py')
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    inbox, done, mirror = tmp_path / 'drop', tmp_path / 'done', tmp_path / 'ab-skills'
+    for d in (inbox, done, mirror):
+        d.mkdir()
+    inbox.chmod(0o1733)
+    tool.INBOX, tool.DONE, tool.MIRROR, tool.ROOT_UID = str(inbox), str(done), str(mirror), os.getuid()
+    (mirror / 'drama-transcribing.md').write_text(SKILL_TEXT, encoding='utf-8')
+    (tmp_path / 'old.md').write_text('二、台词照原声。\n', encoding='utf-8')
+    (tmp_path / 'new.md').write_text('二、台词照原声，一个字不改。\n', encoding='utf-8')
+    args = ['skill', '--skill', 'drama-transcribing', '--old-file', str(tmp_path / 'old.md'), '--new-file', str(tmp_path / 'new.md'),
+            '--why', '复盘里台词被改过三次', '--expect', '台词错少一类', '--evidence', '知识库/考后/转写/复盘-1.md', '--by', '视频转写主编']
+    assert tool.main(args) == 0
+    [kept] = inbox.iterdir()
+    c = json.loads(kept.read_text(encoding='utf-8'))
+    assert kept.name.startswith('skill-') and c['base_sha256'] == hashlib.sha256(SKILL_TEXT.encode()).hexdigest()
+    assert (c['old'], c['new'], c['evidence']) == ('二、台词照原声。', '二、台词照原声，一个字不改。', ['知识库/考后/转写/复盘-1.md'])
+    assert kept.name in capsys.readouterr().out
+    (tmp_path / 'old.md').write_text('没有这句\n', encoding='utf-8')
+    assert tool.main(args) == 2 and '出现 0 次' in capsys.readouterr().err
+    assert len(list(inbox.iterdir())) == 1

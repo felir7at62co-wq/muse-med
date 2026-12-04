@@ -44,16 +44,34 @@ backupOrder, learnOrder, excluded, examEpisodesPerPass, drawDay and each drama's
         each drama appeared on (its launch day D) and the days since the snapshot before it; the first week's spend is the
         cumulative spend in the file for D+6.
 
+  exam_ops.py ab
+        The skill AB (root's list `ab-skills.json`; formats in the AB detail file's section 11). Each run publishes the
+        listed skills' live texts as `tools/ab-skills/<name>.md` and the list as `tools/ab-skills.json` (root 0644), takes
+        each `skill-*.json` candidate from the inbox against the seven receiving rules (receipt in `.exam-drop-done/`),
+        locks it with its hash before any drama is drawn, then draws a learning drama (from the second in learnOrder, held
+        and hidden by the console, untouched) and hands 考生 pass X, then Y, as `转写生产/AB-<date>-<n>-X|Y/` with that
+        pass's `技能.md` (which of the two is the candidate stays in root's state). A hand-in (`交卷.md`) is sent for
+        scoring; a scored pass is moved to the held folder; after Y both go to `考务/<number>/` for the blind review, and
+        its `盲评.md` decides the round. Wins on two different dramas write the candidate into the live skill through the
+        Bot API (the replaced text stays in `skill-versions/`); two losses put it on the skill's retired list. The Sunday
+        sheet carries the candidate under test, whose passes 3 and 4 (against 1 and 2) count as one more result.
+        `转写监督/在考候选.md` and `转写监督/技能对照.md` carry the state with ids only; every step goes into `ab-log.jsonl`.
+  exam_ops.py ab-skills --add <skill> [--exam 转写] [--episodes 1-10] [--status 试行]
+        Add a live skill to the list.
+  exam_ops.py ab-revert <skill> <sha256>
+        Put a version kept in `skill-versions/<skill>/` back through the Bot API.
+
 `预测.json` (a market answer): `{"predictions": [{"item": <剧名 as in the spend table, or a 题材 label>, "p": 0..1}],
 "note": <optional text>}`, at most 500 predictions.
 
 Opening an exam belongs to the grading line's `exam_open.py` (muse-exam-open.timer): it reads `state.json`'s `slips` and
 imports `run_check(since)`, `touches(report, shell)` and `Stop` from the installed copy of this script, so those three keep
 their names and arguments.
-  exam_ops.py install [--list <exam-list.json>] [--learn] [--propose]
+  exam_ops.py install [--list <exam-list.json>] [--learn] [--propose] [--ab]
         Copy this script to /opt/muse/exam-ops and enable the timers: slip Sunday 17:30, hold every 15 minutes, audit daily
         08:00 (Asia/Shanghai); --learn the hourly learning sheet; --propose propose and seal every 10 minutes, the spend
-        snapshot daily 07:00, the inbox and tools/exam_propose.py. Timers of groups not named are switched off. --list
+        snapshot daily 07:00, the inbox and tools/exam_propose.py; --ab the AB every 10 minutes (with the inbox and the
+        tool). Timers of groups not named are switched off. --list
         replaces the exam list (root 0600).
   exam_ops.py remove
         Disable and delete the timers, services, installed scripts and tools/exam_propose.py. `/var/lib/muse-exam` and the
@@ -73,6 +91,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -129,8 +148,21 @@ TIMERS = {
     "propose": ("*-*-* *:00/10:00", "收考务交进收件箱的提案"),
     "seal": ("*-*-* *:05/10:00", "到截止时间封存题材和榜单的答卷"),
     "snapshot": ("*-*-* 07:00:00 Asia/Shanghai", "留一份剧壳消耗快照"),
+    "ab": ("*-*-* *:03/10:00", "收技能候选、发 AB 两遍、揭晓盲评"),
 }
-GROUPS = {"learn": ("learn",), "propose": ("propose", "seal", "snapshot")}
+GROUPS = {"learn": ("learn",), "propose": ("propose", "seal", "snapshot"), "ab": ("ab",)}
+AB_SKILLS = f"{HOME}/ab-skills.json"
+AB_LOG = f"{HOME}/ab-log.jsonl"
+AB_TEXTS = f"{HOME}/ab"
+VERSIONS = f"{HOME}/skill-versions"
+SCORE_TOOL = "/opt/muse/learning-score/transcript_score.py"
+MUSE_API = ("100.123.97.104", 19490)
+DONE = ".exam-drop-done"
+MIRROR = "ab-skills"
+CANDIDATE_PREFIX = "skill-"
+HANDIN = "交卷.md"
+REVIEW_FILE = "盲评.md"
+AB_TEXT_LIMIT = 2000
 
 
 class Stop(Exception):
@@ -164,15 +196,18 @@ def workspace_dir(*names):
     return fd
 
 
-def write_into(dir_fd, name, text, mode=0o640):
-    """Write `name` in `dir_fd` through a fresh temporary file and a rename, so a planted symlink is replaced, never followed."""
+def write_into(dir_fd, name, text, mode=0o640, owner=True):
+    """Write `name` in `dir_fd` through a fresh temporary file and a rename, so a planted symlink is replaced, never followed.
+
+    The file goes to the workspace owner; with `owner=False` it stays root's (a copy Bots read but cannot change)."""
     import pwd
     tmp = f".{name}.{os.getpid()}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=dir_fd)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
-            if OWNER:
+            os.fchmod(f.fileno(), mode)
+            if OWNER and owner:
                 u = pwd.getpwnam(OWNER)
                 os.fchown(f.fileno(), u.pw_uid, u.pw_gid)
         os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
@@ -230,6 +265,8 @@ def load_state():
     state = load_json(STATE, "") if os.path.exists(STATE) else {}
     for key in ("slips", "touched", "learned", "proposals", "opened"):
         state.setdefault(key, [])
+    state.setdefault("ab", {}).setdefault("candidates", [])
+    state["ab"].setdefault("rounds", [])
     return state
 
 
@@ -307,7 +344,8 @@ def cmd_slip(args):
         load_json(LIST, "考试名单")
         held = set().union(*(s for s, opened in console_entries("exam") if not opened))
         out = (set(sched.get("excluded", [])) | {x["shell"] for x in state["learned"]}
-               | {x["shell"] for x in state["touched"]} | {x["shell"] for x in state["slips"]} | assigned_shells(state))
+               | {x["shell"] for x in state["touched"]} | {x["shell"] for x in state["slips"]} | assigned_shells(state)
+               | {r["shell"] for r in state["ab"]["rounds"]})
         order = list(dict.fromkeys(sched["examOrder"] + sched["backupOrder"]))
         pool = [x for x in state["proposals"] if x["kind"] == "转写" and not x.get("slipped") and not x.get("dropped")]
         candidates = ([(x["shells"][0], x) for x in pool]
@@ -331,8 +369,13 @@ def cmd_slip(args):
             else:
                 text = slip_text(day, shell, sched["dramas"][shell], sched["examEpisodesPerPass"])
             write_into(fd, name, text)
+            title = (q["titles"][0] if proposal else sched["dramas"][shell]["hongguoTitle"]).replace("/", "／")
+            hongguo = q["hongguo"][0] if proposal else sched["dramas"][shell]["hongguo"]
+            trying = next((c["id"] for c in state["ab"]["candidates"] if c["status"] in ACTIVE and c.get("exam") == "转写"), None)
             state["slips"].append({"date": day.isoformat(), "shell": shell, "at": now(),
-                                   **({"number": proposal["number"]} if proposal else {})})
+                                   "passes": f"{title}-{hongguo}-考{day.strftime('%Y%m%d')}",
+                                   **({"number": proposal["number"]} if proposal else {}),
+                                   **({"candidate": trying} if trying else {})})
             print(f"写了 {SUPERVISION}/{name}：剧壳-{shell}")
             break
         if skipped:
@@ -369,7 +412,8 @@ def cmd_learn(args):
                     print(f"剧壳-{current} 还没交卷，学习单不动")
                 return
         out = ({x["shell"] for x in state["learned"]} | {x["shell"] for x in state["slips"]} | exams
-               | set(sched.get("excluded", [])) | assigned_shells(state))
+               | set(sched.get("excluded", [])) | assigned_shells(state)
+               | {r["shell"] for r in state["ab"]["rounds"] if r["stage"] != "done"})
         waiting = {s for shells, opened in learn if not opened for s in shells}
         nxt = next((s for s in sched["learnOrder"] if s not in out and s in waiting and s in sched["dramas"]), None)
         if nxt is None:
@@ -827,6 +871,8 @@ def cmd_propose(args):
         try:
             state = load_state()
             for name in sorted(os.listdir(inbox)):
+                if name.startswith((".", CANDIDATE_PREFIX)):
+                    continue  # a file still being written (exam_propose.py renames it into place), or a skill candidate for ab
                 data = read_regular(inbox, name, PROPOSAL_LIMIT)
                 receipt = hashlib.sha256(data or b"").hexdigest()[:10]
                 try:
@@ -943,6 +989,704 @@ def cmd_snapshot(args):
     print(f"剧壳消耗快照：{len(rows)} 部，算到 {through}")
 
 
+def sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def ab_log(event, **fields):
+    """Append one event to the root-only AB log (`ab-log.jsonl`, root 0600)."""
+    fd = os.open(AB_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": now(), "event": event, **fields}, ensure_ascii=False) + "\n")
+
+
+def capability_items(st):
+    """The capability entries (dicts with `name`, `kind`, `description`, `content`) of a Bot state."""
+    items = st.get("capabilities")
+    items = items.get("items", items) if isinstance(items, dict) else items
+    items = list(items.values()) if isinstance(items, dict) else (items or [])
+    return [c for c in items if isinstance(c, dict) and isinstance(c.get("name"), str)]
+
+
+def live_skills():
+    """Skill name -> capability entry, read from cloud Muse's own Bot state (never written here)."""
+    try:
+        st = load_json(BOTS, "Bot 状态")
+    except ValueError as e:
+        raise Stop(f"Bot 状态读不了（{e}），下一轮再试")
+    return {c["name"]: c for c in capability_items(st)}
+
+
+def load_ab_skills():
+    """Root's list of skills that can be examined (`ab-skills.json`, version 1); an empty list before the first one is added."""
+    if not os.path.exists(AB_SKILLS):
+        return {"version": 1, "updated_at": None, "skills": []}
+    d = load_json(AB_SKILLS, "能考的技能名单")
+    if d.get("version") != 1 or not isinstance(d.get("skills"), list):
+        raise Stop(f"{AB_SKILLS} 不是第 1 版能考的技能名单")
+    return d
+
+
+def root_dir(parent_fd, name, mode=0o755):
+    """Descriptor of root's directory `name` under `parent_fd`, made with `mode` when missing; a symlink or a folder that is
+    not root's stops, because Bots could then change what root publishes there."""
+    try:
+        os.mkdir(name, mode, dir_fd=parent_fd)
+    except FileExistsError:
+        pass  # FileExistsError: made by an earlier run; open_dir refuses a symlink and the owner check below the rest
+    fd = open_dir(parent_fd, name)
+    if os.fstat(fd).st_uid != ROOT_UID:
+        os.close(fd)
+        raise Stop(f"{name} 已经有了，但不是 root 的；先看是谁建的")
+    return fd
+
+
+def unchanged(dir_fd, name, text):
+    """Whether regular file `name` in `dir_fd` already holds exactly `text`; a missing file or a symlink never does."""
+    try:
+        return read_regular(dir_fd, name, max(len(text.encode("utf-8")), 1)) == text.encode("utf-8")
+    except FileNotFoundError:
+        return False  # FileNotFoundError: not written yet
+
+
+def publish_skills(ws, listing, live):
+    """Write the Bots' read-only copies: `tools/ab-skills.json` and each listed skill's text as `tools/ab-skills/<name>.md`
+    (root 0644, exactly the capability's content in UTF-8, so its SHA-256 is a candidate's `base_sha256`)."""
+    tools = open_dir(ws, TOOLS)
+    try:
+        data = json.dumps(listing, ensure_ascii=False, indent=1) + "\n"
+        if not unchanged(tools, "ab-skills.json", data):
+            write_into(tools, "ab-skills.json", data, mode=0o644, owner=False)
+        mirror = root_dir(tools, MIRROR)
+        try:
+            for s in listing["skills"]:
+                text = (live.get(s["name"]) or {}).get("content") or ""
+                if not unchanged(mirror, f"{s['name']}.md", text):
+                    write_into(mirror, f"{s['name']}.md", text, mode=0o644, owner=False)
+        finally:
+            os.close(mirror)
+    finally:
+        os.close(tools)
+
+
+def save_ab_skills(listing, ws, live):
+    listing["updated_at"] = now()
+    write_root(AB_SKILLS, json.dumps(listing, ensure_ascii=False, indent=1) + "\n")
+    publish_skills(ws, listing, live)
+
+
+def hidden_marks():
+    """(names, ids) of every drama the console still hides (an exam or learning entry not opened): its 剧壳 ids, and the
+    names and work ids that root's exam list and the schedule give for it. None of them may appear in a candidate."""
+    hidden = {s for row in console_rows() if not row["opened_at"] for s in row["shells"]}
+    names, ids = set(), set(hidden)
+    for e in (load_json(LIST, "考试名单") if os.path.exists(LIST) else {}).get("entries", []):
+        if {str(s) for s in e.get("shells") or [e.get("shell")]} & hidden:
+            names.update([*(e.get("names") or []), e.get("title") or ""])
+            ids.update(w.split(":", 1)[-1] for w in e.get("works") or [])
+    for shell, d in (load_json(SCHEDULE, "排期") if os.path.exists(SCHEDULE) else {}).get("dramas", {}).items():
+        if shell in hidden:
+            names.update([d.get("title") or "", d.get("hongguoTitle") or ""])
+            ids.add(str(d.get("hongguo") or ""))
+    return {n.strip() for n in names if len(n.strip()) >= 2}, {i for i in ids if len(i) >= 3}
+
+
+def has_marks(text, marks):
+    names, ids = marks
+    return any(n in text for n in names) or any(re.search(rf"(?<!\d){re.escape(i)}(?!\d)", text) for i in ids)
+
+
+def check_evidence(c, marks):
+    """The candidate's evidence paths, each a regular file under `知识库/考后/` that names no hidden drama; raises Reject.
+    Only muse-skill-evolution may hand in without evidence, and then it names its review."""
+    paths = c.get("evidence")
+    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        raise Reject("evidence 要是路径列表")
+    if not paths:
+        if c.get("by") != "muse-skill-evolution" or not isinstance(c.get("review"), str) or not c["review"]:
+            raise Reject("材料没开放：要写 evidence（知识库/考后/ 下面已开放的文件）")
+        return []
+    base = os.path.realpath(os.path.join(WORKSPACE_PARENT, WORKSPACE_NAME, "知识库", "考后"))
+    for p in paths:
+        parts = p.split("/")
+        if len(parts) < 4 or parts[:2] != ["知识库", "考后"] or any(x in ("", ".", "..") for x in parts):
+            raise Reject("材料没开放：evidence 要在 知识库/考后/ 下面")
+        full = os.path.join(WORKSPACE_PARENT, WORKSPACE_NAME, *parts)
+        if has_marks(p, marks) or not os.path.realpath(full).startswith(base + "/") or not os.path.isfile(full):
+            raise Reject("材料没开放")
+    return paths
+
+
+ACTIVE = ("locked", "drawn")
+STATUS_WORDS = {"locked": "等下一部", "drawn": "在考", "adopted": "已上线", "retired": "已退回", "stale": "技能变了，作废"}
+RESULT_WORDS = {"win": "赢", "loss": "输", "tie": "平"}
+
+
+def take_candidate(c, state, listing, live, marks):
+    """Check a skill candidate against the seven receiving rules, lock it and keep its A (live) and B (candidate) texts;
+    returns its id. Raises Reject."""
+    if not isinstance(c, dict) or c.get("version") != 1 or c.get("kind") != "skill-candidate":
+        raise Reject("要 version 1、kind skill-candidate")
+    entry = next((s for s in listing["skills"] if s["name"] == c.get("skill")), None)
+    if entry is None or entry["name"] not in live:
+        raise Reject("不在能考的名单里")
+    current = live[entry["name"]].get("content") or ""
+    for k in ("old", "new"):
+        v = c.get(k)
+        if not isinstance(v, str) or not v.strip() or len(v) > AB_TEXT_LIMIT or "\0" in v:
+            raise Reject(f"{k} 要是 1 到 {AB_TEXT_LIMIT} 字的文字")
+    old, new = c["old"], c["new"]
+    if old == new:
+        raise Reject("new 和 old 一样")
+    if c.get("base_sha256") != sha(current):
+        raise Reject("技能已经更新，按新版重出")
+    if current.count(old) != 1:
+        raise Reject("old 找不到或不唯一")
+    why, expect, by = _text(c, "why"), _text(c, "expect"), _text(c, "by")
+    if len(why) > 300 or len(expect) > 120:
+        raise Reject("why 最多 300 字，expect 最多 120 字")
+    evidence = check_evidence(c, marks)
+    cands = state["ab"]["candidates"]
+    if any(x["skill"] == entry["name"] and x["status"] in ACTIVE for x in cands):
+        raise Reject("已有一条在考")
+    if any(r.get("old") == old and r.get("new") == new for r in entry.get("retired", [])):
+        raise Reject("这条输过两次")
+    if any(has_marks(t, marks) for t in (old, new, why, expect)):
+        raise Reject("带了考题信息")
+    full = sha("\0".join([entry["name"], c["base_sha256"], old, new]))
+    cid = full[:12]
+    if any(x["id"] == cid for x in cands):
+        raise Reject("这条已经交过")
+    texts = os.path.join(AB_TEXTS, cid)
+    os.makedirs(texts, mode=0o700, exist_ok=True)
+    write_root(os.path.join(texts, "A.md"), current)
+    write_root(os.path.join(texts, "B.md"), current.replace(old, new, 1))
+    cands.append({"id": cid, "sha256": full, "skill": entry["name"], "exam": entry.get("exam"), "base": c["base_sha256"],
+                  "old": old, "new": new, "why": why, "expect": expect, "evidence": evidence, "by": by,
+                  "review": c.get("review"), "locked_at": now(), "status": "locked", "wins": [], "losses": 0, "ties": 0,
+                  "rounds": []})
+    ab_log("locked", candidate=cid, skill=entry["name"], base_sha256=c["base_sha256"], by=by)
+    return cid
+
+
+def receive_candidates(ws, state, listing, live):
+    """Take every `skill-*.json` in the inbox, write its receipt to `.exam-drop-done/<name>` (root 0644) and remove it."""
+    inbox = inbox_dir(ws)
+    done = root_dir(ws, DONE)
+    try:
+        names = sorted(n for n in os.listdir(inbox) if n.startswith(CANDIDATE_PREFIX) and n.endswith(".json"))
+        marks = hidden_marks() if names else None
+        for name in names:
+            data = read_regular(inbox, name, PROPOSAL_LIMIT)
+            receipt = hashlib.sha256(data or b"").hexdigest()[:10]
+            ab_log("received", file=name, receipt=receipt)
+            try:
+                if data is None:
+                    raise Reject("不是 256 KB 以内的普通文件")
+                try:
+                    c = json.loads(data.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    raise Reject("不是 UTF-8 的 JSON")
+                out = {"status": "accepted", "candidate": take_candidate(c, state, listing, live, marks), "reason": ""}
+            except Reject as e:
+                out = {"status": "rejected", "candidate": "", "reason": str(e)}
+                ab_log("rejected", file=name, receipt=receipt, reason=str(e))
+            write_into(done, name, json.dumps({"version": 1, "file": name, "receipt": receipt, **out}, ensure_ascii=False) + "\n",
+                       mode=0o644, owner=False)
+            os.unlink(name, dir_fd=inbox)
+            save_state(state)
+            print(f"技能候选 {name}：{out['status']} {out['candidate'] or out['reason']}")
+    finally:
+        os.close(done)
+        os.close(inbox)
+
+
+def ab_pool(state, sched):
+    """Learning dramas an AB round may draw: in learnOrder, never on the learning sheet (so from the second on), held by the
+    console as a learning entry not opened (its original stays hidden), with an original, and never drawn, examined,
+    proposed, found touched or excluded."""
+    waiting = {s for shells, opened in console_entries("learn") if not opened for s in shells}
+    out = ({x["shell"] for x in state["learned"]} | {x["shell"] for x in state["slips"]} | {r["shell"] for r in state["ab"]["rounds"]}
+           | {x["shell"] for x in state["touched"]} | assigned_shells(state) | set(sched.get("excluded", [])))
+    return [s for s in sched["learnOrder"] if s in waiting and s not in out and s in sched["dramas"]
+            and os.path.isdir(os.path.join(ORIGINALS, f"剧壳-{s}"))]
+
+
+def ab_episodes(listing, skill):
+    entry = next(s for s in listing["skills"] if s["name"] == skill)
+    a, b = (int(x) for x in entry.get("episodes", "1-10").split("-"))
+    return a, b
+
+
+def ab_sheet(rnd, side, drama, episodes):
+    a, b = episodes
+    folder = f"{rnd['number']}-{side}"
+    title = drama["hongguoTitle"].replace("/", "／")
+    return (f"# 考试单 · {rnd['number']}（{side} 遍）\n\n"
+            f"- 剧名：{title}\n- 剧壳编号：{rnd['shell']}\n- 红果编号：{drama['hongguo']}\n"
+            f"- 做第 {a} 到第 {b} 集，一集一个 `第N集.md`，放在 `{PRODUCTION}/{folder}/episodes/`。\n"
+            f"- 这一遍的转写技能就是 `{PRODUCTION}/{folder}/技能.md`：照它做，不加载 {rnd['skill']}，也不看别的写法。\n"
+            f"- 开工前落放行记录，note 写「{folder}」。\n"
+            f"- 做完在 `{PRODUCTION}/{folder}/` 写 `{HANDIN}`（一行交卷时间）。root 收到就请打分，打完分把文件夹挪走，"
+            "然后才发下一遍；分数只有数字，不告诉你。\n\n"
+            "这部是考题，原稿藏着：不去剧本库、剧壳或网上找这部的稿子，不看别的文件夹、别的遍和 考务/ 里的东西。"
+            "不入剧本库，不写进知识库。\n")
+
+
+def ab_text(cid, letter):
+    return open(os.path.join(AB_TEXTS, cid, f"{letter}.md"), encoding="utf-8").read()
+
+
+def hand_out(rnd, side, sched, listing, ws):
+    """Make `转写生产/<number>-<side>/` with root's `技能.md` and an empty `episodes/`, and write the side's sheet into
+    `考场/<number>/考试单.md`."""
+    folder = f"{rnd['number']}-{side}"
+    prod = workspace_dir(PRODUCTION)
+    try:
+        fd = make_dir(prod, folder)
+        try:
+            write_into(fd, "技能.md", ab_text(rnd["candidate"], rnd["map"][side]), mode=0o644, owner=False)
+            os.close(make_dir(fd, "episodes"))
+        finally:
+            os.close(fd)
+    finally:
+        os.close(prod)
+    room = make_dir(ws, ROOM)
+    try:
+        fd = make_dir(room, rnd["number"])
+        try:
+            write_into(fd, "考试单.md", ab_sheet(rnd, side, sched["dramas"][rnd["shell"]], ab_episodes(listing, rnd["skill"])))
+        finally:
+            os.close(fd)
+    finally:
+        os.close(room)
+    ab_log("slip", candidate=rnd["candidate"], number=rnd["number"], side=side)
+
+
+def draw(cand, state, sched, listing, ws, report):
+    """Draw a random learning drama for a locked candidate and hand out its X pass; returns the round, or None when no
+    drama is left. A drama the touch check finds touched is recorded and skipped."""
+    pool = ab_pool(state, sched)
+    while pool:
+        shell = pool.pop(secrets.randbelow(len(pool)))
+        why = touches(report, shell)
+        if why:
+            state["touched"].append({"shell": shell, "date": today().isoformat(), "since": sched["drawDay"], "why": why})
+            continue
+        prefix = f"AB-{today().strftime('%Y%m%d')}-"
+        n = max([int(r["number"][len(prefix):]) for r in state["ab"]["rounds"] if r["number"].startswith(prefix)], default=0) + 1
+        first = "AB"[secrets.randbelow(2)]
+        rnd = {"number": f"{prefix}{n}", "candidate": cand["id"], "skill": cand["skill"], "shell": shell, "family": shell,
+               "drawn_at": now(), "map": {"X": first, "Y": "B" if first == "A" else "A"}, "stage": "X", "scores": {}}
+        state["ab"]["rounds"].append(rnd)
+        cand["status"] = "drawn"
+        cand["rounds"].append(rnd["number"])
+        ab_log("drawn", candidate=cand["id"], number=rnd["number"], shell=shell, family=shell)
+        hand_out(rnd, "X", sched, listing, ws)
+        return rnd
+    return None
+
+
+def score_rows():
+    """Every whole row of the score service's log, oldest first."""
+    if not os.path.exists(SCORE_LOG):
+        return []
+    rows = []
+    for line in open(SCORE_LOG, encoding="utf-8"):
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue  # ValueError: a line cut short by a crash of the score service; the next line is whole again
+    return rows
+
+
+def request_score(folder, shell, episodes):
+    """Queue a score request for `转写生产/<folder>` as root; returns the request id the score tool prints."""
+    a, b = episodes
+    r = subprocess.run(["/usr/bin/python3", "-I", SCORE_TOOL, "request", folder, "--shell", shell, "--production",
+                        "--episodes", f"{a}-{b}", "--by", "exam-ops"], capture_output=True, text=True, timeout=120)
+    m = re.search(r"\b\d{8}T\d{6}Z?-[0-9a-f]{6,}\b", r.stdout + r.stderr)
+    if r.returncode or not m:
+        raise Stop(f"请打分没成功：{(r.stdout + r.stderr).strip()[-300:]}")
+    return m.group()
+
+
+def move_to_held(folder):
+    """Move `转写生产/<folder>` into today's held folder the way hold does; returns where it is now, None if it is gone."""
+    for day in sorted(os.listdir(HELD), reverse=True) if os.path.isdir(HELD) else []:
+        if os.path.lexists(os.path.join(HELD, day, folder)):
+            return os.path.join(HELD, day, folder)
+    src = workspace_dir(PRODUCTION)
+    try:
+        if not exists_in(src, folder):
+            return None
+        dest = os.path.join(HELD, today().isoformat())
+        os.makedirs(dest, mode=0o700, exist_ok=True)
+        dfd = os.open(dest, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            os.rename(folder, folder, src_dir_fd=src, dst_dir_fd=dfd)
+        finally:
+            os.close(dfd)
+        with open(os.path.join(dest, "MOVED.txt"), "a", encoding="utf-8") as f:
+            f.write(f"{now()} {PRODUCTION}/{folder}\n")
+        return os.path.join(dest, folder)
+    finally:
+        os.close(src)
+
+
+def handed_in(folder):
+    """mtime of `转写生产/<folder>/交卷.md`; None when it is not handed in."""
+    try:
+        fd = workspace_dir(PRODUCTION, folder)
+    except OSError:
+        return None
+    try:
+        return os.stat(HANDIN, dir_fd=fd, follow_symlinks=False).st_mtime
+    except FileNotFoundError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def give_review(rnd, ws):
+    """Copy both scored passes' episodes into `考务/<number>/X|Y/` and write `待盲评.md`, which never says which pass is new."""
+    desk = open_dir(ws, DESK)
+    try:
+        fd = make_dir(desk, rnd["number"])
+        try:
+            for side in ("X", "Y"):
+                src = os.path.join(rnd["held"].get(side) or "/nonexistent", "episodes")
+                out = make_dir(fd, side)
+                try:
+                    if os.path.isdir(src) and not os.path.islink(src):
+                        sfd = os.open(src, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                        try:
+                            for name in sorted(os.listdir(sfd)):
+                                data = read_regular(sfd, name, ANSWER_LIMIT) if name.endswith(".md") else None
+                                if data is not None:
+                                    write_into(out, name, data.decode("utf-8", "replace"))
+                        finally:
+                            os.close(sfd)
+                finally:
+                    os.close(out)
+            s = rnd["scores"]
+            write_into(fd, "待盲评.md", (
+                f"# 待盲评 · {rnd['number']}\n\n"
+                f"- 原稿：剧壳编号 {rnd['shell']} 的原稿，第 {rnd['episodes'][0]} 到第 {rnd['episodes'][1]} 集，在管理台剧本库里读"
+                "（考务在阅卷 Bot 名单上才读得到；读不到就在 考务/盲评暂停.md 记一行，先不评）。\n"
+                f"- 两遍：`考务/{rnd['number']}/X/`、`考务/{rnd['number']}/Y/`。两遍的转写技能一新一旧，哪遍是新的只有 root 知道。\n"
+                f"- 打分（只有数字）：X {s.get('X')}，Y {s.get('Y')}\n\n"
+                f"对着原稿逐集看两遍，写 `考务/{rnd['number']}/{REVIEW_FILE}`，开头照这个格式，写完不再改：\n\n"
+                f"```\n---\nnumber: {rnd['number']}\nbetter: X        # X、Y 或 平\nfewer: [分类名]   # 好的那遍少了哪几类错（照 learning-set-review 的分类）\n"
+                "more: [分类名]    # 好的那遍多了哪几类错\nscores_agree: true\n---\n```\n\n"
+                "正文每集一两句。scores_agree 写 false 时写清为什么不跟分数走。root 读到 better 才揭开哪遍是新的。\n"))
+        finally:
+            os.close(fd)
+    finally:
+        os.close(desk)
+
+
+def read_review(number):
+    """The front matter of `考务/<number>/盲评.md` as a dict; None until it has a valid `better`."""
+    try:
+        fd = workspace_dir(DESK, number)
+    except OSError:
+        return None
+    try:
+        data = read_regular(fd, REVIEW_FILE, PROPOSAL_LIMIT)
+    finally:
+        os.close(fd)
+    m = re.match(r"\A\s*---\n(.*?)\n---", (data or b"").decode("utf-8", "replace"), re.S)
+    if not m:
+        return None
+    fields = {}
+    for line in m.group(1).splitlines():
+        k, sep, v = line.partition(":")
+        if sep:
+            fields[k.strip()] = v.split("#", 1)[0].strip()
+    return fields if fields.get("better") in ("X", "Y", "平") else None
+
+
+def muse_call(endpoint, payload):
+    """One call to cloud Muse's Bot API as its owner, the way team_sprint.py calls it: the latest launch token in the
+    muse-cloud journal is exchanged for the session cookie, and neither is printed."""
+    import http.client
+    host, port = MUSE_API
+    stamp = subprocess.run(["systemctl", "show", "muse-cloud", "-p", "ActiveEnterTimestamp", "--value"],
+                           capture_output=True, text=True).stdout.strip()
+    since = re.sub(r"^\w{3} ", "", stamp).rsplit(" ", 1)[0]
+    log = subprocess.run(["journalctl", "-u", "muse-cloud", "--since", since, "--no-pager", "-o", "cat"],
+                         capture_output=True, text=True).stdout
+    found = re.findall(r"http://%s:%d/\?token=[^\s]+" % (re.escape(host), port), log)
+    if not found:
+        raise Stop("journal 里没有云上 Muse 这次启动的 token")
+    conn = http.client.HTTPConnection(host, port, timeout=30)
+    conn.request("GET", "/?token=" + found[-1].split("token=", 1)[1])
+    r = conn.getresponse()
+    r.read()
+    jar = "; ".join(h.split(";", 1)[0] for k, h in r.getheaders() if k.lower() == "set-cookie")
+    if not jar:
+        raise Stop(f"换 token 没拿到 cookie（HTTP {r.status}）")
+    conn = http.client.HTTPConnection(host, port, timeout=180)
+    conn.request("POST", "/api/bot", body=json.dumps({"endpoint": endpoint, "payload": payload}),
+                 headers={"Host": f"{host}:{port}", "Content-Type": "application/json", "Cookie": jar})
+    data = json.loads(conn.getresponse().read().decode("utf-8", "replace"))
+    if not data.get("ok"):
+        err = data.get("error", {})
+        raise Stop(f"{endpoint}: {err.get('code')}: {err.get('message')}")
+    return data["value"]
+
+
+def save_skill(name, text):
+    """Replace a skill's content through the Bot API (its kind and description unchanged) and read it back."""
+    cap = live_skills()[name]
+    muse_call("capability-save", {"name": name, "kind": cap.get("kind") or "skill", "description": cap.get("description") or "",
+                                  "content": text})
+    if next((c.get("content") for c in capability_items(muse_call("state", {})) if c["name"] == name), None) != text:
+        raise Stop(f"{name} 上线后回读对不上，请人看一眼")
+
+
+def keep_version(name, text):
+    """Keep `text` as `skill-versions/<name>/<sha256>.md` (root 0600); returns the hash."""
+    folder = os.path.join(VERSIONS, name)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    path = os.path.join(folder, f"{sha(text)}.md")
+    if not os.path.exists(path):
+        write_root(path, text)
+    return sha(text)
+
+
+def adopt(cand, listing, ws):
+    """Wins on two families: write the candidate's replacement into the live skill, the replaced text kept for ab-revert.
+    When the live skill changed so that `old` no longer occurs exactly once, the candidate is stale instead."""
+    current = live_skills()[cand["skill"]].get("content") or ""
+    cand["settled"] = today().isoformat()
+    if current.count(cand["old"]) != 1:
+        cand["status"] = "stale"
+        ab_log("stale", candidate=cand["id"], skill=cand["skill"], reason="技能已经变了，old 找不到或不唯一")
+        return
+    new = current.replace(cand["old"], cand["new"], 1)
+    previous = keep_version(cand["skill"], current)
+    keep_version(cand["skill"], new)
+    save_skill(cand["skill"], new)
+    cand["status"], cand["version"] = "adopted", sha(new)
+    ab_log("adopted", candidate=cand["id"], skill=cand["skill"], version=sha(new), previous=previous,
+           rebased=sha(current) != cand["base"])
+    publish_skills(ws, listing, live_skills())
+
+
+def retire(cand, listing, ws):
+    """Two losses: put (old, new) on the skill's retired list, so the same replacement is never taken again."""
+    entry = next(s for s in listing["skills"] if s["name"] == cand["skill"])
+    entry.setdefault("retired", []).append({"candidate": cand["id"], "old": cand["old"], "new": cand["new"]})
+    save_ab_skills(listing, ws, live_skills())
+    cand["status"], cand["settled"] = "retired", today().isoformat()
+    ab_log("retired", candidate=cand["id"], skill=cand["skill"])
+
+
+def settle(cand, state, result, family, number, listing, ws, **fields):
+    """Count one result for a candidate, then adopt it after wins on two families, retire it after two losses, or let it be
+    drawn again once no round of it is still running. A result for a candidate already settled is logged, not counted."""
+    if cand["status"] not in ACTIVE:
+        ab_log("outcome", candidate=cand["id"], skill=cand["skill"], number=number, family=family, result=result,
+               counted=False, **fields)
+        return
+    if result == "win" and family not in cand["wins"]:
+        cand["wins"].append(family)
+    cand["losses"] += result == "loss"
+    cand["ties"] += result == "tie"
+    ab_log("outcome", candidate=cand["id"], skill=cand["skill"], number=number, family=family, result=result,
+           wins=len(cand["wins"]), losses=cand["losses"], **fields)
+    if len(cand["wins"]) >= 2:
+        adopt(cand, listing, ws)
+    elif cand["losses"] >= 2:
+        retire(cand, listing, ws)
+    else:
+        running = any(r["candidate"] == cand["id"] and r["stage"] != "done" for r in state["ab"]["rounds"])
+        cand["status"] = "drawn" if running else "locked"
+
+
+def advance(rnd, cand, state, sched, listing, ws, rows):
+    """Move one round on by one step: request a score after hand-in, hand out Y after X is scored, set the blind review
+    after Y is scored, and reveal and settle once 考务's review has `better`."""
+    stage = rnd["stage"]
+    if stage in ("X", "Y"):
+        folder = f"{rnd['number']}-{stage}"
+        mine = [r for r in rows if r.get("folder") == folder and r.get("source") == "production"]
+        scored = [r for r in mine if r.get("status") == "scored"]
+        if scored:
+            rnd["scores"][stage] = scored[-1].get("total")
+            rnd["request"], rnd["handed_in"] = None, 0
+            ab_log("scored", candidate=rnd["candidate"], number=rnd["number"], side=stage, total=rnd["scores"][stage])
+            rnd.setdefault("held", {})[stage] = move_to_held(folder)
+            if stage == "X":
+                rnd["stage"] = "Y"
+                hand_out(rnd, "Y", sched, listing, ws)
+            else:
+                rnd["stage"], rnd["episodes"] = "review", list(ab_episodes(listing, rnd["skill"]))
+                give_review(rnd, ws)
+            return
+        asked = rnd.get("request")
+        failed = [r for r in mine if asked and r.get("id") == asked and r.get("status") in ("rejected", "failed")]
+        if failed:
+            room = workspace_dir(ROOM, rnd["number"])
+            try:
+                append_into(room, "打分回执.md", f"- {now()[:16]} {stage} 遍没打上分：{failed[-1].get('reason')}。改好后重写 {HANDIN}。\n")
+            finally:
+                os.close(room)
+            rnd["request"] = None
+            return
+        when = handed_in(folder)
+        if not asked and when is not None and when > rnd.get("handed_in", 0):
+            rnd["request"], rnd["handed_in"] = request_score(folder, rnd["shell"], ab_episodes(listing, rnd["skill"])), when
+        return
+    review = read_review(rnd["number"])
+    if review is None:
+        return
+    better = review["better"]
+    result = "tie" if better == "平" else "win" if rnd["map"][better] == "B" else "loss"
+    rnd["stage"], rnd["better"] = "done", better
+    ab_log("verdict", candidate=rnd["candidate"], number=rnd["number"], better=better,
+           fewer=review.get("fewer"), more=review.get("more"), scores_agree=review.get("scores_agree"))
+    ab_log("revealed", candidate=rnd["candidate"], number=rnd["number"], map=rnd["map"])
+    settle(cand, state, result, rnd["family"], rnd["number"], listing, ws, map=rnd["map"], score=rnd["scores"], better=better)
+    new_side = next(k for k, v in rnd["map"].items() if v == "B")
+    desk = workspace_dir(DESK, rnd["number"])
+    try:
+        write_into(desk, "结果.md", (
+            f"# 结果 · {rnd['number']}\n\n- 新技能是 {new_side} 遍；分数 X {rnd['scores'].get('X')}，Y {rnd['scores'].get('Y')}；"
+            f"考务判 {better}，这一部算{RESULT_WORDS[result]}。\n"
+            f"- 候选 {cand['id']}（{cand['skill']}）：赢过 {len(cand['wins'])} 部、输 {cand['losses']} 次，现在{STATUS_WORDS[cand['status']]}。\n"
+            f"- 照这份写 知识库/考务/技能对照/{cand['skill']}.md 的这一轮（考试期间只写题号）。\n"))
+    finally:
+        os.close(desk)
+
+
+def sunday_results(state, listing, ws, rows):
+    """Settle the Sunday exam for the candidate its sheet carried: passes 1 and 2 use the live skill (A), 3 and 4 the
+    candidate (B); 3>1 and 4>2 is a win, 3<1 and 4<2 a loss, anything else a tie. A pass still unscored three days after
+    the exam ends it without a result."""
+    totals = {}
+    for r in rows:
+        if r.get("status") == "scored" and r.get("source") == "production" and isinstance(r.get("folder"), str):
+            totals[r["folder"]] = r.get("total")
+    for slip in state["slips"]:
+        if not slip.get("candidate") or slip.get("ab_done") or not slip.get("passes"):
+            continue
+        cand = next((c for c in state["ab"]["candidates"] if c["id"] == slip["candidate"]), None)
+        if cand is None:
+            continue
+        got = [totals.get(f"{slip['passes']}-第{n}遍") for n in (1, 2, 3, 4)]
+        if None in got or not all(isinstance(t, (int, float)) for t in got):
+            if today() > datetime.date.fromisoformat(slip["date"]) + datetime.timedelta(days=3):
+                slip["ab_done"] = "缺遍，不算"
+                ab_log("outcome", candidate=cand["id"], skill=cand["skill"], number=slip.get("number") or f"转写-{slip['date']}",
+                       family=slip["shell"], result="none", counted=False, score=got)
+            continue
+        t1, t2, t3, t4 = got
+        result = "win" if t3 > t1 and t4 > t2 else "loss" if t3 < t1 and t4 < t2 else "tie"
+        slip["ab_done"] = now()
+        settle(cand, state, result, slip["shell"], slip.get("number") or f"转写-{slip['date']}", listing, ws, score=got)
+
+
+def status_files(state, listing, ws):
+    """`转写监督/在考候选.md` for the Sunday exam (each 转写 candidate under test, with its full text) and
+    `转写监督/技能对照.md` for the morning report; ids only, never a drama name."""
+    cands = state["ab"]["candidates"]
+    active = [c for c in cands if c["status"] in ACTIVE]
+    exam = [c for c in active if c.get("exam") == "转写"]
+    trying = "\n".join(f"## 候选 {c['id']}（{c['skill']}）\n\n第 3、4 遍不加载 {c['skill']}，照下面这份全文做。和现在的技能比，只把\n\n"
+                       f"{c['old']}\n\n换成\n\n{c['new']}\n\n### 全文\n\n{ab_text(c['id'], 'B')}\n" for c in exam)
+    week = (today() - datetime.timedelta(days=today().weekday())).isoformat()
+    rounds = [r for r in state["ab"]["rounds"] if r["drawn_at"][:10] >= week]
+    episodes = sum(b - a + 1 for a, b in (ab_episodes(listing, r["skill"]) for r in rounds)) * 2
+    settled = {s: "、".join(c["id"] for c in cands if c["status"] == s and c.get("settled", "") >= week) or "没有"
+               for s in ("adopted", "retired")}
+    report = ("# 技能对照\n\nroot 每 10 分钟更新，只写编号。\n\n"
+              f"- 在考：{len(active)} 条" + "".join(f"；{c['id']}（{c['skill']}，赢过 {len(c['wins'])} 部、输 {c['losses']} 次，"
+                                                   f"{STATUS_WORDS[c['status']]}）" for c in active) + "\n"
+              f"- 本周（周一起）：AB {len(rounds)} 轮，转写 {episodes} 集\n"
+              f"- 本周上线：{settled['adopted']}；本周退回：{settled['retired']}\n")
+    fd = open_dir(ws, SUPERVISION)
+    try:
+        for name, text in (("在考候选.md", "# 在考候选\n\n" + (trying or "现在没有在考的候选：周日四遍都用现在的技能。\n")),
+                           ("技能对照.md", report)):
+            if not unchanged(fd, name, text):
+                write_into(fd, name, text)
+    finally:
+        os.close(fd)
+
+
+def cmd_ab(args):
+    listing = load_ab_skills()
+    if not listing["skills"]:
+        print("能考的技能名单是空的，什么都不做")
+        return
+    live = live_skills()
+    ws = workspace_dir()
+    try:
+        publish_skills(ws, listing, live)
+        state = load_state()
+        receive_candidates(ws, state, listing, live)
+        sched = load_json(SCHEDULE, "排期")
+        rows = score_rows()
+        cands = {c["id"]: c for c in state["ab"]["candidates"]}
+        for rnd in state["ab"]["rounds"]:
+            if rnd["stage"] != "done":
+                advance(rnd, cands[rnd["candidate"]], state, sched, listing, ws, rows)
+                save_state(state)
+        sunday_results(state, listing, ws, rows)
+        save_state(state)
+        waiting = [c for c in state["ab"]["candidates"] if c["status"] == "locked"]
+        report = run_check(datetime.date.fromisoformat(sched["drawDay"])) if waiting and ab_pool(state, sched) else None
+        for cand in waiting:
+            if report is None or draw(cand, state, sched, listing, ws, report) is None:
+                print(f"候选 {cand['id']} 没有能抽的剧：学习单上的剧都学过、抽过或被碰过")
+            save_state(state)
+        status_files(state, listing, ws)
+    finally:
+        os.close(ws)
+
+
+def cmd_ab_skills(args):
+    """Add a skill to root's examinable list and publish the Bots' copies."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,63}", args.add):
+        raise Stop("技能名只能是小写字母、数字和 -")
+    if not re.fullmatch(r"\d{1,3}-\d{1,3}", args.episodes):
+        raise Stop("episodes 要写成 1-10 这样")
+    live = live_skills()
+    if args.add not in live:
+        raise Stop(f"云上没有叫 {args.add} 的技能")
+    listing = load_ab_skills()
+    if any(s["name"] == args.add for s in listing["skills"]):
+        raise Stop(f"{args.add} 已经在名单里")
+    listing["skills"].append({"name": args.add, "exam": args.exam, "episodes": args.episodes, "status": args.status,
+                              "path": f"{WORKSPACE_PARENT}/{WORKSPACE_NAME}/{TOOLS}/{MIRROR}/{args.add}.md", "retired": []})
+    ws = workspace_dir()
+    try:
+        save_ab_skills(listing, ws, live)
+    finally:
+        os.close(ws)
+    print(f"能考的技能名单加上 {args.add}（{args.exam}，第 {args.episodes} 集，{args.status}）")
+
+
+def cmd_ab_revert(args):
+    """Put a kept version of a skill back through the Bot API; the version it replaces is kept too."""
+    path = os.path.join(VERSIONS, args.skill, f"{args.sha256}.md")
+    if not re.fullmatch(r"[0-9a-f]{64}", args.sha256) or not os.path.exists(path):
+        raise Stop(f"没有这个版本：{path}")
+    text = open(path, encoding="utf-8").read()
+    previous = keep_version(args.skill, live_skills()[args.skill].get("content") or "")
+    save_skill(args.skill, text)
+    ab_log("reverted", skill=args.skill, version=args.sha256, previous=previous)
+    ws = workspace_dir()
+    try:
+        publish_skills(ws, load_ab_skills(), live_skills())
+    finally:
+        os.close(ws)
+    print(f"{args.skill} 退回到 {args.sha256[:12]}（换下来的 {previous[:12]} 也留着）")
+
+
 def unit_texts(script):
     out = {}
     for job, (when, what) in TIMERS.items():
@@ -986,7 +1730,8 @@ def install_inbox(tool):
 
 def cmd_install(args):
     tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "exam_propose.py")
-    needs = [NODE, EXAM_AUDIT, CONSOLE_DB, SCHEDULE, CHECK, KB_CHECK, "/usr/bin/python3"] + ([EXPORT_DB, tool] if args.propose else [])
+    needs = ([NODE, EXAM_AUDIT, CONSOLE_DB, SCHEDULE, CHECK, KB_CHECK, "/usr/bin/python3"] + ([EXPORT_DB, tool] if args.propose else [])
+             + ([SCORE_TOOL, BOTS, tool] if args.ab else []))
     for need in needs:
         if not os.path.exists(need):
             raise Stop(f"缺 {need}")
@@ -1003,7 +1748,7 @@ def cmd_install(args):
     script = os.path.join(INSTALL_DIR, "exam_ops.py")
     shutil.copyfile(os.path.abspath(__file__), script)
     os.chmod(script, 0o755)
-    if args.propose:
+    if args.propose or args.ab:
         shutil.copyfile(tool, os.path.join(INSTALL_DIR, "exam_propose.py"))
         install_inbox(tool)
     for name, body in unit_texts(script).items():
@@ -1050,8 +1795,16 @@ def main(argv=None):
     sub.add_parser("learn")
     sub.add_parser("hold")
     sub.add_parser("audit").add_argument("--date")
-    for name in ("propose", "seal", "snapshot"):
+    for name in ("propose", "seal", "snapshot", "ab"):
         sub.add_parser(name)
+    s = sub.add_parser("ab-skills")
+    s.add_argument("--add", required=True)
+    s.add_argument("--exam", default="转写", choices=sorted(KINDS))
+    s.add_argument("--episodes", default="1-10")
+    s.add_argument("--status", default="试行")
+    r = sub.add_parser("ab-revert")
+    r.add_argument("skill")
+    r.add_argument("sha256")
     i = sub.add_parser("install")
     i.add_argument("--list")
     for group in GROUPS:
@@ -1060,7 +1813,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         {"slip": cmd_slip, "learn": cmd_learn, "hold": cmd_hold, "audit": cmd_audit, "propose": cmd_propose, "seal": cmd_seal,
-         "snapshot": cmd_snapshot, "install": cmd_install, "remove": cmd_remove}[args.cmd](args)
+         "snapshot": cmd_snapshot, "ab": cmd_ab, "ab-skills": cmd_ab_skills, "ab-revert": cmd_ab_revert,
+         "install": cmd_install, "remove": cmd_remove}[args.cmd](args)
     except Stop as e:
         print(f"STOP: {e}", file=sys.stderr)
         return 1
