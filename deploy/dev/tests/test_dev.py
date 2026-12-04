@@ -107,7 +107,12 @@ class Settings(unittest.TestCase):
                 continue
             with self.subTest(name):
                 self.assertIn('\nSlice=muse-dev.slice\n', text)
-                self.assertRegex(text, r'\nUser=muse-dev-(gateway|console)\n')
+                if name == dev.SPEND:
+                    # Only root reads the system journal; the recorder reads the dev gateway's entries and writes only spend/.
+                    self.assertNotIn('\nUser=', text)
+                    self.assertIn('\nExecStart=/usr/bin/python3 -I /opt/muse/dev/tools/server/dev.py spend-record\n', text)
+                else:
+                    self.assertRegex(text, r'\nUser=muse-dev-(gateway|console)\n')
                 self.assertRegex(text, r'\nMemoryMax=\d+[MG]\n')
                 for line in ('NoNewPrivileges=yes', 'ProtectSystem=strict', 'ProtectHome=yes', 'PrivateTmp=yes', 'CapabilityBoundingSet='):
                     self.assertIn('\n' + line + '\n', text)
@@ -380,6 +385,62 @@ class Members(unittest.TestCase):
             dev.safe_members(self.tar(self.member('p/a.mjs'), comment='d' * 40), 'c' * 40, 'p/')
         with self.assertRaisesRegex(ValueError, 'must hold exactly'):
             dev.safe_members(self.tar(self.member('p/a.mjs')), 'c' * 40, 'p/', exact={'b.mjs'})
+
+
+class ModelKey(unittest.TestCase):
+    PROD = {'version': 2, 'revision': 35, 'metadataRevision': 9,
+            'credentials': {'MUSE_JUBIAN_ALL_API_KEY': 'k' * 40, 'MUSE_ZHIPU_API_KEY': ['z' * 40], 'MUSE_ARK_API_KEY': 'a' * 40},
+            'providers': {'jubian': {'baseURL': 'https://gw.jubianai.net/v1', 'apiKeyEnv': 'MUSE_JUBIAN_ALL_API_KEY', 'models': [{'id': 'm1'}]},
+                          'volcengine-ark': {'baseURL': 'https://gw.jubianai.net/v1', 'apiKeyEnv': 'MUSE_JUBIAN_ALL_API_KEY', 'models': [{'id': 'm2'}]},
+                          'zhipu-official': {'baseURL': 'https://open.bigmodel.cn/api/paas/v4', 'apiKeyEnv': 'MUSE_ZHIPU_API_KEY', 'models': []}}}
+
+    def test_dev_gets_the_jubian_providers_and_only_their_key(self):
+        models, skipped = dev.dev_models_from_production(self.PROD, dev.synthetic_models())
+        self.assertEqual(models['credentials'], {'MUSE_JUBIAN_ALL_API_KEY': 'k' * 40})
+        self.assertEqual(sorted(models['providers']), ['jubian', 'volcengine-ark'])
+        self.assertEqual(skipped, ['zhipu-official'])
+        self.assertEqual((models['revision'], models['metadataRevision']), (1, 1))
+        models['providers']['jubian']['models'].append({'id': 'changed'})
+        self.assertEqual(len(self.PROD['providers']['jubian']['models']), 1)
+
+    def test_jubian_providers_with_two_keys_or_no_key_are_refused(self):
+        two = json.loads(json.dumps(self.PROD))
+        two['providers']['volcengine-ark']['apiKeyEnv'] = 'MUSE_ARK_API_KEY'
+        with self.assertRaisesRegex(ValueError, '2 credential references'):
+            dev.dev_models_from_production(two, {})
+        missing = json.loads(json.dumps(self.PROD))
+        del missing['credentials']['MUSE_JUBIAN_ALL_API_KEY']
+        with self.assertRaisesRegex(ValueError, 'not one key'):
+            dev.dev_models_from_production(missing, {})
+        extra = {**self.PROD, 'deepseek': {}}
+        with self.assertRaisesRegex(ValueError, 'does not copy: deepseek'):
+            dev.dev_models_from_production(extra, {})
+
+
+class Spend(unittest.TestCase):
+    @staticmethod
+    def entry(cursor, message, ts=1764828000000000):
+        return json.dumps({'__CURSOR': cursor, '__REALTIME_TIMESTAMP': str(ts), 'MESSAGE': message})
+
+    def test_records_keep_every_jubian_request_id_and_the_last_cursor(self):
+        record = {'server_request_id': 's1', 'route': 'jubian', 'requested_model': 'deepseek-v4.1-flash', 'answered_model': 'glm-5.3',
+                  'client_status': 200, 'upstream_request_id': 'final000001', 'usage': {'total_tokens': 9},
+                  'model_fallbacks': [{'model': 'deepseek-v4.1-flash', 'upstream_request_id': 'fallback0001'}, {'model': 'x'}],
+                  'supplier_attempts': [{'upstream_request_id': 'final000001'}, {'upstream_request_id': 'bad id!'}]}
+        lines = [self.entry('c1', 'gateway listening'), self.entry('c2', dev.METADATA_MARK + json.dumps(record)),
+                 self.entry('c3', dev.METADATA_MARK + '{broken'), 'not json', self.entry('c4', ['binary', 'message'])]
+        records, cursor = dev.spend_records(lines)
+        self.assertEqual(cursor, 'c4')
+        self.assertEqual(len(records), 1)
+        r = records[0]
+        self.assertEqual(r['serverRequestId'], 's1')
+        self.assertEqual(r['answeredModel'], 'glm-5.3')
+        self.assertEqual(sorted(r['jubianRequestIds']), ['fallback0001', 'final000001'])
+        self.assertEqual(r['usage'], {'total_tokens': 9})
+        self.assertRegex(r['at'], r'^2025-12-0\dT')
+
+    def test_no_entries_keep_no_cursor(self):
+        self.assertEqual(dev.spend_records([]), ([], None))
 
 
 class Script(unittest.TestCase):

@@ -18,7 +18,12 @@ Modes (root, on the server; dev.sh calls them through the control connection):
   rollback                    activate the release that was current before the last activation
   accounts add <username> [--owner | --admin] [--gateway-admin]   a named dev account (console owner or administrator, gateway
                               administrator flag); its first password goes to /etc/muse-dev/passwords/
+  accounts password <username>   set a dev account's password from standard input (one line); the file in passwords/ follows
+  accounts disable | enable <username>   stop a dev account signing in and take it off the dev console's administrators, or undo it
   model-key                   read a test model key from standard input into the dev model directory and restart the gateway
+  model-key --from-production copy production's 剧变 providers and their one key into the dev model directory, restart the gateway
+  spend-record                append the dev gateway's model requests, with the 剧变 request ids they caused, from the journal to
+                              /var/lib/muse-dev/spend/jubian-requests.jsonl (muse-dev-spend.timer runs it every 10 minutes)
   nginx-apply | nginx-undo    the dev site (certificate through certbot's webroot, then HTTPS with the door check)
   door <name> [--generate]    add or replace a door (basic auth) user; the password is read from standard input, or with
                               --generate made here and kept in /etc/muse-dev/passwords/door-<name>
@@ -29,9 +34,11 @@ Modes (root, on the server; dev.sh calls them through the control connection):
   expected-diff <repo> <base> <commit>   any machine with the repository: the git differences a build must reproduce
 
 Prints states, counts and paths only. It never prints a key, token, password, cookie or environment value; it reads production
-environment files never, and the production unit's environment only for variable names."""
+environment files never, and the production unit's environment only for variable names and, in model-key --from-production,
+the MUSE_MODEL_CONFIG path."""
 from __future__ import annotations
 
+import copy
 import fcntl
 import grp
 import hashlib
@@ -50,6 +57,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent                                                   # deploy/dev on a checkout, /opt/muse/dev/tools on the server
@@ -68,7 +76,8 @@ OLD_DEV_UNIT = 'muse-dev-accounts.service'
 # The dev environment.
 GW, CON, EXP, EXPT, REG, SLICE = ('muse-dev-gateway.service', 'muse-dev-console.service', 'muse-dev-console-export.service',
                                   'muse-dev-console-export.timer', 'muse-dev-registration-credit.service', 'muse-dev.slice')
-UNIT_FILES = (SLICE, GW, CON, EXP, EXPT, REG)
+SPEND, SPENDT = 'muse-dev-spend.service', 'muse-dev-spend.timer'
+UNIT_FILES = (SLICE, GW, CON, EXP, EXPT, REG, SPEND, SPENDT)
 GW_USER, CON_USER = 'muse-dev-gateway', 'muse-dev-console'
 GW_PORT, MODEL_PORT, CON_PORT = 29889, 29810, 29860
 COOKIE = '__Host-muse-dev'
@@ -77,6 +86,11 @@ CONSOLE_PREFIX = 'services/muse-console/'
 CONSOLE_DROPPED = re.compile(r'(\.test\.mjs|^muse-feedback-cli\.mjs)$')   # what release.sh stage deletes from a console release
 OPENING_BEFORE = '2026-12-01T00:00:00.000Z'                          # dev accounts are all newer, so none gets the opening grant
 SMOKE_WRITES = 24                                                     # parallel writes in the concurrency check
+JUBIAN_ORIGIN = 'https://gw.jubianai.net'                            # 剧变; production's 剧变 key goes to no other host
+PLACEHOLDER_KEY = 'not-a-real-key-install-one-with-model-key'        # the dev model directory before model-key
+SMOKE_CHAT = ('jubian', 'deepseek-v4.1-flash-1017')                  # smoke's one short chat once dev holds a real key
+METADATA_MARK = '[muse-model-metadata] '                             # model-request-metadata.mjs logModelRequestMetadata
+JUBIAN_REQUEST_ID = re.compile(r'[A-Za-z0-9_-]{8,80}')               # model-request-metadata.mjs UPSTREAM_REQUEST_ID
 
 LOG = None
 
@@ -112,6 +126,8 @@ class Layout:
     def shell_import(self): return self.data / 'shell-import'
     @property
     def reg_data(self): return self.data / 'registration-credit'
+    @property
+    def spend(self): return self.data / 'spend'
     @property
     def etc(self): return self.p('/etc/muse-dev')
     @property
@@ -666,6 +682,7 @@ FOLDERS = (  # (path attribute or relative, owner, group, mode)
     ('gw_data', GW_USER, GW_USER, 0o700),
     ('gw_data/credit', GW_USER, GW_USER, 0o700),
     ('reg_data', GW_USER, GW_USER, 0o700),
+    ('spend', 'root', 'root', 0o750),
     ('shell_import', GW_USER, CON_USER, 0o2750),
     ('con_data', 'root', 'root', 0o755),
     ('con_data/state', CON_USER, CON_USER, 0o700),
@@ -717,7 +734,7 @@ def setup(host: str, door: str, allow=()):
         shutil.copyfile(TOOLS / 'units' / unit, L.systemd / unit)
         os.chmod(L.systemd / unit, 0o644)
     run(['systemctl', 'daemon-reload'])
-    run(['systemctl', 'enable', GW, CON, REG, EXPT])
+    run(['systemctl', 'enable', GW, CON, REG, EXPT, SPENDT])
     say(f'setup done for {host} (door {door}); units installed and enabled, nothing started; next: build and activate')
 
 
@@ -736,7 +753,7 @@ def synthetic_models() -> dict:
     every model call fails at the provider and nothing is spent."""
     both = ['text', 'image']
     ids = ['deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash', 'deepseek-v4-flash', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen']
-    return {'version': 2, 'revision': 0, 'metadataRevision': 0, 'credentials': {'DEV_TEST_KEY': 'not-a-real-key-install-one-with-model-key'},
+    return {'version': 2, 'revision': 0, 'metadataRevision': 0, 'credentials': {'DEV_TEST_KEY': PLACEHOLDER_KEY},
             'providers': {'jubian': {'api': 'openai-completions', 'baseURL': 'https://gw.jubianai.net/v1', 'apiKeyEnv': 'DEV_TEST_KEY',
                                      'models': [{'id': i, 'input': both} for i in ids]},
                           'volcengine-ark': {'api': 'openai-completions', 'baseURL': 'https://gw.jubianai.net/v1', 'apiKeyEnv': 'DEV_TEST_KEY',
@@ -864,6 +881,12 @@ def store_call(release: Path, script: str, env: dict) -> str:
 
 CREATE_JS = ("const {openStore}=await import(process.argv[1]);const s=await openStore(process.argv[2]);"
              "const a=await s.create(process.env.U,process.env.P,{admin:process.env.A==='1'});console.log(JSON.stringify({id:a.id}));")
+FIND_JS = "const a=s.list().find(a=>a.username===process.env.U);if(!a)throw Error('no dev account '+process.env.U);"
+RESET_JS = ("const {openStore}=await import(process.argv[1]);const s=await openStore(process.argv[2]);" + FIND_JS +
+            "await s.resetPassword(a.id,process.env.P);console.log(JSON.stringify({id:a.id}));")
+DISABLE_JS = ("const {openStore}=await import(process.argv[1]);const s=await openStore(process.argv[2]);" + FIND_JS +
+              "if(a.id===process.env.O)throw Error('the dev console owner stays enabled');"
+              "await s.setDisabled(a.id,process.env.D==='1');console.log(JSON.stringify({id:a.id}));")
 
 
 def ensure_probes(release: Path):
@@ -919,7 +942,7 @@ def restart_all(name: str, host: str) -> dict:
     if not wait_for(lambda: request(CON_PORT, 'GET', '/console/healthz', host, timeout=3)[0] == 200, 60):
         raise RuntimeError('the dev console did not answer /console/healthz within 60 s')
     export = run(['systemctl', 'start', EXP], check=False)
-    run(['systemctl', 'start', EXPT, REG])
+    run(['systemctl', 'start', EXPT, REG, SPENDT])
     return {'gatewayPid': int(show('MainPID', GW)), 'consolePid': int(show('MainPID', CON)), 'exportStarted': export.returncode == 0}
 
 
@@ -1051,7 +1074,7 @@ def smoke():
     steps, notes = {}, {}
     real = release.resolve()
     gw_pid, con_pid = show('MainPID', GW), show('MainPID', CON)
-    steps['units-active'] = all(active(u) for u in (GW, CON, REG, EXPT))
+    steps['units-active'] = all(active(u) for u in (GW, CON, REG, EXPT, SPENDT))
     steps['release-identity'] = cwd_of(gw_pid) == str(real / 'platform' / PROD_SUB) and cwd_of(con_pid) == str(real / 'console') \
         and not verify_manifest(release)
     steps['in-dev-slice'] = all(show('Slice', u) == SLICE for u in (GW, CON, REG)) and show('MemoryMax', SLICE) not in ('', 'infinity')
@@ -1086,6 +1109,10 @@ def smoke():
             pages[label] = request(CON_PORT, 'GET', path, host, cookie=cookie)[0]
         notes['consolePages'] = pages
         steps['console-pages'] = all(pages[k] == 200 for k in ('admin', 'quota', 'usage', 'member-usage')) and pages['signed-out'] != 200
+        if PLACEHOLDER_KEY in json.loads((L.gw_data / 'model.json.native').read_text()).get('credentials', {}).values():
+            notes['modelChat'] = 'no model key installed'
+        else:
+            steps['model-chat'], steps['spend-recorded'], notes['modelChat'] = model_chat(host, member)
     steps['console-health'] = request(CON_PORT, 'GET', '/console/healthz', host)[0] == 200
     reg_since = show('ActiveEnterTimestamp', REG)
     wait_for(lambda: len(registration_scans(gw_pid, reg_since)[0]) >= 3, 75)
@@ -1140,51 +1167,257 @@ def status():
                    ensure_ascii=False))
 
 
-def accounts_add(username: str, admin: bool, owner: bool, gateway_admin: bool):
-    """A named dev account: the console's owner (also a gateway administrator) or one of its administrators, and the gateway's
-    administrator flag, as production's roles file and account store give them."""
+def check_username(username: str):
     if not re.fullmatch(r'[A-Za-z0-9_.\-一-鿿]{2,40}', username):
         stop('the username must be 2-40 letters, digits, Chinese characters, _ . or -')
+
+
+def with_gateway_stopped(work):
+    """Run `work(release)` on the account store with the dev gateway and the registration runner stopped, then restart the dev
+    units; a RuntimeError from `work` restarts them too and stops this step. Returns what `work` returned."""
     if not L.current.is_symlink():
         stop('nothing activated')
     host = settings()['host']
     release = L.current.resolve()
+    run(['systemctl', 'stop', REG, GW])
+    try:
+        result = work(release)
+    except RuntimeError as e:
+        restart_all(release.name, host)
+        stop(str(e))
+    restart_all(release.name, host)
+    return result
+
+
+def accounts_add(username: str, admin: bool, owner: bool, gateway_admin: bool):
+    """A named dev account: the console's owner (also a gateway administrator) or one of its administrators, and the gateway's
+    administrator flag, as production's roles file and account store give them."""
+    check_username(username)
     target = L.passwords / username
     if target.exists():
         stop(f'{target} exists; the account was created before')
     password = secrets.token_urlsafe(12)
-    run(['systemctl', 'stop', REG, GW])
-    try:
+
+    def work(release):
         out = json.loads(store_call(release, CREATE_JS, {'U': username, 'P': password, 'A': '1' if owner or gateway_admin else '0'}))
-    except RuntimeError as e:
-        restart_all(release.name, host)
-        stop(str(e))
-    write_text(target, password + '\n', 0o600)
-    if owner or admin:
-        update_roles(owner=out['id'] if owner else None, admin=out['id'] if admin and not owner else None)
-    restart_all(release.name, host)
+        write_text(target, password + '\n', 0o600)
+        if owner or admin:
+            update_roles(owner=out['id'] if owner else None, admin=out['id'] if admin and not owner else None)
+
+    with_gateway_stopped(work)
     role = 'owner' if owner else 'administrator' if admin else 'member'
     say(f'account {username} created ({role}{", gateway administrator" if owner or gateway_admin else ""}); its first password is in {target}')
 
 
-def model_key():
-    """Install a test model key read from standard input (one line, not echoed) as the dev model directory's credential."""
-    key = sys.stdin.readline().strip()
-    if not re.fullmatch(r'[\x21-\x7e]{16,512}', key):
-        stop('expected one line holding the key')
+def accounts_password(username: str):
+    """Set a dev account's password from standard input (one line); /etc/muse-dev/passwords/<username> then holds it."""
+    check_username(username)
+    if username in PROBES:
+        stop('the probe accounts keep their passwords in probe.json')
+    password = sys.stdin.readline().rstrip('\n')
+    if not 1 <= len(password) <= 128:
+        stop('expected one line holding a password of 1-128 characters')
+
+    def work(release):
+        store_call(release, RESET_JS, {'U': username, 'P': password})
+        write_text(L.passwords / username, password + '\n', 0o600)
+
+    with_gateway_stopped(work)
+    say(f'password of {username} set; it is in {L.passwords / username}')
+
+
+def accounts_disable(username: str, disabled: bool):
+    """Disable a dev account, so it no longer signs in, and take it off the dev console's administrators; enabling restores both.
+    /etc/muse-dev/disabled.json keeps whether a disabled account was an administrator."""
+    check_username(username)
+    if username in PROBES:
+        stop('smoke signs in with the probe accounts')
+    record, roles_file = L.etc / 'disabled.json', L.etc / 'roles.json'
+    saved = json.loads(record.read_text()) if record.exists() else {}
+    roles = json.loads(roles_file.read_text())
+
+    def work(release):
+        account = json.loads(store_call(release, DISABLE_JS, {'U': username, 'D': '1' if disabled else '0', 'O': roles['owner']}))['id']
+        admins = set(roles.get('admins', []))
+        if disabled:
+            saved[username] = {'id': account, 'admin': account in admins}
+            admins.discard(account)
+        elif saved.pop(username, {}).get('admin'):
+            admins.add(account)
+        roles['admins'] = sorted(admins)
+        write_text(roles_file, json.dumps(roles) + '\n', 0o640, 'root', CON_USER)
+        write_text(record, json.dumps(saved) + '\n', 0o600)
+
+    with_gateway_stopped(work)
+    say(f'{username} {"disabled and off the dev console administrators" if disabled else "enabled"}')
+
+
+def write_models(models: dict, source: str, credential: str):
+    """Replace the dev model directory, record where its key came from (never the key), and restart the dev units."""
     path = L.gw_data / 'model.json.native'
-    models = json.loads(path.read_text())
-    models['credentials'] = {'DEV_TEST_KEY': key}
-    models['revision'] = int(models.get('revision', 0)) + 1
     tmp = path.with_name(path.name + '.dev-tmp')
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, 'w') as f:
         f.write(json.dumps(models))
     shutil.chown(tmp, GW_USER, GW_USER)
     os.replace(tmp, path)
-    host = settings()['host']
-    restart_all(L.current.resolve().name, host)
+    write_text(L.ops / 'model-key.json', json.dumps({'at': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'from': source, 'credential': credential,
+                                                     'routes': sorted(models['providers'])}, ensure_ascii=False) + '\n', 0o600)
+    restart_all(L.current.resolve().name, settings()['host'])
+
+
+def model_key():
+    """Install a test model key read from standard input (one line, not echoed) behind the synthetic dev providers."""
+    key = sys.stdin.readline().strip()
+    if not re.fullmatch(r'[\x21-\x7e]{16,512}', key):
+        stop('expected one line holding the key')
+    current = json.loads((L.gw_data / 'model.json.native').read_text())
+    models = synthetic_models()
+    models.update(credentials={'DEV_TEST_KEY': key}, revision=int(current.get('revision', 0)) + 1,
+                  metadataRevision=int(current.get('metadataRevision', 0)) + 1)
+    write_models(models, 'standard input', 'DEV_TEST_KEY')
     say('test model key installed; the dev gateway restarted')
+
+
+def origin_of(url) -> str:
+    u = urlsplit(str(url or ''))
+    return f'{u.scheme}://{u.netloc}'
+
+
+def dev_models_from_production(prod: dict, dev: dict) -> tuple[dict, list]:
+    """Dev's model directory from production's: every provider that calls 剧变 (JUBIAN_ORIGIN) and the one credential they share,
+    nothing else of production's credentials; dev's own revision counters move on by one. Returns the directory and the production
+    routes left out (another host). Raises ValueError when production's 剧变 providers share no single valid key."""
+    unknown = sorted(set(prod) - {'version', 'revision', 'metadataRevision', 'credentials', 'providers'})
+    if unknown:
+        raise ValueError("production's model directory has fields this tool does not copy: " + ', '.join(unknown))
+    jubian = {route: p for route, p in prod['providers'].items() if origin_of(p.get('baseURL')) == JUBIAN_ORIGIN}
+    refs = {p.get('apiKeyEnv') for p in jubian.values()}
+    if len(refs) != 1:
+        raise ValueError(f"production's 剧变 providers use {len(refs)} credential references, not one")
+    (ref,) = refs
+    key = prod['credentials'].get(ref)
+    if not isinstance(key, str) or not re.fullmatch(r'[\x21-\x7e]{16,4096}', key):
+        raise ValueError(f'production credential {ref} is not one key')
+    models = {'version': prod['version'], 'revision': int(dev.get('revision', 0)) + 1, 'metadataRevision': int(dev.get('metadataRevision', 0)) + 1,
+              'credentials': {ref: key}, 'providers': copy.deepcopy(jubian)}
+    return models, sorted(set(prod['providers']) - set(jubian))
+
+
+def production_model_file() -> Path:
+    """The live production gateway's model directory: its process's MUSE_MODEL_CONFIG with `.native`, as gateway.mjs opens it."""
+    pid = show('MainPID', PROD_UNIT)
+    if pid in ('', '0'):
+        stop(f'{PROD_UNIT} is not running')
+    env = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
+    value = next((e.split(b'=', 1)[1].decode() for e in env if e.startswith(b'MUSE_MODEL_CONFIG=')), '')
+    if not value.startswith('/'):
+        stop(f'{PROD_UNIT} runs without an absolute MUSE_MODEL_CONFIG')
+    return Path(value + '.native')
+
+
+def model_key_from_production():
+    """Owner 12-04: dev calls 剧变 with production's 剧变 key. The key is copied here, root to the dev gateway's 0600 file only."""
+    source = production_model_file()
+    try:
+        models, skipped = dev_models_from_production(json.loads(source.read_text()), json.loads((L.gw_data / 'model.json.native').read_text()))
+    except ValueError as e:
+        stop(str(e))
+    (credential,) = models['credentials']
+    write_models(models, str(source), credential)
+    say(f"production's 剧变 key ({credential}) copied into the dev model directory with {len(models['providers'])} 剧变 routes"
+        + (f'; left out (not 剧变): {", ".join(skipped)}' if skipped else '') + '; the dev gateway restarted')
+
+
+# ---------------------------------------------------------------- dev spending at 剧变
+
+def spend_records(lines) -> tuple[list, str | None]:
+    """Dev's model requests in `journalctl -o json` lines of the dev gateway, one record each with every 剧变 request id it
+    caused (the final attempt's, each supplier attempt's and each passed-over model's), and the last journal cursor seen."""
+    records, cursor = [], None
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        cursor = entry.get('__CURSOR', cursor)
+        message = entry.get('MESSAGE')
+        if not isinstance(message, str) or not message.startswith(METADATA_MARK):
+            continue
+        try:
+            r = json.loads(message[len(METADATA_MARK):])
+        except ValueError:
+            continue
+        if not isinstance(r, dict):
+            continue
+        parts = [r] + [a for key in ('supplier_attempts', 'model_fallbacks') for a in (r.get(key) or []) if isinstance(a, dict)]
+        ids = [p.get('upstream_request_id') for p in parts]
+        ids = list(dict.fromkeys(i for i in ids if isinstance(i, str) and JUBIAN_REQUEST_ID.fullmatch(i)))
+        try:
+            at = time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(int(entry['__REALTIME_TIMESTAMP']) / 1e6))
+        except (KeyError, TypeError, ValueError):
+            at = None
+        records.append({'at': at, 'serverRequestId': r.get('server_request_id'), 'route': r.get('route'),
+                        'requestedModel': r.get('requested_model'), 'answeredModel': r.get('answered_model') or r.get('response_model'),
+                        'clientStatus': r.get('client_status'), 'jubianRequestIds': ids, 'usage': r.get('usage')})
+    return records, cursor
+
+
+def spend_record() -> int:
+    """Append the dev gateway's model requests logged since the last run to spend/jubian-requests.jsonl and move the saved
+    journal cursor on. This host's journal keeps about two days, so muse-dev-spend.timer runs every 10 minutes. A record can
+    repeat after a crash between the append and the cursor write; serverRequestId tells repeats apart. Returns how many were appended."""
+    L.spend.mkdir(mode=0o750, exist_ok=True)
+    with open(L.spend / '.lock', 'w') as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        cursor_file = L.spend / 'journal-cursor'
+        cursor = cursor_file.read_text().strip() if cursor_file.exists() else ''
+        r = run(['journalctl', '-u', GW, '-o', 'json', '--no-pager', '-q', *(['--after-cursor', cursor] if cursor else [])], check=False)
+        if r.returncode and r.stderr.strip():
+            stop('journalctl: ' + clean(r.stderr.strip().splitlines()[-1]))
+        records, last = spend_records(r.stdout.splitlines())
+        if records:
+            fd = os.open(L.spend / 'jubian-requests.jsonl', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o640)
+            with os.fdopen(fd, 'a') as f:
+                f.write(''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in records))
+        if last:
+            write_text(cursor_file, last + '\n', 0o600)
+    return len(records)
+
+
+def spend_find(server_request_id: str) -> dict | None:
+    path = L.spend / 'jubian-requests.jsonl'
+    if not server_request_id or not path.exists():
+        return None
+    for line in reversed(path.read_text().splitlines()):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get('serverRequestId') == server_request_id:
+            return rec
+    return None
+
+
+def model_chat(host: str, member: str) -> tuple[bool, bool, dict]:
+    """One short chat as the probe member through the desktop model route, then its record in the spending file. Returns whether
+    the chat answered, whether its 剧变 request id was recorded, and notes."""
+    route, model = SMOKE_CHAT
+    st, h, raw = request(GW_PORT, 'POST', f'/api/desktop-models/{route}/chat/completions', host, cookie=member, timeout=120,
+                         body={'model': model, 'messages': [{'role': 'user', 'content': '只回复一个字：好'}], 'max_tokens': 16, 'stream': False})
+    try:
+        answer = json.loads(raw)
+    except ValueError:
+        answer = None
+    answered = st == 200 and isinstance(answer, dict) and bool(answer.get('choices'))
+    server_id = h.get('x-muse-server-request-id', '')
+    found = None
+    if wait_for(lambda: spend_record() >= 0 and (spend_find(server_id) or {}).get('jubianRequestIds'), 30):
+        found = spend_find(server_id)
+    return answered, bool(found), {'status': st, 'model': model, 'answeredBy': h.get('x-muse-model-answered'),
+                                   'jubianRequestIds': (found or {}).get('jubianRequestIds', [])}
 
 
 # ---------------------------------------------------------------- nginx and the door
@@ -1446,6 +1679,9 @@ def main(argv):
     if mode == 'promote-check' and len(args) == 1:
         promote_check(args[0])
         return
+    if mode == 'spend-record' and not args:
+        say(f'{spend_record()} dev model requests appended to {L.spend / "jubian-requests.jsonl"}')
+        return
     held = lock()
     LOG = L.ops / f'{time.strftime("%Y%m%d")}-dev.log'
     say(f'== dev.py {mode} {" ".join(args)}')
@@ -1468,8 +1704,14 @@ def main(argv):
     elif mode == 'accounts' and len(args) >= 2 and args[0] == 'add' and set(args[2:]) <= {'--admin', '--owner', '--gateway-admin'} \
             and not {'--admin', '--owner'} <= set(args):
         accounts_add(args[1], '--admin' in args, '--owner' in args, '--gateway-admin' in args)
+    elif mode == 'accounts' and len(args) == 2 and args[0] == 'password':
+        accounts_password(args[1])
+    elif mode == 'accounts' and len(args) == 2 and args[0] in ('disable', 'enable'):
+        accounts_disable(args[1], args[0] == 'disable')
     elif mode == 'model-key' and not args:
         model_key()
+    elif mode == 'model-key' and args == ['--from-production']:
+        model_key_from_production()
     elif mode == 'nginx-apply' and not args:
         nginx_apply()
     elif mode == 'nginx-undo' and not args:

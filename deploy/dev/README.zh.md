@@ -12,16 +12,17 @@
 | `muse-dev-console.service` | 管理台和下载页，在 `127.0.0.1:29860` | `muse-console.service` |
 | `muse-dev-console-export.timer` | 管理台每分钟一次的导出 | `muse-console-export.timer` |
 | `muse-dev-registration-credit.service` | 正式注册送额度程序的代码，每 15 秒扫一遍开发网关 | `muse-registration-credit-week-20261203.service` |
+| `muse-dev-spend.timer` | 每 10 分钟把开发网关的模型请求和它们在剧变的请求编号从日志抄到 `/var/lib/muse-dev/spend` | 无 |
 
 开发版不跑云上 Muse、剧本库同步、剧壳导入和飞书账号对应：它们要用正式凭据碰正式数据或外部服务。[config/peripherals.json](config/peripherals.json) 列着每个加载网关或管理台代码的单元，以及开发版为什么跟或不跟；冒烟发现新的这类单元没登记就会失败。
 
-开发版和正式环境分开：用户是自己的（`muse-dev-gateway`、`muse-dev-console`），数据在 `/var/lib/muse-dev`，配置在 `/etc/muse-dev`，版本在 `/opt/muse/dev/releases`，`/opt/muse/dev/current` 指向在用的那个。正式环境的数据、配置、密钥，开发版的进程一个也看不见。`muse-dev.slice` 把整个开发版限制在 4 个 CPU、4 GB 内存以内。登录 cookie 叫 `__Host-muse-dev`，开发版的登录顶替不了正式的。开发版没有飞书登录，不让自己注册，调模型只用测试 key。
+开发版和正式环境分开：用户是自己的（`muse-dev-gateway`、`muse-dev-console`），数据在 `/var/lib/muse-dev`，配置在 `/etc/muse-dev`，版本在 `/opt/muse/dev/releases`，`/opt/muse/dev/current` 指向在用的那个。正式环境的数据、配置、密钥，开发版的进程一个也看不见，只有下面「模型花费」里说的那份正式剧变 key 的副本例外。`muse-dev.slice` 把整个开发版限制在 4 个 CPU、4 GB 内存以内。登录 cookie 叫 `__Host-muse-dev`，开发版的登录顶替不了正式的。开发版没有飞书登录，不让自己注册。
 
 ## 怎么进
 
 开发站是 `https://<开发域名>`。门口有一道检查：门口密码（basic auth，默认）或者只放行列出的地址。门口密码只在 nginx 那里核对，不会传到网关。用 bearer token 登录的桌面端过不了门口密码。
 
-进门以后用开发版账号登录。`./dev.sh accounts add <名字> --owner` 或 `--admin` 建一个管理台主人或管理员账号，加 `--gateway-admin` 再给网关管理员标记；第一次的密码在服务器 `/etc/muse-dev/passwords/<名字>`，只有 root 能读。第一次的密码请在你自己的终端里看：`ssh -S ~/.ssh/muse-server-control root@118.196.56.250 cat /etc/muse-dev/passwords/<名字>`；`dev.sh` 不会打印密码。另有两个冒烟专用账号（`devprobeadmin`、`devprobemember`）。
+进门以后用开发版账号登录。`./dev.sh accounts add <名字> --owner` 或 `--admin` 建一个管理台主人或管理员账号，加 `--gateway-admin` 再给网关管理员标记；第一次的密码在服务器 `/etc/muse-dev/passwords/<名字>`，只有 root 能读。第一次的密码请在你自己的终端里看：`ssh -S ~/.ssh/muse-server-control root@118.196.56.250 cat /etc/muse-dev/passwords/<名字>`；`dev.sh` 不会打印密码。`./dev.sh accounts password <名字>` 改密码（输入时不显示，或者从标准输入读一行），新密码也写进那个文件；`./dev.sh accounts disable <名字>` 让账号不能登录，并把它从管理台管理员里拿掉，`accounts enable` 两样都恢复。另有两个冒烟专用账号（`devprobeadmin`、`devprobemember`）。
 
 ## 第一次搭起来
 
@@ -33,7 +34,7 @@
 4. `./dev.sh deploy` 构建 main，启动开发版，跑冒烟。
 5. `./dev.sh nginx-apply` 申请证书并打开站点；`./dev.sh door <名字> --generate` 加一个门口用户，密码由服务器生成，放在服务器 `/etc/muse-dev/passwords/door-<名字>`（不带 `--generate` 就自己输入，输入时不显示）。
 6. 照正式环境的主人和每位管理员，用同样的账号名 `./dev.sh accounts add <名字> --owner`（或 `--admin`，正式环境有网关管理员标记的再加 `--gateway-admin`）。
-7. `./dev.sh model-key` 装一个有花费上限的测试模型 key，输入时不显示。
+7. `./dev.sh model-key --from-production` 复制正式的剧变 key（见「模型花费」）；`./dev.sh model-key` 则装一个测试 key，输入时不显示。
 
 ## 跟着 main 走
 
@@ -45,7 +46,15 @@
 
 版本目录是 `/opt/muse/dev/releases/<日期>-<时间>-<提交前 10 位>`，里面有 `platform/`、`console/`、`peripherals/`、`build.json`、`SHA256SUMS` 和 `LINKS`。只留最新的 6 个。`./dev.sh rollback` 回到上一次切换前的版本。
 
-冒烟检查这些：每个开发版单元都在开发版的限额里用当前版本、只读开发版配置；能用开发版 cookie 登录；账本能发额度，24 个同时写入不出错；管理台页面有应答；注册送额度程序在扫当前的网关；导出跑过；没有崩溃也没有重启。结果写在 `/opt/muse/dev/operations/smoke-<版本>.json`。
+冒烟检查这些：每个开发版单元都在开发版的限额里用当前版本、只读开发版配置；能用开发版 cookie 登录；账本能发额度，24 个同时写入不出错；管理台页面有应答；注册送额度程序在扫当前的网关；导出跑过；没有崩溃也没有重启。装了真 key 时，用探针成员聊一句能得到回答，它在剧变的请求编号也记进了花费文件。结果写在 `/opt/muse/dev/operations/smoke-<版本>.json`。
+
+## 模型花费
+
+主人 12-04 定了开发版用正式的剧变 key 调模型。`./dev.sh model-key --from-production` 在服务器上把正式环境在用的模型目录里地址是 `https://gw.jubianai.net` 的所有供应商，连同它们共用的那一个凭据，复制进开发版的模型目录（`/var/lib/muse-dev/gateway/model.json.native`，只有开发网关能读）。正式的其他凭据不复制，key 也不离开服务器。`/opt/muse/dev/operations/model-key.json` 记着 key 从哪来，不记 key 本身。
+
+开发版里聊天花的是剧变的真钱，但只扣开发版自己账本上的额度：开发版账号的余额是自己的，在开发版管理台里发，正式账本看不到开发版的任何扣费。
+
+剧变的调用记录（`GET /api/log/token`）列出用这把 key 的每次调用，带 `request_id` 和 `quota`（每元 500000），分不出开发版和正式。开发网关每个模型请求都会在日志里记下它在剧变的请求编号；`muse-dev-spend.timer` 每 10 分钟把这些记录从日志（这台机器只留大约两天）抄到 `/var/lib/muse-dev/spend/jubian-requests.jsonl`（只有 root 能读）。每行有 `at`、`serverRequestId`、请求的和实际回答的模型、`usage` 和 `jubianRequestIds`。对一段时间的账，就拿剧变这段时间的调用记录：`request_id` 在 `jubianRequestIds` 里的是开发版的，其余是正式的。`./dev.sh spend-record` 马上抄一次。
 
 ## 晋升到正式环境
 
@@ -71,4 +80,4 @@
 
 ## 测试
 
-`python3 -m unittest discover -s deploy/dev/tests` 和 `node --test deploy/dev/tests/*.test.mjs` 不连服务器，检查渲染、单元文件、周边单元、用真 git 归档的构建、校验清单、每天的定时和注册送额度程序。
+`python3 -m unittest discover -s deploy/dev/tests` 和 `node --test deploy/dev/tests/*.test.mjs` 不连服务器，检查渲染、单元文件、周边单元、用真 git 归档的构建、校验清单、每天的定时、复制模型 key、花费记录和注册送额度程序。

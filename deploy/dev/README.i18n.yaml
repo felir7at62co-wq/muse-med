@@ -6,17 +6,20 @@
   en: 7dd6cb9a09bca053
   zh: 2dcf69e961917f9a
 /development-environment/what-runs:
-  en: 0c33d205465db592
-  zh: 687197be1b0212d0
+  en: 9500b231f13908a1
+  zh: a171a0cbd170063e
 /development-environment/access:
-  en: caf58af7281c6aa6
-  zh: 71a5b621cb071948
+  en: 708c7384e1524879
+  zh: 23e505d7aaba1ecd
 /development-environment/set-up-once:
-  en: 6b8f98abe62550c0
-  zh: 560ff33a871045a2
+  en: dded032da187791c
+  zh: 9088e8168000c27b
 /development-environment/follow-main:
-  en: 18c21c02d7491534
-  zh: 21a41a538b9981dd
+  en: 8ed9351654467774
+  zh: 1f618da0d28747ed
+/development-environment/model-spending:
+  en: 41feb8a35376af63
+  zh: 40bfcf722f540f65
 /development-environment/promote-to-production:
   en: a3530e9cfe7523d4
   zh: 6528fb1b1a697585
@@ -24,5 +27,5 @@
   en: ded0c0e633c0f243
   zh: cff35ea33028ad00
 /development-environment/tests:
-  en: 3605596d763b19b3
-  zh: 99d830c046a345c5
+  en: b2a051bef58340ce
+  zh: 93a5081fab765435

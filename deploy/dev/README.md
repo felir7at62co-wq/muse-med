@@ -12,16 +12,17 @@ A second copy of the gateway, the console and the processes beside them, on the 
 | `muse-dev-console.service` | The console and download page on `127.0.0.1:29860` | `muse-console.service` |
 | `muse-dev-console-export.timer` | The console's export every minute | `muse-console-export.timer` |
 | `muse-dev-registration-credit.service` | The production registration-credit worker's code, scanning the dev gateway every 15 seconds | `muse-registration-credit-week-20261203.service` |
+| `muse-dev-spend.timer` | Every 10 minutes, copies the dev gateway's model requests and the 剧变 request ids they caused from the journal to `/var/lib/muse-dev/spend` | none |
 
 Dev does not run cloud Muse, the script library copy, the 剧壳 import or the Feishu account links: they reach production data or outside services with production credentials. [config/peripherals.json](config/peripherals.json) lists every unit that loads gateway or console code and why dev copies it or not; smoke fails when a new such unit is missing there.
 
-Dev stays apart from production: its own users (`muse-dev-gateway`, `muse-dev-console`), data in `/var/lib/muse-dev`, settings in `/etc/muse-dev`, and releases in `/opt/muse/dev/releases` with `/opt/muse/dev/current` pointing at the live one. Production's data, settings and keys are invisible to every dev process. `muse-dev.slice` caps all of dev at 4 CPUs and 4 GB of memory. The sign-in cookie is `__Host-muse-dev`, so a dev sign-in never stands in for a production one. Dev has no Feishu sign-in, refuses self-registration, and calls models only with a test key.
+Dev stays apart from production: its own users (`muse-dev-gateway`, `muse-dev-console`), data in `/var/lib/muse-dev`, settings in `/etc/muse-dev`, and releases in `/opt/muse/dev/releases` with `/opt/muse/dev/current` pointing at the live one. Production's data, settings and keys are invisible to every dev process, except the copy of production's 剧变 model key described under Model spending below. `muse-dev.slice` caps all of dev at 4 CPUs and 4 GB of memory. The sign-in cookie is `__Host-muse-dev`, so a dev sign-in never stands in for a production one. Dev has no Feishu sign-in and refuses self-registration.
 
 ## Access
 
 The dev site is `https://<dev host>`. A door check stands in front of it: a door password (basic auth, the default) or an address allowlist. The door password stays at nginx and never reaches the gateway. Desktop apps that sign in with a bearer token cannot pass the password door.
 
-Behind the door, people sign in with dev accounts. `./dev.sh accounts add <name> --owner` or `--admin` creates one as the console's owner or an administrator, and `--gateway-admin` adds the gateway's administrator flag; its first password is in `/etc/muse-dev/passwords/<name>` on the server, readable only by root. Read a first password in your own terminal with `ssh -S ~/.ssh/muse-server-control root@118.196.56.250 cat /etc/muse-dev/passwords/<name>`; `dev.sh` never prints one. Two probe accounts (`devprobeadmin`, `devprobemember`) exist for smoke.
+Behind the door, people sign in with dev accounts. `./dev.sh accounts add <name> --owner` or `--admin` creates one as the console's owner or an administrator, and `--gateway-admin` adds the gateway's administrator flag; its first password is in `/etc/muse-dev/passwords/<name>` on the server, readable only by root. Read a first password in your own terminal with `ssh -S ~/.ssh/muse-server-control root@118.196.56.250 cat /etc/muse-dev/passwords/<name>`; `dev.sh` never prints one. `./dev.sh accounts password <name>` sets a password (typed without echo, or one line on standard input) and keeps it in that file; `./dev.sh accounts disable <name>` stops an account signing in and takes it off the console's administrators, and `accounts enable` undoes both. Two probe accounts (`devprobeadmin`, `devprobemember`) exist for smoke.
 
 ## Set up once
 
@@ -33,7 +34,7 @@ Every step changes the server; run it only after the owner agrees.
 4. `./dev.sh deploy` builds main, starts dev and runs smoke.
 5. `./dev.sh nginx-apply` gets the certificate and opens the site; `./dev.sh door <name> --generate` adds a door user whose password stays in `/etc/muse-dev/passwords/door-<name>` on the server (without `--generate`, you type one without echo).
 6. `./dev.sh accounts add <name> --owner` (or `--admin`, plus `--gateway-admin` where production has that flag) for production's owner and each administrator, under the same usernames.
-7. `./dev.sh model-key` installs a test model key with a spending cap, typed without echo.
+7. `./dev.sh model-key --from-production` copies production's 剧变 key (see Model spending); `./dev.sh model-key` instead installs a test key typed without echo.
 
 ## Follow main
 
@@ -45,7 +46,15 @@ A dev release is production's live gateway release plus the git differences from
 
 A release folder is `/opt/muse/dev/releases/<date>-<time>-<first 10 characters of the commit>` with `platform/`, `console/`, `peripherals/`, `build.json`, `SHA256SUMS` and `LINKS`. The six newest stay. `./dev.sh rollback` goes back to the release before the last activation.
 
-Smoke checks that every dev unit runs the current release inside the dev slice with dev settings only, sign-in works with the dev cookie, the ledger takes a grant and 24 concurrent writes without errors, the console pages answer, the registration worker scans the current gateway, the export ran, and nothing crashed or restarted. It writes `/opt/muse/dev/operations/smoke-<release>.json`.
+Smoke checks that every dev unit runs the current release inside the dev slice with dev settings only, sign-in works with the dev cookie, the ledger takes a grant and 24 concurrent writes without errors, the console pages answer, the registration worker scans the current gateway, the export ran, and nothing crashed or restarted. With a real model key, one chat as the probe member answers and its 剧变 request id reaches the spending file. It writes `/opt/muse/dev/operations/smoke-<release>.json`.
+
+## Model spending
+
+The owner chose on 12-04 that dev calls models with production's 剧变 key. `./dev.sh model-key --from-production` copies, on the server, every provider of production's live model directory whose address is `https://gw.jubianai.net` and the one credential they share into dev's model directory (`/var/lib/muse-dev/gateway/model.json.native`, readable only by the dev gateway). Production's other credentials stay behind, and the key never leaves the server. `/opt/muse/dev/operations/model-key.json` records where the key came from, never the key.
+
+Dev's chats spend real 剧变 money and charge only dev's own ledger: dev accounts have their own balances, granted in the dev console, and production's ledger never sees a dev charge.
+
+剧变's call log (`GET /api/log/token`) lists every call made with the key, with its `request_id` and `quota` (500000 per 元), and cannot tell dev from production. The dev gateway logs each model request with the 剧变 request ids it caused, and `muse-dev-spend.timer` copies those records every 10 minutes from the journal, which keeps about two days on this host, to `/var/lib/muse-dev/spend/jubian-requests.jsonl` (root only). Each line holds `at`, `serverRequestId`, the requested and answering models, `usage` and `jubianRequestIds`. To reconcile a period, take 剧变's call log for it: entries whose `request_id` is in `jubianRequestIds` are dev's, the rest production's. `./dev.sh spend-record` records at once.
 
 ## Promote to production
 
@@ -71,4 +80,4 @@ Promotion needs the owner's consent for that release. It copies the dev release 
 
 ## Tests
 
-`python3 -m unittest discover -s deploy/dev/tests` and `node --test deploy/dev/tests/*.test.mjs` check rendering, unit files, peripherals, builds from real git archives, manifests, the daily schedule and the registration runner without a server.
+`python3 -m unittest discover -s deploy/dev/tests` and `node --test deploy/dev/tests/*.test.mjs` check rendering, unit files, peripherals, builds from real git archives, manifests, the daily schedule, the model key copy, the spending records and the registration runner without a server.

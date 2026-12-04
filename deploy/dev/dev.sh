@@ -11,9 +11,13 @@
 #                                         the committed deploy/dev in ~/.muse-dev/follow (or remove that schedule and copy)
 #   dev.sh build [commit] | activate [release] | smoke | status | rollback
 #   dev.sh accounts add <username> [--owner | --admin] [--gateway-admin]   a named dev account; its first password stays on the server
+#   dev.sh accounts password <username>   set a dev account's password (typed without echo, or one line on standard input)
+#   dev.sh accounts disable | enable <username>   stop a dev account signing in and take it off the console administrators, or undo
 #   dev.sh door <name> [--generate]       add a door user; type the password (read from standard input, never echoed), or let the
 #                                         server make one and keep it in /etc/muse-dev/passwords/door-<name>
-#   dev.sh model-key                      install a test model key read from standard input
+#   dev.sh model-key [--from-production]  install a test model key read from standard input, or copy production's 剧变 key on
+#                                         the server (owner's choice, 12-04)
+#   dev.sh spend-record                   record the dev gateway's 剧变 request ids now (muse-dev-spend.timer does it every 10 min)
 #   dev.sh nginx-apply | nginx-undo       the dev site and its certificate
 #   dev.sh promote-check <release> | promote-copy <release> | promote-activate <release> | promote-undo
 #
@@ -26,7 +30,8 @@
 #
 # Git runs here and only reads commits or adds a temporary worktree, so no checkout, branch or main moves; the server only
 # receives archives, their checksums and the expected file differences. No key, token, password
-# or cookie passes through this script except what `door` and `model-key` forward from standard input to the server.
+# or cookie passes through this script except what `door`, `accounts password` and `model-key` forward from standard input to
+# the server.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="${MUSE_DEV_REPO:-$(cd "$HERE/../.." && pwd)}"
@@ -193,7 +198,7 @@ check(){
 
 case "${1:-}" in
   check) check;;
-  retire-old|retire-old-undo|rollback|nginx-apply|nginx-undo|promote-undo|smoke) sync_tools; server "$1";;
+  retire-old|retire-old-undo|rollback|nginx-apply|nginx-undo|promote-undo|smoke|spend-record) sync_tools; server "$1";;
   setup)
     [ -n "${2:-}" ] || die "usage: dev.sh setup <host> [basic | ip <address>[,...]]"
     sync_tools
@@ -212,14 +217,22 @@ case "${1:-}" in
   activate) sync_tools; if [ -n "${2:-}" ]; then server activate "$2"; else server activate; fi;;
   status) server_ro status;;
   accounts)
-    [ "${2:-}" = add ] && [ -n "${3:-}" ] || die "usage: dev.sh accounts add <username> [--owner | --admin] [--gateway-admin]"
-    sync_tools; server accounts add "$3" "${@:4}";;
+    case "${2:-}:${3:-}" in
+      add:?*) sync_tools; server accounts add "$3" "${@:4}";;
+      password:?*)
+        sync_tools
+        [ -t 0 ] && { stty -echo; trap 'stty echo' EXIT; printf 'password for %s: ' "$3" >&2; }
+        server accounts password "$3";;
+      disable:?*|enable:?*) sync_tools; server accounts "$2" "$3" </dev/null;;
+      *) die "usage: dev.sh accounts add <username> [--owner | --admin] [--gateway-admin] | password <username> | disable <username> | enable <username>";;
+    esac;;
   door|model-key)
     sync_tools
     if [ "$1" = door ] && [ "${3:-}" = --generate ]; then server door "${2:?name}" --generate </dev/null; exit; fi
+    if [ "$1" = model-key ] && [ "${2:-}" = --from-production ]; then server model-key --from-production </dev/null; exit; fi
     [ -t 0 ] && { stty -echo; trap 'stty echo' EXIT; printf '%s: ' "$( [ "$1" = door ] && echo 'door password' || echo 'test model key')" >&2; }
     if [ "$1" = door ]; then server door "${2:?name}"; else server model-key; fi;;
   promote-check) server_ro promote-check "${2:?release}";;
   promote-copy|promote-activate) sync_tools; server "$1" "${2:?release}";;
-  *) sed -n '2,18p' "$0" >&2; exit 2;;
+  *) sed -n '2,22p' "$0" >&2; exit 2;;
 esac
