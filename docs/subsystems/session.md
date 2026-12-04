@@ -1321,9 +1321,10 @@ async tasks(main: Agent): Promise<RoutingTaskList>
  * @param outcome - Explicit business result, not inferred from idle.
  * @param summary - Worker account supported by its native tool log, at most
  * `summaryChars` characters; for `needs-input`, the question for the user.
+ * @param callId - Host-recorded tool invocation for a report from a generation watcher.
  * @returns task in finishing state; completion is published after quiescence.
  */
-report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport['outcome'], summary: string): Promise<CoordinationTask>
+report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport['outcome'], summary: string, callId?: ToolCallId): Promise<CoordinationTask>
 
 /**
  * Recognize the exact current worker assignment for an explicitly unattended production request.
@@ -1333,7 +1334,7 @@ report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: Wor
 isUnattendedProduction(agent: Agent): boolean
 ```
 
-Types: [Agent](core.md) · [ImageAttachmentRef](attachment.md) · [SessionId](core.md)
+Types: [Agent](core.md) · [ImageAttachmentRef](attachment.md) · [SessionId](core.md) · [ToolCallId](core.md)
 
 Source: [`packages/session/session-coordinator/src/index.ts`](../../packages/session/session-coordinator/src/index.ts)
 
