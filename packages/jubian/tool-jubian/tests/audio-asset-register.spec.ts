@@ -787,3 +787,69 @@ it.each([true, false])('does not reuse a retired ready asset even when the submi
     reuse_current: false, submission_attempted: false, replayed: true })
   expect(f.requests.filter(row => row.startsWith('POST'))).toEqual([])
 })
+
+it('registers once through a legacy lease and reuses the exact verified voice', async () => {
+  const f = await sharedFixture()
+  const member = f.clients[0]!
+  const acquire = member.coordinator.request.bind(member.coordinator)
+  const calls: string[] = []
+  member.coordinator.request = async (request) => {
+    calls.push(request.action)
+    if (request.registration_sha256) throw new VoiceCoordinationUnavailableError('legacy-registration')
+    return acquire(request)
+  }
+  expect(await registration(f, 0)).toMatchObject({ canonical_voice_asset_id: 101, exclusive_registration: true, verified_readback: true })
+  expect(f.posts[0]).toEqual({ ...body, assetName: args.asset_name + ' ' + slotTag() })
+  expect(calls).toEqual(['acquire', 'acquire', 'start', 'complete'])
+  expect(await registration(f, 0)).toMatchObject({ canonical_voice_asset_id: 101, replayed: true })
+  expect(await registration(f, 1)).toMatchObject({ canonical_voice_asset_id: 101, status: 'reuse_current' })
+  expect(f.posts).toHaveLength(1)
+})
+it('reconciles an existing short name on legacy rejection without creating or starting another registration', async () => {
+  const f = await sharedFixture([asset])
+  const coordinator = f.clients[0]!.coordinator
+  const calls: string[] = []
+  coordinator.request = async (r) => {
+    calls.push(r.action)
+    if (r.registration_sha256) throw new VoiceCoordinationUnavailableError('legacy-registration')
+    return readVoiceCoordination({ ...r, state: 'available' }, r)
+  }
+  expect(await registration(f, 0)).toMatchObject({ reason_code: 'legacy-registration', submission_attempted: false, work_can_continue: true })
+  expect(calls).toEqual(['acquire', 'read'])
+  expect(f.posts).toHaveLength(0)
+})
+
+it('keeps a rejected long legacy name on its original key and continues independent work', async () => {
+  const f = await fixture({ businessCode: 500, pages: () => ({ total: 0, rows: [] }) })
+  let started = false
+  const coordinator: VoiceCoordinator = { async request(r) {
+    if (r.registration_sha256) throw new VoiceCoordinationUnavailableError('legacy-registration')
+    const startedNow = r.action === 'start' && !started
+    if (startedNow) started = true
+    return readVoiceCoordination({ ...r, state: started ? 'submitted' : 'reserved', lease_id: 'a'.repeat(43),
+      owner_operation: true, ...(r.action === 'start' ? { started_now: startedNow } : {}) }, r)
+  } }
+  const long = { ...sharedArgs, asset_name: '声'.repeat(77 - slotTag().length - 1) }
+  const run = () => registerAudioAsset(f.client, f.ledger, long, sharedLimits, coordinator)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await run()
+    expect(result.next).toContain('继续不依赖此声线')
+    expect(result).toMatchObject({ outcome: 'unknown', original_idempotency_key: long.idempotency_key, provider_business_code: 500,
+      canonical_voice_asset_id: null, retry_registration: false, work_can_continue: true })
+  }
+  expect(f.requests.filter(r => r.startsWith('POST'))).toHaveLength(1)
+})
+
+it('reuses an existing short voice when the read-only reconciliation reaches a compatible gateway', async () => {
+  const f = await sharedFixture([asset])
+  const calls: string[] = []
+  f.clients[0]!.coordinator.request = async (r) => {
+    calls.push(r.action)
+    if (r.registration_sha256) throw new VoiceCoordinationUnavailableError('legacy-registration')
+    return readVoiceCoordination({ ...r, state: 'ready', asset: { ...readyAsset, name: args.asset_name,
+      registration_sha256: bodyHash({ name: args.asset_name, url: args.asset_url }) } }, r)
+  }
+  expect(await registration(f, 0)).toMatchObject({ status: 'reuse_current', canonical_voice_asset_id: 7, exclusive_registration: true })
+  expect(calls).toEqual(['acquire', 'read'])
+  expect(f.posts).toHaveLength(0)
+})

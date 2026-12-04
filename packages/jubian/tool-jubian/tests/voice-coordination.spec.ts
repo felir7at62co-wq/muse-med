@@ -80,7 +80,7 @@ it('refuses missing Muse login provider before resolving any provider secret', a
   await ctx.fiber.dispose()
 })
 
-it.each(['sign-in-required', 'account-changed', 'not-configured', 'network', 'unavailable', 'response-invalid'])('keeps structured account failure %s bounded', async (code) => {
+it.each(['sign-in-required', 'account-changed', 'not-configured', 'network', 'unavailable', 'legacy-registration', 'response-invalid'])('keeps structured account failure %s bounded', async (code) => {
   const ctx = new Context()
   ctx.provide('museAccount', { requestVoiceSlot: async () => {
     throw Object.assign(new Error('private provider body'), { code })
@@ -95,4 +95,12 @@ it('does not infer a failure reason from arbitrary response or exception text', 
   ctx.provide('museAccount', { requestVoiceSlot: async () => { throw { code: 'sign-in-required', message: 'private' } } } as never)
   await expect(museVoiceCoordinator(ctx, async () => 'private-token').request(request)).rejects.toMatchObject({ code: 'unavailable' })
   await ctx.fiber.dispose()
+})
+
+it('reads another account’s reserved slot without disclosing a lease or granting a start', () => {
+  const foreign = { ...request, state: 'reserved' }
+  const read = { ...request, action: 'read' as const }
+  expect(readVoiceCoordination(foreign, read)).toMatchObject({ state: 'reserved' })
+  expect(() => readVoiceCoordination(foreign, request)).toThrow()
+  expect(() => readVoiceCoordination({ ...foreign, lease_id: 'a'.repeat(43) }, read)).toThrow()
 })
