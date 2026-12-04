@@ -24,12 +24,12 @@ const organization={getSnapshot:()=>({updatedAt:'x',departments:[{id:'od-city',n
  accounts:{lead:{departmentIds:['od-team']},ann:{departmentIds:['od-team']},bob:{departmentIds:['od-ops']}}})};
 const moneyTree=at=>parseMoneyTree({version:1,generated_at:at,groups:{lead:['ann']},departments:{'od-sales':{heads:['lead']}}});
 
-function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)}}={}){
+function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)},supplierFallbackMs=null}={}){
  const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,now:()=>clock.t});
  const sent=[];
  const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
  const state={mode};
- const credit=createCredit({store,pricing,mode:()=>state.mode,tree:()=>moneyTree(clock.t),organization,accounts,notify:message=>{sent.push(message);},link:id=>'https://x/'+id,now:()=>clock.t});
+ const credit=createCredit({store,pricing,mode:()=>state.mode,tree:()=>moneyTree(clock.t),organization,accounts,notify:message=>{sent.push(message);},link:id=>'https://x/'+id,supplierFallbackMs,now:()=>clock.t});
  return {store,credit,sent,state,clock,accounts};
 }
 const give=(credit,to,yuan,id=to)=>credit.transfer({actor:'admin',requestId:'r-'+id,from:'company',to,fen:yuan*100,via:'console'});
@@ -100,6 +100,66 @@ test('a chat request is charged at the price of the model that answered, from me
  assert.equal(charge.group_id,'g:lead');assert.equal(charge.dept_id,'d:od-sales');assert.equal(charge.upstream_request_id,'abcdefgh12');
  assert.deepEqual(charge.units,{input:2000,cached:1000,output:500});
  assert.equal(store.wallet('p:ann').held,0);
+});
+
+const gemRecord=(id,extra={})=>({requested_model:'m',answered_model:'gem',forwarded_model:'gem',usage:{prompt_tokens:2000,completion_tokens:500,prompt_cache_hit_tokens:1000},upstream_request_id:id,...extra});
+
+test('a chat charge settles again at 剧变\'s own amount when its call-log entry arrives, before or after the answer',()=>{
+ const {store,credit}=setup({supplierFallbackMs:600000});give(credit,'p:ann',500);
+ credit.chatBegin({account:'ann',requestId:'c1',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'c1',bytes:3000,record:gemRecord('jubian0001',{model_fallbacks:[{model:'m',forwarded_model:'m',code:'empty_answer',upstream_status:200,usage:{prompt_tokens:1000,completion_tokens:0},upstream_request_id:'jubian0003'}]})});
+ assert.equal(store.charge('chat:c1').micros,400000);assert.equal(store.charge('chat:c1:f0').micros,1000);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:26000},{requestId:'jubian0002',micros:900},{requestId:'jubian0003',micros:70}]),2);
+ const charge=store.charge('chat:c1');
+ assert.equal(charge.micros,26000);assert.equal(charge.state,'exact');assert.equal(charge.basis,'supplier');assert.equal(charge.model_answered,'gem');
+ assert.deepEqual(charge.units,{input:2000,cached:1000,output:500});
+ assert.equal(store.charge('chat:c1:f0').micros,70);assert.equal(store.charge('chat:c1:f0').basis,'supplier');
+ assert.equal(store.wallet('p:ann').spent,26070);
+ // 剧变's entry came first: the answer settles at the list price, then straight at 剧变's amount.
+ credit.chatBegin({account:'ann',requestId:'c2',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'c2',bytes:3000,record:gemRecord('jubian0002')});
+ assert.equal(store.charge('chat:c2').micros,900);assert.equal(store.charge('chat:c2').basis,'supplier');
+ assert.equal(store.wallet('p:ann').spent,26970);
+});
+
+test('剧变 reconciling a call it already charged books each change of its amount as a correction',()=>{
+ const {store,credit}=setup({supplierFallbackMs:600000});give(credit,'p:ann',500);
+ credit.chatBegin({account:'ann',requestId:'c1',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'c1',bytes:3000,record:gemRecord('jubian0001')});
+ credit.supplierCharges([{requestId:'jubian0001',micros:26000}]);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:20000}]),1);
+ assert.equal(store.wallet('p:ann').spent,20000);assert.equal(store.charge('chat:c1').micros,26000);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:20000}]),0);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:26000}]),1);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:20000}]),1);
+ assert.equal(store.wallet('p:ann').spent,20000);
+});
+
+test('a chat charge 剧变 never lists keeps its list price after the wait, counted in one journal line',t=>{
+ const errors=t.mock.method(console,'error',()=>{});
+ const {store,credit,clock}=setup({supplierFallbackMs:600000});give(credit,'p:ann',500);
+ credit.chatBegin({account:'ann',requestId:'c1',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'c1',bytes:3000,record:gemRecord('jubian0001')});
+ credit.supplierCharges([{requestId:'other00001',micros:5}]);
+ clock.t+=599999;assert.equal(credit.supplierSweep(),0);
+ clock.t+=1;assert.equal(credit.supplierSweep(),1);
+ const lines=errors.mock.calls.map(call=>call.arguments[0]).filter(line=>line.includes('supplier_charge_missing'));
+ assert.deepEqual(lines.map(line=>JSON.parse(line.slice('[muse-credit] '.length))),[{code:'supplier_charge_missing',kept_list_price:1,by_model:{'gem list':1}}]);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:1}]),0);
+ assert.equal(store.charge('chat:c1').micros,400000);assert.equal(store.charge('chat:c1').basis,'list');
+ // The unmatched entry expired too: a charge naming it later keeps its list price.
+ credit.chatBegin({account:'ann',requestId:'c2',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'c2',bytes:3000,record:gemRecord('other00001')});
+ assert.equal(store.charge('chat:c2').basis,'list');
+});
+
+test('without the call log, 剧变 entries change nothing and nothing waits',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',500);
+ credit.chatBegin({account:'ann',requestId:'c1',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'c1',bytes:3000,record:gemRecord('jubian0001')});
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:1}]),0);
+ assert.equal(credit.supplierSweep(),0);
+ assert.equal(store.charge('chat:c1').micros,400000);
 });
 
 test('a chat request no model answered is released; an answer without usage charges the input estimate',()=>{

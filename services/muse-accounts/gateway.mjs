@@ -44,6 +44,7 @@ import {loadPortfolioReaders} from './kb-portfolio-config.mjs';
 import {AUTH_MARK,AUTH_SESSION,openModelConfig,createModelRelay} from './model-relay.mjs';
 import {openGlobalModels,restrictModelSchema} from './global-models.mjs';
 import {createDesktopModels} from './desktop-models.mjs';
+import {createSupplierCharges,resolveSupplierChargeOptions} from './supplier-charges.mjs';
 import {createModelAvailability} from './model-availability.mjs';
 import {openDeepSeekFlashRouting} from './deepseek-flash-routing.mjs';
 import {resolvePublicModelCatalog,resolvePublicModelIds,resolvePublicModelRoles,resolveTextOnlyModels,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
@@ -653,7 +654,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const feishuOrgSync=feishuConfig?.appType==='custom'?createFeishuOrgCoordinator({config:feishuConfig,store}):undefined;
  // Money ledger (owner 12-01): every paid call is held, charged and limited per person. An empty MUSE_CREDIT_DB turns it off;
  // the mode file (off|record|enforce) switches it without a restart, and a missing mode file means off.
- let credit,creditHttp,creditStore;
+ let credit,creditHttp,creditStore,supplierOptions=null;
  if(process.env.MUSE_CREDIT_DB!==''){
   const creditDir=join(dirname(accountFile),'credit');
   // The gateway is the ledger's only migrating opener; other processes that load this module open it without writing.
@@ -661,10 +662,12 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const creditPricing=createGenPricing({onWarn:()=>console.error('[muse-credit] 剧变 price list refresh failed; the last good list stays')});
   const creditPrices=process.env.MUSE_CREDIT_PRICES_FILE?{...DEFAULT_CREDIT_PRICES,...JSON.parse(await readFile(process.env.MUSE_CREDIT_PRICES_FILE,'utf8'))}:DEFAULT_CREDIT_PRICES;
   const consoleOrigin=(process.env.MUSE_PUBLIC_ORIGIN||'https://muse.aigc-pipeline.cn')+(process.env.MUSE_CONSOLE_PAGES||'/console');
+  supplierOptions=resolveSupplierChargeOptions(process.env);
   credit=createCredit({store:creditStore,pricing:creditPricing,prices:creditPrices,mode:watchedJson(process.env.MUSE_CREDIT_MODE_FILE||join(creditDir,'mode.json'),parseMode),
    tree:watchedJson(process.env.MUSE_MONEY_TREE_FILE,parseMoneyTree),organization:feishuOrgSync,accounts:store,
    notify:feishuConfig?.appType==='custom'?createFeishuNotifier({config:feishuConfig,accounts:store}):async()=>{throw Error('no Feishu app');},
-   link:id=>consoleOrigin+'/quota?who='+encodeURIComponent(id),openingBefore:Date.parse(process.env.MUSE_CREDIT_OPENING_BEFORE??'')});
+   link:id=>consoleOrigin+'/quota?who='+encodeURIComponent(id),openingBefore:Date.parse(process.env.MUSE_CREDIT_OPENING_BEFORE??''),
+   supplierFallbackMs:supplierOptions?.fallbackMs??null});
   creditHttp=createCreditHttp({credit,store:creditStore,accounts:store});
   // While charging, startup waits at most 3 s for 剧变's keyless price list, so the first calls are priced; off waits for nothing.
   if(credit.mode()!=='off')await Promise.race([creditPricing.ready(),new Promise(resolve=>setTimeout(resolve,3000).unref())]);
@@ -674,6 +677,16 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const modelConfig=process.env.MUSE_MODEL_CONFIG?await openModelConfig(process.env.MUSE_MODEL_CONFIG):undefined;
  let globalModels,modelRelay,modelSecret;
  if(modelConfig){const {Config,discoverModels}=await import('../node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js');globalModels=await openGlobalModels(process.env.MUSE_MODEL_CONFIG+'.native',{legacyConfig:modelConfig,schema:restrictModelSchema(Config.toJSON()),discover:discoverModels,textOnly:textOnlyModels});modelSecret=(await readFile(process.env.MUSE_MODEL_SECRET,'utf8')).trim();if(modelSecret.length<32)throw Error('Invalid model relay secret');}
+ // 剧变's own charge per chat call (owner 12-04): MUSE_CREDIT_SUPPLIER_LOG names the route/model whose 剧变 address and key read
+ // 剧变's call log; each chat charge settled at the list price is settled again at 剧变's amount when its entry arrives.
+ if(credit&&supplierOptions){
+  const target=globalModels?.resolve(supplierOptions.route,supplierOptions.model);
+  if(!target||typeof target.baseURL!=='string'||typeof target.apiKey!=='string'||!target.apiKey)throw Error('MUSE_CREDIT_SUPPLIER_LOG names no model route with an address and a key');
+  const supplierLog=createSupplierCharges({origin:new URL(target.baseURL).origin,apiKey:target.apiKey,intervalMs:supplierOptions.intervalMs,quotaPerYuan:supplierOptions.quotaPerYuan,
+   onEntries:entries=>credit.supplierCharges(entries),onTick:()=>credit.supplierSweep()});
+  supplierLog.start();
+  console.log(`[muse-credit] 剧变 call log on (${supplierOptions.route}); read every ${supplierOptions.intervalMs} ms, list price kept after ${supplierOptions.fallbackMs} ms`);
+ }
  if(globalModels&&process.env.MUSE_YUNYING_BOOTSTRAP_FILE){
   try{const {bootstrapRelease}=await import('./yunying-bootstrap.mjs');const result=await bootstrapRelease({models:globalModels,keyPath:process.env.MUSE_YUNYING_BOOTSTRAP_FILE});console.log('[muse-yunying-bootstrap] '+result.status);}
   catch{console.error('[muse-yunying-bootstrap] unavailable');}
