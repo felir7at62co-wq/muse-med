@@ -1,6 +1,8 @@
-"""What the exam root jobs write and move: one exam drama per sheet, only scored exam passes, counts without drama names."""
+"""What the exam root jobs write and move: one exam drama per sheet, one learning drama at a time, only scored exam
+passes, and counts without drama names."""
 from __future__ import annotations
 
+import datetime
 import importlib.util
 import json
 import os
@@ -8,6 +10,8 @@ import pathlib
 import sqlite3
 
 SOURCE = pathlib.Path(__file__).resolve().parents[1] / 'team' / 'exam_ops.py'
+CLEAN = '\n'.join(['== 管理台剧本库：…', '（剧壳本身那一条不列）', '== 连接器调用（…）', '== 转写放行记录', '== 选剧候选：…', '== 认领',
+                   '== 工作区和 Bot 家目录里名字对得上的目录和文件', '看了 10 个目录项，0.1 秒'])
 
 
 def load(tmp):
@@ -16,83 +20,120 @@ def load(tmp):
     spec.loader.exec_module(m)
     home = tmp / 'exam'
     home.mkdir(parents=True)
-    m.HOME, m.LIST, m.SLIPS, m.HELD, m.AUDITS = str(home), str(home / 'list.json'), str(home / 'slips.jsonl'), str(home / 'held'), str(home / 'audit')
+    m.HOME = str(home)
+    m.LIST, m.SCHEDULE, m.STATE = str(home / 'exam-list.json'), str(home / 'schedule.json'), str(home / 'state.json')
+    m.HELD, m.AUDITS = str(home / 'held'), str(home / 'audit')
     m.WORKSPACE_PARENT = str(tmp)
-    (tmp / 'workspace' / '转写监督').mkdir(parents=True)
-    (tmp / 'workspace' / '转写生产').mkdir()
+    for folder in ('转写监督', '转写生产', '学习集'):
+        (tmp / 'workspace' / folder).mkdir(parents=True)
     m.CONSOLE_DB = str(tmp / 'state.sqlite')
     m.SCORE_LOG = str(tmp / 'score-log.jsonl')
     m.OWNER = None
+    m.checks = []
+    m.reports = {}
+
+    def run_check(since):
+        m.checks.append(since)
+        return m.reports.get(since, CLEAN)
+    m.run_check = run_check
+    (home / 'exam-list.json').write_text(json.dumps({'kind': 'exam-list', 'version': 2}), encoding='utf-8')
+    dramas = {s: {'title': t, 'hongguo': h, 'hongguoTitle': t + '·红果', 'episodes': 80}
+              for s, t, h in [('11', '甲剧', '9011'), ('22', '乙剧', '9022'), ('33', '丙剧', '9033'), ('44', '丁剧', '9044'),
+                              ('55', '戊剧', '9055'), ('66', '己剧', '9066')]}
+    (home / 'schedule.json').write_text(json.dumps({
+        'drawDay': '2026-12-04', 'examEpisodesPerPass': 10, 'examOrder': ['11', '22', '33'], 'backupOrder': ['55'],
+        'learnOrder': ['44', '55', '66'], 'excluded': ['99'], 'dramas': dramas}, ensure_ascii=False), encoding='utf-8')
     return m
 
 
-def drama(shell, title, series, episodes=40):
-    return {'shellId': shell, 'title': title, 'hongguo': [{'seriesId': series, 'title': title, 'episodes': episodes}]}
-
-
-def exam_list(m, order=('11', '22', '33')):
-    data = {'kind': 'exam-list', 'version': 2,
-            'summary': {'drawOrder': [{'shellId': s, 'role': 'exam'} for s in order]},
-            'entries': [{'shell': s, 'category': 'exam'} for s in order] + [{'shell': '44', 'category': 'learn'}],
-            'dramas': [drama('11', '甲剧', '9011'), drama('22', '乙剧', '9022'), drama('33', '丙剧', '9033'), drama('44', '丁剧', '9044')]}
-    pathlib.Path(m.LIST).write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
-
-
-def console(m, shells):
+def console(m, exams=(), learns=()):
     db = sqlite3.connect(m.CONSOLE_DB)
-    db.execute('CREATE TABLE exam_dramas(id INTEGER PRIMARY KEY, category TEXT, hold_json TEXT)')
-    for s in shells:
+    db.execute('CREATE TABLE IF NOT EXISTS exam_dramas(id INTEGER PRIMARY KEY, category TEXT, hold_json TEXT, opened_at INTEGER)')
+    db.execute('DELETE FROM exam_dramas')
+    for s in exams:
         db.execute('INSERT INTO exam_dramas(category, hold_json) VALUES (?, ?)', ('exam', json.dumps({'shells': [s]})))
-    db.execute('INSERT INTO exam_dramas(category, hold_json) VALUES (?, ?)', ('learn', json.dumps({'shells': ['44']})))
+    for s, opened in learns:
+        db.execute('INSERT INTO exam_dramas(category, hold_json, opened_at) VALUES (?, ?, ?)', ('learn', json.dumps({'shells': [s]}), opened))
     db.commit()
     db.close()
 
 
+def ws(tmp, *parts):
+    return tmp.joinpath('workspace', *parts)
+
+
 def sheet(tmp, day):
-    return (tmp / 'workspace' / '转写监督' / f'考试单-{day}.md').read_text(encoding='utf-8')
+    return ws(tmp, '转写监督', f'考试单-{day}.md').read_text(encoding='utf-8')
 
 
 def test_the_sheet_names_only_this_weeks_drama_and_rotates_to_the_one_given_longest_ago(tmp_path):
     m = load(tmp_path)
-    exam_list(m)
-    console(m, ['11', '22', '33'])
-    assert m.main(['slip', '--date', '2026-12-06', '--episodes', '10']) == 0
+    console(m, exams=['11', '22', '33'])
+    assert m.main(['slip', '--date', '2026-12-06']) == 0
     first = sheet(tmp_path, '2026-12-06')
-    assert '剧壳编号：11' in first and '甲剧-9011-考20261206-第<N>遍' in first and '考第 1 到第 10 集' in first
-    assert not any(other in first for other in ('乙剧', '丙剧', '丁剧', '9022', '33'))
-    m.main(['slip', '--date', '2026-12-13'])
-    m.main(['slip', '--date', '2026-12-20'])
-    m.main(['slip', '--date', '2026-12-27'])
-    assert ['剧壳编号：22' in sheet(tmp_path, '2026-12-13'), '剧壳编号：33' in sheet(tmp_path, '2026-12-20'),
-            '剧壳编号：11' in sheet(tmp_path, '2026-12-27')] == [True, True, True]
+    assert '剧壳编号：11' in first and '题号：转写-2026-12-06' in first and '甲剧·红果-9011-考20261206-第<N>遍' in first
+    assert '考第 1 到第 10 集' in first and not any(x in first for x in ('乙剧', '丙剧', '丁剧', '9022', '33'))
+    for day in ('2026-12-13', '2026-12-20', '2026-12-27'):
+        m.main(['slip', '--date', day])
+    assert [s in sheet(tmp_path, d) for s, d in [('剧壳编号：22', '2026-12-13'), ('剧壳编号：33', '2026-12-20'),
+                                                 ('剧壳编号：11', '2026-12-27')]] == [True, True, True]
+    assert m.checks[:3] == [datetime.date(2026, 12, 4)] * 3 and m.checks[3] == datetime.date(2026, 12, 13)
 
 
-def test_a_drama_the_console_does_not_hold_is_never_given_and_none_left_stops(tmp_path, capsys):
+def test_a_touched_exam_is_skipped_for_good_and_reported_without_its_name(tmp_path):
     m = load(tmp_path)
-    exam_list(m)
-    console(m, ['22'])
+    console(m, exams=['11', '22'])
+    m.reports[datetime.date(2026, 12, 4)] = CLEAN.replace('== 转写放行记录', '== 转写放行记录\n[11·考题] 12-05 10:00 ylk release p 甲剧 9011')
     m.main(['slip', '--date', '2026-12-06'])
     assert '剧壳编号：22' in sheet(tmp_path, '2026-12-06')
-    m2 = load(tmp_path / 'other')
-    exam_list(m2)
-    console(m2, [])
-    assert m2.main(['slip', '--date', '2026-12-06']) == 1
+    reminder = ws(tmp_path, '转写监督', '换题提醒.md').read_text(encoding='utf-8')
+    assert '1 部考题被碰过' in reminder and '11' not in reminder.replace('2026-12-06', '') and '甲剧' not in reminder
+    state = json.loads(pathlib.Path(m.STATE).read_text(encoding='utf-8'))
+    assert [t['shell'] for t in state['touched']] == ['11'] and state['touched'][0]['why'] == ['转写放行']
+    m.main(['slip', '--date', '2026-12-13'])
+    assert '剧壳编号：22' in sheet(tmp_path, '2026-12-13')
+
+
+def test_our_own_exam_passes_and_the_import_task_are_not_touches(tmp_path):
+    m = load(tmp_path)
+    report = CLEAN.replace('== 转写放行记录', '[11·考题] admin drama-shell import/search 3 次 12-05 到 12-05\n== 转写放行记录') \
+        .replace('== 选剧候选：…', '[11·考题] 12-06 19:00 ylk release 甲剧·红果-9011-考20261206-第1遍 甲剧 9011\n== 选剧候选：…') \
+        .replace('== 认领', '[11·考题] 在候选里 C 甲剧 2026-12-04 到 2026-12-05\n== 认领')
+    assert m.touches(report, '11') == []
+    assert m.touches(report.replace('== 认领', '[11·考题] 被拿走 2026-12-05 C 甲剧 转写3 12-05\n== 认领'), '11') == ['候选被拿走']
+    fetched = report.replace('== 转写放行记录', '[11·考题,22·考题] ylk hongguo download 1 次 12-05 到 12-05\n== 转写放行记录')
+    assert m.touches(fetched, '11') == ['连接器调用'] and m.touches(fetched, '22') == ['连接器调用'] and m.touches(fetched, '33') == []
+
+
+def test_an_unreadable_check_report_stops_without_a_sheet(tmp_path, capsys):
+    m = load(tmp_path)
+    console(m, exams=['11'])
+    m.reports[datetime.date(2026, 12, 4)] = '== 管理台剧本库\n'
+    assert m.main(['slip', '--date', '2026-12-06']) == 1
+    assert '输出不全' in capsys.readouterr().err and not ws(tmp_path, '转写监督', '考试单-2026-12-06.md').exists()
+
+
+def test_only_dramas_the_console_holds_as_exams_and_never_learned_can_be_given(tmp_path, capsys):
+    m = load(tmp_path)
+    console(m, exams=['55', '99'], learns=[('44', None)])
+    pathlib.Path(m.STATE).write_text(json.dumps({'learned': [{'shell': '55', 'date': '2026-12-04'}]}), encoding='utf-8')
+    assert m.main(['slip', '--date', '2026-12-06']) == 1
     assert '没有能出的考题' in capsys.readouterr().err
-    assert not (tmp_path / 'other' / 'workspace' / '转写监督' / '考试单-2026-12-06.md').exists()
+    console(m, exams=['55', '22'])
+    assert m.main(['slip', '--date', '2026-12-06']) == 0 and '剧壳编号：22' in sheet(tmp_path, '2026-12-06')
 
 
 def test_an_existing_sheet_stays_and_a_planted_symlink_is_never_followed(tmp_path):
     m = load(tmp_path)
-    exam_list(m)
-    console(m, ['11'])
+    console(m, exams=['11'])
     target = tmp_path / 'outside.txt'
     target.write_text('keep', encoding='utf-8')
-    os.symlink(target, tmp_path / 'workspace' / '转写监督' / '考试单-2026-12-06.md')
+    os.symlink(target, ws(tmp_path, '转写监督', '考试单-2026-12-06.md'))
     m.main(['slip', '--date', '2026-12-06'])
     assert target.read_text(encoding='utf-8') == 'keep'
-    os.unlink(tmp_path / 'workspace' / '转写监督' / '考试单-2026-12-06.md')
+    os.unlink(ws(tmp_path, '转写监督', '考试单-2026-12-06.md'))
     m.main(['slip', '--date', '2026-12-06'])
-    written = tmp_path / 'workspace' / '转写监督' / '考试单-2026-12-06.md'
+    written = ws(tmp_path, '转写监督', '考试单-2026-12-06.md')
     assert not written.is_symlink() and '剧壳编号：11' in written.read_text(encoding='utf-8')
     written.write_text('改过', encoding='utf-8')
     m.main(['slip', '--date', '2026-12-06'])
@@ -101,11 +142,10 @@ def test_an_existing_sheet_stays_and_a_planted_symlink_is_never_followed(tmp_pat
 
 def test_a_symlinked_supervision_folder_stops_the_sheet(tmp_path):
     m = load(tmp_path)
-    exam_list(m)
-    console(m, ['11'])
-    (tmp_path / 'workspace' / '转写监督').rmdir()
+    console(m, exams=['11'])
+    ws(tmp_path, '转写监督').rmdir()
     (tmp_path / 'elsewhere').mkdir()
-    os.symlink(tmp_path / 'elsewhere', tmp_path / 'workspace' / '转写监督')
+    os.symlink(tmp_path / 'elsewhere', ws(tmp_path, '转写监督'))
     try:
         m.main(['slip', '--date', '2026-12-06'])
         raised = False
@@ -114,15 +154,35 @@ def test_a_symlinked_supervision_folder_stops_the_sheet(tmp_path):
     assert raised and not list((tmp_path / 'elsewhere').iterdir())
 
 
+def test_the_learning_sheet_holds_one_drama_until_the_console_marks_it_handed_in(tmp_path):
+    m = load(tmp_path)
+    console(m, exams=['11'], learns=[('44', None), ('55', None), ('66', None)])
+    m.main(['learn'])
+    first = ws(tmp_path, '学习集', '学习单.md').read_text(encoding='utf-8')
+    assert '现在学：丁剧' in first and '剧壳编号：44' in first and '戊剧' not in first and '己剧' not in first
+    m.main(['learn'])
+    assert ws(tmp_path, '学习集', '学习单.md').read_text(encoding='utf-8') == first
+    ws(tmp_path, '学习集', '学习单.md').unlink()
+    m.main(['learn'])
+    assert ws(tmp_path, '学习集', '学习单.md').read_text(encoding='utf-8') == first
+    pathlib.Path(m.STATE).write_text(json.dumps({**json.loads(pathlib.Path(m.STATE).read_text(encoding='utf-8')),
+                                                 'slips': [{'shell': '55', 'date': '2026-12-06'}]}), encoding='utf-8')
+    console(m, exams=['11'], learns=[('44', 1764900000000), ('55', None), ('66', None)])
+    m.main(['learn'])
+    nxt = ws(tmp_path, '学习集', '学习单.md').read_text(encoding='utf-8')
+    assert '剧壳编号：66' in nxt and '丁剧' not in nxt
+
+
 def test_hold_moves_only_scored_exam_passes(tmp_path):
     m = load(tmp_path)
-    prod = tmp_path / 'workspace' / '转写生产'
+    prod = ws(tmp_path, '转写生产')
     for name in ('甲剧-9011-考20261206-第1遍', '甲剧-9011-考20261206-第2遍', '甲剧-9011', '乙剧-9022-考20261206-第1遍'):
         (prod / name / 'episodes').mkdir(parents=True)
     (tmp_path / 'secret').mkdir()
     os.symlink(tmp_path / 'secret', prod / '丙剧-9033-考20261206-第1遍')
     rows = [{'status': 'scored', 'source': 'production', 'folder': '甲剧-9011-考20261206-第1遍'},
             {'status': 'rejected', 'source': 'production', 'folder': '甲剧-9011-考20261206-第2遍'},
+            {'status': 'failed', 'source': 'production', 'folder': '甲剧-9011-考20261206-第2遍'},
             {'status': 'scored', 'source': 'production', 'folder': '甲剧-9011'},
             {'status': 'scored', 'source': 'library', 'folder': '乙剧-9022-考20261206-第1遍'},
             {'status': 'scored', 'source': 'production', 'folder': '丙剧-9033-考20261206-第1遍'}]
@@ -151,7 +211,6 @@ def test_the_audit_summary_has_counts_and_bot_names_but_no_drama_titles():
                        {'bot': '阅卷', 'grader': True, 'verdict': 'clean', 'void': [], 'hits': []}],
               'graders': ['x'], 'scoresPerDay': 4,
               'scores': [{'shell': '11', 'title': '甲剧', 'days': [{'date': '2026-12-06', 'scored': 4, 'rejected': 1, 'over': False}]}]}
-    import datetime
     text = m.summary(datetime.date(2026, 12, 6), report, '/var/lib/muse-exam/audit/2026-12-06.txt', '')
     assert '确定作弊：1 个 Bot（转写5），作废 1 条' in text and '可疑：1 个 Bot（转写7）' in text and '干净：1 个 Bot' in text
     assert '阅卷泄题：0 个（无）' in text and '打分 4 次，被拒 1 次，超过每天上限 0 部次（上限 4）' in text
