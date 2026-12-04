@@ -1,16 +1,18 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtempSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
-import { expect, it, onTestFinished, vi } from 'vitest'
+import { afterAll, expect, it, onTestFinished, vi } from 'vitest'
 import { assertPaidVideoIntent, captureEpisodeContext, confirmImplicitVideoTargets, paidVideoIntent,
   preparedVideoRecorder, type VideoPaymentTarget } from '../src/video-intent.ts'
 
 type State = ReturnType<typeof paidVideoIntent.stateSchema.parse>
-const directory = join(tmpdir(), 'series')
+const directory = mkdtempSync(join(tmpdir(), 'muse-paid-intent-project-'))
+afterAll(() => rm(directory, { recursive: true, force: true }))
 const board: VideoPaymentTarget = { projectDir: directory, scriptId: 900000123, episode: 8, storyboardId: 123, pack: 2, key: 'p2' }
 const header = Session.create(SessionId('intent-example')).header
 const blank = (cwd?: string, inherited = 0) =>
@@ -39,6 +41,21 @@ async function ledger() {
   return folder
 }
 const ctx = new Context()
+
+it('preserves exact prepared receipts through a project alias and refuses a different or missing directory', async () => {
+  const root = await ledger(), actual = join(root, 'project'), alias = join(root, 'alias'), other = join(root, 'other')
+  await mkdir(actual)
+  await mkdir(other)
+  await symlink(actual, alias, 'junction')
+  const original = state('只预览', blank(alias)), target = { ...board, projectDir: actual }
+  preparedVideoRecorder(ctx, projection(original), operator, root, new Set())?.(target)
+  const ready = state('pre好的可以提交开始跑了', original)
+  const pay = (projectDir: string) => assertPaidVideoIntent(ctx, projection(ready), operator, { ...target, projectDir }, root)
+  await expect(pay(actual)).resolves.toBeUndefined()
+  await expect(pay(other)).rejects.toThrow('没有覆盖')
+  await rm(actual, { recursive: true })
+  await expect(pay(alias)).rejects.toThrow('没有覆盖')
+})
 
 it('parses exact operator scopes and rejects invalid episode, pack and record bounds', () => {
   expect(state('请现在将第08集P2生成。').grant).toEqual({ kind: 'episodes', first: 8, last: 8, pack: 2 })

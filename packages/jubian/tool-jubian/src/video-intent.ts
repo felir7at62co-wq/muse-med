@@ -1,10 +1,10 @@
 /** Project-scoped operator intent at the point where a new provider video job can start. */
 import { createHash } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, readSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type {} from '@deepseek-ai/dsh-user-questions'
-import { dirname, join, resolve, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
@@ -218,6 +218,16 @@ function receiptPath(root: string, session: string, round: string, target: Video
   return join(root, 'video-prepared-receipts', createHash('sha256').update(JSON.stringify(identity)).digest('hex'))
 }
 
+/** Compare the actual directories used by the operator and a validated preview.
+ * @param left - First project directory.
+ * @param right - Second project directory.
+ * @returns Whether both names resolve to the same existing directory path.
+ */
+export function sameVideoProjectDirectory(left: string, right: string): boolean {
+  try { return relative(realpathSync.native(left), realpathSync.native(right)) === '' }
+  catch { return false }
+}
+
 /** Associate a native, successfully frozen preview with its original operator turn. A completion after
  * an operator changes their instruction cannot enter either turn's list of previously prepared cards.
  * @param ctx - Owning Host.
@@ -233,7 +243,7 @@ export function preparedVideoRecorder(ctx: Context, projection: IntentReader | u
   const scopes = operatorScopes(ctx, agent).map(actor => ({ actor, initial: projection.stateOf(actor.session) }))
   return (target: VideoPaymentTarget) => {
     for (const { actor, initial } of scopes) {
-      if (!initial.messageId || !initial.cwd || relative(initial.cwd, target.projectDir) !== '' || pendingOperator(actor)
+      if (!initial.messageId || !initial.cwd || !sameVideoProjectDirectory(initial.cwd, target.projectDir) || pendingOperator(actor)
         || projection.stateOf(actor.session).messageId !== initial.messageId) continue
       const path = receiptPath(root, actor.id, initial.messageId, target)
       try {
@@ -257,7 +267,7 @@ export function preparedVideoRecorder(ctx: Context, projection: IntentReader | u
 export async function assertPaidVideoIntent(ctx: Context, projection: IntentReader | undefined, agent: Agent | undefined,
   target: VideoPaymentTarget, ledgerRoot: string, confirmed?: ConfirmedVideoPreviews): Promise<void> {
   const permits = (state: State) => {
-    if (!state.cwd || relative(resolve(state.cwd), resolve(target.projectDir)) !== ''
+    if (!state.cwd || !sameVideoProjectDirectory(state.cwd, target.projectDir)
       || (state.projectId !== null && state.projectId !== target.scriptId)
       || (state.excluded.length && (target.episode === null || state.excluded.includes(target.episode)))) return false
     if (confirmed && target.key && confirmed.messageId === state.messageId && confirmed.keys.has(target.key)) return true
@@ -343,7 +353,7 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Inte
   if (!current?.clarify || current.grant || !current.messageId || !cwd || !first || agent.session.header.origin === 'subagent') return
   const keys = new Set<string>()
   for (const item of targets) {
-    if (!item.key || item.scriptId !== first.scriptId || relative(cwd, item.projectDir) !== '') return
+    if (!item.key || item.scriptId !== first.scriptId || !sameVideoProjectDirectory(cwd, item.projectDir)) return
     keys.add(item.key)
   }
   const questions = ctx.get('userQuestions')
