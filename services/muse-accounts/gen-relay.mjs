@@ -26,7 +26,8 @@ const TEXT={
  explicitImage:`这个模型的供应商暂时不可用；用 ${IMAGE_LOGICAL} 会自动换其他渠道`,
  uncertain:'没有收到供应商的明确回答，结果不确定；不会自动重交，以免重复扣费',interrupted:'网关重启，任务还没发给供应商，请重新提交',
  content:'内容没有通过供应商审核，请修改提示词或参考图',rejected:'供应商不接受这次请求的参数',badResponse:'供应商回了结果，但没有成品',
- taskFailed:'供应商生成失败',storage:'成品没能存进对象存储，请联系管理员',refMissing:'参考文件读不到（还没上传完成或已删除）',
+ taskFailed:'供应商生成失败',storage:'成品没能存进对象存储，请联系管理员',
+ storageLost:'成品生成好了，但几次都没能存进对象存储，没有拿到文件；这笔费用已经记下，管理员会按供应商实收核对退款',refMissing:'参考文件读不到（还没上传完成或已删除）',
  deadline:'供应商长时间没有结果，结果不确定',lost:'供应商查不到这个任务，结果不确定',restarting:'网关正在重启，请稍后再试',busy:'生成任务太多，请稍后再试',
 };
 const CLIP_ADMISSION_FAILED=Object.freeze({status:'failed',error_kind:'interrupted',error_text:TEXT.clipNotRecorded,cost_fen:0,cost_state:'exact',cost_basis:'没有出结果，没有扣费'});
@@ -149,9 +150,11 @@ export function validateGenModels(value){
 /** Resolve generation settings from the environment.
  * @param {object} env Deployment environment.
  * @param {object} context `{accountFile}` absolute path of the account file; the database defaults beside `model-usage/`.
- * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, videoCapMarginPercent:number, unavailable?:Map<string,string>, notes?:Map<string,string>}} Settings;
+ * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, videoCapMarginPercent:number, refetchTries:number, refetchMs:number, unavailable?:Map<string,string>, notes?:Map<string,string>}} Settings;
  *  `refusedHoldMs` (`MUSE_GEN_REFUSED_HOLD_MINUTES`, whole minutes 1–10080, default 360) is how long a video model 剧变 refused stays unavailable;
- *  `videoCapMarginPercent` (`MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT`, 0–100, default 10) is added to a video quote at a resolution whose output size is not measured.
+ *  `videoCapMarginPercent` (`MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT`, 0–100, default 10) is added to a video quote unless that model's output at that resolution was measured;
+ *  `refetchTries` (`MUSE_GEN_OUTPUT_REFETCH_TRIES`, 0–48, default 6) and `refetchMs` (`MUSE_GEN_OUTPUT_REFETCH_MINUTES`, whole minutes 1–240, default 10) are how often and how far apart
+ *  a finished task whose output could not be stored is read again for a fresh address and stored again.
  * @throws {Error} Invalid values.
  */
 export function resolveGenConfig(env,{accountFile}){
@@ -162,7 +165,10 @@ export function resolveGenConfig(env,{accountFile}){
  if(!/^[0-9]{1,5}$/.test(hold)||Number(hold)<1||Number(hold)>10080)throw Error('Invalid MUSE_GEN_REFUSED_HOLD_MINUTES; use whole minutes 1–10080');
  const margin=env.MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT??'10';
  if(!/^[0-9]{1,3}$/.test(margin)||Number(margin)>100)throw Error('Invalid MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT; use a whole percent 0–100');
- return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
+ const tries=env.MUSE_GEN_OUTPUT_REFETCH_TRIES??'6',gap=env.MUSE_GEN_OUTPUT_REFETCH_MINUTES??'10';
+ if(!/^[0-9]{1,2}$/.test(tries)||Number(tries)>48)throw Error('Invalid MUSE_GEN_OUTPUT_REFETCH_TRIES; use a whole number 0–48');
+ if(!/^[0-9]{1,3}$/.test(gap)||Number(gap)<1||Number(gap)>240)throw Error('Invalid MUSE_GEN_OUTPUT_REFETCH_MINUTES; use whole minutes 1–240');
+ return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),refetchTries:Number(tries),refetchMs:Number(gap)*60000,...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
 }
 
 class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
@@ -219,7 +225,7 @@ function sniffImage(bytes){
  */
 export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
  const limits={imageTotal:8,imagePerAccount:3,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:400,queuePerAccount:40,pollTracked:5000,
-  rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,refusedHoldMs:6*3600000,...overrides};
+  rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,refusedHoldMs:6*3600000,refetchTries:6,refetchMs:600000,...overrides};
  const imageQueue=[],submitQueue=[],activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map();
  const controller=new AbortController();
  let imageRunning=0,submitRunning=0,pollRunning=0,closed=false,admitting=true,timer,sticky,catalog={ids:null,at:-Infinity,task:undefined};
@@ -647,7 +653,18 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const fields={units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis};
   let head;
   try{head=await fetchInto(key,state.resultUrl,'video/mp4');}
-  catch(error){void error;return finish(row,params,{...fields,status:'failed',error_kind:'storage_failed',error_text:TEXT.storage});}
+  catch(error){
+   void error;if(closed)return;// A restart polls the task again and retries the copy.
+   // The supplier charged for this output: read the task again later for a fresh address, and record a final loss for a refund at the supplier's amount.
+   const refetches=Number.isSafeInteger(units.output_refetches)?units.output_refetches:0;
+   if(refetches<limits.refetchTries){
+    store.update(row.id,{units_json:JSON.stringify({...parse(row.units_json,{}),output_refetches:refetches+1})},['running']);
+    console.error(`[muse-gen] job ${row.id} output not stored; reading the task again in ${Math.round(limits.refetchMs/1000)} s (${refetches+1} of ${limits.refetchTries})`);
+    watch(row,limits.refetchMs);return;
+   }
+   console.error(`[muse-gen] job ${row.id} output not stored after ${refetches+1} reads of the task; charged ${fields.cost_fen??'unpriced'} fen, recorded for a refund at the supplier's amount`);
+   return finish(row,params,{...fields,units_json:JSON.stringify({...units,output_lost:true}),status:'failed',error_kind:'storage_failed',error_text:TEXT.storageLost});
+  }
   const output={ref:`go_${row.id.slice(3)}_0`,kind:'video',key,mime:/^video\//.test(head.contentType??'')?head.contentType:'video/mp4',bytes:head.bytes,...Number.isFinite(seconds)?{sec:seconds}:{}};
   return finish(row,params,{...fields,status:'done',progress:null,outputs_json:JSON.stringify([output])});
  }
@@ -975,7 +992,7 @@ export async function openGenRelay({env=process.env,accountFile,globalModels,sto
  try{
   // The keyless price list is fetched only when 剧变 is configured; startup waits at most 3 s for it.
   if(jubian.configured())await Promise.race([pricing.ready(),delay(3000)]);
-  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models,thumbs:config.thumbs,now,limits:{refusedHoldMs:config.refusedHoldMs}});
+  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models,thumbs:config.thumbs,now,limits:{refusedHoldMs:config.refusedHoldMs,refetchTries:config.refetchTries,refetchMs:config.refetchMs}});
   const recovered=relay.start();
   console.log(`[muse-gen] ready: storage ${tos?'on':'off'}, MediaKit ${mediakit?'on':'off'}, 剧变 ${jubian.configured()?'on':'off'}; recovered ${recovered.queued} queued, ${recovered.polling} polling, ${recovered.uncertain} uncertain`);
   return relay;

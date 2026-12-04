@@ -92,12 +92,14 @@ test('model table and settings validate strictly',()=>{
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,video:{models:[{...DEFAULT_GEN_MODELS.video.models[0],note:'a,b'}]}}),/note/);
  assert.deepEqual([...resolveGenConfig({MUSE_GEN_NOTES:`doubao-seedance-2-5-260628=${NOTE}`},{accountFile:'/a/b.json'}).notes],[['doubao-seedance-2-5-260628',NOTE]]);
  assert.throws(()=>resolveGenConfig({MUSE_GEN_NOTES:'a='},{accountFile:'/a/b.json'}),/MUSE_GEN_NOTES/);
+ assert.deepEqual((({refetchTries,refetchMs})=>({refetchTries,refetchMs}))(resolveGenConfig({MUSE_GEN_OUTPUT_REFETCH_TRIES:'0',MUSE_GEN_OUTPUT_REFETCH_MINUTES:'240'},{accountFile:'/a/b.json'})),{refetchTries:0,refetchMs:14400000});
+ for(const [name,bad] of [['MUSE_GEN_OUTPUT_REFETCH_TRIES','49'],['MUSE_GEN_OUTPUT_REFETCH_TRIES','-1'],['MUSE_GEN_OUTPUT_REFETCH_MINUTES','0'],['MUSE_GEN_OUTPUT_REFETCH_MINUTES','241'],['MUSE_GEN_OUTPUT_REFETCH_MINUTES','1.5']])assert.throws(()=>resolveGenConfig({[name]:bad},{accountFile:'/a/b.json'}),new RegExp(name),name+'='+bad);
  assert.deepEqual([...resolveGenConfig({MUSE_GEN_UNAVAILABLE:'doubao-seedance-2-0-fast-260128=无权限'},{accountFile:'/var/lib/muse/accounts/accounts.json'}).unavailable],[['doubao-seedance-2-0-fast-260128','无权限']]);
  assert.ok(table.image.models.has('gpt-image-2.6-flare'),'gpt-image-2.6-flare is optional, outside the chain');
  assert.deepEqual([...table.video.models.keys()],['doubao-seedance-2-0-260128','doubao-seedance-2-5-260628','doubao-seedance-2-0-fast-260128','doubao-seedance-2-5-flash-261115']);
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,chain:['nope']}}),/image chain/);
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,moveOn:['content_rejected']}}),/moveOn/);
- assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000,videoCapMarginPercent:10});
+ assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000,videoCapMarginPercent:10,refetchTries:6,refetchMs:600000});
  assert.throws(()=>resolveGenConfig({MUSE_GEN_THUMBS:'maybe'},{accountFile:'/a/b.json'}),/MUSE_GEN_THUMBS/);
  assert.equal(resolveGenConfig({MUSE_GEN_REFUSED_HOLD_MINUTES:'30'},{accountFile:'/a/b.json'}).refusedHoldMs,1800000);
  for(const bad of ['0','10081','1.5','soon',''])assert.throws(()=>resolveGenConfig({MUSE_GEN_REFUSED_HOLD_MINUTES:bad},{accountFile:'/a/b.json'}),/MUSE_GEN_REFUSED_HOLD_MINUTES/);
@@ -522,6 +524,35 @@ test('a refused image attempt keeps 剧变 request id in its stored attempt and 
  assert.equal(view.state,'failed');assert.equal(view.error.kind,'content_rejected');
  assert.deepEqual(JSON.parse(s.store.get(first.body.job_id).attempts_json).map(item=>item.upstream_request_id),[id]);
  assert.doesNotMatch(JSON.stringify(view),new RegExp(id));
+});
+
+test('a finished video whose output was not stored reads its task again for a fresh address and is delivered',async t=>{
+ let reads=0,fails=4;
+ const tos=fakeTos(),store=tos.fetchFromUrl;
+ tos.fetchFromUrl=async(key,url,options)=>{if(fails-->0)throw Object.assign(Error('tos down'),{code:'server_error'});return store.call(tos,key,url,options);};
+ const jubian=fakeJubian({submit:async()=>({taskId:'cgt-r'}),status:async()=>({state:'succeeded',resultUrl:`https://ark.example/v.mp4?sig=${++reads}`,tokens:50639,durationSec:5.04})});
+ const s=await setup(t,{jubian,tos,limits:{refetchTries:2,refetchMs:30}});
+ const sent=await s.call('POST','/api/muse/gen/video',{body:{request_id:'r1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,resolution:'480p',carded:false}});
+ const done=await s.settled(sent.body.job_id);
+ assert.equal(done.state,'done');assert.equal(done.outputs.length,1);
+ assert.equal(reads,2,'the task is read again after the first copy failed');
+ assert.match(s.tos.fetches.at(-1).url,/sig=2$/,'the stored copy came from the fresh address');
+ assert.equal(JSON.parse(s.store.get(sent.body.job_id).units_json).output_refetches,1);
+ assert.ok(s.logs.some(line=>/output not stored; reading the task again in 0 s \(1 of 2\)/.test(line)));
+});
+
+test('a finished video whose output is never stored ends failed, keeps its charge and is recorded for a refund',async t=>{
+ let reads=0;
+ const tos=fakeTos();tos.fetchFromUrl=async()=>{throw Object.assign(Error('tos down'),{code:'server_error'});};
+ const jubian=fakeJubian({submit:async()=>({taskId:'cgt-l'}),status:async()=>({state:'succeeded',resultUrl:`https://ark.example/v.mp4?sig=${++reads}`,tokens:50639,durationSec:5.04})});
+ const s=await setup(t,{jubian,tos,limits:{refetchTries:2,refetchMs:30}});
+ const sent=await s.call('POST','/api/muse/gen/video',{body:{request_id:'l1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,resolution:'480p',carded:false}});
+ const lost=await s.settled(sent.body.job_id);
+ assert.equal(lost.state,'failed');assert.equal(lost.error.kind,'storage_failed');assert.match(lost.error.text,/管理员会按供应商实收核对退款/);
+ assert.equal(reads,3,'the first read and two more');
+ assert.equal(lost.cost.fen,233);
+ assert.equal(JSON.parse(s.store.get(sent.body.job_id).units_json).output_lost,true);
+ assert.ok(s.logs.some(line=>/output not stored after 3 reads of the task; charged 233 fen, recorded for a refund/.test(line)));
 });
 
 test('a video job that names shots records its clip before it runs and lands it in place when done',async t=>{
