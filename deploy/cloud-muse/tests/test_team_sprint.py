@@ -128,3 +128,48 @@ def test_restoring_a_paused_schedule_sets_it_active_again(tmp_path, capsys):
     record.write_text(team.json.dumps({'at': '20261204T150000', 'steps': [{'op': 'schedule-pause', 'old': old}]}), encoding='utf-8')
     team.restore(str(record), True)
     assert calls == [('schedule-set-active', {'sessionId': 's1', 'id': 'task-5d23ede8', 'active': True, 'updatedAt': 2})]
+
+
+def test_a_git_commit_writes_and_removes_only_its_paths_under_the_author_and_restore_reverts_it(tmp_path, capsys):
+    import pwd
+    import subprocess
+    team = load_module(tmp_path)
+    team.WORKSPACE = str(tmp_path)
+    repo = tmp_path / '知识库'
+    (repo / '待合并').mkdir(parents=True)
+    (repo / '待合并' / 'README.md').write_text('草稿\n', encoding='utf-8')
+    (repo / 'README.md').write_text('旧\n', encoding='utf-8')
+    (repo / '别人的.md').write_text('没提交\n', encoding='utf-8')
+    git = lambda *a: subprocess.run(['git', '-C', str(repo), *a], check=True, capture_output=True, text=True).stdout
+    git('init', '-q')
+    git('config', 'user.name', '云上 Muse')
+    git('config', 'user.email', 'muse@local')
+    git('config', 'core.quotepath', 'off')
+    (repo / '.gitignore').write_text('待合并/\n', encoding='utf-8')
+    git('add', 'README.md', '.gitignore')
+    git('commit', '-q', '-m', '起头')
+    payload = {'git_commits': [{'repo': str(repo), 'author': '技术管理 <muse@local>', 'message': '建文件夹',
+                                'write': [{'path': 'README.md', 'content': '新\n'}, {'path': '公司/目标.md', 'content': '# 目标\n'}],
+                                'remove': ['待合并', '.gitignore']}]}
+    [step] = team.build(payload, {'capabilities': []}, {'tasks': []}, {})
+    assert [w['old'] for w in step['write']] == ['旧\n', None]
+    step['commit'] = team.git_commit(step, pwd.getpwuid(os.getuid()), str(tmp_path / 'aside'))
+    assert git('log', '-1', '--format=%an|%s') == '技术管理|建文件夹\n'
+    assert sorted(git('show', '--name-only', '--format=', 'HEAD').split()) == ['.gitignore', 'README.md', '公司/目标.md']
+    assert not (repo / '待合并').exists() and (tmp_path / 'aside' / '待合并' / 'README.md').read_text(encoding='utf-8') == '草稿\n'
+    assert '别人的.md' in git('status', '--short')
+    record = tmp_path / 'before.json'
+    record.write_text(team.json.dumps({'at': '20261204T170000', 'steps': [step]}), encoding='utf-8')
+    team.live = lambda: ({}, {'tasks': []}, {})
+    team.restore(str(record), True)
+    assert (repo / 'README.md').read_text(encoding='utf-8') == '旧\n' and (repo / '待合并' / 'README.md').exists()
+    assert (repo / '.gitignore').read_text(encoding='utf-8') == '待合并/\n'
+    assert not (repo / '公司' / '目标.md').exists()
+    for bad in ('../x', '.git/config', '/etc/passwd'):
+        try:
+            team.build({'git_commits': [dict(payload['git_commits'][0], write=[{'path': bad, 'content': 'x'}], remove=[])]},
+                       {'capabilities': []}, {'tasks': []}, {})
+        except SystemExit as stop:
+            assert 'STOP' in str(stop)
+        else:
+            raise AssertionError(bad)

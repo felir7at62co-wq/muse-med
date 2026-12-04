@@ -34,30 +34,35 @@ backupOrder, learnOrder, excluded, examEpisodesPerPass, drawDay and each drama's
         proposal gets a question number and a sheet in `考场/<number>/` (a 转写 one waits for the Sunday sheet). The result
         goes under the receipt into `考务/收件回执.md`, never with a drama name, and the inbox is emptied.
   exam_ops.py seal
-        At a market question's deadline, copy `考场/<number>/答卷/` into `/var/lib/muse-exam/sealed/<number>/` with SHA-256
-        hashes and write `考场/<number>/已封存.md`.
+        At a market question's deadline, copy the regular files of `考场/<number>/答卷/` into
+        `/var/lib/muse-exam/sealed/<number>/` and write `manifest.json` (version 1: the question, the times, each file's
+        SHA-256 and whether `预测.json` is valid), then `考场/<number>/已封存.md`. Later edits change nothing sealed.
   exam_ops.py snapshot
-        Keep one copy a day of the console export's 剧壳 spend table (`drama_spend`, cumulative) and the first day each drama
-        appeared; a week's spend is two snapshots seven days apart.
-  exam_ops.py open
-        Open each exam whose planned passes are all scored (转写: the score service's log; 改编 and 制作: lines
-        `第<N>遍：<score>` in 考务's `考务/<number>/分数单.md`) or that started 7 days ago. The last checks (knowledge base over
-        all commits, touch check, exam-audit on the entry) decide whether it is void; then ops.json's consoleOpen and
-        gradingOpen run in that order and `考场/已开放.md` gets one line. A failed step stops; the next run continues there.
-  exam_ops.py install [--list <exam-list.json>] [--learn] [--propose] [--open]
+        Copy the console export's 剧壳 spend table (`drama_spend`, cumulative, replaced whole only when the 剧壳 import
+        succeeds) into `/var/lib/muse-exam/spend/<spend_through>.json` (version 1), one file per data day: a table whose
+        latest `spend_through` already has a file is not new and adds nothing. `first-seen.json` keeps the first data day
+        each drama appeared on (its launch day D) and the days since the snapshot before it; the first week's spend is the
+        cumulative spend in the file for D+6.
+
+`预测.json` (a market answer): `{"predictions": [{"item": <剧名 as in the spend table, or a 题材 label>, "p": 0..1}],
+"note": <optional text>}`, at most 500 predictions.
+
+Opening an exam belongs to the grading line's `exam_open.py` (muse-exam-open.timer): it reads `state.json`'s `slips` and
+imports `run_check(since)`, `touches(report, shell)` and `Stop` from the installed copy of this script, so those three keep
+their names and arguments.
+  exam_ops.py install [--list <exam-list.json>] [--learn] [--propose]
         Copy this script to /opt/muse/exam-ops and enable the timers: slip Sunday 17:30, hold every 15 minutes, audit daily
         08:00 (Asia/Shanghai); --learn the hourly learning sheet; --propose propose and seal every 10 minutes, the spend
-        snapshot daily 07:00, the inbox and tools/exam_propose.py; --open open every 15 minutes (ops.json must name
-        consoleOpen and gradingOpen). Timers of groups not named are switched off. --list replaces the exam list (root 0600).
+        snapshot daily 07:00, the inbox and tools/exam_propose.py. Timers of groups not named are switched off. --list
+        replaces the exam list (root 0600).
   exam_ops.py remove
         Disable and delete the timers, services, installed scripts and tools/exam_propose.py. `/var/lib/muse-exam` and the
         inbox stay.
 
-ops.json (root 0600 in /var/lib/muse-exam) holds the commands other lines provide, each a list of arguments: consoleAdd
-(the console's exam-import.mjs with `--list /dev/stdin --write`: it reads a one-entry exam list on standard input, and an
-entry the console refuses is an output JSON line with `error`; any other failure stops the run and the proposal waits),
-consoleOpen (the console's exam-open.mjs with `--entry {id}`) and gradingOpen (`{id}` is the console entry, `{number}` the
-question number). 制作 entries use the console's `hide: footage` (hide the footage, give the script).
+ops.json (root 0600 in /var/lib/muse-exam) holds `consoleAdd`, a list of arguments: the console's exam-import.mjs with
+`--list /dev/stdin --write`. It reads a one-entry exam list on standard input; an entry the console refuses is an output
+JSON line with `error`, and any other failure stops the run so the proposal waits. 制作 entries use the console's
+`hide: footage` (hide the footage, give the script).
 
 Every write into the workspace opens each path component without following a symlink, because Bots own those folders.
 """
@@ -105,11 +110,11 @@ TOOLS = "tools"
 INBOX = ".exam-drop"
 PROPOSAL_LIMIT = 256 * 1024
 ANSWER_LIMIT = 2 << 20
-EXAM_DAYS = datetime.timedelta(days=7)
 PRODUCTION_SINCE = datetime.date(2000, 1, 1)
 KINDS = {"转写": "content", "改编": "content", "制作": "content", "题材": "market", "榜单": "market"}
 HIDES = {"转写": "script", "改编": "video", "制作": "footage"}
-HOOKS = ("consoleAdd", "consoleOpen", "gradingOpen")
+HOOKS = ("consoleAdd",)
+PREDICTION_LIMIT = 500
 ROOT_UID = 0
 INSTALL_DIR = "/opt/muse/exam-ops"
 UNIT_DIR = "/etc/systemd/system"
@@ -124,9 +129,8 @@ TIMERS = {
     "propose": ("*-*-* *:00/10:00", "收考务交进收件箱的提案"),
     "seal": ("*-*-* *:05/10:00", "到截止时间封存题材和榜单的答卷"),
     "snapshot": ("*-*-* 07:00:00 Asia/Shanghai", "留一份剧壳消耗快照"),
-    "open": ("*-*-* *:07/15:00", "考完的题开放"),
 }
-GROUPS = {"learn": ("learn",), "propose": ("propose", "seal", "snapshot"), "open": ("open",)}
+GROUPS = {"learn": ("learn",), "propose": ("propose", "seal", "snapshot")}
 
 
 class Stop(Exception):
@@ -624,7 +628,9 @@ def make_dir(parent_fd, name):
 def market_sheet(number, q):
     return (f"# 考试单 · {number}\n\n- 题型：{q['format']}（{q['format_status']}）\n- 考生：{'、'.join(q['examinee'])}\n"
             f"- 题：{q['question']}\n- 口径：{q['measure']}；窗口 {q['window_days']} 天\n"
-            f"- 交卷：答卷写进 `考场/{number}/答卷/`，截止 {q['deadline']}。到点 root 把答卷复制封存、记哈希，之后改的不算。\n")
+            f"- 交卷：答卷写进 `考场/{number}/答卷/预测.json`，截止 {q['deadline']}。到点 root 把答卷复制封存、记哈希，之后改的不算。\n"
+            '- 预测.json 写成 `{"predictions": [{"item": "剧名（照剧壳里的写）或题材", "p": 0.7}], "note": "可以不写"}`，'
+            "p 是把握（0 到 1），最多 500 条；理由另写 `说明.md`。\n")
 
 
 def adapt_sheet(number, q):
@@ -660,8 +666,8 @@ def one_entry_list(entry):
 
 
 def load_ops():
-    """The commands other lines provide, from root's ops.json: consoleAdd (one-entry exam list on standard input),
-    consoleOpen and gradingOpen (`{id}` the console entry, `{number}` the question number). Missing keys mean not yet."""
+    """The commands other lines provide, from root's ops.json: consoleAdd (one-entry exam list on standard input). A
+    missing key means not yet."""
     if not os.path.exists(OPS_CONFIG):
         return {}
     ops = load_json(OPS_CONFIG, "")
@@ -844,6 +850,24 @@ def cmd_propose(args):
         os.close(ws)
 
 
+def prediction_check(path):
+    """Whether a sealed 预测.json can be scored: {"ok": true, "items": n} or {"ok": false, "items": 0, "problem": why}."""
+    if path is None:
+        return {"ok": False, "items": 0, "problem": "没交 预测.json"}
+    try:
+        data = json.loads(open(path, encoding="utf-8").read())
+    except (UnicodeDecodeError, ValueError):
+        return {"ok": False, "items": 0, "problem": "不是 UTF-8 的 JSON"}
+    items = data.get("predictions") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not 1 <= len(items) <= PREDICTION_LIMIT:
+        return {"ok": False, "items": 0, "problem": f"predictions 要是 1 到 {PREDICTION_LIMIT} 条的列表"}
+    for p in items:
+        if not (isinstance(p, dict) and isinstance(p.get("item"), str) and p["item"].strip()
+                and isinstance(p.get("p"), (int, float)) and not isinstance(p.get("p"), bool) and 0 <= p["p"] <= 1):
+            return {"ok": False, "items": 0, "problem": "每条要有 item（非空字符串）和 p（0 到 1）"}
+    return {"ok": True, "items": len(items)}
+
+
 def cmd_seal(args):
     at = datetime.datetime.now(TZ)
     state = load_state()
@@ -868,11 +892,17 @@ def cmd_seal(args):
             finally:
                 os.close(fd)
         sealed = at.isoformat(timespec="seconds")
-        write_root(os.path.join(folder, "manifest.json"),
-                   json.dumps({"number": x["number"], "sealed_at": sealed, "files": files}, ensure_ascii=False, indent=1))
+        q = load_proposal(x["number"])
+        check = prediction_check(os.path.join(folder, "预测.json") if "预测.json" in files else None)
+        manifest = {"version": 1, "number": x["number"], "kind": q["kind"], "format": q["format"],
+                    "format_status": q["format_status"], "question": q["question"], "measure": q["measure"],
+                    "window_days": q["window_days"], "deadline": q["deadline"], "received_at": x["at"],
+                    "sealed_at": sealed, "examinee": q["examinee"], "files": files, "prediction": check}
+        write_root(os.path.join(folder, "manifest.json"), json.dumps(manifest, ensure_ascii=False, indent=1))
         room = workspace_dir(ROOM, x["number"])
         try:
             lines = [f"- {n}：sha256 {h}" for n, h in files.items()] or ["- 没交卷"]
+            lines.append(f"- 预测.json：{check['items']} 条，能算分" if check["ok"] else f"- 预测.json 不能算分：{check['problem']}")
             write_into(room, "已封存.md", f"# 已封存 {x['number']}\n\nroot 在 {sealed} 封存，之后改的不算。\n\n" + "\n".join(lines) + "\n")
         finally:
             os.close(room)
@@ -882,11 +912,6 @@ def cmd_seal(args):
 
 
 def cmd_snapshot(args):
-    day = today().isoformat()
-    path = os.path.join(SPEND, f"{day}.json")
-    if os.path.exists(path):
-        print(f"{day} 的剧壳消耗快照已经有了")
-        return
     db = sqlite3.connect(f"file:{EXPORT_DB}?mode=ro", uri=True)
     try:
         rows = db.execute("SELECT drama_title, online_title, spend_fen, spend_through, fetched_at FROM drama_spend "
@@ -895,136 +920,27 @@ def cmd_snapshot(args):
         raise Stop(f"读不到剧壳消耗表：{e}")
     finally:
         db.close()
-    os.makedirs(SPEND, mode=0o700, exist_ok=True)
     through = max((r[3] for r in rows if r[3]), default=None)
+    if through is None:
+        raise Stop("剧壳消耗表是空的，或者没有一行写了算到哪天")
+    path = os.path.join(SPEND, f"{through}.json")
+    if os.path.exists(path):
+        print(f"剧壳消耗表没更新：还是算到 {through} 的那份")
+        return
+    os.makedirs(SPEND, mode=0o700, exist_ok=True)
     seen_path = os.path.join(SPEND, "first-seen.json")
-    first = load_json(seen_path, "") if os.path.exists(seen_path) else None
-    seen = {r[0]: f"早于 {day}" for r in rows} if first is None else {**{r[0]: day for r in rows}, **first}
-    write_root(path, json.dumps({"day": day, "taken_at": now(), "spend_through": through, "rows": [list(r) for r in rows]},
-                                ensure_ascii=False))
-    write_root(seen_path, json.dumps(seen, ensure_ascii=False, indent=0))
-    print(f"剧壳消耗快照 {day}：{len(rows)} 部，算到 {through}")
-
-
-def scores_by_pass(shell, stamp):
-    """{pass number: total} of the scored exam passes of `shell` whose folder carries `-考<stamp>-第<N>遍`."""
-    out = {}
-    if not os.path.exists(SCORE_LOG):
-        return out
-    for line in open(SCORE_LOG, encoding="utf-8"):
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue  # ValueError: a line cut short by a crash of the score service
-        m = re.search(rf"-考{stamp}-第(\d+)遍$", str(row.get("folder", "")))
-        if m and row.get("status") == "scored" and str(row.get("shell")) == shell:
-            out.setdefault(int(m[1]), row.get("total"))
-    return out
-
-
-def desk_scores(number):
-    """{pass number: score} from 考务's 分数单 for an adaptation or production question: lines `第<N>遍：<score>`."""
-    try:
-        fd = workspace_dir(DESK, number)
-    except FileNotFoundError:
-        return {}  # FileNotFoundError: 考务 has not written anything for this question yet
-    try:
-        data = read_regular(fd, "分数单.md", ANSWER_LIMIT) or b""
-    finally:
-        os.close(fd)
-    return {int(n): float(v) for n, v in re.findall(r"^第(\d+)遍[:：]\s*(\d+(?:\.\d+)?)", data.decode("utf-8", "replace"), re.M)}
-
-
-def exams_to_open(state):
-    """Every exam given and not yet opened: a Sunday transcription sheet or a taken adaptation or production question."""
-    sched = load_json(SCHEDULE, "排期")
-    done = {x["number"] for x in state["opened"]}
-    items = []
-    for x in state["slips"]:
-        number = x.get("number") or f"转写-{x['date']}"
-        if number not in done:
-            title = load_proposal(number)["titles"][0] if x.get("number") else sched["dramas"][x["shell"]]["title"]
-            passes = next((p["passes"] for p in state["proposals"] if p["number"] == number), 4)
-            items.append({"number": number, "kind": "转写", "shell": x["shell"], "title": title, "start": x["date"], "passes": passes})
-    for x in state["proposals"]:
-        if x["kind"] in ("改编", "制作") and x["number"] not in done:
-            items.append({"number": x["number"], "kind": x["kind"], "shell": x["shells"][0],
-                          "title": load_proposal(x["number"])["titles"][0], "start": x["at"][:10], "passes": x["passes"],
-                          "console_id": x["console_id"]})
-    return items
-
-
-def final_checks(item, entry):
-    """Why this exam is void, from the last checks before it opens: the knowledge base over all commits, the touch check
-    since it started, and exam-audit's verdicts on this entry since it was added. A check that cannot run stops."""
-    problems = []
-    r = subprocess.run(["timeout", "300", "nice", "-n", "19", "/usr/bin/python3", "-I", KB_CHECK, "--history"],
-                       capture_output=True, text=True)
-    if r.returncode == 1:
-        problems.append("知识库里查到考题")
-    elif r.returncode:
-        raise Stop(f"开放前的知识库考题核对没跑成：{(r.stderr.strip().splitlines() or ['退出码 ' + str(r.returncode)])[-1][:200]}")
-    why = touches(run_check(datetime.date.fromisoformat(item["start"])), item["shell"])
-    if why:
-        problems.append("被碰过：" + "、".join(why))
-    start = datetime.datetime.fromtimestamp(entry["added_at"] / 1000, TZ).strftime("%Y-%m-%d %H:%M")
-    end = datetime.datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
-    audit = subprocess.run([NODE, EXAM_AUDIT, "--db", CONSOLE_DB, "--sessions", SESSIONS, "--bots", BOTS, "--from", start,
-                            "--to", end, "--entry", str(entry["id"]), "--json"], capture_output=True, text=True)
-    if audit.returncode:
-        raise Stop(f"开放前的 exam-audit 出错：{audit.stderr.strip()[:300]}")
-    cheats = [b["bot"] for b in json.loads(audit.stdout).get("bots", [])
-              if not b.get("grader") and b.get("verdict") == "certain" and entry["id"] in b.get("void", [])]
-    if cheats:
-        problems.append("作弊：" + "、".join(cheats))
-    return problems
-
-
-def cmd_open(args):
-    ops = load_ops()
-    missing = [k for k in ("consoleOpen", "gradingOpen") if k not in ops]
-    if missing:
-        raise Stop(f"开放还不能做：{OPS_CONFIG} 里没有 {'、'.join(missing)}")
-    state = load_state()
-    rows = console_rows()
-    for item in exams_to_open(state):
-        entry = next((r for r in rows if r["id"] == item.get("console_id")), None) or next(
-            (r for r in rows if r["category"] == "exam" and item["shell"] in r["shells"]), None)
-        if entry is None:
-            print(f"{item['number']}：管理台名单里没有它，跳过")
-            continue
-        scores = scores_by_pass(item["shell"], item["start"].replace("-", "")) if item["kind"] == "转写" else desk_scores(item["number"])
-        due = datetime.date.fromisoformat(item["start"]) + EXAM_DAYS
-        if len(scores) < item["passes"] and today() < due:
-            continue
-        record = next((x for x in state.setdefault("opening", []) if x["number"] == item["number"]), None)
-        if record is None:
-            record = {"number": item["number"], "console_id": entry["id"], "problems": final_checks(item, entry)}
-            state["opening"].append(record)
-            save_state(state)
-        if not entry["opened_at"]:
-            r = run_hook(ops["consoleOpen"], {"id": entry["id"], "number": item["number"]})
-            if r.returncode:
-                raise Stop(f"管理台开放 {item['number']} 出错：{r.stderr.strip()[-300:]}")
-        r = run_hook(ops["gradingOpen"], {"id": entry["id"], "number": item["number"]})
-        if r.returncode:
-            raise Stop(f"判卷线的开放脚本 {item['number']} 出错：{r.stderr.strip()[-300:]}（管理台已开放，下次只重跑这一步）")
-        state["opening"].remove(record)
-        state["opened"].append({**record, "at": now(), "scores": {str(k): v for k, v in scores.items()}})
-        save_state(state)
-        listed = "、".join(f"第{n}遍 {v}" for n, v in sorted(scores.items())) or "没有分数"
-        void = f"；这场作废（{'；'.join(record['problems'])}）" if record["problems"] else ""
-        ws = workspace_dir()
-        try:
-            room = make_dir(ws, ROOM)
-        finally:
-            os.close(ws)
-        try:
-            append_into(room, "已开放.md", f"- {today().isoformat()} 已开放：{item['title']}（题号 {item['number']}），"
-                                          f"考了 {len(scores)} 遍，{listed}{void}\n")
-        finally:
-            os.close(room)
-        print(f"开放了 {item['number']}{void}")
+    first = load_json(seen_path, "")["dramas"] if os.path.exists(seen_path) else None
+    earlier = sorted(n[:-5] for n in os.listdir(SPEND) if re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json", n) and n[:-5] < through)
+    gap = (datetime.date.fromisoformat(through) - datetime.date.fromisoformat(earlier[-1])).days if earlier else None
+    fresh = {r[0]: {"first_through": through, "taken_on": today().isoformat(), "before_snapshots": first is None,
+                    "gap_days": gap} for r in rows}
+    seen = fresh if first is None else {**fresh, **first}
+    keys = ("drama_title", "online_title", "spend_fen", "spend_through", "fetched_at")
+    write_root(path, json.dumps({"version": 1, "spend_through": through, "taken_at": now(),
+                                 "fetched_at": max((r[4] for r in rows if r[4]), default=None),
+                                 "rows": [dict(zip(keys, r)) for r in rows]}, ensure_ascii=False))
+    write_root(seen_path, json.dumps({"version": 1, "dramas": seen}, ensure_ascii=False, indent=0))
+    print(f"剧壳消耗快照：{len(rows)} 部，算到 {through}")
 
 
 def unit_texts(script):
@@ -1074,10 +990,6 @@ def cmd_install(args):
     for need in needs:
         if not os.path.exists(need):
             raise Stop(f"缺 {need}")
-    if args.open:
-        missing = [k for k in ("consoleOpen", "gradingOpen") if k not in load_ops()]
-        if missing:
-            raise Stop(f"--open 要先在 {OPS_CONFIG} 里配 {'、'.join(missing)}")
     console_entries("exam")
     os.makedirs(HOME, mode=0o700, exist_ok=True)
     os.chmod(HOME, 0o700)
@@ -1138,7 +1050,7 @@ def main(argv=None):
     sub.add_parser("learn")
     sub.add_parser("hold")
     sub.add_parser("audit").add_argument("--date")
-    for name in ("propose", "seal", "snapshot", "open"):
+    for name in ("propose", "seal", "snapshot"):
         sub.add_parser(name)
     i = sub.add_parser("install")
     i.add_argument("--list")
@@ -1148,7 +1060,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         {"slip": cmd_slip, "learn": cmd_learn, "hold": cmd_hold, "audit": cmd_audit, "propose": cmd_propose, "seal": cmd_seal,
-         "snapshot": cmd_snapshot, "open": cmd_open, "install": cmd_install, "remove": cmd_remove}[args.cmd](args)
+         "snapshot": cmd_snapshot, "install": cmd_install, "remove": cmd_remove}[args.cmd](args)
     except Stop as e:
         print(f"STOP: {e}", file=sys.stderr)
         return 1

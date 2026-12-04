@@ -18,7 +18,9 @@ its `role` or `workDir` (the Bot keeps its id, chats and skills). A new Bot copi
 the copied instructions or, with `instructions`, takes a whole new text; it gets the skills in `capabilities`, and with
 `copy_capabilities` also the source's skills except `drop_capabilities`. Every named skill must exist or be in the batch. Steps that only root can do on the server go in `manual`; plan prints them and
 apply does not run them. A payload may also write files under the cloud workspace for muse-cloud and make a folder there a
-local git repository. A payload with a `draft` field is planned but never applied. `apply`
+local git repository; a `git_commits` entry writes and removes files inside such a repository and commits only those
+paths as muse-cloud under its `author`; a path to remove that git does not track is moved aside into the operation
+folder instead. Restore reverts that commit and moves those paths back. A payload with a `draft` field is planned but never applied. `apply`
 holds the cloud deploy lock so it never runs during a release switch, and refuses while the latest switched release
 still waits for its check; `plan` prints whether that gate would stop an apply. A recreated schedule keeps its group chat; an rrule timing becomes `every` and loses its clock phase.
 """
@@ -30,6 +32,7 @@ import json
 import os
 import pwd
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -203,6 +206,24 @@ def build(payload, st, sch, bots, planned=()):
         if os.path.exists(os.path.join(g["path"], ".git")):
             raise SystemExit(f"STOP: {g['path']} is already a git repository")
         steps.append({"op": "git-init", **g})
+    for g in payload.get("git_commits", []):
+        repo = g["repo"]
+        if not repo.startswith(WORKSPACE + "/") or not os.path.isdir(os.path.join(repo, ".git")):
+            raise SystemExit(f"STOP: {repo} is not a git repository under {WORKSPACE}")
+        for rel in [w["path"] for w in g.get("write", [])] + list(g.get("remove", [])):
+            if rel.startswith("/") or ".." in rel.split("/") or rel.split("/")[0] in (".git", ""):
+                raise SystemExit(f"STOP: {rel} is not a path inside {repo}")
+        writes = []
+        for w in g.get("write", []):
+            full = os.path.join(repo, w["path"])
+            old = open(full, encoding="utf-8").read() if os.path.exists(full) else None
+            if old != w["content"]:
+                writes.append({"path": w["path"], "content": w["content"], "old": old})
+        for rel in g.get("remove", []):
+            if not os.path.exists(os.path.join(repo, rel)):
+                raise SystemExit(f"STOP: {os.path.join(repo, rel)} is not there to remove")
+        steps.append({"op": "git-commit", "repo": repo, "write": writes, "remove": list(g.get("remove", [])),
+                      "author": g["author"], "message": g["message"]})
     for s in payload.get("schedules", []):
         target = s.get("target_bot")
         if s["op"] in ("recreate", "delete", "resume", "pause"):
@@ -269,6 +290,10 @@ def describe(steps, out, extra=()):
             lines.append(f"{'改' if s['old'] is not None else '写'}文件  {s['path']}（{len(s['content'])} 字，{s['owner']} {s['mode']}）")
         elif op == "git-init":
             lines.append(f"建 git  {s['path']}（提交署名 {s['name']}，只在本机，不加远端）")
+        elif op == "git-commit":
+            made = [w["path"] for w in s["write"] if w["old"] is None]
+            changed = [w["path"] for w in s["write"] if w["old"] is not None]
+            lines.append(f"git 提交  {s['repo']}：新写 {len(made)} 个 {made}，改 {changed}，删 {s['remove']}，作者 {s['author']}")
         elif op.startswith("schedule-"):
             old, new = s.get("old"), s.get("new")
             if op == "schedule-recreate":
@@ -362,6 +387,8 @@ def apply(steps, payload_path):
             write_file(s, u)
         elif op == "git-init":
             git_init(s)
+        elif op == "git-commit":
+            s["commit"] = git_commit(s, u, os.path.join(os.path.dirname(os.path.abspath(payload_path)), f"aside-{record['at']}"))
         elif op == "schedule-recreate":
             _create_schedule(s["new"])
             call("schedule-delete", {"sessionId": s["old"]["sessionId"], "id": s["old"]["id"]})
@@ -396,6 +423,38 @@ def write_file(s, u):
     if s["owner"] == "muse-cloud":
         os.chown(tmp, u.pw_uid, u.pw_gid)
     os.replace(tmp, path)
+
+
+def _git(repo, *args, check=True):
+    """Runs git in `repo`, as muse-cloud when this runs as root (the repository belongs to muse-cloud)."""
+    cmd = ["git", "-C", repo, *args]
+    if os.geteuid() == 0:
+        cmd = ["runuser", "-u", "muse-cloud", "--", "env", f"HOME={pwd.getpwnam('muse-cloud').pw_dir}"] + cmd
+    return subprocess.run(cmd, check=check, capture_output=True, text=True)
+
+
+def git_commit(s, u, aside):
+    """Writes and removes the step's files and commits only those paths under its author; returns the commit id.
+
+    A path to remove that git does not track goes to `aside`/<path> (recorded in `s["moved"]`), so nothing is deleted."""
+    if _git(s["repo"], "diff", "--cached", "--quiet", check=False).returncode:
+        raise SystemExit(f"STOP: {s['repo']} has staged changes that are not this batch's")
+    for w in s["write"]:
+        write_file({"path": os.path.join(s["repo"], w["path"]), "content": w["content"], "mode": "0644",
+                    "owner": "muse-cloud" if os.geteuid() == 0 else ""}, u)
+    s["moved"] = {}
+    for rel in s["remove"]:
+        if _git(s["repo"], "ls-files", "--error-unmatch", "--", rel, check=False).returncode == 0:
+            _git(s["repo"], "rm", "-r", "-q", "--", rel)
+        else:
+            to = os.path.join(aside, rel)
+            os.makedirs(os.path.dirname(to), mode=0o700, exist_ok=True)
+            shutil.move(os.path.join(s["repo"], rel), to)
+            s["moved"][rel] = to
+    if s["write"]:
+        _git(s["repo"], "add", "--", *[w["path"] for w in s["write"]])
+    _git(s["repo"], "commit", "-q", "--author", s["author"], "-m", s["message"])
+    return _git(s["repo"], "rev-parse", "HEAD").stdout.strip()
 
 
 def git_init(s):
@@ -493,6 +552,14 @@ def restore(path, really):
                         _, sch2, _ = live()
                         made = [t for t in sch2["tasks"] if t["title"] == old["title"] and t["status"] == "active"][-1]
                         call("schedule-set-active", {"sessionId": made["sessionId"], "id": made["id"], "active": False, "updatedAt": made.get("updatedAt")})
+        elif op == "git-commit":
+            print(("revert" if really else "would revert"), s.get("commit") or "(never committed)", "in", s["repo"])
+            if really and s.get("commit"):
+                _git(s["repo"], "revert", "--no-edit", s["commit"])
+            for rel, at in (s.get("moved") or {}).items():
+                print(("move back" if really else "would move back"), at, "->", os.path.join(s["repo"], rel))
+                if really and os.path.exists(at) and not os.path.exists(os.path.join(s["repo"], rel)):
+                    shutil.move(at, os.path.join(s["repo"], rel))
         elif op in ("schedule-resume", "schedule-pause"):
             print(("set back" if really else "would set back"), s["old"]["title"], "to", s["old"]["status"])
             if really:
