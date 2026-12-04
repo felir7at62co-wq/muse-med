@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { pendingEpisodeSourceReview } from './approved-sources.ts'
+import { pendingEpisodeSourceReview, PendingSourceListening, SOURCE_LISTENING_NEXT } from './approved-sources.ts'
 import { stageEpisodeDelivery } from './stage-delivery.ts'
 import type { DramaRenderReport } from './types.ts'
 import { verifyEpisode } from './verify.ts'
@@ -77,9 +77,12 @@ export async function stageDeliveryForSession(
     const pending = pendingEpisodeSourceReview(error)
     if (input.settings.unattendedReview !== true || pending === undefined) throw error
     const preview = await verifyEpisode(input)
-    const warning = pending.message + ' 本集暂存为工作预览，先做下一集；补齐选源后再归档。'
-    const checks = [...preview.checks, { id: 'selected_source_pending', severity: 'failure' as const,
-      ok: false, detail: pending.message, fix: '回到本集补齐所列分包的选源审核，再执行 stage_delivery。' }]
+    const listening = pending instanceof PendingSourceListening
+    const warning = pending.message + (listening ? ' 本集暂存为工作预览，继续已授权的其他制作步骤。' + SOURCE_LISTENING_NEXT
+      : ' 本集暂存为工作预览，先做下一集；补齐选源后再归档。')
+    const checks = [...preview.checks, { id: listening ? 'source_listening_pending' : 'selected_source_pending',
+      severity: 'failure' as const, ok: false, detail: pending.message,
+      fix: listening ? SOURCE_LISTENING_NEXT : '回到本集补齐所列分包的选源审核，再执行 stage_delivery。' }]
     return { ...preview, method: 'stage_delivery' as const, ok: false, checks, warnings: [...preview.warnings, warning],
       summary: { ...preview.summary, checks: checks.length, failed_checks: preview.summary.failed_checks + 1,
         warnings: preview.warnings.length + 1 } }
