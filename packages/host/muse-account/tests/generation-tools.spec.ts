@@ -79,8 +79,8 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: Ret
     return JSON.parse(JSON.stringify((result as { value: unknown }).value)) as Record<string, unknown>
   }
   return { ctx, client, fiber, cwd,
-    raw: async (name: string, args: object, signal: AbortSignal) =>
-      await executeToolFixture(ctx, { name, arguments: args, callId: ToolCallId(`gen-${++next}`), signal }),
+    raw: async (name: string, args: object, signal: AbortSignal, withAgent = false) =>
+      await executeToolFixture(ctx, { name, arguments: args, callId: ToolCallId(`gen-${++next}`), signal, ...(withAgent ? { agent } : {}) }),
     call: async (name: string, args: object) => await run(name, args, false),
     callAs: async (name: string, args: object) => await run(name, args, true),
     save: async (args: object) => await run('generation_job', { action: 'save', ...args }, true) }
@@ -440,6 +440,45 @@ it('says in one line when the gateway changed image channels, what that means fo
   expect(page).toMatchObject({ items: [{ notes: expect.arrayContaining([expect.stringContaining('harness 自动更换') as string]) as string[] }, {}],
     shared_notes: [{ note: '本次花费 ¥0.40（按张）', rows: [1, 2] }] })
   expect((page.items as object[])[1]).not.toHaveProperty('notes')
+})
+
+it('saves the images done within the wait into dir in the same call, and reports a save that wrote nothing on its item', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) }, { imageWaitMs: 2_000 })
+  const png = Buffer.from('png bytes'), host = await storage({ '/out/1': bytes(png) })
+  const done: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-1'), kind: 'image', state: 'done',
+    model: 'gemini-3.1-flash-image', outputs: [{ ref: ref('out-1'), type: 'image' }] }
+  const failed: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-2'), kind: 'image', state: 'failed', outputs: [],
+    error: { kind: 'upstream_unavailable', text: '出图渠道都不可用' } }
+  f.client.quote.mockResolvedValue({ fen: 9, basis: '按张' })
+  f.client.submit.mockImplementation(async (_kind, key) => receipt(key.endsWith('-2') ? 'job-2' : 'job-1', key))
+  f.client.job.mockImplementation(async id => (id === 'job-2' ? failed : done))
+  f.client.media.mockResolvedValue([{ ref: ref('out-1'), url: host.link('/out/1'), expires_at: 1, kind: 'image', mime: 'image/png' }])
+  const made = await f.callAs('image_generate', { request_id: 'poster', dir: 'posters', items: [{ prompt: '竖版海报', ratio: '9:16' }, { prompt: '横版海报' }] })
+  expect(made).toMatchObject({ jobs: [{ job_id: 'job-1', result: { state: 'done', saved: [{ index: 1, ref: 'out-1', path: 'posters/job-1/1.png' }] } },
+    { job_id: 'job-2', result: { state: 'failed' } }] })
+  expect((made.jobs as Array<{ result: object }>)[1]!.result).not.toHaveProperty('saved')
+  expect(String(made.guidance)).toContain('result.saved')
+  expect(await readFile(join(f.cwd, 'posters/job-1/1.png'))).toEqual(png)
+  const outside = await f.callAs('image_generate', { request_id: 'outside', dir: '../elsewhere', items: [{ prompt: '竖版海报' }] })
+  expect(outside).toMatchObject({ state: 'submitted', jobs: [{ job_id: 'job-1', result: { state: 'done',
+    save_failed: { code: 'invalid-input', reason: '只能保存到当前工作目录里。' } } }] })
+  expect(await f.callAs('image_generate', { request_id: 'plain', items: [{ prompt: '竖版海报' }] })).not.toHaveProperty('jobs.0.result.saved')
+  f.client.job.mockResolvedValueOnce(done).mockRejectedValueOnce(new MuseGenerationError('unavailable'))
+  const unread = await f.callAs('image_generate', { request_id: 'unread', dir: 'posters', items: [{ prompt: '竖版海报' }] })
+  expect(unread).toMatchObject({ jobs: [{ result: { state: 'done', save_failed: { code: 'unavailable' } } }] })
+  expect(unread).not.toHaveProperty('jobs.0.result.save_failed.reason')
+  // A stop while saving keeps the receipts and reports nothing about the save.
+  f.client.media.mockImplementation(async (_refs, signal) => await new Promise<never>((_resolve, reject) => {
+    signal?.addEventListener('abort', () => { reject(new Error('stopped')) })
+  }))
+  const stop = new AbortController(), calls = f.client.media.mock.calls.length
+  const pending = f.raw('image_generate', { request_id: 'stopped', dir: 'later', items: [{ prompt: '竖版海报' }] }, stop.signal, true)
+  await vi.waitFor(() => { expect(f.client.media.mock.calls.length).toBeGreaterThan(calls) })
+  stop.abort()
+  const stopped = await pending as { isError: boolean; content: Array<{ text: string }> }
+  expect(stopped.isError).toBe(true)
+  expect(stopped.content[0]!.text).toContain('job-1')
+  expect(stopped.content[0]!.text).not.toContain('"saved"')
 })
 
 it('says which channels a job that made nothing tried, keeps network breaks apart from timeouts, and how to redo it', async () => {

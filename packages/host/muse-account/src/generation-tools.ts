@@ -472,7 +472,12 @@ interface Settled {
   readonly job: MuseGenerationJob
   readonly result: object
   readonly notes: readonly string[]
+  /** What saving into image_generate's dir did: the files, or the failure of a save that wrote nothing. */
+  readonly save?: { readonly saved: readonly MuseGenerationSavedFile[] }
+    | { readonly save_failed: { readonly code: string; readonly reason?: string } } | undefined
 }
+
+const SAVED_IN_CALL = 'With dir, a finished item\'s result.saved lists the files this call wrote, with paths relative to the working folder; present shows a saved file to the person. A file with a code was not saved (exists means a file is already there, gone means the stored result expired), and save_failed carries the code of a save that wrote nothing; generation_job save with the job_id and another or the same dir retries either. Items that had not finished are saved later with generation_job save.'
 
 /** One item of a submitting call as run() reports it: accepted with a job ID, or failed with a code and its guidance. */
 interface Submitted {
@@ -539,13 +544,15 @@ function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen:
   const jobs = outcomes.map(({ guidance, ...item }, index) => {
     if (item.code !== undefined && guidance !== undefined && !failures.has(item.code)) failures.set(item.code, guidance)
     const settled = finished?.get(index), notes = noted.own[index] ?? []
-    return settled === undefined ? item : { ...item, result: { ...settled.result, ...(notes.length === 0 ? {} : { notes }) } }
+    return settled === undefined ? item
+      : { ...item, result: { ...settled.result, ...settled.save, ...(notes.length === 0 ? {} : { notes }) } }
   })
   const state = accepted.length === outcomes.length ? 'submitted' : accepted.length > 0 ? 'partial'
     : uncertain.length === 0 ? 'failed' : refused.length === 0 ? 'uncertain' : 'partial'
+  const saving = [...finished?.values() ?? []].some(settled => settled.save !== undefined)
   const guidance = [SUBMITTED[state],
     refused.length === 0 ? '' : REFUSED + (accepted.length === 0 ? '.' : REFUSED_WITH_ACCEPTED),
-    uncertain.length === 0 ? '' : UNCERTAIN_ITEMS, accepted.length === 0 ? '' : FOLLOW]
+    uncertain.length === 0 ? '' : UNCERTAIN_ITEMS, accepted.length === 0 ? '' : FOLLOW, saving ? SAVED_IN_CALL : '']
   return { state, summary: tally(outcomes.length, accepted, acceptedFen, refused.length, uncertain.length, priced, finished, waitMs),
     ...(accepted.length === 0 && uncertain.length === 0 ? {} : unpricedNote(priced, 'submitted')),
     accepted: accepted.length, of: outcomes.length, fen: total, accepted_fen: acceptedFen, carded,
@@ -901,9 +908,12 @@ export function mountMuseGenerationTools(ctx: Context,
     return { outcomes, priced, total, carded: decision.carded }
   }
 
-  /** Upload local files, quote, confirm once for the whole call, then submit each item under its own key. */
+  /**
+   * Upload local files, quote, confirm once for the whole call, then submit each item under its own key; images are waited for,
+   * and with `dir` each one done within the wait is saved there.
+   */
   async function run<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, label: string, requestId: string | undefined,
-    planned: readonly Planned<K>[], quoteOnly: boolean): Promise<JsonValue> {
+    planned: readonly Planned<K>[], quoteOnly: boolean, dir?: string): Promise<JsonValue> {
     if (quoteOnly) {
       if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
       const { total, priced } = await priceAll(exec, operation, await bodiesOf(exec, planned))
@@ -919,6 +929,7 @@ export function mountMuseGenerationTools(ctx: Context,
       try { finished = await settle(exec, outcomes, priced) }
       catch (error) { if (!stopped()) throw error }
     }
+    if (finished !== undefined && dir !== undefined && !stopped()) finished = await saveFinished(exec, finished, dir)
     const result = submission(outcomes, priced, total, carded, finished, options.imageWaitMs)
     // A stop must not lose the receipts of items the gateway accepted and charged; the tool pipeline records a coded error.
     if (stopped()) throw new GenerationStopped(result)
@@ -1022,6 +1033,24 @@ export function mountMuseGenerationTools(ctx: Context,
     const files = await publishOutputs(client, options, root, folder, job, args.stem, signal, exec.signal, finish)
     const saved = files.filter(file => 'path' in file).length
     return { state: saved === 0 ? 'failed' : saved === files.length ? 'saved' : 'partial', job_id: job.job_id, files }
+  }
+
+  /**
+   * Save each done job image_generate saw finish into `dir`, as generation_job save does. A save that fails is reported on its
+   * item and leaves the generation as it is; after a stop the items are returned without what their saves did.
+   * @returns The finished results, each done one with what its save did.
+   */
+  async function saveFinished(exec: ToolRunContext, finished: ReadonlyMap<number, Settled>, dir: string): Promise<Map<number, Settled>> {
+    const saved = await pool([...finished], options.concurrency, async ([index, settled]): Promise<[number, Settled]> => {
+      if (settled.job.state !== 'done') return [index, settled]
+      try { return [index, { ...settled, save: { saved: (await guarded(saveJob(exec, { job_id: settled.job.job_id, dir }))).files } }] }
+      catch (error) {
+        if (exec.signal.aborted) return [index, settled]
+        const { code, reason } = generationFailure(error)
+        return [index, { ...settled, save: { save_failed: { code, ...(reason === undefined ? {} : { reason }) } } }]
+      }
+    })
+    return new Map(saved)
   }
 
   /** Run one save under the unload guard, which aborts it and waits for it to settle. */
@@ -1148,13 +1177,14 @@ export function mountMuseGenerationTools(ctx: Context,
         episode: { type: 'integer', description: 'Episode number 1–10000, recorded with the job.' },
         based_on: { type: 'string', description: 'Result ref of the earlier image this one revises.' },
       } } },
+      dir: { type: 'string', description: 'Folder in the working folder. Each image done within the wait is saved there in this call, as generation_job save does (<dir>/<job_id>/1.<ext> …), so it needs no separate save. Without dir nothing is saved.' },
     },
     output: outputSpec,
     presentCall: args => ({ card: 'generic', title: `${args.items.length} image prompt(s)`, kind: 'execute' }),
     async execute(args, exec) {
       return submitOrFail(exec.signal, async () => {
         const planned = args.items.map(item => imagePlanned(item, args.model, args.project))
-        return run(exec, 'image', '生图', args.request_id, planned, args.quote === true)
+        return run(exec, 'image', '生图', args.request_id, planned, args.quote === true, args.dir)
       })
     },
   }))
