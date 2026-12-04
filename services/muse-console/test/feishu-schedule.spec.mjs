@@ -175,7 +175,7 @@ test('V2 finalized script draft, date save, exact project linkage and delivery r
  assert.match(edit,/name="kickoff" type="date" value="2026-12-01"/u);
  const editFields={csrf:hidden(edit,'csrf'),id:recordId,revision:hidden(edit,'revision'),project:scriptTitle,style:'2D',projectUrl:projectHref,...editDates};
  app.auth.denyFresh=true;
- await text(await app.request(feishuPath,{fields:editFields}),403,'revoked manager write');
+ await text(await app.request(feishuPath,{fields:editFields}),401,'write after the gateway dropped the manager session');
  app.auth.denyFresh=false;
  assert.equal(app.seen.updates.length,0);
  await text(await app.request(feishuPath,{fields:editFields}),303,'edit task dates');

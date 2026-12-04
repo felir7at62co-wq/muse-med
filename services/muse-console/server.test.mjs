@@ -789,6 +789,25 @@ test('gateway reader identifies viewers and refreshes the organization copy in t
  await assert.rejects(broken.viewer('__Host-muse=z'),/gateway_identity_unavailable/);
 });
 
+test('gateway reader forwards an access change with the public origin and forgets cached identities once it is made',async()=>{
+ const disabled=new Set(),posts=[];let identities=0;
+ const reader=createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',publicOrigin:'https://muse.test',now:()=>0,fetch:async(url,{method='GET',headers,body})=>{
+  const who=headers.cookie.slice('__Host-muse='.length),path=new URL(url).pathname;
+  if(path==='/api/admin/accounts/access'){const form=new URLSearchParams(body);posts.push({who,origin:headers.origin,type:headers['content-type'],method,id:form.get('id'),action:form.get('action')});
+   if(form.get('id')==='a')return new Response(JSON.stringify({error:{code:'administrator_protected'}}),{status:403});
+   disabled.add(form.get('id'));return new Response(JSON.stringify({version:1,id:form.get('id'),action:form.get('action'),disabled:true}),{status:200});}
+  identities++;return disabled.has(who)?new Response(null,{status:401}):new Response(JSON.stringify({accountId:who,username:who,admin:who==='a'}),{status:200});
+ }});
+ assert.equal((await reader.viewer('__Host-muse=m')).state,'signed-in');assert.equal((await reader.viewer('__Host-muse=m')).state,'signed-in');assert.equal(identities,1,'cached');
+ assert.deepEqual(await reader.access('a',{id:'a',action:'disable'}),{status:403,body:{error:{code:'administrator_protected'}}});
+ assert.equal((await reader.viewer('__Host-muse=m')).state,'signed-in');assert.equal(identities,1,'a refused change keeps the cache');
+ assert.deepEqual(await reader.access('a',{id:'m',action:'disable'}),{status:200,body:{version:1,id:'m',action:'disable',disabled:true}});
+ assert.deepEqual(posts.at(-1),{who:'a',origin:'https://muse.test',type:'application/x-www-form-urlencoded',method:'POST',id:'m',action:'disable'});
+ assert.equal((await reader.viewer('__Host-muse=m')).state,'anonymous','the disabled person is asked about again at once');
+ const down=createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch:async()=>{throw Error('refused');}});
+ await assert.rejects(down.access('a',{id:'m',action:'signout'}),/gateway_unreachable/);
+});
+
 test('a used-up monthly amount queues no reminder: the gateway reminds from the wallet (owner 12-04)',async()=>{
  const app=await serve();
  try{

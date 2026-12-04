@@ -12,8 +12,11 @@
  * list, the totals and 记录 are live regions (`assets/live.js`); a box a person ticked keeps its tick. 部门 and 组 fold open
  * and shut; departments start open and groups shut, all open while the list is narrowed, and assets/accounts.js keeps
  * what this browser chose. 记录 lists the
- * changes, the quota shares they cleared or gave back, and 撤回. 部门 is Feishu's and stays read-only; the gateway owns
- * shutting an account off, so this page names a disabled account but does not change it.
+ * changes, the quota shares they cleared or gave back, and 撤回. 部门 is Feishu's and stays read-only.
+ *
+ * For a viewer the gateway calls an administrator, the bar also carries 停用, 启用 and 退出所有设备. The gateway owns
+ * these: the console forwards each ticked person to it with the viewer's own login, and the gateway decides who may change
+ * whom and signs the person out on every device before it answers.
  */
 import {escape,number,pill,seg} from '../html.mjs';
 import {walletWords} from '../quota-people.mjs';
@@ -101,10 +104,10 @@ function logEntry(entry,ctx){
 
 /**
  * The account list with its selection bar and change record.
- * @param {{base:string,csrf:string,tree:object[],departments:{id:string,name:string}[],groups:{id:string,name:string}[],q:string,dept:string,group:string,role:string,state:string,counts:object,ledger:{people:Map<string,{left:number|null,held:number,received:number,spent:number|null}>|null,mode:string|null,spent:number|null,unpriced:number|null}|null,notice:string|null,picked:Set<string>,done:object|null,targets:{id:string,name:string}[],people:{id:string,name:string}[],log:object[],nameOf:(id:string)=>string}} data `tree` from `placement.tree` over the shown people (`account`, `name`, `username`, `role`, `jobTitle`, `manager`, `state` (quota-people.mjs `walletState`, null while the ledger does not answer), `disabled`, `fixed` for the owner, whom nobody changes); `ledger` holds the wallet's 剩 and 本月已花 per account and the company total (null when the ledger did not answer); the departments and groups to filter by; filters and totals; the people ticked; the batch just made (`done`, from `peopleLog`); the groups people can move to, everyone who can be a 上级, and the record.
+ * @param {{base:string,csrf:string,tree:object[],departments:{id:string,name:string}[],groups:{id:string,name:string}[],q:string,dept:string,group:string,role:string,state:string,counts:object,ledger:{people:Map<string,{left:number|null,held:number,received:number,spent:number|null}>|null,mode:string|null,spent:number|null,unpriced:number|null}|null,notice:string|null,picked:Set<string>,done:object|null,targets:{id:string,name:string}[],people:{id:string,name:string}[],log:object[],nameOf:(id:string)=>string}} data `tree` from `placement.tree` over the shown people (`account`, `name`, `username`, `role`, `jobTitle`, `manager`, `state` (quota-people.mjs `walletState`, null while the ledger does not answer), `disabled`, `fixed` for the owner, whom nobody changes); `ledger` holds the wallet's 剩 and 本月已花 per account and the company total (null when the ledger did not answer); the departments and groups to filter by; filters and totals; the people ticked; the batch just made (`done`, from `peopleLog`); the groups people can move to, everyone who can be a 上级, and the record; `access` adds 停用, 启用 and 退出所有设备 to the bar (the viewer is a gateway administrator).
  * @returns {string} Page body.
  */
-export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='',role,state,counts,ledger=null,notice,picked,done,targets,people,log,nameOf}){
+export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='',role,state,counts,ledger=null,notice,picked,done,targets,people,log,nameOf,access=false}){
  const expand=!!(q||dept||group||person||role&&role!=='all'||state&&state!=='all');
  const href=changes=>base+'/admin?'+new URLSearchParams(Object.entries({q,dept,group,person,role,state,...changes}).filter(([,value])=>value&&value!=='all').map(([key,value])=>[key,String(value)])).toString();
  const keep=Object.entries({q,dept,group,person,role,state}).filter(([,value])=>value&&value!=='all').map(([name,value])=>hidden(name,value)).join('');
@@ -125,6 +128,7 @@ export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='
 <span class="pa">${choose('to','移到组…',[...targets,{id:'none',name:'不在任何组'}])}<button class="btn sm dark" type="submit" name="op" value="group">移过去</button></span><span class="sep"></span>
 <button class="btn sm" type="submit" name="op" value="lead_on">设为组长</button><button class="btn sm" type="submit" name="op" value="lead_off">设为组员</button><span class="sep"></span>
 <span class="pa">${choose('manager','上级…',[...people,{id:'none',name:'无上级'}])}<button class="btn sm" type="submit" name="op" value="manager">改上级</button></span>
+${access?'<span class="sep"></span><button class="btn sm" type="submit" name="op" value="signout">退出所有设备</button><button class="btn sm" type="submit" name="op" value="disable">停用</button><button class="btn sm" type="submit" name="op" value="enable">启用</button>':''}
 <button class="btn ghost sm" type="reset">取消</button></div>`;
  const chips=[{label:'全部',on:state==='all',href:href({state:null})},...STATES.map(([id,label])=>({label:`${label}${counts[id]?`<span class="n${id==='disabled'?'':' warn'}">${number(counts[id])}</span>`:''}`,on:state===id,href:href({state:id})}))];
  const first=done?.rows[0],doneText=!first?'':first.field==='head'?`${first.after.subject??''}的组长改成「${first.after.label}」`:`${number(done.rows.length)} 人的${PEOPLE_FIELDS[first.field]}改成「${first.after.label}」`;

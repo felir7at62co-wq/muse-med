@@ -29,9 +29,11 @@ function decodeChunk(message,maximum) {
  * Create a relay without listening on another port. Every desktop and browser is authenticated by the gateway.
  * @param {object} options Account store, session validity, bounded transfer settings and the optional `cloudDevice`
  * `{deviceId,ownerAccountId}`: the owner's cloud computer, which only that account may connect and therefore open.
+ * `sessionExpiry(session)` returns a session's latest expiry, so a desktop connection or request outlives the expiry it
+ * started with while its login is renewed; without it, each ends at the expiry its session had when it started.
  * @returns {object} Upgrade, forwarding and revocation operations owned by the gateway lifetime.
  */
-export function createDesktopRelay({store,validSession,publicOrigin,now=Date.now,chunkBytes=32768,ackTimeoutMs=15000,maxRequests=64,maxControlBytes=262144,maxUploadBytes=1073741824,heartbeatIntervalMs=15000,heartbeatTimeoutMs=30000,maxDevices=20,cloudDevice}) {
+export function createDesktopRelay({store,validSession,sessionExpiry,publicOrigin,now=Date.now,chunkBytes=32768,ackTimeoutMs=15000,maxRequests=64,maxControlBytes=262144,maxUploadBytes=1073741824,heartbeatIntervalMs=15000,heartbeatTimeoutMs=30000,maxDevices=20,cloudDevice}) {
  if(cloudDevice!==undefined&&(!validDeviceId(cloudDevice?.deviceId)||typeof cloudDevice.ownerAccountId!=='string'||!/^[a-f0-9]{16}$/.test(cloudDevice.ownerAccountId)))throw Error('Invalid cloud computer owner');
  for(const [name,value,min,max]of [['chunkBytes',chunkBytes,1024,32768],['ackTimeoutMs',ackTimeoutMs,100,120000],['maxRequests',maxRequests,1,1024],['maxControlBytes',maxControlBytes,65536,1048576],['maxUploadBytes',maxUploadBytes,1,1099511627776],['heartbeatIntervalMs',heartbeatIntervalMs,100,120000],['heartbeatTimeoutMs',heartbeatTimeoutMs,100,120000]])if(!Number.isSafeInteger(value)||value<min||value>max)throw Error('Invalid desktop '+name);
  const wss=new WebSocketServer({noServer:true,maxPayload:maxControlBytes,perMessageDeflate:false});
@@ -155,7 +157,7 @@ export function createDesktopRelay({store,validSession,publicOrigin,now=Date.now
   wss.handleUpgrade(req,socket,head,ws=>{
    const desktop={ws,session,accountId:session.id,ready:false,requests:new Map()};
    desktop.handshake=setTimeout(()=>disconnect(desktop),ackTimeoutMs);desktop.handshake.unref();
-   desktop.cancelExpiry=scheduleSessionExpiry(session.expiry,()=>disconnect(desktop),{now});
+   desktop.cancelExpiry=scheduleSessionExpiry(session.expiry,()=>disconnect(desktop),{now,current:sessionExpiry&&(()=>sessionExpiry(session))});
    ws.on('message',bytes=>{
     let parsed;try{parsed=JSON.parse(bytes.toString());}catch(error){ws.close(1008,'Invalid control JSON');return;}
     void message(desktop,parsed).catch(()=>{ws.close(1008,'Invalid desktop message');disconnect(desktop);});
@@ -183,7 +185,7 @@ export function createDesktopRelay({store,validSession,publicOrigin,now=Date.now
  function createState(desktop,session,kind,target) {
   if(desktop.requests.size>=maxRequests)return null;
   const id=randomUUID(),state={id,desktop,session,kind,...target,nextResponse:0,done:false,incoming:false};
-  state.cancelExpiry=scheduleSessionExpiry(session.expiry,()=>fail(state,401),{now});
+  state.cancelExpiry=scheduleSessionExpiry(session.expiry,()=>fail(state,401),{now,current:sessionExpiry&&(()=>sessionExpiry(session))});
   desktop.requests.set(id,state);return state;
  }
  async function upload(state,source,bytesType='request-chunk') {

@@ -4,6 +4,7 @@ import {open} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {isAbsolute} from 'node:path';
 import {FEISHU_ORGANIZATION_SCOPES,readFeishuOrganization} from './feishu-organization.mjs';
+import {SESSION_COOKIE_MAX_AGE_S} from './session-store.mjs';
 
 const AUTHORIZATION_URL='https://accounts.feishu.cn/open-apis/authen/v1/authorize';
 const TOKEN_URLS=Object.freeze({v3:'https://accounts.feishu.cn/oauth/v3/token',v2:'https://open.feishu.cn/open-apis/authen/v2/oauth/token'});
@@ -173,7 +174,7 @@ export function createFeishuLogin({config,publicOrigin,environment='production',
    const destination=attribute(a.bindAccountId===undefined?returnPath(a.desktopLogin):'/account?feishu=bound');
    // A rendered first-party document starts the next navigation with the Strict session cookie.
    const content=a.desktopConsent?'<h1>登录成功</h1><p>请返回 MUSE，桌面端将自动完成登录。</p>':`<h1>MUSE</h1><p>飞书身份已确认，正在继续登录。</p><p><a href="${destination}">继续 →</a></p><meta http-equiv="refresh" content="0;url=${destination}">`;
-   reply(res,200,page('MUSE',content,true),{...pageHeaders,'set-cookie':[clearCookie,`${cookieName}=${credential}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(sessionTtlMs/1000)}`]});
+   reply(res,200,page('MUSE',content,true),{...pageHeaders,'set-cookie':[clearCookie,`${cookieName}=${credential}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${SESSION_COOKIE_MAX_AGE_S}`]});
   }catch(error){
    const diagnostic={stage,elapsedMs:Math.max(0,Math.round(performance.now()-startedAt)),...failureReason(error,stage,signal)};
    try{await onFailure(diagnostic);}catch(diagnosticError){

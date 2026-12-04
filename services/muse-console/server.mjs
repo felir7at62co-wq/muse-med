@@ -148,6 +148,11 @@ function allowSameOriginFrame(res){
  };
  res.writeHead=(code,...rest)=>typeof rest[0]==='string'?writeHead(code,rest[0],allow(rest[1])):writeHead(code,allow(rest[0]));
 }
+/** The 账号 bar's buttons the gateway carries out (停用, 启用, 退出所有设备). */
+const ACCESS_ACTIONS=['disable','enable','signout'];
+/** Why the gateway left a ticked person as they were, by its refusal code. */
+const ACCESS_REFUSALS={forbidden:'网关不认你是管理员',administrator_protected:'只有主人能改管理员的账号',account_protected:'只有主人能改主人的账号',last_administrator:'至少要留一个启用的管理员'};
+const accessNotice=(action,count)=>({disable:`已停用 ${count} 人，他们已经掉线。`,enable:`已启用 ${count} 人，要重新登录才能用。`,signout:`${count} 人已在所有设备上退出，重新登录就能接着用。`})[action];
 /** Schemas of the state database. */
 export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,knowledgeSchema,examsSchema];
 
@@ -648,6 +653,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  function accountsBodyOf(ctx,params,{notice=null,picked=null,figures=null}={}){
   const view=accountsView(ctx,params,figures),{people}=view;
+  const accessCount=/^[1-9]\d{0,2}$/.test(params.get('n')??'')?Number(params.get('n')):0;
+  notice??=ACCESS_ACTIONS.includes(params.get('access'))&&accessCount?accessNotice(params.get('access'),accessCount):null;
   const {q,role,state:shownState}=view.filters,others=Object.fromEntries(Object.entries({q,role,state:shownState}).filter(([,value])=>value&&value!=='all'));
   const filterHtml=filterBar(view.filter,{action:base+'/admin',href:changes=>base+'/admin?'+new URLSearchParams({...others,...view.filter.query(changes)}),
    keep:[['role',role==='all'?'':role],['state',shownState==='all'?'':shownState]],
@@ -660,7 +667,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return accountsBody({base,csrf:formToken(secret,ctx.viewer.session),tree:bySize(tree(view.shown,person=>person.account,view.placement,{zero:()=>0,add:sum=>sum+1})),filterHtml,...view.filters,counts:view.counts,
    ledger:figures,notice,picked:pick,done:batch,
    targets:[...place.groups].map(([id,name])=>({id,name})),people:people.filter(person=>!person.disabled).map(person=>({id:person.account,name:person.name})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN')),
-   log:peopleLog(state,{limit:30}),nameOf:ctx.names.nameOf});
+   log:peopleLog(state,{limit:30}),nameOf:ctx.names.nameOf,access:ctx.viewer.gatewayAdmin===true});
  }
  const accountsPage=async(res,ctx,params,options={})=>page(res,ctx,{active:'accounts',title:'用户管理',code:options.code,body:accountsBodyOf(ctx,params,{...options,figures:await accountMoney(ctx)})});
  // The selection bar's form: the people ticked one by one, plus everyone shown under a ticked group or department.
@@ -682,6 +689,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const view=accountsView(ctx,filters,filters.get('state')==='unallocated'?await accountMoney(ctx):null),groupsTicked=new Set(form.getAll('all')),departmentsTicked=new Set(form.getAll('alld'));
   for(const person of view.shown)if(!person.fixed&&(groupsTicked.has(groupKey(person))||departmentsTicked.has(person.department?.id??'')))picks.add(person.account);
   const op=form.get('op'),to=form.get('to'),manager=form.get('manager');
+  if(ACCESS_ACTIONS.includes(op)){await accessPost(res,ctx,{action:op,picks,filters,back});return;}
   const input=op==='group'?{field:'group',value:to==='none'?'':to??null}:op==='lead_on'||op==='lead_off'?{field:'lead',value:op==='lead_on'}
    :op==='manager'?{field:'manager',value:manager==='none'?'':manager??null}:{field:op??'',value:null};
   let made;
@@ -691,6 +699,22 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }catch(error){await again(error);return;}
   if(!made.batch){await accountsPage(res,ctx,filters,{notice:'都已经是这样了，没有改。',picked:picks});return;}
   redirect(res,back({batch:made.batch}));
+ }
+ // 停用, 启用 and 退出所有设备 go to the gateway one ticked person at a time with the viewer's own login. The gateway decides
+ // who may change whom and answers once that person's logins are revoked; a refusal leaves that person as they were.
+ async function accessPost(res,ctx,{action,picks,filters,back}){
+  if(!picks.size){await accountsPage(res,ctx,filters,{notice:'先勾选要改的人。',picked:picks,code:400});return;}
+  const refused=new Map();let changed=0;
+  // The viewer goes last: signing themself out first would leave their login unable to change the others.
+  for(const id of [...picks].sort((a,b)=>(a===ctx.me.id)-(b===ctx.me.id))){
+   const answer=await gateway.access(ctx.viewer.session,{id,action});
+   if(answer.status===200){changed++;recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'account-access',subject:id,after:{action}});continue;}
+   const code=answer.body?.error?.code;refused.set(id,ACCESS_REFUSALS[code]??(answer.status===400&&id===ctx.me.id?'不能在这里停用或启用自己':'网关没有答应，请刷新后再试'));
+  }
+  if(!refused.size){redirect(res,back({access:action,n:String(changed)}));return;}
+  const reasons=new Map();for(const [id,reason] of refused)reasons.set(reason,[...reasons.get(reason)??[],ctx.names.nameOf(id)]);
+  const notice=[changed?accessNotice(action,changed):'',...[...reasons].map(([reason,names])=>`${names.slice(0,5).join('、')}${names.length>5?` 等 ${names.length} 人`:''}没有改：${reason}。`)].filter(Boolean).join(' ');
+  await accountsPage(res,ctx,filters,{notice,picked:new Set(refused.keys()),code:403});
  }
 
  // 榜单: the shared filter bar's choice (rank-choice.mjs) read from the station, with our scripts beside each drama. A
@@ -1340,7 +1364,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    // The installer download page is public: the installers themselves are public, and links travel through Feishu.
    if(path==='/download'||path.startsWith('/download/')){if(!['GET','HEAD'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}await downloadPage(req,res,path,url.searchParams);return;}
    if(!['GET','HEAD','POST'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD, POST'});return;}
-   const viewer=await gateway.viewer(req.headers.cookie);
+   // A form post asks the gateway again rather than trusting the cached identity, so a person disabled or signed out
+   // anywhere changes nothing here from that moment on.
+   const viewer=await gateway.viewer(req.headers.cookie,{fresh:req.method==='POST'});
    if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'用飞书登录主站后再打开管理台。',href:config.loginPath,label:'去登录'}));return;}
    const ctx=contextOf(viewer,deps),params=url.searchParams;
    // 嵌入版 (Muse's page cards open console pages in a webview): `?embed=card` drops the sidebar and keeps doing so for

@@ -32,7 +32,7 @@ export function cookieValue(header,name){
  * come from the roles file. The organization view totals a day's usage with several scans on the gateway's only
  * thread, so it is read at most every `organizationMs`, by one request at a time, and handed to `onOrganization`.
  * @param {{origin:string,cookieName:string,publicOrigin?:string|null,onOrganization?:(answer:object,at:number)=>void,fetch?:typeof fetch,timeoutMs?:number,cacheMs?:number,organizationMs?:number,now?:()=>number}} options Loopback gateway origin, session cookie name, the public origin a write names as its `origin` header, organization sink and test seams.
- * @returns {{viewer(cookieHeader:string|undefined,options?:{fresh?:boolean}):Promise<object>,credit(session:string,path:string,options?:{method?:'GET'|'POST',body?:object}):Promise<{status:number,body:any}>}} Viewer resolver and the money-ledger call.
+ * @returns {{viewer(cookieHeader:string|undefined,options?:{fresh?:boolean}):Promise<object>,credit(session:string,path:string,options?:{method?:'GET'|'POST',body?:object}):Promise<{status:number,body:any}>,access(session:string,change:{id:string,action:'disable'|'enable'|'signout'}):Promise<{status:number,body:any}>}} Viewer resolver, the money-ledger call and the account-access change.
  */
 export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrganization=()=>{},fetch:request=globalThis.fetch,timeoutMs=15_000,cacheMs=30_000,organizationMs=300_000,now=Date.now}){
  const cache=new Map();
@@ -104,5 +104,25 @@ export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrgan
   try{parsed=await response.json();}catch{await response.body?.cancel().catch(()=>{});}
   return {status:response.status,body:parsed};
  }
- return {viewer,credit};
+ /**
+  * Disable, enable, or sign one account out on every device, as the viewer, through the gateway's
+  * `/api/admin/accounts/access`. The gateway decides who may change whom and answers only after the account's sessions are
+  * revoked and its connections closed. After a change it accepts, every cached identity is dropped, so the changed account's
+  * next console request asks the gateway again instead of riding the cache for up to `cacheMs`.
+  * @param {string} session The viewer's session cookie value.
+  * @param {{id:string,action:'disable'|'enable'|'signout'}} change The account and what to do to it.
+  * @returns {Promise<{status:number,body:any}>} The gateway's status and parsed body: `{version, id, action, disabled}` on 200, `{error:{code}}` on a refusal.
+  */
+ async function access(session,{id,action}){
+  const headers={cookie:cookieName+'='+session,accept:'application/json','content-type':'application/x-www-form-urlencoded'};
+  if(publicOrigin)headers.origin=publicOrigin;
+  let response;
+  try{response=await request(origin+'/api/admin/accounts/access',{method:'POST',headers,body:new URLSearchParams({id,action}).toString(),signal:AbortSignal.timeout(timeoutMs),redirect:'manual'});}
+  catch(error){throw Object.assign(Error(error?.name==='TimeoutError'?'gateway_timeout':'gateway_unreachable'),{status:502});}
+  let parsed=null;
+  try{parsed=await response.json();}catch{await response.body?.cancel().catch(()=>{});}
+  if(response.status===200)cache.clear();
+  return {status:response.status,body:parsed};
+ }
+ return {viewer,credit,access};
 }

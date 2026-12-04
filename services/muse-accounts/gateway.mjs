@@ -35,7 +35,7 @@ import {openShellCreates} from './shell-creates.mjs';
 import {openAdminAccess} from './admin-access.mjs';
 import {openStore,validId} from './store.mjs';
 import {scheduleSessionExpiry} from './session-expiry.mjs';
-import {createMemorySessionStore,DEFAULT_SESSION_TTL_MS,openSessionStore,resolveSessionFile,resolveSessionTtlMs} from './session-store.mjs';
+import {createMemorySessionStore,DEFAULT_SESSION_TTL_MS,openSessionStore,resolveSessionFile,resolveSessionTtlMs,SESSION_COOKIE_MAX_AGE_S} from './session-store.mjs';
 import {createKbMcp} from './kb-mcp.mjs';
 import {loadDocumentGrants} from './kb-grants.mjs';
 import {verifyPersonalRoot} from './kb-personal.mjs';
@@ -168,6 +168,12 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  async function revoke(token){disconnect(token);await sessionStore.revoke(token);}
  function sessionWriteFailed(){console.error('[muse-accounts] Session revocation persistence failed');}
  function revokeSoon(token){void revoke(token).catch(sessionWriteFailed);}
+ // A login lasts sessionTtlMs from its last use. A use renews it once the remaining time has dropped by a renewal step
+ // (a thirtieth of the lifetime, at least a minute), so a busy session writes the session file at most once per step.
+ const renewStepMs=Math.max(60_000,Math.floor(sessionTtlMs/30));
+ function renew(token){const current=sessionStore.get(token);if(!current)return;const expiry=now()+sessionTtlMs;if(expiry-current.expiry<renewStepMs)return;
+  sessionStore.extend(token,expiry).catch(error=>{void error;console.error('[muse-accounts] Session renewal persistence failed');});}
+ const latestExpiry=token=>sessionStore.get(token)?.expiry;
  function touchAccount(id){try{Promise.resolve(runtime.touch?.(id)).catch(()=>{});}catch{}}
  const changed=id=>{for(const [token,accountId] of activeTokens)if(accountId===id)disconnect(token);cookies.delete(id);const pending=sessionStore.revokeAccount(id);pending.catch(sessionWriteFailed);accountRevocations.set(id,pending);};store.on('change',changed);
  // Why session() refused a request, kept with the request for logRefused.
@@ -181,14 +187,34 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   refusedClients.set(key,time);
   console.error(`[muse-accounts] refused ${printable(path,80)} (${reason}) for ${client?'client '+client:'a client without a sign-in'} from ${from}, agent "${printable(req.headers['user-agent'],120)}"; next line for this client in an hour at most`);
  }
- function session(req){const token=((req.url?.split('?')[0]==='/studio'||req.url?.startsWith('/studio/')||req.url?.startsWith('/api/desktop-models/')||req.url?.startsWith('/api/jubian/voice-slots')||req.url?.startsWith('/api/muse/')||req.url?.startsWith('/api/admin/usage')||req.url?.startsWith('/api/admin/accounts')||req.url?.startsWith('/api/admin/studio-usage'))?req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1]:undefined)??req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1);const s=sessionStore.get(token),a=s&&store.get(s.id);if(s&&a&&!a.disabled&&a.revision===s.revision&&(!devOnlyAdmin||a.admin)){activeTokens.set(token,s.id);return {token,...s,account:a};}if(token)revokeSoon(token);refusals.set(req,{token,reason:!token?'no sign-in':!s?'unknown or expired sign-in':!a?'account missing':a.disabled?'account disabled':a.revision!==s.revision?'sign-in ended by an account change':'not an administrator'});return null;}
+ function session(req){const token=((req.url?.split('?')[0]==='/studio'||req.url?.startsWith('/studio/')||req.url?.startsWith('/api/desktop-models/')||req.url?.startsWith('/api/jubian/voice-slots')||req.url?.startsWith('/api/muse/')||req.url?.startsWith('/api/admin/usage')||req.url?.startsWith('/api/admin/accounts')||req.url?.startsWith('/api/admin/studio-usage'))?req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1]:undefined)??req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1);const s=sessionStore.get(token),a=s&&store.get(s.id);if(s&&a&&!a.disabled&&a.revision===s.revision&&(!devOnlyAdmin||a.admin)){activeTokens.set(token,s.id);renew(token);return {token,...s,account:a};}if(token)revokeSoon(token);refusals.set(req,{token,reason:!token?'no sign-in':!s?'unknown or expired sign-in':!a?'account missing':a.disabled?'account disabled':a.revision!==s.revision?'sign-in ended by an account change':'not an administrator'});return null;}
  function originOK(req,required=false){return req.headers.origin?req.headers.origin===publicOrigin:!required&&req.headers['sec-fetch-site']!=='cross-site';}
- desktopRelay=createDesktopRelay({...desktopRelayOptions,store,publicOrigin,now,validSession:s=>{const current=sessionStore.get(s.token),account=store.get(s.id);return !!current&&current.id===s.id&&!!account&&!account.disabled&&account.revision===current.revision;}});
+ desktopRelay=createDesktopRelay({...desktopRelayOptions,store,publicOrigin,now,sessionExpiry:s=>latestExpiry(s.token),validSession:s=>{const current=sessionStore.get(s.token),account=store.get(s.id);return !!current&&current.id===s.id&&!!account&&!account.disabled&&account.revision===current.revision;}});
  const botCoordination=providedBotCoordination??(botTeamOptions===undefined?undefined:createBotCoordination({...botTeamOptions,store,now,authorizeDevice:request=>desktopRelay.authorizeDevice(request),onlineDevices:accountId=>desktopRelay.devices({id:accountId}).filter(device=>device.state==='online')}));
  let productionBoard=providedProductionBoard,botClosed=false;
  const workbench=createWorkbench({store,desktopRelay,orgSnapshot:()=>feishuOrgSync?.getSnapshot(),botSnapshot:(session,query)=>botCoordination?.snapshot(session,query),productionSnapshot:session=>productionBoard?.read(session),usage:modelUsage,now,cloudDeviceId:workbenchOptions.cloudDeviceId});
  // What the account page says when the account store refuses who may change an account; undefined for any other failure.
  function accountRefusal(error){return {ADMINISTRATOR_PROTECTED:'只有主人能改管理员的账号',ACCOUNT_PROTECTED:'只有主人能改主人的账号',LAST_ADMINISTRATOR:'至少要留一个启用的管理员'}[error?.code];}
+ // Disable, enable, or sign one account out on every device, and wait until its sessions are revoked and its connections
+ // closed. The account store decides who may change whom and throws its coded refusal (see accountRefusal).
+ async function changeAccess(actorId,id,action){
+  if(action==='signout')await store.signOutEverywhere(id,{actorId});
+  else{await store.setDisabled(id,action==='disable',{actorId});if(workspaceMode==='cloud'&&action==='disable')await runtime.stop?.(id);}
+  await accountRevocations.get(id);
+  console.log(`[muse-accounts] account ${id.slice(0,6)}: ${action} by ${actorId.slice(0,6)}`);
+ }
+ // The console's people page changes access through this JSON route with the viewer's own session; you cannot disable yourself.
+ async function accessRoute(req,res,s){
+  const json=(status,value)=>reply(res,status,JSON.stringify(value),{'content-type':'application/json; charset=utf-8'});
+  if(req.method!=='POST'){json(405,{error:{code:'method_not_allowed'}});return;}
+  if(!s.account.admin){json(403,{error:{code:'forbidden'}});return;}
+  const f=await form(req),id=f.get('id'),action=f.get('action');
+  if(!validId(id)||!store.get(id)||!['disable','enable','signout'].includes(action)||(action!=='signout'&&id===s.id)){json(400,{error:{code:'invalid_request'}});return;}
+  try{await changeAccess(s.id,id,action);}
+  catch(error){const code={ADMINISTRATOR_REQUIRED:'forbidden',ADMINISTRATOR_PROTECTED:'administrator_protected',ACCOUNT_PROTECTED:'account_protected',LAST_ADMINISTRATOR:'last_administrator'}[error?.code];
+   if(!code)console.error('[muse-accounts] Account access change failed');json(code?403:500,{error:{code:code??'failed'}});return;}
+  json(200,{version:1,id,action,disabled:store.get(id)?.disabled===true});
+ }
  function reply(res,status,text='',extra={}){res.writeHead(status,{'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer',...extra});res.end(text);}
  // Same-origin form navigation retains Origin for the CSRF check.
  function html(res,status,text,{feishuForm=false,accountData=false}={}){const formAction=feishuForm&&feishuLoginOptions.config?"'self' https://accounts.feishu.cn":"'self'";reply(res,status,text,{'referrer-policy':'same-origin','content-type':'text/html; charset=utf-8','content-security-policy':`default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; ${accountData?"script-src 'self'; connect-src 'self'; ":''}form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`});}
@@ -204,7 +230,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    await store.recordLogin(a.id,{at:new Date(now()).toISOString(),expectedRevision:a.revision,validateLogin:loginValid});
    const current=store.get(a.id);if(!current||current.disabled||current.revision!==a.revision)throw Error('Account authorization changed');
    activeTokens.set(token,a.id);for(const active of activeTokens.keys())if(!sessionStore.get(active))disconnect(active);
-   reply(res,303,'',{location,'set-cookie':`${cookieName}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(sessionTtlMs/1000)}`});
+   reply(res,303,'',{location,'set-cookie':`${cookieName}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${SESSION_COOKIE_MAX_AGE_S}`});
   }catch(error){await revoke(token);throw error;}
  }
  async function backend(id){if(!validId(id)&&!adminHosts[id])throw Error('Invalid account');const config=adminHosts[id]||await runtime.ensure(id);const target=new URL(config.upstream);if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password)throw Error('Invalid backend');const url=(await readFile(config.bootstrapPath,'utf8')).trim();if(new URL(url).origin!==target.origin)throw Error('Invalid bootstrap');let cached=cookies.get(id);if(!cached||cached.url!==url){const promise=(async()=>{const r=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(10000)});const c=r.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');if(r.status>=400||!c)throw Error('Bootstrap failed');return c;})();cached={url,promise};cookies.set(id,cached);promise.catch(()=>{if(cookies.get(id)===cached)cookies.delete(id);});while(cookies.size>1000)cookies.delete(cookies.keys().next().value);}return {target,cookie:await cached.promise};}
@@ -280,7 +306,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   if(!mount&&(path==='/studio'||path.startsWith('/studio/'))){
    const controller=new AbortController(),stream={destroy:()=>controller.abort()};
    if(!httpStreams.has(s.token))httpStreams.set(s.token,new Set());httpStreams.get(s.token).add(stream);
-   const cancelExpiry=scheduleSessionExpiry(s.expiry,()=>controller.abort(),{now});
+   const cancelExpiry=scheduleSessionExpiry(s.expiry,()=>controller.abort(),{now,current:()=>latestExpiry(s.token)});
    try{await studioRoute(req,res,{runtime:studioRuntime,session:s,isAuthorized:()=>{const current=session(req);return current?.token===s.token&&current.id===s.id;},publicOrigin,signal:controller.signal});}
    finally{cancelExpiry();controller.abort();const active=httpStreams.get(s.token);active?.delete(stream);if(active?.size===0)httpStreams.delete(s.token);}
    return;
@@ -293,6 +319,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    if(session(req)?.token!==s.token){reply(res,401);return;}
    reply(res,200,JSON.stringify(profile),{'content-type':'application/json; charset=utf-8'});return;
   }
+  if(!mount&&path==='/api/admin/accounts/access'){await accessRoute(req,res,s);return;}
   if(!mount&&await accountDataRoute(req,res,{path,publicOrigin,session:s,currentSession:()=>session(req),usageLedger,sessionArchives,store,admission:archiveAdmission}))return;
   if(['/account-data-client.js','/account-data.css'].includes(path)&&req.method==='GET'){reply(res,200,await readFile(new URL('.'+path,import.meta.url)),{'content-type':path.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8'});return;}
   if(!mount&&path.startsWith('/api/bot-team/')){
@@ -525,7 +552,11 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
     reply(res,303,'',{location:'/admin?org_refresh=started'});return;
    }
    if(path==='/admin'&&req.method==='GET'){const accounts=store.list(),adminCentre=!!adminAccess&&Object.keys(adminHosts).length>0;html(res,200,appendAccountData(renderAdminAccounts({accounts,session:s,devicesOf:id=>desktopRelay.devices({id}),adminCentre,adminHosts,now:now(),feishuEnabled:feishuLogin.enabled,passwordAuthEnabled:!feishuOnlyLogin,orgData:feishuOrgSync?.getSnapshot(),filters:Object.fromEntries(new URL(req.url,publicOrigin).searchParams),escape,page,environment,modelUsageEnabled:!!modelUsage}),true),{accountData:true});return;}
-   if(req.method==='POST'&&['/admin/disable','/admin/reset'].includes(path)){if(path==='/admin/reset'&&feishuOnlyLogin){reply(res,409,'当前仅开放飞书登录，账号密码操作已关闭');return;}const f=await form(req),id=f.get('id');if(!validId(id)||!store.get(id)||id===s.id){reply(res,400,'操作不可用');return;}try{if(path==='/admin/disable'){await store.setDisabled(id,f.get('disabled')==='true',{actorId:s.id});if(workspaceMode==='cloud'&&f.get('disabled')==='true')await runtime.stop?.(id);}else await store.resetPassword(id,f.get('password'),{actorId:s.id});await accountRevocations.get(id);}catch(error){const refused=accountRefusal(error);reply(res,refused?403:400,refused??'操作失败');return;}reply(res,303,'',{location:'/admin'});return;}
+   // Sign one person out on every device (their own included); the account store applies the same rules as disabling.
+   if(req.method==='POST'&&path==='/admin/signout'){const f=await form(req),id=f.get('id');if(!validId(id)||!store.get(id)){reply(res,400,'操作不可用');return;}
+    try{await changeAccess(s.id,id,'signout');}catch(error){const refused=accountRefusal(error);reply(res,refused?403:400,refused??'操作失败');return;}
+    reply(res,303,'',{location:id===s.id?'/login':`/admin?signed_out=${encodeURIComponent(id)}`});return;}
+   if(req.method==='POST'&&['/admin/disable','/admin/reset'].includes(path)){if(path==='/admin/reset'&&feishuOnlyLogin){reply(res,409,'当前仅开放飞书登录，账号密码操作已关闭');return;}const f=await form(req),id=f.get('id');if(!validId(id)||!store.get(id)||id===s.id){reply(res,400,'操作不可用');return;}try{if(path==='/admin/disable')await changeAccess(s.id,id,f.get('disabled')==='true'?'disable':'enable');else{await store.resetPassword(id,f.get('password'),{actorId:s.id});await accountRevocations.get(id);}}catch(error){const refused=accountRefusal(error);reply(res,refused?403:400,refused??'操作失败');return;}reply(res,303,'',{location:'/admin'});return;}
 
    reply(res,404);return;
   }
@@ -555,8 +586,9 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   const proxy=http.request({hostname:b.target.hostname,port:b.target.port,path:cleanUrl(req),method:req.method,headers:headers(req,b)},out=>{upstreamResponse=out;if(!scopeValid(req,s)||res.destroyed){out.destroy();res.destroy();return;}out.on('error',()=>res.destroy());res.writeHead(out.statusCode,responseHeaders(out.headers,b.target));out.pipe(res);});
   const stream={destroy(){upstreamResponse?.destroy();proxy.destroy();res.destroy();}};
   if(!httpStreams.has(s.token))httpStreams.set(s.token,new Set());httpStreams.get(s.token).add(stream);
-  const cancelExpiry=scheduleSessionExpiry(Math.min(s.expiry,context?.expiry??Infinity),()=>context?stream.destroy():revokeSoon(s.token),{now});
-  const activity=setInterval(()=>touchAccount(targetId),30000);activity.unref();
+  const cancelExpiry=scheduleSessionExpiry(Math.min(s.expiry,context?.expiry??Infinity),()=>context?stream.destroy():revokeSoon(s.token),{now,current:()=>Math.min(latestExpiry(s.token)??0,context?.expiry??Infinity)});
+  // An open workroom page counts as use: it renews the login while it stays open.
+  const activity=setInterval(()=>{touchAccount(targetId);renew(s.token);},30000);activity.unref();
   proxy.on('error',()=>{if(res.destroyed)return;if(!res.headersSent)reply(res,503,'工作间暂时不可用，请稍后刷新。');else res.destroy();});req.on('aborted',()=>stream.destroy());res.on('close',()=>{cancelExpiry();clearInterval(activity);const active=httpStreams.get(s.token);active?.delete(stream);if(active?.size===0)httpStreams.delete(s.token);upstreamResponse?.destroy();proxy.destroy();});if(bufferedBody)proxy.end(bufferedBody);else req.pipe(proxy);
  }catch(e){if(!res.headersSent)reply(res,e.status||503,e.status===413?'请求内容过大':'工作间正在准备或暂时繁忙，请稍后刷新。',{'content-type':'text/plain; charset=utf-8','retry-after':'10'});else res.destroy();}});
  server.on('upgrade',async(req,socket,head)=>{
@@ -570,7 +602,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    if(!desktopRelay.upgrade(req,socket,head,s))reject(503);return;
   }
   try{const context=scope(req,s),targetId=context?.target.id||s.id;if(workspaceMutation(new URL(req.url,'http://localhost').pathname)&&!context){reject(403);return;}if(await maintenance()){reject(503);return;}const b=await backend(targetId);if(!scopeValid(req,s)){reject(401);return;}touchAccount(targetId);const proxy=http.request({hostname:b.target.hostname,port:b.target.port,path:cleanUrl(req),headers:headers(req,b)});
-   proxy.on('upgrade',(response,upstream,backendHead)=>{if(!scopeValid(req,s)){upstream.destroy();reject(401);return;}if(!connections.has(s.token))connections.set(s.token,new Set());connections.get(s.token).add(socket);const cancelExpiry=scheduleSessionExpiry(Math.min(s.expiry,context?.expiry??Infinity),()=>context?socket.destroy():revokeSoon(s.token),{now});const touch=setInterval(()=>touchAccount(targetId),30000);touch.unref();socket.on('close',()=>{cancelExpiry();clearInterval(touch);connections.get(s.token)?.delete(socket);upstream.destroy();});socket.on('error',()=>upstream.destroy());upstream.on('error',()=>socket.destroy());upstream.on('close',()=>socket.destroy());socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(responseHeaders(response.headers,b.target)).map(([k,v])=>`${k}: ${v}\r\n`).join('')}\r\n`);if(head.length)upstream.write(head);if(backendHead.length)socket.write(backendHead);upstream.pipe(socket);socket.pipe(upstream);});proxy.on('response',r=>{r.resume();reject(502);});proxy.on('error',()=>reject(503));proxy.end();
+   proxy.on('upgrade',(response,upstream,backendHead)=>{if(!scopeValid(req,s)){upstream.destroy();reject(401);return;}if(!connections.has(s.token))connections.set(s.token,new Set());connections.get(s.token).add(socket);const cancelExpiry=scheduleSessionExpiry(Math.min(s.expiry,context?.expiry??Infinity),()=>context?socket.destroy():revokeSoon(s.token),{now,current:()=>Math.min(latestExpiry(s.token)??0,context?.expiry??Infinity)});const touch=setInterval(()=>{touchAccount(targetId);renew(s.token);},30000);touch.unref();socket.on('close',()=>{cancelExpiry();clearInterval(touch);connections.get(s.token)?.delete(socket);upstream.destroy();});socket.on('error',()=>upstream.destroy());upstream.on('error',()=>socket.destroy());upstream.on('close',()=>socket.destroy());socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(responseHeaders(response.headers,b.target)).map(([k,v])=>`${k}: ${v}\r\n`).join('')}\r\n`);if(head.length)upstream.write(head);if(backendHead.length)socket.write(backendHead);upstream.pipe(socket);socket.pipe(upstream);});proxy.on('response',r=>{r.resume();reject(502);});proxy.on('error',()=>reject(503));proxy.end();
   }catch{reject(503);}
  });
  server.botCoordination=botCoordination;

@@ -34,7 +34,7 @@ const ORG={administrator:true,organization:{status:'ready',departments:[]},membe
  {id:'u6',name:'己',username:'f',departmentPaths:path({id:'d2',name:'二组'}),managerAccountId:'u5',managerName:'戊'}]};
 const WHO={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve(){
+async function serve({gatewayAdmins=[],access}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-people-'));
  const exportPath=join(dir,'export.sqlite');openExport(exportPath).close();
  const records=openRecords(exportPath),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
@@ -42,7 +42,7 @@ async function serve(){
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},scriptsDepartments:null,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse'};
- const gateway={credit:createFakeLedger().credit,viewer:async cookie=>{const id=WHO[/__Host-muse=([a-z]+)/.exec(cookie??'')?.[1]];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:'s-'+id}:{state:'anonymous'};}};
+ const gateway={credit:createFakeLedger().credit,access,viewer:async cookie=>{const id=WHO[/__Host-muse=([a-z]+)/.exec(cookie??'')?.[1]];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:gatewayAdmins.includes(id),session:'s-'+id}:{state:'anonymous'};}};
  const secret=formSecret(state),prices=createPrices({version:'t',currency:'CNY',rows:[]});
  const deps={config,prices,gateway,records:()=>records,state,org,secret,sources:{},now:()=>now};
  const server=createServer(createConsole(deps));
@@ -54,6 +54,29 @@ async function serve(){
  const ctxOf=who=>contextOf({state:'signed-in',account:{id:WHO[who]??who,name:who},session:'s'},deps);
  return {dir,config,state,org,get,post,ctxOf,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
+test('the 账号 bar sends 停用, 启用 and 退出所有设备 to the gateway, for a gateway administrator only',async()=>{
+ const calls=[];
+ const app=await serve({gatewayAdmins:['u0'],access:async(session,change)=>{calls.push({session,...change});
+  return change.id==='u1'?{status:403,body:{error:{code:'administrator_protected'}}}:{status:200,body:{version:1,...change,disabled:change.action==='disable'}};}});
+ try{
+  const page=await (await app.get('own','/console/admin')).text();
+  for(const [op,label] of [['signout','退出所有设备'],['disable','停用'],['enable','启用']])assert.match(page,new RegExp(`name="op" value="${op}">${label}</button>`));
+  assert.doesNotMatch(await (await app.get('adm','/console/admin')).text(),/value="signout"/,'a console administrator the gateway does not call one sees no access buttons');
+  const done=await app.post('own','/console/admin/people',{pick:['u3','u4'],op:'disable'});
+  assert.equal(done.status,303);assert.equal(done.headers.get('location'),'/console/admin?access=disable&n=2');
+  assert.deepEqual(calls,[{session:'s-u0',id:'u3',action:'disable'},{session:'s-u0',id:'u4',action:'disable'}]);
+  assert.match(await (await app.get('own',done.headers.get('location'))).text(),/已停用 2 人，他们已经掉线。/);
+  const refused=await app.post('own','/console/admin/people',{pick:['u1','u3'],op:'signout'});
+  assert.equal(refused.status,403);const text=await refused.text();
+  assert.match(text,/1 人已在所有设备上退出/);assert.match(text,/管理员甲没有改：只有主人能改管理员的账号。/);
+  calls.length=0;await app.post('own','/console/admin/people',{pick:['u0','u3'],op:'signout'});
+  assert.deepEqual(calls.map(call=>call.id),['u3','u0'],'the viewer signs themself out last');
+  assert.equal((await app.post('own','/console/admin/people',{op:'enable'})).status,400,'nobody ticked');
+  calls.length=0;assert.equal((await app.post('lead','/console/admin/people',{pick:['u3'],op:'disable'})).status,403);
+  assert.deepEqual(calls,[],'a lead never reaches the gateway');
+ }finally{await app.close();}
+});
+
 const membersOf=(leads,lead)=>[...(leads.get(lead)?.keys()??[])].sort();
 const row=(account,field,value,before='',after='')=>({account,field,value,before,after});
 
