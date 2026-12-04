@@ -10,6 +10,7 @@
     "muse-console-export.service": {"dev": "muse-dev-console-export.service", "what": "runs the console's export.mjs every minute over the gateway's databases"},
     "muse-registration-credit-week-20261203.service": {"dev": "muse-dev-registration-credit.service", "mirror": "registration-credit", "config": "/etc/muse/registration-credit-week-20261203.json", "what": "loads the live gateway's store.mjs and credit-store.mjs from /proc/<pid>/cwd and opens the ledger every 15 s"},
     "muse-console-scripts-copy.service": {"dev": null, "what": "copies cloud Muse's 剧本库 for the console", "why": "dev never reads production's script library; the dev console has its own folder"},
+    "muse-console-knowledge-copy.service": {"dev": null, "what": "clones cloud Muse's committed 知识库, with its history, for the console", "why": "dev never reads production's knowledge base; the dev console names its own knowledge sources"},
     "muse-shell-import.service": {"dev": null, "what": "a copy of the gateway code importing 剧壳 dramas every 4 hours with the owner's connector token", "why": "it calls the external 剧壳 service with a production token; its own trial mode (deploy/gateway/shell-import) tests a new commit"},
     "muse-account-cleanup-20261203-once.service": {"dev": null, "what": "one-time account cleanup", "why": "finished on 12-03"},
     "muse-dev-accounts.service": {"dev": null, "what": "the old r37 dev gateway on production settings", "why": "dev.py retire-old stops it; this environment replaces it"},

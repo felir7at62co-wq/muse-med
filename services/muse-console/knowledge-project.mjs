@@ -13,8 +13,8 @@
  *   too; on the server the owner and the cloud Bots, which run under the owner's account, read them, and knowledge-pages.mjs
  *   holds a page that copies one from everyone else). A page without `privacy` or with `private-local` stays; any other
  *   word stays too and is listed as a problem.
- * The projected page keeps only `title`, `type`, `summary`, `updated`, `knowledge_as_of`, `privacy`, `departments` and the
- * record references (knowledge-pages.mjs `REF_FIELDS`) from its frontmatter, and a link to a page that stays becomes its words.
+ * The projected page keeps only `title`, `type`, `summary`, `updated`, `author`, `knowledge_as_of`, `privacy`, `departments`
+ * and the record references (knowledge-pages.mjs `REF_FIELDS`) from its frontmatter, and a link to a page that stays becomes its words.
  *
  * `--to` names a directory that is absent, empty, or an earlier projection (it holds `.projection.json`); anything else is
  * refused. The new projection is written beside it and swapped in, so a page that stopped qualifying disappears from the
@@ -31,7 +31,7 @@ export const NEVER_DIRS=Object.freeze(['raw','meta','scripts','企业']);
 /** Root files that never leave the library. */
 export const NEVER_FILES=Object.freeze(['log.md']);
 /** Frontmatter fields a projected page keeps. */
-export const KEPT_FIELDS=Object.freeze(['title','type','summary','updated','knowledge_as_of','privacy','departments',...REF_FIELDS]);
+export const KEPT_FIELDS=Object.freeze(['title','type','summary','updated','author','knowledge_as_of','privacy','departments',...REF_FIELDS]);
 /** The `privacy` words that let a page leave the owner's Mac. */
 export const PROJECTED_PRIVACY=Object.freeze(['company','leads','admins','owner']);
 /** The manifest an earlier projection carries. */
