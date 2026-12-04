@@ -10,7 +10,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
-import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import type { MessageId, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 
 /** Persisted authority and exact workspace membership observed at submission. */
@@ -102,6 +102,8 @@ declare module '@deepseek-ai/cordis' {
     /** Reference-counted leases for ordinary workers doing concurrent work on the same captured selection. */
     jubianGenerationSessionBindings: GenerationSessionBindings
     generationWorkspaceAuthority: GenerationWorkspaceAuthority
+    /** Read the exact run behind a native generation notice currently executing under its original Session lease. */
+    jubianNativeWatchRunForNotice: (agent: Agent, noticeId: MessageId) => string | undefined
   }
 }
 
