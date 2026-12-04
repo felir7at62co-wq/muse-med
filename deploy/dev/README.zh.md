@@ -37,9 +37,11 @@
 
 ## 跟着 main 走
 
-`./dev.sh deploy [提交]` 构建一个提交（默认 `main`），切过去，跑冒烟。`./dev.sh follow` 只在 main 变了时才做这件事，适合放进定时任务。
+`./dev.sh deploy [提交]` 构建一个提交（默认 `main`），切过去，跑冒烟。`./dev.sh follow` 只在 main 变了时才做这件事。
 
-开发版的版本 = 正式网关正在用的版本 + 从它的 `SOURCE_COMMIT` 到这个提交的 git 差异：整个换掉 `services/muse-accounts`（保留它的 `node_modules`），再换上 `integrations/localminidrama/cloud` 里改了的文件。文件差异和 git 差异不完全一样时，或者 `package.json`、`package-lock.json` 变了时，构建拒绝；依赖变了要走完整的网关发版（[deploy/gateway](../gateway/README.zh.md)）。管理台也取这个提交，下载页在本机构建。
+`./dev.sh schedule-on <时:分>` 让这台 Mac 每天在这个钟点（按 Mac 自己的时钟）用 launchd 跑一次 `follow`，跑的是已提交的 `deploy/dev` 复制到 `~/.muse-dev/follow` 的那一份。没跑成会弹一条 macOS 通知；每次运行都写进 `~/Library/Logs/muse-dev-follow.log`。Mac 要醒着，主连接要开着。`deploy/dev` 改过以后再跑一次 `schedule-on`；`./dev.sh schedule-off` 去掉定时和那份复制。
+
+开发版的版本 = 正式网关正在用的版本 + 从它的 `SOURCE_COMMIT` 到这个提交的 git 差异：整个换掉 `services/muse-accounts`（保留它的 `node_modules`），再换上 `integrations/localminidrama/cloud` 里改了的文件。文件差异和 git 差异不完全一样时，或者 `package.json`、`package-lock.json` 变了时，构建拒绝；依赖变了要走完整的网关发版（[deploy/gateway](../gateway/README.zh.md)）。管理台也取这个提交。下载页在本机的一个临时 worktree 里构建，构建完就删掉。git 只读提交、加这个临时 worktree，所以哪个工作区、哪个分支、main 都不会动，有人在主工作区干活时也能构建。
 
 版本目录是 `/opt/muse/dev/releases/<日期>-<时间>-<提交前 10 位>`，里面有 `platform/`、`console/`、`peripherals/`、`build.json`、`SHA256SUMS` 和 `LINKS`。只留最新的 6 个。`./dev.sh rollback` 回到上一次切换前的版本。
 
@@ -65,8 +67,8 @@
 | `./dev.sh status` | 只读：当前版本、提交、基础版本、所有版本。 |
 | `./dev.sh build [提交]` / `activate [版本]` / `smoke` | `deploy` 的三步，一步一步来。 |
 
-`dev.sh` 在放着这个仓库的电脑上跑，只通过已经开着的主连接连服务器（`~/.ssh/muse-server-control`，可用 `MUSE_RELEASE_MASTER` 改）。会改东西的步骤在服务器上用 `systemd-run` 跑，连接断了也不会停在半路。不在 main 上的提交要设 `ALLOW_OFF_MAIN=1`。
+`dev.sh` 在放着这个仓库的电脑上跑，只通过已经开着的主连接连服务器（`~/.ssh/muse-server-control`，可用 `MUSE_RELEASE_MASTER` 改）。会改东西的步骤在服务器上用 `systemd-run` 跑，连接断了也不会停在半路。不在 main 上的提交要设 `ALLOW_OFF_MAIN=1`。`MUSE_DEV_REPO` 让 git 用同一个仓库的另一个工作区；每天跑的那份复制把它设成主工作区。
 
 ## 测试
 
-`python3 -m unittest discover -s deploy/dev/tests` 和 `node --test deploy/dev/tests/*.test.mjs` 不连服务器，检查渲染、单元文件、周边单元、用真 git 归档的构建、校验清单和注册送额度程序。
+`python3 -m unittest discover -s deploy/dev/tests` 和 `node --test deploy/dev/tests/*.test.mjs` 不连服务器，检查渲染、单元文件、周边单元、用真 git 归档的构建、校验清单、每天的定时和注册送额度程序。

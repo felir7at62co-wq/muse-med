@@ -37,9 +37,11 @@ Every step changes the server; run it only after the owner agrees.
 
 ## Follow main
 
-`./dev.sh deploy [commit]` builds one commit (default `main`), activates it and runs smoke. `./dev.sh follow` does the same only when main has moved, for a scheduled task.
+`./dev.sh deploy [commit]` builds one commit (default `main`), activates it and runs smoke. `./dev.sh follow` does the same only when main has moved.
 
-A dev release is production's live gateway release plus the git differences from its `SOURCE_COMMIT` to the commit: `services/muse-accounts` replaced (its `node_modules` kept) and the changed files of `integrations/localminidrama/cloud`. The build refuses when the file differences are not exactly the git differences, or when `package.json` or `package-lock.json` changed; a dependency change goes through a full gateway release ([deploy/gateway](../gateway/README.md)). The console comes from the same commit, with the download page built here.
+`./dev.sh schedule-on <HH:MM>` runs `follow` every day at that time on this Mac's clock, under launchd, from a copy of the committed `deploy/dev` in `~/.muse-dev/follow`. A failed run shows a macOS notification; every run writes to `~/Library/Logs/muse-dev-follow.log`. The Mac must be awake with the master connection open. Run `schedule-on` again after `deploy/dev` changes; `./dev.sh schedule-off` removes the schedule and the copy.
+
+A dev release is production's live gateway release plus the git differences from its `SOURCE_COMMIT` to the commit: `services/muse-accounts` replaced (its `node_modules` kept) and the changed files of `integrations/localminidrama/cloud`. The build refuses when the file differences are not exactly the git differences, or when `package.json` or `package-lock.json` changed; a dependency change goes through a full gateway release ([deploy/gateway](../gateway/README.md)). The console comes from the same commit. The download page is built on this machine in a temporary worktree, removed afterwards. Git only reads commits and adds that temporary worktree, so no checkout, branch or main moves, and a build can run while someone works in the main checkout.
 
 A release folder is `/opt/muse/dev/releases/<date>-<time>-<first 10 characters of the commit>` with `platform/`, `console/`, `peripherals/`, `build.json`, `SHA256SUMS` and `LINKS`. The six newest stay. `./dev.sh rollback` goes back to the release before the last activation.
 
@@ -65,8 +67,8 @@ Promotion needs the owner's consent for that release. It copies the dev release 
 | `./dev.sh status` | Read-only: current release, commit, base, releases. |
 | `./dev.sh build [commit]` / `activate [release]` / `smoke` | The three parts of `deploy`, one at a time. |
 
-`dev.sh` runs on the machine that holds this repository and reaches the server only through the running master connection (`~/.ssh/muse-server-control`, changed with `MUSE_RELEASE_MASTER`). Changing steps run on the server under `systemd-run`, so a dropped connection does not stop them halfway. A commit that is not on main needs `ALLOW_OFF_MAIN=1`.
+`dev.sh` runs on the machine that holds this repository and reaches the server only through the running master connection (`~/.ssh/muse-server-control`, changed with `MUSE_RELEASE_MASTER`). Changing steps run on the server under `systemd-run`, so a dropped connection does not stop them halfway. A commit that is not on main needs `ALLOW_OFF_MAIN=1`. `MUSE_DEV_REPO` points git at another checkout of the same repository; the daily copy sets it to the main checkout.
 
 ## Tests
 
-`python3 -m unittest discover -s deploy/dev/tests` and `node --test deploy/dev/tests/*.test.mjs` check rendering, unit files, peripherals, builds from real git archives, manifests and the registration runner without a server.
+`python3 -m unittest discover -s deploy/dev/tests` and `node --test deploy/dev/tests/*.test.mjs` check rendering, unit files, peripherals, builds from real git archives, manifests, the daily schedule and the registration runner without a server.

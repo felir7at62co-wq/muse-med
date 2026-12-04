@@ -5,7 +5,9 @@
 #   dev.sh retire-old | retire-old-undo   stop the old muse-dev-accounts gateway and move its data aside (or put it back)
 #   dev.sh setup <host> [basic | ip <address>[,<address>...]]   users, folders, settings and units; nothing starts
 #   dev.sh deploy [commit]                build, activate and smoke one commit (default: main)
-#   dev.sh follow                         deploy main when dev runs another commit (for a scheduled task)
+#   dev.sh follow                         deploy main when dev runs another commit
+#   dev.sh schedule-on <HH:MM> | schedule-off   run `follow` every day at <HH:MM> on this Mac's clock under launchd, from a copy of
+#                                         the committed deploy/dev in ~/.muse-dev/follow (or remove that schedule and copy)
 #   dev.sh build [commit] | activate [release] | smoke | status | rollback
 #   dev.sh accounts add <username> [--owner | --admin] [--gateway-admin]   a named dev account; its first password stays on the server
 #   dev.sh door <name> [--generate]       add a door user; type the password (read from standard input, never echoed), or let the
@@ -19,17 +21,26 @@
 #   MUSE_RELEASE_MASTER   control socket of a running master connection (default ~/.ssh/muse-server-control); every command goes
 #                         through it with BatchMode and no other login
 #   ALLOW_OFF_MAIN=1      allow a commit that is not on main
+#   MUSE_DEV_REPO         the checkout git reads (default: the one holding this script); the daily copy sets the main checkout
 #
-# Git runs here; the server only receives archives, their checksums and the expected file differences. No key, token, password
+# Git runs here and only reads commits or adds a temporary worktree, so no checkout, branch or main moves; the server only
+# receives archives, their checksums and the expected file differences. No key, token, password
 # or cookie passes through this script except what `door` and `model-key` forward from standard input to the server.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-REPO="$(cd "$HERE/../.." && pwd)"
+REPO="${MUSE_DEV_REPO:-$(cd "$HERE/../.." && pwd)}"
 HOST="${MUSE_RELEASE_SERVER:-root@118.196.56.250}"
 MASTER="${MUSE_RELEASE_MASTER:-$HOME/.ssh/muse-server-control}"
 TOOLS=/opt/muse/dev/tools
+FOLLOW_LABEL=cn.muse.dev-follow
+FOLLOW_DIR="$HOME/.muse-dev/follow"
+FOLLOW_PLIST="$HOME/Library/LaunchAgents/$FOLLOW_LABEL.plist"
+FOLLOW_LOG="$HOME/Library/Logs/muse-dev-follow.log"
 die(){ echo "STOP: $*" >&2; exit 1; }
-ssh -S "$MASTER" -O check "$HOST" >/dev/null 2>&1 || die "no ssh master connection at $MASTER"
+case "${1:-}" in
+  schedule-on|schedule-off|scheduled-follow) ;;
+  *) ssh -S "$MASTER" -O check "$HOST" >/dev/null 2>&1 || die "no ssh master connection at $MASTER";;
+esac
 SSH=(ssh -S "$MASTER" -o ControlMaster=no -o BatchMode=yes -o ProxyCommand=/usr/bin/false "$HOST")
 export COPYFILE_DISABLE=1
 
@@ -57,19 +68,22 @@ commit_of(){ git -C "$REPO" rev-parse --verify --end-of-options "$1^{commit}"; }
 on_main(){ git -C "$REPO" merge-base --is-ancestor "$1" main || [ "${ALLOW_OFF_MAIN:-}" = 1 ] || die "${1:0:10} is not on main (ALLOW_OFF_MAIN=1 allows it)"; }
 last_json(){ python3 -c 'import json,sys; print(json.loads([l for l in sys.stdin.read().splitlines() if l.startswith("{")][-1])[sys.argv[1]] or "")' "$1"; }
 
-# The download page of <commit> as a tar of its files: built here when this checkout is at <commit> with that app unchanged,
-# otherwise in a temporary worktree.
+# The download page of <commit> as a tar of its files, built in a temporary worktree inside $tmp and removed afterwards.
 download_page(){
-  local commit=$1 out=$2 src="$REPO" wt=""
-  if [ "$(git -C "$REPO" rev-parse HEAD)" != "$commit" ] || [ -n "$(git -C "$REPO" status --porcelain -- apps/muse-download-web pnpm-lock.yaml)" ]; then
-    wt="$(mktemp -d)/download-web-${commit:0:10}"
-    git -C "$REPO" worktree add --detach "$wt" "$commit" >/dev/null 2>&1
-    src="$wt"
-    (cd "$src" && pnpm install --frozen-lockfile --prefer-offline --filter '@deepseek-ai/dsh-muse-download-web...' >/dev/null)
-  fi
-  (cd "$src" && pnpm --filter @deepseek-ai/dsh-muse-download-web run build >/dev/null)
-  tar -C "$src/tmp/muse-download-web" -cf "$out" .
-  if [ -n "$wt" ]; then git -C "$REPO" worktree remove --force "$wt"; rmdir "$(dirname "$wt")"; fi
+  local commit=$1 out=$2
+  wt="$tmp/download-web"  # global, for cleanup
+  git -C "$REPO" worktree add --quiet --detach "$wt" "$commit"
+  (cd "$wt" && pnpm install --frozen-lockfile --prefer-offline --filter '@deepseek-ai/dsh-muse-download-web...' >/dev/null \
+    && pnpm --filter @deepseek-ai/dsh-muse-download-web run build >/dev/null)
+  tar -C "$wt/tmp/muse-download-web" -cf "$out" .
+  git -C "$REPO" worktree remove --force "$wt"
+  wt=""
+}
+
+# The EXIT trap of build: the temporary worktree, then the temporary folder.
+cleanup(){
+  if [ -n "${wt:-}" ]; then git -C "$REPO" worktree remove --force "$wt" 2>/dev/null || true; fi
+  if [ -n "${tmp:-}" ]; then rm -rf "$tmp"; fi
 }
 
 build(){
@@ -79,8 +93,8 @@ build(){
   sync_tools
   base_commit="$(server_ro base | last_json commit)"
   git -C "$REPO" cat-file -e "$base_commit^{commit}" 2>/dev/null || die "production's release is built from ${base_commit:0:10}, which this repository does not have"
-  tmp="$(mktemp -d)"  # global, for the EXIT trap
-  trap 'rm -rf "$tmp"' EXIT
+  tmp="$(mktemp -d)"  # global, for cleanup
+  trap cleanup EXIT
   git -C "$REPO" archive --format=tar -o "$tmp/muse-accounts.tar" "$commit" services/muse-accounts
   git -C "$REPO" archive --format=tar -o "$tmp/console.tar" "$commit" services/muse-console
   python3 "$HERE/server/dev.py" expected-diff "$REPO" "$base_commit" "$commit" > "$tmp/expected-diff.txt"
@@ -114,6 +128,54 @@ follow(){
   deploy "$want"
 }
 
+# launchd runs `scheduled-follow` daily at <HH:MM> from a copy of the committed deploy/dev, with git reading the main checkout.
+schedule_on(){
+  local top head main_checkout hour minute
+  [[ "${1:-}" =~ ^([01][0-9]|2[0-3]):([0-5][0-9])$ ]] || die "usage: dev.sh schedule-on <HH:MM> (this Mac's clock)"
+  hour=$((10#${BASH_REMATCH[1]})); minute=$((10#${BASH_REMATCH[2]}))
+  [ "$(uname)" = Darwin ] || die "schedule-on needs launchd (macOS)"
+  top="$(git -C "$HERE" rev-parse --show-toplevel)"
+  git -C "$top" diff --quiet HEAD -- deploy/dev && [ -z "$(git -C "$top" ls-files --others --exclude-standard -- deploy/dev)" ] \
+    || die "deploy/dev has uncommitted changes; the daily copy takes committed files only"
+  head="$(git -C "$top" rev-parse HEAD)"
+  main_checkout="$(cd "$top" && cd "$(git rev-parse --git-common-dir)/.." && pwd)"
+  [[ "$main_checkout$FOLLOW_DIR$FOLLOW_LOG" != *[\&\<\>]* ]] || die "a path has &, < or >, which the launchd file cannot hold as written"
+  [ ! -e "$FOLLOW_DIR" ] || [ -f "$FOLLOW_DIR/deploy/dev/dev.sh" ] || die "$FOLLOW_DIR exists and is not an earlier copy"
+  rm -rf "$FOLLOW_DIR.new"
+  mkdir -p "$FOLLOW_DIR.new" "$(dirname "$FOLLOW_PLIST")" "$(dirname "$FOLLOW_LOG")"
+  git -C "$top" archive --format=tar "$head" deploy/dev | tar -x -C "$FOLLOW_DIR.new"
+  rm -rf "$FOLLOW_DIR"
+  mv "$FOLLOW_DIR.new" "$FOLLOW_DIR"
+  cat > "$FOLLOW_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$FOLLOW_LABEL</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/zsh</string><string>-lc</string><string>exec "\$0" scheduled-follow</string><string>$FOLLOW_DIR/deploy/dev/dev.sh</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>MUSE_DEV_REPO</key><string>$main_checkout</string></dict>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>$hour</integer><key>Minute</key><integer>$minute</integer></dict>
+  <key>StandardOutPath</key><string>$FOLLOW_LOG</string>
+  <key>StandardErrorPath</key><string>$FOLLOW_LOG</string>
+</dict>
+</plist>
+EOF
+  launchctl bootout "gui/$(id -u)/$FOLLOW_LABEL" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$FOLLOW_PLIST"
+  echo "dev follows main every day at $1 (this Mac's clock) with deploy/dev from ${head:0:10}; log: $FOLLOW_LOG"
+}
+
+schedule_off(){
+  [ "$(uname)" = Darwin ] || die "schedule-off needs launchd (macOS)"
+  launchctl bootout "gui/$(id -u)/$FOLLOW_LABEL" 2>/dev/null || true
+  rm -f "$FOLLOW_PLIST"
+  if [ -f "$FOLLOW_DIR/deploy/dev/dev.sh" ]; then rm -rf "$FOLLOW_DIR"; fi
+  echo "daily follow removed; its log stays at $FOLLOW_LOG"
+}
+
 check(){
   tar -C "$HERE" --exclude=__pycache__ -cf - server config units nginx | "${SSH[@]}" "bash -c 't=\$(mktemp -d); trap \"rm -rf \$t\" EXIT; tar -x --no-same-owner -C \$t; /usr/bin/python3 -I \$t/server/dev.py check'"
 }
@@ -127,6 +189,14 @@ case "${1:-}" in
     if [ "${3:-basic}" = ip ]; then server setup "--host=$2" --door=ip "--allow=${4:?addresses}"; else server setup "--host=$2" --door=basic; fi;;
   deploy) deploy "${2:-main}";;
   follow) follow;;
+  schedule-on) schedule_on "${2:-}";;
+  schedule-off) schedule_off;;
+  scheduled-follow)
+    echo "== $(date '+%F %T') follow"
+    if ! "$0" follow; then
+      osascript -e 'display notification "See ~/Library/Logs/muse-dev-follow.log" with title "Muse dev did not update"' >/dev/null 2>&1 || true
+      exit 1
+    fi;;
   build) build "${2:-main}";;
   activate) sync_tools; if [ -n "${2:-}" ]; then server activate "$2"; else server activate; fi;;
   status) server_ro status;;
@@ -140,5 +210,5 @@ case "${1:-}" in
     if [ "$1" = door ]; then server door "${2:?name}"; else server model-key; fi;;
   promote-check) server_ro promote-check "${2:?release}";;
   promote-copy|promote-activate) sync_tools; server "$1" "${2:?release}";;
-  *) sed -n '2,15p' "$0" >&2; exit 2;;
+  *) sed -n '2,17p' "$0" >&2; exit 2;;
 esac

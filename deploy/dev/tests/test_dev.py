@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -389,6 +390,48 @@ class Script(unittest.TestCase):
         result = subprocess.run(['bash', str(script), 'status'], env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 1)
         self.assertIn('no ssh master connection', result.stderr)
+
+    def test_schedule_runs_follow_daily_from_a_committed_copy_against_the_main_checkout(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            repo, home, fake = t / 'repo', t / 'home', t / 'bin'
+            shutil.copytree(DEV, repo / 'deploy' / 'dev', ignore=shutil.ignore_patterns('__pycache__'))
+            git(repo, 'init', '-q')
+            git(repo, 'add', '-A')
+            git(repo, 'commit', '-qm', 'tools')
+            git(repo, 'worktree', 'add', '-q', '--detach', str(t / 'wt'))
+            write(fake / 'uname', '#!/bin/sh\necho Darwin\n')
+            write(fake / 'launchctl', '#!/bin/sh\necho "$@" >> "$HOME/launchctl.log"\n')
+            for f in fake.iterdir():
+                f.chmod(0o755)
+            env = {**os.environ, 'HOME': str(home), 'PATH': f'{fake}{os.pathsep}{os.environ["PATH"]}',
+                   'MUSE_RELEASE_MASTER': '/nonexistent/muse-dev-test-socket'}
+            env.pop('MUSE_DEV_REPO', None)
+
+            def sh(*args):
+                return subprocess.run(['bash', str(t / 'wt' / 'deploy' / 'dev' / 'dev.sh'), *args], env=env, capture_output=True, text=True, timeout=60)
+
+            plist_path = home / 'Library' / 'LaunchAgents' / 'cn.muse.dev-follow.plist'
+            copy = home / '.muse-dev' / 'follow' / 'deploy' / 'dev' / 'dev.sh'
+            self.assertIn('usage', sh('schedule-on', '24:00').stderr)
+            self.assertIn('usage', sh('schedule-on').stderr)
+            result = sh('schedule-on', '06:05')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            plist = plistlib.loads(plist_path.read_bytes())
+            self.assertEqual(plist['ProgramArguments'], ['/bin/zsh', '-lc', 'exec "$0" scheduled-follow', str(copy)])
+            self.assertEqual(Path(plist['EnvironmentVariables']['MUSE_DEV_REPO']).resolve(), repo.resolve())
+            self.assertEqual(plist['StartCalendarInterval'], {'Hour': 6, 'Minute': 5})
+            self.assertEqual(copy.read_bytes(), (repo / 'deploy' / 'dev' / 'dev.sh').read_bytes())
+            self.assertEqual([line.split()[0] for line in (home / 'launchctl.log').read_text().splitlines()], ['bootout', 'bootstrap'])
+
+            write(t / 'wt' / 'deploy' / 'dev' / 'README.md', 'changed\n')
+            self.assertIn('uncommitted', sh('schedule-on', '06:05').stderr)
+            git(t / 'wt', 'checkout', '--', 'deploy/dev/README.md')
+
+            result = sh('schedule-off')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(plist_path.exists())
+            self.assertFalse(copy.parent.exists())
 
 
 if __name__ == '__main__':
