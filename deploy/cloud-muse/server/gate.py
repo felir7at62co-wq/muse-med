@@ -74,6 +74,18 @@ TOLERATED = {
     'file history duplicate copy lost the rename': re.compile(
         r"muse-file-history: file history: recording a file failed: ENOENT: no such file or directory, "
         r"rename '[^']*/files/[^/']+/\.\d{15}-[0-9a-f]{16}\.bak\.tmp'"),
+    # Two trims of one file's journal.jsonl at once share one temporary name in file-history-store.ts; the entry was
+    # appended before the trim, and the later rename fails while the other trim's copy stays.
+    'file history journal trim lost the rename': re.compile(
+        r"muse-file-history: file history: recording a file failed: ENOENT: no such file or directory, "
+        r"rename '[^']*/files/[^/']+/\.journal\.jsonl\.tmp'"),
+    # A daytime check sees these within its window; the release before logged them at the same rate (live journal,
+    # 2026-12-04). Other failure codes and other listener errors stay unknown.
+    'model provider request failed': re.compile(
+        r'muse-account: Muse model request failed: provider="[^"]+" model="[^"]+" code="(SERVER|TRANSPORT|PI_AI_ERROR)"'),
+    'agent/disposed listener read catch of undefined': re.compile(
+        r"agent-registry: agent \"[^\"]+\": agent/disposed listener threw: "
+        r"TypeError: Cannot read properties of undefined \(reading 'catch'\)$"),
 }
 
 
