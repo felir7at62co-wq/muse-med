@@ -4,12 +4,12 @@
 Sums the `usage` of every `assistant/message` event whose time falls on that day, in every Session log written since the
 day began, and prices it. It only reads files.
 
-  python3 daily_spend.py [--day YYYY-MM-DD] [--cap 1000] [--json]
+  python3 daily_spend.py [--day YYYY-MM-DD] [--cap <元>] [--json]
 
 `--day` defaults to yesterday. Prices are 元 per million tokens and default to the deepseek list prices the sprint plan
-uses: input 1.2, cache read 0.024, output 4.8, half price from 22:00 to 08:00. The plan's cap counts every token at the
-daytime price, so the report gives that figure beside the estimate of what was charged. Sessions whose folder names a
-remake work directory (改编) are also summed on their own, because remake has its own cap of 150 元.
+uses: input 1.2, cache read 0.024, output 4.8, half price from 22:00 to 08:00. The report gives the daytime-price figure
+beside the estimate of what was charged; both are numbers for people and Agents to read, not a limit, and `--cap` only
+adds a comparison when given. Sessions whose folder names a remake work directory (改编) are also summed on their own.
 """
 import argparse
 import datetime
@@ -37,7 +37,7 @@ def main():
     ap.add_argument("--cache-read", type=float, default=0.024)
     ap.add_argument("--output", type=float, default=4.8)
     ap.add_argument("--night-factor", type=float, default=0.5, help="price factor from 22:00 to 08:00")
-    ap.add_argument("--cap", type=float, default=1000.0, help="daily cap in 元 at daytime price")
+    ap.add_argument("--cap", type=float, default=None, help="optional reference figure in 元 at daytime price to compare with")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     if a.day:
@@ -88,13 +88,14 @@ def main():
     if all_ is None:
         print(f"{label} 没有模型调用记录（读了 {files} 个会话）")
         return
-    print(f"{label} 花费：按白天价 {all_['day_price']:.0f} 元（上限 {a.cap:.0f}），夜间半价后约 {all_['charged']:.0f} 元；"
+    ref = f"（参考 {a.cap:.0f}）" if a.cap is not None else ""
+    print(f"{label} 花费：按白天价 {all_['day_price']:.0f} 元{ref}，夜间半价后约 {all_['charged']:.0f} 元；"
           f"{all_['calls']} 次调用，输入 {all_['input'] / 1e6:.1f}M、缓存读 {all_['cacheRead'] / 1e6:.0f}M、输出 {all_['output'] / 1e6:.1f}M tokens")
     for g in ("转写", "改编", "其他"):
         if g in totals:
             print(f"  {g}：白天价 {totals[g]['day_price']:.0f} 元，{totals[g]['calls']} 次")
-    if all_["day_price"] > a.cap:
-        print(f"  超上限 {all_['day_price'] - a.cap:.0f} 元")
+    if a.cap is not None and all_["day_price"] > a.cap:
+        print(f"  比参考多 {all_['day_price'] - a.cap:.0f} 元")
 
 
 if __name__ == "__main__":
