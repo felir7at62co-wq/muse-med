@@ -590,7 +590,8 @@ it('preserves measured landscape typography without enforcing the portrait face'
   await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).resolves.toBeUndefined()
 })
 
-async function formalHost(f: Awaited<ReturnType<typeof fixture>>, evidenceServices = true, mode?: { unattended: boolean }) {
+async function formalHost(f: Awaited<ReturnType<typeof fixture>>, evidenceServices = true,
+  mode?: { unattended: boolean; unattendedAgent?: boolean }) {
   const ctx = new Context(); cleanups.push(() => ctx.fiber.dispose())
   ctx.baseUrl = pathToFileURL(f.root).href + '/'
   await ctx.plugin(Loader); await ctx.plugin(SystemPrompt); await ctx.plugin(Tools); await ctx.plugin(AgentRegistry)
@@ -598,7 +599,7 @@ async function formalHost(f: Awaited<ReturnType<typeof fixture>>, evidenceServic
   ctx.loader.builtins.include = Include
   await ctx.plugin(LocalFileSystem, { cwd: f.root }); await ctx.plugin(SessionProjections)
   await ctx.plugin(WorkingDirectory, { defaultDirectory: f.root })
-  if (mode !== undefined) ctx.provide('sessionCoordinator', { mode } as never)
+  if (mode !== undefined) ctx.provide('sessionCoordinator', { mode, isUnattendedProduction: () => mode.unattendedAgent === true } as never)
   if (evidenceServices) await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access', workspaceRoot: f.root })
   const readReviews = evidenceServices ? await installReviewState(ctx) : undefined
   if (evidenceServices) await installSourceQaState(ctx)
@@ -667,7 +668,7 @@ async function recordContentObservations(f: Awaited<ReturnType<typeof fixture>>,
 }
 
 it('requires matching pending review for unattended presentation and attachments, including a staged upload copy', async () => {
-  const f = await fixture(), mode = { unattended: true }, h = await formalHost(f, true, mode)
+  const f = await fixture(), mode = { unattended: true, unattendedAgent: true }, h = await formalHost(f, true, mode)
   f.review.entry.content_review.audio.status = 'unverified'
   await recordContentObservations(f, h)
   const contentReview = await verifyEpisodeContentReview({ project: f.project, episode: '41', output: f.working,
@@ -786,7 +787,7 @@ it('requires staging for episode upload folders alongside a bound production roo
 })
 
 it('rejects an unverified EP10 copy from the real aggregate folder through every native delivery exit', async () => {
-  const f = await fixture(), h = await formalHost(f)
+  const f = await fixture(), mode = { unattended: false, unattendedAgent: true }, h = await formalHost(f, true, mode)
   const legacy = join(f.project, '视频', '交付视频', '10.mp4')
   const preview = join(f.project, '视频', '第10集', '待复核', '10.mp4')
   const other = join(f.root, 'unrelated', '视频', '交付视频', '10.mp4')
@@ -802,6 +803,11 @@ it('rejects an unverified EP10 copy from the real aggregate folder through every
   await expect(readFile(legacy, 'utf8')).resolves.toBe('EP10 work copy with burned source subtitles')
   expect((await h.execute('present', relative(f.root, preview))).isError).toBe(false)
   expect((await h.execute('present', relative(f.root, other))).isError).toBe(false)
+  mode.unattendedAgent = false
+  for (const name of ['present', 'send_file', 'dsh_im_return_file']) {
+    expect((await h.execute(name, relative(f.root, legacy))).isError).toBe(false)
+  }
+  expect(h.sent).toEqual([relative(f.root, legacy), relative(f.root, legacy)])
 })
 
 it('accepts a byte-identical copy from the same current staged episode in the aggregate folder', async () => {
@@ -811,17 +817,17 @@ it('accepts a byte-identical copy from the same current staged episode in the ag
   for (const path of [local, sibling]) {
     await mkdir(dirname(path), { recursive: true })
     await writeFile(path, await readFile(f.video))
-    await expect(validateShortDramaDelivery([path], signal, undefined, verifiedContent)).resolves.toBeUndefined()
+    await expect(validateShortDramaDelivery([path], signal, undefined, verifiedContent, undefined, false, true)).resolves.toBeUndefined()
   }
   const wrongEpisode = join(dirname(local), '40.mp4')
   await writeFile(wrongEpisode, await readFile(f.video))
-  await expect(validateShortDramaDelivery([wrongEpisode], signal, undefined, verifiedContent))
+  await expect(validateShortDramaDelivery([wrongEpisode], signal, undefined, verifiedContent, undefined, false, true))
     .rejects.toMatchObject({ code: 'SHORT_DRAMA_UPLOAD_UNSTAGED' })
   await writeFile(local, 'modified copy')
-  await expect(validateShortDramaDelivery([local], signal, undefined, verifiedContent))
+  await expect(validateShortDramaDelivery([local], signal, undefined, verifiedContent, undefined, false, true))
     .rejects.toMatchObject({ code: 'SHORT_DRAMA_UPLOAD_CHANGED' })
   await writeFile(f.subtitle, 'changed staged source')
-  await expect(validateShortDramaDelivery([sibling], signal, undefined, verifiedContent))
+  await expect(validateShortDramaDelivery([sibling], signal, undefined, verifiedContent, undefined, false, true))
     .rejects.toThrow('short_drama_delivery_changed')
 })
 
@@ -832,13 +838,13 @@ it('rejects aggregate aliases outside the owning project and malformed aggregate
   await writeFile(join(outside, '41.mp4'), await readFile(f.video))
   await writeFile(join(outside, '零号不确定.mp4'), await readFile(f.video))
   await symlink(outside, local, process.platform === 'win32' ? 'junction' : 'dir')
-  await expect(validateShortDramaDelivery([join(local, '41.mp4')], signal, undefined, verifiedContent))
+  await expect(validateShortDramaDelivery([join(local, '41.mp4')], signal, undefined, verifiedContent, undefined, false, true))
     .rejects.toMatchObject({ code: 'SHORT_DRAMA_UPLOAD_SCOPE' })
-  await expect(validateShortDramaDelivery([join(local, '零号不确定.mp4')], signal, undefined, verifiedContent))
+  await expect(validateShortDramaDelivery([join(local, '零号不确定.mp4')], signal, undefined, verifiedContent, undefined, false, true))
     .rejects.toThrow('short_drama_delivery_unstaged')
   for (const project of [f.project, join(f.root, 'another-bound-project')]) {
     const elsewhere = join(f.root, 'different', '视频', '交付视频', '41.mp4')
-    await expect(validateShortDramaDelivery([elsewhere], signal, new Map([[elsewhere, project]]), verifiedContent))
+    await expect(validateShortDramaDelivery([elsewhere], signal, new Map([[elsewhere, project]]), verifiedContent, undefined, false, true))
       .rejects.toThrow('short_drama_delivery_unstaged')
   }
 })
@@ -978,11 +984,12 @@ it('reproduces direct export bypass without the policy and removes its listeners
 })
 
 it.each(['staged', 'aggregate'] as const)('keeps a production assignment open until its %s video succeeds', async (destination) => {
-  const f = await fixture(), h = await formalHost(f, true, { unattended: true })
+  const f = await fixture(), h = await formalHost(f, true, { unattended: true, unattendedAgent: true })
   const session = h.owner.session
   const brief = session.append('user/message', createUserMessage({ source: { kind: 'user' },
     content: [{ type: 'text', text: 'Deliver episode 41' }] }), { surfaceOp: 'append' })
-  const report = (since: number = brief.seq) => h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), since, f.root)
+  const report = (since: number = brief.seq) => h.ctx.agents.withInitiator(h.owner,
+    () => h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), since, f.root))
   await expect(report()).resolves.toBeUndefined()
   const callId = ToolCallId('real-video-attempt')
   // Raw tool arguments may use a different spelling of the project than the native presentation.
