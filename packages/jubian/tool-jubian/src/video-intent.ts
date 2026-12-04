@@ -21,6 +21,7 @@ const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number()
   grantId: z.string().nullable(), clarify: z.boolean() })
 type State = z.infer<typeof stateSchema>
 type Grant = z.infer<typeof grant>
+type IntentReader = Pick<ProjectionHandle<State>, 'stateOf'>
 
 declare module '@deepseek-ai/cordis' {
   interface Context { jubianPaidVideoIntent: ProjectionHandle<State> }
@@ -119,7 +120,7 @@ export interface VideoPaymentTarget {
  * @param ledgerRoot - Host-owned ledger storing the project pinned to each operator grant.
  * @param confirmed - Optional exact previews confirmed in a Host-owned question for this request.
  */
-export async function assertPaidVideoIntent(ctx: Context, projection: ProjectionHandle<State> | undefined, agent: Agent | undefined,
+export async function assertPaidVideoIntent(ctx: Context, projection: IntentReader | undefined, agent: Agent | undefined,
   target: VideoPaymentTarget, ledgerRoot: string, confirmed?: ConfirmedVideoPreviews): Promise<void> {
   const permits = (state: State) => {
     if (!state.cwd || relative(resolve(state.cwd), resolve(target.projectDir)) !== ''
@@ -185,7 +186,7 @@ export async function assertPaidVideoIntent(ctx: Context, projection: Projection
  * @param signal - Calling turn's cancellation signal.
  * @returns One-call permission bound to the current operator message and exact preview keys.
  */
-export async function confirmImplicitVideoTargets(ctx: Context, projection: ProjectionHandle<State> | undefined,
+export async function confirmImplicitVideoTargets(ctx: Context, projection: IntentReader | undefined,
   agent: Agent, targets: readonly VideoPaymentTarget[], signal: AbortSignal): Promise<ConfirmedVideoPreviews | undefined> {
   const current = projection?.stateOf(agent.session)
   const cwd = current?.cwd, first = targets[0]

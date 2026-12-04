@@ -214,7 +214,7 @@ it('does not transfer an existing series grant when the bound project in the sam
     const state = persisted.events.reduce<ReturnType<typeof paidVideoIntent.stateSchema.parse>>(
       (prior, event) => paidVideoIntent.apply(prior, event), paidVideoIntent.init(handle.header, handle.inheritedEventCount))
     expect(state.grant).toEqual({ kind: 'project' })
-    await expect(assertPaidVideoIntent(f.ctx, { stateOf: () => state } as never, f.agent,
+    await expect(assertPaidVideoIntent(f.ctx, { stateOf: () => state }, f.agent,
       { projectDir: f.root, scriptId: 2709, episode: 9 }, f.ledger.root)).rejects.toThrow('项目绑定已改变')
   } finally { await handle.close() }
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
