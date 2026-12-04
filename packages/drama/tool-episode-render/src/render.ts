@@ -89,6 +89,13 @@ async function streamMuxByteLimit(
   return bytes
 }
 
+async function streamMuxRanOutOfStorage(output: string, byteLimit: number): Promise<boolean> {
+  const file = await stat(output).catch(() => undefined)
+  if (file !== undefined && file.size >= byteLimit) return true
+  const volume = await statfs(dirname(output)).catch(() => undefined)
+  return volume !== undefined && volume.bavail * volume.bsize <= STREAM_RENDER_RESERVE_BYTES
+}
+
 /** Everything one `render` call needs. */
 export interface RenderInput {
   /** The binaries and channel to use, or a stub in tests. */
@@ -650,6 +657,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     })
   }
   let measured: { media: MediaFacts; checks: RenderCheck[] } | undefined
+  let writingMedia = true
   try {
     await runFfmpeg(toolkit, [
       '-y', '-v', 'error', ...(streamedClock === undefined ? ['-i', subtitled] : concatArgs), '-i', paths.masterAudio,
@@ -685,6 +693,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       const media = mediaFactsOf(probe)
       const checks = deliveryChecks(media, expectedDurationSeconds, policy.delivery)
       measured = { media, checks }
+      writingMedia = false
       await writeSourceRecord(stagedReceipt, receipt(media, checks, outputSha256, musicStem ? await fileSha256(stagedStem) : undefined))
     }
     await withFileLock(resolve(input.project, 'video-bans.json'), async () => {
@@ -720,6 +729,11 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
         }
       }
     })
+  } catch (error) {
+    if (writingMedia && byteLimit !== undefined && await streamMuxRanOutOfStorage(stagedOutput, byteLimit)) {
+      throw new HarnessError('封装时磁盘空间不足，未保存不完整的成片。请腾出空间再续跑。', 'RENDER_STORAGE', { cause: error })
+    }
+    throw error
   } finally {
     await rm(staging, { recursive: true, force: true })
   }

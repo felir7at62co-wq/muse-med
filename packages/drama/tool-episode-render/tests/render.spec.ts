@@ -296,7 +296,7 @@ function renderChannel(prepared: Prepared, options: {
   return stubChannel(handlers)
 }
 
-type ClockScenario = 'verified' | 'unavailable source frame' | 'short ending' | 'missing burned video' | 'short burn' | 'output changed' | 'short concat' | 'short output' | 'short audio'
+type ClockScenario = 'verified' | 'unavailable source frame' | 'short ending' | 'missing burned video' | 'short burn' | 'output changed' | 'short concat' | 'short output' | 'short audio' | 'capped output' | 'space ran out'
 
 function deliveryClockChannel(prepared: Prepared, scenario: ClockScenario) {
   const base = renderChannel(prepared, { resume: true, durationSeconds: 4 })
@@ -305,11 +305,22 @@ function deliveryClockChannel(prepared: Prepared, scenario: ClockScenario) {
   const channel = { run: async (command: string, args: readonly string[]) => {
     const path = args.at(-1) ?? ''
     const name = basename(path)
+    if (command === 'ffmpeg' && args.includes('-fs')) {
+      if (scenario === 'space ran out') {
+        publication.freeBytes = 128 * 1024 ** 2 - 1
+        throw new Error('short write')
+      }
+      if (scenario === 'capped output') {
+        const outcome = await base.channel.run(command, args)
+        await writePlaceholder(path, 'x'.repeat(Number(args[args.indexOf('-fs') + 1])))
+        return outcome
+      }
+    }
     if (command !== 'ffprobe') return await base.channel.run(command, args)
     if (args.includes('-show_frames')) {
       let count = name === 'ending.mp4' ? 120 : name.startsWith('shot_') ? 60 : 240
       if ((name === 'ending.mp4' && scenario === 'short ending') || (name === 'concat.txt' && scenario === 'short concat')
-        || (name === 'output.mp4' && scenario === 'short output')) count -= 1
+        || (name === 'output.mp4' && (scenario === 'short output' || scenario === 'capped output'))) count -= 1
       const frames = Array.from({ length: count }, (_, pts) => ({ pts }))
       clocks.push({ path, frames: count })
       if (name === 'output.mp4' && scenario === 'output changed') await writeFile(path, 'changed during output verification')
@@ -1428,6 +1439,7 @@ describe('renderEpisode', () => {
   it.each([
     ['short concat', 'RENDER_FRAME_CLOCK'], ['short output', 'RENDER_FRAME_CLOCK'],
     ['short audio', 'RENDER_AUDIO_CLOCK'], ['no output space', 'RENDER_STORAGE'],
+    ['capped output', 'RENDER_STORAGE'], ['space ran out', 'RENDER_STORAGE'],
   ] as const)('preserves the existing delivery on a limited-space %s', async (scenario, expectedCode) => {
     const f = await preparedProject()
     await writeFile(f.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: 1_000_000 },
