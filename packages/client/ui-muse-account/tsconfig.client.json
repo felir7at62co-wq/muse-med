@@ -34,6 +34,9 @@
       "path": "../../host/muse-account/tsconfig.host.json"
     },
     {
+      "path": "../../core/session"
+    },
+    {
       "path": "../ui-message-feedback"
     }
   ],
@@ -51,6 +54,8 @@
     "src/client/MuseAccountHistory.tsx",
     "src/client/MuseAccountRelayDetails.tsx",
     "src/client/MuseAccountUsageFooter.tsx",
-    "src/client/MuseAccountSection.tsx"
+    "src/client/MuseAccountSection.tsx",
+    "src/client/video-batch-source.ts",
+    "src/client/VideoBatchSource.tsx"
   ]
 }

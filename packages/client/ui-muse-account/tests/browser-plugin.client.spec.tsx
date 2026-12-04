@@ -16,6 +16,7 @@ import type { MuseAccountInjected } from '../src/client/MuseAccountSection.tsx'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MessageId } from '@deepseek-ai/dsh-api-remotes/client'
 import { inject, mountMuseAccountSettings, NS } from '../src/client/mount.ts'
+import { VideoBatchSource, type VideoBatchSourceInjected } from '../src/client/VideoBatchSource.tsx'
 import { apply } from '../src/client/index.ts'
 
 vi.mock('@deepseek-ai/dsh-muse-account/remote', () => ({
@@ -49,20 +50,24 @@ async function bench() {
   const feedback = vi.fn(async (_request: unknown): Promise<RemoteResult<MuseFeedbackReceipt>> => ({
     ok: true, value: { id: 'a'.repeat(32) as MuseFeedbackReceipt['id'], revision: 1 },
   }))
+  const videos = {
+    videoBatchActivity: vi.fn(async (_sessionIds: readonly SessionId[]) => ({ ok: true as const, value: { batches: [], more: 0 } })),
+    videoBatchStop: vi.fn(async (_batchId: string) => ({ ok: false as const, error: { code: 'muse-gen/not-found', message: 'private' } })),
+  }
   ctx.provide('remote', {
     $mount: mount,
     get museAccount() {
-      return ctx.get('remote.museAccount') as { status: typeof status; details: typeof details; login: typeof login; logout: typeof logout; feedback: typeof feedback } & typeof browser
+      return ctx.get('remote.museAccount') as { status: typeof status; details: typeof details; login: typeof login; logout: typeof logout; feedback: typeof feedback } & typeof browser & typeof videos
     },
   })
-  ctx.provide('remote.museAccount', { status, details, login, logout, feedback, ...browser })
+  ctx.provide('remote.museAccount', { status, details, login, logout, feedback, ...browser, ...videos })
   const slots = ctx.get('slots') as SlotRegistry
   slots.register({ name: 'root', children: {
     'settings.section': { kind: 'list', scope: 'root' },
     'settings.launcher': { kind: 'single', scope: 'root' },
     'settings.onboarding': { kind: 'list', scope: 'root' },
   } } as never, () => null)
-  return { ctx, slots, locale, mount, disposeMount, status, details, login, logout, feedback, ...browser }
+  return { ctx, slots, locale, mount, disposeMount, status, details, login, logout, feedback, ...browser, ...videos }
 }
 
 describe('MUSE account browser plugin', () => {
@@ -159,6 +164,26 @@ describe('MUSE account browser plugin', () => {
     await dispose()
     expect(b.slots.entries('settings.section')).toHaveLength(0)
     expect(b.disposeMount).toHaveBeenCalledOnce()
+    await b.ctx.fiber.dispose()
+  })
+
+  it('gives DS Bot\'s background bubble the video batch source once DS Bot declares its slot', async () => {
+    vi.stubGlobal('__MUSE_FEEDBACK_CONFIG__', { feedbackUrl: 'https://muse.example/feedback', videoBatchPollMs: 2_000 })
+    const b = await bench(), dispose = await mountMuseAccountSettings(b.ctx, REMOTE)
+    expect(b.slots.entries('bot.background.source')).toHaveLength(0)
+    b.slots.register({ name: 'settings.section', id: 'bot-page', children: { 'bot.background.source': { kind: 'list', scope: 'root' } } } as never, () => null)
+    const entry = b.slots.entries('bot.background.source')[0]!
+    expect([entry.component, entry.options, entry.locale]).toEqual([VideoBatchSource, expect.objectContaining({ id: 'muse-video-batches', order: 100 }), NS])
+    const injected = entry.inject?.() as VideoBatchSourceInjected | undefined
+    if (injected === undefined) throw new Error('The video batch source has no injected reads')
+    const ids = ['chat-1' as SessionId]
+    expect(injected.pollMs).toBe(2_000)
+    expect(await injected.read(ids)).toEqual({ ok: true, value: { batches: [], more: 0 } })
+    expect(b.videoBatchActivity).toHaveBeenCalledWith(ids)
+    expect(await injected.stop('vb0000000001')).toEqual({ ok: false, code: 'muse-gen/not-found' })
+    expect(b.videoBatchStop).toHaveBeenCalledWith('vb0000000001')
+    await dispose()
+    expect(b.slots.entries('bot.background.source')).toHaveLength(0)
     await b.ctx.fiber.dispose()
   })
 

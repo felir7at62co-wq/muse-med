@@ -520,6 +520,35 @@ export interface MuseVideoBatchReading {
   }[] | undefined
 }
 
+/**
+ * One video batch a Bot or group page shows in its background bubble. `running` submits or follows shots, and with a
+ * `stop` it only follows its in-flight shots to their end; `interrupted` was running when the Host stopped and waits for
+ * a resume or a stop; `stopped` ended early for a reason other than the person's stop.
+ */
+export interface MuseVideoBatchActivity {
+  readonly batch_id: string
+  readonly state: 'running' | 'interrupted' | 'stopped'
+  readonly project: string | null
+  /** Episode count and the first and last episode labels in plan order. */
+  readonly episodes: { readonly count: number; readonly first: string; readonly last: string }
+  readonly totals: MuseVideoCountsView
+  /** Why the batch stops or stopped submitting; `text` is the gateway's or Muse's Chinese sentence, without links. */
+  readonly stop?: {
+    readonly reason: 'failed' | 'uncertain' | 'over-estimate' | 'stopped-by-person' | 'interrupted'
+    readonly text?: string | undefined
+  } | undefined
+  /** The Bot whose conversation confirmed the batch, when that conversation belongs to one. */
+  readonly bot_id?: string | undefined
+}
+
+/** The video batches of a page's conversations for its background bubble, newest first. */
+export interface MuseVideoBatchActivities {
+  /** At most 20 batches. */
+  readonly batches: readonly MuseVideoBatchActivity[]
+  /** Matching batches beyond the listed ones. */
+  readonly more: number
+}
+
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     'muse-data/sign-in-required': {}

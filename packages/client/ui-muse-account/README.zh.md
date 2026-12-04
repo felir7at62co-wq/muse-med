@@ -41,9 +41,11 @@ kind: "package-reference"
 
 服务提供已记录的历史用量时，页面在账号资料前显示**已记录历史累计**，展示北京时间累计区间、记录起点、各字段回报次数及读取不完整提示。完整读取历史且没有请求时显示空状态，Token 字段仍保留为未报告。其下的**明细记录统计**继续使用独立 UTC 区间和游标分页；选择区间、翻页与刷新不会缩小历史累计区间。早期历史已计入上方累计，明细数据与其有重叠，两者不相加。详情读取确认登录过期时，页面立即隐藏私人详情与管理员入口，并提示用户重新使用飞书登录。
 
-现有桌面配置继续提供必填的 `feedbackUrl` 设置以保持兼容。它接受不含 URL 凭据的 HTTPS 页面；本地网关仅可在 `localhost`、`127.0.0.1` 或 `[::1]` 使用 HTTP，可显式指定端口，且页面路径不得为根路径。可选的 `gatewayRetryMs` 设置是网关连不上时两次自动验证之间的等待时间：1000 至 60000 的整数毫秒，默认 3000。
+现有桌面配置继续提供必填的 `feedbackUrl` 设置以保持兼容。它接受不含 URL 凭据的 HTTPS 页面；本地网关仅可在 `localhost`、`127.0.0.1` 或 `[::1]` 使用 HTTP，可显式指定端口，且页面路径不得为根路径。可选的 `gatewayRetryMs` 设置是网关连不上时两次自动验证之间的等待时间：1000 至 60000 的整数毫秒，默认 3000。可选的 `videoBatchPollMs` 设置是两次读取页面视频批次之间的等待时间：1000 至 60000 的整数毫秒，默认 5000。
 
 在 Muse 桌面中，本插件还通过 `museAccount.feedback` 为现有回答与任务反馈弹窗提供发送服务。弹窗提交使用桌面保存的登录状态，反馈进入账号意见箱。[弹窗包](../ui-message-feedback/README.zh.md)负责可选摘录、失败保留草稿及保存凭据确认。Muse 发送服务缺失时不会显示仅本地保存成功；其他配置继续使用原有本地反馈方式。
+
+在 DS Bot 的 Bot 和群详情页上，本插件通过 `bot.background.source` 插口把 Host 的视频批次加进后台气泡。页面显示气泡期间，本插件每隔 `videoBatchPollMs` 为页面的对话读一次 `museAccount.videoBatchActivity`，交出一类**视频批次**。这一类列出在出的批次及其出完和总镜头数、已停止提交只跟完在出镜头的批次、被 Host 停止中断的批次，以及提前停下的批次和原因。群详情页上每行标出确认该批次的对话所属的成员 Bot，超过二十个的批次合成最后一行。在出和被中断的批次有停止按钮，按下后调用 `museAccount.videoBatchStop` 并重新读取；停止被拒绝时提示**没能停下这个批次，请重试。**没有 Muse 出视频的 Host 不交任何行。气泡由 DS Bot 绘制；DS Bot 声明这个插口之前，这一项只等待，不显示任何内容。
 
 侧栏仅显示一个账号按钮，旁边保留连接和更新状态。展开时按钮包含文字，收起时显示带悬停提示的紧凑图标。
 
@@ -52,7 +54,7 @@ kind: "package-reference"
 <a id="understand-the-implementation"></a>
 ## 实现方式
 
-Host 与 Client 分别通过 `tsconfig.host.json` 和 `tsconfig.client.json` 编译；包根配置仅组合这两个程序。浏览器包先装载生成的 `museAccount` Remote contribution，再注册本地化文案、设置页、侧栏入口与初次运行登录面板。它仅从 Host 接收限定的状态与错误码；已保存的 cookie 留在 Host 进程。本包不发布运行时不变量伴随插件，因为这些注册可通过其所属的 slot 与 Remote 注册表观察，无需另存状态核对。
+Host 与 Client 分别通过 `tsconfig.host.json` 和 `tsconfig.client.json` 编译；包根配置仅组合这两个程序。浏览器包先装载生成的 `museAccount` Remote contribution，再注册本地化文案、设置页、侧栏入口、初次运行登录面板与 DS Bot 后台气泡的视频批次来源。它仅从 Host 接收限定的状态与错误码；已保存的 cookie 留在 Host 进程。本包不发布运行时不变量伴随插件，因为这些注册可通过其所属的 slot 与 Remote 注册表观察，无需另存状态核对。
 
 侧栏账号按钮提供 `data-muse-account-launcher` 标记，供原生控件打开设置，不依赖按钮的本地化标签。
 

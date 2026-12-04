@@ -816,6 +816,8 @@ export interface MuseAccountPageConfig {
   feedbackUrl: string
   /** Milliseconds between automatic account checks while the gateway cannot be reached (HTTP 502, 503, 504 or no connection). */
   gatewayRetryMs: number
+  /** Milliseconds between reads of a Bot or group page's video batches while DS Bot shows the page's background bubble. */
+  videoBatchPollMs: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-muse-account -->
@@ -3171,6 +3173,8 @@ export interface Config {
   readonly videoBatchOverrun: number
   /** Whole percent added to a video estimate for the spending cap the money card shows when the gateway gives no cap. */
   readonly videoCapFallbackPercent: number
+  /** How long a page's background bubble still shows a video batch that stopped early, other than by the person, in milliseconds. */
+  readonly videoBatchStoppedShownMs: number
   /** Deadline for a company media metadata or receipt request. */
   readonly mediaRequestTimeoutMs: number
   /** Deadline for one account-owned media stream and its consumer. */

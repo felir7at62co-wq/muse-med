@@ -16,12 +16,13 @@ import type {
   MuseVideoBatchCounts, MuseVideoBatchEdits, MuseVideoBatchEpisode, MuseVideoBatchId, MuseVideoBatchParams, MuseVideoBatchShot,
   MuseVideoBatchStop, MuseVideoBatchView, MuseVideoEstimateItem,
 } from './generation-types.ts'
+import type { MuseVideoBatchActivities, MuseVideoBatchActivity } from './types.ts'
 
 /** The gateway prices at most this many estimate entries per request. */
 const ESTIMATE_ITEMS = 200
 /** Longest time a batch changed by an upload or a job's progress waits before it is written; submissions are written at once. */
 const WRITE_DELAY_MS = 1000
-/** Rows `list` returns. */
+/** Rows `list` and `activity` return. */
 const LIST_LIMIT = 20
 /** Longest shot the gateway accepts, in seconds. */
 const MAX_SHOT_SECONDS = 60
@@ -218,6 +219,8 @@ export interface MuseVideoBatchOptions {
   readonly overrun: number
   /** Whole percent added to an estimate for the spending cap a confirmation shows when the gateway gave no cap. */
   readonly capFallbackPercent: number
+  /** How long after a batch stopped early, other than by the person, `activity` still lists it. */
+  readonly stoppedShownMs: number
   /** Upload one image named relative to a working folder; identical bytes reuse their reference. */
   readonly upload: (cwd: string, path: string, signal: AbortSignal) => Promise<MuseGenerationRef>
   /** Give a notice to the confirming conversation; resolves whether it was delivered. */
@@ -357,6 +360,41 @@ function summary(record: MuseVideoBatchRecord, overrun: number): MuseVideoBatchS
     ...(record.stop === undefined ? {} : { stop: structuredClone(record.stop) }),
     started_at: record.started_at, run_started_at: record.run_started_at ?? record.started_at, finished_at: record.finished_at,
   }
+}
+
+/** Newest batch first; batches made at the same moment by identity. */
+const newestFirst = (left: MuseVideoBatchRecord, right: MuseVideoBatchRecord): number =>
+  right.created_at.localeCompare(left.created_at) || right.batch_id.localeCompare(left.batch_id)
+
+/**
+ * The state a background bubble shows a batch in, by the batch's own state, or undefined for a batch it leaves out. The
+ * second argument is the earliest end, in milliseconds since the epoch, of an early stop still shown.
+ */
+const BUBBLE_STATES: {
+  readonly [S in MuseVideoBatchRecord['state']]: (record: MuseVideoBatchRecord, shownSince: number) => MuseVideoBatchActivity['state'] | undefined
+} = {
+  running: () => 'running',
+  interrupted: () => 'interrupted',
+  stopped: (record, shownSince) => record.stop?.reason !== 'stopped-by-person' && record.finished_at !== null
+    && Date.parse(record.finished_at) >= shownSince ? 'stopped' : undefined,
+  awaiting: () => undefined,
+  done: () => undefined,
+}
+
+/**
+ * A batch as a background bubble reads it.
+ * @param record - The batch.
+ * @param state - Its bubble state.
+ * @param bot - The Bot of its confirming conversation.
+ */
+function activityOf(record: MuseVideoBatchRecord, state: MuseVideoBatchActivity['state'], bot: MuseCallBot | undefined): MuseVideoBatchActivity {
+  const labels = record.episodes.map(entry => entry.episode), halted = record.stop
+  // A batch always has an episode, so each one-label slice holds exactly one label.
+  return { batch_id: record.batch_id, state, project: record.project,
+    episodes: { count: labels.length, first: labels.slice(0, 1).join(''), last: labels.slice(-1).join('') },
+    totals: counts(shotsOf(record).map(entry => entry.shot)),
+    ...(halted === undefined ? {} : { stop: { reason: halted.reason, ...(halted.text === undefined ? {} : { text: halted.text }) } }),
+    ...(bot === undefined ? {} : { bot_id: bot.id }) }
 }
 
 /**
@@ -647,9 +685,27 @@ export class MuseVideoBatches {
    * @returns At most 20 rows without episodes.
    */
   list(): MuseVideoBatchSummary[] {
-    return [...this.records.values()]
-      .sort((left, right) => right.created_at.localeCompare(left.created_at) || right.batch_id.localeCompare(left.batch_id))
-      .slice(0, LIST_LIMIT).map(record => summary(record, this.options.overrun))
+    return [...this.records.values()].sort(newestFirst).slice(0, LIST_LIMIT).map(record => summary(record, this.options.overrun))
+  }
+
+  /**
+   * The batches the given conversations confirmed, as a Bot or group page's background bubble shows them: running and
+   * interrupted batches, and a batch that stopped early other than by the person until `stoppedShownMs` after it ended.
+   * @param sessionIds - The page's conversations.
+   * @returns At most 20 batches, newest first, and how many more match.
+   */
+  activity(sessionIds: ReadonlySet<string>): MuseVideoBatchActivities {
+    const shownSince = Date.now() - this.options.stoppedShownMs
+    const shown = [...this.records.values()].sort(newestFirst).flatMap((record) => {
+      const sessionId = record.session_id ?? undefined
+      if (sessionId === undefined || !sessionIds.has(sessionId)) return []
+      const state = BUBBLE_STATES[record.state](record, shownSince)
+      return state === undefined ? [] : [{ record, state, sessionId }]
+    })
+    return {
+      batches: shown.slice(0, LIST_LIMIT).map(({ record, state, sessionId }) => activityOf(record, state, this.options.botOf?.(sessionId))),
+      more: Math.max(0, shown.length - LIST_LIMIT),
+    }
   }
 
   /**

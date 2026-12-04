@@ -2911,6 +2911,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The batch, identifiers and references only.',
       },
       {
+        signature: '@Remote(\'videoBatchActivity\') async videoBatchActivity(sessionIds: readonly SessionId[]): Promise<MuseVideoBatchActivities>',
+        description: 'The video batches the given conversations confirmed, as a Bot or group page\'s background bubble shows them: running and interrupted batches, and a batch that stopped early other than by the person until `videoBatchStoppedShownMs` after it ended.',
+        parameters: [{ name: 'sessionIds', description: 'The page\'s conversations.' }],
+        returns: 'At most 20 batches, newest first, and how many more match.',
+      },
+      {
+        signature: '@Remote(\'videoBatchStop\') async videoBatchStop(batchId: string): Promise<void>',
+        description: 'Stop a video batch for the person, as `video_batch` stop does: a running batch submits nothing new and follows its in-flight shots to their end, an interrupted one follows its in-flight shots, and an awaiting one is dropped. The confirming conversation is told when the batch ends.',
+        parameters: [{ name: 'batchId', description: 'The batch.' }],
+        returns: 'Completion after the stop is saved.',
+      },
+      {
         signature: '@Remote(\'feedback\') async feedback(request: MuseFeedbackRequest): Promise<MuseFeedbackReceipt>',
         description: 'Submit one explicitly authored remark to the signed-in Muse account\'s inbox.',
         parameters: [{ name: 'request', description: 'Target, category, note and optional related-excerpt choice.' }],
@@ -9829,6 +9841,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseMarketInstallation',
     declaration: 'export interface MuseMarketInstallation {\n    readonly release: MarketRelease;\n    readonly enabled: false;\n}',
+  },
+  {
+    name: 'MuseVideoBatchActivities',
+    declaration: 'export interface MuseVideoBatchActivities {\n    readonly batches: readonly MuseVideoBatchActivity[];\n    readonly more: number;\n}',
+  },
+  {
+    name: 'MuseVideoBatchActivity',
+    declaration: 'export interface MuseVideoBatchActivity {\n    readonly batch_id: string;\n    readonly state: \'running\' | \'interrupted\' | \'stopped\';\n    readonly project: string | null;\n    readonly episodes: {\n        readonly count: number;\n        readonly first: string;\n        readonly last: string;\n    };\n    readonly totals: MuseVideoCountsView;\n    readonly stop?: {\n        readonly reason: \'failed\' | \'uncertain\' | \'over-estimate\' | \'stopped-by-person\' | \'interrupted\';\n        readonly text?: string | undefined;\n    } | undefined;\n    readonly bot_id?: string | undefined;\n}',
   },
   {
     name: 'MuseVideoBatchReading',

@@ -24,8 +24,9 @@ import { parseVideoBatchId, type MuseVideoBatches } from './video-batch.ts'
 import { videoModelSettings } from './video-tools.ts'
 import type {
   MuseGenerationJobView, MuseGenerationMediaItem, MuseGenerationMediaSize, MuseGenerationRecords, MuseGenerationRecordsRequest,
-  MuseVideoBatchReading, MuseVideoEstimateEdits, MuseVideoModelView,
+  MuseVideoBatchActivities, MuseVideoBatchReading, MuseVideoEstimateEdits, MuseVideoModelView,
 } from './types.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSystems, MuseAdminUsage, MuseAdminUsageRequest } from './types.ts'
 import { museAdministratorFailure, type MuseAdministratorsClient } from './administrators.ts'
 import { MuseCreditError, type MuseCreditClient, type MuseCreditTransferRequest, type MuseCreditWho } from './credit.ts'
@@ -65,7 +66,7 @@ export interface MuseAccountServiceOptions {
   /** One generation job and links to its outputs from the gateway; absent where the product does not relay generation. */
   readonly generation?: Pick<MuseGenerationClient, 'job' | 'media'>
   /** Video batches of this Host, the video models and their estimates; absent where the product does not relay generation. */
-  readonly videoBatches?: Pick<MuseVideoBatches, 'view' | 'estimate' | 'models'>
+  readonly videoBatches?: Pick<MuseVideoBatches, 'view' | 'activity' | 'stop' | 'estimate' | 'models'>
   /** Full administrator grants and removals; absent where the product does not offer them. */
   readonly administrators?: Pick<MuseAdministratorsClient, 'list' | 'prepare' | 'confirm'>
   /** The gateway's connectors (消耗, 剧壳); absent where the product does not offer them. */
@@ -416,6 +417,30 @@ export class MuseAccountService extends TypertRemoteService {
   @Remote('videoBatch')
   async videoBatch(batchId: string, episode?: string): Promise<MuseVideoBatchReading> {
     return await this.withGenerations(this.videoBatches, batches => Promise.resolve(batches.view(parseVideoBatchId(batchId), episode)))
+  }
+
+  /**
+   * The video batches the given conversations confirmed, as a Bot or group page's background bubble shows them: running
+   * and interrupted batches, and a batch that stopped early other than by the person until `videoBatchStoppedShownMs`
+   * after it ended.
+   * @param sessionIds - The page's conversations.
+   * @returns At most 20 batches, newest first, and how many more match.
+   */
+  @Remote('videoBatchActivity')
+  async videoBatchActivity(sessionIds: readonly SessionId[]): Promise<MuseVideoBatchActivities> {
+    return await this.withGenerations(this.videoBatches, batches => Promise.resolve(batches.activity(new Set(sessionIds))))
+  }
+
+  /**
+   * Stop a video batch for the person, as `video_batch` stop does: a running batch submits nothing new and follows its
+   * in-flight shots to their end, an interrupted one follows its in-flight shots, and an awaiting one is dropped. The
+   * confirming conversation is told when the batch ends.
+   * @param batchId - The batch.
+   * @returns Completion after the stop is saved.
+   */
+  @Remote('videoBatchStop')
+  async videoBatchStop(batchId: string): Promise<void> {
+    await this.withGenerations(this.videoBatches, async (batches) => { await batches.stop(parseVideoBatchId(batchId)) })
   }
 
   private async withGenerations<Client, Result>(client: Client | undefined, read: (client: Client) => Promise<Result>): Promise<Result> {

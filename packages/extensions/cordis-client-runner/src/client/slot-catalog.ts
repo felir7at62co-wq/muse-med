@@ -84,6 +84,62 @@ export const CLIENT_NOTES: readonly string[] = [
 // detection is told to skip the data rather than the file.
 export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
   {
+    key: 'bot.background.source',
+    kind: 'list',
+    scope: 'root',
+    summary: 'One kind of work in the background bubble of a DS Bot Bot or group page, which DS Bot declares and draws.',
+    doc: 'One kind of work in the background bubble of a DS Bot Bot or group page, which DS Bot declares and draws. Each entry\nrenders nothing and reports its rows whenever they change; `sessionIds` are the page\'s conversations. DS Bot mounts\nthe entries while the page shows its bubble and drops an entry\'s rows when it unmounts.',
+    registerOptions: [
+      {
+        name: 'id',
+        requirement: 'required',
+        type: 'string',
+        doc: 'Your cell key. Use an id of your own: a fresh id is added beside the shipped entries, while reusing a shipped id puts you in THAT cell and replaces it. Owners that filter by id address you by it.',
+      },
+      {
+        name: 'order',
+        requirement: 'optional',
+        type: 'number',
+        doc: 'Position among the entries, ascending (default 0).',
+      },
+      {
+        name: 'label',
+        requirement: 'optional',
+        type: 'string | (() => string)',
+        doc: 'Display text where the owner projects one (nav rows, tabs). A thunk is re-read on every projection, so localized text follows the active locale without re-registering.',
+      },
+    ],
+    ownerProps: [
+      '/** One kind of work in a background bubble; empty `rows` leaves the kind out. */\nexport interface BackgroundSourceGroup {\n  readonly title: string\n  /** At most 20 rows. */\n  readonly rows: readonly BackgroundSourceRow[]\n}',
+      '/** The page a background bubble is on: one Bot, or a group with its member Bot ids. */\nexport type BackgroundSourcePlace = { readonly botId: string } | { readonly roomId: string; readonly members: readonly string[] }',
+    ],
+    ownerPropsReferences: [
+      'BackgroundSourceRow',
+    ],
+    standardProps: [
+      'useRemoteAccess: (action: RemoteEndpoint) => boolean',
+      'useResource: UseResource',
+      'useContextMenu: UseContextMenu',
+      'useWorkspaces: SnapshotSelectorHook<WorkspaceSnapshot>',
+      'usePanelInfo: UsePanelInfo',
+      'useSessions: UseSessions',
+      'useSessionStatus: UseSessionStatus',
+      'useSessionRetainInfo: UseSessionRetainInfo',
+      'useSessionAccess: (sessionId: SessionId, action: RemoteEndpoint) => boolean',
+      'useWorkspaceAccess: (workspaceId: WorkspaceId, action: RemoteEndpoint) => boolean',
+    ],
+    keyDomain: '',
+    hookContext: '',
+    slotInject: '',
+    declaredBy: 'the runtime itself (built in; always present)',
+    occupants: [
+      'client-ui-muse-account VideoBatchSource id \'muse-video-batches\'',
+    ],
+    replaceRisk: 'none',
+    example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'bot.background.source\', () => ctx.slots.register(\n      { name: \'bot.background.source\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
+    source: 'packages/client/ui-muse-account/src/client/video-batch-source.ts:42',
+  },
+  {
     key: 'bot.drawer.data',
     kind: 'single',
     scope: 'root',

@@ -360,6 +360,24 @@ async videoModelSettings(saved: unknown, model: string): Promise<MuseVideoSettin
 @Remote('videoBatch') async videoBatch(batchId: string, episode?: string): Promise<MuseVideoBatchReading>
 
 /**
+ * The video batches the given conversations confirmed, as a Bot or group page's background bubble shows them: running
+ * and interrupted batches, and a batch that stopped early other than by the person until `videoBatchStoppedShownMs`
+ * after it ended.
+ * @param sessionIds - The page's conversations.
+ * @returns At most 20 batches, newest first, and how many more match.
+ */
+@Remote('videoBatchActivity') async videoBatchActivity(sessionIds: readonly SessionId[]): Promise<MuseVideoBatchActivities>
+
+/**
+ * Stop a video batch for the person, as `video_batch` stop does: a running batch submits nothing new and follows its
+ * in-flight shots to their end, an interrupted one follows its in-flight shots, and an awaiting one is dropped. The
+ * confirming conversation is told when the batch ends.
+ * @param batchId - The batch.
+ * @returns Completion after the stop is saved.
+ */
+@Remote('videoBatchStop') async videoBatchStop(batchId: string): Promise<void>
+
+/**
  * Submit one explicitly authored remark to the signed-in Muse account's inbox.
  * @param request - Target, category, note and optional related-excerpt choice.
  * @returns A confirmed durable inbox receipt, without a cookie or transcript.
@@ -478,6 +496,8 @@ async creditTransfer(request: MuseCreditTransferRequest, signal?: AbortSignal): 
  */
 @Remote('cancelBrowserLogin') async cancelBrowserLogin(id: MuseBrowserLoginId): Promise<MuseAccountStatus>
 ```
+
+Types: [SessionId](core.md)
 
 Source: [`packages/host/muse-account/src/service.ts`](../../packages/host/muse-account/src/service.ts)
 

@@ -1131,6 +1131,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   MuseGenerationMediaSize: 'generation records and results are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseVideoModelView: 'video models and batch reads are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseVideoBatchReading: 'video models and batch reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseVideoBatchActivities: 'video models and batch reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseVideoBatchActivity: 'video models and batch reads are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseVideoEstimateEdits: 'video models and batch reads are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseVideoSettings: 'saved Bot video settings are owned by packages/host/muse-account/README.md and src/generation-types.ts',
   AuthoritativeCharacterReference: 'Host character-reference authority fields are owned by packages/drama/tool-character-reference/README.md and src/authority.ts',

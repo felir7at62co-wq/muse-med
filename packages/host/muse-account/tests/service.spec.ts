@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGatewayError } from '../src/gateway.ts'
 import { MuseAccountController, MuseAccountInputError } from '../src/account.ts'
@@ -288,7 +289,7 @@ it('publishes account setup and explicit inbox submission over the authenticated
   await context.plugin(MuseAccountService, { controller })
   const service = context.get('museAccount') as MuseAccountService
 
-  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'credit', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
   await expect(service.feedback({ sessionId: 'session' as never, target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/unavailable', details: {} })
   await expect(service.login({ username: 'writer', password: 'secret-value', registerIfMissing: false }))
@@ -328,7 +329,7 @@ it('forwards the receipt purpose through the Host service without adding transcr
     expect(await service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay')).toEqual({ id, status: 'processing', purpose: 'screenplay', service_version: 'standard-v2' })
     await service.audioStatus(id)
     expect(headers.map(row => row.get('x-muse-asr-purpose'))).toEqual(['screenplay', null])
-    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'credit', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
     const controller = new AbortController(), reason = new Error('cancelled service call')
     controller.abort(reason)
     await expect(service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay', controller.signal)).rejects.toBe(reason)
@@ -599,8 +600,11 @@ it('reads video batches, their estimates and the video models through the batche
   const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
   const controller = { status, logout: status, login: async () => { throw new Error('Unused fixture login') }, details: async () => { throw new Error('Unused fixture details') } }
   const view = { batch_id: 'vb0123456789', state: 'awaiting' }
+  const activities = { batches: [], more: 0 }
   const batches = {
     view: vi.fn(() => view),
+    activity: vi.fn(() => activities),
+    stop: vi.fn(async () => 'dropped' as const),
     estimate: vi.fn(async () => view),
     models: vi.fn(async () => [{ id: 'seedance-2', status: 'available' }]),
   }
@@ -613,6 +617,11 @@ it('reads video batches, their estimates and the video models through the batche
   expect(batches.estimate).toHaveBeenCalledWith('vb0123456789', { ratio: '9:16', from_episode: '1', to_episode: '10' })
   await expect(service.videoEstimate('vb0123456789', { ratio: '5:4' })).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
   await expect(service.videoBatch('not-a-batch')).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
+  expect(await service.videoBatchActivity([SessionId('chat-1'), SessionId('part-1')])).toBe(activities)
+  expect(batches.activity).toHaveBeenCalledWith(new Set(['chat-1', 'part-1']))
+  await service.videoBatchStop('vb0123456789')
+  expect(batches.stop).toHaveBeenCalledWith('vb0123456789')
+  await expect(service.videoBatchStop('not-a-batch')).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
   expect(await service.videoModelSettings({ model: 'old', ratio: '9:16', seconds: 'script', saved_at: 'x' }, 'seedance-2'))
     .toEqual({ model: 'seedance-2', ratio: '9:16', seconds: 'script', saved_at: expect.any(String) as string })
   await expect(service.videoModelSettings(undefined, 'kling-9')).rejects.toMatchObject({ code: 'muse-gen/invalid-input',

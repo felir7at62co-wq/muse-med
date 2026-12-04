@@ -24,7 +24,7 @@ async function setup(client: MuseVideoBatchOptions['client'], options: Partial<M
   const warn = vi.fn<MuseVideoBatchOptions['warn']>()
   const make = async () => {
     const batches = new MuseVideoBatches({ client, folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2, overrun: 0.2,
-      capFallbackPercent: 6, upload, notify, detach: async (operation) => { await operation() }, warn, ...options })
+      capFallbackPercent: 6, stoppedShownMs: 60_000, upload, notify, detach: async (operation) => { await operation() }, warn, ...options })
     open.push(batches)
     await batches.load()
     return batches
@@ -590,6 +590,47 @@ it('leaves a running batch interrupted at unload and at a restart, and follows i
   expect(await later.stop(start.batch_id)).toMatchObject({ state: 'running', stop: { reason: 'stopped-by-person' } })
   expect(await settled(later, start.batch_id)).toMatchObject({ state: 'stopped', totals: { done: 2, queued: 1 } })
   expect(submitted).toHaveLength(2)
+})
+
+it('lists the batches a page\'s conversations confirmed for its background bubble, newest first, and an early stop only for a while', async () => {
+  const { client, submitted } = gateway(() => undefined)
+  const { batches, make, folder } = await setup(client, { botOf: id => id === 'session-1' ? { id: 'bot-1', name: '编剧' } : undefined })
+  const live = await started(batches, [episode('1', [5]), episode('2', [5, 5])])
+  await vi.waitFor(() => { expect(batches.view(live.batch_id).totals.running).toBe(2) })
+  expect(submitted).toHaveLength(2)
+  expect(batches.activity(new Set(['session-1']))).toEqual({ more: 0, batches: [{ batch_id: live.batch_id, state: 'running', project: '雨夜',
+    episodes: { count: 2, first: '1', last: '2' }, totals: { shots: 3, seconds: 15, done: 0, running: 2, queued: 1, failed: 0, uncertain: 0 },
+    bot_id: 'bot-1' }] })
+  await batches.dispose()
+  const record = JSON.parse(await readFile(join(folder, `${live.batch_id}.json`), 'utf8')) as MuseVideoBatchRecord
+  const now = Date.now(), at = (ago: number) => new Date(now - ago).toISOString()
+  const copy = async (id: string, change: Partial<MuseVideoBatchRecord>) => {
+    await writeFile(join(folder, `${id}.json`), JSON.stringify({ ...record, batch_id: id, ...change }))
+  }
+  await copy('vb00000000a1', { state: 'stopped', stop: { reason: 'failed', text: '额度不足' }, finished_at: at(1000), created_at: at(5000) })
+  await copy('vb00000000a2', { state: 'stopped', stop: { reason: 'over-estimate' }, finished_at: at(120_000), created_at: at(6000) })
+  await copy('vb00000000a3', { state: 'stopped', stop: { reason: 'stopped-by-person' }, finished_at: at(1000) })
+  await copy('vb00000000a4', { state: 'done', finished_at: at(1000) })
+  await copy('vb00000000a5', { state: 'awaiting' })
+  await copy('vb00000000a6', { session_id: 'session-2', created_at: at(3000) })
+  await copy('vb00000000a7', { session_id: 'session-3' })
+  await copy('vb00000000a8', { session_id: null })
+  for (let index = 0; index < 21; index += 1) await copy(`vb00000001${index.toString(16).padStart(2, '0')}`, { session_id: 'session-4' })
+  const later = await make()
+  const waiting = { state: 'interrupted', project: '雨夜', episodes: { count: 2, first: '1', last: '2' },
+    totals: { shots: 3, seconds: 15, done: 0, running: 2, queued: 1, failed: 0, uncertain: 0 }, stop: { reason: 'interrupted' } }
+  expect(later.activity(new Set(['session-1', 'session-2']))).toEqual({ more: 0, batches: [
+    { ...waiting, batch_id: live.batch_id, bot_id: 'bot-1' },
+    { ...waiting, batch_id: 'vb00000000a6' },
+    { ...waiting, batch_id: 'vb00000000a1', state: 'stopped', stop: { reason: 'failed', text: '额度不足' }, bot_id: 'bot-1' },
+  ] })
+  const many = later.activity(new Set(['session-4']))
+  expect([many.batches.length, many.more, many.batches[0]?.batch_id]).toEqual([20, 1, 'vb0000000114'])
+  // The early stop leaves the bubble once it ended longer ago than the configured time.
+  vi.useFakeTimers({ toFake: ['Date'], now: now + 60_000 })
+  try {
+    expect(later.activity(new Set(['session-1'])).batches.map(entry => entry.batch_id)).toEqual([live.batch_id])
+  } finally { vi.useRealTimers() }
 })
 
 it('uploads working-folder files once when the batch starts, and stops before submitting when an upload fails', async () => {

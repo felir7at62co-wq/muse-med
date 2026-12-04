@@ -18,7 +18,7 @@ it.each([
   'http://localhost/feedback', 'http://localhost:19488/feedback',
   'http://127.0.0.1:19488/feedback', 'http://[::1]:19488/feedback',
 ])('accepts an HTTPS or exact loopback HTTP feedback page (%s)', (feedbackUrl) => {
-  expect(MuseAccountPageConfig({ feedbackUrl })).toEqual({ feedbackUrl, gatewayRetryMs: 3_000 })
+  expect(MuseAccountPageConfig({ feedbackUrl })).toEqual({ feedbackUrl, gatewayRetryMs: 3_000, videoBatchPollMs: 5_000 })
 })
 
 it.each([

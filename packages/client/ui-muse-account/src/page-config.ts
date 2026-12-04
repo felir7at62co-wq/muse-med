@@ -7,9 +7,11 @@ export interface MuseAccountPageConfig {
   feedbackUrl: string
   /** Milliseconds between automatic account checks while the gateway cannot be reached (HTTP 502, 503, 504 or no connection). */
   gatewayRetryMs: number
+  /** Milliseconds between reads of a Bot or group page's video batches while DS Bot shows the page's background bubble. */
+  videoBatchPollMs: number
 }
 
-/** Validate the product's public feedback URL and the account page's retry interval. */
+/** Validate the product's public feedback URL, the account page's retry interval and the video batch read interval. */
 export const MuseAccountPageConfig: z<Partial<MuseAccountPageConfig>, MuseAccountPageConfig> = z.object({
   feedbackUrl: z.transform(z.string().pattern(
     /^(?:https:\/\/[^/\s?#]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]+)?)\/[^\s]*$/u,
@@ -23,6 +25,7 @@ export const MuseAccountPageConfig: z<Partial<MuseAccountPageConfig>, MuseAccoun
     return value
   }).required(),
   gatewayRetryMs: z.number().step(1).min(1_000).max(60_000).default(3_000),
+  videoBatchPollMs: z.number().step(1).min(1_000).max(60_000).default(5_000),
 })
 
 /** Bootstrap key for the public page configuration; the bundled ds-bot plugin also reads `feedbackUrl` from it. */
