@@ -1,0 +1,11 @@
+{
+  "previousTasks": [
+    { "id": 101, "storyboardId": 1, "subtaskId": 201 },
+    { "id": 102, "storyboardId": 2, "subtaskId": 202 }
+  ],
+  "checkpoint": { "startedKeys": [], "noSend": true, "dispatchFinished": true },
+  "outcomes": [
+    { "status": "unverified", "detail": "Preflight finished before any paid video request was sent" },
+    { "status": "unverified", "detail": "Preflight finished before any paid video request was sent" }
+  ]
+}
