@@ -114,13 +114,11 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  return {dir,config,state,org,records,get,post,created,secret,ledger,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
-// Titled groups as the sidebar draws them: each one's id, title, fold marker and [label, href] entries, in order.
+// Groups as the sidebar draws them: each one's id and [label, href] entries, in order.
 const sidebarGroups=html=>{
  const body=html.slice(html.indexOf('<div class="nav" id="console-nav">'),html.indexOf('<div class="nav navd" id="console-drawer">'));
  return body.split('<div class="navg"').slice(1).map(chunk=>({
   id:/data-group="([^"]+)"/.exec(chunk)?.[1],
-  collapsed:chunk.slice(0,chunk.indexOf('>')).includes('data-collapsed'),
-  title:/<\/span>([^<]+)<\/button>/.exec(chunk)?.[1],
   items:[...chunk.matchAll(/<a href="([^"]+)"[^>]*>[^]*?<\/svg>([^<]+)<\/a>/g)].map(match=>[match[2],match[1]]),
  }));
 };
@@ -917,21 +915,18 @@ test('a phone opens one 菜单 button into a drawer: 常看 first, then the grou
    assert.match(html,/<span class="here" aria-hidden="true">(我的用量|用量监控)<\/span>/,'the bar keeps the current page in view');
    assert.match(panel,/aria-current="page"/,'the drawer marks the current page');
    assert.match(html,/\.navd\{display:none;flex-basis:100%[^}]*max-height:calc\(100dvh - 60px\)[^}]*overflow-y:auto/,'the drawer scrolls rather than the page');
-   assert.match(html,/\.nav a\{display:flex;align-items:center;gap:10px;min-height:40px/,'desktop rows stay 40px');
    assert.match(html,/\.nav a\{min-height:44px\}/,'phone rows reach 44px');
-   assert.match(html,/\.navd \.navt\{min-height:44px\}/,'and so does a group title');
    assert.match(html,/\.navbtn\{display:inline-flex;align-items:center;gap:6px;height:44px/,'the phone button is a 44px target');
   }
-  // The drawer's own script unfolds the current page's group, scrolls the row into view and drives the button state.
+  // The drawer's own script scrolls the current row into view and drives the button state.
   const asset=await app.get('c','/console/assets/nav.js');
   assert.equal(asset.status,200);assert.match(asset.headers.get('content-type'),/text\/javascript/);
   const script=await asset.text();
-  assert.match(script,/scrollIntoView/);assert.match(script,/aria-expanded/);assert.match(script,/muse\.nav\.group\./,'the groups remember what the reader chose');
+  assert.match(script,/scrollIntoView/);assert.match(script,/aria-expanded/);assert.doesNotMatch(script,/data-collapsed|localStorage/,'nothing folds, so there is nothing to remember');
   assert.match(script,/Escape/);assert.match(script,/button\.focus\(\)/,'Escape closes it and focus returns to the button');
-  // Without the script the drawer is a plain, fully unfolded list.
+  // Without the script the phone shows the drawer's full list.
   const html=await (await app.get('c','/console/usage/person')).text();
-  assert.match(html,/<noscript><style>\.navg\[data-collapsed\] \.navi\{display:flex\}/,'without the script nothing stays folded');
-  assert.match(html,/<noscript><style>[^]*?@media \(max-width:760px\)\{\.navbtn\{display:none\}\.navd\{display:block/,'and the phone shows the full list');
+  assert.match(html,/<noscript><style>@media \(max-width:760px\)\{\.navbtn\{display:none\}\.navd\{display:block/,'without the script the phone shows the full list');
   // The desktop sidebar is not a drawer: it is drawn, the drawer stays hidden, and the body keeps one nav copy each.
   assert.match(html,/<div class="nav" id="console-nav">/);
   assert.match(html,/\.navpin,\.navd\{display:none\}/,'on a desktop only the sidebar shows');
@@ -1964,45 +1959,50 @@ test('every page carries the top line when the viewer\'s connector expired, and 
  }finally{await app.close();}
 });
 
-test('the sidebar folds into 干活, 找人找钱 and 管理, folds what a role cannot use, and keeps every entry once',async()=>{
+test('the sidebar is one column in the owner\'s three untitled groups, never folds, and keeps what each role may open',async()=>{
  const app=await serve({connectors:{list:async()=>[],calls:async()=>({rows:[]})},computers:{list:async()=>[]},data:{},market:{}});
  try{
   const html=await (await app.get('own','/console/usage')).text();
   const own=sidebarGroups(html);
-  assert.deepEqual(own.map(group=>group.title),['干活','找人找钱','管理']);
+  assert.deepEqual(own.map(group=>group.id),['work','people','manage']);
   assert.deepEqual(own.map(group=>group.items.map(item=>item[0])),[
-   ['公司图','任务表','剧本库','意见箱','项目','资产库','生成记录'],
-   ['用户管理','额度管理','用量监控','数据榜'],
-   ['知识库','技能市场','连接器','放行记录','服务器状态','我的电脑','下载 Muse']]);
-  assert.deepEqual(own.map(group=>group.collapsed),[false,false,true],'a manager uses 找人找钱; 管理 starts folded for every role so the open set fits one screen');
+   ['公司图','数据榜','剧本库','任务表','资产库','项目','意见箱','生成记录'],
+   ['用量监控','用户管理','额度管理','放行记录'],
+   ['知识库','技能市场','连接器','服务器状态','我的电脑','下载 Muse']],'the owner\'s order (12-04)');
   const desktop=html.slice(html.indexOf('<div class="nav" id="console-nav">'),html.indexOf('<div class="nav navd" id="console-drawer">'));
+  assert.doesNotMatch(desktop,/<button|data-collapsed|aria-expanded/,'no group folds or has a title to click');
+  for(const title of ['干活','找人找钱','>管理<'])assert.ok(!desktop.includes(title),'no group title: '+title);
+  assert.doesNotMatch(desktop,/对照考试/,'对照考试 stays out of the sidebar until the owner decides');
   const links=[...desktop.matchAll(/<a href="([^"]+)"/g)].map(match=>match[1]);
   assert.equal(links.length,18,'every entry stays');
   assert.equal(new Set(links).size,18,'and only once');
   const icons=[...desktop.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
   assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
+  // Every entry fits one window: rows shrink from 36px to 28px with the window height, sized for 19 entries.
+  assert.match(html,/\.nav a\{display:flex;align-items:center;gap:10px;min-height:clamp\(28px,calc\(\(100vh - 200px\) \/ 19\),36px\);min-height:clamp\(28px,calc\(\(100dvh - 200px\) \/ 19\),36px\)/);
+  assert.match(html,/\.navg\+\.navg\{margin-top:16px\}/,'groups are set apart by space alone');
   const member=await (await app.get('c','/console/usage/person')).text();
-  const asMember=sidebarGroups(member);
-  assert.deepEqual(asMember.map(group=>group.items.map(item=>item[0])),[
-   ['公司图','任务表','剧本库','意见箱','项目','资产库','生成记录'],
-   ['我的用量','数据榜'],
-   ['知识库','技能市场','连接器','放行记录','我的电脑','下载 Muse']]);
-  assert.deepEqual(asMember.map(group=>group.collapsed),[false,true,true],'a member folds the groups that only managers fill');  assert.doesNotMatch(member,/>额度管理</,'a member has no quota page');
+  assert.deepEqual(sidebarGroups(member).map(group=>group.items.map(item=>item[0])),[
+   ['公司图','数据榜','剧本库','任务表','资产库','项目','意见箱','生成记录'],
+   ['我的用量','放行记录'],
+   ['知识库','技能市场','连接器','我的电脑','下载 Muse']]);
+  assert.doesNotMatch(member,/>额度管理<|>用户管理<|>服务器状态</,'a member has no quota, account or server page');
   const lead=sidebarGroups(await (await app.get('lead','/console/usage')).text());
   assert.deepEqual(lead.map(group=>group.items.map(item=>item[0])),[
-   ['公司图','任务表','剧本库','意见箱','项目','资产库','生成记录'],
-   ['额度管理','用量监控','数据榜'],
-   ['知识库','技能市场','连接器','放行记录','我的电脑','下载 Muse']]);
-  assert.deepEqual(lead.map(group=>group.collapsed),[false,true,true],'a lead lacks 用户管理 and 服务器状态, so both groups start folded');
+   ['公司图','数据榜','剧本库','任务表','资产库','项目','意见箱','生成记录'],
+   ['用量监控','额度管理','放行记录'],
+   ['知识库','技能市场','连接器','我的电脑','下载 Muse']],'a lead lacks 用户管理 and 服务器状态');
+  const admin=sidebarGroups(await (await app.get('adm','/console/usage')).text());
+  assert.deepEqual(admin.map(group=>group.items.length),[8,4,6],'a full administrator sees what the owner sees');
  }finally{await app.close();}
 });
 
-test('a group with nothing to show draws no title, and 我的剧本 is gone from the sidebar while its old address opens 我们组的',async()=>{
+test('a group with nothing to show is not drawn, and 我的剧本 is gone from the sidebar while its old address opens 我们组的',async()=>{
  const html=layout({active:'scripts',viewer:{id:'u3',name:'丙',role:'member'},title:'剧本库',body:'',nav:{groups:[
-  {id:'work',title:'干活',items:[{id:'scripts',href:'/console/scripts',label:'剧本库'}],collapsed:false},
-  {id:'spare',title:'空组',items:[],collapsed:false}],pinned:[]}});
+  {id:'work',items:[{id:'scripts',href:'/console/scripts',label:'剧本库'}]},
+  {id:'spare',items:[]}],pinned:[]}});
  assert.match(html,/data-group="work"/);
- assert.doesNotMatch(html,/空组/,'an empty group has no title to click');
+ assert.doesNotMatch(html,/data-group="spare"/,'an empty group is not drawn');
  const app=await serve();
  try{
   const library=await (await app.get('c','/console/scripts')).text();

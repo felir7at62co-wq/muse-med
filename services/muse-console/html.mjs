@@ -67,15 +67,9 @@ a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2
 .logo{flex:none;width:22px;height:22px;border-radius:6px;display:block}
 .nav{display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto;scrollbar-width:thin;margin:0 -4px;padding:1px 4px 3px}
 .navg{flex:none;display:flex;flex-direction:column;gap:2px}
-.navg+.navg{margin-top:8px}
-.navt{display:flex;align-items:center;gap:10px;width:100%;min-height:30px;padding:0 10px;border:0;border-radius:10px;background:none;color:var(--ink2);font:inherit;font-size:12px;font-weight:500;text-align:left;cursor:pointer}
-.cs{flex:none;display:flex;align-items:center;justify-content:center;width:16px;height:16px}
-.cv{width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);transition:transform .15s ease}
-.navg[data-collapsed] .cv{transform:rotate(-45deg)}
-.navg[data-collapsed] .navi{display:none}
-.navi{display:flex;flex-direction:column;gap:2px}
+.navg+.navg{margin-top:16px}
 .navpin,.navd{display:none}
-.nav a{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;border-radius:10px;color:var(--ink2);text-decoration:none;font-weight:450;white-space:nowrap}
+.nav a{display:flex;align-items:center;gap:10px;min-height:clamp(28px,calc((100vh - 200px) / 19),36px);min-height:clamp(28px,calc((100dvh - 200px) / 19),36px);padding:0 10px;border-radius:10px;color:var(--ink2);text-decoration:none;font-weight:450;white-space:nowrap}
 .nav a:hover{background:var(--hover);color:var(--ink)}
 .nav a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
 .nav a[aria-current=page] svg{color:var(--accent)}
@@ -174,10 +168,9 @@ a.t,.two b a,.l1 a{color:var(--link);text-decoration:none}a.t:hover,.two b a:hov
 .lv-in{animation:lv-in .24s ease-out both,lv-tint .5s ease-out}.lv-chg{animation:lv-tint .5s ease-out}
 .pill,.pill i,.sv,.num,.dot{transition:background-color .25s ease,color .25s ease}
 .stk{transition:height .3s ease}.stk i{transition:flex-grow .3s ease}.kbar i,.track i,.sb i,.meter i{transition:width .3s ease,background-color .25s ease}
-@media (prefers-reduced-motion:reduce){.lv-in,.lv-chg{animation:none}.pill,.pill i,.sv,.num,.dot,.stk,.stk i,.kbar i,.track i,.sb i,.meter i,.cv{transition:none}}
-@media (max-width:760px){.app{align-content:flex-start}.side{position:static;height:auto;min-width:0;max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px}.brand{flex:1 1 auto;min-width:0;height:44px;padding:0;gap:8px}.brand .word{display:none}.brand .here{display:block;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink2);font-weight:500}.navbtn{display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 14px;border-radius:999px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;font-weight:500;cursor:pointer}.navbtn[aria-expanded=true]{background:var(--thumb);box-shadow:var(--thumb-shadow)}#console-nav{display:none}.navd{display:none;flex-basis:100%;min-width:0;max-height:calc(100dvh - 60px);overflow-y:auto;scrollbar-width:thin;margin:0;padding:0}.navd[data-open]{display:block;padding:4px 0 8px}.navd .navpin{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin-bottom:8px}.navd .navi{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px}.navd .navt{min-height:44px}.nav a{min-height:44px}.foot{display:none}.main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stat:first-child:nth-last-child(2n+1){grid-column:1 / -1}.seg a{height:40px;padding:0 14px}}
-@media (max-width:760px) and (hover:hover){.navbtn:hover{background:var(--hover)}}
-@media (hover:hover){.navt:hover{background:var(--hover);color:var(--ink)}}`;
+@media (prefers-reduced-motion:reduce){.lv-in,.lv-chg{animation:none}.pill,.pill i,.sv,.num,.dot,.stk,.stk i,.kbar i,.track i,.sb i,.meter i{transition:none}}
+@media (max-width:760px){.app{align-content:flex-start}.side{position:static;height:auto;min-width:0;max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px}.brand{flex:1 1 auto;min-width:0;height:44px;padding:0;gap:8px}.brand .word{display:none}.brand .here{display:block;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink2);font-weight:500}.navbtn{display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 14px;border-radius:999px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;font-weight:500;cursor:pointer}.navbtn[aria-expanded=true]{background:var(--thumb);box-shadow:var(--thumb-shadow)}#console-nav{display:none}.navd{display:none;flex-basis:100%;min-width:0;max-height:calc(100dvh - 60px);overflow-y:auto;scrollbar-width:thin;margin:0;padding:0}.navd[data-open]{display:block;padding:4px 0 8px}.navd .navpin{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin-bottom:16px}.navd .navg{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px}.nav a{min-height:44px}.foot{display:none}.main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stat:first-child:nth-last-child(2n+1){grid-column:1 / -1}.seg a{height:40px;padding:0 14px}}
+@media (max-width:760px) and (hover:hover){.navbtn:hover{background:var(--hover)}}`;
 
 export const icon=path=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 export const ICONS={
@@ -207,22 +200,22 @@ export const ICONS={
 
 /**
  * Wrap a page body in the console shell: role-dependent navigation, the viewer and the page.
- * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:{groups:{id:string,title:string,items:{id:string,href:string,label:string,count?:number,newTab?:boolean}[],collapsed:boolean}[],pinned:{id:string,href:string,label:string,count?:number,newTab?:boolean}[]},title:string,body:string,css?:string,logo?:string,banner?:string,script?:string|string[]|null,navScript?:string|null,embed?:boolean}} page Page parts; `nav.groups` are the titled desktop groups (a `collapsed` group arrives folded, an empty one is not drawn), `nav.pinned` the entries the phone drawer opens on, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image; `script` is a page script address or several; `navScript` is the phone-menu script, left out when `embed` drops the sidebar; `embed` shows a page inside a Muse card (嵌入版).
+ * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:{groups:{id:string,items:{id:string,href:string,label:string,count?:number,newTab?:boolean}[]}[],pinned:{id:string,href:string,label:string,count?:number,newTab?:boolean}[]},title:string,body:string,css?:string,logo?:string,banner?:string,script?:string|string[]|null,navScript?:string|null,embed?:boolean}} page Page parts; `nav.groups` are the untitled sidebar groups, always unfolded and set apart by space (an empty one is not drawn), `nav.pinned` the entries the phone drawer opens on, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image; `script` is a page script address or several; `navScript` is the phone-menu script, left out when `embed` drops the sidebar; `embed` shows a page inside a Muse card (嵌入版).
  * @returns {string} Complete HTML document.
  */
 export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png',banner='',script=null,navScript=null,embed=false}){
  const link=item=>`<a href="${escape(item.href)}"${item.newTab?' target="_blank" rel="noopener"':''}${active===item.id?' aria-current="page"':''}>${icon(ICONS[item.id]??ICONS.records)}${escape(item.label)}${item.count?`<span class="cnt">${number(item.count)}</span>`:''}</a>`;
  const groups=nav.groups??[],pinned=nav.pinned??[];
- // One titled group: the title folds it, and `collapsed` marks a group the role leaves folded until it is needed.
- const group=(entry,prefix,items)=>items.length?`<div class="navg" data-group="${escape(entry.id)}"${entry.collapsed?' data-collapsed':''}><button class="navt" type="button" aria-expanded="${entry.collapsed?'false':'true'}" aria-controls="${prefix}-${escape(entry.id)}"><span class="cs" aria-hidden="true"><span class="cv"></span></span>${escape(entry.title)}</button><div class="navi" id="${prefix}-${escape(entry.id)}">${items.map(link).join('')}</div></div>`:'';
- const sidebar=groups.map(entry=>group(entry,'nav',entry.items)).join('');
+ // A group is a run of entries with space above it: no title and no folding (owner 12-04).
+ const group=(entry,items)=>items.length?`<div class="navg" data-group="${escape(entry.id)}">${items.map(link).join('')}</div>`:'';
+ const sidebar=groups.map(entry=>group(entry,entry.items)).join('');
  // The phone drawer opens on the entries read most; the groups below hold the rest, so no entry repeats.
  const pinnedIds=new Set(pinned.map(item=>item.id));
- const drawer=`${pinned.length?`<div class="navpin">${pinned.map(link).join('')}</div>`:''}${groups.map(entry=>group(entry,'navd',entry.items.filter(item=>!pinnedIds.has(item.id)))).join('')}`;
+ const drawer=`${pinned.length?`<div class="navpin">${pinned.map(link).join('')}</div>`:''}${groups.map(entry=>group(entry,entry.items.filter(item=>!pinnedIds.has(item.id)))).join('')}`;
  const activeLabel=[...groups.flatMap(entry=>entry.items),...pinned].find(item=>item.id===active)?.label??'';
  const scripts=[...new Set([...(Array.isArray(script)?script:script?[script]:[]),...(embed||!navScript?[]:[navScript])])];
  const roleLabel={owner:'主人',admin:'管理员',lead:'组长',member:''}[viewer.role]??'';
- return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style>${embed?'':`<noscript><style>.navg[data-collapsed] .navi{display:flex}.navt{cursor:default}.navt:hover{background:none;color:var(--ink2)}.navt .cs{visibility:hidden}@media (max-width:760px){.navbtn{display:none}.navd{display:block;padding:4px 0 8px}.navd .navpin{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px}.navd .navi,.navd .navg[data-collapsed] .navi{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px}}</style></noscript>`}${scripts.map(src=>`<script src="${escape(src)}" defer></script>`).join('')}</head>
+ return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style>${embed?'':`<noscript><style>@media (max-width:760px){.navbtn{display:none}.navd{display:block;padding:4px 0 8px}}</style></noscript>`}${scripts.map(src=>`<script src="${escape(src)}" defer></script>`).join('')}</head>
 <body${embed?' class="embed"':''}><div class="app">${embed?'':`<nav class="side" aria-label="管理台"><div class="brand"><img class="logo" src="${escape(logo)}" alt="" width="22" height="22"><span class="word">Muse 管理台</span><span class="here" aria-hidden="true">${escape(activeLabel)}</span><button class="navbtn" type="button" aria-label="打开导航菜单" aria-expanded="false" aria-controls="console-drawer">${icon(ICONS.menu)}<span>菜单</span></button></div>
 <div class="nav" id="console-nav">${sidebar}</div>
 <div class="nav navd" id="console-drawer">${drawer}</div>

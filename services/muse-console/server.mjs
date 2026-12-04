@@ -225,45 +225,38 @@ export function contextOf(viewer,deps){
  }
 
 /**
- * The navigation one viewer is offered: three titled groups for the sidebar, and the entries the phone drawer opens on.
+ * The navigation one viewer is offered: three untitled groups for the sidebar, and the entries the phone drawer opens on.
  * @param {object} ctx Request context.
- * @returns {{groups:{id:string,title:string,items:object[],collapsed:boolean}[],pinned:object[]}} The groups in sidebar
- *  order, each folded by default when the role leaves it out or when it is the settings group, and the phone's most-read
- *  entries.
+ * @returns {{groups:{id:string,items:object[]}[],pinned:object[]}} The groups in sidebar order, every entry always shown,
+ *  and the phone's most-read entries.
  */
 function navOf(ctx){
  const base=ctx.config.basePath,admin=manages(ctx.scope),member=ctx.scope.role==='member',item=(id,path,label)=>({id,href:base+path,label});
+ // The order and the three groups are the owner's (12-04): one column with every entry, no titles, no folding.
  // Console pages live under the base path; a bare `/usage` would leave the console for the gateway, which asks for a computer.
  const work=[
   // 公司图 first, and the page the console opens on (owner 12-02).
   item('graph','/graph','公司图'),
-  item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),
+  ...ctx.sources.data?[item('data','/data','数据榜')]:[],
   ...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库')]:[],
-  ...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],
-  item('projects','/projects','项目'),
+  item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),
   item('assets','/assets','资产库'),
+  item('projects','/projects','项目'),
+  ...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],
   item('records','/records','生成记录'),
  ];
- // 用户管理 above 额度管理: the account list is where money questions start for a manager.
- const people=[...admin?[item('accounts','/admin','用户管理')]:[],...member?[]:[item('quota','/quota','额度管理')],
-  item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量监控'),...ctx.sources.data?[item('data','/data','数据榜')]:[]];
+ const people=[item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量监控'),...admin?[item('accounts','/admin','用户管理')]:[],
+  ...member?[]:[item('quota','/quota','额度管理')],item('releases','/releases','放行记录')];
  // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
- // page is a page of its own, full screen in a new tab, for everyone (owner 11-29).
+ // page is a page of its own, full screen in a new tab, for everyone (owner 11-29). 对照考试 (`/exams`, `admin` only)
+ // would go last here if the owner wants it in the sidebar; the row height in html.mjs leaves room for that entry.
  const manage=[item('knowledge','/knowledge','知识库'),...ctx.sources.market?[item('skills','/skills','技能市场')]:[],
-  ...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[],item('releases','/releases','放行记录'),
+  ...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[],
   ...admin?[item('server','/server','服务器状态')]:[],ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},
   {...item('download','/download','下载 Muse'),newTab:true}];
  const all=[...work,...people,...manage];
  return {
-  groups:[
-   // 干活 holds the day's work, so it starts unfolded for everyone.
-   {id:'work',title:'干活',items:work,collapsed:false},
-   // 账号 belongs to managers: a viewer without it finds the group folded with the entries they do have.
-   {id:'people',title:'找人找钱',items:people,collapsed:!admin},
-   // 管理 is the longest group and holds the settings entries opened least, so it starts folded for every role; the group
-   // that holds the current page opens itself, so a reader on one of these pages still sees where they are.
-   {id:'manage',title:'管理',items:manage,collapsed:true},
-  ],
+  groups:[{id:'work',items:work},{id:'people',items:people},{id:'manage',items:manage}],
   // 常看 (owner 12-02): the entries opened most on a phone, in that order; one a role lacks leaves four, never a stand-in.
   pinned:['graph','scripts','tasks','quota','feedback'].map(id=>all.find(entry=>entry.id===id)).filter(Boolean),
  };
