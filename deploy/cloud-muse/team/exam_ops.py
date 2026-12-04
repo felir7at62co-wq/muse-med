@@ -51,7 +51,8 @@ backupOrder, learnOrder, excluded, examEpisodesPerPass, drawDay and each drama's
         locks it with its hash before any drama is drawn, then draws a learning drama (from the second in learnOrder, held
         and hidden by the console, untouched) and hands 考生 pass X, then Y, as `转写生产/AB-<date>-<n>-X|Y/` with that
         pass's `技能.md` (which of the two is the candidate stays in root's state). A hand-in (`交卷.md`) is sent for
-        scoring; a scored pass is moved to the held folder; after Y both go to `考务/<number>/` for the blind review, and
+        scoring over the skill's episodes whose original is a script (schedule.json `scriptEpisodes`; a drama with none
+        of them is not drawn), and the blind review compares the same episodes; a scored pass is moved to the held folder; after Y both go to `考务/<number>/` for the blind review, and
         its `盲评.md` decides the round. Wins on two different dramas write the candidate into the live skill through the
         Bot API (the replaced text stays in `skill-versions/`); two losses put it on the skill's retired list. The Sunday
         sheet carries the candidate under test, whose passes 3 and 4 (against 1 and 2) count as one more result.
@@ -1218,6 +1219,43 @@ def ab_episodes(listing, skill):
     return a, b
 
 
+def script_episodes(drama, episodes):
+    """The episodes of `episodes` (first, last) that schedule.json's `scriptEpisodes` says are in script format, in order.
+    For 全部, for none given, or for a value that cannot be read, that is all of them, as the learning opener compares.
+    Episodes whose original is prose stay out of a score: the score tool would count every line there as missed."""
+    a, b = episodes
+    span = range(a, b + 1)
+    text = str(drama.get("scriptEpisodes") or "").strip()
+    if not text or text == "全部":
+        return list(span)
+    keep = set()
+    for part in text.replace("、", ",").replace("，", ",").replace("–", "-").replace("—", "-").split(","):
+        m = re.fullmatch(r"\s*(\d{1,4})(?:-(\d{1,4}))?\s*", part)
+        if not m:
+            return list(span)  # an unreadable range scores the whole span, as the learning opener compares the whole drama
+        keep.update(range(int(m[1]), int(m[2] or m[1]) + 1))
+    return [ep for ep in span if ep in keep]
+
+
+def episode_ranges(eps):
+    """Ascending episode numbers as the score tool's --episodes text, such as 1,3,6-10."""
+    out, start = [], None
+    for i, ep in enumerate(eps):
+        start = ep if start is None else start
+        if i + 1 == len(eps) or eps[i + 1] != ep + 1:
+            out.append(str(ep) if start == ep else f"{start}-{ep}")
+            start = None
+    return ",".join(out)
+
+
+def scored_episodes(rnd, sched, listing):
+    """The --episodes text a round is scored and reviewed on: fixed when it is drawn, so both passes count the same
+    episodes; a round drawn before rounds kept it gets it from the schedule now."""
+    if "scored" not in rnd:
+        rnd["scored"] = episode_ranges(script_episodes(sched["dramas"][rnd["shell"]], ab_episodes(listing, rnd["skill"])))
+    return rnd["scored"]
+
+
 def ab_sheet(rnd, side, drama, episodes):
     a, b = episodes
     folder = f"{rnd['number']}-{side}"
@@ -1265,8 +1303,10 @@ def hand_out(rnd, side, sched, listing, ws):
 
 def draw(cand, state, sched, listing, ws, report):
     """Draw a random learning drama for a locked candidate and hand out its X pass; returns the round, or None when no
-    drama is left. A drama the touch check finds touched is recorded and skipped."""
-    pool = ab_pool(state, sched)
+    drama is left. A drama the touch check finds touched is recorded and skipped; a drama whose original is a script in
+    none of the skill's episodes is never drawn."""
+    span = ab_episodes(listing, cand["skill"])
+    pool = [s for s in ab_pool(state, sched) if script_episodes(sched["dramas"][s], span)]
     while pool:
         shell = pool.pop(secrets.randbelow(len(pool)))
         why = touches(report, shell)
@@ -1277,11 +1317,12 @@ def draw(cand, state, sched, listing, ws, report):
         n = max([int(r["number"][len(prefix):]) for r in state["ab"]["rounds"] if r["number"].startswith(prefix)], default=0) + 1
         first = "AB"[secrets.randbelow(2)]
         rnd = {"number": f"{prefix}{n}", "candidate": cand["id"], "skill": cand["skill"], "shell": shell, "family": shell,
-               "drawn_at": now(), "map": {"X": first, "Y": "B" if first == "A" else "A"}, "stage": "X", "scores": {}}
+               "drawn_at": now(), "map": {"X": first, "Y": "B" if first == "A" else "A"}, "stage": "X", "scores": {},
+               "scored": episode_ranges(script_episodes(sched["dramas"][shell], span))}
         state["ab"]["rounds"].append(rnd)
         cand["status"] = "drawn"
         cand["rounds"].append(rnd["number"])
-        ab_log("drawn", candidate=cand["id"], number=rnd["number"], shell=shell, family=shell)
+        ab_log("drawn", candidate=cand["id"], number=rnd["number"], shell=shell, family=shell, scored=rnd["scored"])
         hand_out(rnd, "X", sched, listing, ws)
         return rnd
     return None
@@ -1301,10 +1342,10 @@ def score_rows():
 
 
 def request_score(folder, shell, episodes):
-    """Queue a score request for `转写生产/<folder>` as root; returns the request id the score tool prints."""
-    a, b = episodes
+    """Queue a score request for `转写生产/<folder>` over `episodes` (--episodes text, 1,3,6-10) as root; returns the request
+    id the score tool prints."""
     r = subprocess.run(["/usr/bin/python3", "-I", SCORE_TOOL, "request", folder, "--shell", shell, "--production",
-                        "--episodes", f"{a}-{b}", "--by", "exam-ops"], capture_output=True, text=True, timeout=120)
+                        "--episodes", episodes, "--by", "exam-ops"], capture_output=True, text=True, timeout=120)
     m = re.search(r"\b\d{8}T\d{6}Z?-[0-9a-f]{6,}\b", r.stdout + r.stderr)
     if r.returncode or not m:
         raise Stop(f"请打分没成功：{(r.stdout + r.stderr).strip()[-300:]}")
@@ -1369,11 +1410,15 @@ def give_review(rnd, ws):
                             os.close(sfd)
                 finally:
                     os.close(out)
-            s = rnd["scores"]
+            s, (a, b) = rnd["scores"], rnd["episodes"]
+            only = "" if rnd["scored"] == f"{a}-{b}" else (
+                f"- 原稿只有第 {rnd['scored'].replace('-', '–').replace(',', '、')} 集是剧本，其余几集是散文：打分只算这几集，"
+                "盲评也只比这几集。\n")
             write_into(fd, "待盲评.md", (
                 f"# 待盲评 · {rnd['number']}\n\n"
-                f"- 原稿：剧壳编号 {rnd['shell']} 的原稿，第 {rnd['episodes'][0]} 到第 {rnd['episodes'][1]} 集，在管理台剧本库里读"
+                f"- 原稿：剧壳编号 {rnd['shell']} 的原稿，第 {a} 到第 {b} 集，在管理台剧本库里读"
                 "（考务在阅卷 Bot 名单上才读得到；读不到就在 考务/盲评暂停.md 记一行，先不评）。\n"
+                f"{only}"
                 f"- 两遍：`考务/{rnd['number']}/X/`、`考务/{rnd['number']}/Y/`。两遍的转写技能一新一旧，哪遍是新的只有 root 知道。\n"
                 f"- 打分（只有数字）：X {s.get('X')}，Y {s.get('Y')}\n\n"
                 f"对着原稿逐集看两遍，写 `考务/{rnd['number']}/{REVIEW_FILE}`，开头照这个格式，写完不再改：\n\n"
@@ -1524,6 +1569,7 @@ def advance(rnd, cand, state, sched, listing, ws, rows):
                 hand_out(rnd, "Y", sched, listing, ws)
             else:
                 rnd["stage"], rnd["episodes"] = "review", list(ab_episodes(listing, rnd["skill"]))
+                scored_episodes(rnd, sched, listing)
                 give_review(rnd, ws)
             return
         asked = rnd.get("request")
@@ -1538,7 +1584,7 @@ def advance(rnd, cand, state, sched, listing, ws, rows):
             return
         when = handed_in(folder)
         if not asked and when is not None and when > rnd.get("handed_in", 0):
-            rnd["request"], rnd["handed_in"] = request_score(folder, rnd["shell"], ab_episodes(listing, rnd["skill"])), when
+            rnd["request"], rnd["handed_in"] = request_score(folder, rnd["shell"], scored_episodes(rnd, sched, listing)), when
         return
     review = read_review(rnd["number"])
     if review is None:

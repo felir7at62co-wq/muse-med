@@ -675,6 +675,46 @@ def test_two_losses_retire_the_candidate_and_the_same_replacement_is_not_taken_a
     assert live == SKILL_TEXT
 
 
+def script_in(m, **episodes):
+    """Write schedule.json's `scriptEpisodes` for the given 剧壳 ids (s55='1、3、6–11')."""
+    path = pathlib.Path(m.SCHEDULE)
+    sched = json.loads(path.read_text(encoding='utf-8'))
+    for key, text in episodes.items():
+        sched['dramas'][key[1:]]['scriptEpisodes'] = text
+    path.write_text(json.dumps(sched, ensure_ascii=False), encoding='utf-8')
+
+
+def test_a_drama_scripted_in_some_episodes_is_scored_and_reviewed_only_on_those(tmp_path):
+    m = ab_setup(tmp_path)
+    script_in(m, s55='1、3、6–11、16–18', s66='80–90')
+    hand_in_candidate(tmp_path)
+    assert m.main(['ab']) == 0
+    [rnd] = ab_state(m)['rounds']
+    assert rnd['shell'] == '55' and rnd['scored'] == '1,3,6-10'
+    assert [e['scored'] for e in ab_events(m) if e['event'] == 'drawn'] == ['1,3,6-10']
+    sheet = ws(tmp_path, '考场', rnd['number'], '考试单.md').read_text(encoding='utf-8')
+    assert '做第 1 到第 10 集' in sheet and '散文' not in sheet
+    play_round(m, tmp_path, new_wins=True)
+    assert [s for s in m.scores] == [(f"{rnd['number']}-X", '55', '1,3,6-10'), (f"{rnd['number']}-Y", '55', '1,3,6-10')]
+    waiting = ws(tmp_path, '考务', rnd['number'], '待盲评.md').read_text(encoding='utf-8')
+    assert '第 1 到第 10 集' in waiting and '原稿只有第 1、3、6–10 集是剧本' in waiting
+
+
+def test_a_whole_script_drama_keeps_the_skills_episodes_and_one_with_none_there_is_never_drawn(tmp_path):
+    m = ab_setup(tmp_path)
+    script_in(m, s55='全部', s66='全部')
+    hand_in_candidate(tmp_path)
+    assert m.main(['ab']) == 0
+    rnd, _ = play_round(m, tmp_path, new_wins=True)
+    assert {s[2] for s in m.scores} == {'1-10'}
+    assert '原稿只有' not in ws(tmp_path, '考务', rnd['number'], '待盲评.md').read_text(encoding='utf-8')
+    m = ab_setup(tmp_path / 'none')
+    script_in(m, s55='80–90', s66='11–20')
+    hand_in_candidate(tmp_path / 'none')
+    assert m.main(['ab']) == 0
+    assert ab_state(m)['rounds'] == [] and ab_state(m)['candidates'][0]['status'] == 'locked'
+
+
 def test_a_candidate_is_sent_back_for_a_stale_base_a_hidden_drama_missing_evidence_or_one_already_under_test(tmp_path):
     m = ab_setup(tmp_path)
     cases = [(dict(base_sha256='0' * 64), '技能已经更新，按新版重出'),
