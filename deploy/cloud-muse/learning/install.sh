@@ -1,6 +1,6 @@
 #!/bin/bash
 # Install the transcription scorer on the cloud server, as root. Run it again to update the script.
-#   install.sh           copy transcript_score.py, create .learning-score/ and the root state folder, install and enable the path unit
+#   install.sh           copy transcript_score.py and kb_exam_check.py, create .learning-score/ and the root state folder, install and enable the path unit
 #   install.sh --remove  stop and remove the path unit, its service and the scripts (results, the log and the daily counts stay)
 # It scores nothing itself.
 set -euo pipefail
@@ -18,7 +18,7 @@ U="muse-learning-score.service muse-learning-score.path"
 if [ "${1:-}" = --remove ]; then
   systemctl disable --now muse-learning-score.path 2>/dev/null || true
   for u in $U; do rm -f "$UNITS/$u"; done
-  rm -f "$DEST/transcript_score.py" "$TOOLS/transcript_score.py"
+  rm -f "$DEST/transcript_score.py" "$DEST/kb_exam_check.py" "$TOOLS/transcript_score.py"
   systemctl daemon-reload
   echo "removed; $Q, $STATE and the log are left as they are"
   exit 0
@@ -26,13 +26,15 @@ fi
 id muse-cloud >/dev/null || { echo "STOP: no user muse-cloud" >&2; exit 1; }
 [ -x "$PY" ] || { echo "STOP: $PY missing" >&2; exit 1; }
 [ -d "$ORIGINALS" ] || { echo "STOP: no originals at $ORIGINALS" >&2; exit 1; }
-"$PY" -I -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$HERE/transcript_score.py"
+for f in transcript_score.py kb_exam_check.py; do "$PY" -I -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$HERE/$f"; done
 # The workspace belongs to muse-cloud; refuse to chown or chmod through a symlink planted there.
 for d in "$TOOLS" "$Q" "$Q/requests" "$Q/incoming" "$Q/done" "$Q/junk"; do [ ! -L "$d" ] || { echo "STOP: $d is a symlink" >&2; exit 1; }; done
 install -d -m 0755 "$DEST"
-install -m 0755 "$HERE/transcript_score.py" "$DEST/transcript_score.py"
+# -p keeps the files' times, so installing the same commit again leaves the tools/MANIFEST.md row as it is.
+install -p -m 0755 "$HERE/transcript_score.py" "$DEST/transcript_score.py"
+install -p -m 0755 "$HERE/kb_exam_check.py" "$DEST/kb_exam_check.py"
 [ -d "$TOOLS" ] || install -d -o muse-cloud -g muse-cloud -m 0755 "$TOOLS"
-install -o root -g root -m 0755 "$HERE/transcript_score.py" "$TOOLS/transcript_score.py"
+install -p -o root -g root -m 0755 "$HERE/transcript_score.py" "$TOOLS/transcript_score.py"
 install -d -o root -g root -m 0755 "$Q"
 # Bots write a request in incoming/ and rename it into requests/, which the path unit watches; junk/ takes what the service clears.
 install -d -o muse-cloud -g muse-cloud -m 0770 "$Q/requests"

@@ -115,6 +115,8 @@ Bots cannot read the held originals in `/var/lib/muse-shell-import`. A Bot runs 
 
 The log is `/var/log/muse-learning-score.log`. [`learning/install.sh`](learning/install.sh), run as root, installs the script into `/opt/muse/learning-score` and the workspace tools, creates the folders, enables the path unit, and prints the row for the table in `tools/MANIFEST.md`. `install.sh --remove` removes the units and the scripts and keeps the results, the log and the counts.
 
+[`learning/kb_exam_check.py`](learning/kb_exam_check.py) reports knowledge-base content about held-out exam dramas and changes nothing. Run as root, it reads the exam list `/var/lib/muse-exam/exam-list.json` and the held originals, and scans the working tree of `知识库/` (drafts included) and what commits added since yesterday, or the whole history with `--history`, for an exam drama's name, its 剧壳 id next to 剧壳 or on a `shells` line, its hongguo id, or a run of at least 80 folded characters shared with its original. Standard output gives only counts per exam slot, so it can go into the morning report; the details go to the root-only `/var/lib/muse-exam/kb-check/<date>.txt`. git runs as the knowledge base's owner. A leaked exam is replaced, not scrubbed from git history.
+
 ## Roll back and clean up
 
 Run [`./rollback.sh S --check-only`](rollback.sh) to review the rollback plan. Run `./rollback.sh S` after a failed post-switch check. It restores the previous profile, release drop-ins and cloud config, carries back current owner settings, and confirms that the previous client is served. It lifts only the transcription pause set by this release. Use `--restore-state` only to recover from state damage. Restoring the backup replaces Bot and session changes made since the switch.

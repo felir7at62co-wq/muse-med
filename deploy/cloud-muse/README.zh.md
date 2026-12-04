@@ -115,6 +115,8 @@ Bot 读不到 `/var/lib/muse-shell-import` 里藏着的原稿。Bot 用 `/var/li
 
 日志在 `/var/log/muse-learning-score.log`。以 root 运行 [`learning/install.sh`](learning/install.sh) 会把脚本装到 `/opt/muse/learning-score` 和工作区 tools，建好文件夹，启用路径单元，并打印要加进 `tools/MANIFEST.md` 表格的一行。`install.sh --remove` 移除单元和脚本，保留结果、日志和计数。
 
+[`learning/kb_exam_check.py`](learning/kb_exam_check.py) 报告知识库里和藏起来的考题剧有关的内容，不改任何东西。以 root 运行时，它读考题名单 `/var/lib/muse-exam/exam-list.json` 和藏着的原稿，扫 `知识库/` 的工作区（含草稿）和昨天以来提交新加的内容，加 `--history` 时扫全部历史，找考题剧的剧名、紧挨「剧壳」或写在 `shells` 行里的剧壳编号、红果编号，以及和原稿连续 80 个折叠字符相同的段落。标准输出只给每个考题位次的计数，可以放进晨报；细节写到只有 root 能读的 `/var/lib/muse-exam/kb-check/<date>.txt`。git 以知识库的属主身份运行。考题漏了就换题，不改 git 历史。
+
 ## 回滚与清理
 
 运行 [`./rollback.sh S --check-only`](rollback.sh) 查看回滚计划。切换后的检查失败时运行 `./rollback.sh S`。该命令恢复先前的配置目录、服务 drop-in 和云端配置，带回当前用户设置，并确认正在提供先前版本的客户端。它只解除本次发布设置的转写暂停。仅在状态受损时使用 `--restore-state`，恢复备份会覆盖切换后新增的 Bot 和会话变更。
