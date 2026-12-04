@@ -71,6 +71,7 @@ const processingInput = z.strictObject({ subtaskId: id, resultId: id, urlSha256:
 const acceptedProcessingSource = z.strictObject({ stage: operation, scriptId: id, inputTaskId: id, taskId: id, source: processingInput })
 /** Host-only source facts from a freshly accepted native processing submission. */
 export type AcceptedJubianProcessingSource = z.infer<typeof acceptedProcessingSource>
+/** Protected Session metadata key for the exact native processing input. */
 export const JUBIAN_PROCESSING_SOURCE_META_KEY = 'jubian_processing_source'
 const processingMeta = z.object({ [TOOL_BODY_META_KEY]: z.object({ [JUBIAN_PROCESSING_SOURCE_META_KEY]: z.unknown() }).optional() })
 const submission = acceptedProcessingSource.extend({ kind: z.literal('submit'), source: processingInput.optional() })

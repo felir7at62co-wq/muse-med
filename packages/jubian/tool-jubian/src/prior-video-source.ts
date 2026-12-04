@@ -21,6 +21,7 @@ declare module '@deepseek-ai/cordis' {
 
 const id = z.number().int().positive()
 const projectId = z.union([id, z.string().regex(/^[1-9]\d*$/u).transform(Number).pipe(id)])
+/** Jubian project identifiers accepted by the shared source verifiers. */
 export const projectConfig = z.object({ script_id: projectId.optional(), jubian_script_id: projectId.optional() })
 const digest = z.hash('sha256')
 const path = z.string().min(1).max(32767).refine(isAbsolute)
@@ -48,8 +49,20 @@ const stateSchema = z.object({
 type State = z.infer<typeof stateSchema>
 type Pending = z.infer<typeof pending>
 
+/**
+ * Compare paths using the current platform path rules.
+ * @param first - First resolved path.
+ * @param second - Second resolved path.
+ * @returns Whether both paths refer to the same lexical path.
+ */
 export function samePath(first: string, second: string): boolean { return relative(first, second) === '' }
 
+/**
+ * Check that a path is a strict descendant of a root.
+ * @param root - Canonical project or workspace root.
+ * @param file - Candidate canonical path.
+ * @returns Whether the candidate lies inside the root.
+ */
 export function contained(root: string, file: string): boolean {
   const inside = relative(root, file)
   return inside !== '' && inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside)
@@ -136,6 +149,13 @@ function sameVersion(before: Stats, after: Stats): boolean {
     && before.ctimeMs === after.ctimeMs && before.mtimeMs === after.mtimeMs
 }
 
+/**
+ * Hash the bytes of an unchanged canonical media file.
+ * @param file - Canonical media file path.
+ * @param bytes - Exact byte count from the original native download.
+ * @param signal - Cancellation for media reads.
+ * @returns The SHA-256 digest when size and file identity stay stable.
+ */
 export async function currentDigest(file: string, bytes: number, signal: AbortSignal): Promise<string | undefined> {
   const before = await lstat(file)
   if (!before.isFile() || before.size !== bytes) return undefined
