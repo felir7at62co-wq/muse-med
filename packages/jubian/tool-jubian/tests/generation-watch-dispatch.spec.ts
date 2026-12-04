@@ -214,6 +214,7 @@ it.each(['submit_video', 'submit_video_batch', 'generate'] as const)('only lets 
   const ask = vi.fn(async () => answered)
   f.ctx.provide('userQuestions', { ask })
   await confirm()
+  expect((await confirm(sample)).value).toMatchObject({ status: 'normal_voice_path', paid_requests: 0 })
   expect(ask).not.toHaveBeenCalled()
   const args = { method: 'register', script_id: f.board.scriptId, asset_type: 4,
     character_id: 'lead', voice_period_id: 'adult', idempotency_key: 'voice-registration-original',
@@ -268,6 +269,70 @@ it.each(['submit_video', 'submit_video_batch', 'generate'] as const)('only lets 
   expect((await submit(item)).isError).toBe(false)
   expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(2)
   expect((await f.ledger.find(item.idempotency_key))?.voice_sample_slots).toEqual([])
+}, 15_000)
+
+it('requires a live owner, a real question provider and an actual operator instruction before offering the voice choice', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true })
+  const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const confirmation = { callId: ToolCallId('voice-confirmation-owner'), name: 'jubian_confirm_missing_voice',
+    arguments: { video_previews: [item] }, signal: new AbortController().signal }
+  expect((await executeToolFixture(f.ctx, confirmation)).isError).toBe(true)
+  expect((await executeToolFixture(f.ctx, { ...confirmation, agent: f.agent })).isError).toBe(true)
+  const pending = await f.ctx.agentLoop.create(SessionId('voice-confirmation-without-operator'), selection, { cwd: f.root })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const result = await executeToolFixture(f.ctx, { ...confirmation, agent: pending })
+  expect(JSON.stringify(result.content)).toContain('No active production request')
+  expect(ask).not.toHaveBeenCalled()
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(0)
+})
+
+it('shows an exact unnamed-card choice and refuses the final send when the selected reference becomes available', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true, sharedCanvas: true, humanRequest: '生成第26集' })
+  const role = { name: 'Lead', character_id: 'lead', asset_id: 81285, voice_profiles: [{ voice_period_id: 'adult' }] }
+  const project = join(f.root, 'project_config.json')
+  await writeFile(project, JSON.stringify({ jubian_script_id: f.board.scriptId, project_bible: { characters: [role] } }))
+  f.model.prompt = '@[Lead](lead) waits.\n【配音指令】\nLead：“回来了。”'
+  f.board.modelConfig = JSON.stringify(f.model)
+  const prepare = async (storyboard_id: number) => {
+    const result = await f.invoke({ method: 'prepare_video', storyboard_id, project_dir: f.root })
+    expect(result.isError).toBe(false)
+    const plan = result.value as typeof f.plan
+    return { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+  }
+  expect((await f.invoke({ method: 'submit_video', ...await prepare(201) })).isError).toBe(false)
+  f.agent.followup(createUserMessage({ content: [{ type: 'text', text: '提交分镜卡204' }], source: { kind: 'user' } }))
+  await f.agent.whenIdle()
+  const item = await prepare(204)
+  const call = (name: string, args: Record<string, unknown>) => executeToolFixture(f.ctx, {
+    callId: ToolCallId(name), name, arguments: args, signal: new AbortController().signal, agent: f.agent,
+  })
+  const registrar = vi.spyOn(JubianMethods, 'assetMethod').mockResolvedValueOnce({
+    status: 'coordination_pending', reason_code: 'legacy-registration', submission_attempted: false,
+    verified_readback: false, original_idempotency_key: 'voice-registration-original',
+  })
+  onTestFinished(() => { registrar.mockRestore() })
+  await call('jubian_asset', { method: 'register', script_id: f.board.scriptId, asset_type: 4, character_id: 'lead',
+    voice_period_id: 'adult', idempotency_key: 'voice-registration-original', asset_name: 'Lead', asset_url: 'https://cdn.invalid/lead.wav' })
+  const ask = vi.fn(async (_request: { questions: readonly { question: string }[] }) => ({
+    answers: [{ id: 'jubian-confirm-missing-voice', selected: ['仅这些镜头临时缺少该声线'] }],
+  }))
+  f.ctx.provide('userQuestions', { ask })
+  expect((await call('jubian_confirm_missing_voice', { video_previews: [item] })).value).toMatchObject({ status: 'confirmed_exact_previews' })
+  expect(ask.mock.calls[0]?.[0].questions[0]?.question).toContain('分镜卡 204（Lead）')
+  // oxlint-disable-next-line typescript/unbound-method -- call preserves the original ledger receiver.
+  const reserve = JubianLedger.prototype.beginManyChecked
+  const recovery = vi.spyOn(JubianLedger.prototype, 'beginManyChecked').mockImplementationOnce(async function (this: JubianLedger, keys, check) {
+    const reservation = await reserve.call(this, keys, check)
+    const restored = { ...role, voice_profiles: [{ voice_period_id: 'adult', reference_audio: 'https://cdn.invalid/lead.wav',
+      reference_audio_asset_id: 81002 }] }
+    await writeFile(project, JSON.stringify({ jubian_script_id: f.board.scriptId, project_bible: { characters: [restored] } }))
+    return reservation
+  })
+  onTestFinished(() => { recovery.mockRestore() })
+  const refused = await f.invoke({ method: 'submit_video_batch', video_previews: [item] })
+  expect(JSON.stringify(refused.value)).toContain('临时声线选择或可用声线已变化')
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
 })
 
 it('authorizes only already prepared original previews in a shared provider canvas', async () => {

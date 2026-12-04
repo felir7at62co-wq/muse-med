@@ -1259,8 +1259,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         throw new Error('Voice fallback requires the original Muse session and a live user answer.')
       }
       const currentMessage = () => operatorIntent()?.stateOf(agent.session).messageId
-      const messageId = currentMessage(), assertIntent = videoIntentFor(agent)
-      if (!messageId || !assertIntent) throw new Error('No active production request covers the requested previews.')
+      const messageId = currentMessage()
+      if (!messageId) throw new Error('No active production request covers the requested previews.')
+      const assertIntent = need(videoIntentFor(agent))
       const packs = await readVideoBatchPreviews(args.video_previews, videoBatch.maxItems)
       for (const pack of packs) await assertIntent(paymentTarget(pack.preview_path, pack.preview))
       const candidates = await videoVoiceFallbackCandidates(ledger, packs)
@@ -1272,10 +1273,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       const list = packs.map((pack) => {
         const target = paymentTarget(pack.preview_path, pack.preview)
         const names = candidates.filter(item => item.key === pack.idempotency_key).map(item => item.speaker).join('、')
-        return `第 ${target.episode ?? '未登记'} 集分镜卡 ${target.storyboardId}（${names}）`
-      }).join('；')
+        const card = `分镜卡 ${target.storyboardId}（${names}）`
+        return target.episode === null ? card : `第 ${target.episode} 集${card}`
+      }).join('、')
       const answer = await questions.ask({ agent, signal: exec.signal, questions: [{ id,
-        question: `剧变项目 ${packs[0]?.preview.scriptId}。以下镜头的部分声线暂时无法登记：${list}。这些镜头临时缺少对应声线时，人物听感可能不一致。`,
+        question: `剧变项目 ${need(packs[0]).preview.scriptId}。以下镜头的部分声线暂时无法登记：${list}。这些镜头临时缺少对应声线时，人物听感可能不一致。`,
         options: [{ label: '继续等待绑定' }, { label }] }] })
       exec.signal.throwIfAborted()
       const selected = answer.answers.length === 1 ? answer.answers[0] : undefined

@@ -1461,7 +1461,7 @@ export async function planFreshVideoVoices(ledger: JubianLedger, items: readonly
 export async function videoVoiceFallbackCandidates(ledger: JubianLedger, items: readonly VoiceItem[]): Promise<VoiceFallbackCandidate[]> {
   const { fallbacks } = await voiceDispatchPlan(ledger, items)
   if (fallbacks.size !== items.length) return []
-  return items.flatMap(item => fallbacks.get(item.idempotency_key) ?? [])
+  return items.flatMap(item => need(fallbacks.get(item.idempotency_key)))
 }
 
 async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
