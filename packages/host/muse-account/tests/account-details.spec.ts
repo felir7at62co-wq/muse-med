@@ -138,7 +138,7 @@ it('preserves a full-details service failure after a missing personal capability
     return path === '/api/muse/identity' ? new Response(null, { status: 404 }) : new Response('PRIVATE_FULL_FAILURE', { status: 503 })
   })
   await expect(gateway.details('__Host-muse=writer', {}))
-    .rejects.toMatchObject({ code: 'gateway-rejected', message: 'MUSE account gateway: gateway-rejected' })
+    .rejects.toMatchObject({ code: 'gateway-unavailable', message: 'MUSE account gateway: gateway-unavailable' })
   expect(calls).toEqual(['/api/muse/identity', '/api/muse.account/details'])
 })
 
@@ -174,7 +174,7 @@ it.each([401, 429, 503])('contains details HTTP %i and preserves storage except 
   const { account, file } = await controller(async () => new Response('PRIVATE_BODY', { status }))
   await writeMuseSession(file, { baseUrl, cookie: '__Host-muse=writer', username: 'writer' })
   await expect(account.details({})).rejects.toMatchObject({ code: status === 401 ? 'invalid-credentials'
-    : status === 429 ? 'rate-limited' : 'gateway-rejected' })
+    : status === 429 ? 'rate-limited' : 'gateway-unavailable' })
   expect(await readMuseSession(file, baseUrl)).toEqual(status === 401 ? null : expect.objectContaining({ username: 'writer' }))
 })
 

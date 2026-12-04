@@ -28,7 +28,7 @@ const id = 'browser-lifecycle' as MuseBrowserLoginId
 const attempt = { id, code: 'TEST1234', authorizeUrl: 'https://muse.test/approval', expiresAt: 60_000, pollIntervalMs: 1000 }
 
 function props(overrides: Partial<MuseAccountInjected> = {}): MuseAccountSectionProps {
-  return { t: (key: string) => key,
+  return { t: (key: string) => key, gatewayRetryMs: 60_000,
     status: async () => ({ ok: true, value: signedOut }),
     details: async () => ({ ok: false, code: 'muse-account/gateway-unavailable' }),
     login: async () => ({ ok: true, value: { outcome: 'signed-in', status: signedIn } }),

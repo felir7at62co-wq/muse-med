@@ -145,7 +145,8 @@ it.each([303, 401, 403, 429, 503])('does not treat self workbench HTTP %i as abs
   const fetcher: typeof fetch = async (input, init) => new URL(input instanceof Request ? input.url : input).pathname === '/api/workbench'
     ? new Response('PRIVATE_WORKBENCH_ERROR', { status }) : source(input, init)
   await expect(createMuseAccountGateway(baseUrl, 1000, fetcher).details(cookie, {})).rejects.toMatchObject({
-    code: status === 303 || status === 401 ? 'invalid-credentials' : status === 429 ? 'rate-limited' : 'gateway-rejected',
+    code: status === 303 || status === 401 ? 'invalid-credentials' : status === 429 ? 'rate-limited'
+      : status === 503 ? 'gateway-unavailable' : 'gateway-rejected',
   })
 })
 
@@ -261,7 +262,8 @@ it.each([303, 401, 403, 429, 503])('does not treat personal-profile HTTP %i as a
     return path === '/api/muse/profile' ? new Response('PRIVATE_PROFILE_ERROR', { status }) : source(input, init)
   }
   await expect(createMuseAccountGateway(baseUrl, 1000, fetcher).details(cookie, {})).rejects.toMatchObject({
-    code: status === 303 || status === 401 ? 'invalid-credentials' : status === 429 ? 'rate-limited' : 'gateway-rejected',
+    code: status === 303 || status === 401 ? 'invalid-credentials' : status === 429 ? 'rate-limited'
+      : status === 503 ? 'gateway-unavailable' : 'gateway-rejected',
   })
   expect(calls).toEqual(['/api/muse/identity', '/api/muse/profile'])
 })
@@ -397,7 +399,8 @@ it.each([303, 401, 403, 429, 503])('contains legacy personal HTTP %i and never l
     return path === '/api/muse.account/details' ? new Response(null, { status: 404 }) : new Response('PRIVATE_LEGACY_BODY', { status })
   })
   await expect(createMuseAccountGateway(baseUrl, 1000, fetcher).details(cookie, {})).rejects.toMatchObject({
-    code: status === 303 || status === 401 ? 'invalid-credentials' : status === 429 ? 'rate-limited' : 'gateway-rejected',
+    code: status === 303 || status === 401 ? 'invalid-credentials' : status === 429 ? 'rate-limited'
+      : status === 503 ? 'gateway-unavailable' : 'gateway-rejected',
   })
   expect(fetcher).toHaveBeenCalledTimes(3)
 })

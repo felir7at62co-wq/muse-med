@@ -39,7 +39,7 @@
   ],
   "files": [
     "src/css-modules.d.ts",
-    "src/feedback-config.ts",
+    "src/page-config.ts",
     "src/client/index.ts",
     "src/client/mount.ts",
     "src/client/locales.ts",

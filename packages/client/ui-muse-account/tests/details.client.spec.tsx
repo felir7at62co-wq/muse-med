@@ -15,6 +15,7 @@ function props(overrides: Partial<MuseAccountInjected> = {}, copy: typeof en = e
   return {
     t: (key: MuseAccountLocaleKey, parameters?: Record<string, unknown>) =>
       Object.entries(parameters ?? {}).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), copy[key]),
+    gatewayRetryMs: 60_000,
     status: async () => ({ ok: true, value: signedIn }),
     details: async () => ({ ok: true, value: ACCOUNT_DETAILS }),
     login: async () => ({ ok: true, value: { outcome: 'signed-in', status: signedIn } }),

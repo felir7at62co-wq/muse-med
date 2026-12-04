@@ -14,6 +14,8 @@ export type MuseAccountOutcome<T> = { readonly ok: true; readonly value: T } | {
 
 /** Account operations injected by the Settings registration. */
 export interface MuseAccountInjected {
+  /** Milliseconds between automatic account checks while the gateway cannot be reached. */
+  readonly gatewayRetryMs: number
   /** Read the stored identity or verify its cookie with the gateway. */
   status: (request: MuseAccountStatusRequest) => Promise<MuseAccountOutcome<MuseAccountStatus>>
   /** Read the current account's own profile, groups and model usage. */
@@ -47,19 +49,31 @@ const ERROR_COPY: Record<string, MuseAccountLocaleKey> = {
   'muse-account/storage-failed': 'error.storageFailed',
 }
 
+/** The Host's code for a gateway that cannot be reached: no connection, or HTTP 502, 503 or 504 from its proxy. */
+const UNREACHABLE = 'muse-account/gateway-unavailable'
+
 /**
  * Render the account page.
  * @param props - composed Settings slot props.
  * @returns the page element tree.
  */
 export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
-  const { t, status, details, logout, onSignedIn, startBrowserLogin, checkBrowserLogin, cancelBrowserLogin } = props
+  const { t, status, details, logout, onSignedIn, startBrowserLogin, checkBrowserLogin, cancelBrowserLogin, gatewayRetryMs } = props
   const [account, setAccount] = useState<MuseAccountStatus | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<MuseAccountLocaleKey | undefined>(undefined)
   const lifecycle = useRef(0)
   const [browserAttempt, setBrowserAttempt] = useState<MuseBrowserLoginAttempt | undefined>(undefined)
   const activeBrowser = useRef<MuseBrowserLoginId | undefined>(undefined)
+  const verification = useRef(0)
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  /** Drop any running or scheduled account check; the returned generation owns the next check. */
+  const cancelVerification = (): number => {
+    clearTimeout(retryTimer.current)
+    retryTimer.current = undefined
+    return ++verification.current
+  }
 
   const clearVerification = useCallback((): void => {
     setAccount(current => current?.state === 'signed-in' ? { ...current, verified: false } : current)
@@ -80,15 +94,40 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
     }
   }
 
+  /**
+   * Verify the saved login. While the gateway cannot be reached, say so and check again after `gatewayRetryMs`.
+   * @param generation - The check generation from {@link cancelVerification}; a newer one discards this result.
+   */
+  const verify = async (generation: number): Promise<void> => {
+    let result: MuseAccountOutcome<MuseAccountStatus> | undefined
+    try { result = await status({ verify: true }) }
+    catch (_error) { /* A Host transport failure carries no reportable detail; `result` stays undefined. */ }
+    if (generation !== verification.current) return
+    if (result === undefined) {
+      setNotice('error.generic')
+      return
+    }
+    if (!result.ok && result.code === UNREACHABLE) {
+      clearVerification()
+      setNotice('error.gatewayRetrying')
+      retryTimer.current = setTimeout(() => {
+        retryTimer.current = undefined
+        void verify(generation)
+      }, gatewayRetryMs)
+      return
+    }
+    setNotice(undefined)
+    showStatus(result)
+  }
+
   useEffect(() => {
-    const current = ++lifecycle.current
+    lifecycle.current++
+    const generation = cancelVerification()
     clearVerification()
-    void status({ verify: true }).then((result) => {
-      if (current !== lifecycle.current) return
-      showStatus(result)
-    }).catch(() => { if (current === lifecycle.current) setNotice('error.generic') })
+    void verify(generation)
     return () => {
       lifecycle.current++
+      cancelVerification()
       const id = activeBrowser.current
       activeBrowser.current = undefined
       if (id !== undefined) void cancelBrowserLogin(id).catch(() => undefined)
@@ -103,10 +142,16 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
       try {
         const result = await checkBrowserLogin(browserAttempt.id)
         if (closed || activeBrowser.current !== browserAttempt.id) return
+        if (!result.ok && result.code === UNREACHABLE) {
+          setNotice('error.gatewayRetrying')
+          timer = setTimeout(() => { void poll() }, browserAttempt.pollIntervalMs)
+          return
+        }
         if (!result.ok) {
           setNotice(ERROR_COPY[result.code] ?? 'error.generic')
           return
         }
+        setNotice(current => current === 'error.gatewayRetrying' ? undefined : current)
         if (result.value.state === 'pending') {
           timer = setTimeout(() => { void poll() }, browserAttempt.pollIntervalMs)
           return
@@ -129,6 +174,7 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
   const browserSignIn = async (): Promise<void> => {
     if (busy || activeBrowser.current !== undefined) return
     const current = lifecycle.current
+    cancelVerification()
     setBusy(true)
     setNotice(undefined)
     try {
@@ -170,15 +216,12 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
 
   const readStatus = async (): Promise<void> => {
     const current = lifecycle.current
+    const generation = cancelVerification()
     setBusy(true)
     setNotice(undefined)
     clearVerification()
     try {
-      const result = await status({ verify: true })
-      if (current !== lifecycle.current) return
-      showStatus(result)
-    } catch {
-      if (current === lifecycle.current) setNotice('error.generic')
+      await verify(generation)
     } finally {
       if (current === lifecycle.current) setBusy(false)
     }
@@ -186,6 +229,7 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
 
   const signOut = async (): Promise<void> => {
     const current = lifecycle.current
+    cancelVerification()
     setBusy(true)
     setNotice(undefined)
     clearVerification()

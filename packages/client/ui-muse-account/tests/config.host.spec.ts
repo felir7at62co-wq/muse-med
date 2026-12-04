@@ -15,7 +15,7 @@ it.each(['https://muse.example/feedback', 'http://localhost:19488/feedback'])(
     const table: IndexInjection[] = []
     ctx.emit('webserver/index-inject', table, PAGE_PEER)
     expect(table).toEqual([{
-      kind: 'global', name: '__MUSE_FEEDBACK_CONFIG__', value: { feedbackUrl },
+      kind: 'global', name: '__MUSE_FEEDBACK_CONFIG__', value: { feedbackUrl, gatewayRetryMs: 3_000 },
     }])
     await fiber.dispose()
     const after: IndexInjection[] = []

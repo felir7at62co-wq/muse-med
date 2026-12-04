@@ -11,7 +11,7 @@ import { MuseAccountSection, type MuseAccountInjected, type MuseAccountOutcome }
 import { MuseAccountLauncher } from './MuseAccountLauncher.tsx'
 import { MuseAccountOnboarding } from './MuseAccountOnboarding.tsx'
 import { en, zh, ja, es, fr, de, ru, pt, type MuseAccountLocaleKey } from './locales.ts'
-import { FeedbackConfig, FEEDBACK_CONFIG_GLOBAL } from '../feedback-config.ts'
+import { MuseAccountPageConfig, PAGE_CONFIG_GLOBAL } from '../page-config.ts'
 
 export type { MuseAccountInjected, MuseAccountOutcome, MuseAccountSectionProps } from './MuseAccountSection.tsx'
 export type { MuseAccountLocaleKey } from './locales.ts'
@@ -40,9 +40,12 @@ function outcomeOf<T>(result: RemoteResult<T>): MuseAccountOutcome<T> {
 
 /** Register the page after its Remote namespace exists. */
 function registerSection(ctx: ClientContext): void {
+  const page = globalThis as Partial<Record<typeof PAGE_CONFIG_GLOBAL, Partial<MuseAccountPageConfig>>>
+  const config = MuseAccountPageConfig(page[PAGE_CONFIG_GLOBAL])
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'muse-account: dictionaries')
   const t = ctx.locale.bind(NS)
   const account: MuseAccountInjected = {
+    gatewayRetryMs: config.gatewayRetryMs,
     status: async request => outcomeOf(await ctx.remote.museAccount.status(request)),
     details: async request => outcomeOf(await ctx.remote.museAccount.details(request)),
     login: async request => outcomeOf(await ctx.remote.museAccount.login(request)),
@@ -69,8 +72,7 @@ function registerSection(ctx: ClientContext): void {
       },
     }
     ctx.provide('feedbackDelivery', feedbackDelivery)
-    const page = globalThis as Partial<Record<typeof FEEDBACK_CONFIG_GLOBAL, Partial<FeedbackConfig>>>
-    const { feedbackUrl } = FeedbackConfig(page[FEEDBACK_CONFIG_GLOBAL])
+    const { feedbackUrl } = config
     ctx.slots.inject('settings.launcher', () => ctx.slots.register({
       name: 'settings.launcher', locale: NS,
       inject: () => ({ feedbackUrl }),

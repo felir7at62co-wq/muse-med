@@ -7,7 +7,7 @@
   },
   "files": [
     "src/index.ts",
-    "src/feedback-config.ts"
+    "src/page-config.ts"
   ],
   "references": [
     {

@@ -805,13 +805,15 @@ export type HeaderPresentation = 'standard' | 'floating'
 
 ## `@deepseek-ai/dsh-client-ui-muse-account`
 
-- `source`: [`packages/client/ui-muse-account/src/feedback-config.ts:5`](../packages/client/ui-muse-account/src/feedback-config.ts)
+- `source`: [`packages/client/ui-muse-account/src/page-config.ts:5`](../packages/client/ui-muse-account/src/page-config.ts)
 
 ```ts config-catalog
-/** Product-owned feedback destination. */
-export interface FeedbackConfig {
+/** Product-owned settings the account page reads in the browser. */
+export interface MuseAccountPageConfig {
   /** HTTPS or exact loopback HTTP page opened without appending account credentials. */
   feedbackUrl: string
+  /** Milliseconds between automatic account checks while the gateway cannot be reached (HTTP 502, 503, 504 or no connection). */
+  gatewayRetryMs: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-muse-account -->

@@ -70,6 +70,15 @@ it.each(['unrelated registration failure', 'unreadable'])(
   },
 )
 
+it.each([502, 503, 504])('reports HTTP %s from the gateway proxy as unavailable rather than refused', async (status) => {
+  const gateway = createMuseAccountGateway('https://muse.example', 1000, async () => new Response('PRIVATE_PROXY_PAGE', { status }))
+  for (const operation of [
+    () => gateway.signIn('writer', 'password'), () => gateway.register('writer', 'password'),
+    () => gateway.identity('__Host-muse=private'), () => gateway.details('__Host-muse=private', {}),
+    () => gateway.signOut('__Host-muse=private'),
+  ]) await expect(operation()).rejects.toMatchObject({ code: 'gateway-unavailable' })
+})
+
 it.each([303, 401, 403])('refuses unauthenticated or rejected identity responses (%s)', async (status) => {
   const gateway = createMuseAccountGateway('https://muse.example', 1000, async () => new Response('private', { status }))
   await expect(gateway.identity('__Host-muse=private')).rejects.toMatchObject({

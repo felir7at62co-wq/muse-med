@@ -1,6 +1,7 @@
 /** Client-compiled account page using Host-owned operations through the production registration. */
 import { Context } from '@deepseek-ai/cordis'
 import { act } from '@testing-library/react'
+import { vi } from 'vitest'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import * as UiRenderer from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { StandardSourceBinding } from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -29,6 +30,8 @@ function AccountRoot({ renderSlot }: PropsRenderSlots<'settings.section'>) {
  * @returns Owned container, registry observations, and asynchronous Client disposal.
  */
 export async function mountAccountPage(host: AccountTransport) {
+  // The Host plugin publishes this page configuration before any Client page mounts.
+  vi.stubGlobal('__MUSE_FEEDBACK_CONFIG__', { feedbackUrl: 'https://muse.test/feedback', gatewayRetryMs: 60_000 })
   const ctx = new Context()
   const container = document.createElement('div')
   document.body.append(container)

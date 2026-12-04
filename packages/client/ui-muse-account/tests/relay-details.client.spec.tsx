@@ -130,6 +130,7 @@ it('removes loaded historical usage and profile data when a refresh finds an exp
     .mockResolvedValueOnce({ ok: true, value: loaded })
     .mockResolvedValueOnce({ ok: false, code: 'muse-account/invalid-credentials' })
   const injected: MuseAccountInjected = {
+    gatewayRetryMs: 60_000,
     status: async () => ({ ok: true, value: { state: 'signed-in', username: 'writer', verified: true,
       admin: true, adminUrl: 'https://muse.test/admin' } }),
     details,

@@ -23,6 +23,18 @@ export class MuseGatewayError extends Error {
   }
 }
 
+/** Statuses the reverse proxy answers while the gateway behind it is restarting, stopped or too slow. */
+const UNREACHABLE_STATUSES: ReadonlySet<number> = new Set([502, 503, 504])
+
+/**
+ * Classify a gateway HTTP status that the calling operation does not handle itself.
+ * @param status - Response status.
+ * @returns `gateway-unavailable` for 502, 503 and 504, which a caller may retry; `gateway-rejected` for every other status.
+ */
+export function museGatewayStatusFailure(status: number): MuseGatewayError {
+  return new MuseGatewayError(UNREACHABLE_STATUSES.has(status) ? 'gateway-unavailable' : 'gateway-rejected')
+}
+
 /** Gateway fields the account UI may report. */
 export interface MuseAccountIdentity {
   readonly username: string
@@ -100,9 +112,8 @@ export function createMuseAccountGateway(baseUrl: string, requestTimeoutMs: numb
   function issuedCookie(response: Response): string {
     const header = response.headers.getSetCookie().find(value => value.startsWith('__Host-muse='))
     const cookie = header?.split(';', 1)[0]?.trim()
-    if (response.status !== 303 || cookie === undefined || !/^__Host-muse=[^;\s]+$/u.test(cookie)) {
-      throw new MuseGatewayError('gateway-rejected')
-    }
+    if (response.status !== 303) throw museGatewayStatusFailure(response.status)
+    if (cookie === undefined || !/^__Host-muse=[^;\s]+$/u.test(cookie)) throw new MuseGatewayError('gateway-rejected')
     return cookie
   }
 
@@ -117,7 +128,7 @@ export function createMuseAccountGateway(baseUrl: string, requestTimeoutMs: numb
     catch (_error) { /* Keep the bounded HTTP failure when the response connection already closed. */ }
     if (response.status === 303 || response.status === 401) throw new MuseGatewayError('invalid-credentials')
     if (response.status === 429) throw new MuseGatewayError('rate-limited')
-    throw new MuseGatewayError('gateway-rejected')
+    throw museGatewayStatusFailure(response.status)
   }
 
   async function optionalPersonalGet(path: string, cookie: string, signal?: AbortSignal): Promise<Response | undefined> {
@@ -174,7 +185,7 @@ export function createMuseAccountGateway(baseUrl: string, requestTimeoutMs: numb
         }
         if (response.status === 303 || response.status === 401) throw new MuseGatewayError('invalid-credentials')
         if (response.status === 429) throw new MuseGatewayError('rate-limited')
-        if (!response.ok) throw new MuseGatewayError('gateway-rejected')
+        if (!response.ok) throw museGatewayStatusFailure(response.status)
         return await readMuseAccountDetails(response)
       } finally {
         if (!response.bodyUsed) {
@@ -203,7 +214,7 @@ export function createMuseAccountGateway(baseUrl: string, requestTimeoutMs: numb
     async identity(cookie) {
       const response = await request('/api/muse.account', { headers: { cookie, accept: 'application/json' } })
       if (response.status === 303 || response.status === 401) throw new MuseGatewayError('invalid-credentials')
-      if (!response.ok) throw new MuseGatewayError('gateway-rejected')
+      if (!response.ok) throw museGatewayStatusFailure(response.status)
       let value: unknown
       try {
         value = await response.json()
@@ -227,7 +238,7 @@ export function createMuseAccountGateway(baseUrl: string, requestTimeoutMs: numb
     },
     async signOut(cookie) {
       const response = await post('/logout', new URLSearchParams(), cookie)
-      if (response.status !== 303 && !response.ok) throw new MuseGatewayError('gateway-rejected')
+      if (response.status !== 303 && !response.ok) throw museGatewayStatusFailure(response.status)
     },
   }
 }

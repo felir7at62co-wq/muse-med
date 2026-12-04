@@ -8,7 +8,7 @@ import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import type { MuseFeedbackReceipt } from '@deepseek-ai/dsh-muse-account/types'
 import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { FeedbackDelivery } from '@deepseek-ai/dsh-client-ui-message-feedback/client'
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { cleanup } from '@testing-library/react'
 import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { MuseAccountSection } from '../src/client/MuseAccountSection.tsx'
@@ -24,6 +24,8 @@ vi.mock('@deepseek-ai/dsh-muse-account/remote', () => ({
 
 usePinnedBrowserLanguages('zh-CN')
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+// The Host plugin publishes the page configuration before the Client mounts; tests replace it where they need another value.
+beforeEach(() => { vi.stubGlobal('__MUSE_FEEDBACK_CONFIG__', { feedbackUrl: 'https://muse.example/feedback' }) })
 
 const REMOTE: TypertRemoteContribution = { package: '@deepseek-ai/dsh-muse-account', descriptors: [] }
 
@@ -127,6 +129,17 @@ describe('MUSE account browser plugin', () => {
       await b.ctx.fiber.dispose()
     },
   )
+
+  it('hands the configured retry interval to the account page and refuses to mount without the page configuration', async () => {
+    vi.stubGlobal('__MUSE_FEEDBACK_CONFIG__', { feedbackUrl: 'https://muse.example/feedback', gatewayRetryMs: 7_000 })
+    const b = await bench(), dispose = await mountMuseAccountSettings(b.ctx, REMOTE)
+    expect(b.slots.entries('settings.section')[0]!.inject?.()).toMatchObject({ gatewayRetryMs: 7_000 })
+    await dispose()
+    vi.stubGlobal('__MUSE_FEEDBACK_CONFIG__', undefined)
+    await expect(mountMuseAccountSettings(b.ctx, REMOTE)).rejects.toThrow()
+    expect(b.slots.entries('settings.section')).toHaveLength(0)
+    await b.ctx.fiber.dispose()
+  })
 
   it('registers the account page in Settings and releases it on disposal', async () => {
     expect(inject).toEqual(['slots', 'locale', 'remote'])

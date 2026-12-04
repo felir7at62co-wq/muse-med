@@ -150,7 +150,7 @@ it('retains the real session after a gateway outage but removes a confirmed inva
   b.respond(async () => { throw new Error('private cookie upstream failure') })
   const reopened = await host.page(), ui = within(reopened.container)
   await ui.findByRole('button', { name: '重试' })
-  expect(ui.getByRole('status').textContent).toBe('暂时无法连接 MUSE 服务，请稍后重试。')
+  expect(ui.getByRole('status').textContent).toBe('暂时连不上 MUSE 服务，正在重试。')
   expect(await readFile(b.sessionFile, 'utf8')).toBe(stored)
   expect(ui.queryByText('private cookie upstream failure')).toBeNull()
   b.respond(async () => new Response(null, { status: 401 }))
