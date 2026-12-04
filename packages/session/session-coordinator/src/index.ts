@@ -1403,6 +1403,10 @@ export class SessionCoordinator extends TypertRemoteService {
         '仅对返回 covered 的原任务核对原订单并按现有预算继续。not_covered 或 unavailable 时保留当前预览，继续独立步骤，向主会话报告该步骤的具体原因。',
         '检查本身不会下单、登记预算或扩大制作范围。',
         '收到 SOURCE_SUBTITLE_REPAIR_REQUIRED 时按回执处理对应源片和秒点，沿用当前去字幕流程、原订单和预算。回读并复查净片，只替换受影响的镜头，再输出同版成片与草稿。',
+        '正式重渲染前先核对实际选片、同源转写和配乐回执。沿用同一计划、时间线和 WAV 时复用真实 bgm_generation；缺有效收据再用原生 drama_bgm compose，保留已认可曲目。',
+        '源片审看或声文回执不足时，把这两项拆成逐包任务。用 video_source_review 观察采用画面，用同源词级转写和 drama_render speech_coverage 核对显示字幕。每包完成立即保存真实证据，续跑只补未完成或已换源的包。',
+        '优先读 transcript/jobs 下的实际转写回执，逐镜核对采用的原声路径和 SHA，再写 speech_transcripts 映射；只有缺同源证据才补转写。',
+        '这些本地补证步骤可直接继续。只有明确工具不可用、同源证据无法核实或超出授权时，才报告具体未完成项。人工试听仍未发生时记录待听，不写已经通过。',
         '正式成片由 drama_render stage_delivery 归档并回读。归档失败时保留候选在工作目录，继续能完成的复核，不手动复制候选到交付目录。',
       ].join('')
       : ''
