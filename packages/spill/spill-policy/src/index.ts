@@ -2,7 +2,8 @@
  * Token-budgeted tool content with recoverable text and image addresses.
  * Post-execute policies settle before retention; canonical program values
  * remain intact. Missing recovery storage or image pricing keeps the original
- * content and reports the reason through the logger.
+ * content and reports the reason through the logger; a route without image
+ * pricing is reported once per provider and model.
  * @module @deepseek-ai/dsh-spill-policy
  */
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc'
@@ -41,6 +42,13 @@ function retainable(content: readonly ContentBlock[]): content is RetainableBloc
 
 const GAP = { type: 'text', text: '\n\n[...]\n\n' } as const
 
+/** The routed provider and model have no image pricing; `route` names them as `provider/model`. */
+class UnpricedRoute extends Error {
+  constructor(readonly route: string) {
+    super('the current model has no image token calculator')
+  }
+}
+
 /**
  * Mount token retention for accepted tool results and PTC log copies.
  * @param ctx - tool registry and optional pricing, filesystem, attachment, and spill services.
@@ -53,6 +61,8 @@ export function apply(ctx: Context, config: Config): void {
     throw new Error(`spill-policy: maxInlineTokens must be a non-negative integer (got ${cap})`)
   }
   const maxTokens = cap
+  /** Routes already reported as lacking image pricing; their later image results keep inline content silently. */
+  const unpriced = new Set<string>()
 
   /** Price actual request images and their accompanying descriptor text. */
   function pricing(exec: ToolExecution, images: ImageBlock[]): (block: RetainableBlock) => number {
@@ -64,7 +74,7 @@ export function apply(ctx: Context, config: Config): void {
       const calculator = provider === undefined || model === undefined
         ? undefined
         : ctx.get('llm')?.imageRequestPricing(provider, model)
-      if (calculator === undefined) throw new Error('the current model has no image token calculator')
+      if (calculator === undefined) throw new UnpricedRoute(`${provider ?? '(no provider)'}/${model ?? '(no model)'}`)
       const prices = calculator.priceImages(images)
       if (prices.length !== images.length) throw new Error('image token calculator returned an inconsistent occurrence count')
       for (const [index, image] of images.entries()) {
@@ -126,6 +136,12 @@ export function apply(ctx: Context, config: Config): void {
       }
       return merged
     } catch (error: unknown) {
+      if (error instanceof UnpricedRoute) {
+        if (unpriced.has(error.route)) return undefined
+        unpriced.add(error.route)
+        ctx.logger.warn(`spill-policy: ${error.message} (${error.route}); keeping the inline content of its image results, reported once per model`)
+        return undefined
+      }
       ctx.logger.warn(`spill-policy: ${String(error)}; keeping the inline content`)
       return undefined
     }

@@ -1,5 +1,6 @@
 /** File history copies what file tools touch and tells a session when another one rewrote its file. */
-import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -227,5 +228,37 @@ describe('file history store', () => {
     expect(await history.find(path, 's5')).toMatchObject({ writer: { kind: 'tool', session: 'w5' } })
     expect(await history.find(path, 's0')).toBeUndefined()
     expect(await history.find(join(root, 'never'), 's0')).toBeUndefined()
+  })
+
+  it('lets two stores on one directory copy the same content in the same millisecond and trim one journal at once', async () => {
+    const { root, store: first } = await store({ keepVersions: 1, maxStoreBytes: 1_000, maxFileBytes: 100 })
+    const second = new FileHistoryStore(first.root, { keepVersions: 1, maxStoreBytes: 1_000, maxFileBytes: 100 })
+    const path = join(root, 'script.md')
+    await writeFile(path, 'same bytes')
+    const copies = await Promise.all([first.capture(path, 7), second.capture(path, 7)])
+    expect(copies[0]).toBe(copies[1])
+    for (let index = 0; index < 4; index++) {
+      const entry = { at: index, path, signature: `s${index}`, writer: { kind: 'unknown' } } as const
+      await Promise.all([first.record(entry), second.record(entry)])
+    }
+    const names = await readdir(join(first.root, copies[0]!, '..'))
+    expect(names.filter(name => name.endsWith('.tmp'))).toEqual([])
+    expect(await readFile(join(first.root, copies[0]!), 'utf8')).toBe('same bytes')
+    expect(await first.find(path, 's3')).toMatchObject({ signature: 's3' })
+  })
+
+  it('removes its temporary file when the copy cannot take its name', async () => {
+    const { root, store: history } = await store({ keepVersions: 3, maxStoreBytes: 1_000, maxFileBytes: 100 })
+    const path = join(root, 'blocked.md')
+    await writeFile(path, 'v1')
+    const directory = join(history.root, (await history.capture(path, 1))!, '..')
+    await writeFile(path, 'v3')
+    await history.capture(path, 3)
+    await writeFile(path, 'v2')
+    // A directory holding the copy's name sorts before the v3 copy, so the newest copy still differs.
+    const digest = createHash('sha256').update('v2').digest('hex').slice(0, 16)
+    await mkdir(join(directory, `${String(2).padStart(15, '0')}-${digest}.bak`, 'occupied'), { recursive: true })
+    await expect(history.capture(path, 2)).rejects.toThrow()
+    expect((await readdir(directory)).filter(name => name.endsWith('.tmp'))).toEqual([])
   })
 })

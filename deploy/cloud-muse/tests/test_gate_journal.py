@@ -37,13 +37,10 @@ def test_daytime_runtime_noise_is_counted_and_not_a_failure(gate, monkeypatch):
         'code="PI_AI_ERROR" status=unavailable requestId=null',
         '[warn] agent-registry: agent "session-a010f616-5ae1-4861-9a7d-b387196a8bd4": agent/disposed listener threw: '
         "TypeError: Cannot read properties of undefined (reading 'catch')",
-        '[warn] muse-file-history: file history: recording a file failed: ENOENT: no such file or directory, '
-        f"rename '{FILES}/.journal.jsonl.tmp' -> '{FILES}/journal.jsonl'",
     ])
     assert result['unknown'] == []
     assert result['tolerated']['model provider request failed'] == 3
     assert result['tolerated']['agent/disposed listener read catch of undefined'] == 1
-    assert result['tolerated']['file history journal trim lost the rename'] == 1
 
 
 def test_another_failure_code_or_listener_error_still_fails(gate, monkeypatch):

@@ -151,6 +151,17 @@ describe('multimodal spill', () => {
     expect(warning).toHaveBeenCalledWith(expect.stringContaining('no image token calculator'))
   })
 
+  it('reports a route without image pricing once and keeps later image results inline', async () => {
+    const { ctx, execute } = await setup([text('A'.repeat(4000)), image()], 200)
+    vi.spyOn(ctx.llm, 'imageRequestPricing').mockReturnValue(undefined)
+    const warning = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const first = await execute()
+    const second = await execute()
+    expect([first, second].every(result => result.content.some(block => block.type === 'image'))).toBe(true)
+    expect(warning).toHaveBeenCalledTimes(1)
+    expect(warning).toHaveBeenCalledWith(expect.stringMatching(/no image token calculator \(.+\/.+\); keeping the inline content/))
+  })
+
   it('preserves images after the execution filesystem is unmounted', async () => {
     const { ctx, execute, fsFiber } = await setup([text('A'.repeat(4000)), image()], 200)
     await fsFiber.dispose()

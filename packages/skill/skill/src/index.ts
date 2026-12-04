@@ -360,6 +360,8 @@ export class SkillRegistry extends Service {
     () => { this.notifyChange() },
   )
   private readonly collectCache = new Map<string, Map<string, IndexedCandidate>>()
+  /** Shadowed skills already reported, keyed by name and source; each pair warns once per registry. */
+  private readonly reportedShadows = new Set<string>()
   private revision = 0
   private nextProviderOrder = 0
   /** Stable identities for cache keys; scope keys are opaque identity-compared objects. */
@@ -567,7 +569,11 @@ export class SkillRegistry extends Service {
     for (const entry of collected.entries) {
       const skill = entry.candidate
       if (seen.has(skill.name)) {
-        this.ctx.logger.warn(`skill "${skill.name}" from ${skill.source} ignored because a higher-priority skill already exists`)
+        const shadow = `${skill.name}\0${skill.source}`
+        if (!this.reportedShadows.has(shadow)) {
+          this.reportedShadows.add(shadow)
+          this.ctx.logger.warn(`skill "${skill.name}" from ${skill.source} ignored because a higher-priority skill already exists`)
+        }
         continue
       }
       seen.add(skill.name)

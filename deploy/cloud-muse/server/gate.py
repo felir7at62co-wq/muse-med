@@ -69,16 +69,6 @@ KNOWN = {
 TOLERATED = {
     'Feishu read receipt without handler': re.compile(r"no im\.message\.message_read_v1 handle"),
     'ds-bot usage skipped unreadable Sessions': re.compile(r'ds-bot: usage could not read \d+ Sessions'),
-    # Two recordings of the same file content in the same millisecond share one temporary name in file-history-store.ts;
-    # the first rename keeps the copy and the second fails, so no copy is lost.
-    'file history duplicate copy lost the rename': re.compile(
-        r"muse-file-history: file history: recording a file failed: ENOENT: no such file or directory, "
-        r"rename '[^']*/files/[^/']+/\.\d{15}-[0-9a-f]{16}\.bak\.tmp'"),
-    # Two trims of one file's journal.jsonl at once share one temporary name in file-history-store.ts; the entry was
-    # appended before the trim, and the later rename fails while the other trim's copy stays.
-    'file history journal trim lost the rename': re.compile(
-        r"muse-file-history: file history: recording a file failed: ENOENT: no such file or directory, "
-        r"rename '[^']*/files/[^/']+/\.journal\.jsonl\.tmp'"),
     # A daytime check sees these within its window; the release before logged them at the same rate (live journal,
     # 2026-12-04). Other failure codes and other listener errors stay unknown.
     'model provider request failed': re.compile(
