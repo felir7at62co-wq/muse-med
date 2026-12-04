@@ -10,7 +10,7 @@ import { assertPaidVideoIntent, confirmImplicitVideoTargets, paidVideoIntent, ty
 
 type State = ReturnType<typeof paidVideoIntent.stateSchema.parse>
 const directory = join(tmpdir(), 'series')
-const board: VideoPaymentTarget = { projectDir: directory, scriptId: 7241, episode: 8, storyboardId: 123, pack: 2, key: 'p2' }
+const board: VideoPaymentTarget = { projectDir: directory, scriptId: 900000123, episode: 8, storyboardId: 123, pack: 2, key: 'p2' }
 const blank = (cwd?: string, inherited = 0) => paidVideoIntent.init({ cwd } as SessionHeader, SessionLogOffset(inherited))
 function input(parts: string[], seq = 0): SessionEvent {
   return { seq: SessionSeq(seq), time: seq, type: 'user/message', surfaceOp: 'append', data: createUserMessage({
@@ -42,12 +42,12 @@ it('parses exact operator scopes and rejects invalid episode, pack and record bo
 })
 
 it('requires an unambiguous instruction to start the paid project named in a multisection brief', () => {
-  const p = '按顺序完成《测试剧》第05～09集，剧变项目7241。'
+  const p = '按顺序完成《测试剧》第05～09集，剧变项目900000123。'
   const tail = '\n实际付费生成已经授权。\n现在开始。'
-  expect(state(p + tail).projectId).toBe(7241)
+  expect(state(p + tail).projectId).toBe(900000123)
   for (const text of ['请分析' + p + tail, p + '\n实际付费生成已经授权。', p + '\n不要批量提交。' + tail,
     p + '\n以下是示例。' + tail, tail, p + p + tail, p.replace('09集', '02集') + tail,
-    p.replace('7241', '0') + tail]) expect(state(text).grant, text).toBeNull()
+    p.replace('900000123', '0') + tail]) expect(state(text).grant, text).toBeNull()
 })
 
 it('restores only current workspace operator inputs and excludes material quoted in other content blocks', () => {

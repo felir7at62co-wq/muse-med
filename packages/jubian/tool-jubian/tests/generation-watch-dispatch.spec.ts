@@ -162,7 +162,7 @@ async function host(options: {
 }
 
 it.each(['submit_video', 'submit_video_batch', 'generate'])('keeps real manual binding instructions out of paid %s dispatch', async (method) => {
-  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '我看了控制台已有脚本，直接绑卡就行' })
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '这次只绑定素材，不提交视频' })
   const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
   const ask = vi.fn()
   f.ctx.provide('userQuestions', { ask })
@@ -192,8 +192,8 @@ it('submits a scoped human production request once and only reads it after a lat
 })
 
 it('continues approved episodes in an unattended project after one episode is reclaimed for manual production', async () => {
-  const brief = '请建立持续目标，按顺序完成《测试剧》第05～09集，测试目录，剧变项目7241。\n实际付费生成已经授权。按集记录费用。现在开始。'
-  const f = await host({ recorded: false, requireVideoIntent: true, projectId: 7241, humanRequest: brief })
+  const brief = '请建立持续目标，按顺序完成《测试剧》第05～09集，测试目录，剧变项目900000123。\n实际付费生成已经授权。按集记录费用。现在开始。'
+  const f = await host({ recorded: false, requireVideoIntent: true, projectId: 900000123, humanRequest: brief })
   f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
   f.agent.followup(createUserMessage({ content: [{ type: 'text', text: '第7集我自己做' }], source: { kind: 'user' } }))
   await f.agent.whenIdle()
