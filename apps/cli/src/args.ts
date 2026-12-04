@@ -9,6 +9,8 @@
  * token this parser does not recognize starts the inner arguments, so
  * `dsh --profile tui --resume abc` boots the tui profile with `--resume abc`,
  * and `dsh --profile web -h` prints the web app's help, not this one's.
+ * Without a profile there is no app to hand that token to, so an option the
+ * launcher does not know is reported as unknown.
  *
  * `dsh <name>` abbreviates `dsh --profile <name>`; `plugin` manages a profile's
  * plugin dependencies by forwarding to pnpm.
@@ -176,6 +178,10 @@ export function parseDshArgs(argv: readonly string[], version: string, manageDes
       // `dsh -h` (no profile to hand it to) must print.
       if (options.profile === undefined) {
         if (args.some(argument => argument === '-h' || argument === '--help')) program.help()
+        const unknown = args[0]
+        if (unknown?.startsWith('-') === true) {
+          program.error(`error: unknown option '${unknown}' (an app's options go after its profile: dsh <name> ${unknown})`)
+        }
         program.error('error: --profile <name> is required')
       }
       const profile = options.profile

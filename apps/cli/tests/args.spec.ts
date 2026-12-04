@@ -214,6 +214,22 @@ describe('parseDshArgs', () => {
     expect(exitCode(argv)).toBe(1)
   })
 
+  it('names an option it does not know when no profile follows, instead of asking for a profile', () => {
+    const errors = (argv: string[]): string => {
+      vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit') })
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+      try {
+        expect(() => parse(argv)).toThrow('exit')
+        return stderr.mock.calls.map(([chunk]) => String(chunk)).join('')
+      } finally {
+        vi.restoreAllMocks()
+      }
+    }
+    expect(errors(['--no-such-flag'])).toBe('error: unknown option \'--no-such-flag\' (an app\'s options go after its profile: dsh <name> --no-such-flag)\n')
+    expect(errors(['--patch', 'a.yml', '-x', 'y'])).toContain('unknown option \'-x\'')
+    expect(errors([])).toBe('error: --profile <name> is required\n')
+  })
+
   it('rejects missing profile, removed flags, and contradictory inputs', () => {
     expect(exitCode([])).toBe(1)
     expect(exitCode(['--config', 'c.yml'])).toBe(1) // removed
