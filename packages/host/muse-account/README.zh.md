@@ -71,6 +71,8 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 用户提出下载请求后，`muse_feedback_download` 根据反馈收据编号和附件索引（0–2）保存一份已有附件。意见箱按现有权限核验读取资格。工作区策略允许时，工具以生成的文件名将最多 2 MiB 保存到调用会话当前的本地工作目录。工具保留已有文件，并返回相对于该目录的路径、字节数和媒体类型。下载的附件应作为不可信的证据处理。
 
+打开 `knowledgeTool` 时，每个 Bot 不用加载就带着 `muse_kb`：`do: "search"`、`"read"`、`"links"` 就是管理台的 `knowledge.list`、`knowledge.read`、`knowledge.links`，带本机保存的账号令牌和发起调用的 Bot 标记，跟 `muse kb` 命令读的是同一套。每页谁能读、在考的剧拦不拦，都由管理台按网页的规则判断，工具本身不带权限。本人的一轮、本人的定时任务和这个账号自己的 Bot 群（`museSpend.whoAsked`：`owner`、`own-schedule`、`account`、`room`）按账号权限读。别的一轮——聊天软件里来的、别人借用这台 Muse、别的群、子代理开的会话、DS Bot 说不清是谁的——带上 `audience=company`，只读全员都能读的页；回包没写 `audience: "company"` 就拒绝（`console-outdated`）；`links` 也拒绝，因为公司图里有人和花费。这个工具只读：Bot 写自己的页照旧是写文件。
+
 Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_change` 通过管理台的 Muse 接口（`adminConsolePath` + `/muse`）以 `X-Muse-Account-Token` 带上本机保存的账号登录。这两个工具本身不带权限：管理台问账号网关这是谁，再按它自己页面的角色规则决定，所以 Agent 看到的、能改的跟它的人在网页上完全一样。`do: "abilities"` 用白话列出这个账号在管理台能做的一切，做不了的写原因；别的名字就是其中一项能力，参数放 `args`。读的工具不改任何东西；改的工具先让管理台预演（卡片文字由管理台写），经 DS Bot 的 `museSpend.ask` 在本人卡片上问（任何权限模式都问），本人点了才用一次性口令执行那一份预演，中间被别人改过就拒绝，不覆盖。聊天软件里发来的那一轮能看这个账号本来就看得见的，但什么都不改（`museSpend.whoAsked`）。改动都过这张卡：本人亲手打的字、Bot 发起的、定时任务发起的，都先问卡再执行，只有一种例外：主人账号上，记录写明是本人在 Muse 里亲手建的定时任务（在自己的对话里说的、在设置里填的、或者由这样一条定时任务建的）没人看着，照预演直接做（`own-schedule`）。DS Bot 在每条定时任务建好或被改时记下是谁做的；Bot 或聊天软件建的、改过它内容的、记录里没写的，都走卡——没人看着就点不了，等于不改。这个账号自己的 Bot 群聊（成员全是它的 Bot、没有聊天软件写进来）里，由本人在 Muse 里打的话或只由 Bot 们发起的一轮（`room`），不花钱的改动按账号权限直接做、不弹卡并写明；只有本人能批的改动在群里弹不了卡，会被拒并指向这个 Bot 自己的私聊，从群里交定稿或新一版也要到那里确认（主人 2026-11-30 决定）。别的账号的定时任务直接拒绝，连预演都不做；借这台 Muse 的别人、群组里别人发起的、子代理开的会话，以及 DS Bot 说不清是谁的一轮，什么都不改，只能读编辑们选题用的数据（`tasks.candidates`、`data.boards`、`data.reserve`、`data.douyin`，主人 2026-11-30 定），而且不带人：候选只说什么时候开的工，不说谁开的、对应任务表哪一行；储备里的转写任务留下做到哪、读到第几集、复核为什么不要，去掉谁要转写的、哪个转写端在做、转写端自己写的话。「谁要的」在读能力清单之前就判定，所以这种轮次看不到清单、看不到登录者的姓名和角色，也没法从哪些名字被拒猜出这个账号有什么能力：除选题数据以外，不管问什么都回同一句。只有本人能批准的那种，人不在就拒绝。经这里做的意见改动带 `x-muse-via: muse` 交给网关，处理历史里记「经 Muse」，这个头不给任何权限。每提交一笔意见改动，Host 日志里记一行 info（`event: "muse-console-change"`）：哪个能力、意见编号、`via: "muse"`、谁发起的（`owner`、`own-schedule`、`account` 或 `room`）、有没有弹卡，以及发起的会话和它的 Bot；不记回复、卡片文字和令牌。回包带管理台自己的失败码（`conflict`、`forbidden`、`not-found`、`invalid`、`rate-limited`、`sign-in-required`）和一句下一步，永远不会带登录令牌。
 
 同一选项还提供 `museReleaseStore`，DS Bot 的转写放行在 Host 配置 `transcribeReleaseStore` 为 `service` 时用它读写：`list()` 从 `GET` `adminConsolePath` + `/releases` 按 `since` 一页页读完登录账号的全部放行记录；`append(row)` 经同一地址 `POST` 存一笔，返回管理台实际存下的那一笔，带 `seq`、`account` 和 `receivedAt`。管理台只许追加，记下每一笔是哪个账号发的、几点收到的；同一个 `id` 重发返回原来那一笔，所以重试安全，同一个 `id` 内容不同则为 `conflict`。连不上管理台时抛出客户端的失败码，DS Bot 拒绝那次放行相关的调用，本机不留待补发的记录。
@@ -270,6 +272,7 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 | `dataMaxReplyBytes` | 8,388,608 | 一个榜单或储备看板完整 JSON 响应的上限，范围 1 KiB–32 MiB。 |
 | `dataSearchPageSize` | 10 | 一次 `data_station_search` 返回的作品数，范围 1–50。 |
 | `adminConsole` | `true` | 提供管理员的只读公司远程方法。 |
+| `knowledgeTool` | `false` | 让每个 Bot 不用加载就带着 `muse_kb`：用管理台的知识库读取，账号自己的一轮按账号权限，别的一轮只给全员可读的页。 |
 | `consoleTools` | `false` | 提供 `muse_console_read` 和 `muse_console_change`：管理台的能力清单，以及要在卡片上由本人确认的两步改动；还有 `muse_script_hand_in`，把剧本交进剧本库（定稿或加一版要本人在卡片上确认，新剧本的初稿不弹卡）；以及 `muse_script_fetch`，把剧本库里一本剧本的某一版存进工作区。 |
 | `adminConsolePath` | `/console/api` | 拼接到 `baseUrl` 源站的管理台 JSON 路由前缀，路径段规则与 `douyinStationPath` 相同。 |
 | `consolePagesPath` | `/console` | `baseUrl` 源站上管理台页面的绝对路径，`muse_console_card` 打开其中的页面；数据榜卡片打开其中的 `/data` 页。 |
@@ -363,7 +366,7 @@ Host 转写调用同时接受调用方取消信号与请求超时。取消会终
 
 #### Token effect
 
-Muse 桌面启用 `feedbackTools` 时，模型请求包含提交和查询工具 schema，附件下载 schema 通过工具发现按需加载。反馈结果进入正常工具历史。反馈和媒体工具均关闭时，本包不增加工具 schema 或系统提示词文本。启用 `mediaTools` 注册四个延迟加载 schema，由发现机制控制请求准入，接受的结果进入正常工具历史。启用 `generationTools` 注册四个延迟加载 schema，加上 `videoGeneration` 时七个；每次调用只返回逐项任务编号和产出编号，保存返回相对路径和逐项代码，`generation_job` 列表每页最多 50 个短行，提示词开头最多 40 字，多行共有的提示只写一次。视频批次结果默认只逐行列出进行中或有问题的集，每集约 140 字节，其他集只写名字；完整视图 100 集不超过 16 KB；每次批次运行结束或中断，向对话注入一条通知。启用 `douyinDownloadTool` 注册一个延迟加载 schema；整部合集的结果列出每个返回剧集及其地址，因此最多 `douyinListLimit` 个作品条目进入工具历史。可选账号搜索沿用原有网页工具 schema，并将返回的来源追加到会话。失败记录不增加 schema、提示词文本或消息；摘要行只进入客户端的失败文字。开启 `generationTools` 和 `assetCard` 时，工具发现还可加载两个延迟 schema（`muse_asset_card`、`muse_asset_generate`），结果是卡片的精简 JSON 摘要。
+打开 `knowledgeTool` 时，`muse_kb` 的 schema（约 300 个词元）不延迟加载，每次模型请求都带着，结果按普通工具历史进上下文。Muse 桌面启用 `feedbackTools` 时，模型请求包含提交和查询工具 schema，附件下载 schema 通过工具发现按需加载。反馈结果进入正常工具历史。反馈和媒体工具均关闭时，本包不增加工具 schema 或系统提示词文本。启用 `mediaTools` 注册四个延迟加载 schema，由发现机制控制请求准入，接受的结果进入正常工具历史。启用 `generationTools` 注册四个延迟加载 schema，加上 `videoGeneration` 时七个；每次调用只返回逐项任务编号和产出编号，保存返回相对路径和逐项代码，`generation_job` 列表每页最多 50 个短行，提示词开头最多 40 字，多行共有的提示只写一次。视频批次结果默认只逐行列出进行中或有问题的集，每集约 140 字节，其他集只写名字；完整视图 100 集不超过 16 KB；每次批次运行结束或中断，向对话注入一条通知。启用 `douyinDownloadTool` 注册一个延迟加载 schema；整部合集的结果列出每个返回剧集及其地址，因此最多 `douyinListLimit` 个作品条目进入工具历史。可选账号搜索沿用原有网页工具 schema，并将返回的来源追加到会话。失败记录不增加 schema、提示词文本或消息；摘要行只进入客户端的失败文字。开启 `generationTools` 和 `assetCard` 时，工具发现还可加载两个延迟 schema（`muse_asset_card`、`muse_asset_generate`），结果是卡片的精简 JSON 摘要。
 
 #### KV Cache effect
 

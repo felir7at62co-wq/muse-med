@@ -3048,7 +3048,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:81`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:82`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3242,6 +3242,11 @@ export interface Config {
    * saves one version of a library script into the workspace. They carry the console's role rule, not a wider one.
    */
   readonly consoleTools: boolean
+  /**
+   * Offer `muse_kb` to every Bot without loading it first: the console's knowledge reads with this Muse's sign-in, the
+   * account's rights for its own turns and only company-wide pages for every other turn.
+   */
+  readonly knowledgeTool: boolean
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
   /**

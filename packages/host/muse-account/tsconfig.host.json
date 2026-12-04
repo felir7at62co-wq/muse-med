@@ -67,6 +67,7 @@
     "src/shell-upload.ts",
     "src/console.ts",
     "src/console-tools.ts",
+    "src/knowledge-tool.ts",
     "src/script-fetch.ts",
     "src/script-hand-in.ts",
     "src/script-contamination.ts"

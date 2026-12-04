@@ -111,7 +111,7 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-muse-account')).toEqual([
       { id: 'muse-account', name: '@deepseek-ai/dsh-muse-account', inject: ['tools', 'llm', 'sessions', 'sessionProjections', 'agentDefaultModel', 'museDesktopBridge', 'connection', 'webServer'], config: {
         remoteAccess: true, webSearch: true, feedbackTools: true, mediaTools: true, douyinDownloadTool: true, dataStation: true,
-        generationTools: true, connectors: true,
+        generationTools: true, connectors: true, knowledgeTool: true,
         maskCredentialRefs: ['JUBIANAI_ADMIN_TOKEN', 'JUBIANAI_TOKEN'],
         mediaNodePath: { __jsExpr: 'process.execPath' },
         mediaFfmpegPath: { __jsExpr: "process.env.DSH_FFMPEG_PATH || 'ffmpeg'" },

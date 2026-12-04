@@ -252,6 +252,8 @@
         feedbackTools: true
         # The console's own ability list, and two-step changes the person confirms on a card.
         consoleTools: true
+        # muse_kb in every Bot's tool list: knowledge reads with this account's rights (owner 12-04).
+        knowledgeTool: true
         mediaTools: true
         # Douyin videos are downloaded only by the data station under this account origin.
         douyinDownloadTool: true

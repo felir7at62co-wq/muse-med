@@ -34,6 +34,7 @@ import { MuseDataStationClient } from './data-station.ts'
 import { MuseAdminConsoleClient } from './admin-console.ts'
 import { MuseConsoleClient } from './console.ts'
 import { mountMuseConsoleTools } from './console-tools.ts'
+import { mountMuseKnowledgeTool } from './knowledge-tool.ts'
 import { mountMuseReleaseStore } from './release-store.ts'
 import { mountMuseConsoleCard } from './console-card.ts'
 import { mountMuseScriptFetch } from './script-fetch.ts'
@@ -271,6 +272,11 @@ export interface Config {
    * saves one version of a library script into the workspace. They carry the console's role rule, not a wider one.
    */
   readonly consoleTools: boolean
+  /**
+   * Offer `muse_kb` to every Bot without loading it first: the console's knowledge reads with this Muse's sign-in, the
+   * account's rights for its own turns and only company-wide pages for every other turn.
+   */
+  readonly knowledgeTool: boolean
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
   /**
@@ -412,6 +418,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   consolePagesPath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console'),
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
   consoleTools: Schema.boolean().default(false),
+  knowledgeTool: Schema.boolean().default(false),
   generationRecords: Schema.boolean().default(true),
   connectors: Schema.boolean().default(false),
   connectorRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
@@ -655,16 +662,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { company.dispose() }, 'muse-account: stop company-console reads')
     admin = company
   }
-  if (config.consoleTools) {
+  if (config.consoleTools || config.knowledgeTool) {
     const console_ = new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), consolePath: config.adminConsolePath,
       requestTimeoutMs: config.adminRequestTimeoutMs })
     ctx.effect(() => () => { console_.dispose() }, 'muse-account: stop console ability calls')
-    mountMuseConsoleTools(ctx, console_)
-    mountMuseScriptHandIn(ctx, console_)
-    mountMuseScriptFetch(ctx, console_)
-    mountMuseReleaseStore(ctx, console_)
-    mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json'),
-      read: async (ability, args) => await console_.ability(ability, args) })
+    if (config.consoleTools) {
+      mountMuseConsoleTools(ctx, console_)
+      mountMuseScriptHandIn(ctx, console_)
+      mountMuseScriptFetch(ctx, console_)
+      mountMuseReleaseStore(ctx, console_)
+      mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json'),
+        read: async (ability, args) => await console_.ability(ability, args) })
+    }
+    if (config.knowledgeTool) mountMuseKnowledgeTool(ctx, console_)
   }
   let generationRecords: MuseGenerationRecordsClient | undefined
   if (config.generationRecords) {
