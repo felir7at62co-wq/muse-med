@@ -23,10 +23,6 @@ type State = z.infer<typeof stateSchema>
 type Grant = z.infer<typeof grant>
 type IntentReader = Pick<ProjectionHandle<State>, 'stateOf'>
 
-declare module '@deepseek-ai/cordis' {
-  interface Context { jubianPaidVideoIntent: ProjectionHandle<State> }
-}
-
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionStateMap { jubianPaidVideoIntent: State }
 }
