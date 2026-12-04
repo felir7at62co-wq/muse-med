@@ -574,6 +574,12 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   if (expectedPictureClock !== undefined && pictureFrames !== expectedPictureClock.total_frames) {
     throw new HarnessError('烧录后的画面帧数与已核对的正文和片尾不符，请重新渲染。', 'RENDER_FRAME_CLOCK')
   }
+  if (resumeRequest !== undefined) {
+    // The private concat file is never reused on retry. Free it before creating a second full-size muxed file.
+    await rm(base, { force: true }).catch((error: unknown) => {
+      log.push(`concat_cleanup_deferred=${String(error)}`)
+    })
+  }
   const endSample = Math.round(pictureFrames * DELIVERY_AUDIO_SAMPLE_RATE / fps)
   const deliverySampleClock = { bodyEndSample: policy.endingSeconds === 0 ? endSample : bodyEndSample, endSample }
   log.push(`audio_sample_clock=${JSON.stringify({ sampleRate: DELIVERY_AUDIO_SAMPLE_RATE, ...deliverySampleClock })}`)
