@@ -1,6 +1,6 @@
 /** Ordinary Host routing preserves the original watch and never repeats an unknown paid submission. */
 import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import * as Files from 'node:fs/promises'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -799,9 +799,11 @@ it('rejects missing, invalid or unreadable candidates and a Session directory ou
   await expect(resolveVideoSubmitPaths({ ...args, preview_path: '../' + args.preview_path }, current)).rejects.toThrow('project video_tasks')
   await expect(resolveVideoSubmitPaths({ ...args, preview_path: 'video_tasks/missing.storyboard-native.prepared.json' }, current))
     .rejects.toHaveProperty('code', 'ENOENT')
-  const failing = vi.spyOn(Files, 'lstat').mockRejectedValueOnce(Object.assign(new Error('Cannot read preview'), { code: 'EACCES' }))
+  const files = createRequire(import.meta.url)('node:fs/promises') as typeof import('node:fs/promises')
+  const failing = vi.spyOn(files, 'lstat').mockRejectedValueOnce(Object.assign(new Error('Cannot read preview'), { code: 'EACCES' }))
+  syncBuiltinESMExports()
   try { await expect(resolveVideoSubmitPaths(args, current)).rejects.toThrow('Cannot read preview') }
-  finally { failing.mockRestore() }
+  finally { failing.mockRestore(); syncBuiltinESMExports() }
   expect(f.requests.every(row => row.method === 'GET')).toBe(true)
 })
 
