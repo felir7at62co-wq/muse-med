@@ -44,6 +44,7 @@ export const ROUTES={
  '/services':{never:'只是跳到服务器状态的老地址。'},
  '/spend':{never:'剧目消耗已经改成连接器，这一页不做了。'},
  '/graph':{ability:'knowledge.links'},
+ '/graph/data':{ability:'knowledge.links'},
  '/knowledge':{ability:'knowledge.list'},
  '/usage':{ability:'usage.overview'},
  '/usage/person':{ability:'usage.person'},
@@ -168,6 +169,28 @@ const LINKS_PAGE=50,LINKS_MAX=200;
 /** Coded failure of one ability call. */
 const fail=code=>Object.assign(Error(code),{code,status:STATUS[code]??400});
 
+/** An account id no organization member has, so a page limited to departments or named people is never this reader's. */
+const COMPANY_READER='audience:company';
+/**
+ * The reach a knowledge read runs with. `audience: "company"`, which Muse sends for a turn the account did not start
+ * (`muse_kb`), reads as a signed-in member of no department, whatever the account's role: only pages everyone in the
+ * company may read. The read is still recorded and held by the exam list under the account and its Bot.
+ * @param {object} ctx Console context of the account.
+ * @param {Record<string,unknown>} args The read's arguments.
+ * @returns {object} The context to read with.
+ */
+function reachOf(ctx,args){
+ if(args.audience===undefined)return ctx;
+ if(args.audience!=='company')throw fail('invalid');
+ return {...ctx,scope:{...ctx.scope,role:'member',id:COMPANY_READER,all:false,sees:new Set()},readsScripts:false};
+}
+/**
+ * The audience an answer was narrowed to, echoed so Muse can refuse an answer from a console that did not narrow it.
+ * @param {Record<string,unknown>} args The read's arguments.
+ * @returns {{audience?:'company'}} `{audience:"company"}` for a narrowed read, otherwise nothing.
+ */
+const echoOf=args=>args.audience==='company'?{audience:'company'}:{};
+
 /**
  * Abilities the desktop's own tools already provide.
  * @returns {object[]} Unavailable entries with their reason.
@@ -200,26 +223,28 @@ export function abilitiesFor(reach){
   summary:'查找公司规矩、剧的知识页和知识库文档（`docs`：公司页、云上笔记、主人投影上来的页，只列这个账号能读的，`readers` 是谁能看），返回可读 ID。'
    +'文档按标题和摘要先、正文后匹配，一次 50 篇，`docsNext` 是下一页的 `doc_from`；`sources` 是各个来源，`unavailable` 为真表示暂时读不到，`copied` 是和只给主人的页有大段相同、只有主人看得到的页数。'
    +'剧本正文用 scripts.read，榜单和播放数据用 data.boards，任务和交付用 tasks.list。用 knowledge.read 查正文。',
-  args:{q:'规矩、剧名或文档里的字',cursor:'剧的上一页的 next',source:'只看一个来源的文档，填 sources 里的 id',doc_from:'文档的上一页的 docsNext'},
-  run:(ctx,args)=>{
+  args:{q:'规矩、剧名或文档里的字',cursor:'剧的上一页的 next',source:'只看一个来源的文档，填 sources 里的 id',doc_from:'文档的上一页的 docsNext',
+   audience:'填 company 时只给全员能读的页，回包带 audience'},
+  run:(viewer,args)=>{
+   const ctx=reachOf(viewer,args);
    const found=listKnowledge(ctx,{q:typeof args.q==='string'?args.q.slice(0,100):'',cursor:args.cursor,source:typeof args.source==='string'?args.source:undefined,docFrom:args.doc_from});
    // A page the exam list holds stays listed with `exam`, as scripts.list lists a held script, so Muse knows why it cannot read it.
    const held=knowledgeHeldFor(ctx);
    return {...found,dramas:found.dramas.map(row=>{const exam=held({id:row.id,title:row.title,body:''});return exam===null?row:{...row,exam};}),
-    docs:found.docs.map(row=>{const page=readKnowledge(ctx,row.id),exam=page?held(page):null;return exam===null?row:{...row,exam};})};
+    docs:found.docs.map(row=>{const page=readKnowledge(ctx,row.id),exam=page?held(page):null;return exam===null?row:{...row,exam};}),...echoOf(args)};
   }});
  add({name:'knowledge.read',kind:'read',title:'知识库：阅读',
   summary:'读正式正文、当前版本和可见原资料。发建议用返回的当前版本号。文档（`doc-` 开头的 ID）存在 git 里，只读、不收建议：'
    +'带 `source`、`path`、`updated`、`sha256`、`readers`（谁能看），正文一次最多 12000 字，`more` 是下一段的 `from`。'
    +'不是全员能看的页带 `notice`：照它说的做，内容只留给能看这一页的人。'
    +'这一页碰到对照考试的剧时 `body` 是 null，`exam` 说明原因，不要想办法绕过去。',
-  args:{page:'知识页 ID，如 rule-platform，或列表返回的剧、角色、文档 ID',from:'文档正文从第几个字开始，默认 0'},run:(ctx,args)=>{
-   const page=typeof args.page==='string'?readKnowledge(ctx,args.page):null;
+  args:{page:'知识页 ID，如 rule-platform，或列表返回的剧、角色、文档 ID',from:'文档正文从第几个字开始，默认 0',audience:'填 company 时只给全员能读的页，回包带 audience'},run:(viewer,args)=>{
+   const ctx=reachOf(viewer,args),page=typeof args.page==='string'?readKnowledge(ctx,args.page):null;
    if(!page)throw fail('not_found');
    const {id,title,body,revision,href,links,related,ruleLinks,references,sourceHref,doc}=page;
    const exam=knowledgeHeldFor(ctx)(page);
    recordKnowledgeRead(ctx,{page:id,via:'muse',version:doc?doc.sha256:String(revision),outcome:exam===null?'ok':'held'});
-   const shown={id,title,revision,href,references,related,links:[...links,...sourceHref?[{title:'原资料摘录',href:sourceHref}]:[]],rules:ruleLinks};
+   const shown={id,title,revision,href,references,related,links:[...links,...sourceHref?[{title:'原资料摘录',href:sourceHref}]:[]],rules:ruleLinks,...echoOf(args)};
    if(!doc)return exam===null?{...shown,body}:{...shown,body:null,exam};
    const from=Number.isSafeInteger(args.from)&&args.from>0?args.from:0,part=exam===null?body.slice(from,from+DOC_READ_MAX):null;
    return {...shown,source:doc.source,path:doc.path,updated:doc.updated,summary:doc.summary,sha256:doc.sha256,readers:doc.readers,readOnly:true,body:part,
@@ -235,6 +260,8 @@ export function abilitiesFor(reach){
   args:{node:'点的 id，如 drama:12、person:账号、doc-…',q:'点的名字里的字',kind:'只要一种点：'+GRAPH_KINDS.map(([kind])=>kind).join('、'),unmatched:'true 时列出所有对不上的写法',limit:'最多返回几个，默认 50，最多 200'},
   run:async(ctx,args)=>{
    if(typeof ctx.graphFor!=='function')throw fail('unavailable');
+   // The graph names people and spend; it has no company-wide reading.
+   if(args.audience!==undefined)throw fail('invalid');
    const {graph,missing}=await ctx.graphFor(ctx);
    const limit=Number.isSafeInteger(args.limit)&&args.limit>0?Math.min(args.limit,LINKS_MAX):LINKS_PAGE;
    const kind=typeof args.kind==='string'?args.kind:null,held=graphNodeHeldFor(ctx);

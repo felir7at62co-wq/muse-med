@@ -34,6 +34,13 @@ export const RATE_PER_MINUTE=60;
  * account's releases, and moving an old record file in posts each of its rows once.
  */
 export const RELEASES_PER_MINUTE=600;
+/**
+ * Muse's knowledge reads (knowledge.list, knowledge.read, knowledge.links) per Bot per minute, counted apart from the rest:
+ * the cloud's Bots share one account and each reads the knowledge base while it works (`muse_kb`).
+ */
+export const KNOWLEDGE_PER_BOT_PER_MINUTE=60;
+/** Knowledge reads per account per minute, all its Bots together. */
+export const KNOWLEDGE_PER_MINUTE=600;
 
 /**
  * Answer one JSON request.
@@ -56,10 +63,12 @@ export async function answerApi(req,res,{path,params,deps,headers}){
  try{
   const viewer=await deps.gateway.viewer(deps.config.cookieName+'='+token);
   if(viewer.state==='anonymous'){send(401,{error:'sign_in_required'});return;}
-  if(!allow(deps,viewer.account.id,name==='releases'||name==='asset-cards'?'releases':'')){send(429,{error:'rate_limited'},{'retry-after':'60'});return;}
   // The Bot of the calling session as Muse labels it; only a grading Bot on the 对照考试名单 changes an answer (exams.mjs).
-  const label=req.headers['x-muse-bot-id'];
-  const ctx={...contextOf(viewer,deps),params,bot:typeof label==='string'&&BOT_ID.test(label)?label:null};
+  const label=req.headers['x-muse-bot-id'],bot=typeof label==='string'&&BOT_ID.test(label)?label:null;
+  const allowed=muse&&KNOWLEDGE_READS.test(name)?allow(deps,viewer.account.id,'knowledge')&&allow(deps,viewer.account.id+'\n'+(bot??''),'knowledge-bot')
+   :allow(deps,viewer.account.id,name==='releases'||name==='asset-cards'?'releases':'');
+  if(!allowed){send(429,{error:'rate_limited'},{'retry-after':'60'});return;}
+  const ctx={...contextOf(viewer,deps),params,bot};
   if(muse){
    // The body of `prepare` and `commit` is JSON; the inbox is reached with the viewer's own cookie.
    const body=req.method==='POST'?await readJson(req,64*1024):{};
@@ -192,5 +201,8 @@ function allow(deps,account,bucket){
  const now=deps.now(),minute=Math.floor(now/60_000),key=bucket?bucket+'\n'+account:account,entry=windows.get(key);
  if(!entry||entry.minute!==minute){windows.set(key,{minute,count:1});if(windows.size>2000)for(const [held,item] of windows)if(item.minute!==minute)windows.delete(held);return true;}
  entry.count++;
- return entry.count<=(bucket==='releases'?RELEASES_PER_MINUTE:RATE_PER_MINUTE);
+ return entry.count<=LIMITS[bucket];
 }
+// Requests per minute by bucket; `allow` is called with the key each bucket counts by (an account, or an account and a Bot).
+const LIMITS={'':RATE_PER_MINUTE,releases:RELEASES_PER_MINUTE,knowledge:KNOWLEDGE_PER_MINUTE,'knowledge-bot':KNOWLEDGE_PER_BOT_PER_MINUTE};
+const KNOWLEDGE_READS=/^muse\/abilities\/knowledge\.(list|read|links)$/;

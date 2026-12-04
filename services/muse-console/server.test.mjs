@@ -2348,6 +2348,36 @@ test('公司图\'s live redraw reads the page\'s own graph as JSON: a page the v
  }finally{await app.close();}
 });
 
+test('Muse\'s knowledge reads narrowed to the company give only pages everyone may read, say so, and are counted per Bot',async()=>{
+ const pages=(dir,path,text)=>{const file=join(dir,'kb',...path.split('/'));mkdirSync(join(file,'..'),{recursive:true});writeFileSync(file,text);};
+ const app=await serve({knowledgeSources:dir=>{
+  pages(dir,'company/规矩/通用.md','---\ntitle: 通用规矩\n---\n大家都能看。\n');
+  pages(dir,'company/管理/预算.md','---\ntitle: 预算\nprivacy: admins\n---\n钱。\n');
+  pages(dir,'company/一组/排班.md','---\ntitle: 排班\ndepartments: [一组]\n---\n一组的。\n');
+  return [{id:'company',title:'公司',path:join(dir,'kb','company'),default:'company'}];
+ }});
+ const ask=(name,query,bot='bot-reader-a')=>app.get(null,'/console/api/muse/abilities/'+name+'?'+new URLSearchParams(query),{headers:{'x-muse-account-token':'own','x-muse-bot-id':bot}});
+ const common=docId('company','规矩/通用.md'),budget=docId('company','管理/预算.md'),shift=docId('company','一组/排班.md');
+ try{
+  const all=(await (await ask('knowledge.list',{})).json()).result;
+  assert.ok(all.docs.some(doc=>doc.id===budget)&&all.docs.some(doc=>doc.id===common),'the owner reads the admins page too');assert.equal(all.audience,undefined);
+  const narrowed=(await (await ask('knowledge.list',{audience:'company'})).json()).result;
+  assert.deepEqual(narrowed.docs.map(doc=>doc.id),[common]);assert.equal(narrowed.audience,'company');
+  const read=(await (await ask('knowledge.read',{page:common,audience:'company'})).json()).result;
+  assert.equal(read.audience,'company');assert.match(read.body,/大家都能看/);
+  assert.equal((await ask('knowledge.read',{page:budget,audience:'company'})).status,404,'a hidden page and a missing one answer alike');
+  assert.equal((await ask('knowledge.read',{page:shift,audience:'company'})).status,404,'a department page is not the company\'s');
+  assert.equal((await ask('knowledge.read',{page:common,audience:'all'})).status,400);
+  assert.equal((await ask('knowledge.links',{q:'预算',audience:'company'})).status,400,'the graph has no company-wide reading');
+  // One Bot runs into its own limit (60 a minute; at most 120 calls if the minute turns), and another Bot of the account still reads.
+  let limited=0;
+  for(let at=0;at<125&&!limited;at++)if((await ask('knowledge.list',{q:'通用'})).status===429)limited=at+1;
+  assert.ok(limited>0);
+  assert.equal((await ask('knowledge.list',{q:'通用'},'bot-reader-b')).status,200);
+  assert.equal((await app.get(null,'/console/api/muse/abilities',{headers:{'x-muse-account-token':'own'}})).status,200,'the account\'s other calls are counted apart');
+ }finally{await app.close();}
+});
+
 test('owner pages on the server: only the owner and the owner\'s Bots read them, Muse is told not to pass them on, and a note that copies one is held from everyone else',async()=>{
  const pages=(dir,path,text)=>{const file=join(dir,'kb',...path.split('/'));mkdirSync(join(file,'..'),{recursive:true});writeFileSync(file,text);};
  const secret=Array.from({length:90},(_,at)=>String.fromCodePoint(0x4e00+at*7)).join('');
