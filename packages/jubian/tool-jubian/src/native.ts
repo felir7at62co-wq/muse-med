@@ -20,6 +20,7 @@
  * and that conclusion is what authorizes a paid PUT.
  */
 import type { VideoPaymentTarget } from './video-intent.ts'
+import type { AllowVoiceFallback, VoiceFallbackCandidate } from './video-voice-fallback.ts'
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
 import { hasPromptSpeech, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
@@ -792,7 +793,8 @@ signal?: AbortSignal): Promise<Record<string, unknown>> {
   return { ...preview, preview_path: destination, content_duration_ms: contentDurationMs,
     existing_video_sources: existingVideoSources,
     storyboard_duration_seconds: duration,
-    voice_continuity_review: { ...voiceContinuityReview, ...(speakers.length ? { speakers } : {}) },
+    voice_continuity_review: { ...voiceContinuityReview,
+      ...(speakers.length ? { speakers: speakers.map(({ registration: _registration, ...speaker }) => speaker) } : {}) },
     asset_reference_review: assetReferenceReview,
     ...promptRiskReview([{ storyboard_id: storyboardId,
       card_name: typeof preview.payload.storyboardName === 'string' ? preview.payload.storyboardName : null,
@@ -1123,6 +1125,7 @@ export async function reconcileFencedVideo(client: JubianClient, item: Pick<Vide
  * @param beforeSend - Host watch fence persisted before the paid transport begins.
  * @param assertIntent - Current operator scope for a new job; recorded work stays readable.
  * @param warnings - Notices from reconciling historical provider data.
+ * @param allowVoiceFallback - Optional confirmed Session permission for exact missing voice references.
  * @returns Submission or reconciliation evidence, including unresolved outcomes without automatic resubmission.
  */
 export async function submitVideoMethod(client: JubianClient, ledger: JubianLedger, args: CostEstimate & {
@@ -1132,7 +1135,8 @@ export async function submitVideoMethod(client: JubianClient, ledger: JubianLedg
   idempotency_key?: string | undefined
 }, assertModel?: (model: Record<string, unknown>) => void,
 reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>,
-warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<void>): Promise<Record<string, unknown>> {
+warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<void>,
+allowVoiceFallback?: AllowVoiceFallback): Promise<Record<string, unknown>> {
   const key = need(args.idempotency_key)
   if (!key.trim()) throw new JubianError('CONTRACT_CHANGED')
   signal?.throwIfAborted()
@@ -1213,11 +1217,13 @@ warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<v
   const state = { putFailed: false, putError: null as { code: string; message: string } | null,
     reconciliationFailed: false, sent: false, appearedIds: [] as string[],
     claim: { status: 'none' } as NativeClaim }
+  let deferredVoices: readonly VoiceFallbackCandidate[] = []
   const result = await writeUnderLedger(client, ledger, key, 'storyboard_native_submit', () => preview.payload,
     async (payload): Promise<JubianResponse> => {
       let response: JubianResponse
       if (target) await assertIntent?.(target)
       await beforeSend?.(key)
+      await recheckVoiceFallback(canonicalPreview, preview, deferredVoices, allowVoiceFallback, warnings)
       state.sent = true
       try {
         response = await client.request({ method: 'PUT', path: '/aigc/storyboard',
@@ -1252,8 +1258,10 @@ warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<v
       videoRecovery: { beforeTaskIds, videoPreviewPath: canonicalPreview },
       async beforeReserve() {
         await assertNoEpisodePaidHold(previewPath, preview, warnings)
-        const voicePlan = await voiceDispatchPlan(ledger, [{ preview_path: canonicalPreview, idempotency_key: key, preview }])
+        const voicePlan = await voiceDispatchPlan(ledger,
+          [{ preview_path: canonicalPreview, idempotency_key: key, preview }], allowVoiceFallback)
         if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
+        deferredVoices = voicePlan.applied.get(key) ?? []
         if (target) await assertIntent?.(target)
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
         return { voiceSampleSlots: voicePlan.samples.get(key) ?? [] }
@@ -1349,19 +1357,22 @@ class VoicePaused extends Error {
   constructor(readonly waits: Map<string, VoiceWait>) { super('Waiting for the original dialogue sample or its verified binding') }
 }
 
-async function voiceDispatchPlan(ledger: JubianLedger, items: readonly VoiceItem[]) {
+async function voiceDispatchPlan(ledger: JubianLedger, items: readonly VoiceItem[], allowVoiceFallback?: AllowVoiceFallback) {
   const waits = new Map<string, VoiceWait>()
   const samples = new Map<string, string[]>()
+  const fallbacks = new Map<string, VoiceFallbackCandidate[]>()
+  const applied = new Map<string, VoiceFallbackCandidate[]>()
   const first = items[0]
-  if (!first) return { waits, samples }
+  if (!first) return { waits, samples, fallbacks, applied }
   const root = projectRootOfPreview(first.preview_path)
   const characters = await readVoiceCharacters(root)
   const shots = items.map(item => ({ item, speakers: speakingVoices(item.preview, characters) }))
-  if (!shots.some(shot => shot.speakers.some(voice => voice.status !== 'bound'))) return { waits, samples }
+  if (!shots.some(shot => shot.speakers.some(voice => voice.status !== 'bound'))) return { waits, samples, fallbacks, applied }
   const claims = new Map<string, string>()
   const records = (await ledger.records()).filter(record => record.script_id === first.preview.scriptId
     && record.method === 'storyboard_native_submit' && record.outcome !== 'not_sent')
   const alreadyRecorded = new Set(records.map(record => record.idempotency_key))
+  const acceptedSamples = new Set(records.filter(record => record.outcome === 'accepted').map(record => record.idempotency_key))
   const project = await recoveryProject(root)
   for (const record of records) {
     let slots = record.voice_sample_slots
@@ -1380,37 +1391,75 @@ async function voiceDispatchPlan(ledger: JubianLedger, items: readonly VoiceItem
   for (const { item, speakers } of shots) {
     if (alreadyRecorded.has(item.idempotency_key)) continue
     const unbound = speakers.filter(voice => voice.status !== 'bound')
+    const sampleSlots: string[] = []
+    const eligible: VoiceFallbackCandidate[] = []
+    const approved: VoiceFallbackCandidate[] = []
     const waiting = unbound.flatMap((voice) => {
       const original = claims.get(voice.slot) ?? claims.get(voice.slot.slice(0, voice.slot.lastIndexOf('/') + 1))
-      if (voice.status === 'missing' && voice.clear_dialogue && !original) return []
+      if (voice.status === 'missing' && voice.clear_dialogue && !original) {
+        sampleSlots.push(voice.slot)
+        return []
+      }
+      if (voice.status === 'missing' && voice.registration && original && acceptedSamples.has(original)) {
+        const fallback = { ...voice.registration, key: item.idempotency_key, scriptId: item.preview.scriptId, speaker: voice.name }
+        if (allowVoiceFallback?.(fallback)) {
+          approved.push(fallback)
+          return []
+        }
+        eligible.push(fallback)
+      }
       return [{ speaker: voice.name, slot: voice.slot, reason: voice.status === 'missing'
         ? original ? 'retrieve_existing_sample' : 'need_clear_dialogue' : voice.status,
       ...(voice.existing_material_keys ? { existing_material_keys: voice.existing_material_keys } : {}),
       ...(original ? { original_idempotency_key: original } : {}) }]
     })
     if (waiting.length) {
+      if (eligible.length === waiting.length) fallbacks.set(item.idempotency_key, eligible)
       waits.set(item.idempotency_key, { status: 'waiting_for_voice_reference', put_sent: false, replayed: false,
         task_id: null, storyboard_id: item.preview.storyboardId, preview_path: item.preview_path,
         idempotency_key: item.idempotency_key, waiting_speakers: waiting,
         next: '有原卡音频时先保留原绑定，用项目音频清单和 existing_material_keys 核实匹配的素材、角色、时期，采纳已有声线并回读，不再上传。确无可用声线时，从原键的清晰对白截样，在同项目登记并绑定。刷新预览后提交；独立镜头继续。' })
     } else {
-      const slots = unbound.map(voice => voice.slot)
-      samples.set(item.idempotency_key, slots)
-      for (const slot of slots) claims.set(slot, item.idempotency_key)
+      samples.set(item.idempotency_key, sampleSlots)
+      for (const slot of sampleSlots) claims.set(slot, item.idempotency_key)
+      if (approved.length) applied.set(item.idempotency_key, approved)
     }
   }
-  return { waits, samples }
+  return { waits, samples, fallbacks, applied }
+}
+
+async function recheckVoiceFallback(previewPath: string, preview: NativeVideoPreview, approved: readonly VoiceFallbackCandidate[],
+  allowVoiceFallback: AllowVoiceFallback | undefined, warnings?: Set<string>): Promise<void> {
+  if (approved.length === 0) return
+  const voices = speakingVoices(preview, await readVoiceCharacters(projectRootOfPreview(previewPath)))
+  if (approved.some(scope => !allowVoiceFallback?.(scope) || !voices.some(voice => voice.status === 'missing'
+    && voice.registration?.characterId === scope.characterId && voice.registration.periodId === scope.periodId))) {
+    throw new JubianError('CONTRACT_CHANGED', '临时声线选择或可用声线已变化。本次未发送生成，按原预览重新核对声线及授权范围。')
+  }
+  warnings?.add(`分镜卡 ${preview.storyboardId} 按用户本次选择临时缺少声线：${approved.map(scope => scope.speaker).join('、')}。`)
 }
 
 /** Preview which fresh shots need their original sample or verified character voice first.
  * @param ledger - Account-local paid submissions; original keys keep their reconciliation path.
  * @param items - Frozen previews in the same project, ordered as requested.
+ * @param allowVoiceFallback - Optional confirmed Session permission for exact missing voice references.
  * @returns Deferred receipts keyed by original preview fingerprint; free and read-only.
  */
-export async function planFreshVideoVoices(ledger: JubianLedger, items: readonly VoiceItem[]): Promise<Map<string, VoiceWait>> {
-  return (await voiceDispatchPlan(ledger, items)).waits
+export async function planFreshVideoVoices(ledger: JubianLedger, items: readonly VoiceItem[],
+  allowVoiceFallback?: AllowVoiceFallback): Promise<Map<string, VoiceWait>> {
+  return (await voiceDispatchPlan(ledger, items, allowVoiceFallback)).waits
 }
 
+/** Find missing roles with a recorded successful sample on all requested previews.
+ * @param ledger - Account-local recorded sample keys.
+ * @param items - Validated, same-project video previews.
+ * @returns Candidates only when every waiting role on each requested preview qualifies.
+ */
+export async function videoVoiceFallbackCandidates(ledger: JubianLedger, items: readonly VoiceItem[]): Promise<VoiceFallbackCandidate[]> {
+  const { fallbacks } = await voiceDispatchPlan(ledger, items)
+  if (fallbacks.size !== items.length) return []
+  return items.flatMap(item => fallbacks.get(item.idempotency_key) ?? [])
+}
 
 async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
   const key = requireKey(item.idempotency_key)
@@ -1437,11 +1486,13 @@ async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
  * @param packs - Preview file paths and original idempotency keys from the tool call.
  * @param warnings - Notices for retried project-state reads.
  * @param assertIntent - Active operator permission for a fresh pack.
+ * @param allowVoiceFallback - Optional confirmed Session permission for exact missing voice references.
  * @returns The voice-dependent fresh packs to defer before enrolling the other Host watches.
  */
 export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,
   packs: readonly { previewPath: string; key: string }[], warnings?: Set<string>,
-  assertIntent?: (target: VideoPaymentTarget) => Promise<void>): Promise<Map<string, VoiceWait>> {
+  assertIntent?: (target: VideoPaymentTarget) => Promise<void>,
+  allowVoiceFallback?: AllowVoiceFallback): Promise<Map<string, VoiceWait>> {
   const fresh = await Promise.all(packs.map(async ({ previewPath, key }) => {
     if (await ledger.find(key) !== undefined) return
     const item = await batchPreview({ preview_path: previewPath, idempotency_key: key })
@@ -1449,7 +1500,7 @@ export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,
     await assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)
     return item
   }))
-  return planFreshVideoVoices(ledger, fresh.filter(item => item !== undefined))
+  return planFreshVideoVoices(ledger, fresh.filter(item => item !== undefined), allowVoiceFallback)
 }
 
 async function batchReadback(client: JubianClient, item: FrozenBatchItem, warnings?: Set<string>): Promise<NativeClaim | null> {
@@ -1630,12 +1681,14 @@ export async function readVideoBatchPreviews(raw: VideoBatchItem[] | undefined, 
  * @param beforeSend - Host watch fence persisted before each paid transport begins.
  * @param assertIntent - Active operator permission for each new job.
  * @param warnings - Notices from reconciling historical provider data.
+ * @param allowVoiceFallback - Optional confirmed Session permission for exact missing voice references.
  * @returns Ordered per-item claims and aggregate status.
  */
 export async function submitVideoBatchMethod(client: JubianClient, ledger: JubianLedger,
   args: { items?: VideoBatchItem[] | undefined }, options = resolveVideoBatchOptions(),
   assertModel?: (model: Record<string, unknown>) => void,
-  beforeSend?: (key: string) => Promise<void>, warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<void>):
+  beforeSend?: (key: string) => Promise<void>, warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<void>,
+  allowVoiceFallback?: AllowVoiceFallback):
 Promise<VideoBatchReport> {
   client.assertHistoryWritable()
   const items = await readVideoBatchPreviews(args.items, options.maxItems)
@@ -1683,9 +1736,11 @@ Promise<VideoBatchReport> {
       item.preview.storyboardId)).map(taskIdOf).filter((id): id is string => id !== null)
   }
   const budgetReceipts: WriteBudgetReceipt[] = []
+  let deferredVoices: ReadonlyMap<string, VoiceFallbackCandidate[]> | undefined
   const reservation = await ledger.beginManyChecked(keys, async () => {
-    const voicePlan = await voiceDispatchPlan(ledger, items)
+    const voicePlan = await voiceDispatchPlan(ledger, items, allowVoiceFallback)
     if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
+    deferredVoices = voicePlan.applied
     const decisions = await Promise.all(items.map(item => checkBudget({ ledger,
       method: 'storyboard_native_submit', scriptId: item.preview.scriptId, quote: estimatedCostReservation(item) })))
     const budgets = decisions.map((budget) => {
@@ -1718,7 +1773,8 @@ Promise<VideoBatchReport> {
     if (error instanceof VoicePaused) {
       const ready = items.filter(item => !error.waits.has(item.idempotency_key))
       const continued = ready.length
-        ? await submitVideoBatchMethod(client, ledger, { items: ready }, options, assertModel, beforeSend, warnings, assertIntent)
+        ? await submitVideoBatchMethod(client, ledger, { items: ready }, options,
+          assertModel, beforeSend, warnings, assertIntent, allowVoiceFallback)
         : undefined
       const results = new Map(continued?.results.map(result => [result.idempotency_key, result]))
       return videoBatchReport(items.map(item => need(error.waits.get(item.idempotency_key) ?? results.get(item.idempotency_key))))
@@ -1738,7 +1794,10 @@ Promise<VideoBatchReport> {
       const index = nextIndex++
       const item = items[index]
       if (item === undefined) break
-      sent[index] = await submitReservedVideo(client, ledger, item, beforeSend, assertIntent)
+      sent[index] = await submitReservedVideo(client, ledger, item, async (key) => {
+        await beforeSend?.(key)
+        await recheckVoiceFallback(item.preview_path, item.preview, deferredVoices?.get(key) ?? [], allowVoiceFallback, warnings)
+      }, assertIntent)
       earlyReads[index] = limitedRead(() => batchReadback(client, item, warnings))
     }
   }))

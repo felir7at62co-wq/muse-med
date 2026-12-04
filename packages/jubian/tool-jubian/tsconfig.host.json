@@ -36,6 +36,7 @@
     "src/storyboard-audio.ts",
     "src/audio-source.ts",
     "src/video-voice-continuity.ts",
+    "src/video-voice-fallback.ts",
     "src/audio-readback.ts",
     "src/audio-asset-read.ts",
     "src/audio-asset-register.ts",

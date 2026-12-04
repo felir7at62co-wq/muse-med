@@ -16,6 +16,7 @@
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import type { VideoPaymentTarget } from './video-intent.ts'
+import type { AllowVoiceFallback } from './video-voice-fallback.ts'
 import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { JubianError, reconcileUpscaleBatchCharges } from '@deepseek-ai/dsh-jubian'
@@ -359,6 +360,7 @@ export interface MethodDeps {
   assertVideoModel?: (model: Record<string, unknown>) => void
   /** Host-owned permission for the next video generation. Existing operations remain reconcilable. */
   assertVideoIntent?: (target: VideoPaymentTarget) => Promise<void>
+  allowVoiceFallback?: AllowVoiceFallback
   /** Current working directory of the Session that requested a provider retry. */
   retryProjectDir?: string | undefined
   /** Model chosen by the calling Session for selection readback. */
@@ -1809,7 +1811,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         project_dir: args.project_dir, storyboard_id: args.storyboard_id,
         idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
         estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal,
-      deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent),
+      deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent, deps.allowVoiceFallback),
       canonical_method: method }
     }
     case 'select_assets': {
@@ -1829,11 +1831,11 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         project_dir: args.project_dir, storyboard_id: args.storyboard_id,
         idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
         estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal,
-      deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent)
+      deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent, deps.allowVoiceFallback)
     }
     case 'submit_video_batch':
       return { ...await submitVideoBatchMethod(client, ledger, { items: args.video_previews },
-        deps.videoBatch, deps.assertVideoModel, deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent) }
+        deps.videoBatch, deps.assertVideoModel, deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent, deps.allowVoiceFallback) }
     case 'reconcile_video':
       return await recoverVideoSubmission(client, ledger, need(args.project_dir, 'project_dir'),
         requireKey(args.idempotency_key), deps.signal, deps.warnings) ?? { status: 'reconcile_required', task_id: null }
