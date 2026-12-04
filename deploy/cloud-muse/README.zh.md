@@ -113,7 +113,7 @@ python3 transcript_score.py status <id>
 
 Bot 读不到 `/var/lib/muse-shell-import` 里藏着的原稿。Bot 用 `/var/lib/muse-cloud/workspace/tools/transcript_score.py` 的 `request` 为 `剧本库/<folder>` 排队，加 `--production` 时为 `转写生产/<folder>/episodes`；它在 `.learning-score/incoming/` 写一个请求文件，再改名移进 `.learning-score/requests/`，并打印编号，加 `--wait` 时打印分数。只要 `requests/` 不空，`muse-learning-score.path` 就触发 `muse-learning-score.service`；后者以 root 身份、不联网运行 `serve`，一直答到队列空为止，`requests/` 里不是请求的东西当场清走（非空目录移进只有 root 能读的 `.learning-score/junk/`），免得留下一个就让服务反复重启、直到 systemd 停掉它，并把每个请求都当作不可信输入：请求必须是不超过 16 KB 的普通文件，编号与文件名一致，剧壳编号是数字，文件夹名不含 `/` 也不以点开头，每个目录都从根逐级打开、不跟随符号链接。每部原稿每个 UTC 日最多打四次分，够考试日两个技能版本各跑两次，这样谁都没法照着考题分数反复改转写；服务以 `serve --scores-per-day ${SCORES_PER_DAY}` 传入这个上限，用设置 `Environment=SCORES_PER_DAY=<n>` 的 drop-in 可以改。结果只有数字和原因、不含文字，写到 `.learning-score/done/<id>.json`；请求日志和当日计数放在只有 root 能读的 `/var/lib/muse-learning-score`。
 
-日志在 `/var/log/muse-learning-score.log`。以 root 运行 [`learning/install.sh`](learning/install.sh) 会把脚本装到 `/opt/muse/learning-score` 和工作区 tools，建好文件夹，启用路径单元，并打印要写进 `tools/MANIFEST.md` 的一行。`install.sh --remove` 移除单元和脚本，保留结果、日志和计数。
+日志在 `/var/log/muse-learning-score.log`。以 root 运行 [`learning/install.sh`](learning/install.sh) 会把脚本装到 `/opt/muse/learning-score` 和工作区 tools，建好文件夹，启用路径单元，并打印要加进 `tools/MANIFEST.md` 表格的一行。`install.sh --remove` 移除单元和脚本，保留结果、日志和计数。
 
 ## 回滚与清理
 

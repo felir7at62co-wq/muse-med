@@ -44,4 +44,6 @@ for u in $U; do install -m 0644 "$HERE/$u" "$UNITS/$u"; done
 systemctl daemon-reload
 systemctl enable --now muse-learning-score.path
 echo "path: $(systemctl is-enabled muse-learning-score.path), $(systemctl is-active muse-learning-score.path)"
-echo "tools/MANIFEST.md line: $TOOLS/transcript_score.py $(stat -c %s "$TOOLS/transcript_score.py") bytes sha256 $(sha256sum "$TOOLS/transcript_score.py" | cut -d' ' -f1)"
+# One row for the table at the top of tools/MANIFEST.md: script, absolute path, bytes, sha256 (first 16), mtime, maintainer.
+S=$TOOLS/transcript_score.py
+echo "tools/MANIFEST.md row: | transcript_score.py | \`$S\` | $(stat -c %s "$S") | \`$(sha256sum "$S" | cut -c1-16)\` | $(date -r "$S" '+%F %H:%M') | root（install.sh 装，Bot 只读） |"
