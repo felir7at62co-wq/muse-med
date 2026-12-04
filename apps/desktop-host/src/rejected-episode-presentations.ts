@@ -7,7 +7,7 @@ import { z } from 'zod'
 
 const presentation = z.object({ files: z.array(z.object({ path: z.string() })) })
 const videos = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v'])
-const acceptedDirs = new Set(['01_可交付视频', '00-交付上传'])
+const acceptedDirs = new Set(['01_可交付视频', '00-交付上传', '交付视频'])
 
 /** Platform-native identity used for episode files in both registration and report reconciliation.
  * @param file - File or project path.

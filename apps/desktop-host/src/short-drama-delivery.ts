@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import { createContentReviewVerifier, findShortDramaProject, parseSrtDocument,
   unattendedReviewMode, verifyDraftSubtitleFont, verifyEpisodeContentReview,
   type ContentReviewVerifier } from '@deepseek-ai/dsh-tool-episode-render/delivery'
-import type {} from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
 import { missingEpisodeDeliveries, pathKey } from './rejected-episode-presentations.ts'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -56,6 +56,7 @@ const draftRecord = z.object({ version: z.literal(1), episode: z.string(),
 })
 const VIDEO = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v'])
 const FORMAL = new Set(['exports', 'export', 'final', '01_可交付视频', '00-交付上传'])
+const LEGACY_DELIVERY = '交付视频'
 const RECEIPT = '成片与草稿回执.json'
 
 /** Upload-copy failures retain a stable tool-result classification. */
@@ -152,9 +153,12 @@ async function checkProductEvidence(source: z.infer<typeof renderRecord>, signal
 }
 
 /** Identify only conventional final outputs of a project with a short-drama binding. */
-async function formalProject(file: string): Promise<string | undefined> {
+async function formalProject(file: string, includeLegacyAggregate: boolean): Promise<string | undefined> {
   let directory = dirname(file)
   while (true) {
+    if (includeLegacyAggregate && basename(directory) === LEGACY_DELIVERY && basename(dirname(directory)) === '视频') {
+      return await projectForLegacyDelivery(dirname(directory))
+    }
     if (FORMAL.has(basename(directory).toLowerCase())) {
       const existing = await findShortDramaProject(dirname(directory))
       if (existing !== undefined) return existing
@@ -174,16 +178,34 @@ async function formalProject(file: string): Promise<string | undefined> {
   }
 }
 
+async function projectForLegacyDelivery(videoRoot: string): Promise<string | undefined> {
+  const owner = dirname(videoRoot)
+  const project = await findShortDramaProject(owner)
+  if (project !== undefined && samePath(project, owner)) return project
+  const sibling = resolve(owner, 'short-drama')
+  const bound = await findShortDramaProject(sibling)
+  if (bound !== undefined && samePath(bound, sibling)) return bound
+}
+
 /** Find the same episode's staged output for a named upload-folder copy. */
-function stagedUploadSource(file: string, project: string): string | undefined {
-  let directory = dirname(file)
+function stagedUploadSource(file: string, project: string, includeLegacyAggregate: boolean): string | undefined {
+  const directoryName = dirname(file), localVideo = resolve(project, '视频')
+  const siblingVideo = basename(project).toLowerCase() === 'short-drama' ? resolve(dirname(project), '视频') : ''
+  if (includeLegacyAggregate && basename(directoryName) === LEGACY_DELIVERY) {
+    const videoRoot = dirname(directoryName)
+    if (!samePath(videoRoot, localVideo) && (!siblingVideo || !samePath(videoRoot, siblingVideo))) return undefined
+    const episode = /^(?:(\d+)|第(\d+)集)\.mp4$/iu.exec(basename(file))
+    const number = Number(episode?.[1] ?? episode?.[2])
+    if (!Number.isSafeInteger(number) || number < 1) return undefined
+    const name = '第' + String(number).padStart(2, '0') + '集'
+    return resolve(localVideo, name, '01_可交付视频', name + '.mp4')
+  }
+  let directory = directoryName
   while (true) {
     if (basename(directory).toLowerCase() === '00-交付上传') {
       const episode = dirname(directory), video = dirname(episode), name = basename(episode)
       if (!/^第\d+集$/u.test(name)) return undefined
       if (inside(project, episode)) return resolve(episode, '01_可交付视频', `${name}.mp4`)
-      const localVideo = resolve(project, '视频')
-      const siblingVideo = basename(project).toLowerCase() === 'short-drama' ? resolve(dirname(project), '视频') : ''
       if (!siblingVideo || !samePath(video, siblingVideo)) return undefined
       return resolve(localVideo, name, '01_可交付视频', `${name}.mp4`)
     }
@@ -202,18 +224,20 @@ function stagedUploadSource(file: string, project: string): string | undefined {
  * @param contentVerifier - Actual current-Session observations and user listening answers.
  * @param fontsDir - Managed font bundle used to verify the original draft independently of OS fonts.
  * @param unattended - Host runs without a person: the receipt's pending review items are re-derived and must match.
+ * @param includeLegacyAggregate - Current caller is a verified unattended production worker.
  * @returns Modified draft statuses without revoking unchanged, verified MP4s; undefined when none changed.
  */
 export async function validateShortDramaDelivery(files: readonly string[], signal: AbortSignal,
   registered: ReadonlyMap<string, string> = new Map(), contentVerifier?: ContentReviewVerifier,
-  fontsDir = process.env.MUSE_FONTS_DIR, unattended = false): Promise<readonly { episode: string; draft: string; status: 'modified_unverified' }[] | undefined> {
+  fontsDir = process.env.MUSE_FONTS_DIR, unattended = false,
+  includeLegacyAggregate = false): Promise<readonly { episode: string; draft: string; status: 'modified_unverified' }[] | undefined> {
   const modifiedDrafts: { episode: string; draft: string; status: 'modified_unverified' }[] = []
   for (const file of files) {
     if (!VIDEO.has(extname(file).toLowerCase())) continue
     const selected = resolve(file)
-    const project = registered.get(selected) ?? registered.get(pathKey(selected)) ?? await formalProject(selected)
+    const project = registered.get(selected) ?? registered.get(pathKey(selected)) ?? await formalProject(selected, includeLegacyAggregate)
     if (project === undefined) continue
-    const staged = stagedUploadSource(selected, project)
+    const staged = stagedUploadSource(selected, project, includeLegacyAggregate)
     if (staged !== undefined) {
       if (!(await optionalFile(staged))) {
         throw new ShortDramaUploadError('short_drama_delivery_unstaged: 常规分集目录未找到本集已归档成片；请使用 stage_delivery 返回的原始路径交付。', 'SHORT_DRAMA_UPLOAD_UNSTAGED')
@@ -223,7 +247,8 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
         throw new ShortDramaUploadError('上传副本不在本集项目或同级视频目录内，请使用已归档原件。', 'SHORT_DRAMA_UPLOAD_SCOPE')
       }
       const before = await digest(selected, signal)
-      const draftChanges = await validateShortDramaDelivery([staged], signal, registered, contentVerifier, fontsDir, unattended)
+      const draftChanges = await validateShortDramaDelivery([staged], signal, registered, contentVerifier,
+        fontsDir, unattended, includeLegacyAggregate)
       if (before !== await digest(staged, signal) || before !== await digest(selected, signal)) {
         throw new ShortDramaUploadError('short_drama_delivery_changed: 上传目录视频与当前已归档成片不一致，请重新归档并使用相同内容。', 'SHORT_DRAMA_UPLOAD_CHANGED')
       }
@@ -360,12 +385,20 @@ export function installShortDramaDelivery(ctx: Context): void {
     operationSignal.throwIfAborted()
   }
   ctx.effect(() => () => { registered.clear() })
+  const isUnattendedProduction = (agent = ctx.get('agents')?.currentInitiator()): boolean => {
+    const coordinator = ctx.get('sessionCoordinator') as (Context['sessionCoordinator'] & {
+      isUnattendedProduction?: (agent: Agent) => boolean
+    }) | undefined
+    return agent !== undefined && coordinator?.isUnattendedProduction?.(agent) === true
+  }
   ctx.on('deliverables/validate', async (files, signal) => {
-    await validateShortDramaDelivery(files, signal, registered, verifier(signal), undefined, unattendedReviewMode(ctx))
+    await validateShortDramaDelivery(files, signal, registered, verifier(signal), undefined,
+      unattendedReviewMode(ctx), isUnattendedProduction())
   })
   ctx.on('deliverables/validate-completion', async (events: readonly SessionEvent[], briefSeq: number, cwd: string) => {
+    const includeLegacyAggregate = isUnattendedProduction()
     const missing = await missingEpisodeDeliveries(events, briefSeq, cwd,
-      async file => registered.get(pathKey(file)) ?? await formalProject(file))
+      async file => registered.get(pathKey(file)) ?? await formalProject(file, includeLegacyAggregate))
     if (missing.length > 0) throw Error('本轮仍有成片被退回，报告已可单独提交。请归档并再次呈现以下集的成片，'
       + '或用 blocked 上报待处理项：' + missing.join('、'))
   })
@@ -375,7 +408,7 @@ export function installShortDramaDelivery(ctx: Context): void {
       if (args.success) {
         const path = resolve(exec.agent?.session.header.cwd ?? process.cwd(), args.data.path)
         await validateShortDramaDelivery([path], exec.signal, registered, verifier(exec.signal, exec.agent?.session),
-          undefined, unattendedReviewMode(ctx))
+          undefined, unattendedReviewMode(ctx), exec.agent !== undefined && isUnattendedProduction(exec.agent))
       }
     }
     const result = await next()
