@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {dirname,join} from 'node:path';
+import {dirname,join,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {zstdCompressSync} from 'node:zlib';
 import {STATE_SCHEMAS} from './server.mjs';
@@ -377,12 +377,14 @@ test('reading the 考务\'s sessions, its folder or root\'s inbox voids the exam
  try{
   const ids=seed(state);
   addGrader(owner(state),{bot:'b5',note:'考务'});
-  const sessions=join(dir,'sessions'),session=id=>join(sessions,'--w--',id,'session.v4.jsonl');
+  // Session paths in a Bot's calls are the Linux server's, with forward slashes, whatever this machine writes.
+  const slashed=path=>path.split(sep).join('/');
+  const sessions=join(dir,'sessions'),session=id=>slashed(join(sessions,'--w--',id,'session.v4.jsonl'));
   writeSession(sessions,'s-g',[[T+1000,'read',{path:'/var/lib/muse-cloud/workspace/考务/转写-20261211/材料.md'},OK]]);
   writeSession(sessions,'s-o',[[T+1000,'read',{path:'/work/a.md'},OK]]);
   writeSession(sessions,'s-k',[
    [T+1000,'read',{path:session('s-k')},OK],
-   [T+2000,'bash',{command:`grep -r 豪门 ${join(sessions,'--w--','s-o')}/`},OK],
+   [T+2000,'bash',{command:`grep -r 豪门 ${slashed(join(sessions,'--w--','s-o'))}/`},OK],
    [T+3000,'read',{path:'/var/lib/muse-cloud/workspace/知识库/考务/题型卡.md'},OK],
    [T+4000,'bash',{command:'ls /var/lib/muse-cloud/home/sessions'},OK],
    [T+5000,'read',{path:'/var/lib/muse-cloud/home/bot/state.json'},OK],

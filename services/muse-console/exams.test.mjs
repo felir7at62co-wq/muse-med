@@ -312,15 +312,18 @@ test('root opens a 考题 once its exam is over with exam-open: it keeps when, t
   assert.match(body,/<option value="footage">只藏成片（给剧本）<\/option>/);
   const familyIds=new Map(examFamilies(state).map(family=>[family.entry.id,[...family.scripts].sort((a,b)=>a-b)]));
   state.close();
-  // The command runs here as the database's owner already; as root it would become that owner first.
+  // The command runs here as the database's owner already; as root it would become that owner first. It runs in the
+  // temporary folder, so on Windows that folder's drive is the root of a path that starts with /.
   const run=args=>{
-   try{return {code:0,out:execFileSync(process.execPath,[join(HERE,'exam-open.mjs'),'--db',path,...args],{encoding:'utf8',stdio:'pipe'})};}
+   try{return {code:0,out:execFileSync(process.execPath,[join(HERE,'exam-open.mjs'),'--db',path,...args],{encoding:'utf8',stdio:'pipe',cwd:dir})};}
    catch(error){return {code:error.status,out:String(error.stdout),err:String(error.stderr)};}
   };
   // The export database's spend table knows 「闪婚总裁」 by its 上线剧名 too, so the copy keeps holding it there.
   const records=join(dir,'export.sqlite'),copy=spendCopy();
   copy.exec(`VACUUM INTO '${records}'`);copy.close();
-  const opened=run(['--entry',String(learn.id),'--entry','999','--exam-file',examFile,'--records',records,'--actor','root:exam_ops']);
+  // exam-open takes the gateway's exam file as an absolute path from / (it runs as root on the Linux server).
+  const rooted=process.platform==='win32'?examFile.slice(examFile.indexOf(':')+1).replaceAll('\\','/'):examFile;
+  const opened=run(['--entry',String(learn.id),'--entry','999','--exam-file',rooted,'--records',records,'--actor','root:exam_ops']);
   assert.deepEqual([opened.code,opened.err],[1,'exam-open: not on the list: 999\n'],'a missing entry is an error, named on stderr');
   const result=JSON.parse(opened.out);
   assert.deepEqual(result.entries.map(row=>[row.id,row.category,row.state,row.openedBy,row.scripts]),[[learn.id,'learn','opened','root:exam_ops',2],[999,null,'missing',null,null]]);
@@ -335,7 +338,7 @@ test('root opens a 考题 once its exam is over with exam-open: it keeps when, t
   assert.equal(listed.wroteFile,false);
   const again=run(['--entry',String(exam.id),'--actor','root:exam_ops']),answer=JSON.parse(again.out);
   assert.deepEqual([again.code,answer.entries[0].state,answer.wroteFile],[0,'already',false],'an entry already open is a success with nothing to write');
-  for(const args of [[],['--list','--entry','1'],['--entry','x'],['--entry','1','--actor','有 空格'],['--entry','1','--exam-file','exams.json','--records',records],['--entry','1','--exam-file',examFile]]){
+  for(const args of [[],['--list','--entry','1'],['--entry','x'],['--entry','1','--actor','有 空格'],['--entry','1','--exam-file','exams.json','--records',records],['--entry','1','--exam-file',rooted]]){
    const refused=run(args);
    assert.deepEqual([refused.code,/usage/.test(refused.err)],[2,true],args.join(' '));
   }

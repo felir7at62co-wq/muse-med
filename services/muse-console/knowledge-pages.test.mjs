@@ -122,7 +122,8 @@ test('a source shows only readable, marked pages to the viewers they name, and r
   assert.equal(store.page({scope:member,org},'company','新页.md'),null,'read again only after the time to live');
   clock=1000;
   assert.equal(store.page({scope:member,org},'company','新页.md').title,'新页');
-  if(process.getuid?.()!==0){
+  // Windows keeps no POSIX permission bits, and root reads any file.
+  if(process.platform!=='win32'&&process.getuid?.()!==0){
    chmodSync(join(company,'新页.md'),0);clock=2000;
    assert.equal(store.page({scope:member,org},'company','新页.md'),null,'a file that cannot be read is skipped');
    assert.equal(store.page({scope:member,org},'company','规矩/平台.md').title,'平台规则','and the rest of the source still reads');
