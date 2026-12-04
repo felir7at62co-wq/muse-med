@@ -6,12 +6,13 @@
  * `quotaPerYuan` quota per 元. The reader polls every `intervalMs` and hands each new or changed consume entry to `onEntries`;
  * an entry that later changes (剧变 reconciling a call with its own supplier) is handed over again. A read that fails is
  * reported once per failure streak and retried at the next poll; entries that fell out of the newest 1000 meanwhile are not seen,
- * and the caller keeps its list price for them.
+ * and the caller keeps its list price for them. 剧变 limits these reads per address (about 20 in 20 minutes on 12-04) and answers
+ * 429 with `Retry-After` beyond that; the reader then makes no read until that time has passed (at most an hour).
  */
 import {UPSTREAM_REQUEST_ID} from './model-request-metadata.mjs';
 import {MICROS_PER_YUAN} from './credit-store.mjs';
 
-const CONSUME=2,MAX_BYTES=16*1024*1024,MAX_SEEN=20000;
+const CONSUME=2,MAX_BYTES=16*1024*1024,MAX_SEEN=20000,MAX_QUIET_MS=3600000;
 
 /**
  * Resolve the reader's settings from the gateway environment; none when `MUSE_CREDIT_SUPPLIER_LOG` is unset.
@@ -30,7 +31,7 @@ export function resolveSupplierChargeOptions(env){
   if(!Number.isSafeInteger(parsed)||parsed<min||parsed>max)throw Error(`${name} must be a whole number from ${min} to ${max}`);
   return parsed;
  };
- return {route:match[1],model:match[2],intervalMs:number('MUSE_CREDIT_SUPPLIER_LOG_MS',20000,5000,600000),
+ return {route:match[1],model:match[2],intervalMs:number('MUSE_CREDIT_SUPPLIER_LOG_MS',90000,5000,600000),
   fallbackMs:number('MUSE_CREDIT_SUPPLIER_FALLBACK_MS',600000,60000,86400000),quotaPerYuan:number('MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN',500000,1,1e12)};
 }
 
@@ -55,22 +56,40 @@ export function parseSupplierLog(body,{quotaPerYuan}){
 }
 
 /**
+ * How long a 429 answer's `Retry-After` (whole seconds or an HTTP date) asks to wait, at most MAX_QUIET_MS.
+ * @param {string|null} value Header value.
+ * @param {number} at Current time in epoch milliseconds.
+ * @returns {number|null} Milliseconds, or null when the header is absent or unreadable.
+ */
+function retryAfterMs(value,at){
+ if(value===null)return null;
+ const text=value.trim();
+ const ms=/^\d{1,9}$/.test(text)?Number(text)*1000:Date.parse(text)-at;
+ return Number.isFinite(ms)?Math.min(Math.max(ms,0),MAX_QUIET_MS):null;
+}
+
+/**
  * Poll 剧变's call log.
- * @param {{origin:string,apiKey:string,intervalMs:number,quotaPerYuan:number,onEntries:(entries:object[])=>void,onTick?:()=>void,fetch?:typeof fetch,timeoutMs?:number,setInterval?:typeof setInterval,clearInterval?:typeof clearInterval}} options
+ * @param {{origin:string,apiKey:string,intervalMs:number,quotaPerYuan:number,onEntries:(entries:object[])=>void,onTick?:()=>void,fetch?:typeof fetch,timeoutMs?:number,now?:()=>number,setInterval?:typeof setInterval,clearInterval?:typeof clearInterval}} options
  *   剧变's origin (no `/v1`), its key, poll interval, quota per 元, the receiver of new or changed entries, what runs after every
  *   timed read whether or not it succeeded, and test seams.
- * @returns {{poll:()=>Promise<number>,start:()=>void,stop:()=>void}} One read (resolves to the number of entries handed over),
- *   and the timer.
+ * @returns {{poll:()=>Promise<number>,start:()=>void,stop:()=>void}} One read (resolves to the number of entries handed over; 0
+ *   without a request while a `Retry-After` runs), and the timer.
  */
-export function createSupplierCharges({origin,apiKey,intervalMs,quotaPerYuan,onEntries,onTick=()=>{},fetch:request=globalThis.fetch,timeoutMs=15000,setInterval:every=setInterval,clearInterval:cancel=clearInterval}){
+export function createSupplierCharges({origin,apiKey,intervalMs,quotaPerYuan,onEntries,onTick=()=>{},fetch:request=globalThis.fetch,timeoutMs=15000,now=Date.now,setInterval:every=setInterval,clearInterval:cancel=clearInterval}){
  const url=new URL('/api/log/token',origin);
  if(url.protocol!=='https:')throw Error('the 剧变 call log must be read over https');
- const seen=new Map();let failing=false,timer,running=false;
+ const seen=new Map();let failing=false,timer,running=false,quietUntil=0;
  async function poll(){
+  if(now()<quietUntil)return 0;
   let entries;
   try{
    const response=await request(url,{headers:{authorization:'Bearer '+apiKey,accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(timeoutMs)});
-   if(!response.ok)throw Object.assign(Error('status'),{status:response.status});
+   if(!response.ok){
+    const wait=response.status===429?retryAfterMs(response.headers.get('retry-after'),now()):null;
+    if(wait!==null)quietUntil=now()+wait;
+    throw Object.assign(Error('status'),{status:wait===null?response.status:`${response.status}, next read in ${Math.ceil(wait/1000)} s`});
+   }
    const text=await response.text();if(text.length>MAX_BYTES)throw Error('answer too large');
    entries=parseSupplierLog(JSON.parse(text),{quotaPerYuan});
   }catch(error){

@@ -9,7 +9,7 @@ test('the call log is off unless MUSE_CREDIT_SUPPLIER_LOG names a route and mode
  assert.equal(resolveSupplierChargeOptions({}),null);
  assert.equal(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:''}),null);
  assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/deepseek-v4.1-flash'}),
-  {route:'jubian',model:'deepseek-v4.1-flash',intervalMs:20000,fallbackMs:600000,quotaPerYuan:500000});
+  {route:'jubian',model:'deepseek-v4.1-flash',intervalMs:90000,fallbackMs:600000,quotaPerYuan:500000});
  assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/ZHIPU/GLM-5.3-Flash',MUSE_CREDIT_SUPPLIER_LOG_MS:'5000',
   MUSE_CREDIT_SUPPLIER_FALLBACK_MS:'60000',MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN:'1000'}),{route:'jubian',model:'ZHIPU/GLM-5.3-Flash',intervalMs:5000,fallbackMs:60000,quotaPerYuan:1000});
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'deepseek-v4.1-flash'}),/must be <route>\/<model>/);
@@ -57,6 +57,26 @@ test('a read hands over new and changed entries once, with the key, and a failin
  assert.deepEqual(errors.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log unreadable (401); charges keep the list price until it reads again']);
  replies.push(ok([]));
  assert.equal(await reader.poll(),0);
+ assert.deepEqual(logs.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log readable again']);
+});
+
+test('a 429 answer stops reads until its Retry-After has passed, given in seconds or as a date, for at most an hour',async t=>{
+ const errors=t.mock.method(console,'error',()=>{}),logs=t.mock.method(console,'log',()=>{});
+ let clock=1_000_000;const replies=[],requests=[];
+ const limited=value=>({ok:false,status:429,headers:new Headers(value===undefined?{}:{'retry-after':value}),text:async()=>''});
+ const reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k',intervalMs:90000,quotaPerYuan:500000,onEntries:()=>{},
+  fetch:async url=>{requests.push(String(url));return replies.shift();},now:()=>clock});
+ const readsAfter=async ms=>{clock+=ms;await reader.poll();return requests.length;};
+ replies.push(limited('322'));
+ assert.equal(await readsAfter(0),1);assert.equal(await readsAfter(321_999),1);
+ replies.push(limited(new Date(clock+1+60_000).toUTCString()));
+ assert.equal(await readsAfter(1),2);assert.equal(await readsAfter(59_999),2);
+ replies.push(limited('99999999'),limited('soon'),limited(undefined));
+ assert.equal(await readsAfter(1),3);assert.equal(await readsAfter(3_599_999),3);
+ assert.equal(await readsAfter(1),4);assert.equal(await readsAfter(0),5);
+ replies.push({ok:true,status:200,text:async()=>JSON.stringify(answer([]))});
+ assert.equal(await readsAfter(0),6);
+ assert.deepEqual(errors.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log unreadable (429, next read in 322 s); charges keep the list price until it reads again']);
  assert.deepEqual(logs.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log readable again']);
 });
 
