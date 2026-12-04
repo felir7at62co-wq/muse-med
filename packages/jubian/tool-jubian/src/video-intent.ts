@@ -32,10 +32,10 @@ const contextDirectory = (root: string) => join(root, 'video-episode-contexts')
 const contextPath = (root: string, sessionId: string, messageId: string) =>
   join(contextDirectory(root), createHash('sha256').update(JSON.stringify([sessionId, messageId])).digest('hex') + '.json')
 
-/** Capture a split instruction's original project when its first human message reaches the Host.
+/** Capture the original project when a human specifies production or one half of a bounded plan.
  * @param root - Host-owned ledger root.
  * @param sessionId - Session receiving the operator's instruction.
- * @param state - Newly folded operator message. Only unresolved starts or counts produce a binding.
+ * @param state - Newly folded operator message with an active grant, episode start or count.
  */
 export function captureEpisodeContext(root: string, sessionId: string, state: State): void {
   if (!state.cwd || !state.grantId || (!state.grant && state.startEpisode === null && state.episodeCount === null)) return
@@ -213,7 +213,7 @@ function receiptPath(root: string, session: string, round: string, target: Video
  * @returns Native prepare callback for the current invocation, if there is a live operator.
  */
 export function preparedVideoRecorder(ctx: Context, projection: IntentReader | undefined, agent: Agent | undefined,
-  root: string, warnings: Set<string>) {
+  root: string, warnings: Set<string>): ((target: VideoPaymentTarget) => void) | undefined {
   if (!projection || !agent) return
   const scopes = operatorScopes(ctx, agent).map(actor => ({ actor, initial: projection.stateOf(actor.session) }))
   return (target: VideoPaymentTarget) => {
