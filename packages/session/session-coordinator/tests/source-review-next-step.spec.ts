@@ -1,4 +1,4 @@
-/** Native inventory provenance and filesystem preconditions for optional unattended source review. */
+/** Readiness tool results and source-path checks for unattended review. */
 import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
