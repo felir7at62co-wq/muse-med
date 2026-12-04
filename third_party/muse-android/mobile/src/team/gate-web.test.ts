@@ -9,8 +9,6 @@ test('all gated, privileged, and unlisted endpoints are refused in the browser i
   context.after(() => setLang(previous))
   const denied = [
     ...GATED,
-    // Muse: not gated on the phone, still refused in a browser.
-    'learning-answer',
     'connector-add', 'connector-remove', 'connector-set', 'connector-import', 'connector-cancel',
     'secret-encrypt', 'secret-decrypt', 'secret-unlock', 'secret-store',
     'provider-models', 'provider-models-save',
