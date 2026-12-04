@@ -17,7 +17,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {chmod,readFile,writeFile} from 'node:fs/promises';
 import {realpathSync} from 'node:fs';
-import {dirname,resolve} from 'node:path';
+import {dirname,isAbsolute,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {openConnectorStore} from './connector-store.mjs';
 import {resolveConnectorOptions} from './connectors-http.mjs';
@@ -202,7 +202,7 @@ async function names(env){
 }
 
 async function backup(file,target){
- if(typeof target!=='string'||!target.startsWith('/'))throw Error('--backup must be an absolute path');
+ if(typeof target!=='string'||!isAbsolute(target))throw Error('--backup must be an absolute path');
  const db=new DatabaseSync(file,{readOnly:true});
  try{db.prepare('VACUUM INTO ?').run(target);}finally{db.close();}
  await chmod(target,0o600);
@@ -223,7 +223,7 @@ export async function main(argv,env=process.env,print=line=>console.log(line)){
  if(options._==='list'){
   const origin=new URL(options.origin??'');if(origin.protocol!=='https:')throw Error('--origin must be 剧变\'s https origin');
   const from=time(options.from,'from'),to=time(options.to,'to');if(to<=from)throw Error('--to must be after --from');
-  if(typeof options.out!=='string'||!options.out.startsWith('/'))throw Error('--out must be an absolute path');
+  if(typeof options.out!=='string'||!isAbsolute(options.out))throw Error('--out must be an absolute path');
   const pagesPerMinute=Number(options['pages-per-minute']??'30');if(!Number.isSafeInteger(pagesPerMinute)||pagesPerMinute<1||pagesPerMinute>600)throw Error('--pages-per-minute must be 1-600');
   const quotaPerYuan=Number(env.MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN||500000);if(!Number.isSafeInteger(quotaPerYuan)||quotaPerYuan<1)throw Error('MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN must be a positive whole number');
   const owner=resolveOwnerId(env.MUSE_OWNER_ACCOUNT_ID,line=>print(line));
