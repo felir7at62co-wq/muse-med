@@ -38,6 +38,7 @@ const Plan: z<{
 
 const Generation = z.object({
   method: z.string().required(), episode: z.string().required(), plan: z.string().required(), timeline: z.string().required(),
+  output: z.string(),
   body_duration_seconds: z.number().required(),
   media: z.object({ sha256: z.string().required() }).required(),
   segments: z.array(z.object({
@@ -77,6 +78,7 @@ export function checkMusicDecision(input: {
   readonly planText: string
   readonly mode: MusicDecision
   readonly gain: number
+  readonly bedPath?: string
   readonly bedSha?: string
   readonly generationText?: string
 }): { decision: MusicDecision; reason: string } {
@@ -103,6 +105,7 @@ export function checkMusicDecision(input: {
   }
   if (receipt.method !== 'compose' || receipt.episode.padStart(2, '0') !== input.episode
     || resolve(input.project, receipt.plan) !== input.planPath || resolve(input.project, receipt.timeline) !== input.timelinePath
+    || (input.bedPath !== undefined && (!receipt.output || resolve(input.project, receipt.output) !== input.bedPath))
     || !Number.isFinite(receipt.body_duration_seconds) || Math.abs(receipt.body_duration_seconds - input.bodyEnd) > 0.001
     || receipt.media.sha256 !== input.bedSha) {
     throw new Error('配乐合成收据与实际采用的 BGM 字节、本集计划或时间线不符；请采用同源合成结果后重新渲染。')
