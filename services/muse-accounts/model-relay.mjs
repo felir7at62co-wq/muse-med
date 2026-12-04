@@ -18,7 +18,7 @@ import {Readable} from 'node:stream';
 import {readModelRefusal,modelFailure,payloadTooLarge} from './model-errors.mjs';
 import {createModelKeyPool,resolveModelKeyPoolPolicy,ModelKeyPoolError} from './model-key-pool.mjs';
 import {closeModelUpstream,heldUntilAnswer,modelSseBytes,toolCallFinishBytes} from './model-sse.mjs';
-import {createModelRequestMetadata,observeModelResponseBytes,validatedModelClientId} from './model-request-metadata.mjs';
+import {UPSTREAM_REQUEST_ID,createModelRequestMetadata,observeModelResponseBytes,validatedModelClientId} from './model-request-metadata.mjs';
 
 export function publicIPv4(address){
  if(isIP(address)!==4)return false;
@@ -185,8 +185,8 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata,usag
   ].join(', ')};
   if(response.statusCode<200||response.statusCode>=300){
    metadata?.failed('upstream_http');metadata?.client(response.statusCode>=400&&response.statusCode<500?response.statusCode:502);
-   console.error('[muse-model-relay] upstream status',response.statusCode);
    const {failure,detail}=await readModelRefusal(response,{requestBytes:Buffer.byteLength(serialized)});metadata?.upstreamError(detail);
+   console.error(upstreamRefusalLine({status:response.statusCode,model:body.model,requestId:response.headers['x-oneapi-request-id'],failure,detail}));
    // The owner's model chain passes this refusal to its next model; nothing has been written to the client.
    if(moveOn?.(failure,response.statusCode))return {movedOn:true,code:failure.error?.code,status:response.statusCode,detail};
    const retryAfter=response.headers['retry-after'];
@@ -222,6 +222,21 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata,usag
   if(upstream)await closeModelUpstream(upstream);
  }
 }
+/** The journal line for a refused model request: the status, the model sent, the gateway's classification (`code` and `reason`),
+ * the provider's own error code, and the supplier's request id (剧变's `X-Oneapi-Request-Id`, the key of its call log). Only
+ * values matching fixed patterns are written; the provider's free text stays in the scrubbed metadata record.
+ * @param {{status:number,model:unknown,requestId:unknown,failure:{error?:{code?:string,reason?:string}},detail?:{code?:unknown}|null}} input
+ *   Upstream status, forwarded model id, the request id header, readModelRefusal's failure and detail.
+ * @returns {string} One `[muse-model-relay]` line.
+ */
+export function upstreamRefusalLine({status,model,requestId,failure,detail}){
+ const id=(value,pattern)=>typeof value==='string'&&pattern.test(value)?value:null;
+ const forwarded=id(model,/^[A-Za-z0-9._:/@-]{1,120}$/),code=id(failure?.error?.code,/^[a-z_]{1,40}$/),reason=id(failure?.error?.reason,/^[a-z_]{1,40}$/);
+ const own=id(detail?.code,/^[A-Za-z0-9_.-]{1,64}$/),request=id(requestId,UPSTREAM_REQUEST_ID);
+ const parts=[code&&(reason?code+'/'+reason:code),own&&'upstream code '+own,request&&'request id '+request].filter(Boolean);
+ return `[muse-model-relay] upstream status ${status} for ${forwarded??'an unnamed model'}${parts.length?' ('+parts.join('; ')+')':''}`;
+}
+
 /** Resolve the model's declared default effort while retaining an explicit request choice.
  * @param {object} config Resolved private model settings.
  * @param {object} body Parsed Chat Completions request, updated in place.

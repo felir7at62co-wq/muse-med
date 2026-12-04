@@ -166,12 +166,13 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    if(attempt)attempt.upstream_status=record.upstream_status;
   },
   client(code){record.client_status=status(code);},
-  /** Record a passed-over model with its forwarded model and usage for settlement. The next attempt supplies its own fields. */
+  /** Record a passed-over model with its forwarded model, request id, scrubbed refusal (`upstream_error`, why the chain moved on)
+   * and usage for settlement. The next attempt supplies its own fields. */
   modelFallback({model,upstreamStatus,code}){
    record.model_fallbacks??=[];
    if(record.model_fallbacks.length<16)record.model_fallbacks.push({model:safe(model,MODEL),upstream_status:status(upstreamStatus),code:typeof code==='string'&&/^[a-z_]{1,40}$/.test(code)?code:null,
     ...record.usage&&record.forwarded_model?{forwarded_model:record.forwarded_model}:{},
-    ...record.upstream_request_id?{upstream_request_id:record.upstream_request_id}:{},...record.usage?{usage:record.usage}:{}});
+    ...record.upstream_request_id?{upstream_request_id:record.upstream_request_id}:{},...record.upstream_error?{upstream_error:record.upstream_error}:{},...record.usage?{usage:record.usage}:{}});
    record.upstream_status=null;delete record.upstream_request_id;delete record.upstream_error;delete record.upstream_answer_error;record.error_kind=null;record.error_code=null;record.client_status=null;
    record.forwarded_model=null;record.usage=null;answerOutput=false;
   },
