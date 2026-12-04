@@ -366,7 +366,10 @@ function errorCode(error: unknown): string | undefined {
  * @param ctx - Scope that owns the Session projection and workspace registry.
  * @returns Read-only verification and discovery operations for native processing media.
  */
-export async function createJubianEraseUpscaleSourceProofs(ctx: Context) {
+export async function createJubianEraseUpscaleSourceProofs(ctx: Context): Promise<{
+  verify: JubianEraseUpscaleSourceVerifier
+  lookup: (session: Session | undefined, input: JubianEraseUpscaleLookupInput, signal: AbortSignal) => Promise<LookupResult>
+}> {
   const projection = await ctx.sessionProjections.register({ key: 'jubianEraseUpscaleSource', stateVersion: 2, stateSchema,
     init: (_header, inheritedEventCount) => ({ inheritedEventCount, pending: {}, facts: [] }), apply: capture })
   const read = <T>(session: Session, evidenceId: SessionId, inspect: (facts: readonly Fact[]) => T, signal: AbortSignal) => {
