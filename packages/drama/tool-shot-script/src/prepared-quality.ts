@@ -6,6 +6,8 @@ import { NATURAL_HOLD_SECONDS } from './episode.ts'
 import { reviewSceneTimes } from './quality.ts'
 import { reviewPreparedPlan, type PreparedPlanPolicy } from './prepared-plan.ts'
 
+const legacyShotHeading = /^[ \t]*镜头[0-9０-９〇零一二两三四五六七八九十百]+[ \t]*[：:]/u
+
 /**
  * Report speech, scene time, timing and declared physical-performance findings before paid generation.
  * @param ctx - Owning plugin context; disposal removes the post-execution listener.
@@ -30,8 +32,18 @@ export function installPreparedQualityReview(ctx: Context, definition: ToolDefin
     let config: unknown
     try { config = JSON.parse(value.payload.modelConfig) }
     catch (_error) { return decision } // Native preparation owns malformed provider configuration errors.
-    if (config === null || typeof config !== 'object' || !('prompt' in config) || typeof config.prompt !== 'string'
-      || !config.prompt.includes('【镜头')) return decision
+    if (config === null || typeof config !== 'object' || !('prompt' in config) || typeof config.prompt !== 'string') return decision
+    if (!config.prompt.includes('【镜头')) {
+      const legacyLine = config.prompt.split(/\r?\n/u).findIndex(row => legacyShotHeading.test(row))
+      if (legacyLine === -1) return decision
+      return { ...decision,
+        value: { ...value, first_pass_review: { status: 'needs_review', scope: 'actual_prepared_prompt',
+          media_acceptance: false, evidence_kind: 'legacy_headings_only', declared_shots: [],
+          unchecked: ['source_mapping_and_exact_speech', 'action_and_prop_continuity', 'generated_visuals_and_audio'],
+          findings: [{ code: 'legacy_shot_layout_unchecked', shot: 0, line: legacyLine + 1,
+            message: '原卡使用旧式镜头标题，免费预览可用，尚未完成结构化动作、道具和对白核对。' }],
+          next: '对照本集原文和实际冻结提示词，先检查展示、递交、放下的关键道具。逐镜写清起始在谁手里、哪个既有物件被移到哪里、到达后同框总数；避免先写最终总数再追加一次道具。付款或揭示镜头核对具体物件与剧情用途，实看入门前后的空间和手部状态。复验成片时至少看关键动作前、发生时和之后；其他已授权镜头可继续。提醒不改写用户制作卡。' } } }
+    }
     const parsed = parseShotScript(config.prompt, { actionShotSeconds, speechCharsPerSecond, sourceScope: 'prepared_package' })
     const relevant = new Set(['action_stages_invalid', 'action_stages_missing', 'continuity_declaration_invalid',
       'continuity_change_unexplained', 'timing_plan_invalid', 'timing_plan_exceeds_duration', 'no_shots',
