@@ -88,7 +88,8 @@ export function registerSourceReviewReadiness(ctx: Context): void {
         const pack = index + 1
         const selections = (selected.get(pack) ?? []).filter(shot => task.shots.includes(shot.shot)).map(shot => ({ ...shot,
           video: resolve(paths.project, shot.video), audio: resolve(paths.project, shot.audio ?? shot.video) }))
-        const selectionComplete = selections.length === task.shots.length && new Set(selections.map(shot => shot.shot)).size === task.shots.length
+        const selectionComplete = selections.length === task.shots.length
+          && new Set(selections.map(shot => shot.shot)).size === task.shots.length
         const reviewPath = resolve(paths.project, 'reviews', `ep${paths.episode}-p${String(pack).padStart(2, '0')}.json`)
         const review = record.safeParse(parseJson(await scopedBytes(paths.project, reviewPath, metadataLimit))).data
         const missing: string[] = []

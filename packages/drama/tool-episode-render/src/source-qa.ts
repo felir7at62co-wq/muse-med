@@ -481,7 +481,8 @@ export async function verifySourceQa(input: {
   const chain = input.jubianEraseUpscale
   if (chain !== undefined && (patch !== undefined || repair !== undefined || input.review.subtitle_cleanup !== 'clean'
     || fileKey(chain.projectDir) !== fileKey(input.staged?.project ?? await realpath(input.project))
-    || fileKey(chain.original.path) !== fileKey(resolve(input.project, input.originalPath)) || chain.original.sha256 !== input.originalSha256
+    || fileKey(chain.original.path) !== fileKey(resolve(input.project, input.originalPath))
+    || chain.original.sha256 !== input.originalSha256
     || fileKey(chain.upscaled.path) !== fileKey(resolve(input.project, input.videoPath)) || chain.upscaled.sha256 !== input.videoSha256)) {
     fail('去字幕后转高清的原片和高清片必须与当前选源及原声完全一致。')
   }

@@ -235,7 +235,8 @@ async function verifyLocalClipFiles(paths: EpisodePaths, review: Record<string, 
 }
 
 async function verifyContentEvidence(project: string, review: Record<string, unknown>, row: ShotSource,
-  videoSha256: string, audioSha256: string | undefined, label: string, scriptId: unknown, task: unknown, capture: (path: string, sha256: string) => void,
+  videoSha256: string, audioSha256: string | undefined, label: string, scriptId: unknown, task: unknown,
+  capture: (path: string, sha256: string) => void,
   staged: SourceQaStagedAccess | undefined, verifyDialoguePatch?: () => Promise<LocalDialoguePatchSourceBinding>,
   verifyLocalClip?: () => Promise<LocalClipRepairBinding>,
 ): Promise<SourceProcessingEvidence | undefined> {

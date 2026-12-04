@@ -71,9 +71,10 @@ async function fixture({ host = true, native = true } = {}) {
           result_id: media.resultId, status, video_url: input === undefined ? media.url : null }],
       }] } })
     }
-    const submit = (method: 'upscale' | 'erase_subtitle', input: typeof original, output: typeof original) =>
+    const submit = (method: 'upscale' | 'erase_subtitle', input: typeof original, output: typeof original) => {
       record(method === 'upscale' ? 'jubian_video' : 'jubian_storyboard', { method, script_id: script, task_id: input.task },
         { outcome: 'accepted', replayed: false, accepted_task_id: String(output.task), data: { taskId: output.task } })
+    }
     query(original, 'generate')
     submit('erase_subtitle', original, erased)
     query(erased, 'erase_subtitle', original.url)
@@ -81,8 +82,10 @@ async function fixture({ host = true, native = true } = {}) {
     submit('upscale', erased, hd)
     query(hd, 'upscale', erased.url)
     query(hd, 'upscale')
-    for (const media of [original, erased, hd]) record('jubian_media', { method: 'download', media_kind: 'video',
-      media_url: media.url, output_path: media.file, resume: true }, { ...media.result, download_receipt_path: media.receipt, reused: false })
+    for (const media of [original, erased, hd]) {
+      record('jubian_media', { method: 'download', media_kind: 'video', media_url: media.url, output_path: media.file, resume: true },
+        { ...media.result, download_receipt_path: media.receipt, reused: false })
+    }
   }
   const taskPackage = join(project, 'episode_packages', '10', 'package.json')
   const frame = join(project, 'review-frame.png')

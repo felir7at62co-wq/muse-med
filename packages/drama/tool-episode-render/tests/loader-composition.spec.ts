@@ -254,27 +254,30 @@ it('inventories all six packages through the Loader while the first waits for hu
     expect(media).not.toHaveBeenCalled()
 
     await writeFile(selection, JSON.stringify({ shots: rows.map(row => row.shot === 2 ? { ...row, video: null } : row) }))
-    expect(await invoke(tool, args, execution)).toMatchObject({ packages: expect.arrayContaining([
+    const missingSelection: unknown = expect.arrayContaining(['selected_source'])
+    expect(await invoke(tool, args, execution)).toHaveProperty('packages', expect.arrayContaining([
       expect.objectContaining({ package: 1, listening_pending: ['voice_and_speaker', 'av_sync'] }),
-      expect.objectContaining({ package: 2, selected_sources: [], automatable_evidence_missing: expect.arrayContaining(['selected_source']) }),
+      expect.objectContaining({ package: 2, selected_sources: [], automatable_evidence_missing: missingSelection }),
       expect.objectContaining({ package: 6, selected_sources: [expect.objectContaining({ shot: 6 })] }),
-    ]) })
+    ]))
 
     await writeFile(reviewPath, JSON.stringify({ ...review, content_review: {
       ...content, voice_and_speaker: 'pending', identity: 'awaiting_human_listening',
     } }))
-    expect(await invoke(tool, args, execution)).toMatchObject({ packages: expect.arrayContaining([
+    expect(await invoke(tool, args, execution)).toHaveProperty('packages', expect.arrayContaining([
       expect.objectContaining({ package: 1, listening_pending: ['av_sync'], assessments_pending: ['identity', 'voice_and_speaker'] }),
-    ]) })
+    ]))
     await writeFile(selection, JSON.stringify({ shots: rows.map(row => row.shot === 1 ? { ...row, sha256: 'b'.repeat(64) } : row) }))
-    expect(await invoke(tool, args, execution)).toMatchObject({ packages: expect.arrayContaining([
-      expect.objectContaining({ package: 1, listening_pending: [], automatable_evidence_missing: ['current_source_binding', 'source_qa.selected'] }),
-    ]) })
+    expect(await invoke(tool, args, execution)).toHaveProperty('packages', expect.arrayContaining([
+      expect.objectContaining({ package: 1, listening_pending: [],
+        automatable_evidence_missing: ['current_source_binding', 'source_qa.selected'] }),
+    ]))
     await rm(selection)
-    expect(await invoke(tool, args, execution)).toMatchObject({ packages: expect.arrayContaining([
+    expect(await invoke(tool, args, execution)).toHaveProperty('packages', expect.arrayContaining([
       expect.objectContaining({ package: 1, listening_pending: [], automatable_evidence_missing: ['selected_source'] }),
-      expect.objectContaining({ package: 6, listening_pending: [], automatable_evidence_missing: ['selected_source', 'review_record', 'review_frames', 'source_qa.selected'] }),
-    ]) })
+      expect.objectContaining({ package: 6, listening_pending: [],
+        automatable_evidence_missing: ['selected_source', 'review_record', 'review_frames', 'source_qa.selected'] }),
+    ]))
     const sibling = join(workspace, 'neighbor-project')
     await writePlaceholder(join(sibling, 'sources.json'), JSON.stringify({ shots: rows }))
     await writePlaceholder(join(outside, 'episode_packages', '10', 'package.json'), await readFile(plan, 'utf8'))
