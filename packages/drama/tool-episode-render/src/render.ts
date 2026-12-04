@@ -17,13 +17,14 @@
  * @module @deepseek-ai/dsh-tool-episode-render/render
  */
 
-import { appendFile, link, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { appendFile, link, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
-import { dirname, resolve } from 'node:path'
+import { dirname, relative, resolve } from 'node:path'
 import { audioMixReport, loadAudioMixProfile, requireNewAudioOutput, requireProjectAudioFile } from './audio.ts'
 import { readBgmPlan } from './bgm.ts'
-import { fileSha256, readCacheIdentity } from './cache.ts'
+import { fileSha256, readCacheIdentity, removeShotCheckpoint, restoreShotCheckpoint, saveShotCheckpoint } from './cache.ts'
 import { buildSourceRecord, sourceRecordPathFor, writeSourceRecord, type DeliveryRenderInputs } from './source-record.ts'
 import {
   audioMixFilter,
@@ -106,7 +107,7 @@ export interface RenderInput {
   readonly output: string
   /** Whether the per-shot cache is ignored and every clip re-encoded. */
   readonly force: boolean
-  /** Whether to verify and reuse a matching candidate or publish a new one exclusively. */
+  /** Whether to reuse verified output or matching shot checkpoints and publish a new candidate exclusively. */
   readonly resume?: boolean
   /** Host access to actual OCR execution and durable visual observation evidence. */
   readonly sourceQaVerifier?: SourceQaVerifier
@@ -492,6 +493,8 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const cacheDir = resumeRequest === undefined ? paths.cacheDir : await mkdtemp(resolve(paths.cacheDir, 'resume-'))
   const renderLog = resumeRequest === undefined ? paths.renderLog : resolve(cacheDir, 'render.log')
   await mkdir(dirname(output), { recursive: true })
+  // A caller may explicitly put a delivery in the cache directory.
+  const useCheckpoints = resumeRequest !== undefined && relative(await realpath(paths.cacheDir), await realpath(dirname(output))) !== ''
 
   const log: string[] = [
     `episode=${input.episode}`,
@@ -515,6 +518,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const encodedShots: number[] = []
   const reusedShots: number[] = []
   const segments: string[] = []
+  const checkpoints: { path: string; identity: string; digest: string }[] = []
   const consumedHashes: string[] = endingAssets === undefined ? [] : [await fileSha256(endingAssets.effect)]
   // Unverified renders still cut on absolute frames, so per-shot rounding cannot move later pictures off their sound.
   const cuts = expectedPictureClock?.clips ?? clips.map(clip => deliveryFrameCut(clip, fps))
@@ -523,31 +527,57 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     const target = resolve(cacheDir, shotFileName(clip.shot))
     const cut = cuts[index] as DeliveryFrameCut
     const frames = cut.end_frame - cut.start_frame
-    const args = [
+    const encodeArgs = [
       '-y', '-v', 'error', '-i', source, '-frames:v', String(frames),
-      '-vf', scaleFilter, '-an', '-r', String(policy.delivery.fps), '-c:v', choice.encoder, ...choice.args, target,
+      '-vf', scaleFilter, '-an', '-r', String(policy.delivery.fps), '-c:v', choice.encoder, ...choice.args,
     ]
     const sourceHash = await fileSha256(source)
     if (beforeEncode?.hashes.has(source) && beforeEncode.hashes.get(source) !== sourceHash) {
       throw new Error(`源片 OCR 完成后镜头已变化：${source}。请重新 prepare。`)
     }
+    if (resumeRequest !== undefined && resumeRequest.files.find(file => file.path === source)?.sha256 !== sourceHash) {
+      throw new Error(`续跑渲染期间输入已变化：${source}。请重新运行。`)
+    }
     consumedHashes.push(sourceHash)
     await assertVideoHashesAllowed(input.project, [sourceHash])
-    const identity = JSON.stringify([sourceHash, toolkit.ffmpeg, args])
+    const args = [...encodeArgs, target]
+    const checkpointPath = resolve(paths.cacheDir, `resume-${shotFileName(clip.shot)}`)
+    const checkpoint = useCheckpoints && !await pathExists(sourceRecordPathFor(checkpointPath))
+      && !await pathExists(sourceRecordPathFor(`${checkpointPath}.identity`)) ? checkpointPath : undefined
+    const identity = checkpoint === undefined ? JSON.stringify([sourceHash, toolkit.ffmpeg, args])
+      : createHash('sha256').update(JSON.stringify(['shot-checkpoint-v1', sourceHash, toolkit.ffmpeg, clip, encodeArgs])).digest('hex')
     const sidecar = `${target}.identity`
-    if (!input.force && await pathExists(target) && await readCacheIdentity(sidecar) === identity) {
+    const checkpointError = (error: unknown): undefined => {
+      subtitleWarnings.push(`镜头 ${clip.shot} 的续跑编码缓存不可用。`)
+      log.push(`shot_checkpoint_error=${String(error)}`)
+      return undefined
+    }
+    const restored = checkpoint === undefined || input.force ? undefined
+      : await restoreShotCheckpoint(checkpoint, identity, target).catch(checkpointError)
+    const reused = checkpoint === undefined
+      ? !input.force && await pathExists(target) && await readCacheIdentity(sidecar) === identity
+      : restored !== undefined
+    if (reused) {
       reusedShots.push(clip.shot)
     } else {
-      await rm(sidecar, { force: true })
+      if (checkpoint === undefined) await rm(sidecar, { force: true })
       await runFfmpeg(toolkit, args)
       await requireFile(target, '编码缓存', '请重跑 render。')
       if (await fileSha256(source) !== sourceHash) throw new Error(`编码期间源视频发生变化：${source}。请重跑 render。`)
-      await writeFile(sidecar, identity, 'utf8')
+      if (checkpoint === undefined) await writeFile(sidecar, identity, 'utf8')
       encodedShots.push(clip.shot)
     }
     if (expectedPictureClock !== undefined) await requirePictureFrameGrid(toolkit, target, fps, frames)
     await assertVideosAllowed(input.project, [target])
-    consumedHashes.push(await fileSha256(target))
+    const targetHash = await fileSha256(target)
+    if (restored !== undefined && restored !== targetHash) {
+      throw new Error(`核验期间续跑镜头缓存已变化：${target}。请重新运行。`)
+    }
+    if (checkpoint !== undefined) {
+      if (!reused) await saveShotCheckpoint(checkpoint, identity, target, targetHash).catch(checkpointError)
+      checkpoints.push({ path: checkpoint, identity, digest: targetHash })
+    }
+    consumedHashes.push(targetHash)
     segments.push(target)
   }
   log.push(`encoded_shots=${encodedShots.join(',') || '(none)'} reused_shots=${reusedShots.join(',') || '(none)'}`)
@@ -727,6 +757,12 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     const intermediates = [concatFile, base, subtitled, ass, ...segments,
       ...clips.map(clip => resolve(cacheDir, `${shotFileName(clip.shot)}.identity`))]
     const removed = await Promise.allSettled(intermediates.map(path => rm(path, { force: true })))
+    if (checks.every(check => check.ok || check.severity !== 'failure')) {
+      for (const checkpoint of checkpoints) {
+        try { await removeShotCheckpoint(checkpoint.path, checkpoint.identity, checkpoint.digest) }
+        catch { subtitleWarnings.push(`续跑候选已保存。中间文件保留在 ${checkpoint.path}。`) }
+      }
+    }
     if (removed.some(result => result.status === 'rejected')) subtitleWarnings.push(`续跑候选已保存。部分中间文件保留在 ${cacheDir}。`)
   }
 
