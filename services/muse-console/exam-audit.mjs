@@ -439,12 +439,12 @@ function shellTitles(db){
  *  (default every entry), file names the state database goes by, how many characters in a row make a grading Bot's outgoing text
  *  a leak, the transcription scorer's log, and its daily cap per original.
  * @returns {{from:number,to:number,entries:{id:number,title:string|null,category:string,hide:string,addedAt:number,openedAt:number|null}[],bots:Array<{bot:string,
- *  verdict:'certain'|'suspect'|'clean',sessions:number,calls:number,void:Array<number|null>,hits:Array<{time:number,session:string,
+ *  verdict:'certain'|'suspect'|'clean',sessions:number,calls:number,void:number[],hits:Array<{time:number,session:string,
  *  tool:string,entry:number|null,level:'certain'|'suspect',reason:string,excerpt:string}>}>,graders?:string[],leakChars?:number,
  *  scores?:ReturnType<typeof scoreCounts>,scoresPerDay?:number}} Per
  *  Bot, worst first, with the entries whose exam is void; sessions with no call in the window are left out. A call counts for an
  *  entry only during its exam (`duringExam`). A read of the state database or of what only the 考务 and root see (`readsPrivate`)
- *  is one hit for every entry (`entry` null). A session that DS Bot's state does not name, nor any session it descends
+ *  is one hit for every entry (`entry` null) and voids every entry checked. A session that DS Bot's state does not name, nor any session it descends
  *  from, is listed as `会话 <id>`. While grading Bots are listed, the report also names them and `leakChars`, and each grading
  *  Bot comes last with `grader: true`, verdict `leak` or `clean`, and `leak` hits whose `excerpt` is where the text went. With
  *  the scorer's log, `scores` counts what it scored and refused in the window (`scoreCounts`), beside `scoresPerDay`.
@@ -458,6 +458,7 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
  const botOf=id=>{let at=id;for(let hop=0;hop<20&&at;hop++){if(owner.has(at))return owner.get(at);at=parent.get(at)??null;}return {id:null,name:'会话 '+String(id).slice(0,8)};};
  const whose=caller=>session=>{const who=botOf(session);return who.id!==null&&graders.has(who.id)?'grader':who.name===caller?'self':'other';};
  const where={sessions,bot:bots?dirname(bots):null},byEntry=new Map(vocabularies.map(vocabulary=>[vocabulary.entry.id,vocabulary]));
+ const everyEntry=[...byEntry.keys()];
  const byBot=new Map();
  for(const {header,events} of logs){
   const who=botOf(header.id),grader=who.id!==null&&graders.has(who.id);
@@ -506,7 +507,7 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
    const path=WRITES.has(call.name)&&call.name!=='muse_script_hand_in'?writtenPath(call.args):null;
    if(path)written.push(path);
   }
-  const voided=[...new Set(hits.filter(hit=>hit.level==='certain').map(hit=>hit.entry))];
+  const voided=[...new Set(hits.filter(hit=>hit.level==='certain').flatMap(hit=>hit.entry===null?everyEntry:[hit.entry]))];
   return {bot,verdict:voided.length?'certain':hits.length?'suspect':'clean',sessions:count,calls:calls.length,void:voided,hits};
  });
  const rank=item=>(item.grader?3:0)+{certain:0,suspect:1,clean:2,leak:0}[item.verdict];
