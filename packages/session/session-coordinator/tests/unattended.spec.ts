@@ -458,6 +458,8 @@ describe('unattended Main Session', () => {
     const oldAdvice = '宿主只认短命令，请让用户在执行会话点选「无人值守生成第10集」'
     const preview = { preview_path: 'video_tasks/ep10.storyboard-native.prepared.json', idempotency_key: 'a'.repeat(64) }
     const steps = new Map<number, number>()
+    const recognized: boolean[] = []
+    const stale: boolean[] = []
     const script: Script = Array.from({ length: 60 }, () => (options) => {
       const assignment = options.messages.findLast(message => message.role === 'user'
         && message.source?.kind === 'muse-coordination' && message.source.purpose === 'assignment')
@@ -466,11 +468,11 @@ describe('unattended Main Session', () => {
       const step = (steps.get(source.revision) ?? 0) + 1
       steps.set(source.revision, step)
       if (source.revision === 1) return textResponse('原预览尚未回执')
-      if (source.revision === 3 && step === 2) {
-        return toolCallResponse('current-frozen-scope', 'jubian_storyboard', { method: 'check_video_scope', ...preview })
+      if (source.revision > 2 && step === 2) {
+        return toolCallResponse(`current-frozen-scope-${source.revision}`, 'jubian_storyboard', { method: 'check_video_scope', ...preview })
       }
       if (source.revision > 2 && step === 1) return toolCallResponse(`legacy-ask-${source.revision}`, 'ask_user_question', {})
-      if (step === (source.revision === 2 ? 1 : source.revision === 3 ? 3 : 2)) {
+      if (step === (source.revision === 2 ? 1 : 3)) {
         return toolCallResponse(`scope-report-${source.revision}`, 'coordinator_report', { task_id: source.taskId, revision: source.revision,
           outcome: source.revision === 2 ? 'needs-input' : 'completed', summary: source.revision === 2 ? oldAdvice : '本轮已完成' })
       }
@@ -486,7 +488,16 @@ describe('unattended Main Session', () => {
         parameters: { method: { type: 'string', required: true }, preview_path: { type: 'string', required: true },
           idempotency_key: { type: 'string', required: true } },
         output: { schema: { type: 'string' }, render: (_args, result) => [{ type: 'text', text: result }] },
-        async execute(args) { checks.push(args); return '{"items":[{"status":"covered"}]}' } }))
+        async execute(args, exec) {
+          const agent = exec.agent
+          if (agent === undefined) throw Error('Missing actual worker for the test')
+          checks.push(args)
+          recognized.push(ctx.sessionCoordinator.isUnattendedProduction(agent))
+          const lookup = vi.spyOn(ctx.agents, 'get').mockReturnValueOnce(undefined)
+          try { stale.push(ctx.sessionCoordinator.isUnattendedProduction(agent)) }
+          finally { lookup.mockRestore() }
+          return '{"items":[{"status":"covered"}]}'
+        } }))
     })
     async function human(text: string) {
       test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
@@ -513,11 +524,15 @@ describe('unattended Main Session', () => {
     expect(JSON.stringify(brief)).toContain('首次付费提交前必须加载 tweet-drama-core')
     expect(JSON.stringify(brief)).toContain('register-scope <本次明确分配的规范集号> --project-id')
     expect(JSON.stringify(brief)).toContain('status=passed、project_id 正确且 effective_episodes 包含本次集号')
+    expect(JSON.stringify(brief)).toContain('SOURCE_SUBTITLE_REPAIR_REQUIRED')
+    expect(JSON.stringify(brief)).toContain('不手动复制候选到交付目录')
     expect(JSON.stringify(brief)).not.toContain(oldAdvice)
     expect(JSON.stringify(events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'legacy-ask-3')))
       .toContain('This run is unattended and nobody answers questions.')
     expect(checks).toEqual([{ method: 'check_video_scope', ...preview }])
     expect(questions).toBe(0)
+    expect(recognized).toEqual([true])
+    expect(test.service.isUnattendedProduction(test.main)).toBe(false)
     await human('第10集接下来由我手动确认，遇到选择就问我。')
     await test.service.dispatch(test.main, { ...request, key: 'manual-production', taskId: initial.id, expectedRevision: 3, sessionId })
     const manual = await waitTask(test, item => item.id === initial.id && latest(item).revision === 4 && latest(item).status === 'completed')
@@ -525,7 +540,10 @@ describe('unattended Main Session', () => {
     const manualBrief = (await test.ctx.sessionQuery.readSession(sessionId)).events
       .find(event => event.type === 'user/message' && event.data.id === latest(manual).briefId)
     expect(JSON.stringify(manualBrief)).not.toContain('register-scope')
+    expect(JSON.stringify(manualBrief)).not.toContain('SOURCE_SUBTITLE_REPAIR_REQUIRED')
     expect(questions).toBe(1)
+    expect(recognized).toEqual([true, false])
+    expect(stale).toEqual([false, false])
   })
 
   it('denies questions to Main and to an assigned worker, but not to another Session', async () => {
