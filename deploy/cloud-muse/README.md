@@ -41,22 +41,11 @@ Once ready to stop, the switch records `before.json`, stops the service, and mak
 
 ## Hongguo downloads on the cloud
 
-The cloud caps Hongguo SDK playback at 480p and uses a Linux SDK playback helper. The plugin archive carries neither: desktop keeps no height cap and has no Linux helper. Both are cloud settings that prepare carries from the live service.
+The cloud downloads Hongguo dramas at the source resolution, 1080p for current dramas, as the owner chose on 2026-12-05: transcription reads only the audio, and the transcription Bots crop frames at 1080×1920 pixel positions. `cloud.patch.yml` has no `muse-hongguo-download` row. A deployment patch reaches only the root composition, while the plugin's entries live in the Agent presets, so such a row would match no entry.
 
-Keep this row in `cloud.patch.yml`. A patch row replaces the plugin's whole config, so the row restates the plugin's own settings from `third_party/plugins/muse-hongguo-download/cordis.patch.yml`; update it when those change.
+The cloud uses a Linux SDK playback helper that the plugin archive does not carry. The helper is `hongguo-sdk-playback`, a 37 MB x86-64 Linux executable with SHA-256 `9910c5be71740e6ad1d6e9aed28b6e278dd2bf56c25f78fb539689f0878c23ef`. Keep it outside the profile, readable and executable by `muse-cloud`, and name it in the release drop-in with `Environment=MUSE_SDK_PLAYBACK_BIN=<absolute path>`. Prepare builds the next drop-in from the live one, so the line stays across releases. The plugin starts the helper only through the managed `subprocess` service, which passes no credentials.
 
-```yaml
-- id: muse-hongguo-download
-  config:
-    quality: auto
-    ffprobeExecutable: !!js process.env.DSH_FFPROBE_PATH || process.env.FFPROBE_PATH || ''
-    ffmpegExecutable: !!js process.env.DSH_FFMPEG_PATH || process.env.FFMPEG_PATH || ''
-    sdkMaxHeight: 480
-```
-
-The helper is `hongguo-sdk-playback`, a 37 MB x86-64 Linux executable with SHA-256 `9910c5be71740e6ad1d6e9aed28b6e278dd2bf56c25f78fb539689f0878c23ef`. Keep it outside the profile, readable and executable by `muse-cloud`, and name it in the release drop-in with `Environment=MUSE_SDK_PLAYBACK_BIN=<absolute path>`. Prepare builds the next drop-in from the live one, so the line stays across releases. The plugin starts the helper only through the managed `subprocess` service, which passes no credentials.
-
-Before a release installs the built plugin instead of `--carry-live=muse-hongguo-download`, check that `cloud.patch.yml.next` has the row and the drop-in names the helper.
+Before a release installs the built plugin instead of `--carry-live=muse-hongguo-download`, check that the drop-in names the helper.
 
 ## Standing settings
 

@@ -61,9 +61,6 @@ KNOWN = {
     'subprocess containment fallback': re.compile(r'subprocess-local is using weaker process-tree containment'),
     'deprecated projection stateOf': re.compile(r'sessionProjections\.stateOf\(session, "[A-Za-z]+"\) is deprecated'),
     'bundled office skill shadowed': re.compile(r'skill "office" from bundled ignored because a higher-priority skill already exists'),
-    # The cloud.patch.yml row for muse-hongguo-download matches no composed entry; dump-config reports it for the live
-    # composition as well.
-    'hongguo patch row matches no entry': re.compile(r'patch: entry "muse-hongguo-download" not found'),
 }
 # Runtime noise seen in the same journal; counted and reported, not a failure.
 TOLERATED = {

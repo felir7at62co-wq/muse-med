@@ -41,22 +41,11 @@
 
 ## 云端的红果下载
 
-云端把红果 SDK 播放限制在 480p，并使用 Linux 版 SDK 播放助手。插件归档两者都不带：桌面版不限高度，也没有 Linux 助手。这两项是云端设置，准备阶段从线上服务带过去。
+云端按片源清晰度下载红果剧，现在的剧是 1080p，这是主人 2026-12-05 的选择：转写只读声音，转写 Bot 按 1080×1920 的像素位置裁帧。`cloud.patch.yml` 里没有 `muse-hongguo-download` 这一行。部署补丁只改根组合，而这个插件的条目在各个 Agent 预设里，这样的一行匹配不到任何条目。
 
-在 `cloud.patch.yml` 中保留下面这一行。补丁行会替换插件的整个配置，所以这一行要重写 `third_party/plugins/muse-hongguo-download/cordis.patch.yml` 里插件自己的设置；那边改了，这里也要跟着改。
+云端使用 Linux 版 SDK 播放助手，插件归档不带它。助手是 `hongguo-sdk-playback`，一个 37 MB 的 x86-64 Linux 可执行文件，SHA-256 为 `9910c5be71740e6ad1d6e9aed28b6e278dd2bf56c25f78fb539689f0878c23ef`。把它放在配置目录之外，`muse-cloud` 可读可执行，并在发布 drop-in 里用 `Environment=MUSE_SDK_PLAYBACK_BIN=<绝对路径>` 指向它。准备阶段从线上 drop-in 生成下一个 drop-in，所以这一行会一直保留。插件只通过托管的 `subprocess` 服务启动助手，不会把凭据传给它。
 
-```yaml
-- id: muse-hongguo-download
-  config:
-    quality: auto
-    ffprobeExecutable: !!js process.env.DSH_FFPROBE_PATH || process.env.FFPROBE_PATH || ''
-    ffmpegExecutable: !!js process.env.DSH_FFMPEG_PATH || process.env.FFMPEG_PATH || ''
-    sdkMaxHeight: 480
-```
-
-助手是 `hongguo-sdk-playback`，一个 37 MB 的 x86-64 Linux 可执行文件，SHA-256 为 `9910c5be71740e6ad1d6e9aed28b6e278dd2bf56c25f78fb539689f0878c23ef`。把它放在配置目录之外，`muse-cloud` 可读可执行，并在发布 drop-in 里用 `Environment=MUSE_SDK_PLAYBACK_BIN=<绝对路径>` 指向它。准备阶段从线上 drop-in 生成下一个 drop-in，所以这一行会一直保留。插件只通过托管的 `subprocess` 服务启动助手，不会把凭据传给它。
-
-发布改装构建出的插件、而不是用 `--carry-live=muse-hongguo-download` 时，先确认 `cloud.patch.yml.next` 有这一行，drop-in 指向了助手。
+发布改装构建出的插件、而不是用 `--carry-live=muse-hongguo-download` 时，先确认 drop-in 指向了助手。
 
 ## 常驻设置
 
