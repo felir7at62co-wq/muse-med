@@ -630,6 +630,28 @@ describe('per-call sandbox policy resolution', () => {
     }
   })
 
+  it.each(['protected', 'empty', 'unknown'] as const)('keeps copy destination checks scoped to the caller (%s)', async (mode) => {
+    const { ctx, bash } = await setup()
+    const root = join(tmpdir(), '视频', '交付视频')
+    const command = 'Copy-Item $src $dst -Force'
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' })
+      if (mode !== 'unknown') ctx.on('pwsh/copy-protection-roots', async () => mode === 'protected' ? [root] : [])
+      const result = await call(ctx, 'pwsh', { command, description: 'ordinary copy' })
+      expect(result.isError).toBe(false)
+      const request = bash.requests[0]!
+      if (mode === 'protected') {
+        expect(request.command).toContain('function Copy-Item')
+        expect(request.command).toContain(Buffer.from(JSON.stringify([root])).toString('base64'))
+        expect(request.command.endsWith('\n' + command)).toBe(true)
+      } else expect(request.command).toBe(command)
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('stamps the CALLING SESSION\'s resolved policy onto the request (session cwd, not the server launch dir)', async () => {
     const { ctx, bash } = await setupSandboxed()
     const sessionCwd = mkdtempSync(join(tmpdir(), 'dsh-tool-pwsh-policy-'))

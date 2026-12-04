@@ -1,5 +1,9 @@
 /** General filesystem and desktop guidance for editing sessions. */
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-tool-pwsh'
+import { findShortDramaProject } from '@deepseek-ai/dsh-tool-episode-render/delivery'
+import { basename, dirname, resolve } from 'node:path'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { installShortDramaDelivery } from './short-drama-delivery.ts'
@@ -15,6 +19,19 @@ export const inject = ['systemPrompt']
  */
 export function apply(ctx: Context): void {
   installShortDramaDelivery(ctx)
+  ctx.on('pwsh/copy-protection-roots', async ({ agent }) => {
+    if (agent === undefined || agent.session.header.cwd === undefined) return
+    const coordinator = ctx.get('sessionCoordinator') as (Context['sessionCoordinator'] & {
+      isUnattendedProduction?: (agent: Agent) => boolean
+    }) | undefined
+    if (coordinator?.isUnattendedProduction?.(agent) !== true) return
+    const cwd = agent.session.header.cwd
+    const project = await findShortDramaProject(cwd)
+    if (project === undefined) return
+    const roots = [resolve(project, '视频', '交付视频')]
+    if (basename(project).toLowerCase() === 'short-drama') roots.push(resolve(dirname(project), '视频', '交付视频'))
+    return roots
+  })
   ctx.systemPrompt.section({
     name: 'editing:format',
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
