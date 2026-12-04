@@ -292,6 +292,20 @@ function renderChannel(prepared: Prepared, options: {
   return stubChannel(handlers)
 }
 
+function interruptedRenderChannel(prepared: Prepared, interrupted: string, media = 'media') {
+  const base = renderChannel(prepared, { resume: true })
+  return { ...base, channel: { run: async (command: string, args: readonly string[]) => {
+    const target = args.at(-1) ?? ''
+    if (command === 'ffmpeg' && basename(target) === interrupted) {
+      await writeFile(target, 'unreadable partial')
+      return { code: 1, stdout: '', stderr: 'render interrupted' }
+    }
+    const result = await base.channel.run(command, args)
+    if (command === 'ffmpeg' && basename(target).startsWith('shot_') && result.code === 0) await writeFile(target, media)
+    return result
+  } } }
+}
+
 type ClockScenario = 'verified' | 'unavailable source frame' | 'short ending' | 'missing burned video' | 'short burn' | 'output changed'
 
 function deliveryClockChannel(prepared: Prepared, scenario: ClockScenario) {
@@ -510,6 +524,109 @@ describe('renderEpisode', () => {
     expect(result.ok).toBe(true)
     expect(result.warnings.join('\n')).toContain('部分中间文件保留')
     expect(await readSourceRecord(sourceRecordPathFor(result.output))).toMatchObject({ episode: '02' })
+  })
+
+  it.each([
+    { interrupted: 'shot_002.mp4', reused: [1], encoded: [2] },
+    { interrupted: 'base.mp4', reused: [1, 2], encoded: [] },
+    { interrupted: 'subtitled.mp4', reused: [1, 2], encoded: [] },
+  ])('reuses only completed shots after interruption at $interrupted', async ({ interrupted, reused, encoded }) => {
+    const p = await preparedProject()
+    await expect(render(p, interruptedRenderChannel(p, interrupted), false, undefined, { resume: true }))
+      .rejects.toThrow('render interrupted')
+    const checkpointFiles = (names: string[]) => names.filter(name => name.startsWith('resume-shot_'))
+    expect(checkpointFiles(await readdir(p.paths.cacheDir)).sort()).toEqual(reused.flatMap(shot => [
+      `resume-${shotFileName(shot)}`, `resume-${shotFileName(shot)}.identity`,
+    ]))
+    const retry = renderChannel(p, { resume: true })
+    const result = await render(p, retry, false, undefined, { resume: true })
+    expect(result).toMatchObject({ ok: true, reused_shots: reused, encoded_shots: encoded })
+    expect(retry.calls.filter(call => call.command === 'ffmpeg' && call.args.includes('-frames:v'))
+      .map(call => basename(call.args.at(-1) ?? '')).filter(name => name.startsWith('shot_')))
+      .toEqual(encoded.map(shotFileName))
+    expect(retry.calls.some(call => call.args.includes('concat'))).toBe(true)
+    expect(retry.calls.some(call => call.args.at(-1)?.endsWith('subtitled.mp4'))).toBe(true)
+    expect(checkpointFiles(await readdir(p.paths.cacheDir))).toEqual([])
+  })
+
+  it.each([
+    { change: 'source', encoded: [1], reused: [2] },
+    { change: 'cut', encoded: [1, 2], reused: [] },
+    { change: 'encoder', encoded: [1, 2], reused: [] },
+    { change: 'force', encoded: [1, 2], reused: [] },
+  ])('checks the current $change before reusing interrupted shot encodes', async ({ change, encoded, reused }) => {
+    const p = await preparedProject()
+    await expect(render(p, interruptedRenderChannel(p, 'base.mp4'), false, undefined, { resume: true }))
+      .rejects.toThrow('render interrupted')
+    if (change === 'source') await writeFile(join(p.paths.videoDir, 'shot_001.mp4'), 'replacement source')
+    if (change === 'cut') await writeFile(p.timeline, timelineJson([
+      { shot: 1, startUs: 0, durationUs: 6_050_000 },
+      { shot: 2, startUs: 6_050_000, durationUs: 108_683_332 },
+    ], 114.733332))
+    const result = await render(p, renderChannel(p, { resume: true, gpu: change !== 'encoder' }),
+      change === 'force', undefined, { resume: true })
+    expect(result).toMatchObject({ ok: true, encoded_shots: encoded, reused_shots: reused })
+  })
+
+  it.each(['resume-shot_001.mp4', 'resume-shot_001.mp4.identity'])('re-encodes a shot with damaged checkpoint file %s', async (name) => {
+    const p = await preparedProject()
+    await expect(render(p, interruptedRenderChannel(p, 'base.mp4'), false, undefined, { resume: true }))
+      .rejects.toThrow('render interrupted')
+    const damaged = join(p.paths.cacheDir, name)
+    const bytes = await readFile(damaged)
+    bytes[0] = bytes[0] === 0 ? 1 : 0
+    await writeFile(damaged, bytes)
+    const result = await render(p, renderChannel(p, { resume: true }), false, undefined, { resume: true })
+    expect(result).toMatchObject({ ok: true, encoded_shots: [1], reused_shots: [2] })
+  })
+
+  it('keeps a matching checkpoint when interrupted render attempts overlap', async () => {
+    const p = await preparedProject()
+    await Promise.all(['first media', 'second media'].map(async (media) => {
+      await expect(render(p, interruptedRenderChannel(p, 'base.mp4', media), false, undefined, { resume: true }))
+        .rejects.toThrow('render interrupted')
+    }))
+    const result = await render(p, renderChannel(p, { resume: true }), false, undefined, { resume: true })
+    expect(result).toMatchObject({ ok: true, encoded_shots: [], reused_shots: [1, 2] })
+  })
+
+  it('keeps a concurrent checkpoint replacement after publishing its own candidate', async () => {
+    const p = await preparedProject()
+    const enteredConcat = Promise.withResolvers<undefined>()
+    const releaseConcat = Promise.withResolvers<undefined>()
+    const original = renderChannel(p, { resume: true })
+    const paused = { ...original, channel: { run: async (command: string, args: readonly string[]) => {
+      if (command === 'ffmpeg' && args.includes('concat')) {
+        enteredConcat.resolve(undefined)
+        await releaseConcat.promise
+      }
+      return await original.channel.run(command, args)
+    } } }
+    const finishing = render(p, paused, false, undefined, { resume: true })
+    try {
+      await Promise.race([enteredConcat.promise, finishing])
+      await expect(render(p, interruptedRenderChannel(p, 'base.mp4', 'concurrent variant'), true, undefined, { resume: true }))
+        .rejects.toThrow('render interrupted')
+    } finally {
+      releaseConcat.resolve(undefined)
+      await finishing
+    }
+    expect(await readFile(join(p.paths.cacheDir, 'resume-shot_001.mp4'), 'utf8')).toBe('concurrent variant')
+    expect((await finishing).ok).toBe(true)
+  })
+
+  it('preserves a delivery using a checkpoint filename in the cache directory', async () => {
+    const p = await preparedProject()
+    const output = join(p.paths.cacheDir, 'resume-shot_001.mp4')
+    const first = await render(p, renderChannel(p, { resume: true }), false, undefined, { resume: true, output })
+    const receipt = sourceRecordPathFor(output)
+    const delivery = await readFile(output)
+    const record = await readFile(receipt)
+    expect(first).toMatchObject({ output, ok: true })
+    await expect(render(p, interruptedRenderChannel(p, 'base.mp4', 'different bytes'), false, undefined, { resume: true }))
+      .rejects.toThrow('render interrupted')
+    expect(await readFile(output)).toEqual(delivery)
+    expect(await readFile(receipt)).toEqual(record)
   })
 
   it('resumes a body-only animation without reading or binding ending assets', async () => {
