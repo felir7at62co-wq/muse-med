@@ -333,7 +333,7 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
 
   ctx.tools.register(defineTool({
     name: 'video_settings', deferLoading: true,
-    description: 'Read or save this Bot\'s default video parameters. get returns the saved settings (null until the person chose) and the gateway\'s video models with prices, status and each model\'s resolutions, ratios, lengths and sound. set saves what the person chose: model is required, and fields left out keep their saved value. seconds is "script" (each shot\'s own length from its shot script, the default) or a fixed number of seconds per shot. Nothing is generated or charged.',
+    description: 'Read or save this Bot\'s default video parameters. get returns the saved settings (null until the person chose) and the gateway\'s video models with prices, status and each model\'s resolutions, ratios, lengths and sound; a model\'s note is the gateway\'s remark, such as stricter review of real faces, to tell the person when they choose. set saves what the person chose: model is required, and fields left out keep their saved value. seconds is "script" (each shot\'s own length from its shot script, the default) or a fixed number of seconds per shot. Nothing is generated or charged.',
     parameters: {
       action: { type: 'string', enum: ['get', 'set'], required: true },
       model, resolution, ratio,

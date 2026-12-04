@@ -177,6 +177,17 @@ it('gives the gateway\'s reason when it runs no video model, and refuses a close
   expect(f.settings.set).not.toHaveBeenCalled()
 })
 
+it('passes the gateway\'s note on each video model to the agent and tells it to pass the note on', async () => {
+  const f = await fixture()
+  const listed = closedVideo(['seedance-2.0', 'seedance-2.5'])
+  const client = await listedBy({ ...listed, video: { models: listed.video.models.map(entry =>
+    (entry.id === 'seedance-2.5' ? { ...entry, note: '审核较严，涉及真人形象容易被拒' } : entry)) } })
+  f.gateway.client.models.mockImplementation(async signal => await client.models(signal))
+  expect(await f.call('video_settings', { action: 'get' })).toMatchObject({ state: 'ok',
+    models: [{ id: 'seedance-2.0' }, { id: 'seedance-2.5', note: '审核较严，涉及真人形象容易被拒' }] })
+  expect(f.ctx.tools.schemas().find(row => row.name === 'video_settings')?.description).toContain('a model\'s note is the gateway\'s remark')
+})
+
 it('lists a closed model beside an open one without the closed notice, and names only the open one as usable', async () => {
   const f = await fixture()
   const client = await listedBy(closedVideo(['seedance-2.5']))

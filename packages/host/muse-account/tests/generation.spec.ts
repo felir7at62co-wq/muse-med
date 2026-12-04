@@ -242,6 +242,19 @@ it('keeps health readings, closes a model with any other status in a sentence, a
   ])
 })
 
+it('keeps the gateway\'s note on an open or a closed model, cut to 200 characters and dropped when blank', async () => {
+  const long = '镜'.repeat(250)
+  const listed = await fixture(() => Response.json({ upscale: null, erase: null, image: { models: [] }, video: { models: [
+    { id: 'strict', status: 'available', note: '  审核较严，涉及真人形象容易被拒 ' }, { id: 'closed', status: 'unavailable', reason: '维护中', note: '恢复后价格不变' },
+    { id: 'long', note: long }, { id: 'blank', note: '   ' }, { id: 'plain' },
+  ] } }))
+  expect((await listed.client.models()).video.models).toEqual([
+    { id: 'strict', status: 'available', note: '审核较严，涉及真人形象容易被拒' },
+    { id: 'closed', note: '恢复后价格不变', unavailable: { reason: '维护中' } },
+    { id: 'long', note: '镜'.repeat(200) }, { id: 'blank' }, { id: 'plain' },
+  ])
+})
+
 it('keeps a refusal\'s other models when one of them carries a status Muse does not know', async () => {
   const refused = await fixture(() => Response.json({ code: 'upstream_unavailable', reason: 'seedance-2.0 的供应商额度不足',
     alternatives: [{ id: 'seedance-2.5', status: 'available' }, { id: 'seedance-3', status: 'warming' }, { id: 'seedance-4' }] }, { status: 503 }))

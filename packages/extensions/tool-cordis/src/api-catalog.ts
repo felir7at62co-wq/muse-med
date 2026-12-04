@@ -9844,7 +9844,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseVideoModelView',
-    declaration: 'export interface MuseVideoModelView {\n    readonly id: string;\n    readonly price?: MuseVideoPriceView | undefined;\n    readonly status?: \'available\' | \'failing\' | \'unknown\' | undefined;\n    readonly last_error_kind?: string | undefined;\n    readonly last_at?: string | undefined;\n    readonly ratios?: readonly string[] | undefined;\n    readonly counts?: readonly number[] | undefined;\n    readonly durations?: readonly number[] | undefined;\n    readonly resolutions?: readonly string[] | undefined;\n    readonly audio?: boolean | undefined;\n    readonly unavailable?: {\n        readonly reason: string;\n    } | undefined;\n}',
+    declaration: 'export interface MuseVideoModelView {\n    readonly id: string;\n    readonly price?: MuseVideoPriceView | undefined;\n    readonly status?: \'available\' | \'failing\' | \'unknown\' | undefined;\n    readonly last_error_kind?: string | undefined;\n    readonly last_at?: string | undefined;\n    readonly ratios?: readonly string[] | undefined;\n    readonly counts?: readonly number[] | undefined;\n    readonly durations?: readonly number[] | undefined;\n    readonly resolutions?: readonly string[] | undefined;\n    readonly audio?: boolean | undefined;\n    readonly note?: string | undefined;\n    readonly unavailable?: {\n        readonly reason: string;\n    } | undefined;\n}',
   },
   {
     name: 'MuseVideoPriceView',

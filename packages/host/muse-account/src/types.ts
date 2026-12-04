@@ -444,6 +444,8 @@ export interface MuseVideoModelView {
   readonly durations?: readonly number[] | undefined
   readonly resolutions?: readonly string[] | undefined
   readonly audio?: boolean | undefined
+  /** The gateway's remark for the person choosing, such as stricter review of real faces; at most 200 characters. */
+  readonly note?: string | undefined
   /**
    * Present on a model that must not be used: the gateway lists it with `status: "unavailable"` and this is its reason, or the
    * gateway gave a status Muse does not know and this sentence says so. Such a model has no `status`.

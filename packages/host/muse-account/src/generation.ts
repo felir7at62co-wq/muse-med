@@ -79,16 +79,20 @@ const page = z.object({ items: z.array(job).max(50), next: z.string().max(4096).
   window: z.object({ from: text(64), to: text(64) }).optional() })
 const choices = z.array(z.string().max(64)).max(64)
 // The gateway lists a model it does not run with `status: "unavailable"` and its `reason`. That model, and one with any other
-// status that is not a health reading, stays listed with `unavailable` instead of making the whole list unreadable.
+// status that is not a health reading, stays listed with `unavailable` instead of making the whole list unreadable. A `note`
+// longer than NOTE_MAX characters is cut there rather than refused, and a blank one is dropped.
+const NOTE_MAX = 200
 const model = z.object({ id: text(200), price: price.optional(), status: text(64).optional(), reason: text(400).optional(),
   last_error_kind: text(64).optional(), last_at: text(64).optional(), ratios: choices.optional(),
   counts: z.array(z.number().int().positive()).max(16).optional(), durations: z.array(positive).max(32).optional(),
-  resolutions: choices.optional(), audio: z.boolean().optional(), unavailable: z.object({ reason: text(200) }).optional() })
-  .transform(({ status, reason, unavailable, ...rest }) => {
+  resolutions: choices.optional(), audio: z.boolean().optional(), unavailable: z.object({ reason: text(200) }).optional(),
+  note: z.string().max(4096).transform(value => Array.from(value.trim()).slice(0, NOTE_MAX).join('')).optional() })
+  .transform(({ status, reason, unavailable, note, ...rest }) => {
+    const noted = note === undefined || note === '' ? {} : { note }
     if (status === undefined || isHealth(status)) {
-      return { ...rest, ...(status === undefined ? {} : { status }), ...(unavailable === undefined ? {} : { unavailable }) }
+      return { ...rest, ...noted, ...(status === undefined ? {} : { status }), ...(unavailable === undefined ? {} : { unavailable }) }
     }
-    return { ...rest, unavailable: unavailable ?? { reason: unusable(status, reason) } }
+    return { ...rest, ...noted, unavailable: unavailable ?? { reason: unusable(status, reason) } }
   })
 // Images have a logical model that walks a channel chain; videos list exact models only.
 const family = z.object({
