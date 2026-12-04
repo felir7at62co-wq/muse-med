@@ -46,12 +46,14 @@ def load(tmp):
     return m
 
 
-def console(m, exams=(), learns=()):
+def console(m, exams=(), learns=(), opened=()):
     db = sqlite3.connect(m.CONSOLE_DB)
     db.execute('CREATE TABLE IF NOT EXISTS exam_dramas(id INTEGER PRIMARY KEY, category TEXT, hold_json TEXT, opened_at INTEGER)')
     db.execute('DELETE FROM exam_dramas')
     for s in exams:
         db.execute('INSERT INTO exam_dramas(category, hold_json) VALUES (?, ?)', ('exam', json.dumps({'shells': [s]})))
+    for s in opened:
+        db.execute('INSERT INTO exam_dramas(category, hold_json, opened_at) VALUES (?, ?, ?)', ('exam', json.dumps({'shells': [s]}), 1764900000000))
     for s, opened in learns:
         db.execute('INSERT INTO exam_dramas(category, hold_json, opened_at) VALUES (?, ?, ?)', ('learn', json.dumps({'shells': [s]}), opened))
     db.commit()
@@ -66,23 +68,32 @@ def sheet(tmp, day):
     return ws(tmp, '转写监督', f'考试单-{day}.md').read_text(encoding='utf-8')
 
 
-def test_the_sheet_names_only_this_weeks_drama_and_rotates_to_the_one_given_longest_ago(tmp_path):
+def test_the_sheet_names_only_this_weeks_drama_and_gives_each_drama_once(tmp_path, capsys):
     m = load(tmp_path)
     console(m, exams=['11', '22', '33'])
     assert m.main(['slip', '--date', '2026-12-06']) == 0
     first = sheet(tmp_path, '2026-12-06')
     assert '剧壳编号：11' in first and '题号：转写-2026-12-06' in first and '甲剧·红果-9011-考20261206-第<N>遍' in first
     assert '考第 1 到第 10 集' in first and not any(x in first for x in ('乙剧', '丙剧', '丁剧', '9022', '33'))
-    for day in ('2026-12-13', '2026-12-20', '2026-12-27'):
+    for day in ('2026-12-13', '2026-12-20'):
         m.main(['slip', '--date', day])
-    assert [s in sheet(tmp_path, d) for s, d in [('剧壳编号：22', '2026-12-13'), ('剧壳编号：33', '2026-12-20'),
-                                                 ('剧壳编号：11', '2026-12-27')]] == [True, True, True]
-    assert m.checks[:3] == [datetime.date(2026, 12, 4)] * 3 and m.checks[3] == datetime.date(2026, 12, 13)
+    assert [s in sheet(tmp_path, d) for s, d in [('剧壳编号：22', '2026-12-13'), ('剧壳编号：33', '2026-12-20')]] == [True, True]
+    assert m.checks == [datetime.date(2026, 12, 4)] * 3
+    capsys.readouterr()
+    assert m.main(['slip', '--date', '2026-12-27']) == 1
+    assert '都考过' in capsys.readouterr().err and not ws(tmp_path, '转写监督', '考试单-2026-12-27.md').exists()
+
+
+def test_an_exam_the_console_has_opened_is_never_given(tmp_path):
+    m = load(tmp_path)
+    console(m, exams=['22'], opened=['11'])
+    assert m.main(['slip', '--date', '2026-12-06']) == 0
+    assert '剧壳编号：22' in sheet(tmp_path, '2026-12-06') and m.checks == [datetime.date(2026, 12, 4)]
 
 
 def test_a_touched_exam_is_skipped_for_good_and_reported_without_its_name(tmp_path):
     m = load(tmp_path)
-    console(m, exams=['11', '22'])
+    console(m, exams=['11', '22', '33'])
     m.reports[datetime.date(2026, 12, 4)] = CLEAN.replace('== 转写放行记录', '== 转写放行记录\n[11·考题] 12-05 10:00 ylk release p 甲剧 9011')
     m.main(['slip', '--date', '2026-12-06'])
     assert '剧壳编号：22' in sheet(tmp_path, '2026-12-06')
@@ -91,7 +102,7 @@ def test_a_touched_exam_is_skipped_for_good_and_reported_without_its_name(tmp_pa
     state = json.loads(pathlib.Path(m.STATE).read_text(encoding='utf-8'))
     assert [t['shell'] for t in state['touched']] == ['11'] and state['touched'][0]['why'] == ['转写放行']
     m.main(['slip', '--date', '2026-12-13'])
-    assert '剧壳编号：22' in sheet(tmp_path, '2026-12-13')
+    assert '剧壳编号：33' in sheet(tmp_path, '2026-12-13') and len(m.checks) == 3
 
 
 def test_our_own_exam_passes_and_the_import_task_are_not_touches(tmp_path):

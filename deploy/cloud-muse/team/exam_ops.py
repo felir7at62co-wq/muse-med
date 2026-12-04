@@ -8,11 +8,11 @@ backupOrder, learnOrder, excluded, examEpisodesPerPass, drawDay and each drama's
 
   exam_ops.py slip [--date YYYY-MM-DD]
         Write `转写监督/考试单-<date>.md` naming one exam drama and nothing else. Candidates come from examOrder, then
-        backupOrder, and must be held by the console as an exam (so the original is hidden), not excluded, never on the
-        learning sheet, and not found touched before. The one given longest ago goes first. Before writing, the touch check
-        runs for it; a touched drama is recorded, skipped, and reported in `转写监督/换题提醒.md` without its name, because
-        only a person can swap it for a backup in the console. An existing sheet for the date is left as it is; no drama to
-        give stops with an error.
+        backupOrder, and must be held by the console as an exam that is not yet opened (so the original is hidden), not
+        excluded, never on the learning sheet, never given before (each drama is examined once, then opened), and not
+        found touched before. Before writing, the touch check runs for it; a touched drama is recorded, skipped, and
+        reported in `转写监督/换题提醒.md` without its name, because only a person can swap it for a backup in the console.
+        An existing sheet for the date is left as it is; no drama to give stops with an error.
   exam_ops.py learn
         Keep `学习集/学习单.md` on the drama being learned. When the console marks the current one handed in (its `learn`
         entry has `opened_at`), write the next in learnOrder that the console holds as a learning entry, never an exam and
@@ -67,7 +67,6 @@ UNIT_DIR = "/etc/systemd/system"
 OWNER = "muse-cloud"
 PASS = re.compile(r"^[^/\0]+-考\d{8}-第\d+遍$")
 PASS_IN_TEXT = re.compile(r"-考\d{8}-第\d+遍")
-EXAM_WEEK = datetime.timedelta(days=7)
 TIMERS = {
     "slip": ("Sun *-*-* 17:30:00 Asia/Shanghai", "写本周的考试单"),
     "hold": ("*-*-* *:00/15:00", "把打完分的考试文件夹挪进暂存处"),
@@ -235,7 +234,7 @@ def slip_text(day, shell, drama, episodes):
             f"- 题号：转写-{day.isoformat()}\n- 剧名：{title}\n- 剧壳编号：{shell}\n- 红果编号：{drama['hongguo']}\n"
             f"- 红果这一版一共 {drama.get('episodes') or '没记'} 集，考第 1 到第 {n} 集\n\n"
             f"每一遍放在 `转写生产/{title}-{drama['hongguo']}-考{stamp}-第<N>遍/`，正文在 `episodes/`。"
-            "这张单只写这一周的一部；原稿永远不开放。root 每周日 17:30 写。\n")
+            "这张单只写这一周的一部；考完、打完分之前原稿不开放。root 每周日 17:30 写。\n")
 
 
 def cmd_slip(args):
@@ -248,18 +247,14 @@ def cmd_slip(args):
             return
         sched, state = load_json(SCHEDULE, "排期"), load_state()
         load_json(LIST, "考试名单")
-        held = set().union(*(s for s, _ in console_entries("exam")))
-        out = set(sched.get("excluded", [])) | {x["shell"] for x in state["learned"]} | {x["shell"] for x in state["touched"]}
+        held = set().union(*(s for s, opened in console_entries("exam") if not opened))
+        out = (set(sched.get("excluded", [])) | {x["shell"] for x in state["learned"]}
+               | {x["shell"] for x in state["touched"]} | {x["shell"] for x in state["slips"]})
         order = list(dict.fromkeys(sched["examOrder"] + sched["backupOrder"]))
-        last = {}
-        for x in state["slips"]:
-            last[x["shell"]] = max(last.get(x["shell"], ""), x["date"])
-        candidates = sorted((s for s in order if s in held and s not in out and s in sched["dramas"]),
-                            key=lambda s: (last.get(s, ""), order.index(s)))
-        draw = datetime.date.fromisoformat(sched["drawDay"])
+        candidates = [s for s in order if s in held and s not in out and s in sched["dramas"]]
+        since = datetime.date.fromisoformat(sched["drawDay"])
         skipped = []
         for shell in candidates:
-            since = max(draw, datetime.date.fromisoformat(last[shell]) + EXAM_WEEK) if shell in last else draw
             why = touches(run_check(since), shell)
             if why:
                 state["touched"].append({"shell": shell, "date": day.isoformat(), "since": since.isoformat(), "why": why})
@@ -274,7 +269,7 @@ def cmd_slip(args):
                         f"要主人或管理员在管理台把它换成备用题（编号只给 root 看：{STATE}）\n")
         save_state(state)
         if not any(x["date"] == day.isoformat() for x in state["slips"]):
-            raise Stop("没有能出的考题：都不在管理台的考试名单里、学过、被碰过，或已排除")
+            raise Stop("没有能出的考题：都考过、不在管理台的考试名单里或已开放、学过、被碰过，或已排除")
     finally:
         os.close(fd)
 
