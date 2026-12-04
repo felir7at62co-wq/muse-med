@@ -34,6 +34,7 @@ export async function shutdownDesktopHost(
     } else {
       await acknowledge()
     }
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- The IPC channel may close while awaiting the receipt.
     if (process.connected) {
       if (process.disconnect === undefined) throw new Error('desktop host: connected IPC has no disconnect method')
       process.disconnect()

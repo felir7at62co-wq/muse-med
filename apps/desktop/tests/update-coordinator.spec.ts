@@ -147,8 +147,12 @@ it.each([true, false])('uses the real Host receipt to decide the installer hando
     await f.coordinator.download('1.1.0-rc.2')
     const state = await f.coordinator.install('1.1.0-rc.2')
     expect(f.quitAndInstall).toHaveBeenCalledTimes(clean ? 1 : 0)
-    expect(state).toMatchObject(clean ? { phase: 'installing' } : { phase: 'error', failedOperation: 'install',
-      technicalDetails: expect.stringContaining('exit 0, signal null, shutdown acknowledged false') })
+    if (clean) {
+      expect(state.phase).toBe('installing')
+    } else {
+      expect(state).toMatchObject({ phase: 'error', failedOperation: 'install' })
+      expect(state.phase === 'error' && state.technicalDetails).toContain('exit 0, signal null, shutdown acknowledged false')
+    }
   } finally {
     await host.stop()
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
