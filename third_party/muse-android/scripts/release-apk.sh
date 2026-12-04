@@ -55,9 +55,28 @@ if [ "$publish" = 1 ]; then
 fi
 
 feed=$(node -p 'require(process.argv[1]).androidUpdateFeed' "$here/mobile/muse-gateway.json")
-live=$(curl -fsS --max-time 30 "$feed" | node -e '
-  let text = ""
-  process.stdin.on("data", chunk => { text += chunk }).on("end", () => process.stdout.write(String(JSON.parse(text).version)))')
+# Prints the live download feed. curl names a network, proxy or HTTP failure on standard error; $1 says what the
+# failure leaves behind.
+feed_body() {
+  curl -fsS --max-time 30 "$feed" || { echo "release-apk: could not read the download feed $feed (curl's error is above); $1" >&2; return 1; }
+}
+# Prints the string field $1 of the feed on standard input, or stops with what is wrong with the feed.
+feed_field() {
+  node -e '
+    let text = ""
+    process.stdin.on("data", chunk => { text += chunk }).on("end", () => {
+      let entry
+      try { entry = JSON.parse(text) } catch (error) {
+        console.error(`release-apk: the download feed is not JSON (${error.message})`)
+        process.exit(1)
+      }
+      const value = entry?.[process.argv[1]]
+      if (typeof value !== "string") { console.error(`release-apk: the download feed has no ${process.argv[1]}`); process.exit(1) }
+      process.stdout.write(value)
+    })' "$1"
+}
+body=$(feed_body 'nothing was uploaded; run the same command again') || exit 1
+live=$(printf '%s' "$body" | feed_field version)
 newer=$(node -e '
   const [a, b] = process.argv.slice(1).map(v => v.split(".").map(Number))
   const order = a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
@@ -118,12 +137,9 @@ saved="$out/download-before-$version.json"
 curl -fsS --max-time 30 -o "$saved" "$feed"
 echo "release-apk: saved the live feed ($live) to $saved; to take $version back: node apps/desktop/scripts/publish-muse-android.mjs --restore-feed $saved"
 node "$publisher" --apk "$apk" --version "$version" --cert-sha256 "$cert"
-url=$(curl -fsS --max-time 30 "$feed" | node -e '
-  let text = ""
-  process.stdin.on("data", chunk => { text += chunk }).on("end", () => {
-    const entry = JSON.parse(text)
-    if (entry.version !== process.argv[1]) { console.error(`release-apk: the feed says ${entry.version}`); process.exit(1) }
-    process.stdout.write(entry.url)
-  })' "$version")
+body=$(feed_body 'the publish above finished; check the feed by hand before running again') || exit 1
+published=$(printf '%s' "$body" | feed_field version)
+[ "$published" = "$version" ] || { echo "release-apk: the feed says $published" >&2; exit 1; }
+url=$(printf '%s' "$body" | feed_field url)
 curl -fsS --max-time 60 -o /dev/null -r 0-0 "$url"
 echo "release-apk: Muse Android $version is published and $url downloads it; installed apps that check for updates see it within 4 hours"

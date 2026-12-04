@@ -40,18 +40,20 @@ mkdir -p "$MUSE_APK_OUT"
 printf apk > "$MUSE_APK_OUT/Muse-$version-release-company.apk"
 `)
   writeFileSync(join(root, 'apps', 'desktop', 'scripts', 'publish-muse-android.mjs'), `
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 const args = process.argv.slice(2)
 appendFileSync(${JSON.stringify(join(state, 'publishes'))}, args.join(' ') + '\\n')
 if (!args.includes('--dry-run')) {
   const version = args[args.indexOf('--version') + 1]
   writeFileSync(${JSON.stringify(join(state, 'feed.json'))}, JSON.stringify({ version, url: 'https://muse.aigc-pipeline.cn/downloads/android/' + version + '/Muse-' + version + '.apk' }))
+  if (existsSync(${JSON.stringify(join(state, 'down-after-publish'))})) writeFileSync(${JSON.stringify(join(state, 'feed-down'))}, '')
 }
 `)
   writeFileSync(join(bin, 'curl'), `#!/bin/sh
 out=-
 while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
 printf '%s\\n' "$1" >> "${state}/curls"
+if [ "$1" = "${feedUrl}" ] && [ -e "${state}/feed-down" ]; then echo 'curl: (28) Operation timed out after 30000 milliseconds' >&2; exit 28; fi
 if [ "$1" = "${feedUrl}" ]; then if [ "$out" = - ]; then cat "${state}/feed.json"; else cp "${state}/feed.json" "$out"; fi; fi
 `, { mode: 0o755 })
   writeFileSync(join(bin, 'npm'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${state}/npm"\n`, { mode: 0o755 })
@@ -90,6 +92,36 @@ test('a malformed version, a changed tree or a version the feed already has stop
   assert.match(stale.stderr, /already has 0\.2\.1/u)
   assert.equal(f.read('builds'), '')
   assert.equal(f.git('log', '--oneline').stdout.trim().split('\n').length, 1)
+})
+
+test('a download feed that cannot be read or is not a feed stops with the cause before anything is built', t => {
+  const f = fixture(t)
+  writeFileSync(join(f.state, 'feed-down'), '')
+  const down = f.run('0.2.2', '--publish')
+  assert.equal(down.status, 1)
+  assert.match(down.stderr, /^curl: \(28\) Operation timed out after 30000 milliseconds\n/u)
+  assert.ok(down.stderr.includes(`could not read the download feed ${feedUrl} (curl's error is above); nothing was uploaded; run the same command again\n`), down.stderr)
+  assert.doesNotMatch(down.stderr, /SyntaxError/u)
+  rmSync(join(f.state, 'feed-down'))
+  for (const [contents, cause] of [['', /the download feed is not JSON/u], ['{"url":"x"}', /the download feed has no version/u]]) {
+    writeFileSync(join(f.state, 'feed.json'), contents)
+    const bad = f.run('0.2.2')
+    assert.equal(bad.status, 1)
+    assert.match(bad.stderr, cause)
+  }
+  assert.equal(f.read('builds'), '')
+  assert.equal(f.read('publishes'), '')
+  assert.equal(f.git('log', '--oneline').stdout.trim().split('\n').length, 1)
+})
+
+test('a feed that cannot be read back after the publish says the publish finished', t => {
+  const f = fixture(t)
+  writeFileSync(join(f.state, 'down-after-publish'), '')
+  const result = f.run('0.2.2', '--publish')
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /could not read the download feed .*; the publish above finished; check the feed by hand before running again\n/u)
+  assert.doesNotMatch(result.stdout, /is published and/u)
+  assert.equal(f.read('publishes').trim().split('\n').length, 2)
 })
 
 test('without --publish it commits the version, tests, builds for the company gateway with the release key and only checks', t => {
