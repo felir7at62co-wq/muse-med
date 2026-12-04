@@ -21,7 +21,7 @@ it.each([
     .toBe(expected)
 })
 
-it('ignores schedule and cross-owner provenance even when the text is an explicit command', () => {
+it('ignores schedule and cross-owner messages even when the text is an explicit command', () => {
   const content = [{ type: 'text', text: '请派发无人值守制作任务。' }] as const
   const principal = { kind: 'owner' } as const
   const rpcId = brandString<SessionRequestId>('rpc-guest')

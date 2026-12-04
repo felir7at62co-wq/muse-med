@@ -33,7 +33,7 @@ export function videoAuthorizationWait(
   events: readonly SessionEvent[], inputSeq: number, settledAfter: number,
 ): { prepared: number; sequence: number } | undefined {
   // The goal plugin is optional. Read its persisted wait shape without loading its runtime in the coordinator.
-  const latestGoalEvent = events.findLast(event => event.seq > settledAfter && ['goal/wait', 'goal/change'].includes(String(event.type)))
+  const latestGoalEvent = events.findLast(event => event.seq > settledAfter && ['goal/wait', 'goal/change'].includes(event.type))
   if (latestGoalEvent === undefined) return
   const wait = waitSchema.safeParse(latestGoalEvent.data)
   if (!wait.success || wait.data.wait.sequence !== latestGoalEvent.seq) return
@@ -49,7 +49,7 @@ export function videoAuthorizationWait(
     }
     if (event.type !== 'tool/result') continue
     const { message } = event.data
-    if (message.source.kind !== 'tool' || message.source.callId !== message.toolCallId) continue
+    if (message.source.callId !== message.toolCallId) continue
     const call = calls.get(message.toolCallId)
     if (call === undefined) continue
     const texts = message.content.flatMap(block => block.type === 'text' ? [block.text] : [])
