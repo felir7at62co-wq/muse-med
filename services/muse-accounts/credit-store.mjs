@@ -367,6 +367,15 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
   /** Charges still held, oldest first (calls the gateway lost track of, for example across a restart). @param {number} olderThan ms timestamp. @returns {object[]} Charges. */
   staleHolds(olderThan){return db.prepare("SELECT * FROM charges WHERE state='held' AND created_at<? ORDER BY created_at LIMIT 500").all(olderThan).map(chargeView);},
   /**
+   * Charges last written at or after `since` that are still `estimated` and name 剧变's request id, in the order they were
+   * settled: the charges waiting for 剧变's own amount (credit.mjs `supplierResume`). At most 50000.
+   * @param {number} since ms timestamp.
+   * @returns {object[]} Charges.
+   */
+  supplierPending(since){
+   return db.prepare("SELECT * FROM charges WHERE updated_at>=? AND state='estimated' AND upstream_request_id IS NOT NULL ORDER BY settled_at,key LIMIT 50000").all(since).map(chargeView);
+  },
+  /**
    * One person's spending from the running daily totals.
    * @param {object} input `{account, from?, to?}` Beijing days `YYYY-MM-DD` (inclusive).
    * @returns {{byKind:Array<{kind:string,calls:number,micros:number}>,byDay:Array<{day:string,micros:number}>}} Totals.

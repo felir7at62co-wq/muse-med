@@ -9,15 +9,16 @@ test('the call log is off unless MUSE_CREDIT_SUPPLIER_LOG names a route and mode
  assert.equal(resolveSupplierChargeOptions({}),null);
  assert.equal(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:''}),null);
  assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/deepseek-v4.1-flash'}),
-  {route:'jubian',model:'deepseek-v4.1-flash',maxIntervalMs:90000,reads:16,windowMs:1200000,fallbackMs:600000,quotaPerYuan:500000});
+  {route:'jubian',model:'deepseek-v4.1-flash',maxIntervalMs:90000,reads:16,windowMs:1200000,unmatchedMs:600000,quotaPerYuan:500000});
  assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/ZHIPU/GLM-5.3-Flash',MUSE_CREDIT_SUPPLIER_LOG_MS:'5000',MUSE_CREDIT_SUPPLIER_LOG_READS:'1000',
-  MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS:'60000',MUSE_CREDIT_SUPPLIER_FALLBACK_MS:'60000',MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN:'1000'}),
-  {route:'jubian',model:'ZHIPU/GLM-5.3-Flash',maxIntervalMs:5000,reads:1000,windowMs:60000,fallbackMs:60000,quotaPerYuan:1000});
+  MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS:'60000',MUSE_CREDIT_SUPPLIER_UNMATCHED_MS:'60000',MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN:'1000'}),
+  {route:'jubian',model:'ZHIPU/GLM-5.3-Flash',maxIntervalMs:5000,reads:1000,windowMs:60000,unmatchedMs:60000,quotaPerYuan:1000});
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'deepseek-v4.1-flash'}),/must be <route>\/<model>/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_LOG_MS:'1000'}),/MUSE_CREDIT_SUPPLIER_LOG_MS must be a whole number from 5000 to 600000/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_LOG_READS:'0'}),/MUSE_CREDIT_SUPPLIER_LOG_READS must be a whole number from 1 to 1000/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS:'20 min'}),/MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS/);
- assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_FALLBACK_MS:'ten'}),/MUSE_CREDIT_SUPPLIER_FALLBACK_MS/);
+ assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_UNMATCHED_MS:'ten'}),/MUSE_CREDIT_SUPPLIER_UNMATCHED_MS/);
+ assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_FALLBACK_MS:'600000'}),/MUSE_CREDIT_SUPPLIER_FALLBACK_MS is retired/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN:'0'}),/MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN/);
 });
 
@@ -63,13 +64,13 @@ test('a read hands over new and changed entries once, with the key, and a failin
  assert.deepEqual(handed,[['abcdefgh01=200','abcdefgh02=400'],['abcdefgh02=300','abcdefgh03=2']]);
  replies.push({ok:false,status:401,text:async()=>''},Object.assign(new Error('timeout'),{name:'TimeoutError'}),{ok:true,status:200,text:async()=>'{"success":false}'});
  assert.equal(await reader.poll(),0);assert.equal(await reader.poll(),0);assert.equal(await reader.poll(),0);
- assert.deepEqual(errors.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log unreadable (401); charges keep the list price until it reads again']);
+ assert.deepEqual(errors.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log unreadable (401); charges stay estimated until it reads again']);
  replies.push(ok([]));
  assert.equal(await reader.poll(),0);
  assert.deepEqual(logs.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log readable again']);
  replies.push(Object.assign(new TypeError('fetch failed'),{cause:{code:'ENOTFOUND'}}));
  assert.equal(await reader.poll(),0);
- assert.equal(errors.mock.calls.at(-1).arguments[0],'[muse-credit] 剧变 call log unreadable (ENOTFOUND); charges keep the list price until it reads again');
+ assert.equal(errors.mock.calls.at(-1).arguments[0],'[muse-credit] 剧变 call log unreadable (ENOTFOUND); charges stay estimated until it reads again');
 });
 
 test('a 429 answer stops reads until its Retry-After has passed, given in seconds or as a date, for at most an hour',async t=>{
@@ -88,7 +89,7 @@ test('a 429 answer stops reads until its Retry-After has passed, given in second
  assert.equal(await readsAfter(1),4);assert.equal(await readsAfter(0),5);
  replies.push({ok:true,status:200,text:async()=>JSON.stringify(answer([]))});
  assert.equal(await readsAfter(0),6);
- assert.deepEqual(errors.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log unreadable (429, next read in 322 s); charges keep the list price until it reads again']);
+ assert.deepEqual(errors.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log unreadable (429, next read in 322 s); charges stay estimated until it reads again']);
  assert.deepEqual(logs.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log readable again']);
 });
 
@@ -98,7 +99,7 @@ test('reads that share no request id are reported as missed entries once per str
  const reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k',maxIntervalMs:90000,reads:16,windowMs:1200000,quotaPerYuan:500000,onEntries:()=>{},fetch:async()=>replies.shift()});
  replies.push(ids('01','02'),ids('02','03'),ids('04','05'),ids('06'),ids('06','07'),ids('07'));
  for(let read=0;read<6;read++)await reader.poll();
- assert.deepEqual(errors.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log moved past entries between two reads; calls in between keep the list price']);
+ assert.deepEqual(errors.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log moved past entries between two reads; calls in between stay estimated, unmatched']);
  assert.deepEqual(logs.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log reads overlap again after 2 gap(s)']);
 });
 

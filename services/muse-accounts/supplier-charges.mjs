@@ -20,16 +20,18 @@ const CONSUME=2,MAX_BYTES=16*1024*1024,MAX_SEEN=20000,MAX_QUIET_MS=3600000,COVER
 /**
  * Resolve the reader's settings from the gateway environment; none when `MUSE_CREDIT_SUPPLIER_LOG` is unset.
  * @param {Record<string,string|undefined>} env Process environment.
- * @returns {{route:string,model:string,maxIntervalMs:number,reads:number,windowMs:number,fallbackMs:number,quotaPerYuan:number}|null}
+ * @returns {{route:string,model:string,maxIntervalMs:number,reads:number,windowMs:number,unmatchedMs:number,quotaPerYuan:number}|null}
  *   Settings: the `route/model` (the route ends at the first `/`) whose 剧变 address and key read the log, the longest wait
- *   between reads, how many reads any window of `windowMs` may hold, how long a charge waits for its entry before it keeps the
- *   list price, and 剧变's quota per 元.
+ *   between reads, how many reads any window of `windowMs` may hold, how long a charge waits for its entry before it is
+ *   reported as unmatched (it stays `estimated`), and 剧变's quota per 元.
+ * @throws {Error} A malformed value, or the retired `MUSE_CREDIT_SUPPLIER_FALLBACK_MS`.
  */
 export function resolveSupplierChargeOptions(env){
  const value=env.MUSE_CREDIT_SUPPLIER_LOG;
  if(value===undefined||value==='')return null;
  const match=/^([a-z0-9][a-z0-9-]{0,63})\/([A-Za-z0-9][A-Za-z0-9._:@+/-]{0,199})$/.exec(value);
  if(!match)throw Error('MUSE_CREDIT_SUPPLIER_LOG must be <route>/<model>');
+ if(env.MUSE_CREDIT_SUPPLIER_FALLBACK_MS!==undefined)throw Error('MUSE_CREDIT_SUPPLIER_FALLBACK_MS is retired: charges no longer keep the list price; set MUSE_CREDIT_SUPPLIER_UNMATCHED_MS');
  const number=(name,fallback,min,max)=>{
   const raw=env[name];const parsed=raw===undefined||raw===''?fallback:Number(raw);
   if(!Number.isSafeInteger(parsed)||parsed<min||parsed>max)throw Error(`${name} must be a whole number from ${min} to ${max}`);
@@ -37,7 +39,7 @@ export function resolveSupplierChargeOptions(env){
  };
  return {route:match[1],model:match[2],maxIntervalMs:number('MUSE_CREDIT_SUPPLIER_LOG_MS',90000,5000,600000),
   reads:number('MUSE_CREDIT_SUPPLIER_LOG_READS',16,1,1000),windowMs:number('MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS',1200000,60000,86400000),
-  fallbackMs:number('MUSE_CREDIT_SUPPLIER_FALLBACK_MS',600000,60000,86400000),quotaPerYuan:number('MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN',500000,1,1e12)};
+  unmatchedMs:number('MUSE_CREDIT_SUPPLIER_UNMATCHED_MS',600000,60000,86400000),quotaPerYuan:number('MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN',500000,1,1e12)};
 }
 
 /**
@@ -117,13 +119,13 @@ export function createSupplierCharges({origin,apiKey,maxIntervalMs,reads,windowM
    const body=JSON.parse(text);entries=parseSupplierLog(body,{quotaPerYuan});coverage=logCoverage(body);
   }catch(error){
    // A failed fetch is a TypeError whose cause names the network error (ENOTFOUND, ECONNRESET, ...); the code says more.
-   if(!failing)console.error('[muse-credit] 剧变 call log unreadable ('+String(error?.status??error?.cause?.code??error?.name??'error')+'); charges keep the list price until it reads again');
+   if(!failing)console.error('[muse-credit] 剧变 call log unreadable ('+String(error?.status??error?.cause?.code??error?.name??'error')+'); charges stay estimated until it reads again');
    failing=true;coveredMs=null;return 0;
   }
   if(failing)console.log('[muse-credit] 剧变 call log readable again');
   failing=false;coveredMs=coverage.coveredMs;
   if(previousIds?.size&&coverage.requestIds.size&&![...coverage.requestIds].some(id=>previousIds.has(id))){
-   if(!gaps++)console.error('[muse-credit] 剧变 call log moved past entries between two reads; calls in between keep the list price');
+   if(!gaps++)console.error('[muse-credit] 剧变 call log moved past entries between two reads; calls in between stay estimated, unmatched');
   }else if(previousIds&&gaps){console.log(`[muse-credit] 剧变 call log reads overlap again after ${gaps} gap(s)`);gaps=0;}
   previousIds=coverage.requestIds;
   const fresh=entries.filter(entry=>seen.get(entry.requestId)!==entry.micros);

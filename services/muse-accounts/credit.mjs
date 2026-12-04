@@ -16,6 +16,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync,statSync} from 'node:fs';
 import {MICROS_PER_YUAN,CreditError} from './credit-store.mjs';
+import {UPSTREAM_REQUEST_ID as UPSTREAM_ID} from './model-request-metadata.mjs';
 
 /** Ledger modes. */
 export const CREDIT_MODES=Object.freeze(['off','record','enforce']);
@@ -68,12 +69,13 @@ export function parseMoneyTree(value){
  * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, openingBefore?, now?}`: `mode` and `tree` are
  * getters (see `watchedJson`); `organization` has `getSnapshot()` (the gateway's Feishu sync); `accounts` has `get(id)`, `list()` and `ownerId`;
  * `notify({accounts, text})` delivers a reminder; `link(account)` is the page a reminder points to; `openingBefore` (ms) gives an account created
- * before it the opening grant on its first paid call if the batch (`opening`) has not reached it yet. `supplierFallbackMs`, when set, makes
- * every chat charge that names 剧变's request id wait that long for 剧变's own charge (`supplierCharges`) before it keeps the list price.
+ * before it the opening grant on its first paid call if the batch (`opening`) has not reached it yet. `supplierUnmatchedMs`, when set, makes
+ * every chat and image charge that names 剧变's request id wait for 剧变's own charge (`supplierCharges`): it stays `estimated` (pending
+ * reconciliation) until 剧变's amount settles it, and one that 剧变's call log has not named within `supplierUnmatchedMs` is reported, not settled.
  * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrSettle`, `searchCharge`), 剧变's own charges
- * (`supplierCharges`, `supplierSweep`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
+ * (`supplierResume`, `supplierCharges`, `supplierSweep`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
  */
-export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierFallbackMs=null,now=Date.now}){
+export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,now=Date.now}){
  const mode=()=>CREDIT_MODES.includes(modeOf())?modeOf():'off';
  const tree=()=>{const value=treeOf();return value&&now()-value.generatedAt<=3600000?value:undefined;};
  const account=id=>accounts.get(id);
@@ -217,10 +219,11 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    if(!Number.isSafeInteger(input)&&!Number.isSafeInteger(output))return;
    const model=typeof attempt.model==='string'&&attempt.model?attempt.model:charge.model_requested;
    const price=chatYuan(attempt.forwarded_model??model,{input:input??0,cached,output:output??0});
-   store.settle({key:key+':f'+index,account:charge.account,kind:'chat',micros:price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN),
+   const micros=price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN);
+   store.settle({key:key+':f'+index,account:charge.account,kind:'chat',micros,
     state:'estimated',units:{input:input??0,cached,output:output??0},labels:{...carried,model_requested:model,model_answered:model,
      price_version:price?.version??undefined,basis:basisOf(price),...typeof attempt.upstream_request_id==='string'?{upstream_request_id:attempt.upstream_request_id}:{}}});
-   awaitSupplier(key+':f'+index,attempt.upstream_request_id,attempt.forwarded_model??model,basisOf(price));
+   awaitSupplier(key+':f'+index,attempt.upstream_request_id,attempt.forwarded_model??model,basisOf(price),micros);
   });
  }
  function chatEstimate(model,bytes,maxTokens){
@@ -234,25 +237,29 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   if(!store.charge(key))return;
   if(fields.status==='canceled'||fields.cost_fen===0){store.release(key);return;}
   let units={};try{units=JSON.parse(fields.units_json??row.units_json??'{}');}catch(error){void error;}
-  const priced=Number.isSafeInteger(fields.cost_fen);
-  store.settle({key,micros:priced?fields.cost_fen*FEN:0,state:'estimated',units,labels:{model_answered:fields.model??row.model,basis:!priced?'unpriced':fields.cost_state==='exact'?'list':'quote'}});
+  const priced=Number.isSafeInteger(fields.cost_fen),micros=priced?fields.cost_fen*FEN:0,model=fields.model??row.model,basis=!priced?'unpriced':fields.cost_state==='exact'?'list':'quote';
+  // An image made through 剧变 names its request id in `units`: its charge waits for 剧变's amount like a chat call's.
+  const requestId=typeof units?.upstream_request_id==='string'&&UPSTREAM_ID.test(units.upstream_request_id)?units.upstream_request_id:undefined;
+  store.settle({key,micros,state:'estimated',units,labels:{model_answered:model,basis,...requestId?{upstream_request_id:requestId}:{}}});
+  awaitSupplier(key,requestId,model,basis,micros);
   remind(row.account_id);
  }
  const chatKey=id=>'chat:'+id;
- // 剧变's own charge per chat call (supplier-charges.mjs): a charge settled at the list price waits here by 剧变's request id,
+ // 剧变's own charge per chat or image call (supplier-charges.mjs): a charge settled `estimated` waits here by 剧变's request id,
  // an entry that arrived first waits in `early`, and a charge settled from 剧变's entry stays in `settled` so that a later
- // reconciliation by 剧变 moves only the difference. All three are bounded and kept in memory only.
+ // reconciliation by 剧变 moves only the difference. All three are bounded and kept in memory; the ledger keeps every waiting
+ // charge `estimated` with its request id, so `supplierResume` rebuilds `awaiting` after a restart.
  const awaiting=new Map(),early=new Map(),settled=new Map(),SUPPLIER_LIMIT=50000;
  const bounded=(map,id,value)=>{map.delete(id);map.set(id,value);while(map.size>SUPPLIER_LIMIT)map.delete(map.keys().next().value);};
  function supplierSettle(key,micros,requestId){
   const result=store.settle({key,micros,state:'exact',labels:{basis:'supplier'}});
   if(result)bounded(settled,requestId,{key,micros,corrections:0});
  }
- function awaitSupplier(key,requestId,model,basis){
-  if(supplierFallbackMs===null||typeof requestId!=='string'||!requestId)return;
+ function awaitSupplier(key,requestId,model,basis,micros,at=now()){
+  if(supplierUnmatchedMs===null||typeof requestId!=='string'||!requestId)return;
   const entry=early.get(requestId);
   if(entry){early.delete(requestId);supplierSettle(key,entry.micros,requestId);return;}
-  bounded(awaiting,requestId,{key,at:now(),model,basis});
+  bounded(awaiting,requestId,{key,at,model,basis,micros});
  }
 
  /** The rule every charge's department label follows; `restampDepartments` brings older charges in line once. */
@@ -308,17 +315,28 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
     const price=chatYuan(priceModel,{input:input??0,cached,output:output??0});
     const micros=price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN);
     store.settle({key,micros,state:'estimated',units:{input:input??0,cached,output:output??0},labels:{...labels,price_version:price?.version??undefined,basis:basisOf(price)}});
-    awaitSupplier(key,record?.upstream_request_id,priceModel,basisOf(price));
+    awaitSupplier(key,record?.upstream_request_id,priceModel,basisOf(price),micros);
    }else if(record?.upstream_status===200||record?.client_status===200){
     const price=chatYuan(priceModel,{input:Math.ceil(Math.max(0,bytes)/3),cached:0,output:0});
-    const priced=price?.yuan!==null&&price?.yuan!==undefined;
-    store.settle({key,micros:priced?Math.ceil(price.yuan*MICROS_PER_YUAN):0,state:'estimated',units:{},labels:{...labels,basis:priced?'quote':'unpriced'}});
-    awaitSupplier(key,record?.upstream_request_id,priceModel,priced?'quote':'unpriced');
+    const priced=price?.yuan!==null&&price?.yuan!==undefined,micros=priced?Math.ceil(price.yuan*MICROS_PER_YUAN):0;
+    store.settle({key,micros,state:'estimated',units:{},labels:{...labels,basis:priced?'quote':'unpriced'}});
+    awaitSupplier(key,record?.upstream_request_id,priceModel,priced?'quote':'unpriced',micros);
    }else{store.release(key);return;}
    remind(charge.account);
   },
   /**
-   * Charge chat calls what 剧变 charged (`parseSupplierLog` entries): a waiting charge is settled `exact` at 剧变's amount with
+   * After a restart, wait again for 剧变's amount for every charge the ledger still holds `estimated` with 剧变's request id and
+   * settled within the last `supplierUnmatchedMs`; older ones were reported before the restart. Call before the call log is read.
+   * @returns {number} Charges waiting again (0 without the call log).
+   */
+  supplierResume(){
+   if(supplierUnmatchedMs===null)return 0;
+   const rows=store.supplierPending(now()-supplierUnmatchedMs);
+   for(const row of rows)awaitSupplier(row.key,row.upstream_request_id,row.model_answered,row.basis,row.micros??0,row.settledAt);
+   return rows.length;
+  },
+  /**
+   * Charge chat and image calls what 剧变 charged (`parseSupplierLog` entries): a waiting charge is settled `exact` at 剧变's amount with
    * basis `supplier`; an entry for a call not settled yet waits for it; a changed entry for a charge already settled this way
    * (剧变 reconciling with its own supplier) is booked as a correction of the difference.
    * @param {{requestId:string,micros:number}[]} entries 剧变's charges in micro-yuan.
@@ -338,22 +356,27 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
      }
      continue;
     }
-    if(supplierFallbackMs!==null)bounded(early,requestId,{micros,at:now()});
+    if(supplierUnmatchedMs!==null)bounded(early,requestId,{micros,at:now()});
    }
    return changed;
   },
   /**
-   * Stop waiting for 剧变's charge after `supplierFallbackMs`: such charges keep the list price they were settled at, and one
-   * journal line counts them by model and basis. Unmatched entries are dropped after the same time.
-   * @returns {number} Charges that kept the list price.
+   * Stop waiting for 剧变's charge after `supplierUnmatchedMs`: such charges stay `estimated` at the amount they were settled
+   * at, pending reconciliation, and one journal line counts them and their amount by model and basis. 剧变's call log keeps
+   * only its newest 1000 entries, so the gateway cannot read their entries again. Unmatched entries are dropped after the same time.
+   * @returns {number} Charges reported as unmatched.
    */
   supplierSweep(){
-   if(supplierFallbackMs===null)return 0;
-   const cutoff=now()-supplierFallbackMs,counts={};let kept=0;
-   for(const [id,item] of awaiting){if(item.at>cutoff)break;awaiting.delete(id);kept++;const name=(item.model??'?')+' '+item.basis;counts[name]=(counts[name]??0)+1;}
+   if(supplierUnmatchedMs===null)return 0;
+   const cutoff=now()-supplierUnmatchedMs,counts={};let unmatched=0,micros=0;
+   for(const [id,item] of awaiting){
+    if(item.at>cutoff)break;
+    awaiting.delete(id);unmatched++;micros+=item.micros;
+    const name=(item.model??'?')+' '+item.basis;counts[name]=(counts[name]??0)+1;
+   }
    for(const [id,item] of early){if(item.at>cutoff)break;early.delete(id);}
-   if(kept)console.error('[muse-credit] '+JSON.stringify({code:'supplier_charge_missing',kept_list_price:kept,by_model:counts}));
-   return kept;
+   if(unmatched)console.error('[muse-credit] '+JSON.stringify({code:'supplier_charge_unmatched',charges:unmatched,micros,by_model:counts}));
+   return unmatched;
   },
   /**
    * Hold a generation job's quote (all of it must be left) right before the job is created; same request, same hold.

@@ -667,7 +667,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
    tree:watchedJson(process.env.MUSE_MONEY_TREE_FILE,parseMoneyTree),organization:feishuOrgSync,accounts:store,
    notify:feishuConfig?.appType==='custom'?createFeishuNotifier({config:feishuConfig,accounts:store}):async()=>{throw Error('no Feishu app');},
    link:id=>consoleOrigin+'/quota?who='+encodeURIComponent(id),openingBefore:Date.parse(process.env.MUSE_CREDIT_OPENING_BEFORE??''),
-   supplierFallbackMs:supplierOptions?.fallbackMs??null});
+   supplierUnmatchedMs:supplierOptions?.unmatchedMs??null});
   creditHttp=createCreditHttp({credit,store:creditStore,accounts:store});
   // While charging, startup waits at most 3 s for 剧变's keyless price list, so the first calls are priced; off waits for nothing.
   if(credit.mode()!=='off')await Promise.race([creditPricing.ready(),new Promise(resolve=>setTimeout(resolve,3000).unref())]);
@@ -677,15 +677,16 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const modelConfig=process.env.MUSE_MODEL_CONFIG?await openModelConfig(process.env.MUSE_MODEL_CONFIG):undefined;
  let globalModels,modelRelay,modelSecret;
  if(modelConfig){const {Config,discoverModels}=await import('../node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js');globalModels=await openGlobalModels(process.env.MUSE_MODEL_CONFIG+'.native',{legacyConfig:modelConfig,schema:restrictModelSchema(Config.toJSON()),discover:discoverModels,textOnly:textOnlyModels});modelSecret=(await readFile(process.env.MUSE_MODEL_SECRET,'utf8')).trim();if(modelSecret.length<32)throw Error('Invalid model relay secret');}
- // 剧变's own charge per chat call (owner 12-04): MUSE_CREDIT_SUPPLIER_LOG names the route/model whose 剧变 address and key read
- // 剧变's call log; each chat charge settled at the list price is settled again at 剧变's amount when its entry arrives.
+ // 剧变's own charge per call (owner 12-04): MUSE_CREDIT_SUPPLIER_LOG names the route/model whose 剧变 address and key read
+ // 剧变's call log; each chat or image charge stays estimated until 剧变's amount settles it, also across a restart.
  if(credit&&supplierOptions){
   const target=globalModels?.resolve(supplierOptions.route,supplierOptions.model);
   if(!target||typeof target.baseURL!=='string'||typeof target.apiKey!=='string'||!target.apiKey)throw Error('MUSE_CREDIT_SUPPLIER_LOG names no model route with an address and a key');
   const supplierLog=createSupplierCharges({origin:new URL(target.baseURL).origin,apiKey:target.apiKey,maxIntervalMs:supplierOptions.maxIntervalMs,reads:supplierOptions.reads,windowMs:supplierOptions.windowMs,quotaPerYuan:supplierOptions.quotaPerYuan,
    onEntries:entries=>credit.supplierCharges(entries),onTick:()=>credit.supplierSweep()});
+  const waiting=credit.supplierResume();
   supplierLog.start();
-  console.log(`[muse-credit] 剧变 call log on (${supplierOptions.route}); at most ${supplierOptions.reads} reads per ${supplierOptions.windowMs} ms and ${supplierOptions.maxIntervalMs} ms between reads, list price kept after ${supplierOptions.fallbackMs} ms`);
+  console.log(`[muse-credit] 剧变 call log on (${supplierOptions.route}); at most ${supplierOptions.reads} reads per ${supplierOptions.windowMs} ms and ${supplierOptions.maxIntervalMs} ms between reads; ${waiting} charges from before this start wait again, unmatched charges are reported after ${supplierOptions.unmatchedMs} ms`);
  }
  if(globalModels&&process.env.MUSE_YUNYING_BOOTSTRAP_FILE){
   try{const {bootstrapRelease}=await import('./yunying-bootstrap.mjs');const result=await bootstrapRelease({models:globalModels,keyPath:process.env.MUSE_YUNYING_BOOTSTRAP_FILE});console.log('[muse-yunying-bootstrap] '+result.status);}
