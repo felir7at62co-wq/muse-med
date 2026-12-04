@@ -75,7 +75,9 @@ macOS 安装会创建 `/usr/local/bin/dsh`；目录权限需要时，系统会�
 
 命令注册是安装 Desktop 后的可选操作。卸载 Desktop 前，请通过**管理 dsh 命令… → 移除**删除其 CLI 注册；应用卸载程序不会移除该注册。更新或卸载 Desktop 前请结束 CLI 命令。CLI 运行时版本随已安装的 Desktop 版本变化。Desktop 插件命令与运行时限制见[内置命令运行时](#bundled-command-runtime)。
 
-打包后的 Muse 每次启动还会写 [`muse` 命令](../../packages/host/muse-account/README.zh.md)：产品主目录下的 `bin/muse`（`~/.muse/bin/muse`；Windows 上是 `muse.cmd`）用这次安装的 Electron 以 Node 模式运行命令，把 `MUSE_VERSION` 设为 Muse 的版本；`MUSE_SESSION_FILE` 没设时，把它指向产品主目录里保存的登录。所以每次更新、移动应用或换产品主目录后，下次启动就跟上。Desktop 把这个文件夹放在 Host 的 PATH 最前面，代理的 shell 和终端标签不用注册就能用 `muse`；别的终端要用，得自己把这个文件夹加进 PATH。写不了启动脚本时，Muse 照常运行，只是没有这个命令。改启动脚本的内容不会保留。
+打包后的 Muse 每次启动还会写 [`muse` 命令](../../packages/host/muse-account/README.zh.md)：产品主目录下的 `bin/muse`（`~/.muse/bin/muse`；Windows 上是 `muse.cmd`）用这次安装的 Electron 以 Node 模式运行命令，把 `MUSE_VERSION` 设为 Muse 的版本；`MUSE_SESSION_FILE` 没设时，把它指向产品主目录里保存的登录。所以每次更新、移动应用或换产品主目录后，下次启动就跟上。Desktop 把这个文件夹放在 Host 的 PATH 最前面，代理的 shell 和终端标签不用注册就能用 `muse`。写不了启动脚本时，Muse 照常运行，只是没有这个命令。改启动脚本的内容不会保留。
+
+别的终端要用 `muse`，就用应用菜单里**管理 dsh 命令…**下面的**管理 muse 命令…**，对话框和确认步骤都一样。macOS 上它把 `/usr/local/bin/muse` 链到产品主目录里的启动脚本，归属记录和 dsh 的分开放；Windows 上它把启动脚本所在的文件夹注册到当前用户的 PATH，用自己的归属键。启动脚本下次启动就跟上更新和移动，所以移动应用后不用“修复”。卸载 Desktop 前请用**管理 muse 命令… → 移除**；卸载程序不动这个注册，也不动产品主目录。
 
 <a id="closing-the-window-and-quitting"></a>
 
@@ -179,7 +181,7 @@ Electron 根据应用语言选择类型化的八种[内置 Client 语言](../../
 
 Windows 和 macOS 会在原生全屏切换及每次页面加载后向渲染器同步全屏状态，让浮层调整顶栏避让距离。
 
-Windows 使用 40 DIP 顶栏，保留原生窗口按钮，颜色随应用调色板同步。侧栏开关旁的本地化“应用”和“编辑”入口打开原生弹出菜单。仅当应用框架发布 shell overlay 席位后才挂载菜单，启动加载期间不显示。“应用”提供检查更新、管理 dsh 命令和退出；“编辑”向当前编辑器发送对应按键，提供撤销、重做、剪切、复制、粘贴、删除和全选，不受自定义快捷键绑定影响。插件管理使用主应用的“插件”页面。按 Alt 不会出现额外的原生菜单行。其他平台保留原生菜单。可编辑区域保留快捷键和不带快捷键标注的右键菜单；命令可用状态由 Chromium 提供，选中的只读文本提供“复制”命令。
+Windows 使用 40 DIP 顶栏，保留原生窗口按钮，颜色随应用调色板同步。侧栏开关旁的本地化“应用”和“编辑”入口打开原生弹出菜单。仅当应用框架发布 shell overlay 席位后才挂载菜单，启动加载期间不显示。“应用”提供检查更新、管理 dsh 命令、管理 muse 命令和退出；“编辑”向当前编辑器发送对应按键，提供撤销、重做、剪切、复制、粘贴、删除和全选，不受自定义快捷键绑定影响。插件管理使用主应用的“插件”页面。按 Alt 不会出现额外的原生菜单行。其他平台保留原生菜单。可编辑区域保留快捷键和不带快捷键标注的右键菜单；命令可用状态由 Chromium 提供，选中的只读文本提供“复制”命令。
 
 macOS 上自定义菜单保留 Electron 的标准 Window 菜单及应用隐藏命令，包括 Minimize（⌘M）和 Hide（⌘H）。其 Edit 菜单复制 Electron 的默认菜单，把 Paste and Match Style 绑定到 ⇧⌘V，并保留 Electron 默认的 ⌥⇧⌘V 作为隐藏别名；Substitutions 和 Speech 标题取自桌面端语言包，其余条目保留 Electron 的英文标签。Linux 保留应用菜单和 Edit 菜单。
 

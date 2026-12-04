@@ -1,7 +1,7 @@
 /** The `muse` command a packaged Muse writes into its product home at each start, for its own shells and terminal tabs. */
 
 import { readFile } from 'node:fs/promises'
-import { join, win32 } from 'node:path'
+import { dirname, join, win32 } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 
 /** The command's entry inside the Desktop runtime directory, a client command of the Muse console (muse-account). */
@@ -29,6 +29,16 @@ export interface MuseCommandLauncher {
   readonly content: string
 }
 
+/**
+ * The launcher file below one product home: `bin/muse`, or `bin\muse.cmd` on Windows.
+ * @param productHome - Product home, such as `~/.muse`.
+ * @param platform - The operating system, which decides the file name and path syntax.
+ * @returns The absolute launcher path.
+ */
+export function museCommandFile(productHome: string, platform: NodeJS.Platform): string {
+  return platform === 'win32' ? win32.join(productHome, 'bin', 'muse.cmd') : join(productHome, 'bin', 'muse')
+}
+
 /** A POSIX shell word that keeps every character literal. */
 const shellWord = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
 
@@ -50,12 +60,12 @@ function cmdText(value: string): string {
  * @returns The folder, the file and its content.
  */
 export function museCommandLauncher(installation: MuseCommandInstallation): MuseCommandLauncher {
+  const file = museCommandFile(installation.productHome, installation.platform)
   if (installation.platform === 'win32') {
-    const directory = win32.join(installation.productHome, 'bin')
     const entry = win32.join(installation.runtimeDir, ...ENTRY)
     return {
-      directory,
-      file: win32.join(directory, 'muse.cmd'),
+      directory: win32.dirname(file),
+      file,
       content: [
         '@echo off',
         ':: Written by Muse at each start; edits do not last.',
@@ -69,11 +79,10 @@ export function museCommandLauncher(installation: MuseCommandInstallation): Muse
       ].join('\r\n'),
     }
   }
-  const directory = join(installation.productHome, 'bin')
   const entry = join(installation.runtimeDir, ...ENTRY)
   return {
-    directory,
-    file: join(directory, 'muse'),
+    directory: dirname(file),
+    file,
     content: [
       '#!/bin/sh',
       '# Written by Muse at each start; edits do not last.',

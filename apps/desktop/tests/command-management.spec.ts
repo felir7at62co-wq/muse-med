@@ -2,9 +2,9 @@
 
 import { expect, it } from 'vitest'
 import { en, zh } from '../src/locale.ts'
-import { presentCommandManagement } from '../src/command-management.ts'
+import { commandMessages, presentCommandManagement } from '../src/command-management.ts'
 
-it.each([en, zh])('shows installation, repair/removal and shadowed command locations', (messages) => {
+it.each([commandMessages(en, 'dsh'), commandMessages(zh, 'dsh')])('shows installation, repair/removal and shadowed command locations', (messages) => {
   const destination = '/usr/local/bin/dsh'
   const missing = presentCommandManagement({ managed: false, available: false, destination }, messages, 'darwin')
   expect(missing.buttons).toEqual([messages.cliCommandInstall, messages.cancel])
@@ -34,6 +34,15 @@ it.each([
     { managed: false, available: false, destination, selectionUnknown: true },
   ]
   await expect(JSON.stringify({
-    dialogs: states.map(state => presentCommandManagement(state, messages, platform)),
+    dialogs: states.map(state => presentCommandManagement(state, commandMessages(messages, 'dsh'), platform)),
   }, null, 2) + '\n').toMatchFileSnapshot(`./expected/command-management-${platform}-${language}.json`)
+})
+
+it.each([en, zh])('names the muse command in its own dialogs', (messages) => {
+  const muse = commandMessages(messages, 'muse')
+  const dialog = presentCommandManagement({ managed: true, available: true, destination: '/usr/local/bin/muse', activeCommand: '/opt/homebrew/bin/muse' }, muse, 'darwin')
+  expect(dialog.title).toBe(messages.cliCommandTitle.replace('{command}', 'muse'))
+  expect(dialog.detail).toContain(messages.cliCommandShadowed.replace('{command}', 'muse'))
+  expect(JSON.stringify(dialog)).not.toContain('{command}')
+  expect(JSON.stringify(dialog)).not.toContain('dsh')
 })

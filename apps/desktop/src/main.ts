@@ -65,7 +65,7 @@ import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './upd
 import { desktopUpdateErrorSummary, presentDesktopUpdate } from './update-presentation.ts'
 import { desktopErrorState } from './startup-error.ts'
 import { productHomeFor } from './product-home.ts'
-import { museCommandLauncher, withMuseCommandPath, writeMuseCommand } from './muse-command.ts'
+import { museCommandFile, museCommandLauncher, withMuseCommandPath, writeMuseCommand } from './muse-command.ts'
 import { DesktopMandatoryUpdatePolicy, resolveDesktopPolicyConfig, type DesktopPolicyState } from './mandatory-update-policy.ts'
 import { desktopClientCommitHash, desktopClientMetadata, desktopClientVersion, desktopCoreVersion } from './client-metadata.ts'
 import { readDesktopLoginShellEnvironment, resolveDesktopLoginShellConfig } from './login-shell-environment.ts'
@@ -636,8 +636,10 @@ async function main(): Promise<void> {
         commitHash: desktopClientCommitHash() }),
       buttons: [locale.messages.updateAcknowledge], cancelId: 0 })
   }
+  const museCommandHome = process.env.MUSE_HOME
   const commandManager = new DesktopCommandManager({
     resources: process.resourcesPath,
+    museLauncher: app.isPackaged && museCommandHome !== undefined ? museCommandFile(museCommandHome, process.platform) : undefined,
     isPackaged: app.isPackaged,
     isInstalledLocation: () => process.platform !== 'darwin' || app.isInApplicationsFolder(),
     isInstalling: () => updateState.phase === 'installing',
@@ -1499,7 +1501,11 @@ async function main(): Promise<void> {
     { type: 'separator' },
     { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
     ...process.platform === 'darwin' || process.platform === 'win32'
-      ? [{ label: currentDesktopLocale().messages.cliCommandMenu, click: () => { void commandManager.show() } }] : [],
+      ? (['dsh', 'muse'] as const).map(command => ({
+        label: formatDesktopMessage(currentDesktopLocale().messages.cliCommandMenu, { command }),
+        click: () => { void commandManager.show(command) },
+      }))
+      : [],
     { type: 'separator' },
     ...development ? [
       { label: currentDesktopLocale().messages.reloadPageMenu, role: 'reload' as const },

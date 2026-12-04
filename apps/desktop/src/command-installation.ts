@@ -13,6 +13,8 @@ export interface FileCommandInstallation {
   readonly destination: string
   readonly launcher: string
   readonly linkHelper: string
+  /** File name of the ownership record beside the destination; each command in one directory has its own. */
+  readonly receipt: string
 }
 
 type Entry = { readonly kind: 'symlink'; readonly fingerprint: string; readonly target: string }
@@ -53,7 +55,7 @@ function digest(value: unknown): string {
 }
 
 function receiptPath(options: FileCommandInstallation): string {
-  return join(dirname(options.destination), '.dsh-desktop-command.json')
+  return join(dirname(options.destination), options.receipt)
 }
 
 async function readEntry(path: string): Promise<Entry> {
