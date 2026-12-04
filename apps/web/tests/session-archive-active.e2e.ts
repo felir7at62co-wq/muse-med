@@ -223,8 +223,11 @@ describe.skipIf(MODE === 'record')('web e2e: archiving a running Session stops i
     await clickHoverAction(sessionRow(), 'Session actions for ')
     await page.getByRole('menuitem', { name: 'Unarchive session' }).click()
     await expect.poll(() => [...scaffold.ctx.workspaceRegistry.archivedSessionIds], { timeout: 10_000 }).toEqual([])
-    await sessionRow().click()
-    await expect.poll(() => sessionRow().getAttribute('aria-selected'), { timeout: 10_000 }).toBe('true')
+    // The Host can finish restoring before the sidebar receives the new archive state.
+    const restoredRow = sessionRow()
+    await expect.poll(() => restoredRow.getAttribute('aria-description'), { timeout: 10_000 }).toBeNull()
+    await restoredRow.click()
+    await expect.poll(() => restoredRow.getAttribute('aria-selected'), { timeout: 10_000 }).toBe('true')
 
     const composer = page.locator('[data-composer-input]').last()
     await writeComposerDraft(page, composer, CONTINUE_PROMPT)
