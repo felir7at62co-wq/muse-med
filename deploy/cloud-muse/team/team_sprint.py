@@ -13,7 +13,9 @@ is exchanged for the session cookie, and neither is printed. No restart is neede
 
 A payload names Bots and schedules by their current name or title. Every text edit (Bot instructions, skill text,
 schedule prompt) is an exact replacement whose old text must occur once in the live text; otherwise the run stops before
-anything changes. A payload may also write files under the cloud workspace for muse-cloud and make a folder there a
+anything changes. A new Bot copies another Bot's settings and either edits the copied instructions or, with
+`instructions`, takes a whole new text. Steps that only root can do on the server go in `manual`; plan prints them and
+apply does not run them. A payload may also write files under the cloud workspace for muse-cloud and make a folder there a
 local git repository. A payload with a `draft` field is planned but never applied. `apply`
 holds the cloud deploy lock so it never runs during a release switch, and refuses while the latest switched release
 still waits for its check; `plan` prints whether that gate would stop an apply. A recreated schedule keeps its group chat; an rrule timing becomes `every` and loses its clock phase.
@@ -135,7 +137,7 @@ def build(payload, st, sch, bots, planned=()):
             "name": nb["name"],
             "role": nb.get("role", src.get("role")),
             "color": nb.get("color", src.get("color")),
-            "instructions": replace_once(base, nb.get("replace", []), nb["name"]),
+            "instructions": nb["instructions"] if "instructions" in nb else replace_once(base, nb.get("replace", []), nb["name"]),
             "brief": nb["brief"],
             "model": nb.get("model", src.get("model")),
             "workDir": nb["workDir"],
@@ -505,6 +507,8 @@ def main():
     steps = build(payload, st, sch, bots, planned)
     describe(steps, os.path.join(os.path.dirname(os.path.abspath(args[1])), f"plan-{os.path.basename(args[1])}"),
              monitor_lines(payload, sch))
+    for line in payload.get("manual", []):
+        print("手动  " + line)
     print(release_line())
     if args[0] == "apply":
         if payload.get("draft"):

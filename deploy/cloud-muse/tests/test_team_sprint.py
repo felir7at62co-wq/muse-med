@@ -61,3 +61,14 @@ def test_no_switch_ever_means_nothing_waits(tmp_path):
     assert team.latest_switch() is None
     assert team.release_waiting() is None
     assert '没有切换过的发版' in team.release_line()
+
+
+def test_a_new_bot_with_its_own_instructions_keeps_the_copied_settings_but_not_the_copied_text(tmp_path):
+    team = load_module(tmp_path)
+    bots = {'审稿': {'id': 'b1', 'name': '审稿', 'role': '剧本审校', 'color': 'blue', 'instructions': '你是审稿。',
+                    'model': 'm/flash', 'capabilities': []}}
+    payload = {'new_bots': [{'name': '阅卷', 'copy_from': '审稿', 'role': '改编考试阅卷', 'instructions': '你是阅卷。',
+                             'brief': '回一句准备好了。', 'workDir': '/w/阅卷'}]}
+    [step] = team.build(payload, {'capabilities': []}, {'tasks': []}, bots)
+    assert step['body']['instructions'] == '你是阅卷。'
+    assert (step['body']['model'], step['body']['color'], step['body']['role']) == ('m/flash', 'blue', '改编考试阅卷')
