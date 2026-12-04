@@ -4,7 +4,8 @@ validator accepts the `registration_sha256` that Muse desktop 1.3.7 sends on acq
 invalid_request, so the desktop stops registering voices and holds every later dialogue shot of that speaker); requests to a
 gemini-* upstream model carry tool schemas without non-string enum values (abc13b1c53; Gemini refuses the whole request otherwise);
 and chat is charged what 剧变 charged (owner 12-04): with MUSE_CREDIT_SUPPLIER_LOG the gateway reads 剧变's call log with the
-jubian route's key every 20 s and settles each chat charge again at 剧变's amount (basis `supplier`); a charge 剧变 does not list
+jubian route's key every 90 s (剧变 allows about 20 reads in 20 minutes per address; after a 429 it reads again only once the
+`Retry-After` has passed) and settles each chat charge again at 剧变's amount (basis `supplier`); a charge 剧变 does not list
 within 10 minutes keeps its list price and is counted in a `supplier_charge_missing` journal line. The ledger schema, the video
 project file, store.mjs, credit-store.mjs, package.json and the Studio cloud files are r52b's, so activate and undo change no
 database label or mark: the ledger stays user_version 2 with both one-time marks, the video project file 3. Charges r52d settled
@@ -45,7 +46,7 @@ ledger only to copy it and the two ASR limits only when asked), and never reads 
 import http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
-COMMIT = '995fc16ba71966c6b23cf3d9029ab385d339d1d0'
+COMMIT = 'fbd43d7edffd8855798f66b95b8eb19b02f12f61'
 UNIT = 'muse-minimal-accounts.service'
 R = '/opt/muse/platform/releases'; SUB = 'gateway/services/muse-accounts'
 LIVE = f'{R}/20261204-r52b'; NEW = f'{R}/20261204-r52d'
