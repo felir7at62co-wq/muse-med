@@ -17,7 +17,8 @@ The drop-in only points the unit at r52b; every earlier drop-in stays; the ledge
 Root, on the server, except `local-trial`. Modes:
   check          read-only: live unit, r52 release, models-1201, the ledger mode file, drop-ins
   mode [record|enforce|off]   read or set the ledger mode file (no restart; the gateway rereads it within 30 s)
-  stage          start muse-r52-staging.service (127.0.0.1:19415, model relay 19416) from the r52b release with its own empty state,
+  stage          while the live unit runs r51 or r52b (after activate, to stage a console beside it),
+                 start muse-r52-staging.service (127.0.0.1:19415, model relay 19416) from the r52b release with its own empty state,
                  key, ledger folder (mode enforce), a synthetic model directory, two probe accounts and one Feishu sign-up that
                  the live registration activity counts; the live registration-credit worker's scan against its files as
                  muse-r52-staging-registration-credit.service (registration-drill.mjs, every second); then COMMIT's
@@ -97,6 +98,7 @@ CONSOLE_TAR = OPS / 'incoming' / f'muse-console-{COMMIT[:10]}.tar'
 WUNIT = 'muse-r52-staging-registration-credit.service'               # the live worker's code against the staging gateway
 GRANT_FEN = 10000                                                  # ¥100 the probe administrator grants the member from the company wallet
 STAGE_RECORD, STATE = OPS / 'stage-check.json', OPS / 'activation.json'
+STAGE_LIVE = OPS / 'stage-live.json'                               # the live unit's pid and folder when stage ran; stage-check wants them unchanged
 STAGE_CHECKS = (
     'login-page', 'login-look', 'sign-in-admin', 'sign-in-member', 'account-page',
     'admin-redirect', 'admin-redirect-head', 'feedback-redirect', 'member-admin-refused',
@@ -354,7 +356,7 @@ def local_trial():
 
 
 def problems_live():
-    """Preconditions shared by check and activate: the unit runs r51 with r51's drop-in last, r52 is built from COMMIT, models-1201 exists, and the ledger's mode file is valid."""
+    """Preconditions shared by check and activate: the unit runs r51 with r51's drop-in last, and problems_release() holds none."""
     P = []
     pid = show('MainPID')
     if show('ActiveState') != 'active' or cwd(pid) != LIVE_SUB: P.append(f'{UNIT} is not active on r51 (pid {pid}, cwd {cwd(pid)})')
@@ -362,6 +364,13 @@ def problems_live():
     if OURS.name in names or OURS.exists(): P.append(f'{OURS.name} already exists')
     elif not names or names[-1] != PREV_DROPIN: P.append(f'the last drop-in is {names[-1] if names else None}, not r51\'s')
     if show('WorkingDirectory') != LIVE_SUB or exec_argv()[-1:] != [f'{LIVE_SUB}/gateway.mjs']: P.append('WorkingDirectory or ExecStart is not r51\'s')
+    return P + problems_release()
+
+
+def problems_release():
+    """Preconditions of stage and activate that do not depend on the release the unit runs: r52b is built from COMMIT, models-1201
+    exists, the ledger's mode file is valid, and the 剧壳 import folder is owned as the gateway expects."""
+    P = []
     mode_file = CREDIT / 'mode.json'
     try: current = json.loads(mode_file.read_text())
     except (OSError, ValueError): current = None
@@ -436,7 +445,9 @@ def console_up(timeout=60):
 
 def stage():
     if active(SUNIT) or active(CUNIT) or active(WUNIT) or S.exists() or CS.exists(): sys.exit('STOP: staging is already set up; run stage-stop first')
-    P = [p for p in problems_live() if 'drop-in' not in p]
+    P = problems_release()
+    live = {'pid': show('MainPID'), 'cwd': cwd(show('MainPID'))}
+    if show('ActiveState') != 'active' or live['cwd'] not in (LIVE_SUB, NEW_SUB): P.append(f'{UNIT} is not active on r51 or r52b (pid {live["pid"]}, cwd {live["cwd"]})')
     if not CONSOLE_TAR.is_file(): P.append(f'{CONSOLE_TAR} is missing')
     if P: sys.exit('STOP: ' + '; '.join(P))
     if not WORKER_CONFIG.is_file(): sys.exit(f'STOP: {WORKER_CONFIG} is missing')
@@ -457,6 +468,7 @@ def stage():
     make_console(ids)
     OPS.mkdir(mode=0o700, exist_ok=True)
     secret = OPS / 'staging-passwords.json'; secret.write_text(json.dumps({**passwords, 'ids': ids})); secret.chmod(0o600)
+    STAGE_LIVE.write_text(json.dumps(live) + '\n')
     props = ['User=muse-gateway', 'Group=muse-gateway', f'WorkingDirectory={NEW_SUB}', 'ProtectSystem=strict', f'ReadWritePaths={S}',
              'ProtectHome=yes', 'PrivateTmp=yes', 'NoNewPrivileges=yes', 'MemoryMax=2G', 'UMask=0077']
     env = [f'--setenv={k}={v}' for k, v in {**stage_env(S, key, SPORT), 'MUSE_MODEL_CONFIG': f'{S}/model.json',
@@ -606,7 +618,8 @@ def stage_check():
     saved = json.loads((OPS / 'staging-passwords.json').read_text()); passwords, ids = saved, saved['ids']
     since = show('ActiveEnterTimestamp', SUNIT)
     steps, notes = probe(SPORT, NEW_SUB, passwords, journal(SUNIT, since), expected_accounts=len(ids))
-    steps['live-untouched'] = cwd(show('MainPID')) == LIVE_SUB
+    live = json.loads(STAGE_LIVE.read_text())
+    steps['live-untouched'] = {'pid': show('MainPID'), 'cwd': cwd(show('MainPID'))} == live
     cookies = {}
     for who in ('admin', 'member'):
         st, h, _ = request(SPORT, 'POST', '/login', form={'username': 'probe' + who, 'password': passwords[who]})
@@ -701,7 +714,7 @@ def stage_stop():
         if active(unit): subprocess.run(['systemctl', 'stop', unit], check=True)
     for folder in (CS, S):
         if folder.exists(): shutil.rmtree(folder)
-    (OPS / 'staging-passwords.json').unlink(missing_ok=True)
+    (OPS / 'staging-passwords.json').unlink(missing_ok=True); STAGE_LIVE.unlink(missing_ok=True)
     print(f'staging stopped; {S} and {CS} removed')
 
 
