@@ -1,7 +1,7 @@
 // Muse: signing the phone in, the way Muse on a computer signs in (the gateway's device
 // login, services/muse-accounts/desktop-login.mjs). The app asks the gateway for a sign-in
-// attempt, opens its authorize page in the phone's browser (Feishu, which can hand over to the
-// Feishu app), shows the attempt's code, and checks the attempt until the person has
+// attempt, opens its authorize page in the Feishu app or, without Feishu, the phone's browser
+// (signin-page.ts), shows the attempt's code, and checks the attempt until the person has
 // confirmed that code on the gateway's page. The gateway then answers with its session.
 import { forgetGatewayComputers } from '../store.ts'
 import { MUSE_ORIGIN, museFetch, saveSession } from './session.ts'
@@ -36,7 +36,7 @@ async function post(path: string, values: Record<string, string>): Promise<Respo
 
 /**
  * Starts a sign-in with Feishu.
- * @returns The attempt; open `authorizeUrl` in the browser and show `code`.
+ * @returns The attempt; open `authorizeUrl` with openSignInPage() and show `code`.
  */
 export async function startSignIn(): Promise<SignInAttempt> {
   let response: Response

@@ -8,7 +8,8 @@
   "files": [],
   "scripts": {
     "build": "vite build",
-    "dev": "vite"
+    "dev": "vite",
+    "test": "vitest run --root ../.. apps/muse-download-web/tests"
   },
   "dependencies": {
     "lucide-react": "1.83.0",

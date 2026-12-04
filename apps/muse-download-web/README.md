@@ -56,7 +56,7 @@ A release entry also names `name`, `size`, `sha256` and an https `url`. The cons
 ## Tests
 
 ```sh
-pnpm vitest run apps/muse-download-web/tests
+pnpm --filter @deepseek-ai/dsh-muse-download-web test
 ```
 
-The tests cover manifest validation, platform selection, byte and day formatting, and the page's data states with a stubbed fetch.
+The script runs the repository's Vitest configuration on `tests/` only, so the compiled copies that `tsc` writes to `lib/types/tests/` are never collected. The tests cover manifest validation, platform selection, byte and day formatting, and the page's data states with a stubbed fetch.

@@ -56,7 +56,7 @@ Vite 把静态文件写入 `tmp/muse-download-web/`，资源路径前缀是 `/co
 ## 测试
 
 ```sh
-pnpm vitest run apps/muse-download-web/tests
+pnpm --filter @deepseek-ai/dsh-muse-download-web test
 ```
 
-测试覆盖清单校验、认系统、大小和日期的格式，以及用假的 fetch 跑页面的几种数据状态。
+这个脚本用仓库根目录的 Vitest 配置，只跑 `tests/`，`tsc` 写到 `lib/types/tests/` 的编译副本不会被收进来。测试覆盖清单校验、认系统、大小和日期的格式，以及用假的 fetch 跑页面的几种数据状态。
