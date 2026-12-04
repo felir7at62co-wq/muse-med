@@ -292,6 +292,7 @@ export const EVENT_SCOPE_PAGE: Record<string, string> = {
   'llm-pi-ai': 'llm-streaming.md',
   'mcp-manager': 'mcp.md',
   'permission-presets': 'permission-presets.md',
+  'pwsh': 'shell.md',
   'session': 'session.md',
   'settings': 'settings.md',
   'skills': 'skills.md',

@@ -124,6 +124,37 @@ describe.skipIf(!hasPwsh)('pwsh tool over the real pwsh executor', () => {
     expect(await readFile(original, 'utf8')).toBe('manually edited timeline')
   }, 60_000)
 
+  it.skipIf(process.platform !== 'win32')('stops the two observed production copies only for the designated shell caller', async () => {
+    const formal = join(dir, '视频', '交付视频'), working = join(dir, 'exports')
+    const old = join(formal, '10.mp4'), owner = agent(), manual = agent()
+    await Promise.all([mkdir(formal, { recursive: true }), mkdir(working)])
+    await writeFile(old, 'existing episode')
+    await writeFile(join(working, '10.mp4'), 'unreviewed candidate')
+    await symlink(formal, join(dir, 'linked-delivery'), 'junction')
+    const selected = owner as unknown
+    ctx.on('pwsh/copy-protection-roots', async ({ agent }) => agent === selected ? [formal] : undefined)
+    const run = (command: string, subject = owner) => call('pwsh', { command, description: 'copy delivery fixture' }, subject)
+    for (const command of [
+      "$src='exports\\10.mp4'; Copy-Item $src '视频\\交付视频\\10.mp4' -Force",
+      "$src='exports\\10.mp4'; $dst=Join-Path (Get-Location).Path '视频\\交付视频\\10.mp4'; Copy-Item -LiteralPath $src -Destination $dst -Force",
+      "cpi 'exports\\10.mp4' '.\\linked-delivery\\new.mp4' -Force",
+    ]) {
+      const result = await run(command)
+      expect(text(result)).toContain('Muse stopped Copy-Item')
+      expect(await readFile(old, 'utf8')).toBe('existing episode')
+      expect(await readdir(formal)).toEqual(['10.mp4'])
+    }
+    const recursive = await run("Copy-Item 'exports' '待复核' -Recurse -Force -ErrorAction Stop")
+    expect(recursive.value).toMatchObject({ kind: 'foreground', exitCode: 0 })
+    expect(await readFile(join(dir, '待复核', '10.mp4'), 'utf8')).toBe('unreviewed candidate')
+    const dryRun = await run("Copy-Item 'exports\\10.mp4' '视频\\交付视频\\dry.mp4' -WhatIf")
+    expect(text(dryRun)).not.toContain('Muse stopped Copy-Item')
+    expect(await readdir(formal)).toEqual(['10.mp4'])
+    const direct = await run("Copy-Item 'exports\\10.mp4' '视频\\交付视频\\manual.mp4' -ErrorAction Stop", manual)
+    expect(direct.value).toMatchObject({ kind: 'foreground', exitCode: 0 })
+    expect(await readFile(join(formal, 'manual.mp4'), 'utf8')).toBe('unreviewed candidate')
+  }, 60_000)
+
   it('runs a command and returns stdout with no marker on a clean exit', async () => {
     const result = await call('pwsh', { command: 'Write-Output hi', description: 'say hi' }, agent())
     expect(result.isError).toBe(false)

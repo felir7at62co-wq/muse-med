@@ -311,4 +311,27 @@ list(): BashEnvVariableInfo[]
 Types: [DshEnvironment](subprocess.zh.md) · [ToolExecution](tools.zh.md)
 
 Source: [`packages/shell/shell-env/src/index.ts`](../../packages/shell/shell-env/src/index.ts)
+
+<a id="pwsh-events"></a>
+
+### `pwsh/*` events
+
+<a id="pwshcopy-protection-roots--serial"></a>
+
+#### `pwsh/copy-protection-roots` — serial
+
+Local copy destinations protected by the deployment for this specific shell call.
+
+```ts cordis-catalog
+/**
+ * Local copy destinations protected by the deployment for this specific shell call.
+ * @param exec - the native tool execution with its authenticated caller.
+ * @mode serial
+ */
+'pwsh/copy-protection-roots'(exec: Readonly<ToolExecution>): Promise<readonly string[] | undefined>
+```
+
+Types: [ToolExecution](tools.zh.md)
+
+Source: [`packages/shell/tool-pwsh/src/index.ts`](../../packages/shell/tool-pwsh/src/index.ts)
 <!-- END GENERATED cordis-surface -->

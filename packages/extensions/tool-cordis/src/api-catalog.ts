@@ -6507,6 +6507,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'pwsh/copy-protection-roots',
+    mode: 'serial',
+    signature: '\'pwsh/copy-protection-roots\'(exec: Readonly<ToolExecution>): Promise<readonly string[] | undefined>',
+    summary: 'Local copy destinations protected by the deployment for this specific shell call.',
+    description: 'Local copy destinations protected by the deployment for this specific shell call.',
+    parameters: [{ name: 'exec', description: 'the native tool execution with its authenticated caller.' }],
+  },
+  {
     name: 'schedule/changed',
     mode: 'emit',
     signature: '\'schedule/changed\'(): void',

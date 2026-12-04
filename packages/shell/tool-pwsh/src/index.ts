@@ -42,7 +42,18 @@ import { processJob, processOutcome, processSources, ringDelta } from './backgro
 import type { ProcessJobHooks } from './background.ts'
 import { renderPwshJobRead, renderPwshPromoted, renderPwshResult } from './render.ts'
 import type { RenderablePwshResult } from './render.ts'
-import { protectPowerShellRemovals } from './protected-removal.ts'
+import { mayCopyPowerShellItems, protectPowerShellCopies, protectPowerShellRemovals } from './protected-removal.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Local copy destinations protected by the deployment for this specific shell call.
+     * @param exec - the native tool execution with its authenticated caller.
+     * @mode serial
+     */
+    'pwsh/copy-protection-roots'(exec: Readonly<ToolExecution>): Promise<readonly string[] | undefined>
+  }
+}
 
 declare module '@deepseek-ai/dsh-jobs' {
   interface JobKindMap {
@@ -536,9 +547,15 @@ export function apply(ctx: Context, config: Config = {}): void {
           : { ...(standingPolicy as SandboxExecutionPolicy), mode: approvedMode }
         const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
         const workdir = resolveWorkdir(args.workdir, cwd)
-        const command = process.platform === 'win32' && policy?.mode !== 'read-only'
+        const protectLocalPaths = process.platform === 'win32' && policy?.mode !== 'read-only'
+        let command = protectLocalPaths
           ? protectPowerShellRemovals(args.command, ctx.get('sandboxPolicy')?.getProtectedWriteRoots() ?? [])
           : args.command
+        if (protectLocalPaths && mayCopyPowerShellItems(args.command)) {
+          const roots = await ctx.serial('pwsh/copy-protection-roots', exec)
+          exec.signal.throwIfAborted()
+          if (roots !== undefined) command = protectPowerShellCopies(command, roots)
+        }
         const request: ShellExecRequest = {
           command,
           ...workdir !== undefined ? { workdir } : {},

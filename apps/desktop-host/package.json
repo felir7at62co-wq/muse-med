@@ -90,6 +90,7 @@
     "@deepseek-ai/dsh-tool-episode-render": "workspace:*",
     "@deepseek-ai/dsh-tool-jubian": "workspace:*",
     "@deepseek-ai/dsh-tool-present": "workspace:*",
+    "@deepseek-ai/dsh-tool-pwsh": "workspace:*",
     "@deepseek-ai/dsh-tool-schedule": "workspace:*",
     "@deepseek-ai/dsh-tool-shot-script": "workspace:*",
     "@deepseek-ai/dsh-tool-video-inspect": "workspace:*",

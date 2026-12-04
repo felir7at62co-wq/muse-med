@@ -2,7 +2,7 @@
 
 const REMOVAL_NAME = /(?:^|[^\w-])(?:remove-item|del|erase|rd|ri|rm|rmdir)(?=$|[^\w-])/iu
 
-const REMOVAL_PROXY = String.raw`
+const PHYSICAL_PATH_PROBE = String.raw`
 function Get-MuseDraftRemovalPhysicalPath([string] $path) {
     if (-not ('MuseDraftRemovalNativePath' -as [type])) {
         Add-Type -ErrorAction Stop -TypeDefinition @"
@@ -51,6 +51,9 @@ public static class MuseDraftRemovalNativePath {
     return [MuseDraftRemovalNativePath]::Resolve($nativePath)
 }
 
+`
+
+const REMOVAL_PROXY = String.raw`
 function Test-MuseDraftRemovalOverlap([string] $left, [string] $right) {
     $comparison = [StringComparison]::OrdinalIgnoreCase
     if ($left.StartsWith('\\?\UNC\', $comparison)) {
@@ -158,5 +161,100 @@ export function protectPowerShellRemovals(command: string, roots: readonly strin
   if (roots.length === 0 || !REMOVAL_NAME.test(command)) return command
   const encoded = Buffer.from(JSON.stringify(roots), 'utf8').toString('base64')
   const setting = "$script:MuseProtectedRemovalRoots = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "')) | Microsoft.PowerShell.Utility\\ConvertFrom-Json"
-  return [setting, REMOVAL_PROXY, command].join('\n')
+  return [setting, PHYSICAL_PATH_PROBE, REMOVAL_PROXY, command].join('\n')
+}
+
+const COPY_NAME = /(?:^|[^\w-])(?:copy-item|cp|copy|cpi)(?=$|[^\w-])/iu
+
+/**
+ * Decide whether an ordinary PowerShell copy may need the active deployment's destination check.
+ * @param command - Original PowerShell source.
+ */
+export function mayCopyPowerShellItems(command: string): boolean {
+  return COPY_NAME.test(command)
+}
+
+const COPY_PROXY = String.raw`
+function Get-MuseCopyPathKey([string] $path) {
+    $comparison = [StringComparison]::OrdinalIgnoreCase
+    if ($path.StartsWith('\\?\UNC\', $comparison)) { $path = '\\' + $path.Substring(8) }
+    elseif ($path.StartsWith('\\?\', $comparison)) { $path = $path.Substring(4) }
+    return $path.TrimEnd('\') + '\'
+}
+
+function Get-MuseNearestCopyPath([string] $path) {
+    while ($path) {
+        try { $physical = Get-MuseDraftRemovalPhysicalPath $path } catch { return }
+        if ($physical) { return Get-MuseCopyPathKey $physical }
+        $path = [IO.Path]::GetDirectoryName($path)
+    }
+}
+
+function Assert-MuseCopyDestination([string] $destination) {
+    if (-not $destination) { $destination = '.' }
+    $provider = $null
+    $drive = $null
+    try { $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($destination, [ref] $provider, [ref] $drive) }
+    catch { return }
+    if ($provider.Name -ne 'FileSystem') { return }
+    $target = [IO.Path]::GetFullPath($resolved)
+    $comparison = [StringComparison]::OrdinalIgnoreCase
+    $key = Get-MuseCopyPathKey $target
+    $targetPhysical = Get-MuseNearestCopyPath $target
+    foreach ($root in $script:MuseProtectedCopyRoots) {
+        $rootKey = Get-MuseCopyPathKey $root
+        try { $rootPhysical = Get-MuseDraftRemovalPhysicalPath $root } catch { $rootPhysical = $null }
+        if ($key.StartsWith($rootKey, $comparison) -or
+            ($targetPhysical -and $rootPhysical -and $targetPhysical.StartsWith((Get-MuseCopyPathKey $rootPhysical), $comparison))) {
+            throw 'Muse stopped Copy-Item to the unattended project delivery folder. Keep the candidate separate and use drama_render stage_delivery.'
+        }
+    }
+}
+
+function Copy-Item {
+    [CmdletBinding(DefaultParameterSetName = 'Path', SupportsShouldProcess)]
+    param(
+        [Parameter(ParameterSetName = 'Path', Mandatory, Position = 0, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [string[]] $Path,
+        [Parameter(ParameterSetName = 'LiteralPath', Mandatory, ValueFromPipelineByPropertyName)]
+        [Alias('PSPath', 'LP')] [string[]] $LiteralPath,
+        [Parameter(Position = 1, ValueFromPipelineByPropertyName)] [string] $Destination,
+        [switch] $Container,
+        [switch] $Force,
+        [string] $Filter,
+        [string[]] $Include,
+        [string[]] $Exclude,
+        [switch] $Recurse,
+        [switch] $PassThru,
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [pscredential] [System.Management.Automation.CredentialAttribute()] $Credential,
+        [System.Management.Automation.Runspaces.PSSession] $FromSession,
+        [System.Management.Automation.Runspaces.PSSession] $ToSession
+    )
+    begin {
+        $outBuffer = $null
+        if ($PSBoundParameters.TryGetValue('OutBuffer', [ref] $outBuffer)) { $PSBoundParameters['OutBuffer'] = 1 }
+        $cmd = $ExecutionContext.InvokeCommand.GetCommand('Microsoft.PowerShell.Management\Copy-Item',
+            [Management.Automation.CommandTypes]::Cmdlet)
+        $pipeline = { & $cmd @PSBoundParameters }.GetSteppablePipeline($MyInvocation.CommandOrigin)
+        $pipeline.Begin($PSCmdlet)
+    }
+    process {
+        if (-not $WhatIfPreference -and -not $ToSession) { Assert-MuseCopyDestination $Destination }
+        $pipeline.Process($_)
+    }
+    end { $pipeline.End() }
+}
+`
+
+/**
+ * Add destination tracking for ordinary Copy-Item calls in this Windows runspace.
+ * @param command - Original PowerShell source.
+ * @param roots - Absolute local destinations supplied by the deployment for this caller.
+ */
+export function protectPowerShellCopies(command: string, roots: readonly string[]): string {
+  if (roots.length === 0) return command
+  const encoded = Buffer.from(JSON.stringify(roots), 'utf8').toString('base64')
+  const setting = "$script:MuseProtectedCopyRoots = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "')) | Microsoft.PowerShell.Utility\\ConvertFrom-Json"
+  return [setting, PHYSICAL_PATH_PROBE, COPY_PROXY, command].join('\n')
 }
