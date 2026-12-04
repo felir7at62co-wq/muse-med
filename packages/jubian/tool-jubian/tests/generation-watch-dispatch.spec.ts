@@ -824,6 +824,18 @@ it('replays the original preview and key from a native headless Session director
   expect(f.requests.every(row => row.method === 'GET')).toBe(true)
 })
 
+it('reads a relative rework preview from its registered workspace when the current directory service is unloaded', async () => {
+  const f = await host({ generationWatch: false })
+  await f.directoryFiber.dispose()
+  expect(f.ctx.get('workingDirectory')).toBeUndefined()
+  const key = f.plan.idempotencyKey
+  const result = await f.invoke({ method: 'submit_video', preview_path: relative(f.root, f.plan.preview_path), idempotency_key: key })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(result.value).toMatchObject({ idempotency_key: key, put_sent: false })
+  expect((await f.ledger.records()).map(record => record.idempotency_key)).toEqual([key])
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+})
+
 it('refuses headless paths with an ambiguous directory, an unrelated project or an untrusted caller', async () => {
   const f = await host({ generationWatch: false })
   await f.ownedFiber.dispose()
