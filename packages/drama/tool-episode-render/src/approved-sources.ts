@@ -182,8 +182,15 @@ async function verifyContentEvidence(project: string, review: Record<string, unk
   verifyLocalClip?: () => Promise<LocalClipRepairBinding>,
 ): Promise<SourceProcessingEvidence | undefined> {
   const checks = review.content_review
-  if (!record(checks) || checks.embedded_subtitles !== 'absent' || contentChecks.some(key => checks[key] !== 'pass')) {
-    throw new Error(`${label} 内容复核不完整或仍有待修项。请核对所选片的内容、烧录字幕、音画和敏感画面。`)
+  const assessment = record(checks) ? checks : {}
+  const pending = [
+    ...(assessment.embedded_subtitles !== 'absent' ? ['embedded_subtitles'] : []),
+    ...contentChecks.filter(key => assessment[key] !== 'pass'),
+  ]
+  if (pending.length > 0) {
+    throw new HarnessError(`${label} 内容复核不完整或仍有待修项。待核字段为 ${pending.join('、')}。`
+      + '用 video_ocr 完整扫描所选画面，用 video_source_review 保存实际观察。对待核的说话人和音画同步，用所选画面与实际原声核对。'
+      + '只记录已核实的结果。整集成片的人工试听另行记录。', 'SOURCE_CONTENT_REVIEW_REQUIRED')
   }
   if (!Array.isArray(review.review_frames) || review.review_frames.length === 0) {
     throw new Error(`${label} 缺少审核抽帧。`)
@@ -373,7 +380,7 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
       if (delivering && (requireContent || separate || reviews.size > 0)) {
         const status = approved?.row.status
         if (!separate && (approved === undefined || status === 'pending' || status === 'unverified')) {
-          throw new PendingEpisodeSourceReview(`${label} 缺少本集选源审核，记录为待人工复核。`)
+          throw new PendingEpisodeSourceReview(`${label} 缺少本集选源审核。核对当前分包、选片和原声，补齐源片审核和 source_qa 后重新 prepare。`)
         }
         throw new Error(`${label} 缺少本集选源审核，独立原声音频须有明确来源后才能归档。`)
       }
@@ -419,7 +426,8 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
         plan?.script_id, capture, staged, verifyPatch, verifyClip)
       if (review.source_qa === undefined && review.subtitle_cleanup === 'not_required' && !separate && !patchDeclared
         && !review.local_clip_repair && !review.video_upscale && !review.source_clock_conform) {
-        throw new PendingEpisodeSourceReview(`${label} 原片无需去字幕，未提供 source_qa，待补此片段的观察记录后再交付。`)
+        throw new PendingEpisodeSourceReview(`${label} 原片无需去字幕，未提供 source_qa。`
+          + '对所选片运行 video_ocr 完整扫描并用 video_source_review 保存实际观察，补齐工具回执和 SHA-256 后重新 prepare。')
       }
       sourceQa = await verifySourceQa({ project: paths.project, review, videoPath: row.video, videoSha256,
         originalPath: row.audio, originalSha256: audioSha256 ?? videoSha256,

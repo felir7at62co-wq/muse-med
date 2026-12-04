@@ -159,6 +159,23 @@ it('checks an unattended render against timed source OCR without enabling OCR fo
   const oldCandidate = await executeToolFixture(ctx, { ...runContext(), agent: owner, name: 'drama_render', arguments: stage })
   expect(oldCandidate).toMatchObject({ isError: true, error: { info: { code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED' } } })
   expect(JSON.stringify(oldCandidate.content)).toContain('缺少完整的单集续跑来源回执')
+  const reviews = join(project, 'reviews'), packages = join(project, 'episode_packages', '10')
+  await mkdir(reviews)
+  await mkdir(packages, { recursive: true })
+  await writeFile(join(reviews, 'ep10-p01.json'), JSON.stringify({ status: 'pending' }))
+  await writeFile(join(packages, 'package.json'), JSON.stringify({ episode: '10', video_tasks: [{ shots: [1] }] }))
+  await writeFile(paths.sources, JSON.stringify({ shots: [{ shot: 1, video: source, package: 1 }] }))
+  await writeFile(paths.subtitle, '1\n00:00:08,200 --> 00:00:09,450\n换一行对白\n')
+  const render = (agent: typeof owner, arguments_: Record<string, unknown>) =>
+    executeToolFixture(ctx, { ...runContext(), agent, name: 'drama_render', arguments: arguments_ })
+  const resume = { ...args, resume: true }
+  const pending = await render(owner, resume)
+  expect(pending.isError).toBe(true)
+  expect(JSON.stringify(pending.content)).toContain('EP10 镜头 1 P1 缺少本集选源审核')
+  for (const preview of [await render(owner, { ...resume, candidate_only: true }), await render(manual, resume)]) {
+    expect(preview.isError).toBe(true)
+    expect(JSON.stringify(preview.content)).toContain('整集原声 master')
+  }
   expect(ocr).toHaveBeenCalledOnce()
   expect(await readFile(paths.output, 'utf8')).toBe('previous candidate')
 
@@ -769,7 +786,7 @@ describe('registration', () => {
       required: string[]
     }
     expect(Object.keys(parameters.properties).sort()).toEqual([
-      'alignment', 'audio', 'bgm', 'bgm_generation', 'bgm_plan', 'draft', 'duration_seconds', 'ending_audio', 'ending_effect', 'episode', 'force',
+      'alignment', 'audio', 'bgm', 'bgm_generation', 'bgm_plan', 'candidate_only', 'draft', 'duration_seconds', 'ending_audio', 'ending_effect', 'episode', 'force',
       'intended_use', 'last_shot', 'lines', 'method', 'mix_profile', 'output', 'project', 'resume', 'shots',
       'speech_decisions', 'speech_transcripts', 'start_seconds', 'subtitle_plan', 'subtitle_srt', 'timeline',
     ])

@@ -7508,7 +7508,11 @@ Source: [`packages/drama/tool-bgm-compose/src/index.ts`](../packages/drama/tool-
     },
     "resume": {
       "type": "boolean",
-      "description": "render 可选：仅用于完整单集。独立复核并复用输入完全一致的已有候选。没有可复用收据时保留已有文件并另存候选。以返回的 output 为实际成片路径。"
+      "description": "render 可选：仅用于完整单集。独立复核并复用输入完全一致的已有候选。没有可复用收据时保留已有文件并另存候选。以返回的 output 为实际成片路径。无人值守短剧的完整续渲染在编码前复核正式交付所需的源片证据。"
+    },
+    "candidate_only": {
+      "type": "boolean",
+      "description": "render 可选：工作预览设 true，保留续渲染能力并跳过无人值守任务新增的正式源片预检。项目本身的严格要求仍适用。"
     },
     "draft": {
       "type": "string",
