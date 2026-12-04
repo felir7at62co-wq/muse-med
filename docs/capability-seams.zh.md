@@ -39,6 +39,7 @@ flowchart LR
   svc_jubianEpisodeDelivery["ctx.jubianEpisodeDelivery<br/>Approved episode admission and publication"]
   svc_jubianHistoricalVideoSource["ctx.jubianHistoricalVideoSource<br/>Same-Session historical video verification"]
   pkg_tool_episode_render["tool-episode-render"]
+  svc_jubianEraseUpscaleSource["ctx.jubianEraseUpscaleSource<br/>Same-Session subtitle erasure and upscale verification"]
   pkg_tool_shot_script["tool-shot-script"]
   svc_shotScriptVoice["ctx.shotScriptVoice<br/>Authored dialogue lookup"]
   svc_jubianImage["ctx.jubianImage<br/>Jubian account image routes"]
@@ -541,6 +542,7 @@ flowchart LR
   pkg_tool_jubian --> svc_approvedEpisodeRenderer
   pkg_tool_jubian --> svc_generationWorkspaceAuthority
   pkg_tool_jubian --> svc_jubianEpisodeDelivery
+  pkg_tool_jubian --> svc_jubianEraseUpscaleSource
   pkg_tool_jubian --> svc_jubianGenerationSessionBindings
   pkg_tool_jubian --> svc_jubianHistoricalVideoSource
   pkg_tool_jubian --> svc_jubianImage
@@ -627,6 +629,7 @@ flowchart LR
   svc_jobs --> pkg_tool_pwsh
   svc_jobs --> pkg_tool_terminal
   svc_jubianEpisodeDelivery --> pkg_desktop_host
+  svc_jubianEraseUpscaleSource --> pkg_tool_episode_render
   svc_jubianGenerationSessionBindings --> pkg_desktop_host
   svc_jubianGenerationSessionBindings --> pkg_tool_jubian
   svc_jubianHistoricalVideoSource --> pkg_tool_episode_render
@@ -781,6 +784,7 @@ flowchart LR
 | `ctx.approvedEpisodeRenderer` | `seam` | [`tool-jubian`](../packages/jubian/tool-jubian) | `desktop-host` | [`tool-jubian`](../packages/jubian/tool-jubian) | - | Desktop Host captures renderer configuration and manages media processes; the episode service consumes approved inputs without new video generation. |
 | `ctx.jubianEpisodeDelivery` | `core` | [`tool-jubian`](../packages/jubian/tool-jubian) | - | `desktop-host` | - | Owns admitted local render jobs and publication records; Desktop Host pauses admission and observes remaining work during update or quit. |
 | `ctx.jubianHistoricalVideoSource` | `core` | [`tool-jubian`](../packages/jubian/tool-jubian) | - | [`tool-episode-render`](../packages/drama/tool-episode-render) | - | 将供应商原始结果与下载文件绑定到当前 Session 的原生工具证据，无需再次调用供应商。 |
+| `ctx.jubianEraseUpscaleSource` | `core` | [`tool-jubian`](../packages/jubian/tool-jubian) | - | [`tool-episode-render`](../packages/drama/tool-episode-render) | - | 核对同一 Session 中原生去字幕和转高清的回执，确认它们与原片及选用的本地媒体一致。 |
 | `ctx.shotScriptVoice` | `core` | [`tool-shot-script`](../packages/drama/tool-shot-script) | - | [`tool-episode-render`](../packages/drama/tool-episode-render) | - | 用户明确请求声线复核时，返回原稿中说话人和台词字段。 |
 | `ctx.jubianImage` | `core` | [`tool-jubian`](../packages/jubian/tool-jubian) | - | [`drama-settings`](../packages/drama/drama-settings) | - | Reads account-accessible image generation routes without exposing the credential or submitting paid work. |
 | `ctx.jubianToken` | `core` | [`tool-jubian`](../packages/jubian/tool-jubian) | - | [`tool-jubian`](../packages/jubian/tool-jubian) | - | Describes, stores and clears the credential through the existing credential provider; the browser receives status without the stored token. |
