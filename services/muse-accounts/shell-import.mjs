@@ -1,7 +1,7 @@
 /** 剧壳导入: a system job that puts the 剧壳 scripts of high-spend dramas into the script library's import folder.
  *
- * It runs with one account's saved connector tokens (the owner's) and only when both its 消耗 and 剧壳 connectors are
- * `ready` and allowed to send their token. One run reads each drama's spend from launch to yesterday (settled days
+ * It runs with one account's saved connector tokens (the owner's). The spend table needs only the 消耗 connector `ready` and
+ * allowed to send its token; importing also needs the 剧壳 connector, so a lapsed 剧壳 token does not freeze the console's spend. One run reads each drama's spend from launch to yesterday (settled days
  * only) from nexus in one paged range query, sums the rows of one 剧目 (its 上线剧名 rows), keeps 剧目 at or above the threshold, and
  * for each:
  *  - matches it to exactly one 剧壳 drama by normalized title over every page of 剧壳's search (剧目 first, then each 上线剧名);
@@ -342,18 +342,20 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
   const counts={considered:0,imported:0,unchanged:0,skipped:0},kinds=new Map();
   const skipped=reason=>{counts.skipped++;const kind=reasonKind(reason??'');kinds.set(kind,(kinds.get(kind)??0)+1);};
   try{
-   const credentials=new Map();
-   for(const connector of ['nexus','drama-shell']){
-    if(!secure(connector))return finish('plaintext-not-allowed');
+   const credentials=new Map(),unready=connector=>{
+    if(!secure(connector))return 'plaintext-not-allowed';
     const credential=store.credential(account,connector);
-    if(credential?.state!=='ready')return finish('not-ready:'+connector+':'+(credential?.state??'none'));
-    credentials.set(connector,credential);
-   }
+    if(credential?.state!=='ready')return 'not-ready:'+connector+':'+(credential?.state??'none');
+    credentials.set(connector,credential);return null;
+   };
+   const nexusStop=unready('nexus');if(nexusStop)return finish(nexusStop);
+   const shellStop=unready('drama-shell');
    const scope=forCredentials(credentials);
    const to=beijingDay(started-DAY_MS);
    const spend=await scope.call('nexus','import/nexus-cumulative',{from:'2020-01-01',to},async token=>{const value=await upstreams.nexus.cumulative(token,{from:'2020-01-01',to});return {...value,rows:value.value.rows.length};});
    scope.assertCurrent();
    if(spendDb)saveSpend(spend.value.rows,to,now());
+   if(shellStop)return finish(shellStop);
    const groups=groupSpendRows(spend.value.rows).filter(group=>group.total>=threshold).sort((a,b)=>b.total-a.total);
    counts.considered=groups.length;
    // Every 剧目 is matched before anything is written, so a 剧壳 drama that two 剧目 match is skipped for both instead of written twice.

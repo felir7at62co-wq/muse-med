@@ -232,11 +232,15 @@ test('later runs reuse matches for a day, import only changed files, and a new f
  assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM shell_imports WHERE shell_id='1539'").get().n,2);
 });
 
-test('a run waits for both connectors, stops at a 401 and marks the connector expired without retrying',async t=>{
+test('a run saves spend with 消耗 alone, waits for 剧壳 before importing, stops at a 401 and marks the connector expired without retrying',async t=>{
  const f=await setup(t);
- f.store.setState(OWNER,'drama-shell','failed');
- assert.equal((await f.job.run()).result,'not-ready:drama-shell:failed');
+ f.store.setState(OWNER,'nexus','expired');
+ assert.equal((await f.job.run()).result,'not-ready:nexus:expired');
  assert.equal(f.state.hits.size,0);
+ f.store.setState(OWNER,'nexus','ready');f.store.setState(OWNER,'drama-shell','failed');
+ assert.equal((await f.job.run()).result,'not-ready:drama-shell:failed');
+ assert.deepEqual([...f.state.hits.keys()].filter(path=>path.startsWith('/shell')),[]);
+ assert.ok(f.spendDb.prepare('SELECT COUNT(*) AS n FROM drama_spend').get().n>0,'the spend table is saved without 剧壳');
  f.store.setState(OWNER,'drama-shell','ready');
  f.state.shellToken='rotated';
  const summary=await f.job.run();
