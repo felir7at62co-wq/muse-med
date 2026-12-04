@@ -13,6 +13,8 @@ description: Use when 组装或检查仿真人短剧的交付目录，把已确�
 
 ## 无人值守逐集复核
 
+备用渲染的 `status: succeeded` 只代表输出可播放。读取 `delivery_status: candidate` 和本次烧入的 SRT、时间线摘要。复核从归档路径实际播放的 MP4 与同版剪映草稿，尤其看被返修的字幕时段。仅补 SRT 文件或改写候选报告，不能替代重新出片和核对实际显示。渲染中字幕或时间线版本变化时保留旧输出，沿当前输入重试。
+
 每集独立归档。普通识别差异保留本版时间点和原话（如“做饭了／啦”），整集未听校、目测不确定的镜头进入待审清单。用 `assemble_delivery.py --project <项目> --episode <集号> --candidate-receipt <stage_delivery返回的回执或本集逐集报告>` 查看本版候选和剩余项，继续其他集。此入口也适用于尚无确认映射的集。逐集报告在 `_probe/delivery-config/episode-reviews/<集号>/<母版SHA256>.json`。
 
 返回 `repair_required` 时，由制作 Agent 立即处理对应分包或时段。字幕时钟有唯一、完整的逐词证据时，采用报告中的 `repair_subtitle`，重建同集成片和草稿后再次执行 `stage_delivery`。遇原片旧字叠新字，按 `tweet-drama-background-render` 的去字幕流程从本集原任务复用干净分包或局部清理；遇串集，按本集已批准的包号、任务和摘要替换错片，重新 `prepare`、增量渲染、复验同版草稿。缺已编译包或未审音画时记录缺项并继续其他集，待证据齐备后回本集复验。只给当前版本的复验成功与正式确认记入 `00成片`。
