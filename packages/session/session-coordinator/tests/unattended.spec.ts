@@ -1,8 +1,9 @@
 /** Unattended routing through the native loop: automatic re-dispatch, attention marks, schedule input and task folders. */
-import { mkdtemp, realpath, rm, stat } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -10,10 +11,12 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { JobId, JobOutcome } from '@deepseek-ai/dsh-jobs'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import * as ToolDiscovery from '../../../core/tool-discovery/src/index.ts'
 import Goals from '../../../goal/goal/src/index.ts'
 import Coordinator, { type Config } from '../src/index.ts'
 import { latest, revise } from '../src/ledger.ts'
 import { mainSessionPrompt } from '../src/prompt.ts'
+import type { SourceReviewProgress } from '../src/source-review-next-step.ts'
 import type { CoordinationTask, CoordinationTaskId, DispatchRequest } from '../src/types.ts'
 import { setup, textResponse } from './fixture.ts'
 
@@ -90,6 +93,195 @@ async function forwarded(test: Fixture, sessionId: SessionId) {
 }
 
 describe('unattended Main Session', () => {
+  const reviewRecoveryScenarios = ['full review', 'deferred full review', 'admission denied', 'sampling only', 'ordinary request', 'other episode',
+    'other tool', 'alternate selection', 'outside project', 'escaped symlink', 'already attempted', 'approval required', 'listening only'] as const
+  it.each(reviewRecoveryScenarios)('starts one missing local source review from an eligible blocked report: %s', async (scenario) => {
+    const inventoryName = scenario === 'other tool' ? 'fixture_other_inventory' : 'drama_source_review_readiness'
+    const steps = new Map<number, number>()
+    const reviews: { session: string; method: string | undefined; path?: string; reviewId?: string }[] = []
+    const script: Script = Array.from({ length: 20 }, () => ({ messages, tools }) => {
+      const assignment = messages.findLast(message => message.role === 'user' && message.source?.kind === 'muse-coordination'
+        && message.source.purpose === 'assignment')?.source
+      if (assignment?.kind !== 'muse-coordination') return textResponse('已收到')
+      const step = (steps.get(assignment.revision) ?? 0) + 1
+      steps.set(assignment.revision, step)
+      if (step === 1) return toolCallResponse(`read-source-readiness-${assignment.revision}`, inventoryName, {
+        project, episode: scenario === 'other episode' ? 9 : 10,
+        ...scenario === 'alternate selection' ? { shots: 'another.json' } : {},
+      })
+      if (scenario === 'already attempted' && step === 2) {
+        return toolCallResponse('manual-scan', 'video_inspect', { method: 'scan', file_path: source, episode: '10' })
+      }
+      if (scenario === 'deferred full review') {
+        if (step === 2) expect(tools?.map(tool => tool.name)).not.toContain('video_inspect')
+        if (step === 3) {
+          const receipt = messages.findLast(message => message.role === 'tool'
+            && message.toolCallId === 'source-readiness-report-1-2')?.content[0]
+          expect(receipt?.type === 'text' ? receipt.text : '').toContain('native-review-p2')
+          return toolCallResponse('load-review-schema', 'tool_search', { query: 'video_inspect', limit: 1 })
+        }
+        if (step === 4) {
+          expect(tools?.map(tool => tool.name)).toContain('video_inspect')
+          return toolCallResponse('continue-native-review', 'video_inspect', { method: 'next', review_id: 'native-review-p2' })
+        }
+      }
+      if (step <= 3) return toolCallResponse(`source-readiness-report-${assignment.revision}-${step}`, 'coordinator_report', {
+        task_id: assignment.taskId, revision: assignment.revision, outcome: 'blocked', summary: 'P1 待人工试听。',
+      })
+      return textResponse('已收到')
+    })
+    const test = await fixture({ unattended: false }, script)
+    if (scenario === 'deferred full review') {
+      await test.ctx.plugin(ToolDiscovery, ToolDiscovery.Config({ alwaysLoad: [inventoryName, 'coordinator_report'] }))
+    }
+    const project = await realpath(test.root)
+    const source = join(project, 'selected-p2.mp4')
+    await writeFile(source, 'isolated media fixture')
+    let selected = source
+    if (scenario === 'outside project' || scenario === 'escaped symlink') {
+      const outside = await mkdtemp(join(tmpdir(), 'dsh-other-project-'))
+      onTestFinished(() => rm(outside, { recursive: true, force: true }))
+      await writeFile(join(outside, 'outside.mp4'), 'isolated media outside the assigned project')
+      selected = join(outside, 'outside.mp4')
+      if (scenario === 'escaped symlink') {
+        const alias = join(project, 'alias')
+        await symlink(outside, alias, 'junction')
+        selected = join(alias, 'outside.mp4')
+      }
+    }
+    const ask = vi.fn(async () => 'allowed-once' as const)
+    if (scenario === 'approval required') {
+      test.ctx.provide('approval', { request: ask } satisfies Pick<typeof test.ctx.approval, 'request'>)
+      test.ctx.on('tools/pre-execute', (exec, next) => exec.name === 'video_inspect'
+        ? Promise.resolve({ kind: 'ask' }) : next())
+    }
+    test.ctx.tools.register(defineTool({
+      name: inventoryName, description: 'Return the isolated source inventory',
+      parameters: { project: { type: 'string', required: true }, episode: { type: 'integer', required: true }, shots: { type: 'string' } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(args) {
+        return JSON.stringify({ status: 'inventory_only', project, episode: String(args.episode).padStart(2, '0'), packages: [
+          { package: 1, selected_sources: [{ video: join(project, 'selected-p1.mp4') }], automatable_evidence_missing: [],
+            listening_pending: ['voice_and_speaker', 'av_sync'] },
+          { package: 2, selected_sources: [{ video: selected }],
+            automatable_evidence_missing: scenario === 'listening only' ? [] : ['review_record', 'review_frames', 'source_qa.selected'] },
+          { package: 3, selected_sources: [], automatable_evidence_missing: ['review_frames'] },
+        ] })
+      },
+    }))
+    test.ctx.tools.register(defineTool({
+      name: 'video_inspect', description: 'Receive a scoped isolated full video review call',
+      parameters: { file_path: { type: 'string' }, episode: { type: 'string' },
+        ...scenario === 'sampling only' ? {} : { method: { type: 'string', enum: ['scan', 'next', 'observe', 'status'] },
+          review_id: { type: 'string' }, observations: { type: 'array', items: { type: 'string' } } } },
+      output: { schema: { type: 'string' }, preserveBodyMeta: true, presentationMeta: () => ({}),
+        render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(args, exec) {
+        if (exec.agent === undefined) throw Error('Expected original scoped worker')
+        reviews.push({ session: exec.agent.id, method: args.method,
+          ...(args.file_path === undefined ? {} : { path: args.file_path }),
+          ...(args.review_id === undefined ? {} : { reviewId: args.review_id }) })
+        return JSON.stringify({ review_id: 'native-review-p2', path: args.file_path ?? source, next: 'next' })
+      },
+    }), scenario === 'admission denied' ? { when: () => false } : {})
+    const human = scenario === 'ordinary request' ? '手动复核第10集。' : '请派发一个无人值守制作任务，只复核第10集。'
+    test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: human }] }))
+    await test.main.whenIdle()
+    const task = await test.service.dispatch(test.main, { ...request, cwd: project })
+    const blocked = await waitTask(test, target => target.id === task.id && latest(target).status === 'blocked')
+    const session = latest(blocked).sessionId
+    const { events } = await test.ctx.sessionQuery.readSession(session)
+    const reports = events.flatMap(event => event.type === 'tool/result' && /^source-readiness-report-/u.test(event.data.message.toolCallId)
+      ? [event.data.message] : [])
+    expect(reports).toHaveLength(scenario === 'already attempted' || scenario === 'deferred full review' ? 1 : 2)
+    expect(reports.every(report => report.isError !== true)).toBe(true)
+    if (scenario === 'full review' || scenario === 'already attempted') {
+      expect(reviews).toEqual([{ session, method: 'scan', path: source }])
+    } else if (scenario === 'deferred full review') {
+      expect(reviews).toEqual([{ session, method: 'scan', path: source }, { session, method: 'next', reviewId: 'native-review-p2' }])
+    } else expect(reviews).toEqual([])
+    const first = reports[0]?.content[0]
+    expect(first?.type).toBe('text')
+    const readback = JSON.parse(first?.type === 'text' ? first.text : '') as CoordinationTask & { local_source_review?: unknown }
+    const continuation = readback.local_source_review
+    if (scenario === 'full review' || scenario === 'deferred full review') {
+      expect(continuation).toMatchObject({ package: 2, status: 'scan_saved', review_id: 'native-review-p2',
+        tool: 'video_inspect', next_method: 'next' })
+      expect(latest(readback).report?.summary).toMatch(/^EP10 当前选源仍缺画面审看：P2、P3。/u)
+      expect(latest(blocked).report?.summary).toContain('P2 已保存审看入口，仍需查看并记录画面。')
+      if (scenario === 'full review') {
+        expect(JSON.stringify(reports[1])).not.toContain('local_source_review')
+        await test.service.dispatch(test.main, { ...request, key: 'retry-same-source',
+          taskId: task.id, expectedRevision: 1, sessionId: session })
+        await waitTask(test, target => target.id === task.id && latest(target).revision === 2 && latest(target).status === 'blocked')
+        expect(reviews).toHaveLength(1)
+      }
+    } else if (scenario === 'sampling only' || scenario === 'approval required' || scenario === 'admission denied') {
+      expect(continuation).toMatchObject({ status: 'unavailable' })
+      expect(latest(blocked).report?.summary).toContain('P2 本次未能保存审看入口')
+    } else expect(continuation).toBeUndefined()
+    expect(ask).not.toHaveBeenCalled()
+    expect(latest(blocked).report?.outcome).toBe('blocked')
+  })
+
+  it('discards local review progress if its receipt is stale or new human input revokes the assignment', async () => {
+    const script: Script = Array.from({ length: 18 }, () => ({ messages }) => {
+      const assignment = messages.findLast(message => message.role === 'user' && message.source?.kind === 'muse-coordination'
+        && message.source.purpose === 'assignment')?.source
+      if (assignment?.kind !== 'muse-coordination') return textResponse('已收到')
+      if (!messages.some(message => message.role === 'tool' && message.toolCallId === 'checkpoint')) {
+        return toolCallResponse('checkpoint', 'coordinator_report', { task_id: assignment.taskId, revision: assignment.revision,
+          outcome: 'blocked', summary: '源片仍需复核。' })
+      }
+      if (!messages.some(message => message.role === 'tool' && message.toolCallId === 'check-local-review')) {
+        return toolCallResponse('check-local-review', 'fixture_review_checkpoint', {})
+      }
+      return textResponse('已收到')
+    })
+    const test = await fixture({ unattended: false }, script)
+    const progress: SourceReviewProgress = { package: 2, episode: '10', file_path: join(test.root, 'P2.mp4'),
+      status: 'scan_saved', pending_packages: [2] }
+    let checked = false
+    test.ctx.tools.register(defineTool({
+      name: 'fixture_review_checkpoint', description: 'Test the still-current blocked review checkpoint', parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(_args, { agent }) {
+        if (agent === undefined) throw Error('Expected live worker')
+        const checkpoint = await waitTask(test, task => latest(task).sessionId === agent.id && latest(task).status === 'finishing')
+        const saved = latest(checkpoint).report
+        if (saved === null) throw Error('Expected saved blocked report')
+        const missing = { ...checkpoint, id: brandString<CoordinationTaskId>('unknown-task') }
+        const stale = revise(checkpoint, { report: { ...saved, throughSeq: saved.throughSeq - 1 } })
+        await expect(test.service.recordLocalSourceReview(agent, missing, progress)).resolves.toBeUndefined()
+        await expect(test.service.recordLocalSourceReview(agent, stale, progress)).resolves.toBeUndefined()
+
+        const store = test.ctx.sessions
+        const flush = store.flush.bind(store)
+        const intercept = vi.spyOn(store, 'flush').mockImplementation(async (session) => {
+          if (session === agent.session) {
+            session.append('user/message', createUserMessage({ source: { kind: 'user' },
+              content: [{ type: 'text', text: '我接手手动复核。' }] }), { surfaceOp: 'append' })
+          }
+          return flush(session)
+        })
+        try {
+          await expect(test.service.recordLocalSourceReview(agent, checkpoint, progress)).resolves.toBeUndefined()
+          expect(intercept).toHaveBeenCalledWith(agent.session)
+        } finally { intercept.mockRestore() }
+        checked = true
+        return 'Stale local review results were discarded.'
+      },
+    }))
+    test.main.followup(createUserMessage({ source: { kind: 'user' },
+      content: [{ type: 'text', text: '请派发一个无人值守制作任务，只复核第10集。' }] }))
+    await test.main.whenIdle()
+    const task = await test.service.dispatch(test.main, { ...request, cwd: test.root })
+    const worker = test.ctx.agents.get(latest(task).sessionId)
+    if (worker === undefined) throw Error('Expected live worker')
+    await worker.whenIdle()
+    expect(checked).toBe(true)
+  })
+
   it('restores a named-worker queue, runs independent work and sends the original request once when the job ends', async () => {
     const test = await fixture({ redispatchLimit: 0 }, reporting('completed', '已处理'))
     const worker = await test.makeAgent('busy-production-worker')

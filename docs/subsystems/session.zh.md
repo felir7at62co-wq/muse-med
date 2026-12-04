@@ -1326,9 +1326,18 @@ async tasks(main: Agent): Promise<RoutingTaskList>
  * @param summary - Worker account supported by its native tool log, at most
  * `summaryChars` characters; for `needs-input`, the question for the user.
  * @param callId - Host-recorded tool invocation for a report from a generation watcher.
+ * @param offerLocalReview - Native report caller's receiver for one optional local review step after the report is saved.
  * @returns task in finishing state; completion is published after quiescence.
  */
-report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport['outcome'], summary: string, callId?: ToolCallId): Promise<CoordinationTask>
+report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport['outcome'], summary: string, callId?: ToolCallId, offerLocalReview?: (step: SourceReviewNextStep) => void): Promise<CoordinationTask>
+
+/** Save the actual local scan outcome before returning its continuation to the current worker.
+ * @param worker - The active ordinary worker.
+ * @param checkpoint - The blocked report this call saved before starting local review.
+ * @param progress - Actual local tool result and unchanged visual evidence backlog.
+ * @returns The updated blocked receipt, if its original assignment still holds.
+ */
+recordLocalSourceReview(worker: Agent, checkpoint: CoordinationTask, progress: SourceReviewProgress): Promise<CoordinationTask | undefined>
 
 /**
  * Recognize the current explicitly unattended assignment or its actively leased original watcher.

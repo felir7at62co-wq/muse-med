@@ -1143,6 +1143,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   RoutingMode: 'Muse unattended and task-folder deployment facts are owned by packages/session/session-coordinator/README.md',
   RoutingTaskList: 'Muse coordination records and routing operations are owned by packages/session/session-coordinator/README.md',
   WorkerReport: 'Muse coordination records and routing operations are owned by packages/session/session-coordinator/README.md',
+  SourceReviewNextStep: 'Muse local visual review selection is owned by packages/session/session-coordinator/src/source-review-next-step.ts',
+  SourceReviewProgress: 'Muse local visual review receipts are owned by packages/session/session-coordinator/src/source-review-next-step.ts',
   SessionVideoInventory: 'recorded video inventory and coverage fields are owned by packages/drama/session-video/README.md',
   SessionVideoAnalysis: 'version-bound visual cut results are owned by packages/drama/session-video/README.md',
   SessionVideoSourceId: 'Session-bound recorded video identities are owned by packages/drama/session-video/README.md',

@@ -20,8 +20,7 @@ import type {} from '@deepseek-ai/dsh-tool-present/types'
 import type {} from '@deepseek-ai/dsh-tool-jubian'
 import type {} from '@deepseek-ai/dsh-tool-jubian/generation-binding'
 import type {} from '@deepseek-ai/dsh-session-activity'
-import { createUserMessage, boundContextSummary } from '@deepseek-ai/dsh-llm'
-import type { MessageId, ToolCallId, UserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, boundContextSummary, type MessageId, type ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionId, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
@@ -30,6 +29,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { coordinationDomain, latest, reportTask, reservesWorker, revise, routingTask } from './ledger.ts'
 import { videoAuthorizationWait, videoAuthorizationWaitIssue } from './video-authorization-wait.ts'
 import { requestsUnattendedProduction } from './unattended-production.ts'
+import { sourceReviewNextStep, sourceReviewProgress, sourceReviewProgressNote, type SourceReviewNextStep, type SourceReviewProgress } from './source-review-next-step.ts'
 import { completedWatchRunMatches, unattendedWatchProjection } from './watch-completion-report.ts'
 import { imageAt, outlineTurns, scanSteps, stepItems } from './history-views.ts'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
@@ -966,10 +966,11 @@ export class SessionCoordinator extends TypertRemoteService {
    * @param summary - Worker account supported by its native tool log, at most
    * `summaryChars` characters; for `needs-input`, the question for the user.
    * @param callId - Host-recorded tool invocation for a report from a generation watcher.
+   * @param offerLocalReview - Native report caller's receiver for one optional local review step after the report is saved.
    * @returns task in finishing state; completion is published after quiescence.
    */
   report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport['outcome'], summary: string,
-    callId?: ToolCallId): Promise<CoordinationTask> {
+    callId?: ToolCallId, offerLocalReview?: (step: SourceReviewNextStep) => void): Promise<CoordinationTask> {
     return this.serial(async () => {
       if (this.ctx.agents.get(worker.id) !== worker) throw new ToolContextUnavailableError('Report requires the current live worker instance')
       if (summary.length > this.config.summaryChars) {
@@ -1006,10 +1007,42 @@ export class SessionCoordinator extends TypertRemoteService {
       assertWatchReport()
       if (outcome === 'completed') await this.ctx.serial('deliverables/validate-completion', events, brief.seq, latest(task).cwd)
       const files = events.flatMap(event => event.seq > input.seq && event.type === 'deliverables/presented' ? event.data.files : [])
+      const recoveryEligible = outcome === 'blocked' && attempt.reconciliation === undefined && input.type === 'user/message'
+        && offerLocalReview !== undefined && this.hasUnattendedProductionAssignment(worker)
+      const step = recoveryEligible && attempt.report === null && callId !== undefined
+        ? await sourceReviewNextStep(events, brief.seq, callId, attempt.cwd, input.data) : undefined
+      const progress = recoveryEligible && attempt.report?.outcome === 'blocked'
+        ? sourceReviewProgress(events, brief.seq, worker.session.seq).at(-1) : undefined
       await this.ctx.sessions.flush(worker.session)
       assertWatchReport()
-      return this.save(revise(task, { status: 'finishing', issue: null, report: {
-        outcome, summary, files, throughSeq: events.reduce((_seq, event) => event.seq, input.seq),
+      const progressNote = progress === undefined ? '' : sourceReviewProgressNote(progress)
+      const saved = await this.save(revise(task, { status: 'finishing', issue: null, report: {
+        outcome, summary: (progressNote + summary).slice(0, this.config.summaryChars), files,
+        throughSeq: events.reduce((_seq, event) => event.seq, input.seq),
+      } }))
+      if (step !== undefined && this.hasUnattendedProductionAssignment(worker)) offerLocalReview?.(step)
+      return saved
+    })
+  }
+
+  /** Save the actual local scan outcome before returning its continuation to the current worker.
+   * @param worker - The active ordinary worker.
+   * @param checkpoint - The blocked report this call saved before starting local review.
+   * @param progress - Actual local tool result and unchanged visual evidence backlog.
+   * @returns The updated blocked receipt, if its original assignment still holds.
+   */
+  recordLocalSourceReview(worker: Agent, checkpoint: CoordinationTask,
+    progress: SourceReviewProgress): Promise<CoordinationTask | undefined> {
+    return this.serial(async () => {
+      const current = this.table.get(checkpoint.id)
+      if (current === undefined || this.ctx.agents.get(worker.id) !== worker || !this.hasUnattendedProductionAssignment(worker)) return
+      const attempt = latest(current), saved = latest(checkpoint)
+      if (attempt.sessionId !== worker.id || attempt.revision !== saved.revision || attempt.status !== 'finishing'
+        || attempt.report?.outcome !== 'blocked' || saved.report?.throughSeq !== attempt.report.throughSeq) return
+      await this.ctx.sessions.flush(worker.session)
+      if (!this.hasUnattendedProductionAssignment(worker)) return
+      return this.save(revise(current, { report: { ...attempt.report,
+        summary: (sourceReviewProgressNote(progress) + attempt.report.summary).slice(0, this.config.summaryChars),
       } }))
     })
   }
