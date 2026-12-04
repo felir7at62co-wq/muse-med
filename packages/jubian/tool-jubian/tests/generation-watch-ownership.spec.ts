@@ -17,6 +17,67 @@ function run(root: string, id: string, session: string, keys: string[]): Generat
     packs: keys.map(key => ({ key: key.repeat(64), previewPath: join(root, `${key}.json`) })) }
 }
 
+async function sealUnsent(store: GenerationWatchStore, original: GenerationWatchRun): Promise<void> {
+  await store.recordNoSend(original.id)
+  await store.put({ ...original, packs: original.packs.map(pack => ({ ...pack, outcome: {
+    status: 'unverified', detail: 'Preflight finished before any paid video request was sent',
+  } })) })
+  await store.finishInitialDispatch(original.id)
+}
+
+it('retains each receipt and sibling owner through restarted and concurrent retries of smaller batches', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'muse-watch-split-'))
+  try {
+    const store = new GenerationWatchStore(root), restarted = new GenerationWatchStore(root)
+    const original = run(root, 'a', 'production', ['1', '2', '3'])
+    const pair = run(root, 'b', 'production', ['1', '2']), last = run(root, 'c', 'production', ['3'])
+    const first = run(root, 'd', 'production', ['1'])
+    expect(await store.findUnsentOwner(pair)).toBeUndefined()
+    await store.claimAndCreate(original)
+    await sealUnsent(store, original)
+    expect(await store.findUnsentOwner({ ...pair, packs: [] })).toBeUndefined()
+    const receipt = await readFile(join(root, original.id + '.json'))
+    expect(await store.findUnsentOwner(pair)).toEqual({ id: original.id, ownedKeys: original.packs.map(pack => pack.key) })
+    const results = await Promise.all([store, restarted].map(instance => instance.retryUnsent(original.id, pair)))
+    expect(results.sort()).toEqual([false, true])
+    expect(await restarted.isRetired(original.id)).toBe(true)
+    expect(await restarted.mayObserve(original.id)).toBe(false)
+    expect(await restarted.findUnsentOwner(pair)).toBeUndefined()
+    await expect(restarted.retryUnsent(original.id, { ...original, id: 'e'.repeat(64) })).rejects.toThrow('ownership')
+    await expect(restarted.markDispatchStarted(original.id, last.packs[0]!.key)).rejects.toThrow('ownership')
+    await sealUnsent(restarted, pair)
+    expect(await store.findUnsentOwner(first)).toEqual({ id: pair.id, ownedKeys: pair.packs.map(pack => pack.key) })
+    expect(await store.retryUnsent(pair.id, first)).toBe(true)
+    await store.markDispatchStarted(first.id, first.packs[0]!.key, 7391)
+    expect(await restarted.findUnsentOwner(last)).toEqual({ id: original.id, ownedKeys: [last.packs[0]!.key] })
+    expect(await restarted.retryUnsent(original.id, last)).toBe(true)
+    expect(await restarted.unpricedVideoKeys(7391, [], async () => undefined)).toEqual([first.packs[0]!.key])
+    expect(await readFile(join(root, original.id + '.json'))).toEqual(receipt)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it.each(['foreign-session', 'preview-path', 'review', 'group', 'task-id', 'unfinished', 'missing-checkpoint'] as const)(
+  'refuses partial ownership transfer when the original evidence is %s', async (fault) => {
+    const root = await mkdtemp(join(tmpdir(), 'muse-watch-split-denied-'))
+    try {
+      const store = new GenerationWatchStore(root), original = run(root, 'a', 'production', ['1', '2'])
+      const subset = run(root, 'b', 'production', ['1'])
+      if (fault === 'group') original.groupOrigin = { roomId: 'r', workerBotId: 'worker', requesterBotId: 'parent',
+        requesterSessionId: 'requester', exchangeId: 'assignment' }
+      if (fault === 'foreign-session') subset.sessionId = SessionId('someone-else')
+      if (fault === 'preview-path') subset.packs[0]!.previewPath = join(root, 'copied-preview.json')
+      if (fault === 'review') original.reviewRequired = true
+      if (fault === 'task-id') original.packs[1]!.taskId = 41
+      await store.claimAndCreate(original)
+      if (fault === 'unfinished') await store.recordNoSend(original.id)
+      else await sealUnsent(store, original)
+      if (fault === 'missing-checkpoint') await rm(join(root, original.id + '.json'))
+      expect(await store.findUnsentOwner(subset)).toBeUndefined()
+      await expect(store.retryUnsent(original.id, subset)).rejects.toThrow('ownership')
+      expect(await store.load(subset.id)).toBeUndefined()
+    } finally { await rm(root, { recursive: true, force: true }) }
+  })
+
 it('retains one original Session and checkpoint for a key across store instances and different batches', async () => {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-owner-'))
   try {

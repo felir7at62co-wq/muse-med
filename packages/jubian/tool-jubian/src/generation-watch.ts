@@ -140,9 +140,17 @@ export class GenerationWatchRuntime {
         this.dispatching.delete(id)
         return { id, initial: false }
       }
+      const createdAt = Date.now()
+      const candidate = { id, sessionId, createdAt,
+        ...(binding === undefined ? {} : { binding }),
+        deadlineAt: createdAt + this.options.watchTimeoutMs, packs: packs.map(pack => ({ ...pack })) }
+      const store = this.options.store
+      const subsetOwner = prior === undefined && predecessor === undefined
+        ? await store.findUnsentOwner(candidate) : undefined
       let overlapping: GenerationWatchRun | undefined
       for (const active of await this.activeRuns()) {
-        if (active.id !== id && active.id !== predecessor && active.packs.some(pack => keys.includes(pack.key))
+        if (active.id !== id && active.id !== predecessor && active.id !== subsetOwner?.id
+          && active.packs.some(pack => keys.includes(pack.key))
           && !await this.options.store.isRetired(active.id)) { overlapping = active; break }
       }
       if (overlapping) {
@@ -152,16 +160,21 @@ export class GenerationWatchRuntime {
         this.dispatching.delete(id)
         return { id: overlapping.id, initial: false }
       }
-      const createdAt = Date.now()
-      const candidate = { id, sessionId, createdAt,
-        ...(binding === undefined ? {} : { binding }),
-        deadlineAt: createdAt + this.options.watchTimeoutMs, packs: packs.map(pack => ({ ...pack })) }
       let initial: boolean
-      if (predecessor === undefined) {
-        initial = await this.options.store.claimAndCreate(candidate, this.controller.signal)
+      if (subsetOwner !== undefined) {
+        initial = await store.withRecoveryLease(subsetOwner.id, this.controller.signal, this.options.watchTimeoutMs, async () => {
+          // A sibling may have moved to its own watch while this caller waited.
+          const current = await store.findUnsentOwner(candidate)
+          if (current?.id !== subsetOwner.id || !await this.noneRecorded(current.ownedKeys)) {
+            throw new GenerationWatchOwnershipConflict()
+          }
+          return store.retryUnsent(current.id, candidate, this.controller.signal)
+        })
+      } else if (predecessor === undefined) {
+        initial = await store.claimAndCreate(candidate, this.controller.signal)
       } else {
-        initial = await this.options.store.withRecoveryLease(predecessor, this.controller.signal, this.options.watchTimeoutMs,
-          async () => await this.options.store.retryUnsent(predecessor, candidate, this.controller.signal))
+        initial = await store.withRecoveryLease(predecessor, this.controller.signal, this.options.watchTimeoutMs,
+          async () => await store.retryUnsent(predecessor, candidate, this.controller.signal))
       }
       this.controller.signal.throwIfAborted()
       if (!initial) {
