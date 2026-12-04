@@ -34,7 +34,7 @@ import {
 } from './harness.ts'
 
 const temporary: string[] = []
-const publication = vi.hoisted(() => ({ target: '', rollbackTarget: '', rollback: '', cleanupFailure: false,
+const publication = vi.hoisted(() => ({ target: '', rollbackTarget: '', rollback: '', cleanupFailure: false, keepConcat: false,
   replaceRead: '', reads: 0, removeClockAfter: '', removeClock: '' }))
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>()
@@ -54,7 +54,8 @@ vi.mock('node:fs/promises', async (original) => {
     }
     await actual.link(...args)
   }, rm: async (...args: Parameters<typeof actual.rm>) => {
-    if (publication.cleanupFailure && String(args[0]).endsWith('concat.txt')) {
+    if ((publication.cleanupFailure && basename(String(args[0])) === 'concat.txt')
+      || (publication.keepConcat && basename(String(args[0])) === 'base.mp4')) {
       throw Object.assign(new Error('Cache cleanup denied'), { code: 'EACCES' })
     }
     await actual.rm(...args)
@@ -75,6 +76,7 @@ afterEach(async () => {
   publication.rollbackTarget = ''
   publication.rollback = ''
   publication.cleanupFailure = false
+  publication.keepConcat = false
   publication.replaceRead = ''
   publication.reads = 0
   publication.removeClockAfter = ''
@@ -501,6 +503,31 @@ describe('renderEpisode', () => {
     expect(await readFile(publication.target, 'utf8')).toBe('concurrent publication')
     if (rollback === 'replacement') expect(await readFile(prepared.output, 'utf8')).toBe('another publisher owns this output')
     else await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it.each([
+    { mode: 'resumable', resume: true, keepConcat: false },
+    { mode: 'legacy', resume: false, keepConcat: false },
+    { mode: 'busy cache', resume: true, keepConcat: true },
+  ])('handles the concatenation cache at mux time in $mode rendering', async ({ resume, keepConcat }) => {
+    const prepared = await preparedProject(), media = renderChannel(prepared, { resume })
+    publication.keepConcat = keepConcat
+    let muxed = false
+    const channel = { ...media, channel: { run: async (command: string, args: readonly string[]) => {
+      const burned = args.at(args.indexOf('-i') + 1)
+      if (command === 'ffmpeg' && burned !== undefined && basename(burned) === 'subtitled.mp4') {
+        const concat = readFile(join(dirname(burned), 'base.mp4'), 'utf8')
+        if (resume && !keepConcat) await expect(concat).rejects.toMatchObject({ code: 'ENOENT' })
+        else await expect(concat).resolves.toBe('media')
+        muxed = true
+      }
+      return await media.channel.run(command, args)
+    } } }
+    const result = await render(prepared, channel, false, undefined, { resume })
+    expect(muxed).toBe(true)
+    expect(result.ok).toBe(true)
+    expect(result.warnings.some(warning => warning.includes('部分中间文件保留'))).toBe(keepConcat)
+    expect(await readSourceRecord(sourceRecordPathFor(result.output))).toMatchObject({ episode: '02' })
   })
 
   it('returns the published resume candidate with a diagnostic if only intermediate cleanup fails', async () => {
