@@ -502,7 +502,7 @@ describe('unattended Main Session', () => {
     const old = await waitTask(test, item => item.id === initial.id && latest(item).status === 'needs-input')
     expect(latest(old).unattendedProduction).toBeUndefined()
     await human('请从主会话派发一个无人值守制作任务，把《样例剧》第10集从定稿做到可交付。剧变项目7241。' +
-      '只做第10集，先查原订单，别重做前9集。交付成片和可编辑剪映草稿。')
+      '只做第10集，按这次授权登记本集制作范围，先查原订单，别重做前9集。交付成片和可编辑剪映草稿。')
     await test.service.dispatch(test.main, { ...request, key: 'revised-production', taskId: initial.id, expectedRevision: 2, sessionId })
     const revised = await waitTask(test, item => item.id === initial.id && latest(item).status === 'completed')
     expect(latest(revised).unattendedProduction).toBe(true)
@@ -510,6 +510,9 @@ describe('unattended Main Session', () => {
     const events = (await test.ctx.sessionQuery.readSession(sessionId)).events
     const brief = events.find(event => event.type === 'user/message' && event.data.id === latest(revised).briefId)
     expect(JSON.stringify(brief)).toContain('check_video_scope')
+    expect(JSON.stringify(brief)).toContain('首次付费提交前必须加载 tweet-drama-core')
+    expect(JSON.stringify(brief)).toContain('register-scope <本次明确分配的规范集号> --project-id')
+    expect(JSON.stringify(brief)).toContain('status=passed、project_id 正确且 effective_episodes 包含本次集号')
     expect(JSON.stringify(brief)).not.toContain(oldAdvice)
     expect(JSON.stringify(events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'legacy-ask-3')))
       .toContain('This run is unattended and nobody answers questions.')
@@ -519,6 +522,9 @@ describe('unattended Main Session', () => {
     await test.service.dispatch(test.main, { ...request, key: 'manual-production', taskId: initial.id, expectedRevision: 3, sessionId })
     const manual = await waitTask(test, item => item.id === initial.id && latest(item).revision === 4 && latest(item).status === 'completed')
     expect(latest(manual).unattendedProduction).toBeUndefined()
+    const manualBrief = (await test.ctx.sessionQuery.readSession(sessionId)).events
+      .find(event => event.type === 'user/message' && event.data.id === latest(manual).briefId)
+    expect(JSON.stringify(manualBrief)).not.toContain('register-scope')
     expect(questions).toBe(1)
   })
 
