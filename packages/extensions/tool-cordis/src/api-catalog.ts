@@ -3936,10 +3936,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'durable stopping or stopped receipt.',
       },
       {
-        signature: 'report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport[\'outcome\'], summary: string, callId?: ToolCallId): Promise<CoordinationTask>',
+        signature: 'report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport[\'outcome\'], summary: string, callId?: ToolCallId, offerLocalReview?: (step: SourceReviewNextStep) => void): Promise<CoordinationTask>',
         description: 'Accept a report only from the exact worker that consumed this revision\'s input.',
-        parameters: [{ name: 'worker', description: 'Actual live reporting tool subject.' }, { name: 'taskId', description: 'Goal named in its assignment.' }, { name: 'revision', description: 'Consumed revision.' }, { name: 'outcome', description: 'Explicit business result, not inferred from idle.' }, { name: 'summary', description: 'Worker account supported by its native tool log, at most `summaryChars` characters; for `needs-input`, the question for the user.' }, { name: 'callId', description: 'Host-recorded tool invocation for a report from a generation watcher.' }],
+        parameters: [{ name: 'worker', description: 'Actual live reporting tool subject.' }, { name: 'taskId', description: 'Goal named in its assignment.' }, { name: 'revision', description: 'Consumed revision.' }, { name: 'outcome', description: 'Explicit business result, not inferred from idle.' }, { name: 'summary', description: 'Worker account supported by its native tool log, at most `summaryChars` characters; for `needs-input`, the question for the user.' }, { name: 'callId', description: 'Host-recorded tool invocation for a report from a generation watcher.' }, { name: 'offerLocalReview', description: 'Native report caller\'s receiver for one optional local review step after the report is saved.' }],
         returns: 'task in finishing state; completion is published after quiescence.',
+      },
+      {
+        signature: 'recordLocalSourceReview(worker: Agent, checkpoint: CoordinationTask, progress: SourceReviewProgress): Promise<CoordinationTask | undefined>',
+        description: 'Save the actual local scan outcome before returning its continuation to the current worker.',
+        parameters: [{ name: 'worker', description: 'The active ordinary worker.' }, { name: 'checkpoint', description: 'The blocked report this call saved before starting local review.' }, { name: 'progress', description: 'Actual local tool result and unchanged visual evidence backlog.' }],
+        returns: 'The updated blocked receipt, if its original assignment still holds.',
       },
       {
         signature: 'isUnattendedProduction(agent: Agent): boolean',
@@ -11289,6 +11295,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SkillViewOptions',
     declaration: 'export interface SkillViewOptions extends SkillLookupOptions {\n    readonly scope?: ScopeKey | undefined;\n}',
+  },
+  {
+    name: 'SourceReviewNextStep',
+    declaration: 'export interface SourceReviewNextStep {\n    readonly episode: string;\n    readonly package: number;\n    readonly video: string;\n    readonly pendingPackages: readonly number[];\n}',
+  },
+  {
+    name: 'SourceReviewProgress',
+    declaration: 'export type SourceReviewProgress = z.infer<typeof reviewProgress>;',
   },
   {
     name: 'SpeechCatalog',
