@@ -232,6 +232,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Binds an original provider result and its downloaded bytes to native evidence in the current Session without a new provider call.',
   },
   {
+    key: 'jubianEraseUpscaleSource',
+    pkg: 'tool-jubian',
+    title: 'Same-Session subtitle erasure and upscale verification',
+    mode: 'core',
+    consumers: ['tool-episode-render'],
+    note: 'Checks the native subtitle erasure and upscale receipts against the source and selected local media in the same Session.',
+  },
+  {
     key: 'shotScriptVoice',
     pkg: 'tool-shot-script',
     title: 'Authored dialogue lookup',
