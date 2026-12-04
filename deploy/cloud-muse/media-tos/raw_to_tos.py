@@ -41,7 +41,9 @@ G = 1024 ** 3
 QUIET_SECONDS = 7200
 BY = "云上运维线（主人 11-30 定）"
 
-SERVE_MAX_REQUESTS = 20
+# Requests answered per service run; a longer queue continues in the next run, which the path unit starts because requests/ is
+# still not empty.
+SERVE_MAX_REQUESTS = 200
 REQUEST_MAX_BYTES = 16 * 1024
 REQUEST_MAX_EPISODES = 200
 TEXT_MAX = 500
@@ -722,7 +724,7 @@ def serve_episodes(drama_fd, owner, req):
     return results
 
 
-def serve_one(req_fd, done_fd, top_fd, base_fd, name):
+def serve_one(req_fd, done_fd, junk_fd, top_fd, base_fd, name):
     stem = name[:-5]
     rid = stem if ID_RE.match(stem) else "bad-" + hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()[:16]
     result = dict(id=rid, served_at=None)
@@ -757,51 +759,78 @@ def serve_one(req_fd, done_fd, top_fd, base_fd, name):
             log("LOG FAILED", FETCH_LOG, type(e).__name__)
         finally:
             os.close(drama_fd)
-    try:
-        os.unlink(name, dir_fd=req_fd)
-    except IsADirectoryError:
-        os.rmdir(name, dir_fd=req_fd)
-    except PermissionError:
-        try:
-            os.rmdir(name, dir_fd=req_fd)
-        except OSError as e:
-            log("REQUEST NOT REMOVED", rid, type(e).__name__)
-    except OSError as e:
-        log("REQUEST NOT REMOVED", rid, type(e).__name__)
+    discard(req_fd, junk_fd, name)
     log("SERVED", rid, result.get("folder", "-"), result["status"], json.dumps({k: v["status"] for k, v in result.get("results", {}).items()}))
     return result
 
 
+def is_request_name(name):
+    """Whether `name` in requests/ is a request file: `<id>.json`, not hidden."""
+    return name.endswith(".json") and not name.startswith(".")
+
+
+def discard(req_fd, junk_fd, name):
+    """Take `name` out of requests/ now: unlink a file or symlink, remove an empty directory, and move any other directory to the
+    root-only junk/. The path unit fires while requests/ is not empty, so an entry left there would restart the service until
+    systemd's start limit stops the path unit."""
+    try:
+        if stat.S_ISDIR(os.stat(name, dir_fd=req_fd, follow_symlinks=False).st_mode):
+            try:
+                os.rmdir(name, dir_fd=req_fd)
+            except OSError:  # not empty; renaming moves it whole without reading anything inside it
+                os.rename(name, "%d-%s" % (time.time_ns(), secrets.token_hex(4)), src_dir_fd=req_fd, dst_dir_fd=junk_fd)
+        else:
+            os.unlink(name, dir_fd=req_fd)
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        log("NOT REMOVED", repr(name)[:120], type(e).__name__)
+
+
+def clear_stale(inc_fd):
+    """Remove files older than STALE_SECONDS from incoming/: temp files of a writer that died before renaming them."""
+    for n in os.listdir(inc_fd):
+        try:
+            st = os.stat(n, dir_fd=inc_fd, follow_symlinks=False)
+            if not stat.S_ISDIR(st.st_mode) and time.time() - st.st_mtime > STALE_SECONDS:
+                os.unlink(n, dir_fd=inc_fd)
+                log("STALE removed", repr(n)[:120])
+        except OSError as e:  # gone or not removable; nothing watches incoming/, so the next run tries again
+            del e
+
+
 def serve(limit=None):
-    """Answer at most `limit` request files, oldest name first; stale non-request files older than 10 minutes are removed."""
+    """Answer request files, oldest name first, until requests/ holds none or `limit` are answered. Any other entry in requests/
+    is discarded at once, and so is a request whose serving raised; stale temp files go from incoming/."""
     limit = SERVE_MAX_REQUESTS if limit is None else limit
     top_fd = open_tree(os.path.basename(RESTORE_DIR)) if os.path.dirname(RESTORE_DIR) == W else os.open(RESTORE_DIR, O_DIR)
     out = []
+    req_fd = done_fd = inc_fd = junk_fd = base_fd = None
     try:
         req_fd, done_fd = open_dir(top_fd, "requests"), open_dir(top_fd, "done")
+        inc_fd, junk_fd = open_dir(top_fd, "incoming"), open_dir(top_fd, "junk")
         base_fd = open_tree(os.path.basename(BASE)) if os.path.dirname(BASE) == W else os.open(BASE, O_DIR)
-        try:
+        clear_stale(inc_fd)
+        seen = set()
+        while len(seen) < limit:
             names = sorted(os.listdir(req_fd))
             for n in names:
-                if n.endswith(".json") and not n.startswith("."):
-                    continue
+                if not is_request_name(n):
+                    discard(req_fd, junk_fd, n)
+            batch = [n for n in names if is_request_name(n) and n not in seen][:limit - len(seen)]
+            if not batch:
+                break
+            for n in batch:
+                seen.add(n)
                 try:
-                    st = os.stat(n, dir_fd=req_fd, follow_symlinks=False)
-                    if not stat.S_ISDIR(st.st_mode) and time.time() - st.st_mtime > STALE_SECONDS:
-                        os.unlink(n, dir_fd=req_fd)
-                        log("STALE removed", repr(n)[:120])
-                except OSError:
-                    pass
-            for n in [n for n in names if n.endswith(".json") and not n.startswith(".")][:limit]:
-                try:
-                    out.append(serve_one(req_fd, done_fd, top_fd, base_fd, n))
-                except Exception as e:  # one request failing never stops the others
+                    out.append(serve_one(req_fd, done_fd, junk_fd, top_fd, base_fd, n))
+                except Exception as e:  # one request failing never stops the others; left in requests/ it would restart the service
                     log("ERROR serve", repr(n)[:120], type(e).__name__, str(e)[:160])
-        finally:
-            for fd in (req_fd, done_fd, base_fd):
-                os.close(fd)
+                    discard(req_fd, junk_fd, n)
     finally:
-        os.close(top_fd)
+        for fd in (req_fd, done_fd, inc_fd, junk_fd, base_fd, top_fd):
+            if fd is not None:
+                os.close(fd)
     return out
 
 

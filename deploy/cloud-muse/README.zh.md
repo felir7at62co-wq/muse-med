@@ -90,13 +90,13 @@ python3 media_restore.py request <drama> --episodes 48,50 --why "<reason>" [--by
 python3 media_restore.py status <id>
 ```
 
-`where` 逐集说明它在 `原片/` 里、在 TOS 里（key 和 SHA-256）、挪走前就已删除（需从红果重新下载），还是没有记录。`request` 拒绝不在 TOS 里的集，往 `.media-restore/requests/` 写一个请求文件并打印编号；加 `--wait` 时打印每集的结果。有集失败时退出码为 1，输入不合法为 2，等待超时为 3。
+`where` 逐集说明它在 `原片/` 里、在 TOS 里（key 和 SHA-256）、挪走前就已删除（需从红果重新下载），还是没有记录。`request` 拒绝不在 TOS 里的集，在 `.media-restore/incoming/` 写一个请求文件，再改名移进 `.media-restore/requests/`，并打印编号；加 `--wait` 时打印每集的结果。有集失败时退出码为 1，输入不合法为 2，等待超时为 3。
 
-`muse-media-restore.path` 触发 `muse-media-restore.service`，后者以 root 身份、在与每小时挪动相同的锁下运行 `raw_to_tos.py serve`，并把每个请求都当作不可信输入。请求文件必须是不超过 16 KB 的普通文件。剧文件夹必须与 `转写生产` 下一个现有普通目录的名字完全相同，集数最多 200 个、取值 1 到 9999，原因最多 500 字。serve 从工作区根目录逐级打开每个目录，不跟随符号链接，只取回清单里记录的、属于这部剧自己的原片 key。每个文件先写进 `原片/` 里新建的临时文件，与记录的大小、MD5 和 SHA-256 核对，交给文件夹的属主、权限 0640 并恢复记录的 mtime，再改名到位；对不上就删掉临时文件。serve 不删 TOS 里的任何东西。每集的结果是 `restored`、`already_local`、`not_in_tos`、`unknown` 或 `failed` 之一，不合法的请求得到 `rejected` 和原因。结果写到 `.media-restore/done/<id>.json`，`.media-restore/restore-log.jsonl` 和这部剧的 `原片-取回记录.jsonl` 各追加一行，然后删掉请求文件。
+只要 `requests/` 不空，`muse-media-restore.path` 就触发 `muse-media-restore.service`；后者以 root 身份、在与每小时挪动相同的锁下运行 `raw_to_tos.py serve`，一直答到队列空为止，`requests/` 里不是请求的东西当场清走（非空目录移进只有 root 能读的 `.media-restore/junk/`），免得留下一个就让服务反复重启、直到 systemd 停掉它，并把每个请求都当作不可信输入。请求文件必须是不超过 16 KB 的普通文件。剧文件夹必须与 `转写生产` 下一个现有普通目录的名字完全相同，集数最多 200 个、取值 1 到 9999，原因最多 500 字。serve 从工作区根目录逐级打开每个目录，不跟随符号链接，只取回清单里记录的、属于这部剧自己的原片 key。每个文件先写进 `原片/` 里新建的临时文件，与记录的大小、MD5 和 SHA-256 核对，交给文件夹的属主、权限 0640 并恢复记录的 mtime，再改名到位；对不上就删掉临时文件。serve 不删 TOS 里的任何东西。每集的结果是 `restored`、`already_local`、`not_in_tos`、`unknown` 或 `failed` 之一，不合法的请求得到 `rejected` 和原因。结果写到 `.media-restore/done/<id>.json`，`.media-restore/restore-log.jsonl` 和这部剧的 `原片-取回记录.jsonl` 各追加一行，然后删掉请求文件；处理出错时也删掉。
 
 取回的副本是临时的。这部剧最后一次会话写入和最后一次取回都过去两小时后，每小时的 `auto` 会发现这些文件 TOS 里已有，不再上传，直接再次删掉本地副本。
 
-日志在 `/var/log/muse-raw-to-tos.log` 和 `/var/log/muse-media-restore.log`。以 root 运行 [`media-tos/install.sh`](media-tos/install.sh) 会安装两个脚本、请求文件夹和各个单元，并启用定时器和路径单元。`systemctl disable --now muse-media-restore.path` 停止处理请求，`systemctl disable --now muse-raw-to-tos.timer` 停止每小时的挪动。`install.sh --remove` 移除两组单元和两个脚本，保留清单、索引和日志。`requests/` 里若留有非空目录，路径单元会一直被触发，直到触发次数上限把它停掉；删掉该目录后重启 `muse-media-restore.path`。
+日志在 `/var/log/muse-raw-to-tos.log` 和 `/var/log/muse-media-restore.log`。以 root 运行 [`media-tos/install.sh`](media-tos/install.sh) 会安装两个脚本、请求文件夹和各个单元，并启用定时器和路径单元。`systemctl disable --now muse-media-restore.path` 停止处理请求，`systemctl disable --now muse-raw-to-tos.timer` 停止每小时的挪动。`install.sh --remove` 移除两组单元和两个脚本，保留清单、索引和日志。
 
 ## 学习循环的转写打分
 

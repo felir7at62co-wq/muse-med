@@ -26,14 +26,17 @@ id muse-cloud >/dev/null || { echo "STOP: no user muse-cloud" >&2; exit 1; }
 [ -f /srv/muse-workbenches/config/jingliu/service.env ] || { echo "STOP: Jingliu service.env missing" >&2; exit 1; }
 for f in raw_to_tos.py media_restore.py; do "$PY" -I -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$HERE/$f"; done
 # The workspace belongs to muse-cloud; refuse to chown or chmod through a symlink planted there.
-for d in "$TOOLS" "$MR" "$MR/requests" "$MR/done"; do [ ! -L "$d" ] || { echo "STOP: $d is a symlink" >&2; exit 1; }; done
+for d in "$TOOLS" "$MR" "$MR/requests" "$MR/incoming" "$MR/done" "$MR/junk"; do [ ! -L "$d" ] || { echo "STOP: $d is a symlink" >&2; exit 1; }; done
 install -d -m 0755 "$DEST"
 install -m 0755 "$HERE/raw_to_tos.py" "$DEST/raw_to_tos.py"
 [ -d "$TOOLS" ] || install -d -o muse-cloud -g muse-cloud -m 0755 "$TOOLS"
 install -o root -g root -m 0755 "$HERE/media_restore.py" "$TOOLS/media_restore.py"
 install -d -o root -g root -m 0755 "$MR"
+# Bots write a request in incoming/ and rename it into requests/, which the path unit watches; junk/ takes what the service clears.
 install -d -o muse-cloud -g muse-cloud -m 0770 "$MR/requests"
+install -d -o muse-cloud -g muse-cloud -m 0770 "$MR/incoming"
 install -d -o root -g root -m 0755 "$MR/done"
+install -d -o root -g root -m 0700 "$MR/junk"
 for u in $U; do install -m 0644 "$HERE/$u" "$UNITS/$u"; done
 systemctl daemon-reload
 systemctl enable --now muse-raw-to-tos.timer

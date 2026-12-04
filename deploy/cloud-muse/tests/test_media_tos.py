@@ -37,7 +37,7 @@ def entry(ep: int, data: bytes | None = None) -> dict:
 def world(tmp_path, monkeypatch):
     ws = tmp_path / 'workspace'
     base, lib, mr = ws / '转写生产', ws / '剧本库', ws / '.media-restore'
-    for d in (base / FOLDER / '原片', lib / TITLE, mr / 'requests', mr / 'done', tmp_path / 'sessions'):
+    for d in (base / FOLDER / '原片', lib / TITLE, mr / 'requests', mr / 'incoming', mr / 'done', mr / 'junk', tmp_path / 'sessions'):
         d.mkdir(parents=True)
     for n in (1, 2, 3):
         (lib / TITLE / f'第{n}集.md').write_text('x')
@@ -297,6 +297,69 @@ def test_serve_answers_at_most_the_limit_oldest_first(world):
         world.request_file(request(rid))
     assert [r['id'] for r in world.mover.serve(limit=2)] == ['r1', 'r2']
     assert [p.name for p in (world.mr / 'requests').iterdir()] == ['r3.json']
+
+
+def test_the_tool_writes_in_incoming_and_renames_into_requests(world, monkeypatch, capsys):
+    world.write_manifest([1, 2])
+    renames, rename = [], os.rename
+    monkeypatch.setattr(world.tool.os, 'rename', lambda src, dst: (renames.append((src, dst)), rename(src, dst)))
+    assert world.tool.main(['request', FOLDER, '--episodes', '2', '--why', '重看', '--wait', '0']) == 3
+    rid = capsys.readouterr().out.splitlines()[0]
+    [(src, dst)] = renames
+    assert pathlib.Path(src).parent == world.mr / 'incoming' and pathlib.Path(dst) == world.mr / 'requests' / f'{rid}.json'
+    assert [p.name for p in (world.mr / 'requests').iterdir()] == [f'{rid}.json']
+    assert list((world.mr / 'incoming').iterdir()) == []
+
+
+def test_serve_clears_every_other_entry_in_requests_at_once(world):
+    world.write_manifest([1, 2])
+    req = world.mr / 'requests'
+    world.request_file(request('r1'))
+    (req / 'notes.txt').write_text('x')
+    (req / '.r9.json.tmp').write_text('{')
+    (req / 'empty').mkdir()
+    (req / 'full').mkdir()
+    (req / 'full' / 'inside.json').write_text('{}')
+    assert [r['id'] for r in world.mover.serve()] == ['r1']
+    assert list(req.iterdir()) == []
+    [moved] = (world.mr / 'junk').iterdir()
+    assert [p.name for p in moved.iterdir()] == ['inside.json']
+
+
+def test_serve_removes_only_stale_files_from_incoming(world):
+    inc = world.mr / 'incoming'
+    (inc / '.old.tmp').write_text('{')
+    os.utime(inc / '.old.tmp', (1_700_000_000, 1_700_000_000))
+    (inc / '.fresh.tmp').write_text('{')
+    world.mover.serve()
+    assert [p.name for p in inc.iterdir()] == ['.fresh.tmp']
+
+
+def test_serve_answers_a_queue_longer_than_one_listing_until_it_is_empty(world, monkeypatch):
+    world.write_manifest([1, 2])
+    world.request_file(request('r1'))
+    served = world.mover.serve_one
+
+    def serve_one(req_fd, done_fd, junk_fd, top_fd, base_fd, name):
+        if name == 'r1.json':
+            world.request_file(request('r2'))
+        return served(req_fd, done_fd, junk_fd, top_fd, base_fd, name)
+
+    monkeypatch.setattr(world.mover, 'serve_one', serve_one)
+    assert [r['id'] for r in world.mover.serve()] == ['r1', 'r2']
+    assert list((world.mr / 'requests').iterdir()) == []
+
+
+def test_a_request_whose_serving_raises_is_taken_out_of_the_queue(world, monkeypatch, capsys):
+    world.request_file(request('r1'))
+
+    def serve_one(*args):
+        raise RuntimeError('broken')
+
+    monkeypatch.setattr(world.mover, 'serve_one', serve_one)
+    assert world.mover.serve() == []
+    assert list((world.mr / 'requests').iterdir()) == []
+    assert 'ERROR serve' in capsys.readouterr().out
 
 
 def test_auto_moves_then_writes_the_index(world):
