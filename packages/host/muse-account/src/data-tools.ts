@@ -4,7 +4,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { MuseDataError, museDataFailure, type MuseDataAudienceNote, type MuseDataFailure, type MuseDataStationClient } from './data-station.ts'
 import {
-  beijingToday, RANK_PAGE_MAX, RANK_QUERY_MAX, rankCommand, rankDayNumber, rankFilterProblem, rankHeading, rankSpanDays, rankTable,
+  beijingToday, RANK_PAGE_MAX, RANK_QUERY_MAX, rankDayNumber, rankFilterProblem, rankHeading, rankSpanDays, rankTable,
   readRank,
   type MuseRankStation,
 } from './data-rank.ts'
@@ -16,6 +16,8 @@ export interface MuseDataToolOptions {
   readonly pageSize: number
   /** The current time, which dates without a year and `from` without `to` are read against. */
   readonly now: () => Date
+  /** The web console's 数据榜 page, which the rank card opens with its filter. */
+  readonly consoleDataPage: string
 }
 
 const PLATFORMS = ['hongguo', 'douyin', 'lvpaopao', 'fanqie', 'qimao'] as const
@@ -75,11 +77,11 @@ function listed(work: MuseDataWorks['items'][number]) {
  * which reads a drama's Douyin clips and hot comments and keeps the audience summary a Bot writes from them.
  * @param ctx - Context with the owning tool registry.
  * @param client - Account-token station transport owned by the plugin.
- * @param options - Validated result size and the clock.
+ * @param options - Validated result size, the clock and the console's 数据榜 page.
  */
 export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationClient, 'works' | 'rush' | 'douyinCurve' | 'douyinClips' | 'saveAudience'> & MuseRankStation,
   options: MuseDataToolOptions): void {
-  mountMuseRankTool(ctx, client, options.now)
+  mountMuseRankTool(ctx, client, options)
   ctx.tools.register(defineTool({
     name: 'data_station_search', deferLoading: true,
     description: '在数据站的全收录里找剧和原著：红果短剧、抖音、绿泡泡的短剧和番茄、七猫的小说，使用当前登录的 Muse 账号。'
@@ -305,7 +307,7 @@ function rankFilterOf(options: MuseRankOptions, args: RankArgs, today: string): 
 function rankResult(view: MuseRankView, categories: ReadonlyMap<string, string>) {
   const range = view.days !== null && view.days > 1 && (view.kind === 'board' || view.kind === 'douyin-gain')
   return {
-    state: 'ok' as const, summary: rankHeading(view), command: rankCommand(view), total: view.total, page: view.filter.page,
+    state: 'ok' as const, summary: rankHeading(view), command: view.command, total: view.total, page: view.filter.page,
     pages: Math.max(1, Math.ceil(view.total / view.filter.limit)),
     works: view.items.map((entry, index) => {
       const values: Record<string, number> = {}
@@ -329,19 +331,19 @@ function rankResult(view: MuseRankView, categories: ReadonlyMap<string, string>)
 }
 
 /**
- * The rank card a completed call carries, read back from its presentation metadata.
+ * The rank read a completed call's card carries, read back from its presentation metadata.
  * @param meta - The call's presentation metadata.
- * @returns The card, or undefined when the call carries none.
+ * @returns The read, or undefined when the call carries no card.
  */
-function rankCardOf(meta: unknown): MuseRankCard | undefined {
-  if (typeof meta !== 'object' || meta === null || !('kind' in meta) || meta.kind !== RANK_CARD_KIND || !('view' in meta) || !('command' in meta)) return undefined
-  const { view, command } = meta
-  if (typeof command !== 'string' || typeof view !== 'object' || view === null || !('items' in view) || !Array.isArray(view.items)) return undefined
+function rankViewOf(meta: unknown): MuseRankView | undefined {
+  if (typeof meta !== 'object' || meta === null || !('kind' in meta) || meta.kind !== RANK_CARD_KIND || !('view' in meta)) return undefined
+  const { view } = meta
+  if (typeof view !== 'object' || view === null || !('items' in view) || !Array.isArray(view.items)) return undefined
   // `view` is the MuseRankView this tool wrote into its own metadata a moment earlier.
-  return { kind: RANK_CARD_KIND, view: view as MuseRankView, command }
+  return view as MuseRankView
 }
 
-function mountMuseRankTool(ctx: Context, client: MuseRankStation, now: () => Date): void {
+function mountMuseRankTool(ctx: Context, client: MuseRankStation, { now, consoleDataPage }: MuseDataToolOptions): void {
   ctx.tools.register(defineTool({
     name: RANK_TOOL, deferLoading: true,
     description: '读数据站的数据榜，使用当前登录的 Muse 账号：一个平台的一个榜单，可以按大类筛，看一天或一段日期。看榜、比较热度、找最近火的剧时默认用它；'
@@ -353,6 +355,7 @@ function mountMuseRankTool(ctx: Context, client: MuseRankStation, now: () => Dat
       + '一段是数据站按每天的榜合算，上榜天数多的在前（daysOnBoard，写成上了几天/一共几天），再看平均名次（averageRank）；没采到的日子不补。'
       + '全部收录选了日期时，是这段时间新收进来的作品（firstCollectedAt）。'
       + '结果同时作为数据榜卡片显示给用户，用户能在卡片上自己改筛选；回答时说要点，不必把整张表重抄。'
+      + '聊天应用里看不到卡片：消息开头是 [Chat app group …] 时，回答里用 Markdown 表格列出前 10 部（名次、剧名和主要指标）。'
       + '用户发来的「muse rank --platform … --list …」就是这个工具的参数，照着填。',
     parameters: {
       platform: { type: 'string', description: '红果 / 抖音 / 绿泡泡 / 番茄 / 七猫，或 hongguo、douyin、lvpaopao、fanqie、qimao；默认红果。' },
@@ -377,8 +380,8 @@ function mountMuseRankTool(ctx: Context, client: MuseRankStation, now: () => Dat
     },
     presentCall: args => ({ card: 'generic', title: [args.platform ?? '红果', args.list ?? '全部收录', args.category].filter(Boolean).join(' · '), kind: 'read' }),
     presentResult: (_args, result) => {
-      const card = rankCardOf(result.meta)
-      return card === undefined ? undefined : { card: 'generic', title: rankHeading(card.view), content: [{ type: 'text', text: rankTable(card.view, RANK_TEXT_ROWS) }] }
+      const view = rankViewOf(result.meta)
+      return view === undefined ? undefined : { card: 'generic', title: rankHeading(view), content: [{ type: 'text', text: rankTable(view, RANK_TEXT_ROWS) }] }
     },
     async execute(args) {
       try {
@@ -386,7 +389,7 @@ function mountMuseRankTool(ctx: Context, client: MuseRankStation, now: () => Dat
         const chosen = rankFilterOf(options, args, beijingToday(now()))
         if ('guidance' in chosen) return { state: 'error' as const, code: 'invalid-input' as const, guidance: chosen.guidance }
         const view = await readRank(client, options, chosen.filter)
-        const card: MuseRankCard = { kind: RANK_CARD_KIND, view, command: rankCommand(view) }
+        const card: MuseRankCard = { kind: RANK_CARD_KIND, view, consolePage: consoleDataPage }
         // A lossless JSON copy of the card, which the presentation metadata carries.
         const snapshot = snapshotJsonValue<object>(card)
         if (snapshot === undefined) throw new MuseDataError('invalid-response')

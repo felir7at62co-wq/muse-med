@@ -775,6 +775,8 @@ export interface MuseRankView {
   readonly filter: MuseRankFilter
   readonly kind: MuseRankListKind
   readonly labels: { readonly platform: string; readonly list: string; readonly category: string | null }
+  /** The `muse rank` request for this filter, which `data_station_rank` reads as its arguments. */
+  readonly command: string
   /** `day` and `range` are the dates read; `all` is a whole collection over every collection date. */
   readonly period: 'day' | 'range' | 'all'
   /** The Beijing dates read, inclusive; null for `all`. */
@@ -793,8 +795,8 @@ export interface MuseRankView {
 export interface MuseRankCard {
   readonly kind: 'muse_rank_card'
   readonly view: MuseRankView
-  /** The `muse rank` request for the view's filter, which the card's 让 Muse 看这份 puts in the message box. */
-  readonly command: string
+  /** The web console's 数据榜 page without a query; the card opens it with the filter it shows. */
+  readonly consolePage: string
 }
 
 /** A transcription job's stage. */

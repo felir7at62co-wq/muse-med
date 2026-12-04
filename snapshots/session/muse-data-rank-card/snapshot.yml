@@ -1,0 +1,9 @@
+version: 1
+scenario: muse-data-rank-card
+profile: headless
+composition: muse-data-rank-card
+recording: authored
+header:
+  class: muse-data-rank-card
+  pin: true
+writerOutput: true

@@ -58,7 +58,7 @@ async function fixture() {
   }
   const unused = { works: vi.fn(), rush: vi.fn(), douyinCurve: vi.fn(), douyinClips: vi.fn(), saveAudience: vi.fn() }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseDataTools(scope, { ...unused, ...station }, { pageSize: 10, now: () => new Date('2026-12-04T03:00:00Z') })
+    mountMuseDataTools(scope, { ...unused, ...station }, { pageSize: 10, now: () => new Date('2026-12-04T03:00:00Z'), consoleDataPage: 'https://muse.example/console/data' })
   } })
   await fiber.await()
   let next = 0
@@ -81,10 +81,10 @@ it('reads a ranking by Chinese names over a range and gives the model the list w
       { rank: 2, id: 'hongguo:2', title: '镜中的她', category: 'AI 剧', tags: ['都市', '逆袭', '甜宠'], 热度: 2_680_000, 收藏: 268_000, daysOnBoard: '6/7', averageRank: 3.4 },
     ],
   })
-  expect(result.meta).toMatchObject({ kind: 'muse_rank_card', command: 'muse rank --platform 红果 --list 综合收藏 --category AI剧 --from 2026-11-28 --to 2026-12-04',
-    view: { kind: 'board', period: 'range', from: '2026-11-28', to: '2026-12-04', days: 7, covered: 6, total: 3,
-      filter: { platform: 'hongguo', list: '综合收藏榜', category: 'ai', from: '2026-11-28', to: '2026-12-04', q: '', page: 1, limit: 2 },
-      columns: [{ key: 'heat', label: '热度' }, { key: 'collection', label: '收藏' }] } })
+  expect(result.meta).toMatchObject({ kind: 'muse_rank_card', consolePage: 'https://muse.example/console/data', view: {
+    command: 'muse rank --platform 红果 --list 综合收藏 --category AI剧 --from 2026-11-28 --to 2026-12-04', kind: 'board', period: 'range', from: '2026-11-28', to: '2026-12-04', days: 7, covered: 6, total: 3,
+    filter: { platform: 'hongguo', list: '综合收藏榜', category: 'ai', from: '2026-11-28', to: '2026-12-04', q: '', page: 1, limit: 2 },
+    columns: [{ key: 'heat', label: '热度' }, { key: 'collection', label: '收藏' }] } })
   const presented = f.ctx.tools.get('data_station_rank')?.presentResult?.({}, { content: result.content, isError: false, ...(result.meta === undefined ? {} : { meta: result.meta }) })
   expect(presented).toEqual({ card: 'generic', title: '红果 · 综合收藏 · AI 剧 · 2026-11-28 至 2026-12-04 · 覆盖 6/7 天 · 共 3 部', content: [{ type: 'text', text: [
     '红果 · 综合收藏 · AI 剧 · 2026-11-28 至 2026-12-04 · 覆盖 6/7 天 · 共 3 部', '',
@@ -194,8 +194,8 @@ it('checks filters, counts days and writes the request and table for a read', as
   expect(beijingToday(new Date('2026-12-04T16:30:00Z'))).toBe('2026-12-05')
   await expect(readRank({ rankOptions: vi.fn(), rankBoard: vi.fn(), catalog: vi.fn(), douyinGain: vi.fn(), douyinCollection: vi.fn() }, options, { ...filter, list: 'x' }))
     .rejects.toEqual(new MuseDataError('invalid-input'))
-  const view: MuseRankView = { filter, kind: 'board', labels: { platform: '番茄', list: '男频 · 阅读榜', category: null }, period: 'day', from: '2026-12-01',
-    to: '2026-12-01', days: 1, covered: 1, columns: [{ key: 'currentReaders', label: '在读' }], total: 1,
+  const view: MuseRankView = { filter, kind: 'board', labels: { platform: '番茄', list: '男频 · 阅读榜', category: null }, command: '', period: 'day',
+    from: '2026-12-01', to: '2026-12-01', days: 1, covered: 1, columns: [{ key: 'currentReaders', label: '在读' }], total: 1,
     items: [{ position: 4, id: 'fanqie:1', title: '长夜 | 将明', category: null, tags: [], values: [null], change: -2, daysOnBoard: null, averageRank: null,
       firstCollectedAt: null, rising: null }] }
   expect(rankCommand(view)).toBe('muse rank --platform 番茄 --list "男频 · 阅读榜" --date 2026-12-01 --q 都市')

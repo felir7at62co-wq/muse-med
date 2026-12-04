@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-muse-data/README.md
 /:
-  en: afdc6d88bcb5a965
-  zh: c1a024a9253cbd78
+  en: 8bef0c8345bef36b
+  zh: 0aee80283f8c7ece
 /deepseek-ai-dsh-client-ui-muse-data:
   en: 9aa0ed4855cd4fa4
   zh: a620824ee442db79
@@ -15,8 +15,8 @@
   en: d4e9596852e22009
   zh: b400ee6889b06318
 /deepseek-ai-dsh-client-ui-muse-data/use-this-package:
-  en: e27b866093a2254e
-  zh: 5465c97252947627
+  en: ee70b0bb3e364266
+  zh: bcfc90cc9e5f4237
 /deepseek-ai-dsh-client-ui-muse-data/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -32,9 +32,21 @@
 /deepseek-ai-dsh-client-ui-muse-data/model-experience/opening-the-tabs/kv-cache-effect:
   en: 475708423c9b0bf6
   zh: 87df19bdff0976b3
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-rank-card:
+  en: d4b009523ab1d391
+  zh: 7a723df9d98e5d69
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-rank-card/what-the-model-sees:
+  en: c972e5775adbe1ad
+  zh: 279a8f8ab7eab5b0
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-rank-card/token-effect:
+  en: d79b5953efdd2d10
+  zh: a5df02715f33cbd2
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-rank-card/kv-cache-effect:
+  en: 385fc3d2e4d1cd92
+  zh: 0baf2d79c6cab71b
 /deepseek-ai-dsh-client-ui-muse-data/known-limitations-and-deferred-work:
-  en: 894c262745ea901b
-  zh: eb17ed8cd0b347f4
+  en: 4332f52a7b81029f
+  zh: 7ce939384b4b8919
 /deepseek-ai-dsh-client-ui-muse-data/known-limitations-and-deferred-work/dev-note:
   en: 45ec51258109208a
   zh: df6c6297ba72dc14

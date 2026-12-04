@@ -1,14 +1,16 @@
-/** Mount the Muse data tab in the Bot drawer and the workspace tab in the right sidebar. */
+/** Mount the Muse data tab in the Bot drawer, the rank card of `data_station_rank` results and the workspace tab in the right sidebar. */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {} from '@deepseek-ai/dsh-muse-account/remote'
-import type { MuseDataPlatform, MuseDataStockRequest } from '@deepseek-ai/dsh-muse-account/types'
+import type { MuseDataPlatform, MuseDataStockRequest, MuseRankFilter } from '@deepseek-ai/dsh-muse-account/types'
 import { DrawerData } from './DrawerData.tsx'
+import { BotRankCard, ToolRankCard } from './rank-card-slots.tsx'
 import { WorkspaceTab } from './WorkspaceTab.tsx'
 
 /**
@@ -47,8 +49,11 @@ function param(address: string, name: string): string {
   return new URL(address).searchParams.get(name) ?? ''
 }
 
+/** The tool whose results draw the rank card. */
+const RANK_TOOL = 'data_station_rank'
+
 /**
- * Mount the workspace tab and, once the account Host serves the data station, the data tab.
+ * Mount the workspace tab and, once the account Host serves the data station, the data tab and the rank card.
  * @param ctx - Client shell and authenticated remote namespaces.
  */
 export function installNative(ctx: Context): void {
@@ -113,9 +118,25 @@ export function installNative(ctx: Context): void {
       open: (address, { signal }) => once(signal, () => api.dataWorks({
         platform: platformOf(address), q: param(address, 'q'), page: Math.max(1, Number(param(address, 'page')) || 1), limit: Math.min(100, Math.max(1, Number(param(address, 'limit')) || 20)),
       })) }))
+    const rankOf = (address: string): MuseRankFilter => {
+      const category = param(address, 'category')
+      return {
+        platform: platformOf(address), list: param(address, 'list'), category: category === 'manju' || category === 'ai' || category === 'real' ? category : null,
+        from: param(address, 'from') || null, to: param(address, 'to') || null, q: param(address, 'q'),
+        page: Math.max(1, Number(param(address, 'page')) || 1), limit: Math.min(50, Math.max(1, Number(param(address, 'limit')) || 20)),
+      }
+    }
+    // The rank lists (数据榜) the rank card reads: the station's filter choices, and one list for a filter.
+    host.effect(() => host.resources.register<'muse-data-rank-options'>({ protocol: 'muse-data-rank-options',
+      open: (_address, { signal }) => once(signal, () => api.dataRankOptions()) }))
+    host.effect(() => host.resources.register<'muse-data-rank'>({ protocol: 'muse-data-rank',
+      open: (address, { signal }) => once(signal, () => api.dataRank(rankOf(address))) }))
     const rush = async (workId: string): Promise<void> => { await settled(api.dataRush(workId)) }
     host.slots.inject('bot.drawer.data', () => host.slots.register({
       name: 'bot.drawer.data', locale, inject: () => ({ hooks: { accountEpoch: epoch }, rush }),
     }, DrawerData))
+    const card = () => ({ hooks: { accountEpoch: epoch } })
+    host.slots.inject('bot.tool.card', () => host.slots.register({ name: 'bot.tool.card', key: RANK_TOOL, locale, inject: card }, BotRankCard))
+    host.slots.inject('tool.call.toolview', () => host.slots.register({ name: 'tool.call.toolview', key: RANK_TOOL, locale, inject: card }, ToolRankCard))
   })
 }

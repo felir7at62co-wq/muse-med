@@ -119,7 +119,7 @@ export async function readRank(station: MuseRankStation, options: MuseRankOption
     platform: found.platform.label, list: found.list.label,
     category: category === null ? null : options.categories.find(entry => entry.id === category)?.label ?? category,
   }
-  const base = { filter, kind: found.list.kind, labels }
+  const base = { filter, kind: found.list.kind, labels, command: rankCommand({ filter, labels }) }
   switch (found.list.kind) {
     case 'collected': {
       const keys = PLATFORM_COLUMNS[filter.platform]

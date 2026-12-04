@@ -257,7 +257,10 @@ export interface Config {
   readonly adminConsole: boolean
   /** Company-console JSON route prefix joined to the `baseUrl` origin. */
   readonly adminConsolePath: string
-  /** Path of the web console's pages on the gateway origin, which `muse_console_card` shows; with `consoleTools`. */
+  /**
+   * Path of the web console's pages on the gateway origin, which `muse_console_card` shows with `consoleTools`; the rank card opens
+   * its `/data` page.
+   */
   readonly consolePagesPath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
@@ -641,7 +644,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const station = new MuseDataStationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.dataStationPath,
       requestTimeoutMs: config.dataRequestTimeoutMs, maxReplyBytes: config.dataMaxReplyBytes })
     ctx.effect(() => () => { station.dispose() }, 'muse-account: stop data-station reads')
-    mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize, now: () => new Date() })
+    mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize, now: () => new Date(), consoleDataPage: `${baseUrl}${config.consolePagesPath}/data` })
     mountMuseNovelTool(ctx, station, NOVEL_WAIT)
     data = station
   }

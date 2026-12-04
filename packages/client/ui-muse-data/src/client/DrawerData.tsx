@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MuseDataPeriod, MuseDataPlatform, MuseDataStockItem, MuseDataStockRequest, MuseDataWork, MuseDataWorks } from '@deepseek-ai/dsh-muse-account/types'
 import { address, type Read, type Text } from './resources.ts'
+import { DataFailure, QuoteButton } from './RankRows.tsx'
 import css from './DrawerData.module.css'
 
 type Key = Parameters<Text>[0]
@@ -330,14 +331,6 @@ function WorkCells({ work, title, platform, t, rush, reference, quote }: Pick<Dr
   </>
 }
 
-function QuoteButton({ t, title, onQuote }: { t: Text; title: string; onQuote: () => void }) {
-  return <button type="button" className={css.quote} aria-label={t('quoteWork', { title })} title={t('quoteWork', { title })} onClick={onQuote}>
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M20 15a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z" /><path d="M9 10h6" />
-    </svg>
-  </button>
-}
-
 function RushButton({ t, workId, rush, kind }: Pick<DrawerDataProps, 't' | 'rush'> & { workId: string; kind: 'transcribe' | 'rushNow' }) {
   const [state, setState] = useState<'idle' | 'busy' | 'queued' | 'failed'>('idle')
   if (state === 'queued') return <span className={css.tag}>{t('queuedNow')}</span>
@@ -356,8 +349,4 @@ function Collector({ epoch, t, useResource }: Pick<DrawerDataProps, 't' | 'useRe
     <strong>{collector.value?.label ?? t('loading')}</strong>
     {collector.value?.message && <small>{collector.value.message}</small>}
   </div>
-}
-
-function DataFailure({ t, retry }: { t: Text; retry: () => void }) {
-  return <div className={css.failure} role="alert">{t('dataFailed')} <Button variant="ghost" size="sm" onClick={retry}>{t('refresh')}</Button></div>
 }
