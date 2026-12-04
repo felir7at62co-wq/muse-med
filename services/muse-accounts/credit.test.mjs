@@ -201,6 +201,13 @@ test('an image made through 剧变 settles again at 剧变\'s amount; one withou
  assert.equal(store.charge('gen:ann:e1').upstream_request_id,null);
  assert.equal(credit.supplierCharges([{requestId:'no spaces!',micros:1}]),0);
  assert.equal(store.charge('gen:ann:e1').micros,310000);
+ // A video keeps 剧变's submit request id but does not settle from 剧变's log.
+ credit.genHold({account:'ann',requestId:'v1',kind:'video',model:'doubao-seedance-2-0-260128',quoteFen:221});
+ credit.genSettle({account_id:'ann',request_id:'v1',model:'doubao-seedance-2-0-260128',units_json:'{}'},{status:'done',cost_fen:233,cost_state:'exact',units_json:'{"tokens":50638,"upstream_request_id":"jubianvid01"}'});
+ assert.equal(store.charge('gen:ann:v1').upstream_request_id,'jubianvid01');
+ assert.equal(credit.supplierCharges([{requestId:'jubianvid01',micros:2400000}]),0);
+ charge=store.charge('gen:ann:v1');assert.equal(charge.state,'estimated');assert.equal(charge.micros,2330000);assert.equal(charge.basis,'list');
+ assert.equal(credit.supplierResume(),0,'a restart does not wait for a video either');
 });
 
 test('without the call log, 剧变 entries change nothing and nothing waits',()=>{

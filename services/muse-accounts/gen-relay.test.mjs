@@ -88,10 +88,11 @@ test('model table and settings validate strictly',()=>{
  assert.deepEqual([...table.video.models.keys()],['doubao-seedance-2-0-260128','doubao-seedance-2-5-260628','doubao-seedance-2-0-fast-260128','doubao-seedance-2-5-flash-261115']);
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,chain:['nope']}}),/image chain/);
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,moveOn:['content_rejected']}}),/moveOn/);
- assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000});
+ assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000,videoCapMarginPercent:10});
  assert.throws(()=>resolveGenConfig({MUSE_GEN_THUMBS:'maybe'},{accountFile:'/a/b.json'}),/MUSE_GEN_THUMBS/);
  assert.equal(resolveGenConfig({MUSE_GEN_REFUSED_HOLD_MINUTES:'30'},{accountFile:'/a/b.json'}).refusedHoldMs,1800000);
  for(const bad of ['0','10081','1.5','soon',''])assert.throws(()=>resolveGenConfig({MUSE_GEN_REFUSED_HOLD_MINUTES:bad},{accountFile:'/a/b.json'}),/MUSE_GEN_REFUSED_HOLD_MINUTES/);
+ for(const bad of ['101','-1','5.5',''])assert.throws(()=>resolveGenConfig({MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT:bad},{accountFile:'/a/b.json'}),/MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT/);
 });
 
 test('an image submit answers 202 at once, copies the URL result into our bucket and prices the reported usage; repeats return the receipt',async t=>{
@@ -218,7 +219,7 @@ test('the quota stop refuses submits with its reason and leaves reads alone',asy
 });
 
 test('videos must name a model, poll to the end, store the clip and price the reported tokens',async t=>{
- const jubian=fakeJubian({images:success(),submit:async()=>({taskId:'cgt-1'}),status:async(id,n)=>n<2?{state:'running'}:{state:'succeeded',resultUrl:'https://ark.example/v.mp4?sig=1',tokens:48038}});
+ const jubian=fakeJubian({images:success(),submit:async()=>({taskId:'cgt-1',requestId:'jubianvidreq01'}),status:async(id,n)=>n<2?{state:'running'}:{state:'succeeded',resultUrl:'https://ark.example/v.mp4?sig=1',tokens:48038}});
  const s=await setup(t,{jubian});
  for(const model of [undefined,'muse-video']){
   const answer=await s.call('POST','/api/muse/gen/video',{body:{request_id:'v0',prompt:PROMPT,carded:false,...model?{model}:{}}});
@@ -231,6 +232,7 @@ test('videos must name a model, poll to the end, store the clip and price the re
  const done=await s.settled(sent.body.job_id);
  assert.equal(done.state,'done');assert.deepEqual(done.outputs,[{ref:`go_${sent.body.job_id.slice(3)}_0`,kind:'video',sec:5}]);
  assert.deepEqual(done.cost,{fen:221,yuan:'2.21',state:'exact',basis:'剧变 doubao-seedance-2-0-260128，按 token：48038（480p 5 秒）'});
+ assert.equal(JSON.parse(s.store.get(sent.body.job_id).units_json).upstream_request_id,'jubianvidreq01','剧变\'s submit request id rides to the charge');
  const submit=s.jubian.calls.find(c=>c.op==='submit').input;
  assert.deepEqual({ratio:submit.ratio,durationSec:submit.durationSec,resolution:submit.resolution,audio:submit.audio},{ratio:'9:16',durationSec:5,resolution:'480p',audio:true});
  assert.equal(submit.images[0].role,'reference_image');assert.match(submit.images[0].url,/X-Tos-Signature/);
@@ -410,6 +412,9 @@ test('batch video estimates add up per item and name the item that cannot be pri
  const s=await setup(t);
  const ok=await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'doubao-seedance-2-0-260128',resolution:'720p',duration_sec:5,shots:3},{model:'doubao-seedance-2-0-fast-260128',duration_sec:5,shots:2}]}});
  assert.equal(ok.status,200);assert.equal(ok.body.items[0].fen,1503);assert.equal(ok.body.items[1].fen,2*Math.ceil(108900*37/1e6*100-1e-9));assert.equal(ok.body.fen,1503+ok.body.items[1].fen);
+ assert.equal(ok.body.items[0].cap_fen,1656);assert.equal(ok.body.cap_fen,ok.body.items[0].cap_fen+ok.body.items[1].cap_fen);
+ const single=(await s.call('POST','/api/muse/gen/video/quote',{body:{model:'doubao-seedance-2-0-260128',prompt:PROMPT,resolution:'480p',duration_sec:5}})).body;
+ assert.deepEqual([single.fen,single.cap_fen,single.cap_yuan],[233,233,'2.33']);
  const missing=await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'doubao-seedance-2-0-260128',duration_sec:5,shots:1},{model:'doubao-seedance-2-5-260628',duration_sec:5,shots:1}]}});
  assert.equal(missing.body.fen,null);assert.equal(missing.body.yuan,null);assert.match(missing.body.basis,/第 2 项（doubao-seedance-2-5-260628）算不出价/);assert.equal(missing.body.items[0].fen,501);
  assert.equal((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:Array(201).fill({model:'doubao-seedance-2-0-260128',duration_sec:5,shots:1})}})).status,400);

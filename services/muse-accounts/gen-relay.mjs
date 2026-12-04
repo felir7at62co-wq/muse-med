@@ -127,8 +127,9 @@ export function validateGenModels(value){
 /** Resolve generation settings from the environment.
  * @param {object} env Deployment environment.
  * @param {object} context `{accountFile}` absolute path of the account file; the database defaults beside `model-usage/`.
- * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, unavailable?:Map<string,string>}} Settings;
- *  `refusedHoldMs` (`MUSE_GEN_REFUSED_HOLD_MINUTES`, whole minutes 1–10080, default 360) is how long a video model 剧变 refused stays unavailable.
+ * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, videoCapMarginPercent:number, unavailable?:Map<string,string>}} Settings;
+ *  `refusedHoldMs` (`MUSE_GEN_REFUSED_HOLD_MINUTES`, whole minutes 1–10080, default 360) is how long a video model 剧变 refused stays unavailable;
+ *  `videoCapMarginPercent` (`MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT`, 0–100, default 10) is added to a video quote at a resolution whose output size is not measured.
  * @throws {Error} Invalid values.
  */
 export function resolveGenConfig(env,{accountFile}){
@@ -137,7 +138,9 @@ export function resolveGenConfig(env,{accountFile}){
  const unavailable=parseGenUnavailable(env.MUSE_GEN_UNAVAILABLE);
  const hold=env.MUSE_GEN_REFUSED_HOLD_MINUTES??'360';
  if(!/^[0-9]{1,5}$/.test(hold)||Number(hold)<1||Number(hold)>10080)throw Error('Invalid MUSE_GEN_REFUSED_HOLD_MINUTES; use whole minutes 1–10080');
- return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,...unavailable.size?{unavailable}:{}};
+ const margin=env.MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT??'10';
+ if(!/^[0-9]{1,3}$/.test(margin)||Number(margin)>100)throw Error('Invalid MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT; use a whole percent 0–100');
+ return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),...unavailable.size?{unavailable}:{}};
 }
 
 class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
@@ -552,11 +555,11 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const params=parse(row.params_json,{});
   if(!store.update(id,{status:'running'},['queued']))return;
   if(row.kind==='video')clipUpdate(id,{state:'running'});
-  let taskId;
+  let taskId,upstreamRequestId;
   try{
    if(row.kind==='video'){
     const images=await presignedImages(params);
-    ({taskId}=await jubian.submitVideo({model:row.model,prompt:params.prompt,images,ratio:params.ratio,durationSec:params.duration_sec,resolution:params.resolution,audio:params.audio,signal:controller.signal}));
+    ({taskId,requestId:upstreamRequestId}=await jubian.submitVideo({model:row.model,prompt:params.prompt,images,ratio:params.ratio,durationSec:params.duration_sec,resolution:params.resolution,audio:params.audio,signal:controller.signal}));
     mark(row.model);
    }else{
     const head=await tos.headObject(params.source.key);if(!head)throw new JubianGenError('source_failed');
@@ -569,7 +572,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    console.error(`[muse-gen] job ${id} submit ${row.model} ${kind}${failureDetail(error)}`);
    return finish(row,params,failure(row,params,kind));
   }
-  store.update(id,{upstream_task_id:taskId},['running']);
+  // 剧变's request id for the submit rides in `units` to the ledger charge (`upstream_request_id`), for reconciliation by request id.
+  store.update(id,{upstream_task_id:taskId,...upstreamRequestId?{units_json:JSON.stringify({...parse(row.units_json,{}),upstream_request_id:upstreamRequestId})}:{}},['running']);
   watch(row,limits.pollMs+jitter());
  }
  function watch(row,wait){polls.set(row.id,{due:now()+wait,account:row.account_id,misses:0,notFound:0,busy:false});}
@@ -724,13 +728,13 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   rate('quote',session.id,120);
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
   const job=await prepare(kind,await readJson(req),session,{quote:true});
-  answer(200,{fen:job.quote.fen,yuan:yuan(job.quote.fen),basis:job.basis,model:job.model});
+  answer(200,{fen:job.quote.fen,yuan:yuan(job.quote.fen),...kind==='video'?{cap_fen:job.quote.capFen??null,cap_yuan:yuan(job.quote.capFen??null)}:{},basis:job.basis,model:job.model});
  }
  async function estimate(req,session,answer){
   rate('estimate',session.id,60);
   const body=await readJson(req,262144);only(body,['items']);
   if(!Array.isArray(body.items)||!body.items.length||body.items.length>200)throw invalid('items 要有 1–200 项');
-  let total=0,missing;const items=[];
+  let total=0,capTotal=0,missing;const items=[];
   body.items.forEach((item,index)=>{
    only(item,['model','resolution','ratio','duration_sec','shots']);
    const entry=typeof item.model==='string'?models.video.models.get(item.model):undefined;if(!entry)throw invalid(`第 ${index+1} 项：没有这个出视频模型`);
@@ -742,10 +746,10 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(off!==null){missing??=`第 ${index+1} 项（${entry.id}）暂不可用：${off}`;items.push({fen:null,yuan:null,basis:`暂不可用：${off}`,unavailable:{reason:off}});return;}
    const q=pricing.video({model:entry.id,seconds:item.duration_sec,resolution});
    if(q.fen===null){missing??=`第 ${index+1} 项（${entry.id}）算不出价：${q.basis}`;items.push({fen:null,yuan:null,basis:q.basis});return;}
-   const fen=q.fen*item.shots;total+=fen;
-   items.push({fen,yuan:yuan(fen),basis:`${entry.id} ${resolution} ${item.duration_sec} 秒 × ${item.shots} 条，每条约 ${money(q.fen)}（按剧变价目估算）`});
+   const fen=q.fen*item.shots,cap=q.capFen*item.shots;total+=fen;capTotal+=cap;
+   items.push({fen,yuan:yuan(fen),cap_fen:cap,cap_yuan:yuan(cap),basis:`${entry.id} ${resolution} ${item.duration_sec} 秒 × ${item.shots} 条，每条约 ${money(q.fen)}（按剧变价目估算）`});
   });
-  answer(200,missing?{fen:null,yuan:null,basis:missing,items}:{fen:total,yuan:yuan(total),basis:`共 ${items.length} 项，按剧变价目估算`,items});
+  answer(200,missing?{fen:null,yuan:null,cap_fen:null,cap_yuan:null,basis:missing,items}:{fen:total,yuan:yuan(total),cap_fen:capTotal,cap_yuan:yuan(capTotal),basis:`共 ${items.length} 项，按剧变价目估算`,items});
  }
  async function getJob(id,session,answer){
   rate('jobs',session.id,120);
@@ -943,7 +947,7 @@ export async function openGenRelay({env=process.env,accountFile,globalModels,sto
  const tosConfig=optional('Storage',()=>tosModule?.loadTosConfig(env)),mediaKitConfig=optional('MediaKit',()=>mediaKitModule?.loadMediaKitConfig(env));
  const tos=tosConfig&&optional('Storage',()=>tosModule.createTosClient(tosConfig)),mediakit=mediaKitConfig&&optional('MediaKit',()=>mediaKitModule.createMediaKit(mediaKitConfig));
  const jubian=createJubianGen({globalModels,baseUrl:config.jubianBaseUrl});
- const pricing=createGenPricing({now,quotaPerYuan:models.quotaPerYuan});
+ const pricing=createGenPricing({now,quotaPerYuan:models.quotaPerYuan,videoCapMarginPercent:config.videoCapMarginPercent});
  const store=await openGenStore(config.dbFile,{now});
  try{
   // The keyless price list is fetched only when 剧变 is configured; startup waits at most 3 s for it.

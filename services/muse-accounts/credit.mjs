@@ -234,14 +234,16 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
  function settleGeneration(row,fields){
   if(fields.status==='uncertain'||fields.status==='running'||fields.status==='queued')return;
   const key='gen:'+row.account_id+':'+row.request_id;
-  if(!store.charge(key))return;
+  const charge=store.charge(key);if(!charge)return;
   if(fields.status==='canceled'||fields.cost_fen===0){store.release(key);return;}
   let units={};try{units=JSON.parse(fields.units_json??row.units_json??'{}');}catch(error){void error;}
   const priced=Number.isSafeInteger(fields.cost_fen),micros=priced?fields.cost_fen*FEN:0,model=fields.model??row.model,basis=!priced?'unpriced':fields.cost_state==='exact'?'list':'quote';
   // An image made through 剧变 names its request id in `units`: its charge waits for 剧变's amount like a chat call's.
   const requestId=typeof units?.upstream_request_id==='string'&&UPSTREAM_ID.test(units.upstream_request_id)?units.upstream_request_id:undefined;
   store.settle({key,micros,state:'estimated',units,labels:{model_answered:model,basis,...requestId?{upstream_request_id:requestId}:{}}});
-  awaitSupplier(key,requestId,model,basis,micros);
+  // A video keeps 剧变's submit request id for reconciliation but does not wait for 剧变's log entry: how 剧变 logs a
+  // video task (at submit, at completion, or both) is not yet known, so its charge stays at the provider-token price.
+  if(charge.kind!=='video')awaitSupplier(key,requestId,model,basis,micros);
   remind(row.account_id);
  }
  const chatKey=id=>'chat:'+id;
@@ -331,7 +333,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    */
   supplierResume(){
    if(supplierUnmatchedMs===null)return 0;
-   const rows=store.supplierPending(now()-supplierUnmatchedMs);
+   const rows=store.supplierPending(now()-supplierUnmatchedMs).filter(row=>row.kind!=='video');
    for(const row of rows)awaitSupplier(row.key,row.upstream_request_id,row.model_answered,row.basis,row.micros??0,row.settledAt);
    return rows.length;
   },

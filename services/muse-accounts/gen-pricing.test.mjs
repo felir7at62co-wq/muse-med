@@ -55,7 +55,8 @@ test('quotes and costs come from the cached list; unknown prices stay null and n
  assert.equal(pricing.image({model:'nobody',quoteTokens:{input:1,output:1},count:1}).fen,null);
  assert.equal(pricing.image({model:'broken',quoteTokens:{input:1,output:1},count:1}).fen,null);
  const video=pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'720p'});
- assert.equal(video.fen,501);assert.match(video.basis,/720p 5 秒/);
+ assert.equal(video.fen,501);assert.match(video.basis,/720p 5 秒/);assert.equal(video.capFen,552,'720p is not measured: the quote plus 10%');
+ assert.deepEqual([pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'480p'}).fen,pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'480p'}).capFen],[233,233],'480p is measured: the quote is the most');
  assert.deepEqual(pricing.videoCost({model:'doubao-seedance-2-0-260128',tokens:48038,resolution:'480p',quoteFen:497}),{fen:221,state:'exact'});
  assert.deepEqual(pricing.videoCost({model:'doubao-seedance-2-0-260128',resolution:'480p',quoteFen:497}),{fen:497,state:'estimated'});
  assert.deepEqual(pricing.videoCost({model:'nobody',tokens:1,resolution:'480p',quoteFen:null}),{fen:null,state:'unpriced'});

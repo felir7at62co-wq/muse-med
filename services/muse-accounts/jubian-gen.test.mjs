@@ -87,6 +87,7 @@ test('Seedance submit puts parameters in the prompt tail, strips typed flags and
  assert.equal(body.content[0].text,'海边奔跑 --resolution 720p --duration 5 --ratio 9:16 --audio true');
  assert.deepEqual(body.content[1],{type:'image_url',image_url:{url:'https://muse.tos/a.png?sig'},role:'reference_image'});
  await assert.rejects(client({body:{}}).gen.submitVideo({model:'m',prompt:'p',ratio:'9:16',durationSec:5,resolution:'720p',audio:false}),error=>error.kind==='bad_response');
+ assert.deepEqual(await client({body:{id:'cgt-9'},requestId:'jubianvid0001'}).gen.submitVideo({model:'m',prompt:'p',ratio:'9:16',durationSec:5,resolution:'720p',audio:false}),{taskId:'cgt-9',requestId:'jubianvid0001'},'the submit names 剧变\'s request id');
 });
 
 test('Seedance status maps provider states and keeps billing tokens',async()=>{
