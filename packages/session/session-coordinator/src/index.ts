@@ -963,6 +963,7 @@ export class SessionCoordinator extends TypertRemoteService {
    * @param outcome - Explicit business result, not inferred from idle.
    * @param summary - Worker account supported by its native tool log, at most
    * `summaryChars` characters; for `needs-input`, the question for the user.
+   * @param callId - Host-recorded tool invocation for a report from a generation watcher.
    * @returns task in finishing state; completion is published after quiescence.
    */
   report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport['outcome'], summary: string,
