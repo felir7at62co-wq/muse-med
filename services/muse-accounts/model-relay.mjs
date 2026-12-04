@@ -3,6 +3,7 @@ import {observeModelUsageBytes} from './model-usage-stream.mjs';
 import {forwardMeteredModel} from './model-usage.mjs';
 import {forwardAlongChain,movesOn,requestSnapshot} from './model-fallback.mjs';
 import {creditLabels,quotaErrorBody} from './credit-labels.mjs';
+import {forwardedToolSchemas} from './model-tool-schema.mjs';
 // Vendor credentials stay in the gateway's private data directory, never in a tenant mount.
 import http from 'node:http';
 import https from 'node:https';
@@ -138,6 +139,7 @@ const failoverConnectError=new Set(['ECONNREFUSED','ECONNRESET','EAI_AGAIN','ENO
 const connectRetryError=new Set(['EAI_AGAIN','EAI_FAIL','ENOTFOUND','ECONNREFUSED','ECONNRESET','ETIMEDOUT','EHOSTUNREACH','ENETUNREACH','ENETDOWN','EHOSTDOWN']);
 
 /** Forward one request, ending SSE on [DONE] rather than transport EOF.
+ * The body is sent as `forwardedToolSchemas` gives it: unchanged except for a Gemini model's non-string tool `enum` values.
  * A lookup or TCP/TLS connect failure on a new socket is retried at most `transport.connectRetries` times after `transport.connectRetryDelayMs`,
  * only before the socket's TLS `secureConnect` (no request byte sent) and never after cancellation, on a reused socket, or after any upstream status.
  * Attempts that request supplier failover leave pre-connection failures to that failover.
@@ -145,7 +147,7 @@ const connectRetryError=new Set(['EAI_AGAIN','EAI_FAIL','ENOTFOUND','ECONNREFUSE
  * @returns {Promise<void|object>} Resolves after forwarding and upstream teardown. When requested, returns a retryable refusal before writing any client response.
  */
 export async function forwardModel({config,body,res,signal,queueMs,metadata,usage,allowSupplierFailover=false,onAccepted,transport=transportPolicy,moveOn}){
- const target=completionEndpoint(config.baseURL),serialized=JSON.stringify(body);
+ const target=completionEndpoint(config.baseURL),serialized=JSON.stringify(forwardedToolSchemas(body));
  metadata?.forwarded({model:body.model,bytes:Buffer.byteLength(serialized),stream:body.stream,secret:config.apiKey});
  let upstream,response,connected=false;const eof=()=>metadata?.eof();
  try{
