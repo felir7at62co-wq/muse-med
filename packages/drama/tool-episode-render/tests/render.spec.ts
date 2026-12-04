@@ -35,13 +35,23 @@ import {
 
 const temporary: string[] = []
 const publication = vi.hoisted(() => ({ target: '', rollbackTarget: '', rollback: '', cleanupFailure: false,
-  replaceRead: '', reads: 0, removeClockAfter: '', removeClock: '' }))
+  replaceRead: '', replaceReadAt: 1, reads: 0, removeClockAfter: '', removeClock: '',
+  checkpointPath: '', checkpointFault: '' }))
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>()
   return { ...actual, writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
     await actual.writeFile(...args)
     if (typeof args[0] === 'string' && publication.removeClock && basename(args[0]) === publication.removeClockAfter) {
       await actual.unlink(publication.removeClock)
+    }
+  }, copyFile: async (...args: Parameters<typeof actual.copyFile>) => {
+    if (String(args[0]) === publication.checkpointPath && publication.checkpointFault === 'restore') {
+      throw Object.assign(new Error('Checkpoint copy denied'), { code: 'EACCES' })
+    }
+    await actual.copyFile(...args)
+    if (String(args[0]) === publication.checkpointPath && publication.checkpointFault === 'restored media') {
+      publication.replaceRead = String(args[1])
+      publication.replaceReadAt = 2
     }
   }, link: async (...args: Parameters<typeof actual.link>) => {
     if (String(args[1]) === publication.target) {
@@ -54,7 +64,8 @@ vi.mock('node:fs/promises', async (original) => {
     }
     await actual.link(...args)
   }, rm: async (...args: Parameters<typeof actual.rm>) => {
-    if (publication.cleanupFailure && String(args[0]).endsWith('concat.txt')) {
+    if ((publication.cleanupFailure && String(args[0]).endsWith('concat.txt'))
+      || (publication.checkpointFault === 'cleanup' && String(args[0]) === publication.checkpointPath)) {
       throw Object.assign(new Error('Cache cleanup denied'), { code: 'EACCES' })
     }
     await actual.rm(...args)
@@ -63,8 +74,8 @@ vi.mock('node:fs/promises', async (original) => {
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual, createReadStream: (...args: Parameters<typeof actual.createReadStream>) => {
-    if (String(args[0]) === publication.replaceRead && ++publication.reads === 1) {
-      actual.writeFileSync(publication.replaceRead, 'review replaced after validation')
+    if (String(args[0]) === publication.replaceRead && ++publication.reads === publication.replaceReadAt) {
+      actual.writeFileSync(publication.replaceRead, 'file replaced after validation')
     }
     return actual.createReadStream(...args)
   } }
@@ -76,9 +87,12 @@ afterEach(async () => {
   publication.rollback = ''
   publication.cleanupFailure = false
   publication.replaceRead = ''
+  publication.replaceReadAt = 1
   publication.reads = 0
   publication.removeClockAfter = ''
   publication.removeClock = ''
+  publication.checkpointPath = ''
+  publication.checkpointFault = ''
   await Promise.all(temporary.splice(0).map(async (dir) => { await cleanup(dir) }))
 })
 
@@ -592,6 +606,63 @@ describe('renderEpisode', () => {
     expect(result.ok).toBe(true)
     expect(result.warnings.join('\n')).toContain('部分中间文件保留')
     expect(await readSourceRecord(sourceRecordPathFor(result.output))).toMatchObject({ episode: '02' })
+  })
+
+  it('refuses a resume input changed by the time the encoder has been selected', async () => {
+    const p = await preparedProject(), channel = renderChannel(p, { resume: true })
+    const changed = { ...channel, channel: { run: async (command: string, args: readonly string[]) => {
+      if (command === 'ffmpeg' && args.includes('h264_nvenc') && args.includes('lavfi')) {
+        await writeFile(join(p.paths.videoDir, 'shot_001.mp4'), 'replacement after capturing resume inputs')
+      }
+      return await channel.channel.run(command, args)
+    } } }
+
+    await expect(render(p, changed, false, undefined, { resume: true })).rejects.toThrow('续跑渲染期间输入已变化')
+    await expect(readFile(sourceRecordPathFor(p.output))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(channel.calls.some(call => call.args.includes(join(p.paths.videoDir, 'shot_001.mp4')) && call.args.includes('-c:v'))).toBe(false)
+  })
+
+  it('re-encodes a shot when restoring its checkpoint raises an I/O error', async () => {
+    const p = await preparedProject()
+    await expect(render(p, interruptedRenderChannel(p, 'base.mp4'), false, undefined, { resume: true }))
+      .rejects.toThrow('render interrupted')
+    publication.checkpointPath = join(p.paths.cacheDir, 'resume-shot_001.mp4')
+    publication.checkpointFault = 'restore'
+
+    const result = await render(p, renderChannel(p, { resume: true }), false, undefined, { resume: true })
+
+    expect(result).toMatchObject({ ok: true, encoded_shots: [1], reused_shots: [2] })
+    expect(result.warnings).toContain('镜头 1 的续跑编码缓存不可用。')
+    expect(await readFile(result.log_path, 'utf8')).toContain('shot_checkpoint_error=Error: Checkpoint copy denied')
+  })
+
+  it('rejects changed private media after restoring a valid checkpoint', async () => {
+    const p = await preparedProject()
+    await expect(render(p, interruptedRenderChannel(p, 'base.mp4'), false, undefined, { resume: true }))
+      .rejects.toThrow('render interrupted')
+    publication.checkpointPath = join(p.paths.cacheDir, 'resume-shot_001.mp4')
+    publication.checkpointFault = 'restored media'
+    const checkpoint = await readFile(publication.checkpointPath)
+
+    await expect(render(p, renderChannel(p, { resume: true }), false, undefined, { resume: true }))
+      .rejects.toThrow('核验期间续跑镜头缓存已变化')
+    await expect(readFile(p.output)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readFile(publication.checkpointPath)).resolves.toEqual(checkpoint)
+  })
+
+  it('returns the published candidate and retains a checkpoint if checkpoint cleanup fails', async () => {
+    const p = await preparedProject()
+    publication.checkpointPath = join(p.paths.cacheDir, 'resume-shot_001.mp4')
+    publication.checkpointFault = 'cleanup'
+
+    const result = await render(p, renderChannel(p, { resume: true }), false, undefined, { resume: true })
+
+    expect(result.ok).toBe(true)
+    expect(result.warnings).toContain(`续跑候选已保存。中间文件保留在 ${publication.checkpointPath}。`)
+    const retained = await readFile(`${publication.checkpointPath}.identity`, 'utf8')
+    expect(retained.split('\n')[1]).toBe(await fileSha256(publication.checkpointPath))
+    const receipt = await readSourceRecord(sourceRecordPathFor(result.output))
+    expect(receipt?.output.sha256).toBe(await fileSha256(result.output))
   })
 
   it.each([
