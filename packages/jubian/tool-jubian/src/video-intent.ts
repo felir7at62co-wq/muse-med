@@ -189,7 +189,7 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Proj
   const questions = ctx.get('userQuestions')
   if (!questions) return
   const label = '提交以上分镜生成视频（计费）'
-  const list = targets.map(item => `分镜卡 ${item.storyboardId}（${item.episode ? '第' + item.episode + '集' : '集号未登记'}）`).join('、')
+  const list = targets.map(item => `分镜卡 ${item.storyboardId}（${item.episode ? `第${item.episode}集` : '集号未登记'}）`).join('、')
   const answer = await questions.ask({ agent, signal, questions: [{ id: 'jubian-confirm-exact-previews',
     question: `剧变项目 ${first.scriptId}，本次准备了 ${list}。现在提交这 ${targets.length} 张卡生成视频吗？`,
     options: [{ label: '仅保留预览' }, { label }] }] })

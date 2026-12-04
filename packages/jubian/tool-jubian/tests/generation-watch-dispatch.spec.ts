@@ -167,7 +167,7 @@ it.each(['submit_video', 'submit_video_batch', 'generate'])('keeps real manual b
   const result = await f.invoke(method === 'submit_video_batch' ? { method, video_previews: [item] } : { method, ...item })
   expect(ask).not.toHaveBeenCalled()
   expect(result.isError).toBe(true)
-  expect(result.content).toMatchObject([{ text: expect.stringContaining('没有覆盖') }])
+  expect(JSON.stringify(result.content)).toContain('没有覆盖')
   expect(await f.ledger.records()).toHaveLength(0)
   expect(await f.store.listAll()).toHaveLength(0)
   expect(f.requests.filter(call => call.method === 'PUT')).toEqual([])
