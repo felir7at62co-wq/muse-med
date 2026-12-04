@@ -267,7 +267,7 @@ def test_diff_shows_both_texts_and_guesses_the_category_from_asr(tmp_path):
 @pytest.fixture()
 def world(tmp_path, monkeypatch):
     ws, shells, state = tmp_path / 'workspace', tmp_path / 'shells', tmp_path / 'state'
-    for d in (ws / '.learning-score' / 'requests', ws / '.learning-score' / 'done', state):
+    for d in [ws / '.learning-score' / sub for sub in ('requests', 'incoming', 'done', 'junk')] + [state]:
         d.mkdir(parents=True)
     write(shells / '剧壳-7', split(LINES, [10, 10, 10]), theirs, pad=True)
     write(ws / '剧本库' / '测试剧', split(LINES[:5] + LINES[6:], [10, 10, 9]))
@@ -397,10 +397,55 @@ def test_malformed_requests_are_refused(body):
         ts.fields(body)
 
 
-def test_stale_temp_files_are_cleared_from_the_queue(world):
-    tmp = world['q'] / 'requests' / '.old.json.part'
-    tmp.write_text('{}')
-    os.utime(tmp, (time.time() - 3600, time.time() - 3600))
+def test_stale_temp_files_are_cleared_from_incoming(world):
+    old, fresh = world['q'] / 'incoming' / '.old.json.part', world['q'] / 'incoming' / '.new.json.part'
+    old.write_text('{}')
+    fresh.write_text('{}')
+    os.utime(old, (time.time() - 3600, time.time() - 3600))
     with redirect_stdout(io.StringIO()):
         assert ts.serve(4) == []
-    assert not tmp.exists()
+    assert not old.exists() and fresh.exists()
+
+
+def test_a_queued_request_is_the_only_entry_it_leaves_in_requests(world):
+    rid = ts.submit(dict(shell='7', folder='测试剧'))
+    assert sorted(os.listdir(world['q'] / 'requests')) == [rid + '.json']
+    assert os.listdir(world['q'] / 'incoming') == []
+
+
+def test_anything_else_in_requests_is_cleared_at_once(world):
+    req = world['q'] / 'requests'
+    (req / 'note.txt').write_text('x')
+    (req / '.half.json.part').write_text('{')
+    (req / 'empty').mkdir()
+    (req / 'full').mkdir()
+    (req / 'full' / 'a.md').write_text('x')
+    (req / 'odd.json').mkdir()
+    (req / 'odd.json' / 'b.md').write_text('x')
+    with redirect_stdout(io.StringIO()):
+        ts.serve(4)
+    assert os.listdir(req) == []
+    assert sorted(os.listdir(p) for p in (world['q'] / 'junk').iterdir()) == [['a.md'], ['b.md']]
+
+
+def test_a_request_queued_during_a_run_is_answered_in_the_same_run(world, monkeypatch):
+    real, late = ts.serve_one, []
+
+    def serve_one(*args):
+        if not late:
+            late.append(ts.submit(dict(shell='7', folder='测试剧')))
+        return real(*args)
+
+    monkeypatch.setattr(ts, 'serve_one', serve_one)
+    first = ts.submit(dict(shell='7', folder='测试剧'))
+    with redirect_stdout(io.StringIO()):
+        results = ts.serve(4)
+    assert [r['id'] for r in results] == [first, late[0]]
+    assert os.listdir(world['q'] / 'requests') == []
+
+
+def test_a_run_stops_at_its_limit_and_leaves_the_rest_queued(world):
+    ids = {ts.submit(dict(shell='7', folder='测试剧')), ts.submit(dict(shell='7', folder='测试剧'))}
+    with redirect_stdout(io.StringIO()):
+        [res] = ts.serve(4, limit=1)
+    assert os.listdir(world['q'] / 'requests') == [(ids - {res['id']}).pop() + '.json']

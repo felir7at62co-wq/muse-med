@@ -34,7 +34,9 @@ MAX_FILE_BYTES = 2 << 20
 MAX_FILES = 400
 MAX_REQUEST_BYTES = 16 << 10
 TEXT_MAX = 200
-SERVE_MAX_REQUESTS = 20
+# Requests answered per service run; a longer queue continues in the next run, which the path unit starts because requests/ is
+# still not empty.
+SERVE_MAX_REQUESTS = 200
 # Default for `serve --scores-per-day`: an exam day scores each exam drama for two skill versions, twice each.
 SCORES_PER_DAY_DEFAULT = 4
 STALE_SECONDS = 600
@@ -704,10 +706,12 @@ def open_tree(root, *names):
     return fd
 
 
-def write_at(dir_fd, name, body, mode):
-    """Write `body` to `name` under `dir_fd` through an O_EXCL temp file, then rename it into place."""
+def write_at(dir_fd, name, body, mode, tmp_fd=None):
+    """Write `body` to `name` under `dir_fd` through an O_EXCL temp file under `tmp_fd` (default `dir_fd`, same filesystem), then
+    rename it into place."""
+    tmp_fd = dir_fd if tmp_fd is None else tmp_fd
     tmp = ".%s.%s.part" % (name, secrets.token_hex(4))
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=tmp_fd)
     try:
         view = memoryview(body)
         while view:
@@ -716,12 +720,12 @@ def write_at(dir_fd, name, body, mode):
         os.fsync(fd)
         os.close(fd)
         fd = None
-        os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        os.rename(tmp, name, src_dir_fd=tmp_fd, dst_dir_fd=dir_fd)
     except BaseException:
         if fd is not None:
             os.close(fd)
         try:
-            os.unlink(tmp, dir_fd=dir_fd)
+            os.unlink(tmp, dir_fd=tmp_fd)
         except OSError as e:  # the temp file never appeared or is already gone; the original error is what matters
             del e
         raise
@@ -767,14 +771,20 @@ def fields(req):
 
 
 def submit(body):
-    """Queue a request as the calling user; returns its id."""
+    """Queue a request as the calling user; returns its id. The file is written in incoming/ and renamed into requests/, so
+    requests/ only ever holds whole requests."""
     rid = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
     data = json.dumps(dict(body, id=rid, requested_at=now_iso(), uid=os.getuid()), ensure_ascii=False).encode()
-    fd = open_tree(W, QUEUE_NAME, "requests")
+    top = open_tree(W, QUEUE_NAME)
+    req_fd = inc_fd = None
     try:
-        write_at(fd, rid + ".json", data, 0o640)
+        req_fd = open_dir(top, "requests")
+        inc_fd = open_dir(top, "incoming")
+        write_at(req_fd, rid + ".json", data, 0o640, tmp_fd=inc_fd)
     finally:
-        os.close(fd)
+        for fd in (req_fd, inc_fd, top):
+            if fd is not None:
+                os.close(fd)
     return rid
 
 
@@ -875,60 +885,93 @@ def serve_one(req_fd, name, used, scores_per_day):
     return out
 
 
-def remove_request(req_fd, name, rid):
+def is_request_name(name):
+    """Whether `name` in requests/ is a request file: `<id>.json`, not hidden."""
+    return name.endswith(".json") and not name.startswith(".")
+
+
+def discard(req_fd, junk_fd, name):
+    """Take `name` out of requests/ now: unlink a file or symlink, remove an empty directory, and move any other directory to the
+    root-only junk/. The path unit fires while requests/ is not empty, so an entry left there would restart the service until
+    systemd's start limit stops the path unit."""
     try:
-        os.unlink(name, dir_fd=req_fd)
-    except IsADirectoryError:
-        os.rmdir(name, dir_fd=req_fd)
+        if stat.S_ISDIR(os.stat(name, dir_fd=req_fd, follow_symlinks=False).st_mode):
+            try:
+                os.rmdir(name, dir_fd=req_fd)
+            except OSError:  # not empty; renaming moves it whole without reading anything inside it
+                os.rename(name, "%d-%s" % (time.time_ns(), secrets.token_hex(4)), src_dir_fd=req_fd, dst_dir_fd=junk_fd)
+        else:
+            os.unlink(name, dir_fd=req_fd)
+    except FileNotFoundError:
+        return
     except OSError as e:
-        log("REQUEST NOT REMOVED", rid, type(e).__name__)
+        log("NOT REMOVED", repr(name)[:120], type(e).__name__)
+
+
+def clear_stale(inc_fd):
+    """Remove files older than STALE_SECONDS from incoming/: temp files of a writer that died before renaming them."""
+    for n in os.listdir(inc_fd):
+        try:
+            st = os.stat(n, dir_fd=inc_fd, follow_symlinks=False)
+            if not stat.S_ISDIR(st.st_mode) and time.time() - st.st_mtime > STALE_SECONDS:
+                os.unlink(n, dir_fd=inc_fd)
+                log("STALE removed", repr(n)[:120])
+        except OSError as e:  # gone or not removable; nothing watches incoming/, so the next run tries again
+            del e
 
 
 def serve(scores_per_day, limit=None):
-    """Answer at most `limit` request files, oldest name first, scoring each original at most `scores_per_day` times per UTC day;
-    stale non-request files older than 10 minutes are removed."""
+    """Answer request files, oldest name first, until requests/ holds none or `limit` are answered, scoring each original at most
+    `scores_per_day` times per UTC day. Any other entry in requests/ is discarded at once; stale temp files go from incoming/."""
     limit = SERVE_MAX_REQUESTS if limit is None else limit
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     results = []
     top = open_tree(W, QUEUE_NAME)
     try:
         state = os.open(STATE, O_DIR)
-        req_fd = done_fd = None
+        req_fd = done_fd = inc_fd = junk_fd = None
         try:
             req_fd = open_dir(top, "requests")
             done_fd = open_dir(top, "done")
-            names = sorted(os.listdir(req_fd))
-            for n in names:
-                if n.endswith(".json") and not n.startswith("."):
-                    continue
-                try:
-                    st = os.stat(n, dir_fd=req_fd, follow_symlinks=False)
-                    if not stat.S_ISDIR(st.st_mode) and time.time() - st.st_mtime > STALE_SECONDS:
-                        os.unlink(n, dir_fd=req_fd)
-                        log("STALE removed", repr(n)[:120])
-                except OSError as e:  # gone or not removable; the next run tries again
-                    del e
+            inc_fd = open_dir(top, "incoming")
+            junk_fd = open_dir(top, "junk")
+            clear_stale(inc_fd)
             used = load_quota(state, today)
-            for n in [n for n in names if n.endswith(".json") and not n.startswith(".")][:limit]:
-                res = serve_one(req_fd, n, used, scores_per_day)
-                try:
-                    write_at(done_fd, res["id"] + ".json", (json.dumps(res, ensure_ascii=False, indent=1) + "\n").encode(), 0o644)
-                    if res.get("status") == "scored":
-                        used[res["shell"]] = used.get(res["shell"], 0) + 1
-                        write_at(state, "quota.json", json.dumps(dict(date=today, shells=used)).encode(), 0o600)
-                    append_at(state, "score-log.jsonl", dict(res, result=None, total=(res.get("result") or {}).get("total")))
-                except (OSError, InputError) as e:  # this request's answer is lost; the Bot sees no result and asks again
-                    log("ERROR writing result", res["id"], type(e).__name__)
-                remove_request(req_fd, n, res["id"])
-                log("SERVED", res["id"], res.get("shell", "-"), res["status"], ((res.get("result") or {}).get("total") or {}).get("line_rate", "-"))
-                results.append(res)
+            seen = set()
+            while len(results) < limit:
+                names = sorted(os.listdir(req_fd))
+                for n in names:
+                    if not is_request_name(n):
+                        discard(req_fd, junk_fd, n)
+                batch = [n for n in names if is_request_name(n) and n not in seen][:limit - len(results)]
+                if not batch:
+                    break
+                for n in batch:
+                    seen.add(n)
+                    results.append(answer(req_fd, done_fd, junk_fd, state, n, used, scores_per_day, today))
         finally:
-            for fd in (req_fd, done_fd, state):
+            for fd in (req_fd, done_fd, inc_fd, junk_fd, state):
                 if fd is not None:
                     os.close(fd)
     finally:
         os.close(top)
     return results
+
+
+def answer(req_fd, done_fd, junk_fd, state, n, used, scores_per_day, today):
+    """Serve one request file, write its result and the day's count, and take the request out of requests/; returns the result."""
+    res = serve_one(req_fd, n, used, scores_per_day)
+    try:
+        write_at(done_fd, res["id"] + ".json", (json.dumps(res, ensure_ascii=False, indent=1) + "\n").encode(), 0o644)
+        if res.get("status") == "scored":
+            used[res["shell"]] = used.get(res["shell"], 0) + 1
+            write_at(state, "quota.json", json.dumps(dict(date=today, shells=used)).encode(), 0o600)
+        append_at(state, "score-log.jsonl", dict(res, result=None, total=(res.get("result") or {}).get("total")))
+    except (OSError, InputError) as e:  # this request's answer is lost; the Bot sees no result and asks again
+        log("ERROR writing result", res["id"], type(e).__name__)
+    discard(req_fd, junk_fd, n)
+    log("SERVED", res["id"], res.get("shell", "-"), res["status"], ((res.get("result") or {}).get("total") or {}).get("line_rate", "-"))
+    return res
 
 
 # ---------------------------------------------------------------------------

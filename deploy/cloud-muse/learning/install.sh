@@ -28,14 +28,17 @@ id muse-cloud >/dev/null || { echo "STOP: no user muse-cloud" >&2; exit 1; }
 [ -d "$ORIGINALS" ] || { echo "STOP: no originals at $ORIGINALS" >&2; exit 1; }
 "$PY" -I -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$HERE/transcript_score.py"
 # The workspace belongs to muse-cloud; refuse to chown or chmod through a symlink planted there.
-for d in "$TOOLS" "$Q" "$Q/requests" "$Q/done"; do [ ! -L "$d" ] || { echo "STOP: $d is a symlink" >&2; exit 1; }; done
+for d in "$TOOLS" "$Q" "$Q/requests" "$Q/incoming" "$Q/done" "$Q/junk"; do [ ! -L "$d" ] || { echo "STOP: $d is a symlink" >&2; exit 1; }; done
 install -d -m 0755 "$DEST"
 install -m 0755 "$HERE/transcript_score.py" "$DEST/transcript_score.py"
 [ -d "$TOOLS" ] || install -d -o muse-cloud -g muse-cloud -m 0755 "$TOOLS"
 install -o root -g root -m 0755 "$HERE/transcript_score.py" "$TOOLS/transcript_score.py"
 install -d -o root -g root -m 0755 "$Q"
+# Bots write a request in incoming/ and rename it into requests/, which the path unit watches; junk/ takes what the service clears.
 install -d -o muse-cloud -g muse-cloud -m 0770 "$Q/requests"
+install -d -o muse-cloud -g muse-cloud -m 0770 "$Q/incoming"
 install -d -o root -g root -m 0755 "$Q/done"
+install -d -o root -g root -m 0700 "$Q/junk"
 install -d -o root -g root -m 0700 "$STATE"
 for u in $U; do install -m 0644 "$HERE/$u" "$UNITS/$u"; done
 systemctl daemon-reload
