@@ -18,7 +18,7 @@ import { jobNotes, modelNotes, quotaNote } from './generation-notes.ts'
 import type {
   MuseGenerationAlternative, MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
   MuseGenerationMediaLink, MuseGenerationMediaType, MuseGenerationQuota, MuseGenerationQuote, MuseGenerationRatio, MuseGenerationReceipt,
-  MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests,
+  MuseGenerationModelFamily, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests,
 } from './generation-types.ts'
 
 /** Tools that spend money; each asks on the owner's card under every permission mode. */
@@ -109,6 +109,22 @@ const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string
   'sandbox-unavailable': 'Putting sound back needs the file sandbox, which is unavailable here. Nothing was saved; save without audio_from keeps the video silent.',
 }
 
+/** One image channel a call could use, with the aspect ratios and per-item counts it takes. */
+interface ImageChannel { readonly model: string; readonly ratios: readonly string[]; readonly counts: readonly number[] }
+
+/** An image quote refusal over the call's options, with what each image channel the call could use takes. */
+class ImageChoicesError extends MuseGenerationError {
+  /**
+   * @param refusal - The gateway's `invalid-input` refusal, kept whole.
+   * @param channels - The named model, or the logical model's available chain, from the gateway's model list.
+   */
+  constructor(refusal: MuseGenerationError, readonly channels: readonly ImageChannel[]) {
+    super(refusal.code, refusal.reason, refusal.retryAfter, refusal.hint, refusal.alternatives, refusal.quota)
+  }
+}
+
+const CHANNELS = ' channels lists each image channel this call could use with the ratios and counts it takes. When reason refuses the ratio, count or references, one channel must take an item\'s ratio and count together: pick a pair that one channel lists, or ask for several images at that ratio as several items of count 1. Fewer reference images also fit more channels.'
+
 /**
  * A submitting call stopped while it submitted or waited, carrying what the gateway accepted. The tool pipeline records a
  * coded error thrown after a stop as the call's result, so the receipts reach the conversation instead of a bare abort.
@@ -137,7 +153,8 @@ const FOLLOW = 'A finished item carries its result refs, the model that made it,
 /**
  * A tool's refusal or partial failure, without response bodies, links or credentials.
  * @param error - The failure a tool call caught.
- * @returns The failed result with its code, the gateway's sentence, hint or alternatives, and fixed guidance.
+ * @returns The failed result with its code, the gateway's sentence, hint, alternatives or usable image channels, and fixed
+ *   guidance.
  */
 export function generationFailure(error: unknown): {
   readonly state: 'failed'
@@ -146,6 +163,7 @@ export function generationFailure(error: unknown): {
   readonly retryAfter?: number
   readonly hint?: string
   readonly alternatives?: readonly MuseGenerationAlternative[]
+  readonly channels?: readonly ImageChannel[]
   readonly guidance: string
 } {
   const code = error instanceof MuseGenerationError || error instanceof SaveError ? error.code : 'unavailable'
@@ -158,10 +176,12 @@ export function generationFailure(error: unknown): {
     ...(gateway?.retryAfter === undefined ? {} : { retryAfter: gateway.retryAfter }),
     ...(gateway?.hint === undefined ? {} : { hint: gateway.hint }),
     ...(gateway?.alternatives === undefined ? {} : { alternatives: gateway.alternatives }),
+    ...(error instanceof ImageChoicesError ? { channels: error.channels } : {}),
     ...(gateway?.quota?.limit_fen === undefined ? {} : { quota_limit_fen: gateway.quota.limit_fen }),
     ...(gateway?.quota === undefined ? {} : { quota_left_fen: gateway.quota.left_fen }),
     ...(gateway?.quota?.need_fen === undefined ? {} : { quota_need_fen: gateway.quota.need_fen }),
-    guidance: (GUIDANCE[code] ?? 'The operation did not complete. Report this code without inventing a result.') + choice }
+    guidance: (GUIDANCE[code] ?? 'The operation did not complete. Report this code without inventing a result.') + choice
+      + (error instanceof ImageChoicesError ? CHANNELS : '') }
 }
 
 /**
@@ -789,10 +809,37 @@ export function mountMuseGenerationTools(ctx: Context,
     })
   }
 
+  /**
+   * Attach the image channels a body could use to its `invalid-input` quote refusal, read from the gateway's model list.
+   * @param refusal - What the quote threw.
+   * @param model - The body's model; the logical model stands for its available chain.
+   * @param family - Reads the image models once per call; undefined when the list cannot be read.
+   * @returns An {@link ImageChoicesError}, or the refusal unchanged when it is another failure or no channel is listed.
+   */
+  async function withImageChannels(refusal: unknown, model: string | undefined,
+    family: () => Promise<MuseGenerationModelFamily | undefined>): Promise<unknown> {
+    if (!(refusal instanceof MuseGenerationError) || refusal.code !== 'invalid-input') return refusal
+    const image = await family()
+    if (image === undefined) return refusal
+    const logical = image.logical
+    const ids = logical !== undefined && model === logical.id ? logical.chain : [model]
+    const channels = ids.flatMap((id) => {
+      const entry = image.models.find(item => item.id === id)
+      return entry === undefined || entry.unavailable !== undefined || entry.ratios === undefined || entry.counts === undefined ? []
+        : [{ model: entry.id, ratios: entry.ratios, counts: entry.counts }]
+    })
+    return channels.length === 0 ? refusal : new ImageChoicesError(refusal, channels)
+  }
+
   /** Quote each body; nothing is submitted or charged. */
   async function priceAll<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, bodies: readonly MuseGenerationRequests[K][]) {
-    const quotes: MuseGenerationQuote[] = await pool(bodies, options.concurrency,
-      async body => await client.quote(operation, body, exec.signal))
+    let listed: Promise<MuseGenerationModelFamily | undefined> | undefined
+    // A failed model read leaves the quote refusal as the gateway gave it.
+    const family = async () => await (listed ??= client.models(exec.signal).then(all => all.image, () => undefined))
+    const quotes: MuseGenerationQuote[] = await pool(bodies, options.concurrency, async (body) => {
+      try { return await client.quote(operation, body, exec.signal) }
+      catch (error) { throw operation === 'image' ? await withImageChannels(error, body.model, family) : error }
+    })
     const total = quotes.some(item => item.fen === null) ? null : quotes.reduce((sum, item) => sum + (item.fen ?? 0), 0)
     const priced = quotes.map((item, index) => ({ index: index + 1, fen: item.fen, ...(item.yuan == null ? {} : { yuan: item.yuan }),
       basis: item.basis, ...(item.model === undefined ? {} : { model: item.model }) }))
@@ -1067,7 +1114,7 @@ export function mountMuseGenerationTools(ctx: Context,
         prompt: { type: 'string', required: true },
         refs: { type: 'array', items: { type: 'string' }, description: 'Result refs used as references.' },
         files: { type: 'array', items: { type: 'string' }, description: 'Image files in the working folder used as references.' },
-        ratio, count: { type: 'integer', description: 'Images from this prompt, 1–4.' },
+        ratio, count: { type: 'integer', description: 'Images from this prompt, 1–4. One image channel must take this count together with the ratio; generation_job models lists the ratios and counts of each model.' },
         purpose: { type: 'string', enum: ['asset', 'shot', 'poster', 'other'], description: 'What the image is for, recorded with the job.' },
         episode: { type: 'integer', description: 'Episode number 1–10000, recorded with the job.' },
         based_on: { type: 'string', description: 'Result ref of the earlier image this one revises.' },

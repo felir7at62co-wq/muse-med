@@ -195,6 +195,38 @@ it('refuses quota and supplier failures with their own guidance, before any subm
   expect(f.client.submit).not.toHaveBeenCalled()
 })
 
+it('lists the ratios and counts of each image channel the call could use when the gateway refuses its options', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true }) })
+  const sentence = '没有出图渠道支持这组比例、张数和参考图'
+  f.client.quote.mockRejectedValue(new MuseGenerationError('invalid-input', sentence))
+  f.client.models.mockResolvedValue({ upscale: null, erase: null, video: { models: [] },
+    image: { logical: { id: 'muse-image', chain: ['gpt-image-2.6', 'retired', 'gemini-3.1-flash-image', 'sunburst', 'bare'] },
+      models: [{ id: 'gpt-image-2.6', ratios: ['1:1', '2:3'], counts: [1, 2, 3, 4] },
+        { id: 'gemini-3.1-flash-image', ratios: ['1:1', '3:4', '9:16'], counts: [1] },
+        { id: 'sunburst', unavailable: { reason: '供应商停用' }, ratios: ['1:1'], counts: [1] }, { id: 'bare', ratios: ['1:1'] }] } })
+  const gemini = { model: 'gemini-3.1-flash-image', ratios: ['1:1', '3:4', '9:16'], counts: [1] }
+  const logical = await f.call('image_generate', { quote: true, items: [{ prompt: '竖版海报', ratio: '9:16', count: 2 },
+    { prompt: '竖版剧照', ratio: '9:16', count: 2 }] })
+  expect(logical).toMatchObject({ state: 'failed', code: 'invalid-input', reason: sentence,
+    channels: [{ model: 'gpt-image-2.6', ratios: ['1:1', '2:3'], counts: [1, 2, 3, 4] }, gemini] })
+  expect(String(logical.guidance)).toContain('several items of count 1')
+  expect(f.client.models).toHaveBeenCalledTimes(1)
+  expect(await f.call('image_generate', { quote: true, model: 'gemini-3.1-flash-image', items: [{ prompt: '竖版', ratio: '9:16', count: 2 }] }))
+    .toMatchObject({ code: 'invalid-input', channels: [gemini] })
+  // A model the list does not have, or an unreadable list, leaves the gateway's refusal as it is.
+  const unlisted = await f.call('image_generate', { quote: true, model: 'gpt-image-9', items: [{ prompt: '竖版', ratio: '9:16' }] })
+  f.client.models.mockRejectedValueOnce(new MuseGenerationError('unavailable'))
+  const unread = await f.call('image_generate', { quote: true, items: [{ prompt: '竖版', ratio: '9:16', count: 2 }] })
+  for (const result of [unlisted, unread]) {
+    expect(result).toMatchObject({ code: 'invalid-input', reason: sentence })
+    expect(result).not.toHaveProperty('channels')
+    expect(String(result.guidance)).not.toContain('channels lists')
+  }
+  f.client.models.mockClear()
+  expect(await f.call('video_upscale', { quote: true, source: 'out-1' })).toMatchObject({ code: 'invalid-input' })
+  expect(f.client.models).not.toHaveBeenCalled()
+})
+
 it('reads one job or a filtered page without spending', async () => {
   const gate = { confirm: vi.fn() }
   const f = await fixture(gate)
