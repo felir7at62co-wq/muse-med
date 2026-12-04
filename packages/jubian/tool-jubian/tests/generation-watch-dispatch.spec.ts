@@ -238,6 +238,12 @@ it.each(['submit_video', 'submit_video_batch', 'generate'] as const)('only lets 
   await recordLegacyFailure()
   await submit(item)
   expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
+  if (method === 'submit_video') {
+    ask.mockResolvedValueOnce({ answers: [] })
+    expect((await confirm()).value).toMatchObject({ status: 'waiting_for_voice_reference', paid_requests: 0 })
+    await submit(item)
+    expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
+  }
   ask.mockResolvedValueOnce({ answers: [{ id: 'jubian-confirm-missing-voice', selected: ['继续等待绑定'] }] })
   expect((await confirm()).value).toMatchObject({ status: 'waiting_for_voice_reference', paid_requests: 0 })
   await submit(item)
