@@ -19,6 +19,7 @@ interface HeldContinuation {
   binding: GenerationSessionBinding
   original: GenerationSessionBinding
   lease: GenerationExecutionLease
+  noticeRuns: Map<string, string>
   release(): void
 }
 
@@ -36,10 +37,10 @@ const isConversation = (request: { purpose?: string }): boolean => request.purpo
  * @param ctx - The real native Host with owned Workspace storage and Session controller.
  * @param projection - Durable notice receipt reader.
  * @param bindings - This plugin instance's shared native execution guards.
- * @returns Native delivery; missing historical proof remains pending.
+ * @returns Native delivery and a read-only view of its current notice ownership.
  */
 export function createNativeGenerationDelivery(ctx: Context, projection: GenerationWatchDeliveryProjection,
-  bindings: GenerationSessionBindings): NativeGenerationDelivery {
+  bindings: GenerationSessionBindings): NativeGenerationDelivery & { activeRun: Context['jubianNativeWatchRunForNotice'] } {
   const held = new Map<SessionId, HeldContinuation>()
   const pending = new Map<SessionId, { token: symbol; signal: AbortSignal }>()
   const notices = new Map<SessionId, { agent: Agent; ids: Set<string> }>()
@@ -228,7 +229,7 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
           lease.signal.removeEventListener('abort', cancel)
           lease.release()
         }
-        current = { agent, binding: effective, original: binding, lease, release }
+        current = { agent, binding: effective, original: binding, lease, noticeRuns: new Map(), release }
         held.set(sessionId, current)
         lease.signal.addEventListener('abort', cancel, { once: true })
         /* v8 ignore if -- no await runs between the held.set above and this check, so the lease signal
@@ -241,6 +242,7 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
     let owned = notices.get(sessionId)
     if (owned === undefined) { owned = { agent, ids: new Set() }; notices.set(sessionId, owned) }
     owned.ids.add(notice.id)
+    current.noticeRuns.set(notice.id, run.id)
     const bindingStillHeld = () => { assertOpen(); current.lease.assertCurrent(); return Promise.resolve(true) }
     try {
       assertOpen()
@@ -252,11 +254,22 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
       throw error
     } finally { if (!closing && agent.status === 'idle') forgetFinished(agent) }
   }
-  return (sessionId, notice, signal, groupOrigin, groupReceiptId, run) => {
+  const startDelivery: NativeGenerationDelivery = (sessionId, notice, signal, groupOrigin, groupReceiptId, run) => {
     const operation = deliver(sessionId, notice, AbortSignal.any([signal, lifetime.signal]), groupOrigin, groupReceiptId, run)
     inFlight.add(operation)
     void operation.finally(() => inFlight.delete(operation))
       .catch((_error: unknown) => { /* The caller receives the operation failure. */ })
     return operation
   }
+  const activeRun: Context['jubianNativeWatchRunForNotice'] = (agent, noticeId) => {
+    const current = held.get(agent.session.id)
+    if (isClosing() || current?.agent !== agent || projection.stateOf(agent.session).notices[noticeId] !== 'running') return
+    try {
+      current.lease.assertCurrent()
+      return current.noticeRuns.get(noticeId)
+    } catch {
+      return undefined
+    }
+  }
+  return Object.assign(startDelivery, { activeRun })
 }

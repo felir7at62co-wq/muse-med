@@ -18,9 +18,10 @@ import type { JobView } from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-tool-present/types'
 import type {} from '@deepseek-ai/dsh-tool-jubian'
+import type {} from '@deepseek-ai/dsh-tool-jubian/generation-binding'
 import type {} from '@deepseek-ai/dsh-session-activity'
 import { createUserMessage, boundContextSummary } from '@deepseek-ai/dsh-llm'
-import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { MessageId, ToolCallId, UserMessage } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionId, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
@@ -29,6 +30,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { coordinationDomain, latest, reportTask, reservesWorker, revise, routingTask } from './ledger.ts'
 import { videoAuthorizationWait, videoAuthorizationWaitIssue } from './video-authorization-wait.ts'
 import { requestsUnattendedProduction } from './unattended-production.ts'
+import { completedWatchRunMatches } from './watch-completion-report.ts'
 import { imageAt, outlineTurns, scanSteps, stepItems } from './history-views.ts'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -963,15 +965,20 @@ export class SessionCoordinator extends TypertRemoteService {
    * `summaryChars` characters; for `needs-input`, the question for the user.
    * @returns task in finishing state; completion is published after quiescence.
    */
-  report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport['outcome'], summary: string): Promise<CoordinationTask> {
+  report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport['outcome'], summary: string,
+    callId?: ToolCallId): Promise<CoordinationTask> {
     return this.serial(async () => {
       if (this.ctx.agents.get(worker.id) !== worker) throw new ToolContextUnavailableError('Report requires the current live worker instance')
       if (summary.length > this.config.summaryChars) {
         throw new ToolArgsError([`summary exceeds ${this.config.summaryChars} characters; keep it short and put long content in presented files`])
       }
       const task = this.table.get(taskId)
-      if (task === undefined || latest(task).sessionId !== worker.id || latest(task).revision !== revision
-        || !reservesWorker(latest(task)) || latest(task).status === 'stopping') throw new ToolArgsError(['No current assignment belongs to this worker'])
+      const noCurrentAssignment = () => new ToolArgsError(['No current assignment belongs to this worker'])
+      if (task === undefined || latest(task).sessionId !== worker.id || latest(task).revision !== revision) throw noCurrentAssignment()
+      const attempt = latest(task)
+      const watchReport = attempt.status === 'blocked' && attempt.unattendedProduction === true
+        && outcome === 'completed' && attempt.report?.outcome === 'blocked'
+      if (!watchReport && (!reservesWorker(attempt) || attempt.status === 'stopping')) throw noCurrentAssignment()
       const events = (await this.ctx.sessionQuery.readSession(worker.id)).events
       const input = events.find(event => event.type === 'user/message' && event.data.id === latest(task).messageId)
       if (input === undefined) throw new ToolArgsError(['Assignment input has not been consumed'])
@@ -982,9 +989,22 @@ export class SessionCoordinator extends TypertRemoteService {
       if (laterHumanInput(latest(task), events) !== undefined) {
         throw new ToolArgsError(['Worker input changed; inspect and reconcile this task from Main before reporting it'])
       }
+      const assertWatchReport = () => {
+        if (!watchReport) return
+        const boundary = this.ctx.agents.turnBoundaryOf(worker.session)
+        const lookup = this.ctx.get('jubianNativeWatchRunForNotice')
+        const latestInput = this.reconciliationInput.stateOf(worker.session)
+        if (lookup === undefined || this.workerReserved(worker.id, task.id)
+          || latestInput.brief?.id !== attempt.briefId || latestInput.humanId !== attempt.messageId
+          || !completedWatchRunMatches(events, brief.seq, attempt.report.throughSeq, boundary, callId, id => lookup(worker, id))) {
+          throw noCurrentAssignment()
+        }
+      }
+      assertWatchReport()
       if (outcome === 'completed') await this.ctx.serial('deliverables/validate-completion', events, brief.seq, latest(task).cwd)
       const files = events.flatMap(event => event.seq > input.seq && event.type === 'deliverables/presented' ? event.data.files : [])
       await this.ctx.sessions.flush(worker.session)
+      assertWatchReport()
       return this.save(revise(task, { status: 'finishing', issue: null, report: {
         outcome, summary, files, throughSeq: events.reduce((_seq, event) => event.seq, input.seq),
       } }))
