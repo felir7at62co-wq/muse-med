@@ -14,7 +14,9 @@ import { approvedDialoguePatchSchema, isLocalDialoguePatchOutput, verifySourceQa
 export class PendingEpisodeSourceReview extends Error {}
 
 /** Exact source files have been checked and only listening remains for the listed packages. */
-export class PendingSourceListening extends PendingEpisodeSourceReview {}
+export class PendingSourceListening extends PendingEpisodeSourceReview {
+  constructor(message: string, readonly sources: readonly ReviewedShot[]) { super(message) }
+}
 
 export const SOURCE_LISTENING_NEXT = '保留已选画面、原声和订单，核听所列分包后更新对应审核。'
   + '有可见口型时核对口型，无可见口型时核对声音角色、对白起止和画面事件。'
@@ -460,7 +462,7 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
   if (pendingListening.size > 0) {
     const packages = [...pendingListening].map(([pack, gaps]) => `P${pack}（${gaps.map(key =>
       key === 'voice_and_speaker' ? '说话人和声线' : '音画同步').join('、')}）`)
-    throw new PendingSourceListening(`EP${paths.episode} 现有选源已核对，仍缺所列分包的听校记录。${packages.join('、')}。`)
+    throw new PendingSourceListening(`EP${paths.episode} 现有选源已核对，仍缺所列分包的听校记录。${packages.join('、')}。`, verified)
   }
   return verified
 }

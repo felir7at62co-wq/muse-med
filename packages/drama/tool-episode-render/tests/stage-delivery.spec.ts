@@ -961,6 +961,61 @@ describe('stageEpisodeDelivery', () => {
     },
   )
 
+  it.each(['wrong master', 'wrong cuts', 'declared audio differs', 'actual picture differs', 'manifest changes during proof'] as const)(
+    'requires prepared sources to agree before reporting a listening-only candidate with %s', async (fault) => {
+      const f = await reviewedFixture(true, true)
+      await changeJson(f.reviewPath, (row) => {
+        row.status = 'pending'
+        row.content_review = { ...row.content_review as Record<string, unknown>, av_sync: 'awaiting_human_listening' }
+      })
+      let replacement: string | undefined
+      if (fault === 'actual picture differs') {
+        replacement = join(f.project, 'different-picture.mp4')
+        await writePlaceholder(replacement, 'separate checked picture')
+        const pictureSha = await fileSha256(replacement)
+        const selected = (await sourceQaFixture(f.project, replacement, 'replacement')).declaration
+        await changeJson(join(f.project, 'clean-download.json'), (receipt) => {
+          receipt.path = replacement
+          receipt.sha256 = 'sha256:' + pictureSha
+        })
+        await changeJson(f.reviewPath, (review) => {
+          review.video_path = replacement
+          review.video_sha256 = pictureSha
+          review.source_qa = { ...review.source_qa as Record<string, unknown>, selected }
+        })
+      }
+      await changeJson(f.paths.sources, (row) => {
+        if (fault === 'wrong master') row.master_audio_sha256 = '0'.repeat(64)
+        if (fault === 'wrong cuts') row.timeline_clips = [{ shot: 1, start_us: 123, duration_us: 4_900_000 }]
+        const sources = row.shots as { audio_sha256: string; video: string }[]
+        if (fault === 'declared audio differs') sources[0]!.audio_sha256 = '0'.repeat(64)
+        if (replacement !== undefined) sources[0]!.video = replacement
+      })
+      const sourceSha = await fileSha256(f.paths.sources)
+      await changeRender(f, (record) => {
+        const files = record.input_files as { path: string; sha256: string }[]
+        record.input_files = files.flatMap((file) => {
+          if (file.path === f.reviewPath || (replacement !== undefined && file.path !== f.shot
+            && f.verified.files.some(proof => proof.path === file.path))) return []
+          if (file.path === f.paths.sources) return [{ ...file, sha256: sourceSha }]
+          return [file]
+        })
+      })
+      const input = { ...f.input, settings: { ...f.input.settings, unattendedReview: true },
+        sourceQaVerifier: async (binding: Parameters<typeof verifiedSourceQaFixture>[0]) => {
+          await verifiedSourceQaFixture(binding)
+          if (fault === 'manifest changes during proof') {
+            await appendFile(f.paths.sources, '\n', 'utf8')
+          }
+        } }
+      const attempt = stageDeliveryForSession(input, f.draft)
+      await expect(attempt).rejects.toThrow(fault === 'wrong master' ? /整集原声/u : fault === 'wrong cuts' ? /时间线切点/u
+        : fault === 'declared audio differs' || fault === 'actual picture differs' ? /画面或原声不符/u
+          : /已准备选源已变化/u)
+      await expectNoDelivery(f)
+    },
+  )
+
   it('returns the working preview and scoped warnings when same-track editorial approval is missing', async () => {
     const f = await fixture()
     await writePlaceholder(join(f.project, 'project_config.json'), JSON.stringify({

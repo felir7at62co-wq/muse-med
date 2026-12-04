@@ -443,17 +443,7 @@ async function checkPreparedSources(project: string, episode: string, render: De
       || !render.videos.some(video => video.shot === item.shot && video.sha256 === item.sha256))) {
     throw new Error('已准备的选源与工作成片不符，请重新 prepare 和渲染。')
   }
-  const reviews = await verifySelectedSourceReviews(paths, rows, true, requireSourceReview, sourceQaVerifier)
-  const requiresLocalDialoguePatch = reviews.some(review => review.requiresLocalDialoguePatch === true)
-  if (requiresLocalDialoguePatch && !requireSpeech) throw new Error('局部修音归档需要完整声文检查。')
-  const sourceQa = requireSourceReview ? summarizeSourceQa(reviews) : undefined
-  if (sourceQa !== undefined && render.source_qa_sha256 !== sourceQa.sha256) {
-    throw new Error('当前源片复验与工作成片绑定的OCR或审看版本不同，请重新正式渲染。')
-  }
-  const approved = new Map(reviews.map(row => [row.shot, row]))
-  const previouslyReviewed = source.shots.some(item => object(item) && item.review_sha256 !== undefined)
-  if (requireSpeech || reviews.length > 0 || previouslyReviewed
-    || Object.hasOwn(source, 'master_audio_sha256') || Object.hasOwn(source, 'timeline_clips')) {
+  const checkClock = (): void => {
     const clock = source.timeline_clips
     if (!list(clock) || clock.length !== clips.length || clock.some((row, index) => {
       const clip = clips[index]
@@ -466,6 +456,28 @@ async function checkPreparedSources(project: string, episode: string, render: De
       throw new Error('已准备的整集原声与工作成片不符，请重新 prepare 和渲染。')
     }
   }
+  const chosen = source.shots
+  const reviews = await verifySelectedSourceReviews(paths, rows, true, requireSourceReview, sourceQaVerifier)
+    .catch(async (error: unknown) => {
+      if (!(error instanceof PendingSourceListening)) throw error
+      checkClock()
+      if (chosen.some(item => !object(item) || !error.sources.some(row => item.shot === row.shot
+        && item.sha256 === row.videoSha256 && (item.audio_sha256 === undefined || item.audio_sha256 === row.audioSha256)))) {
+        throw new Error('工作成片与当前选源的画面或原声不符，请重新 prepare 和渲染。')
+      }
+      if (sourceSha !== await localDigest(paths.sources)) throw new Error('归档期间已准备选源已变化。')
+      throw error
+    })
+  const requiresLocalDialoguePatch = reviews.some(review => review.requiresLocalDialoguePatch === true)
+  if (requiresLocalDialoguePatch && !requireSpeech) throw new Error('局部修音归档需要完整声文检查。')
+  const sourceQa = requireSourceReview ? summarizeSourceQa(reviews) : undefined
+  if (sourceQa !== undefined && render.source_qa_sha256 !== sourceQa.sha256) {
+    throw new Error('当前源片复验与工作成片绑定的OCR或审看版本不同，请重新正式渲染。')
+  }
+  const approved = new Map(reviews.map(row => [row.shot, row]))
+  const previouslyReviewed = source.shots.some(item => object(item) && item.review_sha256 !== undefined)
+  if (requireSpeech || reviews.length > 0 || previouslyReviewed
+    || Object.hasOwn(source, 'master_audio_sha256') || Object.hasOwn(source, 'timeline_clips')) checkClock()
   if (reviews.length > 0 || previouslyReviewed) {
     if (source.shots.some((item) => {
       const stored = item as { shot: number; sha256?: unknown; audio_sha256?: unknown; review_sha256?: unknown }
