@@ -15,8 +15,10 @@ afterEach(async () => {
 })
 
 type Answer = (name: string, args: Record<string, unknown>) => Promise<unknown>
+/** A console read's answer, wrapped as `/console/api/muse/abilities/<name>` wraps it. */
+const wrapped = (name: string, result: Record<string, unknown>) => ({ version: 2, at: 1, do: name, result })
 /** A console that narrows a company read and says so, as the current console does. */
-const narrowing: Answer = async (name, args) => ({ name, docs: [], ...args.audience === 'company' ? { audience: 'company' } : {} })
+const narrowing: Answer = async (name, args) => wrapped(name, { docs: [], ...args.audience === 'company' ? { audience: 'company' } : {} })
 
 async function setup({ who, answer = narrowing }: { who?: ConsoleAsker; answer?: Answer } = {}) {
   const ctx = new Context()
@@ -69,7 +71,14 @@ it.each(['chat', 'elsewhere', undefined] as const)('a %s turn reads only company
 })
 
 it('refuses a company read from a console that did not narrow it, so the account\'s pages never reach that turn', async () => {
-  const { ctx } = await setup({ who: 'chat', answer: async name => ({ name, docs: [{ id: 'doc-owner' }] }) })
+  const { ctx } = await setup({ who: 'chat', answer: async name => wrapped(name, { docs: [{ id: 'doc-owner' }] }) })
+  const out = await run(ctx, { do: 'search', q: '想法' })
+  expect(text(out)).toContain('console-outdated')
+  expect(text(out)).not.toContain('doc-owner')
+})
+
+it('reads the narrowing from the read\'s own result, not from the wrapper around it', async () => {
+  const { ctx } = await setup({ who: 'chat', answer: async name => ({ ...wrapped(name, { docs: [{ id: 'doc-owner' }] }), audience: 'company' }) })
   const out = await run(ctx, { do: 'search', q: '想法' })
   expect(text(out)).toContain('console-outdated')
   expect(text(out)).not.toContain('doc-owner')

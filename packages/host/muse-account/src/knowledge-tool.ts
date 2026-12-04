@@ -115,8 +115,9 @@ export function mountMuseKnowledgeTool(ctx: Context, client: MuseConsoleClient):
       if (typeof request === 'string') return { state: 'refused', guidance: request }
       try {
         const answer = await client.ability(READS[reading], company ? { ...request, audience: 'company' } : request, { bot: callBotOf(ctx, exec.agent?.id) })
-        // A console without the company-wide reading ignores `audience` and answers with the account's rights.
-        if (company && fieldsOf(answer).audience !== 'company') {
+        // The console answers a read as `{ version, at, do, result }`. One without the company-wide reading ignores
+        // `audience` and answers with the account's rights, so only a `result` that says it was narrowed is shown.
+        if (company && fieldsOf(fieldsOf(answer).result).audience !== 'company') {
           return { state: 'refused', code: 'console-outdated', guidance: '管理台还不能只给全员可读的页，这一轮不给知识库。等本人在对话里说一句话再读。' }
         }
         return json({ state: 'done', do: reading, ...company ? { audience: 'company' } : {}, result: answer })
