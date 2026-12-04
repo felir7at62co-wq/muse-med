@@ -954,6 +954,67 @@ it('keeps a production assignment open after a rejected video even if its report
   await expect(report()).resolves.toBeUndefined()
 })
 
+it('retains a candidate-only repair of episodes 5–7 and reports each missing draft pair', async () => {
+  const f = await fixture(), h = await formalHost(f)
+  const session = h.owner.session, briefSeq = session.seq
+  const original = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text:
+    '请在当前短剧工作区做第 5～7 集成片返工实测（零新增付费，不开始第 10 集）。随后只修这三集的上述确认问题，'
+    + '在 _probe/repair-138-episodes-05-07 下保存每集候选 MP4、对应可编辑剪映草稿和简要验收回执。'
+    + '保留原交付视频、已有候选、来源回执和原剪映草稿，暂时不要替换、删、覆盖或整理交付目录。' }] })
+  const candidate = join(f.project, '_probe', '5-repair.mp4'), note = join(f.project, 'report.md')
+  await mkdir(dirname(candidate), { recursive: true })
+  await writeFile(candidate, 'existing repair output')
+  await writeFile(note, 'The candidate and original draft have different versions.')
+  expect((await h.execute('present', candidate)).isError).toBe(false)
+  expect((await h.execute('present', note)).isError).toBe(false)
+  const check = () => h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), briefSeq, f.root, {
+    originalMessages: async () => [original], session, signal,
+  })
+  await expect(check()).rejects.toThrow(/第 5 集.*第 6 集.*第 7 集/u)
+  await expect(check()).rejects.not.toThrow(/第 10 集/u)
+  expect(await readFile(candidate, 'utf8')).toBe('existing repair output')
+})
+
+it('checks the real staged draft at completion, leaves other episodes alone, and accepts the restored pair', async () => {
+  const f = await fixture(1, '_probe/repair-staging'), h = await formalHost(f, true, { unattended: true })
+  const session = h.owner.session, briefSeq = session.seq
+  f.review.entry.content_review.audio.status = 'unverified'
+  await recordContentObservations(f, h)
+  const contentReview = await verifyEpisodeContentReview({ project: f.project, episode: '41', output: f.working,
+    outputSha256: sha('candidate-video'), duration: 2, sources: [{ shot: 1, sha256: sha('current-source'), duration: 2 }],
+    cuts: [], verifier: verifiedContent, unattended: true })
+  const copy = join(f.draft, 'native-draft-only-source.mp4'), copyBytes = 'editable draft retains these bytes'
+  await writeFile(copy, copyBytes)
+  const draftRecord = await readFixture<FixtureDraft>(f.draftSource)
+  draftRecord.materials.push({ path: copy, sha256: sha(copyBytes) })
+  const draftSha = await f.json(f.draftSource, draftRecord)
+  await f.json(f.receipt, { ...await readFixture<Record<string, unknown>>(f.receipt),
+    draft_source_sha256: draftSha, content_review: contentReview })
+  const presented = await h.execute('present', f.video)
+  expect(presented.isError, JSON.stringify(presented.content)).toBe(false)
+  const check = (request: string, revised?: string) => h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), briefSeq, f.root, {
+    originalMessages: async () => [request, ...(revised === undefined ? [] : [revised])]
+      .map(text => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })), session, signal,
+  })
+  const request = '第 1–9 集已交付，不用重做。请做第 41 集。保存成片和可编辑剪映草稿。'
+  await expect(check(request)).resolves.toBeUndefined()
+  await expect(check('先输出第 41 集 MP4 和草稿，参考第 3 集。')).resolves.toBeUndefined()
+  await expect(check('保存第 41～42 集成片与同版剪映草稿。')).rejects.toThrow(/第 42 集缺少/u)
+  await expect(check('把整部剧做完。保存成片和对应可编辑剪映草稿。')).rejects.toThrow('没有可核对的交付集号')
+  await rm(copy)
+  await expect(check(request)).rejects.toThrow(/第 41 集.*草稿引用素材缺失.*native-draft-only-source\.mp4/u)
+  await writeFile(copy, copyBytes)
+  const native = join(f.draft, 'draft_meta_info.json'), bytes = await readFile(native)
+  await rm(native)
+  await expect(check(request)).rejects.toThrow(/第 41 集.*草稿缺失/u)
+  await expect(check(request, '这轮只审片，草稿不用交付。')).resolves.toBeUndefined()
+  await expect(check('这轮只预览第 41 集，写一个报告看看成片和剪映草稿差异。')).resolves.toBeUndefined()
+  await writeFile(native, 'stale metadata')
+  await expect(check(request)).rejects.toThrow(/第 41 集.*偏离/u)
+  await writeFile(native, bytes)
+  await expect(check(request, '继续。')).resolves.toBeUndefined()
+})
+
 it('recovers the relative path at call time and ignores unrelated or malformed failed presentations', async () => {
   const f = await fixture(), h = await formalHost(f)
   const session = h.owner.session, since = session.seq - 1

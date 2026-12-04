@@ -46,6 +46,7 @@ DESIGN_HEIGHT = 1920
 SUBTITLE_OUTLINE_TARGET_PX = 7
 SUBTITLE_FONT_SIZE = 40
 SUBTITLE_MARGIN_V = 140
+PRODUCT_SUBTITLE_FAMILY = 'Zhuque Fangsong (technical preview)'
 
 # The ending accepts the shipped assets and nothing else, so a wrong file fails here
 # instead of rendering an ending the delivery spec never approved. Each token is
@@ -56,11 +57,12 @@ ENDING_EFFECT = ('片尾特效', 'assets/ending_effect.mp4',
                  '49308bce84b964c5ec6768655e84920731dcaabe14509a0d84b4c92aea590010')
 
 
-def run(cmd: list[str]) -> None:
+def run(cmd: list[str]) -> str:
     proc = subprocess.run(cmd, text=True, encoding="utf-8", errors="replace", capture_output=True,
                           creationflags=NO_WINDOW)
     if proc.returncode:
         raise RuntimeError("FFmpeg failed:\n" + " ".join(cmd) + "\n" + proc.stderr[-4000:])
+    return proc.stderr
 
 
 def run_capture(cmd: list[str]) -> str:
@@ -195,7 +197,7 @@ def ass_font_family(specific_name: str, fallback: str) -> str:
 
 
 def write_ass(srt: Path, ass: Path, add_watermark: bool = True,
-              width: int = WIDTH, height: int = HEIGHT, delivery: dict | None = None) -> None:
+              width: int = WIDTH, height: int = HEIGHT, delivery: dict | None = None) -> str:
     """Write speech cues and only the delivery policy's requested AI notice."""
     scale = DESIGN_WIDTH / min(width, height)
     design_width, design_height = (math.floor(value * scale + 0.5) for value in (width, height))
@@ -207,8 +209,13 @@ def write_ass(srt: Path, ass: Path, add_watermark: bool = True,
     margin_v = (math.floor(subtitle['margin_bottom_px'] / output_scale + 0.5)
                 if 'margin_bottom_px' in subtitle else math.floor(design_height * SUBTITLE_MARGIN_V / DESIGN_HEIGHT + 0.5))
     outline_target = SUBTITLE_OUTLINE_TARGET_PX * width / WIDTH
+    font_dir = os.environ.get('MUSE_FONTS_DIR') or os.environ.get('DSH_FONTS_DIR')
+    muse_font_dir = os.environ.get('MUSE_FONTS_DIR')
+    default_family = PRODUCT_SUBTITLE_FAMILY if muse_font_dir or (font_dir and (Path(font_dir) / 'ZhuqueFangsong-Regular.ttf').is_file()) else 'SimHei'
     subtitle_family = ((visual or {}).get('font_family') or (subtitle.get('font_family') if visual is None else None)
-                       or ass_font_family('MUSE_SUBTITLE_FONT_FAMILY', 'SimHei'))
+                       or ass_font_family('MUSE_SUBTITLE_FONT_FAMILY', default_family))
+    if subtitle_family.casefold() in ('zhuque fangsong', '朱雀仿宋', PRODUCT_SUBTITLE_FAMILY.casefold()):
+        subtitle_family = PRODUCT_SUBTITLE_FAMILY
     size = (round(visual['font_size_px'] * height / visual['reference_height'] / output_scale, 3) if visual
             else round(subtitle['font_size_px'] / output_scale, 3) if 'font_size_px' in subtitle else SUBTITLE_FONT_SIZE)
     outline = (round(visual['outline_px'] * height / visual['reference_height'] / output_scale, 3) if visual
@@ -254,6 +261,7 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
         events.append(r"Dialogue: 1,0:00:00.00,9:59:59.00,Watermark,,0,0,0,,{\an3\pos("
                       + f"{design_width - 55},{design_height - 110})" + r"}内容由AI生成")
     ass.write_text(header + "\n".join(events) + "\n", encoding="utf-8-sig")
+    return subtitle_family
 
 
 def decode_frames_at(path: Path, seconds: float) -> int:
@@ -476,11 +484,13 @@ def render(args: argparse.Namespace) -> dict:
     base = cache / "base.mp4"
     run([FFMPEG, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy", str(base)])
     ass = cache / "display.ass"
-    write_ass(args.subtitle_srt, ass, policy["add_watermark"], width, height, policy)
+    subtitle_family = write_ass(args.subtitle_srt, ass, policy["add_watermark"], width, height, policy)
     subtitled = cache / "subtitled.mp4"
     ass_filter = subtitle_filter(ass, width, height, fps)
-    run([FFMPEG, "-y", "-v", "error", "-i", str(base), "-t", f"{total_duration:.6f}", "-vf", ass_filter,
-         "-an", "-r", f"{fps:g}", "-c:v", encoder, *encoder_args, str(subtitled)])
+    check_font = subtitle_family == PRODUCT_SUBTITLE_FAMILY
+    burn_log = run([FFMPEG, "-y", "-nostats", "-v", "info" if check_font else "error", "-i", str(base),
+                    "-t", f"{total_duration:.6f}", "-vf", ass_filter,
+                    "-an", "-r", f"{fps:g}", "-c:v", encoder, *encoder_args, str(subtitled)])
 
     master = find_audio(project, episode)
     bgm = args.bgm.resolve()
@@ -514,7 +524,17 @@ def render(args: argparse.Namespace) -> dict:
     assert_decodes_throughout(output, actual)
     if check_videos(project, sources) != source_hashes:
         raise ValueError('Video sources changed during render; rerun with current bytes')
-    check_videos(project, [output])
+    output_hash = check_videos(project, [output])
+    font_evidence = None
+    if check_font:
+        try:
+            font_evidence = verify_subtitle_burn(base, output, ass, burn_log, width, height, fps)
+        except (ValueError, RuntimeError) as error:
+            return {'episode': episode, 'status': 'needs_repair', 'candidate_output': str(output),
+                    'subtitle_burn': {'status': 'unverified', 'reason': str(error),
+                                      'video_sha256': output_hash[str(output.resolve())]}}
+        if font_evidence is not None:
+            font_evidence['video_sha256'] = output_hash[str(output.resolve())]
     output.replace(final_output)
     staging.rmdir()
     output = final_output
@@ -526,7 +546,17 @@ def render(args: argparse.Namespace) -> dict:
             "max_bitrate": MAX_BITRATE, "duration": actual,
             "expected_duration": total_duration, "width": width, "height": height,
             "visual_medium": policy["visual_medium"], "warnings": [*policy["warnings"], *subtitle_warnings],
+            **({'subtitle_burn': font_evidence} if font_evidence is not None else {}),
             **({'ending_effect': effect_timing} if effect_timing is not None else {})}
+
+
+def subtitle_picture_filter(ass: Path, width: int, height: int) -> str:
+    """Use the exact same rasterizer and font directory for encoding and pixel comparison."""
+    fonts = os.environ.get('MUSE_FONTS_DIR') or os.environ.get('DSH_FONTS_DIR', '')
+    font_option = ":fontsdir='" + Path(fonts).as_posix().replace(":", "\\:") + "'" if fonts else ""
+    return (f"scale={width * 2}:{height * 2}:flags=lanczos,"
+            + "ass='" + ass.as_posix().replace(":", "\\:") + "'" + font_option
+            + f",scale={width}:{height}:flags=lanczos")
 
 
 def subtitle_filter(ass: Path, width: int = WIDTH, height: int = HEIGHT, fps: float = FPS) -> str:
@@ -540,13 +570,113 @@ def subtitle_filter(ass: Path, width: int = WIDTH, height: int = HEIGHT, fps: fl
     anchored at zero before the encoder sees it. The one-frame EOF hold preserves
     the decoded tail; callers cap the output duration and set the output frame rate.
     """
-    fonts = os.environ.get('MUSE_FONTS_DIR') or os.environ.get('DSH_FONTS_DIR', '')
-    font_option = ":fontsdir='" + Path(fonts).as_posix().replace(":", "\\:") + "'" if fonts else ""
-    return (f"scale={width * 2}:{height * 2}:flags=lanczos,"
-            + "ass='" + ass.as_posix().replace(":", "\\:") + "'" + font_option
-            + f",scale={width}:{height}:flags=lanczos"
+    return (subtitle_picture_filter(ass, width, height)
             + f",tpad=stop_mode=clone:stop_duration={1/fps:.9f}"
             + f",fps={fps:g},setpts=N/({fps:g}*TB)")
+
+
+def product_font_trace(log: str) -> list[str]:
+    """Check all actual speech-face selections from the encode, ignoring a separate watermark family."""
+    selected = []
+    for line in log.splitlines():
+        if 'fontselect:' not in line:
+            continue
+        trace = line.split('fontselect:', 1)[1].strip()
+        if '->' not in trace:
+            if 'zhuque' in trace.casefold() or '朱雀' in trace:
+                raise ValueError(f'朱雀仿宋字形未核实：{trace}')
+            continue
+        request, face = trace.split('->', 1)
+        if request.strip().rsplit(',', 2)[0].lstrip('(').casefold() != PRODUCT_SUBTITLE_FAMILY.casefold():
+            continue
+        if face.rsplit(',', 1)[-1].strip().casefold() != 'zhuquefangsong-regular':
+            raise ValueError(f'烧入字幕使用了替代字体：{trace}')
+        if trace not in selected:
+            selected.append(trace)
+    if not selected:
+        raise ValueError('实际烧字幕的 FFmpeg 日志缺少朱雀仿宋 fontselect，无法确认字族')
+    return selected
+
+
+def subtitle_frame_error(pixels: bytes, width: int) -> tuple[int, float, int]:
+    """Compare decoded output with and without dialogue on the same frame; ignore unchanged background."""
+    plane, remainder = divmod(len(pixels), 3)
+    if remainder or not plane or plane % width:
+        raise ValueError('无法读取成片字幕对照帧')
+    blank, expected, actual = memoryview(pixels)[:plane], memoryview(pixels)[plane:2 * plane], memoryview(pixels)[2 * plane:]
+    count = reference_error = output_error = 0
+    top, bottom = plane, 0
+    for index, (background, reference, delivered) in enumerate(zip(blank, expected, actual)):
+        delta = abs(reference - background)
+        if delta >= 32:
+            count += 1
+            reference_error += delta
+            output_error += abs(reference - delivered)
+            top = min(top, index // width)
+            bottom = max(bottom, index // width)
+    if count < 8 or output_error * 2 >= reference_error:
+        raise ValueError('对应成片帧与目标字幕字形不符，或未观察到清晰字幕')
+    # A second subtitle can leave the expected letters perfectly intact. Compare the
+    # surrounding two text heights with the clean-source reference as well.
+    padding = 2 * (bottom - top + 1)
+    band = range(max(0, top - padding) * width, min(plane, (bottom + padding + 1) * width))
+    extra = sum(abs(actual[i] - expected[i]) >= 48 and abs(expected[i] - blank[i]) < 12 for i in band)
+    if extra * 4 >= count:
+        raise ValueError('字幕附近与同源渲染显著不同，请核对残留旧字或版本错配')
+    return count, round(output_error / reference_error, 4), extra
+
+
+def verify_subtitle_burn(base: Path, output: Path, ass: Path, log: str, width: int, height: int, fps: float) -> dict | None:
+    """Verify the font chosen by the real encode and one decoded frame per rendered speech cue."""
+    script = ass.read_text(encoding='utf-8-sig')
+    lines = script.splitlines()
+    dialogue = [line for line in lines if line.startswith('Dialogue: ') and line.split(',', 4)[3] == 'Default']
+    if not dialogue:
+        return None
+    if [row.split(',', 2)[1] for row in lines if row.startswith('Style: Default,')] != [PRODUCT_SUBTITLE_FAMILY]:
+        raise ValueError('实际对白 ASS 未指定朱雀仿宋的完整内部字族名')
+    fonts = os.environ.get('MUSE_FONTS_DIR') or os.environ.get('DSH_FONTS_DIR')
+    if not fonts or not (Path(fonts) / 'ZhuqueFangsong-Regular.ttf').is_file():
+        raise ValueError('未找到随包的 ZhuqueFangsong-Regular.ttf，无法确认字幕字体资源')
+    trace = product_font_trace(log)
+    samples = []
+    with tempfile.TemporaryDirectory(prefix='muse-subtitle-check-') as work:
+        without = Path(work) / 'without-dialogue.ass'
+        speech_lines = set(dialogue)
+        without.write_text('\n'.join(line for line in lines if line not in speech_lines) + '\n', encoding='utf-8-sig')
+        for cue in dialogue:
+            def seconds(timestamp: str) -> float:
+                hours, minutes, sec = timestamp.split(':')
+                return int(hours) * 3600 + int(minutes) * 60 + float(sec)
+            start, end = [seconds(value) for value in cue.split(',', 4)[1:3]]
+            first, last = math.ceil(start * fps - 1e-7), math.ceil(end * fps - 1e-7) - 1
+            frame = max(first, min(last, round((start + end) * fps / 2)))
+            time = frame / fps
+            if time >= end:
+                raise ValueError(f'{start:.3f}–{end:.3f}s 字幕没有可核对的输出帧')
+            # Keep the original ASS clock after input seeking. Watermarks and source imagery
+            # stay identical in the two reference branches; only dialogue pixels differ.
+            sample_width = min(width, 540)
+            scale = f'scale={sample_width}:-2:flags=area,format=gray,setpts=PTS-STARTPTS'
+            graph = (f'[0:v]setpts=PTS-STARTPTS+{time:.9f}/TB,split[bg][fg];'
+                     f'[bg]{subtitle_picture_filter(without, width, height)},{scale}[blank];'
+                     f'[fg]{subtitle_picture_filter(ass, width, height)},{scale}[ref];'
+                     f'[1:v]{scale}[actual];[blank][ref][actual]vstack=inputs=3[v]')
+            proc = subprocess.run([FFMPEG, '-v', 'error', '-ss', f'{time:.6f}', '-i', str(base),
+                                   '-ss', f'{time:.6f}', '-i', str(output), '-filter_complex_threads', '1',
+                                   '-filter_complex', graph, '-map', '[v]', '-frames:v', '1', '-an',
+                                   '-pix_fmt', 'gray', '-f', 'rawvideo', 'pipe:1'],
+                                  capture_output=True, creationflags=NO_WINDOW)
+            if proc.returncode:
+                raise RuntimeError(proc.stderr.decode('utf-8', errors='replace')[-1600:])
+            try:
+                count, error, extra = subtitle_frame_error(proc.stdout, sample_width)
+            except ValueError as failure:
+                raise ValueError(f'{time:.3f}s：{failure}') from failure
+            samples.append({'seconds': round(time, 6), 'glyph_pixels': count, 'relative_error': error,
+                            'unexpected_band_pixels': extra})
+    return {'requested_font': PRODUCT_SUBTITLE_FAMILY, 'fontselect': trace, 'frames': samples,
+            'ass_sha256': hashlib.sha256(ass.read_bytes()).hexdigest()}
 
 
 def main() -> None:
@@ -572,6 +702,8 @@ def main() -> None:
     state["tasks"][result["episode"]] = result
     state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    if result['status'] == 'needs_repair':
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
