@@ -151,7 +151,7 @@ describe('unattended Main Session', () => {
     }
     const ask = vi.fn(async () => 'allowed-once' as const)
     if (scenario === 'approval required') {
-      test.ctx.provide('approval', { request: ask } as unknown as typeof test.ctx.approval)
+      test.ctx.provide('approval', { request: ask } satisfies Pick<typeof test.ctx.approval, 'request'>)
       test.ctx.on('tools/pre-execute', (exec, next) => exec.name === 'video_inspect'
         ? Promise.resolve({ kind: 'ask' }) : next())
     }
