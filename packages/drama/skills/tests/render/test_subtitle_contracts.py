@@ -30,6 +30,42 @@ class BurnedSubtitleContractTests(unittest.TestCase):
     def setUp(self):
         self.render = load('render_contract_test', RENDER / 'scripts/render_episode.py')
 
+    def test_product_burn_reads_actual_faces_and_ignores_the_watermark_family(self):
+        family = self.render.PRODUCT_SUBTITLE_FAMILY
+        selected = f'fontselect: ({family}, 400, 0) -> bundled.ttf, 0, ZhuqueFangsong-Regular'
+        watermark = 'fontselect: (Noto Sans CJK SC, 400, 0) -> watermark.otf, 0, NotoSansCJKsc-Regular'
+        self.assertEqual(self.render.product_font_trace(watermark + '\n' + selected), [selected.removeprefix('fontselect: ')])
+        for wrong in [watermark, selected.replace(family, 'Zhuque Fangsong'),
+                      selected + '\n' + selected.replace('ZhuqueFangsong-Regular', 'ArialMT'),
+                      selected + '\nfontselect: failed to find any fallback with glyph 0x6514 for font: (' + family + ', 400, 0)']:
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                self.render.product_font_trace(wrong)
+
+    def test_muse_uses_full_product_name_even_when_its_bundled_font_is_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            srt, ass = root / 'cue.srt', root / 'display.ass'
+            srt.write_text('1\n00:00:00,000 --> 00:00:01,000\n测试\n', encoding='utf-8')
+            with patch.dict(self.render.os.environ, {'MUSE_FONTS_DIR': directory}, clear=True):
+                for config in [{}, {'subtitle': {'font_family': 'Zhuque Fangsong'}}]:
+                    self.assertEqual(self.render.write_ass(srt, ass, delivery=config), self.render.PRODUCT_SUBTITLE_FAMILY)
+                    self.assertIn(self.render.PRODUCT_SUBTITLE_FAMILY, self.style_line(ass.read_text(encoding='utf-8-sig')))
+                with self.assertRaisesRegex(ValueError, 'ZhuqueFangsong-Regular.ttf'):
+                    self.render.verify_subtitle_burn(root / 'base.mp4', root / 'out.mp4', ass, '', 320, 480, 24)
+
+    def test_final_frame_distinguishes_matching_missing_and_double_subtitles(self):
+        width = 20
+        blank = bytes(12 * width)
+        expected = bytearray(blank)
+        expected[80:96] = bytes([210] * 16)
+        self.assertEqual(self.render.subtitle_frame_error(blank + expected + expected, width), (16, 0, 0))
+        with self.assertRaisesRegex(ValueError, '目标字幕字形'):
+            self.render.subtitle_frame_error(blank + expected + blank, width)
+        doubled = bytearray(expected)
+        doubled[100:112] = bytes([210] * 12)
+        with self.assertRaisesRegex(ValueError, '残留旧字'):
+            self.render.subtitle_frame_error(blank + expected + doubled, width)
+
     def style_line(self, text):
         return next(line for line in text.splitlines() if line.startswith('Style: Default,'))
 

@@ -6271,10 +6271,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'deliverables/validate-completion',
     mode: 'serial',
-    signature: '\'deliverables/validate-completion\'(events: readonly SessionEvent[], briefSeq: number, cwd: string): Promise<void>',
+    signature: '\'deliverables/validate-completion\'(events: readonly SessionEvent[], briefSeq: number, cwd: string, assignment?: { originalMessages(): Promise<readonly UserMessage[]> session: Session signal: AbortSignal }): Promise<void>',
     summary: 'Validate a completed worker report against the durable evidence for its current assignment.',
     description: 'Validate a completed worker report against the durable evidence for its current assignment.',
-    parameters: [{ name: 'events', description: 'Worker history already verified by the coordinator.' }, { name: 'briefSeq', description: 'Sequence of the current assignment brief.' }, { name: 'cwd', description: 'Directory of the current assignment.' }],
+    parameters: [{ name: 'events', description: 'Worker history already verified by the coordinator.' }, { name: 'briefSeq', description: 'Sequence of the current assignment brief.' }, { name: 'cwd', description: 'Directory of the current assignment.' }, { name: 'assignment', description: 'Optional original operator inputs and active worker for product delivery checks.' }],
   },
   {
     name: 'domain/changed',

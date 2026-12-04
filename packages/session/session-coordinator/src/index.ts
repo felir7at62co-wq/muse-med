@@ -22,7 +22,7 @@ import type {} from '@deepseek-ai/dsh-session-activity'
 import { createUserMessage, boundContextSummary } from '@deepseek-ai/dsh-llm'
 import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { SessionId, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -134,8 +134,13 @@ declare module '@deepseek-ai/cordis' {
      * @param events - Worker history already verified by the coordinator.
      * @param briefSeq - Sequence of the current assignment brief.
      * @param cwd - Directory of the current assignment.
+     * @param assignment - Optional original operator inputs and active worker for product delivery checks.
      */
-    'deliverables/validate-completion'(events: readonly SessionEvent[], briefSeq: number, cwd: string): Promise<void>
+    'deliverables/validate-completion'(events: readonly SessionEvent[], briefSeq: number, cwd: string, assignment?: {
+      originalMessages(): Promise<readonly UserMessage[]>
+      session: Session
+      signal: AbortSignal
+    }): Promise<void>
   }
   interface Context {
     /** Profile-owner task router; workers remain ordinary Sessions. */
@@ -979,7 +984,11 @@ export class SessionCoordinator extends TypertRemoteService {
       if (laterHumanInput(latest(task), events) !== undefined) {
         throw new ToolArgsError(['Worker input changed; inspect and reconcile this task from Main before reporting it'])
       }
-      if (outcome === 'completed') await this.ctx.serial('deliverables/validate-completion', events, brief.seq, latest(task).cwd)
+      if (outcome === 'completed') await this.ctx.serial('deliverables/validate-completion', events, brief.seq, latest(task).cwd, {
+        originalMessages: async () => (await this.humanInputs(task)).map(source => source.message),
+        session: worker.session,
+        signal: this.lifetime.signal,
+      })
       const files = events.flatMap(event => event.seq > input.seq && event.type === 'deliverables/presented' ? event.data.files : [])
       await this.ctx.sessions.flush(worker.session)
       return this.save(revise(task, { status: 'finishing', issue: null, report: {
