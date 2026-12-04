@@ -4,7 +4,7 @@ import { realpath } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { MEDIA_LIMITS } from '@deepseek-ai/dsh-jubian-api'
-import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { z } from 'zod'
@@ -19,7 +19,12 @@ const stageSchema = z.enum(['generate', 'erase_subtitle', 'upscale'])
 const status = z.enum(['running', 'succeeded', 'completed'])
 const operation = z.enum(['erase_subtitle', 'upscale'])
 const asset = z.strictObject({ taskId: id, subtaskId: id, resultId: id, path, sha256: sha, receiptPath: path, urlSha256: sha })
-const projectFacts = z.object({ projectDir: path, scriptId: id, storyboardId: id, original: asset, erasure: asset, upscaled: asset })
+const projectIdentity = z.object({ projectDir: path, scriptId: id, storyboardId: id })
+const projectFacts = projectIdentity.extend({ original: asset, erasure: asset, upscaled: asset })
+const episodeNumber = z.union([id, z.string().regex(/^\d+$/u).transform(Number).pipe(id)])
+const lookupIdentity = projectIdentity.extend({ taskId: id, episode: episodeNumber })
+const episodePackage = z.object({ episode: episodeNumber, script_id: id, video_tasks: z.array(z.unknown()) })
+const packageTask = z.object({ storyboard_id: id, task_id: id.optional() })
 
 /** Request an exact chain from a single ordinary Session in the same authorized workspace. */
 export interface JubianEraseUpscaleSourceInput extends z.infer<typeof projectFacts> {
@@ -84,6 +89,15 @@ type Pending = z.infer<typeof pending>
 type Fact = z.infer<typeof fact>
 type Download = z.infer<typeof download>
 type Asset = z.infer<typeof asset>
+
+/** Exact original task and card to discover inside the requesting workspace. */
+export interface JubianEraseUpscaleLookupInput extends Omit<z.infer<typeof lookupIdentity>, 'episode'> {
+  readonly episode: string | number
+  readonly evidenceSessionId?: string
+}
+
+type LookupResult = { status: 'found'; chain: JubianEraseUpscaleSourceInput }
+  | { status: 'not_found' | 'ambiguous' | 'incomplete' | 'search_unavailable' }
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const providerTaskType = { generate: 1, erase_subtitle: 10, upscale: 20 } as const
@@ -220,63 +234,219 @@ function recordedChain(facts: readonly Fact[], input: JubianEraseUpscaleSourceIn
   if (upscaledDownload) return [originalDownload, erasedDownload, upscaledDownload]
 }
 
-/** Install the private, read-only source verifier in the Jubian Host scope.
- * @param ctx - Scope that owns the Session projection and workspace registry.
- * @returns A verifier for the complete native chain and current local media.
- */
-export async function createJubianEraseUpscaleSourceVerifier(ctx: Context): Promise<JubianEraseUpscaleSourceVerifier> {
-  const projection = await ctx.sessionProjections.register({ key: 'jubianEraseUpscaleSource', stateVersion: 2, stateSchema,
-    init: (_header, inheritedEventCount) => ({ inheritedEventCount, pending: {}, facts: [] }), apply: capture })
-  return async (session, input, signal) => {
-    signal.throwIfAborted()
-    const evidenceId = input.evidenceSessionId ?? session?.id
-    const ownerError = () => Error('SOURCE_ERASE_UPSCALE_OWNER: 当前会话及处理会话须属于本项目的同一授权工作区。')
-    const changed = () => Error('SOURCE_ERASE_UPSCALE_CHANGED: 原片、去字幕片或高清片的下载回执或文件已变化。')
-    const project = projectFacts.safeParse(input).data
-    if (session === undefined || evidenceId === undefined || session.header.origin === 'subagent' || project === undefined) throw ownerError()
-    const media = [project.original, project.erasure, project.upscaled]
-    const files = media.flatMap(item => [item.path, item.receiptPath])
-    if (new Set(files.map(file => process.platform === 'win32' ? file.toLowerCase() : file)).size !== files.length
-      || [media.map(item => item.taskId), media.map(item => item.sha256), media.map(item => item.urlSha256)]
-        .some(values => new Set<string | number>(values).size !== media.length)) throw changed()
-    const registry = ctx.get('workspaceRegistry')
-    const workspaces = registry?.list() ?? []
-    const owner = workspaces.filter(item => item.sessionIds.includes(session.id))
-    const producer = workspaces.filter(item => item.sessionIds.includes(evidenceId))
-    const workspace = owner[0]
-    if (owner.length !== 1 || producer.length !== 1 || workspace === undefined || producer[0]?.id !== workspace.id) throw ownerError()
-    const owned = () => {
-      const current = registry?.get(workspace.id)
-      return current !== undefined && current.createdAt === workspace.createdAt && current.path === workspace.path
-        && current.sessionIds.includes(session.id) && current.sessionIds.includes(evidenceId)
-    }
-    const [workspaceRoot, projectRoot] = await Promise.all([realpath(workspace.path), realpath(project.projectDir)])
-    if (!owned() || !samePath(projectRoot, project.projectDir)
-      || (!samePath(workspaceRoot, projectRoot) && !contained(workspaceRoot, projectRoot))) throw ownerError()
-    const configPath = resolve(projectRoot, 'project_config.json')
-    const config = await readEpisodeBytes(configPath, 1024 * 1024, signal)
-    if (config === undefined) throw ownerError()
-    const parsed = projectConfig.safeParse(json(config.toString('utf8').replace(/^\uFEFF/u, ''))).data
-    if (!parsed || (parsed.script_id ?? parsed.jubian_script_id) !== project.scriptId
-      || (parsed.jubian_script_id ?? parsed.script_id) !== project.scriptId) throw ownerError()
-    const inspect = (saved: Session) => saved.id === evidenceId && saved.header.origin !== 'subagent'
-      ? recordedChain(projection.stateOf(saved).facts, project) : undefined
-    const live = evidenceId === session.id ? session : ctx.get('sessions')?.get(evidenceId)
-    const chain = live === undefined ? await ctx.get('sessionQuery')?.inspectSession(evidenceId, inspect, signal) : inspect(live)
-    if (!chain) throw Error('SOURCE_ERASE_UPSCALE_EVIDENCE: 未找到同一原生会话完整的原片、去字幕和转高清下载记录。')
-    await Promise.all(chain.map(async (item) => {
-      const [file, receipt] = await Promise.all([realpath(item.path), realpath(item.receiptPath)])
-      if (!samePath(file, item.path) || !samePath(receipt, item.receiptPath)
-        || !contained(projectRoot, file) || !contained(projectRoot, receipt)) throw changed()
-      const bytes = await readEpisodeBytes(receipt, 64 * 1024, signal)
-      const saved = downloadReceipt.safeParse(bytes === undefined ? undefined : json(bytes.toString('utf8'))).data
-      if (!saved || !samePath(saved.path, file) || saved.bytes !== item.bytes || saved.sha256 !== `sha256:${item.sha256}`
-        || saved.source_sha256 !== item.urlSha256 || await currentDigest(file, item.bytes, signal) !== item.sha256) throw changed()
-    }))
+const ownerError = () => Error('SOURCE_ERASE_UPSCALE_OWNER: 当前会话及处理会话须属于本项目的同一授权工作区。')
+const changed = () => Error('SOURCE_ERASE_UPSCALE_CHANGED: 原片、去字幕片或高清片的下载回执或文件已变化。')
+
+function distinctMedia(project: z.infer<typeof projectFacts>): boolean {
+  const media = [project.original, project.erasure, project.upscaled]
+  const files = media.flatMap(item => [item.path, item.receiptPath])
+  const pathCount = new Set(files.map(file => process.platform === 'win32' ? file.toLowerCase() : file)).size
+  return pathCount === files.length && [media.map(item => item.taskId), media.map(item => item.sha256), media.map(item => item.urlSha256)]
+    .every(values => new Set<string | number>(values).size === media.length)
+}
+
+async function authorizeProject(ctx: Context, session: Session, project: z.infer<typeof projectIdentity>, signal: AbortSignal) {
+  if (session.header.origin === 'subagent') throw ownerError()
+  const registry = ctx.get('workspaceRegistry')
+  const membership = (id: SessionId) => registry?.list().filter(item => item.sessionIds.includes(id)) ?? []
+  const owner = membership(session.id)
+  const workspace = owner[0]
+  if (owner.length !== 1 || workspace === undefined) throw ownerError()
+  const owns = (evidenceId: SessionId) => {
+    const current = registry?.get(workspace.id)
+    const producer = membership(evidenceId)
+    return current !== undefined && current.createdAt === workspace.createdAt && current.path === workspace.path
+      && current.sessionIds.includes(session.id) && current.sessionIds.includes(evidenceId)
+      && producer.length === 1 && producer[0]?.id === workspace.id
+  }
+  const [workspaceRoot, projectRoot] = await Promise.all([realpath(workspace.path), realpath(project.projectDir)])
+  if (!owns(session.id) || !samePath(projectRoot, project.projectDir)
+    || (!samePath(workspaceRoot, projectRoot) && !contained(workspaceRoot, projectRoot))) throw ownerError()
+  const configPath = resolve(projectRoot, 'project_config.json')
+  const config = await readEpisodeBytes(configPath, 1024 * 1024, signal)
+  if (config === undefined) throw ownerError()
+  const parsed = projectConfig.safeParse(json(config.toString('utf8').replace(/^\uFEFF/u, ''))).data
+  if (!parsed || (parsed.script_id ?? parsed.jubian_script_id) !== project.scriptId
+    || (parsed.jubian_script_id ?? parsed.script_id) !== project.scriptId) throw ownerError()
+  const assertCurrent = async (id: SessionId) => {
     const currentConfig = await readEpisodeBytes(configPath, 1024 * 1024, signal)
-    if (!owned() || currentConfig === undefined || !currentConfig.equals(config)
+    if (!owns(id) || currentConfig === undefined || !currentConfig.equals(config)
       || !samePath(projectRoot, await realpath(project.projectDir))
       || !samePath(workspaceRoot, await realpath(workspace.path))) throw ownerError()
     signal.throwIfAborted()
   }
+  return { workspace, projectRoot, owns, assertCurrent }
+}
+
+async function checkDownloads(chain: readonly Download[], projectRoot: string, signal: AbortSignal): Promise<void> {
+  await Promise.all(chain.map(async (item) => {
+    const [file, receipt] = await Promise.all([realpath(item.path), realpath(item.receiptPath)])
+    if (!samePath(file, item.path) || !samePath(receipt, item.receiptPath)
+      || !contained(projectRoot, file) || !contained(projectRoot, receipt)) throw changed()
+    const bytes = await readEpisodeBytes(receipt, 64 * 1024, signal)
+    const saved = downloadReceipt.safeParse(bytes === undefined ? undefined : json(bytes.toString('utf8'))).data
+    if (!saved || !samePath(saved.path, file) || saved.bytes !== item.bytes || saved.sha256 !== `sha256:${item.sha256}`
+      || saved.source_sha256 !== item.urlSha256 || await currentDigest(file, item.bytes, signal) !== item.sha256) throw changed()
+  }))
+}
+
+const candidateLimit = 32
+const searchLimit = 16
+
+async function bindEpisode(input: z.infer<typeof lookupIdentity>, signal: AbortSignal) {
+  const file = resolve(input.projectDir, 'episode_packages', String(input.episode).padStart(2, '0'), 'package.json')
+  const fail = () => Error('SOURCE_ERASE_UPSCALE_EPISODE: 当前集的制作分包未绑定所给原任务和分镜。')
+  const read = async () => {
+    const actual = await realpath(file).catch((error: unknown) => {
+      if (errorCode(error) !== 'ENOENT') throw error
+      return undefined
+    })
+    if (actual === undefined || !samePath(actual, file) || !contained(input.projectDir, actual)) throw fail()
+    const bytes = await readEpisodeBytes(actual, 1024 * 1024, signal)
+    if (bytes === undefined) throw fail()
+    return bytes
+  }
+  const original = await read()
+  const plan = episodePackage.safeParse(json(original.toString('utf8').replace(/^\uFEFF/u, ''))).data
+  const rows = plan?.video_tasks.flatMap((value) => {
+    const task = packageTask.safeParse(value).data
+    return task?.storyboard_id === input.storyboardId ? [task] : []
+  }) ?? []
+  if (plan?.episode !== input.episode || plan.script_id !== input.scriptId
+    || rows.length !== 1 || rows[0]?.task_id !== input.taskId) throw fail()
+  return async () => { if (!(await read()).equals(original)) throw fail() }
+}
+
+function lookupCandidates(facts: readonly Fact[], input: z.infer<typeof lookupIdentity>, evidenceSessionId: SessionId) {
+  const { taskId, episode: _episode, ...project } = input
+  const downloads = new Map<string, Download[]>()
+  for (const item of facts) {
+    if (item.kind !== 'download' || !contained(project.projectDir, item.path) || !contained(project.projectDir, item.receiptPath)) continue
+    const rows = downloads.get(item.urlSha256) ?? []
+    rows.push(item)
+    downloads.set(item.urlSha256, rows)
+  }
+  const available = (taskId: number, stage: z.infer<typeof stageSchema>) => {
+    const rows = new Map<string, Asset>()
+    for (const item of facts) {
+      if (item.kind !== 'query' || item.taskId !== taskId || item.scriptId !== project.scriptId || item.stage !== stage
+        || item.status === 'running' || (stage === 'generate' && item.storyboardId !== project.storyboardId)
+        || (item.storyboardId !== undefined && item.storyboardId !== project.storyboardId)) continue
+      for (const download of downloads.get(item.urlSha256) ?? []) {
+        const candidate = { taskId, subtaskId: item.subtaskId, resultId: item.resultId, path: download.path,
+          receiptPath: download.receiptPath, sha256: download.sha256, urlSha256: download.urlSha256 }
+        rows.set(JSON.stringify(candidate), candidate)
+      }
+    }
+    return [...rows.values()]
+  }
+  const related = (source: number, stage: z.infer<typeof operation>) => [...new Set(facts.flatMap(item =>
+    item.kind === 'submit' && item.inputTaskId === source && item.stage === stage && item.scriptId === project.scriptId ? [item.taskId] : []))]
+    .flatMap(taskId => available(taskId, stage))
+  const results: { binding: JubianEraseUpscaleSourceInput; chain: Download[] }[] = []
+  const originals = available(taskId, 'generate'), erased = related(taskId, 'erase_subtitle')
+  let checked = 0
+  for (const erasure of erased) {
+    const conversions = related(erasure.taskId, 'upscale')
+    for (const original of originals) for (const upscaled of conversions) {
+      if (++checked > candidateLimit) return undefined
+      const binding = { ...project, evidenceSessionId, original, erasure, upscaled }
+      const chain = distinctMedia(binding) ? recordedChain(facts, binding) : undefined
+      if (chain !== undefined) results.push({ binding, chain })
+    }
+  }
+  return results
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (error instanceof Error && 'code' in error && typeof error.code === 'string') return error.code
+}
+
+/** Install source verification and scoped lookup over the same native Session projection.
+ * @param ctx - Scope that owns the Session projection and workspace registry.
+ * @returns Read-only verification and discovery operations for native processing media.
+ */
+export async function createJubianEraseUpscaleSourceProofs(ctx: Context) {
+  const projection = await ctx.sessionProjections.register({ key: 'jubianEraseUpscaleSource', stateVersion: 2, stateSchema,
+    init: (_header, inheritedEventCount) => ({ inheritedEventCount, pending: {}, facts: [] }), apply: capture })
+  const read = <T>(session: Session, evidenceId: SessionId, inspect: (facts: readonly Fact[]) => T, signal: AbortSignal) => {
+    const examine = (saved: Session) => saved.id === evidenceId && saved.header.origin !== 'subagent'
+      ? inspect(projection.stateOf(saved).facts) : undefined
+    const live = evidenceId === session.id ? session : ctx.get('sessions')?.get(evidenceId)
+    return live === undefined ? ctx.get('sessionQuery')?.inspectSession(evidenceId, examine, signal) : examine(live)
+  }
+  const verify: JubianEraseUpscaleSourceVerifier = async (session, input, signal) => {
+    signal.throwIfAborted()
+    const evidenceId = input.evidenceSessionId ?? session?.id
+    const project = projectFacts.safeParse(input).data
+    if (session === undefined || evidenceId === undefined || project === undefined) throw ownerError()
+    if (!distinctMedia(project)) throw changed()
+    const authority = await authorizeProject(ctx, session, project, signal)
+    if (!authority.owns(evidenceId)) throw ownerError()
+    const chain = await read(session, evidenceId, facts => recordedChain(facts, project), signal)
+    if (!chain) throw Error('SOURCE_ERASE_UPSCALE_EVIDENCE: 未找到同一原生会话完整的原片、去字幕和转高清下载记录。')
+    await checkDownloads(chain, authority.projectRoot, signal)
+    await authority.assertCurrent(evidenceId)
+  }
+  const lookup = async (session: Session | undefined, input: JubianEraseUpscaleLookupInput, signal: AbortSignal): Promise<LookupResult> => {
+    signal.throwIfAborted()
+    const project = lookupIdentity.safeParse(input).data
+    if (session === undefined || project === undefined) throw ownerError()
+    const authority = await authorizeProject(ctx, session, project, signal)
+    const assertEpisode = await bindEpisode(project, signal)
+    const query = ctx.get('sessionQuery')
+    const hint = input.evidenceSessionId === undefined ? undefined : SessionId(input.evidenceSessionId)
+    const ids = new Set(hint === undefined ? [session.id] : [hint])
+    let searchAvailable = query !== undefined || (hint !== undefined && (hint === session.id || ctx.get('sessions')?.get(hint) !== undefined))
+    if (hint === undefined && query !== undefined) {
+      try {
+        const matches = await query.searchSessions({ query: String(project.taskId), limit: searchLimit,
+          sessionFilters: [{ kind: 'id', values: authority.workspace.sessionIds }], eventFilters: [{ kind: 'type', values: ['tool/call'] }] }, { signal })
+        if (matches.nextCursor !== undefined) return { status: 'incomplete' }
+        for (const item of matches.items) if (authority.owns(item.header.id)) ids.add(item.header.id)
+      } catch (error) {
+        if (errorCode(error) !== 'SESSION_QUERY_SEARCH_DISABLED') throw error
+        searchAvailable = false
+      }
+    }
+    if (hint !== undefined && !authority.owns(hint)) throw ownerError()
+    let found: JubianEraseUpscaleSourceInput | undefined
+    for (const id of ids) {
+      signal.throwIfAborted()
+      if (!authority.owns(id)) throw ownerError()
+      const result = read(session, id, facts => ({ results: lookupCandidates(facts, project, id) }), signal)
+      const inspected = await Promise.resolve(result).catch((error: unknown) => {
+        if (errorCode(error) !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
+        return undefined
+      })
+      if (inspected === undefined) continue
+      if (inspected.results === undefined) return { status: 'incomplete' }
+      for (const { binding, chain } of inspected.results) {
+        try { await checkDownloads(chain, authority.projectRoot, signal) } catch (error) {
+          if (errorCode(error) !== 'ENOENT' && !(error instanceof Error && error.message === changed().message)) throw error
+          continue
+        }
+        await authority.assertCurrent(id)
+        if (found !== undefined) {
+          const previous = [found.original, found.erasure, found.upscaled]
+          const current = [binding.original, binding.erasure, binding.upscaled]
+          const same = previous.every((item, index) => {
+            const next = current[index]
+            return next !== undefined && item.taskId === next.taskId && item.subtaskId === next.subtaskId && item.resultId === next.resultId
+              && item.sha256 === next.sha256 && item.urlSha256 === next.urlSha256
+              && samePath(item.path, next.path) && samePath(item.receiptPath, next.receiptPath)
+          })
+          if (!same) return { status: 'ambiguous' }
+        } else found = binding
+      }
+    }
+    if (found !== undefined) {
+      await authority.assertCurrent(found.evidenceSessionId ?? session.id)
+      await assertEpisode()
+      return { status: 'found', chain: found }
+    }
+    await authority.assertCurrent(session.id)
+    return { status: searchAvailable ? 'not_found' : 'search_unavailable' }
+  }
+  return { verify, lookup }
 }

@@ -177,6 +177,7 @@ export interface MethodArgs {
   audio_path?: string
   /** Native preparation/submission, including `generate`: the directory holding `project_config.json`. */
   project_dir?: string
+  evidence_session_id?: string
   /** `submit_video` or submitting `generate`: the prepared preview file to bind the submission to. */
   preview_path?: string
   /** `select_assets`: the ordered `material_key`/parent `asset_id` pairs to save. */

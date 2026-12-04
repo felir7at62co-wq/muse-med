@@ -1,6 +1,6 @@
 /** Native Session and file checks for a downloaded Jubian erase-then-upscale chain. */
 import { createHash } from 'node:crypto'
-import { copyFile, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -8,8 +8,8 @@ import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionLogOffset, type Session } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
-import { expect, it, onTestFinished } from 'vitest'
-import { createJubianEraseUpscaleSourceVerifier, JUBIAN_PROCESSING_SOURCE_META_KEY,
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { createJubianEraseUpscaleSourceProofs, JUBIAN_PROCESSING_SOURCE_META_KEY,
   type AcceptedJubianProcessingSource, type JubianEraseUpscaleSourceInput } from '../src/erase-upscale-source.ts'
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -26,11 +26,11 @@ async function fixture() {
   onTestFinished(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjections)
-  const verifier = Promise.withResolvers<Awaited<ReturnType<typeof createJubianEraseUpscaleSourceVerifier>>>()
+  const verifier = Promise.withResolvers<Awaited<ReturnType<typeof createJubianEraseUpscaleSourceProofs>>>()
   await ctx.plugin({ name: 'test-erase-upscale', inject: ['sessionProjections'], async apply(scope: Context) {
-    verifier.resolve(await createJubianEraseUpscaleSourceVerifier(scope))
+    verifier.resolve(await createJubianEraseUpscaleSourceProofs(scope))
   } }).await()
-  const verify = await verifier.promise
+  const { verify, lookup } = await verifier.promise
   const producer = ctx.sessions.create(), reviewer = ctx.sessions.create()
   const workspace = { id: 'source-workspace', createdAt: '2026-12-04', path: projectDir, sessionIds: [producer.id, reviewer.id] }
   ctx.provide('workspaceRegistry', { list: () => [workspace], get: () => workspace } as never)
@@ -123,7 +123,19 @@ async function fixture() {
   }
   const signal = new AbortController().signal
   const check = (binding = input) => verify(reviewer, binding, signal)
-  return { ctx, workspace, producer, reviewer, input, config, recordChain, check, verify, signal }
+  const alternateDownload = async () => {
+    const path = join(projectDir, 'other-authentic-hd.mp4'), receiptPath = join(projectDir, 'other-authentic-hd.json')
+    const result = { ...upscaled.result, path, download_receipt_path: receiptPath }
+    await copyFile(upscaled.binding.path, path)
+    await writeFile(receiptPath, JSON.stringify({ version: 1, ...result }))
+    media({ ...upscaled, binding: { ...upscaled.binding, path, receiptPath }, result }, producer)
+  }
+  const discovery = { projectDir, scriptId, storyboardId, taskId: original.binding.taskId, episode: '10' }
+  const packages = join(projectDir, 'episode_packages', '10')
+  await mkdir(packages, { recursive: true })
+  await writeFile(join(packages, 'package.json'), JSON.stringify({ episode: '10', script_id: scriptId,
+    video_tasks: [{ storyboard_id: storyboardId, task_id: original.binding.taskId }] }))
+  return { ctx, workspace, producer, reviewer, input, config, recordChain, check, verify, signal, lookup, discovery, alternateDownload }
 }
 
 it('verifies an exact completed chain from the requesting or another ordinary Session in the same project', async () => {
@@ -196,4 +208,66 @@ it('rejects a fork-inherited proof from another Session, even within the origina
   const fork = f.ctx.sessions.create(undefined, { seed, inheritedEventCount: SessionLogOffset(seed.length), meta: { isSeeded: true } })
   f.workspace.sessionIds.push(fork.id)
   await expect(f.check({ ...f.input, evidenceSessionId: fork.id })).rejects.toThrow('SOURCE_ERASE_UPSCALE_EVIDENCE')
+})
+
+it('discovers the canonical source by exact workspace task and card without exposing URLs', async () => {
+  const f = await fixture()
+  f.recordChain()
+  const unrelated = f.ctx.sessions.create()
+  const searchSessions = vi.fn().mockResolvedValue({ items: [{ header: f.producer.header }, { header: unrelated.header }] })
+  f.ctx.provide('sessionQuery', { searchSessions } as never)
+  const found = await f.lookup(f.reviewer, f.discovery, f.signal)
+  expect(found).toEqual({ status: 'found', chain: f.input })
+  expect(JSON.stringify(found)).not.toContain('https://')
+  expect(searchSessions).toHaveBeenCalledExactlyOnceWith({ query: String(f.discovery.taskId), limit: 16,
+    sessionFilters: [{ kind: 'id', values: [f.producer.id, f.reviewer.id] }],
+    eventFilters: [{ kind: 'type', values: ['tool/call'] }] }, { signal: f.signal })
+  await expect(f.lookup(f.reviewer, { ...f.discovery, storyboardId: storyboardId + 1 }, f.signal)).rejects.toThrow('SOURCE_ERASE_UPSCALE_EPISODE')
+  await expect(f.lookup(f.reviewer, { ...f.discovery, episode: '11' }, f.signal)).rejects.toThrow('SOURCE_ERASE_UPSCALE_EPISODE')
+  await expect(f.lookup(f.reviewer, { ...f.discovery, evidenceSessionId: unrelated.id }, f.signal)).rejects.toThrow('SOURCE_ERASE_UPSCALE_OWNER')
+})
+
+it('can read an exact archived producer and withholds a later tampered receipt', async () => {
+  const f = await fixture()
+  f.recordChain()
+  const archived = f.ctx.sessions.create(undefined, { seed: f.producer.snapshotEvents() })
+  const reviewer = f.reviewer
+  // Use a dedicated lookup id that has no live Session in this resolver.
+  const originalSessions = f.ctx.sessions
+  const get = vi.spyOn(originalSessions, 'get').mockImplementation(id => id === archived.id ? undefined : f.reviewer)
+  onTestFinished(() => { get.mockRestore() })
+  f.workspace.sessionIds.push(archived.id)
+  const inspectSession = vi.fn((id: string, inspect: (session: Session) => unknown) => {
+    expect(id).toBe(archived.id)
+    return Promise.resolve(inspect(archived))
+  })
+  const searchSessions = vi.fn()
+  f.ctx.provide('sessionQuery', { inspectSession, searchSessions } as never)
+  const input = { ...f.discovery, evidenceSessionId: archived.id }
+  await expect(f.lookup(reviewer, input, f.signal)).resolves.toEqual({ status: 'found', chain: { ...f.input, evidenceSessionId: archived.id } })
+  expect(searchSessions).not.toHaveBeenCalled()
+  await writeFile(f.input.upscaled.receiptPath, JSON.stringify({ path: f.input.original.path }))
+  await expect(f.lookup(reviewer, input, f.signal)).resolves.toEqual({ status: 'not_found' })
+})
+
+it('does not choose a provenance session when the exact lookup is ambiguous or incomplete', async () => {
+  const f = await fixture()
+  f.recordChain()
+  await f.alternateDownload()
+  const searchSessions = vi.fn().mockResolvedValueOnce({ items: [{ header: f.producer.header }] })
+    .mockResolvedValueOnce({ items: [{ header: f.producer.header }], nextCursor: 'continue' })
+  f.ctx.provide('sessionQuery', { searchSessions } as never)
+  await expect(f.lookup(f.reviewer, f.discovery, f.signal)).resolves.toEqual({ status: 'ambiguous' })
+  await expect(f.lookup(f.reviewer, f.discovery, f.signal)).resolves.toEqual({ status: 'incomplete' })
+})
+
+it('verifies the explicit canonical local download when the session index is unavailable', async () => {
+  const f = await fixture()
+  f.recordChain()
+  await expect(f.lookup(f.reviewer, f.discovery, f.signal)).resolves.toEqual({ status: 'search_unavailable' })
+  const direct = { ...f.discovery, evidenceSessionId: f.producer.id }
+  await expect(f.lookup(f.reviewer, direct, f.signal)).resolves.toEqual({ status: 'found', chain: f.input })
+  await copyFile(f.input.upscaled.path, join(f.input.projectDir, 'same-bytes-alias.mp4'))
+  await expect(f.lookup(f.reviewer, direct, f.signal)).resolves.toEqual({ status: 'found', chain: f.input })
+  await expect(f.lookup(f.reviewer, { ...direct, scriptId: scriptId + 1 }, f.signal)).rejects.toThrow('SOURCE_ERASE_UPSCALE_OWNER')
 })

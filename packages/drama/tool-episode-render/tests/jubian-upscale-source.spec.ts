@@ -11,7 +11,7 @@ import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
 import { expect, it, onTestFinished } from 'vitest'
-import { createJubianEraseUpscaleSourceVerifier } from '../../../jubian/tool-jubian/src/erase-upscale-source.ts'
+import { createJubianEraseUpscaleSourceProofs } from '../../../jubian/tool-jubian/src/erase-upscale-source.ts'
 import { verifySelectedSourceReviews } from '../src/approved-sources.ts'
 import { fileSha256 } from '../src/cache.ts'
 import * as Renderer from '../src/index.ts'
@@ -37,7 +37,7 @@ async function fixture({ host = true, native = true } = {}) {
   const workspace = { id: 'test-workspace', path: project, createdAt: '2026-01-01', sessionIds: [reviewer.id, producer.id] }
   ctx.provide('workspaceRegistry', { list: () => [workspace], get: () => workspace } as never)
   if (host) await ctx.plugin({ name: 'test-jubian-source', inject: ['sessionProjections'], async apply(scope: Context) {
-    const verify = await createJubianEraseUpscaleSourceVerifier(scope)
+    const { verify } = await createJubianEraseUpscaleSourceProofs(scope)
     scope.provide('jubianEraseUpscaleSource', verify)
   } }).await()
   await ctx.plugin(Renderer)
