@@ -237,18 +237,21 @@ export function parseVideoBatchId(value: string): MuseVideoBatchId {
   return brandString<MuseVideoBatchId>(value)
 }
 
+/** The gateway's sentence without its closing punctuation, so Muse can end it once. */
+const clause = (text: string): string => text.replace(/[。．.！!？?；;，,\s]+$/u, '')
+
 /**
- * Check video parameters against the gateway's model list: the model must be listed, and resolution, ratio and sound must
- * be among the model's own choices when the gateway names them.
+ * Check video parameters against the gateway's model list: the model must be listed and usable, and resolution, ratio and
+ * sound must be among the model's own choices when the gateway names them.
  * @param models - The gateway's video models.
  * @param params - The parameters to check.
  * @returns What is wrong, in a sentence for the person, or undefined.
  */
 export function videoParamsProblem(models: readonly MuseGenerationModel[], params: MuseVideoBatchParams): string | undefined {
   const model = models.find(entry => entry.id === params.model)
-  if (model === undefined) {
-    return `网关现在没有视频模型 ${params.model}。能用的：${models.map(entry => entry.id).join('、') || '没有'}。`
-  }
+  const usable = models.filter(entry => entry.unavailable === undefined).map(entry => entry.id).join('、') || '没有'
+  if (model === undefined) return `网关现在没有视频模型 ${params.model}。能用的：${usable}。`
+  if (model.unavailable !== undefined) return `${model.id} 暂不可用：${clause(model.unavailable.reason)}。能用的：${usable}。`
   if (params.resolution !== null && model.resolutions !== undefined && !model.resolutions.includes(params.resolution)) {
     return `${model.id} 没有 ${params.resolution}，可选 ${model.resolutions.join('、')}。`
   }
@@ -268,6 +271,17 @@ export function videoParamsProblem(models: readonly MuseGenerationModel[], param
 export function videoDurationRange(models: readonly MuseGenerationModel[], id: string): { min: number; max: number } | undefined {
   const durations = models.find(entry => entry.id === id)?.durations
   return durations === undefined || durations.length === 0 ? undefined : { min: Math.min(...durations), max: Math.max(...durations) }
+}
+
+/**
+ * The gateway's reasons when it lists video models but none can be used, for the agent to tell the person as written.
+ * @param models - The gateway's video models.
+ * @returns `video_unavailable` with each distinct reason once, or nothing while a model can be used or none is listed.
+ */
+export function videoUnavailable(models: readonly MuseGenerationModel[]): { readonly video_unavailable?: string } {
+  const closed = models.flatMap(entry => entry.unavailable === undefined ? [] : [clause(entry.unavailable.reason)])
+  if (closed.length === 0 || closed.length < models.length) return {}
+  return { video_unavailable: `网关现在没有能用的视频模型：${[...new Set(closed)].join('；')}。` }
 }
 
 const round = (value: number): number => Math.round(value * 1000) / 1000

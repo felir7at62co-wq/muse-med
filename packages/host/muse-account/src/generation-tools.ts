@@ -102,6 +102,7 @@ const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string
   uncertain: 'Acceptance is unknown, and it may already have been charged. Call again with the same request_id and identical arguments to read the original receipt; never use a new request_id for the same work. If the gateway answers the repeat the same way, find the job with generation_job list (newest first, filtered by kind and time) instead of submitting again.',
   'request-conflict': 'This request_id was already used with different arguments. If an earlier call with it may have been accepted, find that job first with generation_job list (newest first, filtered by kind and time); do not submit the same work under a new request_id, which can charge twice.',
   'sign-in-required': 'The Muse login is missing or expired. Ask the person to sign in again.',
+  'invalid-response': 'Muse could not read the gateway\'s answer. Only a free request ends this way; a paid submission whose answer cannot be read is reported as uncertain instead. The gateway may be newer than this Muse: tell the person Muse may need an update, and do not guess the answer.',
   'rate-limited': 'The gateway asked to wait before the next request.',
   'not-ready': 'Only a done job can be saved. A queued or running job can be saved after get reports it done.',
   'read-only': 'The conversation\'s file policy is read-only, so nothing was saved. Saving needs permission to change files in the working folder.',

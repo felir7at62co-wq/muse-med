@@ -32,7 +32,29 @@ const output = z.object({ ref, kind: mediaType, w: positive.optional(), h: posit
 const yuan = z.string().regex(/^\d{1,12}\.\d{2}$/u)
 const price = z.object({ unit: z.enum(['image', 'second', 'token']).optional(), yuan_per_unit: z.number().nonnegative().nullable().optional(),
   basis: text(500).optional() })
-const alternative = z.object({ id: text(200), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional() })
+type Health = 'available' | 'failing' | 'unknown'
+/** The gateway's health readings of a model it runs. */
+const isHealth = (value: string): value is Health => value === 'available' || value === 'failing' || value === 'unknown'
+/** A status Muse repeats in a sentence: one short lowercase word. */
+const STATUS_WORD = /^[a-z][a-z0-9_-]{0,31}$/u
+
+/**
+ * Why a model the gateway lists with a status other than a health reading cannot be used.
+ * @param status - The gateway's status, such as `unavailable`.
+ * @param reason - The gateway's sentence sent with that status.
+ * @returns The gateway's own sentence for `unavailable`; for any other status, a sentence that names it when it is one short
+ *   word and adds the gateway's sentence when there is one.
+ */
+function unusable(status: string, reason: string | undefined): string {
+  const given = reason?.trim().slice(0, 200) ?? ''
+  if (status === 'unavailable') return given === '' ? '网关把这个模型标为暂不可用，没有说原因。' : given
+  const named = STATUS_WORD.test(status) ? `「${status}」` : ''
+  return `网关给这个模型的状态${named}是 Muse 不认识的，先不用它；Muse 可能需要更新。${given === '' ? '' : `网关说：${given}`}`
+}
+
+// An alternative's status other than a health reading is read as unknown health, so the refusal keeps its other models.
+const alternative = z.object({ id: text(200), price: price.optional(), status: text(64).optional() })
+  .transform(({ status, ...rest }) => ({ ...rest, ...(status === undefined ? {} : { status: isHealth(status) ? status : 'unknown' as const }) }))
 // The gateway sends null for a value it does not have, such as a running job's finish time or a job without a project.
 // Text limits are twice the gateway's, which cuts by code point while these count UTF-16 units.
 const job = z.object({
@@ -56,10 +78,18 @@ const quote = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500)
 const page = z.object({ items: z.array(job).max(50), next: z.string().max(4096).nullable(),
   window: z.object({ from: text(64), to: text(64) }).optional() })
 const choices = z.array(z.string().max(64)).max(64)
-const model = z.object({ id: text(200), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional(),
+// The gateway lists a model it does not run with `status: "unavailable"` and its `reason`. That model, and one with any other
+// status that is not a health reading, stays listed with `unavailable` instead of making the whole list unreadable.
+const model = z.object({ id: text(200), price: price.optional(), status: text(64).optional(), reason: text(400).optional(),
   last_error_kind: text(64).optional(), last_at: text(64).optional(), ratios: choices.optional(),
   counts: z.array(z.number().int().positive()).max(16).optional(), durations: z.array(positive).max(32).optional(),
   resolutions: choices.optional(), audio: z.boolean().optional(), unavailable: z.object({ reason: text(200) }).optional() })
+  .transform(({ status, reason, unavailable, ...rest }) => {
+    if (status === undefined || isHealth(status)) {
+      return { ...rest, ...(status === undefined ? {} : { status }), ...(unavailable === undefined ? {} : { unavailable }) }
+    }
+    return { ...rest, unavailable: unavailable ?? { reason: unusable(status, reason) } }
+  })
 // Images have a logical model that walks a channel chain; videos list exact models only.
 const family = z.object({
   logical: z.object({ id: text(200), chain: z.array(text(200)).max(32), current: text(200).nullable().optional(),

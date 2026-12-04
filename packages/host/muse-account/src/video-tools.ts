@@ -19,8 +19,12 @@ import type {
   MuseVideoBatchEdits, MuseVideoBatchId, MuseVideoBatchParams, MuseVideoBatchView, MuseVideoSettings,
 } from './generation-types.ts'
 import {
-  parseVideoBatchId, videoBatchId, videoDurationRange, videoParamsProblem, type MuseVideoBatchDraft, type MuseVideoBatches,
+  parseVideoBatchId, videoBatchId, videoDurationRange, videoParamsProblem, videoUnavailable, type MuseVideoBatchDraft,
+  type MuseVideoBatches,
 } from './video-batch.ts'
+
+/** What to do when the gateway lists video models but none can be used. */
+const NO_VIDEO_MODEL = 'The gateway lists video models but none can be used now; video_unavailable gives its reason. Nothing was generated or charged. Tell the person that reason as written, and do not ask them to choose a model or save video settings until a model can be used.'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -313,7 +317,11 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
       kind: args.action === 'set' ? 'edit' : 'read' }),
     async execute(args, exec) {
       try {
-        if (args.action === 'get') return generationResult({ state: 'ok', settings: await saved(exec), models: await batches.models(exec.signal) })
+        if (args.action === 'get') {
+          const listed = await batches.models(exec.signal), closed = videoUnavailable(listed)
+          return generationResult({ state: 'ok', settings: await saved(exec), models: listed, ...closed,
+            ...(closed.video_unavailable === undefined ? {} : { guidance: NO_VIDEO_MODEL }) })
+        }
         const service = settingsService(), sessionId = exec.agent?.session.id
         if (service === undefined || sessionId === undefined) return generationResult({ state: 'failed', code: 'not-a-bot', guidance: NOT_A_BOT })
         if (args.model === undefined) throw new MuseGenerationError('invalid-input', 'set 需要 model。')
@@ -400,8 +408,9 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
         const defaults = await saved(exec)
         const chosen = args.model ?? defaults?.model
         if (chosen === undefined) {
-          return generationResult({ state: 'needs-settings', models: await batches.models(exec.signal),
-            guidance: 'No video model is saved for this Bot or named, so nothing was generated or charged. Ask the person which model, resolution, aspect ratio, seconds per shot (from the shot script or a fixed number) and sound to use, save the answer with video_settings set, then call again.' })
+          const listed = await batches.models(exec.signal), closed = videoUnavailable(listed)
+          return generationResult({ state: 'needs-settings', models: listed, ...closed,
+            guidance: closed.video_unavailable === undefined ? 'No video model is saved for this Bot or named, so nothing was generated or charged. Ask the person which model, resolution, aspect ratio, seconds per shot (from the shot script or a fixed number) and sound to use, save the answer with video_settings set, then call again.' : NO_VIDEO_MODEL })
         }
         const params: MuseVideoBatchParams = { model: chosen, resolution: args.resolution ?? defaults?.resolution ?? null,
           ratio: args.ratio ?? defaults?.ratio ?? null, audio: args.audio ?? defaults?.audio ?? null }

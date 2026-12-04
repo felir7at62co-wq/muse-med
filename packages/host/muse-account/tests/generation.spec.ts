@@ -215,9 +215,39 @@ it('keeps the gateway\'s sentence for a model it does not run, and the reason on
   const refused = await fixture(() => Response.json({ code: 'model_unavailable', reason: '视频模型 seedance-2.0 暂不可用：视频生成暂不提供，请用剧变连接器' }, { status: 400 }))
   await expect(refused.client.submit('video', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'invalid-input',
     reason: '视频模型 seedance-2.0 暂不可用：视频生成暂不提供，请用剧变连接器' })
+  // A closed model as the gateway lists it: `status: "unavailable"` with its `reason` beside the model's other fields.
+  const price = { unit: 'second', yuan_per_unit: 0.46, basis: '按剧变价目估算：720p 每秒约 ¥0.46' }
   const listed = await fixture(() => Response.json({ image: { models: [] }, upscale: null, erase: null,
-    video: { models: [{ id: 'seedance-2.0', unavailable: { reason: '视频生成暂不提供，请用剧变连接器' } }] } }))
-  expect((await listed.client.models()).video.models[0]).toEqual({ id: 'seedance-2.0', unavailable: { reason: '视频生成暂不提供，请用剧变连接器' } })
+    video: { models: [{ id: 'seedance-2.0', price, status: 'unavailable', reason: '视频生成暂不提供，请用剧变连接器', ratios: ['9:16'],
+      durations: [4, 15], resolutions: ['720p'], audio: true }] } }))
+  expect((await listed.client.models()).video.models[0]).toEqual({ id: 'seedance-2.0', price, ratios: ['9:16'], durations: [4, 15],
+    resolutions: ['720p'], audio: true, unavailable: { reason: '视频生成暂不提供，请用剧变连接器' } })
+})
+
+it('keeps health readings, closes a model with any other status in a sentence, and reads the rest of the list', async () => {
+  const listed = await fixture(() => Response.json({ upscale: null, erase: null, video: { models: [] }, image: { models: [
+    { id: 'a', status: 'available' }, { id: 'f', status: 'failing', last_error_kind: 'timeout' }, { id: 'u', status: 'unknown' },
+    { id: 'blank', status: 'unavailable', reason: '  ' }, { id: 'paused', status: 'paused' },
+    { id: 'said', status: 'paused', reason: '供应商维护到 18 点' }, { id: 'odd', status: 'Paused <b>' },
+    { id: 'own', status: 'paused', unavailable: { reason: '网关自己写的原因' } }, { id: 'object', unavailable: { reason: '对象写法' } },
+  ] } }))
+  const unknown = '是 Muse 不认识的，先不用它；Muse 可能需要更新。'
+  expect((await listed.client.models()).image.models).toEqual([
+    { id: 'a', status: 'available' }, { id: 'f', status: 'failing', last_error_kind: 'timeout' }, { id: 'u', status: 'unknown' },
+    { id: 'blank', unavailable: { reason: '网关把这个模型标为暂不可用，没有说原因。' } },
+    { id: 'paused', unavailable: { reason: `网关给这个模型的状态「paused」${unknown}` } },
+    { id: 'said', unavailable: { reason: `网关给这个模型的状态「paused」${unknown}网关说：供应商维护到 18 点` } },
+    { id: 'odd', unavailable: { reason: `网关给这个模型的状态${unknown}` } },
+    { id: 'own', unavailable: { reason: '网关自己写的原因' } }, { id: 'object', unavailable: { reason: '对象写法' } },
+  ])
+})
+
+it('keeps a refusal\'s other models when one of them carries a status Muse does not know', async () => {
+  const refused = await fixture(() => Response.json({ code: 'upstream_unavailable', reason: 'seedance-2.0 的供应商额度不足',
+    alternatives: [{ id: 'seedance-2.5', status: 'available' }, { id: 'seedance-3', status: 'warming' }, { id: 'seedance-4' }] }, { status: 503 }))
+  await expect(refused.client.submit('video', key, { prompt: 'p', model: 'seedance-2.0' }, true)).rejects.toMatchObject({
+    code: 'upstream-unavailable', reason: 'seedance-2.0 的供应商额度不足',
+    alternatives: [{ id: 'seedance-2.5', status: 'available' }, { id: 'seedance-3', status: 'unknown' }, { id: 'seedance-4' }] })
 })
 
 it('reports a paid submission whose key conflicts or whose 2xx receipt cannot be read as possibly accepted', async () => {

@@ -10,10 +10,11 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
-import { MuseGenerationError } from '../src/generation.ts'
+import { MuseGenerationClient, MuseGenerationError } from '../src/generation.ts'
 import type { MuseGenerationSaver } from '../src/generation-tools.ts'
 import type { MuseGenerationJobId, MuseGenerationRef } from '../src/generation-types.ts'
 import { MuseVideoBatches, videoBatchId } from '../src/video-batch.ts'
+import { writeMuseSession } from '../src/session.ts'
 import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from '../src/video-tools.ts'
 import { videoGateway } from './video-gateway-fixture.ts'
 
@@ -115,6 +116,75 @@ it('refuses to save settings where no Bot speaks, and says parameters can be pas
   const plain = await fixture()
   plain.settings.set.mockRejectedValueOnce(Object.assign(new Error('not a Bot'), { code: 'bot/not-a-bot' }))
   expect(await plain.call('video_settings', { action: 'set', model: 'seedance-2.0' })).toMatchObject({ state: 'failed', code: 'not-a-bot' })
+})
+
+/**
+ * A real generation client that reads `body` as the gateway's model list.
+ * @param body - The gateway's `/api/muse/gen/models` answer.
+ * @returns The client, signed in.
+ */
+async function listedBy(body: object) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'muse-video-models-'))); roots.push(dir)
+  const baseUrl = 'https://muse.test', sessionFile = join(dir, 'session.json')
+  await writeMuseSession(sessionFile, { baseUrl, cookie: '__Host-muse=secret-session', username: 'alice' })
+  return new MuseGenerationClient({ baseUrl, sessionFile, requestTimeoutMs: 2000, uploadTimeoutMs: 2000, maxReplyBytes: 65_536,
+    maxImageBytes: 16, maxVideoBytes: 1024, fetcher: async () => Response.json(body) })
+}
+
+// The gateway's list while every video model is closed: each one carries `status: "unavailable"` and the same reason.
+const CLOSED_REASON = '视频生成暂不提供，请用剧变连接器'
+const closedVideo = (open: readonly string[] = []) => ({ image: { models: [] }, upscale: null, erase: null, video: { models: [
+  { id: 'seedance-2.0', resolutions: ['480p', '720p'], ratios: ['9:16', '16:9'], durations: [4, 15], audio: true },
+  { id: 'seedance-2.5', resolutions: ['720p'], ratios: ['9:16'], durations: [4, 15], audio: true },
+].map(entry => ({ ...entry, price: { unit: 'second', yuan_per_unit: 1, basis: '按秒' },
+  ...(open.includes(entry.id) ? { status: 'available' } : { status: 'unavailable', reason: CLOSED_REASON }) })) } })
+
+it('gives the gateway\'s reason when it runs no video model, and refuses a closed model before any estimate or charge', async () => {
+  const f = await fixture({ saved })
+  const client = await listedBy(closedVideo())
+  f.gateway.client.models.mockImplementation(async signal => await client.models(signal))
+  const read = await f.call('video_settings', { action: 'get' })
+  expect(read).toMatchObject({ state: 'ok', video_unavailable: `网关现在没有能用的视频模型：${CLOSED_REASON}。`,
+    models: [{ id: 'seedance-2.0', unavailable: { reason: CLOSED_REASON } }, { id: 'seedance-2.5', unavailable: { reason: CLOSED_REASON } }] })
+  expect(String(read.guidance)).toContain('Tell the person that reason as written')
+  const refusal = { state: 'failed', code: 'invalid-input', reason: `seedance-2.0 暂不可用：${CLOSED_REASON}。能用的：没有。` }
+  expect(await f.call('video_settings', { action: 'set', model: 'seedance-2.0' })).toMatchObject(refusal)
+  expect(await f.call('video_generate', { quote: true, episodes: [shots('1', 1, 5)] })).toMatchObject(refusal)
+  expect(await f.call('video_generate', { episodes: [shots('1', 1, 5)] })).toMatchObject(refusal)
+  const fresh = await fixture()
+  fresh.gateway.client.models.mockImplementation(async signal => await client.models(signal))
+  const asked = await fresh.call('video_generate', { episodes: [shots('1', 1, 5)] })
+  expect(asked).toMatchObject({ state: 'needs-settings', video_unavailable: `网关现在没有能用的视频模型：${CLOSED_REASON}。` })
+  expect(String(asked.guidance)).not.toContain('video_settings set,')
+  for (const each of [f, fresh]) {
+    expect(each.gateway.client.videoEstimate).not.toHaveBeenCalled()
+    expect(each.gateway.client.submit).not.toHaveBeenCalled()
+    expect(each.spend.ask).not.toHaveBeenCalled()
+  }
+  expect(f.settings.set).not.toHaveBeenCalled()
+})
+
+it('lists a closed model beside an open one without the closed notice, and names only the open one as usable', async () => {
+  const f = await fixture()
+  const client = await listedBy(closedVideo(['seedance-2.5']))
+  f.gateway.client.models.mockImplementation(async signal => await client.models(signal))
+  const read = await f.call('video_settings', { action: 'get' })
+  expect(read).toMatchObject({ state: 'ok', models: [{ id: 'seedance-2.0', unavailable: { reason: CLOSED_REASON } }, { id: 'seedance-2.5', status: 'available' }] })
+  expect(read).not.toHaveProperty('video_unavailable')
+  expect(read).not.toHaveProperty('guidance')
+  expect(await f.call('video_settings', { action: 'set', model: 'seedance-2.0' })).toMatchObject({ state: 'failed', code: 'invalid-input',
+    reason: `seedance-2.0 暂不可用：${CLOSED_REASON}。能用的：seedance-2.5。` })
+  expect(await f.call('video_settings', { action: 'set', model: 'kling-9' })).toMatchObject({ state: 'failed', code: 'invalid-input',
+    reason: '网关现在没有视频模型 kling-9。能用的：seedance-2.5。' })
+  expect(await f.call('video_settings', { action: 'set', model: 'seedance-2.5' })).toMatchObject({ state: 'saved' })
+})
+
+it('tells the agent in plain words when the gateway\'s answer cannot be read', async () => {
+  const f = await fixture()
+  f.gateway.client.models.mockRejectedValue(new MuseGenerationError('invalid-response'))
+  const read = await f.call('video_settings', { action: 'get' })
+  expect(read).toMatchObject({ state: 'failed', code: 'invalid-response' })
+  expect(String(read.guidance)).toContain('Muse may need an update')
 })
 
 it('asks once on the money card for every batch, a free one included, and never through the limit rule', async () => {

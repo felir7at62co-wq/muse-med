@@ -118,7 +118,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 <a id="video-batches"></a>
 ### 视频批次
 
-视频工具只在 `videoGeneration: true` 时注册，Muse 桌面打开它：出视频走网关，记在登录的人账上，剧变连接器（`tool-jubian`）用用户自己的剧变账号照常可用。网关的模型列表写明哪些视频模型开着；关着的模型带原因列出，扣钱之前就拒绝。不开时，`image_generate` 和 `generation_job` 的 models 说明出视频走剧变连接器，并且不列网关的视频模型。本节以下内容只在打开时适用。
+视频工具只在 `videoGeneration: true` 时注册，Muse 桌面打开它：出视频走网关，记在登录的人账上，剧变连接器（`tool-jubian`）用用户自己的剧变账号照常可用。网关的模型列表写明哪些视频模型开着：关着的模型标 `status: "unavailable"` 并带 `reason`，Muse 带着这个原因列出它，估价和扣钱之前就拒绝。列出的模型全都关着时，`video_settings` get 和不带模型的 `video_generate` 加上 `video_unavailable`，写明网关给的原因。Muse 不认识的模型状态也让那个模型关着，并用一句话说出这个状态，列表其余部分照常可读。不开时，`image_generate` 和 `generation_job` 的 models 说明出视频走剧变连接器，并且不列网关的视频模型。本节以下内容只在打开时适用。
 
 每个 Bot 的视频参数起初为空。`video_settings` 的 get 返回该 Bot 已存的设置（未设置时为 null），以及网关的视频模型和各模型的价格、状态、清晰度、画幅、时长与声音选项。set 保存一个模型（必填）以及 `resolution`、`ratio`、`seconds` 和 `audio`；`seconds` 为 `script`（每镜时长取镜头脚本，默认）或固定秒数。没给的字段保留已存值，保存前按所选模型的选项核对。设置通过 DS Bot 的 `museBotSettings` 服务存在 Bot 记录上。没有 Bot 发言的对话或没有 DS Bot 的 Host 以 `not-a-bot` 拒绝；参数仍可在每次调用时直接传入。
 
