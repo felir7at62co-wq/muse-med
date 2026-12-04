@@ -12,12 +12,14 @@
  * Run as root, it takes the owner and group of the state database before opening anything, so the database's journal files
  * and the exam file belong to the console, as when the console writes them. With `--exam-file` (the console's
  * `MUSE_CONSOLE_EXAM_FILE`) it then writes the gateway's copy, which the gateway reads within 30 seconds; without it the
- * console's next write, at most 10 minutes later, carries the change.
+ * console's next write, at most 10 minutes later, carries the change. `--exam-file` needs `--records` (the console's
+ * `MUSE_CONSOLE_EXPORT_DB`): without the spend table's other names the copy would stop holding a drama still under exam
+ * by its 上线剧名 until the console's next write.
  *
  * Output is one JSON line: per entry its id, category, what it hides, the state (`opened`, `already`, `missing`, or `listed`
  * for `--list`), when it was added and opened and by whom, and how many library scripts its family has; then whether the
- * exam file was written. It never prints names, 剧壳 ids or script text. Exit code 1 when an entry was missing, 2 on a usage
- * error.
+ * exam file was written. It never prints names, 剧壳 ids or script text. Exit code 0 when every entry is open (`opened` or
+ * `already`); 1 when an entry is not on the list or the command failed, with the reason on stderr; 2 on a usage error.
  */
 import {realpathSync,statSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
@@ -25,10 +27,11 @@ import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {examFamilies,openExamAsRoot,writeExamFile} from './exams.mjs';
 
-const USAGE='usage: node exam-open.mjs --db <state.sqlite> [--records <export.sqlite>] [--exam-file <path>] [--actor <name>] (--entry <id>... | --list)';
+const USAGE='usage: node exam-open.mjs --db <state.sqlite> [--records <export.sqlite>] [--exam-file <path>, with --records] [--actor <name>] (--entry <id>... | --list)';
 /** Who the change record names when `--actor` is not given. */
 export const ACTOR='exam-open';
-const ACTOR_ID=/^[A-Za-z0-9_-]{1,64}$/;
+// A name such as `exam-open` or `root:exam_ops`.
+const ACTOR_ID=/^[A-Za-z0-9_.:-]{1,64}$/;
 
 // Root writes as the database's owner: a journal file or exam file root created would lock the console out of it.
 function becomeOwnerOf(path){
@@ -62,7 +65,7 @@ export function openExams({db,records=null,examFile=null,actor=ACTOR,entries=nul
 /**
  * Command entry: print the result as one JSON line.
  * @param {string[]} [args] Command arguments.
- * @returns {number} Exit code: 0, or 1 when an entry asked for was missing.
+ * @returns {number} Exit code: 0, or 1 when an entry asked for was missing (named on stderr).
  * @throws {Error} The usage error.
  */
 export function main(args=process.argv.slice(2)){
@@ -70,14 +73,16 @@ export function main(args=process.argv.slice(2)){
   entry:{type:'string',multiple:true},list:{type:'boolean'}}});
  const asked=values.entry??[],actor=values.actor??ACTOR;
  if(!values.db||!ACTOR_ID.test(actor)||!values.list===!asked.length||asked.some(id=>!/^[1-9]\d{0,11}$/.test(id))
-  ||(values['exam-file']!==undefined&&!values['exam-file'].startsWith('/')))throw Object.assign(Error(USAGE),{usage:true});
+  ||(values['exam-file']!==undefined&&(!values['exam-file'].startsWith('/')||!values.records)))throw Object.assign(Error(USAGE),{usage:true});
  becomeOwnerOf(values.db);
  const db=new DatabaseSync(values.db),records=values.records?new DatabaseSync(values.records,{readOnly:true}):null;
  try{
   db.exec('PRAGMA busy_timeout=5000');
   const result=openExams({db,records,examFile:values['exam-file']??null,actor,entries:values.list?null:[...new Set(asked.map(Number))],now:Date.now()});
   process.stdout.write(JSON.stringify(result)+'\n');
-  return result.entries.some(row=>row.state==='missing')?1:0;
+  const missing=result.entries.filter(row=>row.state==='missing').map(row=>row.id);
+  if(missing.length)process.stderr.write(`exam-open: not on the list: ${missing.join(', ')}\n`);
+  return missing.length?1:0;
  }finally{db.close();records?.close();}
 }
 

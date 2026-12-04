@@ -296,6 +296,7 @@ test('root opens a 考题 once its exam is over with exam-open: it keeps when, t
   const ids=seed(state);
   const {entry:exam}=addExam(owner(state,5),entry({category:'exam',shells:'625'}));
   const {entry:learn}=addExam(owner(state,7),entry({names:'豪门爆款'}));
+  const {entry:still}=addExam(owner(state,8),entry({category:'exam',names:'闪婚总裁'}));
   assert.deepEqual(openExamAsRoot(state,{id:exam.id,actor:'exam-open',now:50}),{state:'opened'});
   assert.deepEqual(openExamAsRoot(state,{id:exam.id,actor:'exam-open',now:60}),{state:'already'});
   assert.deepEqual(openExamAsRoot(state,{id:999,actor:'exam-open',now:60}),{state:'missing'});
@@ -315,17 +316,23 @@ test('root opens a 考题 once its exam is over with exam-open: it keeps when, t
    try{return {code:0,out:execFileSync(process.execPath,[join(HERE,'exam-open.mjs'),'--db',path,...args],{encoding:'utf8',stdio:'pipe'})};}
    catch(error){return {code:error.status,out:String(error.stdout),err:String(error.stderr)};}
   };
-  const opened=run(['--entry',String(learn.id),'--entry','999','--exam-file',examFile,'--actor','exam-ops']);
-  assert.equal(opened.code,1,'a missing entry is an error');
+  // The export database's spend table knows 「闪婚总裁」 by its 上线剧名 too, so the copy keeps holding it there.
+  const records=join(dir,'export.sqlite'),copy=spendCopy();
+  copy.exec(`VACUUM INTO '${records}'`);copy.close();
+  const opened=run(['--entry',String(learn.id),'--entry','999','--exam-file',examFile,'--records',records,'--actor','root:exam_ops']);
+  assert.deepEqual([opened.code,opened.err],[1,'exam-open: not on the list: 999\n'],'a missing entry is an error, named on stderr');
   const result=JSON.parse(opened.out);
-  assert.deepEqual(result.entries.map(row=>[row.id,row.category,row.state,row.openedBy,row.scripts]),[[learn.id,'learn','opened','exam-ops',2],[999,null,'missing',null,null]]);
+  assert.deepEqual(result.entries.map(row=>[row.id,row.category,row.state,row.openedBy,row.scripts]),[[learn.id,'learn','opened','root:exam_ops',2],[999,null,'missing',null,null]]);
   assert.equal(result.wroteFile,true);
-  assert.deepEqual(JSON.parse(readFileSync(examFile,'utf8')).holds,[],'nothing is held once both are open');
-  assert.doesNotMatch(opened.out,/豪门|顾先生/,'the output names no drama');
+  assert.deepEqual(JSON.parse(readFileSync(examFile,'utf8')).holds.map(group=>[group.note,group.names]),[[examNote('exam','script'),[dramaKey('闪婚后大佬宠疯了'),dramaKey('闪婚总裁')].sort()]],
+   'only the drama still under exam is held, by both its names');
+  assert.doesNotMatch(opened.out,/豪门|顾先生|闪婚/,'the output names no drama');
   const listed=JSON.parse(run(['--list']).out);
-  assert.deepEqual(listed.entries.map(row=>[row.id,row.state,row.openedAt!==null]),[[exam.id,'listed',true],[learn.id,'listed',true]]);
+  assert.deepEqual(listed.entries.map(row=>[row.id,row.state,row.openedAt!==null]),[[exam.id,'listed',true],[learn.id,'listed',true],[still.id,'listed',false]]);
   assert.equal(listed.wroteFile,false);
-  for(const args of [[],['--list','--entry','1'],['--entry','x'],['--entry','1','--actor','有 空格'],['--entry','1','--exam-file','exams.json']]){
+  const again=run(['--entry',String(exam.id),'--actor','root:exam_ops']),answer=JSON.parse(again.out);
+  assert.deepEqual([again.code,answer.entries[0].state,answer.wroteFile],[0,'already',false],'an entry already open is a success with nothing to write');
+  for(const args of [[],['--list','--entry','1'],['--entry','x'],['--entry','1','--actor','有 空格'],['--entry','1','--exam-file','exams.json','--records',records],['--entry','1','--exam-file',examFile]]){
    const refused=run(args);
    assert.deepEqual([refused.code,/usage/.test(refused.err)],[2,true],args.join(' '));
   }
