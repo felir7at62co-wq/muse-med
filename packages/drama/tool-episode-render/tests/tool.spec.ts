@@ -151,6 +151,14 @@ it('checks an unattended render against timed source OCR without enabling OCR fo
   expect(report).toContain('19.000 秒')
   await expect(executeToolFixture(ctx, { ...runContext(), agent: owner, name: 'drama_render', arguments: args }))
     .resolves.toMatchObject({ isError: true, error: { info: { code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED' } } })
+  const draft = join(project, '02_剪映草稿', 'EP10')
+  await mkdir(draft, { recursive: true })
+  const stage = { method: 'stage_delivery', project, episode: 10, timeline: paths.timeline, subtitle_srt: paths.subtitle,
+    output: paths.output, draft }
+  await expect(tool.execute(stage, { ...runContext(), agent: manual })).rejects.toThrow('缺少完整的单集续跑来源回执')
+  const oldCandidate = await executeToolFixture(ctx, { ...runContext(), agent: owner, name: 'drama_render', arguments: stage })
+  expect(oldCandidate).toMatchObject({ isError: true, error: { info: { code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED' } } })
+  expect(JSON.stringify(oldCandidate.content)).toContain('缺少完整的单集续跑来源回执')
   expect(ocr).toHaveBeenCalledOnce()
   expect(await readFile(paths.output, 'utf8')).toBe('previous candidate')
 }, 30_000)
