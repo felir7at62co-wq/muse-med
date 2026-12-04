@@ -15,7 +15,6 @@ const reader = vi.mocked(readProjectBible)
 const character = { character_id: 'fixture_role', name: 'Fixture Role', role_class: 'support' }
 function project(characters: JsonValue | undefined = [character], status = 'ready') {
   return { status, expected_revision: 'fixture-revision', preview_fingerprint: '', proposed: {}, affected_stages: [],
-    current_settings_budget_cents: 0,
     config: { jubian_script_id: 91001, project_bible: characters === undefined ? {} : { characters } },
   } satisfies Awaited<ReturnType<typeof readProjectBible>>
 }

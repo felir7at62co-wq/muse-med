@@ -49,7 +49,8 @@ import { findMethod } from './find.ts'
 import type { FindArgs } from './find.ts'
 import { claimMethod, claimWatchArgs, claimWatchJob, resolveClaimWatchConfig } from './claim.ts'
 import type { ClaimArgs, ClaimWatchArgs, ClaimWatchConfig } from './claim.ts'
-import { seriesBudgetLimit } from './budget-settings.ts'
+import { unbudgetedProjectPolicy } from './budget-settings.ts'
+import { readAccountFunds } from './account-funds.ts'
 import { JubianImageRoutes, pinnedImageSelection } from './image.ts'
 import { resolveImageReferenceScanOptions } from './image-continuity.ts'
 import type { ImageRouteConfig } from './image.ts'
@@ -287,7 +288,7 @@ export { workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 
 /** Arguments shared by more than one tool; each tool lists only what it accepts. */
 const VIDEO_ESTIMATE_ARGS = {
-  estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。' },
+  estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写。剧变视频提交前没有报价：此估算由 Agent 按目录费率自算，可能明显低于实际扣费；实际费用在任务生成后见 jubian_video 任务行的 real_cost。' },
   estimate_basis: { type: 'string', description: '本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。' },
 } as const
 
@@ -804,7 +805,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     table.push({ kind: 'global', name: EPISODE_UI_CONFIG_GLOBAL, value: episodeUi })
   })
   const ledger = new JubianLedger({ root: config.ledgerRoot ?? join(home, 'jubian', 'ledger'),
-    defaultLimitCents: () => seriesBudgetLimit(ctx) })
+    unbudgetedProjects: () => unbudgetedProjectPolicy(ctx) })
   const qaCharacterReferenceStore = await openCharacterReferenceQaAuthorizationStore({
     ...(config.characterReferenceQaAuthorizationDataRoot === undefined
       ? {} : { dataRoot: config.characterReferenceQaAuthorizationDataRoot }),
@@ -858,13 +859,18 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       },
     })
   }
+  const storedCredential = async () => (await ctx.credentials.resolve(credentialRef(JUBIAN_TOKEN_REF)))?.value ?? ''
+  const client = configuredJubianClient(storedCredential, config, process.cwd())
   ctx.plugin(JubianBudgets, { ledger })
   ctx.effect(() => registerJubianTool(defineTool({
     name: 'jubian_budget',
-    description: '读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效；不访问提供方、不产生费用。',
+    description: 'read=读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；未保存项目预算时 source=uncapped，不设上限。'
+      + 'update=仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效。read/update 不访问提供方。'
+      + 'funds=只读当前剧变账号余额（available_cny=剩余减去运行中任务的预扣）和已登录 Muse 账号的额度，带 script_id 时同时返回该项目预算；某个账号读不到时给出原因，另一个照常返回。'
+      + '余额和额度只供 Agent 和用户参考，不拦截、不预留、不扣费。剧变视频提交前没有报价：estimated_cost_cny 是 Agent 自己按目录费率算的，可能远低于实际扣费；实际费用在任务生成后见任务行 real_cost。',
     parameters: {
-      action: { type: 'string', required: true, enum: ['read', 'update'] },
-      script_id: { type: 'integer', required: true, description: 'Exact Jubian project ID.' },
+      action: { type: 'string', required: true, enum: ['read', 'update', 'funds'] },
+      script_id: { type: 'integer', description: 'Exact Jubian project ID. Required by read and update; optional for funds, which then adds that project\'s budget.' },
       project_dir: { type: 'string', description: 'Update requires the existing absolute project directory bound to this script_id.' },
       limit_cny: { type: 'string', description: 'Update only: user-approved total budget in yuan, at most two decimal places; this is not an increment.' },
       expected_revision: { type: 'string', description: 'Update only: exact revision returned by read. Stale writes do not change the authorization.' },
@@ -872,6 +878,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute: async (args, exec) => {
+      if (args.action === 'funds') {
+        const account = ctx.get('museAccount')
+        const funds = await readAccountFunds(client, account === undefined ? undefined : () => account.credit(), exec.signal)
+        return { jubian: { ...funds.jubian }, muse: { ...funds.muse },
+          ...(args.script_id === undefined ? {} : { budget: { ...await readProjectBudget(ledger, args.script_id) } }) }
+      }
+      if (args.script_id === undefined) throw new Error(`Budget ${args.action} requires script_id.`)
       if (args.action === 'read') return { ...await readProjectBudget(ledger, args.script_id) }
       if (!exec.agent || !args.project_dir || !args.limit_cny || !args.expected_revision) {
         throw new Error('Budget update requires a live agent, project_dir, approved limit_cny and expected_revision.')
@@ -888,8 +901,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         expected_revision: args.expected_revision, authorization }) }
     },
   })))
-  const storedCredential = async () => (await ctx.credentials.resolve(credentialRef(JUBIAN_TOKEN_REF)))?.value ?? ''
-  const client = configuredJubianClient(storedCredential, config, process.cwd())
   // Muse's asset card puts the image a person chose into the drama's 剧变 asset library through this service; free, no card.
   ctx.effect(() => ctx.provide(ASSET_SYNC_SERVICE, jubianAssetSync({ client, ledger, scan: assetRegistrationScan, publish: assetPublish,
     ...(assetNameLimit === undefined ? {} : { nameLimit: assetNameLimit }) })), 'tool-jubian: asset sync for the asset card')
@@ -1361,7 +1372,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '随后第二次快照回读每个子项的 assetId/materialName/imageUrl 与顺序；'
       + '身份缺失是终态 subject_identity_lost，超时/5xx/连接中断/缺 task ID 只进入对账状态，绝不自动二次 PUT。'
       + '启用会话选择时，生成模型与分辨率以当前会话为准，不跟随 project_settings；未启用时沿用已存设置；已知型号按已记录范围校验，其他型号接受正整数秒、上限保持未知，不借用 15/30 秒上限，也不因上限未知自行停工或换模型。'
-      + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，在项目默认预算内分配，不让用户手填单次估价。'
+      + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，不让用户手填单次估价；剧变视频提交前没有报价，此估算可能明显低于实际扣费，实际费用在任务生成后读任务行 real_cost。'
+      + '项目保存了预算时须在其额度内；未保存时不设上限。'
       + 'submit_video_batch 先核查本次提交清单中的全部 preview 与总预算，任一失败则零 PUT；'
       + '全部通过后同轮有界并行提交不同分镜，按各项原 key 对账；未知结果不重投。'
       + '**禁止 direct POST /admin/aigc/video/task/create**（任务 335470 因此丢失主体身份）；'

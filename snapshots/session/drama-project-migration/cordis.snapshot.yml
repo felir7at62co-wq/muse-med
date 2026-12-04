@@ -21,8 +21,6 @@
 - insert:
     - id: drama-settings
       name: ./settings-plugin.mjs
-      config:
-        seriesBudgetCents: 0
     - id: project-migration-fixture
       name: ./migration-fixture.mjs
 - id: llm-deepseek

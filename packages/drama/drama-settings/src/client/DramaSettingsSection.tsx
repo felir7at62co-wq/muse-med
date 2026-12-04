@@ -2,16 +2,16 @@
  * The short-drama Settings page, browser half.
  *
  * One form over the `drama` settings section — the two directories, the delivery
- * spec's four numbers, the BGM library, the paid image route's catalogue row and
- * the per-drama paid-call budget —
- * plus the read-only component list that says which packages a short-drama
- * production is built from and what the plugin inventory reports about each.
+ * spec's four numbers, the BGM library and the paid image route's catalogue row —
+ * plus the per-project budget group over the Jubian ledger and the read-only
+ * component list that says which packages a short-drama production is built from
+ * and what the plugin inventory reports about each.
  *
  * The form follows the resolved section rather than its own echo: after each
  * commit it adopts the values the Host reports, and a write that did not land is
  * reported as a failure instead of being shown as saved. The component list is
  * read once per mount and never claims a package is loaded that no inventory
- * named. Paid calls within the editable budget need no per-call confirmation.
+ * named.
  */
 
 import { useEffect, useState, type ReactNode } from 'react'
@@ -237,7 +237,7 @@ export function DramaSettingsSection(props: DramaSettingsSectionProps): ReactNod
   }
 
   const intended = draftSection(draft, controls)
-  const invalidNotice = t(controls.budget && controls.image ? 'invalidNumber' : 'invalidValues')
+  const invalidNotice = t(controls.image ? 'invalidNumber' : 'invalidValues')
   const dirty = intended === undefined || !sameSettings(settings, intended, controls)
 
   /**
@@ -259,24 +259,9 @@ export function DramaSettingsSection(props: DramaSettingsSectionProps): ReactNod
 
   return (
     <div className={css.section}>
-      {controls.budget && <>
-        <section className={css.group}>
-          <h3 className={css.groupTitle}>{t('seriesBudgetTitle')}</h3>
-          <p className={css.budgetWarning}>{t('seriesBudgetDescription', { amount: draftOf(settings).seriesBudgetYuan })}</p>
-          <input
-            className={css.input}
-            type="text"
-            inputMode="decimal"
-            value={draft.seriesBudgetYuan}
-            aria-label={t('seriesBudgetTitle')}
-            onChange={(event) => { setDraft({ ...draft, seriesBudgetYuan: event.currentTarget.value }) }}
-          />
-        </section>
-
-        <ProjectBudgetGroup t={t}
-          {...(props.budgetRead ? { read: props.budgetRead } : {})}
-          {...(props.budgetUpdate ? { update: props.budgetUpdate } : {})} />
-      </>}
+      {controls.budget && <ProjectBudgetGroup t={t}
+        {...(props.budgetRead ? { read: props.budgetRead } : {})}
+        {...(props.budgetUpdate ? { update: props.budgetUpdate } : {})} />}
 
       <section className={css.group}>
         <h3 className={css.groupTitle}>{t('deliveryDirTitle')}</h3>

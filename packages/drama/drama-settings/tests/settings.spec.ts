@@ -6,10 +6,11 @@
  * is where this row can disappear: the service builds one namespace per composed
  * entry and skips an entry whose schema declares no volatile field, so a section
  * without them leaves the Settings page without a namespace, refuses every write,
- * and silently blinds the per-series ceiling and the pinned image route. The
+ * and silently blinds the Jubian budget policy and the pinned image route. The
  * defaults asserted here are the ones a client reads, and the rejections are the
  * ones a write really reports.
  */
+import { readFileSync, writeFileSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it } from 'vitest'
 import { plainConfig } from '../../../settings/settings/src/schema.ts'
@@ -70,7 +71,6 @@ it('resolves every field to its documented default while the document holds no s
     jianyingDraftDir: DEFAULT_JIANYING_DRAFT_DIR,
     deliverySpec: { width: 1440, height: 2560, fps: 60, minBitrateMbps: 4.6 },
     bgmDir: DEFAULT_BGM_DIR,
-    seriesBudgetCents: 400000,
   })
   // The volatile delivery spec is one live reference over the shared default
   // object, so reading it out must leave that object itself untouched.
@@ -89,7 +89,6 @@ it('accepts a partial section and keeps the defaults under the fields it omits',
     jianyingDraftDir: DEFAULT_JIANYING_DRAFT_DIR,
     deliverySpec: { width: 1440, height: 2560, fps: 30, minBitrateMbps: 4.6 },
     bgmDir: DEFAULT_BGM_DIR,
-    seriesBudgetCents: 400000,
   })
 })
 
@@ -104,17 +103,20 @@ it('carries the pinned image-route row, and refuses a value that is not a row id
   expect(section(ctx)).toEqual(DRAMA_SETTINGS_DEFAULTS)
 })
 
-it('accepts a zero budget and refuses unsafe, negative and fractional cents', async () => {
-  const { ctx } = await bench()
-  await ctx.settings.update(DRAMA_SETTINGS_NAMESPACE, { seriesBudgetCents: 0 })
-  expect(section(ctx)).toMatchObject({ seriesBudgetCents: 0 })
-  await ctx.settings.update(DRAMA_SETTINGS_NAMESPACE, { seriesBudgetCents: Number.MAX_SAFE_INTEGER })
-  expect(section(ctx)).toMatchObject({ seriesBudgetCents: Number.MAX_SAFE_INTEGER })
-  for (const value of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-    await expect(ctx.settings.update(DRAMA_SETTINGS_NAMESPACE, { seriesBudgetCents: value })).rejects.toThrow()
-  }
-  await ctx.settings.replace(DRAMA_SETTINGS_NAMESPACE, {})
-  expect(section(ctx)).toMatchObject({ seriesBudgetCents: 400000 })
+it('loads a saved section that still carries the retired seriesBudgetCents key and leaves that key in place on later writes', async () => {
+  const { ctx, profile, start } = await bench()
+  await ctx.fiber.dispose()
+  // The user layer a build with the per-series default budget wrote after a budget and BGM edit.
+  writeFileSync(profile.patchPath, [
+    `- id: ${DRAMA_SETTINGS_NAMESPACE}`, '  name: cordis:drama', '  config:',
+    '    seriesBudgetCents: 123', '    bgmDir: /music', '',
+  ].join('\n'))
+  const restarted = await start()
+  expect(section(restarted)).toEqual({ ...DRAMA_SETTINGS_DEFAULTS, bgmDir: '/music' })
+  await restarted.settings.update(DRAMA_SETTINGS_NAMESPACE, { deliveryDir: '/deliveries' })
+  expect(section(restarted)).toEqual({ ...DRAMA_SETTINGS_DEFAULTS, bgmDir: '/music', deliveryDir: '/deliveries' })
+  expect(readFileSync(profile.patchPath, 'utf8')).toContain('seriesBudgetCents: 123')
+  await expect(restarted.settings.update(DRAMA_SETTINGS_NAMESPACE, { seriesBudgetCents: 0 })).rejects.toThrow('not volatile')
 })
 
 it('refuses a fractional frame count and a zero bitrate floor', async () => {

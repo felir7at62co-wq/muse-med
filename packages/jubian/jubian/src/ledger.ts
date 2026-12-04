@@ -139,12 +139,24 @@ export interface JubianLedgerBeginResult {
   record: JubianLedgerRecord
 }
 
+/**
+ * How a paid call is gated for a project with no saved entry in `<ledger>/authorization.json`.
+ *
+ * `refuse` is manual authorization: the call is refused until a person saves that project's budget.
+ * `uncapped` sends the call without a ceiling; it still needs a positive CNY quote or estimate, which
+ * the ledger records. A saved project entry is enforced as that project's ceiling under either policy.
+ */
+export type UnbudgetedProjectPolicy = 'refuse' | 'uncapped'
+
 /** Where one ledger keeps its records. */
 export interface JubianLedgerOptions {
   /** Directory holding the per-day NDJSON files. */
   root: string
-  /** Per-project CNY cap from the local app's current automatic series setting; absent keeps manual authorization. */
-  defaultLimitCents?: () => number | undefined
+  /**
+   * Policy for projects without a saved budget, read at each paid claim and budget read.
+   * Absent means `refuse`.
+   */
+  unbudgetedProjects?: () => UnbudgetedProjectPolicy
 }
 
 /** One folded record and the recovery events that affect future transitions. */
@@ -267,12 +279,12 @@ function sameResumeIntent(record: JubianLedgerRecord, input: JubianLedgerBegin):
 export class JubianLedger {
   /** Directory holding this ledger's records; the budget file lives beside them. */
   readonly root: string
-  /** Read at each paid claim, so a Settings edit affects the next request. */
-  readonly defaultLimitCents: (() => number | undefined) | undefined
+  /** Policy for projects without a saved budget; read at each paid claim and budget read. */
+  readonly unbudgetedProjects: () => UnbudgetedProjectPolicy
 
   constructor(options: JubianLedgerOptions) {
     this.root = resolve(options.root)
-    this.defaultLimitCents = options.defaultLimitCents
+    this.unbudgetedProjects = options.unbudgetedProjects ?? (() => 'refuse')
   }
 
   private fileFor(now: Date): string {

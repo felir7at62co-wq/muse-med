@@ -31,8 +31,6 @@
                 defaultReasoningEffort: max
     - id: drama-settings
       name: './drama-plugin.mjs'
-      config:
-        seriesBudgetCents: 0
     - id: erase-fixture
       name: './erase-fixture.mjs'
     - id: tool-jubian

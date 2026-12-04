@@ -26,7 +26,6 @@ class FakeSettings extends Service {
     return [{
       ns: 'drama-settings',
       value: {
-        seriesBudgetCents: 400_000,
         deliverySpec: { width: 1440, height: 2560, fps: 60, minBitrateMbps: 4.6 },
       },
     }]

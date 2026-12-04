@@ -51,11 +51,13 @@ async function fixture(options: {
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'jubian-upscale-price-'))
   onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
-  const ledger = new JubianLedger({ root, defaultLimitCents: () => options.limitCents ?? 400_000 })
-  if (options.approvedEstimate !== undefined) await writeFile(join(root, 'authorization.json'), JSON.stringify({
-    version: 1, projects: { '2708': { limit: '4000', unit: 'CNY',
-      estimates: { video_upscale: options.approvedEstimate } } },
-  }))
+  const ledger = new JubianLedger({ root, unbudgetedProjects: () => 'uncapped' })
+  // A limit or approved estimate is a budget the user saved for project 2708; without either it is uncapped.
+  if (options.limitCents !== undefined || options.approvedEstimate !== undefined) {
+    await writeFile(join(root, 'authorization.json'), JSON.stringify({ version: 1, projects: { '2708': {
+      limit: options.limitCents === undefined ? '4000' : (options.limitCents / 100).toFixed(2), unit: 'CNY',
+      ...(options.approvedEstimate === undefined ? {} : { estimates: { video_upscale: options.approvedEstimate } }) } } }))
+  }
   const calls: ProviderCall[] = []
   const client = new JubianClient({ baseUrl: 'https://jubian.example.test', credential: async () => 'fixture-token',
     fetch: async (input, init) => {

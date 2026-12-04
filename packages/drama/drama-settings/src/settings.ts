@@ -8,12 +8,12 @@
  * into path operations, so the defaults declared here are also what the page
  * shows as a field's reset value.
  *
- * Paid calls are automatically allowed up to the per-drama budget without
- * per-call or first-use confirmation; zero disables them. Which catalogue row
- * the paid image route buys from is a different question — the account lists
- * `gpt-image-2` once per platform at its own price, and nothing here may pick one
- * of them on the deployment's behalf, so {@link DramaSettings.imageStandardId}
- * carries that choice and the paid call reads it.
+ * The section holds no spending ceiling: a project's budget is saved per
+ * project beside the Jubian ledger. Which catalogue row the paid image route
+ * buys from is a deployment choice — the account lists `gpt-image-2` once per
+ * platform at its own price, and nothing here may pick one of them on the
+ * deployment's behalf, so {@link DramaSettings.imageStandardId} carries that
+ * choice and the paid call reads it.
  *
  * The defaults are machine paths and a delivery spec a deployment is expected to
  * change in the settings document. They are the schema's own defaults rather
@@ -40,7 +40,7 @@ export const DELIVERY_SPEC_FIELD = 'deliverySpec'
 
 /** Every field of the section, in the order a reader meets them. */
 export const DRAMA_SETTINGS_FIELDS = [
-  'deliveryDir', 'jianyingDraftDir', DELIVERY_SPEC_FIELD, 'bgmDir', 'imageStandardId', 'seriesBudgetCents',
+  'deliveryDir', 'jianyingDraftDir', DELIVERY_SPEC_FIELD, 'bgmDir', 'imageStandardId',
 ] as const satisfies readonly (keyof DramaSettings)[]
 
 /** One durable field of the section. */
@@ -66,7 +66,7 @@ export type DramaDeliverySpec = {
 
 /**
  * The durable short-drama section as a value view: what the settings service
- * hands the Settings page, the paid-image pin and the per-series ceiling.
+ * hands the Settings page and the paid-image pin.
  *
  * A schema field marked volatile resolves to a live reference rather than this
  * value, so this interface describes the section after those references are
@@ -90,11 +90,6 @@ export interface DramaSettings {
    * candidate rather than buying from a platform nobody chose.
    */
   imageStandardId?: number
-  /**
-   * Default paid-call ceiling for drama/Jubian script_ids without an explicit
-   * project authorization, in nonnegative safe integer CNY cents; zero disables those calls.
-   */
-  seriesBudgetCents: number
 }
 
 /** No installed JianyingPro draft root can be assumed on another machine. */
@@ -123,7 +118,6 @@ export const DRAMA_SETTINGS_DEFAULTS: DramaSettings = {
   jianyingDraftDir: DEFAULT_JIANYING_DRAFT_DIR,
   deliverySpec: DEFAULT_DELIVERY_SPEC,
   bgmDir: DEFAULT_BGM_DIR,
-  seriesBudgetCents: 400000,
 }
 
 /**
@@ -137,8 +131,10 @@ export const DRAMA_SETTINGS_DEFAULTS: DramaSettings = {
  * composed row and skips a row whose schema declares none
  * (`volatileForm(schema) === undefined`), so a section without them serves no
  * namespace at all: the Settings page would report the namespace as
- * unavailable, a write would be refused, and the per-series ceiling and the
- * pinned image route would silently read nothing. A volatile field's output is
+ * unavailable, a write would be refused, and the Jubian budget policy and the
+ * pinned image route would silently read nothing. A stored key this schema no
+ * longer declares, such as a retired `seriesBudgetCents`, is ignored on load and
+ * kept untouched by later writes. A volatile field's output is
  * a live reference while its input stays the plain value, which is why this
  * schema is not annotated `z<DramaSettings>`: {@link DramaSettings} is the
  * value view, not the mounted row's own output type.
@@ -156,6 +152,4 @@ export const DramaSettingsSchema = z.object({
   }).volatile(),
   bgmDir: z.string().default(DEFAULT_BGM_DIR).volatile(),
   imageStandardId: z.number().step(1).min(1).volatile(),
-  seriesBudgetCents: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER)
-    .default(DRAMA_SETTINGS_DEFAULTS.seriesBudgetCents).volatile(),
 })

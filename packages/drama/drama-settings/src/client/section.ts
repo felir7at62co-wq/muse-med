@@ -2,8 +2,8 @@
  * The page's editable draft, the write set it compiles to, and the verdict a
  * write settles with.
  *
- * A draft holds the delivery spec and yuan budget as typed text, because a form
- * field that is briefly not a number is a normal state and typing it must not
+ * A draft holds the delivery spec as typed text, because a form field that is
+ * briefly not a number is a normal state and typing it must not
  * write anything. {@link draftSection} is the one place that decides what a
  * draft means: a blank path field means "the schema default" — the same value
  * {@link sectionOps} leaves behind by clearing the field rather than storing a
@@ -19,14 +19,15 @@ import {
 
 /** Paid controls provided by the active Jubian composition. */
 export interface JubianControls {
+  /** The project budget group, which reads and saves per-project ceilings. */
   readonly budget: boolean
+  /** The paid asset-image route select. */
   readonly image: boolean
 }
 
 const allControls: JubianControls = { budget: true, image: true }
 
 function editable(field: DramaSettingsField, controls: JubianControls): boolean {
-  if (field === 'seriesBudgetCents') return controls.budget
   if (field === 'imageStandardId') return controls.image
   return true
 }
@@ -35,7 +36,7 @@ function editable(field: DramaSettingsField, controls: JubianControls): boolean 
 export type DramaWriteOutcome =
   /** The resolved section now carries everything the draft asked for. */
   | 'saved'
-  /** A numeric field or yuan budget was invalid, so nothing was sent. */
+  /** A numeric field or image-route select was invalid, so nothing was sent. */
   | 'invalid'
   /** The host kept a different section, which is what a refusal looks like here. */
   | 'rejected'
@@ -58,8 +59,6 @@ export interface DramaSettingsDraft {
   bgmDir: string
   /** Chosen image-route row as the select holds it; blank means no row is pinned. */
   imageStandardId: string
-  /** Automatic per-drama spending ceiling in yuan as typed; blank is invalid. */
-  seriesBudgetYuan: string
 }
 
 /**
@@ -77,8 +76,6 @@ export function draftOf(settings: DramaSettings): DramaSettingsDraft {
     minBitrateMbps: String(settings.deliverySpec.minBitrateMbps),
     bgmDir: settings.bgmDir,
     imageStandardId: settings.imageStandardId === undefined ? '' : String(settings.imageStandardId),
-    seriesBudgetYuan: `${Math.trunc(settings.seriesBudgetCents / 100)}${settings.seriesBudgetCents % 100 === 0
-      ? '' : `.${String(settings.seriesBudgetCents % 100).padStart(2, '0').replace(/0$/, '')}`}`,
   }
 }
 
@@ -86,14 +83,6 @@ export function draftOf(settings: DramaSettings): DramaSettingsDraft {
 function parseNumber(text: string): number | undefined {
   const value = Number(text.trim())
   return text.trim().length > 0 && Number.isFinite(value) ? value : undefined
-}
-
-/** Convert yuan text to safe integer cents without a floating-point decimal conversion. */
-function parseBudget(text: string): number | undefined {
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(text.trim())
-  if (match === null) return undefined
-  const cents = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'))
-  return Number.isSafeInteger(cents) ? cents : undefined
 }
 
 /** One path box, or its default while the box is blank. */
@@ -106,17 +95,15 @@ function parsePath(text: string, fallback: string): string {
  * The section one draft asks for.
  * @param draft - the current form values.
  * @param controls - Paid controls shown on this page.
- * @returns the section to persist, or undefined while a spec box, image-route
- *   select or yuan budget holds an invalid value.
+ * @returns the section to persist, or undefined while a spec box or the
+ *   image-route select holds an invalid value.
  */
 export function draftSection(draft: DramaSettingsDraft, controls = allControls): DramaSettings | undefined {
   const width = parseNumber(draft.width)
   const height = parseNumber(draft.height)
   const fps = parseNumber(draft.fps)
   const minBitrateMbps = parseNumber(draft.minBitrateMbps)
-  const seriesBudgetCents = controls.budget ? parseBudget(draft.seriesBudgetYuan) : DRAMA_SETTINGS_DEFAULTS.seriesBudgetCents
-  if (width === undefined || height === undefined || fps === undefined || minBitrateMbps === undefined
-    || seriesBudgetCents === undefined) {
+  if (width === undefined || height === undefined || fps === undefined || minBitrateMbps === undefined) {
     return undefined
   }
   // An empty select means "pin no row", which is a value rather than a failure:
@@ -130,7 +117,6 @@ export function draftSection(draft: DramaSettingsDraft, controls = allControls):
     jianyingDraftDir: parsePath(draft.jianyingDraftDir, DRAMA_SETTINGS_DEFAULTS.jianyingDraftDir),
     deliverySpec: { width, height, fps, minBitrateMbps },
     bgmDir: parsePath(draft.bgmDir, DRAMA_SETTINGS_DEFAULTS.bgmDir),
-    seriesBudgetCents,
   }
   // Past the guard, an absent id can only mean the select was blank.
   return imageStandardId === undefined ? section : { ...section, imageStandardId }
@@ -154,7 +140,6 @@ export function sameSettings(current: DramaSettings, intended: DramaSettings, co
   return current.deliveryDir === intended.deliveryDir
     && current.jianyingDraftDir === intended.jianyingDraftDir
     && current.bgmDir === intended.bgmDir
-    && (!controls.budget || current.seriesBudgetCents === intended.seriesBudgetCents)
     && (!controls.image || current.imageStandardId === intended.imageStandardId)
     && sameSpec(current.deliverySpec, intended.deliverySpec)
 }
@@ -203,7 +188,6 @@ export function sectionOps(current: DramaSettings | undefined, intended: DramaSe
   scalar('jianyingDraftDir')
   scalar('bgmDir')
   scalar('imageStandardId')
-  scalar('seriesBudgetCents')
   if (!sameSpec(intended.deliverySpec, from.deliverySpec)) {
     ops.push(sameSpec(intended.deliverySpec, DRAMA_SETTINGS_DEFAULTS.deliverySpec)
       ? { op: 'unset', path: [DELIVERY_SPEC_FIELD] }

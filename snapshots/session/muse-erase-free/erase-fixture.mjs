@@ -1,10 +1,10 @@
-/** Live free-route selection, durable zero intent, duplicate replay and paid-price refusal. */
+/** Live free-route selection under a saved zero project budget, durable zero intent, duplicate replay and paid-price refusal. */
 import assert from 'node:assert/strict'
 import { access, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { importSnapshotPackage } from '../muse-fixture-import.mjs'
 
-const { JubianLedger, readProjectBudget } = await importSnapshotPackage('@deepseek-ai/dsh-jubian',
+const { JubianLedger, readProjectBudget, updateProjectBudget } = await importSnapshotPackage('@deepseek-ai/dsh-jubian',
   new URL('../../../packages/jubian/tool-jubian/package.json', import.meta.url))
 export const name = 'erase-fixture'
 export const inject = ['tools', 'llm', 'settings']
@@ -12,11 +12,11 @@ export const inject = ['tools', 'llm', 'settings']
 /** @param {import('@deepseek-ai/cordis').Context} ctx - Real Headless composition with isolated external transport. */
 export async function apply(ctx) {
   const ledgerRoot = join(process.env.DSH_HOME, 'jubian', 'ledger')
-  const ledger = new JubianLedger({ root: ledgerRoot, defaultLimitCents: () => {
-    const value = ctx.settings.describe().find(row => row.ns === 'drama-settings')?.value.seriesBudgetCents
-    assert.equal(value, 0)
-    return value
-  } })
+  const ledger = new JubianLedger({ root: ledgerRoot, unbudgetedProjects: () => 'uncapped' })
+  const unsaved = await readProjectBudget(ledger, 2708)
+  assert.equal(unsaved.source, 'uncapped')
+  await updateProjectBudget(ledger, { script_id: 2708, limit_cents: 0, expected_revision: unsaved.revision,
+    authorization: { kind: 'settings', reference: 'settings/jubian-budget', text: 'Settings: project 2708 total budget 0 CNY' } })
   const calls = [], cataloguePrices = [], modelResults = new Map()
   let price = 0, submissions = 0, zeroIntentBeforeProviderRequest = false
   let replayStart = null, replayHttpRequests = null
@@ -62,7 +62,7 @@ export async function apply(ctx) {
         assert.equal(reservation?.quoted_amount, '0.00'); assert.equal(reservation?.quote_unit, 'CNY')
         assert.equal(reservation?.quote_standard_id, 67)
         assert.equal(typeof reservation?.quote_observed_at, 'string')
-        await assert.rejects(access(join(ledgerRoot, 'authorization.json')), { code: 'ENOENT' })
+        assert.equal((await readProjectBudget(ledger, 2708)).limit_cents, 0)
         zeroIntentBeforeProviderRequest = true
         assert.equal(++submissions, 1, 'Only one synthetic free mock request is authorized')
         data = { taskId: 429001 }
@@ -116,10 +116,10 @@ export async function apply(ctx) {
     assert.equal(replayed.accepted_task_id, null)
     assert.match(refused, /Jubian spend is not covered by the authorization/)
     assert.match(refused, /授权上限 0\.00 CNY/)
-    assert.equal(budget.source, 'default'); assert.equal(budget.limit_cents, 0)
+    assert.equal(budget.source, 'project'); assert.equal(budget.limit_cents, 0)
     assert.equal(budget.settled_cents, 0); assert.equal(budget.reserved_cents, 0)
     assert.equal(budget.accounting_complete, true)
-    await assert.rejects(access(join(ledgerRoot, 'authorization.json')), { code: 'ENOENT' })
+    await access(join(ledgerRoot, 'authorization.json'))
     const records = await ledger.records()
     assert.equal(records.length, 1)
     const record = records[0]
@@ -139,7 +139,7 @@ export async function apply(ctx) {
       assert.deepEqual(modelResults.get(id), recorded.content)
     }
     const proof = { budgetSource: budget.source, budgetLimitCents: budget.limit_cents,
-      manualAuthorizationPresent: false, zeroIntentBeforeProviderRequest,
+      savedProjectBudgetPresent: true, zeroIntentBeforeProviderRequest,
       acceptedMockPosts: submissions, totalProviderRequests: calls.length, cataloguePricesObserved: cataloguePrices,
       replayHttpRequests, repricedSubmissionRequests, ledgerRecords: records.length,
       originalIdempotencyKey: record.idempotency_key, quoteAmount: record.quoted_amount,

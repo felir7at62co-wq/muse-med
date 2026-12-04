@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import type { UnbudgetedProjectPolicy } from '@deepseek-ai/dsh-jubian'
 import { buildNativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import { reconcileRecordedVideo, recoverVideoSubmission, submitVideoBatchMethod, submitVideoMethod } from '../src/native.ts'
 import { bodyHash } from '../src/write.ts'
@@ -16,8 +17,8 @@ async function fixture() {
   await mkdir(ledgerRoot)
   await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708 }))
   await writeFile(join(ledgerRoot, 'authorization.json'), '{unreadable-current-authorization')
-  const authorization = vi.fn((): number => { throw new Error('Replay must not recheck the current project budget') })
-  const ledger = new JubianLedger({ root: ledgerRoot, defaultLimitCents: authorization })
+  const authorization = vi.fn((): UnbudgetedProjectPolicy => { throw new Error('Replay must not recheck the current project budget') })
+  const ledger = new JubianLedger({ root: ledgerRoot, unbudgetedProjects: authorization })
   const requests: string[] = []
   const client = new JubianClient({ credential: async () => 'mock-token', fetch: async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString())

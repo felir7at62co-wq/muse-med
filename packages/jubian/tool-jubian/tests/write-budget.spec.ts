@@ -31,7 +31,7 @@ it.each(['already-aborted', 'aborted-during-preparation'] as const)
 ('refuses an image recovery without Host evidence when %s', async (scenario) => {
   const root = await mkdtemp(join(tmpdir(), 'jubian-recovery-race-'))
   temporary.push(root)
-  const ledger = new JubianLedger({ root, defaultLimitCents: () => 1000 })
+  const ledger = new JubianLedger({ root, unbudgetedProjects: () => 'uncapped' })
   const payload = { name: 'same' }, key = 'recovery-race'
   const abort = async () => {
     const { record } = await ledger.begin({ idempotencyKey: key, method: 'image_generate', scriptId: 2708,
@@ -96,7 +96,7 @@ it.each(['different-method', 'different-body', 'accepted-match'])
 it('verifies a body-only replay and persists complete quote metadata for a fresh paid write', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jubian-write-quote-metadata-'))
   temporary.push(root)
-  const ledger = new JubianLedger({ root, defaultLimitCents: () => 1000 })
+  const ledger = new JubianLedger({ root, unbudgetedProjects: () => 'uncapped' })
   const send = vi.fn(async () => ({ transport: { http_status: 200, application_code: 200 },
     response_sha256: 'sha256:response', data: { accepted: true } }))
   const authorizationPath = join(root, 'reviewed-authorization.json')
@@ -128,7 +128,7 @@ it('does not record or send a paid write when this user has no project grant', a
 it('keeps provider rejection response evidence while leaving its paid outcome unknown', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jubian-rejected-response-'))
   temporary.push(root)
-  const ledger = new JubianLedger({ root, defaultLimitCents: () => 1000 })
+  const ledger = new JubianLedger({ root, unbudgetedProjects: () => 'uncapped' })
   const digest = `sha256:${'a'.repeat(64)}`
   const send = vi.fn(async (): Promise<never> => {
     throw new JubianError('CONTRACT_CHANGED', 'provider rejected the request', {

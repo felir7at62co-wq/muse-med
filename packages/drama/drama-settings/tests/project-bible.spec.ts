@@ -191,7 +191,7 @@ it('migrates reviewed creative settings through the Loader while retaining the o
   expect(Object.keys(copied).sort()).toEqual(['jubian_script_id', 'project_bible'])
   expect(copied).toMatchObject({ jubian_script_id: 6750, project_bible: {
     title: 'Original project', style: 'Warm film lighting', visual_medium: 'photorealistic', aspect_ratio: '9:16',
-    revision: 1, initial_budget_cents: 400000,
+    revision: 1,
     video: { model_id: 'approved-model', platform_id: 'approved-platform', resolution: '480p' },
     delivery: { width: 1080, height: 1920, audio: { master_gain: 1.2, bgm_gain: 0.24 }, subtitle: { font_size_px: 40 } },
     episode_plan: { mode: 'fixed', episode_count: 80 },
@@ -200,6 +200,7 @@ it('migrates reviewed creative settings through the Loader while retaining the o
     voice_profile: { description: 'Calm adult voice' },
     voice_profiles: [{ voice_period_id: 'adult', label: 'Adult', description: 'Calm adult voice' }] }])
   expect(copied.project_bible.history).toHaveLength(1)
+  expect(copied.project_bible).not.toHaveProperty('initial_budget_cents')
   expect(copied.project_bible).not.toHaveProperty('package_bindings')
   expect(copied.project_bible).not.toHaveProperty('completed_tasks')
   expect(copied.project_bible.video).not.toHaveProperty('foreign_asset_id')
@@ -461,9 +462,8 @@ it('exposes project bible reads, previews and guarded updates through the real L
 it('returns Settings defaults for an unconfigured project without creating files', async () => {
   const { ctx, home } = await bench()
   const result = await readProjectBible(ctx.settings, home)
-  expect(result).toMatchObject({ status: 'unconfigured', expected_revision: 'missing', defaults: {
-    initial_budget_cents: 400000, delivery: { width: 1440, height: 2560, fps: 60, min_bitrate_mbps: 4.6 },
-  } })
+  expect(result).toMatchObject({ status: 'unconfigured', expected_revision: 'missing' })
+  expect(result.defaults).toEqual({ delivery: { width: 1440, height: 2560, fps: 60, min_bitrate_mbps: 4.6 } })
   await expect(readFile(join(home, 'project_config.json'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
@@ -559,8 +559,10 @@ it('previews and persists one authoritative bible with a readable derived docume
     episode_plan: { mode: 'flexible', outline: '重逢后解决误会', target_seconds: 90 } }
   const preview = await previewProjectBible(ctx.settings, home, changes, '创建项目')
   expect(preview).toMatchObject({ status: 'preview', expected_revision: 'missing', proposed: {
-    jubian_script_id: 2708, project_bible: { schema_version: 1, revision: 1, title: '山海', initial_budget_cents: 400000 },
+    jubian_script_id: 2708, project_bible: { schema_version: 1, revision: 1, title: '山海' },
   } })
+  expect(preview.proposed).not.toHaveProperty(['project_bible', 'initial_budget_cents'])
+  expect(preview.markdown).not.toContain('预算初始记录')
   await expect(readFile(join(home, 'project_config.json'))).rejects.toMatchObject({ code: 'ENOENT' })
   const updated = await updateProjectBible(ctx.settings, home, changes, '创建项目', 'missing', preview.preview_fingerprint)
   expect(updated.status).toBe('ready')
@@ -706,18 +708,19 @@ it('refuses a project budget override because paid calls use Settings and ledger
   await expect(readFile(join(home, 'project_config.json'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
-it('preserves the initial budget snapshot while reporting the current Settings default', async () => {
+it('loads an older bible with an initial budget record and keeps it as history, not a limit', async () => {
   const { ctx, home } = await bench()
-  const changes = { title: '山海' }
-  const first = await previewProjectBible(ctx.settings, home, changes, '创建')
-  await updateProjectBible(ctx.settings, home, changes, '创建', first.expected_revision, first.preview_fingerprint)
-  await ctx.settings.update('drama-settings', { seriesBudgetCents: 100000 })
+  await writeFile(join(home, 'project_config.json'), JSON.stringify({ project_bible: { schema_version: 1, revision: 1,
+    title: '山海', initial_budget_cents: 400000, delivery: { width: 1440, height: 2560, fps: 60, min_bitrate_mbps: 4.6 } } }))
+  const read = await readProjectBible(ctx.settings, home)
+  expect(read).toMatchObject({ status: 'ready', config: { project_bible: { initial_budget_cents: 400000 } } })
+  expect(read).not.toHaveProperty('current_settings_budget_cents')
   const edit = { style: '古装' }
   const preview = await previewProjectBible(ctx.settings, home, edit, '修改风格')
   const updated = await updateProjectBible(ctx.settings, home, edit, '修改风格', preview.expected_revision, preview.preview_fingerprint)
-  expect(updated).toMatchObject({ current_settings_budget_cents: 100000,
-    config: { project_bible: { initial_budget_cents: 400000 } } })
-  expect(await readFile(join(home, 'project-bible.md'), 'utf8')).toContain('预算初始记录：¥4000.00')
+  expect(updated).toMatchObject({ config: { project_bible: { revision: 2, style: '古装', initial_budget_cents: 400000 } } })
+  expect(await readFile(join(home, 'project-bible.md'), 'utf8'))
+    .toContain('预算初始记录：¥4000.00 CNY；初始记录不作为收费上限。\n\n当前项目总额度和已花/在途费用通过 drama_project read 或 jubian_budget read 从实际授权账本读取。')
 })
 
 it('refuses held writer locks and non-directory project paths', async () => {
@@ -1030,15 +1033,19 @@ it('retains unchanged immutable records without appending copies', async () => {
   expect(duplicate.changed_fields).toEqual([])
 })
 
-it.each([null, 50_000])('reads actual budget authorization %s without changing the project or default', async (limit_cents) => {
+it.each([
+  [null, 'unconfigured', '当前总额度：未授权'],
+  [null, 'uncapped', '当前总额度：不设上限'],
+  [50_000, 'project', '当前总额度：¥500.00 CNY'],
+] as const)('reads actual budget authorization %s from source %s without changing the project', async (limit_cents, source, line) => {
   const { ctx, home } = await bench()
-  const reader = { read: async (script_id: number) => ({ script_id, limit_cents, unit: 'CNY', source: 'project' as const,
+  const reader = { read: async (script_id: number) => ({ script_id, limit_cents, unit: 'CNY', source,
     settled_cents: 1_000, reserved_cents: 500, remaining_cents: limit_cents === null ? null : limit_cents - 1_500,
     revision: 'budget-revision', authorization_path: join(home, 'budget.json'), note: '', accounting_complete: true }) }
   const preview = await previewProjectBible(ctx.settings, home, { jubian_script_id: 2708 }, 'bind', reader)
-  expect(preview.budget).toMatchObject({ status: 'ready', limit_cents, settled_cents: 1_000, reserved_cents: 500 })
+  expect(preview.budget).toMatchObject({ status: 'ready', source, limit_cents, settled_cents: 1_000, reserved_cents: 500 })
   if (typeof preview.markdown !== 'string') throw new Error('missing project markdown')
-  expect(preview.markdown).toContain(limit_cents === null ? '未授权' : '¥500.00 CNY')
+  expect(preview.markdown).toContain(line)
   await writeFile(join(home, 'project_config.json'), '{"jubian_script_id":2708}')
   const legacy = await readProjectBible(ctx.settings, home, reader)
   expect(legacy.budget).toMatchObject({ status: 'ready', limit_cents })

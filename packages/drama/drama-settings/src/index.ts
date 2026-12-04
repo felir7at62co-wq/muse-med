@@ -36,8 +36,6 @@ export interface Config {
   readonly bgmDir: Volatile<string>
   /** Optional paid image-route row selected by the operator. */
   readonly imageStandardId: Volatile<number | undefined>
-  /** Default CNY cents for a project without its own authorization. */
-  readonly seriesBudgetCents: Volatile<number>
 }
 
 /**

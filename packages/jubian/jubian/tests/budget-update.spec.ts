@@ -11,7 +11,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 async function bench() {
   const root = await mkdtemp(join(tmpdir(), 'jubian-budget-update-'))
   roots.push(root)
-  return new JubianLedger({ root, defaultLimitCents: () => 400000 })
+  return new JubianLedger({ root, unbudgetedProjects: () => 'uncapped' })
 }
 
 it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])('refuses an unusable remote project identity %s', async (script_id) => {
@@ -28,22 +28,32 @@ it('reports an unconfigured project without treating its absent cap as zero', as
   expect(await readProjectBudget(ledger, 2708)).toMatchObject({ source: 'unconfigured', limit_cents: null, remaining_cents: null })
 })
 
+it('reports an uncapped project with no ceiling or remaining amount', async () => {
+  const ledger = await bench(), manual = new JubianLedger({ root: ledger.root })
+  expect(await readProjectBudget(ledger, 2708)).toMatchObject({ source: 'uncapped', limit_cents: null, remaining_cents: null,
+    unit: 'CNY', accounting_complete: true })
+  await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1, projects: {
+    '2709': { limit: '100.00', unit: 'CNY' } } }))
+  const uncapped = await readProjectBudget(ledger, 2708)
+  expect(uncapped).toMatchObject({ source: 'uncapped', limit_cents: null, remaining_cents: null })
+  expect((await readProjectBudget(manual, 2708)).revision).not.toBe(uncapped.revision)
+  expect(await readProjectBudget(ledger, 2709)).toMatchObject({ source: 'project', limit_cents: 10000, remaining_cents: 10000 })
+})
+
 it('refuses changing a ceiling while an attributed charge lacks its currency', async () => {
   const ledger = await bench()
   await ledger.begin({ idempotencyKey: 'no-currency', method: 'image_generate', scriptId: 2708,
     requestSha256: 'sha256:legacy-quote', quotedAmount: '1.00' })
   const before = await readProjectBudget(ledger, 2708)
   expect(before).toMatchObject({ accounting_complete: false, remaining_cents: null })
+  // An uncapped project is not compared against its ledger, so only the ceiling change waits for reconciliation.
   expect(await checkBudget({ ledger, method: 'image_generate', scriptId: 2708,
+    quote: { amount: '1.00', unit: 'CNY' } })).toMatchObject({ status: 'authorized' })
+  expect(await checkBudget({ ledger: new JubianLedger({ root: ledger.root }), method: 'image_generate', scriptId: 2708,
     quote: { amount: '1.00', unit: 'CNY' } })).toMatchObject({ status: 'refused' })
   await expect(updateProjectBudget(ledger, { script_id: 2708, limit_cents: 500000, expected_revision: before.revision,
     authorization: { kind: 'settings', reference: 'ui', text: 'Budget' } })).rejects.toThrow('currency is unresolved')
   expect(await ledger.records()).toHaveLength(1)
-})
-
-it.each([-1, 1.5, Number.POSITIVE_INFINITY])('refuses an invalid live default budget %s', async (limit) => {
-  const configured = await bench(), ledger = new JubianLedger({ root: configured.root, defaultLimitCents: () => limit })
-  await expect(readProjectBudget(ledger, 2708)).rejects.toThrow('Invalid default project budget')
 })
 
 it('propagates an unreadable authorization file instead of interpreting it as absent', async () => {
@@ -74,7 +84,7 @@ it('refuses malformed approval history without rewriting an otherwise valid auth
   expect(await readFile(path, 'utf8')).toBe(original)
 })
 
-it('updates one authorized project immediately without changing defaults, spend, reservations or estimates', async () => {
+it('updates one authorized project immediately without changing other projects, spend, reservations or estimates', async () => {
   const ledger = await bench()
   await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1, projects: {
     '2708': { limit: '4000.00', unit: 'CNY', estimates: { storyboard_native_submit: '8.00' } },
@@ -93,7 +103,7 @@ it('updates one authorized project immediately without changing defaults, spend,
   expect(updated).toMatchObject({ limit_cents: 500000, settled_cents: 10000, reserved_cents: 800 })
   expect(await readProjectBudget(ledger, 2708)).toEqual(updated)
   expect(await checkBudget({ ledger, method: 'storyboard_native_submit', scriptId: 2708 })).toMatchObject({ status: 'authorized', limitCents: 500000 })
-  expect(await readProjectBudget(ledger, 2710)).toMatchObject({ limit_cents: 400000, source: 'default' })
+  expect(await readProjectBudget(ledger, 2710)).toMatchObject({ limit_cents: null, source: 'uncapped' })
   const document: unknown = JSON.parse(await readFile(join(ledger.root, 'authorization.json'), 'utf8'))
   expect(document).toMatchObject({ projects: {
     '2708': { estimates: { storyboard_native_submit: '8.00' } },
@@ -143,7 +153,7 @@ it.each([{ version: 1, projects: [] }, { version: 1, projects: { '2708': [] } },
 })
 
 it('serializes a budget reduction behind an in-flight reservation from another instance of the same ledger', async () => {
-  const ledger = await bench(), other = new JubianLedger({ root: ledger.root, defaultLimitCents: () => 400000 })
+  const ledger = await bench(), other = new JubianLedger({ root: ledger.root, unbudgetedProjects: () => 'uncapped' })
   const before = await readProjectBudget(ledger, 2708)
   let release: () => void = () => {}, started: () => void = () => {}
   const hold = new Promise<void>((resolve) => { release = resolve })
@@ -162,7 +172,7 @@ it('serializes a budget reduction behind an in-flight reservation from another i
   expect(results[0]?.status).toBe('fulfilled')
   expect(results[1]?.status).toBe('rejected')
   if (results[1]?.status === 'rejected') expect(results[1].reason).toHaveProperty('message', 'Budget cannot be lower than settled and reserved spend')
-  expect(await readProjectBudget(ledger, 2708)).toMatchObject({ limit_cents: 400000, reserved_cents: 2000 })
+  expect(await readProjectBudget(ledger, 2708)).toMatchObject({ source: 'uncapped', limit_cents: null, reserved_cents: 2000 })
 })
 
 it('does not remove another budget writer lock or overwrite an unresolved unknown reservation', async () => {

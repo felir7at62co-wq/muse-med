@@ -21,8 +21,6 @@
 - insert:
     - id: drama-settings
       name: ./settings-plugin.mjs
-      config:
-        seriesBudgetCents: 400000
     - id: bind-only-fixture
       name: ./fixture.mjs
 - id: llm-deepseek

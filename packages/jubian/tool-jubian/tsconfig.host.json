@@ -18,6 +18,7 @@
     "src/project-share.ts",
     "src/project-inventory.ts",
     "src/project-operation.ts",
+    "src/account-funds.ts",
     "src/budget-settings.ts",
     "src/budget.ts",
     "src/claim.ts",

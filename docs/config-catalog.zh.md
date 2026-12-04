@@ -1250,8 +1250,6 @@ export interface Config {
   readonly bgmDir: Volatile<string>
   /** Optional paid image-route row selected by the operator. */
   readonly imageStandardId: Volatile<number | undefined>
-  /** Default CNY cents for a project without its own authorization. */
-  readonly seriesBudgetCents: Volatile<number>
 }
 
 /**
@@ -5773,7 +5771,7 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:112`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:113`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
