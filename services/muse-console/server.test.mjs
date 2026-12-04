@@ -84,7 +84,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const records=openRecords(path),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,scriptsDepartments,
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},scriptsDepartments,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{}),
   ...(knowledgeSources?{knowledgeSources:parseKnowledgeSources({version:1,sources:knowledgeSources(dir)})}:{})};
  const gateway={credit:ledger.credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
@@ -304,7 +304,7 @@ test('a lead sees the members of assigned departments; administrators see everyo
   const admin=await (await app.get('adm','/console/usage?range=today')).text();
   assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/>额度管理</);assert.match(admin,/服务器状态/);
   const quota=await (await app.get('own','/console/quota')).text();
-  assert.match(quota,/class="pill p-off"><i aria-hidden="true"><\/i>只记账</);assert.match(quota,/额度用完也不会拦截/);assert.doesNotMatch(quota,/本月额度|按月/);
+  assert.match(quota,/class="pill p-off"><i aria-hidden="true"><\/i>只记账</);assert.match(quota,/额度就是收到的钱，花完也不拦/);assert.doesNotMatch(quota,/本月额度|按月/);
  }finally{await app.close();}
 });
 
@@ -322,19 +322,17 @@ test('the usage answers keep the record figures installed Muse clients read, and
  }finally{await app.close();}
 });
 
-test('the six monthly quota write entries are closed; the old amounts stay readable and still reach the stop list',async()=>{
+test('the six monthly quota write entries are closed, and an old monthly amount stops nobody',async()=>{
  const app=await serve();
  try{
   for(const path of ['/quota/groups','/quota/people','/quota/person','/quota/department','/quota/members','/leads'])
    for(const who of ['own','adm','lead','c'])assert.equal((await app.post(who,'/console'+path,{})).status,410,path+' refuses '+who+"'s write");
   assert.equal(app.state.prepare('SELECT count(*) n FROM quotas').get().n,0,'nothing was written');
   setQuota(app.state,{account:'u3',fen:100,actor:'u0',now:Date.now()});
-  app.config.quotaEnforced=true;
-  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,enforced:true,now:Date.now()});
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,now:Date.now()});
   const file=JSON.parse(readFileSync(app.config.stopListFile,'utf8'));
-  assert.deepEqual(file.blocked.map(item=>item.account+':'+item.kind),['u1:unallocated','u2:unallocated','u3:used_up','u4:unallocated']);
-  assert.equal(file.blocked.find(item=>item.account==='u3').quota_fen,100);
-  assert.deepEqual(Object.keys(file.quotas??{}),['u3']);assert.equal(file.quotas.u3.quota_fen,100);
+  assert.deepEqual(file.blocked,[],'only the gateway wallet balance stops anyone (owner 12-04)');
+  assert.equal(file.quotas,undefined);
  }finally{await app.close();}
 });
 
@@ -654,34 +652,39 @@ test('gateway reader identifies viewers and refreshes the organization copy in t
  await assert.rejects(broken.viewer('__Host-muse=z'),/gateway_identity_unavailable/);
 });
 
-test('quota reminders are queued once per step per month to the person, their lead and the owner',async()=>{
+test('a used-up monthly amount queues no reminder: the gateway reminds from the wallet (owner 12-04)',async()=>{
  const app=await serve();
  try{
   setQuota(app.state,{account:'u3',fen:1000,actor:'u0',now:Date.now()});
-  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()});
-  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()});
-  const rows=app.state.prepare("SELECT step,recipients,text FROM notices WHERE kind='quota' AND state='pending'").all();
-  assert.equal(rows.length,1);assert.equal(rows[0].step,100);
-  assert.deepEqual(JSON.parse(rows[0].recipients),['u3','u2','u0']);assert.match(rows[0].text,/网关已停用/);assert.match(rows[0].text,/\/console\/quota\?who=u3/);
-  app.state.exec('DELETE FROM notices');
-  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:false,now:Date.now()});
-  const soft=app.state.prepare("SELECT text FROM notices WHERE kind='quota' AND account='u3' AND state='pending'").get();
-  assert.match(soft.text,/只提醒，不会停用/);assert.doesNotMatch(soft.text,/加额度后恢复/);
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,now:Date.now()});
+  assert.equal(app.state.prepare("SELECT count(*) n FROM notices WHERE kind='quota'").get().n,0);
  }finally{await app.close();}
 });
 
-test('the stop sentence names the direct manager first and the tick reports accounts the list leaves out',async()=>{
+test('the 人手 view prints each person\'s 额度 from the wallet: what is left, and nothing where no wallet is listed',async()=>{
  const app=await serve();
  try{
-  setQuota(app.state,{account:'u3',fen:1000,actor:'u0',now:Date.now()});
-  const blocked=()=>JSON.parse(readFileSync(app.config.stopListFile,'utf8')).blocked.find(item=>item.account==='u3');
-  assert.deepEqual(quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()}).skipped,[]);
-  assert.equal(blocked().lead_name,'组长乙');
-  app.org.update({...answer,members:[...answer.members.map(member=>member.id==='u3'?{...member,managerAccountId:'u4'}:member),{id:'bad id!',name:'坏',departmentPaths:[[{id:'d1',name:'一组'}]]}]},Date.now());
-  setDepartmentQuota(app.state,{department:'d1',fen:500,actor:'u0',now:Date.now()});
-  const tick=quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()});
-  assert.deepEqual(tick.skipped,['bad id!']);
-  assert.equal(blocked().lead_name,'丁');
+  createTask(app.state,{actor:'u2',fields:{title:'人手里的额度',group:'u2',editor:'u3',gens:['u4']},now:Date.now()});
+  const page=await (await app.get('own','/console/tasks?view=people')).text();
+  assert.match(page,/&lt;丙&gt;<\/b>[^]*?<span class="qbar" title="余额偏低">[^]*?剩 ¥100</);
+  assert.match(page,/丁<\/b>[^]*?<span class="qbar" title="充足">[^]*?剩 ¥4,988</);
+  assert.doesNotMatch(page,/已停/);
+ }finally{await app.close();}
+});
+
+test('Muse\'s quota.view answers the 额度管理 page\'s wallets in the viewer\'s scope: 额度 is the money received (owner 12-04)',async()=>{
+ const app=await serve();
+ try{
+  const read=(who,query='')=>app.get(null,'/console/api/quota'+query,{headers:{'x-muse-account-token':who}});
+  const answer=await (await read('own')).json();
+  assert.equal(answer.mode,'record');
+  const u3=answer.people.find(person=>person.account==='u3');
+  assert.deepEqual({leftFen:u3.leftFen,receivedFen:u3.receivedFen,state:u3.state,label:u3.label},{leftFen:10_000,receivedFen:150_000,state:'low',label:'余额偏低'});
+  const group=(await (await read('own','?group=u2')).json()).people.map(person=>person.account);
+  assert.ok(group.includes('u3')&&!group.includes('u4'),'the page\'s filters narrow the answer');
+  const lead=(await (await read('lead')).json()).people.map(person=>person.account);
+  assert.ok(lead.includes('u3')&&!lead.includes('u4'),'a lead sees the people the ledger lets them see');
+  assert.equal((await read('c')).status,403);
  }finally{await app.close();}
 });
 
@@ -1127,13 +1130,13 @@ test('a person who changes groups loses the share their old lead gave',async()=>
   const moved=structuredClone(app.org.current());
   moved.members.find(member=>member.id==='u3').departmentPaths=[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]];
   app.org.update({administrator:true,organization:moved.organization,members:moved.members},Date.now());
-  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,enforced:false,now:Date.now()});
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,now:Date.now()});
   assert.equal(app.state.prepare("SELECT 1 FROM quotas WHERE account='u3'").get(),undefined);
   assert.equal(app.state.prepare("SELECT coalesce(sum(monthly_fen),0) given FROM quotas WHERE group_lead='u2'").get().given,0,'the amount is back in 一组');
   // A copy without the person clears nothing.
   setQuota(app.state,{account:'u2',fen:2000,actor:'u2',now:Date.now(),group:'u2'});
   app.org.update({administrator:true,organization:moved.organization,members:[]},Date.now());
-  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,enforced:false,now:Date.now()});
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,now:Date.now()});
   assert.equal(app.state.prepare("SELECT monthly_fen FROM quotas WHERE account='u2'").get().monthly_fen,2000);
  }finally{await app.close();}
 });
@@ -1378,8 +1381,12 @@ test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上�
   assert.equal(await rows('role=lead'),1);
   assert.equal(await rows('role=member&dept=d2'),1,'filters work together');
   assert.equal(await rows('group=lead%3Au2'),2);
-  const unset=await (await app.get('own','/console/admin?state=unset')).text();
-  assert.match(unset,/没分额度/);
+  // One 额度 (owner 12-04): the wallet's money, in the same words as 额度管理.
+  const unallocated=await (await app.get('own','/console/admin?state=unallocated')).text();
+  assert.deepEqual([...unallocated.matchAll(/data-key="p:([^"]+)"/g)].map(match=>match[1]).sort(),['u0','u1'],'没收到钱: a wallet that never received money');
+  assert.match(unallocated,/没收到钱/);
+  assert.match(page,/data-key="p:u3"[^]*?余额偏低/,'¥100 left');assert.match(page,/data-key="p:u4"[^]*?充足/);
+  assert.doesNotMatch(page,/没分额度/);
  }finally{await app.close();}
 });
 
@@ -2038,7 +2045,7 @@ test('额度 searches authorized names and usernames, distinguishes same names a
   const selected=await (await app.get('own',root+'?q=c&dept=d0&group=u2')).text();
   assert.match(selected,/data-account="u3"/);assert.doesNotMatch(selected,/data-account="u4"/);
   const fresh=await (await app.get('lead',root+'?status=unallocated')).text();
-  assert.match(fresh,/data-account="new"/);assert.match(fresh,/new-account/);assert.match(fresh,/未分配/);
+  assert.match(fresh,/data-account="new"/);assert.match(fresh,/new-account/);assert.match(fresh,/没收到钱/);
   const other=await (await app.get('lead',root+'?q=d')).text();
   assert.doesNotMatch(other,/data-account="u4"/);
   const denied=await app.get('lead',root+'?who=u4');

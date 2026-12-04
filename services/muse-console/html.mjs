@@ -194,6 +194,7 @@ export const ICONS={
  computers:'<rect x="2" y="2.5" width="12" height="8.5" rx="1.3"></rect><path d="M5.5 13.5h5M8 11v2.5"></path>',
  releases:'<path d="M8 2.2 13 4.1v3.7c0 2.9-2.1 4.9-5 6-2.9-1.1-5-3.1-5-6V4.1z"></path><path d="M5.7 8.1 7.3 9.7 10.4 6.5"></path>',
  assets:'<rect x="2.5" y="3" width="11" height="10" rx="1.5"></rect><circle cx="6" cy="6.6" r="1.3"></circle><path d="M3 12l3.4-3.2 2.4 2 2-1.6 2.7 2.3"></path>',
+ exams:'<rect x="3.5" y="3" width="9" height="11" rx="1.3"></rect><path d="M6.2 2.2h3.6v2H6.2z"></path><path d="M5.9 9.1 7.4 10.6 10.2 7.7"></path>',
  menu:'<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"></path>',
  right:'<path d="M3 8h9.5M9.5 4.5 13 8l-3.5 3.5"></path>',
 };

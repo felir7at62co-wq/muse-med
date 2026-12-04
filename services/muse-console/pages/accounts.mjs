@@ -15,7 +15,8 @@
  * changes, the quota shares they cleared or gave back, and 撤回. 部门 is Feishu's and stays read-only; the gateway owns
  * shutting an account off, so this page names a disabled account but does not change it.
  */
-import {escape,number,seg} from '../html.mjs';
+import {escape,number,pill,seg} from '../html.mjs';
+import {walletWords} from '../quota-people.mjs';
 import {ROLE_LABELS,ROLE_ORDER} from '../placement.mjs';
 import {PEOPLE_FIELDS} from '../people.mjs';
 
@@ -69,16 +70,16 @@ const HEAD='<div class="row acc th"><span></span><span>人</span><span>角色</s
 const count=n=>`<span class="n">${number(n)} 人</span>`;
 const hidden=(name,value)=>`<input type="hidden" name="${name}" value="${escape(value)}">`;
 /** The quick filters: people still to place first, then the disabled. */
-const STATES=[['nogroup','未分组'],['nodept','未分部门'],['unset','没分额度'],['disabled','停用']];
+const STATES=[['nogroup','未分组'],['nodept','未分部门'],['unallocated','没收到钱'],['disabled','停用']];
 const ARROW='<i class="ar2" aria-hidden="true">→</i>';
 
 function personRow(person,picked,ledger,base){
- // 剩 and 本月已花 are the wallet figures the 额度 and 用量 pages print; an unreachable ledger shows —, never ¥0.00.
- const wallet=ledger?.people.get(person.account)??null;
+ // 剩, 本月已花 and the 额度 state are the wallet figures and words the 额度 and 用量 pages print; an unreachable ledger shows —, never ¥0.00.
+ const wallet=ledger?.people?.get(person.account)??null;
  const box=person.fixed?'<span></span>':`<input class="ck" type="checkbox" name="pick" value="${escape(person.account)}" aria-label="选 ${escape(person.name)}"${picked.has(person.account)?' checked':''}>`;
  return `<div class="row acc" data-key="p:${escape(person.account)}"${person.fixed?' data-fixed':''}>${box}<span class="who"><span class="av" style="background:hsl(${hue(person.account)} 45% 55%)">${escape(initials(person.name))}</span><span class="two" title="${escape(person.username||'')}"><a class="nl" href="${escape(base+'/quota?who='+encodeURIComponent(person.account))}"><b class="nm">${escape(person.name)}</b></a><span>${escape(person.place||'')}</span></span></span>
 <span><span class="pill ${ROLE_TONES[person.role]??''}">${ROLE_LABELS[person.role]??ROLE_LABELS.member}</span></span><span class="${person.jobTitle?'':'off'}">${escape(person.jobTitle||'—')}</span><span class="${person.manager?'':'off'}">${escape(person.manager||'—')}</span>
-<span class="num ${!wallet||wallet.left===null?'off':''}">${wallet?money(wallet.left):money(null)}</span><span class="num ${wallet?.spent?'':'off'}">${wallet?money(wallet.spent):money(null)}</span><span>${person.disabled?'<span class="sd failed"><i></i>停用</span>':person.kind==='unset'?'<span class="note">没分额度</span>':'<span class="sd ok"><i></i>正常</span>'}</span></div>`;
+<span class="num ${!wallet||wallet.left===null?'off':''}">${wallet?money(wallet.left):money(null)}</span><span class="num ${wallet?.spent?'':'off'}">${wallet?money(wallet.spent):money(null)}</span><span>${person.disabled?'<span class="sd failed"><i></i>停用</span>':person.state?pill(...walletWords(person.state,ledger?.mode)):'<span class="off">—</span>'}</span></div>`;
 }
 
 /** One change of a batch as the record shows it. */
@@ -100,7 +101,7 @@ function logEntry(entry,ctx){
 
 /**
  * The account list with its selection bar and change record.
- * @param {{base:string,csrf:string,tree:object[],departments:{id:string,name:string}[],groups:{id:string,name:string}[],q:string,dept:string,group:string,role:string,state:string,counts:object,ledger:{people:Map<string,{left:number|null,held:number,spent:number|null}>,spent:number|null,unpriced:number|null}|null,notice:string|null,picked:Set<string>,done:object|null,targets:{id:string,name:string}[],people:{id:string,name:string}[],log:object[],nameOf:(id:string)=>string}} data `tree` from `placement.tree` over the shown people (`account`, `name`, `username`, `role`, `jobTitle`, `manager`, `quotaFen`, `usedFen`, `kind`, `disabled`, `fixed` for the owner, whom nobody changes); `ledger` holds the wallet's 剩 and 本月已花 per account and the company total (null when the ledger did not answer); the departments and groups to filter by; filters and totals; the people ticked; the batch just made (`done`, from `peopleLog`); the groups people can move to, everyone who can be a 上级, and the record.
+ * @param {{base:string,csrf:string,tree:object[],departments:{id:string,name:string}[],groups:{id:string,name:string}[],q:string,dept:string,group:string,role:string,state:string,counts:object,ledger:{people:Map<string,{left:number|null,held:number,received:number,spent:number|null}>|null,mode:string|null,spent:number|null,unpriced:number|null}|null,notice:string|null,picked:Set<string>,done:object|null,targets:{id:string,name:string}[],people:{id:string,name:string}[],log:object[],nameOf:(id:string)=>string}} data `tree` from `placement.tree` over the shown people (`account`, `name`, `username`, `role`, `jobTitle`, `manager`, `state` (quota-people.mjs `walletState`, null while the ledger does not answer), `disabled`, `fixed` for the owner, whom nobody changes); `ledger` holds the wallet's 剩 and 本月已花 per account and the company total (null when the ledger did not answer); the departments and groups to filter by; filters and totals; the people ticked; the batch just made (`done`, from `peopleLog`); the groups people can move to, everyone who can be a 上级, and the record.
  * @returns {string} Page body.
  */
 export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='',role,state,counts,ledger=null,notice,picked,done,targets,people,log,nameOf}){
@@ -131,7 +132,7 @@ export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='
  const record=`<div class="card" id="log" data-live-part="log" data-live="org" data-live-every="5"><div class="lgh"><b>记录</b></div>${log.length?log.map(entry=>logEntry(entry,{base,csrf,keep,nameOf})).join(''):'<div class="lg"><span class="note">还没有改动</span></div>'}</div>`;
  return `<style>${ACCOUNTS_CSS}</style><div class="head"><h1>用户管理</h1><span class="sp"></span><span class="note" data-live-part="month" data-live="quota,generations" data-live-every="8">本月已花 ${money(ledger?.spent??null)}${ledger?.unpriced?` · ${number(ledger.unpriced)} 次未定价`:''}</span><a class="btn ghost sm" href="#log">记录</a></div>
 ${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}${doneLine}
-<div class="stats s5" data-live-part="stats" data-live="org,quota" data-live-every="5"><div class="stat"><span class="sl">账号</span><span class="sv big">${number(counts.people)}</span></div><div class="stat"><span class="sl">部门</span><span class="sv">${number(counts.departments)}</span></div><div class="stat"><span class="sl">组长</span><span class="sv">${number(counts.leads)}</span></div><div class="stat"><span class="sl">停用</span><span class="sv${counts.disabled?' bad':''}">${number(counts.disabled)}</span></div><div class="stat"><span class="sl">没分额度</span><span class="sv${counts.unset?' warn':''}">${number(counts.unset)}</span></div></div>
+<div class="stats s5" data-live-part="stats" data-live="org,quota" data-live-every="5"><div class="stat"><span class="sl">账号</span><span class="sv big">${number(counts.people)}</span></div><div class="stat"><span class="sl">部门</span><span class="sv">${number(counts.departments)}</span></div><div class="stat"><span class="sl">组长</span><span class="sv">${number(counts.leads)}</span></div><div class="stat"><span class="sl">停用</span><span class="sv${counts.disabled?' bad':''}">${number(counts.disabled)}</span></div><div class="stat"><span class="sl">没收到钱</span><span class="sv${counts.unallocated?' warn':''}">${counts.unallocated===null?'—':number(counts.unallocated)}</span></div></div>
 <div class="bar">${seg([['all','全部'],...ROLE_ORDER.map(id=>[id,ROLE_LABELS[id]])].map(([id,label])=>({label,on:role===id,href:href({role:id})})),'角色')}
 ${seg(chips,'状态')}
 ${filterHtml}</div>

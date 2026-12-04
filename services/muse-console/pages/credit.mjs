@@ -22,7 +22,7 @@ export const CREDIT_CSS=`.crow{grid-template-columns:minmax(200px,1.6fr) repeat(
 
 const fen=value=>value===null||value===undefined?'—':yuan(value/100);
 const hidden=csrf=>`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
-const MODE={record:['off','只记账'],enforce:['ok','用完就拦'],off:['off','没开启']};
+const MODE={record:['off','只记账'],enforce:['ok','花完就停'],off:['off','没开启']};
 const MODE_TEXT={record:'现在只记账：花超了也没有人被拦住。',off:'额度没有开启：不记账，也不拦人。'};
 const DONE={give:'已加额度',take:'已收回'};
 

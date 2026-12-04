@@ -8,15 +8,9 @@ import {placementOf,tree} from './placement.mjs';
 import {summary,byAccount,byModel,dailySeries,byProvider,list,choices,exportedAt} from './records.mjs';
 import {DAY,RANGES,spanOf,filtersOf} from './views.mjs';
 import {filterOf} from './filters.mjs';
-import {canSee,manages,accountFilter} from './access.mjs';
-import {monthQuotas} from './cycle.mjs';
+import {canSee,accountFilter} from './access.mjs';
 import {mediaByAccount,mediaByModel,mediaDaily,mediaByProject,generationsConnected,generationQuery,listGenerations,listJobs,jobTotals,jobChoices} from './generations.mjs';
-import {SYSTEM_ACTOR,recentNotices,groupQuotas} from './quota.mjs';
-import {groupsOf} from './taskdata.mjs';
-import {LEADLESS} from './people.mjs';
-import {changes} from './state.mjs';
 import {callQuery,listCalls,callsConnected} from './connectors.mjs';
-import {leadAssignments} from './access.mjs';
 import {dayStart} from './export.mjs';
 import {usageLedger} from './usage-data.mjs';
 
@@ -29,19 +23,6 @@ const chosen=(value,list,fallback)=>list.some(item=>item.id===value)?value:fallb
 const totalTokens=tokens=>tokens.input+tokens.output;
 const noMedia=()=>({imageFen:0,videoFen:0,images:0,videos:0,seconds:0,unpriced:0});
 
-/**
- * Where a person stands with their generation quota this month: no limit (the owner), nobody gave one, or a quota and
- * how far it is used.
- * @param {{account:string,owner:string,quotas:Map<string,object>,states:object[],spend:Map<string,object>}} input The person and this month's quota data (cycle.mjs `monthQuotas`).
- * @returns {{kind:'free'|'unset'|'ok'|'near'|'stop',quotaFen:number|null,usedFen:number,unpriced:number,step:number,source:string|null,group:string|null,setBy:string|null}} Status.
- */
-export function quotaStatus({account,owner,quotas,states,spend}){
- const used=spend.get(account)??{totalFen:0,unpriced:0},quota=quotas.get(account),state=states.find(item=>item.account===account);
- const base={usedFen:used.totalFen,unpriced:used.unpriced,source:quota?.source??null,group:quota?.group??null,setBy:quota?.setBy??null};
- if(account===owner&&!quota)return {...base,kind:'free',quotaFen:null,step:0};
- if(!quota)return {...base,kind:'unset',quotaFen:null,step:0};
- return {...base,kind:state.step===100?'stop':state.step>=80?'near':'ok',quotaFen:quota.fen,step:state.step};
-}
 function chatPeople(db,prices,range,accountIds){
  const result=new Map();
  for(const [account,item] of byAccount(db,prices,{...range,accountIds}))result.set(account,{tokens:item.tokens,calls:item.requests});
@@ -128,23 +109,16 @@ export function usageData(ctx,params,{filter=filterOf(ctx,params,{range:'month'}
  * One person's usage. Members only see themselves; leads their members; owners and administrators everyone.
  * @param {object} ctx Request context.
  * @param {URLSearchParams} params `id` (default the viewer) and `range`.
- * @returns {object} Person, totals, quota, series and models.
+ * @returns {object} Person, totals, series and models; the 额度 is the ledger's (answers.mjs adds it).
  */
 export function personData(ctx,params){
  const id=params.get('id')||ctx.me.id;
  if(!canSee(ctx.scope,id))throw fail('not_allowed',403);
  const db=ctx.records(),range=chosen(params.get('range'),USAGE_RANGES,'month'),span=spanOf(range,ctx.now),accountIds=[id];
  const chat=summary(db,ctx.prices,{...span,accountIds}),media=mediaByAccount(db,span).get(id)??noMedia();
- const {states,spend,quotas}=monthQuotas({org:ctx.org,state:ctx.state,records:db,now:ctx.now,owner:ctx.config.roles.owner});
- const own=states.find(item=>item.account===id)??null;
- const status=quotaStatus({account:id,owner:ctx.config.roles.owner,quotas,states,spend});
- // The lead to ask: the group the quota came from, else one of the leads who see this person.
- const lead=[...ctx.leads].find(([,members])=>members.has(id))?.[0]??null;
  const daily=mediaDaily(db,{...span,accountIds});
  return {person:{id,name:ctx.names.nameOf(id),department:ctx.names.departmentOf(id)},range,ranges:USAGE_RANGES,
   totals:{tokens:chat.tokens,chatCalls:chat.requests,...media},
-  quota:own?{quotaFen:own.quotaFen,usedFen:own.usedFen,step:own.step,unpriced:own.unpriced,monthSpendFen:spend.get(id)?.totalFen??0}:null,
-  status:{...status,giver:status.setBy?ctx.names.nameOf(status.setBy):null,lead:status.group?groupsOf(ctx).leadNameOf(status.group):lead?ctx.names.nameOf(lead):null},enforced:ctx.config.quotaEnforced,
   projects:mediaByProject(db,{...span,accountIds}),
   series:dailySeries(db,ctx.prices,{...span,accountIds}).map(item=>({dayStart:item.dayStart,tokens:item.tokens,image:daily.get(item.dayStart)?.image??0,video:daily.get(item.dayStart)?.video??0})),
   models:[...byModel(db,ctx.prices,{...span,accountIds}).map(item=>({kind:'language',provider:item.provider,model:item.model,tokens:totalTokens(item.tokens),count:item.requests,unit:'次'})),...mediaByModel(db,{...span,accountIds})].sort((a,b)=>(b.fen??0)-(a.fen??0)||(b.tokens??0)-(a.tokens??0)),
@@ -198,97 +172,6 @@ function liveRows(params,read){
  const named=ids.length?read({ids,limit:ids.length}):[];
  const seen=new Set(newer.map(row=>row.id));
  return [...newer,...named.filter(row=>!seen.has(row.id))];
-}
-
-/**
- * The quota page: everyone's quota and month spend, department defaults, leads, reminders and changes.
- * @param {object} ctx Request context.
- * @param {URLSearchParams} [params] The people filter `dept`, `group`, `person` (filters.mjs): the group, person and
- *  outside lists, their counts and the month total cover only the chosen people.
- * @param {{filter?:ReturnType<typeof filterOf>}} [options] The filter already read from `params`, when the caller has it.
- * @returns {object} Page data, with `filter` (the chosen values) and `choices`.
- */
-export function quotaData(ctx,params=new URLSearchParams(),{filter=filterOf(ctx,params)}={}){
- const shared={filter:filter.state,choices:filter.choices};
- // An administrator who also leads a group shares that group's amount out as its lead does (owner 11-29).
- if(manages(ctx.scope)){const data={...adminQuotaData(ctx,filter),...shared};return groupsOf(ctx).headed?{...data,ownGroup:leadQuotaData(ctx,filter)}:data;}
- if(ctx.scope.role==='lead')return {...leadQuotaData(ctx,filter),...shared};
- throw fail('administrator_required',403);
-}
-
-// This month's quota data and each person's status, shared by both views.
-function monthOf(ctx){
- const db=ctx.records(),owner=ctx.config.roles.owner,month=monthQuotas({org:ctx.org,state:ctx.state,records:db,now:ctx.now,owner});
- const statusOf=account=>quotaStatus({account,owner,...month});
- return {db,...month,statusOf};
-}
-const personRow=(ctx,account,status,spend,filter)=>{const item=spend.get(account);return {account,name:ctx.names.nameOf(account),department:ctx.names.departmentOf(account),place:filter.placeOf(account).text,...status,giver:status.setBy?ctx.names.nameOf(status.setBy):null,split:{image:item?.imageFen??0,video:item?.videoFen??0}};};
-const sumOf=(rows,key)=>rows.reduce((total,row)=>total+(row[key]??0),0);
-
-/**
- * The quota page of the owner and full administrators: each group's monthly amount, what its lead shared out and used,
- * the people outside groups with their own quotas, reminders and the change record.
- * @param {object} ctx Request context.
- * @returns {object} Page data (`view` 'admin').
- */
-function adminQuotaData(ctx,filter){
- const {db,spend,statusOf}=monthOf(ctx),place=groupsOf(ctx),pools=groupQuotas(ctx.state);
- const inGroups=new Set([...place.members.values()].flatMap(set=>[...set]));
- // A group stays when it is the chosen group, or holds chosen people; it then lists only them.
- const groups=[...place.groups].filter(([lead])=>!filter.active||filter.group==='lead:'+lead||[...place.members.get(lead)].some(filter.covers)).map(([lead,name])=>{
-  const members=[...place.members.get(lead)].filter(account=>filter.group==='lead:'+lead&&!filter.person||filter.covers(account)).map(account=>personRow(ctx,account,statusOf(account),spend,filter)).sort((a,b)=>(a.account===place.heads.get(lead))-(b.account===place.heads.get(lead))||b.usedFen-a.usedFen);
-  const pool=pools.get(lead);
-  return {lead,name,size:place.members.get(lead).size,leadName:place.leadNameOf(lead)??LEADLESS,poolFen:pool?.fen??null,givenFen:pool?.given??0,usedFen:sumOf(members,'usedFen'),unpriced:sumOf(members,'unpriced'),
-   split:members.reduce((total,row)=>({image:total.image+row.split.image,video:total.video+row.split.video}),{image:0,video:0}),
-   counts:{near:members.filter(row=>row.kind==='near').length,stop:members.filter(row=>row.kind==='stop').length,unset:members.filter(row=>row.kind==='unset').length},members};
- });
- // People outside every group: listed when they have a quota or spent this month; the rest are offered in the picker.
- const outside=ctx.names.members.filter(member=>!member.disabled&&!inGroups.has(member.id));
- const others=outside.filter(member=>filter.covers(member.id)).map(member=>personRow(ctx,member.id,statusOf(member.id),spend,filter)).filter(row=>row.quotaFen!==null||row.usedFen||row.kind==='free').sort((a,b)=>b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
- const everyone=[...groups.flatMap(group=>group.members),...others];
- const departmentName=new Map(ctx.names.departmentOptions);
- const defaults=ctx.state.prepare('SELECT department,monthly_fen fen,set_by setBy,set_at setAt FROM quota_defaults ORDER BY department').all().map(row=>({...row,fen:Number(row.fen),departmentName:departmentName.get(row.department)??row.department}));
- const assigned=leadAssignments(ctx.state);
- const leads=[...ctx.leads].map(([lead,members])=>({account:lead,name:ctx.names.nameOf(lead),members:members.size,
-  departments:[...assigned.filter(item=>item.lead===lead).map(item=>({id:item.department,name:departmentName.get(item.department)??item.department,source:'department'})),
-   ...([...members.values()].includes('manager')?[{id:'manager',name:'飞书下属',source:'manager'}]:[]),
-   ...([...members.values()].includes('console')?[{id:'console',name:'账号页分进来的人',source:'console'}]:[])]})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
- const month=[...spend].filter(([account])=>!filter.active||filter.covers(account)).map(([,item])=>item);
- const history=changes(ctx.state,{kinds:['quota','quota-group','quota-department','lead'],limit:40}).map(item=>({at:item.at,actor:item.actor===SYSTEM_ACTOR?null:item.actor,text:changeText(item,ctx.names,departmentName)}));
- return {view:'admin',month:{totalFen:month.reduce((sum,item)=>sum+item.totalFen,0),unpriced:month.reduce((sum,item)=>sum+item.unpriced,0)},
-  poolsFen:groups.reduce((sum,group)=>sum+(group.poolFen??0),0),groups,others,
-  counts:{near:everyone.filter(row=>row.kind==='near').length,stop:everyone.filter(row=>row.kind==='stop').length,unset:everyone.filter(row=>row.kind==='unset').length},
-  outside:outside.filter(member=>!others.some(row=>row.account===member.id)).map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')),
-  departments:ctx.names.departmentOptions,defaults,leads,people:ctx.names.members.filter(member=>!member.disabled).map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')),
-  notices:recentNotices(ctx.state,{limit:30}),history,enforced:ctx.config.quotaEnforced,today:{totalFen:[...mediaByAccount(db,{from:dayStart(ctx.now),to:ctx.now+1})].filter(([account])=>!filter.active||filter.covers(account)).map(([,item])=>item).reduce((sum,item)=>sum+item.imageFen+item.videoFen,0)}};
-}
-
-/**
- * The quota page of a lead: their group's monthly amount and each person's share of it, themself included.
- * @param {object} ctx Request context.
- * @returns {object} Page data (`view` 'lead').
- */
-function leadQuotaData(ctx,filter){
- // `lead` is the group the viewer leads, named by the account it started from (after a takeover, someone else's).
- const {statusOf,spend}=monthOf(ctx),place=groupsOf(ctx),lead=place.headed??ctx.me.id,me=ctx.me.id,pool=groupQuotas(ctx.state).get(lead);
- // The owner and full administrators are not a lead's to allocate, even when the organization puts them in the group.
- const mine=account=>account!==ctx.config.roles.owner&&!ctx.config.roles.admins.includes(account);
- const all=[...(place.members.get(lead)??[me])].filter(mine);
- const rows=all.filter(filter.covers).map(account=>({...personRow(ctx,account,statusOf(account),spend,filter),editable:true})).sort((a,b)=>(a.account===me)-(b.account===me)||b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
- return {view:'lead',lead,head:me,name:place.groups.get(lead)??ctx.names.nameOf(lead)+'组',poolFen:pool?.fen??null,givenFen:pool?.given??0,usedFen:sumOf(rows,'usedFen'),unpriced:sumOf(rows,'unpriced'),rows,enforced:ctx.config.quotaEnforced};
-}
-
-function changeText(item,names,departmentName){
- const amount=value=>value?.fen===undefined||value?.fen===null?'不限':'¥'+(value.fen/100).toLocaleString('en-US');
- const yuanOf=fen=>'¥'+(fen/100).toLocaleString('en-US');
- // A share given back when a group change was undone (owner 11-30), with what the group's amount could not cover.
- if(item.kind==='quota'&&item.actor===SYSTEM_ACTOR&&item.after?.restored!==undefined)return `${names.nameOf(item.subject)} 回到原组，${item.after.missing?`额度只恢复了 ${yuanOf(item.after.fen)}，差 ${yuanOf(item.after.missing)}`:`额度恢复 ${yuanOf(item.after.fen)}`}`;
- if(item.kind==='quota'&&item.actor===SYSTEM_ACTOR&&item.before?.group&&!item.after)return `${names.nameOf(item.subject)} 换了组，${names.nameOf(item.before.group)}组分的 ${amount(item.before)} 退回原组`;
- if(item.kind==='quota')return `${names.nameOf(item.subject)} 的本月生成额度：${amount(item.before)} → ${amount(item.after)}${item.after?.group?'（'+names.nameOf(item.after.group)+'组）':''}`;
- if(item.kind==='quota-group')return `${names.nameOf(item.subject)}组的本月额度：${amount(item.before)} → ${amount(item.after)}`;
- if(item.kind==='quota-department')return `部门「${departmentName.get(item.subject)??item.subject}」每人额度：${amount(item.before)} → ${amount(item.after)}`;
- if(item.kind==='lead'){const dep=item.after?.department??item.before?.department;return `${names.nameOf(item.subject)} ${item.after?'开始':'不再'}看「${departmentName.get(dep)??dep}」的人`;}
- return item.kind;
 }
 
 /**

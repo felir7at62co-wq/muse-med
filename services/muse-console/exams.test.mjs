@@ -362,7 +362,7 @@ async function serve(){
  const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,Date.now());
  const gateway={viewer:async cookie=>{const value=String(cookie??'').split('=').slice(1).join('=');const id=accounts[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
  const examFile=join(dir,'exams.json');
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,cookieName:'__Host-muse',
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},cookieName:'__Host-muse',
   stopListFile:null,viewersFile:null,examFile};
  const secret=formSecret(state);
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret}));
@@ -496,7 +496,7 @@ test('the owner and administrators keep the list on the 对照考试 page, the g
   removeExam(owner(app.state),{id:listExams(app.state).at(-1).id});
   // The library shows the owner and administrators 考试中 on the held rows and the way to the page; nobody else sees either.
   const library=(await html('tok-adm','/scripts')).text;
-  assert.match(library,/href="\/console\/exams">对照考试<\/a>/);
+  assert.match(library,/<span class="acts"><a class="btn sm outlined" href="\/console\/exams"><svg[^]*?<\/svg>对照考试<\/a>/,'apart from the sort buttons, outlined, with an icon');
   const rowOf=id=>library.slice(library.indexOf(`id="s${id}"`)).split('id="s')[1];
   for(const id of [ids.hit,ids.sibling])assert.match(rowOf(id),/考试中/);
   assert.doesNotMatch(rowOf(ids.template),/考试中/,'the given base is not held');

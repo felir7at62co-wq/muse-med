@@ -88,7 +88,7 @@ test('the body shows each row\'s money, says nobody is stopped in record mode, e
  let n=0;const newId=()=>'id'+(n++).toString().padStart(8,'0');
  const {data}=await load('own','who=u3');
  const html=creditBody({base:'/console',csrf:'tok',data,newId});
- assert.match(html,/现在只记账：花超了也没有人被拦住。/);assert.doesNotMatch(html,/用完就拦/);
+ assert.match(html,/现在只记账：花超了也没有人被拦住。/);assert.doesNotMatch(html,/花完就停/);
  assert.match(html,/&lt;丙&gt;/);assert.doesNotMatch(html,/<丙>/);
  assert.match(html,/语言模型 ¥0\.1250/);assert.match(html,/生图 ¥0\.8000/);
  for(const word of ['发出','冻结中','剩','能撑'])assert.match(html,new RegExp('>'+word+'<'));
@@ -98,7 +98,7 @@ test('the body shows each row\'s money, says nobody is stopped in record mode, e
  assert.doesNotMatch(html,/按月|本月额度/);
  assert.equal(new Set([...html.matchAll(/name="request_id" value="([^"]+)"/g)].map(match=>match[1])).size,1,'the recovery form has a request id');
  const off=creditBody({base:'/console',csrf:'t',data:{...data,mode:'enforce'},newId});
- assert.doesNotMatch(off,/没有人被拦住/);assert.match(off,/用完就拦/);
+ assert.doesNotMatch(off,/没有人被拦住/);assert.match(off,/花完就停/);
  const refused=creditBody({base:'/console',csrf:'t',data,notice:'这个池子里剩的钱不够',newId});
  assert.match(refused,/role="alert">这个池子里剩的钱不够</);
 });

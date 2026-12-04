@@ -95,9 +95,12 @@ test('group and department usage use the real gateway IDs, refund-adjusted spend
   assert.equal(data.rows.find(row=>row.account==='member').dept,'d:design');
   assert.deepEqual(services.find(row=>row.key==='asr').units,[{kind:'asr',value:120,partial:false}]);
   assert.equal(services.find(row=>row.key==='search').unpriced,true);
+  assert.deepEqual(services.map(row=>row.key),['chat','image','video','upscale','erase','asr','search'],'every service, 转高清 on its own row');
+  assert.equal(services.find(row=>row.key==='upscale').idle,true);
   const html=usageBody({base:'/console',range:'month',ranges,span,data});
   assert.match(html,/2 分钟/);
   assert.match(html,/未定价/);
+  assert.match(html,/<tr class="idle"><td><span class="leg">[^]*?转高清<\/span><\/td><td class="n">—<\/td>/);
  }
 });
 

@@ -87,7 +87,7 @@ async function serve(stub){
  const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');const id=tokens[value];
   return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},
-  quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null,
+  cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null,
   gatewayOrigin:'http://127.0.0.1:'+stub.server.address().port};
  const server=createServer(createConsole({config,prices,gateway,records:()=>{throw Error('no records');},state,org:store,
   secret:formSecret(state),sources:{museFeedback:createMuseFeedback({origin:config.gatewayOrigin,cookieName:'__Host-muse'})}}));
@@ -331,7 +331,7 @@ async function readFixture(){
   {id:'u3',name:'丙',departmentPaths:[[{id:'d1',name:'一组'}]]},{id:'u4',name:'丁',departmentPaths:[]}]},at);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:at});
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:[]},
-  quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
+  cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
  // The context the console builds for one viewer, as answerMuse hands it to an ability.
  const contextOfViewer=id=>contextOf({state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:'s1'},
   {config,prices,gateway:null,records:()=>records,state,org:store,secret:null,sources:{},now:Date.now});

@@ -30,8 +30,9 @@ import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotas
 import {taken} from './credit-data.mjs';
 import {spentByAccount,spentQuery} from './spent.mjs';
 import {migrateHolds,holdPeople} from './migrate-holds.mjs';
-import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
-import {recordsData,callsData,routeHealth,quotaStatus,ledgerUsageData,personProjects} from './pagedata.mjs';
+import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders} from './cycle.mjs';
+import {recordsData,callsData,routeHealth,ledgerUsageData,personProjects} from './pagedata.mjs';
+import {walletState} from './quota-people.mjs';
 import {usageBody,personBody,USAGE_CSS} from './pages/usage.mjs';
 import {CREDIT_CSS} from './pages/credit.mjs';
 import {QUOTA_CSS} from './pages/quota.mjs';
@@ -71,7 +72,7 @@ import {createCharacterSource,CHARACTER_PREFIXES} from './characters.mjs';
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX} from './scripts.mjs';
 import {scriptsBody,scriptBody,lineageBody,scriptRow,rowError,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages,weekName} from './tasks.mjs';
-import {projectOpener,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
+import {projectOpener,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,walletsForPeople,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
 import {tasksBody} from './pages/tasks.mjs';
 import {createDownloadSource} from './download.mjs';
 import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOPICS} from './live.mjs';
@@ -588,48 +589,51 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // 账号 (用户管理): everyone the organization copy knows, 部门 → 组 → 人 with their role, 职位, 上级, this month's quota and
  // spend, the filters, and what the selection bar picks from. The page and its form read people through this one view,
  // so a group's 全选 picks exactly the people the page showed under it.
- const ACCOUNT_STATES=['nogroup','nodept','unset','disabled'];
- function accountsView(ctx,params){
-  const owner=ctx.config.roles.owner,month=monthQuotas({org:ctx.org,state:ctx.state,records:ctx.records(),now:ctx.now,owner});
+ const ACCOUNT_STATES=['nogroup','nodept','unallocated','disabled'];
+ // `money` is `accountMoney`'s answer: 没收到钱 and each person's 额度 state come from the wallets, unknown (null) while the ledger does not answer.
+ function accountsView(ctx,params,money=null){
+  const owner=ctx.config.roles.owner,wallets=money?.people??null;
   const placement=placementOf(ctx);
   // 部门, 组 and 人 come from the console's shared filter, like every page that lists people.
   const filter=filterOf(ctx,params),q=(params.get('q')??'').trim().slice(0,60);
   const state=ACCOUNT_STATES.includes(params.get('state'))?params.get('state'):'all',role=ROLE_ORDER.includes(params.get('role'))?params.get('role'):'all';
   const people=ctx.names.members.map(member=>{
-   const status=quotaStatus({account:member.id,owner,...month}),name=member.name||member.username||member.id,at=placement.of(member.id);
+   const name=member.name||member.username||member.id,at=placement.of(member.id);
    return {account:member.id,name,username:member.username??'',role:at.role,jobTitle:at.jobTitle,manager:at.manager,department:at.department,group:at.group,
     place:[at.department?.name,at.group?.name].filter(Boolean).join(' · '),
-    quotaFen:status.quotaFen,usedFen:status.usedFen,kind:status.kind,disabled:!!member.disabled,fixed:member.id===owner};
+    state:wallets?walletState(wallets.get(member.id)??null):null,disabled:!!member.disabled,fixed:member.id===owner};
   }).sort((a,b)=>ROLE_ORDER.indexOf(a.role)-ROLE_ORDER.indexOf(b.role)||a.name.localeCompare(b.name,'zh-CN'));
   // 未分组 is anyone the page shows under 未分组: in no console group and no Feishu department below the 部门. The owner needs none.
   const loose={nogroup:person=>!person.fixed&&!person.disabled&&!person.group,nodept:person=>!person.fixed&&!person.disabled&&!person.department,
-   unset:person=>!person.disabled&&person.kind==='unset',disabled:person=>person.disabled};
+   unallocated:person=>!person.disabled&&person.state==='unallocated',disabled:person=>person.disabled};
   const counts={people:people.filter(person=>!person.disabled).length,leads:people.filter(person=>person.role==='lead').length,
    departments:new Set(people.map(person=>person.department?.id).filter(Boolean)).size,
-   ...Object.fromEntries(ACCOUNT_STATES.map(id=>[id,people.filter(loose[id]).length]))};
+   ...Object.fromEntries(ACCOUNT_STATES.map(id=>[id,id==='unallocated'&&!wallets?null:people.filter(loose[id]).length]))};
   const matches=person=>!q||[person.name,person.username,person.jobTitle??''].some(text=>text.includes(q));
   // A 停用 account is hidden from the list and from a name search until the 停用 filter asks for it; every other filter
   // already drops it (loose.*).
   const shown=people.filter(person=>matches(person)&&(role==='all'||person.role===role)
    &&filter.covers(person.account)&&(state==='disabled'?person.disabled:state==='all'?!person.disabled:loose[state](person)));
-  return {month,placement,people,shown,counts,filter,filters:{q,dept:filter.dept,group:filter.group,person:filter.person,role,state}};
+  return {placement,people,shown,counts,filter,filters:{q,dept:filter.dept,group:filter.group,person:filter.person,role,state}};
  }
  const groupKey=person=>(person.department?.id??'')+'|'+(person.group?.id??'');
- // The 账号 page prints the same wallet figures as 额度 and 用量: 剩 and 占着 from the wallet, 本月已花 from the one spent
- // query (chat included), for the month both pages default to. A gateway that does not answer leaves them unknown, never 0.
+ const walletsOf=ctx=>taken(path=>gateway.credit(ctx.viewer.session,path),'/api/muse/credit/wallets').catch(()=>null);
+ // The 账号 page prints the same wallet figures as 额度 and 用量: 剩, 占着, 收到 and the ledger mode from the wallets, 本月已花
+ // from the one spent query (chat included), for the month both pages default to. A gateway that does not answer leaves
+ // them unknown (`people` null), never 0.
  async function accountMoney(ctx){
   const read=path=>gateway.credit(ctx.viewer.session,path),span=spanOf('month',ctx.now),quiet=promise=>promise.catch(()=>null);
   const [wallets,spent,total]=await Promise.all([
-   quiet(taken(read,'/api/muse/credit/wallets')),quiet(spentByAccount(read,span)),quiet(spentQuery(read,{who:'all',...span})),
+   walletsOf(ctx),quiet(spentByAccount(read,span)),quiet(spentQuery(read,{who:'all',...span})),
   ]);
-  const people=new Map((wallets?.items??[]).filter(item=>item.id.startsWith('p:')).map(item=>{
+  const people=wallets?new Map((wallets.items??[]).filter(item=>item.id.startsWith('p:')).map(item=>{
    const money=spent?.get(item.id.slice(2));
-   return [item.id.slice(2),{left:item.left_fen??null,held:item.held_fen??0,spent:spent?money??0:null}];
-  }));
-  return {people,spent:total?.actual??null,unpriced:total?total.byKind.reduce((sum,kind)=>sum+(kind.unpriced??0),0):null};
+   return [item.id.slice(2),{left:item.left_fen??null,held:item.held_fen??0,received:item.received_fen??0,spent:spent?money??0:null}];
+  })):null;
+  return {people,mode:wallets?.mode??null,spent:total?.actual??null,unpriced:total?total.byKind.reduce((sum,kind)=>sum+(kind.unpriced??0),0):null};
  }
  function accountsBodyOf(ctx,params,{notice=null,picked=null,figures=null}={}){
-  const view=accountsView(ctx,params),{people,month}=view;
+  const view=accountsView(ctx,params,figures),{people}=view;
   const {q,role,state:shownState}=view.filters,others=Object.fromEntries(Object.entries({q,role,state:shownState}).filter(([,value])=>value&&value!=='all'));
   const filterHtml=filterBar(view.filter,{action:base+'/admin',href:changes=>base+'/admin?'+new URLSearchParams({...others,...view.filter.query(changes)}),
    keep:[['role',role==='all'?'':role],['state',shownState==='all'?'':shownState]],
@@ -661,7 +665,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    // The page says what came back, quota shares included.
    redirect(res,back({batch:undone.batch}));return;
   }
-  const view=accountsView(ctx,filters),groupsTicked=new Set(form.getAll('all')),departmentsTicked=new Set(form.getAll('alld'));
+  const view=accountsView(ctx,filters,filters.get('state')==='unallocated'?await accountMoney(ctx):null),groupsTicked=new Set(form.getAll('all')),departmentsTicked=new Set(form.getAll('alld'));
   for(const person of view.shown)if(!person.fixed&&(groupsTicked.has(groupKey(person))||departmentsTicked.has(person.department?.id??'')))picks.add(person.account);
   const op=form.get('op'),to=form.get('to'),manager=form.get('manager');
   const input=op==='group'?{field:'group',value:to==='none'?'':to??null}:op==='lead_on'||op==='lead_off'?{field:'lead',value:op==='lead_on'}
@@ -890,7 +894,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    .finally(()=>{candidateBuild=null;});
   return candidateBuild;
  }
- function tasksPage(res,ctx,params,{form=null,notice=null,code=200}={}){
+ async function tasksPage(res,ctx,params,{form=null,notice=null,code=200}={}){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(state);
   const st=taskState(ctx,params,{tags});
   if(form?.id&&form.id!=='new')st.open=form.id;
@@ -904,7 +908,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(st.rail==='tags'&&!rights.tags)st.rail='log';
   const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,today:todayOf(ctx.now),
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
-   quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined}):null,
+   quota:st.view==='people'?walletsForPeople(ctx,await walletsOf(ctx)):null,candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined}):null,
    mayBuild:manages(ctx.scope),building:candidateBuild!==null,segments,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,...st.view==='timeline'?{script:timelineScript}:{}}));
  }
@@ -931,7 +935,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/tasks/new'){
    const fields=Object.fromEntries(['title','group','script','episodes','style','sheet'].filter(key=>form.has(key)).map(key=>[key,form.get(key)]));
    try{const made=createTaskRow(ctx,{fields});redirect(res,base+'/tasks?'+new URLSearchParams([...backParams(back)].filter(([key])=>key!=='new'))+'#t'+made.id);}
-   catch(error){if(error?.status!==400)throw error;tasksPage(res,ctx,backParams(back),{form:{id:'new',values:fields},notice:'剧名要写，其余的照选项选。',code:400});}
+   catch(error){if(error?.status!==400)throw error;await tasksPage(res,ctx,backParams(back),{form:{id:'new',values:fields},notice:'剧名要写，其余的照选项选。',code:400});}
    return;
   }
   // 候选: a candidate becomes a task row (title, and the library base for a C-line one) and is marked started.
@@ -945,7 +949,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     redirect(res,base+'/tasks#t'+made.id);
    }catch(error){
     if(error?.message!=='taken')throw error;
-    tasksPage(res,ctx,new URLSearchParams({view:'candidates',day}),{notice:`《${found.title}》已经有人开工了。`,code:409});
+    await tasksPage(res,ctx,new URLSearchParams({view:'candidates',day}),{notice:`《${found.title}》已经有人开工了。`,code:409});
    }
    return;
   }
@@ -964,7 +968,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const tag=/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/.exec(path);
   if(tag){
    try{changeTag(ctx,{action:tag[1]?'new':tag[3],id:tag[2]?Number(tag[2]):undefined,set:form.get('set'),name:form.get('name'),color:form.get('color'),to:form.get('to')});}
-   catch(error){if(![400,409].includes(error?.status))throw error;tasksPage(res,ctx,backParams(back),{notice:error.message==='tag_exists'?'这一套里已经有同名的标签了。':'标签名 1–20 个字，颜色从八种里选。',code:error.status});return;}
+   catch(error){if(![400,409].includes(error?.status))throw error;await tasksPage(res,ctx,backParams(back),{notice:error.message==='tag_exists'?'这一套里已经有同名的标签了。':'标签名 1–20 个字，颜色从八种里选。',code:error.status});return;}
    done();return;
   }
   const row=/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/.exec(path);
@@ -978,9 +982,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(rejectDisabled(error))return;
    if(error?.status===409&&error.message==='version_changed'){
     const last=state.prepare('SELECT actor FROM task_log WHERE task_id=? AND actor IS NOT NULL ORDER BY seq DESC LIMIT 1').get(id)?.actor;
-    tasksPage(res,ctx,backParams(back),{form:{id,values:getTask(state,id)},notice:`刚被${last?ctx.names.nameOf(last):'别人'}改过，下面是现在的样子，你这次改的没有存，请再改一次。`,code:409});return;
+    await tasksPage(res,ctx,backParams(back),{form:{id,values:getTask(state,id)},notice:`刚被${last?ctx.names.nameOf(last):'别人'}改过，下面是现在的样子，你这次改的没有存，请再改一次。`,code:409});return;
    }
-   if([400,409].includes(error?.status)){tasksPage(res,ctx,backParams(back),{form:{id,values:{...getTask(state,id),...formValues(fields)}},notice:error.message==='tag_exists'?'新标签跟已有的重名了。':'有一项填得不对：交付日不能早于开工，集数 0–10000，名字最多 200 字。',code:error.status});return;}
+   if([400,409].includes(error?.status)){await tasksPage(res,ctx,backParams(back),{form:{id,values:{...getTask(state,id),...formValues(fields)}},notice:error.message==='tag_exists'?'新标签跟已有的重名了。':'有一项填得不对：交付日不能早于开工，集数 0–10000，名字最多 200 字。',code:error.status});return;}
    throw error;
   }
  }
@@ -1375,7 +1379,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');
     page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),focus,error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
    }
-   if(path==='/tasks'){tasksPage(res,ctx,params);return;}
+   if(path==='/tasks'){await tasksPage(res,ctx,params);return;}
    // 放行记录: read-only; managers see every account's rows, everyone else their own (pages/releases.mjs).
    if(path==='/releases'){
     if(params.has('part')){answerParts(res,ctx,url,()=>releasesBody(ctx,params));return;}
@@ -1611,12 +1615,8 @@ async function main(){
  const server=createServer(app);
  // 选题数据包 at 08:30 Beijing, checked every 10 minutes; a failed build is tried again at the next check.
  const candidates=()=>{if(!candidatesDue(state,Date.now()))return;app.buildCandidates().catch(error=>console.error(JSON.stringify({level:'error',code:'candidates_failed',reason:String(error?.message??'').slice(0,60)})));};
- let skippedLogged='';
  const tick=()=>{try{
-  const {skipped}=quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:Date.now()});
-  // Say which accounts the stop list leaves out when that set changes, not every minute.
-  const key=skipped.join('\n');
-  if(key!==skippedLogged){skippedLogged=key;if(skipped.length)console.warn(JSON.stringify({level:'warn',code:'quota_accounts_skipped',count:skipped.length,accounts:skipped.slice(0,5).map(account=>String(account).slice(0,64))}));}
+  quotaTick({config,org,state,records:records(),now:Date.now()});
  }catch(error){console.error(JSON.stringify({level:'error',code:'quota_tick_failed',reason:String(error?.message??'').slice(0,60)}));}};
  const sync=()=>{
   for(const [lib,shell] of [[library,false],[shellLibrary,true]]){

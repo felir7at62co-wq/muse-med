@@ -1,7 +1,7 @@
 /** People, balances and the personal grant confirmation in the console's shared layout. */
 import {escape,initial,number,pill,seg,tint,yuan} from '../html.mjs';
 import {creditPanel} from './credit.mjs';
-import {filterQuotaPeople} from '../quota-people.mjs';
+import {WALLET_STATES,filterQuotaPeople,walletWords} from '../quota-people.mjs';
 import {SPEND_RANGES} from '../views.mjs';
 
 /** Layout rules for the personnel table and its dialogs. */
@@ -51,8 +51,8 @@ export const QUOTA_CSS=`
 @media(pointer:coarse){.quota-fields input,.quota-filters input[type=search]{font-size:16px}.quota-filters :is(input,select,.btn),.quota-row-actions .btn,.quota-dialog-actions .btn{min-height:40px}}
 `;
 
-const STATUS={overdrawn:['bad','已透支'],unallocated:['off','未分配'],empty:['bad','已用尽'],low:['warn','余额偏低'],ok:['ok','充足']};
-const MODE={record:['off','只记账','额度用完也不会拦截'],enforce:['ok','用完就拦',''],off:['off','没开启','当前不记账，也不拦截']};
+// 额度 is the money a person received (owner 12-04); the ledger's mode says whether spending it all stops them.
+const MODE={record:['off','只记账','额度就是收到的钱，花完也不拦'],enforce:['ok','花完就停','额度就是收到的钱'],off:['off','没开启','当前不记账，也不拦截']};
 const money=fen=>fen===null||fen===undefined?'—':yuan(fen/100);
 const field=(name,value)=>`<input type="hidden" name="${name}" value="${escape(value??'')}">`;
 const account=row=>`<span class="who"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.label))}</span><span class="two"><b>${escape(row.label)}</b>${row.disabled?' <span class="tag">已停用</span>':''}<span>${escape(row.username)}</span></span></span>`;
@@ -114,12 +114,12 @@ export function quotaBody({base,csrf,data,query,range,notice,done,detail,grant,n
  const rows=overview.rows.map(row=>`<tr role="row" id="${escape(rowAnchor(row.account))}" data-account="${escape(row.account)}"><td role="cell" class="person-cell">${account(row)}</td>
 <td role="cell" class="place-cell"><span class="two"><span class="quota-org">${escape(row.department)}</span><span>${escape(row.team)}</span></span></td>
 ${amount('可用余额',row.wallet?.left,row.state==='low'?'warn':['overdrawn','empty'].includes(row.state)?'bad':'')}${amount('已花',spent(row.account))}${amount('冻结中',row.wallet?.held)}
-<td role="cell" class="status-cell">${row.reclaimOnly?pill('off','仅可收回'):pill(...STATUS[row.state])}</td><td role="cell" class="action-cell"><div class="quota-row-actions">${link(href({who:row.account}),row.reclaimOnly?'收回':'详情','ghost sm')}${row.source?link(href({grant:row.account}),'加额度','sm'):''}</div></td></tr>`).join('');
+<td role="cell" class="status-cell">${row.reclaimOnly?pill('off','仅可收回'):pill(...walletWords(row.state,data.mode))}</td><td role="cell" class="action-cell"><div class="quota-row-actions">${link(href({who:row.account}),row.reclaimOnly?'收回':'详情','ghost sm')}${row.source?link(href({grant:row.account}),'加额度','sm'):''}</div></td></tr>`).join('');
  const pools=data.pools??[];
  const scope=data.all?'全公司':pools.some(pool=>pool.id.startsWith('d:'))?'授权部门和本组':'本组';
  const poolNote=data.all?'有归属部门时经该部门入账':pools.length===1&&pools[0].left!==null?'可用 '+money(pools[0].left):'';
  const list=`<p class="quota-scope note">管理范围 · ${scope}</p><section class="stats quota-stats" aria-label="管理范围概览">
-${metric('','在管人员',overview.total)}${metric('attention','需处理',overview.attention,'偏低、用尽、透支或未分配')}${metric('unallocated','未分配',overview.unallocated)}
+${metric('','在管人员',overview.total)}${metric('attention','需处理',overview.attention,'偏低、用尽、透支或没收到钱')}${metric('unallocated','没收到钱',overview.unallocated)}
 <div class="stat"><span class="sl">发放来源</span><span class="sv pool-name">${escape(pools.map(pool=>pool.label).join(' · ')||'—')}</span>${poolNote?`<span class="sl">${escape(poolNote)}</span>`:''}</div></section>
 ${data.catalog?'':note('额度服务尚未提供完整的人员名单，当前显示已建立的钱包。')}
 <form class="bar fl quota-filters" method="get" action="${escape(base+'/quota')}">
@@ -127,13 +127,13 @@ ${field('view','people')}${field('range',range)}${query.get('state')==='disabled
 <label><span class="quota-sr">姓名或账号</span><input type="search" name="q" placeholder="搜索姓名或账号" value="${escape(query.get('q')??'')}" maxlength="100" autocomplete="off"></label>
 ${select('dept','部门',[['','全部部门'],...overview.departments],query.get('dept')??'')}
 ${select('group','组',[['','全部组'],...overview.groups],query.get('group')??'')}
-${select('status','额度状态',[['','全部状态'],['attention','需处理'],...Object.entries(STATUS).map(([id,[,label]])=>[id,label])],status)}
+${select('status','额度状态',[['','全部状态'],['attention','需处理'],...WALLET_STATES.map(id=>[id,walletWords(id)[1]])],status)}
 ${select('sort','排序',[['attention','需处理优先'],['balance','余额从低到高'],['name','按姓名排序']],query.get('sort')??'attention')}
 <div class="quota-filter-actions"><button class="btn" type="submit">筛选</button>${reset?link(reset,'重置','ghost sm'):''}</div></form>
 <section class="card quota-card"><header class="bh"><h2>人员额度</h2><span class="note">${number(overview.rows.length)} 人</span></header>
 <table class="quota-table" role="table" aria-label="人员额度"><thead role="rowgroup"><tr role="row">${['人员 / 账号','部门 / 组','可用余额','已花','冻结中','状态','操作'].map((label,index)=>`<th scope="col" role="columnheader"${index>=2&&index<=4?' class="num"':''}>${label}</th>`).join('')}</tr></thead><tbody role="rowgroup">${rows}</tbody></table>
 ${rows?'':`<div class="quota-empty"><p>没有符合条件的人员</p>${reset?link(reset,'清除筛选'):''}</div>`}
-<footer class="quota-footer note"><details><summary>查看金额口径</summary><p>已花为所选期间的已结算金额。可用余额和冻结中为当前钱包金额。余额偏低为大于 ¥0 且不超过 ¥100。</p></details></footer></section>`;
+<footer class="quota-footer note"><details><summary>查看金额口径</summary><p>额度就是收到的钱。已花为所选期间的已结算金额。可用余额和冻结中为当前钱包金额。余额偏低为大于 ¥0 且不超过 ¥100。</p></details></footer></section>`;
  const details=detail?dialog('人员详情',`<div class="quota-dialog-content"><div class="quota-inset">${account(detail.row)}<p class="note">${escape(place(detail.row))}</p></div>
 <dl class="quota-kv quota-inset">${kv('可用余额',money(detail.row.wallet?.left))}${kv('已花',money(spent(detail.row.account)))}${kv('冻结中',money(detail.row.wallet?.held))}${kv('收到',money(detail.row.wallet?.received))}${kv('发出',money(detail.row.wallet?.given))}${kv('近 7 天已花',money(detail.weekFen))}</dl>
 ${detail.row.source?`<div>${link(href({grant:detail.row.account}),'加额度','dark sm')}</div>`:''}

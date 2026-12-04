@@ -51,7 +51,7 @@ async function serve(){
  createTask(state,{actor:'u0',fields:{title:'甲组的剧',group:'uA',editor:'uB'},now});
  createTask(state,{actor:'u0',fields:{title:'丙组的剧',group:'uC',editor:'uD'},now});
  createTask(state,{actor:'u0',fields:{title:'没分组的剧',asset:'uE'},now});
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:['u1']},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:['u1']},cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
  const known=new Set(answer.members.map(member=>member.id));
  const gateway={credit:createFakeLedger().credit,viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');return known.has(value)?{state:'signed-in',account:{id:value,name:value},gatewayAdmin:value==='u0',session:value}:{state:'anonymous'};}};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret:formSecret(state)}));
@@ -136,15 +136,6 @@ test('the usage answer narrows its record figures to the chosen people',async()=
   assert.equal(json.scope.everyone,false,'filtered figures are not everyone\'s');
   for(const key of ['totals','series','people','models','mediaConnected','exportedAt','range'])assert.ok(key in json,key);
   assert.equal(json.totals.imageFen,300+400,'the totals are the chosen people\'s');
- }finally{await app.close();}
-});
-
-test('the 额度 interface answer narrows to the chosen groups and people',async()=>{
- const app=await serve();
- try{
-  const json=await app.api('u0','quota?dept=p2');
-  assert.deepEqual(json.groups.map(group=>group.name),['丙组']);assert.deepEqual(json.others.map(row=>row.account),['uE']);
-  assert.deepEqual(json.filter,{range:null,dept:'p2',group:'',person:''});
  }finally{await app.close();}
 });
 

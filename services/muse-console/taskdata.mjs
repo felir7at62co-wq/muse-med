@@ -10,6 +10,7 @@
  *   entry, a lead the entries of their group's rows and of tags; members only read.
  */
 import {manages,canSee,sharesDepartment} from './access.mjs';
+import {walletState} from './quota-people.mjs';
 import {LEADLESS} from './people.mjs';
 import {listProjects} from './projects.mjs';
 import {stateOf,claimKeyOf,claimKeyReader,OFFICIAL_KINDS} from './scripts.mjs';
@@ -263,17 +264,22 @@ export function visibleLog(ctx,{rights,rf,peek}){
  return {entries,tasksById};
 }
 
-/**
- * Each person's generation quota this month as the people view shows it, for the people the viewer may see.
+/** * Each person's 额度 for the 人手 view, for the people the viewer may see. A person the wallets do not list is left out:
+ * the page then claims nothing about them.
  * @param {object} ctx Request context.
- * @param {(input:object)=>{states:object[],spend:Map<string,{totalFen:number}>}} monthQuotas The quota reader (cycle.mjs).
- * @returns {Map<string,{quotaFen:number|null,usedFen:number,step:number}>} Quota by person.
+ * @param {{mode?:string,items?:object[]}|null} wallets The gateway's `/api/muse/credit/wallets` answer, or null when it did not answer.
+ * @returns {{mode:string|null,people:Map<string,{left:number,received:number,state:string}>}|null} Wallets by person, or null when unknown.
  */
-export function quotasForPeople(ctx,monthQuotas){
- const {states,spend}=monthQuotas({org:ctx.org,state:ctx.state,records:ctx.records(),now:ctx.now});
- const result=new Map();
- for(const item of states)if(canSee(ctx.scope,item.account))result.set(item.account,{quotaFen:item.quotaFen,usedFen:spend.get(item.account)?.totalFen??0,step:item.step});
- return result;
+export function walletsForPeople(ctx,wallets){
+ if(!wallets)return null;
+ const people=new Map();
+ for(const item of wallets.items??[]){
+  const account=item.id.slice(2);
+  if(!item.id.startsWith('p:')||!canSee(ctx.scope,account))continue;
+  const wallet={left:item.left_fen??0,received:item.received_fen??0};
+  people.set(account,{...wallet,state:walletState(wallet)});
+ }
+ return {mode:wallets.mode??null,people};
 }
 
 export {tagsOf};

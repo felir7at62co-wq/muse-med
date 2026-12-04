@@ -19,7 +19,7 @@ export const USAGE_CSS=`details.pl>summary{list-style:none;cursor:pointer}detail
 a.line,a.who{text-decoration:none;color:inherit}
 .urow{grid-template-columns:minmax(200px,1.6fr) repeat(4,minmax(84px,.7fr));min-width:640px}.urow.on{background:color-mix(in srgb,var(--card) 92%,var(--ink))}.urow .num.off{color:var(--ink2);font-weight:400}.urow .num.bad{color:var(--danger)}
 .urow a.cn{color:inherit;text-decoration:none;min-width:0}.urow a.cn b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}.urow.person a.cn b{font-weight:500}
-.est{color:var(--amber);font-size:11px;font-weight:400}.ct td.off{color:var(--ink2)}
+.est{color:var(--amber);font-size:11px;font-weight:400}.ct td.off,.ct tr.idle td{color:var(--ink2)}.ct tr.idle .sw{opacity:.35}
 .two-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px}
 .meter{display:block;height:6px;border-radius:999px;background:var(--hover);overflow:hidden}.meter i{display:block;height:100%;border-radius:999px;background:var(--green)}.meter i.warn{background:var(--amber)}.meter i.bad{background:var(--danger)}
 .qrow{grid-template-columns:minmax(160px,1.3fr) 100px 100px minmax(120px,1fr) 96px minmax(170px,1.2fr);min-width:820px}
@@ -99,7 +99,7 @@ function moneyText(item){
 }
 function ledgerTable(title,list,{label=item=>escape(item.key??'—'),kind=null,tokens=null}={}){
  if(!list.length)return '';
- return `<table class="ct"><caption>${escape(title)}</caption><tbody>${list.slice(0,30).map(item=>`<tr><td>${label(item)}</td><td class="n off">${escape(usedText(item,{kind,tokens}))}</td><td class="n">${moneyText(item)}</td></tr>`).join('')}</tbody></table>`;
+ return `<table class="ct"><caption>${escape(title)}</caption><tbody>${list.slice(0,30).map(item=>item.idle?`<tr class="idle"><td>${label(item)}</td><td class="n">—</td><td class="n">—</td></tr>`:`<tr><td>${label(item)}</td><td class="n off">${escape(usedText(item,{kind,tokens}))}</td><td class="n">${moneyText(item)}</td></tr>`).join('')}</tbody></table>`;
 }
 function dayChart(series){
  if(!series.some(item=>item.fen>0))return '';

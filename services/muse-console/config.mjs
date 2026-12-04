@@ -181,7 +181,6 @@ export function loadConfig(env=process.env){
   dataSocket:dataSocket(env),
   dataOrigin:dataOrigin(env),
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
-  quotaEnforced:flag(env,'MUSE_CONSOLE_QUOTA_ENFORCED'),
   connectors:flag(env,'MUSE_CONSOLE_CONNECTORS'),
   // Rows per candidate line and day, and per 剧种 in A 线 (owner 12-04: 50, adjustable without a release; read at startup).
   candidatesPerLine:wholeNumber(env,'MUSE_CONSOLE_CANDIDATES_PER_LINE',50,1,500),

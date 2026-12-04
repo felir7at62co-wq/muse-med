@@ -11,7 +11,8 @@
  * and not on the pages: a script of the 对照考试名单 (exams.mjs) keeps its row but carries `exam`, the entry's sentence,
  * instead of its text.
  */
-import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth,ledgerUsageData} from './pagedata.mjs';
+import {usageData,personData,recordsData,generationsData,callsData,routeHealth,ledgerUsageData} from './pagedata.mjs';
+import {quotaPeople,quotaQuery,filterQuotaPeople,walletWords} from './quota-people.mjs';
 import {manages,canSee} from './access.mjs';
 import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters,lineageReader} from './scripts.mjs';
 import {tagsOf as scriptTagsOf,choicesOf,tagLog,audienceName} from './script-origins.mjs';
@@ -146,11 +147,18 @@ export const answers={
   return {kind:'language',range:data.filters.range,filter:data.filter.state,rows:data.rows.map(row=>record(row,ctx.names)),next:data.next?data.next.startedAt+'.'+data.next.id:null,priceVersion:data.priceVersion,estimated:true,exportedAt:data.exportedAt};
  },
  generations:ctx=>generationsData(ctx,ctx.params),
- quota(ctx){
-  const data=quotaData(ctx,ctx.params);
-  // A lead's page has no reminder queue or administrator change record; the same keys keep the answer one shape.
-  if(data.view==='lead')return {...data,history:[],notices:[]};
-  return {...data,notices:data.notices.map(item=>({...item,recipients:item.recipients.map(ctx.names.nameOf)}))};
+ // The 额度管理 page's people (quota-people.mjs), in the viewer's ledger scope: 额度 is the money each wallet received,
+ // `state` and `label` are the page's words, and `mode` says whether the gateway stops a person whose money is spent.
+ async quota(ctx){
+  if(ctx.scope.role==='member')throw fail('administrator_required',403);
+  if(!ctx.gateway?.credit)throw fail('ledger_unavailable',502);
+  const data=await quotaPeople({read:path=>ctx.gateway.credit(ctx.viewer.session,path),names:ctx.names});
+  if(data.error)throw fail('ledger_unavailable',502);
+  const view=filterQuotaPeople(data.rows,quotaQuery(ctx.params));
+  return {mode:data.mode,counts:{people:view.total,attention:view.attention,unallocated:view.unallocated},
+   people:view.rows.map(row=>({account:row.account,name:row.label,department:row.department,group:row.team,leftFen:row.wallet?.left??null,heldFen:row.wallet?.held??null,
+    receivedFen:row.wallet?.received??null,state:row.state,label:walletWords(row.state,data.mode)[1]})),
+   pools:data.pools.map(pool=>({id:pool.id,name:pool.label,leftFen:pool.left}))};
  },
  people(ctx){
   if(!manages(ctx.scope))throw fail('administrator_required',403);

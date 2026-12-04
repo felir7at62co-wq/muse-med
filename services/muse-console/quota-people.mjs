@@ -5,7 +5,12 @@ import {SPEND_RANGES,spanOf} from './views.mjs';
 
 const LOW_FEN=10_000;
 const ID=/^[A-Za-z0-9_.:-]{1,96}$/;
+// One 额度 (owner 12-04 「我们发的金额就是他们的额度啊」「钱用完要停的」): the money a person's wallet received. The gateway's
+// ledger refuses paid calls once nothing is left while its mode is `enforce`; the console keeps no stop list of its own.
 const STATES=['overdrawn','unallocated','empty','low','ok'];
+const WORDS={overdrawn:['bad','已透支'],unallocated:['off','没收到钱'],empty:['bad','已用尽'],low:['warn','余额偏低'],ok:['ok','充足']};
+/** Wallet states, most urgent first. */
+export const WALLET_STATES=STATES;
 const ORDERS=['attention','balance','name'];
 const UNASSIGNED=':none:';
 const collator=new Intl.Collator('zh-CN');
@@ -13,6 +18,27 @@ const compare=(a,b)=>collator.compare(a.label,b.label)||collator.compare(a.usern
 const legacyId=(prefix,id)=>id?.startsWith(prefix+':')?id.slice(2):id??null;
 const poolId=(prefix,id)=>id?prefix+':'+id:null;
 const walletPerson=item=>({id:item.id.slice(2),name:item.name,group:legacyId('g',item.group),dept:legacyId('d',item.dept)});
+
+/**
+ * One person's 额度 state from their wallet. 没收到钱 (`unallocated`) is the gateway's own rule: the wallet never received money.
+ * @param {{left:number|null,received:number|null}|null} wallet Wallet figures in fen; null when the person has no wallet.
+ * @returns {string} One of `WALLET_STATES`.
+ */
+export function walletState(wallet){
+ const left=wallet?.left??0;
+ return left<0?'overdrawn':!wallet?.received?'unallocated':left===0?'empty':left<=LOW_FEN?'low':'ok';
+}
+
+/**
+ * The words 用户管理, 额度管理 and 任务表 print for a wallet state.
+ * @param {string} state From `walletState`.
+ * @param {string|null} [mode] Ledger mode; under `enforce` the spent-out states add 「，已停」, because the gateway refuses their paid calls.
+ * @returns {[string,string]} Pill tone and label.
+ */
+export function walletWords(state,mode=null){
+ const [tone,label]=WORDS[state];
+ return [tone,mode==='enforce'&&(state==='empty'||state==='overdrawn')?label+'，已停':label];
+}
 
 /** @param {URLSearchParams} params Page query. @returns {string} Selected spend range, defaulting to this month. */
 export function quotaRange(params){
@@ -77,8 +103,7 @@ export async function quotaPeople({read,names,recovery=false}){
    label:name||member?.name||names.nameOf(account),username:username||member?.username||account,
    department:dept?deptName(dept):'未归属部门',team:group?groupName(group):'未分组',
    reclaimOnly,wallet:wallet?{left:wallet.left_fen,held:wallet.held_fen,received:wallet.received_fen,given:wallet.given_fen}:null};
-  const left=row.wallet?.left??0;
-  row.state=left<0?'overdrawn':!wallet?'unallocated':left===0?'empty':left<=LOW_FEN?'low':'ok';
+  row.state=walletState(row.wallet);
   row.moves=movesFor(row,{admin,wallets:owned});
   if(catalog&&row.moves&&!reclaimOnly)row.source=funds(row.moves.give.from);
   return row;

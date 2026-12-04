@@ -6,6 +6,7 @@
 import {escape,number,tint,initial,seg,icon,ICONS,chip} from '../html.mjs';
 import {TAG_SETS,TAG_COLORS,STAGES,FIELDS,doneShare,todayOf,daysBetween,addDays,mondayOf,weekName} from '../tasks.mjs';
 import {filterBar,FILTER_KEYS} from '../filters.mjs';
+import {walletWords} from '../quota-people.mjs';
 
 /** Extra classes for this page. */
 export const TASKS_CSS=`.cdl{display:flex;flex-direction:column;padding:4px 0 6px}.cdh{display:flex;align-items:center;gap:8px;padding:10px 16px 6px}.cdh b{font-weight:600}
@@ -143,7 +144,7 @@ const pips=stage=>`<span class="pip s${stage.i}" role="img" aria-label="${escape
  * The task table page.
  * @param {object} data Everything the page shows: `base`, `csrf`, `state` (view and filters, see server.mjs; `state.filter` is
  *   the shared people filter, filters.mjs), `rows` (visible tasks with `stage`, `facts` and permissions, already narrowed to the filter's people), `tags`, `groups` (lead → name), `people` (pickers),
- *   `nameOf`, `disabledOf`, `today`, `can` (create, tags), `log` (the record column), `quota` (per person, for 人手),
+ *   `nameOf`, `disabledOf`, `today`, `can` (create, tags), `log` (the record column), `quota` (taskdata `walletsForPeople`, for 人手; null when unknown),
  *   `notice`, `form` (values to show again).
  * @returns {string} Page body.
  */
@@ -313,7 +314,7 @@ function boardView(list,ctx){
 
 // ---- 人手 ----
 function peopleView(list,ctx){
- const {groups,nameOf,today,members,quota}=ctx,origin=addDays(mondayOf(today),-7),days=28,todayAt=daysBetween(origin,today);
+ const {groups,nameOf,today,members,quota=null}=ctx,origin=addDays(mondayOf(today),-7),days=28,todayAt=daysBetween(origin,today);
  const ids=[...new Set(list.flatMap(row=>crew(row.task)))];
  const groupOf=id=>[...members].find(([,set])=>set.has(id))?.[0]??'';
  const weeks=[0,1,2,3].map(index=>addDays(origin,index*7));
@@ -323,8 +324,9 @@ function peopleView(list,ctx){
   const peak=Math.max(0,...perDay.map(items=>items.length));
   const cells=perDay.map((items,day)=>`<i class="${items.length?'h'+Math.min(4,items.length):''}${day===todayAt?' td':''}"${items.length?` title="${escape(items.map(row=>row.task.title).join('、'))}"`:''}>${items.length>1?items.length:''}</i>`).join('');
   const roles=[['编辑',mine.filter(row=>row.task.editor===id).length],['生成',mine.filter(row=>row.task.gens.includes(id)).length],['资产',mine.filter(row=>row.task.asset===id).length]].filter(([,count])=>count).map(([label,count])=>label+' '+count).join(' · ');
-  const q=quota.get(id),stopped=q&&(q.quotaFen===0||q.step===100),share=q?.quotaFen?Math.min(1,q.usedFen/q.quotaFen):0;
-  const quotaCell=q?`<span class="qbar"><span class="track"><i class="${stopped?'bad':q.step>=80?'warn':''}" style="width:${(100*share).toFixed(1)}%"></i></span><span${stopped?' class="bad"':''}>${q.quotaFen===null?'不限':'¥'+(q.usedFen/100).toFixed(2)+' / ¥'+(q.quotaFen/100).toFixed(0)}${stopped?' · 已停':''}</span></span>`:'<span></span>';
+  // 额度 is the money the person's wallet received (owner 12-04): what is left, or the state when it is spent or never came.
+  const w=quota?.people.get(id),[tone,label]=w?walletWords(w.state,quota.mode):['',''],share=w?.received>0?Math.min(1,Math.max(0,(w.received-w.left)/w.received)):0;
+  const quotaCell=w?`<span class="qbar" title="${escape(label)}"><span class="track"><i class="${tone==='bad'||tone==='warn'?tone:''}" style="width:${(100*share).toFixed(1)}%"></i></span><span${tone==='bad'?' class="bad"':''}>${w.state==='ok'||w.state==='low'?'剩 '+yuan(w.left):escape(label)}</span></span>`:'<span></span>';
   return {active:active.length,html:`<div class="pr"><span class="who">${av(id,nameOf)}<span class="two"><b>${escape(nameOf(id))}</b><span>${escape(roles)}</span></span></span><span class="heat">${cells}</span><span class="load${peak>=3?' warn':active.length?'':' zero'}">${number(active.length)}</span>${quotaCell}</div>`};
  };
  const keys=[...new Set(ids.map(groupOf))].sort((a,b)=>(a===''?1:0)-(b===''?1:0)||(groups.get(a)??'').localeCompare(groups.get(b)??'','zh-CN'));

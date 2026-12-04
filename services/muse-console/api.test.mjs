@@ -46,7 +46,7 @@ async function serve({scriptsDepartments=null,connectors=false}={}){
  const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');const id=tokens[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments};
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state),sources:connectors?{connectors:{}}:{}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -63,12 +63,8 @@ test('the interface needs an account token, refuses browser origins and applies 
   assert.equal((await app.api('tok-c','nope')).status,404);
   assert.equal((await app.api('tok-c','usage')).status,403);
   assert.equal((await app.api('tok-c','quota')).status,403);
-  // A lead reads the page's own numbers through the same interface instead of a server error.
-  const leadQuota=await app.api('tok-lead','quota');
-  assert.equal(leadQuota.status,200);
-  const leadBody=await leadQuota.json();
-  assert.equal(leadBody.view,'lead');assert.deepEqual(leadBody.notices,[]);assert.deepEqual(leadBody.history,[]);
-  assert.ok(leadBody.rows.some(row=>row.account==='u3'));
+  // 额度 is the ledger's (owner 12-04): a console without it says so instead of answering other numbers.
+  assert.equal((await app.api('tok-lead','quota')).status,502);
   const own=await (await app.api('tok-c','person')).json();
   assert.equal(own.person.id,'u3');assert.equal(own.totals.imageFen,1500);assert.equal(own.mediaConnected,true);
   assert.equal((await app.api('tok-c','person?id=u4')).status,403);

@@ -283,8 +283,8 @@ export function abilitiesFor(reach){
    before:'上一页的 next',limit:'1–200，默认 50'},
   run:async(ctx,args)=>await answers.records({...ctx,params:recordsQuery(ctx,args)})});
  if(!member)add(twinRead('quota',{name:'quota.view',title:'额度：总额',
-  summary:'这个月的额度：每个组的月度金额、组长分了给谁用了多少、没进组的人自己的额度、快用完和已经停掉的、'
-   +'部门默认额度、提醒和改动记录。管理员看全部，组长只看自己组。金额单位是分。',
+  summary:'额度就是每个人钱包收到的钱，花完就停（`mode` 是 enforce 时网关拦）。每个人还剩多少、占着多少、一共收到多少，'
+   +'状态是充足、余额偏低、已用尽、已透支或没收到钱；还有能发钱的资金池。管理员看全部，组长只看自己管的人。金额单位是分。',
   args:{}}));
  if(admin)add(twinRead('people',{name:'people.list',title:'人员名单',
   summary:'公司里每个人：名字、部门、是否停用、组长是谁，以及组织架构是什么时候抄过来的。只有管理员能看。',

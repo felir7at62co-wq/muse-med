@@ -15,7 +15,10 @@ import {TAG_KIND_LABELS,SYSTEM,CHOICE_LABELS,valueLabel,SEGMENT_KIND,SEGMENT_LAB
 const STOPPED='<span class="tag">已停用</span>';
 
 /** Extra classes for these pages; the bodies embed it in a style element. */
-export const SCRIPTS_CSS=`.kept{padding:10px 14px;display:flex;flex-direction:column;gap:8px}.kept textarea{width:100%;min-height:160px;font:inherit;border:.5px solid var(--line2);border-radius:10px;padding:8px;background:var(--main);color:var(--ink)}
+export const SCRIPTS_CSS=`.head .acts{display:flex;align-items:center;gap:8px;margin-left:4px;padding-left:12px;border-left:1px solid var(--line)}
+.btn.outlined{background:var(--card);box-shadow:inset 0 0 0 1px var(--line2)}.btn.outlined:hover{background:var(--hover)}
+@media (max-width:760px){.head .acts{border-left:0;padding-left:0;margin-left:0}}
+.kept{padding:10px 14px;display:flex;flex-direction:column;gap:8px}.kept textarea{width:100%;min-height:160px;font:inherit;border:.5px solid var(--line2);border-radius:10px;padding:8px;background:var(--main);color:var(--ink)}
 .confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px}.confirm form{display:inline-flex}.claim{padding:12px 14px;display:flex;flex-direction:column;align-items:flex-start;gap:10px}.claim .relbox{margin:0;align-self:stretch}.claim .rowerr{margin:0}.claimline{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}.claimline:not(:has(*)){display:none}.claimline form{display:inline-flex;align-items:center;gap:6px}
 .claimline.st>b{font-weight:600;margin-right:2px}.claim .fr{display:inline-flex;align-items:center;gap:6px}.claim .hw{color:var(--ink2)}
 .nextline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}.nextline .k,.nx .k{color:var(--ink2);font-weight:400}.nextline b{font-weight:600}.nextline .tk{color:var(--link);text-decoration:none;font-size:12px}
@@ -438,7 +441,7 @@ export function scriptsBody({base,scriptSrc=base+'/assets/library.js',rows,stats
  const sample=stats.sample,cpmNote='有字/分钟数据的剧本内';
  const cpmStat=sample>=3?stat('字/分钟 中位数 · '+number(stats.lowDensity)+' 部偏薄',stats.medianCpm===null?'—':number(Math.round(stats.medianCpm)),'',cpmNote)
   :stat('字/分钟 中位数','样本不足','',cpmNote);
- return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(title)}</h1><span class="sp"></span>${seg(SORTS.map(([id,text])=>({label:text,on:sort===id,href:link({sort:id})})),'排序')}${exams?`<a class="btn sm" href="${escape(exams)}">对照考试</a>`:''}${upload?`<a class="btn sm dark" href="#upload" data-open="upload">上传剧本</a>`:''}</div>
+ return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(title)}</h1><span class="sp"></span>${seg(SORTS.map(([id,text])=>({label:text,on:sort===id,href:link({sort:id})})),'排序')}${exams||upload?`<span class="acts">${exams?`<a class="btn sm outlined" href="${escape(exams)}">${icon(ICONS.exams)}对照考试</a>`:''}${upload?`<a class="btn sm dark" href="#upload" data-open="upload">上传剧本</a>`:''}</span>`:''}</div>
 ${upload?uploadPanel({base,csrf,...upload}):''}
 <div class="stats">${stat('定稿',number(stats.final),' big')}${stat('集数',number(stats.episodes))}${stat('字数',number(stats.chars))}${cpmStat}</div>
 <div class="bar">${seg(FILTERS.map(([id,text])=>({label:text,on:status===id,href:link({status:id})})),'状态')}

@@ -78,6 +78,10 @@ function usageRows(items,rows){
   return sum?{...row,wallet:{...row.wallet,spent:sum.spent/10_000,held:sum.held/10_000}}:row;
  });
 }
+// Every service of the ledger gets a row (owner 12-04: 转高清 is a service of its own); one without charges in the window
+// is `idle`. A window with no charges at all keeps no rows, so the page says there is nothing.
+const allServices=list=>list.length?[...list,...SERVICES.filter(([id])=>!list.some(item=>item.key===id))
+ .map(([id])=>({key:id,calls:0,fen:0,held:0,estimated:false,unpriced:false,someUnpriced:false,units:[],idle:true}))]:list;
 const byKindOrder=(a,b)=>{const at=kind=>{const i=SERVICES.findIndex(([id])=>id===kind);return i<0?99:i;};return at(a.key)-at(b.key)||b.fen-a.fen;};
 
 /**
@@ -125,7 +129,7 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  const accounts=focus.kind==='company'?null:person?[focus.account]:allRows.filter(row=>row.kind==='person'&&(focus.kind==='dept'?row.dept===focus.id:row.group===focus.id)).map(row=>row.account);
  const tokens=chatTokens(accounts);
  return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,retired:showRetired,retiredCount,
-  services:figures(spent?.byKind,use?maps.kind:null,{partial:charged?.partial}).sort(byKindOrder).map(item=>({...item,label:serviceName(item.key)})),
+  services:allServices(figures(spent?.byKind,use?maps.kind:null,{partial:charged?.partial})).sort(byKindOrder).map(item=>({...item,label:serviceName(item.key)})),
   models:figures(models?.rows,use?maps.model:null,{partial:charged?.partial}),bots:figures(bots?.rows,use?maps.bot:null,{partial:charged?.partial}),
   days:(days?.rows??[]).map(row=>({key:row.key,fen:row.fen,calls:row.calls})),tokens};
 }
