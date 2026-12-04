@@ -15,7 +15,13 @@ export class PendingEpisodeSourceReview extends Error {}
 
 /** Exact source files have been checked and only listening remains for the listed packages. */
 export class PendingSourceListening extends PendingEpisodeSourceReview {
-  constructor(message: string, readonly sources: readonly ReviewedShot[]) { super(message) }
+  /** Hash-checked shots whose source review still requires listening. */
+  readonly sources: readonly ReviewedShot[]
+
+  constructor(message: string, sources: readonly ReviewedShot[]) {
+    super(message)
+    this.sources = sources
+  }
 }
 
 export const SOURCE_LISTENING_NEXT = '保留已选画面、原声和订单，核听所列分包后更新对应审核。'
