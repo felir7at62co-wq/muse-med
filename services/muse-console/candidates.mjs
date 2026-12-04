@@ -18,7 +18,7 @@
  * than shown as zero.
  *
  * When the console writes the gateway's exam file (`MUSE_CONSOLE_EXAM_FILE`), the 对照考试名单's families that still hold
- * (every 考题, and each 学习 entry not yet open; exams.mjs) leave all three lines before each is cut, and leave the kept
+ * (every entry not yet open; exams.mjs) leave all three lines before each is cut, and leave the kept
  * lists too, whose lines are numbered again: nothing in a list says a drama was left out.
  */
 import {transaction} from './state.mjs';
@@ -86,7 +86,7 @@ export function libraryIndex(library){
 }
 
 /**
- * The 对照考试名单's families that still hold (every 考题, and each 学习 entry not yet open) as one check for candidate rows:
+ * The 对照考试名单's families that still hold (every entry not yet open) as one check for candidate rows:
  * a row is held when its library script, or the library's script of its drama, is one a family holds, when a family reaches
  * its data station work id, or when a family holds its title's drama key.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.

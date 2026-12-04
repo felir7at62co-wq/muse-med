@@ -1227,7 +1227,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'feedback',subject:id,after:{status:value.status??null,replied:!!value.reply}});
    redirect(res,base+'/feedback?id='+encodeURIComponent(id));return;
   }
-  // 对照考试名单 (exams.mjs): add an entry, mark a 学习 entry handed in, or take one off (`id`); list a grading Bot or take
+  // 对照考试名单 (exams.mjs): add an entry, mark a 学习 entry handed in (a 考题 opens only by root's exam-open.mjs), or take
+  // one off (`id`); list a grading Bot or take
   // it off (`bot`); then back to the 对照考试 page. The gateway's copy is written at once, and again on the viewers file's
   // schedule when that write fails.
   if(path==='/exams'||path==='/exams/open'||path==='/exams/remove'||path==='/exams/graders'||path==='/exams/graders/remove'){
@@ -1248,10 +1249,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      id=Number(field('id'));done=removeExam(ctx,{id}).removed?'removed':'missing';
     }
    }catch(error){
-    const refusals={invalid_category:'选一个类别：学习或考题',invalid_hide:'选藏什么：只藏剧本，或剧本和成片',exam_marks_required:'剧名、剧壳编号、红果编号至少填一个',
-     too_many_marks:'每一栏最多 20 个',invalid_shell_id:'剧壳编号只能是字母、数字、下划线和短横线',invalid_work_id:'红果编号写成 hongguo:7301928 这样',
+    const refusals={invalid_category:'选一个类别：学习或考题',invalid_hide:'选藏什么：剧本、剧本和成片，或只藏成片',exam_marks_required:'剧名、剧壳编号、作品编号至少填一个',
+     too_many_marks:'每一栏最多 20 个',invalid_shell_id:'剧壳编号只能是字母、数字、下划线和短横线',invalid_work_id:'作品编号写成 平台:编号，比如 hongguo:7301928、douyin_mix:7301928 或 douyin:7301928',
      invalid_title:'剧名每个最多 200 个字，要有字母或汉字',invalid_script_id:'给出的剧本写剧本编号，比如 87 或 剧本87',give_script_not_found:'给出的剧本编号在剧本库里没有',
-     give_conflict:'同一个剧壳编号不能既藏又给',invalid_note:'备注最多 200 个字',exam_list_full:'名单最多 500 条，先拿掉考完的',exam_never_opens:'考题一直不开放；确实不考了就拿掉这一条',
+     give_required:'只藏成片要给出这部剧的剧本编号',give_conflict:'同一个剧壳编号不能既藏又给',invalid_note:'备注最多 200 个字',exam_list_full:'名单最多 500 条，先拿掉考完的',exam_opened_by_root:'考题考完由 root 自动开放，网页上不点；确实不考了就拿掉这一条',
      invalid_bot_id:'Bot 编号只能是字母、数字和 _ . : -，最多 64 个字符',graders_full:'阅卷 Bot 最多 50 个，先拿掉不用的'};
     if((!Object.hasOwn(refusals,error?.message)&&error?.message!=='exam_wide')||error.status===403)throw error;
     const typed=path==='/exams'?['category','hide','title','shell','work','give_shell','give_script','note']:path==='/exams/graders'?['bot','grader_note']:[];

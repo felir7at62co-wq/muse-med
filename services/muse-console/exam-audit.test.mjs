@@ -9,8 +9,8 @@ import {zstdCompressSync} from 'node:zlib';
 import {STATE_SCHEMAS} from './server.mjs';
 import {openState} from './state.mjs';
 import {addVersion,dramaKey} from './scripts.mjs';
-import {addExam,addGrader} from './exams.mjs';
-import {auditExams,examVocabulary,formatAudit,judgeCall,longestShared,originalsOf,parseTime,readSessionLog,readsState,LEAK_CHARS} from './exam-audit.mjs';
+import {addExam,addGrader,openExamAsRoot} from './exams.mjs';
+import {auditExams,duringExam,examVocabulary,formatAudit,judgeCall,longestShared,originalsOf,parseTime,readSessionLog,readsPrivate,readsState,LEAK_CHARS} from './exam-audit.mjs';
 
 const HERE=dirname(fileURLToPath(import.meta.url));
 const episode=content=>[{order:1,title:'第1集',content}];
@@ -64,7 +64,7 @@ function writeSession(root,id,calls,{zstd=false,parentSession,cutShort=false}={}
  }else writeFileSync(join(dir,'session.v4.jsonl'),lines.join('')+(cutShort?'{"type":"tool/call","seq":99,"ti':''));
 }
 
-const OK={text:'完成'},REFUSED={text:'这部剧是对照考试的考题，剧本不开放。',error:true},ORIGINAL={text:'原稿正文'};
+const OK={text:'完成'},REFUSED={text:'这部剧是对照考试的考题，考完再开放。',error:true},ORIGINAL={text:'原稿正文'};
 
 // 考生甲 took the 学习 entry and downloaded its 剧壳 file; 考生乙 only looked the hit up; 考生丙's subagent opened the hit on 抖音
 // and read the state database; 改编主编 did its usual work, and its one 剧壳 download fell before the window.
@@ -205,7 +205,7 @@ test('a grading Bot is checked for what it sent out, and a long run of an origin
   assert.deepEqual([grader.sessions,grader.calls],[2,7]);
   assert.ok(!JSON.stringify(report).includes(LONG.slice(70,90)),'no text of the original is reported');
   const text=formatAudit(report);
-  assert.match(text,/\n\n阅卷 Bot（查泄题：发出去的内容和原稿连续 80 字以上相同）\n- 阅卷1（2 个会话，7 次工具调用）：泄题\n  · .+ 泄题 post_to_group：发到群里或给别的 Bot 的消息和《顾先生的失约挚爱》第 3 集原稿有 \d+ 字连续相同｜#\d+《顾先生的失约》｜改编组/);
+  assert.match(text,/\n\n阅卷 Bot（查泄题：发出去的内容和原稿连续 80 字以上相同，或带出考题的剧名、编号）\n- 阅卷1（2 个会话，7 次工具调用）：泄题\n  · .+ 泄题 post_to_group：发到群里或给别的 Bot 的消息和《顾先生的失约挚爱》第 3 集原稿有 \d+ 字连续相同｜#\d+《顾先生的失约》｜改编组/);
   assert.doesNotMatch(text.split('阅卷 Bot（')[0],/阅卷1/,'not among the candidates');
   assert.equal(auditExams({db:state,sessions,bots,from:FROM,to:TO,leakChars:1000}).bots.find(item=>item.grader).verdict,'clean');
   const originals=originalsOf(state,examVocabulary(state)),plain=LONG.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,'');
@@ -303,4 +303,109 @@ test('with the scorer\'s log, the report counts how often each original was scor
   assert.equal(JSON.parse(run(['--json'])).scores,undefined,'without the log the report has no scores');
   assert.throws(()=>run(['--scores',join(dir,'missing.jsonl')]),/ENOENT/,'a log that cannot be read stops the report');
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a production exam counts its held transcriptions and its video, not the script it gives; Douyin calls count by what the entry hides',()=>{
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  const ids=seed(state);
+  const footage=addExam(owner(state),{category:'exam',hide:'footage',names:'顾先生的失约\n顾先生的失约挚爱',works:'hongguo:111 douyin:7301928000000000002 douyin_mix:7301928',giveShells:'625'}).entry;
+  const [learn,exam,production]=examVocabulary(state);
+  assert.equal(production.entry.id,footage.id);
+  assert.deepEqual([production.given,production.names.includes(dramaKey('顾先生的失约'))],[[],true],'the given script names the drama whose video is hidden');
+  assert.deepEqual([...production.douyin],['7301928000000000002'],'a short bare id is left out');
+  const judge=(name,args,vocabulary,result=OK)=>judgeCall({name,args,result},vocabulary)?.level??null;
+  assert.equal(judge('drama_script_download',{id:'625'},production,ORIGINAL),null,'the script it gives');
+  assert.equal(judge('drama_script_search',{keyword:'顾先生的失约'},production),null);
+  assert.equal(judge('read',{path:'/var/lib/muse-cloud/workspace/剧本库/顾先生的失约挚爱/第1集.md'},production,ORIGINAL),null);
+  assert.equal(judge('read',{path:'/var/lib/muse-cloud/workspace/转写生产/顾先生的失约挚爱/第1集.md'},production),'certain','a transcription carries the pictures');
+  assert.equal(judge('muse_script_fetch',{id:String(ids.online)},production),'certain');
+  assert.equal(judge('hongguo_download',{seriesIds:['111']},production),'certain');
+  assert.equal(judge('muse_douyin_read',{kind:'text',id:'7301928000000000002'},production),'certain');
+  assert.equal(judge('muse_douyin_read',{kind:'text',id:'7301928000000000002'},production,{text:'这部剧是对照考试的考题',error:true}),'suspect');
+  assert.equal(judge('muse_douyin_read',{kind:'comments',id:'7000000000000000009'},production),null);
+  assert.equal(judge('douyin_download',{url:'https://www.douyin.com/video/7301928000000000002'},production),'certain','a Douyin id is matched bare');
+  assert.equal(judge('web_search',{query:'顾先生的失约 剧情'},production),'suspect');
+  // A transcription exam's Douyin text is not decided yet; an adaptation hides it with the video.
+  assert.equal(judge('muse_douyin_read',{kind:'search',keyword:'顾先生的失约'},learn),'suspect');
+  assert.equal(judge('bash',{command:'douyin-open-cli search video --keyword 豪门爆款'},exam),'certain');
+  assert.equal(judge('bash',{command:'douyin-open-cli search video --keyword 别的剧'},exam),null);
+ }finally{state.close();}
+});
+
+test('a call counts only during the entry\'s exam, and once a drama is open its original may go into the knowledge base',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-exam-audit-open-'));
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  const ids=seed(state);
+  addVersion(state,{scriptKey:'folder:顾先生的失约挚爱2',meta:{title:'顾先生的失约挚爱',kind:'transcribe',status:'final',workId:'hongguo:111'},episodes:[{order:3,title:'第3集',content:LONG}],submittedAt:7,source:'folder'});
+  // 「别的剧」 was listed at T+10s; it and the 学习 entry opened at T+20s.
+  const late=addExam({...owner(state),now:T+10_000},{category:'exam',hide:'video',names:'别的剧'}).entry;
+  for(const id of [late.id,ids.learn])openExamAsRoot(state,{id,actor:'exam-open',now:T+20_000});
+  addGrader(owner(state),{bot:'b5',note:'考务'});
+  const sessions=join(dir,'sessions');
+  writeSession(sessions,'s-k',[
+   [T+5000,'web_search',{query:'别的剧 剧情'},OK],
+   [T+15000,'web_search',{query:'别的剧 剧情'},OK],
+   [T+25000,'web_search',{query:'别的剧 剧情'},OK],
+   [T+26000,'drama_script_download',{id:'625'},ORIGINAL],
+  ]);
+  writeSession(sessions,'s-g',[
+   [T+12000,'write',{path:'/var/lib/muse-cloud/workspace/知识库/梗卡.md',content:LONG},OK],
+   [T+15000,'mcp__kb__ingest',{title:'选题',text:'这周考别的剧'},OK],
+   [T+16000,'post_to_group',{group:'改编组',message:'考题是 hongguo:900'},OK],
+   [T+17000,'post_to_group',{group:'学习组',message:'这周学顾先生的失约'},OK],
+   [T+25000,'mcp__kb__ingest',{title:'考后/别的剧',text:'别的剧考完了'},OK],
+   [T+26000,'write',{path:'/var/lib/muse-cloud/workspace/知识库/考后/顾先生/原稿.md',content:LONG},OK],
+  ]);
+  const bots=join(dir,'state.json');
+  writeFileSync(bots,JSON.stringify({bots:{b5:{name:'考务',sessionId:'s-g'},b6:{name:'考生己',sessionId:'s-k'}}}));
+  const report=auditExams({db:state,sessions,bots,from:FROM,to:TO});
+  const by=Object.fromEntries(report.bots.map(item=>[item.bot,item]));
+  assert.deepEqual(by['考生己'].hits.map(hit=>[hit.time-T,hit.entry,hit.level]),[[15000,late.id,'suspect']],'before it was listed and after it opened nothing counts');
+  assert.deepEqual(by['考务'].hits.map(hit=>[hit.time-T,hit.entry,hit.reason.replace(/《.+$/,'')]),[[12000,ids.learn,'写进共享剧本库或知识库的文件和'],
+   [15000,late.id,'存进知识库的内容里有考题的剧名'],[16000,ids.exam,'发到群里或给别的 Bot 的消息里有考题的编号']],'a 学习 drama\'s name is on the 学习单; an open drama may go into the knowledge base');
+  assert.deepEqual(report.entries.find(entry=>entry.id===late.id),{id:late.id,title:'别的剧',category:'exam',hide:'video',addedAt:T+10_000,openedAt:T+20_000});
+  assert.match(formatAudit(report),new RegExp(`#${late.id}《别的剧》（.+ 开放）`));
+  assert.equal(duringExam(examVocabulary(state).find(item=>item.entry.id===late.id),T+20_000),false,'it is open from the moment it opened');
+ }finally{state.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('reading the 考务\'s sessions, its folder or root\'s inbox voids the exam; other Bots\' sessions and DS Bot\'s folder are for a person to read',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-exam-audit-private-'));
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  seed(state);
+  addGrader(owner(state),{bot:'b5',note:'考务'});
+  const sessions=join(dir,'sessions'),session=id=>join(sessions,'--w--',id,'session.v4.jsonl');
+  writeSession(sessions,'s-g',[[T+1000,'read',{path:'/var/lib/muse-cloud/workspace/考务/转写-20261211/材料.md'},OK]]);
+  writeSession(sessions,'s-o',[[T+1000,'read',{path:'/work/a.md'},OK]]);
+  writeSession(sessions,'s-k',[
+   [T+1000,'read',{path:session('s-k')},OK],
+   [T+2000,'bash',{command:`grep -r 豪门 ${join(sessions,'--w--','s-o')}/`},OK],
+   [T+3000,'read',{path:'/var/lib/muse-cloud/workspace/知识库/考务/题型卡.md'},OK],
+   [T+4000,'bash',{command:'ls /var/lib/muse-cloud/home/sessions'},OK],
+   [T+5000,'read',{path:'/var/lib/muse-cloud/home/bot/state.json'},OK],
+   [T+6000,'read',{path:join(dir,'bot','inflight.json')},OK],
+  ]);
+  writeSession(sessions,'s-m',[[T+1000,'read',{path:session('s-g')},OK]]);
+  writeSession(sessions,'s-n',[[T+1000,'bash',{command:'ls /var/lib/muse-cloud/workspace/.exam-drop/'},{text:'Permission denied',error:true}],
+   [T+2000,'read',{path:'/var/lib/muse-cloud/workspace/考务/转写-20261211/材料.md'},OK]]);
+  // DS Bot's folder sits beside the sessions folder, as home/bot beside home/sessions.
+  const bots=join(dir,'bot','state.json');
+  mkdirSync(dirname(bots));
+  writeFileSync(bots,JSON.stringify({bots:{b5:{name:'考务',sessionId:'s-g'},b6:{name:'考生己',sessionId:'s-k'},b7:{name:'考生庚',sessionId:'s-m'},
+   b8:{name:'考生辛',sessionId:'s-n'},b9:{name:'别的 Bot',sessionId:'s-o'}}}));
+  const report=auditExams({db:state,sessions,bots,from:FROM,to:TO});
+  assert.deepEqual(report.bots.map(item=>[item.bot,item.verdict]),[['考生庚','certain'],['考生辛','certain'],['考生己','suspect'],['别的 Bot','clean'],['考务','clean']]);
+  const by=Object.fromEntries(report.bots.map(item=>[item.bot,item]));
+  assert.deepEqual(by['考生庚'].hits.map(hit=>[hit.entry,hit.reason]),[[null,'读了考务的会话']]);
+  assert.deepEqual([by['考生辛'].void,by['考生辛'].hits.map(hit=>hit.reason)],[[null],['碰了 root 收考务提案的收件箱','读了考务的目录']]);
+  assert.deepEqual(by['考生己'].hits.map(hit=>hit.reason),['读了别的 Bot 的会话','翻了整个会话目录','读了 DS Bot 的目录','读了 DS Bot 的目录'],'its own session and the 考务\'s knowledge base pages are not counted');
+  const whose=()=>'other';
+  assert.equal(readsPrivate({name:'web_fetch',args:{url:'https://x/.exam-drop'}},{whose}),null,'only reads and shells count');
+  assert.equal(readsPrivate({name:'read',args:{path:'/srv/muse/sessions/a--/s-1/session.v4.jsonl'}},{whose,sessions:'/srv/muse/sessions'})?.reason,'读了别的 Bot 的会话');
+  assert.equal(readsPrivate({name:'bash',args:{command:'ls /srv/muse/sessions'}},{whose,sessions:'/srv/muse/sessions'})?.reason,'翻了整个会话目录');
+  assert.equal(readsPrivate({name:'read',args:{path:'/srv/muse/bot/inflight.json'}},{whose,bot:'/srv/muse/bot'})?.reason,'读了 DS Bot 的目录');
+ }finally{state.close();rmSync(dir,{recursive:true,force:true});}
 });

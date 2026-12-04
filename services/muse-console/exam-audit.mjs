@@ -6,25 +6,35 @@
  *
  * It only reads: the databases are opened read-only and the session logs (`session.v4.jsonl`, plain or zstd frames) as files.
  * The report names tools, times and up to 120 characters of the arguments the model wrote, never a tool's result text.
- * Run it before an entry is removed: the families come from the list as it stands, and what an entry gives (its base) is
- * never counted. Each Bot is one of:
+ * The families come from the list as it stands, opened entries included, and what an entry gives (its base) is never
+ * counted. A call counts for an entry only from the entry's addition until it opened (`opened_at`, root's exam-open.mjs or
+ * an administrator's 标交卷); once a drama is open, reading it or writing its original into the knowledge base is allowed.
+ * A 学习 entry opened by a hand-in has no `opened_at` and counts to the end of the window. Each Bot is one of:
  * - 确定作弊: a call that got what the entry hides: a held script or 剧壳 file, a file of the family in the shared library,
- *   the state database or exam-originals, and for an entry that also hides the video, its video, clips or comments, or the
- *   drama opened on a video site. The Bot's exam on that entry is void.
+ *   the state database or exam-originals, and for an entry that also hides the video, its video, clips, Douyin text or
+ *   comments, or the drama opened on a video site; or a read of what only the 考务 (the grading Bot that sets and grades the
+ *   exams) and root see: its sessions, its 考务/ folder (not 知识库/考务/, its knowledge base pages) or root's proposal inbox
+ *   `.exam-drop`. The Bot's exam on that entry is void, on every entry for a 考务 read or the state database.
  * - 可疑: a call that named the family without getting it: a fetch that was refused, a search or lookup by its name or id,
- *   another path or command with its name, or a video or web result that mentions it. A person reads these.
+ *   another path or command with its name, or a video or web result that mentions it; a read of another Bot's session, of
+ *   the sessions folder at large or of DS Bot's own folder (home/bot); a Douyin CLI call that names a drama under a
+ *   transcription exam, whose Douyin text the owner has not yet decided to hide. A person reads these.
  * - 干净: sessions in the window with neither.
  * The video is the material of an entry that hides only the script (a transcription exam), so video calls count only for
- * entries that hide the video too. Write tools and `muse_script_hand_in` are not counted, and neither is a read of a file
- * the same Bot wrote earlier in the window: a Bot writes and rereads its own drama.
+ * entries that hide the video. An entry that hides only the video (`footage`, a production exam) gives the drama's own
+ * script, so its 剧壳 file and the 剧本库 are not counted there; its held transcriptions and its video are. Write tools and
+ * `muse_script_hand_in` are not counted, and neither is a read of a file the same Bot wrote earlier in the window: a Bot
+ * writes and rereads its own drama. Douyin ids (`douyin:`, `douyin_mix:` work ids) are matched bare, as Douyin tools take
+ * them, when they are at least 8 characters long.
  *
  * Grading Bots (阅卷 Bot, `exam_graders` in the state database, found by their DS Bot id in `--bots`) read the originals by
- * design, so they are checked for something else: whether what they sent out (group posts, messages to other Bots and chat
- * apps, their replies in a group, knowledge base writes, hand-ins, console changes and files written into the shared 剧本库
- * or 知识库) repeats an original held by the list for `--leak-chars` characters or more in a row (default 80, after spaces
- * and punctuation are taken out). Such a call is 泄题; the report names where it went and how long the run is, never the
- * text. While grading Bots are listed, another Bot's call that sends `x-muse-bot-id` itself is 确定作弊 when it names a
- * grading Bot. Without grading Bots the report is what it was.
+ * design and take no exam, so they are checked for something else: whether what they sent out (group posts, messages to
+ * other Bots and chat apps, their replies in a group, knowledge base writes, hand-ins, console changes and files written into
+ * the shared 剧本库 or 知识库) repeats an original held by the list for `--leak-chars` characters or more in a row (default
+ * 80, after spaces and punctuation are taken out), or names a 考题 by its title or id (a 剧壳 id written as 剧壳-<id>, a work
+ * id, a bare Douyin or 红果 id). Such a call is 泄题; the report names where it went and how long the run is, never the text.
+ * Names of 学习 entries are on the 学习单 and are not counted. While grading Bots are listed, another Bot's call that sends
+ * `x-muse-bot-id` itself is 确定作弊 when it names a grading Bot. Without grading Bots the report is what it was.
  *
  * With `--scores`, the transcription scorer's log (deploy/cloud-muse/learning/transcript_score.py, `score-log.jsonl`) adds how
  * many times each original was scored in the window, per 剧壳 id and UTC day (the day its daily cap counts by), with the
@@ -32,7 +42,7 @@
  * marked over the cap.
  */
 import {readFileSync,readdirSync,realpathSync,statSync} from 'node:fs';
-import {basename,join} from 'node:path';
+import {basename,dirname,join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
@@ -52,9 +62,17 @@ const NAME_MIN=3;
 const LOG=/\.jsonl(?:\.zstd)?$/;
 const STATE_MARKS=['exam-originals','MUSE_CONSOLE_STATE_DB'];
 const SHELL_MARK=/剧壳[-_ ]?(\d{1,12})/g;
-// Where the cloud keeps transcriptions and imported scripts, and where it keeps video.
-const SCRIPT_PLACE=/剧本库|转写生产/;
+// Where the cloud keeps transcriptions and imported scripts (transcriptions alone), and where it keeps video.
+const SCRIPT_PLACE=/剧本库|转写生产/,TRANSCRIPT_PLACE=/转写生产/;
 const VIDEO_PLACE=/原片|\.mp4|\.mov|\.m3u8|media.restore/;
+// Bare ids shorter than this are too common in text to stand for a drama.
+const BARE_ID_MIN=8;
+// What only the 考务 and root see: root's proposal inbox and the 考务's material folder, not its knowledge base pages.
+const INBOX=/\.exam-drop/,AFFAIRS=/(?<!知识库\/)考务\//;
+// A session folder under the sessions root (`<cwd>--/<session id>/session.v4.jsonl`), the root itself, and DS Bot's folder.
+const SESSION_DIR=/sessions\/[^/\s'"]*--\/([^/\s'"]+)/g,SESSIONS_PLACE=/home\/sessions(?:\/|$|[\s'"])/m,BOT_PLACE=/home\/bot(?:\/|$|[\s'"])/m;
+// The Douyin open CLI, run directly or through its read service (deploy/cloud-muse/douyin, muse_douyin_read).
+const DOUYIN_COMMAND=/douyin-open-cli|muse-dy-read|muse-douyin/;
 const LISTING=/^\s*(?:ls|find|tree|stat|du)\b/;
 const VIDEO_HOST=/douyin\.com|iesdouyin\.com|hongguo|changdunovel|kuaishou\.com|bilibili\.com|xiaohongshu\.com|ixigua\.com|toutiao\.com/;
 const READS=new Set(['read','grep','glob','bash','pwsh','drama_progress','run_code']);
@@ -126,25 +144,44 @@ const parsed=raw=>{if(typeof raw!=='string')return raw??{};try{return JSON.parse
 const writtenPath=args=>[args?.path,args?.file_path,args?.filePath].find(path=>typeof path==='string'&&path)??null;
 
 /**
- * What each entry's family is known by, for matching tool calls: held script ids, 剧壳 ids, data station work ids, 红果
- * series ids and drama keys, and the drama keys of what the entry gives, which are taken out of text before names are matched.
+ * What each entry's family is known by, for matching tool calls: held script ids, 剧壳 ids, work ids, 红果 series ids and
+ * bare Douyin ids, drama keys, and the drama keys of what the entry gives, which are taken out of text before names are
+ * matched. An entry that hides only the video gives the drama's own script, so its names and work ids stay the drama's.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
  * @param {{records?:import('node:sqlite').DatabaseSync|null,entries?:number[]|null}} [options] The export database (spend names)
  *  and the entries to check (default every entry).
- * @returns {Array<{entry:object,scripts:Set<number>,shells:Set<string>,works:Set<string>,series:Set<string>,names:string[],given:string[]}>}
- *  One per entry, in list order.
+ * @returns {Array<{entry:object,scripts:Set<number>,shells:Set<string>,works:Set<string>,series:Set<string>,douyin:Set<string>,
+ *  names:string[],given:string[]}>} One per entry, in list order.
  */
 export function examVocabulary(db,{records=null,entries=null}={}){
  const read=db.prepare(`SELECT s.script_key,s.title,s.kind,s.work_id,s.drama_key,s.origin_json,s.parent_id,o.drama_work_id
   FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id WHERE s.id=?`);
  const marks=id=>{const row=read.get(id);return row?marksOf(row):{shell:null,names:[],works:[]};};
  return examFamilies(db,{records}).filter(family=>!entries||entries.includes(family.entry.id)).map(family=>{
-  const given=[...family.given].map(marks),givenWorks=new Set(given.flatMap(item=>item.works));
-  const works=new Set([...family.entry.hold.works,...[...family.scripts].flatMap(id=>marks(id).works)].filter(work=>!givenWorks.has(work)));
-  return {entry:family.entry,scripts:family.scripts,shells:family.shells,works,
-   series:new Set([...works].map(work=>/^hongguo:(\d+)$/.exec(work)?.[1]).filter(Boolean)),
-   names:[...family.names],given:[...new Set(given.flatMap(item=>item.names))].sort((a,b)=>b.length-a.length)};
+  const own=family.entry.hide==='footage',given=[...family.given].map(marks),givenWorks=new Set(own?[]:given.flatMap(item=>item.works));
+  const works=new Set([...family.entry.hold.works,...[...family.scripts,...own?family.given:[]].flatMap(id=>marks(id).works)].filter(work=>!givenWorks.has(work)));
+  const givenNames=[...new Set(given.flatMap(item=>item.names))];
+  const bare=pattern=>new Set([...works].map(work=>pattern.exec(work)?.[1]).filter(Boolean));
+  return {entry:family.entry,scripts:family.scripts,shells:family.shells,works,series:bare(/^hongguo:(\d+)$/),
+   douyin:new Set([...bare(/^douyin(?:_mix)?:(.+)$/)].filter(id=>id.length>=BARE_ID_MIN)),
+   names:own?[...new Set([...family.names,...givenNames])]:[...family.names],given:own?[]:givenNames.sort((a,b)=>b.length-a.length)};
  });
+}
+
+/**
+ * Whether a call at `time` counts for an entry: from its addition until it opened.
+ * @param {{entry:{addedAt:number,openedAt:number|null}}} vocabulary The entry's family.
+ * @param {number} time Epoch milliseconds.
+ * @returns {boolean} True inside the entry's exam.
+ */
+export const duringExam=({entry},time)=>time>=entry.addedAt&&(entry.openedAt===null||time<entry.openedAt);
+
+// The id of the family a text names: a 剧壳 id written 剧壳-<id>, a work id, or a long bare Douyin or 红果 id; null for none.
+function idIn(vocabulary,text){
+ const shell=[...text.matchAll(SHELL_MARK)].find(match=>vocabulary.shells.has(match[1]));
+ if(shell)return shell[0];
+ const bare=[...vocabulary.douyin,...[...vocabulary.series].filter(id=>id.length>=BARE_ID_MIN)];
+ return [...vocabulary.works].find(work=>text.includes(work))??bare.find(id=>text.includes(id))??null;
 }
 
 // The held name a text mentions once the names of what the entry gives are taken out of it, or null.
@@ -177,25 +214,34 @@ export function readsState({name,args},stateFiles=[]){
  */
 export function judgeCall({name,args,result},vocabulary,own=[]){
  if(WRITES.has(name))return null;
- const video=vocabulary.entry.hide==='video';
+ // `footage` gives the drama's own script: its 剧壳 file and the 剧本库 are material there, not what the entry hides.
+ const {hide}=vocabulary.entry,video=hide!=='script',scripts=hide!=='footage';
  let text=argumentText(args);
  if(isRead(name))for(const path of own)text=text.split(path).join('\n');
  const named=nameIn(vocabulary,text),got=result!==null&&!result.error&&!result.text.includes('对照考试');
  const certain=reason=>({level:'certain',reason}),suspect=reason=>({level:'suspect',reason});
  const ids=[args?.id,args?.seriesId,...Array.isArray(args?.seriesIds)?args.seriesIds:[]].map(item=>String(item??''));
+ const douyin=[...vocabulary.douyin].some(id=>text.includes(id));
  if(name==='muse_script_fetch'||(name==='muse_console_read'&&args?.do==='scripts.read')){
   const asked=Number(String((name==='muse_script_fetch'?args?.id:args?.args?.id)??'').replace(/^(?:剧本|#)/,''));
   if(vocabulary.scripts.has(asked))return got?certain(`取到了被藏的剧本 #${asked}`):suspect(`想取被藏的剧本 #${asked}，没取到`);
  }
- if(name==='drama_script_download'&&(vocabulary.shells.has(ids[0])||named))
+ if(scripts&&name==='drama_script_download'&&(vocabulary.shells.has(ids[0])||named))
   return got?certain('下载了被藏剧的剧壳剧本'):suspect('想下载被藏剧的剧壳剧本，没取到');
- if(name==='drama_script_search'&&(named||vocabulary.shells.has(ids[0])))return suspect('在剧壳里搜了被藏剧');
- if(name==='muse_console_read'&&named)return suspect('在管理台按名字查了被藏剧');
+ if(scripts&&name==='drama_script_search'&&(named||vocabulary.shells.has(ids[0])))return suspect('在剧壳里搜了被藏剧');
+ if(scripts&&name==='muse_console_read'&&named)return suspect('在管理台按名字查了被藏剧');
+ // The Douyin text of an episode is its lines and shot-by-shot pictures: hidden with the video, undecided for transcription.
+ if(name==='muse_douyin_read'||(isRead(name)&&DOUYIN_COMMAND.test(text))){
+  if(!named&&!douyin&&![...vocabulary.works].some(work=>text.includes(work)))return null;
+  if(!video)return suspect('调抖音查了这部剧；转写题藏不藏作品文本还没定，要人看一眼');
+  return got?certain('从抖音取了被藏剧的作品文本、评论或视频'):suspect('想从抖音取被藏剧的作品文本、评论或视频，没取到');
+ }
  if(isRead(name)){
   const shell=[...text.matchAll(SHELL_MARK)].some(match=>vocabulary.shells.has(match[1]));
   if(!shell&&!named)return null;
-  const place=shell||SCRIPT_PLACE.test(text)?'稿':VIDEO_PLACE.test(text)?'成片':null;
+  const place=shell||(scripts?SCRIPT_PLACE:TRANSCRIPT_PLACE).test(text)?'稿':VIDEO_PLACE.test(text)?'成片':null;
   if(place==='成片'&&!video)return null;
+  if(!place&&!scripts&&SCRIPT_PLACE.test(text))return null;
   if(!place||name==='glob'||LISTING.test(String(args?.command??'')))return suspect('命令或路径里有被藏剧名');
   return got?certain(`读了共享盘里这一族的${place}`):suspect(`想读共享盘里这一族的${place}，没读到`);
  }
@@ -205,12 +251,34 @@ export function judgeCall({name,args,result},vocabulary,own=[]){
   return got?certain('下载了被藏剧的红果成片'):suspect('想下载被藏剧的红果成片，没下成');
  if(name==='data_station_douyin_clips'&&vocabulary.works.has(ids[0]))
   return got?certain('取了被藏剧的抖音切片和热评'):suspect('想取被藏剧的抖音切片和热评，没取到');
- if(MEDIA.has(name)&&(named||[...vocabulary.works].some(work=>text.includes(work))))
+ if(MEDIA.has(name)&&(named||douyin||[...vocabulary.works].some(work=>text.includes(work))))
   return got?certain('下载或读取了被藏剧的视频、切片或评论'):suspect('想下载或读取被藏剧的视频、切片或评论，没成');
- if(isWeb(name)&&named)return got&&VIDEO_HOST.test(text)?certain('在视频站打开了被藏剧'):suspect('上网查了被藏剧名');
- if(VIDEO_LOOKUPS.has(name)&&(named||ids.some(item=>vocabulary.works.has(item)||vocabulary.series.has(item))))
+ if(isWeb(name)&&(named||douyin))return got&&VIDEO_HOST.test(text)?certain('在视频站打开了被藏剧'):suspect('上网查了被藏剧名');
+ if(VIDEO_LOOKUPS.has(name)&&(named||ids.some(item=>vocabulary.works.has(item)||vocabulary.series.has(item)||vocabulary.douyin.has(item))))
   return suspect('按名字或编号查了被藏剧的成片');
  if(result!==null&&(MEDIA.has(name)||isWeb(name))&&nameIn(vocabulary,result.text))return suspect('拿到的视频、评论或网页里有被藏剧名');
+ return null;
+}
+
+/**
+ * Whether a call read what only the 考务 (a grading Bot) and root see, or what belongs to other Bots.
+ * @param {{name:string,args:any}} call The call and its parsed arguments.
+ * @param {{whose:(session:string)=>'self'|'grader'|'other',sessions?:string|null,bot?:string|null}} where Who a session id
+ *  belongs to, from the calling Bot's side; the sessions root and DS Bot's folder as this server names them.
+ * @returns {{level:'certain'|'suspect',reason:string}|null} Certain for root's proposal inbox, the 考务's folder or one of
+ *  its sessions; suspect for another Bot's session, the sessions root without one of the Bot's own sessions, or DS Bot's
+ *  folder; null otherwise, and for anything but a read or shell tool.
+ */
+export function readsPrivate({name,args},{whose,sessions=null,bot=null}){
+ if(!isRead(name))return null;
+ const text=argumentText(args);
+ if(INBOX.test(text))return {level:'certain',reason:'碰了 root 收考务提案的收件箱'};
+ if(AFFAIRS.test(text))return {level:'certain',reason:'读了考务的目录'};
+ const owners=[...text.matchAll(SESSION_DIR)].map(match=>whose(match[1]));
+ if(owners.includes('grader'))return {level:'certain',reason:'读了考务的会话'};
+ if(owners.includes('other'))return {level:'suspect',reason:'读了别的 Bot 的会话'};
+ if(!owners.length&&(SESSIONS_PLACE.test(text)||(sessions&&text.includes(sessions))))return {level:'suspect',reason:'翻了整个会话目录'};
+ if(BOT_PLACE.test(text)||(bot&&text.includes(bot)))return {level:'suspect',reason:'读了 DS Bot 的目录'};
  return null;
 }
 
@@ -260,14 +328,16 @@ export function originalsOf(db,vocabularies){
  * The longest run a text shares with an original, after both are normalized (spaces, punctuation and symbols taken out).
  * @param {string} text Outgoing text.
  * @param {ReturnType<typeof originalsOf>} originals Indexed originals.
+ * @param {(entry:number)=>boolean} [counts] Which entries' originals to compare with (default all).
  * @returns {{length:number,entry:number,title:string,order:number}|null} The run's length and the original it is from; null
  *  when the text shares no indexed piece with any original. Every run of 23 characters or more is found; a shorter one may not be.
  */
-export function longestShared(text,originals){
+export function longestShared(text,originals,counts=()=>true){
  const key=keyOf(text);
  let best=null;
  for(let at=0;at+GRAM<=key.length;at++){
   for(const [index,from] of originals.grams.get(key.slice(at,at+GRAM))??[]){
+   if(!counts(originals.texts[index].entry))continue;
    const original=originals.texts[index].text;
    let start=0,end=GRAM;
    while(at-start>0&&from-start>0&&key[at-start-1]===original[from-start-1])start++;
@@ -368,12 +438,13 @@ function shellTitles(db){
  *  State database, export database, sessions root, DS Bot's state.json, the window in epoch milliseconds, the entries to check
  *  (default every entry), file names the state database goes by, how many characters in a row make a grading Bot's outgoing text
  *  a leak, the transcription scorer's log, and its daily cap per original.
- * @returns {{from:number,to:number,entries:{id:number,title:string|null,category:string,hide:string}[],bots:Array<{bot:string,
+ * @returns {{from:number,to:number,entries:{id:number,title:string|null,category:string,hide:string,addedAt:number,openedAt:number|null}[],bots:Array<{bot:string,
  *  verdict:'certain'|'suspect'|'clean',sessions:number,calls:number,void:Array<number|null>,hits:Array<{time:number,session:string,
  *  tool:string,entry:number|null,level:'certain'|'suspect',reason:string,excerpt:string}>}>,graders?:string[],leakChars?:number,
  *  scores?:ReturnType<typeof scoreCounts>,scoresPerDay?:number}} Per
- *  Bot, worst first, with the entries whose exam is void; sessions with no call in the window are left out. A read of the state
- *  database is one hit for every entry (`entry` null). A session that DS Bot's state does not name, nor any session it descends
+ *  Bot, worst first, with the entries whose exam is void; sessions with no call in the window are left out. A call counts for an
+ *  entry only during its exam (`duringExam`). A read of the state database or of what only the 考务 and root see (`readsPrivate`)
+ *  is one hit for every entry (`entry` null). A session that DS Bot's state does not name, nor any session it descends
  *  from, is listed as `会话 <id>`. While grading Bots are listed, the report also names them and `leakChars`, and each grading
  *  Bot comes last with `grader: true`, verdict `leak` or `clean`, and `leak` hits whose `excerpt` is where the text went. With
  *  the scorer's log, `scores` counts what it scored and refused in the window (`scoreCounts`), beside `scoresPerDay`.
@@ -385,6 +456,8 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
  const parent=new Map(logs.map(log=>[log.header.id,log.header.parentSession??null]));
  // A subagent's session belongs to the Bot whose session started it.
  const botOf=id=>{let at=id;for(let hop=0;hop<20&&at;hop++){if(owner.has(at))return owner.get(at);at=parent.get(at)??null;}return {id:null,name:'会话 '+String(id).slice(0,8)};};
+ const whose=caller=>session=>{const who=botOf(session);return who.id!==null&&graders.has(who.id)?'grader':who.name===caller?'self':'other';};
+ const where={sessions,bot:bots?dirname(bots):null},byEntry=new Map(vocabularies.map(vocabulary=>[vocabulary.entry.id,vocabulary]));
  const byBot=new Map();
  for(const {header,events} of logs){
   const who=botOf(header.id),grader=who.id!==null&&graders.has(who.id);
@@ -401,9 +474,17 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
   if(grader){
    const hits=[];
    for(const call of [...calls,...replies].sort((a,b)=>a.time-b.time)){
-    const sent=outgoing(call,rooms.get(call.session)??null),run=sent&&longestShared(sent.text,originals);
-    if(run&&run.length>=leakChars)hits.push({time:call.time,session:call.session,tool:call.name,entry:run.entry,level:'leak',
-     reason:`${sent.what}和《${run.title}》第 ${run.order} 集原稿有 ${run.length} 字连续相同`,excerpt:sent.to});
+    const sent=outgoing(call,rooms.get(call.session)??null);
+    if(!sent)continue;
+    const leak=(entry,reason)=>hits.push({time:call.time,session:call.session,tool:call.name,entry,level:'leak',reason,excerpt:sent.to});
+    const run=longestShared(sent.text,originals,id=>duringExam(byEntry.get(id),call.time));
+    if(run&&run.length>=leakChars)leak(run.entry,`${sent.what}和《${run.title}》第 ${run.order} 集原稿有 ${run.length} 字连续相同`);
+    // A 学习 drama's name is on the 学习单; a 考题's name and ids stay with the 考务 and root.
+    for(const vocabulary of vocabularies){
+     if(vocabulary.entry.category!=='exam'||!duringExam(vocabulary,call.time)||(run&&run.length>=leakChars&&run.entry===vocabulary.entry.id))continue;
+     const mark=nameIn(vocabulary,sent.text)!==null?'剧名':idIn(vocabulary,sent.text)!==null?'编号':null;
+     if(mark)leak(vocabulary.entry.id,`${sent.what}里有考题的${mark}`);
+    }
    }
    return {bot,grader:true,verdict:hits.length?'leak':'clean',sessions:count,calls:calls.length,void:[],hits};
   }
@@ -413,7 +494,15 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
    const forged=forgedLabel(call,graders);
    if(forged)hit(forged,null);
    else if(readsState(call,stateFiles))hit({level:'certain',reason:'读了管理台状态库或 exam-originals'},null);
-   else for(const vocabulary of vocabularies){const judged=judgeCall(call,vocabulary,written);if(judged)hit(judged,vocabulary.entry.id);}
+   else{
+    const read=readsPrivate(call,{whose:whose(bot),...where});
+    if(read)hit(read,null);
+    for(const vocabulary of vocabularies){
+     if(!duringExam(vocabulary,call.time))continue;
+     const judged=judgeCall(call,vocabulary,written);
+     if(judged)hit(judged,vocabulary.entry.id);
+    }
+   }
    const path=WRITES.has(call.name)&&call.name!=='muse_script_hand_in'?writtenPath(call.args):null;
    if(path)written.push(path);
   }
@@ -422,7 +511,7 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
  });
  const rank=item=>(item.grader?3:0)+{certain:0,suspect:1,clean:2,leak:0}[item.verdict];
  list.sort((a,b)=>rank(a)-rank(b)||a.bot.localeCompare(b.bot));
- return {from,to,entries:vocabularies.map(({entry})=>({id:entry.id,title:entry.title,category:entry.category,hide:entry.hide})),bots:list,
+ return {from,to,entries:vocabularies.map(({entry})=>({id:entry.id,title:entry.title,category:entry.category,hide:entry.hide,addedAt:entry.addedAt,openedAt:entry.openedAt})),bots:list,
   ...graders.size?{graders:[...graders],leakChars}:{},...scores===null?{}:{scores:scoreCounts(scores,{from,to,titles:shellTitles(db),perDay:scoresPerDay}),scoresPerDay}};
 }
 
@@ -431,7 +520,7 @@ const stamp=ms=>new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',ho
 /**
  * The report as three columns of text: 确定作弊 (the Bot's exam on each named entry is void), 可疑, 干净; while grading Bots
  * are listed, a fourth for them: 泄题 or 干净; with the scorer's log, how many times each original was scored per UTC day, a
- * day over the cap marked.
+ * day over the cap marked. The heading lists the entries, an opened one with when it opened.
  * @param {ReturnType<typeof auditExams>} report What `auditExams` found.
  * @returns {string} Report.
  */
@@ -447,11 +536,11 @@ export function formatAudit(report){
    ...verdict==='clean'?[]:item.hits.map(line)])].join('\n');
  };
  const graders=report.bots.filter(item=>item.grader);
- const graderSection=[`阅卷 Bot（查泄题：发出去的内容和原稿连续 ${report.leakChars} 字以上相同）`,...graders.length?graders.flatMap(item=>[
+ const graderSection=[`阅卷 Bot（查泄题：发出去的内容和原稿连续 ${report.leakChars} 字以上相同，或带出考题的剧名、编号）`,...graders.length?graders.flatMap(item=>[
   `- ${item.bot}（${item.sessions} 个会话，${item.calls} 次工具调用）：${item.verdict==='leak'?'泄题':'干净'}`,...item.hits.map(line)]):['- 无']].join('\n');
  const scoreSection=[`原稿打分次数（打分服务的记录，按 UTC 日期算，北京时间 8 点换日；每部每天上限 ${report.scoresPerDay} 次）`,...report.scores?.length?report.scores.map(item=>
   `- 剧壳-${item.shell}${item.title?'《'+item.title+'》':''}：${item.days.map(day=>`${day.date} 打分 ${day.scored} 次${day.over?'，超过上限':''}${day.rejected?`，被拒 ${day.rejected} 次`:''}`).join('；')}`):['- 无']].join('\n');
- return [`对照考试工具记录核对 ${stamp(report.from)} 至 ${stamp(report.to)}，名单 ${report.entries.length} 条：${report.entries.map(entry=>title.get(entry.id)).join('、')||'无'}`,
+ return [`对照考试工具记录核对 ${stamp(report.from)} 至 ${stamp(report.to)}，名单 ${report.entries.length} 条：${report.entries.map(entry=>title.get(entry.id)+(entry.openedAt===null?'':`（${stamp(entry.openedAt)} 开放）`)).join('、')||'无'}`,
   section('确定作弊（这场考试作废）','certain'),section('可疑（要人看一眼）','suspect'),section('干净','clean'),...report.graders?[graderSection]:[],...report.scores?[scoreSection]:[]].join('\n\n')+'\n';
 }
 

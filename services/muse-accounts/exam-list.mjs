@@ -3,7 +3,7 @@
  * While a drama is under exam, every Muse account may still find it in 剧壳's search, marked and without its synopsis, but
  * may not list or link its script files, so neither the desktop nor a cloud Bot can download the original whatever its
  * version. The file groups the held 剧壳 ids and titles (in the console's `dramaKey` form) by the sentence their entry tells
- * Muse; open 学习 entries and the scripts an entry gives are already left out. Without the file nothing is held.
+ * Muse; open entries and the scripts an entry gives are already left out. Without the file nothing is held.
  *
  * `grader_bots`, when the file has it, names the DS Bot ids of the grading Bots (阅卷 Bot), which read the originals: a call
  * whose `x-muse-bot-id` label (credit-labels.mjs) is one of them is not held. The Muse desktop host sets that label from the
