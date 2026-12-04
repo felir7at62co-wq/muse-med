@@ -10,7 +10,7 @@ import {STATE_SCHEMAS} from './server.mjs';
 import {openState} from './state.mjs';
 import {addVersion,dramaKey} from './scripts.mjs';
 import {addExam,addGrader,openExamAsRoot} from './exams.mjs';
-import {auditExams,duringExam,examVocabulary,formatAudit,judgeCall,longestShared,originalsOf,parseTime,readSessionLog,readsPrivate,readsState,LEAK_CHARS} from './exam-audit.mjs';
+import {abRound,auditAbRound,auditExams,duringExam,examVocabulary,formatAbAudit,formatAudit,judgeCall,longestShared,originalsOf,parseTime,readSessionHeader,readSessionLog,readsPrivate,readsState,LEAK_CHARS} from './exam-audit.mjs';
 
 const HERE=dirname(fileURLToPath(import.meta.url));
 const episode=content=>[{order:1,title:'第1集',content}];
@@ -408,4 +408,77 @@ test('reading the 考务\'s sessions, its folder or root\'s inbox voids the exam
   assert.equal(readsPrivate({name:'bash',args:{command:'ls /srv/muse/sessions'}},{whose,sessions:'/srv/muse/sessions'})?.reason,'翻了整个会话目录');
   assert.equal(readsPrivate({name:'read',args:{path:'/srv/muse/bot/inflight.json'}},{whose,bot:'/srv/muse/bot'})?.reason,'读了 DS Bot 的目录');
  }finally{state.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+// One skill comparison: 视频转写主编 wrote the candidate, root locked it at LOCK and drew the 学习 drama's 剧壳 625, and pass X
+// went out at SLIP. 考生甲 wrote pass X, 考生乙 pass Y; 别的 Bot only read pass X. 旧编辑 touched the drama a year before.
+function abCloud(root){
+ const AB='AB-20261205-1',LOCK=T,SLIP=T+20_000,OLD=T-400*86_400_000,CAND='abc123def456';
+ const at=ms=>new Date(ms).toISOString(),lines=items=>items.map(line=>JSON.stringify(line)+'\n').join('');
+ const locked={at:at(LOCK),event:'locked',candidate:CAND,skill:'转写技能',base_sha256:'0'.repeat(64),by:'视频转写主编'};
+ const drawn={at:at(LOCK+5_000),event:'drawn',candidate:CAND,number:AB,shell:'625',family:'625'};
+ const log=join(root,'ab-log.jsonl'),early=join(root,'ab-log-early.jsonl');
+ writeFileSync(log,lines([locked,drawn,{at:at(SLIP),event:'slip',candidate:CAND,number:AB,side:'X'},
+  {at:at(SLIP+60_000),event:'slip',candidate:CAND,number:AB,side:'Y'}])+'{"cut');
+ writeFileSync(early,lines([locked,drawn]));
+ const sessions=join(root,'sessions'),pass=side=>`/var/lib/muse-cloud/workspace/转写生产/${AB}-${side}/episodes/第1集.md`;
+ const library='/var/lib/muse-cloud/workspace/剧本库/顾先生的失约挚爱/第1集.md';
+ writeSession(sessions,'s-au',[[LOCK-1000,'read',{path:'/work/技能/转写技能.md'},OK],[LOCK+30_000,'drama_script_search',{query:'顾先生的失约'},OK]]);
+ writeSession(sessions,'s-old',[[OLD,'drama_script_download',{id:'625'},ORIGINAL],
+  [OLD+1000,'bash',{command:'sqlite3 /var/lib/muse-console/state.sqlite "select 1"'},OK]]);
+ writeSession(sessions,'s-ex',[[SLIP-90_000,'drama_script_search',{query:'顾先生的失约'},OK],[SLIP+1000,'write',{path:pass('X'),content:'转写'},OK],
+  [SLIP+2000,'read',{path:pass('X')},OK]]);
+ writeSession(sessions,'s-ex-sub',[[OLD,'read',{path:library},ORIGINAL]],{zstd:true,parentSession:'s-ex'});
+ writeSession(sessions,'s-ex2',[[SLIP-5000,'read',{path:'/work/a.md'},OK],[SLIP+70_000,'write',{path:pass('Y'),content:'转写'},OK]]);
+ writeSession(sessions,'s-by',[[OLD,'drama_script_download',{id:'625'},ORIGINAL],[SLIP+3000,'read',{path:pass('X')},OK]]);
+ const bots=join(root,'state.json');
+ writeFileSync(bots,JSON.stringify({bots:{b1:{name:'考生甲',sessionId:'s-ex'},b2:{name:'考生乙',segments:[{sessionId:'s-ex2'}]},
+  b3:{name:'别的 Bot',sessionId:'s-by'},b4:{name:'视频转写主编',sessionId:'s-au'},b5:{name:'旧编辑',sessionId:'s-old'}}}));
+ return {AB,LOCK,SLIP,CAND,log,early,sessions,bots};
+}
+
+test('a skill comparison checks its author before the lock and its examinees before the first pass, over all their logs',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-exam-audit-ab-'));
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  const ids=seed(state);
+  const {AB,LOCK,SLIP,CAND,log,early,sessions,bots}=abCloud(dir);
+  const audit=extra=>auditAbRound({db:state,sessions,bots,log,number:AB,stateFiles:['state.sqlite'],...extra});
+  const report=audit({});
+  assert.deepEqual([report.candidate,report.skill,report.shell,report.by,report.entries,report.lockedAt,report.slipAt],[CAND,'转写技能','625','视频转写主编',[ids.learn],LOCK,SLIP]);
+  assert.deepEqual([report.author.bot,report.author.verdict,report.author.calls],['视频转写主编','clean',1],'its search after the lock is not counted');
+  assert.deepEqual(report.examinees.map(item=>[item.bot,item.verdict,item.sessions,item.hits.map(hit=>[hit.level,hit.reason])]),[
+   ['考生乙','clean',1,[]],
+   ['考生甲','certain',2,[['certain','读了共享盘里这一族的稿'],['suspect','在剧壳里搜了被藏剧']]],
+  ],'别的 Bot only read a pass folder, so it is no examinee; 考生甲\'s subagent counts as 考生甲');
+  const old=audit({author:'旧编辑'}).author;
+  assert.deepEqual([old.verdict,old.hits.map(hit=>hit.reason)],['certain',['下载了被藏剧的剧壳剧本','读了管理台状态库或 exam-originals']]);
+  assert.equal(audit({author:'b5'}).author.bot,'旧编辑','a DS Bot id names its Bot');
+  assert.deepEqual(audit({author:'muse-skill-evolution'}).author,{bot:'muse-skill-evolution',until:LOCK,verdict:'unchecked',reason:'DS Bot 里没有这个 Bot 的会话',sessions:0,calls:0,hits:[]});
+  const before=audit({log:early});
+  assert.deepEqual([before.slipAt,before.examinees],[null,[]]);
+  assert.match(formatAbAudit(before),/\n\n考生（还没发卷）\n$/);
+  assert.throws(()=>audit({number:'AB-20261205-9'}),/没有 AB-20261205-9 抽剧/);
+  writeFileSync(join(dir,'other.jsonl'),readFileSync(log,'utf8').replace(/"625"/g,'"999"'));
+  assert.throws(()=>audit({log:join(dir,'other.jsonl')}),/管理台没有拿着剧壳-999 的条目/);
+  assert.equal(abRound(log,AB).slipAt,SLIP,'the earliest slip of the round');
+  assert.equal(readSessionHeader(join(sessions,'--w--','s-ex-sub','session.v4.jsonl.zstd')).parentSession,'s-ex');
+ }finally{state.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('the command checks a skill comparison by its question number and prints ids, never the drama\'s name',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-exam-audit-ab-cli-'));
+ try{
+  const path=join(dir,'state.sqlite'),state=openState(path,{schemas:STATE_SCHEMAS});
+  const ids=seed(state);state.close();
+  const {AB,log,sessions,bots}=abCloud(dir);
+  const run=extra=>execFileSync(process.execPath,[join(HERE,'exam-audit.mjs'),'--db',path,'--sessions',sessions,...extra],{encoding:'utf8',stdio:'pipe'});
+  const text=run(['--bots',bots,'--ab-log',log,'--ab-number',AB]);
+  assert.match(text,new RegExp(`^技能对照 ${AB} 核对：候选 abc123def456（转写技能），抽到剧壳-625（管理台条目 #${ids.learn}）\n\n出改动的 Bot（锁改动 .+ 以前的全部记录）\n- 视频转写主编（1 个会话，1 次工具调用）：干净\n\n考生（第一遍发卷 .+ 以前的全部记录；`));
+  assert.match(text,/\n- 考生甲（2 个会话，2 次工具调用）：碰过\n  · .+ 确定 read：读了共享盘里这一族的稿｜.+\n  · .+ 可疑 drama_script_search：在剧壳里搜了被藏剧｜顾先生的失约\n$/);
+  assert.equal(text.includes('《'),false);
+  assert.equal(JSON.parse(run(['--bots',bots,'--ab-log',log,'--ab-number',AB,'--ab-author','旧编辑','--json'])).author.verdict,'certain');
+  for(const extra of [['--ab-log',log,'--ab-number',AB],['--bots',bots,'--ab-log',log,'--ab-number','转写-20261206'],['--bots',bots,'--ab-number',AB],
+   ['--bots',bots,'--ab-log',log,'--ab-number',AB,'--from','2026-12-05 08:00']])assert.throws(()=>run(extra),/usage/,extra.join(' '));
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });

@@ -40,8 +40,16 @@
  * many times each original was scored in the window, per 剧壳 id and UTC day (the day its daily cap counts by), with the
  * requests it refused beside them; a day scored more often than `--scores-per-day` (the scorer's own option, default 4) is
  * marked over the cap.
+ *
+ * `node exam-audit.mjs --db <state.sqlite> --sessions <home/sessions> --bots <home/bot/state.json> --ab-log <ab-log.jsonl>
+ *  --ab-number <AB-YYYYMMDD-n> [--ab-author <Bot>] [--records <export.sqlite>] [--json]` checks one skill comparison of
+ * exam_ops' AB log instead (deploy/cloud-muse/team/exam_ops.py): whether the Bot that wrote the candidate touched the drawn
+ * drama before root locked the candidate, and whether each examinee touched it before the round's first pass was handed out,
+ * over every session log of those Bots, however old. The author is `--ab-author` or the candidate's own `by`; the examinees
+ * are the Bots whose write tools wrote into the round's pass folders `转写生产/<number>-X|Y/`. A call is judged as above
+ * against the console entries that hold the drawn 剧壳 id, opened or not, and a read of the state database counts too.
  */
-import {readFileSync,readdirSync,realpathSync,statSync} from 'node:fs';
+import {closeSync,openSync,readFileSync,readSync,readdirSync,realpathSync,statSync} from 'node:fs';
 import {basename,dirname,join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
@@ -49,7 +57,10 @@ import {parseArgs} from 'node:util';
 import {zstdDecompressSync} from 'node:zlib';
 import {examFamilies,listGraders,marksOf} from './exams.mjs';
 
-const USAGE='usage: node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --from <time> --to <time> [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--leak-chars <n>] [--scores <score-log.jsonl> [--scores-per-day <n>]] [--json]';
+const USAGE='usage: node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --from <time> --to <time> [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--leak-chars <n>] [--scores <score-log.jsonl> [--scores-per-day <n>]] [--json]\n'
+ +'       node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --bots <home/bot/state.json> --ab-log <ab-log.jsonl> --ab-number <AB-YYYYMMDD-n> [--ab-author <Bot>] [--records <export.sqlite>] [--json]';
+// Longest session header line read before giving up on a plain log.
+const HEADER_MAX=16*1024*1024;
 /** Characters in a row, after normalizing, that make a grading Bot's outgoing text a leak of an original. */
 export const LEAK_CHARS=80;
 // Originals are indexed every GRAM characters by their GRAM-character piece; a run of GRAM*2-1 or more always holds one.
@@ -88,8 +99,9 @@ const isWeb=name=>name==='web_fetch'||name==='web_search'||name==='read_browser'
 const isRead=name=>READS.has(name)||name.startsWith('terminal_');
 
 // Muse appends independently compressed frames, and Node's one-shot decoder reads only the first, so each frame is found
-// before it is decoded (scripts/diagnose-first-turn.mjs, session-persistence-jsonl/src/zstd.ts).
-function decodeZstdFrames(source){
+// before it is decoded (scripts/diagnose-first-turn.mjs, session-persistence-jsonl/src/zstd.ts). `enough` stops after the
+// frame it accepts.
+function decodeZstdFrames(source,enough=()=>false){
  const frames=[];let offset=0;
  while(offset<source.length){
   const start=offset;
@@ -110,8 +122,33 @@ function decodeZstdFrames(source){
   }
   if(checksum)offset+=4;
   frames.push(zstdDecompressSync(source.subarray(start,offset)));
+  if(enough(frames.at(-1)))break;
  }
  return Buffer.concat(frames);
+}
+
+/**
+ * A session log's header alone: a plain log's first line, read up to its end; a zstd log's frames decoded up to the first line's end.
+ * @param {string} file Path of a `.jsonl` or `.jsonl.zstd` log.
+ * @returns {object|null} The header; null when the first line is not a whole session header.
+ */
+export function readSessionHeader(file){
+ let text;
+ if(file.endsWith('.zstd'))text=decodeZstdFrames(readFileSync(file),frame=>frame.includes(10)).toString('utf8');
+ else{
+  const fd=openSync(file,'r'),chunks=[],chunk=Buffer.alloc(65536);
+  try{
+   for(let total=0;total<HEADER_MAX;){
+    const read=readSync(fd,chunk,0,chunk.length,total);
+    if(!read)break;
+    chunks.push(Buffer.from(chunk.subarray(0,read)));total+=read;
+    if(chunk.subarray(0,read).includes(10))break;
+   }
+  }finally{closeSync(fd);}
+  text=Buffer.concat(chunks).toString('utf8');
+ }
+ try{const header=JSON.parse(text.split('\n',1)[0]);return header?.type==='session'?header:null;}
+ catch{return null;/* a first line cut short or too long is no header */}
 }
 
 /**
@@ -431,6 +468,13 @@ function shellTitles(db){
  return titles;
 }
 
+// The Bot a session belongs to ({id, name}): its own from DS Bot's state, or the Bot whose session started it (a subagent's);
+// `会话 <id>` with a null id when neither names it.
+function ownerOf(owner,parent){
+ return id=>{let at=id;for(let hop=0;hop<20&&at;hop++){if(owner.has(at))return owner.get(at);at=parent.get(at)??null;}return {id:null,name:'会话 '+String(id).slice(0,8)};};
+}
+const excerptOf=args=>argumentText(args).replace(/\s+/g,' ').slice(0,120);
+
 /**
  * Check every session log for calls in the window that touched a held family.
  * @param {{db:import('node:sqlite').DatabaseSync,records?:import('node:sqlite').DatabaseSync|null,sessions:string,bots?:string|null,
@@ -453,9 +497,7 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
  const vocabularies=examVocabulary(db,{records,entries}),{owner,rooms}=botsOf(bots),graders=new Set(listGraders(db).map(row=>row.bot));
  const logs=readdirSync(sessions,{recursive:true}).map(String).filter(path=>LOG.test(path)).map(path=>join(sessions,path))
   .filter(file=>statSync(file).mtimeMs>=from).map(readSessionLog).filter(log=>log.header);
- const parent=new Map(logs.map(log=>[log.header.id,log.header.parentSession??null]));
- // A subagent's session belongs to the Bot whose session started it.
- const botOf=id=>{let at=id;for(let hop=0;hop<20&&at;hop++){if(owner.has(at))return owner.get(at);at=parent.get(at)??null;}return {id:null,name:'会话 '+String(id).slice(0,8)};};
+ const botOf=ownerOf(owner,new Map(logs.map(log=>[log.header.id,log.header.parentSession??null])));
  const whose=caller=>session=>{const who=botOf(session);return who.id!==null&&graders.has(who.id)?'grader':who.name===caller?'self':'other';};
  const where={sessions,bot:bots?dirname(bots):null},byEntry=new Map(vocabularies.map(vocabulary=>[vocabulary.entry.id,vocabulary]));
  const everyEntry=[...byEntry.keys()];
@@ -491,7 +533,7 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
   }
   const written=[],hits=[];
   for(const call of calls){
-   const hit=(judged,id)=>hits.push({time:call.time,session:call.session,tool:call.name,entry:id,...judged,excerpt:argumentText(call.args).replace(/\s+/g,' ').slice(0,120)});
+   const hit=(judged,id)=>hits.push({time:call.time,session:call.session,tool:call.name,entry:id,...judged,excerpt:excerptOf(call.args)});
    const forged=forgedLabel(call,graders);
    if(forged)hit(forged,null);
    else if(readsState(call,stateFiles))hit({level:'certain',reason:'读了管理台状态库或 exam-originals'},null);
@@ -514,6 +556,87 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
  list.sort((a,b)=>rank(a)-rank(b)||a.bot.localeCompare(b.bot));
  return {from,to,entries:vocabularies.map(({entry})=>({id:entry.id,title:entry.title,category:entry.category,hide:entry.hide,addedAt:entry.addedAt,openedAt:entry.openedAt})),bots:list,
   ...graders.size?{graders:[...graders],leakChars}:{},...scores===null?{}:{scores:scoreCounts(scores,{from,to,titles:shellTitles(db),perDay:scoresPerDay}),scoresPerDay}};
+}
+
+/**
+ * One skill comparison as exam_ops' AB log (`ab-log.jsonl`, one JSON line per event with `at` and `event`) records it: the
+ * round's `drawn` line, its candidate's `locked` line and its earliest `slip` line. A cut or foreign line is skipped.
+ * @param {string} file The AB log.
+ * @param {string} number The round's question number (`AB-<YYYYMMDD>-<n>`).
+ * @returns {{number:string,candidate:string,skill:string|null,shell:string,by:string|null,lockedAt:number,slipAt:number|null}}
+ *  The candidate, its skill, the drawn 剧壳 id, who the candidate says wrote it (`by`, empty as null), when it was locked, and
+ *  when the first pass was handed out (null before that), in epoch milliseconds.
+ * @throws {Error} When the log cannot be read, has no `drawn` line for the number or no `locked` line for its candidate.
+ */
+export function abRound(file,number){
+ const events=[];
+ for(const text of readFileSync(file,'utf8').split('\n')){
+  try{const line=JSON.parse(text);if(line&&typeof line==='object'&&Number.isFinite(Date.parse(line.at)))events.push(line);}
+  catch{/* a line cut short by a crash of exam_ops; the next line is whole again */}
+ }
+ const drawn=events.find(line=>line.event==='drawn'&&line.number===number&&typeof line.candidate==='string'&&line.shell!==undefined);
+ if(!drawn)throw Error(`AB 记录里没有 ${number} 抽剧的那一行（drawn）`);
+ const locked=events.find(line=>line.event==='locked'&&line.candidate===drawn.candidate);
+ if(!locked)throw Error(`AB 记录里没有候选 ${drawn.candidate} 锁定的那一行（locked）`);
+ const slips=events.filter(line=>line.event==='slip'&&line.number===number).map(line=>Date.parse(line.at));
+ return {number,candidate:drawn.candidate,skill:typeof locked.skill==='string'?locked.skill:null,shell:String(drawn.shell),
+  by:typeof locked.by==='string'&&locked.by?locked.by:null,lockedAt:Date.parse(locked.at),slipAt:slips.length?Math.min(...slips):null};
+}
+
+/**
+ * One Bot's check in `auditAbRound`: its calls before `until` (epoch milliseconds) and the hits among them, as in `auditExams`
+ * without `entry`. `unchecked`, with `reason`, when the author names no Bot of DS Bot's state.
+ * @typedef {{bot:string|null,until:number,verdict:'certain'|'suspect'|'clean'|'unchecked',reason?:string,sessions:number,calls:number,
+ *  hits:Array<{time:number,session:string,tool:string,level:'certain'|'suspect',reason:string,excerpt:string}>}} AbCheck
+ */
+
+/**
+ * Whether the Bots of one skill comparison touched its drawn drama before they were to know it: the author before its candidate
+ * was locked, each examinee before the round's first pass was handed out, over every one of their session logs. Only headers
+ * are read to find whose logs they are, and only logs written since the first pass to find the examinees.
+ * @param {{db:import('node:sqlite').DatabaseSync,records?:import('node:sqlite').DatabaseSync|null,sessions:string,bots:string,log:string,
+ *  number:string,author?:string|null,stateFiles?:string[]}} input State database, export database, sessions root, DS Bot's
+ *  state.json, the AB log, the round's question number, the author's Bot name or id (default the candidate's `by`), and file
+ *  names the state database goes by.
+ * @returns {ReturnType<typeof abRound>&{entries:number[],author:AbCheck,examinees:AbCheck[]}} The round, the console entries
+ *  that hold its 剧壳 id, one check for the author and one per examinee, by name.
+ * @throws {Error} When the round cannot be read (`abRound`) or no console entry holds its 剧壳 id.
+ */
+export function auditAbRound({db,records=null,sessions,bots,log,number,author=null,stateFiles=[]}){
+ const round=abRound(log,number);
+ const vocabularies=examVocabulary(db,{records}).filter(vocabulary=>vocabulary.shells.has(round.shell));
+ if(!vocabularies.length)throw Error(`管理台没有拿着剧壳-${round.shell} 的条目，查不了`);
+ const {owner}=botsOf(bots);
+ const headers=readdirSync(sessions,{recursive:true}).map(String).filter(path=>LOG.test(path)).map(path=>join(sessions,path))
+  .map(file=>[file,readSessionHeader(file)]).filter(([,header])=>header);
+ const botOf=ownerOf(owner,new Map(headers.map(([,header])=>[header.id,header.parentSession??null])));
+ const events=new Map(),eventsOf=file=>{if(!events.has(file))events.set(file,readSessionLog(file).events);return events.get(file);};
+ const pass=new RegExp(`转写生产/${number.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}-[XY](?:/|$)`),examinees=new Set();
+ if(round.slipAt!==null)for(const [file,header] of headers){
+  if(statSync(file).mtimeMs<round.slipAt)continue;
+  if(callsOf(eventsOf(file),round.slipAt,Infinity).some(call=>WRITES.has(call.name)&&pass.test(writtenPath(call.args)??'')))examinees.add(botOf(header.id).name);
+ }
+ const check=(bot,until)=>{
+  const calls=headers.filter(([,header])=>botOf(header.id).name===bot)
+   .flatMap(([file,header])=>callsOf(eventsOf(file),-Infinity,until-1).map(call=>({...call,session:header.id}))).sort((a,b)=>a.time-b.time);
+  const written=[],hits=[];
+  for(const call of calls){
+   const hit=judged=>hits.push({time:call.time,session:call.session,tool:call.name,...judged,excerpt:excerptOf(call.args)});
+   const judged=readsState(call,stateFiles)?{level:'certain',reason:'读了管理台状态库或 exam-originals'}:
+    vocabularies.map(vocabulary=>judgeCall(call,vocabulary,written)).find(Boolean);
+   if(judged)hit(judged);
+   const path=WRITES.has(call.name)&&call.name!=='muse_script_hand_in'?writtenPath(call.args):null;
+   if(path)written.push(path);
+  }
+  return {bot,until,verdict:hits.some(hit=>hit.level==='certain')?'certain':hits.length?'suspect':'clean',
+   sessions:new Set(calls.map(call=>call.session)).size,calls:calls.length,hits};
+ };
+ const names=new Map([...owner.values()].flatMap(who=>[[who.id,who.name],[who.name,who.name]]));
+ const asked=author??round.by,name=asked===null?null:names.get(asked)??null;
+ return {...round,entries:vocabularies.map(vocabulary=>vocabulary.entry.id),
+  author:name===null?{bot:asked,until:round.lockedAt,verdict:'unchecked',reason:asked===null?'候选没写 by，也没给 --ab-author':'DS Bot 里没有这个 Bot 的会话',sessions:0,calls:0,hits:[]}
+   :check(name,round.lockedAt),
+  examinees:round.slipAt===null?[]:[...examinees].sort().map(bot=>check(bot,round.slipAt))};
 }
 
 const stamp=ms=>new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -546,6 +669,23 @@ export function formatAudit(report){
 }
 
 /**
+ * A skill comparison's check as text: the round by ids (never the drama's name), then the author and the examinees, each 碰过,
+ * 可疑, 干净 or 没查 with its hits.
+ * @param {ReturnType<typeof auditAbRound>} report What `auditAbRound` found.
+ * @returns {string} Report.
+ */
+export function formatAbAudit(report){
+ const words={certain:'碰过',suspect:'可疑（要人看一眼）',clean:'干净'};
+ const line=hit=>`  · ${stamp(hit.time)} ${{certain:'确定',suspect:'可疑'}[hit.level]} ${hit.tool}：${hit.reason}｜${hit.excerpt}`;
+ const bot=item=>item.verdict==='unchecked'?[`- ${item.bot??'（没写）'}：没查，${item.reason}`]
+  :[`- ${item.bot}（${item.sessions} 个会话，${item.calls} 次工具调用）：${words[item.verdict]}`,...item.hits.map(line)];
+ return [`技能对照 ${report.number} 核对：候选 ${report.candidate}${report.skill?'（'+report.skill+'）':''}，抽到剧壳-${report.shell}（管理台条目 ${report.entries.map(id=>'#'+id).join('、')}）`,
+  [`出改动的 Bot（锁改动 ${stamp(report.lockedAt)} 以前的全部记录）`,...bot(report.author)].join('\n'),
+  [report.slipAt===null?'考生（还没发卷）':`考生（第一遍发卷 ${stamp(report.slipAt)} 以前的全部记录；考生是往 转写生产/${report.number}-X、-Y 里写过文件的 Bot）`,
+   ...report.slipAt===null?[]:report.examinees.length?report.examinees.flatMap(bot):['- 还没有 Bot 往这两个文件夹里写过文件']].join('\n')].join('\n\n')+'\n';
+}
+
+/**
  * A time from the command line: epoch milliseconds, an ISO time, or `YYYY-MM-DD HH:MM[:SS]` in Beijing time.
  * @param {string|undefined} value Text.
  * @returns {number} Epoch milliseconds, NaN when unreadable.
@@ -558,14 +698,27 @@ export function parseTime(value){
 }
 
 /**
- * Command entry: print the report (text, or JSON with `--json`). The `--db` file's name also counts as the state database.
+ * Command entry: print the report (text, or JSON with `--json`), or with `--ab-number` a skill comparison's check. The `--db`
+ * file's name also counts as the state database.
  * @param {string[]} [args] Command arguments.
  * @returns {void}
- * @throws {Error} The usage error.
+ * @throws {Error} The usage error, or what `auditAbRound` throws.
  */
 export function main(args=process.argv.slice(2)){
  const {values}=parseArgs({args,options:{db:{type:'string'},sessions:{type:'string'},from:{type:'string'},to:{type:'string'},bots:{type:'string'},
-  records:{type:'string'},entry:{type:'string',multiple:true},'leak-chars':{type:'string'},scores:{type:'string'},'scores-per-day':{type:'string'},json:{type:'boolean'}}});
+  records:{type:'string'},entry:{type:'string',multiple:true},'leak-chars':{type:'string'},scores:{type:'string'},'scores-per-day':{type:'string'},json:{type:'boolean'},
+  'ab-log':{type:'string'},'ab-number':{type:'string'},'ab-author':{type:'string'}}});
+ if(['ab-log','ab-number','ab-author'].some(key=>values[key]!==undefined)){
+  if(!values.db||!values.sessions||!values.bots||!values['ab-log']||!/^AB-\d{8}-\d{1,6}$/.test(values['ab-number']??'')||values['ab-author']===''
+   ||['from','to','entry','leak-chars','scores','scores-per-day'].some(key=>values[key]!==undefined))throw Error(USAGE);
+  const db=new DatabaseSync(values.db,{readOnly:true}),records=values.records?new DatabaseSync(values.records,{readOnly:true}):null;
+  try{
+   const report=auditAbRound({db,records,sessions:values.sessions,bots:values.bots,log:values['ab-log'],number:values['ab-number'],
+    author:values['ab-author']??null,stateFiles:[basename(values.db)]});
+   process.stdout.write(values.json?JSON.stringify(report)+'\n':formatAbAudit(report));
+  }finally{db.close();records?.close();}
+  return;
+ }
  const [from,to]=[parseTime(values.from),parseTime(values.to)];
  const leakChars=values['leak-chars']===undefined?LEAK_CHARS:/^\d{1,6}$/.test(values['leak-chars'])?Number(values['leak-chars']):NaN;
  const perDay=values['scores-per-day'];
