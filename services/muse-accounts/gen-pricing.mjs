@@ -19,8 +19,9 @@ export function mediakitUpscaleCoefficient(resolution,fps=null){
 // Seedance billing tokens = frames × width × height / 1024 (Volcengine formula), with seconds × 24 + 1 frames (a 5-second clip is 121).
 // Pixels per resolution are the largest output size over the aspect ratios: Seedance 2.0's 480p clips are 496×864 (12-05: 5 s 9:16
 // reported 50,638 tokens). 720p and 1080p are not yet measured and stay at the nominal size.
-// Resolutions whose output size was measured: their quote is the most a clip can cost; others carry `videoCapMarginPercent`.
-const MEASURED_VIDEO=new Set(['480p']);
+// Model and resolution pairs whose output was measured: their quote is the most a clip can cost; others carry `videoCapMarginPercent`.
+// Seedance 2.5 and 2.5-flash 480p clips came in 0.9% above this quote (12-05), so the measurement holds for 2.0 only.
+const MEASURED_VIDEO=new Set(['doubao-seedance-2-0-260128 480p']);
 const VIDEO_PIXELS={'480p':496*864,'720p':1280*720,'1080p':1920*1080,'2k':2560*1440,'4k':3840*2160};
 const fenOf=yuan=>Number.isFinite(yuan)&&yuan>=0?Math.ceil(yuan*100-1e-9):null;
 const money=fen=>'¥'+(fen/100).toFixed(2);
@@ -156,7 +157,7 @@ async function readCapped(response,maxBytes,signal){
 /** Keep 剧变's public price list in memory and price generation jobs from it.
  * The list is fetched without a key, refreshed in the background after `ttlMs`, and the last good list stays when a refresh fails.
  * @param {object} [options] `{url, fetchImpl, now, ttlMs, timeoutMs, maxBytes, quotaPerYuan, onWarn, videoCapMarginPercent}`; `quotaPerYuan` converts ratio-only rows (new-api `model_ratio`) to 元;
- *  `videoCapMarginPercent` is added to a video quote's cap at a resolution whose output size is not measured.
+ *  `videoCapMarginPercent` is added to a video quote's cap unless the model's output at that resolution was measured.
  * @returns {object} `ready`, `refresh`, quote and cost functions (`image`, `imageCost`, `video`, `videoCost`, `upscale`, `upscaleCost`, `erase`) and `status`.
  */
 export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetchImpl=globalThis.fetch,now=Date.now,ttlMs=3600000,timeoutMs=10000,maxBytes=4*1024*1024,quotaPerYuan=500000,onWarn=()=>console.error('[muse-gen] 剧变 price list refresh failed; the last good list stays'),videoCapMarginPercent=10}={}){
@@ -229,13 +230,13 @@ export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetc
   /** Quote one Seedance clip from the formula tokens.
    * @param {object} input `{model, seconds, resolution}`.
    * @returns {{fen:number|null, capFen:number|null, basis:string, state:string}} Quote in fen, and the most the clip can be
-   *  charged: the quote at a measured resolution, the quote plus `videoCapMarginPercent` otherwise.
+   *  charged: the quote for a measured model and resolution, the quote plus `videoCapMarginPercent` otherwise.
    */
   video({model,seconds,resolution}){
    const tokens=videoTokenEstimate(resolution,seconds);if(tokens===null)return {fen:null,capFen:null,state:'unpriced',basis:'这个分辨率没有估价公式'};
    const price=factsPrice(model,{tokens,resolution:String(resolution).toLowerCase(),video_input:'none'});
    if(price.fen===null)return {fen:null,capFen:null,state:'unpriced',basis:price.why};
-   const capFen=MEASURED_VIDEO.has(String(resolution).toLowerCase())?price.fen:Math.ceil(price.fen*(100+videoCapMarginPercent)/100);
+   const capFen=MEASURED_VIDEO.has(`${model} ${String(resolution).toLowerCase()}`)?price.fen:Math.ceil(price.fen*(100+videoCapMarginPercent)/100);
    return {fen:price.fen,capFen,state:'estimated',basis:`按剧变价目估算：${resolution} ${seconds} 秒约 ${money(price.fen)}，出片后按实际用量结算`};
   },
   /** Settle a clip from the provider's reported tokens.
