@@ -22,6 +22,17 @@ it('uses an episode specified in a separate sentence when the delivery instructi
     .toEqual({ episodes: [11], series: false })
 })
 
+it.each([
+  ['做第10集，不重做第11集。交付成片和同版剪映草稿。', [10]],
+  ['做第10集，别重做前9集，或提前开始第11集。交付成片和同版剪映草稿。', [10]],
+  ['做第10集，别重做第1到9集和第11集或 EP12。交付成片和同版剪映草稿。', [10]],
+  ['做第10集，别重做前9集，然后做第11集。交付成片和同版剪映草稿。', [10, 11]],
+  ['只做第10集。第11集也要制作。交付成片和同版剪映草稿。', [10, 11]],
+  ['不要输出第11集成片，交付第10集 MP4 和草稿。', [10]],
+])('keeps only the affirmative delivery scope of %s', (request, episodes) => {
+  expect(shortDramaDraftRequirement([instruction(request)])).toEqual({ episodes, series: false })
+})
+
 it('retains an all-episodes assignment across an image-only message and clears it on explicit review-only input', () => {
   const request = instruction('Export an MP4 and a CapCut draft for all episodes.')
   const screenshot = createUserMessage({ source: { kind: 'user' }, content: [{
@@ -36,4 +47,6 @@ it('requires both deliverables in the action and leaves draft-only and video-onl
   expect(shortDramaDraftRequirement([instruction('剪映草稿仅供参考。请输出成片。')])).toBeUndefined()
   expect(shortDramaDraftRequirement([instruction('输出剪映草稿。')])).toBeUndefined()
   expect(shortDramaDraftRequirement([instruction('只做预览再导出成片与草稿。')])).toBeUndefined()
+  expect(shortDramaDraftRequirement([instruction('别生成第11集成片和剪映草稿。')])).toBeUndefined()
+  expect(shortDramaDraftRequirement([instruction('只预览第10集，别重做前9集或提前开始第11集。')])).toBeUndefined()
 })

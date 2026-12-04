@@ -992,6 +992,22 @@ it('reports a missing project binding only for scoped short-drama delivery', asy
   await expect(check('给我导出成片和剪映草稿')).resolves.toBeUndefined()
 })
 
+it('requires the actual Pei EP10 assignment to stage only episode 10 and its paired draft', async () => {
+  const f = await fixture(), h = await formalHost(f)
+  const session = h.owner.session, briefSeq = session.seq
+  const text = '请从主会话派发一个无人值守制作任务，把《裴总，你女儿长了乌鸦嘴》第10集从定稿做到可交付。'
+    + String.raw`工作区是 D:\Muse\剧变\裴总，你女儿长了乌鸦嘴，剧变项目7241。`
+    + '只做第10集；按这次授权登记本集制作范围，先查原订单，别重做前9集或提前开始第11集。'
+    + '按本项目预算和交付要求自行分镜、核对素材和每位说话人的声线、生成并逐镜转高清、自检和局部返工。'
+    + '最终成片严格超过60秒，按真实剧情安排时长，竖屏1440×2560、60帧、视频码率至少4.6 Mbps，单行朱雀仿宋、音画对齐、统一片尾。'
+    + '交付验过的 MP4 和同版可编辑剪映草稿，把实际路径、问题与复验、用时和费用报回主会话。'
+    + '执行时无人催跑、无人帮找问题；能自己处理就完成，确需人工或授权不清就如实报告具体卡点。'
+  const original = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+  await expect(h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), briefSeq, f.root, {
+    originalMessages: async () => [original], session, signal,
+  })).rejects.toThrow(/本轮同版草稿交付待修：第 10 集缺少已归档成片、同版草稿及回执。保留候选/u)
+})
+
 it('checks the real staged draft at completion, leaves other episodes alone, and accepts the restored pair', async () => {
   const f = await fixture(1, '_probe/repair-staging'), h = await formalHost(f, true, { unattended: true })
   const session = h.owner.session, briefSeq = session.seq
