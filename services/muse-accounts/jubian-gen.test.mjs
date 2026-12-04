@@ -79,12 +79,16 @@ test('an answered request without an image is a bad response, a refusal keeps it
  await assert.rejects(createJubianGen({key:()=>undefined,transport:()=>{throw Error('not called');}}).images({model:'m',protocol:'openai',prompt:'p'}),error=>error.kind==='not_configured');
 });
 
-test('Seedance submit puts parameters in the prompt tail, strips typed flags and keeps image roles',async()=>{
+test('Seedance submit puts parameters in the prompt tail and sound in the body, strips typed flags and keeps image roles',async()=>{
  const {calls,gen}=client({body:{id:'cgt-2026-abc'}});
  assert.deepEqual(await gen.submitVideo({model:'doubao-seedance-2-0-260128',prompt:'海边奔跑 --duration 99 --ratio 1:1',images:[{url:'https://muse.tos/a.png?sig',role:'reference_image'}],ratio:'9:16',durationSec:5,resolution:'720p',audio:true}),{taskId:'cgt-2026-abc'});
  assert.equal(calls[0].url,'https://gw.jubianai.net/doubao/api/v3/contents/generations/tasks');
  const body=JSON.parse(calls[0].body);
- assert.equal(body.content[0].text,'海边奔跑 --resolution 720p --duration 5 --ratio 9:16 --audio true');
+ assert.equal(body.content[0].text,'海边奔跑 --resolution 720p --duration 5 --ratio 9:16');assert.equal(body.generate_audio,true);
+ const silent=client({body:{id:'cgt-quiet'}});
+ await silent.gen.submitVideo({model:'doubao-seedance-2-0-260128',prompt:'雨夜便利店 --audio true',ratio:'9:16',durationSec:5,resolution:'480p',audio:false});
+ const quiet=JSON.parse(silent.calls[0].body);
+ assert.equal(quiet.generate_audio,false,'silence is the body field Volcengine reads');assert.equal(quiet.content[0].text,'雨夜便利店 --resolution 480p --duration 5 --ratio 9:16');
  assert.deepEqual(body.content[1],{type:'image_url',image_url:{url:'https://muse.tos/a.png?sig'},role:'reference_image'});
  await assert.rejects(client({body:{}}).gen.submitVideo({model:'m',prompt:'p',ratio:'9:16',durationSec:5,resolution:'720p',audio:false}),error=>error.kind==='bad_response');
  assert.deepEqual(await client({body:{id:'cgt-9'},requestId:'jubianvid0001'}).gen.submitVideo({model:'m',prompt:'p',ratio:'9:16',durationSec:5,resolution:'720p',audio:false}),{taskId:'cgt-9',requestId:'jubianvid0001'},'the submit names 剧变\'s request id');

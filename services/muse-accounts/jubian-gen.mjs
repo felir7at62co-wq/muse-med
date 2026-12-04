@@ -174,16 +174,17 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
    }catch(error){if(requestId&&error instanceof JubianGenError)error.requestId??=requestId;throw error;}
    return requestId?{...value,requestId}:value;
   },
-  /** Submit one Seedance clip. Parameters ride in the prompt tail (`--resolution --duration --ratio --audio`), the form Jingliu ran in production; flags the user typed are removed first.
+  /** Submit one Seedance clip. Resolution, length and ratio ride in the prompt tail (`--resolution --duration --ratio`), the form Jingliu ran in production; sound is the
+   * request body's `generate_audio`, because Volcengine has no text command for it and ignores unknown ones. Flags the user typed are removed first.
    * @param {object} input `{model, prompt, images:[{url, role:'reference_image'|'first_frame'}], ratio, durationSec, resolution, audio, signal}`.
    * @returns {Promise<{taskId:string, requestId?:string}>} Provider task id, and 剧变's `X-Oneapi-Request-Id` for the submit when it sent one.
    * @throws {JubianGenError} Classified failure; `bad_response` after a 2xx without a task id (outcome unknown).
    */
   async submitVideo({model,prompt,images=[],ratio,durationSec,resolution,audio,signal}){
-   const text=prompt.replace(VIDEO_FLAGS,' ').trim()+` --resolution ${resolution} --duration ${durationSec} --ratio ${ratio} --audio ${audio?'true':'false'}`;
+   const text=prompt.replace(VIDEO_FLAGS,' ').trim()+` --resolution ${resolution} --duration ${durationSec} --ratio ${ratio}`;
    const content=[{type:'text',text},...images.map(image=>({type:'image_url',image_url:{url:image.url},role:image.role}))];
    let requestId;
-   const value=await exchange('/doubao/api/v3/contents/generations/tasks',{timeoutMs:limits.submit,signal,headers:{'content-type':'application/json'},body:JSON.stringify({model,content}),onRequestId:id=>{requestId=id;}});
+   const value=await exchange('/doubao/api/v3/contents/generations/tasks',{timeoutMs:limits.submit,signal,headers:{'content-type':'application/json'},body:JSON.stringify({model,content,generate_audio:audio===true}),onRequestId:id=>{requestId=id;}});
    const taskId=value.id??value.task_id;
    if(typeof taskId!=='string'||!/^[A-Za-z0-9._:-]{1,200}$/.test(taskId))throw new JubianGenError('bad_response',{status:200,requestId});
    return requestId?{taskId,requestId}:{taskId};

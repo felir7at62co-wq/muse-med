@@ -38,6 +38,8 @@ const WHY={upstream_quota:'余额或额度不足',supplier_refused:'供应商拒
 
 const GPT=Object.freeze({protocol:'openai',ratios:['1:1','2:3'],counts:[1,2,3,4],sizes:{'1:1':'1024x1024','2:3':'1024x1536'},maxRefs:8,quoteTokens:{input:300,output:6300,perRef:1100}});
 const GEMINI=Object.freeze({protocol:'gemini',ratios:['1:1','2:3','3:4','9:16','16:9','21:9'],counts:[1],maxRefs:8});
+/** Aspect ratio of a video submit or estimate item that names none. */
+const VIDEO_DEFAULT_RATIO='9:16';
 const SEEDANCE=Object.freeze({ratios:['9:16','16:9','4:3','3:4','1:1','21:9'],durations:[4,5,6,7,8,9,10,11,12,13,14,15],audio:true,maxImages:9});
 /** Default model table (owner decisions 11-27): image chain and optional ids, named video models, MediaKit resolutions. `fenPerImage` is a measured price for models missing from 剧变's price list. */
 export const DEFAULT_GEN_MODELS=Object.freeze({
@@ -359,7 +361,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(entry.unavailable)throw notAvailable('出视频',entry);
    if(heldUntil(entry.id)!==null)throw new HttpError(400,'model_unavailable',`出视频模型 ${entry.id} 暂不可用：${heldReason(heldUntil(entry.id))}`);
    const prompt=text(body.prompt,{max:8000,required:true,name:'prompt'});
-   const ratio=body.ratio??'9:16',duration=body.duration_sec??5,resolution=body.resolution??'720p',audio=body.audio??entry.audio;
+   const ratio=body.ratio??VIDEO_DEFAULT_RATIO,duration=body.duration_sec??5,resolution=body.resolution??'720p',audio=body.audio??entry.audio;
    if(!entry.ratios.includes(ratio))throw invalid('这个模型不支持这个比例');
    if(!entry.durations.includes(duration))throw invalid(`时长要在 ${entry.durations[0]}–${entry.durations.at(-1)} 秒之间`);
    if(!entry.resolutions.includes(resolution))throw invalid('这个模型不支持这个分辨率');
@@ -368,7 +370,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    const first=body.first_frame===undefined?undefined:await resolveRef(body.first_frame,session,'image');
    if(first&&refs.length)throw invalid('首帧和参考图不能一起用');
    if(body.based_on!==undefined)await resolveRef(body.based_on,session);
-   const price=pricing.video({model:entry.id,seconds:duration,resolution});
+   const price=pricing.video({model:entry.id,seconds:duration,resolution,ratio});
    if(expected!==undefined&&expected!==price.fen)throw new HttpError(409,'quote_changed','价格变了，请看一眼新的报价再确认');
    const clip=body.clip===undefined?undefined:clipTarget(body.clip,session);
    return {...base,kind,provider:'jubian',model:entry.id,requested:entry.id,prompt,quote:price,basis:`剧变 ${entry.id}，${price.basis}`,...clip?{clip}:{},
@@ -402,7 +404,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  }
  function videoPrice(id){
   const parts=[];let perSecond=null;
-  for(const resolution of models.video.models.get(id).resolutions){const q=pricing.video({model:id,seconds:100,resolution});if(q.fen===null)continue;parts.push(`${resolution} 每秒约 ¥${(q.fen/10000).toFixed(2)}`);if(resolution==='720p'||perSecond===null)perSecond=q.fen/10000;}
+  for(const resolution of models.video.models.get(id).resolutions){const q=pricing.video({model:id,seconds:100,resolution,ratio:VIDEO_DEFAULT_RATIO});if(q.fen===null)continue;parts.push(`${resolution} 每秒约 ¥${(q.fen/10000).toFixed(2)}`);if(resolution==='720p'||perSecond===null)perSecond=q.fen/10000;}
   return parts.length?{unit:'second',yuan_per_unit:Math.round(perSecond*10000)/10000,basis:`按剧变价目估算：${parts.join('，')}`}:{unit:'second',yuan_per_unit:null,basis:'剧变价目表里没有这个模型的价格'};
  }
  function imagePrice(entry){
@@ -784,7 +786,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(!Number.isSafeInteger(item.shots)||item.shots<1||item.shots>10000)throw invalid(`第 ${index+1} 项：shots 要是 1–10000`);
    const off=entry.unavailable?.reason??(heldUntil(entry.id)!==null?heldReason(heldUntil(entry.id)):null);
    if(off!==null){missing??=`第 ${index+1} 项（${entry.id}）暂不可用：${off}`;items.push({fen:null,yuan:null,basis:`暂不可用：${off}`,unavailable:{reason:off}});return;}
-   const q=pricing.video({model:entry.id,seconds:item.duration_sec,resolution});
+   const q=pricing.video({model:entry.id,seconds:item.duration_sec,resolution,ratio:item.ratio??VIDEO_DEFAULT_RATIO});
    if(q.fen===null){missing??=`第 ${index+1} 项（${entry.id}）算不出价：${q.basis}`;items.push({fen:null,yuan:null,basis:q.basis});return;}
    const fen=q.fen*item.shots,cap=q.capFen*item.shots;total+=fen;capTotal+=cap;
    items.push({fen,yuan:yuan(fen),cap_fen:cap,cap_yuan:yuan(cap),basis:`${entry.id} ${resolution} ${item.duration_sec} 秒 × ${item.shots} 条，每条约 ${money(q.fen)}（按剧变价目估算）`});

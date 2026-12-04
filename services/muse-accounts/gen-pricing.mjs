@@ -17,23 +17,34 @@ export function mediakitUpscaleCoefficient(resolution,fps=null){
  return row*(Number.isFinite(fps)&&fps>60?4:Number.isFinite(fps)&&fps>30?2:1);
 }
 // Seedance billing tokens = frames × width × height / 1024 (Volcengine formula), with seconds × 24 + 1 frames (a 5-second clip is 121).
-// Pixels per resolution are the largest output size over the aspect ratios: Seedance 2.0's 480p clips are 496×864 (12-05: 5 s 9:16
-// reported 50,638 tokens). 720p and 1080p are not yet measured and stay at the nominal size.
+// Output sizes per resolution and aspect ratio follow Volcengine's create-task API table (ModelArk, read 12-05); Seedance 2.0 and 2.5 differ only
+// at 480p 16:9 and 9:16. Measured 12-05: Seedance 2.0 480p 9:16 reported 50,638 tokens (496×864); 2.5 and 2.5-flash 480p 9:16 clips are 480×854.
+const SIZES_480P={'4:3':[752,560],'1:1':[640,640],'3:4':[560,752],'21:9':[992,432]};
+const SIZES_720P={'16:9':[1280,720],'4:3':[1112,834],'1:1':[960,960],'3:4':[834,1112],'9:16':[720,1280],'21:9':[1470,630]};
+const SIZES_1080P={'16:9':[1920,1080],'4:3':[1664,1248],'1:1':[1440,1440],'3:4':[1248,1664],'9:16':[1080,1920],'21:9':[2206,946]};
+const SEEDANCE_SIZES={
+ '2.0':{'480p':{...SIZES_480P,'16:9':[864,496],'9:16':[496,864]},'720p':SIZES_720P,'1080p':SIZES_1080P,
+  '4k':{'16:9':[3840,2160],'4:3':[3326,2494],'1:1':[2880,2880],'3:4':[2494,3326],'9:16':[2160,3840],'21:9':[4398,1886]}},
+ '2.5':{'480p':{...SIZES_480P,'16:9':[854,480],'9:16':[480,854]},'720p':SIZES_720P,'1080p':SIZES_1080P},
+};
+const seedanceFamily=model=>/seedance-2-5/.test(String(model))?'2.5':/seedance-2-0/.test(String(model))?'2.0':null;
 // Model and resolution pairs whose output was measured: their quote is the most a clip can cost; others carry `videoCapMarginPercent`.
-// Seedance 2.5 and 2.5-flash 480p clips came in 0.9% above this quote (12-05), so the measurement holds for 2.0 only.
-const MEASURED_VIDEO=new Set(['doubao-seedance-2-0-260128 480p']);
-const VIDEO_PIXELS={'480p':496*864,'720p':1280*720,'1080p':1920*1080,'2k':2560*1440,'4k':3840*2160};
+const MEASURED_VIDEO=new Set(['doubao-seedance-2-0-260128 480p','doubao-seedance-2-5-260628 480p','doubao-seedance-2-5-flash-261115 480p']);
 const fenOf=yuan=>Number.isFinite(yuan)&&yuan>=0?Math.ceil(yuan*100-1e-9):null;
 const money=fen=>'¥'+(fen/100).toFixed(2);
 
 /** Estimated Seedance billing tokens for one clip.
  * @param {string} resolution Output resolution such as `720p`.
  * @param {number} seconds Output length.
- * @returns {number|null} Token estimate, or null for an unknown resolution.
+ * @param {{model?:string, ratio?:string}} [output] Model id and aspect ratio; without a known model or ratio the largest documented size at that resolution counts.
+ * @returns {number|null} Token estimate, or null for a resolution without documented sizes.
  */
-export function videoTokenEstimate(resolution,seconds){
- const pixels=VIDEO_PIXELS[String(resolution).toLowerCase()];
- return pixels&&Number.isFinite(seconds)&&seconds>0?Math.ceil((Math.round(seconds*24)+1)*pixels/1024):null;
+export function videoTokenEstimate(resolution,seconds,{model,ratio}={}){
+ const res=String(resolution).toLowerCase(),family=seedanceFamily(model);
+ const tables=family&&SEEDANCE_SIZES[family][res]?[SEEDANCE_SIZES[family][res]]:Object.values(SEEDANCE_SIZES).map(sizes=>sizes[res]).filter(Boolean);
+ const sizes=tables.flatMap(table=>ratio!==undefined&&table[ratio]?[table[ratio]]:Object.values(table));
+ if(!sizes.length||!Number.isFinite(seconds)||seconds<=0)return null;
+ return Math.ceil((Math.round(seconds*24)+1)*Math.max(...sizes.map(([width,height])=>width*height))/1024);
 }
 
 function tokenize(text){
@@ -228,12 +239,12 @@ export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetc
    return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced'}:{fen:quoteFen,state:'estimated'};
   },
   /** Quote one Seedance clip from the formula tokens.
-   * @param {object} input `{model, seconds, resolution}`.
+   * @param {object} input `{model, seconds, resolution, ratio?}`; the ratio picks the output size, and without it the largest size at that resolution counts.
    * @returns {{fen:number|null, capFen:number|null, basis:string, state:string}} Quote in fen, and the most the clip can be
    *  charged: the quote for a measured model and resolution, the quote plus `videoCapMarginPercent` otherwise.
    */
-  video({model,seconds,resolution}){
-   const tokens=videoTokenEstimate(resolution,seconds);if(tokens===null)return {fen:null,capFen:null,state:'unpriced',basis:'这个分辨率没有估价公式'};
+  video({model,seconds,resolution,ratio}){
+   const tokens=videoTokenEstimate(resolution,seconds,{model,ratio});if(tokens===null)return {fen:null,capFen:null,state:'unpriced',basis:'这个分辨率没有估价公式'};
    const price=factsPrice(model,{tokens,resolution:String(resolution).toLowerCase(),video_input:'none'});
    if(price.fen===null)return {fen:null,capFen:null,state:'unpriced',basis:price.why};
    const capFen=MEASURED_VIDEO.has(`${model} ${String(resolution).toLowerCase()}`)?price.fen:Math.ceil(price.fen*(100+videoCapMarginPercent)/100);
