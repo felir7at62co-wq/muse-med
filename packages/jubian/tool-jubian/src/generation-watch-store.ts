@@ -87,6 +87,7 @@ const indexedRunSchema = z.object({
   noSend: z.boolean(),
   dispatchFinished: z.boolean(),
   successor: runId.optional(),
+  successorsByKey: z.record(runId, runId).optional(),
   recovered: z.literal(true).optional(),
 }).strict()
 const ownershipV2Schema = z.object({ version: z.literal(2), keys: z.record(runId, ownerSchema),
@@ -133,9 +134,48 @@ function indexedRun(run: GenerationWatchRun, dispatchFinished = false): z.infer<
 }
 
 function sameIndexedInputs(indexed: z.infer<typeof indexedRunSchema>, run: GenerationWatchRun): boolean {
-  return indexed.sessionId === run.sessionId && indexed.dispatchOnly === run.dispatchOnly && indexed.packs.length === run.packs.length
-    && JSON.stringify(indexed.binding) === JSON.stringify(run.binding)
-    && indexed.packs.every(pack => run.packs.some(item => item.key === pack.key && item.previewPath === pack.previewPath))
+  return indexed.packs.length === run.packs.length && containsSelection(indexed, run)
+}
+
+type IndexedRun = OwnershipIndex['runs'][string]
+
+function hasSuccessor(entry: IndexedRun): boolean {
+  return entry.successor !== undefined || entry.successorsByKey !== undefined
+}
+
+function containsSelection(parent: IndexedRun, child: Pick<IndexedRun, 'sessionId' | 'binding' | 'dispatchOnly' | 'packs'>): boolean {
+  return parent.sessionId === child.sessionId && parent.dispatchOnly === child.dispatchOnly
+    && JSON.stringify(parent.binding) === JSON.stringify(child.binding)
+    && child.packs.every(pack => parent.packs.some(prior => prior.key === pack.key && prior.previewPath === pack.previewPath))
+}
+
+function validateSuccessors(entry: IndexedRun, runs: OwnershipIndex['runs']): void {
+  const split = entry.successorsByKey
+  if (split === undefined) {
+    if (entry.successor === undefined) return
+    const child = runs[entry.successor]
+    if (!entry.noSend || child === undefined || child.packs.length !== entry.packs.length || !containsSelection(entry, child)) {
+      throw new GenerationWatchOwnershipConflict()
+    }
+    return
+  }
+  const transfers = Object.entries(split)
+  if (!entry.noSend || !entry.dispatchFinished || entry.successor !== undefined || !transfers.length) {
+    throw new GenerationWatchOwnershipConflict()
+  }
+  const subsets = new Map<string, Set<string>>()
+  for (const [key, id] of transfers) {
+    const keys = subsets.get(id) ?? new Set<string>()
+    keys.add(key)
+    subsets.set(id, keys)
+  }
+  for (const [id, keys] of subsets) {
+    const child = runs[id]
+    if (child === undefined || child.packs.length >= entry.packs.length || child.packs.length !== keys.size
+      || !child.packs.every(pack => keys.has(pack.key)) || !containsSelection(entry, child)) {
+      throw new GenerationWatchOwnershipConflict()
+    }
+  }
 }
 
 /** Conflicting historical identities cannot be assigned to an automatic continuation. */
@@ -441,25 +481,23 @@ export class GenerationWatchStore {
         || entry.startedKeys.some(key => !keys.includes(key)) || (entry.noSend && entry.startedKeys.length !== 0)) {
         throw new GenerationWatchOwnershipConflict()
       }
-      let targetId = id, target = entry
-      const visited = new Set<string>()
-      while (target.successor !== undefined) {
-        if (!target.noSend || visited.has(targetId)) throw new GenerationWatchOwnershipConflict()
-        visited.add(targetId)
-        targetId = target.successor
-        const successor = index.runs[targetId]
-        if (successor === undefined || successor.sessionId !== entry.sessionId
-          || JSON.stringify(successor.binding) !== JSON.stringify(entry.binding)
-          || successor.packs.length !== entry.packs.length
-          || !successor.packs.every(pack => entry.packs.some(prior => prior.key === pack.key && prior.previewPath === pack.previewPath))) {
+      validateSuccessors(entry, index.runs)
+      for (const pack of entry.packs) {
+        let targetId = id
+        const visited = new Set<string>()
+        for (;;) {
+          const target = index.runs[targetId]
+          if (target === undefined || visited.has(targetId)) throw new GenerationWatchOwnershipConflict()
+          const next = target.successor ?? target.successorsByKey?.[pack.key]
+          if (next === undefined) break
+          visited.add(targetId)
+          targetId = next
+        }
+        const owner = index.keys[pack.key]
+        if (owner?.runId !== targetId || owner.sessionId !== entry.sessionId || owner.previewPath !== pack.previewPath) {
           throw new GenerationWatchOwnershipConflict()
         }
-        target = successor
       }
-      if (entry.packs.some((pack) => {
-        const owner = index.keys[pack.key]
-        return owner?.runId !== targetId || owner.sessionId !== entry.sessionId || owner.previewPath !== pack.previewPath
-      })) throw new GenerationWatchOwnershipConflict()
     }
     for (const [key, owner] of Object.entries(index.keys)) {
       // readIndex requires every key owner to have an indexed run before validation.
@@ -478,6 +516,33 @@ export class GenerationWatchStore {
     await durableWrite(join(this.root, 'ownership.v1.json'), encoded({ version: 1, keys: index.keys }))
   }
 
+  private async canSplit(parentId: string, parent: IndexedRun, candidate: GenerationWatchRun): Promise<boolean> {
+    if (!parent.noSend || !parent.dispatchFinished || parent.startedKeys.length || parent.recovered
+      || parent.successor || parent.dispatchOnly || candidate.groupOrigin || candidate.reviewRequired
+      || candidate.packs.length >= parent.packs.length || !containsSelection(parent, candidate)) return false
+    const original = await this.load(parentId)
+    return original !== undefined && sameIndexedInputs(parent, original) && original.groupOrigin === undefined
+      && !original.reviewRequired && original.packs.every(pack => pack.taskId === undefined && pack.outcome?.status === 'unverified')
+  }
+
+  /**
+   * Locate a completed, transport-free batch still owning all previews in this smaller request.
+   * @param run - Corrected submission with its original Session, binding and preview paths.
+   * @returns Current parent and its still-owned keys to check against the paid ledger under its recovery lease.
+   */
+  async findUnsentOwner(run: GenerationWatchRun): Promise<{ id: string; ownedKeys: string[] } | undefined> {
+    const index = await readIndexFile(this.root, 'ownership.v2.json', ownershipV2Schema)
+    if (index === undefined || index === 'zero-filled') return undefined
+    const first = run.packs[0]
+    if (first === undefined) return undefined
+    const id = index.keys[first.key]?.runId
+    if (id === undefined || run.packs.some(pack => index.keys[pack.key]?.runId !== id)) return undefined
+    const parent = index.runs[id]
+    if (parent === undefined || !await this.canSplit(id, parent, run)) return undefined
+    this.validateIndex(index)
+    return { id, ownedKeys: parent.packs.map(pack => pack.key).filter(key => index.keys[key]?.runId === id) }
+  }
+
   private async assignOwnership(run: GenerationWatchRun, create: boolean, signal?: AbortSignal,
     predecessor?: string, allowReserved = false): Promise<boolean> {
     const candidate = runSchema.parse(run)
@@ -487,9 +552,17 @@ export class GenerationWatchStore {
       const known = index.runs[candidate.id]
       if (known !== undefined && !sameIndexedInputs(known, candidate)) throw new Error('Generation watch run inputs changed')
       const previous = predecessor === undefined ? undefined : index.runs[predecessor]
-      if (predecessor !== undefined && (previous === undefined || !previous.noSend || previous.startedKeys.length !== 0
-        || !sameIndexedInputs(previous, candidate) || (previous.successor !== undefined && previous.successor !== candidate.id))) {
-        throw new GenerationWatchOwnershipConflict()
+      const split = previous !== undefined && previous.packs.length > candidate.packs.length
+      if (predecessor !== undefined) {
+        if (previous === undefined || !previous.noSend || previous.startedKeys.length !== 0) {
+          throw new GenerationWatchOwnershipConflict()
+        }
+        const eligible = split ? await this.canSplit(predecessor, previous, candidate)
+          : sameIndexedInputs(previous, candidate) && previous.successorsByKey === undefined
+            && (previous.successor === undefined || previous.successor === candidate.id)
+        if (!eligible) {
+          throw new GenerationWatchOwnershipConflict()
+        }
       }
       for (const pack of candidate.packs) {
         const prior = index.keys[pack.key]
@@ -509,7 +582,12 @@ export class GenerationWatchStore {
         // An interrupted index/checkpoint publication is not a new dispatch permission.
         throw new GenerationWatchOwnershipConflict()
       }
-      if (previous !== undefined) previous.successor = candidate.id
+      if (previous !== undefined) {
+        if (split) {
+          const successors = previous.successorsByKey ??= {}
+          for (const pack of candidate.packs) successors[pack.key] = candidate.id
+        } else previous.successor = candidate.id
+      }
       index.runs[candidate.id] ??= indexedRun(candidate)
       for (const pack of candidate.packs) {
         index.keys[pack.key] = { runId: candidate.id, sessionId: candidate.sessionId, previewPath: pack.previewPath }
@@ -581,7 +659,7 @@ export class GenerationWatchStore {
   async mayObserve(id: string): Promise<boolean> {
     return await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
       const index = await this.readIndex(), entry = index.runs[runId.parse(id)]
-      return entry !== undefined && entry.successor === undefined && (entry.dispatchFinished || entry.startedKeys.length > 0)
+      return entry !== undefined && !hasSuccessor(entry) && (entry.dispatchFinished || entry.startedKeys.length > 0)
     })
   }
 
@@ -593,7 +671,8 @@ export class GenerationWatchStore {
   async isRetired(id: string): Promise<boolean> {
     return await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
       const index = await this.readIndex()
-      return index.runs[runId.parse(id)]?.successor !== undefined
+      const entry = index.runs[runId.parse(id)]
+      return entry !== undefined && hasSuccessor(entry)
     })
   }
 
@@ -612,7 +691,7 @@ export class GenerationWatchStore {
   /**
    * Atomically transfer an explicitly unsent run to a corrected invocation.
    * @param originalId - Original run retaining its failed-preflight receipt.
-   * @param run - New run with the same Session, keys and previews.
+   * @param run - Corrected run with the same Session and all or a subset of the original previews.
    * @param signal - Host cancellation while waiting for the ownership writer.
    * @returns Whether the new checkpoint was created by this caller.
    */

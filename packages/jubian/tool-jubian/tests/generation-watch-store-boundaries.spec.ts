@@ -131,6 +131,26 @@ it('fences invalid and repeated dispatches and preserves original inputs on repl
   expect(disk.runs[f.run.id]!.startedKeys).toEqual([f.pack.key])
 })
 
+it.each(['unsealed', 'empty', 'unknown-key', 'missing-child', 'wrong-group', 'extra-pack', 'full-and-split'] as const)(
+  'refuses a damaged per-key successor index: %s', async (fault) => {
+    const f = await fixture(), other = { key: 'e'.repeat(64), previewPath: join(f.root, 'other.json') }
+    const childId = 'c'.repeat(64)
+    f.entry.packs.push(other)
+    f.entry.noSend = true
+    f.entry.dispatchFinished = fault !== 'unsealed'
+    f.index.keys[other.key] = { ...f.owner, previewPath: other.previewPath }
+    f.index.keys[f.pack.key] = { ...f.owner, runId: childId }
+    const child = { ...f.entry, packs: [f.pack], noSend: false }
+    if (fault !== 'missing-child') f.index.runs[childId] = child
+    if (fault === 'wrong-group') child.packs = [other]
+    if (fault === 'extra-pack') child.packs.push(other)
+    if (fault === 'full-and-split') f.entry.successor = childId
+    const split = fault === 'empty' ? {} : { [fault === 'unknown-key' ? 'f'.repeat(64) : f.pack.key]: childId }
+    Object.assign(f.entry, { successorsByKey: split })
+    await f.saveIndex()
+    await expect(f.store.claimOwnership(f.run)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+  })
+
 it('keeps historical sends attributable only to their verified billing project', async () => {
   const f = await fixture()
   expect(await f.store.unpricedVideoKeys(12, [], vi.fn())).toEqual([])

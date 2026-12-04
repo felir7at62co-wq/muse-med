@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
+import { generationSessionBindingSchema } from '../src/generation-binding.ts'
 import { GenerationWatchRuntime } from '../src/generation-watch.ts'
 import { createGenerationWatchNotice } from '../src/generation-watch-delivery.ts'
 import { GenerationWatchStore, type GenerationWatchRun } from '../src/generation-watch-store.ts'
@@ -255,6 +256,112 @@ it('does not enroll a smaller overlapping batch until its original claims reconc
     requestSha256: 'c'.repeat(64) })
   await expect(f.runtime().enroll(owner, f.packs)).resolves.toEqual({ id: original.id, initial: false })
   expect(await f.store.listActive()).toHaveLength(1)
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
+async function rejectedBatch(delivery: 'pending' | 'settled' = 'settled') {
+  const f = await fixture()
+  const binding = generationSessionBindingSchema.parse({
+    version: 1, authorityId: '0d29e901-6199-4212-82d2-480f094c7e58', workspaceId: 'original',
+    workspaceCreatedAt: '2026-01-01', workspacePath: f.root, workingDirectory: f.root,
+    membershipEpoch: '32f546f8-b9cd-43a6-b6c7-b84fbbf16ef4', sessionId: owner,
+    model: { provider: 'fixture', model: 'fixture' },
+  })
+  const secondPack = { key: secondKey, previewPath: join(f.root, 'second.preview.json') }
+  const first = f.runtime({ deliver: async () => delivery })
+  const original = await first.enroll(owner, [...f.packs, secondPack], undefined, binding)
+  await expect(first.executeDispatch(original.id, async () => { throw new Error('Preflight rejected') }))
+    .rejects.toThrow('Preflight rejected')
+  await vi.waitFor(async () => {
+    const notice = (await f.store.load(original.id))?.notice
+    expect(notice).toBeDefined()
+    if (delivery === 'settled') expect(notice?.deliveredAt).toBeDefined()
+  })
+  await first.close()
+  const restarted = () => f.runtime({ store: new GenerationWatchStore(join(f.root, 'watches')) })
+  return { ...f, binding, secondPack, original, restarted }
+}
+
+it('can submit each corrected pack after a delivered no-send batch and restart without duplicating the first', async () => {
+  const f = await rejectedBatch()
+  const receipt = await f.store.load(f.original.id)
+  const dispatch = f.restarted()
+  const first = await dispatch.enroll(owner, f.packs, undefined, f.binding)
+  expect(first.initial).toBe(true)
+  await dispatch.executeDispatch(first.id, async (beforeSend) => {
+    await beforeSend(key, 5933)
+    await f.ledger.begin({ idempotencyKey: key, method: 'storyboard_native_submit', scriptId: 5933,
+      requestSha256: 'c'.repeat(64) })
+    return { status: 'submitted', task_id: 42 }
+  })
+  await dispatch.close()
+  const restarted = f.restarted()
+  expect(await restarted.enroll(owner, f.packs, undefined, f.binding)).toEqual({ id: first.id, initial: false })
+  const second = await restarted.enroll(owner, [f.secondPack], undefined, f.binding)
+  expect(second.initial).toBe(true)
+  expect(new Set([f.original.id, first.id, second.id]).size).toBe(3)
+  expect(await f.store.load(f.original.id)).toEqual(receipt)
+  expect((await f.ledger.records()).map(row => row.idempotency_key)).toEqual([key])
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
+it('admits only one concurrently corrected caller for the same subset of an unpaid batch', async () => {
+  const f = await rejectedBatch()
+  const attempt = () => f.restarted().enroll(owner, f.packs, undefined, f.binding)
+  const results = await Promise.allSettled([attempt(), attempt()])
+  expect(results.filter(result => result.status === 'fulfilled' && result.value.initial)).toHaveLength(1)
+  expect(await f.store.listAll()).toHaveLength(2)
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
+it('can correct a subset while the original no-send notice is still pending', async () => {
+  const f = await rejectedBatch('pending')
+  const receipt = await f.store.load(f.original.id)
+  expect(receipt?.notice?.deliveredAt).toBeUndefined()
+  expect((await f.store.listActive()).map(run => run.id)).toContain(f.original.id)
+  const retry = await f.restarted().enroll(owner, f.packs, undefined, f.binding)
+  expect(retry.initial).toBe(true)
+  expect(await f.store.load(f.original.id)).toEqual(receipt)
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
+it('retains the unpaid batch when a split retry changes Session, workspace membership or preview path', async () => {
+  const f = await rejectedBatch()
+  const before = await f.store.load(f.original.id)
+  const other = SessionId('different-session')
+  await expect(f.restarted().enroll(other, f.packs, undefined, { ...f.binding, sessionId: other })).rejects.toThrow()
+  const newMembership = generationSessionBindingSchema.parse({
+    ...f.binding, membershipEpoch: 'e459e6cd-4858-4923-add4-40a6e31b5ccb',
+  })
+  await expect(f.restarted().enroll(owner, f.packs, undefined, newMembership)).rejects.toThrow()
+  await expect(f.restarted().enroll(owner, [{ key, previewPath: join(f.root, 'different.preview.json') }],
+    undefined, f.binding)).rejects.toThrow()
+  expect(await f.store.listAll()).toEqual([before])
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
+it('refuses to split when another pack still owned by the failed batch has a ledger claim', async () => {
+  const f = await rejectedBatch()
+  await f.ledger.begin({ idempotencyKey: secondKey, method: 'storyboard_native_submit', scriptId: 5933,
+    requestSha256: 'd'.repeat(64) })
+  await expect(f.restarted().enroll(owner, f.packs, undefined, f.binding)).rejects.toThrow()
+  expect(await f.store.listAll()).toHaveLength(1)
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
+it('refuses to split after a sibling transport fence even when neither pack has a ledger record', async () => {
+  const f = await fixture(), first = f.runtime()
+  const full = [...f.packs, { key: secondKey, previewPath: join(f.root, 'second.preview.json') }]
+  const original = await first.enroll(owner, full)
+  await expect(first.executeDispatch(original.id, async (beforeSend) => {
+    await beforeSend(secondKey, 5933)
+    throw new Error('Interrupted after transport fence')
+  })).rejects.toThrow('Interrupted after transport fence')
+  await first.close()
+  expect(await f.store.hasNoSend(original.id)).toBe(false)
+  await expect(f.runtime().enroll(owner, f.packs)).rejects.toThrow()
+  expect(await f.store.listAll()).toHaveLength(1)
+  expect(await f.ledger.records()).toEqual([])
   expect(f.fetch).not.toHaveBeenCalled()
 })
 

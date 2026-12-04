@@ -43,6 +43,7 @@ import { bodyHash } from '../src/write.ts'
 const selection = { provider: 'mock', model: 'mock' }
 
 async function host(options: {
+  resume?: { root: string; plan: { preview_path: string; idempotencyKey: string } }
   recorded?: boolean
   missingSelection?: boolean
   reasoningEffort?: ReasoningEffortId
@@ -50,7 +51,7 @@ async function host(options: {
   sharedWatch?: string
   sharedLedger?: string
 } = {}) {
-  const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
+  const root = options.resume?.root ?? await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
   const scriptId = options.projectId ?? 2708
   const ledgerRoot = options.sharedLedger ?? join(root, 'ledger')
   const watchRoot = options.sharedWatch ?? join(root, 'jubian', 'generation-watches')
@@ -68,6 +69,7 @@ async function host(options: {
     modelConfig: JSON.stringify(model), storyboardMaterialList: [{ assetId: 'asset-lead', materialAssetId: 81285,
       fileName: 'Lead', materialKey: 'lead', materialType: 'image', materialUrl: imageUrl, sortOrder: 1 }] }
   const requests: { method: string; path: string }[] = []
+  const malformedResponses = new Set<string>()
   const historicalTasks: Record<string, unknown>[] = []
   const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString())
@@ -76,6 +78,7 @@ async function host(options: {
     if (url.origin !== 'https://watch-dispatch.invalid') throw new Error('Offline dispatch fixture rejects external traffic')
     if (method === 'PUT' && path === '/aigc/storyboard' && options.recorded === false) return Response.json({ code: 200, data: 1 })
     if (method !== 'GET') throw new Error('Offline dispatch fixture rejects unexpected writes')
+    if (malformedResponses.has(path)) return Response.json({})
     let data: unknown
     if (path === '/aigc/storyboard/1') data = board
     else if (path === '/aigc/storyboard/2') data = { ...board, id: 2, storyboardName: 'EP09-P2' }
@@ -90,7 +93,7 @@ async function host(options: {
     return Response.json({ code: 200, data })
   })
   resources.restoreTransport = () => { transport.mockRestore() }
-  await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: scriptId }))
+  if (!options.resume) await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: scriptId }))
   const configured = await configurationFixture({ hmr: false, rows: [
     { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
     { id: 'native', name: 'cordis:native-executor' },
@@ -115,9 +118,15 @@ async function host(options: {
     options.reasoningEffort === undefined ? undefined : { efforts: [{ id: options.reasoningEffort, name: 'High' }] }))
   await current.plugin(LocalFileSystem, { cwd: root })
   const directoryFiber = current.plugin(WorkingDirectory); await directoryFiber
-  const agent = await current.agentLoop.create(SessionId('ordinary-production-owner'),
-    { ...selection, ...options.reasoningEffort === undefined ? {} : { reasoningEffort: options.reasoningEffort } }, { cwd: root })
-  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Open the original production task.' }], source: { kind: 'user' } }))
+  const sessionId = SessionId('ordinary-production-owner')
+  const agentOptions = { ...selection, ...options.reasoningEffort === undefined ? {} : { reasoningEffort: options.reasoningEffort } }
+  const owner = options.resume ? await current.sessionController.resolveAgent(sessionId)
+    : { agent: await current.agentLoop.create(sessionId, agentOptions, { cwd: root }) }
+  if ('error' in owner) throw owner.error
+  const agent = owner.agent
+  if (!options.resume) {
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Open the original production task.' }], source: { kind: 'user' } }))
+  }
   await agent.whenIdle()
   await current.sessions.flush(agent.session)
   await current.plugin(Storage)
@@ -139,19 +148,22 @@ async function host(options: {
     await selectionFiber.dispose()
     expect(current.get('jubianVideoSelection')).toBeUndefined()
   }
-  const prepared = await invoke({ method: 'prepare_video', storyboard_id: 1, project_dir: root }, options.missingSelection === true)
-  if (prepared.isError) throw new Error(JSON.stringify(prepared.content))
-  const plan = prepared.value as { preview_path: string; idempotencyKey: string }
+  async function prepareFirst() {
+    const prepared = await invoke({ method: 'prepare_video', storyboard_id: 1, project_dir: root }, options.missingSelection === true)
+    if (prepared.isError) throw new Error(JSON.stringify(prepared.content))
+    return prepared.value as { preview_path: string; idempotencyKey: string }
+  }
+  const plan = options.resume?.plan ?? await prepareFirst()
   const frozen = JSON.parse(await readFile(plan.preview_path, 'utf8')) as { payload: Record<string, unknown> }
   if (options.recorded !== false) {
     await ledger.begin({ idempotencyKey: plan.idempotencyKey, scriptId, method: 'storyboard_native_submit', requestSha256: bodyHash(frozen.payload) })
     await ledger.settle(plan.idempotencyKey, { outcome: 'unknown', httpStatus: null, applicationCode: null, responseSha256: null })
-  } else {
+  } else if (!options.resume) {
     await mkdir(ledger.root, { recursive: true })
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { [scriptId]: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   }
-  return { ctx: current, root, requests, historicalTasks, agent, store, ledger, plan, invoke, workspace,
+  return { ctx: current, root, requests, malformedResponses, historicalTasks, agent, store, ledger, plan, invoke, workspace,
     directoryFiber, board, model, coordinator }
 }
 
@@ -185,6 +197,43 @@ it('watches the first paid dialogue sample and leaves later unbound shots availa
   expect(await f.store.listAll()).toHaveLength(1)
   expect(await f.ledger.find(dependent.idempotency_key)).toBeUndefined()
   expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
+})
+
+it('resumes the original unsent batch as individual unattended submissions after Host restart', async () => {
+  const original = await host({ recorded: false })
+  original.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const second = await original.invoke({ method: 'prepare_video', storyboard_id: 2, project_dir: original.root })
+  expect(second.isError, JSON.stringify(second.content)).toBe(false)
+  const items = [original.plan, second.value as typeof original.plan].map(plan => ({
+    idempotency_key: plan.idempotencyKey, preview_path: plan.preview_path,
+  }))
+
+  original.malformedResponses.add('/admin/aigc/video/task/list')
+  const batch = await original.invoke({ method: 'submit_video_batch', video_previews: items })
+  expect(batch.isError).toBe(true)
+  expect(JSON.stringify(batch.content)).toMatch(/expected envelope/i)
+  expect(original.requests.filter(row => row.method === 'PUT')).toEqual([])
+  expect(await original.ledger.records()).toEqual([])
+  const [receipt] = await original.store.listAll()
+  expect(receipt?.packs.map(pack => pack.key).sort()).toEqual(items.map(item => item.idempotency_key).sort())
+  expect(await original.store.hasNoSend(receipt!.id)).toBe(true)
+
+  await original.ctx.fiber.dispose()
+  const restored = await host({ recorded: false, resume: { root: original.root, plan: original.plan } })
+  restored.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  expect(restored.agent.id).toBe(original.agent.id)
+  expect(await restored.store.hasNoSend(receipt!.id)).toBe(true)
+  for (const item of items) {
+    const args = { method: 'submit_video', ...item }
+    const sent = await restored.invoke(args)
+    expect(sent.isError, JSON.stringify(sent.content)).toBe(false)
+    expect((await restored.ledger.find(item.idempotency_key))?.outcome).toBe('accepted')
+    const replay = await restored.invoke(args)
+    expect(replay.isError, JSON.stringify(replay.content)).toBe(false)
+    expect(replay.value).toMatchObject({ idempotency_key: item.idempotency_key, put_sent: false })
+  }
+  expect(restored.requests.filter(row => row.method === 'PUT')).toHaveLength(2)
+  expect(await restored.ledger.records()).toHaveLength(2)
 })
 
 it('reads the recorded pack of a mixed batch while unreadable pause state bars new payment', async () => {
