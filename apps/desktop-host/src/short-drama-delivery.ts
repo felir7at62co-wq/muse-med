@@ -56,6 +56,7 @@ const draftRecord = z.object({ version: z.literal(1), episode: z.string(),
 })
 const VIDEO = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v'])
 const FORMAL = new Set(['exports', 'export', 'final', '01_可交付视频', '00-交付上传'])
+const LEGACY_DELIVERY = '交付视频'
 const RECEIPT = '成片与草稿回执.json'
 
 /** Upload-copy failures retain a stable tool-result classification. */
@@ -155,6 +156,9 @@ async function checkProductEvidence(source: z.infer<typeof renderRecord>, signal
 async function formalProject(file: string): Promise<string | undefined> {
   let directory = dirname(file)
   while (true) {
+    if (basename(directory) === LEGACY_DELIVERY && basename(dirname(directory)) === '视频') {
+      return await projectForLegacyDelivery(dirname(directory))
+    }
     if (FORMAL.has(basename(directory).toLowerCase())) {
       const existing = await findShortDramaProject(dirname(directory))
       if (existing !== undefined) return existing
@@ -174,16 +178,34 @@ async function formalProject(file: string): Promise<string | undefined> {
   }
 }
 
+async function projectForLegacyDelivery(videoRoot: string): Promise<string | undefined> {
+  const owner = dirname(videoRoot)
+  const project = await findShortDramaProject(owner)
+  if (project !== undefined && samePath(project, owner)) return project
+  const sibling = resolve(owner, 'short-drama')
+  const bound = await findShortDramaProject(sibling)
+  if (bound !== undefined && samePath(bound, sibling)) return bound
+}
+
 /** Find the same episode's staged output for a named upload-folder copy. */
 function stagedUploadSource(file: string, project: string): string | undefined {
-  let directory = dirname(file)
+  const directoryName = dirname(file), localVideo = resolve(project, '视频')
+  const siblingVideo = basename(project).toLowerCase() === 'short-drama' ? resolve(dirname(project), '视频') : ''
+  if (basename(directoryName) === LEGACY_DELIVERY) {
+    const videoRoot = dirname(directoryName)
+    if (!samePath(videoRoot, localVideo) && (!siblingVideo || !samePath(videoRoot, siblingVideo))) return undefined
+    const episode = /^(?:(\d+)|第(\d+)集)\.mp4$/iu.exec(basename(file))
+    const number = Number(episode?.[1] ?? episode?.[2])
+    if (!Number.isSafeInteger(number) || number < 1) return undefined
+    const name = '第' + String(number).padStart(2, '0') + '集'
+    return resolve(localVideo, name, '01_可交付视频', name + '.mp4')
+  }
+  let directory = directoryName
   while (true) {
     if (basename(directory).toLowerCase() === '00-交付上传') {
       const episode = dirname(directory), video = dirname(episode), name = basename(episode)
       if (!/^第\d+集$/u.test(name)) return undefined
       if (inside(project, episode)) return resolve(episode, '01_可交付视频', `${name}.mp4`)
-      const localVideo = resolve(project, '视频')
-      const siblingVideo = basename(project).toLowerCase() === 'short-drama' ? resolve(dirname(project), '视频') : ''
       if (!siblingVideo || !samePath(video, siblingVideo)) return undefined
       return resolve(localVideo, name, '01_可交付视频', `${name}.mp4`)
     }

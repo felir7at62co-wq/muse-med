@@ -678,12 +678,17 @@ it('requires matching pending review for unattended presentation and attachments
   const { path, sha256, files } = contentReview
   const reviewWithoutPending = { path, sha256, files }
   const upload = join(f.episode, '00-交付上传', '41.mp4')
-  await mkdir(dirname(upload), { recursive: true })
-  await writeFile(upload, await readFile(f.video))
+  const legacy = join(f.project, '视频', '交付视频', '41.mp4')
+  for (const path of [upload, legacy]) {
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, await readFile(f.video))
+  }
   const operations = [
     { name: 'present', path: relative(f.root, f.video) },
     { name: 'send_file', path: relative(f.root, f.video) },
     { name: 'send_file', path: relative(f.root, upload) },
+    { name: 'present', path: relative(f.root, legacy) },
+    { name: 'dsh_im_return_file', path: relative(f.root, legacy) },
   ]
   const presented = () => h.owner.session.snapshotEvents().filter(event => event.type === 'deliverables/presented')
 
@@ -703,8 +708,8 @@ it('requires matching pending review for unattended presentation and attachments
     const result = await h.execute(name, path)
     expect(result.isError, JSON.stringify(result.error)).toBe(false)
   }
-  expect(presented()).toHaveLength(1)
-  expect(h.sent).toEqual([relative(f.root, f.video), relative(f.root, upload)])
+  expect(presented()).toHaveLength(2)
+  expect(h.sent).toEqual([relative(f.root, f.video), relative(f.root, upload), relative(f.root, legacy)])
 
   mode.unattended = false
   for (const { name, path } of operations) {
@@ -712,8 +717,8 @@ it('requires matching pending review for unattended presentation and attachments
     expect(result.isError).toBe(true)
     expect(JSON.stringify(result)).toContain('CONTENT_REVIEW_PENDING')
   }
-  expect(presented()).toHaveLength(1)
-  expect(h.sent).toHaveLength(2)
+  expect(presented()).toHaveLength(2)
+  expect(h.sent).toHaveLength(3)
 })
 
 it('uses the real Loader policy to reject unobserved content before presentation and both attachment executors', async () => {
@@ -778,6 +783,64 @@ it('requires staging for episode upload folders alongside a bound production roo
   expect((await h.execute('present', relative(f.root, preview))).isError).toBe(false)
   expect((await h.execute('present', relative(f.root, source))).isError).toBe(false)
   expect(h.sent).toEqual([])
+})
+
+it('rejects an unverified EP10 copy from the real aggregate folder through every native delivery exit', async () => {
+  const f = await fixture(), h = await formalHost(f)
+  const legacy = join(f.project, '视频', '交付视频', '10.mp4')
+  const preview = join(f.project, '视频', '第10集', '待复核', '10.mp4')
+  const other = join(f.root, 'unrelated', '视频', '交付视频', '10.mp4')
+  for (const path of [legacy, preview, other]) {
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, 'EP10 work copy with burned source subtitles')
+  }
+  for (const name of ['present', 'send_file', 'dsh_im_return_file']) {
+    const result = await h.execute(name, relative(f.root, legacy))
+    expect(result.error?.info).toMatchObject({ name: 'ShortDramaUploadError', code: 'SHORT_DRAMA_UPLOAD_UNSTAGED' })
+  }
+  expect(h.sent).toEqual([])
+  await expect(readFile(legacy, 'utf8')).resolves.toBe('EP10 work copy with burned source subtitles')
+  expect((await h.execute('present', relative(f.root, preview))).isError).toBe(false)
+  expect((await h.execute('present', relative(f.root, other))).isError).toBe(false)
+})
+
+it('accepts a byte-identical copy from the same current staged episode in the aggregate folder', async () => {
+  const f = await fixture()
+  const local = join(f.project, '视频', '交付视频', '041.mp4')
+  const sibling = join(f.root, '视频', '交付视频', '第41集.mp4')
+  for (const path of [local, sibling]) {
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, await readFile(f.video))
+    await expect(validateShortDramaDelivery([path], signal, undefined, verifiedContent)).resolves.toBeUndefined()
+  }
+  const wrongEpisode = join(dirname(local), '40.mp4')
+  await writeFile(wrongEpisode, await readFile(f.video))
+  await expect(validateShortDramaDelivery([wrongEpisode], signal, undefined, verifiedContent))
+    .rejects.toMatchObject({ code: 'SHORT_DRAMA_UPLOAD_UNSTAGED' })
+  await writeFile(local, 'modified copy')
+  await expect(validateShortDramaDelivery([local], signal, undefined, verifiedContent))
+    .rejects.toMatchObject({ code: 'SHORT_DRAMA_UPLOAD_CHANGED' })
+  await writeFile(f.subtitle, 'changed staged source')
+  await expect(validateShortDramaDelivery([sibling], signal, undefined, verifiedContent))
+    .rejects.toThrow('short_drama_delivery_changed')
+})
+
+it('rejects aggregate aliases outside the owning project and malformed aggregate filenames', async () => {
+  const f = await fixture()
+  const local = join(f.project, '视频', '交付视频'), outside = join(f.root, 'unowned-video')
+  await mkdir(outside)
+  await writeFile(join(outside, '41.mp4'), await readFile(f.video))
+  await writeFile(join(outside, '零号不确定.mp4'), await readFile(f.video))
+  await symlink(outside, local, process.platform === 'win32' ? 'junction' : 'dir')
+  await expect(validateShortDramaDelivery([join(local, '41.mp4')], signal, undefined, verifiedContent))
+    .rejects.toMatchObject({ code: 'SHORT_DRAMA_UPLOAD_SCOPE' })
+  await expect(validateShortDramaDelivery([join(local, '零号不确定.mp4')], signal, undefined, verifiedContent))
+    .rejects.toThrow('short_drama_delivery_unstaged')
+  for (const project of [f.project, join(f.root, 'another-bound-project')]) {
+    const elsewhere = join(f.root, 'different', '视频', '交付视频', '41.mp4')
+    await expect(validateShortDramaDelivery([elsewhere], signal, new Map([[elsewhere, project]]), verifiedContent))
+      .rejects.toThrow('short_drama_delivery_unstaged')
+  }
 })
 
 it('does not treat an unrelated upload folder as a bound short-drama delivery', async () => {
@@ -914,7 +977,7 @@ it('reproduces direct export bypass without the policy and removes its listeners
   expect(h.sent).toEqual([f.working])
 })
 
-it('keeps a production assignment open after a rejected video even if its report was presented', async () => {
+it.each(['staged', 'aggregate'] as const)('keeps a production assignment open until its %s video succeeds', async (destination) => {
   const f = await fixture(), h = await formalHost(f, true, { unattended: true })
   const session = h.owner.session
   const brief = session.append('user/message', createUserMessage({ source: { kind: 'user' },
@@ -949,7 +1012,12 @@ it('keeps a production assignment open after a rejected video even if its report
     outputSha256: sha('candidate-video'), duration: 2, sources: [{ shot: 1, sha256: sha('current-source'), duration: 2 }],
     cuts: [], verifier: verifiedContent, unattended: true })
   await f.json(f.receipt, { ...await readFixture<Record<string, unknown>>(f.receipt), content_review: contentReview })
-  const presented = await h.execute('present', f.video)
+  const target = destination === 'staged' ? f.video : join(f.project, '视频', '交付视频', '41.mp4')
+  if (destination === 'aggregate') {
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(target, await readFile(f.video))
+  }
+  const presented = await h.execute('present', target)
   expect(presented.isError, JSON.stringify(presented.error)).toBe(false)
   await expect(report()).resolves.toBeUndefined()
 })
