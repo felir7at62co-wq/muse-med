@@ -158,7 +158,7 @@ function confirmation(draft: MuseVideoBatchDraft, resume: boolean): string {
     ...(resume ? [draft.changes.length === 0 ? '改动 参数不变' : `改动 ${draft.changes.join('；')}`] : []),
     `参数 ${paramsLine(view.params)}`,
     pending.estimate_fen === null ? '未定价：这一批没有超支保护线，只在镜头出错或叫停时停'
-      : `报价 ${money(pending.estimate_fen)}`,
+      : `报价 ${money(pending.estimate_fen)} · 花费上限 ${money(pending.cap_fen)}`,
     ...(pending.read_back === 0 ? [] : [`另有 ${pending.read_back} 镜上次结果不确定：按原编号原样再发一次去查回，已经收下的不会重复扣费；`
       + `如果当时没送到，这次就会出片，${money(pending.read_back_fen)}，不在上面的报价里`]),
     ...pending.episodes.slice(0, 30).map(episode =>

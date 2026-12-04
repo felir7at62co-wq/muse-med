@@ -49,7 +49,8 @@ async function fixture(setup: Setup = {}) {
   if (setup.noSettings !== true) ctx.provide('museBotSettings', settings)
   const gateway = videoGateway(setup.decide)
   const batches = new MuseVideoBatches({ client: gateway.client, folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2,
-    overrun: 0.2, upload: vi.fn(), notify: videoBatchNotifier(ctx), detach: async (operation) => { await operation() }, warn: vi.fn() })
+    overrun: 0.2, capFallbackPercent: 6, upload: vi.fn(), notify: videoBatchNotifier(ctx),
+    detach: async (operation) => { await operation() }, warn: vi.fn() })
   open.push(batches)
   await batches.load()
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountMuseVideoTools(scope, batches, { maxEpisodes: 3, maxShots: 8 }, setup.save) } })
@@ -211,7 +212,7 @@ it('asks once on the money card for every batch, a free one included, and never 
   const request = f.spend.ask.mock.calls[0]![0] as { tool: string; reason: string; nothing: string }
   expect([request.tool, request.nothing]).toEqual(['video_generate', '没有提交'])
   expect(request.reason.split('\n')).toEqual(['出片确认 · 雨夜', '第 1–2 集（2 集）· 镜头 3 个 · 总时长 18 秒',
-    '参数 seedance-2.0 · 720p · 9:16 · 带声音', '报价 ¥0.00', '第 1 集 2 镜 10 秒 ¥0.00', '第 2 集 1 镜 8 秒 ¥0.00'])
+    '参数 seedance-2.0 · 720p · 9:16 · 带声音', '报价 ¥0.00 · 花费上限 ¥0.00', '第 1 集 2 镜 10 秒 ¥0.00', '第 2 集 1 镜 8 秒 ¥0.00'])
   expect((await done(f, result.batch_id))?.state).toBe('done')
   expect(f.gateway.client.submit.mock.calls.every(call => call[3])).toBe(true)
 })
@@ -323,7 +324,13 @@ it('reads, lists, stops and resumes batches, asking again only for a resume, and
     }
     return { state: 'done' }
   } })
+  // A gateway with spending caps: each item may cost its estimate plus 10%.
+  f.gateway.client.videoEstimate.mockImplementation(async (items) => {
+    const priced = items.map(item => ({ fen: item.duration_sec * 100 * item.shots, cap_fen: item.duration_sec * 110 * item.shots, basis: '按秒' }))
+    return { fen: priced.reduce((sum, item) => sum + item.fen, 0), basis: '按秒', items: priced }
+  })
   const started = await f.call('video_generate', { project: '雨夜', episodes: [shots('1', 3, 5)] })
+  expect((f.spend.ask.mock.calls[0]![0] as { reason: string }).reason.split('\n')).toContain('报价 ¥15.00 · 花费上限 ¥16.50')
   const stopped = await done(f, started.batch_id)
   expect(stopped).toMatchObject({ state: 'stopped', stop: { reason: 'failed', episode: '1', shot: '2', text: '额度不足', alternatives: [{ id: 'seedance-2.5' }] } })
   expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id, episode: '1' })).view).toMatchObject({ shots: [
@@ -337,6 +344,8 @@ it('reads, lists, stops and resumes batches, asking again only for a resume, and
   expect(resumed).toMatchObject({ state: 'resumed', view: { state: 'running', params: { model: 'seedance-2.5' } } })
   expect((f.spend.ask.mock.calls[1]![0] as { reason: string }).reason.split('\n').slice(0, 4)).toEqual(['续出确认 · 雨夜',
     `批次 ${String(started.batch_id)} 接着出，其中 1 个镜头是重出失败的（这次重出 ¥5.00）`, '第 1 集（1 集）· 镜头 2 个 · 总时长 10 秒', '改动 模型 seedance-2.0 → seedance-2.5'])
+  // The resume card shows the cap of what it sends again, like the start card.
+  expect((f.spend.ask.mock.calls[1]![0] as { reason: string }).reason.split('\n')).toContain('报价 ¥10.00 · 花费上限 ¥11.00')
   expect((await done(f, started.batch_id))?.state).toBe('done')
   expect(f.gateway.client.submit.mock.calls.map(call => call[1].slice(String(started.batch_id).length))).toEqual(['-1', '-2', '-2-r1', '-3'])
   await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }, { turned: true }]) })
@@ -407,7 +416,8 @@ it('tells a conversation about its batch that a restart interrupted, when it is 
   await vi.waitFor(() => { expect(f.gateway.client.submit).toHaveBeenCalledTimes(3) })
   await f.batches.dispose()
   const later = new MuseVideoBatches({ client: f.gateway.client, folder: f.folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2,
-    overrun: 0.2, upload: vi.fn(), notify: videoBatchNotifier(f.ctx), detach: async (operation) => { await operation() }, warn: vi.fn() })
+    overrun: 0.2, capFallbackPercent: 6, upload: vi.fn(), notify: videoBatchNotifier(f.ctx),
+    detach: async (operation) => { await operation() }, warn: vi.fn() })
   open.push(later)
   await later.load()
   await tellInterruptedVideoBatches(f.ctx, later)

@@ -96,8 +96,9 @@ const family = z.object({
     cooldown_min: z.number().nonnegative().optional() }).optional(),
   models: z.array(model).max(64),
 })
-const estimate = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500),
-  items: z.array(z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500) })).max(200) })
+// A gateway without spending caps sends no cap_fen; null is a cap it could not work out.
+const estimate = z.object({ fen, yuan: yuan.nullable().optional(), cap_fen: fen.optional(), basis: text(500),
+  items: z.array(z.object({ fen, yuan: yuan.nullable().optional(), cap_fen: fen.optional(), basis: text(500) })).max(200) })
 // upscale and erase are null while the gateway has no subtitle and upscale supplier configured.
 const models = z.object({ image: family, video: family,
   upscale: z.object({ resolutions: choices.optional(), price: price.optional() }).nullable(),

@@ -24,7 +24,7 @@ async function setup(client: MuseVideoBatchOptions['client'], options: Partial<M
   const warn = vi.fn<MuseVideoBatchOptions['warn']>()
   const make = async () => {
     const batches = new MuseVideoBatches({ client, folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2, overrun: 0.2,
-      upload, notify, detach: async (operation) => { await operation() }, warn, ...options })
+      capFallbackPercent: 6, upload, notify, detach: async (operation) => { await operation() }, warn, ...options })
     open.push(batches)
     await batches.load()
     return batches
@@ -73,6 +73,28 @@ it('prices shots per episode grouped by length, splits estimates of more than 20
     episodes: [episode('1', [5]), episode('2', [5])] })
   expect(unknown.view.estimate).toEqual({ fen: null, yuan: null, state: 'unpriced', stop_at_fen: null, guard: 'off-unpriced' })
   expect(unknown.view.episodes.map(row => row.estimate_fen)).toEqual([500, null])
+})
+
+it('takes the spending cap from the gateway, or adds the fallback share to the estimate when the gateway gives none', async () => {
+  const { client } = gateway()
+  const { batches } = await setup(client)
+  const pending = async () => (await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: PARAMS, seconds: 'script',
+    episodes: [episode('1', [5, 4])] })).pending
+  client.videoEstimate.mockResolvedValueOnce({ fen: 1100, basis: '按秒', items: [{ fen: 550, cap_fen: 605, basis: '按秒' }, { fen: 550, cap_fen: 605, basis: '按秒' }] })
+  expect(await pending()).toMatchObject({ estimate_fen: 1100, cap_fen: 1210 })
+  // One item for two shots of the same length is shared in whole fen, the odd fen going to the first shot.
+  const pair = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: PARAMS, seconds: 'script', episodes: [episode('1', [5, 5])] })
+  client.videoEstimate.mockResolvedValueOnce({ fen: 1101, cap_fen: 1211, basis: '按秒', items: [{ fen: 1101, cap_fen: 1211, basis: '按秒' }] })
+  const shared = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: PARAMS, seconds: 'script', episodes: [episode('1', [5, 5])] })
+  expect([pair.pending.cap_fen, shared.pending.estimate_fen, shared.pending.cap_fen]).toEqual([1060, 1101, 1211])
+  expect(shared.record.episodes[0]?.shots.map(shot => [shot.estimate_fen, shot.cap_fen])).toEqual([[551, 606], [550, 605]])
+  // A cap the gateway could not work out, or a gateway that sends none: the estimate plus 6%, rounded up to the fen.
+  client.videoEstimate.mockResolvedValueOnce({ fen: 1103, basis: '按秒', items: [{ fen: 550, cap_fen: null, basis: '按秒' }, { fen: 553, cap_fen: 605, basis: '按秒' }] })
+  expect(await pending()).toMatchObject({ estimate_fen: 1103, cap_fen: 1170 })
+  client.videoEstimate.mockResolvedValueOnce({ fen: 1103, basis: '按秒', items: [{ fen: 550, basis: '按秒' }, { fen: 553, basis: '按秒' }] })
+  expect(await pending()).toMatchObject({ estimate_fen: 1103, cap_fen: 1170 })
+  client.videoEstimate.mockResolvedValueOnce({ fen: null, basis: '未定价', items: [{ fen: null, basis: '未定价' }, { fen: 553, cap_fen: 600, basis: '按秒' }] })
+  expect(await pending()).toMatchObject({ estimate_fen: null, cap_fen: null })
 })
 
 it('refuses plans outside the limits, the model\'s choices or the shot script, before pricing', async () => {

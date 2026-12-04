@@ -126,7 +126,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 `video_generate` 接收 `episodes`，每集包含带名称的镜头：提示词、结果编号、工作目录图片、首帧、`duration_sec`，以及可选的 `clip` `{project_id, episode_id, shot_ids, replaces?, ask?}`，指明这段视频落到视频项目里的哪几个镜头；网关在扣钱之前查这个位置，并在建任务的同一步记下片子和它的溯源。一批最多 `videoBatchMaxEpisodes` 集、`videoBatchMaxShots` 个镜头；单个片段就是一集一镜。Bot 已存的设置生效，`model`、`resolution`、`ratio` 和 `audio` 只覆盖本批。既没有已存模型也没有点名模型时，不询价，结果为带模型列表的 `needs-settings`，由智能体去问用户。没有自身时长的镜头取已存的固定秒数；设置为 `script` 时调用被拒绝，并点出该镜头。计划通过网关免费的 `/api/muse/gen/video/estimate` 询价，按集、按时长分组，每次请求最多 200 项；价格未知时该集和总价都标为未定价。`quote: true` 把计划保存为 `awaiting` 批次并返回其视图，不询问、不上传、不提交。`batch_id` 开始一个待确认批次，可带 `model`、`resolution`、`ratio`、`audio`、`from_episode` 和 `to_episode`；已开始的批次不能再开始。`batch_key` 由对话和该键推出批次编号，重复调用指向同一批次。
 
-每次开始都通过 `museSpend.ask` 在花钱卡上询问一次，不论价格，免费批次也问。卡片列出项目、集数范围、镜头数、总时长、参数、预估价和最多 30 行分集明细。无人能回答时 `ask` 立即拒绝，与 DS Bot 的花钱规则一致；没有 DS Bot 时走普通审批。拒绝时返回 `not-confirmed`，不保存任何内容；指引说明没有提交、没有扣费，以及留下了什么：新计划不留批次，用 `batch_id` 开始时保留待确认批次，resume 时批次保持原样。确认后的批次立即返回带视图的 `started`，在后台运行。
+每次开始都通过 `museSpend.ask` 在花钱卡上询问一次，不论价格，免费批次也问。卡片列出项目、集数范围、镜头数、总时长、参数、预估价、花费上限和最多 30 行分集明细。花费上限是免费预估里网关逐项给出的 `cap_fen` 之和；有任一项没有时，按预估价加 `videoCapFallbackPercent`，向上进到分。resume 的卡片对要重新提交的镜头用同样的方法报价和计算上限。无人能回答时 `ask` 立即拒绝，与 DS Bot 的花钱规则一致；没有 DS Bot 时走普通审批。拒绝时返回 `not-confirmed`，不保存任何内容；指引说明没有提交、没有扣费，以及留下了什么：新计划不留批次，用 `batch_id` 开始时保留待确认批次，resume 时批次保持原样。确认后的批次立即返回带视图的 `started`，在后台运行。
 
 每张新视频请求都用 `expected_quote_fen` 带上该镜头已确认的报价，零价和未定价的 `null` 也保留。等待批准时网关价格变化，镜头会在冻结额度前被拒绝，下一次尝试须重新确认。保存的请求保留该字段，回读时沿用原编号和原内容；旧请求没有该字段时，仍原样回读。视频询价不发送该字段，出图渠道回退继续沿用原有报价规则。
 
@@ -241,6 +241,7 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 | `videoBatchConcurrency` | 4 | 一个视频批次同时在出的镜头数，范围 1–32。 |
 | `videoBatchPollMs` | 15,000 | 两次读取视频批次在出任务之间的间隔，范围 1,000–600,000 毫秒。 |
 | `videoBatchOverrun` | 0.2 | 视频批次花费可超出预估价的比例，超过即停，范围 0–10。 |
+| `videoCapFallbackPercent` | 6 | 网关没有给出花费上限时，付款卡在视频预估价上加的整数百分比，范围 0–100。 |
 | `mediaTools` | `false` | 注册四个延迟加载的公司媒体工具；桌面默认启用。 |
 | `mediaRequestTimeoutMs` | 60,000 | 元数据与收据请求时限，范围 1,000–120,000 毫秒。 |
 | `mediaFileTimeoutMs` | 1,800,000 | 文件传输及消费全过程时限，范围 10,000–3,600,000 毫秒。 |

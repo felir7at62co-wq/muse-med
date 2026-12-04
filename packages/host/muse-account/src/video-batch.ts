@@ -59,6 +59,8 @@ const shotRecord = z.object({
   shot: z.string().min(1).max(40), seq: z.number().int().positive(), prompt: z.string().min(1),
   refs: z.array(ref), files: z.array(z.string()), first_frame: ref.optional(), first_frame_file: z.string().optional(),
   duration_sec: z.number().positive(), estimate_fen: fen.nullable(), clip: clipPlace.exactOptional(),
+  /** The gateway's most this shot can be charged, shared like its estimate; absent when the gateway gave no cap. */
+  cap_fen: fen.nullable().optional(),
   state: z.enum(['queued', 'running', 'done', 'failed', 'uncertain']),
   /** Earlier failed attempts; the request key carries `-r<retries>` from the first retry on. */
   retries: z.number().int().nonnegative(),
@@ -168,6 +170,11 @@ export interface MuseVideoBatchPending {
   readonly read_back: number
   /** Their earlier estimate in fen; null when any of them was unpriced. */
   readonly read_back_fen: number | null
+  /**
+   * The most the pending shots can be charged in fen: the sum of the gateway's caps, or, when any shot has none, the estimate
+   * plus `capFallbackPercent` rounded up to the fen; null while the estimate is unpriced.
+   */
+  readonly cap_fen: number | null
 }
 
 /** A batch as it would be after a start, quote or resume, priced but not saved; it is committed only if nothing changed meanwhile. */
@@ -209,6 +216,8 @@ export interface MuseVideoBatchOptions {
   readonly pollMs: number
   /** Fraction by which spending may pass the estimate before the batch stops. */
   readonly overrun: number
+  /** Whole percent added to an estimate for the spending cap a confirmation shows when the gateway gave no cap. */
+  readonly capFallbackPercent: number
   /** Upload one image named relative to a working folder; identical bytes reuse their reference. */
   readonly upload: (cwd: string, path: string, signal: AbortSignal) => Promise<MuseGenerationRef>
   /** Give a notice to the confirming conversation; resolves whether it was delivered. */
@@ -409,7 +418,7 @@ export function episodeNumber(label: string): { episode?: number } {
 /** An uncertain shot without a job whose exact request is saved, so it can be read back under its original key. */
 const readable = (shot: ShotRecord): boolean => shot.state === 'uncertain' && shot.job_id === undefined && shot.sent !== undefined
 
-function pendingOf(record: MuseVideoBatchRecord): MuseVideoBatchPending {
+function pendingOf(record: MuseVideoBatchRecord, capFallbackPercent: number): MuseVideoBatchPending {
   const episodes = record.episodes.map((episode) => {
     const queued = episode.shots.filter(shot => shot.state === 'queued')
     return { episode: episode.episode, shots: queued.length, seconds: round(queued.reduce((total, shot) => total + shot.duration_sec, 0)),
@@ -418,17 +427,21 @@ function pendingOf(record: MuseVideoBatchRecord): MuseVideoBatchPending {
   const queued = shotsOf(record).map(entry => entry.shot).filter(shot => shot.state === 'queued')
   const unread = shotsOf(record).map(entry => entry.shot).filter(readable)
   const retried = queued.filter(shot => shot.retries > 0)
+  const estimate = sumOrNull(queued.map(shot => shot.estimate_fen))
+  const caps = queued.map(shot => shot.cap_fen ?? null)
+  const capped = caps.every(cap => cap !== null) ? sumOrNull(caps) : null
   return { episodes, shots: queued.length, seconds: round(queued.reduce((total, shot) => total + shot.duration_sec, 0)),
-    estimate_fen: sumOrNull(queued.map(shot => shot.estimate_fen)), retried: retried.length,
+    estimate_fen: estimate, retried: retried.length,
     retried_earlier_fen: retried.reduce((total, shot) => total + shot.earlier_fen, 0),
     retried_fen: sumOrNull(retried.map(shot => shot.estimate_fen)),
-    read_back: unread.length, read_back_fen: sumOrNull(unread.map(shot => shot.estimate_fen)) }
+    read_back: unread.length, read_back_fen: sumOrNull(unread.map(shot => shot.estimate_fen)),
+    cap_fen: estimate === null ? null : capped ?? Math.ceil(estimate * (100 + capFallbackPercent) / 100) }
 }
 
-/** Split one estimate entry's price over its shots in whole fen; an unknown price leaves each shot unknown. */
-function share(amount: number | null, shots: readonly ShotRecord[]): void {
+/** Split one estimate entry's price or cap over its shots in whole fen; an unknown amount leaves each shot unknown. */
+function share(amount: number | null, shots: readonly ShotRecord[], field: 'estimate_fen' | 'cap_fen'): void {
   const base = amount === null ? 0 : Math.floor(amount / shots.length), extra = amount === null ? 0 : amount % shots.length
-  shots.forEach((shot, index) => { shot.estimate_fen = amount === null ? null : base + (index < extra ? 1 : 0) })
+  shots.forEach((shot, index) => { shot[field] = amount === null ? null : base + (index < extra ? 1 : 0) })
 }
 
 function jobCost(job: MuseGenerationJob): NonNullable<ShotRecord['cost']> {
@@ -933,12 +946,18 @@ export class MuseVideoBatches {
       const chunk = groups.slice(start, start + ESTIMATE_ITEMS)
       const answer = await this.options.client.videoEstimate(chunk.map(group => group.item), signal)
       if (answer.items.length !== chunk.length) throw new MuseGenerationError('invalid-response')
-      chunk.forEach((group, index) => { share(answer.items[index]?.fen ?? null, group.shots) })
+      chunk.forEach((group, index) => {
+        const item = answer.items[index]
+        share(item?.fen ?? null, group.shots, 'estimate_fen')
+        if (item?.cap_fen === undefined) for (const shot of group.shots) delete shot.cap_fen
+        else share(item.cap_fen, group.shots, 'cap_fen')
+      })
     }
   }
 
   private draft(record: MuseVideoBatchRecord, base: number | undefined, changes: readonly string[]): MuseVideoBatchDraft {
-    return { view: batchView(record, this.options.overrun), pending: pendingOf(record), changes, record, base,
+    return { view: batchView(record, this.options.overrun), pending: pendingOf(record, this.options.capFallbackPercent), changes,
+      record, base,
       needsFolder: shotsOf(record).some(({ shot }) => shot.state === 'queued' && shot.uploaded === undefined
         && (shot.files.length > 0 || shot.first_frame_file !== undefined)) }
   }

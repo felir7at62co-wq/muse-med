@@ -3169,6 +3169,8 @@ export interface Config {
   readonly videoBatchPollMs: number
   /** Fraction by which a video batch's spending may pass its estimate before the batch stops, such as 0.2 for 20%. */
   readonly videoBatchOverrun: number
+  /** Whole percent added to a video estimate for the spending cap the money card shows when the gateway gives no cap. */
+  readonly videoCapFallbackPercent: number
   /** Deadline for a company media metadata or receipt request. */
   readonly mediaRequestTimeoutMs: number
   /** Deadline for one account-owned media stream and its consumer. */

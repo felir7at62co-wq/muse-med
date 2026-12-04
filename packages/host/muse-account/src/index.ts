@@ -195,6 +195,8 @@ export interface Config {
   readonly videoBatchPollMs: number
   /** Fraction by which a video batch's spending may pass its estimate before the batch stops, such as 0.2 for 20%. */
   readonly videoBatchOverrun: number
+  /** Whole percent added to a video estimate for the spending cap the money card shows when the gateway gives no cap. */
+  readonly videoCapFallbackPercent: number
   /** Deadline for a company media metadata or receipt request. */
   readonly mediaRequestTimeoutMs: number
   /** Deadline for one account-owned media stream and its consumer. */
@@ -375,6 +377,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   videoBatchConcurrency: Schema.number().step(1).min(1).max(32).default(4),
   videoBatchPollMs: Schema.number().step(1).min(1_000).max(600_000).default(15_000),
   videoBatchOverrun: Schema.number().min(0).max(10).default(0.2),
+  videoCapFallbackPercent: Schema.number().step(1).min(0).max(100).default(6),
   mediaRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(60_000),
   mediaFileTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
   mediaVerifyTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
@@ -509,7 +512,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // Batches run in the background of this plugin scope; a batch still running when it unloads becomes interrupted.
     const batches = config.videoGeneration ? new MuseVideoBatches({ client, folder: join(accountHome, 'generation', 'batches'),
       maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots, concurrency: config.videoBatchConcurrency,
-      pollMs: config.videoBatchPollMs, overrun: config.videoBatchOverrun,
+      pollMs: config.videoBatchPollMs, overrun: config.videoBatchOverrun, capFallbackPercent: config.videoCapFallbackPercent,
       upload: async (cwd, path, signal) => await uploads.upload(cwd, path, 'image', signal),
       notify: videoBatchNotifier(ctx),
       botOf: sessionId => callBotOf(ctx, sessionId),

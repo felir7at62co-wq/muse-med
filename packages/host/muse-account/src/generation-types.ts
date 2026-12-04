@@ -224,8 +224,15 @@ export interface MuseVideoEstimateItem {
 export interface MuseVideoEstimate {
   readonly fen: number | null
   readonly yuan?: string | null | undefined
+  /** The most the whole estimate can be charged, in fen; absent from a gateway without caps, null when it could not tell. */
+  readonly cap_fen?: number | null | undefined
   readonly basis: string
-  readonly items: ReadonlyArray<{ readonly fen: number | null; readonly yuan?: string | null | undefined; readonly basis: string }>
+  readonly items: ReadonlyArray<{
+    readonly fen: number | null
+    readonly yuan?: string | null | undefined
+    readonly cap_fen?: number | null | undefined
+    readonly basis: string
+  }>
 }
 
 /**
