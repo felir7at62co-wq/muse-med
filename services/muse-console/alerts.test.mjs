@@ -43,3 +43,9 @@ test('the top line names a broken connector to the viewer and an unpaid line to 
   assert.ok(Date.now()-started<1000,'a slow gateway does not hold the page');
  }finally{close();}
 });
+
+test("the owner's 剧变 access token line says what happens to charges in each state",()=>{
+ const line=state=>alertBanner('/console',{connectors:[{id:'jubian-billing',name:'剧变访问令牌',state}],lines:[]});
+ assert.match(line('expired'),/剧变访问令牌连接器过期了/);assert.match(line('expired'),/扣费改回读剧变调用日志/);
+ assert.match(line('failed'),/剧变访问令牌连接器连不上/);assert.match(line('failed'),/网关会再用它读剧变/);assert.doesNotMatch(line('failed'),/调用日志/);
+});

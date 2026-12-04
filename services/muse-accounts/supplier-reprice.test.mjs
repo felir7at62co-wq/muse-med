@@ -110,7 +110,7 @@ test('write and undo copy the ledger to a checked private backup before booking,
  const env={MUSE_CREDIT_DB:file},printed=[],print=line=>printed.push(line);
  assert.equal(await main(['write','--list',list,'--id','reprice-1','--backup',join(dir,'before.sqlite')],env,print),0);
  assert.deepEqual(JSON.parse(printed.at(-1)),{command:'write',id:'reprice-1',backup:join(dir,'before.sqlite'),booked:2,micros:1*Y,skipped:0,unchanged:2});
- assert.equal((await stat(join(dir,'before.sqlite'))).mode&0o777,0o600);
+ if(process.platform!=='win32')assert.equal((await stat(join(dir,'before.sqlite'))).mode&0o777,0o600);
  const copy=new DatabaseSync(join(dir,'before.sqlite'),{readOnly:true});
  assert.equal(copy.prepare("SELECT count(*) AS n FROM corrections WHERE correction_id='reprice-1'").get().n,0);copy.close();
  assert.equal(await main(['undo','--list',list,'--id','reprice-1','--backup',join(dir,'after.sqlite')],env,print),0);

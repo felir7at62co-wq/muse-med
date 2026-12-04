@@ -74,7 +74,8 @@ const STOPS={
  jubian:'剧变项目的分镜、任务和剧变导入停在最后一次同步',
  nexus:'按天读原剧消耗会停，数字停在最后一次读到的结果',
  'drama-shell':'剧壳查剧会停',
- 'jubian-billing':'扣费改回读剧变调用日志，调用多时会漏读，漏读的扣费待对账',
+ // The owner's 剧变 access token: refused, the gateway goes back to the call log; unreachable at save, it keeps trying the token.
+ 'jubian-billing':{expired:'扣费改回读剧变调用日志，调用多时会漏读，漏读的扣费待对账',failed:'网关会再用它读剧变，读通之前的扣费待对账'},
 };
 
 /**
@@ -86,8 +87,8 @@ const STOPS={
 export function alertBanner(base,{connectors,lines}){
  const items=[
   ...connectors.map(item=>{
-   const state=item.state==='expired'?'过期了':'连不上';
-   return `<a class="alert-i" href="${escape(base+'/connectors?c='+encodeURIComponent(item.id))}"><b>${escape(item.name)}连接器${state}</b><span>${escape(STOPS[item.id]??'用到它的读数会停')}；出图、出片和转写照常</span><span class="alert-go">去连接器</span></a>`;
+   const state=item.state==='expired'?'过期了':'连不上',stop=STOPS[item.id];
+   return `<a class="alert-i" href="${escape(base+'/connectors?c='+encodeURIComponent(item.id))}"><b>${escape(item.name)}连接器${state}</b><span>${escape((typeof stop==='object'?stop[item.state]:stop)??'用到它的读数会停')}；出图、出片和转写照常</span><span class="alert-go">去连接器</span></a>`;
   }),
   ...lines.map(item=>`<a class="alert-i" href="${escape(base+'/server')}"><b>线路 ${escape(item.provider)} 余额不足</b><span>${escape(clock(item.at))} 起调用被拒，找主人充值</span><span class="alert-go">去服务器状态</span></a>`),
  ];
