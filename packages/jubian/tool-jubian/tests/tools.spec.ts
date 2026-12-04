@@ -418,10 +418,10 @@ describe('tool-jubian registration', () => {
 
   it('mounts the source proof projection and Remote services beside the tools', async () => {
     const { mounted } = await mount()
-    expect(mounted).toEqual([
-      expect.objectContaining({ inject: ['sessionProjections'], apply: expect.any(Function) }),
-      JubianToken, JubianBudgets, JubianImageRoutes, JubianVideoSelection,
-    ])
+    const [projection, ...services] = mounted
+    expect(projection).toMatchObject({ inject: ['sessionProjections'] })
+    expect(projection).toHaveProperty('apply', expect.any(Function))
+    expect(services).toEqual([JubianToken, JubianBudgets, JubianImageRoutes, JubianVideoSelection])
   })
 
   it('registers the domain tools and background watcher', async () => {
