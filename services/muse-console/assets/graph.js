@@ -1,7 +1,8 @@
 // 公司图 (pages/graph.mjs): draws the embedded graph on one 2D canvas with no drawing library and no WebGL, so it draws in
 // any browser that has a canvas and loads nothing from outside the console. The look and feel are the sample the owner
-// approved on 12-04: a small force simulation places the nodes; dragging one pulls its neighbours along; a click opens it
-// in the side panel; the legend lights one kind; search, zoom and 看全图 move the camera, which follows the layout until
+// approved on 12-04: a small force simulation places the nodes; knowledge pages are dots in their folder's colour and
+// records are rings in their kind's; dragging one pulls its neighbours along; a click opens it in the side panel; the
+// legend lights one kind of record or one folder of pages; search, zoom and 看全图 move the camera, which follows the layout until
 // the viewer pans or zooms. 按谁看 reads the graph again as another role (`/graph/data?as=`) and fades the difference in
 // and out; new knowledge (`/live`, topic knowledge) reads it again for the same role and grows in what arrived with a
 // ripple. The server decides what each graph holds; this script draws what it receives and nothing else.
@@ -24,10 +25,14 @@
  const hhmm=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
 
  // ---- Colours ----
- // The token each kind is drawn in (pages/graph.mjs KIND_COLORS); overdue work is drawn in --danger.
+ // A record is drawn as a ring in its kind's token (pages/graph.mjs KIND_COLORS), overdue work in --danger; a knowledge
+ // page as a dot in its folder's token (graph.mjs PAGE_FOLDERS, sent as `folders`).
  const VAR={company:'--ink',dept:'--ink',group:'--ink2',person:'--ink2',bot:'--k-image',drama:'--accent',project:'--link',role:'--k-language',work:'--amber',skill:'--green',page:'--green',late:'--danger'};
- const varOf=n=>VAR[n.late?'late':n.kind]??'--ink';
- const dot=n=>`<i class="gd" style="background:var(${varOf(n)})"></i>`;
+ const folderOf=key=>data.folders?.find(f=>f.key===key);
+ const varOf=n=>n.late?VAR.late:n.kind==='page'?folderOf(n.folder)?.color??VAR.page:VAR[n.kind]??'--ink';
+ const isRing=n=>n.kind!=='page';
+ const mark=(token,ring)=>`<i class="gd${ring?' o':''}" style="color:var(${token})"></i>`;
+ const dot=n=>mark(varOf(n),isRing(n));
  // The canvas takes solid colours, so see-through tokens are blended over the card they are drawn on.
  const raw=name=>getComputedStyle(document.documentElement).getPropertyValue(name).trim();
  const rgba=text=>{const m=/rgba?\(([^)]+)\)/.exec(text);if(m){const [r,g,b,a=1]=m[1].split(',').map(Number);return [r,g,b,a];}
@@ -35,10 +40,10 @@
  const hex=a=>'#'+a.map(v=>Math.round(v).toString(16).padStart(2,'0')).join('');
  const css=name=>{const c=rgba(raw(name)),u=rgba(raw('--card'))||[255,255,255,1];if(!c)return '#888888';return hex([0,1,2].map(i=>c[i]*c[3]+u[i]*(1-c[3])));};
  const mix=(from,to,k)=>{const a=rgba(from),b=rgba(to);if(!a||!b)return from;return hex([0,1,2].map(i=>a[i]*(1-k)+b[i]*k));};
- const palette=()=>{const card=css('--card'),ink=css('--ink'),kind={};for(const k in VAR)kind[k]=css(VAR[k]);
-  return {kind,card,ink,line:css('--line2'),dim:mix(card,ink,.13),edge:mix(card,ink,.22),edgeDir:mix(card,ink,.11),edgeHot:mix(card,ink,.55),edgeDim:mix(card,ink,.06)};};
+ const palette=()=>{const card=css('--card'),ink=css('--ink');
+  return {token:new Map(),card,ink,line:css('--line2'),dim:mix(card,ink,.13),edge:mix(card,ink,.22),edgeDir:mix(card,ink,.11),edgeHot:mix(card,ink,.55),edgeDim:mix(card,ink,.06)};};
  let C=palette();
- const colorOf=n=>C.kind[n.late?'late':n.kind]??C.ink;
+ const colorOf=n=>{const v=varOf(n);let c=C.token.get(v);if(!c){c=css(v);C.token.set(v,c);}return c;};
 
  // ---- The drawn graph ----
  // N nodes, E edges by source, target and label, adj neighbours (with how many edges join them), inc each node's edges,
@@ -53,7 +58,8 @@
  const dropNode=id=>{for(const key of [...(inc.get(id)??[])])dropEdge(key);adj.delete(id);inc.delete(id);N.delete(id);};
  const degree=id=>adj.get(id)?.size??0;
  const neighbours=id=>new Set(adj.get(id)?.keys()??[]);
- const attrsOf=node=>({kind:node.kind,label:node.label,size:node.size,late:!!node.late,fen:node.fen,facts:node.facts??[],href:node.href??null,knowledgeHref:node.knowledgeHref??null});
+ const attrsOf=node=>({kind:node.kind,label:node.label,size:node.size,late:!!node.late,fen:node.fen,facts:node.facts??[],href:node.href??null,knowledgeHref:node.knowledgeHref??null,
+  folder:node.folder??null,dir:node.dir??'',author:node.author??null,updated:node.updated??null});
 
  // ---- Layout ----
  // A small force simulation: lines pull, nodes push apart within CELL of each other (found through a grid, so a large
@@ -119,8 +125,11 @@
   tween('cam',350,u=>{const k=1-(1-u)**3;cam.x=f.x+(t.x-f.x)*k;cam.y=f.y+(t.y-f.y)*k;cam.z=f.z*(t.z/f.z)**k;});};
  function fitNow(animate=true){refit=false;userCam=false;const t=fitCam();baseZ=t.z;moveCam(t,animate);}
  function follow(){if(userCam||drag||tweens.has('cam'))return;const t=fitCam(),k=.08;cam.x+=(t.x-cam.x)*k;cam.y+=(t.y-cam.y)*k;cam.z*=(t.z/cam.z)**k;baseZ*=(t.z/baseZ)**k;}
- const S={sel:null,nb:new Set(),local:false,kind:null,bySpend:false,as:null,shown:null};
- const baseR=n=>n.size*.55+1+(S.bySpend&&n.fen!==undefined?Math.min(10,Math.sqrt(n.fen/100)/6):0);
+ // `lit` is the legend entry lit: {attr:'kind',key} for records of a kind, {attr:'folder',key} for pages in a folder group.
+ const S={sel:null,nb:new Set(),local:false,lit:null,bySpend:false,as:null,shown:null};
+ const lit=n=>S.lit.attr==='kind'?n.kind===S.lit.key:n.kind==='page'&&n.folder===S.lit.key;
+ // `size` is the radius graph.mjs gives each node at the zoom that fits the graph; a name is written from 5.5.
+ const baseR=n=>n.size+(S.bySpend&&n.fen!==undefined?Math.min(10,Math.sqrt(n.fen/100)/6):0);
  // A graph of more than 150 nodes draws its dots smaller, down to 0.45 of their size, so a large company stays readable.
  let dense=1;
  const rad=n=>baseR(n)*dense*Math.min(2.2,Math.max(.6,Math.sqrt(cam.z/baseZ)))*(n.grow??1);
@@ -130,14 +139,14 @@
  let hover=null,drag=null;
  const nodeStyle=n=>{const id=n.id;let c=colorOf(n),label=n.leaving?'':n.label,force=false,hi=false,z=1;
   if(S.sel){if(id===S.sel){hi=force=true;z=3;}else if(S.nb.has(id)){force=true;z=2;}else if(S.local)return null;else{c=C.dim;label='';z=0;}}
-  else if(S.kind){if(n.kind===S.kind)z=2;else{c=C.dim;label='';z=0;}}
+  else if(S.lit){if(lit(n))z=2;else{c=C.dim;label='';z=0;}}
   else if(n.fresh){hi=force=true;z=3;}
   if(!n.leaving&&((drag&&drag.id===id)||hover===id)){hi=force=true;z=3;label=n.label;}
   if(n.fade)c=mix(c,C.card,n.fade);
   return {c,label,force,hi,z,fade:n.fade||0};};
  const edgeStyle=e=>{let c=e.kind==='link'?C.edge:C.edgeDir,w=e.kind==='link'?1:.7,z=1;const {s,t}=e;
   if(S.sel){if(s===S.sel||t===S.sel){c=C.edgeHot;w=1.6;z=2;}else if(S.local&&!(S.nb.has(s)&&S.nb.has(t)))return null;else if(!S.local){c=C.edgeDim;z=0;}}
-  else if(S.kind&&N.get(s).kind!==S.kind&&N.get(t).kind!==S.kind){c=C.edgeDim;z=0;}
+  else if(S.lit&&!lit(N.get(s))&&!lit(N.get(t))){c=C.edgeDim;z=0;}
   const f=Math.max(e.fade||0,N.get(s).fade||0,N.get(t).fade||0);if(f)c=mix(c,C.card,f);return {c,w,z};};
  const overlap=(a,b)=>a[0]<b[0]+b[2]&&b[0]<a[0]+a[2]&&a[1]<b[1]+b[3]&&b[1]<a[1]+a[3];
  const rounded=(x,y,w,h,r)=>{ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x,y,w,h,r);else ctx.rect(x,y,w,h);};
@@ -151,18 +160,30 @@
    for(const e of g.list){const a=P.get(e.s),b=P.get(e.t),A=toScreen(a.x,a.y),B=toScreen(b.x,b.y);ctx.moveTo(A.x,A.y);ctx.lineTo(B.x,B.y);}ctx.stroke();}
   const dots=[];for(const n of N.values()){const st=nodeStyle(n);if(!st)continue;const p=P.get(n.id),s=toScreen(p.x,p.y),r=rad(n);if(onScreen(s,r,0))dots.push({n,st,s,r});}
   dots.sort((a,b)=>a.st.z-b.st.z);
-  for(const d of dots){ctx.fillStyle=d.st.c;ctx.beginPath();ctx.arc(d.s.x,d.s.y,Math.max(.4,d.r),0,Math.PI*2);ctx.fill();if(d.st.hi){ctx.lineWidth=2;ctx.strokeStyle=C.card;ctx.stroke();}}
-  // Labels: forced ones first, then bigger dots; a label that would overlap one already placed is left out.
+  // A page is a filled dot; a record is a ring filled with the card, its line about a third of its radius (1.5 to 3 px).
+  for(const d of dots){const r=Math.max(.4,d.r);ctx.beginPath();ctx.arc(d.s.x,d.s.y,r,0,Math.PI*2);
+   if(isRing(d.n)){const w=Math.max(1.5,Math.min(3,r*.32));ctx.fillStyle=C.card;ctx.fill();ctx.beginPath();ctx.arc(d.s.x,d.s.y,Math.max(.4,r-w/2),0,Math.PI*2);ctx.lineWidth=w;ctx.strokeStyle=d.st.c;ctx.stroke();
+    if(d.st.hi){ctx.beginPath();ctx.arc(d.s.x,d.s.y,r+1,0,Math.PI*2);ctx.lineWidth=2;ctx.strokeStyle=C.card;ctx.stroke();}}
+   else{ctx.fillStyle=d.st.c;ctx.fill();if(d.st.hi){ctx.lineWidth=2;ctx.strokeStyle=C.card;ctx.stroke();}}}
+  // Labels: forced ones first, then bigger dots; a label that would overlap one already placed is left out. A label that
+  // would run past the right edge or under the zoom buttons or the count moves to the left of its dot, and is left out
+  // when that side is blocked too.
   ctx.font=FONT;ctx.textBaseline='middle';ctx.lineJoin='round';
-  const placed=[],plain=[],boxed=[];
+  const placed=[],plain=[],boxed=[],off=rect=>rect[0]+rect[2]>view.w||controls.some(o=>overlap(o,rect));
   for(const d of dots.filter(d=>d.st.label&&(d.st.force||d.r>=5.5)).sort((a,b)=>(b.st.force-a.st.force)||(b.st.hi-a.st.hi)||(b.r-a.r))){
-   const w=ctx.measureText(d.st.label).width,x=d.s.x+d.r+6,rect=d.st.hi?[x-4,d.s.y-11,w+12,22]:[x-2,d.s.y-9,w+4,18];
-   if(!d.st.force&&placed.some(o=>overlap(o,rect)))continue;placed.push(rect);(d.st.hi?boxed:plain).push({d,x,w});}
+   const w=ctx.measureText(d.st.label).width,at=x=>d.st.hi?[x-4,d.s.y-11,w+12,22]:[x-2,d.s.y-9,w+4,18];
+   let x=d.s.x+d.r+6,rect=at(x);
+   if(off(rect)){const left=d.s.x-d.r-(d.st.hi?14:8)-w,moved=at(left);if(moved[0]>=0&&!off(moved)){x=left;rect=moved;}}
+   if(!d.st.force&&(off(rect)||placed.some(o=>overlap(o,rect))))continue;placed.push(rect);(d.st.hi?boxed:plain).push({d,x,w});}
   for(const {d,x} of plain){ctx.lineWidth=3;ctx.strokeStyle=C.card;ctx.strokeText(d.st.label,x,d.s.y);ctx.fillStyle=d.st.fade?mix(C.ink,C.card,d.st.fade):C.ink;ctx.fillText(d.st.label,x,d.s.y);}
   for(const {d,x,w} of boxed){ctx.save();ctx.shadowColor='rgba(0,0,0,.14)';ctx.shadowBlur=10;ctx.fillStyle=C.card;rounded(x-4,d.s.y-11,w+12,22,7);ctx.fill();ctx.restore();
    ctx.strokeStyle=C.line;ctx.lineWidth=1;rounded(x-4,d.s.y-11,w+12,22,7);ctx.stroke();ctx.fillStyle=C.ink;ctx.fillText(d.st.label,x+2,d.s.y+.5);}}
+ // Where the zoom buttons and the count sit over the canvas, with a 4 px margin; labels keep out of them.
+ let controls=[];
+ const measureControls=()=>{const r=stage.getBoundingClientRect();
+  controls=[...box.querySelectorAll('.gz,[data-graph-count]')].map(el=>{const c=el.getBoundingClientRect();return [c.left-r.left-4,c.top-r.top-4,c.width+8,c.height+8];});need();};
  const resize=()=>{const r=stage.getBoundingClientRect(),dpr=window.devicePixelRatio||1;view.w=r.width;view.h=r.height;
-  cv.width=Math.max(1,Math.round(r.width*dpr));cv.height=Math.max(1,Math.round(r.height*dpr));ctx.setTransform(dpr,0,0,dpr,0,0);need();};
+  cv.width=Math.max(1,Math.round(r.width*dpr));cv.height=Math.max(1,Math.round(r.height*dpr));ctx.setTransform(dpr,0,0,dpr,0,0);measureControls();};
 
  // ---- What the server sent ----
  const fx=$('[data-graph-fx]');
@@ -215,7 +236,7 @@
  function arrivals(added,changed){
   const pages=added.filter(id=>N.get(id).kind==='page'),when='刚刚 '+hhmm();newFrom=seq+1;
   for(const id of [...changed].reverse())FEED.unshift({id,act:'改了',when,live:true,seq:++seq});
-  for(const id of [...pages].reverse())FEED.unshift({id,act:'写进来',when,live:true,seq:++seq});
+  for(const id of [...pages].reverse())FEED.unshift({id,act:'写了',when,live:true,seq:++seq});
   const title=id=>'「'+N.get(id).label+'」';
   if(pages.length===1)toast('新进来一页知识：'+title(pages[0]));
   else if(pages.length>1)toast('新进来 '+pages.length+' 页知识');
@@ -264,7 +285,6 @@
  const panel=$('[data-graph-panel]'),feedView=$('[data-graph-feed]'),feedList=$('[data-graph-feed-list]'),pageView=$('[data-graph-page]');
  const focusOn=id=>{const p=P.get(id);if(!p)return;userCam=true;moveCam({x:p.x,y:p.y,z:clampZ(Math.max(cam.z,baseZ*1.4))},true);};
  const item=(id,n)=>`<li><button class="gpl" type="button" data-id="${esc(id)}">${dot(n)}<span>${esc(n.label)}</span></button></li>`;
- const factOf=(n,key)=>n.facts.find(([name])=>name===key)?.[1]??'';
  function renderPage(id){
   const n=N.get(id),by=new Map();
   for(const key of inc.get(id)??[]){const e=E.get(key),other=e.s===id?e.t:e.s,o=N.get(other);if(!o||o.leaving)continue;
@@ -282,7 +302,7 @@ ${sections}
   feedView.hidden=true;pageView.hidden=false;
  }
  function open(id,{move=false}={}){const n=N.get(id);if(!n||n.leaving)return;if(S.sel!==id)S.local=false;S.sel=id;S.nb=neighbours(id);
-  if(S.kind){S.kind=null;renderLegend();}renderPage(id);need();if(move)focusOn(id);
+  if(S.lit){S.lit=null;renderLegend();}renderPage(id);need();if(move)focusOn(id);
   if(narrow())panel.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'nearest'});}
  function close(){S.sel=null;S.nb=new Set();S.local=false;pageView.hidden=true;feedView.hidden=false;need();}
  panel.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.id){open(b.dataset.id,{move:true});return;}
@@ -290,28 +310,40 @@ ${sections}
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.sel&&document.activeElement!==search)close();});
  // The list starts with the most recently updated pages the server sent (it sends them newest first).
  const seedFeed=()=>{const kept=FEED.filter(f=>f.live);FEED.length=0;FEED.push(...kept);
-  for(const node of data.nodes){if(FEED.length>=kept.length+8)break;if(node.kind==='page'&&!kept.some(f=>f.id===node.id))FEED.push({id:node.id,act:'',when:'',live:false,seq:++seq});}};
+  for(const node of data.nodes){if(FEED.length>=kept.length+8)break;if(node.kind==='page'&&!kept.some(f=>f.id===node.id))FEED.push({id:node.id,act:'写了',when:'',live:false,seq:++seq});}};
+ // Each entry's second line, as in the sample: who wrote it, when, and its folder (知识库 at the top). What came in while
+ // the page is open says 刚刚 and the time; the rest says 今天早些时候, 昨天 or the day, from `updated` and Beijing's date.
+ const beijing=daysAgo=>new Date(Date.now()+8*36e5-daysAgo*864e5).toISOString().slice(0,10);
+ const dayOf=updated=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(updated??'');if(!m)return updated??'';
+  return m[0]===beijing(0)?'今天早些时候':m[0]===beijing(1)?'昨天':m[1]===beijing(0).slice(0,4)?Number(m[2])+'月'+Number(m[3])+'日':m[0];};
+ const metaOf=(f,n)=>[n.author?n.author+' '+f.act:'',f.live?f.when+(n.author?'':' '+(f.act==='写了'?'写进来':f.act)):dayOf(n.updated),n.dir||'知识库'].filter(Boolean).join(' · ');
  function renderFeed(){
   const items=FEED.filter(f=>{const n=N.get(f.id);return n&&!n.leaving;}).slice(0,40);
-  feedList.innerHTML=items.length?items.map(f=>{const n=N.get(f.id),from=factOf(n,'来源');
-   const meta=f.live?f.when+' '+f.act+(from?' · '+from:''):[factOf(n,'更新'),from].filter(Boolean).join(' · ');
+  feedList.innerHTML=items.length?items.map(f=>{const n=N.get(f.id),meta=metaOf(f,n);
    return `<li class="${f.seq>=newFrom?'new':''}">${dot(n)}<div><button class="gpl" type="button" data-id="${esc(f.id)}"><span>${esc(n.label)}</span></button><span class="gmeta">${esc(meta)}</span></div></li>`;}).join(''):'<li class="empty">还没有你能看的新知识。</li>';
   newFrom=Infinity;
  }
 
  // ---- Legend, count, note ----
  const legend=$('[data-graph-legend]');
- function renderLegend(){if(!legend)return;const n={};for(const d of N.values())if(!d.leaving)n[d.kind]=(n[d.kind]||0)+1;if(S.kind&&!n[S.kind])S.kind=null;
-  const focused=document.activeElement?.closest?.('[data-graph-legend] [data-kind]')?.dataset.kind;
-  legend.innerHTML=Object.keys(data.kinds??{}).filter(k=>n[k]).map(k=>`<button type="button" class="gk" data-kind="${esc(k)}" aria-pressed="${S.kind===k}"><i class="gd" style="background:var(${VAR[k]??'--ink'})"></i>${esc(kindLabel(k))}<em>${n[k].toLocaleString('zh-CN')}</em></button>`).join('');
-  if(focused)legend.querySelector(`[data-kind="${CSS.escape(focused)}"]`)?.focus();}
- legend?.addEventListener('click',e=>{const b=e.target.closest('[data-kind]');if(!b)return;S.kind=S.kind===b.dataset.kind?null:b.dataset.kind;if(S.kind&&S.sel)close();renderLegend();need();});
+ // Two rows, as pages/graph.mjs renders them: 记录 by kind (rings) and 知识页 by folder group (dots).
+ function renderLegend(){if(!legend)return;const kinds={},folders={};
+  for(const d of N.values())if(!d.leaving){if(d.kind==='page')folders[d.folder]=(folders[d.folder]||0)+1;else kinds[d.kind]=(kinds[d.kind]||0)+1;}
+  if(S.lit&&!(S.lit.attr==='kind'?kinds:folders)[S.lit.key])S.lit=null;
+  const focused=document.activeElement?.closest?.('[data-graph-legend] .gk'),again=focused&&(focused.dataset.kind?`[data-kind="${CSS.escape(focused.dataset.kind)}"]`:`[data-folder="${CSS.escape(focused.dataset.folder)}"]`);
+  const chip=(attr,key,token,ring,label,count)=>`<button type="button" class="gk" data-${attr}="${esc(key)}" aria-pressed="${S.lit?.attr===attr&&S.lit.key===key}">${mark(token,ring)}${esc(label)}<em>${count.toLocaleString('zh-CN')}</em></button>`;
+  const rows=[['记录',Object.keys(data.kinds??{}).filter(k=>kinds[k]).map(k=>chip('kind',k,VAR[k]??'--ink',true,kindLabel(k),kinds[k]))],
+   ['知识页',(data.folders??[]).filter(f=>folders[f.key]).map(f=>chip('folder',f.key,f.color,false,f.label,folders[f.key]))]];
+  legend.innerHTML=rows.filter(([,chips])=>chips.length).map(([title,chips])=>`<div class="glg" role="group" aria-label="${title}"><span class="glt">${title}</span>${chips.join('')}</div>`).join('');
+  if(again)legend.querySelector(again)?.focus();}
+ legend?.addEventListener('click',e=>{const b=e.target.closest('.gk');if(!b)return;const pick=b.dataset.kind?{attr:'kind',key:b.dataset.kind}:{attr:'folder',key:b.dataset.folder};
+  S.lit=S.lit?.attr===pick.attr&&S.lit.key===pick.key?null:pick;if(S.lit&&S.sel)close();renderLegend();need();});
  const who=$('[data-graph-as]'),countEl=$('[data-graph-count]');
  let note='',noteTimer=0;
  const narrowedNote=()=>who&&S.shown!==who.dataset.own?' · 按'+([...who.options].find(o=>o.value===S.shown)?.textContent??'')+'能看的':'';
  function count(){let n=0,e=0;for(const d of N.values())if(!d.leaving)n++;for(const l of E.values())if(!N.get(l.s).leaving&&!N.get(l.t).leaving)e++;
   dense=Math.min(1,Math.max(.45,Math.sqrt(150/Math.max(1,n))));if(!countEl)return;
-  countEl.textContent=n.toLocaleString('zh-CN')+' 个点 · '+e.toLocaleString('zh-CN')+' 条线'+narrowedNote()+note;}
+  countEl.textContent=n.toLocaleString('zh-CN')+' 个点 · '+e.toLocaleString('zh-CN')+' 条线'+narrowedNote()+note;measureControls();}
  const toastEl=$('[data-graph-toast]');let toastTimer=0;
  function toast(text,warn=false){if(!toastEl)return;toastEl.textContent=text;toastEl.className='gt on'+(warn?' warn':'');clearTimeout(toastTimer);toastTimer=setTimeout(()=>{toastEl.className='gt'+(warn?' warn':'');},warn?6500:3800);}
 

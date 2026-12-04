@@ -1,15 +1,16 @@
 /**
  * 公司图 page: the whole company drawn at once (owner 2026-12-02 「一打开就全画出来」) in the look of the sample the owner
- * approved on 12-04: the graph and a side panel that lists the knowledge that came in or the node that was opened, a
- * legend that lights one kind, search, zoom and 看全图, and 按谁看 for viewers who may look as a narrower role. The graph
+ * approved on 12-04: the graph and a side panel that lists the knowledge that came in (who wrote it, when, in which folder)
+ * or the node that was opened, a legend of records by kind (rings) and knowledge pages by folder (dots, in the sample's
+ * folder colours) that lights one entry, search, zoom and 看全图, and 按谁看 for viewers who may look as a narrower role. The graph
  * is drawn by assets/graph.js on one canvas from the JSON embedded in the page; when 按谁看 changes or knowledge pages
  * arrive, the page reads the graph again as JSON (`/graph/data`, `graphPayload`), and the server decides what it holds.
  * @module
  */
 import {escape,number} from '../html.mjs';
-import {GRAPH_KINDS} from '../graph.mjs';
+import {GRAPH_KINDS,pageFolders} from '../graph.mjs';
 
-/** The colour token each kind is drawn in; assets/graph.js reads the same tokens. */
+/** The colour token each record kind is drawn in, as a ring; assets/graph.js reads the same tokens. Pages take their folder's colour (`PAGE_FOLDERS`). */
 const KIND_COLORS=Object.freeze({company:'--ink',dept:'--ink',group:'--ink2',person:'--ink2',bot:'--k-image',drama:'--accent',project:'--link',role:'--k-language',work:'--amber',skill:'--green',page:'--green'});
 /** What 按谁看 calls each role. */
 const ROLE_LABELS=Object.freeze({owner:'主人',admin:'管理员',lead:'组长',member:'员工'});
@@ -28,7 +29,8 @@ const GRAPH_CSS=`.gh{justify-content:space-between;align-items:flex-end;gap:12px
 .gk:hover{background:var(--hover)}
 .gk[aria-pressed=true]{background:var(--soft);border-color:var(--accent)}
 .gk em{font-style:normal;color:var(--ink2)}
-i.gd{flex:none;width:8px;height:8px;border-radius:50%}
+i.gd{flex:none;box-sizing:border-box;width:8px;height:8px;border-radius:50%;background:currentColor}
+i.gd.o{background:none;border:2px solid currentColor}
 .gw{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px}
 .gc,.gp{box-sizing:border-box;height:clamp(440px,calc(100vh - 230px),860px)}
 .gc{position:relative;overflow:hidden;padding:0}
@@ -66,17 +68,33 @@ i.gd{flex:none;width:8px;height:8px;border-radius:50%}
 .gacts{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 .gp .btn.sm{height:30px;padding:0 12px;font-size:12px}
 .gp .btn.pri{background:var(--accent);color:#fff}.gp .btn.pri:hover{filter:brightness(1.06)}
-.gl{display:flex;flex-wrap:wrap;gap:6px}
+.gl{display:flex;flex-direction:column;gap:8px}
+.glg{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.glt{min-width:44px;font-size:12px;color:var(--ink2)}
 @media (max-width:1000px){.gw{grid-template-columns:minmax(0,1fr)}.gc{height:min(62vh,560px);min-height:340px}.gp{height:auto}.gs{width:160px}}
 @media (pointer:coarse){.gs,.gwho select{height:44px;font-size:16px}.gz button{width:44px;height:44px}.gk{height:40px}}`;
 
 /**
  * The graph as the page's script reads it, embedded in the page and answered by `/graph/data`.
  * @param {{nodes:object[],edges:object[],counts:Record<string,number>}} graph The graph for this viewer.
- * @returns {{nodes:object[],edges:object[],counts:Record<string,number>,kinds:Record<string,string>}} Nodes, edges, counts and the label of each kind.
+ * @returns {{nodes:object[],edges:object[],counts:Record<string,number>,kinds:Record<string,string>,folders:Array<{key:string,label:string,color:string}>}}
+ *  Nodes, edges, counts, the label of each kind and the page folder groups present (`pageFolders`).
  */
 export function graphPayload(graph){
- return {nodes:graph.nodes,edges:graph.edges,counts:graph.counts,kinds:Object.fromEntries(GRAPH_KINDS)};
+ return {nodes:graph.nodes,edges:graph.edges,counts:graph.counts,kinds:Object.fromEntries(GRAPH_KINDS),folders:pageFolders(graph.nodes)};
+}
+
+/**
+ * The legend under the graph: 记录 by kind, drawn as rings, and 知识页 by folder, drawn as dots; a chip lights its nodes.
+ * assets/graph.js renders the same markup when the graph changes.
+ * @param {{nodes:object[],counts:Record<string,number>}} graph The graph for this viewer.
+ * @returns {string} Legend rows.
+ */
+function legendRows(graph){
+ const chip=(attr,key,mark,label,count)=>`<button type="button" class="gk" ${attr}="${escape(key)}" aria-pressed="false">${mark}${escape(label)}<em>${number(count)}</em></button>`;
+ const records=GRAPH_KINDS.filter(([kind])=>kind!=='page'&&graph.counts[kind]>0).map(([kind,label])=>chip('data-kind',kind,`<i class="gd o" style="color:var(${KIND_COLORS[kind]})"></i>`,label,graph.counts[kind]));
+ const pages=pageFolders(graph.nodes).map(({key,label,color})=>chip('data-folder',key,`<i class="gd" style="color:var(${color})"></i>`,label,graph.nodes.filter(node=>node.kind==='page'&&node.folder===key).length));
+ return [['记录',records],['知识页',pages]].filter(([,chips])=>chips.length).map(([title,chips])=>`<div class="glg" role="group" aria-label="${title}"><span class="glt">${title}</span>${chips.join('')}</div>`).join('');
 }
 
 /**
@@ -88,7 +106,7 @@ export function graphPayload(graph){
  * @returns {string} Page body.
  */
 export function graphBody({base,graph,spend,missing,as,roles,script}){
- const legend=GRAPH_KINDS.filter(([kind])=>graph.counts[kind]>0).map(([kind,label])=>`<button type="button" class="gk" data-kind="${kind}" aria-pressed="false"><i class="gd" style="background:var(${KIND_COLORS[kind]})"></i>${escape(label)}<em>${number(graph.counts[kind])}</em></button>`).join('');
+ const legend=legendRows(graph);
  const own=roles.at(-1);
  const who=roles.length>1?`<label class="gwho">按谁看<select data-graph-as data-own="${escape(own)}">${[...roles].reverse().map(role=>`<option value="${role}"${role===as?' selected':''}>${ROLE_LABELS[role]}</option>`).join('')}</select></label>`:'';
  const narrowed=as!==own?` · 按${ROLE_LABELS[as]}能看的`:'';

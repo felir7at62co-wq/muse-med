@@ -22,6 +22,27 @@ export const GRAPH_KINDS=Object.freeze([['company','公司'],['dept','部门'],[
  ['project','项目'],['role','角色'],['work','榜单作品'],['skill','技能'],['page','知识页']]);
 /** Edge names. */
 export const GRAPH_EDGES=Object.freeze(['属于','有','在做','用到','照','出自','讲到','链到']);
+/**
+ * Knowledge page folders, grouped and coloured as in the sample the owner approved on 12-04: group key, legend label,
+ * colour token and the top folders in it. A page of the owner's own source is `own`; a page in a top folder not listed
+ * here is `co`, and the `co` label then names that folder too (`pageFolders`). Records are coloured by kind instead.
+ */
+export const PAGE_FOLDERS=Object.freeze([['dr','剧目','--accent',['剧目']],['tr','转写','--k-image',['转写']],
+ ['s2f','剧本到成片 · 制作','--green',['剧本到成片','制作']],['aud','观众反应','--amber',['观众反应']],['mkt','换梗 · 选剧','--k-language',['换梗与市场','选剧与市场']],
+ ['co','公司 · 小组 · 排期','--ink',['','公司','小组','排期']],['bot','Bot','--ink2',['Bot']],['own','主人库','--danger',['主人库']]].map(row=>Object.freeze(row)));
+const FOLDER_OF_TOP=new Map(PAGE_FOLDERS.flatMap(([key,,,tops])=>tops.map(top=>[top,key])));
+const topOf=dir=>dir.split('/')[0];
+
+/**
+ * The folder groups the given page nodes fall in, in legend order, each with its label and colour token.
+ * @param {ReadonlyArray<{kind:string,folder?:string,dir?:string}>} nodes Graph nodes; only pages count.
+ * @returns {Array<{key:string,label:string,color:string}>} Groups with at least one page; `co` also names each unlisted top folder present.
+ */
+export function pageFolders(nodes){
+ const present=new Set(),extra=new Set();
+ for(const node of nodes){if(node.kind!=='page')continue;present.add(node.folder);if(node.folder==='co'&&!FOLDER_OF_TOP.has(topOf(node.dir??'')))extra.add(topOf(node.dir));}
+ return PAGE_FOLDERS.filter(([key])=>present.has(key)).map(([key,label,color])=>({key,label:key==='co'&&extra.size?[label,...[...extra].sort()].join(' · '):label,color}));
+}
 
 const RINGS={dept:260,group:520,drama:700,person:860,bot:960,project:780,role:840,work:1180,page:1060};
 const PLATFORM_NAMES={hongguo:'红果',fanqie:'番茄',qimao:'七猫',lvpaopao:'绿泡泡',douyin:'抖音'};
@@ -36,10 +57,15 @@ const keyOf=title=>String(title??'').replace(/[《》<>\s·・:：,，。!！?�
  *   `tasks` [{id,title,script,editor,group,due,delivered}] (`group` is the lead's account), `today` (Beijing YYYY-MM-DD),
  *   `projects` [{name,members:string[],script:{id}|null}], `roles` [{project,name}], `works` [{platform,board,position,id,title,script:{id}|null}],
  *   `skills` [{id,name,category}], `bots` [{account,name,projects:string[]}], `fen` Map(account → fen) of what the viewer may see,
- *   `pages` [{id,title,href,source,sourceTitle,updated,readers,refs:{scripts,dramas,works,tasks,people,groups,bots},links:string[]}] (pages the viewer
- *   may read; `readers` names who may read a page narrower than everyone).
+ *   `pages` [{id,title,href,source,sourceTitle,updated,readers,index,dir,own,author,refs:{scripts,dramas,works,tasks,people,groups,bots},links:string[]}]
+ *   (pages the viewer may read; `readers` names who may read a page narrower than everyone; `index` is true for a folder's
+ *   README; `dir` is its folder, `own` whether its source is the owner's own, `author` who wrote it or null).
  * @returns {{nodes:object[],edges:object[],counts:Record<string,number>,unmatched:Array<{page:string,field:string,value:string}>}} Nodes
- *  `{id,kind,label,x,y,size,late?,fen?,facts,href}`, edges `{source,target,label}`, and page references that matched no node.
+ *  `{id,kind,label,x,y,size,late?,fen?,facts,href}` (a page also `{folder,dir,author,updated}`, `folder` being its
+ *  `PAGE_FOLDERS` key), edges `{source,target,label}`, and page references that matched no node.
+ *  `size` is the dot's radius in pixels at the zoom that fits the graph, drawn as in the sample the owner approved on 12-04:
+ *  a base by kind (a README page 5.5, any other page 3) plus 1.25 × √(its edges), at most 8 more; assets/graph.js writes
+ *  a node's name beside it from a radius of 5.5.
  */
 export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=[],roles=[],works=[],skills=[],bots=[],fen=new Map(),pages=[]}){
  const nodes=new Map(),edges=new Map();
@@ -153,7 +179,11 @@ export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=
   groups:value=>nodes.has('group:'+value)?'group:'+value:groupByName.get(keyOf(value))??undefined,
   bots:value=>botByName.get(keyOf(value))??undefined,
  };
- for(const page of pages)node(page.id,'page',page.title,{knowledgeHref:page.href,facts:[['来源',cut(page.sourceTitle??page.source,20)],...page.updated?[['更新',cut(page.updated,20)]]:[],...page.readers?[['谁能看',cut(page.readers,30)]]:[]]});
+ for(const page of pages){
+  const dir=cut(page.dir??'',120),folder=page.own?'own':FOLDER_OF_TOP.get(topOf(dir))??'co',author=page.author?cut(page.author):null;
+  node(page.id,'page',page.title,{knowledgeHref:page.href,folder,dir,author,updated:page.updated?cut(page.updated,20):null,
+   facts:[['来源',cut(page.sourceTitle??page.source,20)],...author?[['谁写的',author]]:[],...page.updated?[['更新',cut(page.updated,20)]]:[],...page.readers?[['谁能看',cut(page.readers,30)]]:[]]});
+ }
  for(const page of pages){
   for(const [field,find] of Object.entries(finders))for(const value of page.refs?.[field]??[]){
    const target=find(value);
@@ -165,8 +195,9 @@ export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=
  const list=[...nodes.values()],links=[...edges.values()];
  layout(list,links);
  const degree=new Map();for(const link of links){degree.set(link.source,(degree.get(link.source)??0)+1);degree.set(link.target,(degree.get(link.target)??0)+1);}
- const base_={company:14,dept:9,group:7,drama:6,project:5,person:4,bot:3,role:3,work:3,skill:3,page:3};
- for(const item of list)item.size=Math.round((base_[item.kind]+Math.min(6,Math.log2(1+(degree.get(item.id)??0))))*10)/10;
+ const base_={company:9,dept:6,group:5.5,drama:4.5,project:4,person:3.5,bot:3,role:3,work:3,skill:3,page:3};
+ const index=new Set(pages.filter(page=>page.index).map(page=>page.id));
+ for(const item of list)item.size=Math.round(((index.has(item.id)?5.5:base_[item.kind])+Math.min(8,1.25*Math.sqrt(degree.get(item.id)??0)))*10)/10;
  const counts=Object.fromEntries(GRAPH_KINDS.map(([kind])=>[kind,list.filter(item=>item.kind===kind).length]));
  return {nodes:list,edges:links,counts,unmatched};
 }

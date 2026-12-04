@@ -113,13 +113,18 @@ function docSource(ctx,key){
  * readable page, and the pages it links to; the most recently updated first.
  * @param {object} ctx Console context.
  * @param {number} [limit] Most pages.
- * @returns {Array<{id:string,title:string,href:string,source:string,sourceTitle:string,updated:string|null,readers:string|null,refs:Record<string,string[]>,links:string[]}>}
- *  Pages, each with the ids of the readable pages it links to.
+ * @returns {Array<{id:string,title:string,href:string,source:string,sourceTitle:string,updated:string|null,readers:string|null,index:boolean,dir:string,own:boolean,author:string|null,refs:Record<string,string[]>,links:string[]}>}
+ *  Pages, each with whether it is a folder's README (`index`), its folder within the source (`dir`, '' at the top),
+ *  whether the source is the owner's own (`own`: a source with no default privacy), who wrote it (frontmatter `author`,
+ *  or for a page under `Bot/<name>/` that Bot's name, the folder being that Bot's own) and the ids of the readable pages it
+ *  links to.
  */
 export function graphPages(ctx,limit=GRAPH_PAGES){
  const docs=docsOf(ctx);
  if(!docs)return [];
- const titles=new Map(docs.sources().map(source=>[source.id,source.title]));
+ const titles=new Map(docs.sources().map(source=>[source.id,source.title])),ownSources=new Set(docs.sources().filter(source=>source.default===null).map(source=>source.id));
+ const dirOf=path=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'';
+ const authorOf=page=>{const parts=dirOf(page.path).split('/');return page.author??(parts[0]==='Bot'&&parts[1]?parts[1]:null);};
  const all=docs.pages(viewerOf(ctx)),byId=new Map(all.map(page=>[page.id,page])),linksOf=new Map(),drawn=new Set();
  for(const page of all){
   const links=[...docLinks(ctx,page).values()].map(link=>link.id);
@@ -128,7 +133,7 @@ export function graphPages(ctx,limit=GRAPH_PAGES){
  }
  return [...drawn].map(id=>byId.get(id)).sort((a,b)=>String(b.updated??'').localeCompare(String(a.updated??''))).slice(0,limit)
   .map(page=>({id:page.id,title:page.title,href:byKey(ctx.config.basePath,page.id),source:page.source,sourceTitle:titles.get(page.source)??page.source,
-   updated:page.updated,readers:page.privacy==='company'&&!page.departments.length?null:readersOf(page),refs:Object.fromEntries(REF_FIELDS.map(key=>[key,page[key]])),links:linksOf.get(page.id)}));
+   updated:page.updated,readers:page.privacy==='company'&&!page.departments.length?null:readersOf(page),index:/(?:^|\/)README\.md$/.test(page.path),dir:dirOf(page.path),own:ownSources.has(page.source),author:authorOf(page),refs:Object.fromEntries(REF_FIELDS.map(key=>[key,page[key]])),links:linksOf.get(page.id)}));
 }
 
 /** Address one asset-card character within its project. @param {string} project Project name. @param {string} id Asset id. @returns {string} Knowledge page id. */

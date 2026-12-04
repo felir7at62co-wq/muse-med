@@ -14,7 +14,8 @@
  * A page links itself to the company's records by naming them in its frontmatter (`REF_FIELDS`): library `scripts`, 剧壳
  * `shells`, drama titles `dramas`, data station `works` (`hongguo:123`), task-table `tasks`, `people` and `groups` (account
  * or group ids, or names) and `bots` (Bot names). The Agents who write a page draw these links; 公司图 and
- * `knowledge.links` turn them into edges. A page without `privacy` takes its source's `default`; a source whose default is null
+ * `knowledge.links` turn them into edges. `author` names who wrote the page (a Bot or a person, as written; 公司图 shows
+ * it). A page without `privacy` takes its source's `default`; a source whose default is null
  * (the owner's projection) shows only pages that say it themselves. A page whose frontmatter cannot be read, or whose
  * `privacy` is a word not listed here, is never shown.
  *
@@ -269,7 +270,7 @@ function pageOf(source,path,bytes){
  const sha256=createHash('sha256').update(bytes).digest('hex');
  const base={source:source.id,path,id:docId(source.id,path),sha256,bytes:bytes.length,body};
  const noRefs=Object.fromEntries(REF_FIELDS.map(key=>[key,[]]));
- if(fields===null)return {...base,title:posix.basename(path,'.md'),summary:null,updated:null,privacy:null,departments:[],peopleDefault:false,...noRefs,refused:'frontmatter'};
+ if(fields===null)return {...base,title:posix.basename(path,'.md'),summary:null,updated:null,author:null,privacy:null,departments:[],peopleDefault:false,...noRefs,refused:'frontmatter'};
  const stated=typeof fields.privacy==='string'?fields.privacy:null;
  const people=listOf(fields.people).map(value=>String(value).trim()).filter(Boolean);
  // A page about named people takes `leads` in their departments instead of a wider source default.
@@ -279,7 +280,8 @@ function pageOf(source,path,bytes){
   privacy===null?'no_privacy':!PRIVACY.includes(privacy)?'privacy':privacy==='private-local'?'private':null;
  const title=typeof fields.title==='string'&&fields.title.trim()?fields.title.trim():firstHeading(body)??posix.basename(path,'.md');
  return {...base,title:title.slice(0,200),summary:typeof fields.summary==='string'?fields.summary.slice(0,400):null,
-  updated:typeof fields.updated==='string'?fields.updated.slice(0,40):null,privacy:refused?null:privacy,
+  updated:typeof fields.updated==='string'?fields.updated.slice(0,40):null,author:typeof fields.author==='string'&&fields.author.trim()?fields.author.trim().slice(0,40):null,
+  privacy:refused?null:privacy,
   departments:listOf(fields.departments).map(String).slice(0,20),peopleDefault,
   ...Object.fromEntries(REF_FIELDS.map(key=>[key,listOf(fields[key]).map(value=>String(value).trim()).filter(Boolean).slice(0,REFS_MAX)])),refused};
 }

@@ -33,7 +33,7 @@ import {saveCandidates} from './candidates.mjs';
 import {createFakeLedger,CREDIT_PEOPLE} from './test/credit-fake.mjs';
 import {parseKnowledgeSources,docId,createKnowledgePages} from './knowledge-pages.mjs';
 import {createLiveBus} from './live.mjs';
-import {writeSamplePages} from './test/knowledge-graph-sample.mjs';
+import {writeSamplePages,SAMPLE_PAGES} from './test/knowledge-graph-sample.mjs';
 import {knowledgeReads} from './knowledge.mjs';
 import {addExam,addGrader,examNote} from './exams.mjs';
 
@@ -220,6 +220,50 @@ test('公司图 按谁看: the four accounts draw 41, 42, 44 and 45 pages, a nar
   assert.deepEqual(options(await (await page('lead')).text()).map(option=>option[0]),['lead','member']);
   assert.doesNotMatch(await (await page('c')).text(),/data-graph-as/,'a member has nothing to choose');
   assert.equal((await page('c','?as=lead')).status,403);assert.equal((await page('lead','?as=admin')).status,403);assert.equal((await page('own','?as=boss')).status,400);
+ }finally{await app.close();}
+});
+
+test('公司图 joins the sample\'s pages to the dramas, the group and the people they name, and sizes, colours and lists them as the approved sample does',async()=>{
+ const app=await serve({knowledgeSources:samplePages});
+ try{
+  // A page in a top folder the sample does not colour joins 公司 · 小组 · 排期 under its own name.
+  mkdirSync(join(app.dir,'kb','company','改编监督'));
+  writeFileSync(join(app.dir,'kb','company','改编监督','小样.md'),'---\ntitle: 小样\n---\n在 [知识库](../README.md) 里。\n');
+  for(const title of ['样例剧 A','样例剧 B'])handIn(app.state,{body:{title,kind:'transcribe',status:'final',episodes:[{order:1,content:'正文'}]},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:Date.now()});
+  const read=async(who,as)=>(await app.get(who,'/console/graph/data'+(as?'?as='+as:''))).json();
+  const id=key=>docId('company',SAMPLE_PAGES.find(page=>page.key===key).path);
+  const naming=(graph,target)=>graph.edges.filter(edge=>edge.target===target&&edge.label==='讲到').map(edge=>edge.source).sort();
+  const ids=keys=>keys.map(id).sort();
+  const own=await read('own'),drama=title=>own.nodes.find(node=>node.kind==='drama'&&node.label===title).id;
+  assert.deepEqual(naming(own,drama('样例剧 A')),ids(['dramaA','decOpen','rev3','peak','n1','plan50']));
+  assert.deepEqual(naming(own,drama('样例剧 B')),ids(['dramaB','slow','cut','retroB','schB','plan50']));
+  assert.deepEqual(naming(own,'group:lead:u2'),ids(['team1','schB','plan50','roles']));
+  assert.deepEqual(['u2','u3','u4','u0'].map(account=>naming(own,'person:'+account)),[ids(['team1']),ids(['team1']),ids(['team2']),ids(['memo'])]);
+  const member=await read('c');
+  assert.deepEqual(naming(member,'group:lead:u2'),ids(['schB','plan50','roles']),'a page the viewer may not read draws no 讲到');
+  assert.deepEqual(naming(member,'person:u0'),[]);
+  // A page's dot reaches the radius its name is written from (5.5) when it is a README or has four edges or more.
+  const edges=node=>own.edges.filter(edge=>edge.source===node.id||edge.target===node.id).length;
+  const readmes=new Set(SAMPLE_PAGES.filter(page=>page.path.endsWith('README.md')).map(page=>id(page.key)));
+  const pages=own.nodes.filter(node=>node.kind==='page');
+  assert.ok(pages.filter(node=>readmes.has(node.id)).every(node=>node.size>=5.5),'every README page is named');
+  for(const node of pages.filter(node=>!readmes.has(node.id)))assert.equal(node.size>=5.5,edges(node)>=4,node.label+' with '+edges(node)+' edges');
+  assert.ok(pages.some(node=>!readmes.has(node.id)&&node.size>=5.5)&&pages.some(node=>node.size<5.5));
+  // Pages carry the sample's folder groups, their folder and who wrote them.
+  const node=key=>own.nodes.find(item=>item.id===id(key));
+  assert.deepEqual(['dramaA','vo','close','slow','office','root','plan50','botSc','memo'].map(key=>node(key).folder),['dr','tr','s2f','aud','mkt','co','co','bot','own']);
+  assert.deepEqual(['dramaA','botSc','root'].map(key=>node(key).author),['剧本助手','剧本助手','技术管理'],'剧本助手的规矩 names no author and is the Bot\'s whose folder it is in');
+  assert.deepEqual([node('decOpen').dir,node('root').dir],['Bot/剧本助手/决定','']);
+  assert.deepEqual(own.folders.map(folder=>[folder.key,folder.label,folder.color]),[['dr','剧目','--accent'],['tr','转写','--k-image'],['s2f','剧本到成片 · 制作','--green'],
+   ['aud','观众反应','--amber'],['mkt','换梗 · 选剧','--k-language'],['co','公司 · 小组 · 排期 · 改编监督','--ink'],['bot','Bot','--ink2'],['own','主人库','--danger']]);
+  assert.ok(!member.folders.some(folder=>folder.key==='own'),'the owner\'s memo gives the member no 主人库');
+  // The legend has two rows: records by kind as rings, pages by folder as dots.
+  const legend=/<div class="gl" data-graph-legend>([^]*?)<\/div>\n<script/.exec(await (await app.get('own','/console/graph')).text())[1];
+  assert.deepEqual([...legend.matchAll(/<div class="glg" role="group" aria-label="([^"]+)">/g)].map(match=>match[1]),['记录','知识页']);
+  const chips=attr=>[...legend.matchAll(new RegExp(`${attr}="(\\w+)" aria-pressed="false"><i class="(gd(?: o)?)"[^>]*></i>[^<]*<em>(\\d+)</em>`,'g'))].map(match=>[match[1],match[2],Number(match[3])]);
+  assert.ok(chips('data-kind').length>0&&chips('data-kind').every(([kind,mark])=>kind!=='page'&&mark==='gd o'),'records are rings, and pages are no kind of record');
+  assert.deepEqual(chips('data-folder').map(([key,mark])=>[key,mark]),own.folders.map(folder=>[folder.key,'gd']));
+  assert.equal(chips('data-folder').reduce((sum,[,,count])=>sum+count,0),pages.length);
  }finally{await app.close();}
 });
 
