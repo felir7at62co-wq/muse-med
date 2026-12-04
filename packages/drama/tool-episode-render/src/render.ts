@@ -66,6 +66,7 @@ import type { EndingEffectTiming } from './types.ts'
 import { measureSubtitleLayout, subtitleVisualChecks } from './subtitle-layout.ts'
 import { assertRenderResumeDirectory, assertRenderResumeInputs, findRenderResumeCandidate, readRenderResumeFile,
   renderMusicStem, renderResumeRequest, type RenderResumeRequest } from './render-resume.ts'
+import { preflightSourceSubtitles, type ScanSource } from './source-subtitles-preflight.ts'
 
 /** Microseconds in one second. */
 const MICROSECONDS_PER_SECOND = 1_000_000
@@ -114,6 +115,8 @@ export interface RenderInput {
   readonly sourceQaExpectedSha?: string
   /** Map original subtitle audio references to captured private stage files. */
   readonly stagedSubtitleAudio?: (sourceAudio: string) => string
+  /** Native OCR for temporary candidates from the Host-owned unattended task. */
+  readonly sourceSubtitleScan?: ScanSource
 }
 
 /** Demand ending paths only after the explicit medium has selected a marked delivery. */
@@ -192,7 +195,10 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const strictSources = policy.delivery.require_source_review === true
     || (input.sourceQaStage !== undefined && input.sourceQaExpectedSha !== undefined)
     || (settings.unattendedReview === true && await findShortDramaProject(input.project) !== undefined)
-  const document = strictSources || await pathExists(paths.sources) ? await readJsonDocument(paths.sources, '已准备选源') : undefined
+  const unattendedPreflight = !strictSources && input.sourceSubtitleScan !== undefined
+    && await findShortDramaProject(input.project) !== undefined ? input.sourceSubtitleScan : undefined
+  const document = strictSources || unattendedPreflight !== undefined || await pathExists(paths.sources)
+    ? await readJsonDocument(paths.sources, '已准备选源') : undefined
   const selections: readonly unknown[] = document !== null && typeof document === 'object' && 'shots' in document
     && Array.isArray(document.shots) ? document.shots : []
   const originalProject = input.sourceQaStage?.project ?? input.project
@@ -215,6 +221,18 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     throw new Error('drama_render render 的 resume 只支持完整单集时间线。')
   }
   const selectedVideos = clips.map(clip => resolve(paths.videoDir, shotFileName(clip.shot)))
+  const beforeEncode = unattendedPreflight === undefined ? undefined : await (async () => {
+    const rows = new Map(parseShotManifest(document, paths.sources).map(row => [row.shot, row]))
+    const sources = clips.map((clip) => {
+      const row = rows.get(clip.shot)
+      if (row === undefined) throw new Error(`镜头 ${clip.shot} 缺少已准备的选源，请重新 prepare。`)
+      const prepared = resolve(paths.videoDir, shotFileName(clip.shot))
+      return { ...clip, prepared, source: resolve(input.project, row.video),
+        ...(row.package === undefined ? {} : { package: row.package }) }
+    })
+    return preflightSourceSubtitles(input.project, sources, await readSubtitleCues(input.subtitleSrt), unattendedPreflight)
+  })()
+  subtitleWarnings.push(...beforeEncode?.warnings ?? [])
   const sourceQa = !strictSources || document === undefined ? undefined : await (async () => {
     const rows = parseShotManifest(document, paths.sources)
     const reviewPaths = input.sourceQaStage === undefined ? paths : episodePaths(input.sourceQaStage.project, input.episode)
@@ -320,6 +338,9 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       ...(music?.generation_path === undefined ? [] : [music.generation_path]),
       ...(endingAssets === undefined ? [] : [endingAssets.audio, endingAssets.effect])]
     const files = [...captured, ...await Promise.all(more.map(file => readRenderResumeFile(file)))]
+    if (files.some(file => beforeEncode?.hashes.has(file.path) && beforeEncode.hashes.get(file.path) !== file.sha256)) {
+      throw new Error('源片 OCR 完成后选源发生变化，请重新 prepare。')
+    }
     if (sourceQa?.files.some((file) => {
       const path = input.sourceQaStage?.stagedPath(file.path) ?? file.path
       return files.find(saved => saved.path === path)?.sha256 !== file.sha256
@@ -500,6 +521,9 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       '-vf', scaleFilter, '-an', '-r', String(policy.delivery.fps), '-c:v', choice.encoder, ...choice.args, target,
     ]
     const sourceHash = await fileSha256(source)
+    if (beforeEncode?.hashes.has(source) && beforeEncode.hashes.get(source) !== sourceHash) {
+      throw new Error(`源片 OCR 完成后镜头已变化：${source}。请重新 prepare。`)
+    }
     consumedHashes.push(sourceHash)
     await assertVideoHashesAllowed(input.project, [sourceHash])
     const identity = JSON.stringify([sourceHash, toolkit.ffmpeg, args])

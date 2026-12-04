@@ -10,8 +10,11 @@ import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import Storage from '@deepseek-ai/dsh-storage'
+import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
+import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
+import { defineTool, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { apply, Config, inject, name, resolveCall, resolveSettings, runDramaRender } from '../src/index.ts'
 import * as Audio from '../src/audio.ts'
@@ -26,6 +29,7 @@ import { episodePaths } from '../src/paths.ts'
 import { verifyPreparedSubtitleClock } from '../src/prepare.ts'
 import { writeSubtitleClock } from '../src/subtitle-clock.ts'
 import { readTimeline } from '../src/timeline.ts'
+import * as RenderMedia from '../src/ffmpeg.ts'
 import type { DramaRenderReport, ProcessChannel, RenderSettings } from '../src/types.ts'
 import {
   cleanup,
@@ -86,6 +90,70 @@ async function run(
 function settingsWith(channel: ProcessChannel): RenderSettings {
   return { ...resolveSettings({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' }), channel }
 }
+
+it('checks an unattended render against timed source OCR without enabling OCR for a neighboring manual session', async () => {
+  const ctx = new Context(), project = await tempProject()
+  temporary.push(project)
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: project })
+  await ctx.plugin(Storage)
+  await ctx.plugin(StorageJson, { root: join(project, 'host') })
+  await ctx.plugin(StorageDomain, { backend: 'json', routes: {} })
+  const driver = await mountAgentLoopTestHarness(ctx)
+  const owner = await driver.create(SessionId('ep10-source-qa-owner'), {}, { cwd: project })
+  const manual = await driver.create(SessionId('ep10-source-qa-manual'), {}, { cwd: project })
+  ctx.provide('sessionCoordinator', { mode: { unattended: false }, isUnattendedProduction: (agent: typeof owner) => agent === owner } as never)
+  await ctx.plugin({ name: 'source-qa-render', inject, apply })
+  const paths = episodePaths(project, '10')
+  const source = join(project, 'P4.mp4'), prepared = join(paths.videoDir, 'shot_001.mp4')
+  const delivery = { visual_medium: 'animation_3d', width: 320, height: 180, fps: 25 }
+  await mkdir(paths.videoDir, { recursive: true })
+  await mkdir(join(project, 'editing'), { recursive: true })
+  await mkdir(join(project, 'exports'), { recursive: true })
+  await writeFile(paths.output, 'previous candidate')
+  await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 1, project_bible: { delivery } }))
+  await writeFile(paths.timeline, JSON.stringify({ clips: [{ shot: 1, start_us: 0, duration_us: 20_000_000 }], body_end: 20, delivery }))
+  await writeFile(paths.subtitle, '1\n00:00:08,200 --> 00:00:09,450\n给我女儿买几件衣服\n\n2\n00:00:18,100 --> 00:00:19,350\n剩下的全部包起来\n')
+  await writeFile(paths.sources, JSON.stringify({ shots: [{ shot: 1, video: source, package: 4 }] }))
+  await writeFile(source, 'selected source version')
+  await copyFile(source, prepared)
+  const rawPath = join(project, 'local-ocr.json')
+  const frames = Array.from({ length: 40 }, (_, index) => ({ timestamp_seconds: index / 2, image_height: 180,
+    lines: index === 17 ? [{ text: '给我女儿买几件衣服', bounding_box: { y: 124, height: 10 } }]
+      : index === 38 ? [{ text: '生下的全部包起来', bounding_box: { y: 124, height: 10 } }] : [] }))
+  const scan = { path: source, source_version: 'first', duration_seconds: 20, interval: { start_seconds: 0, end_seconds: 20 },
+    scan_status: 'complete', coverage: { failed_frame_count: 0, planned_frame_count: 40,
+      processed_frame_count: 40, frame_interval_seconds: 0.5 } }
+  const bytes = JSON.stringify({ schema_version: 1, evidence_algorithm: 'decoded-pts-spatial-v2', ...scan, frames })
+  const ocr = vi.fn(async () => {
+    await writeFile(rawPath, bytes)
+    return { ...scan, raw_json_path: rawPath, raw_json_sha256: createHash('sha256').update(bytes).digest('hex') }
+  })
+  ctx.tools.register(defineTool({ name: 'video_ocr', description: 'Local OCR fixture',
+    parameters: { file_path: { type: 'string', required: true }, start_seconds: { type: 'number' }, frame_interval_seconds: { type: 'number' } },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    execute: ocr }))
+  const toolkit = vi.spyOn(RenderMedia, 'createMediaToolkit').mockReturnValue({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe',
+    channel: stubChannel([]).channel })
+  onTestFinished(() => { toolkit.mockRestore() })
+  const tool = ctx.tools.get('drama_render')
+  if (tool === undefined) throw new Error('Missing renderer')
+  const args = { method: 'render', project, episode: 10, last_shot: 1, timeline: paths.timeline, subtitle_srt: paths.subtitle,
+    bgm: 'bed.wav' }
+  await expect(tool.execute(args, { ...runContext(), agent: manual })).rejects.toThrow('整集原声 master')
+  expect(ocr).not.toHaveBeenCalled()
+  const result = executeToolFixture(ctx, { ...runContext(), agent: owner, name: 'drama_render', arguments: args })
+  await expect(result).resolves.toMatchObject({ isError: true, error: { info: { code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED' } } })
+  const report = JSON.stringify((await result).content)
+  expect(report).toContain('P4')
+  expect(report).toContain('8.500 秒')
+  expect(report).toContain('19.000 秒')
+  await expect(executeToolFixture(ctx, { ...runContext(), agent: owner, name: 'drama_render', arguments: args }))
+    .resolves.toMatchObject({ isError: true, error: { info: { code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED' } } })
+  expect(ocr).toHaveBeenCalledOnce()
+  expect(await readFile(paths.output, 'utf8')).toBe('previous candidate')
+}, 30_000)
 
 /** A project prepared far enough for `render` and `verify` to run. */
 async function preparedProject(): Promise<{
@@ -158,6 +226,40 @@ function callChannel(project: string): ReturnType<typeof stubChannel> {
   return stubChannel(handlers)
 }
 
+it.each(['review-pending', 'missing-shot', 'changes-while-capturing-resume', 'changes-before-encoding'] as const)(
+  'keeps late source validation consistent on the renderer %s path', async (mode) => {
+    const files = await preparedProject(), paths = episodePaths(files.project, '02')
+    const source = join(files.project, 'media', 'p1-clean.mp4'), prepared = join(paths.videoDir, 'shot_001.mp4')
+    await copyFile(source, prepared)
+    await writeFile(join(files.project, 'project_config.json'), '{"jubian_script_id":1}')
+    await writeFile(paths.sources, JSON.stringify({ shots: [{ shot: 1, video: source }] }))
+    if (mode === 'missing-shot') {
+      await writeFile(files.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: 114_733_332 },
+        { shot: 2, startUs: 114_733_332, durationUs: 1_000_000 }], 115.733332))
+    }
+    const baseChannel = callChannel(files.project).channel
+    const lateChange = (command: string, args: readonly string[]) => (mode === 'changes-before-encoding'
+      && command === 'ffmpeg' && args.includes('lavfi'))
+      || (mode === 'changes-while-capturing-resume' && command === 'ffprobe' && args.at(-1) === prepared)
+    const channel: ProcessChannel = { run: async (command, args) => {
+      if (lateChange(command, args)) await writeFile(prepared, 'late replacement')
+      return baseChannel.run(command, args)
+    } }
+    const scan = Object.assign(async () => ({ complete: false, ranges: [] }), { signal: new AbortController().signal })
+    const call = runDramaRender({ ...files, method: 'render', episode: 2, lastShot: mode === 'missing-shot' ? 2 : 1,
+      resume: mode === 'changes-while-capturing-resume', subtitleSrt: files.subtitle }, settingsWith(channel),
+    undefined, undefined, undefined, undefined, undefined, undefined, scan)
+    if (mode === 'review-pending') {
+      const report = await call
+      expect(report.ok).toBe(true)
+      expect(report.warnings.some(warning => warning.includes('源片对白字待核'))).toBe(true)
+    } else {
+      const expected = mode === 'missing-shot' ? '缺少已准备的选源'
+        : mode === 'changes-while-capturing-resume' ? '源片 OCR 完成后选源发生变化' : '源片 OCR 完成后镜头已变化'
+      await expect(call).rejects.toThrow(expected)
+    }
+  }, 30_000)
+
 it('rejects listening decisions without their transcript mapping and draft arguments on non-staging calls', () => {
   expect(() => resolveCall({ method: 'stage_delivery', project: '.', episode: 2, speechDecisions: 'decisions.json' }))
     .toThrow(/speech_decisions 需要同时提供 speech_transcripts/u)
@@ -186,9 +288,10 @@ it('uses the available Host proof scope and refuses to reuse it after its provid
     inspectionPath: 'inspection', inspectionSha256: 'c'.repeat(64), sessionId: 'source-session', reviewId: 'review' }
   const verify = vi.fn<VideoInspection.VideoSourceQaVerifier>().mockResolvedValue(undefined)
   const create = vi.spyOn(VideoInspection, 'createVideoSourceQaVerifier').mockResolvedValue(verify)
+  let proofProject: string | undefined
   const stage = vi.spyOn(Staging, 'stageEpisodeDelivery').mockImplementation(async (input) => {
     if (input.sourceQaVerifier === undefined) throw Error('Missing render proof consumer')
-    await input.sourceQaVerifier(binding)
+    await input.sourceQaVerifier(binding, proofProject)
     throw Error('Host proof delegation completed')
   })
   try {
@@ -208,6 +311,7 @@ it('uses the available Host proof scope and refuses to reuse it after its provid
       await expect(tool.execute(args, runContext())).rejects.toThrow('Host proof delegation completed')
     })
     expect(verify).toHaveBeenCalledExactlyOnceWith(undefined, binding, expect.any(AbortSignal))
+    proofProject = resolve('source-qa-project')
     const entered = Promise.withResolvers<undefined>()
     verify.mockImplementationOnce(async (_session, _binding, signal) => {
       entered.resolve(undefined)
@@ -225,6 +329,7 @@ it('uses the available Host proof scope and refuses to reuse it after its provid
     await entered.promise
     await providers.dispose()
     await rejected
+    expect(verify).toHaveBeenLastCalledWith(undefined, { ...binding, project: proofProject }, expect.any(AbortSignal))
     await expect(tool.execute(args, runContext())).rejects.toThrow('SOURCE_QA_HOST_UNAVAILABLE')
     expect(verify).toHaveBeenCalledTimes(2)
     const replacement = await ctx.plugin({ name: 'replacement-proof-providers', apply(scope: Context) {
