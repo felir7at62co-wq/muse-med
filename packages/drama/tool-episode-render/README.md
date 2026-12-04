@@ -29,6 +29,8 @@ Mount the plugin as one row of a short-drama preset; basic methods need the tool
 
 A replacement worker can reuse native offline word timing, pronunciation and local-edit receipts for the same project. Source adoption reads the original review Session and checks the current source, report and OCR. A replacement soundtrack invalidates the affected clip and its dependent final output.
 
+During a Host-classified unattended production task, candidate rendering scans selected shots that will receive dialogue subtitles with the local OCR tool before encoding. Dialogue found in the source at matching subtitle times returns the affected shot or package, timestamps and the OCR artifact for review and repair. Completed ranges are reusable for the exact source bytes. Incomplete scans remain review findings. Formal source acceptance continues to require its own coverage and observation evidence.
+
 ```yaml
 - id: tool-episode-render
   name: '@deepseek-ai/dsh-tool-episode-render'

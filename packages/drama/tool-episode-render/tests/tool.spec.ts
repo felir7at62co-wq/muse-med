@@ -11,7 +11,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
+import { defineTool, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { apply, Config, inject, name, resolveCall, resolveSettings, runDramaRender } from '../src/index.ts'
 import * as Audio from '../src/audio.ts'
@@ -26,6 +26,7 @@ import { episodePaths } from '../src/paths.ts'
 import { verifyPreparedSubtitleClock } from '../src/prepare.ts'
 import { writeSubtitleClock } from '../src/subtitle-clock.ts'
 import { readTimeline } from '../src/timeline.ts'
+import * as RenderMedia from '../src/ffmpeg.ts'
 import type { DramaRenderReport, ProcessChannel, RenderSettings } from '../src/types.ts'
 import {
   cleanup,
@@ -86,6 +87,64 @@ async function run(
 function settingsWith(channel: ProcessChannel): RenderSettings {
   return { ...resolveSettings({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' }), channel }
 }
+
+it('checks an unattended render against timed source OCR without enabling OCR for a neighboring manual session', async () => {
+  const ctx = new Context(), project = await tempProject()
+  temporary.push(project)
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  const driver = await mountAgentLoopTestHarness(ctx)
+  const owner = await driver.create(SessionId('ep10-source-qa-owner'), {}, { cwd: project })
+  const manual = await driver.create(SessionId('ep10-source-qa-manual'), {}, { cwd: project })
+  ctx.provide('sessionCoordinator', { mode: { unattended: false }, isUnattendedProduction: (agent: typeof owner) => agent === owner } as never)
+  await ctx.plugin({ name: 'source-qa-render', inject, apply })
+  const paths = episodePaths(project, '10')
+  const source = join(project, 'P4.mp4'), prepared = join(paths.videoDir, 'shot_001.mp4')
+  const delivery = { visual_medium: 'animation_3d', width: 320, height: 180, fps: 25 }
+  await mkdir(paths.videoDir, { recursive: true })
+  await mkdir(join(project, 'editing'), { recursive: true })
+  await mkdir(join(project, 'exports'), { recursive: true })
+  await writeFile(paths.output, 'previous candidate')
+  await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 1, project_bible: { delivery } }))
+  await writeFile(paths.timeline, JSON.stringify({ clips: [{ shot: 1, start_us: 0, duration_us: 20_000_000 }], body_end: 20, delivery }))
+  await writeFile(paths.subtitle, '1\n00:00:08,200 --> 00:00:09,450\n给我女儿买几件衣服\n\n2\n00:00:18,100 --> 00:00:19,350\n剩下的全部包起来\n')
+  await writeFile(paths.sources, JSON.stringify({ shots: [{ shot: 1, video: source, package: 4 }] }))
+  await writeFile(source, 'selected source version')
+  await copyFile(source, prepared)
+  const rawPath = join(project, 'local-ocr.json')
+  const frames = Array.from({ length: 40 }, (_, index) => ({ timestamp_seconds: index / 2, image_height: 180,
+    lines: index === 17 ? [{ text: '给我女儿买几件衣服', bounding_box: { y: 124, height: 10 } }]
+      : index === 38 ? [{ text: '生下的全部包起来', bounding_box: { y: 124, height: 10 } }] : [] }))
+  const scan = { path: source, source_version: 'first', duration_seconds: 20, interval: { start_seconds: 0, end_seconds: 20 },
+    scan_status: 'complete', coverage: { failed_frame_count: 0, planned_frame_count: 40,
+      processed_frame_count: 40, frame_interval_seconds: 0.5 } }
+  const bytes = JSON.stringify({ schema_version: 1, evidence_algorithm: 'decoded-pts-spatial-v2', ...scan, frames })
+  const ocr = vi.fn(async () => {
+    await writeFile(rawPath, bytes)
+    return { ...scan, raw_json_path: rawPath, raw_json_sha256: createHash('sha256').update(bytes).digest('hex') }
+  })
+  ctx.tools.register(defineTool({ name: 'video_ocr', description: 'Local OCR fixture',
+    parameters: { file_path: { type: 'string', required: true }, start_seconds: { type: 'number' }, frame_interval_seconds: { type: 'number' } },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    execute: ocr }))
+  const toolkit = vi.spyOn(RenderMedia, 'createMediaToolkit').mockReturnValue({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe',
+    channel: stubChannel([]).channel })
+  onTestFinished(() => { toolkit.mockRestore() })
+  const tool = ctx.tools.get('drama_render')
+  if (tool === undefined) throw new Error('Missing renderer')
+  const args = { method: 'render', project, episode: 10, last_shot: 1, timeline: paths.timeline, subtitle_srt: paths.subtitle,
+    bgm: 'bed.wav' }
+  await expect(tool.execute(args, { ...runContext(), agent: manual })).rejects.toThrow('整集原声 master')
+  expect(ocr).not.toHaveBeenCalled()
+  const result = executeToolFixture(ctx, { ...runContext(), agent: owner, name: 'drama_render', arguments: args })
+  await expect(result).resolves.toMatchObject({ isError: true, error: { info: { code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED' } } })
+  const report = JSON.stringify((await result).content)
+  expect(report).toContain('P4')
+  expect(report).toContain('8.500 秒')
+  expect(report).toContain('19.000 秒')
+  expect(ocr).toHaveBeenCalledOnce()
+  expect(await readFile(paths.output, 'utf8')).toBe('previous candidate')
+}, 30_000)
 
 /** A project prepared far enough for `render` and `verify` to run. */
 async function preparedProject(): Promise<{
