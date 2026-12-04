@@ -97,8 +97,11 @@ export interface MuseCliCommand {
    * @returns The flag that filled each argument it added, for refusals that name the flag.
    */
   readonly combine?: (line: MuseCliLine, args: Record<string, MuseCliArg>, day: MuseCliDay) => Readonly<Record<string, string>>
-  /** Arguments that need the signed-in account's id (`--mine`). */
-  readonly withMe?: (line: MuseCliLine, args: Record<string, MuseCliArg>, me: string) => void
+  /**
+   * Arguments that need the signed-in account's id (`--mine`); `me` throws where this caller may not learn who is signed
+   * in, so it is called only when a flag needs it.
+   */
+  readonly withMe?: (line: MuseCliLine, args: Record<string, MuseCliArg>, me: () => string) => void
   /** Arguments the console added after the ability first shipped, with what has to happen before it lists them. */
   readonly pending?: Readonly<Record<string, string>>
   /** Flags that read the next page, from the answer and the arguments sent; omitted when there is none. */
@@ -125,6 +128,23 @@ function oneOf(what: string, names: Names): (written: string) => string {
     const row = names.find(row => row.some(name => fold(name) === wanted))
     if (row === undefined) throw new MuseCliUsageError(`${what} 只能是 ${names.map(row => row[1] ?? row[0]).join('、')}。`)
     return row[0]
+  }
+}
+
+/** The lists the data station names by id on every platform (rank interface 12-04); any other list is its board name. */
+const LISTS: Names = [['all', '全部收录', '抖音全部收录'], ['douyin-gain', '抖音日增榜', '日增榜']]
+
+/**
+ * A `--list` reader: `全部收录` and `抖音日增榜` become their ids, and any other name is the board name as written.
+ * @param what - The flag, for the error.
+ * @returns The reader.
+ */
+function boardOf(what: string): (written: string) => string {
+  const name = words(what, 200)
+  return (written) => {
+    const text = name(written)
+    const wanted = fold(text)
+    return LISTS.find(row => row.some(label => fold(label) === wanted))?.[0] ?? text
   }
 }
 
@@ -346,11 +366,12 @@ const rank: MuseCliCommand = {
     'muse rank --platform 番茄 --list "男频 · 阅读榜" --month 2026-11'],
   flags: [
     { name: 'platform', kind: 'value', arg: 'platform', read: oneOf('--platform', PLATFORMS), help: '平台：红果、抖音、绿泡泡、番茄、七猫；不填是红果' },
-    { name: 'list', kind: 'value', arg: 'board', read: words('--list', 200), help: '榜单的名字；muse rank options 列出这个平台的榜' },
+    { name: 'list', kind: 'value', arg: 'board', read: boardOf('--list'),
+      help: '榜单：全部收录（all）、抖音日增榜（douyin-gain），或者榜名；muse rank options 列出这个平台的榜' },
     { name: 'category', kind: 'value', arg: 'category', read: oneOf('--category', CATEGORIES), help: '大类：漫剧、AI剧、真人剧；不填是全部' },
     ...rangeFlags,
     { name: 'q', kind: 'value', arg: 'q', read: words('--q', 100), help: '在结果里按剧名、标签找' },
-    { name: 'limit', kind: 'value', arg: 'limit', read: whole('--limit', 1, 50), help: '每页几部，1–50' },
+    { name: 'limit', kind: 'value', arg: 'limit', read: whole('--limit', 1, 100), help: '每页几部，1–100' },
     { name: 'page', kind: 'value', arg: 'page', read: whole('--page', 1), help: '第几页，从 1 开始' },
   ],
   ability: () => 'data.boards',
@@ -500,7 +521,7 @@ const tasks: MuseCliCommand = {
   flags: [{ name: 'mine', kind: 'switch', help: '只看分给我的行' }],
   ability: () => 'tasks.list',
   withMe: (line, args, me) => {
-    if (line.written.has('mine')) args.person = me
+    if (line.written.has('mine')) args.person = me()
   },
   table: {
     title: result => `任务表 · ${listOf(result.rows).length} 行`,

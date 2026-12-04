@@ -198,12 +198,26 @@ it('passes muse do arguments as written', async () => {
   expect(reads(seen)[0]?.query).toEqual({ platform: 'hongguo', period: 'week' })
 })
 
-it('never reads the saved sign-in inside a Muse turn', async () => {
+it('never reads the saved sign-in inside a Harness shell, with or without a complete Muse credential', async () => {
   const { fetcher, seen } = consoleOf()
-  const { code, json } = await muse(['usage'], { env: { MUSE_TURN: 'turn-1' }, fetcher })
-  expect(code).toBe(4)
-  expect(String(json?.guidance)).toContain('命令行不读这台电脑上的登录')
+  const bare = await muse(['usage', '--session', sessionFile], { env: { DSH_SESSION_ID: 's-1' }, fetcher })
+  expect(bare.code).toBe(4)
+  expect(String(bare.json?.guidance)).toContain('不读这台电脑上的登录')
+  const half = await muse(['usage'], { env: { DSH_MUSE_TURN: 'turn-1' }, fetcher })
+  expect(half.code).toBe(4)
+  expect(String(half.json?.guidance)).toContain('DSH_MUSE_SOCKET')
+  const gone = await muse(['usage'], { env: { DSH_MUSE_TURN: 'turn-1', DSH_MUSE_SOCKET: join(home, 'missing.sock') }, fetcher })
+  expect(gone.code).toBe(3)
+  expect(String(gone.json?.guidance)).toContain('连不上 Muse 的本机口子')
   expect(seen).toEqual([])
+})
+
+it('names the two lists the data station knows by id and passes any other board name as written', async () => {
+  const { fetcher, seen } = consoleOf()
+  await muse(['rank', '--list', '全部收录'], { fetcher })
+  await muse(['rank', '--platform', '抖音', '--list', '抖音日增榜'], { fetcher })
+  await muse(['rank', '--platform', '绿泡泡', '--list', '绿泡泡 · 口碑榜'], { fetcher })
+  expect(reads(seen).map(request => request.query.board)).toEqual(['all', 'douyin-gain', '绿泡泡 · 口碑榜'])
 })
 
 it('says who is signed in and what the account may do', async () => {

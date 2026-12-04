@@ -35,6 +35,7 @@ import { MuseAdminConsoleClient } from './admin-console.ts'
 import { MuseConsoleClient } from './console.ts'
 import { mountMuseConsoleTools } from './console-tools.ts'
 import { mountMuseKnowledgeTool } from './knowledge-tool.ts'
+import { mountMuseCliTurns } from './cli-turns.ts'
 import { mountMuseReleaseStore } from './release-store.ts'
 import { mountMuseConsoleCard } from './console-card.ts'
 import { mountMuseScriptFetch } from './script-fetch.ts'
@@ -668,6 +669,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { console_.dispose() }, 'muse-account: stop console ability calls')
     if (config.consoleTools) {
       mountMuseConsoleTools(ctx, console_)
+      mountMuseCliTurns(ctx, console_, { directory: join(accountHome, 'cli') })
       mountMuseScriptHandIn(ctx, console_)
       mountMuseScriptFetch(ctx, console_)
       mountMuseReleaseStore(ctx, console_)

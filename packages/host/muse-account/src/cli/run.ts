@@ -7,8 +7,11 @@
  *
  * The first version only reads: a change ability is refused before anything is sent.
  *
- * Inside a Muse or cloud Bot turn (`MUSE_TURN` set) the command never reads the saved sign-in: that turn's rights belong to
- * whoever started it, which only the Host can judge. Until the Host's local connection exists such a turn is refused.
+ * Inside a Muse or cloud Bot turn the command never reads the saved sign-in: that turn's rights belong to whoever started
+ * it, which only the Host can judge. With `DSH_MUSE_TURN` set it asks the Host's local socket (`DSH_MUSE_SOCKET`) instead,
+ * and the Host reads under the same rule as `muse_console_read`. A Harness shell without that credential
+ * (`DSH_SESSION_ID` set alone: a background job after its call ended, a persistent terminal, a profile without the
+ * console tools) is refused.
  *
  * The sign-in token never reaches output, JSON, or an error: the console client refuses an answer that contains it, and
  * every failure here is a fixed sentence.
@@ -22,6 +25,8 @@ import { CONSOLE_FAILURES, MuseConsoleClient, MuseConsoleError, museConsoleFailu
 import { museGatewayOrigin } from '../gateway.ts'
 import { beijingDay, MuseCliUsageError, type MuseCliArg } from './commands.ts'
 import { parseMuseCli, type MuseCliRequest } from './parse.ts'
+import { MuseTurnClient, MuseTurnRefusal } from './turn.ts'
+import { MUSE_SOCKET_ENV, MUSE_TURN_ENV } from './turn-wire.ts'
 import {
   abilitiesText, commandLine, failureJson, helpText, MUSE_CLI_EXIT, successJson, tableText, whoamiText,
   type MuseCliFailure, type MuseCliSuccess,
@@ -45,6 +50,8 @@ export interface MuseCliIo {
 const CONSOLE_PATH = '/console/api'
 /** How long one console call may take, as the Host's `adminRequestTimeoutMs` default. */
 const REQUEST_TIMEOUT_MS = 30_000
+/** How long one request through the Host may take: its list read and its read, each one console call. */
+const TURN_TIMEOUT_MS = 2 * REQUEST_TIMEOUT_MS + 10_000
 
 /** Each console failure's exit code. */
 const EXIT_OF: Record<MuseConsoleFailure, number> = {
@@ -103,13 +110,91 @@ async function sessionOrigin(file: string): Promise<string> {
 
 const readAnswer = z.object({ version: z.literal(2), at: z.number(), do: z.string(), result: z.unknown() })
 
+/** The ability list as this caller may see it. */
+type SourceAbilities = Pick<MuseConsoleAbilities, 'at' | 'moneyUnit' | 'abilities'> & {
+  /** Who is signed in; absent in a turn this account did not ask. */
+  readonly me?: MuseConsoleAbilities['me'] | undefined
+  /** A turn this account did not ask, which sees only the selection reads. */
+  readonly outside: boolean
+}
+
+/** Where the reads go: the console with the saved sign-in, or the Host for this turn. */
+interface Source {
+  abilities(): Promise<SourceAbilities>
+  read(name: string, args: Readonly<Record<string, MuseCliArg>>): Promise<unknown>
+  /** What `whoami` names as the place the reads go. */
+  readonly where: string
+  dispose(): void
+}
+
+/**
+ * The console with the saved sign-in.
+ * @param client - The console client.
+ * @param origin - The gateway origin.
+ * @returns The source.
+ */
+const consoleSource = (client: MuseConsoleClient, origin: string): Source => ({
+  abilities: async () => ({ ...await client.abilities(), outside: false }),
+  read: async (name, args) => await client.ability(name, args),
+  where: origin,
+  dispose: () => { client.dispose() },
+})
+
+/**
+ * The Host, for the turn this shell call belongs to.
+ * @param client - The turn connection.
+ * @returns The source.
+ */
+const turnSource = (client: MuseTurnClient): Source => ({
+  abilities: async () => await client.abilities(),
+  read: async (name, args) => await client.ability(name, args),
+  where: 'Muse 本机口子（这一轮）',
+  dispose: () => {},
+})
+
+/** Each Host refusal's exit code; a console failure the Host passed on keeps its own. */
+const TURN_EXIT: Readonly<Record<string, number>> = {
+  'turn-ended': MUSE_CLI_EXIT.signIn, 'not-your-turn': MUSE_CLI_EXIT.refused, 'not-found': MUSE_CLI_EXIT.refused,
+  'not-available': MUSE_CLI_EXIT.refused, 'not-in-v1': MUSE_CLI_EXIT.refused, unreadable: MUSE_CLI_EXIT.refused,
+  'change-not-in-v1': MUSE_CLI_EXIT.unconfirmed,
+}
+
+/**
+ * A Host refusal as this command's failure.
+ * @param refusal - What the Host answered.
+ * @returns The stop.
+ */
+function turnStop(refusal: MuseTurnRefusal): Stop {
+  const reason = refusal.reason === undefined ? {} : { reason: refusal.reason }
+  const turnExit = TURN_EXIT[refusal.code]
+  if (turnExit !== undefined) return new Stop({ code: refusal.code, ...reason, guidance: refusal.guidance, exit: turnExit })
+  if (Object.hasOwn(EXIT_OF, refusal.code)) {
+    const code = refusal.code as MuseConsoleFailure
+    // A console failure keeps the command's own sentence, except where the Host could not be reached at all.
+    const guidance = code === 'unavailable' ? refusal.guidance : GUIDANCE[code]
+    return new Stop({ code, ...reason, guidance, exit: EXIT_OF[code] })
+  }
+  return new Stop({ code: refusal.code, guidance: refusal.guidance, exit: MUSE_CLI_EXIT.unreachable })
+}
+
+/**
+ * Any failure of a read as this command's failure.
+ * @param error - What was thrown.
+ * @returns The stop.
+ */
+const readStop = (error: unknown): Stop => {
+  if (error instanceof Stop) return error
+  if (error instanceof MuseTurnRefusal) return turnStop(error)
+  return consoleStop(error)
+}
+
 /**
  * The ability one request reads, checked against the account's list.
  * @param list - What the console says this account may do.
  * @param name - The ability.
  * @returns Its entry.
  */
-function readable(list: MuseConsoleAbilities, name: string): MuseConsoleAbilities['abilities'][number] {
+function readable(list: SourceAbilities, name: string): MuseConsoleAbilities['abilities'][number] {
   const item = list.abilities.find(entry => entry.name === name)
   if (item === undefined) {
     throw new Stop({ code: 'not-found', exit: MUSE_CLI_EXIT.refused,
@@ -124,45 +209,63 @@ function readable(list: MuseConsoleAbilities, name: string): MuseConsoleAbilitie
 
 /**
  * One read: the console's answer and its time.
- * @param client - The console.
+ * @param source - Where the reads go.
  * @param name - The ability.
  * @param args - Its arguments.
  * @returns The answer's `result` and `at`.
  */
-async function read(client: MuseConsoleClient, name: string, args: Readonly<Record<string, MuseCliArg>>)
+async function read(source: Source, name: string, args: Readonly<Record<string, MuseCliArg>>)
   : Promise<{ at: number; result: unknown }> {
   try {
-    const answer = readAnswer.parse(await client.ability(name, args))
+    const answer = readAnswer.parse(await source.read(name, args))
     return { at: answer.at, result: answer.result }
   } catch (error) {
-    throw consoleStop(error)
+    throw readStop(error)
   }
 }
 
 /**
- * Perform one request against the console.
+ * The entry of the ability a request reads. A turn this account did not ask sees only the selection reads, so a name
+ * missing there is left to the Host, which says why that turn may not read it.
+ * @param list - The list as this caller sees it.
+ * @param name - The ability.
+ * @returns Its entry, or undefined when the Host is to answer.
+ */
+const entryOf = (list: SourceAbilities, name: string): MuseConsoleAbilities['abilities'][number] | undefined =>
+  list.outside && !list.abilities.some(entry => entry.name === name) ? undefined : readable(list, name)
+
+/** A turn this account did not ask learns nothing about who is signed in. */
+const notTold = (what: string): Stop => new Stop({ code: 'not-your-turn', exit: MUSE_CLI_EXIT.refused,
+  guidance: `这一轮不是用户本人在 Muse 里亲手发起的，所以${what}。什么都没读。` })
+
+/**
+ * Perform one request.
  * @param request - The parsed request.
- * @param client - The console.
- * @param origin - The gateway origin, for `whoami`.
+ * @param source - Where the reads go.
  * @returns The answer, and how a person reads it.
  */
-async function perform(request: Exclude<MuseCliRequest, { kind: 'help' | 'version' }>, client: MuseConsoleClient, origin: string): Promise<{ answer: MuseCliSuccess; text: string }> {
-  let list: MuseConsoleAbilities
-  try { list = await client.abilities() } catch (error) { throw consoleStop(error) }
+async function perform(request: Exclude<MuseCliRequest, { kind: 'help' | 'version' }>, source: Source): Promise<{ answer: MuseCliSuccess; text: string }> {
+  let list: SourceAbilities
+  try { list = await source.abilities() } catch (error) { throw readStop(error) }
   const unit = list.moneyUnit === undefined ? {} : { moneyUnit: list.moneyUnit }
   switch (request.kind) {
-    case 'abilities':
-      return { answer: { do: 'abilities', at: list.at, args: {}, ...unit, result: list }, text: abilitiesText(list) }
-    case 'whoami':
-      return { answer: { do: 'whoami', at: list.at, args: {}, result: { me: list.me, origin } }, text: whoamiText(list.me, origin) }
+    case 'abilities': {
+      // The console's list stays as it answered; only a turn this account did not ask says so.
+      const { outside, ...answered } = list
+      return { answer: { do: 'abilities', at: list.at, args: {}, ...unit, result: outside ? list : answered }, text: abilitiesText(list) }
+    }
+    case 'whoami': {
+      if (list.me === undefined) throw notTold('不给登录的是谁')
+      return { answer: { do: 'whoami', at: list.at, args: {}, result: { me: list.me, origin: source.where } }, text: whoamiText(list.me, source.where) }
+    }
     case 'do': {
-      readable(list, request.ability)
-      const { at, result } = await read(client, request.ability, request.args)
+      entryOf(list, request.ability)
+      const { at, result } = await read(source, request.ability, request.args)
       return { answer: { do: request.ability, at, args: request.args, ...unit, result }, text: `${JSON.stringify(result, null, 2)}\n` }
     }
     case 'read': {
-      const item = readable(list, request.ability)
-      const declared = new Set(Object.keys(item.args ?? {}))
+      const item = entryOf(list, request.ability)
+      const declared = new Set(Object.keys(item?.args ?? {}))
       for (const arg of Object.keys(request.args)) {
         const waiting = request.line.command.pending?.[arg]
         if (waiting !== undefined && !declared.has(arg)) {
@@ -170,8 +273,12 @@ async function perform(request: Exclude<MuseCliRequest, { kind: 'help' | 'versio
             guidance: `${request.filledBy[arg] ?? arg} 现在还用不了：要等${waiting}。什么都没读；去掉它再试。` })
         }
       }
-      request.line.command.withMe?.(request.line, request.args, list.me.id)
-      const { at, result } = await read(client, request.ability, request.args)
+      const me = list.me
+      request.line.command.withMe?.(request.line, request.args, () => {
+        if (me === undefined) throw notTold('不知道「我」是谁，--mine 用不了')
+        return me.id
+      })
+      const { at, result } = await read(source, request.ability, request.args)
       const fields = typeof result === 'object' && result !== null && !Array.isArray(result) ? result as Readonly<Record<string, unknown>> : {}
       const replaced = request.line.command.next?.(fields, request.args)
       const next = replaced === undefined ? undefined : commandLine(request.line, replaced)
@@ -183,6 +290,34 @@ async function perform(request: Exclude<MuseCliRequest, { kind: 'help' | 'versio
       throw new Error(`muse: unknown request ${String(never)}`)
     }
   }
+}
+
+/** Whether an environment entry holds a value. */
+const present = (value: string | undefined): value is string => value !== undefined && value !== ''
+
+/**
+ * Where this run's reads go. Inside a Harness shell the saved sign-in is never read: the Host's credential decides, and
+ * without one nothing is read.
+ * @param io - The process.
+ * @param session - `--session`, when given.
+ * @returns The source.
+ */
+async function sourceOf(io: MuseCliIo, session: string | undefined): Promise<Source> {
+  const turn = io.env[MUSE_TURN_ENV]
+  if (present(turn)) {
+    const socket = io.env[MUSE_SOCKET_ENV]
+    if (!present(socket)) throw signInStop(`有 ${MUSE_TURN_ENV} 却没有 ${MUSE_SOCKET_ENV}：这次调用的 Muse 凭证不完整。什么都没读。`)
+    return turnSource(new MuseTurnClient(socket, turn, TURN_TIMEOUT_MS))
+  }
+  if (present(io.env.DSH_SESSION_ID)) {
+    throw signInStop('这是 Muse 对话里的 shell，可这次调用没有 Muse 给命令行的凭证（后台任务在那次调用结束以后、常开的终端、没开管理台工具的 Muse 都这样）。'
+      + '在 Muse 的对话里，命令行只经 Muse 读，不读这台电脑上的登录：在这一轮的前台命令里再跑一次。什么都没读。')
+  }
+  const sessionFile = session ?? io.env.MUSE_SESSION_FILE ?? join(io.home, '.muse', 'muse-account', 'session.json')
+  const origin = await sessionOrigin(sessionFile)
+  const client = new MuseConsoleClient({ baseUrl: origin, sessionFile, consolePath: CONSOLE_PATH, requestTimeoutMs: REQUEST_TIMEOUT_MS,
+    ...io.fetcher === undefined ? {} : { fetcher: io.fetcher } })
+  return consoleSource(client, origin)
 }
 
 /**
@@ -209,24 +344,18 @@ export async function runMuseCli(io: MuseCliIo): Promise<number> {
       io.stdout.write(`muse ${io.env.MUSE_VERSION ?? '（不是从 Muse 装的启动脚本启动的，不知道版本）'}\n`)
       return MUSE_CLI_EXIT.ok
     }
-    if (io.env.MUSE_TURN !== undefined && io.env.MUSE_TURN !== '') {
-      throw signInStop('这是 Muse 对话里的一轮：它的权限要由 Muse 照「这一轮是谁发起的」来判，命令行不读这台电脑上的登录。这一版还没接上 Muse 的本机口子，请在自己的终端里用，或者用 Muse 的管理台工具。')
-    }
-    const sessionFile = globals.session ?? io.env.MUSE_SESSION_FILE ?? join(io.home, '.muse', 'muse-account', 'session.json')
-    const origin = await sessionOrigin(sessionFile)
-    const client = new MuseConsoleClient({ baseUrl: origin, sessionFile, consolePath: CONSOLE_PATH, requestTimeoutMs: REQUEST_TIMEOUT_MS,
-      ...io.fetcher === undefined ? {} : { fetcher: io.fetcher } })
+    const source = await sourceOf(io, globals.session)
     try {
-      const { answer, text } = await perform(request, client, origin)
+      const { answer, text } = await perform(request, source)
       io.stdout.write(json ? successJson(answer) : text)
       return MUSE_CLI_EXIT.ok
     } finally {
-      client.dispose()
+      source.dispose()
     }
   } catch (error) {
     if (error instanceof Stop) return fail(error.failure)
     if (error instanceof MuseCliUsageError) return fail({ code: 'usage', guidance: error.message, exit: MUSE_CLI_EXIT.usage })
-    if (error instanceof MuseConsoleError) return fail(consoleStop(error).failure)
+    if (error instanceof MuseConsoleError || error instanceof MuseTurnRefusal) return fail(readStop(error).failure)
     // An unexpected failure's message may quote what it read, so only its kind is shown.
     return fail({ code: 'unavailable', guidance: `命令行出错了（${error instanceof Error ? error.name : 'unknown'}），什么都没改。`, exit: MUSE_CLI_EXIT.unreachable })
   }

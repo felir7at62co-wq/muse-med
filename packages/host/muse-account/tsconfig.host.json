@@ -75,7 +75,10 @@
     "src/cli/parse.ts",
     "src/cli/render.ts",
     "src/cli/run.ts",
-    "src/cli/bin.ts"
+    "src/cli/bin.ts",
+    "src/cli/turn-wire.ts",
+    "src/cli/turn.ts",
+    "src/cli-turns.ts"
   ],
   "references": [
     {
@@ -143,6 +146,9 @@
     },
     {
       "path": "../../subprocess/subprocess"
+    },
+    {
+      "path": "../../shell/shell-env"
     },
     {
       "path": "../../sandbox/sandbox"
