@@ -9,6 +9,8 @@ import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import { z } from 'zod'
 import { fileSha256 } from './cache.ts'
 import type { IssuedReceiptLedger } from './issued-receipts.ts'
+import { shotFileName, type EpisodePaths } from './paths.ts'
+import { parseShotManifest } from './prepare.ts'
 import type { SubtitleCue, Timeline } from './types.ts'
 
 const CADENCE = 0.5
@@ -157,6 +159,19 @@ function describe(clip: SourceClip): string {
 
 function sourceChanged(path: string): HarnessError {
   return new HarnessError(`选源已变化：${path}。请重新 prepare 后核对当前画面。`, 'SOURCE_SUBTITLE_PRECHECK_SOURCE_CHANGED')
+}
+
+/** Bind preflight to the manifest's original media and the renderer's prepared copy of each selected shot. */
+export async function preflightPreparedSourceSubtitles(paths: EpisodePaths, document: unknown, clips: Timeline['clips'],
+  cues: readonly SubtitleCue[], scan: ScanSource): ReturnType<typeof preflightSourceSubtitles> {
+  const rows = new Map(parseShotManifest(document, paths.sources).map(row => [row.shot, row]))
+  const sources = clips.map((clip) => {
+    const row = rows.get(clip.shot)
+    if (row === undefined) throw new Error(`镜头 ${clip.shot} 缺少已准备的选源，请重新 prepare。`)
+    return { ...clip, prepared: resolve(paths.videoDir, shotFileName(clip.shot)), source: resolve(paths.project, row.video),
+      ...(row.package === undefined ? {} : { package: row.package }) }
+  })
+  return preflightSourceSubtitles(paths.project, sources, cues, scan)
 }
 
 async function projectMedia(root: string, file: string): Promise<string | undefined> {
