@@ -682,10 +682,10 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  if(credit&&supplierOptions){
   const target=globalModels?.resolve(supplierOptions.route,supplierOptions.model);
   if(!target||typeof target.baseURL!=='string'||typeof target.apiKey!=='string'||!target.apiKey)throw Error('MUSE_CREDIT_SUPPLIER_LOG names no model route with an address and a key');
-  const supplierLog=createSupplierCharges({origin:new URL(target.baseURL).origin,apiKey:target.apiKey,intervalMs:supplierOptions.intervalMs,quotaPerYuan:supplierOptions.quotaPerYuan,
+  const supplierLog=createSupplierCharges({origin:new URL(target.baseURL).origin,apiKey:target.apiKey,maxIntervalMs:supplierOptions.maxIntervalMs,reads:supplierOptions.reads,windowMs:supplierOptions.windowMs,quotaPerYuan:supplierOptions.quotaPerYuan,
    onEntries:entries=>credit.supplierCharges(entries),onTick:()=>credit.supplierSweep()});
   supplierLog.start();
-  console.log(`[muse-credit] 剧变 call log on (${supplierOptions.route}); read every ${supplierOptions.intervalMs} ms, list price kept after ${supplierOptions.fallbackMs} ms`);
+  console.log(`[muse-credit] 剧变 call log on (${supplierOptions.route}); at most ${supplierOptions.reads} reads per ${supplierOptions.windowMs} ms and ${supplierOptions.maxIntervalMs} ms between reads, list price kept after ${supplierOptions.fallbackMs} ms`);
  }
  if(globalModels&&process.env.MUSE_YUNYING_BOOTSTRAP_FILE){
   try{const {bootstrapRelease}=await import('./yunying-bootstrap.mjs');const result=await bootstrapRelease({models:globalModels,keyPath:process.env.MUSE_YUNYING_BOOTSTRAP_FILE});console.log('[muse-yunying-bootstrap] '+result.status);}

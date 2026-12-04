@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSupplierCharges,parseSupplierLog,resolveSupplierChargeOptions} from './supplier-charges.mjs';
+import {createSupplierCharges,logCoverage,parseSupplierLog,resolveSupplierChargeOptions} from './supplier-charges.mjs';
 
 const row=(requestId,quota,extra={})=>({id:1,type:2,request_id:requestId,quota,model_name:'gemini-4-argon',other:'{}',...extra});
 const answer=data=>({success:true,message:'',data});
@@ -9,11 +9,14 @@ test('the call log is off unless MUSE_CREDIT_SUPPLIER_LOG names a route and mode
  assert.equal(resolveSupplierChargeOptions({}),null);
  assert.equal(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:''}),null);
  assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/deepseek-v4.1-flash'}),
-  {route:'jubian',model:'deepseek-v4.1-flash',intervalMs:90000,fallbackMs:600000,quotaPerYuan:500000});
- assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/ZHIPU/GLM-5.3-Flash',MUSE_CREDIT_SUPPLIER_LOG_MS:'5000',
-  MUSE_CREDIT_SUPPLIER_FALLBACK_MS:'60000',MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN:'1000'}),{route:'jubian',model:'ZHIPU/GLM-5.3-Flash',intervalMs:5000,fallbackMs:60000,quotaPerYuan:1000});
+  {route:'jubian',model:'deepseek-v4.1-flash',maxIntervalMs:90000,reads:16,windowMs:1200000,fallbackMs:600000,quotaPerYuan:500000});
+ assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/ZHIPU/GLM-5.3-Flash',MUSE_CREDIT_SUPPLIER_LOG_MS:'5000',MUSE_CREDIT_SUPPLIER_LOG_READS:'1000',
+  MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS:'60000',MUSE_CREDIT_SUPPLIER_FALLBACK_MS:'60000',MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN:'1000'}),
+  {route:'jubian',model:'ZHIPU/GLM-5.3-Flash',maxIntervalMs:5000,reads:1000,windowMs:60000,fallbackMs:60000,quotaPerYuan:1000});
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'deepseek-v4.1-flash'}),/must be <route>\/<model>/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_LOG_MS:'1000'}),/MUSE_CREDIT_SUPPLIER_LOG_MS must be a whole number from 5000 to 600000/);
+ assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_LOG_READS:'0'}),/MUSE_CREDIT_SUPPLIER_LOG_READS must be a whole number from 1 to 1000/);
+ assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS:'20 min'}),/MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_FALLBACK_MS:'ten'}),/MUSE_CREDIT_SUPPLIER_FALLBACK_MS/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN:'0'}),/MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN/);
 });
@@ -37,12 +40,18 @@ test('only consume entries with a request id and a whole quota become charges, r
  assert.throws(()=>parseSupplierLog({success:true,data:{items:[]}},{quotaPerYuan:500000}),/unexpected call-log answer/);
 });
 
+test('an answer covers the time from its oldest to its newest entry and names the request ids of every entry type',()=>{
+ const coverage=logCoverage(answer([row('abcdefgh01',5,{created_at:1100}),row('abcdefgh02',0,{type:5,created_at:1000}),row('short',1,{created_at:900}),null,{id:3,type:2}]));
+ assert.equal(coverage.coveredMs,200000);assert.deepEqual([...coverage.requestIds],['abcdefgh01','abcdefgh02']);
+ assert.equal(logCoverage(answer([row('abcdefgh01',5,{created_at:1100})])).coveredMs,null);
+});
+
 test('a read hands over new and changed entries once, with the key, and a failing log is reported once per streak',async t=>{
  const errors=t.mock.method(console,'error',()=>{}),logs=t.mock.method(console,'log',()=>{});
  const replies=[],requests=[],handed=[];
  const fetch=async(url,init)=>{requests.push({url:String(url),init});const next=replies.shift();if(next instanceof Error)throw next;return next;};
  const ok=data=>({ok:true,status:200,text:async()=>JSON.stringify(answer(data))});
- const reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k-test',intervalMs:20000,quotaPerYuan:500000,onEntries:entries=>handed.push(entries.map(entry=>entry.requestId+'='+entry.micros)),fetch});
+ const reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k-test',maxIntervalMs:90000,reads:16,windowMs:1200000,quotaPerYuan:500000,onEntries:entries=>handed.push(entries.map(entry=>entry.requestId+'='+entry.micros)),fetch});
  replies.push(ok([row('abcdefgh01',100),row('abcdefgh02',200)]));
  assert.equal(await reader.poll(),2);
  assert.equal(requests[0].url,'https://gw.example/api/log/token');
@@ -64,7 +73,7 @@ test('a 429 answer stops reads until its Retry-After has passed, given in second
  const errors=t.mock.method(console,'error',()=>{}),logs=t.mock.method(console,'log',()=>{});
  let clock=1_000_000;const replies=[],requests=[];
  const limited=value=>({ok:false,status:429,headers:new Headers(value===undefined?{}:{'retry-after':value}),text:async()=>''});
- const reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k',intervalMs:90000,quotaPerYuan:500000,onEntries:()=>{},
+ const reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k',maxIntervalMs:90000,reads:16,windowMs:1200000,quotaPerYuan:500000,onEntries:()=>{},
   fetch:async url=>{requests.push(String(url));return replies.shift();},now:()=>clock});
  const readsAfter=async ms=>{clock+=ms;await reader.poll();return requests.length;};
  replies.push(limited('322'));
@@ -80,17 +89,33 @@ test('a 429 answer stops reads until its Retry-After has passed, given in second
  assert.deepEqual(logs.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log readable again']);
 });
 
-test('the timer reads at the interval, skips a tick while a read is running, and runs the tick hook after each read',async()=>{
- let tick,cleared=null,release;const ticks=[];
- const fetch=()=>new Promise(resolve=>{release=()=>resolve({ok:true,status:200,text:async()=>JSON.stringify(answer([]))});});
- const timer={unref(){this.unrefed=true;}};
- const reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k',intervalMs:20000,quotaPerYuan:500000,onEntries:()=>{},onTick:()=>ticks.push('tick'),fetch,
-  setInterval:(fn,ms)=>{assert.equal(ms,20000);tick=fn;return timer;},clearInterval:value=>{cleared=value;}});
+test('reads that share no request id are reported as missed entries once per streak, and again when reads overlap',async t=>{
+ const errors=t.mock.method(console,'error',()=>{}),logs=t.mock.method(console,'log',()=>{});
+ const replies=[],ids=(...names)=>({ok:true,status:200,text:async()=>JSON.stringify(answer(names.map(name=>row('abcdefgh'+name,1))))});
+ const reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k',maxIntervalMs:90000,reads:16,windowMs:1200000,quotaPerYuan:500000,onEntries:()=>{},fetch:async()=>replies.shift()});
+ replies.push(ids('01','02'),ids('02','03'),ids('04','05'),ids('06'),ids('06','07'),ids('07'));
+ for(let read=0;read<6;read++)await reader.poll();
+ assert.deepEqual(errors.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log moved past entries between two reads; calls in between keep the list price']);
+ assert.deepEqual(logs.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log reads overlap again after 2 gap(s)']);
+});
+
+test('the schedule reads at start, then after 60% of the time the last read covered, within the longest wait, the read budget and Retry-After',async t=>{
+ t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
+ let clock=0;const timers=[],ticks=[],replies=[];
+ const covering=seconds=>({ok:true,status:200,text:async()=>JSON.stringify(answer([row('abcdefgh01',1,{created_at:5000}),row('abcdefgh02',1,{created_at:5000-seconds})]))});
+ const reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k',maxIntervalMs:90000,reads:3,windowMs:300000,quotaPerYuan:500000,onEntries:()=>{},onTick:()=>ticks.push(clock),
+  fetch:async()=>replies.shift(),now:()=>clock,setTimeout:(fn,ms)=>{const timer={fn,ms,unref(){this.unrefed=true;}};timers.push(timer);return timer;},clearTimeout:timer=>{timer.cleared=true;}});
+ const fire=async()=>{const timer=timers.at(-1);clock+=timer.ms;timer.fn();await new Promise(resolve=>setImmediate(resolve));return timers.at(-1).ms;};
  reader.start();reader.start();
- assert.equal(timer.unrefed,true);
- tick();tick();
- release();await new Promise(resolve=>setImmediate(resolve));
- assert.deepEqual(ticks,['tick']);
- reader.stop();assert.equal(cleared,timer);
- assert.throws(()=>createSupplierCharges({origin:'http://gw.example',apiKey:'k',intervalMs:20000,quotaPerYuan:500000,onEntries:()=>{}}),/over https/);
+ assert.equal(timers.length,1);assert.equal(timers[0].ms,0);assert.equal(timers[0].unrefed,true);
+ replies.push(covering(100),covering(300),covering(10),{ok:false,status:429,headers:new Headers({'retry-after':'400'}),text:async()=>''});
+ assert.equal(await fire(),60000);
+ assert.equal(await fire(),90000);
+ assert.equal(await fire(),150000);
+ assert.equal(await fire(),400000);
+ assert.deepEqual(ticks,[0,60000,150000,300000]);
+ const pending=timers.at(-1);reader.stop();assert.equal(pending.cleared,true);
+ replies.push(covering(100));pending.fn();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(timers.length,5);
+ assert.throws(()=>createSupplierCharges({origin:'http://gw.example',apiKey:'k',maxIntervalMs:90000,reads:16,windowMs:1200000,quotaPerYuan:500000,onEntries:()=>{}}),/over https/);
 });
