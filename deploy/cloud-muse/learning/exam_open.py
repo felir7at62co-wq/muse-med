@@ -15,19 +15,27 @@ For each exam sheet exam_ops wrote (`slips` in its state.json), named by its que
 2. Last check. Three checks run: the knowledge-base check for the exam's console entry over every commit, the console's
    exam-audit over the exam's window, and exam_ops's touch check since the draw day. A hit voids the result (neither a win nor
    a loss), and the drama opens anyway. The reports stay under /var/lib/muse-exam/open/ and kb-check/.
-3. Open. The console's exam-open.mjs marks the entry opened, run as the console database's owner, with actor root:exam_ops.
-   Until the console has that command the exam waits at this step; an entry an administrator removed counts as opened.
+3. Open. The console's exam-open.mjs marks the entry opened and rewrites the gateway's exam file, run as the console
+   database's owner with actor root:exam_ops. Until the console has that command the exam waits at this step; an entry an
+   administrator removed counts as opened.
 4. Into the knowledge base, the one place post-exam material lives (主脑 12-04, layout by the knowledge-base line):
    知识库/考后/<question id>-<剧名>/ gets 索引.md, the whole original in pages of ten episodes (原稿/第001-010集.md, ...; the
    剧壳 import, the same text the scorer used), and for each held pass 第N遍/稿.md and 第N遍/对照.md (transcript_score diff with
-   ASR hints). Every page carries the frontmatter the console lists it by (title, summary, updated, privacy, dramas, shells,
-   works); a page over the console's 256 KB limit is cut at episode headings. git commits the folder as the knowledge base's
-   owner with author exam_ops; 复盘.md and the 剧目/ page are the learning Bots' to write. The held passes stay where they are
-   as the record, and 转写监督/考后待写.md gets one line for the Bots who write the review.
+   ASR hints). Every page carries the frontmatter the console lists and links it by (title, summary, updated, privacy, dramas,
+   shells, works, and scripts: the library scripts of the entry's family); a page over the console's 256 KB limit is cut at
+   episode headings. git commits the folder as the knowledge base's owner with author exam_ops; 复盘.md and the 剧目/ page are
+   the learning Bots' to write. The held passes stay where they are as the record, and 转写监督/考后待写.md gets one line for
+   the Bots who write the review.
+
+A 学习 entry opens in the console when Muse hands in a final script of its drama or a person marks it handed in, which
+exam-open.mjs --list reports as the entry's `open`. Once it is open, 知识库/考后/学习-<剧名>/ gets 索引.md and, in pages of ten
+episodes, the original (原稿/), the whole version that opened it (稿/, the library version the console names) and their
+comparison (对照/, with time hints when 转写生产/<剧名>-<红果编号>/transcript/raw holds ASR); 主脑 12-04. An entry a person
+marked has no version, so it gets the original and the index only. 复盘.md is the 视频转写主编's (learning-set-review).
 
 Before the console has opened an entry, nothing is written where Bots can read and nothing names the drama. Every path below the
-Bot-owned /var/lib/muse-cloud is opened without following a symlink. Exit status: 0 when every exam has gone as far as it can,
-1 when a step failed (the next run tries it again), 2 on a usage error.
+Bot-owned /var/lib/muse-cloud is opened without following a symlink. Exit status: 0 when every exam and 学习 entry has gone as
+far as it can, 1 when a step failed (the next run tries it again), 2 on a usage error.
 """
 import argparse, datetime, fcntl, importlib.util, json, os, re, sqlite3, stat, subprocess, sys
 
@@ -35,6 +43,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = "/var/lib/muse-exam"
 SCORE_LOG = "/var/lib/muse-learning-score/score-log.jsonl"
 CONSOLE_DB = "/var/lib/muse-console/state/state.sqlite"
+# The console's MUSE_CONSOLE_EXPORT_DB (the spend table's other drama names) and MUSE_CONSOLE_EXAM_FILE (the gateway's copy).
+EXPORT_DB = "/var/lib/muse-console/export/export.sqlite"
+EXAM_FILE = "/var/lib/muse-console/access/exams.json"
 ORIGINALS = "/var/lib/muse-shell-import"
 WORKSPACE_PARENT, WORKSPACE_NAME = "/var/lib/muse-cloud", "workspace"
 NODE = "/opt/muse/runtime/node/bin/node"
@@ -48,6 +59,8 @@ SCORES_PER_EXAM_DEFAULT = 4
 SETTLE_DAYS_DEFAULT = 7
 # The console does not show a knowledge-base page over 256 KB; longer pages are cut at episode headings below this.
 PAGE_BYTES = 240_000
+# The console reads at most 50 values of a frontmatter list such as `scripts` (REFS_MAX in knowledge-pages.mjs).
+REFS_MAX = 50
 TZ = datetime.timezone(datetime.timedelta(hours=8))
 O_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -90,6 +103,65 @@ def console_entry(shell):
         if shell in {str(s) for s in marks.get("shells", [])}:
             return entry_id, opened_at is not None, marks
     return None
+
+
+def entry_hold(entry):
+    """What console entry `entry` holds ({shells, names, works}), or None when the entry is gone."""
+    try:
+        db = sqlite3.connect("file:%s?mode=ro" % CONSOLE_DB, uri=True)
+        try:
+            row = db.execute("SELECT hold_json FROM exam_dramas WHERE id=?", (entry,)).fetchone()
+        finally:
+            db.close()
+    except sqlite3.Error as e:
+        raise Stop("读不了管理台的考试名单：%s" % e)
+    return None if row is None else json.loads(row[0])
+
+
+def run_exam_open(*args):
+    """Run the console's exam-open.mjs as the state database's owner with the export database; the finished process, or None
+    while the console has no such command."""
+    script = os.path.join(CONSOLE, "exam-open.mjs")
+    if not os.path.exists(script):
+        return None
+    st = os.stat(CONSOLE_DB)
+    kw = dict(user=st.st_uid, group=st.st_gid, extra_groups=[]) if os.geteuid() == 0 else {}
+    try:
+        return subprocess.run([NODE, script, "--db", CONSOLE_DB, "--records", EXPORT_DB, *args], capture_output=True, text=True,
+                              timeout=300, **kw)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Stop("exam-open 跑不了：%s" % type(e).__name__)
+
+
+def console_list():
+    """{entry id: row} from `exam-open.mjs --list`: category, how the entry is open (`open`) and its family's library scripts
+    (`scriptIds`), never names; None while the console has no such command."""
+    res = run_exam_open("--list")
+    if res is None:
+        return None
+    if res.returncode:
+        raise Stop("exam-open --list 出错（%d）：%s" % (res.returncode, res.stderr.strip()[-300:]))
+    try:
+        return {int(row["id"]): row for row in json.loads(res.stdout)["entries"]}
+    except (ValueError, KeyError, TypeError):
+        raise Stop("exam-open --list 的输出读不懂")
+
+
+def family_scripts(rows, entry):
+    """The library script ids of `entry`'s family from a --list result, at most REFS_MAX; empty when the list does not say."""
+    ids = (rows or {}).get(entry, {}).get("scriptIds")
+    if not isinstance(ids, list):
+        return []
+    return sorted({i for i in ids if isinstance(i, int) and not isinstance(i, bool)})[:REFS_MAX]
+
+
+def drama_names(drama, fallback):
+    """The drama's names for the `dramas` frontmatter: its 红果 title and its 剧壳 title when they differ."""
+    names = []
+    for name in (drama.get("hongguoTitle"), drama.get("title")):
+        if isinstance(name, str) and name and name not in names:
+            names.append(name)
+    return names or [fallback]
 
 
 def pass_pattern(drama, sheet):
@@ -197,20 +269,17 @@ def open_entry(rec):
     found = console_entry(rec["shell"])
     if found is None or found[1]:
         return True
-    script = os.path.join(CONSOLE, "exam-open.mjs")
-    if not os.path.exists(script):
-        rec["waiting"] = "等管理台能开放考题（还没有 %s）" % script
+    res = run_exam_open("--exam-file", EXAM_FILE, "--entry", str(found[0]), "--actor", ACTOR)
+    if res is None:
+        rec["waiting"] = "等管理台能开放考题（还没有 %s）" % os.path.join(CONSOLE, "exam-open.mjs")
         print("%s：%s" % (rec["key"], rec["waiting"]))
         return False
-    st = os.stat(CONSOLE_DB)
-    kw = dict(user=st.st_uid, group=st.st_gid, extra_groups=[]) if os.geteuid() == 0 else {}
-    try:
-        res = subprocess.run([NODE, script, "--db", CONSOLE_DB, "--entry", str(found[0]), "--actor", ACTOR],
-                             capture_output=True, text=True, timeout=300, **kw)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise Stop("exam-open 跑不了：%s" % type(e).__name__)
+    if res.returncode == 1 and "exam-open: not on the list:" in res.stderr:
+        rec.pop("waiting", None)
+        return True  # an administrator removed the entry after it was read above; a removed entry counts as opened
     if res.returncode:
-        raise Stop("exam-open 出错：%s" % res.stderr.strip()[-300:])
+        # Exit 1 after opened_at was written (the exam file failed) reads as already opened on the next run.
+        raise Stop("exam-open 出错（%d）：%s" % (res.returncode, res.stderr.strip()[-300:]))
     again = console_entry(rec["shell"])
     if again is not None and not again[1]:
         raise Stop("exam-open 跑完了，管理台的 #%d 还是没开放" % found[0])
@@ -329,13 +398,52 @@ def fmt(v):
 
 
 def page(meta, title, summary, now, body):
-    """A knowledge-base page: the frontmatter the console needs to list it, then the body."""
+    """A knowledge-base page: the frontmatter the console needs to list it and link it to records, then the body."""
     head = ["---", "title: %s" % json.dumps(title, ensure_ascii=False), "summary: %s" % json.dumps(summary, ensure_ascii=False),
             "updated: %s" % now.date().isoformat(), "privacy: company", "dramas: %s" % json.dumps(meta["dramas"], ensure_ascii=False),
             "shells: %s" % json.dumps(meta["shells"])]
-    if meta["works"]:
-        head.append("works: %s" % json.dumps(meta["works"]))
+    for field in ("works", "scripts"):
+        if meta.get(field):
+            head.append("%s: %s" % (field, json.dumps(meta[field])))
     return "\n".join(head + ["---", "", body.rstrip("\n"), ""])
+
+
+def ten_name(first, last):
+    return "第%03d-%03d集.md" % (first, last)
+
+
+def in_tens(texts, last):
+    """{page name: {episode: text}} in pages of ten episodes (第001-010集.md, ...); the page holding `last` ends at it."""
+    out = {}
+    for ep in sorted(texts):
+        block = (ep - 1) // 10 * 10
+        out.setdefault(ten_name(block + 1, min(block + 10, last)), {})[ep] = texts[ep]
+    return out
+
+
+def sections_in_tens(text, last):
+    """`text`, a header and then `## 第N集` sections, as {page name: header + sections} in the pages `in_tens` names."""
+    pieces = re.split(r"(?m)^(?=## 第\d+集\s*$)", text)
+    out = {}
+    for s in pieces[1:]:
+        ep = int(re.match(r"## 第(\d+)集", s).group(1))
+        block = (ep - 1) // 10 * 10
+        name = ten_name(block + 1, min(block + 10, last))
+        out[name] = out.get(name, pieces[0]) + s
+    return out
+
+
+def ten_pages(folder, meta, title, summary, now, parts):
+    """{<folder>/<page>: page} for {page name: body}; a body over the page limit is cut further at episode headings."""
+    tree = {}
+    for name, body in parts.items():
+        for pname, ptext in pages_of(name[:-3], body).items():
+            tree["%s/%s" % (folder, pname)] = page(meta, "%s %s" % (title, pname[:-3]), summary, now, ptext)
+    return tree
+
+
+def links(folder, tree):
+    return "、".join("[%s](%s)" % (rel.split("/", 1)[1][:-3], rel) for rel in sorted(tree) if rel.startswith(folder + "/"))
 
 
 def split_sections(text, limit):
@@ -373,19 +481,22 @@ def index_page(rec, title, passes, ref_eps, now):
              "- 哪天开的、因为什么：%s 开放，因为%s。" % (now.date().isoformat(), rec.get("settledBy", "成绩已定")),
              "- 最后一查：%s；结果%s%s。" % (done, rec["verdict"], "，这次成绩不算赢也不算输" if rec["verdict"] != "有效" else ""),
              "- 成绩只认考试单之后最早打的 %d 次分；之后的 %d 次是练习，不算。" % (len(rec["scores"]), rec.get("practice", 0)),
-             "- 成绩单：[转写成绩单](../../成绩单/%s.md)；剧目页：[%s](../../剧目/%s.md)；管理台剧本库里的剧壳-%s。" % (rec["key"], title, title, rec["shell"]),
+             "- 成绩单：[转写成绩单](../../成绩单/%s.md)；剧目页：[%s](../../剧目/%s.md)。" % (rec["key"], title, title),
+             "- 管理台剧本库：%s。" % ("、".join("#%d" % i for i in rec["scripts"]) if rec.get("scripts") else "剧壳-%s" % rec["shell"]),
              "- 原稿（整部 %d 集，剧壳导入的那一份，和打分用的是同一份）：%s。" % (len(ref_eps), "、".join(
                  "[%s](原稿/%s)" % (n[:-3], n) for n in rec.get("originalPages", []))),
-             "- 复盘.md 由学习的 Bot 写；root 只写这个文件夹里的其余页。", "",
-             "遍 | 谁交的 | 打分时间 | 台词对上率 | 说话人正确率 | 认人正确率 | 对上 | 有出入 | 缺 | 多 | 页",
-             "---|---|---|---:|---:|---:|---:|---:|---:|---:|---"]
+             "- 复盘.md 由学习的 Bot 写；root 只写这个文件夹里的其余页。", "", "各遍的页："]
+    for p in passes:
+        pages = "、".join("[%s](第%d遍/%s)" % (n[:-3], p["n"], n) for n in p.get("pages", []))
+        lines.append("- 第%d遍：%s" % (p["n"], pages or p.get("note", "")))
+    lines += ["", "遍 | 谁交的 | 打分时间 | 台词对上率 | 说话人正确率 | 认人正确率 | 对上 | 有出入 | 缺 | 多",
+              "---|---|---|---:|---:|---:|---:|---:|---:|---:"]
     for p in passes:
         s = scores.get(p["folder"])
         t = (s or {}).get("total") or {}
-        links = "、".join("[%s](第%d遍/%s)" % (n[:-3], p["n"], n) for n in p.get("pages", [])) or p.get("note", "")
         lines.append(" | ".join(["第%d遍" % p["n"], (s or {}).get("by") or "—", (s or {}).get("served_at") or "不算成绩",
                                  fmt(t.get("line_rate")), fmt(t.get("speaker_rate")), fmt(t.get("person_rate")),
-                                 *(str(t.get(k, "—")) for k in ("same", "differ", "missing", "extra")), links]))
+                                 *(str(t.get(k, "—")) for k in ("same", "differ", "missing", "extra"))]))
     return "\n".join(lines) + "\n"
 
 
@@ -454,14 +565,13 @@ def release(rec, sched, now):
         ref_texts, _ = ts.read_episode_dir(ref_fd)
     finally:
         os.close(ref_fd)
-    meta = dict(dramas=[title], shells=[rec["shell"]], works=rec.get("works") or ["hongguo:%s" % drama["hongguo"]])
+    rec["scripts"] = family_scripts(console_list() if rec.get("entry") is not None else None, rec.get("entry"))
+    meta = dict(dramas=drama_names(drama, title), shells=[rec["shell"]], works=rec.get("works") or ["hongguo:%s" % drama["hongguo"]],
+                scripts=rec["scripts"])
     tree, passes = {}, []
-    for block in range(0, max(ref_texts), 10):
-        eps = {ep: t for ep, t in ref_texts.items() if block < ep <= block + 10}
-        if eps:
-            name = "第%03d-%03d集.md" % (block + 1, min(block + 10, max(ref_texts)))
-            tree["原稿/" + name] = page(meta, "%s 原稿 %s" % (title, name[:-3]), "剧壳-%s 原稿（剧壳导入）的%s" % (rec["shell"], name[:-3]),
-                                       now, "# %s 原稿 %s\n\n%s" % (title, name[:-3], as_text(eps)))
+    for name, eps in in_tens(ref_texts, max(ref_texts)).items():
+        tree["原稿/" + name] = page(meta, "%s 原稿 %s" % (title, name[:-3]), "剧壳-%s 原稿（剧壳导入）的%s" % (rec["shell"], name[:-3]),
+                                   now, "# %s 原稿 %s\n\n%s" % (title, name[:-3], as_text(eps)))
     rec["originalPages"] = sorted(n.split("/", 1)[1] for n in tree)
     for day, folder, n in held:
         texts, base = read_pass(day, folder)
@@ -483,6 +593,15 @@ def release(rec, sched, now):
                          "转写考试开放后的原稿、Muse 各遍的稿和逐句对照；结果%s" % rec["verdict"], now,
                          index_page(rec, title, passes, ref_texts, now))
     kb_name = "%s-%s" % (rec["key"], title)
+    rec["kbCommitted"] = write_kb_folder(kb_name, tree, "考后：%s《%s》开放（%s）" % (rec["key"], title, rec["verdict"]))
+    note_review("- %s %s《%s》已开放（%s）：知识库/考后/%s/。学习的 Bot 写 复盘.md 和剧目页「考过」一节；技术管理把成绩单那一页补上"
+                "剧名和链接。\n" % (now.date().isoformat(), rec["key"], title, rec["verdict"], kb_name))
+    rec["kbDir"] = "知识库/考后/" + kb_name
+    return True
+
+
+def write_kb_folder(kb_name, tree, message):
+    """Write {relative path: page} into 知识库/考后/<kb_name>/ and commit it; returns whether git committed it."""
     kb_fd = workspace_dir("知识库")
     try:
         top = ensure_dir(kb_fd, "考后")
@@ -496,19 +615,140 @@ def release(rec, sched, now):
             os.close(top)
     finally:
         os.close(kb_fd)
-    rec["kbCommitted"] = git_commit("考后/" + kb_name, "考后：%s《%s》开放（%s）" % (rec["key"], title, rec["verdict"]))
+    return git_commit("考后/" + kb_name, message)
+
+
+def note_review(line):
+    """Append one line to 转写监督/考后待写.md for the Bots who write the review."""
     ws = workspace_dir()
     try:
         sup = ensure_dir(ws, "转写监督")
         try:
-            append_owned(sup, "考后待写.md", "- %s %s《%s》已开放（%s）：知识库/考后/%s/。学习的 Bot 写 复盘.md 和剧目页「考过」一节；"
-                         "技术管理把成绩单那一页补上剧名和链接。\n" % (now.date().isoformat(), rec["key"], title, rec["verdict"], kb_name))
+            append_owned(sup, "考后待写.md", line)
         finally:
             os.close(sup)
     finally:
         os.close(ws)
+
+
+def library_version(script, version):
+    """{episode order: text} of one version of a library script, read from the console database without changing it."""
+    try:
+        db = sqlite3.connect("file:%s?mode=ro" % CONSOLE_DB, uri=True)
+        try:
+            row = db.execute("SELECT episodes_json FROM script_versions WHERE script_id=? AND number=?", (script, version)).fetchone()
+        finally:
+            db.close()
+    except sqlite3.Error as e:
+        raise Stop("读不了管理台剧本库：%s" % e)
+    if row is None:
+        raise Stop("管理台剧本库没有 #%s 第 %s 版" % (script, version))
+    try:
+        texts = {int(e["order"]): e["content"] for e in json.loads(row[0]) if isinstance(e["content"], str)}
+    except (ValueError, KeyError, TypeError):
+        raise Stop("管理台剧本库 #%s 第 %s 版的正文读不懂" % (script, version))
+    if not texts:
+        raise Stop("管理台剧本库 #%s 第 %s 版没有正文" % (script, version))
+    return texts
+
+
+def production_asr(hongguo):
+    """A descriptor of 转写生产/<剧名>-<红果编号>/transcript/raw, every component opened without following a symlink; None unless
+    exactly one folder ends in the 红果 id and it has that directory."""
+    if not hongguo:
+        return None
+    try:
+        fd = workspace_dir("转写生产")
+    except (OSError, ts.InputError):
+        return None  # no 转写生产/, or a symlink in its place: the comparison goes without time hints
+    try:
+        names = [n for n in os.listdir(fd) if n.endswith("-%s" % hongguo)]
+        if len(names) != 1:
+            return None
+        cur = os.dup(fd)
+        for name in (names[0], "transcript", "raw"):
+            try:
+                nfd = ts.open_dir(cur, name)
+            except (OSError, ts.InputError):
+                return None  # missing, not a directory, or a symlink a Bot planted: no time hints
+            finally:
+                os.close(cur)
+            cur = nfd
+        return cur
+    finally:
+        os.close(fd)
+
+
+def opened_because(opened):
+    """Why the console says a 学习 entry is open, in words."""
+    if opened.get("by") == "hand-in":
+        return "Muse 交了定稿：管理台剧本库 #%s 第 %s 版" % (opened.get("script"), opened.get("version"))
+    at = opened.get("at")
+    when = iso(datetime.datetime.fromtimestamp(at / 1000, TZ)) if isinstance(at, (int, float)) else "时间没记"
+    return "%s 在管理台标了交卷（%s）" % (opened.get("by") or "有人", when)
+
+
+def release_learning(rec, sched, now):
+    """Write 知识库/考后/学习-<drama>/ for a 学习 entry the console opened; the whole version that opened it, the original and their
+    comparison, each in pages of ten episodes."""
+    shells = rec["shells"]
+    dramas = sched.get("dramas", {})
+    shell = next((s for s in shells if s in dramas), shells[0] if shells else None)
+    drama = dramas.get(shell) or {}
+    title = (drama.get("hongguoTitle") or drama.get("title") or (rec.get("names") or ["条目%d" % rec["entry"]])[0]).replace("/", "／")
+    ref_texts = ref_sums = None
+    if shell is not None:
+        try:
+            ref_fd = ts.open_tree(ORIGINALS, "剧壳-" + shell)
+        except FileNotFoundError:
+            ref_fd = None  # FileNotFoundError: no 剧壳 import for this drama; the index says there is no original
+        if ref_fd is not None:
+            try:
+                ref_texts, ref_sums = ts.read_episode_dir(ref_fd)
+            finally:
+                os.close(ref_fd)
+    opened = rec["open"]
+    texts = library_version(opened["script"], opened["version"]) if opened.get("by") == "hand-in" else None
+    last = max([*(ref_texts or {}), *(texts or {})] or [0])
+    meta = dict(dramas=drama_names(drama, title), shells=shells, works=rec["works"], scripts=rec["scripts"])
+    tree, total = {}, None
+    if ref_texts:
+        tree.update(ten_pages("原稿", meta, "%s 原稿" % title, "%s 的原稿（剧壳导入）" % title, now,
+                              {name: "# %s 原稿 %s\n\n%s" % (title, name[:-3], as_text(eps)) for name, eps in in_tens(ref_texts, last).items()}))
+    if texts:
+        tree.update(ten_pages("稿", meta, "%s 交卷稿" % title, "%s 开卷那一版的整部定稿" % title, now,
+                              {name: "# %s 交卷稿 %s\n\n%s" % (title, name[:-3], as_text(eps)) for name, eps in in_tens(texts, last).items()}))
+    if ref_texts and texts:
+        full = max(texts) >= max(ref_texts)
+        asr = production_asr(drama.get("hongguo"))
+        try:
+            diff = ts.diff_markdown(ref_texts, texts, full=full, asr_dir=asr)
+        finally:
+            if asr is not None:
+                os.close(asr)
+        total = ts.report(ref_texts, ref_sums, texts, {}, full=full)["total"]
+        rec["asr"] = asr is not None
+        tree.update(ten_pages("对照", meta, "%s 逐句对照" % title, "%s 交卷稿和原稿的逐句对照" % title, now, sections_in_tens(diff, last)))
+    lines = ["# 学习《%s》开卷材料" % title, "",
+             "- 学了什么：转写%s。" % ("，剧壳-%s" % shell if shell else ""),
+             "- 哪天写进来的、因为什么：%s；%s。" % (now.date().isoformat(), opened_because(opened)),
+             "- 管理台剧本库：%s。" % ("、".join("#%d" % i for i in rec["scripts"]) or "没有"),
+             "- 原稿（整部 %d 集，剧壳导入的那一份）：%s。" % (len(ref_texts), links("原稿", tree)) if ref_texts else "- 原稿：没有剧壳导入的原稿。",
+             "- 交卷稿（整部 %d 集）：%s。" % (len(texts), links("稿", tree)) if texts else
+             "- 交卷稿：管理台没有指定哪一版，这里不放稿和对照；视频转写主编看剧本库补上。"]
+    if total is not None:
+        lines.append("- 对照（%s）：%s。" % ("带成片时间，ASR 取自转写生产" if rec["asr"] else "没有 ASR，不带成片时间", links("对照", tree)))
+        lines.append("- 整部：台词对上率 %s，说话人正确率 %s，认人正确率 %s；对上 %s、有出入 %s、缺 %s、多 %s。" % (
+            fmt(total.get("line_rate")), fmt(total.get("speaker_rate")), fmt(total.get("person_rate")),
+            *(total.get(k) for k in ("same", "differ", "missing", "extra"))))
+    lines.append("- 复盘.md 由视频转写主编按 learning-set-review 写；root 只写这个文件夹里的其余页。")
+    tree["索引.md"] = page(meta, "学习《%s》开卷材料" % title, "学习剧开卷后的原稿、交卷稿和逐句对照", now, "\n".join(lines) + "\n")
+    kb_name = "学习-%s" % title
+    why = "交卷 #%s 第 %s 版" % (opened.get("script"), opened.get("version")) if opened.get("by") == "hand-in" else "人工标交卷"
+    rec["kbCommitted"] = write_kb_folder(kb_name, tree, "考后：学习《%s》开卷（%s）" % (title, why))
+    note_review("- %s 学习《%s》已开卷（%s）：知识库/考后/%s/。视频转写主编按 learning-set-review 写 复盘.md。\n" % (
+        now.date().isoformat(), title, why, kb_name))
     rec["kbDir"] = "知识库/考后/" + kb_name
-    return True
 
 
 def advance(rec, sched, now, per_exam, settle_days):
@@ -543,9 +783,6 @@ def main(argv=None):
     a = ap.parse_args(argv)
     now = parse_time(a.now) if a.now else datetime.datetime.now(TZ)
     state_path = os.path.join(HOME, "state.json")
-    if not os.path.exists(state_path):
-        print("exam_ops 还没出过考试单（没有 %s），没有要开放的" % state_path)
-        return 0
     lock = open(os.open(os.path.join(HOME, ".exam-open.lock"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -553,8 +790,13 @@ def main(argv=None):
         print("上一次还没跑完，这次不跑")
         return 0
     with lock:
-        state = json.load(open(state_path, encoding="utf-8"))
-        sched = json.load(open(os.path.join(HOME, "schedule.json"), encoding="utf-8"))
+        if os.path.exists(state_path):
+            state = json.load(open(state_path, encoding="utf-8"))
+        else:
+            state = {}
+            print("exam_ops 还没出过考试单（没有 %s），没有要开放的考题" % state_path)
+        sched_path = os.path.join(HOME, "schedule.json")
+        sched = json.load(open(sched_path, encoding="utf-8")) if os.path.exists(sched_path) else {}
         record_path = os.path.join(HOME, "opened.json")
         record = json.load(open(record_path, encoding="utf-8")) if os.path.exists(record_path) else {}
         failed = False
@@ -572,7 +814,47 @@ def main(argv=None):
                 print("%s 停在 %s：%s" % (key, rec["stage"], e), file=sys.stderr)
                 failed = True
             save(record_path, record)
+        failed = learning(record, record_path, sched, now) or failed
     return 1 if failed else 0
+
+
+def learning(record, record_path, sched, now):
+    """Write 知识库/考后/学习-<drama>/ for each 学习 entry the console has opened since; returns whether a step failed."""
+    try:
+        rows = console_list()
+    except Stop as e:
+        print("学习剧：%s" % e, file=sys.stderr)
+        return True
+    if rows is None:
+        return False  # the console has no exam-open.mjs yet; the exams above wait at the same step
+    failed = False
+    for entry, row in sorted(rows.items()):
+        if row.get("category") != "learn":
+            continue
+        if "open" not in row:
+            print("学习剧：等管理台的 exam-open.mjs --list 带上 open")
+            return False
+        key = "学习-%d" % entry
+        if row["open"] is None or record.get(key, {}).get("stage") == "released":
+            continue
+        try:
+            if key not in record:
+                hold = entry_hold(entry) or {}
+                record[key] = dict(key=key, entry=entry, open=row["open"], stage="opened", openSeenAt=iso(now),
+                                   shells=[str(s) for s in hold.get("shells", [])], names=list(hold.get("names", [])),
+                                   works=sorted(str(w) for w in hold.get("works", [])), scripts=family_scripts(rows, entry))
+            rec = record[key]
+            release_learning(rec, sched, now)
+            rec.pop("error", None)
+            rec.update(releasedAt=iso(now), stage="released")
+            print("%s：已开卷，材料在 %s" % (key, rec["kbDir"]))
+        except (Stop, OSError, ts.InputError) as e:
+            if key in record:
+                record[key]["error"] = "%s：%s" % (type(e).__name__, e)
+            print("%s 没写成：%s" % (key, e), file=sys.stderr)
+            failed = True
+        save(record_path, record)
+    return failed
 
 
 if __name__ == "__main__":

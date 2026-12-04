@@ -117,13 +117,47 @@ def scored(world, n, served_at):
         f.write(json.dumps(row, ensure_ascii=False) + '\n')
 
 
+# A stand-in for the console's exam-open.mjs with its arguments, exit codes and output. Files beside it steer it: list.json
+# (fields per entry id merged into --list rows), old-list (rows without `open` and `scriptIds`), gone (the entry is not on
+# the list), fail (any other failure).
+EXAM_OPEN = r'''
+import json, os, sqlite3, sys
+a = sys.argv[1:]
+here = os.path.dirname(os.path.abspath(__file__))
+def arg(k):
+    return a[a.index(k) + 1]
+def flag(name):
+    return os.path.exists(os.path.join(here, name))
+assert arg("--records")
+con = sqlite3.connect(arg("--db"))
+if "--list" in a:
+    extra = json.load(open(os.path.join(here, "list.json"))) if flag("list.json") else {}
+    rows = []
+    for i, category, opened_by, opened_at in con.execute("SELECT id, category, opened_by, opened_at FROM exam_dramas ORDER BY id"):
+        row = dict(id=i, category=category, state="listed", scripts=1, open=dict(by=opened_by, at=opened_at) if opened_at else None,
+                   scriptIds=[100 + i])
+        row.update(extra.get(str(i), {}))
+        if flag("old-list"):
+            row.pop("open"), row.pop("scriptIds")
+        rows.append(row)
+    print(json.dumps(dict(entries=rows, wroteFile=False)))
+    sys.exit(0)
+assert arg("--exam-file").startswith("/")
+entry = int(arg("--entry"))
+if flag("gone"):
+    sys.stderr.write("exam-open: not on the list: %d\n" % entry)
+    sys.exit(1)
+if flag("fail"):
+    sys.stderr.write("database is locked\n")
+    sys.exit(1)
+con.execute("UPDATE exam_dramas SET opened_at=1700000000000, opened_by=? WHERE id=?", (arg("--actor"), entry))
+con.commit()
+print(json.dumps(dict(entries=[dict(id=entry, state="opened")], wroteFile=True)))
+'''
+
+
 def allow_open(world):
-    (world['console'] / 'exam-open.mjs').write_text(
-        'import sqlite3, sys\n'
-        'a = sys.argv[1:]\n'
-        'con = sqlite3.connect(a[a.index("--db") + 1])\n'
-        'con.execute("UPDATE exam_dramas SET opened_at=1, opened_by=? WHERE id=?", (a[a.index("--actor") + 1], int(a[a.index("--entry") + 1])))\n'
-        'con.commit()\n', encoding='utf-8')
+    (world['console'] / 'exam-open.mjs').write_text(EXAM_OPEN, encoding='utf-8')
 
 
 def run(world, now='2026-12-07T12:00:00+08:00', *extra):
@@ -187,9 +221,11 @@ def test_opening_writes_the_whole_post_exam_folder_into_the_knowledge_base_and_k
     index = (d / '索引.md').read_text(encoding='utf-8')
     assert '结果有效' in index and '因为打满 4 遍分' in index and '91.0%' in index and '视频转写主编' in index
     assert '[第001-003集](原稿/第001-003集.md)' in index and '[对照](第2遍/对照.md)' in index
+    assert '- 第2遍：[对照](第2遍/对照.md)、[稿](第2遍/稿.md)' in index and '管理台剧本库：#101。' in index
     for page in d.rglob('*.md'):
         text = page.read_text(encoding='utf-8')
         assert text.startswith('---\ntitle: ') and 'privacy: company' in text and 'works: ["hongguo:%s"]' % HONGGUO in text
+        assert 'dramas: ["%s"]' % TITLE in text and 'scripts: [101]' in text
     assert git(world['kb'], 'log', '-1', '--format=%an %s').startswith('exam_ops 考后：转写-%s' % SHEET)
     assert git(world['kb'], 'status', '--porcelain') == ''
     assert sorted(p.name for p in (world['home'] / 'held' / SHEET).iterdir()) == [folder(n) for n in (1, 2, 3, 4)]
@@ -239,6 +275,26 @@ def test_an_entry_an_administrator_removed_counts_as_opened(world):
     assert code == 0 and rec['stage'] == 'released' and rec['verdict'] == '没查全'
 
 
+def test_an_entry_removed_just_before_the_console_opens_it_counts_as_opened(world):
+    four_scored(world)
+    allow_open(world)
+    (world['console'] / 'gone').write_text('', encoding='utf-8')
+    code, rec, _ = run(world)
+    assert code == 0 and rec['stage'] == 'released'
+
+
+def test_a_console_failure_keeps_the_exam_checked_and_the_next_run_tries_again(world):
+    four_scored(world)
+    allow_open(world)
+    (world['console'] / 'fail').write_text('', encoding='utf-8')
+    code, rec, out = run(world)
+    assert code == 1 and rec['stage'] == 'checked' and 'database is locked' in rec['error']
+    assert not (world['kb'] / '考后').exists()
+    (world['console'] / 'fail').unlink()
+    code, rec, _ = run(world, '2026-12-07T12:15:00+08:00')
+    assert code == 0 and rec['stage'] == 'released' and 'error' not in rec
+
+
 def test_a_pass_still_in_production_waits_for_exam_ops_to_hold_it(world):
     four_scored(world)
     allow_open(world)
@@ -277,6 +333,124 @@ def test_a_page_over_the_console_limit_is_cut_at_episode_headings(world):
     names = sorted(p.name for p in (kb_dir(world) / '第1遍').iterdir())
     assert names == ['对照-第1-1集.md', '对照-第2-2集.md', '稿.md'] or names == ['对照-第1-1集.md', '对照-第2-2集.md', '稿-第1-1集.md', '稿-第2-2集.md']
     assert '[对照-第2-2集](第1遍/对照-第2-2集.md)' in (kb_dir(world) / '索引.md').read_text(encoding='utf-8')
+
+
+# An invented 学习 drama: console entry #2, library script #7 whose version 2 Muse handed in with one line changed.
+LSHELL, LHONGGUO, LTITLE, LSHELL_TITLE = '902', '7600000000000000902', '盐田日记', '盐田日记之海风'
+LEARN = {
+    1: ['阿盐：今天的盐晒得怎么样？', '海伯：太阳好，晒得很白。', '阿盐：那明天能装船吗？', '海伯：装两船没问题。'],
+    2: ['阿盐：风从东边来了。', '海伯：快把盐堆盖上。', '阿盐：油布不够用。', '海伯：去仓库再拿两块。'],
+    3: ['阿盐：雨停了，盐还好吗？', '海伯：盖得及时，一点没湿。', '阿盐：那我们歇一会儿。', '海伯：歇完再去收最后一片。'],
+}
+CHANGED = '阿盐：油布根本不够。'
+HAND_IN = dict(by='hand-in', script=7, version=2)
+
+
+def learning_drama(world, opened=None, asr=True):
+    con = sqlite3.connect(world['db'])
+    hold = dict(shells=[LSHELL], names=[LSHELL_TITLE], works=['hongguo:' + LHONGGUO])
+    con.execute("INSERT INTO exam_dramas(id,category,hide,title,hold_json,give_json,added_by,added_at) VALUES(2,'learn','script',?,?,'{}','t',0)",
+                (LSHELL_TITLE, json.dumps(hold, ensure_ascii=False)))
+    con.execute('CREATE TABLE script_versions(script_id INTEGER NOT NULL,number INTEGER NOT NULL,episodes_json TEXT NOT NULL,'
+                'chars INTEGER NOT NULL,sha256 TEXT NOT NULL,submitted_by TEXT,submitted_at INTEGER NOT NULL,source TEXT)')
+    version = [dict(order=ep, title='第%d集' % ep, content='\n'.join(CHANGED if (ep, k) == (2, 2) else line for k, line in enumerate(lines)) + '\n')
+               for ep, lines in LEARN.items()]
+    con.execute("INSERT INTO script_versions VALUES(7,2,?,0,'x','muse',1,'muse')", (json.dumps(version, ensure_ascii=False),))
+    con.commit()
+    con.close()
+    orig = world['root'] / 'originals' / ('剧壳-' + LSHELL)
+    orig.mkdir()
+    for ep, lines in LEARN.items():
+        (orig / ('第%03d集.md' % ep)).write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    sched = json.loads((world['home'] / 'schedule.json').read_text(encoding='utf-8'))
+    sched['dramas'][LSHELL] = dict(title=LSHELL_TITLE, hongguo=LHONGGUO, hongguoTitle=LTITLE, episodes=3)
+    (world['home'] / 'schedule.json').write_text(json.dumps(sched, ensure_ascii=False), encoding='utf-8')
+    if asr:
+        raw = world['ws'] / '转写生产' / ('%s-%s' % (LTITLE, LHONGGUO)) / 'transcript' / 'raw'
+        raw.mkdir(parents=True)
+        (raw / '0002-v1.json').write_text(json.dumps([dict(start=12.5, text='油布根本不够')], ensure_ascii=False), encoding='utf-8')
+    if opened is not None:
+        (world['console'] / 'list.json').write_text(json.dumps({'2': dict(open=opened, scriptIds=[7, 8])}), encoding='utf-8')
+
+
+def record(world):
+    return json.loads((world['home'] / 'opened.json').read_text(encoding='utf-8'))
+
+
+def learn_dir(world):
+    return world['kb'] / '考后' / ('学习-' + LTITLE)
+
+
+def pages(d):
+    return sorted(str(p.relative_to(d)) for p in d.rglob('*.md'))
+
+
+def test_a_handed_in_learning_drama_goes_into_the_knowledge_base_with_the_version_that_opened_it(world):
+    allow_open(world)
+    learning_drama(world, HAND_IN)
+    code, _, _ = run(world)
+    rec = record(world)['学习-2']
+    assert code == 0 and rec['stage'] == 'released' and rec['asr'] is True
+    d = learn_dir(world)
+    assert pages(d) == ['原稿/第001-003集.md', '对照/第001-003集.md', '稿/第001-003集.md', '索引.md']
+    assert '油布根本不够' in (d / '稿' / '第001-003集.md').read_text(encoding='utf-8')
+    assert '油布不够用' in (d / '原稿' / '第001-003集.md').read_text(encoding='utf-8')
+    assert '12.5 秒' in (d / '对照' / '第001-003集.md').read_text(encoding='utf-8')
+    index = (d / '索引.md').read_text(encoding='utf-8')
+    assert 'Muse 交了定稿：管理台剧本库 #7 第 2 版' in index and '管理台剧本库：#7、#8。' in index
+    assert '[第001-003集](稿/第001-003集.md)' in index and '台词对上率' in index
+    for p in d.rglob('*.md'):
+        text = p.read_text(encoding='utf-8')
+        assert 'scripts: [7, 8]' in text and 'dramas: ["%s", "%s"]' % (LTITLE, LSHELL_TITLE) in text and 'shells: ["%s"]' % LSHELL in text
+    assert git(world['kb'], 'log', '-1', '--format=%an %s').startswith('exam_ops 考后：学习《%s》开卷（交卷 #7 第 2 版）' % LTITLE)
+    assert '学习《%s》已开卷' % LTITLE in (world['ws'] / '转写监督' / '考后待写.md').read_text(encoding='utf-8')
+    run(world, '2026-12-07T12:15:00+08:00')
+    assert record(world)['学习-2'] == rec
+
+
+def test_a_learning_drama_not_yet_handed_in_stays_out_of_the_knowledge_base(world):
+    allow_open(world)
+    learning_drama(world)
+    code, _, _ = run(world)
+    assert code == 0 and '学习-2' not in record(world)
+    assert not (world['kb'] / '考后').exists() and LTITLE not in bot_visible(world)
+
+
+def test_a_learning_drama_a_person_marked_handed_in_gets_the_original_and_no_version(world):
+    allow_open(world)
+    learning_drama(world)
+    con = sqlite3.connect(world['db'])
+    con.execute("UPDATE exam_dramas SET opened_by='u1', opened_at=1764806400000 WHERE id=2")
+    con.commit()
+    con.close()
+    code, _, _ = run(world)
+    assert code == 0 and pages(learn_dir(world)) == ['原稿/第001-003集.md', '索引.md']
+    index = (learn_dir(world) / '索引.md').read_text(encoding='utf-8')
+    assert 'u1 在管理台标了交卷' in index and '管理台没有指定哪一版' in index
+    assert git(world['kb'], 'log', '-1', '--format=%s').startswith('考后：学习《%s》开卷（人工标交卷）' % LTITLE)
+
+
+def test_learning_waits_while_the_console_list_does_not_say_how_an_entry_is_open(world):
+    allow_open(world)
+    learning_drama(world, HAND_IN)
+    (world['console'] / 'old-list').write_text('', encoding='utf-8')
+    code, _, out = run(world)
+    assert code == 0 and '等管理台的 exam-open.mjs --list 带上 open' in out
+    assert not (world['kb'] / '考后').exists()
+
+
+def test_asr_behind_a_symlink_a_bot_planted_is_never_read(world):
+    allow_open(world)
+    learning_drama(world, HAND_IN, asr=False)
+    secret = world['root'] / 'secret-asr' / 'raw'
+    secret.mkdir(parents=True)
+    (secret / '0002-v1.json').write_text(json.dumps([dict(start=99.0, text='油布根本不够')], ensure_ascii=False), encoding='utf-8')
+    production = world['ws'] / '转写生产' / ('%s-%s' % (LTITLE, LHONGGUO))
+    production.mkdir()
+    (production / 'transcript').symlink_to(secret.parent)
+    code, _, _ = run(world)
+    assert code == 0 and record(world)['学习-2']['asr'] is False
+    assert '99.0 秒' not in (learn_dir(world) / '对照' / '第001-003集.md').read_text(encoding='utf-8')
 
 
 def test_without_any_exam_sheet_there_is_nothing_to_open(world):

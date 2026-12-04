@@ -592,12 +592,13 @@ def print_report(res, out=None):
 
 
 def asr_segments(folder, ep):
-    """ASR segments [(start, norm text, feats)] of one episode from transcript/raw/000N-vK.json, highest version. The folder and
-    the file are opened without following a symlink, because the root opening task runs this over folders Bots wrote."""
-    if not folder:
+    """ASR segments [(start, norm text, feats)] of one episode from transcript/raw/000N-vK.json, highest version. `folder` is a
+    path or a descriptor of an open directory (the caller keeps it). The folder and the file are opened without following a
+    symlink, because the root opening task runs this over folders Bots wrote."""
+    if folder is None or folder == "":
         return []
     try:
-        dir_fd = os.open(folder, O_DIR)
+        dir_fd = os.dup(folder) if isinstance(folder, int) else os.open(folder, O_DIR)
     except OSError:
         return []
     try:
