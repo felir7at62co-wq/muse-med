@@ -70,3 +70,23 @@ test('dramas sharing a name keep distinct source IDs and knowledge links',()=>{
  ]);
  assert.ok(graph.nodes.some(row=>row.kind==='project'));
 });
+
+test('knowledge pages are drawn with 讲到 to each record their frontmatter names and 链到 to the pages they link; a name that matches nothing is returned',()=>{
+ const refs=over=>({scripts:[],dramas:[],works:[],tasks:[],people:[],groups:[],bots:[],...over});
+ const graph=buildGraph({base:'/console',people,
+  dramas:[{id:7,title:'闪婚后',status:'final',identity:'work:hongguo:9',platform:'hongguo'},{id:8,title:'重名',status:'final'},{id:9,title:'重名',status:'final',identity:'work:fanqie:1'}],
+  tasks:[{id:4,title:'新剧',editor:null,group:null,due:'2026-12-09'}],works:[{platform:'hongguo',board:'热播榜',position:3,id:'hongguo:1',title:'别的剧',script:null}],
+  bots:[{account:'u2',name:'剧本助手',projects:[]}],
+  pages:[
+   {id:'doc-a',title:'闪婚后复盘',href:'/console/knowledge/doc-a',source:'cloud',sourceTitle:'云上笔记',updated:'2026-12-01',links:['doc-b','doc-gone'],
+    refs:refs({scripts:['7'],works:['hongguo:9','hongguo:1'],tasks:['4'],people:['王悦','u3'],groups:['李响组'],bots:['剧本助手'],dramas:['重名','没有这部']})},
+   {id:'doc-b',title:'换梗笔记',href:'/console/knowledge/doc-b',source:'cloud',sourceTitle:'云上笔记',updated:null,links:[],refs:refs({})}]});
+ const page=find(graph,'doc-a');
+ assert.equal(page.kind,'page');assert.equal(page.knowledgeHref,'/console/knowledge/doc-a');assert.equal(page.href,null,'one way to open it: the knowledge page');
+ assert.deepEqual(page.facts,[['来源','云上笔记'],['更新','2026-12-01']]);
+ for(const target of ['drama:7','work:hongguo:1','task:4','person:u2','person:u3','group:lead:u1','bot:u2:剧本助手'])assert.ok(linked(graph,'doc-a',target,'讲到'),target);
+ assert.ok(linked(graph,'doc-a','doc-b','链到'));assert.ok(!graph.edges.some(edge=>edge.target==='doc-gone'),'a link to a page not drawn draws nothing');
+ assert.deepEqual(graph.unmatched,[{page:'doc-a',field:'dramas',value:'重名'},{page:'doc-a',field:'dramas',value:'没有这部'}],'a title two dramas share is not guessed');
+ assert.equal(graph.counts.page,2);assert.ok(graph.edges.every(edge=>GRAPH_EDGES.includes(edge.label)));
+ assert.ok(graph.nodes.every(node=>Number.isFinite(node.x)&&Number.isFinite(node.y)&&node.size>0));
+});

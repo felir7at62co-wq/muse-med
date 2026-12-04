@@ -275,7 +275,7 @@ function navOf(ctx){
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
 export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined),feishuSchedule=null,knowledgePages=createKnowledgePages({sources:config.knowledgeSources??[]})}){
- const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,buildCandidates:buildCandidatesNow};
+ const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow};
  const base=config.basePath;
  const navScript=base+'/assets/nav.js?v='+NAV_VERSION,timelineScript=base+'/assets/timeline.js?v='+TIMELINE_VERSION;
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
@@ -494,8 +494,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
  // One feedback list per viewer for 30 seconds: the gateway answers what that viewer may see, so copies are never shared.
  const feedbackLists=new Map();
- // 公司图 per viewer (key: account and role), rebuilt after five minutes.
+ // 公司图 per viewer (key: account and role), rebuilt after five minutes; the page and Muse's knowledge.links read one copy.
  const graphs=new Map();
+ async function graphFor(ctx){
+  const key=ctx.me.id+'\n'+ctx.scope.role,hit=graphs.get(key);
+  const audience=ctx.scope.all?null:[...ctx.scope.sees].sort().join('\n');
+  if(hit&&hit.audience===audience&&ctx.now-hit.at<300_000)return hit;
+  const input=await graphInput(ctx,{state,records,sources,gateway,scriptOf:scriptsForData()});
+  const built={at:ctx.now,audience,graph:buildGraph(input),missing:[...new Set(input.missing)]};
+  graphs.set(key,built);if(graphs.size>300)for(const [entry,item] of graphs)if(ctx.now-item.at>=300_000)graphs.delete(entry);
+  return built;
+ }
  const viewerKey=session=>createHash('sha256').update(session).digest('hex');
  async function feedbackItems(ctx){
   const key=viewerKey(ctx.viewer.session),hit=feedbackLists.get(key);
@@ -1334,14 +1343,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/spend'){res.writeHead(302,{...HEADERS,location:base+(ctx.scope.role==='member'?'/usage/person':'/usage')});res.end();return;}
    if(path==='/graph'){
     // One graph per viewer for five minutes: it reads the board lists and, for those who may, the ledger.
-    const key=ctx.me.id+'\n'+ctx.scope.role,hit=graphs.get(key);
-    const audience=ctx.scope.all?null:[...ctx.scope.sees].sort().join('\n');
-    let built=hit&&hit.audience===audience&&ctx.now-hit.at<300_000?hit:null;
-    if(!built){
-     const input=await graphInput(ctx,{state,records,sources,gateway,scriptOf:scriptsForData()});
-     built={at:ctx.now,audience,graph:buildGraph(input),missing:[...new Set(input.missing)]};
-     graphs.set(key,built);if(graphs.size>300)for(const [entry,item] of graphs)if(ctx.now-item.at>=300_000)graphs.delete(entry);
-    }
+    const built=await graphFor(ctx);
     page(res,ctx,{active:'graph',title:'公司图',body:graphBody({base,graph:built.graph,spend:built.graph.nodes.some(node=>node.fen!==undefined),missing:built.missing.map(name=>GRAPH_SOURCES[name.split(':')[0]]??name)})});return;
    }
    if(path==='/services'){res.writeHead(302,{...HEADERS,location:base+'/server'});res.end();return;}

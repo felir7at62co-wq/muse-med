@@ -1,8 +1,13 @@
 /**
  * 公司图 (owner 2026-12-02): one graph of the whole company from data the console already holds — company → department →
  * group → person, each person's Bots as the ledger names them, the dramas in the script library and on the task table with
- * their projects and characters, the board works our scripts come from, and the skills in the catalog. Edges are named
- * (属于 / 有 / 在做 / 用到 / 出自), and every node carries the facts its details panel shows and the console page it opens.
+ * their projects and characters, the board works our scripts come from, the skills in the catalog, and the knowledge pages
+ * the viewer may read. Edges are named (属于 / 有 / 在做 / 用到 / 出自 / 讲到 / 链到), and every node carries the facts its
+ * details panel shows and the console page it opens.
+ *
+ * Knowledge pages are where the Agents' own links enter the graph: a page's frontmatter names scripts, dramas, works, tasks,
+ * people, groups and Bots (knowledge-pages.mjs `REF_FIELDS`), each found becomes a 讲到 edge, and a link to another
+ * readable page a 链到 edge. A name that matches nothing draws no edge and is returned in `unmatched`.
  *
  * The graph is open to everyone signed in; money is not. A node carries `fen` (this month's spend) only when the caller
  * passed it for that node, and the server passes it only for what the viewer may see (all for administrators, the own
@@ -14,11 +19,11 @@
 import {roleKnowledgeId} from './knowledge.mjs';
 
 export const GRAPH_KINDS=Object.freeze([['company','公司'],['dept','部门'],['group','组'],['person','人'],['bot','Bot'],['drama','剧'],
- ['project','项目'],['role','角色'],['work','榜单作品'],['skill','技能']]);
+ ['project','项目'],['role','角色'],['work','榜单作品'],['skill','技能'],['page','知识页']]);
 /** Edge names. */
-export const GRAPH_EDGES=Object.freeze(['属于','有','在做','用到','照','出自']);
+export const GRAPH_EDGES=Object.freeze(['属于','有','在做','用到','照','出自','讲到','链到']);
 
-const RINGS={dept:260,group:520,drama:700,person:860,bot:960,project:780,role:840,work:1180};
+const RINGS={dept:260,group:520,drama:700,person:860,bot:960,project:780,role:840,work:1180,page:1060};
 const PLATFORM_NAMES={hongguo:'红果',fanqie:'番茄',qimao:'七猫',lvpaopao:'绿泡泡',douyin:'抖音'};
 const cut=(text,max=40)=>{const value=String(text??'').replace(/[\x00-\x1f\x7f]/g,'').trim();return Array.from(value).slice(0,max).join('');};
 const keyOf=title=>String(title??'').replace(/[《》<>\s·・:：,，。!！?？'"“”‘’()（）\[\]【】-]/g,'').toLowerCase();
@@ -30,10 +35,12 @@ const keyOf=title=>String(title??'').replace(/[《》<>\s·・:：,，。!！?�
  *   `dramas` [{id,title,kind,status,episodes,hold:{account,group}|null,workId,platform}] (script library, one per drama),
  *   `tasks` [{id,title,script,editor,group,due,delivered}] (`group` is the lead's account), `today` (Beijing YYYY-MM-DD),
  *   `projects` [{name,members:string[],script:{id}|null}], `roles` [{project,name}], `works` [{platform,board,position,id,title,script:{id}|null}],
- *   `skills` [{id,name,category}], `bots` [{account,name,projects:string[]}], `fen` Map(account → fen) of what the viewer may see.
- * @returns {{nodes:object[],edges:object[],counts:Record<string,number>}} Nodes `{id,kind,label,x,y,size,late?,fen?,facts,href}` and edges `{source,target,label}`.
+ *   `skills` [{id,name,category}], `bots` [{account,name,projects:string[]}], `fen` Map(account → fen) of what the viewer may see,
+ *   `pages` [{id,title,href,source,updated,refs:{scripts,dramas,works,tasks,people,groups,bots},links:string[]}] (pages the viewer may read).
+ * @returns {{nodes:object[],edges:object[],counts:Record<string,number>,unmatched:Array<{page:string,field:string,value:string}>}} Nodes
+ *  `{id,kind,label,x,y,size,late?,fen?,facts,href}`, edges `{source,target,label}`, and page references that matched no node.
  */
-export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=[],roles=[],works=[],skills=[],bots=[],fen=new Map()}){
+export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=[],roles=[],works=[],skills=[],bots=[],fen=new Map(),pages=[]}){
  const nodes=new Map(),edges=new Map();
  const node=(id,kind,label,extra={})=>{if(!nodes.has(id))nodes.set(id,{id,kind,label:cut(label)||'—',facts:[],href:null,...extra});return nodes.get(id);};
  const edge=(source,target,label)=>{if(source===target||!nodes.has(source)||!nodes.has(target))return;const key=source+'\n'+target+'\n'+label;if(!edges.has(key))edges.set(key,{source,target,label});};
@@ -78,10 +85,12 @@ export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=
   const item=dramaNode(drama);
   if(drama.hold?.account&&nodes.has('person:'+drama.hold.account))edge('person:'+drama.hold.account,item.id,'在做');
  }
+ const taskNode=new Map();
  for(const task of tasks){
   const target=task.script&&dramaById.get(String(task.script))||dramaByKey.get(keyOf(task.title));
   const item=target?nodes.get(target):node('task:'+task.id,'drama',task.title,{href:base+'/tasks?open='+encodeURIComponent(task.id)+'#t'+encodeURIComponent(task.id)});
   if(!target)dramaByKey.set(keyOf(task.title),item.id);
+  taskNode.set(String(task.id),item.id);
   if(task.due){item.facts.push(['交付',task.due]);if(!task.delivered&&today&&task.due<today){item.late=true;item.facts.push(['逾期','是']);}}
   if(task.editor&&nodes.has('person:'+task.editor))edge('person:'+task.editor,item.id,'在做');
   const group=task.group&&leadGroup.get(task.group);
@@ -130,13 +139,35 @@ export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=
   edge('company',item.id,'有');
  }
 
+ // Knowledge pages: what each names in its frontmatter, and the readable pages it links to.
+ const unmatched=[];
+ const byLabel=kind=>{const map=new Map();for(const item of nodes.values())if(item.kind===kind){const key=keyOf(item.label);map.set(key,map.has(key)?null:item.id);}return map;};
+ const personByName=byLabel('person'),groupByName=byLabel('group'),botByName=byLabel('bot');
+ const finders={
+  scripts:value=>dramaById.get(value),
+  dramas:value=>dramaByKey.get(keyOf(value))??undefined,
+  works:value=>nodes.has('work:'+value)?'work:'+value:dramaBySource.get('work:'+value),
+  tasks:value=>taskNode.get(value),
+  people:value=>nodes.has('person:'+value)?'person:'+value:personByName.get(keyOf(value))??undefined,
+  groups:value=>nodes.has('group:'+value)?'group:'+value:groupByName.get(keyOf(value))??undefined,
+  bots:value=>botByName.get(keyOf(value))??undefined,
+ };
+ for(const page of pages)node(page.id,'page',page.title,{knowledgeHref:page.href,facts:[['来源',cut(page.sourceTitle??page.source,20)],...page.updated?[['更新',cut(page.updated,20)]]:[]]});
+ for(const page of pages){
+  for(const [field,find] of Object.entries(finders))for(const value of page.refs?.[field]??[]){
+   const target=find(value);
+   if(target)edge(page.id,target,'讲到');else unmatched.push({page:page.id,field,value:cut(value,60)});
+  }
+  for(const other of page.links??[])edge(page.id,other,'链到');
+ }
+
  const list=[...nodes.values()],links=[...edges.values()];
  layout(list,links);
  const degree=new Map();for(const link of links){degree.set(link.source,(degree.get(link.source)??0)+1);degree.set(link.target,(degree.get(link.target)??0)+1);}
- const base_={company:14,dept:9,group:7,drama:6,project:5,person:4,bot:3,role:3,work:3,skill:3};
+ const base_={company:14,dept:9,group:7,drama:6,project:5,person:4,bot:3,role:3,work:3,skill:3,page:3};
  for(const item of list)item.size=Math.round((base_[item.kind]+Math.min(6,Math.log2(1+(degree.get(item.id)??0))))*10)/10;
  const counts=Object.fromEntries(GRAPH_KINDS.map(([kind])=>[kind,list.filter(item=>item.kind===kind).length]));
- return {nodes:list,edges:links,counts};
+ return {nodes:list,edges:links,counts,unmatched};
 }
 
 /**
@@ -176,7 +207,7 @@ function layout(nodes,edges){
  spread(nodes.filter(item=>item.kind==='skill'),-Math.PI/2,2*Math.PI,150);
  const taken=new Map();
  let jitter=0;
- for(const kind of ['drama','project','bot','role','work'])for(const item of nodes.filter(other=>other.kind===kind&&!placed(other))){
+ for(const kind of ['drama','project','bot','role','work','page'])for(const item of nodes.filter(other=>other.kind===kind&&!placed(other))){
   jitter=(jitter+0.618)%1;
   const ring=RINGS[kind],angle=near(item)??2*Math.PI*jitter,slot=kind+':'+Math.round(angle*40),seen=taken.get(slot)??0;
   taken.set(slot,seen+1);

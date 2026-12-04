@@ -9,7 +9,12 @@
  * - `owner`: the owner alone;
  * - `private-local`: never shown; such a page should not have left the owner's Mac.
  * A page may also name `departments` (Feishu department ids or names): then only people in one of them, and the owner
- * and full administrators, read it. A page without `privacy` takes its source's `default`; a source whose default is null
+ * and full administrators, read it.
+ *
+ * A page links itself to the company's records by naming them in its frontmatter (`REF_FIELDS`): library `scripts`, 剧壳
+ * `shells`, drama titles `dramas`, data station `works` (`hongguo:123`), task-table `tasks`, `people` and `groups` (account
+ * or group ids, or names) and `bots` (Bot names). The Agents who write a page draw these links; 公司图 and
+ * `knowledge.links` turn them into edges. A page without `privacy` takes its source's `default`; a source whose default is null
  * (the owner's projection) shows only pages that say it themselves. A page whose frontmatter cannot be read, or whose
  * `privacy` is a word not listed here, is never shown.
  *
@@ -35,6 +40,9 @@ export const PAGES_MAX=5000;
 const DEPTH_MAX=8;
 const SOURCE_ID=/^[a-z][a-z0-9-]{0,31}$/;
 const CONTROL=/[\x00-\x1f\x7f]/;
+/** Frontmatter fields that link a page to the company's records, each a list of at most `REFS_MAX` values. */
+export const REF_FIELDS=Object.freeze(['scripts','shells','dramas','works','tasks','people','groups','bots']);
+const REFS_MAX=50;
 /** Pages returned by one listing call before `next` is needed. */
 export const DOCS_PAGE=50;
 
@@ -218,7 +226,8 @@ function pageOf(source,path,bytes){
  const text=bytes.toString('utf8'),{fields,body}=parseFrontmatter(text);
  const sha256=createHash('sha256').update(bytes).digest('hex');
  const base={source:source.id,path,id:docId(source.id,path),sha256,bytes:bytes.length,body};
- if(fields===null)return {...base,title:posix.basename(path,'.md'),summary:null,updated:null,privacy:null,departments:[],scripts:[],shells:[],refused:'frontmatter'};
+ const noRefs=Object.fromEntries(REF_FIELDS.map(key=>[key,[]]));
+ if(fields===null)return {...base,title:posix.basename(path,'.md'),summary:null,updated:null,privacy:null,departments:[],...noRefs,refused:'frontmatter'};
  const stated=typeof fields.privacy==='string'?fields.privacy:null;
  const privacy=stated??source.default;
  const refused=fields.privacy!==undefined&&typeof fields.privacy!=='string'?'privacy':
@@ -226,8 +235,8 @@ function pageOf(source,path,bytes){
  const title=typeof fields.title==='string'&&fields.title.trim()?fields.title.trim():firstHeading(body)??posix.basename(path,'.md');
  return {...base,title:title.slice(0,200),summary:typeof fields.summary==='string'?fields.summary.slice(0,400):null,
   updated:typeof fields.updated==='string'?fields.updated.slice(0,40):null,privacy:refused?null:privacy,
-  departments:listOf(fields.departments).map(String).slice(0,20),scripts:listOf(fields.scripts).map(String).slice(0,50),
-  shells:listOf(fields.shells).map(String).slice(0,50),refused};
+  departments:listOf(fields.departments).map(String).slice(0,20),
+  ...Object.fromEntries(REF_FIELDS.map(key=>[key,listOf(fields[key]).map(value=>String(value).trim()).filter(Boolean).slice(0,REFS_MAX)])),refused};
 }
 
 /**

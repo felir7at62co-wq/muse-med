@@ -7,7 +7,7 @@
  * readers on the page itself.
  */
 import {transaction} from './state.mjs';
-import {docTarget,linkedPath,DOCS_PAGE} from './knowledge-pages.mjs';
+import {docTarget,linkedPath,DOCS_PAGE,REF_FIELDS} from './knowledge-pages.mjs';
 import {heldFor,pageHeldFor} from './exams.mjs';
 import {getScript,listScripts} from './scripts.mjs';
 import {allTasks} from './tasks.mjs';
@@ -21,6 +21,8 @@ const CONTENT_MAX=4000;
 export const DOC_READ_MAX=12_000;
 /** Days a page read stays in `knowledge_reads` when the configuration names none. */
 export const READS_DAYS=180;
+/** Most knowledge pages 公司图 draws for one viewer. */
+export const GRAPH_PAGES=400;
 const WRITING='apps/desktop-host/skills/screenplay-format/references/writing-quality.md';
 const NOVEL='apps/desktop-host/skills/novel-to-script/SKILL.md';
 const RULES=new Map([
@@ -102,7 +104,30 @@ function docSource(ctx,key){
  const source=docs.sources().find(item=>item.id===page.source);
  return {kind:'doc',title:page.title,body:page.body,links:[...docLinks(ctx,page).values()].map(({title,href})=>({title,href})),related:[],rules:[],
   doc:{source:page.source,sourceTitle:source.title,path:page.path,summary:page.summary,updated:page.updated,privacy:page.privacy,departments:page.departments,
-   sha256:page.sha256,scripts:page.scripts,shells:page.shells}};
+   sha256:page.sha256,scripts:page.scripts,shells:page.shells,dramas:page.dramas}};
+}
+
+/**
+ * The knowledge pages 公司图 draws for a viewer: each readable page that names a record (`REF_FIELDS`) or links another
+ * readable page, and the pages it links to; the most recently updated first.
+ * @param {object} ctx Console context.
+ * @param {number} [limit] Most pages.
+ * @returns {Array<{id:string,title:string,href:string,source:string,sourceTitle:string,updated:string|null,refs:Record<string,string[]>,links:string[]}>}
+ *  Pages, each with the ids of the readable pages it links to.
+ */
+export function graphPages(ctx,limit=GRAPH_PAGES){
+ const docs=docsOf(ctx);
+ if(!docs)return [];
+ const titles=new Map(docs.sources().map(source=>[source.id,source.title]));
+ const all=docs.pages(viewerOf(ctx)),byId=new Map(all.map(page=>[page.id,page])),linksOf=new Map(),drawn=new Set();
+ for(const page of all){
+  const links=[...docLinks(ctx,page).values()].map(link=>link.id);
+  linksOf.set(page.id,links);
+  if(links.length||REF_FIELDS.some(key=>page[key].length)){drawn.add(page.id);for(const id of links)drawn.add(id);}
+ }
+ return [...drawn].map(id=>byId.get(id)).sort((a,b)=>String(b.updated??'').localeCompare(String(a.updated??''))).slice(0,limit)
+  .map(page=>({id:page.id,title:page.title,href:byKey(ctx.config.basePath,page.id),source:page.source,sourceTitle:titles.get(page.source)??page.source,
+   updated:page.updated,refs:Object.fromEntries(REF_FIELDS.map(key=>[key,page[key]])),links:linksOf.get(page.id)}));
 }
 
 /** Address one asset-card character within its project. @param {string} project Project name. @param {string} id Asset id. @returns {string} Knowledge page id. */
@@ -225,8 +250,25 @@ export function knowledgeHeldFor(ctx){
  let scripts=null,pages=null;
  return page=>{
   if(/^drama-[1-9][0-9]{0,8}$/.test(page.id)){scripts??=heldFor(ctx);return scripts(Number(page.id.slice(6)));}
-  if(page.doc){pages??=pageHeldFor(ctx);return pages({title:page.title,summary:page.doc.summary,body:page.body,scripts:page.doc.scripts,shells:page.doc.shells});}
+  if(page.doc){pages??=pageHeldFor(ctx);return pages({title:page.title,summary:page.doc.summary,body:page.body,scripts:page.doc.scripts,shells:page.doc.shells,dramas:page.doc.dramas});}
   return null;
+ };
+}
+
+/**
+ * The exam sentence for a 公司图 node shown to Muse, or null: a drama by its script id and its title (a task's drama by its
+ * title alone), a knowledge page as knowledge.read holds it. Other nodes are not held.
+ * @param {object} ctx Console context with the call's Bot label.
+ * @returns {(node:{id:string,kind:string,label:string})=>string|null} Sentence by node.
+ */
+export function graphNodeHeldFor(ctx){
+ const pages=knowledgeHeldFor(ctx);let byName=null;
+ return node=>{
+  if(node.kind==='page'){const page=readKnowledge(ctx,node.id);return page?pages(page):null;}
+  if(node.kind!=='drama')return null;
+  byName??=pageHeldFor(ctx);
+  const script=/^drama:([1-9][0-9]{0,8})$/.exec(node.id)?.[1];
+  return byName({scripts:script?[script]:[],shells:[],title:node.label,summary:null,body:''});
  };
 }
 

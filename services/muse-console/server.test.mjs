@@ -2224,6 +2224,44 @@ test('markdown knowledge pages follow their privacy on the web and through Muse,
  }finally{await app.close();}
 });
 
+test('Muse reads 公司图 through knowledge.links: pages join the web by what they name, under the viewer\'s own rights and the exam list',async()=>{
+ const pages=(dir,path,text)=>{const file=join(dir,'kb',...path.split('/'));mkdirSync(join(file,'..'),{recursive:true});writeFileSync(file,text);};
+ const app=await serve({knowledgeSources:dir=>{
+  pages(dir,'company/剧/复盘.md','---\ntitle: 复盘\ndramas: [雨夜来信]\npeople:\n  - u3\nbots: [没有这个]\n---\n人物见[人物页](人物.md)。\n');
+  pages(dir,'company/剧/人物.md','---\ntitle: 人物\n---\n两个人。\n');
+  pages(dir,'company/剧/孤页.md','---\ntitle: 孤页\n---\n谁也不连。\n');
+  pages(dir,'company/管理/预算.md','---\ntitle: 预算\nprivacy: admins\ndramas: [雨夜来信]\n---\n钱。\n');
+  return [{id:'company',title:'公司',path:join(dir,'kb','company'),default:'company'}];
+ }});
+ // Asked as 组长 (u2): Muse allows 60 calls a minute per account across this whole file, and the tests next to this one use up 丙's.
+ const links=async(who,query,bot)=>{const response=await app.get(null,'/console/api/muse/abilities/knowledge.links?'+new URLSearchParams(query),{headers:{'x-muse-account-token':who,...bot?{'x-muse-bot-id':bot}:{}}});return response.status===200?(await response.json()).result:response.status;};
+ const review=docId('company','剧/复盘.md'),people=docId('company','剧/人物.md'),budget=docId('company','管理/预算.md');
+ try{
+  const script=handIn(app.state,{body:{title:'雨夜来信',kind:'transcribe',status:'final',episodes:[{order:1,content:'正文'}]},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:Date.now()});
+  const drama='drama:'+script.id;
+  const found=await links('lead',{q:'雨夜'});
+  assert.deepEqual(found.nodes.map(node=>[node.id,node.kind]),[[drama,'drama']]);assert.equal(found.nodes[0].exam,undefined);
+  assert.deepEqual((await links('lead',{kind:'page'})).nodes.map(node=>node.label).sort(),['人物','复盘'],'a page that names nothing and links nothing is not drawn; an admins page is not this lead\'s');
+  const around=await links('lead',{node:drama});
+  assert.deepEqual(around.neighbours.filter(item=>item.kind==='page').map(item=>[item.edge,item.direction,item.id]),[['讲到','in',review]]);
+  const page=await links('lead',{node:review});
+  assert.equal(page.node.page,review);assert.equal(around.node.page,'drama-'+script.id,'the id knowledge.read takes');
+  assert.deepEqual(page.neighbours.map(item=>[item.edge,item.direction,item.id]).sort(),[['讲到','out',drama],['讲到','out','person:u3'],['链到','out',people]].sort());
+  assert.deepEqual(page.unmatched,[{field:'bots',value:'没有这个'}]);
+  assert.equal(await links('lead',{node:budget}),404,'a page the viewer may not read is not a node');
+  assert.ok((await links('adm',{node:drama})).neighbours.some(item=>item.id===budget),'an administrator sees the admins page on the same drama');
+  assert.match(await (await app.get('lead','/console/graph')).text(),new RegExp(review),'the web graph draws the same page');
+  // The exam list marks the drama and the pages about it for Muse; a grading Bot is held nothing.
+  addExam({state:app.state,scope:{role:'owner'},me:{id:'u0'},now:Date.now()},{category:'exam',hide:'script',names:'雨夜来信'});
+  const note=examNote('exam','script'),held=await links('lead',{node:drama});
+  assert.equal(held.node.exam,note);assert.equal(held.neighbours.find(item=>item.id===review).exam,note,'a page held by its frontmatter dramas');
+  assert.equal((await links('lead',{node:people})).node.exam,undefined);
+  addGraderFor(app.state,'bot-grader');
+  assert.equal((await links('lead',{node:drama},'bot-grader')).node.exam,undefined);
+  assert.equal((await links('lead',{node:'drama:999999'})),404);
+ }finally{await app.close();}
+});
+
 test('knowledge revisions and pending Muse suggestions are separate, with current-version checks and human adoption',async()=>{
  const app=await serve();
  const path='/console/knowledge/rule-quality';

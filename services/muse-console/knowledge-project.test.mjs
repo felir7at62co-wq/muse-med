@@ -21,7 +21,7 @@ function library(){
  write(root,'raw/personal/原话.md','---\nprivacy: company\n---\n'+SECRET);
  write(root,'meta/x.md','---\nprivacy: company\n---\n'+SECRET);
  write(root,'企业/公司/回来的页.md','---\nprivacy: company\n---\n回来的');
- write(root,'wiki/topics/公开.md','---\ntitle: "剧本库与版本"\ntype: topic\nprivacy: company\nsources: ["S07"]\nevidence: "'+SECRET+'"\nupdated: "2026-12-03"\n---\n# 剧本库\n见[私人页](私人.md)和[组长页](组长.md#一节)，外链[说明](https://muse.test/a)。\n');
+ write(root,'wiki/topics/公开.md','---\ntitle: "剧本库与版本"\ntype: topic\nprivacy: company\nsources: ["S07"]\nevidence: "'+SECRET+'"\nupdated: "2026-12-03"\ndramas: [雨夜来信]\n---\n# 剧本库\n见[私人页](私人.md)和[组长页](组长.md#一节)，外链[说明](https://muse.test/a)。\n');
  write(root,'wiki/topics/组长.md','---\ntitle: 组长才看\nprivacy: leads\ndepartments: [一组]\n---\n组长的');
  write(root,'wiki/topics/私人.md','---\ntitle: 私人\nprivacy: private-local\n---\n'+SECRET);
  write(root,'wiki/topics/只给主人.md','---\ntitle: 只给主人\nprivacy: owner\n---\n'+SECRET);
@@ -40,7 +40,7 @@ test('only pages marked for people leave the library, with their frontmatter tri
   assert.deepEqual(withheld,{excluded:4,hidden:1,link:1,other:0,large:0,frontmatter:1,private:4,unknown:1,more:0},'an owner-only page stays on the Mac too');
   assert.deepEqual(problems.map(item=>item.path),['wiki/topics/乱标.md','wiki/topics/坏.md']);
   const open=pages[0].text;
-  assert.equal(open,'---\ntitle: "剧本库与版本"\ntype: "topic"\nupdated: "2026-12-03"\nprivacy: "company"\n---\n# 剧本库\n见私人页和[组长页](组长.md#一节)，外链[说明](https://muse.test/a)。\n');
+  assert.equal(open,'---\ntitle: "剧本库与版本"\ntype: "topic"\nupdated: "2026-12-03"\nprivacy: "company"\ndramas: ["雨夜来信"]\n---\n# 剧本库\n见私人页和[组长页](组长.md#一节)，外链[说明](https://muse.test/a)。\n');
   assert.match(pages[1].text,/departments: \["一组"\]/);
   for(const page of pages)assert.doesNotMatch(page.text,new RegExp(SECRET));
   assert.doesNotMatch(JSON.stringify(dryReport(decideLibrary(root))),new RegExp(SECRET+'|剧本库\\n'),'a dry run reports paths, never text');

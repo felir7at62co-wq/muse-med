@@ -27,7 +27,8 @@ import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
 import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
 import {candidateForStart,takeCandidate} from './candidates.mjs';
-import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion,knowledgeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
+import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion,knowledgeHeldFor,graphNodeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
+import {GRAPH_KINDS} from './graph.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS} from './script-origins.mjs';
 import {MUSE} from './who.mjs';
 
@@ -42,7 +43,7 @@ export const ROUTES={
  '/':{never:'只是个跳转：员工去我的用量，其余去用量。'},
  '/services':{never:'只是跳到服务器状态的老地址。'},
  '/spend':{never:'剧目消耗已经改成连接器，这一页不做了。'},
- '/graph':{never:'公司图是给人看的整张图；Muse 读图是第三步（知识库之后），到时候再接能力。'},
+ '/graph':{ability:'knowledge.links'},
  '/knowledge':{ability:'knowledge.list'},
  '/usage':{ability:'usage.overview'},
  '/usage/person':{ability:'usage.person'},
@@ -159,6 +160,9 @@ export const VIA_HEADER='x-muse-via';
 /** Every amount in an answer is in fen: 100 fen make ¥1. */
 export const MONEY_UNIT='fen';
 
+/** Points or neighbours knowledge.links answers by default, and at most. */
+const LINKS_PAGE=50,LINKS_MAX=200;
+
 /** Coded failure of one ability call. */
 const fail=code=>Object.assign(Error(code),{code,status:STATUS[code]??400});
 
@@ -217,6 +221,35 @@ export function abilitiesFor(reach){
    const from=Number.isSafeInteger(args.from)&&args.from>0?args.from:0,part=exam===null?body.slice(from,from+DOC_READ_MAX):null;
    return {...shown,source:doc.source,path:doc.path,updated:doc.updated,summary:doc.summary,sha256:doc.sha256,readOnly:true,body:part,
     more:part!==null&&from+DOC_READ_MAX<body.length?from+DOC_READ_MAX:null,...exam===null?{}:{exam}};
+  }});
+ add({name:'knowledge.links',kind:'read',title:'知识库：关系',
+  summary:'公司图里的点和连线：公司、部门、小组、人、Bot、剧、项目、角色、榜单作品、技能、知识页；连线有 属于、有、在做、用到、照、出自、'
+   +'讲到（知识页写到的记录）、链到（知识页链到的另一页）。不填 node 时按 q 和 kind 找点；填 node（找到的 `id`）时返回这个点和它的邻居，'
+   +'`direction` 是 out（这个点连向邻居）或 in；`page` 是这个点自己的知识页 ID，交给 knowledge.read 读。只给这个账号在公司图上能看到的，和网页上一样五分钟更新一次。'
+   +'剧或知识页碰到对照考试的剧时带 `exam`，读正文会被拦下，不要想办法绕过去。知识页里写了却对不上任何记录的名字在 `unmatched`，'
+   +'`missing` 是这次没读到的来源。',
+  args:{node:'点的 id，如 drama:12、person:账号、doc-…',q:'点的名字里的字',kind:'只要一种点：'+GRAPH_KINDS.map(([kind])=>kind).join('、'),limit:'最多返回几个，默认 50，最多 200'},
+  run:async(ctx,args)=>{
+   if(typeof ctx.graphFor!=='function')throw fail('unavailable');
+   const {graph,missing}=await ctx.graphFor(ctx);
+   const limit=Number.isSafeInteger(args.limit)&&args.limit>0?Math.min(args.limit,LINKS_MAX):LINKS_PAGE;
+   const kind=typeof args.kind==='string'?args.kind:null,held=graphNodeHeldFor(ctx);
+   const nodeOf=item=>{const exam=held(item);return {id:item.id,kind:item.kind,label:item.label,facts:item.facts,href:item.href,
+    ...item.knowledgeHref?{page:decodeURIComponent(item.knowledgeHref.slice(item.knowledgeHref.lastIndexOf('/')+1))}:{},...item.fen===undefined?{}:{fen:item.fen},...exam===null?{}:{exam}};};
+   if(typeof args.node!=='string'){
+    const want=typeof args.q==='string'?args.q.trim().toLowerCase().slice(0,100):'';
+    const found=graph.nodes.filter(item=>(kind===null||item.kind===kind)&&(!want||item.label.toLowerCase().includes(want)));
+    return {nodes:found.slice(0,limit).map(nodeOf),more:found.length>limit,missing};
+   }
+   const byId=new Map(graph.nodes.map(item=>[item.id,item])),item=byId.get(args.node);
+   if(!item)throw fail('not_found');
+   const near=[];
+   for(const link of graph.edges){
+    const other=link.source===item.id?{direction:'out',id:link.target}:link.target===item.id?{direction:'in',id:link.source}:null;
+    if(other&&(kind===null||byId.get(other.id).kind===kind))near.push({edge:link.label,direction:other.direction,node:byId.get(other.id)});
+   }
+   return {node:nodeOf(item),neighbours:near.slice(0,limit).map(({edge,direction,node})=>({edge,direction,...nodeOf(node)})),more:near.length>limit,
+    ...item.kind==='page'?{unmatched:graph.unmatched.filter(entry=>entry.page===item.id).map(({field,value})=>({field,value}))}:{},missing};
   }});
  add({name:'knowledge.suggest',kind:'change',title:'知识库：提建议',asker:'account',summary:'把建议正文交给管理员核对采用。采用后才生成正式版本。',
   args:{page:'知识页 ID',revision:'knowledge.read 返回的当前版本号',body:'建议的完整正文，最多 4000 字',references:'规矩页 ID 列表；省略则保留当前引用'},

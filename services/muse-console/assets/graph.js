@@ -14,7 +14,7 @@
   const [r,g,b,a]=color,mix=(top,bottom)=>Math.round(top*a+bottom*(1-a));return '#'+[mix(r,under[0]),mix(g,under[1]),mix(b,under[2])].map(v=>v.toString(16).padStart(2,'0')).join('');};
  // Colours per kind from the page's own palette, read again when the theme changes.
  const palette=()=>({company:css('--ink'),dept:css('--ink'),group:css('--ink2'),person:css('--ink2'),bot:css('--k-image'),drama:css('--accent'),
-  project:css('--link'),role:css('--k-language'),work:css('--amber'),skill:css('--green'),late:css('--danger'),dim:css('--line2'),label:css('--ink'),edge:css('--line2')});
+  project:css('--link'),role:css('--k-language'),work:css('--amber'),skill:css('--green'),page:css('--green'),late:css('--danger'),dim:css('--line2'),label:css('--ink'),edge:css('--line2')});
  let colors=palette();
  const graph=new kit.Graph({multi:true});
  for(const node of data.nodes)graph.addNode(node.id,{x:node.x,y:node.y,size:node.size,label:node.label,kind:node.kind,late:!!node.late,fen:node.fen,facts:node.facts,href:node.href,knowledgeHref:node.knowledgeHref,base:node.size});
