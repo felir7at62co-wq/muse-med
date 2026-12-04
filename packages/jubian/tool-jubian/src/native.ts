@@ -19,7 +19,7 @@
  * detection: a partial list would make "no task appeared" an unsafe conclusion,
  * and that conclusion is what authorizes a paid PUT.
  */
-import type { VideoPaymentTarget } from './video-intent.ts'
+import { sameVideoProjectDirectory, type VideoPaymentTarget } from './video-intent.ts'
 import type { AllowVoiceFallback, VoiceFallbackCandidate } from './video-voice-fallback.ts'
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
 import { hasPromptSpeech, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
@@ -161,10 +161,15 @@ export function namedVideoPack(name: unknown): Pick<VideoPaymentTarget, 'episode
 /** Read the addressed video job identity from a validated frozen preview.
  * @param path - Canonical preview path in the project.
  * @param preview - Validated preview.
+ * @param suppliedPath - Original locator when physically normalizing a fresh paid preview.
  * @returns Project, episode and available shot identifiers.
  */
-export function paymentTarget(path: string, preview: NativeVideoPreview): VideoPaymentTarget {
-  return { projectDir: projectRootOfPreview(path), scriptId: preview.scriptId, key: preview.idempotencyKey,
+export function paymentTarget(path: string, preview: NativeVideoPreview, suppliedPath = path): VideoPaymentTarget {
+  const projectDir = projectRootOfPreview(path)
+  if (path !== suppliedPath && !sameVideoProjectDirectory(projectDir, projectRootOfPreview(suppliedPath))) {
+    throw new JubianError('INVALID_ARGUMENT', '预览所在的实际项目与提交路径指向的项目不同。')
+  }
+  return { projectDir, scriptId: preview.scriptId, key: preview.idempotencyKey,
     storyboardId: preview.storyboardId, ...namedVideoPack(preview.payload.storyboardName) }
 }
 
@@ -1159,13 +1164,13 @@ allowVoiceFallback?: AllowVoiceFallback): Promise<Record<string, unknown>> {
   if (recorded !== undefined) return reconcileNativePreview(client, recorded, preview, previewPath, signal, warnings)
 
   if (reconcileOnly) throw new JubianError('CONTRACT_CHANGED', 'No recorded video submission for this key')
-  const target = assertIntent ? paymentTarget(previewPath, preview) : undefined
+  const canonicalPreview = await realpath(previewPath)
+  const target = assertIntent ? paymentTarget(canonicalPreview, preview, previewPath) : undefined
   if (target) await assertIntent?.(target)
   client.assertHistoryWritable()
   await assertNoEpisodePaidHold(previewPath, preview, warnings)
   const previewEntry = await lstat(previewPath)
   if (!previewEntry.isFile() || previewEntry.isSymbolicLink()) throw new JubianError('CONTRACT_CHANGED')
-  const canonicalPreview = await realpath(previewPath)
   const live = await livePreview(client, preview.storyboardId, preview.createdAt)
   await assertSelectionReady(ledger, live.scriptId, live.storyboardId, object(JSON.parse(String(live.payload.modelConfig))).prompt)
   if (live.idempotencyKey !== preview.idempotencyKey) throw new JubianError('CONTRACT_CHANGED')
@@ -1499,7 +1504,7 @@ export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,
   const fresh = await Promise.all(packs.map(async ({ previewPath, key }) => {
     if (await ledger.find(key) !== undefined) return
     const item = await batchPreview({ preview_path: previewPath, idempotency_key: key })
-    await assertIntent?.(paymentTarget(previewPath, item.preview))
+    await assertIntent?.(paymentTarget(item.preview_path, item.preview, previewPath))
     await assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)
     return item
   }))

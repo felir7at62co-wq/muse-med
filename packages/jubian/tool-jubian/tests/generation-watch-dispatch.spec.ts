@@ -1,5 +1,6 @@
 /** Ordinary Host routing preserves the original watch and never repeats an unknown paid submission. */
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -177,6 +178,49 @@ async function host(options: {
   return { ctx: current, root, requests, historicalTasks, agent, store, ledger, plan, invoke, workspace,
     directoryFiber, board, model, coordinator }
 }
+
+it.each(['submit_video', 'generate', 'submit_video_batch'])('allows the same project alias in %s but rejects a foreign preview directory or copy', async (method) => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第9集' })
+  const root = await mkdtemp(join(tmpdir(), 'muse-scope-alias-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const alias = join(root, 'workspace')
+  await symlink(f.root, alias, 'junction')
+  const invoke = (dir: string) => {
+    const item = { preview_path: join(dir, 'video_tasks', basename(f.plan.preview_path)), idempotency_key: f.plan.idempotencyKey }
+    return f.invoke(method === 'submit_video_batch' ? { method, video_previews: [item] } : { method, ...item })
+  }
+  for (const name of ['foreign-link', 'foreign-copy']) {
+    const foreign = join(root, name), tasks = join(foreign, 'video_tasks')
+    await mkdir(foreign)
+    await copyFile(join(f.root, 'project_config.json'), join(foreign, 'project_config.json'))
+    if (name === 'foreign-link') await symlink(join(f.root, 'video_tasks'), tasks, 'junction')
+    else {
+      await mkdir(tasks)
+      await copyFile(f.plan.preview_path, join(tasks, basename(f.plan.preview_path)))
+    }
+    expect((await invoke(foreign)).isError).toBe(true)
+  }
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(0)
+  expect(await f.ledger.records()).toHaveLength(0)
+  const sent = await invoke(alias)
+  expect(sent.isError, JSON.stringify(sent.content)).toBe(false)
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
+})
+
+it.runIf(process.platform === 'win32')('recognizes the same authorized batch preview through a Windows short project path', async (test) => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第9集' })
+  const short = execFileSync('cmd.exe', ['/d', '/c', 'for %I in (.) do @echo %~sI'], {
+    cwd: f.root, encoding: 'utf8',
+  }).trim()
+  test.skip(short.toLowerCase() === (await realpath(f.root)).toLowerCase(), 'This volume has no distinct 8.3 name')
+  const path = join(short, 'video_tasks', basename(f.plan.preview_path))
+  expect(await realpath(path)).toBe(await realpath(f.plan.preview_path))
+  const args = { method: 'submit_video_batch', video_previews: [{ preview_path: path, idempotency_key: f.plan.idempotencyKey }] }
+  const result = await f.invoke(args)
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect((await f.ledger.find(f.plan.idempotencyKey))?.outcome).toBe('accepted')
+  expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
+})
 
 it.each(['submit_video', 'submit_video_batch', 'generate'])('keeps real manual binding instructions out of paid %s dispatch', async (method) => {
   const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '这次只绑定素材，不提交视频' })
