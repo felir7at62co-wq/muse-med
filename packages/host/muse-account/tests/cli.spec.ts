@@ -212,6 +212,18 @@ it('never reads the saved sign-in inside a Harness shell, with or without a comp
   expect(seen).toEqual([])
 })
 
+it('never reads a sign-in file in a copy that answers only inside a Muse turn, and rejects any other switch value', async () => {
+  const { fetcher, seen } = consoleOf()
+  const named = await muse(['usage', '--session', sessionFile], { env: { MUSE_CLI_TURN_ONLY: '1' }, fetcher })
+  expect(named.code).toBe(4)
+  expect(String(named.json?.guidance)).toContain('只在 Muse 的一轮里用')
+  const wrong = await muse(['usage'], { env: { MUSE_CLI_TURN_ONLY: 'yes' }, fetcher })
+  expect(wrong.code).toBe(2)
+  expect(String(wrong.json?.guidance)).toContain('MUSE_CLI_TURN_ONLY')
+  expect((await muse(['--version'], { env: { MUSE_CLI_TURN_ONLY: '1', MUSE_VERSION: 'cloud 0123456789' }, tty: true })).out).toBe('muse cloud 0123456789\n')
+  expect(seen).toEqual([])
+})
+
 it('names the two lists the data station knows by id and passes any other board name as written', async () => {
   const { fetcher, seen } = consoleOf()
   await muse(['rank', '--list', '全部收录'], { fetcher })

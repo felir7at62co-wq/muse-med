@@ -112,7 +112,8 @@ it.each(['owner', 'chat'] as const)('reads with the account\'s rights in a %s tu
   const { call, client } = await setup(who)
   let env: Record<string, string> = {}
   let during: Awaited<ReturnType<typeof muse>> | undefined
-  await call(async (collected) => { env = collected; during = await muse(['usage', '张三'], collected); return '' })
+  // The cloud Bots' copy sets MUSE_CLI_TURN_ONLY; with the credential it reads the same way.
+  await call(async (collected) => { env = collected; during = await muse(['usage', '张三'], { ...collected, MUSE_CLI_TURN_ONLY: '1' }); return '' })
   expect(during?.code).toBe(0)
   expect(during?.json).toMatchObject({ ok: true, do: 'usage.person', args: { person: '张三' }, result: { name: 'usage.person' } })
   expect(client.ability).toHaveBeenCalledWith('usage.person', { person: '张三' }, { bot: undefined })

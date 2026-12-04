@@ -57,6 +57,12 @@
 | `video-slots.conf` | `Environment=MUSE_VIDEO_SLOTS=8` | 转写 Bot 可以同时检查 8 个视频；不设时按主机的 CPU 线程数算。 |
 | `video-prep.conf` | `Environment=MUSE_VIDEO_PREP_DIR=/opt/muse/cloud/state/video-prep` 和 `ReadWritePaths=/opt/muse/cloud/state/video-prep` | 短剧预设存放视频预处理的地方：在转写 Bot 看到之前提前识别后面几集的字幕，最多 8 GiB（`prepMaxBytes`），剩余空间不到 10 GiB 时暂停（`prepMinFreeBytes`）（主人定的）。装这个 drop-in 的那次发布之前，先为 `muse-cloud` 建好这个目录。不设时预设把它放在产品主目录下；设成空值就关掉预处理。演练改用一次性的目录。 服务单元带 `ProtectSystem=strict`，所以这个 drop-in 还要在 `ReadWritePaths` 里写上这个目录：少了它，视频审看插件写不进去、拒绝启动，所有 Bot 的会话都续不上。prepare 和 check 发现服务写不了这个目录时会停下。 |
 
+## Bot 用的 `muse` 命令
+
+云上 Bot 经 `/usr/local/bin/muse` 用 [`muse` 命令](../../packages/host/muse-account/README.zh.md)读管理台。[cli/install.sh](cli/install.sh) 把启动脚本 [cli/muse](cli/muse) 装到那里，并填上 [server/env.sh](server/env.sh) 里的发布用 Node；那个 Node 换了要再跑一次，`cli/install.sh --remove` 把命令去掉。发布不装也不更新它：启动脚本跑的是线上版本里的命令，版本从发布 drop-in 给的 `MUSE_CLOUD_RELEASE` 找，shell 里没有这个变量时问 systemd。`muse --version` 输出 `cloud` 加 `SOURCE_COMMIT` 的前 10 个字符。
+
+启动脚本设了 `MUSE_CLI_TURN_ONLY=1`，所以命令只在 Muse 的一轮里回答：用 Host 给每次 Bot shell 调用的凭证，照 `muse_console_read` 同一条规则判。它从不读 `/var/lib/muse-cloud/home/muse-account/session.json` 里共用的登录，所以别人在聊天软件里发起的一轮不能借它读账号的用量。经 SSH 登上去手敲 `muse` 会被拒绝，要查东西用桌面那份。只有线上配置的 `muse-account` 那一行打开了 `consoleTools`，才有这个凭证；没开时每次调用都会被拒绝。[tests/muse-cli.test.sh](tests/muse-cli.test.sh) 用本仓库的构建检查启动脚本。
+
 ## 发布之间保持服务在线
 
 以 root 运行一次 [`health/install.sh`](health/install.sh)，`muse-cloud.service` 就会开机自启，并装上一个每分钟一次的定时器去跑 [`health/health.py`](health/health.py)。检查探测 tailnet 地址上的网页入口：任何 HTTP 状态都算有应答，重定向不会被跟随，Muse 忙着做 Bot 的事不算卡死。卡死指单元是 `active` 却连续五次没有应答，或单元是 `failed`。单元是 `inactive` 时不动它，因为有人停了它（发布在停与启之间，或运维手动停），正在启动或停止的单元则等待。这台机器没有探测地址时（例如 tailnet 断了）什么都不计数。单元卡死时，检查不等待地取部署锁，所以不会抢在发布前面，并且每小时最多重启一次；连续两次重启都没用之后只记录。重启先写进状态再执行，所以卡住的重启不会下一分钟重复。重启前，以 Muse 用户身份读到的在途会话编号进入记录。检查不读任何密钥，也不对外发送：`/var/log/muse-cloud-health/` 里的 `alerts.jsonl` 每行一个 JSON，事件有 `probe-failing`、`stuck`、`restarted`、`restart-failed`、`restart-skipped`、`recovered`、`gave-up`、`deploy-running`、`unit-inactive`、`address-missing` 和 `diagnostic-report`，由巡查读取并上报。`install.sh --remove` 移除定时器。

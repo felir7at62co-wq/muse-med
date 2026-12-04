@@ -11,7 +11,8 @@
  * it, which only the Host can judge. With `DSH_MUSE_TURN` set it asks the Host's local socket (`DSH_MUSE_SOCKET`) instead,
  * and the Host reads under the same rule as `muse_console_read`. A Harness shell without that credential
  * (`DSH_SESSION_ID` set alone: a background job after its call ended, a persistent terminal, a profile without the
- * console tools) is refused.
+ * console tools) is refused. A copy whose launch script sets `MUSE_CLI_TURN_ONLY=1`, such as the one for the cloud Bots,
+ * answers only with that credential and refuses every other run without reading a sign-in file.
  *
  * The sign-in token never reaches output, JSON, or an error: the console client refuses an answer that contains it, and
  * every failure here is a fixed sentence.
@@ -295,9 +296,13 @@ async function perform(request: Exclude<MuseCliRequest, { kind: 'help' | 'versio
 /** Whether an environment entry holds a value. */
 const present = (value: string | undefined): value is string => value !== undefined && value !== ''
 
+/** Set to `1` by a launch script whose copy answers only inside a Muse turn, such as the cloud Bots' `muse`. */
+const MUSE_TURN_ONLY_ENV = 'MUSE_CLI_TURN_ONLY'
+
 /**
  * Where this run's reads go. Inside a Harness shell the saved sign-in is never read: the Host's credential decides, and
- * without one nothing is read.
+ * without one nothing is read. With {@link MUSE_TURN_ONLY_ENV} the saved sign-in is never read at all, not even through
+ * `--session` or `MUSE_SESSION_FILE`.
  * @param io - The process.
  * @param session - `--session`, when given.
  * @returns The source.
@@ -308,6 +313,14 @@ async function sourceOf(io: MuseCliIo, session: string | undefined): Promise<Sou
     const socket = io.env[MUSE_SOCKET_ENV]
     if (!present(socket)) throw signInStop(`有 ${MUSE_TURN_ENV} 却没有 ${MUSE_SOCKET_ENV}：这次调用的 Muse 凭证不完整。什么都没读。`)
     return turnSource(new MuseTurnClient(socket, turn, TURN_TIMEOUT_MS))
+  }
+  const turnOnly = io.env[MUSE_TURN_ONLY_ENV]
+  if (turnOnly !== undefined && turnOnly !== '' && turnOnly !== '1') {
+    throw new MuseCliUsageError(`${MUSE_TURN_ONLY_ENV} 只能是 1 或者不设，现在的值不认。什么都没读。`)
+  }
+  if (turnOnly === '1') {
+    throw signInStop('这份 muse 只在 Muse 的一轮里用，不读任何登录文件，这次调用没有 Muse 给命令行的凭证。'
+      + '在服务器上手敲查不到东西：用自己电脑上的 Muse 或者那里的 muse。什么都没读。')
   }
   if (present(io.env.DSH_SESSION_ID)) {
     throw signInStop('这是 Muse 对话里的 shell，可这次调用没有 Muse 给命令行的凭证（后台任务在那次调用结束以后、常开的终端、没开管理台工具的 Muse 都这样）。'
