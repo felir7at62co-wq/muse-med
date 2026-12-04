@@ -14,8 +14,13 @@ const preparedSchema = z.object({ version: z.literal(1), operation: z.literal('p
 const waitSchema = z.object({ kind: z.literal('goal/wait'), version: z.literal(1),
   wait: z.object({ reason: z.literal('input'), sequence: z.number(), message: z.string().min(1) }).strict() })
 
-function json(text: string) {
-  try { return JSON.parse(text) as unknown } catch { return undefined }
+function json(text: string): unknown {
+  try {
+    const value: unknown = JSON.parse(text)
+    return value
+  } catch {
+    return undefined
+  }
 }
 
 /** Find a current human-input wait backed by the latest actual video-spend refusal, not a worker's prose.
