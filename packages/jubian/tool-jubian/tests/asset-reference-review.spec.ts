@@ -161,7 +161,7 @@ describe('assertAssetReferencesSettled', () => {
     const current = await readFile(file, 'utf8')
     expect(JSON.parse(current)).toEqual({ ...legacy,
       3083690: { [character]: reason1 }, 3202114: { [character]: reason6, 合同附件: propReason } })
-    await expect(recordAssetReferenceNote(root, 3202114, character, reason6, review6)).resolves.toBe(false)
+    await expect(recordAssetReferenceNote(root, 3202114, character, reason6, review6, new AbortController().signal)).resolves.toBe(false)
     await expect(readFile(file, 'utf8')).resolves.toBe(current)
     await expect(assertAssetReferencesSettled(root, 3083690, p1, () => 10)).resolves.toBeUndefined()
     await expect(assertAssetReferencesSettled(root, 3202114, p6, () => 10)).resolves.toBeUndefined()
@@ -172,10 +172,24 @@ describe('assertAssetReferencesSettled', () => {
       { type: 'prop', name: '玉佩' }] })
     const review = await reviewAssetReferences(root, `${mention} 玉佩。`, () => 4, selected(11))
     const reason = '剧本并未要求该场景使用参考图'
+    await expect(recordAssetReferenceNote(root, 7, '玉佩', '好', review)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
     await expect(recordAssetReferenceNote(root, 7, '门厅', reason, review)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
     await expect(readFile(join(root, ASSET_REFERENCE_NOTES), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
     await notes(root, undefined, '{\u0000')
     await expect(recordAssetReferenceNote(root, 7, '玉佩', reason, review)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
     await expect(readFile(join(root, ASSET_REFERENCE_NOTES), 'utf8')).resolves.toBe('{\u0000')
+  })
+
+  it('records a legacy off-episode reminder without treating a clear or hard-conflict review as evidence', async () => {
+    const root = await project(manifest)
+    await mkdir(join(root, 'video_tasks'))
+    const clear = await reviewAssetReferences(root, '空镜。', () => 2)
+    const reason = '本镜剧本明确回到天台，沿用已核对构图'
+    await expect(recordAssetReferenceNote(root, 7, '天台', reason, clear)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    const legacy = await reviewAssetReferences(root, '@[天台](roof)', () => 2)
+    const duplicate = { ...legacy, off_episode: [...legacy.off_episode,
+      { name: '天台', type: 'scene', episodes: [5], bound_asset_id: 12 }] }
+    await expect(recordAssetReferenceNote(root, 7, '天台', reason, duplicate)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    await expect(recordAssetReferenceNote(root, 7, '天台', reason, legacy)).resolves.toBe(true)
   })
 })

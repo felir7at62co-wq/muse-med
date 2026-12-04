@@ -897,6 +897,9 @@ describe('prepare_video', () => {
     await expect(recordVideoAssetNote(item, directory, '玉佩', reason)).resolves.toMatchObject({
       status: 'recorded', script_id: 2708, storyboard_id: 916953, put_sent: false,
     })
+    await expect(recordVideoAssetNote(item, directory, '玉佩', reason)).resolves.toMatchObject({
+      status: 'already_recorded', put_sent: false,
+    })
     expect(provider.calls).toHaveLength(callCount)
     expect(await ledger.records()).toEqual([])
   })
