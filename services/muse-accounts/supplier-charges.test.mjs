@@ -17,6 +17,7 @@ test('the call log is off unless MUSE_CREDIT_SUPPLIER_LOG names a route and mode
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_LOG_MS:'1000'}),/MUSE_CREDIT_SUPPLIER_LOG_MS must be a whole number from 5000 to 600000/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_LOG_READS:'0'}),/MUSE_CREDIT_SUPPLIER_LOG_READS must be a whole number from 1 to 1000/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS:'20 min'}),/MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS/);
+ assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_LOG_READS:'10'}),/MUSE_CREDIT_SUPPLIER_LOG_READS \(10\) is too few to read every MUSE_CREDIT_SUPPLIER_LOG_MS \(90000\)/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_UNMATCHED_MS:'ten'}),/MUSE_CREDIT_SUPPLIER_UNMATCHED_MS/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_FALLBACK_MS:'600000'}),/MUSE_CREDIT_SUPPLIER_FALLBACK_MS is retired/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN:'0'}),/MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN/);
@@ -103,23 +104,40 @@ test('reads that share no request id are reported as missed entries once per str
  assert.deepEqual(logs.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log reads overlap again after 2 gap(s)']);
 });
 
-test('the schedule reads at start, then after 60% of the time the last read covered, within the longest wait, the read budget and Retry-After',async t=>{
+const covering=seconds=>({ok:true,status:200,text:async()=>JSON.stringify(answer([row('abcdefgh01',1,{created_at:5000}),row('abcdefgh02',1,{created_at:5000-seconds})]))});
+/** A reader on a fake clock: `fire()` runs the newest timer at its due time and resolves to the delay it scheduled next. */
+function scheduled(options){
+ const state={clock:0,timers:[],ticks:[],replies:[]};
+ state.reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k',maxIntervalMs:90000,quotaPerYuan:500000,onEntries:()=>{},onTick:()=>state.ticks.push(state.clock),
+  fetch:async()=>state.replies.shift(),now:()=>state.clock,clearTimeout:timer=>{timer.cleared=true;},
+  setTimeout:(fn,ms)=>{const timer={fn,ms,due:state.clock+ms,unref(){this.unrefed=true;}};state.timers.push(timer);return timer;},...options});
+ state.fire=async()=>{const timer=state.timers.at(-1);state.clock=timer.due;timer.fn();await new Promise(resolve=>setImmediate(resolve));return state.timers.at(-1).ms;};
+ return state;
+}
+
+test('the schedule reads at start, then after 60% of the time the last read covered, never sooner than an even share of the read window, within the longest wait and Retry-After',async t=>{
  t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
- let clock=0;const timers=[],ticks=[],replies=[];
- const covering=seconds=>({ok:true,status:200,text:async()=>JSON.stringify(answer([row('abcdefgh01',1,{created_at:5000}),row('abcdefgh02',1,{created_at:5000-seconds})]))});
- const reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k',maxIntervalMs:90000,reads:3,windowMs:300000,quotaPerYuan:500000,onEntries:()=>{},onTick:()=>ticks.push(clock),
-  fetch:async()=>replies.shift(),now:()=>clock,setTimeout:(fn,ms)=>{const timer={fn,ms,unref(){this.unrefed=true;}};timers.push(timer);return timer;},clearTimeout:timer=>{timer.cleared=true;}});
- const fire=async()=>{const timer=timers.at(-1);clock+=timer.ms;timer.fn();await new Promise(resolve=>setImmediate(resolve));return timers.at(-1).ms;};
+ const s=scheduled({reads:3,windowMs:240000}),{reader,timers,replies}=s;
  reader.start();reader.start();
  assert.equal(timers.length,1);assert.equal(timers[0].ms,0);assert.equal(timers[0].unrefed,true);
- replies.push(covering(100),covering(300),covering(10),{ok:false,status:429,headers:new Headers({'retry-after':'400'}),text:async()=>''});
- assert.equal(await fire(),60000);
- assert.equal(await fire(),90000);
- assert.equal(await fire(),150000);
- assert.equal(await fire(),400000);
- assert.deepEqual(ticks,[0,60000,150000,300000]);
+ replies.push(covering(140),covering(300),covering(10),{ok:false,status:429,headers:new Headers({'retry-after':'400'}),text:async()=>''});
+ assert.equal(await s.fire(),84000);
+ assert.equal(await s.fire(),90000);
+ assert.equal(await s.fire(),80000);
+ assert.equal(await s.fire(),400000);
+ assert.deepEqual(s.ticks,[0,84000,174000,254000]);
  const pending=timers.at(-1);reader.stop();assert.equal(pending.cleared,true);
  replies.push(covering(100));pending.fn();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(timers.length,5);
  assert.throws(()=>createSupplierCharges({origin:'http://gw.example',apiKey:'k',maxIntervalMs:90000,reads:16,windowMs:1200000,quotaPerYuan:500000,onEntries:()=>{}}),/over https/);
+});
+
+test('a read made outside the schedule counts against the read budget',async t=>{
+ t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
+ const s=scheduled({reads:2,windowMs:180000});
+ s.replies.push(covering(10),covering(10),covering(10));
+ s.reader.start();
+ assert.equal(await s.fire(),90000);
+ s.clock=10000;await s.reader.poll();
+ assert.equal(await s.fire(),100000);
 });

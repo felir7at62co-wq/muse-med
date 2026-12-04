@@ -7,10 +7,12 @@
  * (剧变 reconciling a call with its own supplier) is handed over again. The log has no paging or time filter (it ignores every
  * query parameter), so an entry that falls out of the newest 1000 before the next read is never seen and the caller keeps its list
  * price for it. 剧变 limits these reads per address (about 20 in 20 minutes on 12-04) and answers 429 with `Retry-After` beyond
- * that. The reader therefore makes at most `reads` reads in any `windowMs`, at least `windowMs / reads / 2` apart, and otherwise
- * reads again when 60% of the time the last read covered (its newest entry's time minus its oldest's) has passed, but never
- * later than `maxIntervalMs`; after a 429 it makes no read until `Retry-After` has passed (at most an hour). Two reads that share
- * no request id mean entries were missed between them; that is reported once per streak, and again when reads overlap.
+ * that. The reader therefore makes at most `reads` reads in any `windowMs`, at least `windowMs / reads` apart, so the budget
+ * lasts the whole window and never forces a pause longer than the log covers; otherwise it reads again when 60% of the time the
+ * last read covered (its newest entry's time minus its oldest's) has passed, but never later than `maxIntervalMs`; after a 429 it
+ * makes no read until `Retry-After` has passed (at most an hour). When the newest 1000 entries cover less than
+ * `windowMs / reads`, reads miss entries however they are spaced. Two reads that share no request id mean entries were missed
+ * between them; that is reported once per streak, and again when reads overlap.
  */
 import {UPSTREAM_REQUEST_ID} from './model-request-metadata.mjs';
 import {MICROS_PER_YUAN} from './credit-store.mjs';
@@ -24,7 +26,8 @@ const CONSUME=2,MAX_BYTES=16*1024*1024,MAX_SEEN=20000,MAX_QUIET_MS=3600000,COVER
  *   Settings: the `route/model` (the route ends at the first `/`) whose 剧变 address and key read the log, the longest wait
  *   between reads, how many reads any window of `windowMs` may hold, how long a charge waits for its entry before it is
  *   reported as unmatched (it stays `estimated`), and 剧变's quota per 元.
- * @throws {Error} A malformed value, or the retired `MUSE_CREDIT_SUPPLIER_FALLBACK_MS`.
+ * @throws {Error} A malformed value, too few reads per window to read every `maxIntervalMs`, or the retired
+ *   `MUSE_CREDIT_SUPPLIER_FALLBACK_MS`.
  */
 export function resolveSupplierChargeOptions(env){
  const value=env.MUSE_CREDIT_SUPPLIER_LOG;
@@ -37,9 +40,11 @@ export function resolveSupplierChargeOptions(env){
   if(!Number.isSafeInteger(parsed)||parsed<min||parsed>max)throw Error(`${name} must be a whole number from ${min} to ${max}`);
   return parsed;
  };
- return {route:match[1],model:match[2],maxIntervalMs:number('MUSE_CREDIT_SUPPLIER_LOG_MS',90000,5000,600000),
+ const options={route:match[1],model:match[2],maxIntervalMs:number('MUSE_CREDIT_SUPPLIER_LOG_MS',90000,5000,600000),
   reads:number('MUSE_CREDIT_SUPPLIER_LOG_READS',16,1,1000),windowMs:number('MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS',1200000,60000,86400000),
   unmatchedMs:number('MUSE_CREDIT_SUPPLIER_UNMATCHED_MS',600000,60000,86400000),quotaPerYuan:number('MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN',500000,1,1e12)};
+ if(Math.ceil(options.windowMs/options.reads)>options.maxIntervalMs)throw Error(`MUSE_CREDIT_SUPPLIER_LOG_READS (${options.reads}) is too few to read every MUSE_CREDIT_SUPPLIER_LOG_MS (${options.maxIntervalMs}) within MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS (${options.windowMs})`);
+ return options;
 }
 
 /**
@@ -102,7 +107,7 @@ function retryAfterMs(value,at){
 export function createSupplierCharges({origin,apiKey,maxIntervalMs,reads,windowMs,quotaPerYuan,onEntries,onTick=()=>{},fetch:request=globalThis.fetch,timeoutMs=15000,now=Date.now,setTimeout:later=setTimeout,clearTimeout:cancel=clearTimeout}){
  const url=new URL('/api/log/token',origin);
  if(url.protocol!=='https:')throw Error('the 剧变 call log must be read over https');
- const gapMs=Math.floor(windowMs/reads/2),sent=[],seen=new Map();
+ const paceMs=Math.ceil(windowMs/reads),sent=[],seen=new Map();
  let failing=false,quietUntil=0,coveredMs=null,previousIds=null,gaps=0,timer,run=0;
  async function poll(){
   if(now()<quietUntil)return 0;
@@ -135,8 +140,8 @@ export function createSupplierCharges({origin,apiKey,maxIntervalMs,reads,windowM
   return fresh.length;
  }
  function nextDelay(at){
-  const wanted=coveredMs===null?maxIntervalMs:Math.min(maxIntervalMs,Math.max(gapMs,Math.floor(coveredMs*COVER_SHARE)));
-  let next=Math.max(at+wanted,quietUntil,(sent.at(-1)??-Infinity)+gapMs);
+  const wanted=coveredMs===null?maxIntervalMs:Math.min(maxIntervalMs,Math.max(paceMs,Math.floor(coveredMs*COVER_SHARE)));
+  let next=Math.max(at+wanted,quietUntil,(sent.at(-1)??-Infinity)+paceMs);
   if(sent.length>=reads)next=Math.max(next,sent[sent.length-reads]+windowMs);
   return next-at;
  }
