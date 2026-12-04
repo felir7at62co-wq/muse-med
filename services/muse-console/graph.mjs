@@ -36,7 +36,8 @@ const keyOf=title=>String(title??'').replace(/[《》<>\s·・:：,，。!！?�
  *   `tasks` [{id,title,script,editor,group,due,delivered}] (`group` is the lead's account), `today` (Beijing YYYY-MM-DD),
  *   `projects` [{name,members:string[],script:{id}|null}], `roles` [{project,name}], `works` [{platform,board,position,id,title,script:{id}|null}],
  *   `skills` [{id,name,category}], `bots` [{account,name,projects:string[]}], `fen` Map(account → fen) of what the viewer may see,
- *   `pages` [{id,title,href,source,updated,refs:{scripts,dramas,works,tasks,people,groups,bots},links:string[]}] (pages the viewer may read).
+ *   `pages` [{id,title,href,source,sourceTitle,updated,readers,refs:{scripts,dramas,works,tasks,people,groups,bots},links:string[]}] (pages the viewer
+ *   may read; `readers` names who may read a page narrower than everyone).
  * @returns {{nodes:object[],edges:object[],counts:Record<string,number>,unmatched:Array<{page:string,field:string,value:string}>}} Nodes
  *  `{id,kind,label,x,y,size,late?,fen?,facts,href}`, edges `{source,target,label}`, and page references that matched no node.
  */
@@ -152,7 +153,7 @@ export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=
   groups:value=>nodes.has('group:'+value)?'group:'+value:groupByName.get(keyOf(value))??undefined,
   bots:value=>botByName.get(keyOf(value))??undefined,
  };
- for(const page of pages)node(page.id,'page',page.title,{knowledgeHref:page.href,facts:[['来源',cut(page.sourceTitle??page.source,20)],...page.updated?[['更新',cut(page.updated,20)]]:[]]});
+ for(const page of pages)node(page.id,'page',page.title,{knowledgeHref:page.href,facts:[['来源',cut(page.sourceTitle??page.source,20)],...page.updated?[['更新',cut(page.updated,20)]]:[],...page.readers?[['谁能看',cut(page.readers,30)]]:[]]});
  for(const page of pages){
   for(const [field,find] of Object.entries(finders))for(const value of page.refs?.[field]??[]){
    const target=find(value);

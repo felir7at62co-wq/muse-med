@@ -7,7 +7,7 @@
  * readers on the page itself.
  */
 import {transaction} from './state.mjs';
-import {docTarget,linkedPath,DOCS_PAGE,REF_FIELDS} from './knowledge-pages.mjs';
+import {docTarget,linkedPath,readersOf,DOCS_PAGE,REF_FIELDS} from './knowledge-pages.mjs';
 import {heldFor,pageHeldFor} from './exams.mjs';
 import {getScript,listScripts} from './scripts.mjs';
 import {allTasks} from './tasks.mjs';
@@ -104,7 +104,8 @@ function docSource(ctx,key){
  const source=docs.sources().find(item=>item.id===page.source);
  return {kind:'doc',title:page.title,body:page.body,links:[...docLinks(ctx,page).values()].map(({title,href})=>({title,href})),related:[],rules:[],
   doc:{source:page.source,sourceTitle:source.title,path:page.path,summary:page.summary,updated:page.updated,privacy:page.privacy,departments:page.departments,
-   sha256:page.sha256,scripts:page.scripts,shells:page.shells,dramas:page.dramas}};
+   readers:readersOf(page),narrow:page.privacy!=='company'||page.departments.length>0||page.peopleDefault,copies:page.copies.map(id=>docTarget(id)).map(at=>at&&docs.page(viewerOf(ctx),at.source,at.path)).filter(Boolean)
+    .map(found=>({title:found.title,href:byKey(ctx.config.basePath,found.id)})),sha256:page.sha256,scripts:page.scripts,shells:page.shells,dramas:page.dramas}};
 }
 
 /**
@@ -112,7 +113,7 @@ function docSource(ctx,key){
  * readable page, and the pages it links to; the most recently updated first.
  * @param {object} ctx Console context.
  * @param {number} [limit] Most pages.
- * @returns {Array<{id:string,title:string,href:string,source:string,sourceTitle:string,updated:string|null,refs:Record<string,string[]>,links:string[]}>}
+ * @returns {Array<{id:string,title:string,href:string,source:string,sourceTitle:string,updated:string|null,readers:string|null,refs:Record<string,string[]>,links:string[]}>}
  *  Pages, each with the ids of the readable pages it links to.
  */
 export function graphPages(ctx,limit=GRAPH_PAGES){
@@ -127,7 +128,7 @@ export function graphPages(ctx,limit=GRAPH_PAGES){
  }
  return [...drawn].map(id=>byId.get(id)).sort((a,b)=>String(b.updated??'').localeCompare(String(a.updated??''))).slice(0,limit)
   .map(page=>({id:page.id,title:page.title,href:byKey(ctx.config.basePath,page.id),source:page.source,sourceTitle:titles.get(page.source)??page.source,
-   updated:page.updated,refs:Object.fromEntries(REF_FIELDS.map(key=>[key,page[key]])),links:linksOf.get(page.id)}));
+   updated:page.updated,readers:page.privacy==='company'&&!page.departments.length?null:readersOf(page),refs:Object.fromEntries(REF_FIELDS.map(key=>[key,page[key]])),links:linksOf.get(page.id)}));
 }
 
 /** Address one asset-card character within its project. @param {string} project Project name. @param {string} id Asset id. @returns {string} Knowledge page id. */
@@ -226,8 +227,9 @@ export function listDocs(ctx,{q='',source,from=0}={}){
   else if(foldedText(page.body).includes(want))rest.push(page);
  }
  const matched=[...head,...rest],start=Number.isSafeInteger(from)&&from>0?from:0;
- return {docs:matched.slice(start,start+DOCS_PAGE).map(page=>({id:page.id,title:page.title,href:byKey(base,page.id),source:page.source,path:page.path,summary:page.summary,updated:page.updated})),
-  next:start+DOCS_PAGE<matched.length?start+DOCS_PAGE:null,sources:docs.status().map(({id,title,error})=>({id,title,unavailable:error!==null}))};
+ return {docs:matched.slice(start,start+DOCS_PAGE).map(page=>({id:page.id,title:page.title,href:byKey(base,page.id),source:page.source,path:page.path,summary:page.summary,updated:page.updated,
+   readers:readersOf(page)})),
+  next:start+DOCS_PAGE<matched.length?start+DOCS_PAGE:null,sources:docs.status().map(({id,title,error,copied})=>({id,title,unavailable:error!==null,copied}))};
 }
 
 /** List rules, source-backed dramas and markdown pages. @param {object} ctx Console context. @param {object} [filter] Search, script library cursor, markdown source and offset. @returns {object} Current page of results. */

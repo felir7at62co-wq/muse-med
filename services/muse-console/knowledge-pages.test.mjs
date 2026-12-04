@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,symlinkSync,rmSync,chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {parseFrontmatter,parseKnowledgeSources,loadKnowledgeSources,createKnowledgePages,mayRead,docId,docTarget,linkedPath} from './knowledge-pages.mjs';
+import {parseFrontmatter,parseKnowledgeSources,loadKnowledgeSources,createKnowledgePages,mayRead,docId,docTarget,linkedPath,ownerCopies,COPY_CHARS,readersOf} from './knowledge-pages.mjs';
 import {loadConfig} from './config.mjs';
 
 const owner={role:'owner',id:'u0'},admin={role:'admin',id:'u1'},lead={role:'lead',id:'u2'},member={role:'member',id:'u3'},other={role:'member',id:'u4'};
@@ -113,9 +113,9 @@ test('a source shows only readable, marked pages to the viewers they name, and r
   assert.equal(store.page({scope:owner,org},'owner','没标.md'),null,'the owner source needs each page to say its privacy');
   assert.equal(store.page({scope:owner,org},'nope','x.md'),null);
   assert.deepEqual(store.status(),[
-   {id:'company',title:'公司',error:null,pages:3,refused:3,manifest:null},
-   {id:'owner',title:'主人',error:null,pages:1,refused:1,manifest:{generatedAt:5,fromCommit:'abc1234',pages:1}},
-   {id:'cloud',title:'云上笔记',error:'ENOENT',pages:0,refused:0,manifest:null}]);
+   {id:'company',title:'公司',error:null,pages:3,refused:3,copied:0,manifest:null},
+   {id:'owner',title:'主人',error:null,pages:1,refused:1,copied:0,manifest:{generatedAt:5,fromCommit:'abc1234',pages:1}},
+   {id:'cloud',title:'云上笔记',error:'ENOENT',pages:0,refused:0,copied:0,manifest:null}]);
   write(company,'新页.md','新');
   assert.equal(store.page({scope:member,org},'company','新页.md'),null,'read again only after the time to live');
   clock=1000;
@@ -126,4 +126,51 @@ test('a source shows only readable, marked pages to the viewers they name, and r
    assert.equal(store.page({scope:member,org},'company','规矩/平台.md').title,'平台规则','and the rest of the source still reads');
   }
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a page that repeats an owner page for 80 characters in a row is read only by those who may read that owner page',()=>{
+ const root=mkdtempSync(join(tmpdir(),'knowledge-copies-'));
+ // 90 characters the owner wrote; a note copies 85 of them with its own spaces and punctuation, another only 40.
+ const secret=Array.from({length:90},(_,at)=>String.fromCodePoint(0x4e00+at*7)).join('');
+ const spaced=text=>[...text].map((char,at)=>at%10===9?char+'，':char).join(' ');
+ try{
+  write(root,'owner/想法.md','---\ntitle: 想法\nprivacy: owner\n---\n'+secret);
+  write(root,'cloud/抄了.md','---\ntitle: 抄了\n---\n开头'+spaced(secret.slice(3,88))+'结尾');
+  write(root,'cloud/引用一点.md','---\ntitle: 引用一点\n---\n'+secret.slice(0,40));
+  write(root,'cloud/管理.md','---\ntitle: 管理\nprivacy: admins\n---\n'+secret.slice(0,85));
+  const sources=parseKnowledgeSources({version:1,sources:[{id:'owner',title:'主人',path:join(root,'owner'),default:null},{id:'cloud',title:'云上笔记',path:join(root,'cloud'),default:'company'}]});
+  const store=createKnowledgePages({sources});
+  const titles=scope=>store.pages({scope,org}).map(page=>page.title).sort();
+  assert.deepEqual(titles(member),['引用一点'],'a copy of 80 or more is not passed on; a shorter quote is');
+  assert.deepEqual(titles(admin),['引用一点'],'an admins page that copies the owner is held from administrators too');
+  assert.deepEqual(titles(owner),['想法','引用一点','抄了','管理'].sort());
+  const copied=store.page({scope:owner,org},'cloud','抄了.md');
+  assert.deepEqual(copied.copies,[docId('owner','想法.md')]);
+  assert.equal(store.page({scope:member,org},'cloud','抄了.md'),null,'a held copy answers like a missing page');
+  assert.deepEqual(store.status().map(({id,copied})=>[id,copied]),[['owner',0],['cloud',2]]);
+  assert.equal(COPY_CHARS,80);
+  assert.deepEqual(ownerCopies([{id:'a',privacy:'owner',body:secret},{id:'b',privacy:'company',body:secret.slice(0,79)}]),new Map(),'79 is not a copy');
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('a page about named people without privacy or departments is read by leads and up in those people\'s own departments',()=>{
+ const root=mkdtempSync(join(tmpdir(),'knowledge-people-'));
+ const people={members:[{id:'u2',name:'一组长',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]},{id:'u5',name:'二组长',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]},
+  {id:'u3',name:'丙',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]}]};
+ const lead2={role:'lead',id:'u5'};
+ try{
+  write(root,'cloud/成绩单.md','---\ntitle: 丙的成绩单\npeople: [丙]\n---\n好');
+  write(root,'cloud/认不出.md','---\ntitle: 没这个人\npeople: [谁]\n---\n好');
+  write(root,'cloud/写明全员.md','---\ntitle: 写明全员\nprivacy: company\npeople: [u3]\n---\n好');
+  write(root,'cloud/写明部门.md','---\ntitle: 写明部门\ndepartments: [二组]\npeople: [u3]\n---\n好');
+  const store=createKnowledgePages({sources:parseKnowledgeSources({version:1,sources:[{id:'cloud',title:'云上笔记',path:join(root,'cloud'),default:'company'}]})});
+  const titles=scope=>store.pages({scope,org:people}).map(page=>page.title).sort();
+  assert.deepEqual(titles(lead),['丙的成绩单','写明全员'].sort(),'the lead of 丙\'s own group, but not a page narrowed to another group');
+  assert.deepEqual(titles(lead2),['写明全员','写明部门'].sort(),'another group\'s lead reads neither the default page nor the unknown person\'s');
+  assert.deepEqual(titles(member),['写明全员'],'a member reads only what was stated for everyone');
+  assert.deepEqual(titles(admin),['丙的成绩单','写明全员','写明部门','没这个人'].sort());
+  const page=store.page({scope:admin,org:people},'cloud','成绩单.md');
+  assert.equal(page.privacy,'leads');assert.equal(page.peopleDefault,true);assert.equal(readersOf(page),'组长以上可读 · 限写到的人所在部门');
+  assert.equal(readersOf(store.page({scope:admin,org:people},'cloud','写明部门.md')),'全员可读 · 限 二组');
+ }finally{rmSync(root,{recursive:true,force:true});}
 });

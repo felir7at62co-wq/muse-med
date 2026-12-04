@@ -3,7 +3,6 @@ import {escape,time} from '../html.mjs';
 
 const kinds={rule:'规矩',drama:'剧',role:'角色',doc:'文档'};
 /** Who may read a markdown page, by its `privacy` (knowledge-pages.mjs). */
-const PRIVACY_LABELS={company:'全员可读',leads:'组长以上可读',admins:'管理员可读',owner:'只给主人'};
 const field=(key,value)=>`<input type="hidden" name="${key}" value="${escape(value)}">`;
 const link=item=>`<li><a href="${escape(item.href)}">${escape(item.title)}</a></li>`;
 const links=(title,items)=>items.length?`<section><h2>${title}</h2><ul>${items.map(link).join('')}</ul></section>`:'';
@@ -63,8 +62,8 @@ export function markdownHtml(text,linkOf=()=>null){
 const readerLine=(read,nameOf)=>`<li>${escape(nameOf(read.account))} · ${read.via==='muse'?'Muse'+(read.bot?' · '+escape(read.bot):''):'网页'} · ${escape(time(read.at))}${read.outcome==='held'?' · 考试名单拦下了正文':''}</li>`;
 const readersOf=(reads,nameOf)=>reads?`<details><summary>最近谁读过</summary>${reads.length?`<ul>${reads.map(read=>readerLine(read,nameOf)).join('')}</ul>`:'<p class="note">还没有人读过。</p>'}</details>`:'';
 
-/** Render the library and search. @param {object} options List, query and prefix. @returns {string} Page body. */
-export function knowledgeIndex({base,data,q}){
+/** Render the library and search. @param {object} options List, query, prefix, and whether the viewer is the owner or a full administrator, who see how many pages copy an owner page. @returns {string} Page body. */
+export function knowledgeIndex({base,data,q,audit=false}){
  const here=base+'/knowledge';
  const next=data.next?here+'?'+new URLSearchParams({q,cursor:data.next}):null;
  const docs=data.docs??[],sources=data.sources??[];
@@ -72,7 +71,8 @@ export function knowledgeIndex({base,data,q}){
  const docItem=doc=>`<li><a href="${escape(doc.href)}">${escape(doc.title)}</a>${doc.summary?`<span class="note">${escape(doc.summary)}</span>`:''}</li>`;
  const docGroups=sources.map(source=>({source,items:docs.filter(doc=>doc.source===source.id)})).filter(group=>group.items.length)
   .map(group=>`<section class="kdocs"><h2>${escape(group.source.title)}</h2><ul>${group.items.map(docItem).join('')}</ul></section>`).join('');
- const missing=sources.filter(source=>source.unavailable).map(source=>`<p class="note">「${escape(source.title)}」暂时读不到。</p>`).join('');
+ const missing=sources.filter(source=>source.unavailable).map(source=>`<p class="note">「${escape(source.title)}」暂时读不到。</p>`).join('')
+  +sources.filter(source=>audit&&source.copied>0).map(source=>`<p class="note">「${escape(source.title)}」有 ${source.copied} 页和只给主人的页有 80 字以上连续相同，只有主人看得到这些页。</p>`).join('');
  return `${style}<div class="know"><div class="head"><h1>知识库</h1></div>
 <form class="fl" action="${escape(here)}"><input type="search" name="q" aria-label="搜索知识库" placeholder="搜规矩、剧名或文档" value="${escape(q)}"><button class="btn">搜索</button></form>
 ${links('规矩',data.rules)}${docGroups}${missing}${docsNext?`<a class="btn" href="${escape(docsNext)}">更多文档</a>`:''}${links('剧',data.dramas)}${!data.rules.length&&!data.dramas.length&&!docs.length?'<p class="note">没有匹配的知识页。</p>':''}
@@ -88,11 +88,12 @@ ${next?`<a class="btn" href="${escape(next)}">下一页</a>`:''}</div>`;
  */
 export function knowledgeDocArticle({base,page,linkOf,reads=null,nameOf,error=null}){
  const {doc}=page,where=[escape(doc.sourceTitle),`<code>${escape(doc.path)}</code>`,...doc.updated?['更新于 '+escape(doc.updated)]:[],
-  escape(PRIVACY_LABELS[doc.privacy]+(doc.departments.length?' · 限 '+doc.departments.join('、'):'')),'版本 <code>'+escape(doc.sha256.slice(0,12))+'</code>'];
+  escape(doc.readers),'版本 <code>'+escape(doc.sha256.slice(0,12))+'</code>'];
  return `${style}<article class="know"><div class="head"><h1>${escape(page.title)}</h1><span class="note">${kinds.doc}</span><span class="sp"></span><a class="btn" href="${escape(base+'/knowledge')}">全部知识页</a></div>
  ${error?`<p class="notice" role="alert">${escape(error)}</p>`:''}
  <section class="card kcard"><p class="note">${where.join(' · ')}</p>${doc.summary?`<p>${escape(doc.summary)}</p>`:''}<div class="kwbody kmd">${markdownHtml(page.body,linkOf)}</div>
- <p class="note">这一页存在 git 里，网页上只读。</p></section>
+ <p class="note">这一页存在 git 里，网页上只读。</p>${doc.copies.length?`<p class="note">这一页和只给主人的页有 80 字以上连续相同，所以只有能读那些页的人看得到它。</p>`:''}</section>
+ ${links('相同文字所在的页',doc.copies)}
  ${links('链接到的页',page.links)}${readersOf(reads,nameOf)}</article>`;
 }
 

@@ -15,7 +15,7 @@ export function createKnowledgeRoutes({base,secret,page,redirect}){
   if(path==='/knowledge'&&req.method!=='POST'){
    const q=(params.get('q')??'').slice(0,100).trim();
    const data=listKnowledge(ctx,{q,cursor:params.get('cursor')??undefined,docFrom:idOf(params.get('dfrom'))});
-   page(res,ctx,{active:'knowledge',title:'知识库',body:knowledgeIndex({base,data,q})});
+   page(res,ctx,{active:'knowledge',title:'知识库',body:knowledgeIndex({base,data,q,audit:manages(ctx.scope)})});
    return true;
   }
   const match=/^\/knowledge\/([A-Za-z0-9_-]{1,560})$/.exec(path);

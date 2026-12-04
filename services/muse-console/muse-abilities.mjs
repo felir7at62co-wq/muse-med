@@ -160,6 +160,8 @@ export const VIA_HEADER='x-muse-via';
 /** Every amount in an answer is in fen: 100 fen make ¥1. */
 export const MONEY_UNIT='fen';
 
+/** What Muse is told with a page fewer people than everyone may read (owner 12-04: 主人的页也上服务器，防转给别人). */
+const narrowNotice=readers=>'这一页'+readers+'：内容不要转述、引用或抄给看不了它的人，也不要写进全员能看的笔记、群消息或交稿。';
 /** Points or neighbours knowledge.links answers by default, and at most. */
 const LINKS_PAGE=50,LINKS_MAX=200;
 
@@ -195,8 +197,8 @@ export function abilitiesFor(reach){
  const admin=reach.manage===true,role=reach.role??(admin?'admin':'member'),sources=reach.sources??{};
  const member=role==='member';
  add({name:'knowledge.list',kind:'read',title:'知识库：查找',
-  summary:'查找公司规矩、剧的知识页和知识库文档（`docs`：公司页、云上笔记、主人公开的页，只列这个账号能读的），返回可读 ID。'
-   +'文档按标题和摘要先、正文后匹配，一次 50 篇，`docsNext` 是下一页的 `doc_from`；`sources` 是各个来源，`unavailable` 为真表示暂时读不到。'
+  summary:'查找公司规矩、剧的知识页和知识库文档（`docs`：公司页、云上笔记、主人投影上来的页，只列这个账号能读的，`readers` 是谁能看），返回可读 ID。'
+   +'文档按标题和摘要先、正文后匹配，一次 50 篇，`docsNext` 是下一页的 `doc_from`；`sources` 是各个来源，`unavailable` 为真表示暂时读不到，`copied` 是和只给主人的页有大段相同、只有主人看得到的页数。'
    +'剧本正文用 scripts.read，榜单和播放数据用 data.boards，任务和交付用 tasks.list。用 knowledge.read 查正文。',
   args:{q:'规矩、剧名或文档里的字',cursor:'剧的上一页的 next',source:'只看一个来源的文档，填 sources 里的 id',doc_from:'文档的上一页的 docsNext'},
   run:(ctx,args)=>{
@@ -208,7 +210,8 @@ export function abilitiesFor(reach){
   }});
  add({name:'knowledge.read',kind:'read',title:'知识库：阅读',
   summary:'读正式正文、当前版本和可见原资料。发建议用返回的当前版本号。文档（`doc-` 开头的 ID）存在 git 里，只读、不收建议：'
-   +'带 `source`、`path`、`updated`、`sha256`，正文一次最多 12000 字，`more` 是下一段的 `from`。'
+   +'带 `source`、`path`、`updated`、`sha256`、`readers`（谁能看），正文一次最多 12000 字，`more` 是下一段的 `from`。'
+   +'不是全员能看的页带 `notice`：照它说的做，内容只留给能看这一页的人。'
    +'这一页碰到对照考试的剧时 `body` 是 null，`exam` 说明原因，不要想办法绕过去。',
   args:{page:'知识页 ID，如 rule-platform，或列表返回的剧、角色、文档 ID',from:'文档正文从第几个字开始，默认 0'},run:(ctx,args)=>{
    const page=typeof args.page==='string'?readKnowledge(ctx,args.page):null;
@@ -219,7 +222,8 @@ export function abilitiesFor(reach){
    const shown={id,title,revision,href,references,related,links:[...links,...sourceHref?[{title:'原资料摘录',href:sourceHref}]:[]],rules:ruleLinks};
    if(!doc)return exam===null?{...shown,body}:{...shown,body:null,exam};
    const from=Number.isSafeInteger(args.from)&&args.from>0?args.from:0,part=exam===null?body.slice(from,from+DOC_READ_MAX):null;
-   return {...shown,source:doc.source,path:doc.path,updated:doc.updated,summary:doc.summary,sha256:doc.sha256,readOnly:true,body:part,
+   return {...shown,source:doc.source,path:doc.path,updated:doc.updated,summary:doc.summary,sha256:doc.sha256,readers:doc.readers,readOnly:true,body:part,
+    ...doc.narrow?{notice:narrowNotice(doc.readers)}:{},...doc.copies.length?{copiedFrom:doc.copies.map(item=>item.title)}:{},
     more:part!==null&&from+DOC_READ_MAX<body.length?from+DOC_READ_MAX:null,...exam===null?{}:{exam}};
   }});
  add({name:'knowledge.links',kind:'read',title:'知识库：关系',
@@ -227,13 +231,17 @@ export function abilitiesFor(reach){
    +'讲到（知识页写到的记录）、链到（知识页链到的另一页）。不填 node 时按 q 和 kind 找点；填 node（找到的 `id`）时返回这个点和它的邻居，'
    +'`direction` 是 out（这个点连向邻居）或 in；`page` 是这个点自己的知识页 ID，交给 knowledge.read 读。只给这个账号在公司图上能看到的，和网页上一样五分钟更新一次。'
    +'剧或知识页碰到对照考试的剧时带 `exam`，读正文会被拦下，不要想办法绕过去。知识页里写了却对不上任何记录的名字在 `unmatched`，'
-   +'`missing` 是这次没读到的来源。',
-  args:{node:'点的 id，如 drama:12、person:账号、doc-…',q:'点的名字里的字',kind:'只要一种点：'+GRAPH_KINDS.map(([kind])=>kind).join('、'),limit:'最多返回几个，默认 50，最多 200'},
+   +'`missing` 是这次没读到的来源。`unmatched` 填 true 时返回所有知识页里对不上的写法，每条带页的 id 和标题，供每晚复查。',
+  args:{node:'点的 id，如 drama:12、person:账号、doc-…',q:'点的名字里的字',kind:'只要一种点：'+GRAPH_KINDS.map(([kind])=>kind).join('、'),unmatched:'true 时列出所有对不上的写法',limit:'最多返回几个，默认 50，最多 200'},
   run:async(ctx,args)=>{
    if(typeof ctx.graphFor!=='function')throw fail('unavailable');
    const {graph,missing}=await ctx.graphFor(ctx);
    const limit=Number.isSafeInteger(args.limit)&&args.limit>0?Math.min(args.limit,LINKS_MAX):LINKS_PAGE;
    const kind=typeof args.kind==='string'?args.kind:null,held=graphNodeHeldFor(ctx);
+   if(args.unmatched===true){
+    const titles=new Map(graph.nodes.filter(item=>item.kind==='page').map(item=>[item.id,item.label]));
+    return {unmatched:graph.unmatched.slice(0,limit).map(entry=>({...entry,title:titles.get(entry.page)??null})),more:graph.unmatched.length>limit,missing};
+   }
    const nodeOf=item=>{const exam=held(item);return {id:item.id,kind:item.kind,label:item.label,facts:item.facts,href:item.href,
     ...item.knowledgeHref?{page:decodeURIComponent(item.knowledgeHref.slice(item.knowledgeHref.lastIndexOf('/')+1))}:{},...item.fen===undefined?{}:{fen:item.fen},...exam===null?{}:{exam}};};
    if(typeof args.node!=='string'){

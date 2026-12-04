@@ -2190,7 +2190,7 @@ test('markdown knowledge pages follow their privacy on the web and through Muse,
   assert.equal(edit.status,409);assert.match(await edit.text(),/存在 git 里，只读/);
   // Muse reads the same pages under the same rule, and cannot suggest a change to one.
   const listed=(await (await muse('c','abilities/knowledge.list?q=原片')).json()).result;
-  assert.deepEqual(listed.docs.map(row=>row.id),[rule]);assert.deepEqual(listed.sources,[{id:'company',title:'公司',unavailable:false},{id:'cloud',title:'云上笔记',unavailable:true}]);
+  assert.deepEqual(listed.docs.map(row=>row.id),[rule]);assert.deepEqual(listed.sources,[{id:'company',title:'公司',unavailable:false,copied:0},{id:'cloud',title:'云上笔记',unavailable:true,copied:0}]);
   const bodyMatch=(await (await muse('c','abilities/knowledge.list?q=弹幕最多')).json()).result;
   assert.deepEqual(bodyMatch.docs.map(row=>row.title),['弹幕说明']);
   const shown=await read('c',rule);
@@ -2259,6 +2259,37 @@ test('Muse reads 公司图 through knowledge.links: pages join the web by what t
   addGraderFor(app.state,'bot-grader');
   assert.equal((await links('lead',{node:drama},'bot-grader')).node.exam,undefined);
   assert.equal((await links('lead',{node:'drama:999999'})),404);
+ }finally{await app.close();}
+});
+
+test('owner pages on the server: only the owner and the owner\'s Bots read them, Muse is told not to pass them on, and a note that copies one is held from everyone else',async()=>{
+ const pages=(dir,path,text)=>{const file=join(dir,'kb',...path.split('/'));mkdirSync(join(file,'..'),{recursive:true});writeFileSync(file,text);};
+ const secret=Array.from({length:90},(_,at)=>String.fromCodePoint(0x4e00+at*7)).join('');
+ const app=await serve({knowledgeSources:dir=>{
+  pages(dir,'owner/想法.md','---\ntitle: 想法\nprivacy: owner\n---\n'+secret);
+  pages(dir,'cloud/抄了.md','---\ntitle: 抄了\n---\n'+secret.slice(2,88));
+  pages(dir,'cloud/自己写的.md','---\ntitle: 自己写的\nbots: [没有这个]\n---\n别的');
+  return [{id:'owner',title:'主人',path:join(dir,'kb','owner'),default:null},{id:'cloud',title:'云上笔记',path:join(dir,'kb','cloud'),default:'company'}];
+ }});
+ const muse=async(who,path,bot)=>{const response=await app.get(null,'/console/api/muse/abilities/'+path,{headers:{'x-muse-account-token':who,...bot?{'x-muse-bot-id':bot}:{}}});return response.status===200?(await response.json()).result:response.status;};
+ const thought=docId('owner','想法.md'),copy=docId('cloud','抄了.md');
+ try{
+  assert.equal((await app.get('c','/console/knowledge/'+copy)).status,404,'a member does not read a note that copies an owner page');
+  assert.equal((await app.get('adm','/console/knowledge/'+copy)).status,404,'nor does an administrator');
+  const shown=await (await app.get('own','/console/knowledge/'+copy)).text();
+  assert.match(shown,/只有能读那些页的人看得到它/);assert.match(shown,new RegExp(`<a href="/console/knowledge/${thought}">想法</a>`));
+  assert.match(await (await app.get('adm','/console/knowledge')).text(),/「云上笔记」有 1 页和只给主人的页有 80 字以上连续相同/);
+  assert.doesNotMatch(await (await app.get('c','/console/knowledge')).text(),/只给主人的页/,'members are not told about held pages');
+  // A cloud Bot runs under the owner's account: it reads the owner page, is told not to pass it on, and the read names it.
+  const read=await muse('own','knowledge.read?page='+thought,'bot-notes');
+  assert.equal(read.readers,'只给主人');assert.match(read.notice,/^这一页只给主人：内容不要转述/);assert.equal(read.body,secret);
+  assert.deepEqual((await muse('own','knowledge.read?page='+copy,'bot-notes')).copiedFrom,['想法']);
+  assert.equal((await muse('own','knowledge.read?page='+docId('cloud','自己写的.md'))).notice,undefined,'a page for everyone carries no notice');
+  assert.deepEqual(knowledgeReads(app.state,thought).map(row=>[row.account,row.via,row.bot]),[['u0','muse','bot-notes']]);
+  assert.equal(await muse('lead','knowledge.read?page='+thought),404);
+  // The nightly review lists every reference that matches nothing.
+  const review=await muse('lead','knowledge.links?unmatched=true');
+  assert.deepEqual(review.unmatched,[{page:docId('cloud','自己写的.md'),field:'bots',value:'没有这个',title:'自己写的'}]);
  }finally{await app.close();}
 });
 

@@ -20,16 +20,30 @@
  *
  * Hidden files and directories, symbolic links, files that are not `.md` and files over the size limit are skipped and
  * counted. A source directory that cannot be read is reported, never silently left out.
+ *
+ * A page that names `people` and states neither `privacy` nor `departments` is read by team leads and up in the named
+ * people's own departments (owner 12-04: 写到具体员工的页默认组长以上、限本部门), or by the owner and full administrators
+ * alone when none of them is found; a source whose default is narrower than `leads`, or null, keeps its own rule.
+ *
+ * Owner pages are read by the owner and by the cloud Bots, which run under the owner's account. A page that repeats an
+ * owner page for `COPY_CHARS` characters or more in a row (folded as shared-runs.mjs folds) is read only by those who may
+ * read that owner page too, so a Bot's note that copies one is not passed on to others; each page lists them in `copies`.
+ * Which way the text went is not known: an owner page that quotes a company page holds the company page as well.
  */
 import {readdirSync,readFileSync,lstatSync,existsSync} from 'node:fs';
 import {join,isAbsolute,posix} from 'node:path';
 import {createHash} from 'node:crypto';
 import {inDepartments,manages} from './access.mjs';
+import {foldText,indexRuns,sharedRuns} from './shared-runs.mjs';
 
 /** Every `privacy` word, from widest to narrowest; `private-local` is never shown. */
 export const PRIVACY=Object.freeze(['company','leads','admins','owner','private-local']);
 /** The words a page may be shown under. */
 export const SHOWN_PRIVACY=Object.freeze(['company','leads','admins','owner']);
+/** How each shown `privacy` word reads on a page and in an answer. */
+export const PRIVACY_LABELS=Object.freeze({company:'全员可读',leads:'组长以上可读',admins:'管理员可读',owner:'只给主人'});
+/** Characters in a row, folded, that make a page a copy of an owner page; the default of exam-audit's `--leak-chars`. */
+export const COPY_CHARS=80;
 /** Most sources the configuration file may list. */
 export const SOURCES_MAX=10;
 /** Largest page read, in bytes. */
@@ -150,7 +164,31 @@ const firstHeading=body=>/^#\s+(.+)$/m.exec(body)?.[1]?.trim()??null;
 export function mayRead(scope,page,org){
  const level={company:true,leads:scope.role==='lead'||manages(scope),admins:manages(scope),owner:scope.role==='owner'}[page.privacy]===true;
  if(!level)return false;
- return page.departments.length===0||manages(scope)||inDepartments(org,scope.id,page.departments);
+ if(manages(scope))return true;
+ if(page.peopleDefault){const departments=peopleDepartments(org,page.people);return departments.length>0&&inDepartments(org,scope.id,departments);}
+ return page.departments.length===0||inDepartments(org,scope.id,page.departments);
+}
+
+/**
+ * The departments people belong to directly: the last department of each of their paths in the organization copy.
+ * @param {{members?:Array<{id:string,name?:string,departmentPaths?:Array<Array<{id:string,name:string}>>}>}|null} org Organization copy.
+ * @param {ReadonlyArray<string>} people Account ids or full names.
+ * @returns {string[]} Department ids; people not found add none.
+ */
+export function peopleDepartments(org,people){
+ const wanted=new Set(people),out=new Set();
+ for(const member of org?.members??[])if(wanted.has(member.id)||(member.name&&wanted.has(member.name)))
+  for(const path of member.departmentPaths??[])if(path.length)out.add(path[path.length-1].id);
+ return [...out];
+}
+
+/**
+ * Who may read a page, as the web page and Muse say it.
+ * @param {{privacy:string,departments:ReadonlyArray<string>,peopleDefault?:boolean}} page Shown page.
+ * @returns {string} Label, with the departments it is narrowed to.
+ */
+export function readersOf(page){
+ return PRIVACY_LABELS[page.privacy]+(page.peopleDefault?' · 限写到的人所在部门':page.departments.length?' · 限 '+page.departments.join('、'):'');
 }
 
 /**
@@ -227,15 +265,18 @@ function pageOf(source,path,bytes){
  const sha256=createHash('sha256').update(bytes).digest('hex');
  const base={source:source.id,path,id:docId(source.id,path),sha256,bytes:bytes.length,body};
  const noRefs=Object.fromEntries(REF_FIELDS.map(key=>[key,[]]));
- if(fields===null)return {...base,title:posix.basename(path,'.md'),summary:null,updated:null,privacy:null,departments:[],...noRefs,refused:'frontmatter'};
+ if(fields===null)return {...base,title:posix.basename(path,'.md'),summary:null,updated:null,privacy:null,departments:[],peopleDefault:false,...noRefs,refused:'frontmatter'};
  const stated=typeof fields.privacy==='string'?fields.privacy:null;
- const privacy=stated??source.default;
+ const people=listOf(fields.people).map(value=>String(value).trim()).filter(Boolean);
+ // A page about named people takes `leads` in their departments instead of a wider source default.
+ const peopleDefault=stated===null&&fields.departments===undefined&&people.length>0&&(source.default==='company'||source.default==='leads');
+ const privacy=peopleDefault?'leads':stated??source.default;
  const refused=fields.privacy!==undefined&&typeof fields.privacy!=='string'?'privacy':
   privacy===null?'no_privacy':!PRIVACY.includes(privacy)?'privacy':privacy==='private-local'?'private':null;
  const title=typeof fields.title==='string'&&fields.title.trim()?fields.title.trim():firstHeading(body)??posix.basename(path,'.md');
  return {...base,title:title.slice(0,200),summary:typeof fields.summary==='string'?fields.summary.slice(0,400):null,
   updated:typeof fields.updated==='string'?fields.updated.slice(0,40):null,privacy:refused?null:privacy,
-  departments:listOf(fields.departments).map(String).slice(0,20),
+  departments:listOf(fields.departments).map(String).slice(0,20),peopleDefault,
   ...Object.fromEntries(REF_FIELDS.map(key=>[key,listOf(fields[key]).map(value=>String(value).trim()).filter(Boolean).slice(0,REFS_MAX)])),refused};
 }
 
@@ -255,13 +296,39 @@ function manifestOf(root){
 }
 
 /**
- * Pages of every configured source, read again at most once per `ttlMs`.
+ * The owner pages each page repeats.
+ * @param {ReadonlyArray<{id:string,privacy:string|null,body:string}>} pages Shown pages of every source.
+ * @param {number} [min] Shortest run, folded, that counts.
+ * @returns {Map<string,string[]>} Ids of the other `owner` pages a page shares a run of `min` or more with, by page id; only
+ *  pages that share one are listed.
+ */
+export function ownerCopies(pages,min=COPY_CHARS){
+ const owned=pages.filter(page=>page.privacy==='owner'),out=new Map();
+ if(!owned.length)return out;
+ const index=indexRuns(owned.map(page=>({id:page.id,text:foldText(page.body)})));
+ for(const page of pages){
+  const from=[];
+  for(const [item,length] of sharedRuns(foldText(page.body),index))if(length>=min&&index.items[item].id!==page.id)from.push(index.items[item].id);
+  if(from.length)out.set(page.id,from.sort());
+ }
+ return out;
+}
+
+/**
+ * Pages of every configured source, read again at most once per `ttlMs`; each page carries `copies`.
  * @param {{sources:ReturnType<typeof parseKnowledgeSources>,now?:()=>number,ttlMs?:number,maxBytes?:number,maxPages?:number}} options Sources and limits.
  * @returns {{sources:Function,pages:Function,page:Function,status:Function}} Store.
  */
 export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes=PAGE_BYTES_MAX,maxPages=PAGES_MAX}){
  const byId=new Map(sources.map(source=>[source.id,source]));
- let cache={at:-Infinity,value:null};
+ let cache={at:-Infinity,value:null},copies={print:null,value:new Map()};
+ // The copy check runs again only when a shown page's content or privacy changed.
+ const copiesOf=shown=>{
+  const print=createHash('sha256').update(shown.map(page=>page.id+' '+page.sha256+' '+page.privacy).join('\n')).digest('hex');
+  if(print!==copies.print)copies={print,value:ownerCopies(shown)};
+  return copies.value;
+ };
+ const readable=(state,scope,org,page)=>page.privacy!==null&&mayRead(scope,page,org)&&page.copies.every(id=>{const from=state.byId.get(id);return from!==undefined&&mayRead(scope,from,org);});
  const read=()=>{
   if(cache.value&&now()-cache.at<ttlMs)return cache.value;
   const value=new Map();
@@ -275,8 +342,10 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
     value.set(source.id,{source,pages:[],byPath:new Map(),skipped:null,manifest:null,error:error.code});
    }
   }
-  cache={at:now(),value};
-  return value;
+  const all=[...value.values()].flatMap(entry=>entry.pages),found=copiesOf(all.filter(page=>page.privacy!==null));
+  for(const page of all)page.copies=found.get(page.id)??[];
+  cache={at:now(),value:{entries:value,byId:new Map(all.map(page=>[page.id,page]))}};
+  return cache.value;
  };
  return {
   /** @returns {ReadonlyArray<object>} The configured sources. */
@@ -287,9 +356,9 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
    * @returns {object[]} Pages.
    */
   pages({scope,org,source}){
-   const out=[];
-   for(const [id,entry] of read())if(source===undefined||source===id)
-    for(const page of entry.pages)if(page.privacy!==null&&mayRead(scope,page,org))out.push(page);
+   const state=read(),out=[];
+   for(const [id,entry] of state.entries)if(source===undefined||source===id)
+    for(const page of entry.pages)if(readable(state,scope,org,page))out.push(page);
    return out;
   },
   /**
@@ -302,13 +371,16 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
    */
   page({scope,org},source,path){
    if(!byId.has(source))return null;
-   const page=read().get(source)?.byPath.get(path);
-   return page&&page.privacy!==null&&mayRead(scope,page,org)?page:null;
+   const state=read(),page=state.entries.get(source)?.byPath.get(path);
+   return page&&readable(state,scope,org,page)?page:null;
   },
-  /** @returns {Array<{id:string,title:string,error:string|null,pages:number,refused:number,manifest:object|null}>} Each source's state. */
+  /**
+   * Each source's state; `copied` counts its pages that repeat an owner page.
+   * @returns {Array<{id:string,title:string,error:string|null,pages:number,refused:number,copied:number,manifest:object|null}>} States.
+   */
   status(){
-   return [...read().values()].map(({source,pages,error,manifest})=>({id:source.id,title:source.title,error,pages:pages.filter(page=>page.privacy!==null).length,
-    refused:pages.filter(page=>page.privacy===null).length,manifest}));
+   return [...read().entries.values()].map(({source,pages,error,manifest})=>({id:source.id,title:source.title,error,pages:pages.filter(page=>page.privacy!==null).length,
+    refused:pages.filter(page=>page.privacy===null).length,copied:pages.filter(page=>page.privacy!==null&&page.copies.length).length,manifest}));
   },
  };
 }

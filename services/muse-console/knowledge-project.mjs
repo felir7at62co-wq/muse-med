@@ -9,9 +9,10 @@
  * A page goes only when all of these hold:
  * - it is a `.md` file, not hidden, not a symbolic link, at most 256 KB, and not under `raw/`, `meta/`, `scripts/` or
  *   `企业/`, nor the root `log.md`: originals, machine files, the log and what came back from the server never go;
- * - its frontmatter can be read and its `privacy` is `company`, `leads` or `admins`. A page without `privacy`, with
- *   `private-local` or `owner`, stays: the cloud Bots all run under the owner's account, so an owner-only page on the
- *   server would be every Bot's to read. Any other word stays too and is listed as a problem.
+ * - its frontmatter can be read and its `privacy` is `company`, `leads`, `admins` or `owner` (owner 12-04: owner pages go
+ *   too; on the server the owner and the cloud Bots, which run under the owner's account, read them, and knowledge-pages.mjs
+ *   holds a page that copies one from everyone else). A page without `privacy` or with `private-local` stays; any other
+ *   word stays too and is listed as a problem.
  * The projected page keeps only `title`, `type`, `summary`, `updated`, `knowledge_as_of`, `privacy`, `departments` and the
  * record references (knowledge-pages.mjs `REF_FIELDS`) from its frontmatter, and a link to a page that stays becomes its words.
  *
@@ -32,7 +33,7 @@ export const NEVER_FILES=Object.freeze(['log.md']);
 /** Frontmatter fields a projected page keeps. */
 export const KEPT_FIELDS=Object.freeze(['title','type','summary','updated','knowledge_as_of','privacy','departments',...REF_FIELDS]);
 /** The `privacy` words that let a page leave the owner's Mac. */
-export const PROJECTED_PRIVACY=Object.freeze(['company','leads','admins']);
+export const PROJECTED_PRIVACY=Object.freeze(['company','leads','admins','owner']);
 /** The manifest an earlier projection carries. */
 export const MANIFEST='.projection.json';
 const DEPTH_MAX=8;
