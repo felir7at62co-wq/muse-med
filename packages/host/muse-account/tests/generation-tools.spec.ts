@@ -48,6 +48,8 @@ interface Setup {
   readonly maxDownloadBytes?: number
   /** Leave this Host's own video tools off, as Muse Desktop does now. */
   readonly noVideo?: boolean
+  /** Job IDs asked for without sound. */
+  readonly silent?: readonly string[]
 }
 
 async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: ReturnType<typeof vi.fn> }, setup: Setup = {}) {
@@ -60,10 +62,12 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: Ret
   const client = { quote: vi.fn<MuseGenerationClient['quote']>(), submit: vi.fn<MuseGenerationClient['submit']>(),
     job: vi.fn<MuseGenerationClient['job']>(), list: vi.fn<MuseGenerationClient['list']>(), upload: vi.fn<MuseGenerationClient['upload']>(),
     media: vi.fn<MuseGenerationClient['media']>(), models: vi.fn<MuseGenerationClient['models']>(), quota: vi.fn<MuseGenerationClient['quota']>() }
+  const quiet = setup.silent
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageModel: 'muse-image', imageWaitMs: setup.imageWaitMs ?? 0, pollMs: 10, maxItems: 3, concurrency: 2, directory: 'source/media/generated',
       maxDownloadBytes: setup.maxDownloadBytes ?? 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe',
-      commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536, videoGeneration: setup.noVideo !== true })
+      commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536, videoGeneration: setup.noVideo !== true,
+      ...(quiet === undefined ? {} : { silentJobs: { silent: (id: MuseGenerationJobId) => quiet.includes(id) } }) })
   } })
   await fiber.await()
   const driver = await mountAgentLoopTestHarness(ctx)
@@ -324,6 +328,35 @@ it('puts the source sound back into a saved silent video, or keeps it silent whe
   expect(await readFile(join(f.cwd, 'quiet/job-1/1.mp4'))).toEqual(silent)
   f.client.job.mockResolvedValue(job('done', [{ ref: ref('out-1'), type: 'video' }, { ref: ref('out-2'), type: 'video' }]))
   expect(await f.save({ job_id: 'job-1', audio_from: 'clip.mp4', dir: 'pair' })).toMatchObject({ state: 'failed', code: 'invalid-input' })
+})
+
+it('drops the sound of a saved video whose job was asked for none, and says when it cannot', { timeout: 60_000 }, async () => {
+  const f = await fixture(undefined, { silent: ['job-1'] })
+  const host = await storage({ '/out/1': bytes(voiced), '/out/2': bytes(Buffer.from('not a video')) })
+  const signed = (path: string) => [{ ref: ref('out-1'), url: host.link(path), expires_at: 1, kind: 'video' as const, mime: 'video/mp4' }]
+  f.client.job.mockResolvedValue(job('done', [{ ref: ref('out-1'), type: 'video' }]))
+  f.client.media.mockResolvedValue(signed('/out/1'))
+  expect(await f.save({ job_id: 'job-1' })).toMatchObject({ state: 'saved', files: [{ path: `${folder}/1.mp4`, audio: 'removed' }] })
+  const streams = await execute('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', join(f.cwd, folder, '1.mp4')])
+  expect(streams.stdout.trim()).toBe('video')
+  expect(await readdir(join(f.cwd, folder))).toEqual(['1.mp4'])
+  // A download FFmpeg cannot read is saved as it came, and the result says its sound was not removed.
+  f.client.media.mockResolvedValue(signed('/out/2'))
+  expect(await f.save({ job_id: 'job-1', dir: 'broken' })).toMatchObject({ state: 'saved', files: [{ path: 'broken/job-1/1.mp4', audio: 'not-removed' }] })
+  expect(await readFile(join(f.cwd, 'broken/job-1/1.mp4'), 'utf8')).toBe('not a video')
+  expect(await readdir(join(f.cwd, 'broken/job-1'))).toEqual(['1.mp4'])
+  // A job that was not asked for silence keeps its sound.
+  f.client.job.mockResolvedValue({ ...job('done', [{ ref: ref('out-1'), type: 'video' }]), job_id: brandString<MuseGenerationJobId>('job-2') })
+  f.client.media.mockResolvedValue(signed('/out/1'))
+  const loud = await f.save({ job_id: 'job-2' })
+  expect(loud).toMatchObject({ state: 'saved', files: [{ path: 'source/media/generated/job-2/1.mp4', bytes: voiced.length }] })
+  expect((loud.files as object[])[0]).not.toHaveProperty('audio')
+  // Under workspace-write without a sandbox FFmpeg cannot be confined, so the video is saved with its sound and says so.
+  const unconfined = await fixture(undefined, { mode: 'workspace-write', silent: ['job-1'] })
+  unconfined.client.job.mockResolvedValue(job('done', [{ ref: ref('out-1'), type: 'video' }]))
+  unconfined.client.media.mockResolvedValue(signed('/out/1'))
+  expect(await unconfined.save({ job_id: 'job-1' })).toMatchObject({ state: 'saved',
+    files: [{ path: `${folder}/1.mp4`, bytes: voiced.length, audio: 'not-removed' }] })
 })
 
 it('aborts an active download on unload and leaves no partial file', async () => {

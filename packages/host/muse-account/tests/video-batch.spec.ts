@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationError } from '../src/generation.ts'
-import type { MuseGenerationRef, MuseVideoBatchId, MuseVideoBatchParams } from '../src/generation-types.ts'
+import type { MuseGenerationJobId, MuseGenerationRef, MuseVideoBatchId, MuseVideoBatchParams } from '../src/generation-types.ts'
 import {
   MuseVideoBatches, videoBatchId, type MuseVideoBatchOptions, type MuseVideoBatchRecord, type MuseVideoEpisodePlan,
 } from '../src/video-batch.ts'
@@ -126,6 +126,20 @@ it('submits in plan order within the concurrency, follows every job to its end, 
   const again = await make()
   expect(again.view(start.batch_id).state).toBe('done')
   expect(notify).toHaveBeenCalledTimes(1)
+})
+
+it('names the jobs of shots whose request asked for no sound', async () => {
+  const { client } = gateway((_key, reads) => reads >= 1 ? { state: 'done' } : undefined)
+  const { batches } = await setup(client)
+  const loud = await started(batches, [episode('1', [5])])
+  const draft = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: { ...PARAMS, audio: false }, seconds: 'script',
+    episodes: [episode('1', [5])] })
+  const quiet = await batches.start(draft, { sessionId: 'session-1', cwd: '/work' })
+  await settled(batches, loud.batch_id)
+  await settled(batches, quiet.batch_id)
+  const jobOf = (id: MuseVideoBatchId) => batches.view(id, '1').shots?.[0]?.job_id ?? brandString<MuseGenerationJobId>('none')
+  expect([batches.silent(jobOf(quiet.batch_id)), batches.silent(jobOf(loud.batch_id)), batches.silent(brandString<MuseGenerationJobId>('job-elsewhere'))])
+    .toEqual([true, false, false])
 })
 
 it('stops the whole batch at a failed shot, follows the shots already submitted, and keeps the gateway\'s sentence and other models', async () => {

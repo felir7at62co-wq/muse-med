@@ -647,6 +647,18 @@ export class MuseVideoBatches {
   }
 
   /**
+   * Whether a batch shot sent without sound made this job; the request last sent under the shot's key decides.
+   * @param jobId - A generation job.
+   * @returns True when the job is a batch shot whose request carried `audio: false`.
+   */
+  silent(jobId: MuseGenerationJobId): boolean {
+    for (const record of this.records.values()) {
+      if (shotsOf(record).some(({ shot }) => shot.job_id === jobId && shot.sent?.body.audio === false)) return true
+    }
+    return false
+  }
+
+  /**
    * The gateway's video models with prices, status and choices.
    * @param signal - Caller cancellation.
    * @returns The models.

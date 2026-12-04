@@ -108,6 +108,8 @@ Models stay the agent's choice. Without `model`, `image_generate` sends `generat
 
 `audio_from` names a video in the working folder whose sound goes back into a job with exactly one video output, such as a `video_upscale` result, which has no sound. FFprobe (`mediaFfprobePath`) first checks the source for an audio stream; FFmpeg (`mediaFfmpegPath`) then maps the downloaded picture and the source's first audio stream with `-shortest`, copying the audio and encoding AAC only when copying fails. Both run through the managed subprocess service, confined by the Session's file policy, within `mediaVerifyTimeoutMs`, `mediaCommandGraceMs` and `mediaCommandMaxOutputBytes`; under `workspace-write` without a sandbox provider the call fails with `sandbox-unavailable`. A source without sound keeps the video silent and reports `audio: source-has-no-audio`; when both mux attempts fail, the silent video is saved with `audio: failed`.
 
+A video batch shot whose request carried `audio: false` is saved without sound, because a supplier may ignore that request: without `audio_from`, FFmpeg copies the downloaded picture and drops every audio stream under the same subprocess service, file policy and limits, and the file reports `audio: removed`. When FFmpeg cannot be confined or fails, the video is saved as downloaded with `audio: not-removed`, and the guidance asks the agent to tell the person it still has sound. The gateway's stored outputs and previews read from result refs keep the sound the supplier made.
+
 <a id="asset-card"></a>
 ### Asset card
 

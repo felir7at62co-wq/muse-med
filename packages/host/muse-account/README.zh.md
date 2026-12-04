@@ -108,6 +108,8 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 `audio_from` 指定工作目录里的一个视频，把它的声音配回只有一个视频产出的任务，例如没有声音的 `video_upscale` 结果。先用 FFprobe（`mediaFfprobePath`）检查声源是否有音频流，再用 FFmpeg（`mediaFfmpegPath`）以 `-shortest` 合并下载的画面和声源的第一条音频流：音频先直接复制，复制失败才编码为 AAC。两者都经托管子进程服务运行，受会话文件策略约束，并受 `mediaVerifyTimeoutMs`、`mediaCommandGraceMs` 和 `mediaCommandMaxOutputBytes` 限制；`workspace-write` 下没有沙箱提供者时以 `sandbox-unavailable` 失败。声源没有声音时保留无声视频，报告 `audio: source-has-no-audio`；两次合并都失败时保存无声视频并标记 `audio: failed`。
 
+请求里带 `audio: false` 的视频批次镜头保存时去掉声音，因为供应商可能不理会这个请求：没有 `audio_from` 时，FFmpeg 复制下载的画面并丢弃全部音频流，同样经托管子进程服务、受会话文件策略和上述限制约束，结果标记 `audio: removed`。FFmpeg 无法受约束运行或运行失败时，按下载原样保存并标记 `audio: not-removed`，指引让 Bot 告诉用户这个视频仍然有声音。网关保存的产出和用结果编号读取的预览仍保留供应商生成的声音。
+
 <a id="asset-card"></a>
 ### Asset card
 

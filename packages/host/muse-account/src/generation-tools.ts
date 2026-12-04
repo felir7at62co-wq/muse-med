@@ -79,6 +79,17 @@ export interface MuseGenerationToolOptions {
   readonly maxOutputBytes: number
   /** Whether this Host's own video tools are registered; without them the tools name the 剧变 connector for video. */
   readonly videoGeneration: boolean
+  /** Video jobs asked for without sound; their saved videos have every audio stream dropped. Absent, saved videos keep their sound. */
+  readonly silentJobs?: MuseSilentJobs | undefined
+}
+
+/** Answers whether a video job was asked for without sound, which a supplier may ignore. */
+export interface MuseSilentJobs {
+  /**
+   * @param jobId - A done video job.
+   * @returns True when the request that made the job asked for no sound.
+   */
+  silent(jobId: MuseGenerationJobId): boolean
 }
 
 /** Save failures decided on this computer; gateway refusals keep their {@link MuseGenerationError} codes. */
@@ -448,6 +459,14 @@ async function restoreSound(place: CommandPlace, ffmpeg: string, video: string, 
   return false
 }
 
+/** Copy the picture of `video` without any audio stream into `output`. */
+async function dropSound(place: CommandPlace, ffmpeg: string, video: string, output: string, signal: AbortSignal): Promise<boolean> {
+  const done = await mediaCommand(place, [ffmpeg, '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file', '-i', video,
+    '-map', '0:v', '-c', 'copy', '-an', output], signal)
+  if (done === undefined) await removeTemporary(output)
+  return done !== undefined
+}
+
 /** A job image_generate saw finish while it waited, the result row it reports for that item, and that row's notes. */
 interface Settled {
   readonly job: MuseGenerationJob
@@ -536,10 +555,13 @@ function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen:
     guidance: guidance.filter(text => text !== '').join(' ') }
 }
 
+/** What a save did to a video's sound: put back from `audio_from`, or dropped because the job was asked for none. */
+export type MuseGenerationSavedSound = 'restored' | 'source-has-no-audio' | 'failed' | 'removed' | 'not-removed'
+
 /** A downloaded output after its last step: the file to publish and what happened to its sound. */
 interface Finished {
   readonly published: string
-  readonly audio?: 'restored' | 'source-has-no-audio' | 'failed' | undefined
+  readonly audio?: MuseGenerationSavedSound | undefined
 }
 
 /**
@@ -594,7 +616,7 @@ export interface MuseGenerationSavedOutput {
   readonly ref: MuseGenerationRef
   readonly path: string
   readonly bytes: number
-  readonly audio?: 'restored' | 'source-has-no-audio' | 'failed' | undefined
+  readonly audio?: MuseGenerationSavedSound | undefined
 }
 
 /** One output that was not saved, with the code it failed with. */
@@ -693,7 +715,7 @@ export interface MuseGenerationTools {
 /** Where video is made while this Host's own video tools are off, in the agent's words. */
 const VIDEO_ELSEWHERE = '这里不出视频；出视频用剧变连接器的视频工具（jubian_video 等，用用户自己的剧变账号），工具报未连接时请用户到 设置 → 连接器 里连接剧变'
 
-const SAVED = 'Paths are relative to the working folder; present shows a saved file to the person. A file with a code was not saved: gone means the stored result expired, exists means a file is already there (save to another dir), and other codes can be retried. A job with a code was not saved at all: not-ready means it has not finished. audio source-has-no-audio or failed means that saved video is silent.'
+const SAVED = 'Paths are relative to the working folder; present shows a saved file to the person. A file with a code was not saved: gone means the stored result expired, exists means a file is already there (save to another dir), and other codes can be retried. A job with a code was not saved at all: not-ready means it has not finished. audio source-has-no-audio or failed means that saved video is silent. audio removed means the job was asked for no sound and the saved video has none; not-removed means that sound could not be removed, so tell the person the saved video still has sound.'
 
 /** A job as a short row: identity, state, model, labels, result refs, cost and error. */
 function compactJob(job: MuseGenerationJob) {
@@ -980,6 +1002,10 @@ export function mountMuseGenerationTools(ctx: Context,
       sound = streams.trim() === '' ? 'source-has-no-audio'
         : { ffmpeg: await subprocess.resolveExecutable(options.ffmpegPath, undefined, signal), audio }
     }
+    // A supplier may ignore a request for no sound; FFmpeg can drop it only where the file policy can confine it.
+    const mute = sound === undefined && job.kind === 'video' && options.silentJobs?.silent(job.job_id) === true
+    const ffmpeg = mute && (policy.mode === 'danger-full-access' || services.sandbox !== undefined)
+      ? await subprocess.resolveExecutable(options.ffmpegPath, undefined, signal) : undefined
     // Windows file names cannot hold ':', which a job ID may contain.
     const segments = relative(cwd, target).split(sep).filter(segment => segment !== '')
     const folder = await saveFolder(root, [...segments, ...(args.folder ?? [args.job_id.replaceAll(':', '_')])])
@@ -988,8 +1014,11 @@ export function mountMuseGenerationTools(ctx: Context,
         const restored = await restoreSound(place, sound.ffmpeg, downloaded, sound.audio, muxed, signal)
         return restored ? { published: muxed, audio: 'restored' } : { published: downloaded, audio: 'failed' }
       }
-      : (downloaded: string): Promise<Finished> => Promise.resolve({ published: downloaded,
-        ...(sound === 'source-has-no-audio' ? { audio: sound } : {}) })
+      : ffmpeg !== undefined
+        ? async (downloaded: string, muted: string): Promise<Finished> => await dropSound(place, ffmpeg, downloaded, muted, signal)
+          ? { published: muted, audio: 'removed' } : { published: downloaded, audio: 'not-removed' }
+        : (downloaded: string): Promise<Finished> => Promise.resolve({ published: downloaded,
+          ...(sound === 'source-has-no-audio' ? { audio: sound } : mute ? { audio: 'not-removed' } : {}) })
     const files = await publishOutputs(client, options, root, folder, job, args.stem, signal, exec.signal, finish)
     const saved = files.filter(file => 'path' in file).length
     return { state: saved === 0 ? 'failed' : saved === files.length ? 'saved' : 'partial', job_id: job.job_id, files }
