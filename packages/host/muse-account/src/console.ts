@@ -15,6 +15,19 @@ import { readMuseSession } from './session.ts'
 export type MuseConsoleFailure =
   | 'sign-in-required' | 'forbidden' | 'not-found' | 'conflict' | 'rate-limited' | 'invalid' | 'invalid-response' | 'timeout' | 'unavailable'
 
+/** What each console failure means for the person, shared by the console tools and the `muse` command. */
+export const CONSOLE_FAILURES: Record<MuseConsoleFailure, string> = {
+  'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了。请在 设置 → 账号 里登录 Muse 后再试。',
+  invalid: '这一项的参数不对，或者名字同时对上了好几个人。写全名，或者先读一遍现在的样子再试。',
+  forbidden: '这一项你的账号没有权限。要别人的数据、或者要改别人的东西，找组长或管理员。',
+  'not-found': '没有这一项，或者它已经不在了。先 do:"abilities" 看这个账号能做什么。',
+  conflict: '你刚读到的那一份已经被别人改过了，所以这次没有改。重新读一遍现在的样子，再决定要不要改。',
+  'rate-limited': '一分钟里调得太多了。等一会儿再试，或者把范围缩小。',
+  'invalid-response': '管理台的回答 Muse 看不懂。Muse 可能需要更新。',
+  timeout: '管理台没有及时回答。稍后再试。',
+  unavailable: '现在连不上管理台。稍后再试。',
+}
+
 /** Coded console failure; `reason` is the console's own sentence where it gave one. */
 export class MuseConsoleError extends Error {
   /**

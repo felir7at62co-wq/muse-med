@@ -193,6 +193,13 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 Host 自己报不出来的退出，例如系统因内存把它结束、收到信号或 JavaScript 致命错误，会留下退出记录。`exitSampleMs` 大于零时，Host 每 `exitSampleMs` 毫秒在账号目录里重写一次 `exit-traces/running-p<进程 id>.json`：每个 Session 中还没有结果的工具调用（参数摘要和遮盖方式与上文相同），以及使用中的 JavaScript 堆和其上限、堆外内存及其中的缓冲区（解码出的图片也在其中）、常驻内存和本进程可用内存。正常关闭会删掉这个文件；进程还能察觉的非零退出码会连同退出码重写它。下次启动时，Host 把已不在运行的进程留下的运行文件转成 `exit-traces/<最后读数时间>-exit-p<进程 id>.json`，记一条警告，写明那个时间、已知的退出码、正在运行的工具、内存和记录文件；仍在运行的进程的运行文件不动。JavaScript 致命错误（例如堆用尽）还会写出不含环境变量和网络接口的 Node 诊断报告 `exit-traces/fatal-p<进程 id>.json`，退出记录会写明它。Host 保留最近 `maxFiles` 份退出记录，保留 `maxAgeDays` 天，没有被保留记录引用的致命错误报告会删掉。诊断报告设置属于整个进程，所以每个进程只由一个 Host 挂载失败记录；卸载时恢复原来的设置并删掉运行文件。
 
+<a id="muse-command"></a>
+### `muse` 命令
+
+`src/cli/bin.ts` 是 `muse`：管理台的客户端命令，不是 Harness 应用；Muse 的启动脚本用 Muse 自带的 Node 运行它，并设置 `MUSE_VERSION`。它用这台电脑上保存的登录（`--session`、`$MUSE_SESSION_FILE`，或 `~/.muse/muse-account/session.json`）读管理台的 Muse 接口，所以管理台照它网页上的角色规则判断。第一版只读：`muse rank`（及 `options`、`douyin`、`reserve`）、`muse scripts`、`muse script <编号>`、`muse tasks`（及 `candidates`、`history`）、`muse usage [人名]` 或 `--team`，以及 `muse abilities`、调任一项读能力的 `muse do <能力名> 键=值 …`、`muse whoami`、`muse help` 和 `muse --version`。命令名有中文别名（`muse 数据榜`），参数值中英都认（`红果` 或 `hongguo`）。每次先读这个账号的能力清单，发出前就拒绝：管理台没有或这个账号不能用的能力、任何改动能力，以及管理台的 `data.boards` 还没列出的 `muse rank` 起止日期、大类、搜索或翻页。
+
+在终端里出不带颜色的表，金额换成元，时间按北京时间。加 `--json` 或输出不是终端时，出一个 JSON 对象：`{ok, do, at, args, moneyUnit, result, next}`，`result` 是管理台的回答原样；失败是 `{ok: false, code, reason, guidance}`。退出码：0 成功，1 管理台拒绝，2 命令写错了、什么都没发，3 连不上、超时或被限速，4 没登录，5 改动没被确认。登录令牌从不出现在输出里：管理台客户端拒收含令牌的回答，每种失败都是固定的话。设置了 `MUSE_TURN`（Muse 或云上 Bot 的一轮里就是这样）时，命令不读保存的登录，直接拒绝。
+
 ### Minimal configuration
 
 桌面 Host 从 [`desktop.cordis.patch.yml`](../../../apps/desktop-host/config/desktop.cordis.patch.yml) 装载此配置行：
@@ -386,6 +393,7 @@ Host 转写调用同时接受调用方取消信号与请求超时。取消会终
 - **失败行的显示** — 最近调用这一行随 `api-session/error` 送出，Web 客户端把它存为 Session 快照的 `lastAgentError`；聊天界面的失败卡片取自日志里的 `turn/end`，目前还不显示这段文字。只有 Session 存储为每个 Session 保留文件夹时（JSONL 后端）才写记录文件，删除 Session 文件夹时记录随之删除。
 - **依赖数据站** — `douyin_download` 需要数据站在 `douyinStationPath` 下的账号令牌路由及其成员名单。缺少时每个操作都报告 `unavailable` 或 `team-access-required`，不会改用本地下载器。
 - **资产卡跟进** — Host 在内存里跟进已提交的资产图片；重启后在读取卡片或调用卡片工具时恢复跟进。正在用的版本只记在项目的卡片文件里，不同步到剧变项目资产。卡片没有音频类：Muse 没有配音或配乐合成能力来生成它。
+- **`muse` 第一版** — 桌面和云上发版还没装上这条命令；`MUSE_TURN` 的轮次还没有 Host 本机口子；还没有「/」菜单卡片；管理台日志里也还没有 `x-muse-via: cli` 标记。`muse rank` 的 `--category`、起止日期、`--q` 和翻页要等数据榜改版；`muse tasks` 只能用 `--mine` 筛。
 
 <a id="dev-note"></a>
 ### 开发备注

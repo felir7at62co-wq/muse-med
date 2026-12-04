@@ -31,8 +31,10 @@ import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { callBotOf } from './call-labels.ts'
-import { MuseConsoleError } from './console.ts'
-import type { MuseConsoleAbilities, MuseConsoleClient, MuseConsoleFailure } from './console.ts'
+import { CONSOLE_FAILURES, MuseConsoleError } from './console.ts'
+import type { MuseConsoleAbilities, MuseConsoleClient } from './console.ts'
+
+export { CONSOLE_FAILURES }
 
 /** Read tool name, also named to the approval service as a tool whose question is asked under every permission mode. */
 export const CONSOLE_READ_TOOL = 'muse_console_read'
@@ -81,19 +83,6 @@ export interface OwnerAsk {
   ask(request: { exec: ToolRunContext; tool: string; reason: string; nothing: string }): Promise<Answer>
   /** Which turn this is, from DS Bot's record of where each message came from; absent from an older DS Bot. */
   whoAsked?(exec: ToolRunContext): ConsoleAsker | undefined
-}
-
-/** What each console failure means for the person, shared by the console tools. */
-export const CONSOLE_FAILURES: Record<MuseConsoleFailure, string> = {
-  'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了。请在 设置 → 账号 里登录 Muse 后再试。',
-  invalid: '这一项的参数不对，或者名字同时对上了好几个人。写全名，或者先读一遍现在的样子再试。',
-  forbidden: '这一项你的账号没有权限。要别人的数据、或者要改别人的东西，找组长或管理员。',
-  'not-found': '没有这一项，或者它已经不在了。先 do:"abilities" 看这个账号能做什么。',
-  conflict: '你刚读到的那一份已经被别人改过了，所以这次没有改。重新读一遍现在的样子，再决定要不要改。',
-  'rate-limited': '一分钟里调得太多了。等一会儿再试，或者把范围缩小。',
-  'invalid-response': '管理台的回答 Muse 看不懂。Muse 可能需要更新。',
-  timeout: '管理台没有及时回答。稍后再试。',
-  unavailable: '现在连不上管理台。稍后再试。',
 }
 
 const NOTHING_CHANGED = '什么都没改。'

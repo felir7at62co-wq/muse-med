@@ -70,7 +70,12 @@
     "src/knowledge-tool.ts",
     "src/script-fetch.ts",
     "src/script-hand-in.ts",
-    "src/script-contamination.ts"
+    "src/script-contamination.ts",
+    "src/cli/commands.ts",
+    "src/cli/parse.ts",
+    "src/cli/render.ts",
+    "src/cli/run.ts",
+    "src/cli/bin.ts"
   ],
   "references": [
     {
