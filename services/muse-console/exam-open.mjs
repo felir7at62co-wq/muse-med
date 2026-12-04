@@ -17,8 +17,9 @@
  * by its 上线剧名 until the console's next write.
  *
  * Output is one JSON line: per entry its id, category, what it hides, the state (`opened`, `already`, `missing`, or `listed`
- * for `--list`), when it was added and opened and by whom, and how many library scripts its family has; then whether the
- * exam file was written. It never prints names, 剧壳 ids or script text. Exit code 0 when every entry is open (`opened` or
+ * for `--list`), when it was added and opened and by whom, why it is open (`open` as `examFamilies` gives it, so a 学习 entry
+ * opened by its hand-in shows the script and version though `openedAt` stays null), and its family's library scripts (count
+ * and ascending ids); then whether the exam file was written. It never prints names, 剧壳 ids or script text. Exit code 0 when every entry is open (`opened` or
  * `already`); 1 when an entry is not on the list or the command failed, with the reason on stderr; 2 on a usage error.
  */
 import {realpathSync,statSync} from 'node:fs';
@@ -46,17 +47,19 @@ function becomeOwnerOf(path){
  *  entries?:number[]|null,now:number}} input State database, export database (spend names), the exam file, who opens, the entries
  *  to open (null lists every entry without opening any), and the time.
  * @returns {{entries:Array<{id:number,category:string,hide:string,state:'opened'|'already'|'missing'|'listed',addedAt:number|null,
- *  openedAt:number|null,openedBy:string|null,scripts:number|null}>,wroteFile:boolean}} Per entry asked (or listed), what happened
- *  and its fields after; a missing entry has only its id and state. `wroteFile` is false without an exam file or when nothing opened.
+ *  openedAt:number|null,openedBy:string|null,open:ReturnType<typeof examFamilies>[number]['open'],scripts:number|null,
+ *  scriptIds:number[]|null}>,wroteFile:boolean}} Per entry asked (or listed), what happened and its fields after; a missing entry
+ *  has only its id and state. `wroteFile` is false without an exam file or when nothing opened.
  */
 export function openExams({db,records=null,examFile=null,actor=ACTOR,entries=null,now}){
  const states=new Map((entries??[]).map(id=>[id,openExamAsRoot(db,{id,actor,now}).state]));
  const families=new Map(examFamilies(db,{records}).map(family=>[family.entry.id,family]));
  const rows=(entries??[...families.keys()]).map(id=>{
   const state=states.get(id)??'listed',family=families.get(id);
-  if(!family)return {id,category:null,hide:null,state,addedAt:null,openedAt:null,openedBy:null,scripts:null};
+  if(!family)return {id,category:null,hide:null,state,addedAt:null,openedAt:null,openedBy:null,open:null,scripts:null,scriptIds:null};
   const {entry}=family;
-  return {id,category:entry.category,hide:entry.hide,state,addedAt:entry.addedAt,openedAt:entry.openedAt,openedBy:entry.openedBy,scripts:family.scripts.size};
+  return {id,category:entry.category,hide:entry.hide,state,addedAt:entry.addedAt,openedAt:entry.openedAt,openedBy:entry.openedBy,open:family.open,
+   scripts:family.scripts.size,scriptIds:[...family.scripts].sort((a,b)=>a-b)};
  });
  const opened=[...states.values()].includes('opened');
  return {entries:rows,wroteFile:opened&&writeExamFile({config:{examFile},state:db,records:()=>records,now})};

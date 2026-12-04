@@ -310,6 +310,7 @@ test('root opens a 考题 once its exam is over with exam-open: it keeps when, t
   assert.match(rowOf(exam.id),/已开放[^]*考完开放 · /);assert.doesNotMatch(rowOf(exam.id),/>标交卷</);
   assert.match(rowOf(learn.id),/交卷后开放[^]*>标交卷</);
   assert.match(body,/<option value="footage">只藏成片（给剧本）<\/option>/);
+  const familyIds=new Map(examFamilies(state).map(family=>[family.entry.id,[...family.scripts].sort((a,b)=>a-b)]));
   state.close();
   // The command runs here as the database's owner already; as root it would become that owner first.
   const run=args=>{
@@ -328,7 +329,9 @@ test('root opens a 考题 once its exam is over with exam-open: it keeps when, t
    'only the drama still under exam is held, by both its names');
   assert.doesNotMatch(opened.out,/豪门|顾先生|闪婚/,'the output names no drama');
   const listed=JSON.parse(run(['--list']).out);
-  assert.deepEqual(listed.entries.map(row=>[row.id,row.state,row.openedAt!==null]),[[exam.id,'listed',true],[learn.id,'listed',true],[still.id,'listed',false]]);
+  assert.deepEqual(listed.entries.map(row=>[row.id,row.state,row.openedAt!==null,row.open?.by??null]),[[exam.id,'listed',true,'exam-open'],[learn.id,'listed',true,'root:exam_ops'],[still.id,'listed',false,null]]);
+  assert.deepEqual(listed.entries.map(row=>row.scriptIds),[...familyIds.values()],'each row carries its family\'s script ids, ascending');
+  assert.ok(listed.entries.every(row=>row.scriptIds.length===row.scripts));
   assert.equal(listed.wroteFile,false);
   const again=run(['--entry',String(exam.id),'--actor','root:exam_ops']),answer=JSON.parse(again.out);
   assert.deepEqual([again.code,answer.entries[0].state,answer.wroteFile],[0,'already',false],'an entry already open is a success with nothing to write');
