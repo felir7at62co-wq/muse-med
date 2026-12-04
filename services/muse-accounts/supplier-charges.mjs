@@ -116,7 +116,8 @@ export function createSupplierCharges({origin,apiKey,maxIntervalMs,reads,windowM
    const text=await response.text();if(text.length>MAX_BYTES)throw Error('answer too large');
    const body=JSON.parse(text);entries=parseSupplierLog(body,{quotaPerYuan});coverage=logCoverage(body);
   }catch(error){
-   if(!failing)console.error('[muse-credit] 剧变 call log unreadable ('+String(error?.status??error?.name??'error')+'); charges keep the list price until it reads again');
+   // A failed fetch is a TypeError whose cause names the network error (ENOTFOUND, ECONNRESET, ...); the code says more.
+   if(!failing)console.error('[muse-credit] 剧变 call log unreadable ('+String(error?.status??error?.cause?.code??error?.name??'error')+'); charges keep the list price until it reads again');
    failing=true;coveredMs=null;return 0;
   }
   if(failing)console.log('[muse-credit] 剧变 call log readable again');

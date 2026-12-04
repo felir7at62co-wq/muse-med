@@ -67,6 +67,9 @@ test('a read hands over new and changed entries once, with the key, and a failin
  replies.push(ok([]));
  assert.equal(await reader.poll(),0);
  assert.deepEqual(logs.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 call log readable again']);
+ replies.push(Object.assign(new TypeError('fetch failed'),{cause:{code:'ENOTFOUND'}}));
+ assert.equal(await reader.poll(),0);
+ assert.equal(errors.mock.calls.at(-1).arguments[0],'[muse-credit] 剧变 call log unreadable (ENOTFOUND); charges keep the list price until it reads again');
 });
 
 test('a 429 answer stops reads until its Retry-After has passed, given in seconds or as a date, for at most an hour',async t=>{
