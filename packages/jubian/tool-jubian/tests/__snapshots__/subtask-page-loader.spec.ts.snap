@@ -18,6 +18,8 @@ exports[`exposes subtask rows in PTC output types while accepting other video-me
     issues: string[];
     next: string;
   } & Record<string, JsonValue>;
+  /** 本地原生处理回执查询。found 的 chain 含 evidenceSessionId、original、erasure 和 upscaled 的已校验路径、摘要和任务身份。 */
+  local_erased_upscale?: Record<string, JsonValue>;
   tasks?: {
     queried_at: string;
     page_num: number;

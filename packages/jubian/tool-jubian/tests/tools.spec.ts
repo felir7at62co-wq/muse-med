@@ -416,9 +416,12 @@ describe('tool-jubian registration', () => {
     expect(inject).toEqual(['tools', 'credentials'])
   })
 
-  it('mounts account and conversation Remote services beside the tools', async () => {
+  it('mounts the source proof projection and Remote services beside the tools', async () => {
     const { mounted } = await mount()
-    expect(mounted).toEqual([JubianToken, JubianBudgets, JubianImageRoutes, JubianVideoSelection])
+    expect(mounted).toEqual([
+      expect.objectContaining({ inject: ['sessionProjections'], apply: expect.any(Function) }),
+      JubianToken, JubianBudgets, JubianImageRoutes, JubianVideoSelection,
+    ])
   })
 
   it('registers the domain tools and background watcher', async () => {
@@ -483,7 +486,8 @@ describe('tool-jubian registration', () => {
 
     const video = byName.get('jubian_video')!
     expect((video.properties as Record<string, { enum?: string[] }>).method!.enum)
-      .toEqual(['task', 'tasks', 'subtasks', 'sources', 'unresolved', 'image_generate', 'image_generate_batch', 'upscale', 'retry'])
+      .toEqual(['task', 'tasks', 'subtasks', 'sources', 'find_local_erased_upscale', 'unresolved',
+        'image_generate', 'image_generate_batch', 'upscale', 'retry'])
     const videoProperties = video.properties as Record<string, Record<string, unknown>>
     expect(videoProperties.image_aspect_ratio).toMatchObject({ type: 'string', enum: ['16:9', '9:16'] })
     expect(videoProperties.image_aspect_ratio!.description).toContain('省略时保持 16:9')
