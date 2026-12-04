@@ -8,7 +8,7 @@ import {realpathSync} from 'node:fs';
 import {openGenStore} from './gen-store.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
 import {JubianGenError} from './jubian-gen.mjs';
-import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable} from './gen-relay.mjs';
+import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable,parseGenNotes,applyGenNotes} from './gen-relay.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createVideoProjectStore} from './video-projects-store.mjs';
 import {createCredit} from './credit.mjs';
@@ -83,6 +83,15 @@ test('model table and settings validate strictly',()=>{
  for(const bad of ['x','=r','a=','a=b,a=c','a=b=c','a b=c','a=b,'])assert.throws(()=>parseGenUnavailable(bad),/MUSE_GEN_UNAVAILABLE/,bad);
  assert.throws(()=>applyGenUnavailable(DEFAULT_GEN_MODELS,new Map([['nope','无权限']])),/not in the generation model table/);
  assert.equal(applyGenUnavailable(DEFAULT_GEN_MODELS,new Map()),DEFAULT_GEN_MODELS);
+ const NOTE='审核较严，涉及真人形象容易被拒';
+ assert.deepEqual([...parseGenNotes(`doubao-seedance-2-5-260628=${NOTE}`)],[['doubao-seedance-2-5-260628',NOTE]]);
+ assert.equal(parseGenNotes(undefined).size,0);
+ for(const bad of ['x','=r','a=','a=b,a=c','a=b=c','a b=c','a= b'])assert.throws(()=>parseGenNotes(bad),/MUSE_GEN_NOTES/,bad);
+ assert.throws(()=>applyGenNotes(DEFAULT_GEN_MODELS,new Map([['nope',NOTE]])),/MUSE_GEN_NOTES names nope/);
+ assert.equal(validateGenModels(applyGenNotes(DEFAULT_GEN_MODELS,new Map([['doubao-seedance-2-5-260628',NOTE]]))).video.models.get('doubao-seedance-2-5-260628').note,NOTE);
+ assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,video:{models:[{...DEFAULT_GEN_MODELS.video.models[0],note:'a,b'}]}}),/note/);
+ assert.deepEqual([...resolveGenConfig({MUSE_GEN_NOTES:`doubao-seedance-2-5-260628=${NOTE}`},{accountFile:'/a/b.json'}).notes],[['doubao-seedance-2-5-260628',NOTE]]);
+ assert.throws(()=>resolveGenConfig({MUSE_GEN_NOTES:'a='},{accountFile:'/a/b.json'}),/MUSE_GEN_NOTES/);
  assert.deepEqual([...resolveGenConfig({MUSE_GEN_UNAVAILABLE:'doubao-seedance-2-0-fast-260128=无权限'},{accountFile:'/var/lib/muse/accounts/accounts.json'}).unavailable],[['doubao-seedance-2-0-fast-260128','无权限']]);
  assert.ok(table.image.models.has('gpt-image-2.6-flare'),'gpt-image-2.6-flare is optional, outside the chain');
  assert.deepEqual([...table.video.models.keys()],['doubao-seedance-2-0-260128','doubao-seedance-2-5-260628','doubao-seedance-2-0-fast-260128','doubao-seedance-2-5-flash-261115']);
@@ -284,6 +293,33 @@ test('a video model 剧变 refuses is unavailable for the refusal hold, then off
  s.offset.ms+=3600000;
  assert.equal((await listed()).status,'failing');
  assert.equal((await submit('h3')).status,202);
+});
+
+test('a content refusal or a rejected key does not hold a video model',async t=>{
+ let mode;
+ const jubian=fakeJubian({submit:async()=>{throw mode==='content'?new JubianGenError('content_rejected',{status:400,code:'InputTextSensitiveContentDetected'}):new JubianGenError('supplier_refused',{status:401});},status:async()=>({state:'running'})});
+ const s=await setup(t,{jubian,limits:{refusedHoldMs:3600000}});
+ const model='doubao-seedance-2-5-260628',submit=id=>s.call('POST','/api/muse/gen/video',{body:{request_id:id,model,prompt:PROMPT,resolution:'480p',carded:false}});
+ const listed=async()=>(await s.call('GET','/api/muse/gen/models')).body.video.models.find(item=>item.id===model);
+ mode='content';
+ assert.equal((await s.settled((await submit('c1')).body.job_id)).error.kind,'content_rejected');
+ assert.notEqual((await listed()).status,'unavailable');
+ mode='key';
+ assert.equal((await s.settled((await submit('c2')).body.job_id)).error.kind,'upstream_unavailable');
+ const after=await listed();
+ assert.equal(after.status,'failing');assert.equal(after.until,undefined);
+ assert.equal((await submit('c3')).status,202);
+});
+
+test('a model note is listed with the model and nowhere else',async t=>{
+ const NOTE='审核较严，涉及真人形象容易被拒';
+ const models=validateGenModels(applyGenNotes(DEFAULT_GEN_MODELS,new Map([['doubao-seedance-2-5-260628',NOTE],['gpt-image-2-high','慢']])));
+ const s=await setup(t,{jubian:fakeJubian({images:success(),submit:async()=>({taskId:'cgt-n'}),status:async()=>({state:'running'})}),models});
+ const list=(await s.call('GET','/api/muse/gen/models')).body;
+ assert.equal(list.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').note,NOTE);
+ assert.equal(list.video.models.find(m=>m.id==='doubao-seedance-2-0-260128').note,undefined);
+ assert.equal(list.image.models.find(m=>m.id==='gpt-image-2-high').note,'慢');
+ assert.equal(list.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').status==='unavailable',false);
 });
 
 test('a video supplier failure offers alternatives and never resubmits; unanswered submits and lost tasks stay uncertain',async t=>{

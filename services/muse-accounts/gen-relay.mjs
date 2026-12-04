@@ -58,19 +58,29 @@ const ints=(list,min,max)=>Array.isArray(list)&&list.length>0&&list.length<=64&&
 const subset=(list,allowed)=>Array.isArray(list)&&list.length>0&&list.every(item=>allowed.includes(item))&&new Set(list).size===list.length;
 
 const UNAVAILABLE_REASON=/^[^,=\x00-\x1f\x7f]+$/u;
-const validUnavailable=value=>plain(value)&&Object.keys(value).every(key=>key==='reason')&&typeof value.reason==='string'&&value.reason.trim()===value.reason&&UNAVAILABLE_REASON.test(value.reason)&&[...value.reason].length<=100;
+const validText=text=>typeof text==='string'&&text.trim()===text&&UNAVAILABLE_REASON.test(text)&&[...text].length<=100;
+const validUnavailable=value=>plain(value)&&Object.keys(value).every(key=>key==='reason')&&validText(value.reason);
 
 /** Parse `MUSE_GEN_UNAVAILABLE`: comma-separated `<model id>=<reason>` entries that mark table models unavailable.
  * @param {string|undefined} value Environment value; absent or empty marks nothing.
  * @returns {Map<string,string>} Model id to reason (1–100 characters without `,`, `=` or control characters).
  * @throws {Error} A malformed entry or a repeated id.
  */
-export function parseGenUnavailable(value){
+export function parseGenUnavailable(value){return parseModelTexts(value,'MUSE_GEN_UNAVAILABLE','reason');}
+
+/** Parse `MUSE_GEN_NOTES`: comma-separated `<model id>=<note>` entries that give table models a note for model pickers.
+ * @param {string|undefined} value Environment value; absent or empty gives no notes.
+ * @returns {Map<string,string>} Model id to note (1–100 characters without `,`, `=` or control characters).
+ * @throws {Error} A malformed entry or a repeated id.
+ */
+export function parseGenNotes(value){return parseModelTexts(value,'MUSE_GEN_NOTES','note');}
+
+function parseModelTexts(value,name,what){
  const map=new Map();if(value===undefined||value==='')return map;
  for(const entry of value.split(',')){
-  const at=entry.indexOf('='),id=entry.slice(0,at),reason=entry.slice(at+1);
-  if(at<1||!MODEL_ID.test(id)||map.has(id)||!validUnavailable({reason}))throw Error('Invalid MUSE_GEN_UNAVAILABLE; use <model id>=<reason>[,<model id>=<reason>]');
-  map.set(id,reason);
+  const at=entry.indexOf('='),id=entry.slice(0,at),text=entry.slice(at+1);
+  if(at<1||!MODEL_ID.test(id)||map.has(id)||!validText(text))throw Error(`Invalid ${name}; use <model id>=<${what}>[,<model id>=<${what}>]`);
+  map.set(id,text);
  }
  return map;
 }
@@ -81,12 +91,22 @@ export function parseGenUnavailable(value){
  * @returns {object} Copy of the table with `unavailable: {reason}` on the named image and video models.
  * @throws {Error} A named id that is not in the table.
  */
-export function applyGenUnavailable(table,marks){
- if(!marks.size)return table;
+export function applyGenUnavailable(table,marks){return applyByModel(table,marks,'MUSE_GEN_UNAVAILABLE',(m,reason)=>({...m,unavailable:{reason}}));}
+
+/** Give models of a table a note, listed by `/models` as `note`.
+ * @param {object} table Model table (not yet validated).
+ * @param {Map<string,string>} notes Model id to note, from `parseGenNotes`.
+ * @returns {object} Copy of the table with `note` on the named image and video models.
+ * @throws {Error} A named id that is not in the table.
+ */
+export function applyGenNotes(table,notes){return applyByModel(table,notes,'MUSE_GEN_NOTES',(m,note)=>({...m,note}));}
+
+function applyByModel(table,values,name,apply){
+ if(!values.size)return table;
  const ids=new Set([...(table?.image?.models??[]),...(table?.video?.models??[])].map(m=>m?.id));
- for(const id of marks.keys())if(!ids.has(id))throw Error(`MUSE_GEN_UNAVAILABLE names ${id}, which is not in the generation model table`);
- const mark=list=>list.map(m=>marks.has(m.id)?{...m,unavailable:{reason:marks.get(m.id)}}:m);
- return {...table,image:{...table.image,models:mark(table.image.models)},video:{...table.video,models:mark(table.video.models)}};
+ for(const id of values.keys())if(!ids.has(id))throw Error(`${name} names ${id}, which is not in the generation model table`);
+ const each=list=>list.map(m=>values.has(m.id)?apply(m,values.get(m.id)):m);
+ return {...table,image:{...table.image,models:each(table.image.models)},video:{...table.video,models:each(table.video.models)}};
 }
 
 /** Validate a model table (the default or `MUSE_GEN_MODELS_FILE`).
@@ -108,6 +128,7 @@ export function validateGenModels(value){
   if(m.priceAs!==undefined&&!MODEL_ID.test(m.priceAs))bad('priceAs');
   if(m.quoteTokens!==undefined&&(!plain(m.quoteTokens)||!['input','output','perRef'].every(k=>m.quoteTokens[k]===undefined||Number.isSafeInteger(m.quoteTokens[k])&&m.quoteTokens[k]>=0)))bad('quoteTokens');
   if(m.unavailable!==undefined&&!validUnavailable(m.unavailable))bad('unavailable');
+  if(m.note!==undefined&&!validText(m.note))bad('note');
   image.set(m.id,Object.freeze(structuredClone(m)));
  }
  const chain=value.image.chain;
@@ -118,6 +139,7 @@ export function validateGenModels(value){
  for(const m of Array.isArray(value.video.models)?value.video.models:bad('video models')){
   if(!plain(m)||!MODEL_ID.test(m.id)||m.id===VIDEO_LOGICAL||video.has(m.id)||!subset(m.ratios,RATIOS)||!ints(m.durations,1,60)||!subset(m.resolutions,VIDEO_RESOLUTIONS)||typeof m.audio!=='boolean'||!Number.isSafeInteger(m.maxImages)||m.maxImages<0||m.maxImages>9)bad('video model');
   if(m.unavailable!==undefined&&!validUnavailable(m.unavailable))bad('unavailable');
+  if(m.note!==undefined&&!validText(m.note))bad('note');
   video.set(m.id,Object.freeze(structuredClone(m)));
  }
  if(!subset(value.upscale.resolutions,UPSCALE_RESOLUTIONS))bad('upscale resolutions');
@@ -127,7 +149,7 @@ export function validateGenModels(value){
 /** Resolve generation settings from the environment.
  * @param {object} env Deployment environment.
  * @param {object} context `{accountFile}` absolute path of the account file; the database defaults beside `model-usage/`.
- * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, videoCapMarginPercent:number, unavailable?:Map<string,string>}} Settings;
+ * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, videoCapMarginPercent:number, unavailable?:Map<string,string>, notes?:Map<string,string>}} Settings;
  *  `refusedHoldMs` (`MUSE_GEN_REFUSED_HOLD_MINUTES`, whole minutes 1–10080, default 360) is how long a video model 剧变 refused stays unavailable;
  *  `videoCapMarginPercent` (`MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT`, 0–100, default 10) is added to a video quote at a resolution whose output size is not measured.
  * @throws {Error} Invalid values.
@@ -135,12 +157,12 @@ export function validateGenModels(value){
 export function resolveGenConfig(env,{accountFile}){
  const dbFile=env.MUSE_GEN_DB||join(dirname(accountFile),'generations','generations.sqlite');
  const thumbs=env.MUSE_GEN_THUMBS??'on';if(!['on','off'].includes(thumbs))throw Error('Invalid MUSE_GEN_THUMBS; use on or off');
- const unavailable=parseGenUnavailable(env.MUSE_GEN_UNAVAILABLE);
+ const unavailable=parseGenUnavailable(env.MUSE_GEN_UNAVAILABLE),notes=parseGenNotes(env.MUSE_GEN_NOTES);
  const hold=env.MUSE_GEN_REFUSED_HOLD_MINUTES??'360';
  if(!/^[0-9]{1,5}$/.test(hold)||Number(hold)<1||Number(hold)>10080)throw Error('Invalid MUSE_GEN_REFUSED_HOLD_MINUTES; use whole minutes 1–10080');
  const margin=env.MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT??'10';
  if(!/^[0-9]{1,3}$/.test(margin)||Number(margin)>100)throw Error('Invalid MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT; use a whole percent 0–100');
- return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),...unavailable.size?{unavailable}:{}};
+ return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
 }
 
 class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
@@ -207,14 +229,15 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  const configured=kind=>kind==='image'||kind==='video'?!!tos&&!!jubian?.configured():!!tos&&!!mediakit;
 
  // ---- channel state (memory only) ----
- function mark(model,kind){
+ function mark(model,kind,status){
   if(!models.image.models.has(model)&&!models.video.models.has(model))return;
   const previous=health.get(model);
   if(kind===undefined)health.set(model,{status:'available',last_at:now()});
-  else if(MOVE_KINDS.includes(kind)||outcomeUnknown(kind))health.set(model,{status:'failing',last_error_kind:kind,last_at:now(),...kind==='supplier_refused'&&models.video.models.has(model)?{held_until:now()+limits.refusedHoldMs}:{}});
+  else if(MOVE_KINDS.includes(kind)||outcomeUnknown(kind))health.set(model,{status:'failing',last_error_kind:kind,last_at:now(),...kind==='supplier_refused'&&status!==401&&models.video.models.has(model)?{held_until:now()+limits.refusedHoldMs}:{}});
   else health.set(model,{status:previous?.status??'available',last_error_kind:kind,last_at:now()});
  }
- // A video model 剧变 refused (supplier_refused) is listed unavailable and refused at submit until `held_until`; a later success clears it.
+ // A video model 剧变 refused for access (supplier_refused other than 401: a 403 such as AccessDenied, 404, or no channel) is listed unavailable and refused at submit
+ // until `held_until`; a later success clears it. A content refusal and a rejected key (401) hold nothing.
  const heldUntil=id=>{const until=health.get(id)?.held_until;return until!==undefined&&until>now()?until:null;};
  const heldReason=until=>`供应商拒绝了这个模型，${new Date(until+8*3600000).toISOString().slice(5,16).replace('T',' ')} 后再试`;
  const stickyModel=()=>sticky&&now()-sticky.since<models.image.cooldownMs?sticky.model:undefined;
@@ -568,7 +591,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    }
   }catch(error){
    const kind=error instanceof JubianGenError?error.kind:error?.name==='MediaKitError'?mediaKitKind(error):error?.name==='TosError'?'source_failed':'timeout';
-   if(row.kind==='video')mark(row.model,kind);
+   if(row.kind==='video')mark(row.model,kind,error?.status);
    console.error(`[muse-gen] job ${id} submit ${row.model} ${kind}${failureDetail(error)}`);
    return finish(row,params,failure(row,params,kind));
   }
@@ -848,8 +871,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const inChain=chain.map(id=>models.image.models.get(id));
   answer(200,{
    image:{logical:{id:IMAGE_LOGICAL,default:true,chain,current,cooldown_min:models.image.cooldownMs/60000,ratios:RATIOS.filter(r=>union(inChain,'ratios').includes(r)),counts:union(inChain,'counts').sort((a,b)=>a-b)},
-    models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...statusView(entry),ratios:entry.ratios,counts:entry.counts}))},
-   video:{models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...statusView(entry),ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
+    models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...statusView(entry),...entry.note?{note:entry.note}:{},ratios:entry.ratios,counts:entry.counts}))},
+   video:{models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...statusView(entry),...entry.note?{note:entry.note}:{},ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
    upscale:mediakit?{resolutions:models.upscale.resolutions,price:{unit:'second',yuan_per_unit:0.0125,basis:'按源视频每秒 1.25 分'}}:null,
    erase:mediakit?{price:{unit:'second',yuan_per_unit:null,basis:'字幕擦除还没有定价（火山价格未核对）'}}:null,
   });
@@ -941,7 +964,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  */
 export async function openGenRelay({env=process.env,accountFile,globalModels,stopList,credit,viewers,videoProjects,tosModule,mediaKitModule,now=Date.now}){
  const config=resolveGenConfig(env,{accountFile});
- const models=validateGenModels(applyGenUnavailable(config.modelsFile?JSON.parse(await readFile(config.modelsFile,'utf8')):DEFAULT_GEN_MODELS,config.unavailable??new Map()));
+ const models=validateGenModels(applyGenNotes(applyGenUnavailable(config.modelsFile?JSON.parse(await readFile(config.modelsFile,'utf8')):DEFAULT_GEN_MODELS,config.unavailable??new Map()),config.notes??new Map()));
  // Storage and MediaKit are optional parts: bad or missing settings turn their routes off instead of stopping the gateway.
  const optional=(name,build)=>{try{return build();}catch(error){void error;console.error(`[muse-gen] ${name} settings are invalid; that part of generation is off`);return undefined;}};
  const tosConfig=optional('Storage',()=>tosModule?.loadTosConfig(env)),mediaKitConfig=optional('MediaKit',()=>mediaKitModule?.loadMediaKitConfig(env));
