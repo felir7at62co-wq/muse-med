@@ -39,8 +39,10 @@ interface Setup {
   cwd?: string
   /** The CSV body the export streams, already as the console writes it. */
   csv?: string
+  /** The Bot DS Bot names for Session `s-1`. */
+  bot?: { id: string; name: string }
 }
-async function setup({ who, role = 'admin', answer = { go: true }, csv = '' }: Setup = {}) {
+async function setup({ who, role = 'admin', answer = { go: true }, csv = '', bot }: Setup = {}) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SystemPrompt)
@@ -63,6 +65,7 @@ async function setup({ who, role = 'admin', answer = { go: true }, csv = '' }: S
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     // A stand-in for DS Bot's spending service, which is where the card and the asker come from.
     scope.provide('museSpend', { ask, ...(who === undefined ? {} : { whoAsked: () => who }) } as never)
+    if (bot !== undefined) scope.provide('museCallLabels', { bot: (session: string) => session === 's-1' ? bot : undefined } as never)
     mountMuseConsoleTools(scope, client as never)
   } })
   await fiber.await()
@@ -230,6 +233,28 @@ it('words the console\'s failures for the person and never retries', async () =>
   expect(outcome).toContain('"code":"conflict"')
   expect(outcome).toContain('已经被别人改过')
   expect(client.commit).toHaveBeenCalledTimes(1)
+})
+
+it('logs each committed feedback change in one line, without the reply, the card or the token', async () => {
+  const bot = { id: 'bot-7', name: '编剧' }
+  const id = 'a'.repeat(32)
+  for (const [who, card] of [['owner', true], ['own-schedule', false], ['room', false]] as const) {
+    const { ctx } = await setup({ who, role: 'owner', bot })
+    const info = vi.spyOn(ctx.logger, 'info').mockImplementation(() => undefined)
+    await executeToolFixture(ctx, { name: 'muse_console_change', callId: ToolCallId(who), signal: new AbortController().signal,
+      arguments: { do: 'feedback.handle', args: { id, status: 'resolved', reply: '修好了，请再试' } }, agent: { id: 's-1' } as never })
+    expect(info).toHaveBeenCalledTimes(1)
+    const line = String(info.mock.calls[0]![0])
+    expect(JSON.parse(line)).toEqual({ event: 'muse-console-change', do: 'feedback.handle', feedback: id, via: 'muse', asker: who, card,
+      bot, session: 's-1' })
+    for (const secret of ['修好了', 'plan-1', '导出太慢']) expect(line).not.toContain(secret)
+  }
+  const { ctx } = await setup({ who: 'owner' })
+  const info = vi.spyOn(ctx.logger, 'info').mockImplementation(() => undefined)
+  await run(ctx, 'muse_console_change', { do: 'feedback.handle', args: { id: '导出太慢的那条' } })
+  expect(JSON.parse(String(info.mock.calls[0]![0]))).toMatchObject({ feedback: null, bot: null, session: null })
+  await run(ctx, 'muse_console_change', { do: 'quota.set_person', args: { person: 'u2' } })
+  expect(info).toHaveBeenCalledTimes(1)
 })
 
 it('streams the records export into the workspace and answers with the file, not the table', async () => {

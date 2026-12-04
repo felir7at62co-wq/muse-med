@@ -196,6 +196,15 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
 
   const abilities = async (): Promise<MuseConsoleAbilities> => await client.abilities()
 
+  // One info line per committed feedback change: the ability, the entry, who asked, whether the card was asked, and the
+  // asking Session with its Bot. The reply, the card text and the plan token stay out of the log.
+  const logFeedbackChange = (doName: string, id: unknown, who: ConsoleAsker, card: boolean, exec: ToolRunContext): void => {
+    if (!doName.startsWith('feedback.')) return
+    const session = exec.agent?.id ?? null
+    ctx.logger.info(JSON.stringify({ event: 'muse-console-change', do: doName, feedback: feedbackIdOf(id), via: 'muse',
+      asker: who, card, bot: callBotOf(ctx, session) ?? null, session }))
+  }
+
   ctx.tools.register(defineTool({
     name: CONSOLE_READ_TOOL, deferLoading: true,
     description: '读网页管理台里这个账号能看的东西，用这台电脑上登录的 Muse 账号，权限跟这个人在网页上一样。'
@@ -286,6 +295,11 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       try {
         // The console reads the entry, checks the arguments and writes the card text; nothing changes yet.
         const prepared = await client.prepare(doName, argsOf(args.args))
+        const commit = async (card: boolean) => {
+          const done = await client.commit(prepared.token)
+          logFeedbackChange(doName, argsOf(args.args).id, who, card, exec)
+          return done
+        }
         // A Bot's turn of any kind is asked on the card like the owner's own typing, because a Bot's chat may be one a
         // chat app answers into; a change only the person may approve is never made where they are not there.
         if (prepared.ownerOnly === true && who !== 'owner') {
@@ -295,14 +309,14 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
         if (item.confirm === 'none' && prepared.ownerOnly !== true) {
           // A change the console asks no card for (such as filling in where a script came from): the account's role
           // decides, the console records it, and what is marked as Muse's own guess can be undone.
-          const done = await client.commit(prepared.token)
+          const done = await commit(false)
           return json({ state: 'done', do: doName, result: done.result, confirmed: 'without-card',
             guidance: `这一笔管理台不要求弹卡，按账号权限直接做了：\n${prepared.card}\n管理台里已经记下这一笔，能撤回的照旧能撤回。` })
         }
         if (who === 'room') {
           // This account's own Bot room: only its Bots are members and no chat app writes in, so a change that spends
           // nothing goes ahead under the account's role (owner decision 2026-11-30); the console records it.
-          const done = await client.commit(prepared.token)
+          const done = await commit(false)
           return json({ state: 'done', do: doName, result: done.result, confirmed: 'without-card',
             guidance: `这一笔是这个账号自己的 Bot 群聊里发起的，不花钱，按账号权限直接做了，没有弹卡：\n${prepared.card}\n`
               + '管理台里已经记下这一笔，能撤回的照旧能撤回。' })
@@ -310,7 +324,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
         if (who === 'own-schedule') {
           // The owner's own schedule, made by them in Muse: nobody is watching, so there is no card to ask; the console
           // already recorded what this will do.
-          const done = await client.commit(prepared.token)
+          const done = await commit(false)
           return json({ state: 'done', do: doName, result: done.result, guidance: '这是主人本人在 Muse 里建的定时任务发起的，没有人能点卡，'
             + `所以直接照计划做了：\n${prepared.card}\n管理台里已经记下这一笔，能撤回的照旧能撤回。` })
         }
@@ -321,7 +335,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
         const answer = await gate.ask({ exec, tool: CONSOLE_CHANGE_TOOL, reason: prepared.card, nothing: NOTHING_CHANGED })
         if (!answer.go) return { state: 'not-confirmed', reason: answer.reason }
         if (exec.signal.aborted) return { state: 'not-confirmed', reason: '已停止，' + NOTHING_CHANGED }
-        const done = await client.commit(prepared.token)
+        const done = await commit(true)
         return json({ state: 'done', do: doName, result: done.result, guidance: DONE })
       } catch (error) { return failure(error) }
     },
@@ -349,6 +363,9 @@ async function freeName(root: string): Promise<string> {
 
 /** One JSON answer, as the tool result type, for a call's own data. */
 const json = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue
+
+/** A feedback entry's id as the console writes it (32 hexadecimal digits), or null, so no other text reaches the log. */
+const feedbackIdOf = (value: unknown): string | null => typeof value === 'string' && /^[0-9a-f]{32}$/i.test(value) ? value : null
 
 /** A tool's `args` object as the console takes it: strings, numbers and arrays as written. */
 const argsOf = (value: unknown): Record<string, unknown> =>
