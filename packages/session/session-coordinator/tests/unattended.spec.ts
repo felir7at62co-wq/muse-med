@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -15,6 +16,7 @@ import Goals from '../../../goal/goal/src/index.ts'
 import Coordinator, { type Config } from '../src/index.ts'
 import { latest, revise } from '../src/ledger.ts'
 import { mainSessionPrompt } from '../src/prompt.ts'
+import type { SourceReviewProgress } from '../src/source-review-next-step.ts'
 import type { CoordinationTask, CoordinationTaskId, DispatchRequest } from '../src/types.ts'
 import { setup, textResponse } from './fixture.ts'
 
@@ -220,6 +222,64 @@ describe('unattended Main Session', () => {
     } else expect(continuation).toBeUndefined()
     expect(ask).not.toHaveBeenCalled()
     expect(latest(blocked).report?.outcome).toBe('blocked')
+  })
+
+  it('discards local review progress if its receipt is stale or new human input revokes the assignment', async () => {
+    const script: Script = Array.from({ length: 18 }, () => ({ messages }) => {
+      const assignment = messages.findLast(message => message.role === 'user' && message.source?.kind === 'muse-coordination'
+        && message.source.purpose === 'assignment')?.source
+      if (assignment?.kind !== 'muse-coordination') return textResponse('已收到')
+      if (!messages.some(message => message.role === 'tool' && message.toolCallId === 'checkpoint')) {
+        return toolCallResponse('checkpoint', 'coordinator_report', { task_id: assignment.taskId, revision: assignment.revision,
+          outcome: 'blocked', summary: '源片仍需复核。' })
+      }
+      if (!messages.some(message => message.role === 'tool' && message.toolCallId === 'check-local-review')) {
+        return toolCallResponse('check-local-review', 'fixture_review_checkpoint', {})
+      }
+      return textResponse('已收到')
+    })
+    const test = await fixture({ unattended: false }, script)
+    const progress: SourceReviewProgress = { package: 2, episode: '10', file_path: join(test.root, 'P2.mp4'),
+      status: 'scan_saved', pending_packages: [2] }
+    let checked = false
+    test.ctx.tools.register(defineTool({
+      name: 'fixture_review_checkpoint', description: 'Test the still-current blocked review checkpoint', parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(_args, { agent }) {
+        if (agent === undefined) throw Error('Expected live worker')
+        const checkpoint = await waitTask(test, task => latest(task).sessionId === agent.id && latest(task).status === 'finishing')
+        const saved = latest(checkpoint).report
+        if (saved === null) throw Error('Expected saved blocked report')
+        const missing = { ...checkpoint, id: brandString<CoordinationTaskId>('unknown-task') }
+        const stale = revise(checkpoint, { report: { ...saved, throughSeq: saved.throughSeq - 1 } })
+        await expect(test.service.recordLocalSourceReview(agent, missing, progress)).resolves.toBeUndefined()
+        await expect(test.service.recordLocalSourceReview(agent, stale, progress)).resolves.toBeUndefined()
+
+        const store = test.ctx.sessions
+        const flush = store.flush.bind(store)
+        const intercept = vi.spyOn(store, 'flush').mockImplementation(async (session) => {
+          if (session === agent.session) {
+            session.append('user/message', createUserMessage({ source: { kind: 'user' },
+              content: [{ type: 'text', text: '我接手手动复核。' }] }), { surfaceOp: 'append' })
+          }
+          return flush(session)
+        })
+        try {
+          await expect(test.service.recordLocalSourceReview(agent, checkpoint, progress)).resolves.toBeUndefined()
+          expect(intercept).toHaveBeenCalledWith(agent.session)
+        } finally { intercept.mockRestore() }
+        checked = true
+        return 'Stale local review results were discarded.'
+      },
+    }))
+    test.main.followup(createUserMessage({ source: { kind: 'user' },
+      content: [{ type: 'text', text: '请派发一个无人值守制作任务，只复核第10集。' }] }))
+    await test.main.whenIdle()
+    const task = await test.service.dispatch(test.main, { ...request, cwd: test.root })
+    const worker = test.ctx.agents.get(latest(task).sessionId)
+    if (worker === undefined) throw Error('Expected live worker')
+    await worker.whenIdle()
+    expect(checked).toBe(true)
   })
 
   it('restores a named-worker queue, runs independent work and sends the original request once when the job ends', async () => {
