@@ -68,6 +68,7 @@
     "src/generation-watch-native-delivery.ts",
     "src/generation-watch-store.ts",
     "src/generation-watch-attestor.ts",
+    "src/video-submit-paths.ts",
     "src/generation-watch-delivery.ts",
     "src/video-session.ts",
     "src/video-session-types.ts",
