@@ -235,7 +235,7 @@ def build(payload, st, sch, bots, planned=()):
             if s["op"] == "recreate":
                 prompt = s.get("prompt") or replace_once(old["prompt"], s.get("replace", []), s["title"])
                 step["new"] = {"title": s.get("new_title", old["title"]), "prompt": prompt, "when": s["when"],
-                               "target_bot": target or _owner(bots, old)}
+                               "target_bot": target or (None if old.get("roomId") else _owner(bots, old))}
                 if not target and old.get("roomId"):
                     step["new"]["target_room"] = old["roomId"]
                 step["resume_old_after"] = False
@@ -297,8 +297,8 @@ def describe(steps, out, extra=()):
         elif op.startswith("schedule-"):
             old, new = s.get("old"), s.get("new")
             if op == "schedule-recreate":
-                room = "（发在原来的群里）" if new.get("target_room") else ""
-                lines.append(f"换定时  {old['title']}（{old['status']}，{old.get('rrule', '').split('RRULE:')[-1] or old.get('kind')}）-> {new['title']} {json.dumps(new['when'], ensure_ascii=False)}，给 {new['target_bot']}{room}，提示 {len(old['prompt'])} -> {len(new['prompt'])} 字")
+                to = f"给 {new['target_bot']}" if new["target_bot"] else "发在原来的群里"
+                lines.append(f"换定时  {old['title']}（{old['status']}，{old.get('rrule', '').split('RRULE:')[-1] or old.get('kind')}）-> {new['title']} {json.dumps(new['when'], ensure_ascii=False)}，{to}，提示 {len(old['prompt'])} -> {len(new['prompt'])} 字")
             elif op == "schedule-create":
                 lines.append(f"建定时  {new['title']} {json.dumps(new['when'], ensure_ascii=False)}，给 {new['target_bot']}，提示 {len(new['prompt'])} 字")
             else:

@@ -118,6 +118,17 @@ def test_a_new_bot_can_copy_the_source_skills_except_some_and_an_unknown_skill_s
             raise AssertionError(payload)
 
 
+def test_recreating_a_room_schedule_posts_to_the_same_room_without_needing_an_owner_bot(tmp_path, capsys):
+    team = load_module(tmp_path)
+    old = {'id': 'task-9c0419db', 'roomId': 'room-1', 'title': '群里日报', 'status': 'active', 'kind': 'daily', 'prompt': '旧提示'}
+    when = {'kind': 'daily', 'time': '18:00', 'timeZone': 'Asia/Shanghai'}
+    [step] = team.build({'schedules': [{'op': 'recreate', 'title': '群里日报', 'id_tail': '9c0419db', 'prompt': '新提示', 'when': when}]},
+                        {'capabilities': []}, {'tasks': [old]}, {})
+    assert step['new'] == {'title': '群里日报', 'prompt': '新提示', 'when': when, 'target_bot': None, 'target_room': 'room-1'}
+    team.describe([step], str(tmp_path / 'plan.json'))
+    assert '群里日报 {"kind": "daily", "time": "18:00", "timeZone": "Asia/Shanghai"}，发在原来的群里，提示 3 -> 3 字' in capsys.readouterr().out
+
+
 def test_restoring_a_paused_schedule_sets_it_active_again(tmp_path, capsys):
     team = load_module(tmp_path)
     old = {'id': 'task-5d23ede8', 'sessionId': 's1', 'title': '改编考试派单 · 周日', 'status': 'active', 'updatedAt': 1}
