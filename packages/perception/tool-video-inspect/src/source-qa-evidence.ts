@@ -4,7 +4,7 @@ import { basename } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
-import { hasReviewUncertainty, installReviewState, pendingReview, reviewEvidenceJson, reviewsOf, type VideoReviewReader } from './review-state.ts'
+import { hasReviewUncertainty, installReviewState, reviewEvidenceJson, reviewsOf, type ReviewFrame, type VideoReviewReader } from './review-state.ts'
 import { installSourceQaState, sourceQaOwnsReview, sourceQaStateOf, type SourceQaStateReader } from './source-qa-state.ts'
 
 /** Exact video and observation files already hashed by a Host consumer. */
@@ -34,6 +34,12 @@ export interface VideoSourceQaEvidenceBinding extends VideoObservationEvidenceBi
 }
 
 function hash(value: Uint8Array | string): string { return createHash('sha256').update(value).digest('hex') }
+
+type ObservedFrame = ReviewFrame & { observation: NonNullable<ReviewFrame['observation']> }
+
+function isObservedFrame(frame: ReviewFrame): frame is ObservedFrame {
+  return frame.exposed && frame.image !== undefined && frame.observation !== undefined
+}
 
 /** Host verifier retaining the review and issuance projections for its owning scope.
  * @param session - Initiating Session, or undefined when no Session owns the call.
@@ -122,9 +128,8 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
   for (const { row: candidate } of owner.reviews) {
     if (candidate.id === binding.reviewId && await sameTarget(candidate.path, source)) { review = candidate; break }
   }
-  if (review === undefined || review.id !== binding.reviewId || pendingReview(review) !== 0 || review.frames.length === 0
-    || review.scanned_until < review.duration || review.frames.some(frame => !frame.exposed || frame.image === undefined
-      || frame.observation === undefined || hasReviewUncertainty(frame.observation.uncertainty))) {
+  if (review === undefined || !review.scan_complete || review.frames.length === 0
+    || review.scanned_until < review.duration || !review.frames.every(isObservedFrame)) {
     throw Error(`SOURCE_QA_REVIEW: 当前视频仍需${reviewTool}完整scan、next实际看图及observe；缺口可通过scan.timestamps_seconds免费补看。`)
   }
   if (!owner.reviews.some(entry => entry.row === review && entry.owned)) {
@@ -173,9 +178,16 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
   }
   if ((await ctx.fs.stat(source, signal))?.version !== review.source_version
     || !(await capture()).reviews.some(entry => entry.owned && JSON.stringify(entry.row) === captured)) throw Error('SOURCE_QA_CHANGED: 核验期间源片或观察记录变化。')
+  const unresolved = review.frames.filter(frame => hasReviewUncertainty(frame.observation.uncertainty))
+  if (unresolved.length > 0) {
+    const frameIds = unresolved.slice(0, 4).map(frame => frame.id)
+    throw Error(`SOURCE_QA_REVIEW: review_id=${review.id} 已完成扫描，仍有 ${unresolved.length} 帧的观察待核实。`
+      + `请在原审看会话中用 ${reviewTool} 对同一 review_id 按批次上限 revisit 缓存原图，从 frame_ids=${JSON.stringify(frameIds)} 开始，`
+      + '再用 observe 更新实际观察。')
+  }
   if (ocrBinding !== undefined) {
     for (const frame of review.frames) {
-      const check = frame.observation?.character_checks?.find(item => item.status !== 'match')
+      const check = frame.observation.character_checks?.find(item => item.status !== 'match')
       if (check !== undefined) {
         const time = (frame.decoded_time ?? frame.time).toFixed(2)
         const reference = check.reference_asset_id === undefined ? '' : `参考资产 ID ${check.reference_asset_id}。`
