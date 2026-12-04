@@ -861,3 +861,33 @@ test('a video names portraits as portrait:<id>: 剧变 receives portrait://, a f
  assert.equal(confirmed.status,202);
  assert.equal(s.jubian.calls.filter(c=>c.op==='submit').length,2,'the refused submit sent nothing');
 });
+
+test('a batch estimate checks each item\'s portraits and answers one portrait_fallback for the whole batch',async t=>{
+ const jubian=portraitJubian();
+ const s=await setup(t,{jubian,limits:{portraitCheckMs:60000}});
+ const good=(await s.call('POST','/api/muse/gen/portraits',{body:{ref:await uploadedImage(s)}})).body.char_id;
+ const bad=(await s.call('POST','/api/muse/gen/portraits',{body:{ref:await uploadedImage(s,{data:png(9,9)})}})).body.char_id;
+ jubian.states[good]={status:'active'};jubian.states[bad]={status:'failed',failReason:'人脸不清晰'};
+ const item={model:'doubao-seedance-2-0-260128',resolution:'480p',duration_sec:5,shots:1};
+ const bare=(await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[item]}})).body;
+ assert.equal(Object.hasOwn(bare,'portrait_fallback'),false);
+ const named=await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{...item,portraits:[good,bad]},{...item,portraits:[bad]},item]}});
+ assert.equal(named.status,200);
+ assert.equal(named.body.fen,3*bare.fen,'portraits do not change the price');
+ assert.deepEqual(named.body.portrait_fallback,[{char_id:bad,fail_reason:'人脸不清晰',text:'这个人像入库没通过（原因：人脸不清晰），会改用原图生成，可能被审核拦下；被拦下不扣钱'}]);
+ assert.deepEqual(s.jubian.calls.filter(c=>c.op==='portrait_status').map(c=>c.charId),[good,bad],'each named portrait is read once');
+ jubian.states[bad]={status:'active'};
+ assert.deepEqual((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{...item,portraits:[bad]}]}})).body.portrait_fallback?.map(f=>f.char_id),[bad],'a fresh stored state is not read again');
+ const stranger=await s.call('POST','/api/muse/gen/video/estimate',{account:'stranger',body:{items:[item,{...item,portraits:[good]}]}});
+ assert.equal(stranger.status,403);assert.match(stranger.body.reason,/^第 2 项：没有这个人像/);
+ assert.equal((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{...item,portraits:['c_unknown']}]}})).status,403);
+ for(const portraits of [[good,good],['portrait:'+good],good,Array.from({length:10},(_,i)=>'c_'+i)])
+  assert.equal((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{...item,portraits}]}})).status,400,JSON.stringify(portraits));
+ const many=Array.from({length:101},(_,i)=>'c_many'+i);
+ for(const char_id of many)s.store.addPortrait({char_id,sha256:'b'.repeat(64),key:'k',mime:'image/png',bytes:40,status:'active',account_id:'acct',project_id:''});
+ const items=Array.from({length:12},(_,i)=>({...item,portraits:many.slice(i*9,i*9+9)}));
+ const tooMany=await s.call('POST','/api/muse/gen/video/estimate',{body:{items}});
+ assert.equal(tooMany.status,400);assert.equal(tooMany.body.reason,'一次估价最多引用 100 个不同的人像');
+ assert.equal((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:items.slice(0,11)}})).status,200,'99 distinct portraits are allowed');
+ assert.equal((await s.call('GET','/api/muse/gen/jobs')).body.items.length,0);
+});

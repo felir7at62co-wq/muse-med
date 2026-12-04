@@ -25,6 +25,9 @@ const PORTRAIT_MIMES=['image/png','image/jpeg','image/webp'];
 const PORTRAIT_REF=/^portrait:(c_[A-Za-z0-9_-]{1,80})$/;
 /** What a client shows before a video uses a portrait whose enrolment failed: 剧变 then sends the original image, which moderation may refuse. */
 const fallbackText=row=>`这个人像入库没通过${row.fail_reason?`（原因：${row.fail_reason}）`:''}，会改用原图生成，可能被审核拦下；被拦下不扣钱`;
+const fallbackEntry=row=>({char_id:row.char_id,...row.fail_reason?{fail_reason:row.fail_reason}:{},text:fallbackText(row)});
+/** Most distinct portraits one batch estimate may name; each stale one costs a read from 剧变. */
+const ESTIMATE_PORTRAITS=100;
 const TEXT={
  clipNotRecorded:'片子记录没写上，这次没有出片，也没有扣钱',
  jobNotRecorded:'任务记录没写上，这次没有生成，也没有扣钱',
@@ -467,7 +470,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    const price=pricing.video({model:entry.id,seconds:duration,resolution,ratio});
    if(expected!==undefined&&expected!==price.fen)throw new HttpError(409,'quote_changed','价格变了，请看一眼新的报价再确认');
    const portraits=[...refs,...first?[first]:[]].filter(ref=>ref.portrait).map(ref=>ref.portrait),fallback=[];
-   for(const charId of portraits){const row=await portraitState(charId);if(row.status==='failed')fallback.push({char_id:charId,...row.fail_reason?{fail_reason:row.fail_reason}:{},text:fallbackText(row)});}
+   for(const charId of portraits){const row=await portraitState(charId);if(row.status==='failed')fallback.push(fallbackEntry(row));}
    if(!quote&&fallback.length&&body.confirm_portrait_fallback!==true)throw new HttpError(409,'portrait_fallback_unconfirmed','有人像入库没通过，会改用原图生成，确认后带上 confirm_portrait_fallback 再提交',{portrait_fallback:fallback});
    const imageParams=ref=>ref.portrait?{ref:ref.ref,portrait:ref.portrait}:{ref:ref.ref,key:ref.key,mime:ref.mime,bytes:ref.bytes};
    const clip=body.clip===undefined?undefined:clipTarget(body.clip,session);
@@ -879,14 +882,24 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   rate('estimate',session.id,60);
   const body=await readJson(req,262144);only(body,['items']);
   if(!Array.isArray(body.items)||!body.items.length||body.items.length>200)throw invalid('items 要有 1–200 项');
-  let total=0,capTotal=0,missing;const items=[];
+  let total=0,capTotal=0,missing;const items=[],named=new Set();
   body.items.forEach((item,index)=>{
-   only(item,['model','resolution','ratio','duration_sec','shots']);
+   only(item,['model','resolution','ratio','duration_sec','shots','portraits']);
    const entry=typeof item.model==='string'?models.video.models.get(item.model):undefined;if(!entry)throw invalid(`第 ${index+1} 项：没有这个出视频模型`);
    const resolution=item.resolution??'720p';if(!entry.resolutions.includes(resolution))throw invalid(`第 ${index+1} 项：这个模型不支持这个分辨率`);
    if(item.ratio!==undefined&&!entry.ratios.includes(item.ratio))throw invalid(`第 ${index+1} 项：这个模型不支持这个比例`);
    if(!entry.durations.includes(item.duration_sec))throw invalid(`第 ${index+1} 项：时长不对`);
    if(!Number.isSafeInteger(item.shots)||item.shots<1||item.shots>10000)throw invalid(`第 ${index+1} 项：shots 要是 1–10000`);
+   if(item.portraits!==undefined){
+    if(!Array.isArray(item.portraits)||item.portraits.length>entry.maxImages)throw invalid(`第 ${index+1} 项：portraits 最多 ${entry.maxImages} 个`);
+    if(new Set(item.portraits).size!==item.portraits.length)throw invalid(`第 ${index+1} 项：人像重复了`);
+    for(const charId of item.portraits){
+     if(typeof charId!=='string'||!PORTRAIT_ID.test(charId))throw invalid(`第 ${index+1} 项：人像编号不对`);
+     if(!store.portrait(charId)||!mayUsePortrait(charId,session.id))throw new HttpError(403,'forbidden',`第 ${index+1} 项：${PORTRAIT_FORBIDDEN}`);
+     named.add(charId);
+    }
+    if(named.size>ESTIMATE_PORTRAITS)throw invalid(`一次估价最多引用 ${ESTIMATE_PORTRAITS} 个不同的人像`);
+   }
    const off=entry.unavailable?.reason??(heldUntil(entry.id)!==null?heldReason(heldUntil(entry.id)):null);
    if(off!==null){missing??=`第 ${index+1} 项（${entry.id}）暂不可用：${off}`;items.push({fen:null,yuan:null,basis:`暂不可用：${off}`,unavailable:{reason:off}});return;}
    const q=pricing.video({model:entry.id,seconds:item.duration_sec,resolution,ratio:item.ratio??VIDEO_DEFAULT_RATIO});
@@ -894,7 +907,10 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    const fen=q.fen*item.shots,cap=q.capFen*item.shots;total+=fen;capTotal+=cap;
    items.push({fen,yuan:yuan(fen),cap_fen:cap,cap_yuan:yuan(cap),basis:`${entry.id} ${resolution} ${item.duration_sec} 秒 × ${item.shots} 条，每条约 ${money(q.fen)}（按剧变价目估算）`});
   });
-  answer(200,missing?{fen:null,yuan:null,cap_fen:null,cap_yuan:null,basis:missing,items}:{fen:total,yuan:yuan(total),cap_fen:capTotal,cap_yuan:yuan(capTotal),basis:`共 ${items.length} 项，按剧变价目估算`,items});
+  const fallback=[];
+  for(const charId of named){const row=await portraitState(charId);if(row.status==='failed')fallback.push(fallbackEntry(row));}
+  answer(200,{...missing?{fen:null,yuan:null,cap_fen:null,cap_yuan:null,basis:missing,items}:{fen:total,yuan:yuan(total),cap_fen:capTotal,cap_yuan:yuan(capTotal),basis:`共 ${items.length} 项，按剧变价目估算`,items},
+   ...fallback.length?{portrait_fallback:fallback}:{}});
  }
  async function getJob(id,session,answer){
   rate('jobs',session.id,120);
