@@ -748,6 +748,29 @@ describe('stageEpisodeDelivery', () => {
     await expectNoDelivery(f)
   })
 
+  it('defers only the absent human listening in an otherwise strict unattended stage', async () => {
+    const f = await reviewedFixture(true, true)
+    const filmPath = join(f.project, '_probe/delivery-config/film-reviews.json')
+    await changeJson(filmPath, (row) => {
+      const film = (row.films as Record<string, Record<string, unknown>>)['26']!
+      film.audio = 'unverified'
+      ;(film.content_review as Record<string, unknown>).audio = { status: 'unverified', ranges: [] }
+    })
+    await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('CONTENT_REVIEW_PENDING')
+    await expectNoDelivery(f)
+    const input = { ...f.input, settings: { ...f.input.settings, deferListening: true } }
+    const { transcriptsPath: _transcriptsPath, ...withoutTranscripts } = input
+    await expect(stageEpisodeDelivery(withoutTranscripts, f.draft)).rejects.toThrow('缺少 speech_transcripts')
+    await expectNoDelivery(f)
+    const result = await stageEpisodeDelivery(input, f.draft)
+    expect(result.delivery_package).toMatchObject({ status: 'candidate' })
+    expect(result.warnings).toContain('待人工复核：' + LISTENING_PENDING)
+    const receipt: unknown = JSON.parse(await readFile(f.receipt, 'utf8'))
+    expect(receipt).toMatchObject({ status: 'candidate', content_review: { pending: [LISTENING_PENDING] },
+      speech_evidence_sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) })
+    expect(receipt).not.toHaveProperty('speech_pending')
+  })
+
   it('archives and reuses an unattended candidate with human listening still pending', async () => {
     const f = await reviewedFixture(true, true)
     const input: Parameters<typeof stageEpisodeDelivery>[0] = { ...f.input, contentReviewVerifier: async (binding) => {

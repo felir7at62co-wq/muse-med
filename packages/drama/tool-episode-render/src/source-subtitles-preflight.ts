@@ -63,7 +63,11 @@ export type ScanSource = ((project: string, path: string, bytes: string) => Prom
   ranges: { path: string; scan: RawScan }[]
 }>) & { readonly signal: AbortSignal }
 
-/** Check the Host's current task identity without giving the model a new setting to toggle. */
+/** Identify the current Host worker for an explicit unattended production assignment.
+ * @param ctx - Host scope with an optional coordinator service.
+ * @param agent - Actual live caller whose assignment is being checked.
+ * @returns True when the coordinator verifies this caller's current unattended production scope.
+ */
 export function isTaskUnattended(ctx: Pick<Context, 'get'>, agent: ToolRunContext['agent']): boolean {
   const coordinator: unknown = (ctx.get as (name: string) => unknown)('sessionCoordinator')
   if (!agent || coordinator === null || typeof coordinator !== 'object') return false

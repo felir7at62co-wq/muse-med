@@ -1350,8 +1350,10 @@ export function apply(ctx: Context, config: Config = {}): void {
       speech_transcripts, speech_decisions, ...args }, exec) => {
       const session = exec.agent?.session
       const unattended = unattendedReviewMode(ctx)
-      const sourceSubtitleScan = (args.method === 'render' || args.method === 'stage_delivery') && isTaskUnattended(ctx, exec.agent)
-        ? createSourceSubtitleScanner(ctx, exec, sourceQaScope?.ledger) : undefined
+      const unattendedProduction = (args.method === 'render' || args.method === 'stage_delivery') && isTaskUnattended(ctx, exec.agent)
+      const sourceSubtitleScan = unattendedProduction ? createSourceSubtitleScanner(ctx, exec, sourceQaScope?.ledger) : undefined
+      const renderSettings = unattended ? { ...settings, unattendedReview: true }
+        : args.method === 'stage_delivery' && unattendedProduction ? { ...settings, deferListening: true } : settings
       const withProof = async (detail: string, verify: (scope: ProofScope, signal: AbortSignal) => void | Promise<void>) => {
         const state = (status: 'waiting' | 'resumed' | 'cancelled') => {
           ctx.logger.info('EP%s %s: %s (%s)', args.episode, detail, status, exec.callId)
@@ -1392,7 +1394,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         ...(last_shot === undefined ? {} : { lastShot: last_shot }),
         ...(ending_audio === undefined ? {} : { endingAudio: ending_audio }),
         ...(ending_effect === undefined ? {} : { endingEffect: ending_effect }),
-      }, unattended ? { ...settings, unattendedReview: true } : settings, (binding, projectRoot) => withProof(
+      }, renderSettings, (binding, projectRoot) => withProof(
         'SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少源片复验服务', async (scope, signal) => {
           if (binding.localDialoguePatch !== undefined) {
             if (scope.verifyDialogue === undefined) throw Error('SOURCE_DIALOGUE_PATCH: 当前 Muse 未启用同一会话的修音源片复验。')
