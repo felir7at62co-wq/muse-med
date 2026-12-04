@@ -875,7 +875,10 @@ def store_call(release: Path, script: str, env: dict) -> str:
     r = subprocess.run([*as_user(GW_USER), node, '--input-type=module', '-e', script, f'{sub}/store.mjs', str(L.gw_data / 'accounts.json')],
                        capture_output=True, text=True, env={'PATH': '/usr/bin:/bin', **env}, cwd=str(sub), timeout=120)
     if r.returncode:
-        raise RuntimeError('the account store refused: ' + clean((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else 'no output'))
+        lines = (r.stderr or r.stdout).strip().splitlines()
+        # Node ends an uncaught error's report with its version line; the thrown message is the last "...Error: ..." line.
+        reason = next((l for l in reversed(lines) if re.match(r'\s*\w*Error: ', l)), lines[-1] if lines else 'no output')
+        raise RuntimeError('the account store refused: ' + clean(reason.strip()))
     return r.stdout.strip().splitlines()[-1]
 
 
