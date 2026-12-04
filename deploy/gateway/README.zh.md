@@ -143,6 +143,10 @@ r51（2026-12-02 15:51，按主人 2026-12-01 20:52 的常备批准发版；范�
 
 r52 在 2026-12-04 00:43 到 00:56 上线后被撤回：注册送额度进程会加载线上网关的 `credit-store.mjs`，r52 的版本每次打开账本都在写锁下把全部扣费扫一遍，于是网关的聊天预扣和结算报 `database is locked`（两次聊天回 502，一笔扣费没结算）。r52b 加上账本修复：每次账本写入最多等五秒，等别的连接放开写锁；只有网关会迁移或补写，每项一次性补写在账本的 `meta` 表里记一个标记。它的二十六个 z 的附加配置只把单元指向 r52b。r52b 按 main 构建，所以也带着 main 的对照考试名单读取代码；单元不设 `MUSE_EXAM_FILE` 时它不扣下任何剧（线上单元没设）。脚本在 [`r52-20261203/`](r52-20261203/)（暂存在 `127.0.0.1:19415`，管理台在 `29620`）。`stage` 还会加一个线上注册活动会计入的飞书注册账号，并通过 [`registration-drill.mjs`](r52-20261203/registration-drill.mjs) 让线上注册送额度进程的扫描对着暂存网关的文件跑；`stage-check` 在线上账本的副本上跑 [`lock-drill.mjs`](r52-20261203/lock-drill.mjs)：另一个进程像注册送额度进程那样扫描账本（不迁移地打开、用 `transfer` 发放、关闭），并每次持写锁 250 毫秒，同时网关的连接不停预扣和结算，每笔预扣、结算和扫描都必须成功。r51 的账本写入也不等待：`r52.py lock-drill r51` 用 r51 的 `credit-store.mjs` 跑同一个演练，注册送额度进程的扫描和网关的写入都会报 `database is locked`。`activate` 先把线上账本复制到 `/var/backups/muse-credit/<时间>/`（路径写进 `activation.json`），把账本标成 2、视频项目库标成 3，并删掉账本的一次性标记，让 r52b 重新打部门标签、补写 r51 留下的 basis。`r52.py undo` 删掉标记，把账本标成 1、视频项目库标成 2，再回到 r51；只删附加配置的话，r51 两个文件都打不开。只有主人决定要时，`activate --asr-cap=<任务数>,<秒数>` 才会在重启前一并设置 ASR 配置里每账号每天的两个上限（按 UTC 日），上线失败时改回原值；`r52.py asr-cap` 显示这两个数，`asr-cap <任务数> <秒数>` 或 `asr-cap off` 改写它们，网关下次启动时生效，`undo` 不动它们。
 
+## r52c 发布脚本
+
+r52c 是 r52b 加两个网关修复，没有别的改动：声线槽位的校验接受 Muse 桌面端 1.3.7 在 `acquire` 时发的 `registration_sha256`（r52b 回 400 `invalid_request`，桌面端就停止登记声线，那个说话人之后的对白镜头全被扣住）；发给 `gemini-*` 上游模型的请求，工具参数里不再带非字符串的 `enum` 值（Gemini 会拒掉整个请求）。账本、视频项目库、`store.mjs`、`credit-store.mjs`、`package.json` 和 Studio 云端文件都和 r52b 一样，所以 `activate` 和 `undo` 不改任何数据库标签或标记。它的二十七个 z 的附加配置只把单元指向 r52c。脚本在 [`r52c-20261204/`](r52c-20261204/)；暂存沿用 r52 的单元名、端口和目录，所以要先跑 `r52.py stage-stop`。`activate` 重启前先把线上账本复制到 `/var/backups/muse-credit/<时间>/`，r52c 起不来时回到 r52b；`r52c.py undo` 把附加配置挪开，重启一次回到 r52b。
+
 ## 主人钱包检查
 
 [`wallet-check/`](wallet-check/) 是 2026-12-02 装在 `/opt/muse/platform/wallet-check/` 的只读检查，用来每小时看一次主人的账本钱包（主脑要求低于 ¥2000 和低于 ¥1000 时各说一声）。`owner-wallet.sh` 以网关用户运行 `owner-wallet.mjs`，只读打开 `credit/credit.sqlite`，只打印已花、冻结、剩余三个数（元）。不读钥匙，不改任何东西。
