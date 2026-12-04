@@ -1,6 +1,6 @@
 /** Project-scoped operator intent at the point where a new provider video job can start. */
 import { createHash } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type {} from '@deepseek-ai/dsh-user-questions'
@@ -301,9 +301,10 @@ export function preparedVideoRecorder(ctx: Context, projection: IntentReader | u
  * @param target - Actual identity, after live preview validation.
  * @param ledgerRoot - Host-owned ledger storing the project pinned to each operator grant.
  * @param confirmed - Optional exact previews confirmed in a Host-owned question for this request.
+ * @param persist - Write a first-use project binding only when checking a real submission.
  */
 export async function assertPaidVideoIntent(ctx: Context, projection: IntentReader | undefined, agent: Agent | undefined,
-  target: VideoPaymentTarget, ledgerRoot: string, confirmed?: ConfirmedVideoPreviews): Promise<void> {
+  target: VideoPaymentTarget, ledgerRoot: string, confirmed?: ConfirmedVideoPreviews, persist = true): Promise<void> {
   const permits = (state: State) => {
     if (!state.cwd || !sameVideoProjectDirectory(state.cwd, target.projectDir)
       || (state.projectId !== null && state.projectId !== target.scriptId)
@@ -338,22 +339,29 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       throw new JubianError('INVALID_ARGUMENT', '项目绑定已改变，原制作指令仅适用于原项目。')
     }
     if (state.grant?.kind === 'project') {
-      const bounds = frozenSeriesBounds(ledgerRoot, identity, state.grantId, target.scriptId, target.projectDir, state.grant.last)
+      const bounds = frozenSeriesBounds(ledgerRoot, identity, state.grantId, target.scriptId, target.projectDir, state.grant.last, persist)
       assertSeriesEpisode(bounds, target.episode)
     }
     const key = createHash('sha256').update(JSON.stringify([identity, state.grantId])).digest('hex')
     const folder = join(ledgerRoot, 'video-intent-projects'), path = join(folder, key + '.json')
-    await mkdir(folder, { recursive: true })
-    await withFileLock(path, async () => {
+    const checkBinding = async () => {
       try {
         if (Number(await readFile(path, 'utf8')) !== target.scriptId) {
-          throw new Error('项目绑定已改变，原制作指令仅适用于原项目。')
+          throw new JubianError('INVALID_ARGUMENT', '项目绑定已改变，原制作指令仅适用于原项目。')
         }
       } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
-        await writeFileAtomic(path, String(target.scriptId), { mode: 0o600 })
+        if (persist) await writeFileAtomic(path, String(target.scriptId), { mode: 0o600 })
       }
-    })
+    }
+    if (!persist) {
+      // Windows may report ENOENT for a child of a regular file. A damaged ledger is not a new binding.
+      if (statSync(folder, { throwIfNoEntry: false })?.isDirectory() === false) throw new Error('无法读取项目制作授权目录。')
+      await checkBinding()
+      return
+    }
+    await mkdir(folder, { recursive: true })
+    await withFileLock(path, checkBinding)
   }
   if (agent && projection) {
     const scopes = () => {

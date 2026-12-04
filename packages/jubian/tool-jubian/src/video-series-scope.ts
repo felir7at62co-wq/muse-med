@@ -67,16 +67,17 @@ function inventory(project: string, limit: number | undefined): Bounds | undefin
  * @param scriptId - Bound provider project.
  * @param project - Actual workspace.
  * @param limit - Optional explicit human cap.
+ * @param persist - Save a new bound on submission; inspections only read or calculate it.
  * @returns Frozen episode bounds if available.
  */
 export function frozenSeriesBounds(root: string, session: string, message: string, scriptId: number,
-  project: string, limit?: number): Bounds | undefined {
+  project: string, limit?: number, persist = true): Bounds | undefined {
   const key = createHash('sha256').update(JSON.stringify([session, message, scriptId])).digest('hex')
   const path = join(root, 'video-series-scopes', key + '.json')
   try { return boundsSchema.parse(JSON.parse(fs.readFileSync(path, 'utf8'))) }
   catch (cause) { if (!(cause instanceof Error && 'code' in cause && cause.code === 'ENOENT')) throw missingScope() }
   const scope = inventory(project, limit)
-  if (!scope) return
+  if (!scope || !persist) return scope
   fs.mkdirSync(dirname(path), { recursive: true })
   try { fs.writeFileSync(path, JSON.stringify(scope), { flag: 'wx', mode: 0o600 }) }
   catch (cause) {

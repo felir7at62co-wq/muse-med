@@ -17,6 +17,17 @@ async function fixture() {
   return { root, project, set, text, freeze }
 }
 
+it('can inspect an unbound or already-bound whole-series scope without creating or changing the binding', async () => {
+  const f = await fixture()
+  const inspect = () => frozenSeriesBounds(f.root, 'user', 'whole', 1, f.project, undefined, false)
+  await f.text('第1集\n对白')
+  expect(inspect()).toEqual({ last: 1, assigned: null })
+  expect(await readdir(f.root)).toEqual(['project'])
+  f.freeze('whole')
+  await f.text('第1集\n对白\n第2集\n对白')
+  expect(inspect()).toEqual({ last: 1, assigned: null })
+})
+
 it('freezes known nonconsecutive assignments while dialogue changes, individual txt files move or inventory is edited', async () => {
   const f = await fixture()
   const manifest = { version: 1, expected_episode_count: 50, episodes: { '01': {}, '50': {} }, work_scope: { episode_ids: ['01','50'] } }

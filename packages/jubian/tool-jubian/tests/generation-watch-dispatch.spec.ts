@@ -24,6 +24,7 @@ import * as JsonlSessionPersistence from '../../../session/session-persistence-j
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
 import * as Jubian from '../src/index.ts'
 import { paidVideoIntent, assertPaidVideoIntent } from '../src/video-intent.ts'
+import * as nativeVideo from '../src/native.ts'
 import { GenerationWatchStore, GenerationWatchOwnershipConflict } from '../src/generation-watch-store.ts'
 import * as Binding from '../src/generation-binding.ts'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
@@ -219,6 +220,67 @@ it.runIf(process.platform === 'win32')('recognizes the same authorized batch pre
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
   expect((await f.ledger.find(f.plan.idempotencyKey))?.outcome).toBe('accepted')
   expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
+})
+
+it('reads live scope on old exact previews, still honours a later pause and never asks, writes intent, or contacts the supplier', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true, numberedBoards: true, humanRequest: '只做预览' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const prepare = async (id: number, method: string, status: string) => {
+    const result = await f.invoke({ method, storyboard_id: id, project_dir: f.root })
+    expect(result.value).toMatchObject({ video_submission_scope: { storyboard_id: id, status } })
+    const preview = result.value as typeof f.plan
+    return { preview_path: preview.preview_path, idempotency_key: preview.idempotencyKey }
+  }
+  const current = await prepare(110, 'prepare_video', 'not_covered')
+  const other = await prepare(111, 'generate', 'not_covered')
+  const say = async (text: string) => {
+    f.agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+    await f.agent.whenIdle()
+  }
+  const read = (args: Record<string, unknown>, owned = true) => f.invoke({ method: 'check_video_scope', ...args }, owned)
+  await say('生成第十集')
+  await prepare(110, 'generate', 'covered')
+  const count = f.requests.length
+  const contents = await readdir(f.ledger.root, { recursive: true })
+  expect((await read({ video_previews: [current, other] })).value).toMatchObject({ put_sent: false, items: [
+    { storyboard_id: 110, episode: 10, idempotency_key: current.idempotency_key, status: 'covered' },
+    { storyboard_id: 111, episode: 11, idempotency_key: other.idempotency_key, status: 'not_covered' }] })
+  expect((await read(current, false)).value).toMatchObject({ items: [{ status: 'unavailable' }] })
+  expect((await read({ ...current, idempotency_key: other.idempotency_key })).isError).toBe(true)
+  expect((await read({ ...current, video_previews: [other] })).isError).toBe(true)
+  expect((await read({})).isError).toBe(true)
+  expect(await readdir(f.ledger.root, { recursive: true })).toEqual(contents)
+  expect(f.requests.length).toBe(count)
+  await say('我自己提交，先不要生成')
+  expect((await read(current)).value).toMatchObject({ put_sent: false, items: [{ status: 'not_covered' }] })
+  expect((await f.invoke({ method: 'submit_video', ...current })).isError).toBe(true)
+  expect(await f.ledger.records()).toHaveLength(0)
+  expect(await f.store.listAll()).toHaveLength(0)
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(0)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('keeps a free preview when its scope cannot be inspected and reports unreadable authorization evidence conservatively', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第9集' })
+  const read = vi.spyOn(nativeVideo, 'readVideoBatchPreviews').mockRejectedValueOnce(new Error('unreadable preview'))
+  try {
+    const prepared = await f.invoke({ method: 'prepare_video', storyboard_id: 1, project_dir: f.root })
+    expect(prepared.value).toMatchObject({ preview_path: f.plan.preview_path, video_submission_scope: { status: 'unavailable' } })
+  } finally { read.mockRestore() }
+  const pin = join(f.ledger.root, 'video-intent-projects')
+  await writeFile(pin, 'unreadable directory')
+  const request = { method: 'check_video_scope', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  expect((await f.invoke(request)).value).toMatchObject({ items: [{ status: 'unavailable' }] })
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(0)
+})
+
+it('leaves non-enforcing deployments on their existing free preparation contract', async () => {
+  const f = await host({ recorded: false })
+  const prepared = await f.invoke({ method: 'prepare_video', storyboard_id: 1, project_dir: f.root })
+  expect(prepared.value).not.toHaveProperty('video_submission_scope')
+  const check = await f.invoke({ method: 'check_video_scope', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  expect(check.value).toMatchObject({ put_sent: false, items: [{ status: 'unavailable' }] })
 })
 
 it.each(['submit_video', 'submit_video_batch', 'generate'])('keeps real manual binding instructions out of paid %s dispatch', async (method) => {
