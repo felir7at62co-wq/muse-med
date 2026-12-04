@@ -13,6 +13,13 @@ import { approvedDialoguePatchSchema, isLocalDialoguePatchOutput, verifySourceQa
 /** Missing editorial coverage on this episode. A preview may remain pending, while formal staging still requires full coverage. */
 export class PendingEpisodeSourceReview extends Error {}
 
+/** Exact source files have been checked and only listening remains for the listed packages. */
+export class PendingSourceListening extends PendingEpisodeSourceReview {}
+
+export const SOURCE_LISTENING_NEXT = '保留已选画面、原声和订单，核听所列分包后更新对应审核。'
+  + '有可见口型时核对口型，无可见口型时核对声音角色、对白起止和画面事件。'
+  + '听校确认有问题时才修对应分包。补齐审核后重新 prepare、render resume=true，核对同版草稿后归档。'
+
 /**
  * Find a pending source review even after a staging operation adds repair context.
  * @param value - Failure reported by the source or staging operation.
@@ -181,10 +188,6 @@ async function verifyContentEvidence(project: string, review: Record<string, unk
   staged: SourceQaStagedAccess | undefined, verifyDialoguePatch?: () => Promise<LocalDialoguePatchSourceBinding>,
   verifyLocalClip?: () => Promise<LocalClipRepairBinding>,
 ): Promise<SourceProcessingEvidence | undefined> {
-  const checks = review.content_review
-  if (!record(checks) || checks.embedded_subtitles !== 'absent' || contentChecks.some(key => checks[key] !== 'pass')) {
-    throw new Error(`${label} 内容复核不完整或仍有待修项。请核对所选片的内容、烧录字幕、音画和敏感画面。`)
-  }
   if (!Array.isArray(review.review_frames) || review.review_frames.length === 0) {
     throw new Error(`${label} 缺少审核抽帧。`)
   }
@@ -358,6 +361,7 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
   }
 
   const verified: ReviewedShot[] = []
+  const pendingListening = new Map<number, readonly string[]>()
   for (const row of rows) {
     const separate = hasSeparateAudio(paths.project, row)
     const approved = row.package === undefined ? undefined : reviews.get(row.package)
@@ -369,7 +373,13 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
     if ((patchDeclared || patchPath) && ((delivering && !requireContent) || ((delivering || markedApproved) && pendingPatch))) {
       throw localPatchPending(label)
     }
-    if (approved?.row.status !== 'approved') {
+    const assessment = approved?.row.content_review
+    const checks = record(assessment) ? assessment : {}
+    const gaps = contentChecks.filter(key => checks[key] !== 'pass')
+    const listeningOnly = delivering && requireContent && approved?.row.status === 'pending'
+      && checks.embedded_subtitles === 'absent' && gaps.length > 0
+      && gaps.every(key => (key === 'voice_and_speaker' || key === 'av_sync') && checks[key] === 'awaiting_human_listening')
+    if (approved === undefined || (!markedApproved && !listeningOnly)) {
       if (delivering && (requireContent || separate || reviews.size > 0)) {
         const status = approved?.row.status
         if (!separate && (approved === undefined || status === 'pending' || status === 'unverified')) {
@@ -404,6 +414,9 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
     let sourceQa: SourceQaVerification | undefined
     let localRepair: LocalClipRepairBinding | undefined
     if (requireContent) {
+      if (!listeningOnly && (checks.embedded_subtitles !== 'absent' || gaps.length > 0)) {
+        throw new Error(`${label} 内容复核不完整或仍有待修项。请核对所选片的内容、烧录字幕、音画和敏感画面。`)
+      }
       const contentFiles = new Map<string, string>()
       const capture = (path: string, sha256: string): void => {
         const previous = contentFiles.get(path)
@@ -431,6 +444,7 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
         { path: resolve(paths.project, 'reviews', `ep${paths.episode}-p${String(row.package).padStart(2, '0')}.json`), sha256: approved.sha256 },
         { path: resolve(paths.project, 'episode_packages', paths.episode, 'package.json'), sha256: packageSha256 as string }] }
     }
+    if (listeningOnly && row.package !== undefined) pendingListening.set(row.package, gaps)
     verified.push({ shot: row.shot, videoSha256,
       ...(audioSha256 === undefined ? {} : { audioSha256 }), reviewSha256: approved.sha256,
       ...(patchDeclared ? { requiresLocalDialoguePatch: true } : {}),
@@ -442,6 +456,11 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
     if (await (staged === undefined ? fileSha256(file.path) : staged.hash(file.path)) !== file.sha256) {
       throw new Error('核验期间源片或审核证据已变化。')
     }
+  }
+  if (pendingListening.size > 0) {
+    const packages = [...pendingListening].map(([pack, gaps]) => `P${pack}（${gaps.map(key =>
+      key === 'voice_and_speaker' ? '说话人和声线' : '音画同步').join('、')}）`)
+    throw new PendingSourceListening(`EP${paths.episode} 现有选源已核对，仍缺所列分包的听校记录。${packages.join('、')}。`)
   }
   return verified
 }

@@ -5,7 +5,7 @@ import { copyFile, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm,
 import { basename, dirname, extname, format, isAbsolute, parse, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { hasSeparateAudio, verifySelectedSourceReviews } from './approved-sources.ts'
+import { hasSeparateAudio, PendingSourceListening, SOURCE_LISTENING_NEXT, verifySelectedSourceReviews } from './approved-sources.ts'
 import { checkMusicDecision } from './bgm.ts'
 import { fileSha256 } from './cache.ts'
 import { findShortDramaProject, resolveDeliveryPolicy } from './delivery-policy.ts'
@@ -701,9 +701,12 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
       if (input.settings.unattendedReview !== true || !(error instanceof Error)) throw error
       const message = error.message
       if (!/选源|审核集号|所选画面|去字幕|SOURCE_QA_|独立原声/u.test(message)) throw error
-      const next = '核对所列镜头的当前集号、包号、任务和审核摘要，替换本包串集素材或清理旧字幕，再执行 prepare、render resume=true、生成同版草稿并复验。'
+      const listening = error instanceof PendingSourceListening
+      const next = listening ? SOURCE_LISTENING_NEXT
+        : '核对所列镜头的当前集号、包号、任务和审核摘要，替换本包串集素材或清理旧字幕，再执行 prepare、render resume=true、生成同版草稿并复验。'
       await recordEpisodeReview(project, { episode, sha256: record.output.sha256,
-        working_output: output, status: message.includes('选源没有覆盖') || message.includes('缺少本集选源审核') ? 'needs_review' : 'repair_required',
+        working_output: output, status: listening || message.includes('选源没有覆盖') || message.includes('缺少本集选源审核')
+          ? 'needs_review' : 'repair_required',
         pending: [message, next] })
       throw new Error(message + ' ' + next + ' 其他集继续制作。', { cause: error })
     })
