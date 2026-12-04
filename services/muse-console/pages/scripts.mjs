@@ -448,7 +448,7 @@ ${upload?uploadPanel({base,csrf,...upload}):''}
 ${seg(WHO_TABS.map(([id,text])=>({label:text,on:tab===id,href:link({who:id==='all'?null:id,page:null,cursor:null})})),'谁在做')}
 <form class="sf" method="get" action="${escape(base+'/scripts')}"><input type="hidden" name="status" value="${escape(status)}"><input type="hidden" name="sort" value="${escape(sort)}"><input type="search" name="q" value="${escape(q)}" aria-label="搜索" placeholder="搜索"></form></div>
 ${filterForm({base,status,sort,q,tab,filters,options})}
-<div class="card" id="list"><div class="tw"><div class="row scr th"><span>剧名</span><span>来源 · 做法</span><span>受众与标签</span><span>集数</span><span style="text-align:right">字数</span><span style="text-align:right">字/分钟</span><span>状态</span><span>热度</span><span></span></div>
+<p class="swipehint" aria-hidden="true">${icon(ICONS.right)}左右滑动看其余列</p><div class="card" id="list"><div class="tw"><div class="row scr th"><span>剧名</span><span>来源 · 做法</span><span>受众与标签</span><span>集数</span><span style="text-align:right">字数</span><span style="text-align:right">字/分钟</span><span>状态</span><span>热度</span><span></span></div>
 <div class="lvc" data-live-part="rows" data-live="scripts,tasks" data-live-every="10">${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr" data-live-empty><span class="note">没有剧本</span></div>'}</div></div>
 ${page?pager({page:page.number,pages:page.pages,href:number=>link({page:number>1?String(number):null})}):next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">更多</a></div>`:''}</div>
 <p class="sr" aria-live="polite" data-said></p><script src="${escape(scriptSrc)}" defer></script>`;

@@ -1,5 +1,5 @@
 /** The V2 Feishu schedule page and its forms, independent of the native task store. */
-import {escape} from './html.mjs';
+import {escape,icon,ICONS} from './html.mjs';
 
 const RECORD = /^rec[A-Za-z0-9]{1,128}$/u;
 const CREATE_TOKEN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
@@ -144,7 +144,7 @@ function gridBody(feishu,rows,path){
   const href=escape(`${path}?${new URLSearchParams({edit:row.id})}#task-editor`);
   return `<tr>${cells}<td class="task-grid-operation"><a href="${href}" aria-label="${editLabel}">编辑</a></td></tr>`;
  }).join('');
- return `<div class="card task-grid-card" data-feishu-task-content>
+ return `<p class="swipehint" aria-hidden="true">${icon(ICONS.right)}左右滑动看其余列</p><div class="card task-grid-card" data-feishu-task-content>
   <div class="task-grid-meta"><h2 id="task-grid-heading">${escape(feishu.name)}</h2><span>${rows.length} 条记录 · ${fields.length} 个字段</span></div>
   <div class="tw task-grid-scroll" data-feishu-task-scroll tabindex="0" role="region" aria-labelledby="task-grid-heading">
    <table class="task-grid" style="--task-grid-columns:${gridWidth}px" aria-labelledby="task-grid-heading">

@@ -130,6 +130,8 @@ test('V2 navigation preserves native tasks and isolates the Feishu view',async t
  assert.doesNotMatch(grid,/Hidden Feishu Value|Existing Native V2 Task/u);
  assert.match(grid,/剧名[\s\S]*开工时间[\s\S]*交付时间[\s\S]*交付状态/u);
  assert.match(grid,/data-feishu-task-path="\/console\/tasks\/feishu"/u);
+ assert.match(grid,/<p class="swipehint" aria-hidden="true">[^]*?左右滑动看其余列<\/p><div class="card task-grid-card" data-feishu-task-content>/u,
+  'the phone says the grid scrolls sideways, outside the part a refresh replaces');
  const moduleReply=await app.request(base+'/assets/feishu-task-refresh.mjs',{role:null});
  assert.match(moduleReply.headers.get('content-type'),/^text\/javascript\b/u);
  assert.match(await text(moduleReply,200,'Feishu refresh module'),/data-feishu-task-content/u);

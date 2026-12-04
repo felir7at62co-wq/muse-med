@@ -1098,7 +1098,8 @@ test('the phone timeline scrolls in its own region, starting at this week, and o
   const region=/<div class="tw tlsw" data-timeline-scroll="(\d+)" role="region" aria-label="时间线" tabindex="0">/.exec(page);
   assert.ok(region,'the timeline is a named, focusable scroll region');
   assert.ok(Number(region[1])>0,'it starts past the first week');
-  assert.match(page,/<p class="tlhint" aria-hidden="true">[^]*?左右滑动看四周排期<\/p>/,'the phone says how to see the rest');
+  assert.match(page,/<p class="swipehint" aria-hidden="true">[^]*?左右滑动看四周排期<\/p>/,'the phone says how to see the rest');
+  assert.match(page,/\.swipehint\{display:none\}[^]*@media \(max-width:760px\)\{\.swipehint\{display:flex/,'the hint shows on phones only');
   assert.match(page,/\.tlsw\{[^}]*overflow-x:auto[^}]*overscroll-behavior-x:contain/);
   assert.match(page,/\.tlsw\{[^}]*mask-image:linear-gradient\(to right,#000 0,#000 calc\(100% - 26px\),transparent\)/,'the right edge fades while more days follow');
   assert.match(page,/<script src="\/console\/assets\/timeline\.js\?v=[0-9a-f]+" defer><\/script>/,'the timeline script is the console\'s own');
@@ -1508,6 +1509,7 @@ test('剧本库: a member selects a script for their group, the library says whi
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   const list=await (await app.get('c','/console/scripts')).text();
   assert.doesNotMatch(list,/我的剧本|claimed=me/,'the sidebar has no 我的剧本: the shared library is the only inventory');
+  assert.match(list,/<p class="swipehint" aria-hidden="true">[^]*?左右滑动看其余列<\/p><div class="card" id="list">/,'the phone says the list scrolls sideways');
   // 我的剧本 is gone (owner 12-03): its old address opens 我们组的 in the shared library.
   const moved=await app.get('c','/console/scripts?claimed=me&sort=chars');
   assert.equal(moved.status,303);assert.equal(moved.headers.get('location'),'/console/scripts?sort=chars&who=ours');
