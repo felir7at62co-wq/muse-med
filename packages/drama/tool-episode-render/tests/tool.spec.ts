@@ -10,6 +10,9 @@ import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import Storage from '@deepseek-ai/dsh-storage'
+import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
+import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
@@ -93,6 +96,10 @@ it('checks an unattended render against timed source OCR without enabling OCR fo
   temporary.push(project)
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: project })
+  await ctx.plugin(Storage)
+  await ctx.plugin(StorageJson, { root: join(project, 'host') })
+  await ctx.plugin(StorageDomain, { backend: 'json', routes: {} })
   const driver = await mountAgentLoopTestHarness(ctx)
   const owner = await driver.create(SessionId('ep10-source-qa-owner'), {}, { cwd: project })
   const manual = await driver.create(SessionId('ep10-source-qa-manual'), {}, { cwd: project })
@@ -142,6 +149,8 @@ it('checks an unattended render against timed source OCR without enabling OCR fo
   expect(report).toContain('P4')
   expect(report).toContain('8.500 秒')
   expect(report).toContain('19.000 秒')
+  await expect(executeToolFixture(ctx, { ...runContext(), agent: owner, name: 'drama_render', arguments: args }))
+    .resolves.toMatchObject({ isError: true, error: { info: { code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED' } } })
   expect(ocr).toHaveBeenCalledOnce()
   expect(await readFile(paths.output, 'utf8')).toBe('previous candidate')
 }, 30_000)
@@ -217,6 +226,40 @@ function callChannel(project: string): ReturnType<typeof stubChannel> {
   return stubChannel(handlers)
 }
 
+it.each(['review-pending', 'missing-shot', 'changes-while-capturing-resume', 'changes-before-encoding'] as const)(
+  'keeps late source validation consistent on the renderer %s path', async (mode) => {
+    const files = await preparedProject(), paths = episodePaths(files.project, '02')
+    const source = join(files.project, 'media', 'p1-clean.mp4'), prepared = join(paths.videoDir, 'shot_001.mp4')
+    await copyFile(source, prepared)
+    await writeFile(join(files.project, 'project_config.json'), '{"jubian_script_id":1}')
+    await writeFile(paths.sources, JSON.stringify({ shots: [{ shot: 1, video: source }] }))
+    if (mode === 'missing-shot') {
+      await writeFile(files.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: 114_733_332 },
+        { shot: 2, startUs: 114_733_332, durationUs: 1_000_000 }], 115.733332))
+    }
+    const baseChannel = callChannel(files.project).channel
+    const lateChange = (command: string, args: readonly string[]) => (mode === 'changes-before-encoding'
+      && command === 'ffmpeg' && args.includes('lavfi'))
+      || (mode === 'changes-while-capturing-resume' && command === 'ffprobe' && args.at(-1) === prepared)
+    const channel: ProcessChannel = { run: async (command, args) => {
+      if (lateChange(command, args)) await writeFile(prepared, 'late replacement')
+      return baseChannel.run(command, args)
+    } }
+    const scan = Object.assign(async () => ({ complete: false, ranges: [] }), { signal: new AbortController().signal })
+    const call = runDramaRender({ ...files, method: 'render', episode: 2, lastShot: mode === 'missing-shot' ? 2 : 1,
+      resume: mode === 'changes-while-capturing-resume', subtitleSrt: files.subtitle }, settingsWith(channel),
+    undefined, undefined, undefined, undefined, undefined, undefined, scan)
+    if (mode === 'review-pending') {
+      const report = await call
+      expect(report.ok).toBe(true)
+      expect(report.warnings.some(warning => warning.includes('源片对白字待核'))).toBe(true)
+    } else {
+      const expected = mode === 'missing-shot' ? '缺少已准备的选源'
+        : mode === 'changes-while-capturing-resume' ? '源片 OCR 完成后选源发生变化' : '源片 OCR 完成后镜头已变化'
+      await expect(call).rejects.toThrow(expected)
+    }
+  }, 30_000)
+
 it('rejects listening decisions without their transcript mapping and draft arguments on non-staging calls', () => {
   expect(() => resolveCall({ method: 'stage_delivery', project: '.', episode: 2, speechDecisions: 'decisions.json' }))
     .toThrow(/speech_decisions 需要同时提供 speech_transcripts/u)
@@ -245,9 +288,10 @@ it('uses the available Host proof scope and refuses to reuse it after its provid
     inspectionPath: 'inspection', inspectionSha256: 'c'.repeat(64), sessionId: 'source-session', reviewId: 'review' }
   const verify = vi.fn<VideoInspection.VideoSourceQaVerifier>().mockResolvedValue(undefined)
   const create = vi.spyOn(VideoInspection, 'createVideoSourceQaVerifier').mockResolvedValue(verify)
+  let proofProject: string | undefined
   const stage = vi.spyOn(Staging, 'stageEpisodeDelivery').mockImplementation(async (input) => {
     if (input.sourceQaVerifier === undefined) throw Error('Missing render proof consumer')
-    await input.sourceQaVerifier(binding)
+    await input.sourceQaVerifier(binding, proofProject)
     throw Error('Host proof delegation completed')
   })
   try {
@@ -267,6 +311,7 @@ it('uses the available Host proof scope and refuses to reuse it after its provid
       await expect(tool.execute(args, runContext())).rejects.toThrow('Host proof delegation completed')
     })
     expect(verify).toHaveBeenCalledExactlyOnceWith(undefined, binding, expect.any(AbortSignal))
+    proofProject = resolve('source-qa-project')
     const entered = Promise.withResolvers<undefined>()
     verify.mockImplementationOnce(async (_session, _binding, signal) => {
       entered.resolve(undefined)
@@ -284,6 +329,7 @@ it('uses the available Host proof scope and refuses to reuse it after its provid
     await entered.promise
     await providers.dispose()
     await rejected
+    expect(verify).toHaveBeenLastCalledWith(undefined, { ...binding, project: proofProject }, expect.any(AbortSignal))
     await expect(tool.execute(args, runContext())).rejects.toThrow('SOURCE_QA_HOST_UNAVAILABLE')
     expect(verify).toHaveBeenCalledTimes(2)
     const replacement = await ctx.plugin({ name: 'replacement-proof-providers', apply(scope: Context) {

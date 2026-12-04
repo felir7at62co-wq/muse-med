@@ -223,9 +223,10 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const selectedVideos = clips.map(clip => resolve(paths.videoDir, shotFileName(clip.shot)))
   const beforeEncode = unattendedPreflight === undefined ? undefined : await (async () => {
     const rows = new Map(parseShotManifest(document, paths.sources).map(row => [row.shot, row]))
-    const sources = clips.map((clip, index) => {
-      const row = rows.get(clip.shot), prepared = selectedVideos[index]
-      if (row === undefined || prepared === undefined) throw new Error(`镜头 ${clip.shot} 缺少已准备的选源，请重新 prepare。`)
+    const sources = clips.map((clip) => {
+      const row = rows.get(clip.shot)
+      if (row === undefined) throw new Error(`镜头 ${clip.shot} 缺少已准备的选源，请重新 prepare。`)
+      const prepared = resolve(paths.videoDir, shotFileName(clip.shot))
       return { ...clip, prepared, source: resolve(input.project, row.video),
         ...(row.package === undefined ? {} : { package: row.package }) }
     })
