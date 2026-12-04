@@ -30,7 +30,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { coordinationDomain, latest, reportTask, reservesWorker, revise, routingTask } from './ledger.ts'
 import { videoAuthorizationWait, videoAuthorizationWaitIssue } from './video-authorization-wait.ts'
 import { requestsUnattendedProduction } from './unattended-production.ts'
-import { activeWatchRunMatches, completedWatchRunMatches } from './watch-completion-report.ts'
+import { completedWatchRunMatches, unattendedWatchProjection } from './watch-completion-report.ts'
 import { imageAt, outlineTurns, scanSteps, stepItems } from './history-views.ts'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -224,6 +224,7 @@ export class SessionCoordinator extends TypertRemoteService {
   private generation = 0
   private readonly treeWaits = new Map<Agent, Promise<void>>()
   private reconciliationInput!: ProjectionHandle<ReconciliationInput>
+  private unattendedWatch!: ProjectionHandle<ReturnType<typeof unattendedWatchProjection.init>>
   /** Activity digests of executing workers, keyed by task; present only while `sessionActivity` is mounted. */
   private readonly activityWatches = new Map<CoordinationTaskId, { readonly worker: SessionId; readonly release: () => void }>()
   /** Time of each Session's latest event, used only by unattended stall recovery. */
@@ -266,6 +267,7 @@ export class SessionCoordinator extends TypertRemoteService {
           ? { ...state, brief: { id: event.data.id, taskId: source.taskId, revision: source.revision } } : state
       },
     })
+    this.unattendedWatch = await this.ctx.sessionProjections.register(unattendedWatchProjection)
     this.ctx.effect(() => this.ctx.tools.guard(exec => this.reconciliationGuard(exec) ?? this.unattendedGuard(exec)))
     this.ctx.effect(() => this.ctx.sessionController.registerBlankReuseFilter(
       (id, preset) => id !== this.entry.get('main') || preset === this.config.mainPreset,
@@ -1243,13 +1245,15 @@ export class SessionCoordinator extends TypertRemoteService {
     if (attempt.status !== 'blocked' || attempt.report?.outcome !== 'blocked' || this.workerReserved(worker.id, task.id)) return false
     const lookup = this.ctx.get('jubianNativeWatchRunForNotice')
     if (lookup === undefined) return false
-    const boundary = this.ctx.agents.turnBoundaryOf(worker.session)
-    if (boundary.openTurnStartSeq === null) return false
-    const events = worker.session.snapshotEvents()
-    const brief = events.find(event => event.type === 'user/message' && event.data.id === attempt.briefId
-      && event.data.source.kind === 'muse-coordination' && event.data.source.purpose === 'assignment'
-      && event.data.source.taskId === task.id && event.data.source.revision === attempt.revision)
-    return brief !== undefined && activeWatchRunMatches(events, brief.seq, attempt.report.throughSeq, boundary, id => lookup(worker, id))
+    const { openTurnStartSeq } = this.ctx.agents.turnBoundaryOf(worker.session)
+    const blockedSeq = attempt.report.throughSeq
+    if (openTurnStartSeq === null || openTurnStartSeq <= blockedSeq) return false
+    const { brief, notices, submissions } = this.unattendedWatch.stateOf(worker.session)
+    if (brief?.id !== attempt.briefId || brief.taskId !== task.id || brief.revision !== attempt.revision) return false
+    return notices.some((id) => {
+      const runId = lookup(worker, id)
+      return submissions.some(submission => submission.runId === runId && submission.seq <= blockedSeq)
+    })
   }
 
   /** Deny `humanTools` to every member of an assigned worker's execution tree while unattended; the Main role denies its own. */

@@ -1,7 +1,8 @@
 /** Bind live video watcher work to a submission made in the exact closed revision. */
 import type { TurnBoundaryProjection } from '@deepseek-ai/dsh-agent'
-import type { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { MessageId, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { z } from 'zod'
 
@@ -12,6 +13,60 @@ const submittedRun = z.object({
     submission: z.object({ method: z.enum(['submit_video', 'submit_video_batch', 'generate']) }),
   }),
 })
+
+const sequence = z.number().int().nonnegative()
+const watchStateSchema = z.object({
+  brief: z.object({ id: z.string(), taskId: z.string(), revision: z.number() }).nullable(),
+  notices: z.array(z.string().transform(MessageId)),
+  calls: z.array(z.object({ callId: z.string(), turn: z.number(), step: z.number() })),
+  submissions: z.array(z.object({ runId: z.string(), seq: sequence })),
+})
+
+type WatchState = z.infer<typeof watchStateSchema>
+type WatchResult = Extract<SessionEvent, { type: 'tool/result' }>['data']
+
+function submissionRunId(result: WatchResult): string | undefined {
+  if (result.message.isError === true) return
+  const meta = submittedRun.safeParse(result.meta)
+  return meta.success ? meta.data[TOOL_BODY_META_KEY].generationWatchId : undefined
+}
+
+function callOwnsResult(call: WatchState['calls'][number], result: WatchResult): boolean {
+  return call.turn === result.turn && call.step === result.step && call.callId === result.message.toolCallId
+}
+
+/** Keep only the current brief's submission evidence and notices from the current turn. */
+export const unattendedWatchProjection: ProjectionDefinition<'museUnattendedWatch', WatchState> = {
+  key: 'museUnattendedWatch', stateVersion: 1, stateSchema: watchStateSchema,
+  init: () => ({ brief: null, notices: [], calls: [], submissions: [] }),
+  apply: (state, event) => {
+    switch (event.type) {
+      case 'turn/start':
+      case 'turn/end':
+        return state.notices.length === 0 && state.calls.length === 0 ? state : { ...state, notices: [], calls: [] }
+      case 'user/message': {
+        const source = event.data.source
+        if (source.kind === 'muse-coordination' && source.purpose === 'assignment') {
+          return { ...state, brief: { id: event.data.id, taskId: source.taskId, revision: source.revision }, calls: [], submissions: [] }
+        }
+        return watchNotice.safeParse(source).success ? { ...state, notices: [...state.notices, event.data.id] } : state
+      }
+      case 'tool/call': {
+        const { name, callId, turn, step } = event.data
+        return state.brief !== null && name === 'jubian_storyboard'
+          ? { ...state, calls: [...state.calls, { callId, turn, step }] } : state
+      }
+      case 'tool/result': {
+        if (!state.calls.some(call => callOwnsResult(call, event.data))) return state
+        const runId = submissionRunId(event.data)
+        if (runId === undefined || state.submissions.some(submission => submission.runId === runId)) return state
+        return { ...state, submissions: [...state.submissions, { runId, seq: event.seq }] }
+      }
+      default:
+        return state
+    }
+  },
+}
 
 /**
  * Check that the open native watcher turn is returning results for a real submission in the same assignment.
@@ -65,14 +120,11 @@ export function activeWatchRunMatches(
     const runId = activeRunId(event.data.id)
     if (runId === undefined) return false
     return events.some((result) => {
-      if (result.type !== 'tool/result' || result.seq <= briefSeq || result.seq > blockedSeq || result.data.message.isError === true) {
+      if (result.type !== 'tool/result' || result.seq <= briefSeq || result.seq > blockedSeq || submissionRunId(result.data) !== runId) {
         return false
       }
-      const meta = submittedRun.safeParse(result.data.meta)
-      if (!meta.success || meta.data[TOOL_BODY_META_KEY].generationWatchId !== runId) return false
       return events.some(origin => origin.type === 'tool/call' && origin.seq > briefSeq && origin.seq < result.seq
-        && origin.data.name === 'jubian_storyboard' && origin.data.turn === result.data.turn && origin.data.step === result.data.step
-        && origin.data.callId === result.data.message.toolCallId)
+        && origin.data.name === 'jubian_storyboard' && callOwnsResult(origin.data, result.data))
     })
   })
 }
