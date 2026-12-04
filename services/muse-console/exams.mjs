@@ -404,9 +404,42 @@ export function examHolds(db,sources){
  * @returns {(id:number)=>string|null} Sentence by script id.
  */
 export function heldFor(ctx){
- if(ctx.bot&&listGraders(ctx.state).some(row=>row.bot===ctx.bot))return ()=>null;
- const holds=listExams(ctx.state).length?examHolds(ctx.state,{records:ctx.records?.()??null}):null;
+ const holds=holdsFor(ctx);
  return id=>holds?.scripts.get(id)??null;
+}
+
+function holdsFor(ctx){
+ if(ctx.bot&&listGraders(ctx.state).some(row=>row.bot===ctx.bot))return null;
+ return listExams(ctx.state).length?examHolds(ctx.state,{records:ctx.records?.()??null}):null;
+}
+
+// A name is matched inside a page's text the way `dramaKey` writes it: NFKC, no spaces, punctuation or symbols, lower case.
+const folded=value=>String(value??'').normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,'').toLowerCase();
+/** Shortest held name looked for inside a page's text; a one-character name would hold almost every page. */
+export const PAGE_NAME_MIN=2;
+
+/**
+ * The sentence Muse is told for a markdown knowledge page that reaches a held family, or null. A page is held when its
+ * frontmatter `scripts` names a held library script or its `shells` a held 剧壳, or when its title, summary or text
+ * contains a held name or 「剧壳-<held id>」. Every account is kept alike; a call labelled with a grading Bot on the list is
+ * held nothing.
+ * @param {{state:import('node:sqlite').DatabaseSync,records?:()=>import('node:sqlite').DatabaseSync,bot?:string|null}} ctx Request context.
+ * @returns {(page:{title:string,summary:string|null,body:string,scripts:ReadonlyArray<string>,shells:ReadonlyArray<string>})=>string|null} Sentence by page.
+ */
+export function pageHeldFor(ctx){
+ const holds=holdsFor(ctx);
+ if(!holds)return ()=>null;
+ const groups=[...holds.groups].map(([note,group])=>({note,shells:group.shells,names:[...group.names].filter(name=>name.length>=PAGE_NAME_MIN)}));
+ return page=>{
+  for(const id of page.scripts){const note=/^\d{1,12}$/.test(id)?holds.scripts.get(Number(id)):undefined;if(note)return note;}
+  const text=folded([page.title,page.summary??'',page.body].join('\n'));
+  for(const group of groups){
+   if(page.shells.some(shell=>group.shells.has(shell)))return group.note;
+   // 「剧壳-625」 in the text, as the cloud names a fetched 剧壳 script, folds to 剧壳625.
+   if(group.names.some(name=>text.includes(name))||[...group.shells].some(shell=>text.includes(folded('剧壳'+shell))))return group.note;
+  }
+  return null;
+ };
 }
 
 /**

@@ -1,6 +1,7 @@
 /** Validated console configuration read once at startup; any invalid value stops the process. */
 import {isAbsolute} from 'node:path';
 import {readFileSync} from 'node:fs';
+import {loadKnowledgeSources} from './knowledge-pages.mjs';
 
 const fail=message=>{throw Error('Invalid console configuration: '+message);};
 
@@ -168,6 +169,9 @@ export function loadConfig(env=process.env){
   // The 对照考试名单 the gateway's 剧壳 connector reads (exams.mjs).
   examFile:optionalPath(env,'MUSE_CONSOLE_EXAM_FILE'),
   graphExtras:graphExtras(env),
+  // The git-backed markdown sources of the knowledge library (knowledge-pages.mjs); none when unset.
+  knowledgeSources:loadKnowledgeSources(optionalPath(env,'MUSE_CONSOLE_KNOWLEDGE_SOURCES')),
+  knowledgeReadsDays:wholeNumber(env,'MUSE_CONSOLE_KNOWLEDGE_READS_DAYS',180,7,3650),
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
   shellImportRoot:optionalPath(env,'MUSE_CONSOLE_SHELL_IMPORT_ROOT'),

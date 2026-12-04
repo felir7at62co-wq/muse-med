@@ -30,6 +30,11 @@ import {createTask,saveTask,getTask,deleteTask} from './tasks.mjs';
 import {reconcileDisabledMembers} from './deactivate.mjs';
 import {saveCandidates} from './candidates.mjs';
 import {createFakeLedger,CREDIT_PEOPLE} from './test/credit-fake.mjs';
+import {parseKnowledgeSources,docId} from './knowledge-pages.mjs';
+import {knowledgeReads} from './knowledge.mjs';
+import {addExam,addGrader,examNote} from './exams.mjs';
+
+const addGraderFor=(state,bot)=>addGrader({state,scope:{role:'owner'},me:{id:'u0'},now:Date.now()},{bot});
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
 const PUBLIC='https://muse.test';
@@ -41,7 +46,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -80,7 +85,8 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,scriptsDepartments,
-  stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{})};
+  stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{}),
+  ...(knowledgeSources?{knowledgeSources:parseKnowledgeSources({version:1,sources:knowledgeSources(dir)})}:{})};
  const gateway={credit:ledger.credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
  const secret=formSecret(state);
  const feedbackItem={id:'f'.repeat(32),ownerId:'u3',status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
@@ -2152,6 +2158,69 @@ test('knowledge links a drama from the company graph to its rules, script and sc
   const retained=await get('d',role.knowledgeHref);
   assert.match(retained,/原资料已移除/);assert.match(retained,/林秋是这一剧的角色/);
   assert.doesNotMatch(retained,/资产卡原资料/);
+ }finally{await app.close();}
+});
+
+test('markdown knowledge pages follow their privacy on the web and through Muse, the exam list holds them for Muse, and every read is recorded',async()=>{
+ const pages=(dir,path,text)=>{const file=join(dir,'kb',...path.split('/'));mkdirSync(join(file,'..'),{recursive:true});writeFileSync(file,text);};
+ const app=await serve({knowledgeSources:dir=>{
+  pages(dir,'company/转写/口径.md','---\ntitle: 转写口径\nsummary: 集界跟原片\n---\n# 口径\n集界跟原片走，见[观众页](../观众/弹幕.md)和[管理页](管理.md)。<script>alert(1)</script>\n');
+  pages(dir,'company/转写/管理.md','---\ntitle: 管理才看\nprivacy: admins\n---\n管理的');
+  pages(dir,'company/观众/弹幕.md','---\ntitle: 弹幕说明\n---\n《雨夜来信》第 3 集弹幕最多。\n');
+  return [{id:'company',title:'公司',path:join(dir,'kb','company'),default:'company'},{id:'cloud',title:'云上笔记',path:join(dir,'kb','missing'),default:'company'}];
+ }});
+ const muse=(who,path,fields,bot)=>app.get(null,'/console/api/muse/'+path,{...(fields?{method:'POST',body:JSON.stringify(fields)}:{}),
+  headers:{'x-muse-account-token':who,...fields?{'content-type':'application/json'}:{},...bot?{'x-muse-bot-id':bot}:{}}});
+ const read=async(who,page,bot)=>(await (await muse(who,'abilities/knowledge.read?page='+page,null,bot)).json()).result;
+ const rule=docId('company','转写/口径.md'),admin=docId('company','转写/管理.md'),audience=docId('company','观众/弹幕.md');
+ try{
+  const index=await (await app.get('c','/console/knowledge')).text();
+  assert.match(index,/<h2>公司<\/h2>/);assert.match(index,/转写口径/);assert.match(index,/集界跟原片/);assert.doesNotMatch(index,/管理才看/);
+  assert.match(index,/「云上笔记」暂时读不到/);
+  assert.match(await (await app.get('adm','/console/knowledge?q=管理')).text(),/管理才看/);
+  const page=await (await app.get('c','/console/knowledge/'+rule)).text();
+  assert.match(page,/<h2>口径<\/h2>/);assert.match(page,/&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(page,new RegExp(`<a href="/console/knowledge/${audience}">观众页</a>`));
+  assert.doesNotMatch(page,new RegExp(admin),'a link to a page the viewer may not read is only its words');
+  assert.match(page,/全员可读/);assert.match(page,/网页上只读/);assert.doesNotMatch(page,/最近谁读过/);assert.doesNotMatch(page,/\?edit=1/);
+  assert.equal((await app.get('c','/console/knowledge/'+admin)).status,404);
+  assert.equal((await app.get('c','/console/knowledge/'+docId('company','没有.md'))).status,404);
+  assert.equal((await app.get('c','/console/knowledge/'+rule+'?revision=2')).status,404);
+  const edit=await app.post('own','/console/knowledge/'+rule,{action:'save',expected:1,body:'改一改'});
+  assert.equal(edit.status,409);assert.match(await edit.text(),/存在 git 里，只读/);
+  // Muse reads the same pages under the same rule, and cannot suggest a change to one.
+  const listed=(await (await muse('c','abilities/knowledge.list?q=原片')).json()).result;
+  assert.deepEqual(listed.docs.map(row=>row.id),[rule]);assert.deepEqual(listed.sources,[{id:'company',title:'公司',unavailable:false},{id:'cloud',title:'云上笔记',unavailable:true}]);
+  const bodyMatch=(await (await muse('c','abilities/knowledge.list?q=弹幕最多')).json()).result;
+  assert.deepEqual(bodyMatch.docs.map(row=>row.title),['弹幕说明']);
+  const shown=await read('c',rule);
+  assert.equal(shown.readOnly,true);assert.equal(shown.source,'company');assert.equal(shown.path,'转写/口径.md');assert.match(shown.sha256,/^[0-9a-f]{64}$/);
+  assert.match(shown.body,/集界跟原片走/);assert.equal(shown.more,null);assert.deepEqual(shown.links.map(link=>link.title),['弹幕说明']);
+  assert.equal((await muse('c','abilities/knowledge.read?page='+admin)).status,404);
+  assert.equal((await muse('c','prepare',{ability:'knowledge.suggest',page:rule,revision:1,body:'建议'})).status,409);
+  // An exam on 雨夜来信 holds the page that names it and the drama's own page, for every Muse call but a grading Bot's.
+  const script=handIn(app.state,{body:{title:'雨夜来信',kind:'transcribe',status:'final',episodes:[{order:1,content:'正文'}]},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:Date.now()});
+  addExam({state:app.state,scope:{role:'owner'},me:{id:'u0'},now:Date.now()},{category:'exam',hide:'script',names:'雨夜来信'});
+  const note=examNote('exam','script');
+  const held=await read('c',audience);
+  assert.equal(held.body,null);assert.equal(held.exam,note);assert.equal(held.title,'弹幕说明');
+  assert.equal((await read('c',rule)).exam,undefined,'a page that does not name the drama is not held');
+  const drama=await read('c','drama-'+script.id);
+  assert.equal(drama.body,null);assert.equal(drama.exam,note);
+  const found=(await (await muse('c','abilities/knowledge.list?q=雨夜')).json()).result;
+  assert.equal(found.dramas.find(row=>row.id==='drama-'+script.id).exam,note);
+  assert.equal((await (await muse('c','abilities/knowledge.list?q=弹幕')).json()).result.docs[0].exam,note);
+  addGraderFor(app.state,'bot-grader');
+  assert.match((await read('c',audience,'bot-grader')).body,/弹幕最多/);
+  assert.match(await (await app.get('c','/console/knowledge/'+audience)).text(),/弹幕最多/,'people keep reading on the web');
+  // Each read is recorded with who, how and the version; administrators see them on the page.
+  const reads=knowledgeReads(app.state,audience);
+  assert.deepEqual(reads.map(row=>[row.account,row.via,row.bot,row.outcome]),[['u3','web',null,'ok'],['u3','muse','bot-grader','ok'],['u3','muse',null,'held']]);
+  assert.match(reads[0].version,/^[0-9a-f]{64}$/);
+  assert.deepEqual(knowledgeReads(app.state,'drama-'+script.id).map(row=>[row.via,row.version,row.outcome]),[['muse','1','held']]);
+  const audit=await (await app.get('adm','/console/knowledge/'+audience)).text();
+  assert.match(audit,/最近谁读过/);assert.match(audit,/&lt;丙&gt; · Muse · bot-grader/);assert.match(audit,/考试名单拦下了正文/);
+  assert.match(await (await app.get('adm','/console/knowledge/rule-quality')).text(),/最近谁读过/);
  }finally{await app.close();}
 });
 

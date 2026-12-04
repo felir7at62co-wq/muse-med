@@ -1,0 +1,129 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,symlinkSync,rmSync,chmodSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {parseFrontmatter,parseKnowledgeSources,loadKnowledgeSources,createKnowledgePages,mayRead,docId,docTarget,linkedPath} from './knowledge-pages.mjs';
+import {loadConfig} from './config.mjs';
+
+const owner={role:'owner',id:'u0'},admin={role:'admin',id:'u1'},lead={role:'lead',id:'u2'},member={role:'member',id:'u3'},other={role:'member',id:'u4'};
+const org={members:[{id:'u3',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]},{id:'u4',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
+const write=(root,path,text)=>{const file=join(root,...path.split('/'));mkdirSync(join(file,'..'),{recursive:true});writeFileSync(file,text);};
+
+test('frontmatter reads the plain YAML the libraries write and refuses any line it cannot read',()=>{
+ const page=parseFrontmatter('---\ntitle: "转写口径"\nprivacy: company\nsources: ["S01", "S02"]\ndepartments:\n  - 一组\n  - "d2"\n# 注释\nempty: \n---\n# 正文\n');
+ assert.deepEqual(page.fields,{title:'转写口径',privacy:'company',sources:['S01','S02'],departments:['一组','d2'],empty:[]});
+ assert.equal(page.body,'# 正文\n');
+ assert.deepEqual(parseFrontmatter('没有 frontmatter').fields,{});
+ assert.deepEqual(parseFrontmatter("---\nlist: [a, 'b c']\nquote: 'it''s'\n---\n").fields,{list:['a','b c'],quote:"it's"});
+ for(const bad of ['---\ntitle: "x\n---\n','---\n  - orphan\n---\n','---\ntitle: a\ntitle: b\n---\n','---\nnot a pair\n---\n','---\ntitle: x\n','---\nlist: [a\n---\n'])
+  assert.equal(parseFrontmatter(bad).fields,null,bad);
+});
+
+test('privacy decides who reads a page; departments narrow it, never for the owner and administrators',()=>{
+ const page=(privacy,departments=[])=>({privacy,departments});
+ const who=[owner,admin,lead,member];
+ assert.deepEqual(who.map(scope=>mayRead(scope,page('company'),org)),[true,true,true,true]);
+ assert.deepEqual(who.map(scope=>mayRead(scope,page('leads'),org)),[true,true,true,false]);
+ assert.deepEqual(who.map(scope=>mayRead(scope,page('admins'),org)),[true,true,false,false]);
+ assert.deepEqual(who.map(scope=>mayRead(scope,page('owner'),org)),[true,false,false,false]);
+ assert.equal(mayRead(member,page('private-local'),org),false);
+ assert.equal(mayRead(member,page('company',['一组']),org),true);
+ assert.equal(mayRead(other,page('company',['一组']),org),false);
+ assert.equal(mayRead(other,page('company',['d2']),org),true);
+ assert.equal(mayRead(admin,page('company',['一组']),org),true);
+ assert.equal(mayRead(lead,page('company',['一组']),org),false,'a lead outside the department does not read it');
+});
+
+test('page ids round-trip and refuse what they would not make',()=>{
+ const id=docId('cloud','转写/口径 v2.md');
+ assert.match(id,/^doc-[A-Za-z0-9_-]+$/);
+ assert.deepEqual(docTarget(id),{source:'cloud',path:'转写/口径 v2.md'});
+ assert.equal(docTarget('doc-'+Buffer.from('Bad:x').toString('base64url')),null);
+ assert.equal(docTarget('doc-'+Buffer.from(':x.md').toString('base64url')),null);
+ assert.equal(docTarget('drama-1'),null);
+ assert.equal(docTarget(id+'='),null);
+});
+
+test('relative links resolve inside one source; external, absolute and escaping links do not',()=>{
+ assert.equal(linkedPath('转写/a.md','b.md#口径'),'转写/b.md');
+ assert.equal(linkedPath('转写/a.md','../观众反应/c.md'),'观众反应/c.md');
+ assert.equal(linkedPath('转写/a.md','%E8%AF%84.md'),'转写/评.md');
+ for(const target of ['../../x.md','/etc/x.md','https://muse.test/a.md','b.txt','#top','%E0.md'])assert.equal(linkedPath('转写/a.md',target),null,target);
+});
+
+test('the sources file is validated at load and a bad one stops the console',()=>{
+ const good={version:1,sources:[{id:'company',title:'公司',path:'/srv/kb/company',default:'company'},{id:'owner',title:'主人',path:'/srv/kb/owner',default:null,skip:['草稿']}]};
+ assert.deepEqual(parseKnowledgeSources(good).map(source=>[source.id,source.default,source.skip]),[['company','company',[]],['owner',null,['草稿']]]);
+ const bad=[{},{version:2,sources:[]},{version:1,sources:[{id:'A',title:'x',path:'/a',default:null}]},
+  {version:1,sources:[{id:'a',title:'x',path:'relative',default:null}]},{version:1,sources:[{id:'a',title:'x',path:'/a'}]},
+  {version:1,sources:[{id:'a',title:'x',path:'/a',default:'everyone'}]},{version:1,sources:[{id:'a',title:'x',path:'/a',default:'private-local'}]},
+  {version:1,sources:[{id:'a',title:'x',path:'/a',default:null},{id:'a',title:'y',path:'/b',default:null}]},
+  {version:1,sources:[{id:'a',title:'x',path:'/a',default:null,skip:['a/b']}]}];
+ for(const value of bad)assert.throws(()=>parseKnowledgeSources(value),/Invalid knowledge sources/,JSON.stringify(value));
+ assert.deepEqual(loadKnowledgeSources(null),[]);
+ const dir=mkdtempSync(join(tmpdir(),'muse-kb-config-'));
+ try{
+  const file=join(dir,'sources.json');writeFileSync(file,JSON.stringify(good));
+  const roles=join(dir,'roles.json');writeFileSync(roles,JSON.stringify({owner:'u0',admins:[]}));
+  const services=join(dir,'services.json');writeFileSync(services,'[]');
+  const env={MUSE_CONSOLE_PORT:'4000',MUSE_CONSOLE_GATEWAY_ORIGIN:'http://127.0.0.1:1',MUSE_CONSOLE_EXPORT_DB:'/x/e',MUSE_CONSOLE_PRICES_FILE:'/x/p',
+   MUSE_CONSOLE_SERVICES_FILE:services,MUSE_CONSOLE_PUBLIC_ORIGIN:'https://muse.test',MUSE_CONSOLE_STATE_DB:'/x/s',MUSE_CONSOLE_ROLES_FILE:roles,MUSE_CONSOLE_ORGANIZATION_FILE:'/x/o'};
+  const plain=loadConfig(env);
+  assert.deepEqual(plain.knowledgeSources,[]);assert.equal(plain.knowledgeReadsDays,180);
+  const configured=loadConfig({...env,MUSE_CONSOLE_KNOWLEDGE_SOURCES:file,MUSE_CONSOLE_KNOWLEDGE_READS_DAYS:'30'});
+  assert.equal(configured.knowledgeSources.length,2);assert.equal(configured.knowledgeReadsDays,30);
+  writeFileSync(file,'{');
+  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_KNOWLEDGE_SOURCES:file}),/readable JSON/);
+  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_KNOWLEDGE_READS_DAYS:'3'}),/7 to 3650/);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a source shows only readable, marked pages to the viewers they name, and reports what it could not read',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-kb-pages-'));
+ const company=join(dir,'company'),owned=join(dir,'owner');
+ write(company,'规矩/平台.md','---\ntitle: 平台规则\nsummary: 每集字数\n---\n正文');
+ write(company,'规矩/管理.md','---\nprivacy: admins\n---\n# 只给管理员\n');
+ write(company,'一组.md','---\nprivacy: company\ndepartments: [一组]\n---\n一组的页');
+ write(company,'坏页.md','---\ntitle: "坏\n---\n');
+ write(company,'私人.md','---\nprivacy: private-local\n---\n');
+ write(company,'乱写.md','---\nprivacy: everyone\n---\n');
+ write(company,'待合并/草稿.md','草稿');
+ write(company,'.git/HEAD.md','x');
+ write(company,'图.png','x');
+ write(company,'大.md','x'.repeat(300));
+ symlinkSync(join(company,'规矩','平台.md'),join(company,'链接.md'));
+ write(owned,'公开.md','---\nprivacy: company\n---\n主人公开');
+ write(owned,'没标.md','---\ntitle: 没标\n---\n');
+ writeFileSync(join(owned,'.projection.json'),JSON.stringify({version:1,generated_at:5,from_commit:'abc1234',pages:[{path:'公开.md'}]}));
+ let clock=0;
+ const store=createKnowledgePages({now:()=>clock,ttlMs:1000,maxBytes:200,sources:parseKnowledgeSources({version:1,sources:[
+  {id:'company',title:'公司',path:company,default:'company',skip:['待合并']},{id:'owner',title:'主人',path:owned,default:null},
+  {id:'cloud',title:'云上笔记',path:join(dir,'missing'),default:'company'}]})});
+ try{
+  const titles=scope=>store.pages({scope,org}).map(page=>page.source+':'+page.title);
+  assert.deepEqual(titles(member),['company:一组','company:平台规则','owner:公开'],'a page without a title or heading is named by its file');
+  assert.deepEqual(titles(other),['company:平台规则','owner:公开']);
+  assert.deepEqual(titles(admin),['company:一组','company:平台规则','company:只给管理员','owner:公开']);
+  assert.deepEqual(store.pages({scope:member,org,source:'owner'}).map(page=>page.path),['公开.md']);
+  const rule=store.page({scope:member,org},'company','规矩/平台.md');
+  assert.equal(rule.summary,'每集字数');assert.equal(rule.body,'正文');assert.match(rule.sha256,/^[0-9a-f]{64}$/);assert.equal(rule.id,docId('company','规矩/平台.md'));
+  assert.equal(store.page({scope:member,org},'company','规矩/管理.md'),null,'a page the viewer may not read answers as missing');
+  for(const path of ['坏页.md','私人.md','乱写.md','待合并/草稿.md','链接.md','大.md'])assert.equal(store.page({scope:owner,org},'company',path),null,path);
+  assert.equal(store.page({scope:owner,org},'owner','没标.md'),null,'the owner source needs each page to say its privacy');
+  assert.equal(store.page({scope:owner,org},'nope','x.md'),null);
+  assert.deepEqual(store.status(),[
+   {id:'company',title:'公司',error:null,pages:3,refused:3,manifest:null},
+   {id:'owner',title:'主人',error:null,pages:1,refused:1,manifest:{generatedAt:5,fromCommit:'abc1234',pages:1}},
+   {id:'cloud',title:'云上笔记',error:'ENOENT',pages:0,refused:0,manifest:null}]);
+  write(company,'新页.md','新');
+  assert.equal(store.page({scope:member,org},'company','新页.md'),null,'read again only after the time to live');
+  clock=1000;
+  assert.equal(store.page({scope:member,org},'company','新页.md').title,'新页');
+  if(process.getuid?.()!==0){
+   chmodSync(join(company,'新页.md'),0);clock=2000;
+   assert.equal(store.page({scope:member,org},'company','新页.md'),null,'a file that cannot be read is skipped');
+   assert.equal(store.page({scope:member,org},'company','规矩/平台.md').title,'平台规则','and the rest of the source still reads');
+  }
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
