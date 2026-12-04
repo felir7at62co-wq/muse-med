@@ -1,4 +1,4 @@
-/** Generation records: one private SQLite file (`generations` jobs, `generation_inputs` uploads) the console copies read-only by `updated_at`. */
+/** Generation records: one private SQLite file (`generations` jobs, `generation_inputs` uploads, `portraits` with their `portrait_grants`) the console copies read-only by `updated_at`. */
 import {mkdir,lstat,open} from 'node:fs/promises';
 import {dirname,isAbsolute} from 'node:path';
 
@@ -59,6 +59,12 @@ export async function openGenStore(file,{now=Date.now}={}){
    db.exec('BEGIN IMMEDIATE;');
    try{db.exec(`ALTER TABLE generations ADD COLUMN purpose TEXT;ALTER TABLE generations ADD COLUMN episode INTEGER;PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);}catch(error){db.exec('ROLLBACK');throw error;}
   }
+  // Tables added after schema version 2 are created in place, so an older gateway still opens the file and ignores them.
+  db.exec(`CREATE TABLE IF NOT EXISTS portraits(char_id TEXT PRIMARY KEY,sha256 TEXT NOT NULL,key TEXT NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL,status TEXT NOT NULL,fail_reason TEXT,
+    created_by TEXT NOT NULL,created_at INTEGER NOT NULL,checked_at INTEGER,updated_at INTEGER NOT NULL);
+   CREATE TABLE IF NOT EXISTS portrait_grants(char_id TEXT NOT NULL,account_id TEXT NOT NULL,project_id TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL,PRIMARY KEY(char_id,account_id,project_id));
+   CREATE INDEX IF NOT EXISTS portrait_grants_account ON portrait_grants(account_id,created_at);
+   CREATE INDEX IF NOT EXISTS portrait_grants_project ON portrait_grants(project_id,created_at);`);
   db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
  }catch(error){db.close();throw error;}
 
@@ -71,6 +77,13 @@ export async function openGenStore(file,{now=Date.now}={}){
  const queued=db.prepare("SELECT * FROM generations WHERE status='queued' ORDER BY created_at LIMIT ?");
  const insertInput=db.prepare('INSERT INTO generation_inputs(ref,account_id,key,kind,mime,bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?)');
  const inputByRef=db.prepare('SELECT * FROM generation_inputs WHERE ref=?');
+ const insertPortrait=db.prepare('INSERT INTO portraits(char_id,sha256,key,mime,bytes,status,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(char_id) DO NOTHING');
+ const insertGrant=db.prepare('INSERT INTO portrait_grants(char_id,account_id,project_id,created_at) VALUES(?,?,?,?) ON CONFLICT DO NOTHING');
+ const portraitById=db.prepare('SELECT * FROM portraits WHERE char_id=?');
+ const grantsOf=db.prepare('SELECT account_id,project_id FROM portrait_grants WHERE char_id=?');
+ const portraitState=db.prepare('UPDATE portraits SET status=?,fail_reason=?,checked_at=?,updated_at=? WHERE char_id=?');
+ const portraitsOfAccount=db.prepare('SELECT p.*,max(g.created_at) AS granted_at FROM portraits p JOIN portrait_grants g ON g.char_id=p.char_id WHERE g.account_id=? GROUP BY p.char_id ORDER BY granted_at DESC,p.char_id LIMIT ?');
+ const portraitsOfProject=db.prepare("SELECT p.*,max(g.created_at) AS granted_at FROM portraits p JOIN portrait_grants g ON g.char_id=p.char_id WHERE g.project_id=? AND g.project_id<>'' GROUP BY p.char_id ORDER BY granted_at DESC,p.char_id LIMIT ?");
  const updates=new Map();
  let closed=false;
  const live=()=>{if(closed)throw Error('Generation database closed');};
@@ -164,6 +177,31 @@ export async function openGenStore(file,{now=Date.now}={}){
   addInput({ref,account_id,key,kind,mime,bytes,sha256}){live();insertInput.run(ref,account_id,key,kind,mime,bytes,sha256,now());},
   /** @param {string} ref Upload ref. @returns {object|undefined} Upload row. */
   input(ref){live();return inputByRef.get(ref);},
+  /** Record a portrait 剧变 returned and grant it to an account and, when given, a video project. A known portrait keeps its first record and only gains the grant.
+   * @param {object} input `{char_id, sha256, key, mime, bytes, status, account_id, project_id?}`; `key` is the stored image the portrait came from.
+   * @returns {void}
+   */
+  addPortrait({char_id,sha256,key,mime,bytes,status,account_id,project_id}){
+   live();const at=now();
+   db.exec('BEGIN IMMEDIATE;');
+   try{insertPortrait.run(char_id,sha256,key,mime,bytes,status,account_id,at,at);insertGrant.run(char_id,account_id,project_id??'',at);db.exec('COMMIT;');}
+   catch(error){db.exec('ROLLBACK;');throw error;}
+  },
+  /** @param {string} charId Portrait id. @returns {object|undefined} Portrait row. */
+  portrait(charId){live();return portraitById.get(charId);},
+  /** @param {string} charId Portrait id. @returns {{account_id:string, project_id:string}[]} Its grants; `project_id` is empty for a grant to the account alone. */
+  portraitGrants(charId){live();return grantsOf.all(charId);},
+  /** Store a portrait's enrolment as last read from 剧变.
+   * @param {string} charId Portrait id.
+   * @param {{status:string, fail_reason:string|null}} state Enrolment state and refusal text.
+   * @returns {boolean} Whether a row changed.
+   */
+  setPortraitState(charId,{status,fail_reason}){live();const at=now();return portraitState.run(status,fail_reason??null,at,at,charId).changes===1;},
+  /** Portraits granted to an account (all its grants) or to a video project, most recently granted first.
+   * @param {{account_id?:string, project_id?:string, limit:number}} query Exactly one of `account_id` and `project_id`, and the page size.
+   * @returns {object[]} Portrait rows with `granted_at`.
+   */
+  listPortraits({account_id,project_id,limit}){live();return project_id===undefined?portraitsOfAccount.all(account_id,limit):portraitsOfProject.all(project_id,limit);},
   /** Close the database; later calls throw. @returns {void} */
   close(){if(!closed){closed=true;db.close();}},
  };

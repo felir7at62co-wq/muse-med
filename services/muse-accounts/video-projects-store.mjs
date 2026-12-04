@@ -276,6 +276,17 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
  const api={
   mayWrite,
   /**
+   * Whether an account owns or belongs to a live project.
+   * @param {string} id Project id.
+   * @param {string} account Account id.
+   * @returns {boolean} False for a missing, deleted or malformed project id.
+   */
+  isMember(id,account){
+   if(typeof id!=='string'||!ID.project.test(id))return false;
+   const row=one('SELECT * FROM projects WHERE id=? AND deleted_at IS NULL',id);
+   return !!row&&mayWrite(row,account);
+  },
+  /**
    * Live projects a viewer may read, newest change first, at most `limit`: the viewer's own, those listing the viewer as a member,
    * and those of `owners` (the owners whose work the viewer list lets the viewer see). The filter applies before the limit.
    * @param {{viewer:string, owners?:string[], limit?:number}} options Viewer, visible owners and page size.

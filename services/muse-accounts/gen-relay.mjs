@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {openGenStore,codePointPrefix,GEN_STATES,GEN_KINDS} from './gen-store.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
 import {creditLabels} from './credit-labels.mjs';
-import {createJubianGen,JubianGenError,outcomeUnknown} from './jubian-gen.mjs';
+import {createJubianGen,JubianGenError,outcomeUnknown,PORTRAIT_ID} from './jubian-gen.mjs';
 import {VideoProjectError} from './video-projects-store.mjs';
 
 /** Logical image model: requests without a model walk the configured channel chain. */
@@ -19,6 +19,12 @@ const IMAGE_MAX_BYTES=20*1024*1024,VIDEO_MAX_BYTES=2*1024*1024*1024,GEMINI_REF_B
 const MIME_EXT={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','video/mp4':'mp4','video/quicktime':'mov'};
 const UPLOAD_MIMES={image:['image/png','image/jpeg','image/webp'],video:['video/mp4','video/quicktime']};
 const FORBIDDEN='你没有权限看这条生成记录（只有本人、上级、主人和管理员能看）';
+const PORTRAIT_FORBIDDEN='没有这个人像，或者你不能用它（只有上传的人和视频项目成员能用）';
+const PORTRAIT_MIMES=['image/png','image/jpeg','image/webp'];
+// A video reference to a portrait: `portrait:<char_id>`, sent to 剧变 as `portrait://<char_id>`.
+const PORTRAIT_REF=/^portrait:(c_[A-Za-z0-9_-]{1,80})$/;
+/** What a client shows before a video uses a portrait whose enrolment failed: 剧变 then sends the original image, which moderation may refuse. */
+const fallbackText=row=>`这个人像入库没通过${row.fail_reason?`（原因：${row.fail_reason}）`:''}，会改用原图生成，可能被审核拦下；被拦下不扣钱`;
 const TEXT={
  clipNotRecorded:'片子记录没写上，这次没有出片，也没有扣钱',
  jobNotRecorded:'任务记录没写上，这次没有生成，也没有扣钱',
@@ -156,7 +162,11 @@ export function validateGenModels(value){
  *  `refusedHoldMs` (`MUSE_GEN_REFUSED_HOLD_MINUTES`, whole minutes 1–10080, default 360) is how long a video model 剧变 refused stays unavailable;
  *  `videoCapMarginPercent` (`MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT`, 0–100, default 10) is added to a video quote unless that model's output at that resolution was measured;
  *  `refetchTries` (`MUSE_GEN_OUTPUT_REFETCH_TRIES`, 0–48, default 6) and `refetchMs` (`MUSE_GEN_OUTPUT_REFETCH_MINUTES`, whole minutes 1–240, default 10) are how often and how far apart
- *  a finished task whose output could not be stored is read again for a fresh address and stored again.
+ *  a finished task whose output could not be stored is read again for a fresh address and stored again;
+ *  `portraitMaxBytes` (`MUSE_GEN_PORTRAIT_MAX_MB`, whole MB 1–30, default 10) caps a portrait upload, `portraitCheckMs` (`MUSE_GEN_PORTRAIT_CHECK_SECONDS`, 5–3600, default 30) is how old
+ *  a stored enrolment state may be before it is read from 剧变 again and how far apart the reads after a video submit are, `portraitCheckTries` (`MUSE_GEN_PORTRAIT_CHECK_TRIES`, 0–120,
+ *  default 20) how many such reads run while the portrait stays pending, and `portraitSubmitMs` (`MUSE_GEN_PORTRAIT_SUBMIT_SECONDS`, 60–600, default 180) the submit deadline of a video
+ *  that uses a portrait, because 剧变 enrols it during that submit.
  * @throws {Error} Invalid values.
  */
 export function resolveGenConfig(env,{accountFile}){
@@ -170,7 +180,10 @@ export function resolveGenConfig(env,{accountFile}){
  const tries=env.MUSE_GEN_OUTPUT_REFETCH_TRIES??'6',gap=env.MUSE_GEN_OUTPUT_REFETCH_MINUTES??'10';
  if(!/^[0-9]{1,2}$/.test(tries)||Number(tries)>48)throw Error('Invalid MUSE_GEN_OUTPUT_REFETCH_TRIES; use a whole number 0–48');
  if(!/^[0-9]{1,3}$/.test(gap)||Number(gap)<1||Number(gap)>240)throw Error('Invalid MUSE_GEN_OUTPUT_REFETCH_MINUTES; use whole minutes 1–240');
- return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),refetchTries:Number(tries),refetchMs:Number(gap)*60000,...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
+ const whole=(name,fallback,min,max)=>{const raw=env[name]??fallback;if(!/^[0-9]{1,4}$/.test(raw)||Number(raw)<min||Number(raw)>max)throw Error(`Invalid ${name}; use a whole number ${min}–${max}`);return Number(raw);};
+ const portrait={portraitMaxBytes:whole('MUSE_GEN_PORTRAIT_MAX_MB','10',1,30)*1048576,portraitCheckMs:whole('MUSE_GEN_PORTRAIT_CHECK_SECONDS','30',5,3600)*1000,
+  portraitCheckTries:whole('MUSE_GEN_PORTRAIT_CHECK_TRIES','20',0,120),portraitSubmitMs:whole('MUSE_GEN_PORTRAIT_SUBMIT_SECONDS','180',60,600)*1000};
+ return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),refetchTries:Number(tries),refetchMs:Number(gap)*60000,...portrait,...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
 }
 
 class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
@@ -188,7 +201,7 @@ const delay=(ms,signal)=>new Promise(resolve=>{const timer=setTimeout(resolve,ms
 const REF=/^(?:gi_[0-9a-f]{24}|go_[0-9a-f]{24}_[0-9]{1,2})$/;
 const REQUEST_ID=/^[A-Za-z0-9_-]{1,64}$/,ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
 // Submit fields that do not change what is generated or charged; they stay out of the duplicate-request hash.
-const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode','clip','expected_quote_fen']);
+const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode','clip','expected_quote_fen','confirm_portrait_fallback']);
 
 function text(value,{max,required,name}){
  if(value===undefined||value===null||value===''){if(required)throw invalid(`缺少 ${name}`);return undefined;}
@@ -227,8 +240,9 @@ function sniffImage(bytes){
  */
 export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
  const limits={imageTotal:8,imagePerAccount:3,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:400,queuePerAccount:40,pollTracked:5000,
-  rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,refusedHoldMs:6*3600000,refetchTries:6,refetchMs:600000,...overrides};
- const imageQueue=[],submitQueue=[],activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map();
+  rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,refusedHoldMs:6*3600000,refetchTries:6,refetchMs:600000,
+  portraitMaxBytes:10*1048576,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,...overrides};
+ const imageQueue=[],submitQueue=[],activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map(),portraitWatches=new Map();
  const controller=new AbortController();
  let imageRunning=0,submitRunning=0,pollRunning=0,closed=false,admitting=true,timer,sticky,catalog={ids:null,at:-Infinity,task:undefined};
  const hex=()=>random(12).toString('hex');
@@ -283,11 +297,91 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(want&&output.kind!==want)throw invalid(want==='image'?'这里要一张图片':'这里要一段视频');
   return {ref,key:output.key,kind:output.kind,mime:output.mime,bytes:output.bytes,...Number.isFinite(output.sec)?{sec:output.sec}:{}};
  }
- async function resolveRefs(list,session,want,max){
+ async function resolveRefs(list,session,want,max,resolve=ref=>resolveRef(ref,session,want)){
   if(list===undefined)return [];
   if(!Array.isArray(list)||list.length>max)throw invalid(`参考文件最多 ${max} 个`);
   if(new Set(list).size!==list.length)throw invalid('参考文件重复了');
-  const out=[];for(const ref of list)out.push(await resolveRef(ref,session,want));return out;
+  const out=[];for(const ref of list)out.push(await resolve(ref));return out;
+ }
+ // A video reference image or first frame: an upload, an output, or a portrait the caller may use.
+ async function resolveVideoRef(ref,session){
+  const match=typeof ref==='string'?PORTRAIT_REF.exec(ref):null;
+  if(!match)return resolveRef(ref,session,'image');
+  if(!store.portrait(match[1])||!mayUsePortrait(match[1],session.id))throw new HttpError(403,'forbidden',PORTRAIT_FORBIDDEN);
+  return {ref,portrait:match[1]};
+ }
+
+ // ---- portraits ----
+ // Only the uploader and members of a project the portrait was added to may use or read it; every portrait belongs to the gateway's one 剧变 account.
+ const isMember=(projectId,accountId)=>!!videoProjects?.isMember(projectId,accountId);
+ const mayUsePortrait=(charId,accountId)=>store.portraitGrants(charId).some(grant=>grant.account_id===accountId||grant.project_id!==''&&isMember(grant.project_id,accountId));
+ const portraitView=row=>({char_id:row.char_id,status:row.status,...row.fail_reason?{fail_reason:row.fail_reason}:{},...row.status==='failed'?{fallback_text:fallbackText(row)}:{},
+  checked_at:iso(row.checked_at),created_at:iso(row.created_at)});
+ /** The portrait's enrolment, read from 剧变 again when the stored state is older than `portraitCheckMs` (or always with `force`); an unreadable answer keeps the stored state. */
+ async function portraitState(charId,{force=false}={}){
+  const row=store.portrait(charId);
+  if(!row||!jubian?.configured()||!force&&row.checked_at!==null&&now()-row.checked_at<limits.portraitCheckMs)return row;
+  try{
+   const state=await jubian.portraitStatus(charId,{signal:controller.signal});
+   store.setPortraitState(charId,{status:state.status,fail_reason:state.failReason??null});
+   if(state.status!==row.status)console.log(`[muse-gen] portrait ${charId} ${row.status} -> ${state.status}`);
+   return store.portrait(charId);
+  }catch(error){
+   console.error(`[muse-gen] portrait ${charId} state unreadable (${error?.kind??'error'}${failureDetail(error)}); the stored state ${row.status} stays`);
+   return row;
+  }
+ }
+ // After a video submit, read a pending portrait's enrolment every `portraitCheckMs` until it is active or failed, at most `portraitCheckTries` times.
+ function watchPortrait(charId,tries=limits.portraitCheckTries){
+  if(closed||tries<=0||portraitWatches.has(charId))return;
+  const timer=setTimeout(()=>{
+   portraitWatches.delete(charId);
+   // A read that finishes after close() finds the database closed; that stops the watch without a report.
+   void track((async()=>{const row=await portraitState(charId,{force:true});if(row?.status==='pending')watchPortrait(charId,tries-1);})()
+    .catch(error=>{if(!closed)console.error(`[muse-gen] portrait ${charId} watch stopped (${String(error?.message??'error').slice(0,80)})`);}));
+  },limits.portraitCheckMs);
+  timer.unref?.();portraitWatches.set(charId,timer);
+ }
+ async function addPortrait(req,session,answer){
+  rate('portraits',session.id,20);
+  if(!admitting)throw new HttpError(503,'restarting',TEXT.restarting);
+  if(!configured('video'))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
+  const body=await readJson(req);only(body,['ref','project_id']);
+  const source=await resolveRef(body.ref,session,'image');
+  if(!PORTRAIT_MIMES.includes(source.mime))throw invalid('人像要是 png、jpeg 或 webp 图片');
+  if(source.bytes>limits.portraitMaxBytes)throw invalid(`人像图片最大 ${limits.portraitMaxBytes/1048576} MB`);
+  const projectId=body.project_id??undefined;
+  if(projectId!==undefined&&(typeof projectId!=='string'||!isMember(projectId,session.id)))throw new HttpError(403,'forbidden','没有这个视频项目，或者你不是它的成员');
+  let bytes;
+  try{
+   const object=await tos.getObjectStream(source.key,{maxBytes:limits.portraitMaxBytes}),chunks=[];
+   for await(const chunk of object.stream)chunks.push(Buffer.from(chunk));
+   bytes=Buffer.concat(chunks);
+  }catch(error){void error;throw invalid(TEXT.refMissing);}
+  const mime=sniffImage(bytes)?.mime;
+  if(!PORTRAIT_MIMES.includes(mime))throw invalid('人像图片读出来不是 png、jpeg 或 webp');
+  let result;
+  try{result=await jubian.uploadPortrait({bytes,mime,signal:controller.signal});}
+  catch(error){
+   console.error(`[muse-gen] portrait upload failed (${error?.kind??'error'}${failureDetail(error)})`);
+   if(error?.status===413)throw invalid('人像图片太大，剧变不收');
+   if(['rejected','content_rejected'].includes(error?.kind))throw invalid('剧变不收这张人像图片（格式不支持，或者没通过审核）');
+   throw new HttpError(502,'upstream_unavailable',TEXT.upstream);
+  }
+  store.addPortrait({char_id:result.charId,sha256:createHash('sha256').update(bytes).digest('hex'),key:source.key,mime,bytes:bytes.length,status:'pending',account_id:session.id,project_id:projectId});
+  console.log(`[muse-gen] portrait ${result.charId} ${result.reused?'uploaded again':'uploaded'}`);
+  answer(200,{...portraitView(store.portrait(result.charId)),reused:result.reused,...projectId?{project_id:projectId}:{}});
+ }
+ async function getPortrait(charId,session,answer){
+  rate('portraits_read',session.id,120);
+  if(!PORTRAIT_ID.test(charId)||!store.portrait(charId)||!mayUsePortrait(charId,session.id))throw new HttpError(404,'not_found',PORTRAIT_FORBIDDEN);
+  answer(200,portraitView(await portraitState(charId)));
+ }
+ async function listPortraits(params,session,answer){
+  rate('portraits_read',session.id,120);
+  const projectId=params.get('project_id')??undefined;
+  if(projectId!==undefined&&!isMember(projectId,session.id))throw new HttpError(403,'forbidden','没有这个视频项目，或者你不是它的成员');
+  answer(200,{portraits:store.listPortraits(projectId===undefined?{account_id:session.id,limit:200}:{project_id:projectId,limit:200}).map(portraitView)});
  }
 
  // ---- request bodies ----
@@ -353,7 +447,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     units:{images:count,requested_model:requested},params:{prompt,ratio,count,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),chain,explicit:requested!==IMAGE_LOGICAL,...body.based_on?{based_on:body.based_on}:{}}};
   }
   if(kind==='video'){
-   only(body,['request_id','project','purpose','episode','model','prompt','refs','first_frame','ratio','duration_sec','resolution','audio','based_on','carded','clip',...quote?[]:['expected_quote_fen']]);
+   only(body,['request_id','project','purpose','episode','model','prompt','refs','first_frame','ratio','duration_sec','resolution','audio','based_on','carded','clip',...quote?[]:['expected_quote_fen','confirm_portrait_fallback']]);
    const expected=body.expected_quote_fen;
    if(expected!==undefined&&expected!==null&&(!Number.isSafeInteger(expected)||expected<0))throw invalid('expected_quote_fen 要是非负整数或 null');
    if(body.model===undefined||body.model===VIDEO_LOGICAL)throw invalid('出视频要指定一个模型');
@@ -366,16 +460,20 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(!entry.durations.includes(duration))throw invalid(`时长要在 ${entry.durations[0]}–${entry.durations.at(-1)} 秒之间`);
    if(!entry.resolutions.includes(resolution))throw invalid('这个模型不支持这个分辨率');
    if(typeof audio!=='boolean'||audio&&!entry.audio)throw invalid('这个模型不支持出声音');
-   const refs=await resolveRefs(body.refs,session,'image',entry.maxImages);
-   const first=body.first_frame===undefined?undefined:await resolveRef(body.first_frame,session,'image');
+   const refs=await resolveRefs(body.refs,session,'image',entry.maxImages,ref=>resolveVideoRef(ref,session));
+   const first=body.first_frame===undefined?undefined:await resolveVideoRef(body.first_frame,session);
    if(first&&refs.length)throw invalid('首帧和参考图不能一起用');
    if(body.based_on!==undefined)await resolveRef(body.based_on,session);
    const price=pricing.video({model:entry.id,seconds:duration,resolution,ratio});
    if(expected!==undefined&&expected!==price.fen)throw new HttpError(409,'quote_changed','价格变了，请看一眼新的报价再确认');
+   const portraits=[...refs,...first?[first]:[]].filter(ref=>ref.portrait).map(ref=>ref.portrait),fallback=[];
+   for(const charId of portraits){const row=await portraitState(charId);if(row.status==='failed')fallback.push({char_id:charId,...row.fail_reason?{fail_reason:row.fail_reason}:{},text:fallbackText(row)});}
+   if(!quote&&fallback.length&&body.confirm_portrait_fallback!==true)throw new HttpError(409,'portrait_fallback_unconfirmed','有人像入库没通过，会改用原图生成，确认后带上 confirm_portrait_fallback 再提交',{portrait_fallback:fallback});
+   const imageParams=ref=>ref.portrait?{ref:ref.ref,portrait:ref.portrait}:{ref:ref.ref,key:ref.key,mime:ref.mime,bytes:ref.bytes};
    const clip=body.clip===undefined?undefined:clipTarget(body.clip,session);
-   return {...base,kind,provider:'jubian',model:entry.id,requested:entry.id,prompt,quote:price,basis:`剧变 ${entry.id}，${price.basis}`,...clip?{clip}:{},
-    units:{seconds:duration,resolution,requested_model:entry.id},params:{prompt,ratio,duration_sec:duration,resolution,audio,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),
-     ...first?{first_frame:{ref:first.ref,key:first.key,mime:first.mime,bytes:first.bytes}}:{},...body.based_on?{based_on:body.based_on}:{}}};
+   return {...base,kind,provider:'jubian',model:entry.id,requested:entry.id,prompt,quote:price,basis:`剧变 ${entry.id}，${price.basis}`,...clip?{clip}:{},...fallback.length?{portraitFallback:fallback}:{},
+    units:{seconds:duration,resolution,requested_model:entry.id,...portraits.length?{portraits}:{}},params:{prompt,ratio,duration_sec:duration,resolution,audio,refs:refs.map(imageParams),
+     ...first?{first_frame:imageParams(first)}:{},...body.based_on?{based_on:body.based_on}:{}}};
   }
   only(body,['request_id','project','purpose','episode','source',kind==='upscale'?'resolution':'region','carded']);
   const source=await resolveRef(body.source,session,'video');
@@ -576,6 +674,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  async function presignedImages(params){
   const images=[];
   for(const [ref,role] of [...(params.refs??[]).map(ref=>[ref,'reference_image']),...params.first_frame?[[params.first_frame,'first_frame']]:[]]){
+   if(ref.portrait){images.push({url:'portrait://'+ref.portrait,role});continue;}
    const head=await tos.headObject(ref.key);if(!head)throw new JubianGenError('source_failed');
    images.push({url:tos.presignGet(ref.key,{expiresSec:3600}),role});
   }
@@ -590,8 +689,11 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   try{
    if(row.kind==='video'){
     const images=await presignedImages(params);
-    ({taskId,requestId:upstreamRequestId}=await jubian.submitVideo({model:row.model,prompt:params.prompt,images,ratio:params.ratio,durationSec:params.duration_sec,resolution:params.resolution,audio:params.audio,signal:controller.signal}));
+    const portraits=[...params.refs??[],...params.first_frame?[params.first_frame]:[]].filter(ref=>ref.portrait).map(ref=>ref.portrait);
+    ({taskId,requestId:upstreamRequestId}=await jubian.submitVideo({model:row.model,prompt:params.prompt,images,ratio:params.ratio,durationSec:params.duration_sec,resolution:params.resolution,audio:params.audio,signal:controller.signal,
+     ...portraits.length?{timeoutMs:limits.portraitSubmitMs}:{}}));
     mark(row.model);
+    for(const charId of portraits)if(store.portrait(charId)?.status==='pending')watchPortrait(charId);
    }else{
     const head=await tos.headObject(params.source.key);if(!head)throw new JubianGenError('source_failed');
     const videoUrl=tos.presignGet(params.source.key,{expiresSec:3600});
@@ -770,7 +872,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   rate('quote',session.id,120);
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
   const job=await prepare(kind,await readJson(req),session,{quote:true});
-  answer(200,{fen:job.quote.fen,yuan:yuan(job.quote.fen),...kind==='video'?{cap_fen:job.quote.capFen??null,cap_yuan:yuan(job.quote.capFen??null)}:{},basis:job.basis,model:job.model});
+  answer(200,{fen:job.quote.fen,yuan:yuan(job.quote.fen),...kind==='video'?{cap_fen:job.quote.capFen??null,cap_yuan:yuan(job.quote.capFen??null)}:{},basis:job.basis,model:job.model,
+   ...job.portraitFallback?{portrait_fallback:job.portraitFallback}:{}});
  }
  async function estimate(req,session,answer){
   rate('estimate',session.id,60);
@@ -916,6 +1019,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     if(sub==='media'){expect('POST');await media(req,session,answer);return;}
     if(sub==='upload'){expect('POST');await upload(req,session,answer);return;}
     if(sub==='video/estimate'){expect('POST');await estimate(req,session,answer);return;}
+    if(sub==='portraits'){if(method==='POST')await addPortrait(req,session,answer);else{expect('GET');await listPortraits(url.searchParams,session,answer);}return;}
+    if(sub.startsWith('portraits/')){expect('GET');await getPortrait(sub.slice(10),session,answer);return;}
     const [kind,action,...rest]=sub.split('/');
     if(GEN_KINDS.includes(kind)&&!rest.length&&(action===undefined||action==='quote')){expect('POST');if(action)await quote(kind,req,session,answer);else await submit(kind,req,res,session,currentSession,answer);return;}
     throw new HttpError(404,'not_found','接口不存在');
@@ -967,6 +1072,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   /** Stop timers, abort provider calls (unanswered paid calls become `uncertain`), wait briefly for writes, close the database. @returns {Promise<void>} */
   async close(){
    if(closed)return;closed=true;admitting=false;clearInterval(timer);controller.abort();
+   for(const watch of portraitWatches.values())clearTimeout(watch);portraitWatches.clear();
    await Promise.race([Promise.allSettled([...inflight]),delay(limits.closeWaitMs)]);
    store.close();
   },
@@ -994,7 +1100,8 @@ export async function openGenRelay({env=process.env,accountFile,globalModels,sto
  try{
   // The keyless price list is fetched only when 剧变 is configured; startup waits at most 3 s for it.
   if(jubian.configured())await Promise.race([pricing.ready(),delay(3000)]);
-  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models,thumbs:config.thumbs,now,limits:{refusedHoldMs:config.refusedHoldMs,refetchTries:config.refetchTries,refetchMs:config.refetchMs}});
+  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models,thumbs:config.thumbs,now,limits:{refusedHoldMs:config.refusedHoldMs,refetchTries:config.refetchTries,refetchMs:config.refetchMs,portraitMaxBytes:config.portraitMaxBytes,portraitCheckMs:config.portraitCheckMs,
+   portraitCheckTries:config.portraitCheckTries,portraitSubmitMs:config.portraitSubmitMs}});
   const recovered=relay.start();
   console.log(`[muse-gen] ready: storage ${tos?'on':'off'}, MediaKit ${mediakit?'on':'off'}, 剧变 ${jubian.configured()?'on':'off'}; recovered ${recovered.queued} queued, ${recovered.polling} polling, ${recovered.uncertain} uncertain`);
   return relay;

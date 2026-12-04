@@ -108,3 +108,23 @@ test('code point prefixes never split a surrogate pair',()=>{
  assert.equal(codePointPrefix('ab😀cd',3),'ab😀');
  assert.equal(codePointPrefix('短',500),'短');
 });
+
+test('portraits keep their first record, gain grants, list by account or project, and leave the schema version alone',async t=>{
+ let time=1000;const {file,store}=await fresh(t,()=>time);
+ store.addPortrait({char_id:'c_a',sha256:'1'.repeat(64),key:'muse-gen/in/202612/gi_a.png',mime:'image/png',bytes:40,status:'pending',account_id:'u1',project_id:'vp_1'});
+ time=2000;store.addPortrait({char_id:'c_a',sha256:'2'.repeat(64),key:'muse-gen/in/202612/gi_b.jpg',mime:'image/jpeg',bytes:9,status:'pending',account_id:'u2'});
+ store.addPortrait({char_id:'c_a',sha256:'2'.repeat(64),key:'muse-gen/in/202612/gi_b.jpg',mime:'image/jpeg',bytes:9,status:'pending',account_id:'u2'});
+ assert.deepEqual((({key,mime,created_by,status,checked_at})=>({key,mime,created_by,status,checked_at}))(store.portrait('c_a')),{key:'muse-gen/in/202612/gi_a.png',mime:'image/png',created_by:'u1',status:'pending',checked_at:null});
+ assert.deepEqual(store.portraitGrants('c_a').map(g=>g.account_id+'/'+g.project_id).sort(),['u1/vp_1','u2/']);
+ assert.deepEqual(store.listPortraits({account_id:'u2',limit:10}).map(p=>[p.char_id,p.granted_at]),[['c_a',2000]]);
+ assert.deepEqual(store.listPortraits({project_id:'vp_1',limit:10}).map(p=>p.char_id),['c_a']);
+ assert.deepEqual(store.listPortraits({project_id:'',limit:10}),[]);
+ time=3000;assert.equal(store.setPortraitState('c_a',{status:'failed',fail_reason:'人脸不清晰'}),true);
+ assert.deepEqual((({status,fail_reason,checked_at,updated_at})=>({status,fail_reason,checked_at,updated_at}))(store.portrait('c_a')),{status:'failed',fail_reason:'人脸不清晰',checked_at:3000,updated_at:3000});
+ assert.equal(store.setPortraitState('c_none',{status:'active',fail_reason:null}),false);
+ store.close();
+ const again=await openGenStore(file);t.after(()=>again.close());
+ assert.equal(again.portrait('c_a').status,'failed');
+ const {DatabaseSync}=await import('node:sqlite');const db=new DatabaseSync(file,{readOnly:true});
+ assert.equal(db.prepare('PRAGMA user_version').get().user_version,2);db.close();
+});
