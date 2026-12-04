@@ -13,8 +13,10 @@ is exchanged for the session cookie, and neither is printed. No restart is neede
 
 A payload names Bots and schedules by their current name or title. Every text edit (Bot instructions, skill text,
 schedule prompt) is an exact replacement whose old text must occur once in the live text; otherwise the run stops before
-anything changes. A new Bot copies another Bot's settings and either edits the copied instructions or, with
-`instructions`, takes a whole new text. Steps that only root can do on the server go in `manual`; plan prints them and
+anything changes. A Bot edit may instead give a whole new `instructions` text, and its `set` may rename the Bot or change
+its `role` or `workDir` (the Bot keeps its id, chats and skills). A new Bot copies another Bot's settings and either edits
+the copied instructions or, with `instructions`, takes a whole new text; it gets the skills in `capabilities`, and with
+`copy_capabilities` also the source's skills except `drop_capabilities`. Every named skill must exist or be in the batch. Steps that only root can do on the server go in `manual`; plan prints them and
 apply does not run them. A payload may also write files under the cloud workspace for muse-cloud and make a folder there a
 local git repository. A payload with a `draft` field is planned but never applied. `apply`
 holds the cloud deploy lock so it never runs during a release switch, and refuses while the latest switched release
@@ -102,7 +104,8 @@ def overlay(bots, plan_path):
         if s["op"] in ("schedule-create", "schedule-recreate"):
             titles.add(s["new"]["title"])
         if s["op"] == "update-bot":
-            bots[s["bot"]] = {**bots[s["bot"]], "instructions": s["new"]}
+            b = {**bots.pop(s["bot"]), "instructions": s["new"], **s.get("set", {})}
+            bots[b["name"]] = b
         elif s["op"] == "create-bot":
             b = s["body"]
             bots[b["name"]] = {"id": "(planned)", "name": b["name"], "instructions": b["instructions"], "capabilities": s["capabilities"]}
@@ -123,11 +126,24 @@ def build(payload, st, sch, bots, planned=()):
     edited = {}
     for e in payload.get("bot_edits", []):
         b = bots.get(e["bot"]) or sys.exit(f"STOP: no Bot named {e['bot']}")
-        new = replace_once(b.get("instructions") or "", e.get("replace", []), e["bot"])
+        if "instructions" in e:
+            new = e["instructions"].strip()
+        else:
+            new = replace_once(b.get("instructions") or "", e.get("replace", []), e["bot"])
         if e.get("append"):
             new = (new.rstrip() + "\n\n" + e["append"].strip()).strip()
         edited[e["bot"]] = new
-        steps.append({"op": "update-bot", "bot": e["bot"], "id": b["id"], "old": b.get("instructions") or "", "new": new})
+        step = {"op": "update-bot", "bot": e["bot"], "id": b["id"], "old": b.get("instructions") or "", "new": new}
+        sets = e.get("set", {})
+        if set(sets) - {"name", "role", "workDir"}:
+            raise SystemExit(f"STOP: {e['bot']}: set takes only name, role and workDir")
+        if sets.get("name", e["bot"]) != e["bot"] and sets["name"] in bots:
+            raise SystemExit(f"STOP: a Bot named {sets['name']} already exists")
+        if sets.get("workDir") and not sets["workDir"].startswith(WORKSPACE + "/"):
+            raise SystemExit(f"STOP: {sets['workDir']} is not under {WORKSPACE}")
+        if sets:
+            step["set"], step["old_set"] = sets, {k: b.get(k) for k in sets}
+        steps.append(step)
     for nb in payload.get("new_bots", []):
         if nb["name"] in bots:
             raise SystemExit(f"STOP: a Bot named {nb['name']} already exists")
@@ -145,10 +161,15 @@ def build(payload, st, sch, bots, planned=()):
         }
         if nb.get("effort"):
             body["effort"] = nb["effort"]
-        steps.append({"op": "create-bot", "body": body, "capabilities": nb.get("capabilities", [])})
-    have = {c.get("name") for c in _caps(st)}
+        own = list(nb.get("capabilities", []))
+        if nb.get("copy_capabilities"):
+            copied = [c for c in (src.get("capabilities") or []) if c not in nb.get("drop_capabilities", [])]
+            own = copied + [c for c in own if c not in copied]
+        steps.append({"op": "create-bot", "body": body, "capabilities": own})
+    have = {c.get("name"): c for c in _caps(st)}
     for s in payload.get("skills", []):
         steps.append({"op": "capability-save", "name": s["name"], "exists": s["name"] in have,
+                      "old": have[s["name"]].get("content") if s["name"] in have else None,
                       "body": {"name": s["name"], "kind": "skill", "description": s["description"], "content": s["content"]}})
     caps = {c.get("name"): c for c in _caps(st)}
     for e in payload.get("skill_edits", []):
@@ -157,6 +178,10 @@ def build(payload, st, sch, bots, planned=()):
         steps.append({"op": "capability-save", "name": e["name"], "exists": True, "old": old,
                       "body": {"name": e["name"], "kind": "skill", "description": c.get("description") or "",
                                "content": replace_once(old, e["replace"], e["name"])}})
+    known = set(caps) | {s["name"] for s in payload.get("skills", [])}
+    for c in [a["capability"] for a in payload.get("attach", [])] + [c for x in steps if x["op"] == "create-bot" for c in x["capabilities"]]:
+        if c not in known:
+            raise SystemExit(f"STOP: no skill named {c}")
     for a in payload.get("attach", []):
         b = bots.get(a["bot"])
         if b is None and a["bot"] not in [nb["name"] for nb in payload.get("new_bots", [])]:
@@ -230,7 +255,8 @@ def describe(steps, out, extra=()):
     for s in steps:
         op = s["op"]
         if op == "update-bot":
-            lines.append(f"改设定  {s['bot']}: {len(s['old'])} -> {len(s['new'])} 字")
+            sets = "".join(f"；{k} {s['old_set'][k]} -> {v}" for k, v in s.get("set", {}).items())
+            lines.append(f"改设定  {s['bot']}: {len(s['old'])} -> {len(s['new'])} 字{sets}")
         elif op == "create-bot":
             b = s["body"]
             lines.append(f"建 Bot  {b['name']}（{b['role']}，{b['model'].split('/')[-1]}，{b.get('effort') or '默认'}，{b['workDir']}）"
@@ -313,7 +339,11 @@ def apply(steps, payload_path):
     for s in steps:
         op = s["op"]
         if op == "update-bot":
-            call("update-bot", {"id": s["id"], "instructions": s["new"]})
+            d = s.get("set", {}).get("workDir")
+            if d:
+                os.makedirs(d, mode=0o750, exist_ok=True)
+                os.chown(d, u.pw_uid, u.pw_gid)
+            call("update-bot", {"id": s["id"], "instructions": s["new"], **s.get("set", {})})
         elif op == "create-bot":
             d = s["body"]["workDir"]
             os.makedirs(d, mode=0o750, exist_ok=True)
@@ -407,8 +437,13 @@ def readback(steps):
     secs = {x["id"]: x.get("name") for x in st.get("sections") or [] if isinstance(x, dict)}
     for s in steps:
         if s["op"] == "update-bot":
-            b = bots[s["bot"]]
-            print(f"readback {s['bot']}: instructions_match={(b.get('instructions') or '').strip() == s['new'].strip()}")
+            name = s.get("set", {}).get("name", s["bot"])
+            b = bots.get(name)
+            if b is None:
+                print(f"readback {name}: MISSING")
+                continue
+            sets = all(b.get(k) == v for k, v in s.get("set", {}).items())
+            print(f"readback {name}: instructions_match={(b.get('instructions') or '').strip() == s['new'].strip()} set_match={sets}")
         elif s["op"] == "create-bot":
             b = bots.get(s["body"]["name"])
             if b is None:
@@ -428,9 +463,10 @@ def restore(path, really):
     for s in reversed(rec["steps"]):
         op = s["op"]
         if op == "update-bot":
-            print(("put back" if really else "would put back"), "instructions of", s["bot"])
+            back = {k: ("" if v is None else v) for k, v in s.get("old_set", {}).items()}
+            print(("put back" if really else "would put back"), "instructions of", s["bot"], *(f"{k}={v!r}" for k, v in back.items()))
             if really:
-                call("update-bot", {"id": s["id"], "instructions": s["old"]})
+                call("update-bot", {"id": s["id"], "instructions": s["old"], **back})
         elif op == "create-bot":
             b = bots.get(s["body"]["name"])
             if b:
@@ -459,6 +495,14 @@ def restore(path, really):
                         call("schedule-set-active", {"sessionId": made["sessionId"], "id": made["id"], "active": False, "updatedAt": made.get("updatedAt")})
         elif op in ("schedule-resume", "schedule-pause"):
             print(("set back" if really else "would set back"), s["old"]["title"], "to", s["old"]["status"])
+            if really:
+                _, sch2, _ = live()
+                now = [t for t in sch2["tasks"] if t["id"] == s["old"]["id"]]
+                if not now:
+                    print("  not found; nothing to set back")
+                    continue
+                call("schedule-set-active", {"sessionId": now[0]["sessionId"], "id": now[0]["id"],
+                                             "active": s["old"]["status"] == "active", "updatedAt": now[0].get("updatedAt")})
         elif op == "write-file":
             aside = os.path.join(os.path.dirname(os.path.abspath(path)), "restored-" + s["path"].replace("/", "_"))
             print(("move aside" if really else "would move aside"), s["path"], "->", aside, "and", "put back the old text" if s["old"] is not None else "leave nothing")

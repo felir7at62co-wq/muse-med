@@ -72,3 +72,59 @@ def test_a_new_bot_with_its_own_instructions_keeps_the_copied_settings_but_not_t
     [step] = team.build(payload, {'capabilities': []}, {'tasks': []}, bots)
     assert step['body']['instructions'] == '你是阅卷。'
     assert (step['body']['model'], step['body']['color'], step['body']['role']) == ('m/flash', 'blue', '改编考试阅卷')
+
+
+def test_a_bot_edit_can_rename_the_bot_and_restore_puts_the_old_name_back(tmp_path, capsys):
+    team = load_module(tmp_path)
+    bots = {'阅卷': {'id': 'b9', 'name': '阅卷', 'role': '改编考试阅卷', 'workDir': team.WORKSPACE + '/改编生产/阅卷',
+                    'instructions': '你是阅卷。', 'capabilities': ['adaptation-rubric']},
+            '审稿': {'id': 'b1', 'name': '审稿', 'instructions': '你是审稿。'}}
+    edit = {'bot': '阅卷', 'instructions': '你是考务。', 'set': {'name': '考务', 'role': '对照考试考务', 'workDir': team.WORKSPACE + '/考务'}}
+    [step] = team.build({'bot_edits': [edit]}, {'capabilities': []}, {'tasks': []}, bots)
+    assert (step['id'], step['old'], step['new']) == ('b9', '你是阅卷。', '你是考务。')
+    assert step['old_set'] == {'name': '阅卷', 'role': '改编考试阅卷', 'workDir': team.WORKSPACE + '/改编生产/阅卷'}
+    calls = []
+    team.call = lambda endpoint, body: calls.append((endpoint, body)) or {}
+    team.live = lambda: ({}, {'tasks': []}, {})
+    record = tmp_path / 'before.json'
+    record.write_text(team.json.dumps({'at': '20261204T150000', 'steps': [step]}), encoding='utf-8')
+    team.restore(str(record), True)
+    assert calls == [('update-bot', {'id': 'b9', 'instructions': '你是阅卷。', 'name': '阅卷', 'role': '改编考试阅卷',
+                                     'workDir': team.WORKSPACE + '/改编生产/阅卷'})]
+    for bad in ({'colour': 'x'}, {'name': '审稿'}, {'workDir': '/etc'}):
+        try:
+            team.build({'bot_edits': [{'bot': '阅卷', 'append': 'x', 'set': bad}]}, {'capabilities': []}, {'tasks': []}, bots)
+        except SystemExit as stop:
+            assert 'STOP' in str(stop)
+        else:
+            raise AssertionError(bad)
+
+
+def test_a_new_bot_can_copy_the_source_skills_except_some_and_an_unknown_skill_stops_the_plan(tmp_path):
+    team = load_module(tmp_path)
+    bots = {'改编1': {'id': 'b2', 'name': '改编1', 'instructions': '你是改编1。', 'capabilities': ['muse-retrope', 'remake-writing']}}
+    caps = {'capabilities': [{'name': n} for n in ('muse-retrope', 'remake-writing', 'shot-script-creator-9-16')]}
+    nb = {'name': '考生', 'copy_from': '改编1', 'instructions': '你是考生。', 'brief': '回一句。', 'workDir': '/w/考场',
+          'copy_capabilities': True, 'drop_capabilities': ['muse-retrope'], 'capabilities': ['shot-script-creator-9-16']}
+    [step] = team.build({'new_bots': [nb]}, caps, {'tasks': []}, bots)
+    assert step['capabilities'] == ['remake-writing', 'shot-script-creator-9-16']
+    for payload in ({'new_bots': [dict(nb, capabilities=['muse-video-production'])]},
+                    {'attach': [{'bot': '改编1', 'capability': 'muse-video-production'}]}):
+        try:
+            team.build(payload, caps, {'tasks': []}, bots)
+        except SystemExit as stop:
+            assert 'no skill named muse-video-production' in str(stop)
+        else:
+            raise AssertionError(payload)
+
+
+def test_restoring_a_paused_schedule_sets_it_active_again(tmp_path, capsys):
+    team = load_module(tmp_path)
+    old = {'id': 'task-5d23ede8', 'sessionId': 's1', 'title': '改编考试派单 · 周日', 'status': 'active', 'updatedAt': 1}
+    calls = []
+    team.call = lambda endpoint, body: calls.append((endpoint, body)) or {}
+    team.live = lambda: ({}, {'tasks': [dict(old, status='paused', updatedAt=2)]}, {})
+    record = tmp_path / 'before.json'
+    record.write_text(team.json.dumps({'at': '20261204T150000', 'steps': [{'op': 'schedule-pause', 'old': old}]}), encoding='utf-8')
+    team.restore(str(record), True)
+    assert calls == [('schedule-set-active', {'sessionId': 's1', 'id': 'task-5d23ede8', 'active': True, 'updatedAt': 2})]

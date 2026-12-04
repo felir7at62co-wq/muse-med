@@ -3,11 +3,14 @@ passes, and counts without drama names."""
 from __future__ import annotations
 
 import datetime
+import hashlib
 import importlib.util
 import json
 import os
 import pathlib
 import sqlite3
+import subprocess
+import sys
 import types
 
 SOURCE = pathlib.Path(__file__).resolve().parents[1] / 'team' / 'exam_ops.py'
@@ -24,20 +27,27 @@ def load(tmp):
     m.HOME = str(home)
     m.LIST, m.SCHEDULE, m.STATE = str(home / 'exam-list.json'), str(home / 'schedule.json'), str(home / 'state.json')
     m.HELD, m.AUDITS = str(home / 'held'), str(home / 'audit')
+    m.PROPOSALS, m.SEALED, m.SPEND, m.OPS_CONFIG = (str(home / x) for x in ('proposals', 'sealed', 'spend', 'ops.json'))
+    m.EXPORT_DB, m.ORIGINALS, m.ROOT_UID = str(tmp / 'export.sqlite'), str(tmp / 'originals'), os.getuid()
     m.WORKSPACE_PARENT = str(tmp)
-    for folder in ('转写监督', '转写生产', '学习集'):
+    for folder in ('转写监督', '转写生产', '学习集', '考务', 'tools', '.exam-drop'):
         (tmp / 'workspace' / folder).mkdir(parents=True)
+    (tmp / 'workspace' / '.exam-drop').chmod(0o1733)
     m.CONSOLE_DB = str(tmp / 'state.sqlite')
     m.SCORE_LOG = str(tmp / 'score-log.jsonl')
     m.OWNER = None
     m.checks = []
     m.reports = {}
+    m.listings = []
 
-    def run_check(since):
+    def run_check(since, listing=None):
         m.checks.append(since)
+        if listing:
+            m.listings.append(json.loads(pathlib.Path(listing).read_text(encoding='utf-8')))
         return m.reports.get(since, CLEAN)
     m.run_check = run_check
-    (home / 'exam-list.json').write_text(json.dumps({'kind': 'exam-list', 'version': 2}), encoding='utf-8')
+    (home / 'exam-list.json').write_text(json.dumps({'kind': 'exam-list', 'version': 2, 'entries': [], 'summary': {'exam': []}}),
+                                         encoding='utf-8')
     dramas = {s: {'title': t, 'hongguo': h, 'hongguoTitle': t + '·红果', 'episodes': 80}
               for s, t, h in [('11', '甲剧', '9011'), ('22', '乙剧', '9022'), ('33', '丙剧', '9033'), ('44', '丁剧', '9044'),
                               ('55', '戊剧', '9055'), ('66', '己剧', '9066')]}
@@ -49,7 +59,8 @@ def load(tmp):
 
 def console(m, exams=(), learns=(), opened=()):
     db = sqlite3.connect(m.CONSOLE_DB)
-    db.execute('CREATE TABLE IF NOT EXISTS exam_dramas(id INTEGER PRIMARY KEY, category TEXT, hold_json TEXT, opened_at INTEGER)')
+    db.execute("CREATE TABLE IF NOT EXISTS exam_dramas(id INTEGER PRIMARY KEY, category TEXT, hide TEXT DEFAULT 'script', "
+               "hold_json TEXT, note TEXT, added_at INTEGER DEFAULT 1764806400000, opened_at INTEGER)")
     db.execute('DELETE FROM exam_dramas')
     for s in exams:
         db.execute('INSERT INTO exam_dramas(category, hold_json) VALUES (?, ?)', ('exam', json.dumps({'shells': [s]})))
@@ -265,3 +276,299 @@ def test_a_knowledge_base_check_that_did_not_run_is_reported_and_fails_the_audit
     fake_runs(m, 124)
     assert m.main(['audit', '--date', '2026-12-08']) == 1
     assert '没跑成：超时（300 秒）' in ws(tmp_path, '转写监督', '考后核对-2026-12-07.md').read_text(encoding='utf-8')
+
+
+MARKET = {'kind': '题材', 'format': '下周哪 3 个剧种出爆款最多', 'format_status': '陪考', 'answer_source': '剧壳里上架一周的消耗',
+          'reveal': '窗口满、剧壳数据覆盖到最后一天', 'hide': '不用藏，答案在未来', 'examinee': ['选题轮'],
+          'question': '下周新上架的剧里，哪 3 个剧种出的爆款最多', 'measure': '剧壳里上架一周消耗过 50 万', 'window_days': 7}
+ADAPT = {'kind': '改编', 'format': '凭梗卡写前 3 集', 'format_status': '正式', 'answer_source': '爆款原稿前 3 集',
+         'reveal': '每遍打完分或满 7 天', 'hide': '原稿、成片、切片、热评', 'examinee': ['考生'], 'titles': ['庚剧'],
+         'shells': ['77'], 'hongguo': ['9077'], 'douyin': '抖音上没找到', 'episodes': '1-3', 'passes': 2,
+         'give': {'scripts': ['501']}, 'card': '题材：都市；核心梗：错认身份', 'structure_card': '第1集 冲突2 反转1'}
+ADD = ("import json, sqlite3, sys\n"
+       "e = json.load(sys.stdin)['entries'][0]\n"
+       "db = sqlite3.connect(sys.argv[1])\n"
+       "db.execute('INSERT INTO exam_dramas(category, hide, hold_json, note) VALUES (?, ?, ?, ?)',"
+       " ('exam', e['form']['hide'], json.dumps({'shells': e['shells']}), e['form']['note']))\n"
+       "db.commit()\n")
+OPEN = ("import sqlite3, sys\n"
+        "db = sqlite3.connect(sys.argv[1])\n"
+        "db.execute('UPDATE exam_dramas SET opened_at=1 WHERE id=?', (int(sys.argv[3].split(':')[0]),))\n"
+        "db.commit()\n"
+        "open(sys.argv[2], 'a').write('console ' + sys.argv[3] + '\\n')\n")
+GRADE = "import sys\nopen(sys.argv[1], 'a').write('grading ' + sys.argv[2] + '\\n')\nsys.exit(int(sys.argv[3]))\n"
+
+
+def future(m, days=1):
+    return (datetime.datetime.now(m.TZ) + datetime.timedelta(days=days)).isoformat(timespec='minutes')
+
+
+def stamp(m):
+    return datetime.datetime.now(m.TZ).strftime('%Y%m%d')
+
+
+def drop(tmp, proposal):
+    data = proposal if isinstance(proposal, bytes) else json.dumps(proposal, ensure_ascii=False).encode('utf-8')
+    inbox = ws(tmp, '.exam-drop')
+    (inbox / f'p{len(list(inbox.iterdir()))}.json').write_bytes(data)
+    return hashlib.sha256(data).hexdigest()[:10]
+
+
+def receipts(tmp):
+    return ws(tmp, '考务', '收件回执.md').read_text(encoding='utf-8')
+
+
+def hooks(m, grading_exit=0):
+    marker = pathlib.Path(m.HOME) / 'hooks.txt'
+    pathlib.Path(m.OPS_CONFIG).write_text(json.dumps({
+        'consoleAdd': [sys.executable, '-I', '-c', ADD, m.CONSOLE_DB],
+        'consoleOpen': [sys.executable, '-I', '-c', OPEN, m.CONSOLE_DB, str(marker), '{id}:{number}'],
+        'gradingOpen': [sys.executable, '-I', '-c', GRADE, str(marker), '{id}:{number}', str(grading_exit)]}), encoding='utf-8')
+    return marker
+
+
+def test_the_proposal_tool_hands_in_one_json_object_and_refuses_a_swapped_inbox(tmp_path, capsys):
+    spec = importlib.util.spec_from_file_location('exam_propose_under_test', SOURCE.parent / 'exam_propose.py')
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    inbox = tmp_path / 'drop'
+    inbox.mkdir()
+    inbox.chmod(0o1733)
+    tool.INBOX, tool.ROOT_UID = str(inbox), os.getuid()
+    data = json.dumps(ADAPT, ensure_ascii=False).encode('utf-8')
+    sys.stdin = types.SimpleNamespace(buffer=types.SimpleNamespace(read=lambda n: data))
+    try:
+        assert tool.main() == 0
+        [kept] = inbox.iterdir()
+        out = capsys.readouterr().out
+        assert kept.read_bytes() == data and f'回执 {hashlib.sha256(data).hexdigest()[:10]}' in out and '庚剧' not in out
+        inbox.chmod(0o777)
+        assert tool.main() == 2 and '收件箱被动过' in capsys.readouterr().err
+        data = b'{"kind": "x"}'
+        assert tool.main() == 2 and 'kind' in capsys.readouterr().err
+    finally:
+        sys.stdin = sys.__stdin__
+
+
+def test_a_market_proposal_gets_a_number_a_sheet_and_a_receipt_and_leaves_the_inbox(tmp_path):
+    m = load(tmp_path)
+    q = dict(MARKET, deadline=future(m))
+    receipt = drop(tmp_path, q)
+    assert m.main(['propose']) == 0
+    number = f'题材-{stamp(m)}-1'
+    assert f'回执 {receipt}：收下，题号 {number}' in receipts(tmp_path)
+    assert q['question'] in ws(tmp_path, '考场', number, '考试单.md').read_text(encoding='utf-8')
+    assert ws(tmp_path, '考场', number, '答卷').is_dir() and list(ws(tmp_path, '.exam-drop').iterdir()) == []
+    assert json.loads((pathlib.Path(m.PROPOSALS) / f'{number}.json').read_text(encoding='utf-8'))['proposal']['question'] == q['question']
+
+
+def test_a_proposal_missing_a_floor_field_or_past_its_deadline_is_sent_back_by_field(tmp_path):
+    m = load(tmp_path)
+    r1 = drop(tmp_path, {k: v for k, v in dict(MARKET, deadline=future(m)).items() if k != 'answer_source'})
+    r2 = drop(tmp_path, dict(MARKET, deadline='2020-01-01T00:00'))
+    r3 = drop(tmp_path, b'not json')
+    assert m.main(['propose']) == 0
+    text = receipts(tmp_path)
+    assert f'回执 {r1}：没收：缺 answer_source' in text and f'回执 {r2}：没收：deadline 要在收件以后 30 天内' in text
+    assert f'回执 {r3}：没收：不是 UTF-8 的 JSON' in text
+    assert list(ws(tmp_path, '.exam-drop').iterdir()) == [] and json.loads(pathlib.Path(m.STATE).read_text())['proposals'] == []
+
+
+def test_an_adaptation_proposal_on_a_fresh_drama_goes_into_the_console_and_root_list_and_its_sheet_names_no_drama(tmp_path):
+    m = load(tmp_path)
+    console(m)
+    hooks(m)
+    (tmp_path / 'originals' / '剧壳-77').mkdir(parents=True)
+    receipt = drop(tmp_path, ADAPT)
+    assert m.main(['propose']) == 0
+    number = f'改编-{stamp(m)}-1'
+    assert f'回执 {receipt}：收下，题号 {number}' in receipts(tmp_path) and '庚剧' not in receipts(tmp_path)
+    sheet = ws(tmp_path, '考场', number, '考试单.md').read_text(encoding='utf-8')
+    assert ADAPT['card'] in sheet and '剧本 501' in sheet and '庚剧' not in sheet and '9077' not in sheet
+    assert m.listings[0]['entries'][0]['shells'] == ['77'] and m.checks == [m.PRODUCTION_SINCE]
+    listing = json.loads(pathlib.Path(m.LIST).read_text(encoding='utf-8'))
+    assert listing['summary']['exam'] == ['77'] and listing['entries'][0]['note'] == number
+    assert listing['entries'][0]['works'] == ['hongguo:9077'] and listing['entries'][0]['form']['giveScripts'] == '501'
+    db = sqlite3.connect(m.CONSOLE_DB)
+    assert db.execute('SELECT hide, note FROM exam_dramas').fetchall() == [('video', number)]
+    [record] = json.loads(pathlib.Path(m.STATE).read_text(encoding='utf-8'))['proposals']
+    assert record['console_id'] == 1 and record['shells'] == ['77'] and record['passes'] == 2
+
+
+def test_content_proposals_need_a_fresh_drama_an_original_no_production_use_and_the_console_import(tmp_path):
+    m = load(tmp_path)
+    console(m, learns=[('88', None)])
+    r1 = drop(tmp_path, dict(ADAPT, kind='转写', shells=['66'], titles=['己剧'], hongguo=['9066'], episodes='1-10'))
+    r2 = drop(tmp_path, dict(ADAPT, shells=['88']))
+    (tmp_path / 'originals' / '剧壳-77').mkdir(parents=True)
+    m.reports[m.PRODUCTION_SINCE] = CLEAN.replace('== 认领', '== 认领\n[77·考题] 被拿走 2026-11-20 C 庚剧 改编3 11-20')
+    r3 = drop(tmp_path, ADAPT)
+    assert m.main(['propose']) == 0
+    text = receipts(tmp_path)
+    assert f'回执 {r1}：没收：没有原稿' in text and f'回执 {r2}：没收：这部在学习名单里或已经开放' in text
+    assert f'回执 {r3}：没收：生产里用过（认领），换一部' in text and '庚剧' not in text and '己剧' not in text
+    m.reports.clear()
+    r4 = drop(tmp_path, ADAPT)
+    m.main(['propose'])
+    assert f'回执 {r4}：没收：转写、改编、制作题现在还收不了' in receipts(tmp_path)
+
+
+REFUSE = ("import json, sys\n"
+          "print(json.dumps({'dry': True, 'index': 0, 'error': 'exam_wide'}))\n"
+          "print(json.dumps({'ok': False, 'reason': 'the dry run refused 1 entries; nothing written'}))\n"
+          "sys.exit(2)\n")
+
+
+def test_a_production_proposal_hides_only_the_footage_and_gives_its_own_script(tmp_path):
+    m = load(tmp_path)
+    console(m)
+    hooks(m)
+    receipt = drop(tmp_path, dict(ADAPT, kind='制作', format='拿台词本写前 5 集分镜', episodes='1-5', give={}))
+    assert m.main(['propose']) == 0
+    number = f'制作-{stamp(m)}-1'
+    assert f'回执 {receipt}：收下，题号 {number}' in receipts(tmp_path)
+    [entry] = json.loads(pathlib.Path(m.LIST).read_text(encoding='utf-8'))['entries']
+    assert entry['hide'] == 'footage' and entry['form']['giveShells'] == '77' and entry['giveShells'] == ['77']
+    sheet = ws(tmp_path, '考场', number, '考试单.md').read_text(encoding='utf-8')
+    assert '剧壳编号 77 的剧本' in sheet and '成片、切片、抖音作品文本、弹幕、评论' in sheet and '庚剧' not in sheet
+
+
+def test_a_console_refusal_sends_the_drama_back_and_a_held_drama_must_hide_what_the_kind_needs(tmp_path):
+    m = load(tmp_path)
+    console(m, exams=['11'])
+    hooks(m)
+    config = json.loads(pathlib.Path(m.OPS_CONFIG).read_text(encoding='utf-8'))
+    config['consoleAdd'] = [sys.executable, '-I', '-c', REFUSE]
+    pathlib.Path(m.OPS_CONFIG).write_text(json.dumps(config), encoding='utf-8')
+    (tmp_path / 'originals' / '剧壳-77').mkdir(parents=True)
+    (tmp_path / 'originals' / '剧壳-11').mkdir(parents=True)
+    r1 = drop(tmp_path, ADAPT)
+    r2 = drop(tmp_path, dict(ADAPT, shells=['11'], titles=['甲剧']))
+    assert m.main(['propose']) == 0
+    text = receipts(tmp_path)
+    assert f'回执 {r1}：没收：管理台没收下（exam_wide），换一部' in text
+    assert f'回执 {r2}：没收：管理台里这部藏的东西和这类题不合' in text and '甲剧' not in text
+    assert json.loads(pathlib.Path(m.STATE).read_text())['proposals'] == []
+
+
+def test_the_sunday_sheet_gives_a_taken_transcription_proposal_first_under_its_number(tmp_path):
+    m = load(tmp_path)
+    console(m, exams=['11', '22'])
+    hooks(m)
+    (tmp_path / 'originals' / '剧壳-66').mkdir(parents=True)
+    drop(tmp_path, dict(ADAPT, kind='转写', shells=['66'], titles=['己剧'], hongguo=['9066'], episodes='1-10', passes=4))
+    assert m.main(['propose']) == 0
+    number = f'转写-{stamp(m)}-1'
+    sunday = (datetime.datetime.now(m.TZ).date() + datetime.timedelta(days=3)).isoformat()
+    assert m.main(['slip', '--date', sunday]) == 0
+    text = sheet(tmp_path, sunday)
+    assert f'题号：{number}' in text and '剧壳编号：66' in text and f"己剧-9066-考{sunday.replace('-', '')}-第<N>遍" in text
+    later = (datetime.date.fromisoformat(sunday) + datetime.timedelta(days=7)).isoformat()
+    m.main(['slip', '--date', later])
+    assert '剧壳编号：11' in sheet(tmp_path, later)
+
+
+def test_sealing_copies_the_answers_at_the_deadline_with_hashes_and_never_follows_a_symlink(tmp_path):
+    m = load(tmp_path)
+    drop(tmp_path, dict(MARKET, kind='榜单', deadline=future(m)))
+    m.main(['propose'])
+    number = f'榜单-{stamp(m)}-1'
+    answers = ws(tmp_path, '考场', number, '答卷')
+    (answers / '预测.json').write_text('{"甲剧": 0.7}', encoding='utf-8')
+    (tmp_path / 'secret.txt').write_text('root only', encoding='utf-8')
+    (answers / 'link.txt').symlink_to(tmp_path / 'secret.txt')
+    assert m.main(['seal']) == 0 and not pathlib.Path(m.SEALED, number).exists()
+    state = json.loads(pathlib.Path(m.STATE).read_text(encoding='utf-8'))
+    state['proposals'][0]['deadline'] = '2020-01-01T00:00+08:00'
+    pathlib.Path(m.STATE).write_text(json.dumps(state), encoding='utf-8')
+    assert m.main(['seal']) == 0
+    manifest = json.loads(pathlib.Path(m.SEALED, number, 'manifest.json').read_text(encoding='utf-8'))
+    digest = hashlib.sha256('{"甲剧": 0.7}'.encode('utf-8')).hexdigest()
+    assert manifest['files'] == {'预测.json': digest}
+    assert digest in ws(tmp_path, '考场', number, '已封存.md').read_text(encoding='utf-8')
+    (answers / '预测.json').write_text('{"甲剧": 0.9}', encoding='utf-8')
+    m.main(['seal'])
+    assert json.loads(pathlib.Path(m.SEALED, number, 'manifest.json').read_text(encoding='utf-8'))['files'] == {'预测.json': digest}
+
+
+def test_the_spend_snapshot_keeps_one_copy_a_day_and_the_day_each_drama_first_appeared(tmp_path):
+    m = load(tmp_path)
+    db = sqlite3.connect(m.EXPORT_DB)
+    db.execute('CREATE TABLE drama_spend(drama_title TEXT PRIMARY KEY, online_title TEXT, spend_fen INTEGER, spend_through TEXT, fetched_at INTEGER)')
+    db.execute("INSERT INTO drama_spend VALUES ('甲剧', '甲', 100, '2026-12-03', 1)")
+    db.commit()
+    m.today = lambda: datetime.date(2026, 12, 4)
+    assert m.main(['snapshot']) == 0
+    db.execute("INSERT INTO drama_spend VALUES ('乙剧', '乙', 50, '2026-12-04', 2)")
+    db.commit()
+    m.today = lambda: datetime.date(2026, 12, 5)
+    assert m.main(['snapshot']) == 0 and m.main(['snapshot']) == 0
+    first = json.loads(pathlib.Path(m.SPEND, 'first-seen.json').read_text(encoding='utf-8'))
+    assert first == {'甲剧': '早于 2026-12-04', '乙剧': '2026-12-05'}
+    day = json.loads(pathlib.Path(m.SPEND, '2026-12-05.json').read_text(encoding='utf-8'))
+    assert day['spend_through'] == '2026-12-04' and [r[0] for r in day['rows']] == ['乙剧', '甲剧']
+
+
+def open_setup(m, tmp, scored, start='2026-11-20', audit_void=()):
+    console(m, exams=['11'])
+    pathlib.Path(m.STATE).write_text(json.dumps({'slips': [{'date': start, 'shell': '11'}]}), encoding='utf-8')
+    rows = [{'shell': '11', 'folder': f"甲剧·红果-9011-考{start.replace('-', '')}-第{n}遍", 'source': 'production',
+             'status': 'scored', 'total': 0.8 + n / 100} for n in range(1, scored + 1)]
+    pathlib.Path(m.SCORE_LOG).write_text(''.join(json.dumps(r) + '\n' for r in rows), encoding='utf-8')
+    real = subprocess.run
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        if argv[0] == 'timeout':
+            return types.SimpleNamespace(returncode=0, stdout='没有命中。\n', stderr='')
+        if argv[0] == m.NODE:
+            bots = [{'bot': '转写5', 'verdict': 'certain', 'void': list(audit_void)}] if audit_void else []
+            return types.SimpleNamespace(returncode=0, stdout=json.dumps({'bots': bots}), stderr='')
+        return real(argv, **kw)
+    m.subprocess = types.SimpleNamespace(run=run)
+    return calls
+
+
+def test_a_transcription_exam_opens_when_its_passes_are_scored_and_the_console_step_runs_before_grading(tmp_path):
+    m = load(tmp_path)
+    marker = hooks(m)
+    m.today = lambda: datetime.date(2026, 11, 22)
+    calls = open_setup(m, tmp_path, scored=4)
+    assert m.main(['open']) == 0
+    assert marker.read_text(encoding='utf-8').splitlines() == ['console 1:转写-2026-11-20', 'grading 1:转写-2026-11-20']
+    line = ws(tmp_path, '考场', '已开放.md').read_text(encoding='utf-8')
+    assert '已开放：甲剧（题号 转写-2026-11-20），考了 4 遍，第1遍 0.81' in line and '作废' not in line
+    audit = next(c for c in calls if c[0] == m.NODE)
+    assert audit[audit.index('--entry') + 1] == '1' and audit[audit.index('--from') + 1] == '2025-12-04 08:00'
+    assert m.main(['open']) == 0 and len(marker.read_text(encoding='utf-8').splitlines()) == 2
+
+
+def test_an_exam_waits_for_its_passes_or_seven_days_and_a_cheat_voids_it(tmp_path):
+    m = load(tmp_path)
+    marker = hooks(m)
+    m.today = lambda: datetime.date(2026, 11, 22)
+    open_setup(m, tmp_path, scored=1)
+    assert m.main(['open']) == 0 and not marker.exists()
+    m.today = lambda: datetime.date(2026, 11, 27)
+    open_setup(m, tmp_path, scored=1, audit_void=[1])
+    assert m.main(['open']) == 0
+    assert '考了 1 遍，第1遍 0.81；这场作废（作弊：转写5）' in ws(tmp_path, '考场', '已开放.md').read_text(encoding='utf-8')
+
+
+def test_a_failed_grading_step_stops_and_the_next_run_does_only_that_step(tmp_path, capsys):
+    m = load(tmp_path)
+    marker = hooks(m, grading_exit=1)
+    m.today = lambda: datetime.date(2026, 11, 22)
+    open_setup(m, tmp_path, scored=4)
+    assert m.main(['open']) == 1 and '下次只重跑这一步' in capsys.readouterr().err
+    hooks(m)
+    assert m.main(['open']) == 0
+    assert marker.read_text(encoding='utf-8').splitlines() == ['console 1:转写-2026-11-20', 'grading 1:转写-2026-11-20',
+                                                               'grading 1:转写-2026-11-20']
+    assert not ws(tmp_path, '考场', '已开放.md').read_text(encoding='utf-8').count('\n') > 1
+
+
+def test_open_refuses_to_run_until_both_commands_are_configured(tmp_path, capsys):
+    m = load(tmp_path)
+    assert m.main(['open']) == 1 and 'consoleOpen、gradingOpen' in capsys.readouterr().err
