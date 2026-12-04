@@ -63,8 +63,7 @@ export type ScanSource = ((project: string, path: string, bytes: string) => Prom
   ranges: { path: string; scan: RawScan }[]
 }>) & { readonly signal: AbortSignal }
 
-/**
- * Check whether the caller belongs to a current unattended production assignment.
+/** Identify the current Host worker for an explicit unattended production assignment.
  * @param ctx - Host scope with an optional coordinator service.
  * @param agent - Actual live caller whose assignment is being checked.
  * @returns True when the coordinator verifies this caller's current unattended production scope.

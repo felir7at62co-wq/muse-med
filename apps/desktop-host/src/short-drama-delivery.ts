@@ -9,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-session-coordinator'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import { createContentReviewVerifier, findShortDramaProject, parseSrtDocument,
-  unattendedReviewMode, verifyDraftSubtitleFont, verifyEpisodeContentReview,
+  isTaskUnattended, LISTENING_PENDING, unattendedReviewMode, verifyDraftSubtitleFont, verifyEpisodeContentReview,
   type ContentReviewVerifier } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import type {} from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
@@ -21,6 +21,7 @@ const absolute = z.string().refine(isAbsolute)
 const candidate = z.object({ version: z.literal(1), status: z.literal('candidate'), episode: z.string().regex(/^\d{2,}$/u),
   video: absolute, draft: absolute, sha256: hash, working_output: absolute,
   render_source_sha256: hash, draft_source_sha256: hash,
+  speech_evidence_sha256: z.unknown().optional(), speech_pending: z.unknown().optional(),
   draft_font: z.object({ snapshot_path: absolute, snapshot_sha256: hash }).optional(),
   content_review: z.object({ path: absolute, sha256: hash,
     files: z.array(z.object({ path: absolute, sha256: hash })).min(1),
@@ -202,11 +203,13 @@ function stagedUploadSource(file: string, project: string): string | undefined {
  * @param contentVerifier - Actual current-Session observations and user listening answers.
  * @param fontsDir - Managed font bundle used to verify the original draft independently of OS fonts.
  * @param unattended - Host runs without a person: the receipt's pending review items are re-derived and must match.
+ * @param deferListening - Actual caller belongs to a verified unattended production task.
  * @returns Modified draft statuses without revoking unchanged, verified MP4s; undefined when none changed.
  */
 export async function validateShortDramaDelivery(files: readonly string[], signal: AbortSignal,
   registered: ReadonlyMap<string, string> = new Map(), contentVerifier?: ContentReviewVerifier,
-  fontsDir = process.env.MUSE_FONTS_DIR, unattended = false): Promise<readonly { episode: string; draft: string; status: 'modified_unverified' }[] | undefined> {
+  fontsDir = process.env.MUSE_FONTS_DIR, unattended = false,
+  deferListening = false): Promise<readonly { episode: string; draft: string; status: 'modified_unverified' }[] | undefined> {
   const modifiedDrafts: { episode: string; draft: string; status: 'modified_unverified' }[] = []
   for (const file of files) {
     if (!VIDEO.has(extname(file).toLowerCase())) continue
@@ -223,7 +226,8 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
         throw new ShortDramaUploadError('上传副本不在本集项目或同级视频目录内，请使用已归档原件。', 'SHORT_DRAMA_UPLOAD_SCOPE')
       }
       const before = await digest(selected, signal)
-      const draftChanges = await validateShortDramaDelivery([staged], signal, registered, contentVerifier, fontsDir, unattended)
+      const draftChanges = await validateShortDramaDelivery([staged], signal, registered, contentVerifier,
+        fontsDir, unattended, deferListening)
       if (before !== await digest(staged, signal) || before !== await digest(selected, signal)) {
         throw new ShortDramaUploadError('short_drama_delivery_changed: 上传目录视频与当前已归档成片不一致，请重新归档并使用相同内容。', 'SHORT_DRAMA_UPLOAD_CHANGED')
       }
@@ -260,11 +264,19 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
       sources: render.videos.map(row => ({ ...row, duration: Number(clipDurations.get(row.shot)) / 1_000_000 })),
       cuts: timeline.clips.slice(1).map(clip => clip.start_us / 1_000_000),
       path: receipt.content_review.path, ...(unattended ? { unattended: true } : {}),
+      ...(deferListening && !unattended ? { deferListening: true } : {}),
       ...(contentVerifier === undefined ? {} : { verifier: contentVerifier }) })
     if (content.sha256 !== receipt.content_review.sha256
       || JSON.stringify(content.files) !== JSON.stringify(receipt.content_review.files)
       || JSON.stringify(content.pending ?? null) !== JSON.stringify(receipt.content_review.pending ?? null)) {
       throw Error('short_drama_delivery_content: 内容审查或实际观察文件与归档时不同。')
+    }
+    if (!unattended && deferListening && content.pending?.includes(LISTENING_PENDING)) {
+      const pending = receipt.speech_pending
+      const speechComplete = pending === undefined || (Array.isArray(pending) && pending.length === 0)
+      if (!hash.safeParse(receipt.speech_evidence_sha256).success || !speechComplete) {
+        throw Error('short_drama_delivery_content: 顺延试听前须完成当前成片的严格声文检查。')
+      }
     }
     const inputs = new Set(source.input_files.flatMap(input => input.sha256 === null ? [] : [input.sha256]))
     if ([render.timeline_sha256, render.subtitle_sha256, render.master_audio_sha256, ...render.videos.map(row => row.sha256)]
@@ -361,7 +373,9 @@ export function installShortDramaDelivery(ctx: Context): void {
   }
   ctx.effect(() => () => { registered.clear() })
   ctx.on('deliverables/validate', async (files, signal) => {
-    await validateShortDramaDelivery(files, signal, registered, verifier(signal), undefined, unattendedReviewMode(ctx))
+    const owner = ctx.get('agents')?.currentInitiator()
+    await validateShortDramaDelivery(files, signal, registered, verifier(signal), undefined,
+      unattendedReviewMode(ctx), isTaskUnattended(ctx, owner))
   })
   ctx.on('deliverables/validate-completion', async (events: readonly SessionEvent[], briefSeq: number, cwd: string) => {
     const missing = await missingEpisodeDeliveries(events, briefSeq, cwd,
@@ -375,7 +389,7 @@ export function installShortDramaDelivery(ctx: Context): void {
       if (args.success) {
         const path = resolve(exec.agent?.session.header.cwd ?? process.cwd(), args.data.path)
         await validateShortDramaDelivery([path], exec.signal, registered, verifier(exec.signal, exec.agent?.session),
-          undefined, unattendedReviewMode(ctx))
+          undefined, unattendedReviewMode(ctx), isTaskUnattended(ctx, exec.agent))
       }
     }
     const result = await next()

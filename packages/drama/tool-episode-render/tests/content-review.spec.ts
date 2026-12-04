@@ -32,6 +32,21 @@ it('binds both pre-concatenation sources and current output to real observation 
   expect(result.files).toContainEqual({ path: f.source, sha256: f.input.sources[0]!.sha256 })
 })
 
+it.each(['picture', 'subtitle', 'spec', 'audio issue', 'recorded issue', 'bad listening answer', 'bad pronunciation'] as const)(
+  'keeps %s blocked when only missing listening may be deferred', async (item) => {
+    const f = await fixture(), film = f.saved.entry
+    const audio = film.content_review.audio
+    if (item === 'picture' || item === 'subtitle' || item === 'spec') film[item] = 'unverified'
+    if (item === 'audio issue') film.audio = 'problem'
+    if (item === 'recorded issue') Object.assign(film, { issues: [{ detail: '已确认背景声盖过对白' }] })
+    if (item === 'bad pronunciation') audio.ranges[0]!.status = 'problem'
+    const verifier: ContentReviewVerifier = async (binding) => {
+      if (binding.kind === 'listening' && item === 'bad listening answer') throw Error('CONTENT_REVIEW_PENDING: 人工听校未通过')
+    }
+    await f.save()
+    await expect(verifyEpisodeContentReview({ ...f.input, verifier, deferListening: true })).rejects.toThrow('CONTENT_REVIEW_PENDING')
+  })
+
 it('rejects self-written pass flags without an actual Host evidence verifier', async () => {
   const f = await fixture()
   await expect(verifyEpisodeContentReview(f.input)).rejects.toThrow('真实观察和试听')
