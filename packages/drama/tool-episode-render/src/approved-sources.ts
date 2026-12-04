@@ -68,8 +68,9 @@ async function evidenceFile(project: string, path: unknown, label: string, stage
   return file
 }
 
-const contentChecks = ['identity', 'wardrobe', 'scene', 'prop', 'action_and_dialogue', 'visible_artifacts',
-  'continuity', 'voice_and_speaker', 'av_sync', 'sensitive_content']
+/** Source assessments a formal shot review requires. */
+export const sourceContentChecks = ['identity', 'wardrobe', 'scene', 'prop', 'action_and_dialogue', 'visible_artifacts',
+  'continuity', 'voice_and_speaker', 'av_sync', 'sensitive_content'] as const
 
 function unavailableErasure(value: unknown): boolean {
   return record(value) && (value.status === 'unavailable' || value.status === 'failed'
@@ -242,7 +243,7 @@ async function verifyContentEvidence(project: string, review: Record<string, unk
   const assessment = record(checks) ? checks : {}
   const pending = [
     ...(assessment.embedded_subtitles !== 'absent' ? ['embedded_subtitles'] : []),
-    ...contentChecks.filter(key => assessment[key] !== 'pass'),
+    ...sourceContentChecks.filter(key => assessment[key] !== 'pass'),
   ]
   if (pending.length > 0) {
     throw new HarnessError(`${label} 内容复核不完整或仍有待修项。待核字段为 ${pending.join('、')}。`

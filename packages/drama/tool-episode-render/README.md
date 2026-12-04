@@ -31,6 +31,8 @@ A replacement worker can reuse native offline word timing, pronunciation and loc
 
 For a Host-classified unattended short-drama task, a full `render` with `resume: true` checks the same current source review required by `stage_delivery` before encoding and binds the verified evidence in the render receipt. Review the actual source picture and sound for each outstanding item, including speaker and audiovisual sync when flagged. Final human listening is recorded separately. Use `candidate_only: true` with `resume: true` for a working preview when the project permits one.
 
+`drama_source_review_readiness` reads the compiled package list, current selections and saved review records. It lists `automatable_evidence_missing`, `assessments_pending`, and explicit `listening_pending` for every package. Complete independent work across the episode before handing off the listening items. The inventory checks the recorded declarations and their association with current selection metadata. Source verification, listening and delivery each use their own evidence.
+
 In an unattended task, working previews without strict source review use local OCR before encoding on shots that will receive dialogue subtitles. The same check can diagnose matching burned-in dialogue when a delivery render is blocked by missing source assessments. It returns the affected shot or package, timestamps and OCR artifact when source dialogue overlaps scheduled subtitles. Staging can also check the prepared selection when an older candidate lacks a source receipt or mandatory observations. Completed ranges can be reused for identical source bytes. Incomplete scans leave the source pending.
 
 ```yaml

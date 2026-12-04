@@ -26,6 +26,7 @@ import { createMediaRunner, ffmpeg, ffprobe, hasFfmpeg } from './audio-ffmpeg-ha
 import * as AudioReview from '../src/content-listening-review.ts'
 import * as AudioPreflight from '../src/content-listening-preflight.ts'
 import * as ListeningAudio from '../src/content-listening-audio.ts'
+import * as ScopedReviewFiles from '../src/stage-candidate-review.ts'
 import { cleanup, decodeHandler, framemd5Line, placeholderHandler, probeHandler, probeJson, renderedPictureProbe, runContext,
   seekHandler, shippedEndingAsset, stubChannel, tempProject, writePlaceholder } from './harness.ts'
 
@@ -143,9 +144,9 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
 }, 45_000)
 
 /** Invoke the Loader-owned tool with public arguments and validate both schemas. */
-async function invoke(tool: ToolDefinition, args: Record<string, unknown>) {
+async function invoke(tool: ToolDefinition, args: Record<string, unknown>, execution = runContext()) {
   expect(validateJsonSchemaValue(tool.parameters, args, '')).toEqual([])
-  const result = await tool.execute(args, runContext())
+  const result = await tool.execute(args, execution)
   expect(validateJsonSchemaValue(tool.output.schema, result, '')).toEqual([])
   return result
 }
@@ -202,6 +203,99 @@ it('reports strict source-review inputs through the Loader and keeps policy flag
     mediaFactory.mockRestore()
     await ctx.fiber.dispose()
     await cleanup(root)
+  }
+})
+
+it('inventories all six packages through the Loader while the first waits for human listening', async () => {
+  const workspace = await tempProject(), outside = await tempProject(), ctx = new Context()
+  const root = join(workspace, 'nested-project')
+  const media = vi.spyOn(Media, 'createMediaToolkit')
+  const reads = vi.spyOn(ScopedReviewFiles, 'scopedBytes')
+  try {
+    await mkdir(root)
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await ctx.plugin(SandboxPolicy, { mode: 'read-only', workspaceRoot: workspace })
+    const harness = await mountAgentLoopTestHarness(ctx)
+    const agent = await harness.create(SessionId('source-readiness-workspace'), {}, { cwd: workspace })
+    const execution = { ...runContext(), agent }
+    await loadRenderer(ctx, workspace)
+    const tool = ctx.tools.get('drama_source_review_readiness')
+    if (tool === undefined) throw new Error('missing Loader source inventory')
+    const args = { project: root, episode: 10 }
+    const plan = join(root, 'episode_packages', '10', 'package.json')
+    const selection = join(root, 'editing', '10-sources.json')
+    const reviewPath = join(root, 'reviews', 'ep10-p01.json')
+    const numbers = [1, 2, 3, 4, 5, 6]
+    const sha = 'a'.repeat(64)
+    const rows = numbers.map(shot => ({ shot, package: shot, video: `source-${shot}.mp4`, sha256: sha }))
+    await writePlaceholder(plan, JSON.stringify({ episode: '10', video_tasks: numbers.map(shot => ({ shots: [shot] })) }))
+    await writePlaceholder(selection, JSON.stringify({ shots: rows }))
+    const selected = { media_path: join(root, 'source-1.mp4'), media_sha256: sha,
+      ocr: { path: 'ocr.json', sha256: sha }, inspection: { path: 'observations.json', sha256: sha,
+        session_id: 'review-session', review_id: 'review-id' } }
+    const content = { identity: 'pass', wardrobe: 'pass', scene: 'pass', prop: 'pass', action_and_dialogue: 'pass',
+      visible_artifacts: 'pass', continuity: 'pass', sensitive_content: 'pass', embedded_subtitles: 'absent',
+      voice_and_speaker: 'awaiting_human_listening', av_sync: 'awaiting_human_listening' }
+    const review = { episode: 10, package: 1, status: 'pending', package_sha256: await fileSha256(plan),
+      video_path: 'source-1.mp4', video_sha256: sha, subtitle_cleanup: 'not_required', original_download_receipt_path: 'original.json',
+      review_frames: ['frame-1.png'], source_qa: { version: 1, selected }, content_review: content }
+    await writePlaceholder(reviewPath, JSON.stringify(review))
+    await writePlaceholder(join(root, 'reviews', 'ep10-p02.json'), '{corrupt review')
+    const start = await readFile(reviewPath)
+    const result = await invoke(tool, { ...args, project: 'nested-project' }, execution)
+    expect(result).toMatchObject({ status: 'inventory_only', packages: [
+      { package: 1, review_status: 'pending', listening_pending: ['voice_and_speaker', 'av_sync'],
+        assessments_pending: [], automatable_evidence_missing: [] },
+      ...numbers.slice(1).map(pack => ({ package: pack, review_status: 'missing_or_invalid', listening_pending: [],
+        automatable_evidence_missing: ['review_record', 'review_frames', 'source_qa.selected'] })),
+    ] })
+    expect(await readFile(reviewPath)).toEqual(start)
+    await expect(readdir(join(root, 'exports'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(media).not.toHaveBeenCalled()
+
+    await writeFile(selection, JSON.stringify({ shots: rows.map(row => row.shot === 2 ? { ...row, video: null } : row) }))
+    expect(await invoke(tool, args, execution)).toMatchObject({ packages: expect.arrayContaining([
+      expect.objectContaining({ package: 1, listening_pending: ['voice_and_speaker', 'av_sync'] }),
+      expect.objectContaining({ package: 2, selected_sources: [], automatable_evidence_missing: expect.arrayContaining(['selected_source']) }),
+      expect.objectContaining({ package: 6, selected_sources: [expect.objectContaining({ shot: 6 })] }),
+    ]) })
+
+    await writeFile(reviewPath, JSON.stringify({ ...review, content_review: {
+      ...content, voice_and_speaker: 'pending', identity: 'awaiting_human_listening',
+    } }))
+    expect(await invoke(tool, args, execution)).toMatchObject({ packages: expect.arrayContaining([
+      expect.objectContaining({ package: 1, listening_pending: ['av_sync'], assessments_pending: ['identity', 'voice_and_speaker'] }),
+    ]) })
+    await writeFile(selection, JSON.stringify({ shots: rows.map(row => row.shot === 1 ? { ...row, sha256: 'b'.repeat(64) } : row) }))
+    expect(await invoke(tool, args, execution)).toMatchObject({ packages: expect.arrayContaining([
+      expect.objectContaining({ package: 1, listening_pending: [], automatable_evidence_missing: ['current_source_binding', 'source_qa.selected'] }),
+    ]) })
+    await rm(selection)
+    expect(await invoke(tool, args, execution)).toMatchObject({ packages: expect.arrayContaining([
+      expect.objectContaining({ package: 1, listening_pending: [], automatable_evidence_missing: ['selected_source'] }),
+      expect.objectContaining({ package: 6, listening_pending: [], automatable_evidence_missing: ['selected_source', 'review_record', 'review_frames', 'source_qa.selected'] }),
+    ]) })
+    const sibling = join(workspace, 'neighbor-project')
+    await writePlaceholder(join(sibling, 'sources.json'), JSON.stringify({ shots: rows }))
+    await writePlaceholder(join(outside, 'episode_packages', '10', 'package.json'), await readFile(plan, 'utf8'))
+    const projectLink = join(workspace, 'outside-link'), selectionLink = join(root, 'neighbor-link')
+    await symlink(outside, projectLink, 'junction')
+    await symlink(sibling, selectionLink, 'junction')
+    reads.mockClear()
+    await expect(tool.execute(args, runContext())).rejects.toThrow('当前 Muse 制作会话')
+    for (const project of [outside, projectLink]) {
+      await expect(tool.execute({ ...args, project }, execution)).rejects.toThrow('当前授权工作区')
+    }
+    for (const shots of [join(sibling, 'sources.json'), join(selectionLink, 'sources.json')]) {
+      await expect(tool.execute({ ...args, shots }, execution)).rejects.toThrow('选源清单必须位于当前项目内')
+    }
+    expect(reads).not.toHaveBeenCalled()
+  } finally {
+    reads.mockRestore()
+    media.mockRestore()
+    await ctx.fiber.dispose()
+    await cleanup(workspace)
+    await cleanup(outside)
   }
 })
 
