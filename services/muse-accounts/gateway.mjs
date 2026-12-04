@@ -44,7 +44,7 @@ import {loadPortfolioReaders} from './kb-portfolio-config.mjs';
 import {AUTH_MARK,AUTH_SESSION,openModelConfig,createModelRelay} from './model-relay.mjs';
 import {openGlobalModels,restrictModelSchema} from './global-models.mjs';
 import {createDesktopModels} from './desktop-models.mjs';
-import {createSupplierCharges,resolveSupplierChargeOptions} from './supplier-charges.mjs';
+import {SUPPLIER_ACCESS_CONNECTOR,createSupplierCharges,createSupplierSelfLog,createSupplierSource,readSupplierAccess,resolveSupplierChargeOptions,testSupplierAccess} from './supplier-charges.mjs';
 import {createModelAvailability} from './model-availability.mjs';
 import {openDeepSeekFlashRouting} from './deepseek-flash-routing.mjs';
 import {resolvePublicModelCatalog,resolvePublicModelIds,resolvePublicModelRoles,resolveTextOnlyModels,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
@@ -677,17 +677,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const modelConfig=process.env.MUSE_MODEL_CONFIG?await openModelConfig(process.env.MUSE_MODEL_CONFIG):undefined;
  let globalModels,modelRelay,modelSecret;
  if(modelConfig){const {Config,discoverModels}=await import('../node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js');globalModels=await openGlobalModels(process.env.MUSE_MODEL_CONFIG+'.native',{legacyConfig:modelConfig,schema:restrictModelSchema(Config.toJSON()),discover:discoverModels,textOnly:textOnlyModels});modelSecret=(await readFile(process.env.MUSE_MODEL_SECRET,'utf8')).trim();if(modelSecret.length<32)throw Error('Invalid model relay secret');}
- // 剧变's own charge per call (owner 12-04): MUSE_CREDIT_SUPPLIER_LOG names the route/model whose 剧变 address and key read
- // 剧变's call log; each chat or image charge stays estimated until 剧变's amount settles it, also across a restart.
- if(credit&&supplierOptions){
-  const target=globalModels?.resolve(supplierOptions.route,supplierOptions.model);
-  if(!target||typeof target.baseURL!=='string'||typeof target.apiKey!=='string'||!target.apiKey)throw Error('MUSE_CREDIT_SUPPLIER_LOG names no model route with an address and a key');
-  const supplierLog=createSupplierCharges({origin:new URL(target.baseURL).origin,apiKey:target.apiKey,maxIntervalMs:supplierOptions.maxIntervalMs,reads:supplierOptions.reads,windowMs:supplierOptions.windowMs,quotaPerYuan:supplierOptions.quotaPerYuan,
-   onEntries:entries=>credit.supplierCharges(entries),onTick:()=>credit.supplierSweep()});
-  const waiting=credit.supplierResume();
-  supplierLog.start();
-  console.log(`[muse-credit] 剧变 call log on (${supplierOptions.route}); at most ${supplierOptions.reads} reads per ${supplierOptions.windowMs} ms and ${supplierOptions.maxIntervalMs} ms between reads; ${waiting} charges from before this start wait again, unmatched charges are reported after ${supplierOptions.unmatchedMs} ms`);
- }
+ // 剧变's address and key for its logs: the route/model MUSE_CREDIT_SUPPLIER_LOG names. The readers start after the connector store
+ // opens, because the owner's 剧变 access token lives there.
+ const supplierTarget=credit&&supplierOptions?globalModels?.resolve(supplierOptions.route,supplierOptions.model):undefined;
+ if(credit&&supplierOptions&&(!supplierTarget||typeof supplierTarget.baseURL!=='string'||typeof supplierTarget.apiKey!=='string'||!supplierTarget.apiKey))throw Error('MUSE_CREDIT_SUPPLIER_LOG names no model route with an address and a key');
+ const supplierOrigin=supplierTarget?new URL(supplierTarget.baseURL).origin:undefined;
  if(globalModels&&process.env.MUSE_YUNYING_BOOTSTRAP_FILE){
   try{const {bootstrapRelease}=await import('./yunying-bootstrap.mjs');const result=await bootstrapRelease({models:globalModels,keyPath:process.env.MUSE_YUNYING_BOOTSTRAP_FILE});console.log('[muse-yunying-bootstrap] '+result.status);}
   catch{console.error('[muse-yunying-bootstrap] unavailable');}
@@ -714,7 +708,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const connectorStore=await openConnectorStore({dir:connectorOptions.dir,keyFile:connectorOptions.keyFile});
  // 剧壳 create requests live beside the connector databases, in the private directory a configured store makes.
  const shellCreates=connectorStore.configured?await openShellCreates({dir:connectorOptions.dir}):undefined;
- const connectorBases={nexus:connectorOptions.nexusBase,'drama-shell':connectorOptions.shellBase,jubian:connectorOptions.jubianBase};
+ const connectorBases={nexus:connectorOptions.nexusBase,'drama-shell':connectorOptions.shellBase,jubian:connectorOptions.jubianBase,...supplierOrigin?{[SUPPLIER_ACCESS_CONNECTOR]:supplierOrigin}:{}};
+ // The owner's 剧变 access token: only with the owner account, the connector store and 剧变's call log configured.
+ const billing=supplierOrigin&&ownerId!==undefined&&connectorStore.configured?{owner:ownerId,test:({user,token})=>testSupplierAccess({origin:supplierOrigin,user,token,timeoutMs:connectorOptions.timeoutMs})}:undefined;
  const transport=connectorTransportNote({bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed});
  console.error(connectorStore.configured?'[muse-connectors] ready'+(transport?'; '+transport:''):'[muse-connectors] not configured: '+connectorStore.reason);
  // 剧变: one reader (one request at a time for the whole gateway); the sync runs only with MUSE_JUBIAN_SYNC=on.
@@ -727,7 +723,23 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const examList=watchedJson(process.env.MUSE_EXAM_FILE,parseExamList);
  console.error(process.env.MUSE_EXAM_FILE?'[muse-connectors] exam list from '+process.env.MUSE_EXAM_FILE:'[muse-connectors] no exam list (MUSE_EXAM_FILE unset): no 剧壳 drama is held');
  const connectors=createConnectors({store:connectorStore,upstreams:createConnectorUpstreams({bases:connectorBases,timeoutMs:connectorOptions.timeoutMs}),
-  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,creates:shellCreates,jubian,exams:bot=>examFor(examList(),bot),readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
+  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,creates:shellCreates,jubian,billing,exams:bot=>examFor(examList(),bot),readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
+ // 剧变's own charge per call (owner 12-04): each chat or image charge stays estimated until 剧变's amount settles it, also across a
+ // restart. 剧变's amounts come from the owner's personal log while the owner's access token works, else from the key's call log.
+ if(credit&&supplierOptions){
+  const onEntries=entries=>credit.supplierCharges(entries),onTick=()=>credit.supplierSweep();
+  const tokenLog=createSupplierCharges({origin:supplierOrigin,apiKey:supplierTarget.apiKey,maxIntervalMs:supplierOptions.maxIntervalMs,reads:supplierOptions.reads,windowMs:supplierOptions.windowMs,quotaPerYuan:supplierOptions.quotaPerYuan,onEntries,onTick});
+  const access=()=>readSupplierAccess(connectorStore,billing?.owner);
+  const recordRead=(result,read)=>{try{connectorStore.record({account:billing.owner,connector:SUPPLIER_ACCESS_CONNECTOR,endpoint:'jubian-billing/log',query:{pages:read.pages},at:Date.now()-read.ms,result,rows:read.entries,bytes:read.bytes,ms:read.ms});}
+   catch(error){console.error('[muse-credit] personal log read record failed: '+String(error?.message??error).slice(0,200));}};
+  const selfLog=billing?createSupplierSelfLog({origin:supplierOrigin,credential:access,quotaPerYuan:supplierOptions.quotaPerYuan,onEntries,onTick,
+   intervalMs:supplierOptions.selfIntervalMs,overlapMs:supplierOptions.selfOverlapMs,backMs:supplierOptions.unmatchedMs,pagesPerMinute:supplierOptions.selfPagesPerMinute,maxPages:supplierOptions.selfMaxPages,
+   onUnauthorized:revision=>{connectorStore.setStateIfRevision(billing.owner,SUPPLIER_ACCESS_CONNECTOR,revision,'expired','剧变说访问令牌或用户 ID 不对');recordRead('unauthorized',{pages:0,entries:0,bytes:0,ms:0});},
+   onRead:read=>{recordRead('ok',read);if(access()?.state!=='ready')connectorStore.setStateIfRevision(billing.owner,SUPPLIER_ACCESS_CONNECTOR,read.revision,'ready');}}):null;
+  const waiting=credit.supplierResume();
+  createSupplierSource({tokenLog,selfLog,useSelf:()=>access()!==null}).start();
+  console.log(`[muse-credit] 剧变 charges on (${supplierOptions.route}); call log at most ${supplierOptions.reads} reads per ${supplierOptions.windowMs} ms and ${supplierOptions.maxIntervalMs} ms between reads; personal log ${billing?`with the owner's access token, every ${supplierOptions.selfIntervalMs} ms, at most ${supplierOptions.selfPagesPerMinute} pages per minute`:'off (needs MUSE_OWNER_ACCOUNT_ID and connectors)'}; ${waiting} charges from before this start wait again, unmatched charges are reported after ${supplierOptions.unmatchedMs} ms`);
+ }
  // A host that gains a valid certificate is used over https from the next start; the probe carries no token.
  if(jubianSync){jubianSync.start();console.error('[jubian-sync] on'+(connectorOptions.jubianImportRoot?'; manuscripts to '+connectorOptions.jubianImportRoot:'; manuscripts not imported'));}
  // 剧变 clips of the video projects follow the 剧变 copy (state, charge, clips started on the 剧变 website); no 剧变 call of their own.

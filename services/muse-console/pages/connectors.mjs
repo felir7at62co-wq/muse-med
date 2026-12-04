@@ -1,13 +1,13 @@
 /** Connector pages: one card per connector with a write-only token box, and the record of calls made with the tokens. No script; every dynamic value passes through `escape`. */
 import {escape,number,time,seg,pill,chip,pager} from '../html.mjs';
-import {CONNECTORS} from '../connectors.mjs';
+import {ACCESS_CONNECTOR,CONNECTORS} from '../connectors.mjs';
 
 /** Extra classes for these pages; the bodies embed it in a style element. */
 export const CONNECTORS_CSS=`.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
 .cc{display:flex;flex-direction:column;gap:10px;padding:14px 16px}.cc.on{outline:2px solid var(--accent);outline-offset:-2px}
 .cc h2{margin:0;font-size:15px;display:flex;align-items:center;gap:8px}.cc h2 i{width:10px;height:10px;border-radius:3px;background:var(--tc)}.cc .st2{display:flex;align-items:center;gap:6px;font-size:13px}.cc .st2 .dot{justify-self:auto}
 .cc form{display:flex;gap:8px;margin:0}.cc input{flex:1;min-width:0;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
-.cc .bad{color:var(--danger);font-size:12px}
+.cc .bad{color:var(--danger);font-size:12px}.cc input.uid{flex:0 0 96px}
 .calls{grid-template-columns:120px minmax(90px,.7fr) 70px minmax(130px,.9fr) minmax(160px,1.2fr) 80px 60px 70px;min-width:900px}`;
 
 const STATES={ready:['ok','已连接'],expired:['warn','已过期'],failed:['bad','失败'],none:['off','没填']};
@@ -17,11 +17,11 @@ const ERRORS={connector_not_configured:'连接器服务还没配置好，请联�
  unavailable:'网关暂时没有响应',timeout:'网关暂时没有响应',unreachable:'网关暂时没有响应',bad_response:'网关暂时没有响应',rate_limited:'太频繁了，稍后再试'};
 const RESULTS={ok:['ok','成功'],unauthorized:['warn','已过期'],failed:['bad','失败']};
 const nameOf=id=>CONNECTORS.find(item=>item.id===id)?.name??id;
-const TINTS={jubian:'rose',nexus:'blue','drama-shell':'teal'};
+const TINTS={jubian:'rose',nexus:'blue','drama-shell':'teal','jubian-billing':'rose'};
 const query=params=>{const search=new URLSearchParams();for(const [key,value] of Object.entries(params))if(value)search.set(key,value);const text=search.toString();return text?'?'+text:'';};
 
 /**
- * The connector cards.
+ * The connector cards. The 剧变 access token card (shown when the gateway lists it, to the owner only) also takes the 剧变 user id.
  * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null}>,focus?:string|null,error?:{id:string,code:string}|null}} data Base path, form token, the viewer's states from the gateway (one card for each connector it keeps), the card asked for with `?c=`, and the last failed save.
  * @returns {string} Page body.
  */
@@ -29,10 +29,14 @@ export function connectorsBody({base,csrf,states,focus=null,error=null}){
  const byId=new Map(states.map(item=>[item.id,item]));
  const cards=CONNECTORS.filter(({id})=>byId.has(id)).map(({id,name})=>{
   const item=byId.get(id),[dot,label]=STATES[item.state]??STATES.failed;
-  const failed=error?.id===id?ERRORS[error.code]??ERRORS.unavailable:null;
+  const access=id===ACCESS_CONNECTOR;
+  const failed=error?.id===id?(access&&(error.code==='invalid'||error.code==='invalid_request')?'没存上：用户 ID 或令牌格式不对':ERRORS[error.code]??ERRORS.unavailable):null;
+  // 剧变 refuses a wrong user id the same way as a wrong token, so the access card says which two to check instead of 已过期.
+  const told=item.reason&&(item.state==='failed'||access&&item.state==='expired');
   return `<div class="card cc${focus===id?' on':''}" id="${escape(id)}"><h2 class="c-${TINTS[id]??'gray'}"><i aria-hidden="true"></i>${escape(name)}</h2>
-<span class="st2">${pill(dot,item.state==='failed'&&item.reason?item.reason:label)}${item.checkedAt?`<span class="note">${escape(time(item.checkedAt))}</span>`:''}</span>
-<form method="post" action="${escape(base+'/connectors/token')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}"><input type="password" name="token" autocomplete="off" required maxlength="4096" aria-label="${escape(name)} token" placeholder="token"><button class="btn" type="submit">测试连接</button></form>
+<span class="st2">${pill(dot,told?item.reason:label)}${item.checkedAt?`<span class="note">${escape(time(item.checkedAt))}</span>`:''}</span>
+${access?'<span class="note">剧变 API 控制台 → 个人设置 → 系统访问令牌。网关加密保存，用它按每次调用读剧变实收来对账；只有你看得到这张卡。</span>':''}
+<form method="post" action="${escape(base+'/connectors/token')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}">${access?'<input class="uid" type="text" name="user" inputmode="numeric" pattern="[1-9][0-9]{0,9}" autocomplete="off" required maxlength="10" aria-label="剧变用户 ID" placeholder="用户 ID">':''}<input type="password" name="token" autocomplete="off" required maxlength="4096" aria-label="${escape(name)} token" placeholder="${access?'访问令牌':'token'}"><button class="btn" type="submit">测试连接</button></form>
 ${item.state!=='none'?`<form method="post" action="${escape(base+'/connectors/delete')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}"><button class="btn" type="submit">删除</button></form>`:''}
 ${failed?`<span class="bad">${escape(failed)}</span>`:''}</div>`;
  }).join('');

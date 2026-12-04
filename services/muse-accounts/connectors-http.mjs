@@ -10,6 +10,7 @@ import {ConnectorUpstreamError,probeHttpsBase} from './connector-upstreams.mjs';
 import {shellWriteRoute} from './connectors-shell-write.mjs';
 import {creditLabels} from './credit-labels.mjs';
 import {JUBIAN_DEFAULT_BASE} from './jubian-reads.mjs';
+import {SUPPLIER_ACCESS_CONNECTOR,supplierAccessSecret} from './supplier-charges.mjs';
 
 const REASONS={
  connector_not_configured:'连接器服务还没配置好，请联系管理员',
@@ -53,17 +54,20 @@ export function resolveConnectorOptions(env,accountsDir){
 /** Create the connector service used by {@link connectorRoute}.
  * A connector whose base is not `https:` never sends a token unless `plaintextAllowed` names it (the owner-approved
  * `MUSE_CONNECTOR_PLAINTEXT_ALLOWED`); its reads and token saves answer 503 `connector_not_configured` before any upstream call.
+ * The owner's 剧变 access token (`jubian-billing`) exists only with `billing`: only `billing.owner` sees it in the list and may
+ * save or delete it, everyone else gets 404; the gateway reads with it on its own (supplier-charges.mjs), never for a request.
  * @param {object} options `store` from openConnectorStore, `upstreams` from createConnectorUpstreams, `bases` per connector,
  *  `plaintextAllowed` connectors, `creates` from openShellCreates (the 剧壳 upload routes answer 503 without it), `jubian`
  *  (`{reads, sync}`: createJubianReads, and createJubianSync when the sync is on), `exams(bot)` giving what is under exam now
- *  for a call from that DS Bot id or null (exam-list.mjs `examFor` over the console's file; nothing is held without it), bounds from
- *  resolveConnectorOptions, optional `now`.
+ *  for a call from that DS Bot id or null (exam-list.mjs `examFor` over the console's file; nothing is held without it), `billing`
+ *  (`{owner, test({user, token})}`: the owner account id and supplier-charges `testSupplierAccess` bound to 剧变's origin; absent
+ *  without an owner account or 剧变 call log), bounds from resolveConnectorOptions, optional `now`.
  * @returns {object} Service state shared by all requests.
  */
-export function createConnectors({store,upstreams,bases,plaintextAllowed=[],creates,jubian,exams=()=>null,readsPerMinute=60,writesPerMinute=300,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
+export function createConnectors({store,upstreams,bases,plaintextAllowed=[],creates,jubian,billing,exams=()=>null,readsPerMinute=60,writesPerMinute=300,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
  // Read at every call: a startup https check may switch a base after the service is built.
  const secure=connector=>String(bases?.[connector]??'').startsWith('https://')||plaintextAllowed.includes(connector);
- return {store,upstreams,secure,creates,jubian,exams,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),manageable:new Map(),
+ return {store,upstreams,secure,creates,jubian,billing,exams,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),manageable:new Map(),
   rates:{read:{limit:readsPerMinute,accounts:new Map()},write:{limit:writesPerMinute,accounts:new Map()}}};
 }
 
@@ -94,6 +98,8 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
  const live=()=>currentSession()?.token===session.token;
  const url=new URL(req.url,'http://localhost'),parts=path.split('/').slice(4).map(part=>{try{return decodeURIComponent(part);}catch(error){return '\u0000';}});
  const connector=parts[0],revision=CONNECTORS.includes(connector)?store.revision(account,connector):null;
+ // The 剧变 access token belongs to the owner alone; for anyone else it does not exist.
+ const ownsBilling=connectors.billing!==undefined&&connectors.billing.owner===account;
  // The Bot whose session made the call, labelled by the Muse desktop host; only a grading Bot on the exam list changes anything.
  const bot=creditLabels(req.headers).bot_id??null;
  const sameCredential=()=>store.revision(account,connector)===revision;
@@ -138,8 +144,9 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
  try{
   if(path==='/api/muse/connectors'){
    if(req.method!=='GET'){send(405,{code:'invalid_request',reason:REASONS.invalid_request});return true;}
-   send(200,{connectors:store.states(account)});return true;
+   send(200,{connectors:store.states(account).filter(item=>item.id!==SUPPLIER_ACCESS_CONNECTOR||ownsBilling)});return true;
   }
+  if(connector===SUPPLIER_ACCESS_CONNECTOR&&(!ownsBilling||parts.length!==2||parts[1]!=='token')){fail(404,'not_found');return true;}
   // 剧壳 upload control calls (create, presign, register, multipart) live in their own module and go through use().
   if(connector==='drama-shell'&&await shellWriteRoute({req,parts,use,send,fail,write:upstreams.shellWrite,manageable:connectors.manageable,creates:connectors.creates,account,revision,now}))return true;
   if(parts.length===2&&parts[1]==='token'&&CONNECTORS.includes(connector)){
@@ -148,21 +155,24 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    if(req.method==='DELETE'){const view=store.remove(account,connector);forgetManageable();send(200,view);return true;}
    if(req.method!=='PUT'){send(405,{code:'invalid_request',reason:REASONS.invalid_request});return true;}
    let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>16384){fail(400,'invalid_request');return true;}chunks.push(chunk);}
-   let token;try{token=JSON.parse(Buffer.concat(chunks).toString('utf8')).token;}catch(error){token=undefined;}
+   let token,user;try{({token,user}=JSON.parse(Buffer.concat(chunks).toString('utf8')));}catch(error){token=undefined;}
    token=typeof token==='string'?token.trim().replace(/^Bearer\s+/i,'').replace(/;+$/,''):'';
+   const access=connector===SUPPLIER_ACCESS_CONNECTOR;
    if(!connectors.secure(connector)){send(503,{code:'connector_not_configured',reason:PLAINTEXT_REFUSED});return true;}
    if(!token||token.length>8192||/[\s\x00-\x1f\x7f]/.test(token)){fail(400,'invalid_request');return true;}
+   // 剧变 checks an access token against the user id sent with it (header New-Api-User).
+   if(access&&(!Number.isSafeInteger(user)||user<1||user>2147483647)){fail(400,'invalid_request');return true;}
    if(connector==='jubian'&&!connectors.jubian?.reads){fail(503,'connector_not_configured');return true;}
    if(!allow()){fail(429,'rate_limited');return true;}
    const started=now();let state='ready',reason=null,result='ok',bytes=null;
-   const tester=connector==='jubian'?connectors.jubian.reads:upstreams[connector==='nexus'?'nexus':'shell'];
+   const tester=access?{test:value=>connectors.billing.test({user,token:value})}:connector==='jubian'?connectors.jubian.reads:upstreams[connector==='nexus'?'nexus':'shell'];
    try{bytes=(await tester.test(token)).bytes;}
    catch(error){
-    if(error instanceof ConnectorUpstreamError&&error.kind==='unauthorized'){state='expired';reason='对方说 token 无效或已过期';result='unauthorized';}
+    if(error instanceof ConnectorUpstreamError&&error.kind==='unauthorized'){state='expired';reason=access?'剧变说访问令牌或用户 ID 不对':'对方说 token 无效或已过期';result='unauthorized';}
     else{state='failed';reason='测试时连不上对方服务，稍后会再试';result='failed';}
    }
    if(!live()){res.destroy();return true;}
-   const view=store.save(account,connector,token,{state,reason});
+   const view=store.save(account,connector,access?supplierAccessSecret({user,token}):token,{state,reason});
    forgetManageable();
    record(connector,'token-test',{},started,result,{bytes});
    send(200,view);

@@ -1240,7 +1240,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const back=extra=>base+'/connectors?'+new URLSearchParams({c:id,...extra}).toString()+'#'+id;
    try{
     // The token goes to the gateway with the viewer's own login and is not kept here.
-    const done=path==='/connectors/token'?await sources.connectors.save(ctx.viewer.session,id,form.get('token')??'',{origin:config.publicOrigin}):(await sources.connectors.remove(ctx.viewer.session,id,{origin:config.publicOrigin}),{state:'none'});
+    const done=path==='/connectors/token'?await sources.connectors.save(ctx.viewer.session,id,form.get('token')??'',{origin:config.publicOrigin,user:form.get('user')??''}):(await sources.connectors.remove(ctx.viewer.session,id,{origin:config.publicOrigin}),{state:'none'});
     recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:id,after:{action:path==='/connectors/token'?'save':'delete',state:done.state}});
     redirect(res,back({}));
    }catch(error){if(error?.name!=='SourceError')throw error;redirect(res,back({e:error.detail??error.code}));}

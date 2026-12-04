@@ -13,19 +13,32 @@
  * makes no read until `Retry-After` has passed (at most an hour). When the newest 1000 entries cover less than
  * `windowMs / reads`, reads miss entries however they are spaced. Two reads that share no request id mean entries were missed
  * between them; that is reported once per streak, and again when reads overlap.
+ *
+ * With the owner's 剧变 access token (connector `jubian-billing`: the token and the 剧变 user id it belongs to), the gateway reads
+ * the owner's personal log instead (`GET <origin>/api/log/self`): consume entries between two times, 100 per page, newest first,
+ * limited only by 剧变's per-address limit for its whole `/api`. Each read covers the time since the last complete read plus an
+ * overlap, so no entry is missed while the token works; {@link createSupplierSource} switches between the two logs.
  */
 import {UPSTREAM_REQUEST_ID} from './model-request-metadata.mjs';
 import {MICROS_PER_YUAN} from './credit-store.mjs';
+import {ConnectorUpstreamError} from './connector-upstreams.mjs';
 
 const CONSUME=2,MAX_BYTES=16*1024*1024,MAX_SEEN=20000,MAX_QUIET_MS=3600000,COVER_SHARE=0.6;
+/** Connector id of the owner's 剧变 access token. */
+export const SUPPLIER_ACCESS_CONNECTOR='jubian-billing';
+// 剧变 (new-api) answers at most 100 entries per page of the personal log.
+const SELF_PAGE_SIZE=100;
+// Entries are read up to this many seconds before now, so an entry written while pages are read cannot move a read page.
+const SELF_SETTLE_SECONDS=2;
 
 /**
  * Resolve the reader's settings from the gateway environment; none when `MUSE_CREDIT_SUPPLIER_LOG` is unset.
  * @param {Record<string,string|undefined>} env Process environment.
- * @returns {{route:string,model:string,maxIntervalMs:number,reads:number,windowMs:number,unmatchedMs:number,quotaPerYuan:number}|null}
+ * @returns {{route:string,model:string,maxIntervalMs:number,reads:number,windowMs:number,unmatchedMs:number,quotaPerYuan:number,selfIntervalMs:number,selfOverlapMs:number,selfPagesPerMinute:number,selfMaxPages:number}|null}
  *   Settings: the `route/model` (the route ends at the first `/`) whose 剧变 address and key read the log, the longest wait
  *   between reads, how many reads any window of `windowMs` may hold, how long a charge waits for its entry before it is
- *   reported as unmatched (it stays `estimated`), and 剧变's quota per 元.
+ *   reported as unmatched (it stays `estimated`), 剧变's quota per 元, and for the personal log: the time between reads, how far
+ *   each read reaches back before the last one ended, how many pages any minute may hold and how many pages one read may take.
  * @throws {Error} A malformed value, too few reads per window to read every `maxIntervalMs`, or the retired
  *   `MUSE_CREDIT_SUPPLIER_FALLBACK_MS`.
  */
@@ -42,7 +55,9 @@ export function resolveSupplierChargeOptions(env){
  };
  const options={route:match[1],model:match[2],maxIntervalMs:number('MUSE_CREDIT_SUPPLIER_LOG_MS',90000,5000,600000),
   reads:number('MUSE_CREDIT_SUPPLIER_LOG_READS',16,1,1000),windowMs:number('MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS',1200000,60000,86400000),
-  unmatchedMs:number('MUSE_CREDIT_SUPPLIER_UNMATCHED_MS',600000,60000,86400000),quotaPerYuan:number('MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN',500000,1,1e12)};
+  unmatchedMs:number('MUSE_CREDIT_SUPPLIER_UNMATCHED_MS',600000,60000,86400000),quotaPerYuan:number('MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN',500000,1,1e12),
+  selfIntervalMs:number('MUSE_CREDIT_SUPPLIER_SELF_MS',60000,10000,600000),selfOverlapMs:number('MUSE_CREDIT_SUPPLIER_SELF_OVERLAP_MS',120000,0,3600000),
+  selfPagesPerMinute:number('MUSE_CREDIT_SUPPLIER_SELF_PAGES_PER_MINUTE',40,1,600),selfMaxPages:number('MUSE_CREDIT_SUPPLIER_SELF_MAX_PAGES',40,1,1000)};
  if(Math.ceil(options.windowMs/options.reads)>options.maxIntervalMs)throw Error(`MUSE_CREDIT_SUPPLIER_LOG_READS (${options.reads}) is too few to read every MUSE_CREDIT_SUPPLIER_LOG_MS (${options.maxIntervalMs}) within MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS (${options.windowMs})`);
  return options;
 }
@@ -89,7 +104,7 @@ export function logCoverage(body){
  * @param {number} at Current time in epoch milliseconds.
  * @returns {number|null} Milliseconds, or null when the header is absent or unreadable.
  */
-function retryAfterMs(value,at){
+export function retryAfterMs(value,at){
  if(value===null)return null;
  const text=value.trim();
  const ms=/^\d{1,9}$/.test(text)?Number(text)*1000:Date.parse(text)-at;
@@ -151,4 +166,187 @@ export function createSupplierCharges({origin,apiKey,maxIntervalMs,reads,windowM
  return {poll,
   start(){if(timer)return;schedule(0,++run);},
   stop(){if(timer)cancel(timer);timer=undefined;run++;}};
+}
+
+/**
+ * One page of 剧变's personal log (new-api `{success, data:{page, page_size, total, items}}`), checked field by field.
+ * @param {unknown} body Parsed JSON answer.
+ * @param {{quotaPerYuan:number}} options 剧变's quota per 元.
+ * @returns {{entries:{requestId:string,micros:number,model:string|null,reconciled:boolean}[],items:number,total:number|null}}
+ *   The page's consume entries, how many items of any kind it held, and how many entries the query matches by 剧变's count
+ *   (剧变 stops counting at 10000), null when absent.
+ * @throws {Error} When the answer is not a successful page.
+ */
+export function parseSelfLogPage(body,{quotaPerYuan}){
+ const data=body&&typeof body==='object'?body.data:undefined;
+ if(body?.success!==true||!data||typeof data!=='object'||!Array.isArray(data.items))throw Error('unexpected personal log answer');
+ return {entries:parseSupplierLog({success:true,data:data.items},{quotaPerYuan}),items:data.items.length,total:Number.isSafeInteger(data.total)&&data.total>=0?data.total:null};
+}
+
+/**
+ * The text the connector store seals for the owner's 剧变 access token.
+ * @param {{user:number,token:string}} access 剧变 user id and access token.
+ * @returns {string} JSON that {@link readSupplierAccess} reads back.
+ */
+export function supplierAccessSecret({user,token}){return JSON.stringify({user,token});}
+
+/**
+ * The owner's saved 剧变 access token, unless none is saved, 剧变 refused it, or it cannot be read.
+ * @param {{configured:boolean,credential?:(account:string,connector:string)=>({token:string,revision:string,state:string}|null)}} store Connector store.
+ * @param {string|undefined} owner Owner account id (`MUSE_OWNER_ACCOUNT_ID`).
+ * @returns {{user:number,token:string,revision:string,state:string}|null} The 剧变 user id, the token, its store revision and state.
+ */
+export function readSupplierAccess(store,owner){
+ if(owner===undefined||!store?.configured)return null;
+ let saved;
+ try{saved=store.credential(owner,SUPPLIER_ACCESS_CONNECTOR);}catch(error){void error;/* A token sealed under another key cannot be opened; it reads as none. */return null;}
+ if(!saved||saved.state==='expired')return null;
+ let value;
+ try{value=JSON.parse(saved.token);}catch(error){void error;/* Only supplierAccessSecret writes this connector; any other text reads as none. */return null;}
+ return Number.isSafeInteger(value?.user)&&value.user>0&&typeof value?.token==='string'&&value.token?{user:value.user,token:value.token,revision:saved.revision,state:saved.state}:null;
+}
+
+const accessHeaders=({user,token})=>({authorization:'Bearer '+token,'new-api-user':String(user),accept:'application/json'});
+
+/**
+ * Read one page of 剧变's personal log: the consume entries whose time lies between `start` and `end` (seconds, both included),
+ * newest first, `SELF_PAGE_SIZE` per page.
+ * @param {{origin:string,access:{user:number,token:string},start:number,end:number,page:number,quotaPerYuan:number,fetch?:typeof fetch,timeoutMs?:number}} input
+ *   剧变's https origin, the owner's access token, the times, the page number from 1, quota per 元 and test seams.
+ * @returns {Promise<{entries:object[],items:number,total:number|null,bytes:number}>} The page as parseSelfLogPage reads it, and its size.
+ * @throws {Error} With `refused: true` on 401 or 403; with `status` and `retryAfter` (the 429 answer's header, else null) on another
+ *   refusal; plain otherwise (a failed fetch, an answer over 16 MiB or one that is not a page).
+ */
+export async function fetchSelfLogPage({origin,access,start,end,page,quotaPerYuan,fetch:request=globalThis.fetch,timeoutMs=15000}){
+ const url=new URL('/api/log/self',origin);
+ if(url.protocol!=='https:')throw Error('the 剧变 personal log must be read over https');
+ url.search=new URLSearchParams({p:String(page),page_size:String(SELF_PAGE_SIZE),type:String(CONSUME),start_timestamp:String(start),end_timestamp:String(end)}).toString();
+ const response=await request(url,{headers:accessHeaders(access),redirect:'error',signal:AbortSignal.timeout(timeoutMs)});
+ if(response.status===401||response.status===403){await response.body?.cancel();throw Object.assign(Error('refused'),{refused:true,status:response.status});}
+ if(!response.ok){await response.body?.cancel();throw Object.assign(Error('status'),{status:response.status,retryAfter:response.status===429?response.headers.get('retry-after'):null});}
+ const text=await response.text();if(text.length>MAX_BYTES)throw Error('answer too large');
+ return {...parseSelfLogPage(JSON.parse(text),{quotaPerYuan}),bytes:text.length};
+}
+
+/**
+ * Ask 剧变 whose an access token is (`GET <origin>/api/user/self`), to test it before it is saved.
+ * @param {{origin:string,user:number,token:string,fetch?:typeof fetch,timeoutMs?:number}} input 剧变's https origin, the user id the
+ *   owner typed, the token and test seams.
+ * @returns {Promise<{bytes:number}>} The answer's size when 剧变 accepts the token as that user's.
+ * @throws {ConnectorUpstreamError} `unauthorized` when 剧变 refuses the token or names another user, `failed` otherwise.
+ */
+export async function testSupplierAccess({origin,user,token,fetch:request=globalThis.fetch,timeoutMs=15000}){
+ const url=new URL('/api/user/self',origin);
+ if(url.protocol!=='https:')throw new ConnectorUpstreamError('failed');
+ let response,text;
+ try{response=await request(url,{headers:accessHeaders({user,token}),redirect:'error',signal:AbortSignal.timeout(timeoutMs)});text=await response.text();}
+ catch(error){throw new ConnectorUpstreamError('failed',response?.status??null);}
+ if(response.status===401||response.status===403)throw new ConnectorUpstreamError('unauthorized',response.status);
+ if(!response.ok||text.length>MAX_BYTES)throw new ConnectorUpstreamError('failed',response.status);
+ let body;
+ try{body=JSON.parse(text);}catch(error){throw new ConnectorUpstreamError('failed',response.status);}
+ if(body?.success!==true||body.data?.id!==user)throw new ConnectorUpstreamError('unauthorized',response.status);
+ return {bytes:text.length};
+}
+
+/**
+ * Read 剧变's charges from the owner's personal log with the owner's access token.
+ * Each read asks for the consume entries from `overlapMs` before the end of the last complete read (on the first read, and never
+ * earlier than, `backMs` before now) to two seconds before now, page by page until a page is not full. A window whose first page
+ * counts more entries than `maxPages` pages hold, or whose pages run past `maxPages`, is shortened and its later part read next;
+ * a read stops when the last minute already holds `pagesPerMinute` pages and goes on as soon as there is room. A 401 or 403 calls
+ * `onUnauthorized` with the token's revision and stops reading with that token; a 429 waits for its `Retry-After`.
+ * @param {{origin:string,credential:()=>({user:number,token:string,revision:string}|null),onUnauthorized?:(revision:string)=>void,onRead?:(read:{revision:string,entries:number,pages:number,bytes:number,ms:number})=>void,quotaPerYuan:number,onEntries:(entries:object[])=>void,onTick?:()=>void,intervalMs:number,overlapMs:number,backMs:number,pagesPerMinute:number,maxPages:number,fetch?:typeof fetch,timeoutMs?:number,now?:()=>number,setTimeout?:typeof setTimeout,clearTimeout?:typeof clearTimeout}} options
+ *   剧变's origin, the current token, what runs when 剧变 refuses it, what runs after each complete read, quota per 元, the
+ *   receiver of new or changed entries, what runs after every scheduled read, the schedule and page limits above, and test seams.
+ * @returns {{poll:()=>Promise<number>,start:()=>void,stop:()=>void}} One read now (resolves to the number of entries handed over),
+ *   and the schedule: the first read at start, each next one `intervalMs` later, or as soon as there is room while reads are behind.
+ */
+export function createSupplierSelfLog({origin,credential,onUnauthorized=()=>{},onRead=()=>{},quotaPerYuan,onEntries,onTick=()=>{},intervalMs,overlapMs,backMs,pagesPerMinute,maxPages,
+ fetch:request=globalThis.fetch,timeoutMs=15000,now=Date.now,setTimeout:later=setTimeout,clearTimeout:cancel=clearTimeout}){
+ if(new URL(origin).protocol!=='https:')throw Error('the 剧变 personal log must be read over https');
+ const sent=[],seen=new Map();
+ let cursor=null,quietUntil=0,failing=false,refused=null,behind=false,timer,run=0;
+ const room=()=>{while(sent.length&&sent[0]<=now()-60000)sent.shift();return sent.length<pagesPerMinute;};
+ async function page(access,start,end,number){
+  sent.push(now());
+  try{return await fetchSelfLogPage({origin,access,start,end,page:number,quotaPerYuan,fetch:request,timeoutMs});}
+  catch(error){
+   const wait=error?.status===429?retryAfterMs(error.retryAfter,now()):null;
+   if(wait!==null){quietUntil=now()+wait;error.status=`429, next read in ${Math.ceil(wait/1000)} s`;}
+   throw error;
+  }
+ }
+ function hand(entries){
+  const fresh=entries.filter(entry=>seen.get(entry.requestId)!==entry.micros);
+  for(const entry of fresh){seen.delete(entry.requestId);seen.set(entry.requestId,entry.micros);}
+  while(seen.size>MAX_SEEN)seen.delete(seen.keys().next().value);
+  if(fresh.length)onEntries(fresh);
+  return fresh.length;
+ }
+ async function poll(){
+  behind=false;
+  if(now()<quietUntil)return 0;
+  const access=credential();
+  if(!access||access.revision===refused)return 0;
+  const started=now(),floor=Math.floor((started-backMs)/1000),last=Math.floor(started/1000)-SELF_SETTLE_SECONDS;
+  const start=Math.max(floor,cursor===null?floor:cursor-Math.ceil(overlapMs/1000));
+  let end=last,handed=0,pages=0,bytes=0;
+  try{
+   window:for(;;){
+    for(let number=1;;number++){
+     if(number>maxPages&&end-start>1){end=start+Math.floor((end-start)/2);continue window;}
+     if(!room()){behind=true;return handed;}
+     const read=await page(access,start,end,number);pages++;bytes+=read.bytes;handed+=hand(read.entries);
+     if(number===1&&read.total!==null&&read.total>maxPages*SELF_PAGE_SIZE&&end-start>1){end=start+Math.max(1,Math.floor((end-start)*maxPages*SELF_PAGE_SIZE/read.total));continue window;}
+     if(read.items<SELF_PAGE_SIZE)break window;
+    }
+   }
+  }catch(error){
+   if(error?.refused){
+    refused=access.revision;onUnauthorized(access.revision);
+    console.error(`[muse-credit] 剧变 refused the owner's access token (${error.status}); charges are read from the key's call log until a new token is saved`);
+    return handed;
+   }
+   if(!failing)console.error('[muse-credit] 剧变 personal log unreadable ('+String(error?.status??error?.cause?.code??error?.name??'error')+'); the next read starts where the last complete one ended');
+   failing=true;return handed;
+  }
+  if(failing)console.log('[muse-credit] 剧变 personal log readable again');
+  failing=false;cursor=end;behind=end<last;
+  onRead({revision:access.revision,entries:handed,pages,bytes,ms:now()-started});
+  return handed;
+ }
+ function nextDelay(at){
+  let next=Math.max(behind?at+1000:at+intervalMs,quietUntil);
+  if(!room())next=Math.max(next,sent[0]+60000);
+  return next-at;
+ }
+ function schedule(ms,own){
+  timer=later(()=>{poll().finally(()=>{onTick();if(own===run)schedule(nextDelay(now()),own);});},ms);timer.unref?.();
+ }
+ return {poll,
+  start(){if(timer)return;schedule(0,++run);},
+  stop(){if(timer)cancel(timer);timer=undefined;run++;}};
+}
+
+/**
+ * Run one of the two readers: the personal log while `useSelf()` says the owner's access token can be used, the key's call log
+ * otherwise. The choice is made at start and every `checkMs`; switching stops one reader before the other starts.
+ * @param {{tokenLog:{start:()=>void,stop:()=>void},selfLog:{start:()=>void,stop:()=>void}|null,useSelf:()=>boolean,checkMs?:number,log?:(line:string)=>void,setInterval?:typeof setInterval,clearInterval?:typeof clearInterval}} options
+ *   The two readers (no personal log without an owner account or connector store), the test, how often it runs, the log and test seams.
+ * @returns {{start:()=>void,stop:()=>void,active:()=>('self'|'token'|null)}} The switch and which reader runs.
+ */
+export function createSupplierSource({tokenLog,selfLog,useSelf,checkMs=60000,log=line=>console.log(line),setInterval:every=setInterval,clearInterval:stopEvery=clearInterval}){
+ let active=null,timer;
+ const reader=name=>name==='self'?selfLog:name==='token'?tokenLog:null;
+ function choose(){
+  const want=selfLog&&useSelf()?'self':'token';
+  if(want===active)return;
+  reader(active)?.stop();active=want;reader(want).start();
+  log(want==='self'?"[muse-credit] 剧变 charges are read from the owner's personal log with the owner's access token":"[muse-credit] 剧变 charges are read from the key's call log");
+ }
+ return {
+  start(){if(timer)return;choose();timer=every(choose,checkMs);timer.unref?.();},
+  stop(){if(timer)stopEvery(timer);timer=undefined;reader(active)?.stop();active=null;},
+  active:()=>active};
 }

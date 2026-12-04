@@ -66,6 +66,22 @@ test('the connector client sends the viewer\'s own cookie, the site origin on wr
  assert.equal(seen.at(-1).init.method,'DELETE');assert.equal(seen.at(-1).url,'http://127.0.0.1:1/api/muse/connectors/drama-shell/token');
 });
 
+test('the 剧变 access token goes to the gateway with the 剧变 user id typed beside it, and only its card asks for one',async()=>{
+ const seen=[];
+ const fetch=async(url,init)=>{seen.push({url,init});return Response.json({id:'jubian-billing',state:'ready',checked_at:1764237600000,reason:null});};
+ const source=createConnectorSource({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch});
+ assert.equal((await source.save('sess','jubian-billing',' sk-a ',{origin:'https://muse.test',user:' 42 '})).state,'ready');
+ assert.equal(seen[0].url,'http://127.0.0.1:1/api/muse/connectors/jubian-billing/token');assert.deepEqual(JSON.parse(seen[0].init.body),{token:'sk-a',user:42});
+ for(const user of [undefined,'','0','042','4.2','abc','2147483648','12345678901'])await assert.rejects(source.save('sess','jubian-billing','sk-a',{origin:'https://muse.test',user}),{code:'invalid'},String(user));
+ assert.equal(seen.length,1,'nothing is sent without a valid user id');
+ await source.save('sess','nexus','t',{origin:'https://muse.test',user:'42'});assert.deepEqual(JSON.parse(seen[1].init.body),{token:'t'});
+ const html=connectorsBody({base:'/console',csrf:'t',states:[{id:'nexus',state:'none',checkedAt:null,reason:null},{id:'jubian-billing',state:'expired',checkedAt:1764237600000,reason:'剧变说访问令牌或用户 ID 不对'}],focus:'jubian-billing',error:{id:'jubian-billing',code:'invalid_request'}});
+ const card=html.slice(html.indexOf('id="jubian-billing"'));
+ assert.equal((html.match(/name="user"/g)??[]).length,1);assert.match(card,/name="user"/);
+ assert.match(card,/剧变访问令牌/);assert.match(card,/系统访问令牌/);assert.match(card,/placeholder="访问令牌"/);assert.match(card,/没存上：用户 ID 或令牌格式不对/);assert.match(card,/剧变说访问令牌或用户 ID 不对/);
+ assert.doesNotMatch(html.slice(0,html.indexOf('id="jubian-billing"')),/name="user"|用户 ID/);
+});
+
 test('connector pages escape what they show and never echo a token',()=>{
  const html=connectorsBody({base:'/console',csrf:'t',states:[{id:'nexus',state:'failed',checkedAt:null,reason:'<b>连不上</b>'},{id:'drama-shell',state:'ready',checkedAt:1764237600000,reason:null}],focus:'nexus',error:{id:'nexus',code:'rejected'}});
  assert.ok(html.includes('&lt;b&gt;连不上'));assert.ok(!html.includes('<b>连不上'));

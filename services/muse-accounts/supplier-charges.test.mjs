@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSupplierCharges,logCoverage,parseSupplierLog,resolveSupplierChargeOptions} from './supplier-charges.mjs';
+import {createSupplierCharges,createSupplierSelfLog,createSupplierSource,logCoverage,parseSelfLogPage,parseSupplierLog,readSupplierAccess,resolveSupplierChargeOptions,supplierAccessSecret,testSupplierAccess} from './supplier-charges.mjs';
+import {ConnectorUpstreamError} from './connector-upstreams.mjs';
 
 const row=(requestId,quota,extra={})=>({id:1,type:2,request_id:requestId,quota,model_name:'gemini-4-argon',other:'{}',...extra});
 const answer=data=>({success:true,message:'',data});
@@ -9,10 +10,13 @@ test('the call log is off unless MUSE_CREDIT_SUPPLIER_LOG names a route and mode
  assert.equal(resolveSupplierChargeOptions({}),null);
  assert.equal(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:''}),null);
  assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/deepseek-v4.1-flash'}),
-  {route:'jubian',model:'deepseek-v4.1-flash',maxIntervalMs:90000,reads:16,windowMs:1200000,unmatchedMs:600000,quotaPerYuan:500000});
+  {route:'jubian',model:'deepseek-v4.1-flash',maxIntervalMs:90000,reads:16,windowMs:1200000,unmatchedMs:600000,quotaPerYuan:500000,selfIntervalMs:60000,selfOverlapMs:120000,selfPagesPerMinute:40,selfMaxPages:40});
  assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/ZHIPU/GLM-5.3-Flash',MUSE_CREDIT_SUPPLIER_LOG_MS:'5000',MUSE_CREDIT_SUPPLIER_LOG_READS:'1000',
-  MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS:'60000',MUSE_CREDIT_SUPPLIER_UNMATCHED_MS:'60000',MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN:'1000'}),
-  {route:'jubian',model:'ZHIPU/GLM-5.3-Flash',maxIntervalMs:5000,reads:1000,windowMs:60000,unmatchedMs:60000,quotaPerYuan:1000});
+  MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS:'60000',MUSE_CREDIT_SUPPLIER_UNMATCHED_MS:'60000',MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN:'1000',
+  MUSE_CREDIT_SUPPLIER_SELF_MS:'10000',MUSE_CREDIT_SUPPLIER_SELF_OVERLAP_MS:'0',MUSE_CREDIT_SUPPLIER_SELF_PAGES_PER_MINUTE:'600',MUSE_CREDIT_SUPPLIER_SELF_MAX_PAGES:'1'}),
+  {route:'jubian',model:'ZHIPU/GLM-5.3-Flash',maxIntervalMs:5000,reads:1000,windowMs:60000,unmatchedMs:60000,quotaPerYuan:1000,selfIntervalMs:10000,selfOverlapMs:0,selfPagesPerMinute:600,selfMaxPages:1});
+ assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_SELF_PAGES_PER_MINUTE:'0'}),/MUSE_CREDIT_SUPPLIER_SELF_PAGES_PER_MINUTE must be a whole number from 1 to 600/);
+ assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_SELF_MS:'5000'}),/MUSE_CREDIT_SUPPLIER_SELF_MS must be a whole number from 10000 to 600000/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'deepseek-v4.1-flash'}),/must be <route>\/<model>/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_LOG_MS:'1000'}),/MUSE_CREDIT_SUPPLIER_LOG_MS must be a whole number from 5000 to 600000/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_LOG_READS:'0'}),/MUSE_CREDIT_SUPPLIER_LOG_READS must be a whole number from 1 to 1000/);
@@ -140,4 +144,115 @@ test('a read made outside the schedule counts against the read budget',async t=>
  assert.equal(await s.fire(),90000);
  s.clock=10000;await s.reader.poll();
  assert.equal(await s.fire(),100000);
+});
+
+const page=(items,total=items.length)=>({ok:true,status:200,text:async()=>JSON.stringify(answer({page:1,page_size:100,total,items}))});
+const rows=(from,count)=>Array.from({length:count},(_,index)=>row('abcdefgh'+String(from+index).padStart(4,'0'),2));
+
+test('a personal log page is read like the call log, and anything but a successful page is refused',()=>{
+ assert.deepEqual(parseSelfLogPage(answer({page:1,page_size:100,total:3,items:[row('abcdefgh01',5),row('abcdefgh02',0,{type:5}),null]}),{quotaPerYuan:500000}),
+  {entries:[{requestId:'abcdefgh01',micros:10,model:'gemini-4-argon',reconciled:false}],items:3,total:3});
+ assert.equal(parseSelfLogPage(answer({items:[]}),{quotaPerYuan:500000}).total,null);
+ assert.throws(()=>parseSelfLogPage(answer([row('abcdefgh01',5)]),{quotaPerYuan:500000}),/unexpected personal log answer/);
+ assert.throws(()=>parseSelfLogPage({success:false,message:'Unauthorized'},{quotaPerYuan:500000}),/unexpected personal log answer/);
+});
+
+test("the owner's access token is read back only when it is saved, not refused and readable",()=>{
+ const saved={};const store={configured:true,credential:(account,connector)=>{assert.equal(connector,'jubian-billing');return saved[account]??null;}};
+ saved.owner={token:supplierAccessSecret({user:42,token:'sk-access'}),revision:'r1',state:'ready'};
+ assert.deepEqual(readSupplierAccess(store,'owner'),{user:42,token:'sk-access',revision:'r1',state:'ready'});
+ assert.equal(readSupplierAccess(store,'someone'),null);assert.equal(readSupplierAccess(store,undefined),null);
+ assert.equal(readSupplierAccess({configured:false},'owner'),null);
+ saved.owner={...saved.owner,state:'failed'};assert.equal(readSupplierAccess(store,'owner').state,'failed');
+ saved.owner={...saved.owner,state:'expired'};assert.equal(readSupplierAccess(store,'owner'),null);
+ saved.owner={token:'plain',revision:'r2',state:'ready'};assert.equal(readSupplierAccess(store,'owner'),null);
+ saved.owner={token:JSON.stringify({user:'42',token:'t'}),revision:'r3',state:'ready'};assert.equal(readSupplierAccess(store,'owner'),null);
+ assert.equal(readSupplierAccess({configured:true,credential:()=>{throw Error('bad tag');}},'owner'),null);
+});
+
+test('an access token passes its test only when 剧变 answers for the user id typed with it',async()=>{
+ const seen=[];
+ const reply=(status,body)=>async(url,init)=>{seen.push({url:String(url),init});return {ok:status>=200&&status<300,status,text:async()=>typeof body==='string'?body:JSON.stringify(body)};};
+ assert.deepEqual(await testSupplierAccess({origin:'https://gw.example',user:42,token:'sk-a',fetch:reply(200,{success:true,data:{id:42}})}),{bytes:33});
+ assert.equal(seen[0].url,'https://gw.example/api/user/self');assert.equal(seen[0].init.headers.authorization,'Bearer sk-a');assert.equal(seen[0].init.headers['new-api-user'],'42');assert.equal(seen[0].init.redirect,'error');
+ const kind=async promise=>{try{await promise;return 'passed';}catch(error){assert.ok(error instanceof ConnectorUpstreamError);return error.kind;}};
+ assert.equal(await kind(testSupplierAccess({origin:'https://gw.example',user:42,token:'t',fetch:reply(200,{success:true,data:{id:7}})})),'unauthorized');
+ assert.equal(await kind(testSupplierAccess({origin:'https://gw.example',user:42,token:'t',fetch:reply(200,{success:false,message:'no'})})),'unauthorized');
+ assert.equal(await kind(testSupplierAccess({origin:'https://gw.example',user:42,token:'t',fetch:reply(401,{success:false})})),'unauthorized');
+ assert.equal(await kind(testSupplierAccess({origin:'https://gw.example',user:42,token:'t',fetch:reply(502,'bad gateway')})),'failed');
+ assert.equal(await kind(testSupplierAccess({origin:'https://gw.example',user:42,token:'t',fetch:reply(200,'<html>')})),'failed');
+ assert.equal(await kind(testSupplierAccess({origin:'https://gw.example',user:42,token:'t',fetch:async()=>{throw new TypeError('fetch failed');}})),'failed');
+ assert.equal(await kind(testSupplierAccess({origin:'http://gw.example',user:42,token:'t',fetch:reply(200,{success:true,data:{id:42}})})),'failed');
+});
+
+/** A personal-log reader on a fake clock (epoch ms 1_800_000_000_000). */
+function selfLog(options={}){
+ const state={clock:1_800_000_000_000,requests:[],replies:[],handed:[],refused:[],reads:[],timers:[],access:{user:42,token:'sk-access',revision:'r1'}};
+ state.reader=createSupplierSelfLog({origin:'https://gw.example',credential:()=>state.access,quotaPerYuan:500000,intervalMs:60000,overlapMs:120000,backMs:600000,pagesPerMinute:40,maxPages:40,
+  onEntries:entries=>state.handed.push(...entries.map(entry=>entry.requestId)),onUnauthorized:revision=>state.refused.push(revision),onRead:read=>state.reads.push(read),
+  fetch:async(url,init)=>{const query=Object.fromEntries(new URL(url).searchParams);state.requests.push({path:new URL(url).pathname,query,init});const next=state.replies.shift();if(next instanceof Error)throw next;return next;},
+  now:()=>state.clock,clearTimeout:()=>{},setTimeout:(fn,ms)=>{const timer={fn,ms,unref(){}};state.timers.push(timer);return timer;},...options});
+ return state;
+}
+
+test('the personal log is read by time with the access token, page by page until a page is not full, and the next read overlaps the last',async t=>{
+ t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
+ const s=selfLog();const now=1_800_000_000;
+ s.replies.push(page(rows(0,100),150),page(rows(100,50),150));
+ assert.equal(await s.reader.poll(),150);
+ assert.deepEqual(s.requests.map(item=>[item.path,item.query.p,item.query.page_size,item.query.type,item.query.start_timestamp,item.query.end_timestamp]),
+  [['/api/log/self','1','100','2',String(now-600),String(now-2)],['/api/log/self','2','100','2',String(now-600),String(now-2)]]);
+ assert.equal(s.requests[0].init.headers.authorization,'Bearer sk-access');assert.equal(s.requests[0].init.headers['new-api-user'],'42');assert.equal(s.requests[0].init.redirect,'error');
+ assert.deepEqual(s.reads.map(read=>[read.revision,read.entries,read.pages]),[['r1',150,2]]);
+ s.clock+=60000;s.replies.push(page([...rows(140,10),row('abcdefgh9999',4)]));
+ assert.equal(await s.reader.poll(),1);
+ assert.deepEqual([s.requests[2].query.start_timestamp,s.requests[2].query.end_timestamp],[String(now-2-120),String(now+60-2)]);
+ assert.equal(s.handed.length,151);
+ s.access=null;assert.equal(await s.reader.poll(),0);assert.equal(s.requests.length,3);
+ assert.throws(()=>createSupplierSelfLog({origin:'http://gw.example',credential:()=>null,quotaPerYuan:1,onEntries:()=>{},intervalMs:1,overlapMs:0,backMs:0,pagesPerMinute:1,maxPages:1}),/over https/);
+});
+
+test('a window holding more entries than one read may take is shortened, and the rest is read as soon as there is room',async t=>{
+ t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
+ const s=selfLog({maxPages:2,overlapMs:60000});const now=1_800_000_000;
+ const fire=async()=>{await s.timers.at(-1).fn();await new Promise(resolve=>setImmediate(resolve));};
+ s.replies.push(page(rows(0,100),1000),page(rows(0,100),180),page(rows(100,80),180));
+ s.reader.start();await fire();
+ const ends=s.requests.map(item=>Number(item.query.end_timestamp));
+ assert.equal(ends[0],now-2);assert.ok(ends[1]<now-2);assert.equal(ends[2],ends[1]);
+ assert.equal(s.timers.at(-1).ms,1000);
+ s.replies.push(page([]));await fire();
+ assert.deepEqual([s.requests.at(-1).query.start_timestamp,s.requests.at(-1).query.end_timestamp],[String(ends[1]-60),String(now-2)]);
+ assert.equal(s.timers.at(-1).ms,60000);
+});
+
+test('the personal log keeps to its page budget, waits out a 429, and stops with a refused token until another is saved',async t=>{
+ const errors=t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
+ const s=selfLog({pagesPerMinute:1});
+ s.replies.push(page(rows(0,100),150));
+ await s.reader.poll();
+ assert.equal(s.requests.length,1);assert.equal(s.reads.length,0);
+ s.clock+=60000;s.replies.push({ok:false,status:429,headers:new Headers({'retry-after':'300'}),body:null});
+ await s.reader.poll();assert.equal(s.requests.length,2);
+ s.clock+=299000;await s.reader.poll();assert.equal(s.requests.length,2);
+ s.clock+=1000;s.replies.push({ok:false,status:401,headers:new Headers(),body:null});
+ await s.reader.poll();assert.deepEqual(s.refused,['r1']);
+ s.clock+=60000;await s.reader.poll();assert.equal(s.requests.length,3);
+ s.access={...s.access,revision:'r2'};s.replies.push(page([]));await s.reader.poll();assert.equal(s.requests.length,4);
+ assert.deepEqual(errors.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 personal log unreadable (429, next read in 300 s); the next read starts where the last complete one ended',
+  "[muse-credit] 剧变 refused the owner's access token (401); charges are read from the key's call log until a new token is saved"]);
+});
+
+test('the reader switch runs the personal log while the access token can be used and the call log otherwise, never both',()=>{
+ const calls=[],lines=[];let usable=false,tick;
+ const reader=name=>({start:()=>calls.push(name+' start'),stop:()=>calls.push(name+' stop')});
+ const source=createSupplierSource({tokenLog:reader('token'),selfLog:reader('self'),useSelf:()=>usable,log:line=>lines.push(line),
+  setInterval:(fn,ms)=>{tick=fn;assert.equal(ms,60000);return {unref(){}};},clearInterval:()=>calls.push('cleared')});
+ source.start();assert.equal(source.active(),'token');
+ tick();usable=true;tick();assert.equal(source.active(),'self');
+ usable=false;tick();source.stop();
+ assert.deepEqual(calls,['token start','token stop','self start','self stop','token start','cleared','token stop']);
+ assert.equal(lines.length,3);
+ const only=createSupplierSource({tokenLog:reader('token'),selfLog:null,useSelf:()=>true,log:()=>{},setInterval:()=>({unref(){}}),clearInterval:()=>{}});
+ only.start();assert.equal(only.active(),'token');
 });

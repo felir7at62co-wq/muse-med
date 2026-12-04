@@ -702,7 +702,7 @@ test('the script library is open to everyone signed in, and its sidebar entry wi
 
 test('everyone keeps their own connector tokens through the gateway and sees only their own calls unless they see everyone',async()=>{
  const saved=[],connectors={list:async()=>[{id:'nexus',state:saved.length?'ready':'none',checkedAt:null,reason:null},{id:'drama-shell',state:'none',checkedAt:null,reason:null}],
-  save:async(session,id,token,{origin})=>{if(token==='nope')throw new SourceError('rejected',400);if(token==='later')throw new SourceError('unavailable',503,'connector_not_configured');saved.push({session,id,token,origin});return {id,state:'ready'};},remove:async(session,id)=>{saved.push({session,id,removed:true});}};
+  save:async(session,id,token,{origin,user})=>{if(token==='nope')throw new SourceError('rejected',400);if(token==='later')throw new SourceError('unavailable',503,'connector_not_configured');saved.push({session,id,token,origin,...user?{user}:{}});return {id,state:'ready'};},remove:async(session,id)=>{saved.push({session,id,removed:true});}};
  const app=await serve({connectors});
  try{
   const page=await (await app.get('c','/console/connectors?c=nexus')).text();
@@ -721,6 +721,8 @@ test('everyone keeps their own connector tokens through the gateway and sees onl
   assert.equal((await app.post('c','/console/connectors/token',{connector:'nexus',token:'x'},{from:'https://evil.test'})).status,403);
   assert.equal((await app.post('c','/console/connectors/token',{connector:'nexus',token:'x'},{token:'forged'})).status,403);
   assert.equal((await app.post('c','/console/connectors/token',{connector:'other',token:'x'})).status,400);
+  assert.equal((await app.post('c','/console/connectors/token',{connector:'jubian-billing',token:'sk-a',user:'42'})).status,303);
+  assert.deepEqual(saved.at(-1),{session:'c',id:'jubian-billing',token:'sk-a',origin:PUBLIC,user:'42'},'the 剧变 user id goes with the access token');
   assert.equal((await app.post('c','/console/connectors/delete',{connector:'nexus'})).status,303);assert.equal(saved.at(-1).removed,true);
   assert.equal((await app.post('c','/console/quota/person',{account:'u3',yuan:'1'})).status,410,'the retired monthly entry takes no writes from anyone');
   const own=await (await app.get('c','/console/connectors/calls')).text();

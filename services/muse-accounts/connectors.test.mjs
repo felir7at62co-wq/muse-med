@@ -5,9 +5,10 @@ import {mkdir,mkdtemp,readFile,rm,writeFile,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openConnectorStore,readConnectorKey} from './connector-store.mjs';
-import {createConnectorUpstreams,probeHttpsBase} from './connector-upstreams.mjs';
+import {ConnectorUpstreamError,createConnectorUpstreams,probeHttpsBase} from './connector-upstreams.mjs';
 import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions,upgradeConnectorBases} from './connectors-http.mjs';
 import {examFor,parseExamList} from './exam-list.mjs';
+import {readSupplierAccess} from './supplier-charges.mjs';
 import {examNote} from '../muse-console/exams.mjs';
 import {dramaKey} from '../muse-console/scripts.mjs';
 
@@ -52,14 +53,14 @@ async function upstream(t){
  return {state,base};
 }
 
-async function gateway(t,{keyMode=0o600,configured=true,readsPerMinute=60,now=Date.now,plaintextAllowed=['nexus','drama-shell'],exams}={}){
+async function gateway(t,{keyMode=0o600,configured=true,readsPerMinute=60,now=Date.now,plaintextAllowed=['nexus','drama-shell'],exams,billing,bases={}}={}){
  const dir=await mkdtemp(join(tmpdir(),'muse-connectors-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const keyFile=join(dir,'connector.key');await writeFile(keyFile,Buffer.alloc(32,7).toString('hex'));await chmod(keyFile,keyMode);
  const up=await upstream(t);
  const store=await openConnectorStore({dir:join(dir,'connectors'),keyFile:configured?keyFile:undefined,now});t.after(()=>store.close());
  // The fake upstreams are plain http on loopback, so the tests name both connectors as allowed unless a test says otherwise.
  const connectors=createConnectors({store,upstreams:createConnectorUpstreams({nexusBase:up.base+'/nexus',shellBase:up.base+'/shell',timeoutMs:5000,pageSize:2}),
-  bases:{nexus:up.base+'/nexus','drama-shell':up.base+'/shell'},plaintextAllowed,readsPerMinute,now,exams});
+  bases:{nexus:up.base+'/nexus','drama-shell':up.base+'/shell',...bases},plaintextAllowed,readsPerMinute,now,exams,billing});
  const session={id:ACCOUNT,token:'session-token'},bodies=[];
  const server=http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://x').pathname;
@@ -256,6 +257,35 @@ test('the exam file is checked whole, and an empty list holds nothing',()=>{
  assert.equal(examFor(graded,'9f1c-2a.b:c'),null);
  assert.equal(examFor(graded,'other').shell(2014),note);assert.equal(examFor(graded).shell(2014),note);
  assert.equal(examFor(parseExamList({version:1,generated_at:1,holds:[{note,shells:['2014'],names:[]}]}),'9f1c-2a.b:c').shell(2014),note);
+});
+
+test("the owner alone sees and saves the 剧变 access token, sealed with the user id typed with it; for anyone else it does not exist",async t=>{
+ const tested=[];
+ const billing=owner=>({owner,test:async({user,token})=>{tested.push(user);if(token!=='tok-access')throw new ConnectorUpstreamError('unauthorized',401);return {bytes:33};}});
+ const access=body=>({method:'PUT',body:JSON.stringify(body),headers:{'content-type':'application/json'}});
+ const f=await gateway(t,{billing:billing(ACCOUNT),bases:{'jubian-billing':'https://gw.example'}});
+ assert.deepEqual((await f.call('/api/muse/connectors')).body.connectors.map(item=>item.id),['nexus','drama-shell','jubian','jubian-billing']);
+ for(const body of [{token:'tok-access'},{token:'tok-access',user:'42'},{token:'tok-access',user:0},{token:'tok-access',user:2147483648},{token:'',user:42}])
+  assert.equal((await f.call('/api/muse/connectors/jubian-billing/token',access(body))).status,400,JSON.stringify(body));
+ assert.deepEqual(tested,[]);
+ const saved=await f.call('/api/muse/connectors/jubian-billing/token',access({token:'Bearer tok-access',user:42}));
+ assert.equal(saved.status,200);assert.equal(saved.body.state,'ready');assert.deepEqual(tested,[42]);
+ assert.deepEqual(readSupplierAccess(f.store,ACCOUNT),{user:42,token:'tok-access',revision:f.store.revision(ACCOUNT,'jubian-billing'),state:'ready'});
+ for(const file of ['tokens.sqlite','tokens.sqlite-wal','calls.sqlite','calls.sqlite-wal']){const bytes=await readFile(join(f.dir,'connectors',file)).catch(()=>Buffer.alloc(0));assert.equal(bytes.includes(Buffer.from('tok-access')),false);}
+ const refused=await f.call('/api/muse/connectors/jubian-billing/token',access({token:'tok-other',user:42}));
+ assert.deepEqual([refused.body.state,refused.body.reason],['expired','剧变说访问令牌或用户 ID 不对']);
+ assert.equal(readSupplierAccess(f.store,ACCOUNT),null);
+ assert.deepEqual(f.store.recent().map(row=>[row.connector,row.endpoint,row.result]).sort(),[['jubian-billing','token-test','ok'],['jubian-billing','token-test','unauthorized']]);
+ assert.equal((await f.call('/api/muse/connectors/jubian-billing/day')).status,404);
+ assert.equal((await f.call('/api/muse/connectors/jubian-billing/token',{method:'DELETE'})).body.state,'none');
+ assert.ok(f.bodies.every(text=>!text.includes('tok-access')));
+ for(const options of [{billing:billing('fedcba9876543210')},{}]){
+  const other=await gateway(t,{...options,bases:{'jubian-billing':'https://gw.example'}});
+  assert.deepEqual((await other.call('/api/muse/connectors')).body.connectors.map(item=>item.id),['nexus','drama-shell','jubian']);
+  assert.equal((await other.call('/api/muse/connectors/jubian-billing/token',access({token:'tok-access',user:42}))).status,404);
+  assert.equal((await other.call('/api/muse/connectors/jubian-billing/token',{method:'DELETE'})).status,404);
+ }
+ assert.deepEqual(tested,[42,42]);
 });
 
 test('reads are bounded per person, and malformed input is refused before any upstream call',async t=>{

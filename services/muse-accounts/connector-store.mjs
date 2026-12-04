@@ -8,8 +8,8 @@ import {createCipheriv,createDecipheriv,randomBytes,randomUUID} from 'node:crypt
 import {chmod,lstat,mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-/** Connectors whose tokens the gateway keeps. */
-export const CONNECTORS=['nexus','drama-shell','jubian'];
+/** Connectors whose tokens the gateway keeps; `jubian-billing` is the owner's 剧变 access token (supplier-charges.mjs). */
+export const CONNECTORS=['nexus','drama-shell','jubian','jubian-billing'];
 /** Endpoints a call record may name. */
 export const CONNECTOR_ENDPOINTS=['token-test','nexus/day','drama-shell/search','drama-shell/scripts','drama-shell/file-url',
  // 剧壳 upload control calls (connectors-shell-write.mjs).
@@ -18,7 +18,9 @@ export const CONNECTOR_ENDPOINTS=['token-test','nexus/day','drama-shell/search',
  // The 剧壳 import job (shell-import.mjs), run as its own command with the owner's tokens.
  'import/nexus-cumulative','import/shell-search','import/shell-scripts','import/shell-file-url',
  // 剧变 reads (jubian-reads.mjs), made by the 剧变 sync (jubian-sync.mjs) with each person's own token.
- 'jubian/me','jubian/balance','jubian/projects','jubian/project-probe','jubian/project-detail','jubian/manuscripts','jubian/manuscript-file'];
+ 'jubian/me','jubian/balance','jubian/projects','jubian/project-probe','jubian/project-detail','jubian/manuscripts','jubian/manuscript-file',
+ // 剧变 personal-log reads with the owner's access token (supplier-charges.mjs), one record per complete read.
+ 'jubian-billing/log'];
 const STATES=new Set(['ready','expired','failed']),RESULTS=new Set(['ok','unauthorized','failed']);
 
 /** Read a 32-byte key from a private regular file: raw bytes, 64 hex characters or base64.
