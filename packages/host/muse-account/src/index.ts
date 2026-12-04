@@ -195,9 +195,7 @@ export interface Config {
   readonly videoBatchConcurrency: number
   /** Pause between two reads of a video batch's in-flight jobs, in milliseconds. */
   readonly videoBatchPollMs: number
-  /** Fraction by which a video batch's spending may pass its estimate before the batch stops, such as 0.2 for 20%. */
-  readonly videoBatchOverrun: number
-  /** Whole percent added to a video estimate for the spending cap the money card shows when the gateway gives no cap. */
+  /** Whole percent added to a video estimate for the money card's spending cap, where the batch stops, when the gateway gives no cap. */
   readonly videoCapFallbackPercent: number
   /** How long a page's background bubble still shows a video batch that stopped early, other than by the person, in milliseconds. */
   readonly videoBatchStoppedShownMs: number
@@ -388,7 +386,6 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   videoBatchMaxShots: Schema.number().step(1).min(1).max(5_000).default(500),
   videoBatchConcurrency: Schema.number().step(1).min(1).max(32).default(4),
   videoBatchPollMs: Schema.number().step(1).min(1_000).max(600_000).default(15_000),
-  videoBatchOverrun: Schema.number().min(0).max(10).default(0.2),
   videoCapFallbackPercent: Schema.number().step(1).min(0).max(100).default(6),
   videoBatchStoppedShownMs: Schema.number().step(1).min(0).max(604_800_000).default(86_400_000),
   mediaRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(60_000),
@@ -526,7 +523,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // Batches run in the background of this plugin scope; a batch still running when it unloads becomes interrupted.
     const batches = config.videoGeneration ? new MuseVideoBatches({ client, folder: join(accountHome, 'generation', 'batches'),
       maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots, concurrency: config.videoBatchConcurrency,
-      pollMs: config.videoBatchPollMs, overrun: config.videoBatchOverrun, capFallbackPercent: config.videoCapFallbackPercent,
+      pollMs: config.videoBatchPollMs, capFallbackPercent: config.videoCapFallbackPercent,
       stoppedShownMs: config.videoBatchStoppedShownMs,
       upload: async (cwd, path, signal) => await uploads.upload(cwd, path, 'image', signal),
       notify: videoBatchNotifier(ctx),

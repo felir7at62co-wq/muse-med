@@ -3169,9 +3169,7 @@ export interface Config {
   readonly videoBatchConcurrency: number
   /** Pause between two reads of a video batch's in-flight jobs, in milliseconds. */
   readonly videoBatchPollMs: number
-  /** Fraction by which a video batch's spending may pass its estimate before the batch stops, such as 0.2 for 20%. */
-  readonly videoBatchOverrun: number
-  /** Whole percent added to a video estimate for the spending cap the money card shows when the gateway gives no cap. */
+  /** Whole percent added to a video estimate for the money card's spending cap, where the batch stops, when the gateway gives no cap. */
   readonly videoCapFallbackPercent: number
   /** How long a page's background bubble still shows a video batch that stopped early, other than by the person, in milliseconds. */
   readonly videoBatchStoppedShownMs: number

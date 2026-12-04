@@ -335,9 +335,17 @@ export interface MuseVideoBatchEstimate {
   readonly fen: number | null
   readonly yuan: string | null
   readonly state: 'estimated' | 'unpriced'
-  /** Spending, counting the estimate of shots in flight, past which the batch stops; null without an estimate. */
+  /**
+   * The spending cap (花费上限) on the money card of the latest start or resume; before a start, the cap a start card shows.
+   * Null when that card had no cap.
+   */
+  readonly cap_fen?: number | null | undefined
+  /**
+   * Spending, counting the estimate of shots in flight, past which the batch stops: what was spent before the latest start
+   * or resume plus `cap_fen`. Null when `cap_fen` is.
+   */
   readonly stop_at_fen?: number | null | undefined
-  /** `off-unpriced` when the batch has no estimate, so spending never stops it. */
+  /** `off-unpriced` when the money card had no cap, so spending never stops the batch. */
   readonly guard?: 'on' | 'off-unpriced' | undefined
 }
 

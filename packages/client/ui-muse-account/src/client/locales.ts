@@ -143,7 +143,7 @@ export const zh = {
   'video.stopFailed': '没能停下这个批次，请重试。',
   'video.reason.failed': '有镜头失败',
   'video.reason.uncertain': '有镜头结果不确定',
-  'video.reason.overEstimate': '花费超过了报价的保护线',
+  'video.reason.overEstimate': '花费超过了卡上的花费上限',
   'video.reason.stoppedByPerson': '被叫停',
   'video.reason.interrupted': 'Muse 重启时中断',
 } satisfies Record<string, string>
@@ -299,7 +299,7 @@ export const en = {
   'video.stopFailed': 'Could not stop this batch. Try again.',
   'video.reason.failed': 'a shot failed',
   'video.reason.uncertain': 'a shot’s result is uncertain',
-  'video.reason.overEstimate': 'spending passed the quote’s limit',
+  'video.reason.overEstimate': 'spending passed the cap on the card',
   'video.reason.stoppedByPerson': 'stopped',
   'video.reason.interrupted': 'interrupted when Muse restarted',
 } satisfies Record<MuseAccountLocaleKey, string>
@@ -354,7 +354,7 @@ export const ja = {
   'video.stopFailed': 'このバッチを停止できませんでした。再試行してください。',
   'video.reason.failed': 'カットが失敗しました',
   'video.reason.uncertain': 'カットの結果が不明です',
-  'video.reason.overEstimate': '費用が見積もりの上限を超えました',
+  'video.reason.overEstimate': '費用がカードの上限を超えました',
   'video.reason.stoppedByPerson': '停止されました',
   'video.reason.interrupted': 'Muse の再起動で中断しました',
 } satisfies Record<keyof typeof en, string>
@@ -409,7 +409,7 @@ export const es = {
   'video.stopFailed': 'No se pudo detener este lote. Inténtalo de nuevo.',
   'video.reason.failed': 'falló un plano',
   'video.reason.uncertain': 'el resultado de un plano es incierto',
-  'video.reason.overEstimate': 'el gasto superó el límite del presupuesto',
+  'video.reason.overEstimate': 'el gasto superó el tope de la tarjeta',
   'video.reason.stoppedByPerson': 'detenido',
   'video.reason.interrupted': 'interrumpido al reiniciar Muse',
 } satisfies Record<keyof typeof en, string>
@@ -464,7 +464,7 @@ export const fr = {
   'video.stopFailed': 'Impossible d’arrêter ce lot. Réessayez.',
   'video.reason.failed': 'un plan a échoué',
   'video.reason.uncertain': 'le résultat d’un plan est incertain',
-  'video.reason.overEstimate': 'la dépense a dépassé la limite du devis',
+  'video.reason.overEstimate': 'la dépense a dépassé le plafond de la carte',
   'video.reason.stoppedByPerson': 'arrêté',
   'video.reason.interrupted': 'interrompu au redémarrage de Muse',
 } satisfies Record<keyof typeof en, string>
@@ -519,7 +519,7 @@ export const de = {
   'video.stopFailed': 'Dieser Stapel konnte nicht gestoppt werden. Versuchen Sie es erneut.',
   'video.reason.failed': 'eine Einstellung ist fehlgeschlagen',
   'video.reason.uncertain': 'das Ergebnis einer Einstellung ist unklar',
-  'video.reason.overEstimate': 'die Kosten haben die Grenze des Angebots überschritten',
+  'video.reason.overEstimate': 'die Kosten haben die Obergrenze der Karte überschritten',
   'video.reason.stoppedByPerson': 'gestoppt',
   'video.reason.interrupted': 'beim Neustart von Muse unterbrochen',
 } satisfies Record<keyof typeof en, string>
@@ -574,7 +574,7 @@ export const ru = {
   'video.stopFailed': 'Не удалось остановить этот пакет. Повторите попытку.',
   'video.reason.failed': 'не удался кадр',
   'video.reason.uncertain': 'результат кадра неизвестен',
-  'video.reason.overEstimate': 'расходы превысили предел сметы',
+  'video.reason.overEstimate': 'расходы превысили лимит на карточке',
   'video.reason.stoppedByPerson': 'остановлено',
   'video.reason.interrupted': 'прервано при перезапуске Muse',
 } satisfies Record<keyof typeof en, string>
@@ -629,7 +629,7 @@ export const pt = {
   'video.stopFailed': 'Não foi possível parar este lote. Tente novamente.',
   'video.reason.failed': 'um plano falhou',
   'video.reason.uncertain': 'o resultado de um plano é incerto',
-  'video.reason.overEstimate': 'o gasto ultrapassou o limite do orçamento',
+  'video.reason.overEstimate': 'o gasto ultrapassou o teto do cartão',
   'video.reason.stoppedByPerson': 'parado',
   'video.reason.interrupted': 'interrompido ao reiniciar o Muse',
 } satisfies Record<keyof typeof en, string>

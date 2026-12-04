@@ -23,7 +23,7 @@ async function setup(client: MuseVideoBatchOptions['client'], options: Partial<M
   const upload = vi.fn<MuseVideoBatchOptions['upload']>(async (_cwd, path) => brandString<MuseGenerationRef>(`up-${basename(path)}`))
   const warn = vi.fn<MuseVideoBatchOptions['warn']>()
   const make = async () => {
-    const batches = new MuseVideoBatches({ client, folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2, overrun: 0.2,
+    const batches = new MuseVideoBatches({ client, folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2,
       capFallbackPercent: 6, stoppedShownMs: 60_000, upload, notify, detach: async (operation) => { await operation() }, warn, ...options })
     open.push(batches)
     await batches.load()
@@ -71,7 +71,7 @@ it('prices shots per episode grouped by length, splits estimates of more than 20
   client.videoEstimate.mockResolvedValueOnce({ fen: null, basis: '缺价', items: [{ fen: 500, basis: 'x' }, { fen: null, basis: '缺价' }] })
   const unknown = await batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
     episodes: [episode('1', [5]), episode('2', [5])] })
-  expect(unknown.view.estimate).toEqual({ fen: null, yuan: null, state: 'unpriced', stop_at_fen: null, guard: 'off-unpriced' })
+  expect(unknown.view.estimate).toEqual({ fen: null, yuan: null, state: 'unpriced', cap_fen: null, stop_at_fen: null, guard: 'off-unpriced' })
   expect(unknown.view.episodes.map(row => row.estimate_fen)).toEqual([500, null])
 })
 
@@ -131,7 +131,7 @@ it('submits in plan order within the concurrency, follows every job to its end, 
     audio: true, project: '雨夜', purpose: 'shot', episode: 1, expected_quote_fen: 500 })
   expect(client.submit.mock.calls.every(call => call[0] === 'video' && call[3])).toBe(true)
   expect(view).toMatchObject({ state: 'done', totals: { done: 5, running: 0, queued: 0 }, spent: { fen: 2300, yuan: '23.00', state: 'final' },
-    estimate: { fen: 2300, stop_at_fen: 2760, guard: 'on' } })
+    estimate: { fen: 2300, cap_fen: 2438, stop_at_fen: 2438, guard: 'on' } })
   expect(view.stop).toBeUndefined()
   const time = expect.any(String) as string
   const ended = { sent_at: time, accepted_at: time, ended_at: time }
@@ -288,21 +288,83 @@ it('waits as asked after a rate limit and submits the same shot again under the 
   expect(submitted).toHaveLength(1)
 })
 
-it('stops when spending passes the estimate by more than the allowed share', async () => {
+it('stops when spending passes the spending cap on the money card', async () => {
   const { client, submitted } = gateway(key => key.endsWith('-1') ? { state: 'done', cost: { fen: 1400, state: 'exact' } } : undefined)
   const { batches, notify } = await setup(client)
   const start = await started(batches, [episode('1', [5, 5, 5])])
-  // 1,400 spent and 500 in flight pass 1,500 × 1.2.
+  // 1,400 spent and 500 in flight pass the card's cap: 1,500 and 6%.
   await vi.waitFor(() => { expect(batches.view(start.batch_id).stop?.reason).toBe('over-estimate') })
   // The stop is told while shot 2 is still in flight; no other model is offered, so only the reason is to be passed on.
   await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
-  expect(notify.mock.calls[0]![1]).toMatch(/^视频批次 \S+（雨夜）停止提交新镜头：出完 1\/3 镜，还有 1 镜已提交、在出.*原因：花费超过了报价的保护线：已花 ¥14\.00/u)
+  expect(notify.mock.calls[0]![1]).toMatch(/^视频批次 \S+（雨夜）停止提交新镜头：出完 1\/3 镜，还有 1 镜已提交、在出.*原因：花费超过了卡上的花费上限：这次确认后已花 ¥14\.00/u)
   expect(notify.mock.calls[0]![1]).toContain('下一步：现在就把原因告诉对方，不用等在出的镜头。')
-  expect(batches.view(start.batch_id).estimate).toMatchObject({ fen: 1500, stop_at_fen: 1800, guard: 'on' })
+  expect(batches.view(start.batch_id).estimate).toMatchObject({ fen: 1500, cap_fen: 1590, stop_at_fen: 1590, guard: 'on' })
   // The done shot cost 1,400 against its 500 estimate, so the whole batch would come to about 1,500 × 1,400 / 500.
   expect(batches.view(start.batch_id).stop?.text)
-    .toBe('已花 ¥14.00，加上在出镜头冻结中的 ¥5.00，超过了保护线 ¥18.00（报价 ¥15.00 多 20%）。按已出镜头的实际价推算，整批约 ¥42.00。还有 1 镜没提交。')
+    .toBe('这次确认后已花 ¥14.00，加上在出镜头冻结中的 ¥5.00，超过了 ¥15.90。按已出镜头的实际价推算，整批约 ¥42.00。还有 1 镜没提交。')
   expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2'])
+})
+
+it('stops a new batch only past the spending cap its money card showed, from the gateway or the fallback share', async () => {
+  // The first shot's cost with the second in flight; at 590 or 550 the whole batch ends exactly at the cap.
+  for (const [capped, first, stops] of [[false, 590, false], [false, 1091, true], [true, 550, false], [true, 1051, true]] as const) {
+    const { client, submitted } = gateway((key, reads) => key.endsWith('-1') ? { state: 'done', cost: { fen: first, state: 'exact' } }
+      : reads >= 3 ? { state: 'done' } : undefined)
+    if (capped) client.videoEstimate.mockResolvedValueOnce({ fen: 1500, cap_fen: 1550, basis: '按秒', items: [{ fen: 1500, cap_fen: 1550, basis: '按秒' }] })
+    const { batches } = await setup(client)
+    const draft = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: PARAMS, seconds: 'script', episodes: [episode('1', [5, 5, 5])] })
+    const cap = capped ? 1550 : 1590
+    expect([draft.pending.cap_fen, draft.view.estimate.cap_fen]).toEqual([cap, cap])
+    const start = await batches.start(draft, { sessionId: 'session-1', cwd: undefined })
+    expect(start.estimate).toMatchObject({ fen: 1500, cap_fen: cap, stop_at_fen: cap, guard: 'on' })
+    const view = await settled(batches, start.batch_id)
+    expect([view.stop?.reason, view.spent.fen, keys(submitted, start.batch_id)])
+      .toEqual(stops ? ['over-estimate', first + 500, ['-1', '-2']] : [undefined, cap, ['-1', '-2', '-3']])
+  }
+})
+
+it('stops a resumed batch past the cap on its resume card, on top of what was spent before it', async () => {
+  // The retried shot's cost; at 398 the resumed shots end exactly at the cap.
+  for (const [retry, stops] of [[398, false], [736, true]] as const) {
+    const { client, submitted } = gateway(key => key.endsWith('-2') ? { state: 'failed', cost: { fen: 200, state: 'exact' }, error: { kind: 'upstream', text: '额度不足' } }
+      : key.endsWith('-2-r1') ? { state: 'done', cost: { fen: retry, state: 'exact' } }
+        : key.endsWith('-3') || key.endsWith('-4') ? { state: 'done', cost: { fen: 337, state: 'exact' } } : { state: 'done' })
+    const { batches } = await setup(client, { concurrency: 1 })
+    const start = await started(batches, [episode('1', [5, 5, 5, 5])])
+    expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', spent: { fen: 700 }, totals: { done: 1, failed: 1, queued: 2 } })
+    // The gateway gives no cap for what is left, so the resume card adds 6% to 1,011 and rounds up.
+    client.videoEstimate.mockResolvedValueOnce({ fen: 1011, basis: '按秒', items: [{ fen: 1011, basis: '按秒' }] })
+    const draft = await batches.replan(start.batch_id, {})
+    expect(draft.pending).toMatchObject({ shots: 3, retried: 1, estimate_fen: 1011, cap_fen: 1072 })
+    const resumed = await batches.start(draft, { sessionId: 'session-1', cwd: undefined })
+    // 700 was spent before the resume, so the batch stops past 700 + 1,072.
+    expect(resumed.estimate).toMatchObject({ cap_fen: 1072, stop_at_fen: 1772, guard: 'on' })
+    const view = await settled(batches, start.batch_id)
+    if (!stops) {
+      expect(view).toMatchObject({ state: 'done', spent: { fen: 1772 } })
+      expect(view.stop).toBeUndefined()
+    } else {
+      expect(view).toMatchObject({ state: 'stopped', spent: { fen: 1773 }, totals: { queued: 1 }, stop: { reason: 'over-estimate' } })
+      expect(view.stop?.text).toBe('这次确认后已花 ¥10.73，超过了 ¥10.72。按已出镜头的实际价推算，整批约 ¥20.25。还有 1 镜没提交。')
+      expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2', '-2-r1', '-3'])
+    }
+  }
+})
+
+it('guards a priced resume of a batch whose first run was unpriced, without carrying prices to the whole batch', async () => {
+  const { client } = gateway(key => key.endsWith('-2') ? { state: 'failed', error: { kind: 'upstream', text: '额度不足' } }
+    : key.endsWith('-2-r1') ? { state: 'done', cost: { fen: 531, state: 'exact' } } : { state: 'done', cost: { fen: null, state: 'unpriced' } })
+  const { batches } = await setup(client, { concurrency: 1 })
+  client.videoEstimate.mockResolvedValueOnce({ fen: null, basis: '未定价', items: [{ fen: null, basis: '未定价' }] })
+  const start = await started(batches, [episode('1', [5, 5])])
+  expect(start.estimate).toMatchObject({ fen: null, cap_fen: null, stop_at_fen: null, guard: 'off-unpriced' })
+  expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', spent: { fen: 0 }, totals: { done: 1, failed: 1 } })
+  // The done shot has neither a price nor an estimate, so the line starts at 0.
+  const resumed = await batches.start(await batches.replan(start.batch_id, {}), { sessionId: 'session-1', cwd: undefined })
+  expect(resumed.estimate).toMatchObject({ fen: null, cap_fen: 530, stop_at_fen: 530, guard: 'on' })
+  // The retried shot was the last one, so the batch is done with the stop it passed recorded.
+  const view = await settled(batches, start.batch_id)
+  expect(view).toMatchObject({ state: 'done', spent: { fen: 531 }, stop: { reason: 'over-estimate', text: '这次确认后已花 ¥5.31，超过了 ¥5.30。' } })
 })
 
 it('stops submitting when the person stops, follows what is in flight, and drops an awaiting batch with its file', async () => {
@@ -403,6 +465,8 @@ it('reads back an uncertain submission on resume with its exact request and key 
   const draft = await later.replan(start.batch_id, { model: 'seedance-2.5' })
   expect(draft.pending).toMatchObject({ shots: 1, retried: 0, read_back: 1 })
   expect(draft.pending.read_back_fen).not.toBeUndefined()
+  // The card's cap covers the shot read back as well as the shot submitted.
+  expect(draft.pending.cap_fen).toBe(Math.ceil(((draft.pending.estimate_fen ?? 0) + (draft.pending.read_back_fen ?? 0)) * 106 / 100))
   await later.start(draft, { sessionId: 'session-1', cwd: undefined })
   expect(await settled(later, start.batch_id)).toMatchObject({ state: 'done', totals: { done: 2, uncertain: 0, possibly_charged: 0 } })
   const [first, again, next] = client.submit.mock.calls.map(call => call.slice(0, 4))

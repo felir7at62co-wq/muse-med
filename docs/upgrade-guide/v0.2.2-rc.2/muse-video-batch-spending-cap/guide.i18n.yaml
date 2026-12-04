@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/muse-video-batch-spending-cap/guide.md
+/:
+  en: af42ee31cbf24a22
+  zh: 4df1001a304b9b27
+/muse-video-batches-stop-at-the-card-s-spending-cap:
+  en: 7858bef27bc17540
+  zh: 49f747489b045ae4
+/muse-video-batches-stop-at-the-card-s-spending-cap/change:
+  en: f33d4e567b0b6f74
+  zh: 49088d01877f4972
+/muse-video-batches-stop-at-the-card-s-spending-cap/migration:
+  en: bdc4b49b20584f93
+  zh: cb30ce6ce5e50a90

@@ -98,6 +98,11 @@ const batchRecord = z.object({
   created_at: z.string(), started_at: z.string(), finished_at: z.string().nullable(),
   /** When the latest start or resume ran the batch; absent in batches written before it was kept. */
   run_started_at: z.string().optional(),
+  /**
+   * The spending line of the latest start or resume: what was spent before it and the cap its money card showed; null when
+   * that card had no cap; absent before a start and in batches written before it was kept.
+   */
+  line: z.object({ before_fen: fen, cap_fen: fen }).nullable().optional(),
   /** Whether the end notice reached the confirming conversation. */
   notified: z.boolean(),
 })
@@ -172,8 +177,9 @@ export interface MuseVideoBatchPending {
   /** Their earlier estimate in fen; null when any of them was unpriced. */
   readonly read_back_fen: number | null
   /**
-   * The most the pending shots can be charged in fen: the sum of the gateway's caps, or, when any shot has none, the estimate
-   * plus `capFallbackPercent` rounded up to the fen; null while the estimate is unpriced.
+   * The most the shots this start or resume submits or reads back can be charged in fen, which the batch then stops at: the
+   * sum of the gateway's caps, or, when any shot has none, their estimate plus `capFallbackPercent` rounded up to the fen;
+   * null while any of them is unpriced.
    */
   readonly cap_fen: number | null
 }
@@ -215,9 +221,7 @@ export interface MuseVideoBatchOptions {
   readonly concurrency: number
   /** Pause between two reads of a batch's in-flight jobs. */
   readonly pollMs: number
-  /** Fraction by which spending may pass the estimate before the batch stops. */
-  readonly overrun: number
-  /** Whole percent added to an estimate for the spending cap a confirmation shows when the gateway gave no cap. */
+  /** Whole percent added to an estimate for the spending cap a confirmation shows, and the batch stops at, when the gateway gave no cap. */
   readonly capFallbackPercent: number
   /** How long after a batch stopped early, other than by the person, `activity` still lists it. */
   readonly stoppedShownMs: number
@@ -309,10 +313,40 @@ const yuan = (amount: number): string => (amount / 100).toFixed(2)
 const shotsOf = (record: MuseVideoBatchRecord) => record.episodes.flatMap(episode => episode.shots.map(shot => ({ episode, shot })))
 const sumOrNull = (values: ReadonlyArray<number | null>): number | null =>
   values.some(value => value === null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0)
-/** Spending at which a batch with this estimate stops: the estimate and the allowed share above it, in whole fen. */
-const stopLine = (estimate: number, overrun: number): number => Math.floor(estimate * (1 + overrun))
 /** What a shot has cost so far: its job's reported cost and earlier failed attempts. */
 const spentOf = (shot: ShotRecord): number => (shot.cost?.fen ?? 0) + shot.earlier_fen
+/** Spending the spending line counts: what the shots cost so far, with a done shot the gateway did not price counted at its estimate. */
+const lineSpent = (shots: readonly ShotRecord[]): number =>
+  shots.reduce((total, shot) => total + (shot.state === 'done' && shot.cost?.fen === null ? shot.estimate_fen ?? 0 : 0) + spentOf(shot), 0)
+
+/**
+ * The most some shots can be charged in fen: the sum of the gateway's caps, or, when any shot has none, their estimate plus
+ * `fallbackPercent` rounded up to the fen.
+ * @param shots - The shots.
+ * @param fallbackPercent - Whole percent added to the estimate when the gateway gave no cap.
+ * @returns The cap, or null when any shot is unpriced.
+ */
+function capOf(shots: readonly ShotRecord[], fallbackPercent: number): number | null {
+  const estimate = sumOrNull(shots.map(shot => shot.estimate_fen))
+  const caps = shots.map(shot => shot.cap_fen ?? null)
+  if (estimate === null) return null
+  return caps.every(cap => cap !== null) ? sumOrNull(caps) : Math.ceil(estimate * (100 + fallbackPercent) / 100)
+}
+
+/**
+ * The spending line a batch stops at: the cap on the money card of its latest start or resume on top of what was spent
+ * before it. A batch not started yet gets the cap a start card shows for all its shots.
+ * @param record - The batch.
+ * @param fallbackPercent - Whole percent added to an estimate when the gateway gave no cap.
+ * @returns The card's cap and the total spending at which the batch stops, or null when the card had no cap.
+ */
+function lineOf(record: MuseVideoBatchRecord, fallbackPercent: number): { cap_fen: number; stop_at_fen: number } | null {
+  if (record.line === undefined) {
+    const cap = capOf(shotsOf(record).map(entry => entry.shot), fallbackPercent)
+    return cap === null ? null : { cap_fen: cap, stop_at_fen: cap }
+  }
+  return record.line === null ? null : { cap_fen: record.line.cap_fen, stop_at_fen: record.line.before_fen + record.line.cap_fen }
+}
 /** Gateway text without any link, for a stop reason the person and the model read. */
 const unlinked = (text: string): string => text.replace(/https?:\/\/\S+/gu, '…').slice(0, 320)
 
@@ -342,20 +376,21 @@ function shotRow(shot: ShotRecord): MuseVideoBatchShot {
 /**
  * A batch without its episodes.
  * @param record - The batch.
- * @param overrun - Fraction by which spending may pass the estimate before the batch stops.
+ * @param fallbackPercent - Whole percent added to an estimate for the spending cap when the gateway gave no cap.
  */
-function summary(record: MuseVideoBatchRecord, overrun: number): MuseVideoBatchSummary {
+function summary(record: MuseVideoBatchRecord, fallbackPercent: number): MuseVideoBatchSummary {
   const all = shotsOf(record).map(entry => entry.shot)
   const estimate = sumOrNull(all.map(shot => shot.estimate_fen))
   const spent = all.reduce((total, shot) => total + spentOf(shot), 0)
   const running = all.some(shot => shot.state === 'running')
   const exact = all.every(shot => shot.state !== 'done' || (shot.cost?.state === 'exact' && shot.cost.fen !== null))
   const tally = counts(all)
+  const line = lineOf(record, fallbackPercent)
   return {
     batch_id: record.batch_id, state: record.state, project: record.project, params: { ...record.params },
     totals: { episodes: record.episodes.length, ...tally, possibly_charged: tally.uncertain },
     estimate: { fen: estimate, yuan: estimate === null ? null : yuan(estimate), state: estimate === null ? 'unpriced' : 'estimated',
-      stop_at_fen: estimate === null ? null : stopLine(estimate, overrun), guard: estimate === null ? 'off-unpriced' : 'on' },
+      cap_fen: line?.cap_fen ?? null, stop_at_fen: line?.stop_at_fen ?? null, guard: line === null ? 'off-unpriced' : 'on' },
     spent: { fen: spent, yuan: yuan(spent), state: running ? 'running' : exact ? 'final' : 'partly-unpriced' },
     ...(record.stop === undefined ? {} : { stop: structuredClone(record.stop) }),
     started_at: record.started_at, run_started_at: record.run_started_at ?? record.started_at, finished_at: record.finished_at,
@@ -400,12 +435,12 @@ function activityOf(record: MuseVideoBatchRecord, state: MuseVideoBatchActivity[
 /**
  * The read model of one batch record.
  * @param record - The batch.
- * @param overrun - Fraction by which spending may pass the estimate before the batch stops.
+ * @param fallbackPercent - Whole percent added to an estimate for the spending cap when the gateway gave no cap.
  * @param episode - An episode label whose shots are listed one by one.
  * @returns The view; it carries identifiers and references only.
  */
-function batchView(record: MuseVideoBatchRecord, overrun: number, episode?: string): MuseVideoBatchView {
-  const { totals, ...rest } = summary(record, overrun)
+function batchView(record: MuseVideoBatchRecord, fallbackPercent: number, episode?: string): MuseVideoBatchView {
+  const { totals, ...rest } = summary(record, fallbackPercent)
   const chosen = episode === undefined ? undefined : record.episodes.find(entry => entry.episode === episode)
   if (episode !== undefined && chosen === undefined) throw new MuseGenerationError('invalid-input', `这一批没有「${episode}」这一集。`)
   return { batch_id: rest.batch_id, state: rest.state, project: rest.project, params: rest.params,
@@ -466,14 +501,12 @@ function pendingOf(record: MuseVideoBatchRecord, capFallbackPercent: number): Mu
   const unread = shotsOf(record).map(entry => entry.shot).filter(readable)
   const retried = queued.filter(shot => shot.retries > 0)
   const estimate = sumOrNull(queued.map(shot => shot.estimate_fen))
-  const caps = queued.map(shot => shot.cap_fen ?? null)
-  const capped = caps.every(cap => cap !== null) ? sumOrNull(caps) : null
   return { episodes, shots: queued.length, seconds: round(queued.reduce((total, shot) => total + shot.duration_sec, 0)),
     estimate_fen: estimate, retried: retried.length,
     retried_earlier_fen: retried.reduce((total, shot) => total + shot.earlier_fen, 0),
     retried_fen: sumOrNull(retried.map(shot => shot.estimate_fen)),
     read_back: unread.length, read_back_fen: sumOrNull(unread.map(shot => shot.estimate_fen)),
-    cap_fen: estimate === null ? null : capped ?? Math.ceil(estimate * (100 + capFallbackPercent) / 100) }
+    cap_fen: capOf([...queued, ...unread], capFallbackPercent) }
 }
 
 /** Split one estimate entry's price or cap over its shots in whole fen; an unknown amount leaves each shot unknown. */
@@ -500,7 +533,7 @@ function failureText(error: unknown): string {
 
 /** Why a batch stopped, in the words of the notice the confirming conversation receives. */
 const STOP_WORDS: Readonly<Record<NonNullable<MuseVideoBatchRecord['stop']>['reason'], string>> = {
-  failed: '有镜头失败', uncertain: '有镜头结果不确定', 'over-estimate': '花费超过了报价的保护线', 'stopped-by-person': '被叫停',
+  failed: '有镜头失败', uncertain: '有镜头结果不确定', 'over-estimate': '花费超过了卡上的花费上限', 'stopped-by-person': '被叫停',
   interrupted: '本机 Muse 重启时这一批还在出',
 }
 
@@ -570,11 +603,11 @@ function reviewChoices(when: string): string {
  * The notice told at once when a running batch stops submitting while shots are still in flight: why, what is still being
  * made, and what to tell the person now. The end notice follows when those shots have ended.
  * @param record - A running batch with a stop and shots in flight.
- * @param overrun - Fraction by which spending may pass the estimate before the batch stops.
+ * @param fallbackPercent - Whole percent added to an estimate for the spending cap when the gateway gave no cap.
  * @returns The notice text and its one-line summary.
  */
-function stopNoticeOf(record: MuseVideoBatchRecord & { stop: NonNullable<MuseVideoBatchRecord['stop']> }, overrun: number): { text: string; summary: string } {
-  const { totals } = summary(record, overrun)
+function stopNoticeOf(record: MuseVideoBatchRecord & { stop: NonNullable<MuseVideoBatchRecord['stop']> }, fallbackPercent: number): { text: string; summary: string } {
+  const { totals } = summary(record, fallbackPercent)
   const name = batchName(record)
   const others = otherModels(record.stop)
   const head = `${name}停止提交新镜头：出完 ${totals.done}/${totals.shots} 镜，还有 ${totals.running} 镜已提交、在出，出完会再发一条通知。${stopReason(record.stop)}`
@@ -588,12 +621,12 @@ function stopNoticeOf(record: MuseVideoBatchRecord & { stop: NonNullable<MuseVid
  * The notice told to the confirming conversation when a batch ends, stops, or was interrupted by a Host stop: what
  * happened and why, what it cost against the estimate, the shots that may have been charged, and what can be done next.
  * @param record - A batch that is done, stopped or interrupted.
- * @param overrun - Fraction by which spending may pass the estimate before the batch stops.
+ * @param fallbackPercent - Whole percent added to an estimate for the spending cap when the gateway gave no cap.
  * @returns The notice text and its one-line summary.
  */
-function noticeOf(record: MuseVideoBatchRecord, overrun: number): { text: string; summary: string } {
+function noticeOf(record: MuseVideoBatchRecord, fallbackPercent: number): { text: string; summary: string } {
   const all = shotsOf(record).map(entry => entry.shot)
-  const { estimate, spent, totals } = summary(record, overrun)
+  const { estimate, spent, totals } = summary(record, fallbackPercent)
   const name = batchName(record)
   const { stop: halted } = record
   const why = halted === undefined ? '' : stopReason(halted)
@@ -697,7 +730,7 @@ export class MuseVideoBatches {
    * @throws {MuseGenerationError} `not-found` for an unknown batch, `invalid-input` for an unknown episode.
    */
   view(batchId: MuseVideoBatchId, episode?: string): MuseVideoBatchView {
-    return batchView(this.find(batchId), this.options.overrun, episode)
+    return batchView(this.find(batchId), this.options.capFallbackPercent, episode)
   }
 
   /**
@@ -705,7 +738,7 @@ export class MuseVideoBatches {
    * @returns At most 20 rows without episodes.
    */
   list(): MuseVideoBatchSummary[] {
-    return [...this.records.values()].sort(newestFirst).slice(0, LIST_LIMIT).map(record => summary(record, this.options.overrun))
+    return [...this.records.values()].sort(newestFirst).slice(0, LIST_LIMIT).map(record => summary(record, this.options.capFallbackPercent))
   }
 
   /**
@@ -738,7 +771,7 @@ export class MuseVideoBatches {
     const told: MuseVideoBatchRecord[] = []
     for (const record of this.records.values()) {
       if (record.state !== 'interrupted' || record.notified || record.session_id === null || this.live.has(record.batch_id)) continue
-      const notice = noticeOf(record, this.options.overrun)
+      const notice = noticeOf(record, this.options.capFallbackPercent)
       if (!deliver(record.session_id, notice.text, notice.summary)) continue
       record.notified = true
       told.push(record)
@@ -891,7 +924,7 @@ export class MuseVideoBatches {
   async quote(draft: MuseVideoBatchDraft): Promise<MuseVideoBatchView> {
     const record = this.commit(draft)
     await this.flush(record)
-    return batchView(record, this.options.overrun)
+    return batchView(record, this.options.capFallbackPercent)
   }
 
   /**
@@ -913,10 +946,12 @@ export class MuseVideoBatches {
     record.cwd ??= origin.cwd ?? null
     record.finished_at = null
     record.notified = false
+    const before = lineSpent(shotsOf(record).map(entry => entry.shot))
+    record.line = draft.pending.cap_fen === null ? null : { before_fen: before, cap_fen: draft.pending.cap_fen }
     delete record.stop
     await this.flush(record)
     this.launch(record, true)
-    return batchView(record, this.options.overrun)
+    return batchView(record, this.options.capFallbackPercent)
   }
 
   /**
@@ -949,7 +984,7 @@ export class MuseVideoBatches {
       // A stop sends nothing new: in-flight shots are followed, uncertain shots are left for a confirmed resume to read back.
       if (follow) this.launch(record, false)
     }
-    return batchView(record, this.options.overrun)
+    return batchView(record, this.options.capFallbackPercent)
   }
 
   private find(batchId: MuseVideoBatchId): MuseVideoBatchRecord {
@@ -1032,7 +1067,7 @@ export class MuseVideoBatches {
   }
 
   private draft(record: MuseVideoBatchRecord, base: number | undefined, changes: readonly string[]): MuseVideoBatchDraft {
-    return { view: batchView(record, this.options.overrun), pending: pendingOf(record, this.options.capFallbackPercent), changes,
+    return { view: batchView(record, this.options.capFallbackPercent), pending: pendingOf(record, this.options.capFallbackPercent), changes,
       record, base,
       needsFolder: shotsOf(record).some(({ shot }) => shot.state === 'queued' && shot.uploaded === undefined
         && (shot.files.length > 0 || shot.first_frame_file !== undefined)) }
@@ -1247,25 +1282,28 @@ export class MuseVideoBatches {
     this.checkOverrun(record)
   }
 
-  /** Stop when what was spent plus the estimate of what is in flight passes the estimate by more than the allowed share. */
+  /**
+   * Stop when what was spent since the latest start or resume plus the estimate of what is in flight passes the cap its money
+   * card showed.
+   */
   private checkOverrun(record: MuseVideoBatchRecord): void {
+    const line = lineOf(record, this.options.capFallbackPercent)
+    if (line === null) return
     const all = shotsOf(record).map(entry => entry.shot)
-    const estimate = sumOrNull(all.map(shot => shot.estimate_fen))
-    if (estimate === null) return
-    const spent = all.reduce((total, shot) => total + (shot.state === 'done' && shot.cost?.fen === null ? shot.estimate_fen ?? 0 : 0)
-      + spentOf(shot), 0)
+    const spent = lineSpent(all)
     const flying = all.reduce((total, shot) => total + (shot.state === 'running' ? shot.estimate_fen ?? 0 : 0), 0)
-    const line = stopLine(estimate, this.options.overrun)
-    if (spent + flying <= line) return
+    if (spent + flying <= line.stop_at_fen) return
     // The done shots' actual prices against their own estimates, carried to the whole batch.
+    const estimate = sumOrNull(all.map(shot => shot.estimate_fen))
     const priced = all.filter(shot => shot.state === 'done' && shot.cost?.state === 'exact' && shot.cost.fen !== null && shot.estimate_fen !== null)
     const actual = priced.reduce((total, shot) => total + (shot.cost?.fen ?? 0), 0)
     const planned = priced.reduce((total, shot) => total + (shot.estimate_fen ?? 0), 0)
-    const projected = planned === 0 ? '' : `按已出镜头的实际价推算，整批约 ¥${yuan(Math.round(estimate * actual / planned))}。`
+    const projected = planned === 0 || estimate === null ? '' : `按已出镜头的实际价推算，整批约 ¥${yuan(Math.round(estimate * actual / planned))}。`
     const left = all.filter(shot => shot.state === 'queued').length
+    const held = flying === 0 ? '' : `，加上在出镜头冻结中的 ¥${yuan(flying)}`
     this.halt(record, { reason: 'over-estimate',
-      text: `已花 ¥${yuan(spent)}，加上在出镜头冻结中的 ¥${yuan(flying)}，超过了保护线 ¥${yuan(line)}（报价 ¥${yuan(estimate)} 多 `
-        + `${Math.round(this.options.overrun * 100)}%）。${projected}还有 ${left} 镜没提交。` })
+      text: `这次确认后已花 ¥${yuan(spent - (line.stop_at_fen - line.cap_fen))}${held}，超过了 ¥${yuan(line.cap_fen)}。${projected}`
+        + (left === 0 ? '' : `还有 ${left} 镜没提交。`) })
   }
 
   /**
@@ -1276,7 +1314,7 @@ export class MuseVideoBatches {
     const { stop } = record
     if (stop === undefined || !TOLD_AT_ONCE[stop.reason] || record.session_id === null || this.toldStops.has(stop)) return
     this.toldStops.add(stop)
-    const notice = stopNoticeOf({ ...record, stop }, this.options.overrun)
+    const notice = stopNoticeOf({ ...record, stop }, this.options.capFallbackPercent)
     try { await this.options.notify(record.session_id, notice.text, notice.summary) }
     catch (error) { this.options.warn(`muse-account: the stop of video batch ${record.batch_id} could not be told to its conversation`, error) }
   }
@@ -1294,7 +1332,7 @@ export class MuseVideoBatches {
     this.live.delete(record.batch_id)
     await this.flush(record)
     if (record.notified || record.session_id === null) return
-    const notice = noticeOf(record, this.options.overrun)
+    const notice = noticeOf(record, this.options.capFallbackPercent)
     try {
       record.notified = await this.options.notify(record.session_id, notice.text, notice.summary)
     } catch (error) {

@@ -49,7 +49,7 @@ async function fixture(setup: Setup = {}) {
   if (setup.noSettings !== true) ctx.provide('museBotSettings', settings)
   const gateway = videoGateway(setup.decide)
   const batches = new MuseVideoBatches({ client: gateway.client, folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2,
-    overrun: 0.2, capFallbackPercent: 6, stoppedShownMs: 60_000, upload: vi.fn(), notify: videoBatchNotifier(ctx),
+    capFallbackPercent: 6, stoppedShownMs: 60_000, upload: vi.fn(), notify: videoBatchNotifier(ctx),
     detach: async (operation) => { await operation() }, warn: vi.fn() })
   open.push(batches)
   await batches.load()
@@ -445,7 +445,7 @@ it('tells a conversation about its batch that a restart interrupted, when it is 
   await vi.waitFor(() => { expect(f.gateway.client.submit).toHaveBeenCalledTimes(3) })
   await f.batches.dispose()
   const later = new MuseVideoBatches({ client: f.gateway.client, folder: f.folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2,
-    overrun: 0.2, capFallbackPercent: 6, stoppedShownMs: 60_000, upload: vi.fn(), notify: videoBatchNotifier(f.ctx),
+    capFallbackPercent: 6, stoppedShownMs: 60_000, upload: vi.fn(), notify: videoBatchNotifier(f.ctx),
     detach: async (operation) => { await operation() }, warn: vi.fn() })
   open.push(later)
   await later.load()
