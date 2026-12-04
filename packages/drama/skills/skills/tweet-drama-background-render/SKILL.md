@@ -74,6 +74,8 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 完成观察后用 `observe` 的 `source_records`，续做时可用同会话的 `status` 传入 `review_id` 和 `include_source_records: true` 取回。从中选择完整覆盖的 OCR 和 `inspection` 引用，以 `prepare.clips[].source_sha256` 对应实际选片，写入 `reviews/epNN-pNN.json` 的 `source_qa.selected`。多次 OCR 扫描按实际覆盖选取有序分段。逐时段补写看过的文字判定与帧号。处理片还需原片记录和实际处理区间的前后观察。缺少观察时只补相关时间，再读取新记录。缺少可信内容结论时保留待核，继续独立镜头。路径和文件不变时复用本会话已完成的扫描；换片时按新源重新核验。现有授权无需重复确认。
 
+备用脚本的 `status: succeeded` 只代表候选视频可播放。读取 `delivery_status: candidate` 和实际烧入的 SRT、时间线摘要。复核从归档路径播放的 MP4 与同版剪映草稿，尤其抽查被返修的字幕时段。仅补 SRT 文件或改写候选报告，不能替代重新出片和核对实际显示。渲染中字幕或时间线版本变化时保留旧输出，沿当前输入重试。
+
 真人写实剧先用已有源片核对每个入画主角首个能看清脸的画面。并排看当前项目正式角色图，在完整审看工具的每帧 `observe.character_checks` 记录角色标识、参考资产 ID、可见依据，以及 `match`、`mismatch` 或 `needs_review`。缺正式参考或始终看不清时保留 `needs_review`。复看后更新原帧同一角色的结论。出现 `SOURCE_QA_CHARACTER_IDENTITY` 时先核对该分包的正式素材版本、原始任务回执及实际源片，按已有授权局部修复并复验。其他分包继续各自复验。
 
 ## 媒介与交付策略
