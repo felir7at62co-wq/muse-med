@@ -35,7 +35,15 @@ A 学习 entry opens in the console when Muse hands in a final script of its dra
 exam-open.mjs --list reports as the entry's `open`. Once it is open, 知识库/考后/学习-<剧名>/ gets 索引.md and, in pages of ten
 episodes, the original (原稿/), the whole version that opened it (稿/, the library version the console names) and their
 comparison (对照/, with time hints when 转写生产/<剧名>-<红果编号>/transcript/raw holds ASR); 主脑 12-04. An entry a person
-marked has no version, so it gets the original and the index only. 复盘.md is the 视频转写主编's (learning-set-review).
+marked has no version, so it gets the original and the index only. 复盘.md is the 视频转写主编's (learning-set-review). The
+comparison covers the episodes schedule.json's `scriptEpisodes` names; an original that is not a script there opens without one.
+
+Skill comparisons (AB) come from exam_ops' root-only /var/lib/muse-exam/ab-log.jsonl. Once a round drawn on a 学习 drama is
+revealed (its `revealed` line maps X and Y to A and B, B the new version), its folder also gets AB-X/ and AB-Y/: each held pass
+`<number>-X` / `<number>-Y` as 稿 and 对照 over the round's episodes, every page opening with which version it used, and 索引.md
+gets a 技能对照（AB） section whose line `- 新写法是 <X|Y> 遍` says which pass used the new version, with both scores and the
+考务's verdict. A Sunday exam logged under its own question number gets one line naming the passes that used the new version.
+Nothing of a round is written before it is revealed; a drama that opened first is written again once it is.
 
 Before the console has opened an entry, nothing is written where Bots can read and nothing names the drama. Every path below the
 Bot-owned /var/lib/muse-cloud is opened without following a symlink. Exit status: 0 when every exam and 学习 entry has gone as
@@ -46,6 +54,8 @@ import argparse, datetime, fcntl, importlib.util, json, os, re, sqlite3, stat, s
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = "/var/lib/muse-exam"
 SCORE_LOG = "/var/lib/muse-learning-score/score-log.jsonl"
+# exam_ops' skill comparison (AB) log, root 0600: one JSON event per line (drawn, slip, revealed, outcome, ...).
+AB_LOG = "/var/lib/muse-exam/ab-log.jsonl"
 CONSOLE_DB = "/var/lib/muse-console/state/state.sqlite"
 # The console's MUSE_CONSOLE_EXPORT_DB (the spend table's other drama names) and MUSE_CONSOLE_EXAM_FILE (the gateway's copy).
 EXPORT_DB = "/var/lib/muse-console/export/export.sqlite"
@@ -366,8 +376,8 @@ def exists_in(dir_fd, name):
         return False
 
 
-def find_held(pattern):
-    """[(day, folder, pass number)] of the held folders matching `pattern`; held/ is root-only, so its names are trusted."""
+def held_folders(pattern):
+    """[(day, folder, match)] of the held folders whose name matches `pattern`; held/ is root-only, so its names are trusted."""
     root = os.path.join(HOME, "held")
     out = []
     if not os.path.isdir(root):
@@ -380,10 +390,26 @@ def find_held(pattern):
             m = pattern.match(name)
             path = os.path.join(dpath, name)
             if m and not os.path.islink(path) and os.path.isdir(path):
-                out.append((day, name, int(m.group(1))))
+                out.append((day, name, m))
+    return out
+
+
+def find_held(pattern):
+    """[(day, folder, pass number)] of the held folders matching `pattern`, whose first group is the pass number."""
+    out = [(day, name, int(m.group(1))) for day, name, m in held_folders(pattern)]
     numbers = [n for _, _, n in out]
     if len(numbers) != len(set(numbers)):
         raise Stop("暂存处有两个同一遍的文件夹，请人看一眼")
+    return out
+
+
+def held_ab(number):
+    """{folder: day} of the held passes `<number>-X` and `<number>-Y` of one skill comparison."""
+    out = {}
+    for day, name, _ in held_folders(re.compile(r"^%s-[XY]$" % re.escape(number))):
+        if name in out:
+            raise Stop("暂存处有两个 %s，请人看一眼" % name)
+        out[name] = day
     return out
 
 
@@ -418,6 +444,166 @@ def asr_dir(base):
     except FileNotFoundError:
         pass  # FileNotFoundError: this pass kept no ASR; the comparison goes without time hints
     return None
+
+
+def script_episodes(drama):
+    """The episodes schedule.json's `scriptEpisodes` says are in script format (written like 1–10、65–66); None for 全部, for
+    none given, or for a range that cannot be read, which compares the whole drama."""
+    text = str(drama.get("scriptEpisodes") or "").strip()
+    if not text or text == "全部":
+        return None
+    try:
+        return ts.parse_episodes(text.replace("、", ",").replace("–", "-").replace("—", "-"))
+    except ts.InputError:
+        return None  # an unreadable range compares the whole drama, as before the schedule recorded one
+
+
+AB_PASSES = ("X", "Y")
+AB_RESULTS = dict(win="新写法赢", loss="新写法输", tie="平，不算输赢")
+
+
+def ab_map(value):
+    """A revealed pass → version map ({"X": "B", "Y": "A"}, or {"3": "B", ...} for a Sunday exam); B is the new version."""
+    return {str(k): v for k, v in value.items() if v in ("A", "B")} if isinstance(value, dict) else {}
+
+
+def ab_rounds():
+    """{question number: round} from exam_ops' AB log; {} when there is none. A round keeps what its events said: candidate and
+    skill (the first event that names them), shell, entry and episodes (drawn), examinee (slip), map (revealed, or outcome when
+    it carries one), better and result (outcome). A cut or foreign line is skipped."""
+    rounds = {}
+    try:
+        f = open(AB_LOG, encoding="utf-8")
+    except FileNotFoundError:
+        return rounds  # FileNotFoundError: no skill comparison has been run yet
+    with f:
+        for line in f:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue  # a line cut short by a crash of exam_ops; the next line is whole again
+            if not isinstance(ev, dict) or not isinstance(ev.get("number"), str):
+                continue
+            rnd = rounds.setdefault(ev["number"], dict(number=ev["number"]))
+            for k in ("candidate", "skill"):
+                if isinstance(ev.get(k), str):
+                    rnd.setdefault(k, ev[k])
+            kind = ev.get("event")
+            if kind == "drawn":
+                rnd.update({k: ev[k] for k in ("shell", "entry", "episodes") if k in ev})
+            elif kind == "slip" and isinstance(ev.get("examinee"), str):
+                rnd["examinee"] = ev["examinee"]
+            elif kind in ("revealed", "outcome"):
+                if ab_map(ev.get("map")) and (kind == "revealed" or "map" not in rnd):
+                    rnd["map"] = ab_map(ev["map"])
+                if kind == "outcome":
+                    rnd.update({k: ev[k] for k in ("better", "result") if k in ev})
+    return rounds
+
+
+def drama_rounds(rounds, entry=None, shells=()):
+    """The skill comparisons (numbers starting AB-) drawn on one drama, found by its console entry or its 剧壳 ids."""
+    shells = {str(s) for s in shells}
+    return [r for n, r in sorted(rounds.items()) if n.startswith("AB-")
+            and ((entry is not None and str(r.get("entry")) == str(entry)) or str(r.get("shell")) in shells)]
+
+
+def ab_verdict(rnd):
+    """The 考务's verdict on a round in words, or 还没判."""
+    better = rnd.get("better")
+    if better is None and rnd.get("result") is None:
+        return "还没判"
+    said = "两遍差不多" if better == "平" else "%s 遍好" % better if better else None
+    return "，".join(x for x in (said, AB_RESULTS.get(rnd.get("result"), "结果没记")) if x)
+
+
+def in_production(folder):
+    """Whether 转写生产/<folder> exists, so exam_ops' hold has yet to move it."""
+    try:
+        fd = workspace_dir("转写生产")
+    except FileNotFoundError:
+        return False  # FileNotFoundError: no 转写生产/ at all, so nothing is waiting there
+    try:
+        return exists_in(fd, folder)
+    finally:
+        os.close(fd)
+
+
+def ab_pages(rnd, ref_texts, meta, title, now, hongguo):
+    """(pages, rows) of one revealed skill comparison: AB-X/ and AB-Y/ with each held pass's 稿 and 对照 (the round's episodes
+    only), and one row per pass for the index. A pass not held has no pages and a note instead."""
+    number = rnd["number"]
+    try:
+        keep = ts.parse_episodes(str(rnd["episodes"])) if rnd.get("episodes") else None
+    except ts.InputError:
+        keep = None  # unreadable episodes; the comparison covers the episodes the pass holds
+    held = held_ab(number)
+    scores = {}
+    for s in exam_scores(str(rnd.get("shell")), datetime.datetime(2000, 1, 1, tzinfo=TZ), re.compile(r"^%s-[XY]$" % re.escape(number))):
+        scores.setdefault(s["folder"], s)
+    tree, rows = {}, []
+    for p in AB_PASSES:
+        folder = "%s-%s" % (number, p)
+        version = "新写法" if rnd["map"].get(p) == "B" else "现行技能"
+        row = dict(p=p, version=version, score=scores.get(folder))
+        rows.append(row)
+        if folder not in held:
+            row["note"] = "还没挪进暂存处" if in_production(folder) else "没有这一遍"
+            continue
+        texts, base = read_pass(held[folder], folder)
+        if texts is None:
+            row["note"] = base
+            continue
+        kinds = [("稿", "%s 遍的稿（%s）" % (p, version), as_text(texts))]
+        if ref_texts:
+            asr = asr_dir(base)
+            fd = None if asr else production_asr(hongguo)
+            try:
+                kinds.append(("对照", "%s 遍和原稿的逐句对照" % p, ts.diff_markdown(ref_texts, texts, episodes=keep, asr_dir=asr or fd)))
+            except ts.InputError as e:
+                row["note"] = "没有对照：%s" % e
+            finally:
+                if fd is not None:
+                    os.close(fd)
+        mark = "> 技能对照 %s 的 %s 遍：%s" % (number, p, version)
+        parts = {}
+        for stem, kind, text in kinds:
+            for name, part in pages_of(stem, text).items():
+                parts[name] = page(meta, "%s %s %s" % (number, title, kind), "%s：%s" % (number, kind), now, mark + "\n\n" + part)
+        row["pages"] = sorted(parts)
+        tree.update({"AB-%s/%s" % (p, name): text for name, text in parts.items()})
+    return tree, rows
+
+
+def ab_section(rnd, rows):
+    """The index's 技能对照（AB） lines for one revealed round; `- 新写法是 <X|Y> 遍` is the line readers parse."""
+    new = next((p for p in AB_PASSES if rnd["map"].get(p) == "B"), "?")
+    lines = ["", "## 技能对照（AB）", "",
+             "- 新写法是 %s 遍（候选 %s，技能 %s）" % (new, rnd.get("candidate") or "—", rnd.get("skill") or "—"),
+             "- 题号 %s，做第 %s 集：同一个考生先做 X 遍、再做 Y 遍，考务判的时候不知道哪遍是新写法。" % (rnd["number"], rnd.get("episodes") or "—"),
+             "- 考务判：%s。" % ab_verdict(rnd), "",
+             "遍 | 技能 | 打分时间 | 台词对上率 | 说话人正确率 | 认人正确率 | 对上 | 有出入 | 缺 | 多 | 页",
+             "---|---|---|---:|---:|---:|---:|---:|---:|---:|---"]
+    for r in rows:
+        t = (r["score"] or {}).get("total") or {}
+        pages = "、".join("[%s](AB-%s/%s)" % (n[:-3], r["p"], n) for n in r.get("pages", []))
+        lines.append(" | ".join(["AB-%s" % r["p"], r["version"], (r["score"] or {}).get("served_at") or "没打分",
+                                 fmt(t.get("line_rate")), fmt(t.get("speaker_rate")), fmt(t.get("person_rate")),
+                                 *(str(t.get(k, "—")) for k in ("same", "differ", "missing", "extra")),
+                                 "；".join(x for x in (pages, r.get("note")) if x) or "—"]))
+    return lines
+
+
+def weekly_ab_line(rnd):
+    """The index line of a Sunday exam recorded in the AB log: which passes used the new version, and the verdict."""
+    news = sorted(int(k) for k, v in rnd["map"].items() if v == "B" and k.isdigit())
+    return "- 技能对照：第 %s 遍用新写法，其余用现行技能（候选 %s，技能 %s）；%s。" % (
+        "、".join(map(str, news)) or "—", rnd.get("candidate") or "—", rnd.get("skill") or "—", ab_verdict(rnd))
+
+
+def ab_ready(rec, rounds):
+    """Whether a released drama waits for a skill comparison that exam_ops has since revealed."""
+    return any(rounds.get(n, {}).get("map") for n in rec.get("abWaiting", []))
 
 
 def fmt(v):
@@ -500,7 +686,7 @@ def pages_of(stem, text):
     return {"%s-第%d-%d集.md" % (stem, a, b): part for a, b, part in parts}
 
 
-def index_page(rec, title, passes, ref_eps, now):
+def index_page(rec, title, passes, ref_eps, now, ab_lines=()):
     scores = {s["folder"]: s for s in rec["scores"]}
     done = "；".join(rec["reasons"]) if rec["reasons"] else "没有命中"
     lines = ["# %s《%s》考后材料" % (rec["key"], title), "",
@@ -512,7 +698,7 @@ def index_page(rec, title, passes, ref_eps, now):
              "- 管理台剧本库：%s。" % ("、".join("#%d" % i for i in rec["scripts"]) if rec.get("scripts") else "剧壳-%s" % rec["shell"]),
              "- 原稿（整部 %d 集，剧壳导入的那一份，和打分用的是同一份）：%s。" % (len(ref_eps), "、".join(
                  "[%s](原稿/%s)" % (n[:-3], n) for n in rec.get("originalPages", []))),
-             "- 复盘.md 由学习的 Bot 写；root 只写这个文件夹里的其余页。", "", "各遍的页："]
+             "- 复盘.md 由学习的 Bot 写；root 只写这个文件夹里的其余页。", *ab_lines, "", "各遍的页："]
     for p in passes:
         pages = "、".join("[%s](第%d遍/%s)" % (n[:-3], p["n"], n) for n in p.get("pages", []))
         lines.append("- 第%d遍：%s" % (p["n"], pages or p.get("note", "")))
@@ -568,8 +754,12 @@ def write_tree(parent_fd, tree):
                 os.close(fd)
 
 
-def release(rec, sched, now):
-    """Write 知识库/考后/<question id>-<drama>/ and the review note; returns whether done. The held passes stay as the record."""
+def release(rec, sched, now, rounds=None):
+    """Write 知识库/考后/<question id>-<drama>/ and the review note; returns whether done. The held passes stay as the record.
+
+    A Sunday exam that exam_ops recorded in the AB log under its question number gets a line saying which passes used the new
+    version once the log reveals it; until then the record waits for it (`abWaiting`) and a later run writes the folder again.
+    """
     drama = rec["drama"]
     title = drama["hongguoTitle"].replace("/", "／")
     held = find_held(pass_pattern(drama, rec["sheet"]))
@@ -616,13 +806,23 @@ def release(rec, sched, now):
             tree.update({"第%d遍/%s" % (n, name): text for name, text in parts.items()})
         passes.append(p)
     rec["passes"] = passes
+    rnd = (rounds or {}).get(rec["key"])
+    ab_lines = [weekly_ab_line(rnd)] if rnd and rnd.get("map") else []
+    again = rec.get("stage") == "released"
+    rec["abWaiting"] = [rec["key"]] if rnd and not rnd.get("map") else []
     tree["索引.md"] = page(meta, "%s《%s》考后材料" % (rec["key"], title),
                          "转写考试开放后的原稿、Muse 各遍的稿和逐句对照；结果%s" % rec["verdict"], now,
-                         index_page(rec, title, passes, ref_texts, now))
+                         index_page(rec, title, passes, ref_texts, now, ab_lines))
     kb_name = "%s-%s" % (rec["key"], title)
-    rec["kbCommitted"] = write_kb_folder(kb_name, tree, "考后：%s《%s》开放（%s）" % (rec["key"], title, rec["verdict"]))
-    note_review("- %s %s《%s》已开放（%s）：知识库/考后/%s/。学习的 Bot 写 复盘.md 和剧目页「考过」一节；技术管理把成绩单那一页补上"
-                "剧名和链接。\n" % (now.date().isoformat(), rec["key"], title, rec["verdict"], kb_name))
+    if again:
+        rec["kbCommitted"] = write_kb_folder(kb_name, tree, "考后：%s《%s》补上技能对照" % (rec["key"], title))
+        if ab_lines:
+            note_review("- %s %s《%s》补上技能对照：知识库/考后/%s/索引.md 写了哪几遍用新写法。\n" % (
+                now.date().isoformat(), rec["key"], title, kb_name))
+    else:
+        rec["kbCommitted"] = write_kb_folder(kb_name, tree, "考后：%s《%s》开放（%s）" % (rec["key"], title, rec["verdict"]))
+        note_review("- %s %s《%s》已开放（%s）：知识库/考后/%s/。学习的 Bot 写 复盘.md 和剧目页「考过」一节；技术管理把成绩单那一页补上"
+                    "剧名和链接。\n" % (now.date().isoformat(), rec["key"], title, rec["verdict"], kb_name))
     rec["kbDir"] = "知识库/考后/" + kb_name
     return True
 
@@ -715,9 +915,12 @@ def opened_because(opened):
     return "%s 在管理台标了交卷（%s）" % (opened.get("by") or "有人", when)
 
 
-def release_learning(rec, sched, now):
+def release_learning(rec, sched, now, rounds=None):
     """Write 知识库/考后/学习-<drama>/ for a 学习 entry the console opened; the whole version that opened it, the original and their
-    comparison, each in pages of ten episodes."""
+    comparison, each in pages of ten episodes, and AB-X/ and AB-Y/ for each skill comparison drawn on the drama that exam_ops
+    has revealed. The comparison covers the episodes schedule.json says are in script format; an original that is not a
+    script there gets no comparison, and the index says why. A comparison not revealed yet is kept in `abWaiting`, and a later
+    run writes the folder again."""
     shells = rec["shells"]
     dramas = sched.get("dramas", {})
     shell = next((s for s in shells if s in dramas), shells[0] if shells else None)
@@ -738,7 +941,8 @@ def release_learning(rec, sched, now):
     texts = library_version(opened["script"], opened["version"]) if opened.get("by") == "hand-in" else None
     last = max([*(ref_texts or {}), *(texts or {})] or [0])
     meta = dict(dramas=drama_names(drama, title), shells=shells, works=rec["works"], scripts=rec["scripts"])
-    tree, total = {}, None
+    keep = script_episodes(drama)
+    tree, total, no_diff = {}, None, None
     if ref_texts:
         tree.update(ten_pages("原稿", meta, "%s 原稿" % title, "%s 的原稿（剧壳导入）" % title, now,
                               {name: "# %s 原稿 %s\n\n%s" % (title, name[:-3], as_text(eps)) for name, eps in in_tens(ref_texts, last).items()}))
@@ -746,16 +950,19 @@ def release_learning(rec, sched, now):
         tree.update(ten_pages("稿", meta, "%s 交卷稿" % title, "%s 开卷那一版的整部定稿" % title, now,
                               {name: "# %s 交卷稿 %s\n\n%s" % (title, name[:-3], as_text(eps)) for name, eps in in_tens(texts, last).items()}))
     if ref_texts and texts:
-        full = max(texts) >= max(ref_texts)
+        full = keep is None and max(texts) >= max(ref_texts)
         asr = production_asr(drama.get("hongguo"))
         try:
-            diff = ts.diff_markdown(ref_texts, texts, full=full, asr_dir=asr)
+            diff = ts.diff_markdown(ref_texts, texts, episodes=keep, full=full, asr_dir=asr)
+            total = ts.report(ref_texts, ref_sums, texts, {}, episodes=keep, full=full)["total"]
+        except ts.InputError as e:
+            no_diff = str(e)
         finally:
             if asr is not None:
                 os.close(asr)
-        total = ts.report(ref_texts, ref_sums, texts, {}, full=full)["total"]
         rec["asr"] = asr is not None
-        tree.update(ten_pages("对照", meta, "%s 逐句对照" % title, "%s 交卷稿和原稿的逐句对照" % title, now, sections_in_tens(diff, last)))
+        if total is not None:
+            tree.update(ten_pages("对照", meta, "%s 逐句对照" % title, "%s 交卷稿和原稿的逐句对照" % title, now, sections_in_tens(diff, last)))
     lines = ["# 学习《%s》开卷材料" % title, "",
              "- 学了什么：转写%s。" % ("，剧壳-%s" % shell if shell else ""),
              "- 哪天写进来的、因为什么：%s；%s。" % (now.date().isoformat(), opened_because(opened)),
@@ -764,22 +971,42 @@ def release_learning(rec, sched, now):
              "- 交卷稿（整部 %d 集）：%s。" % (len(texts), links("稿", tree)) if texts else
              "- 交卷稿：管理台没有指定哪一版，这里不放稿和对照；视频转写主编看剧本库补上。"]
     if total is not None:
-        lines.append("- 对照（%s）：%s。" % ("带成片时间，ASR 取自转写生产" if rec["asr"] else "没有 ASR，不带成片时间", links("对照", tree)))
-        lines.append("- 整部：台词对上率 %s，说话人正确率 %s，认人正确率 %s；对上 %s、有出入 %s、缺 %s、多 %s。" % (
-            fmt(total.get("line_rate")), fmt(total.get("speaker_rate")), fmt(total.get("person_rate")),
+        lines.append("- 对照（%s%s）：%s。" % ("带成片时间，ASR 取自转写生产" if rec["asr"] else "没有 ASR，不带成片时间",
+                                          "；只比原稿是剧本格式的第 %s 集" % ts.ranges(keep) if keep is not None else "", links("对照", tree)))
+        lines.append("- %s：台词对上率 %s，说话人正确率 %s，认人正确率 %s；对上 %s、有出入 %s、缺 %s、多 %s。" % (
+            "整部" if keep is None else "这些集", fmt(total.get("line_rate")), fmt(total.get("speaker_rate")), fmt(total.get("person_rate")),
             *(total.get(k) for k in ("same", "differ", "missing", "extra"))))
+    elif no_diff is not None:
+        lines.append("- 对照：没有，%s。" % no_diff)
     lines.append("- 复盘.md 由视频转写主编按 learning-set-review 写；root 只写这个文件夹里的其余页。")
+    done, waiting = [], []
+    for rnd in drama_rounds(rounds or {}, rec["entry"], shells):
+        if not rnd.get("map"):
+            waiting.append(rnd["number"])
+            lines.append("- 技能对照 %s：exam_ops 还没揭开哪遍是新写法，揭开后补上 AB-X/、AB-Y/。" % rnd["number"])
+            continue
+        pages, rows = ab_pages(rnd, ref_texts, meta, title, now, drama.get("hongguo"))
+        tree.update(pages)
+        lines += ab_section(rnd, rows)
+        (waiting if any(r.get("note") == "还没挪进暂存处" for r in rows) else done).append(rnd["number"])
     tree["索引.md"] = page(meta, "学习《%s》开卷材料" % title, "学习剧开卷后的原稿、交卷稿和逐句对照", now, "\n".join(lines) + "\n")
     kb_name = "学习-%s" % title
-    why = "交卷 #%s 第 %s 版" % (opened.get("script"), opened.get("version")) if opened.get("by") == "hand-in" else "人工标交卷"
-    rec["kbCommitted"] = write_kb_folder(kb_name, tree, "考后：学习《%s》开卷（%s）" % (title, why))
-    note_review("- %s 学习《%s》已开卷（%s）：知识库/考后/%s/。视频转写主编按 learning-set-review 写 复盘.md。\n" % (
-        now.date().isoformat(), title, why, kb_name))
-    rec["kbDir"] = "知识库/考后/" + kb_name
+    new_ab = [n for n in done if n not in rec.get("ab", [])]
+    if rec.get("stage") == "released":
+        rec["kbCommitted"] = write_kb_folder(kb_name, tree, "考后：学习《%s》补上技能对照 %s" % (title, "、".join(new_ab) or "（未揭开）"))
+        if new_ab:
+            note_review("- %s 学习《%s》补上技能对照 %s：知识库/考后/%s/AB-X、AB-Y，索引.md 写了哪遍是新写法。\n" % (
+                now.date().isoformat(), title, "、".join(new_ab), kb_name))
+    else:
+        why = "交卷 #%s 第 %s 版" % (opened.get("script"), opened.get("version")) if opened.get("by") == "hand-in" else "人工标交卷"
+        rec["kbCommitted"] = write_kb_folder(kb_name, tree, "考后：学习《%s》开卷（%s）" % (title, why))
+        note_review("- %s 学习《%s》已开卷（%s）：知识库/考后/%s/。视频转写主编按 learning-set-review 写 复盘.md。\n" % (
+            now.date().isoformat(), title, why, kb_name))
+    rec.update(ab=done, abWaiting=waiting, kbDir="知识库/考后/" + kb_name)
 
 
-def advance(rec, sched, now, per_exam, settle_days):
-    """Take one exam as far as it can go now."""
+def advance(rec, sched, now, per_exam, settle_days, rounds=None):
+    """Take one exam as far as it can go now; a released one is written again once its skill comparison is revealed."""
     if rec["stage"] == "scoring" and not settle(rec, rec["drama"], now, rec["drama"]["perExam"] or per_exam, settle_days):
         return
     if rec["stage"] == "settled":
@@ -790,9 +1017,11 @@ def advance(rec, sched, now, per_exam, settle_days):
         if not open_entry(rec):
             return
         rec.update(openedAt=iso(now), stage="opened")
-    if rec["stage"] == "opened" and release(rec, sched, now):
+    if rec["stage"] == "opened" and release(rec, sched, now, rounds):
         rec.update(releasedAt=iso(now), stage="released")
         print("%s：已开放，材料在 %s" % (rec["key"], rec["kbDir"]))
+    elif rec["stage"] == "released" and ab_ready(rec, rounds or {}) and release(rec, sched, now, rounds):
+        print("%s：补上了技能对照，材料在 %s" % (rec["key"], rec["kbDir"]))
 
 
 def save(path, record):
@@ -826,17 +1055,18 @@ def main(argv=None):
         sched = json.load(open(sched_path, encoding="utf-8")) if os.path.exists(sched_path) else {}
         record_path = os.path.join(HOME, "opened.json")
         record = json.load(open(record_path, encoding="utf-8")) if os.path.exists(record_path) else {}
+        rounds = ab_rounds()
         failed = False
         for slip in state.get("slips", []):
             key = slip.get("number") or "转写-" + slip["date"]
-            if record.get(key, {}).get("stage") == "released":
+            if record.get(key, {}).get("stage") == "released" and not ab_ready(record[key], rounds):
                 continue
             try:
                 if key not in record:
                     record[key] = dict(key=key, shell=str(slip["shell"]), sheet=slip["date"], sheetAt=slip["at"], stage="scoring",
                                        drama=exam_drama(slip, sched, state))
                 rec = record[key]
-                advance(rec, sched, now, a.scores_per_exam, a.settle_days)
+                advance(rec, sched, now, a.scores_per_exam, a.settle_days, rounds)
                 rec.pop("error", None)
             except (Stop, OSError, ts.InputError, kc.InputError) as e:
                 if key in record:
@@ -844,12 +1074,13 @@ def main(argv=None):
                 print("%s 停在 %s：%s" % (key, record.get(key, {}).get("stage", "出考试单之后"), e), file=sys.stderr)
                 failed = True
             save(record_path, record)
-        failed = learning(record, record_path, sched, now) or failed
+        failed = learning(record, record_path, sched, now, rounds) or failed
     return 1 if failed else 0
 
 
-def learning(record, record_path, sched, now):
-    """Write 知识库/考后/学习-<drama>/ for each 学习 entry the console has opened since; returns whether a step failed."""
+def learning(record, record_path, sched, now, rounds=None):
+    """Write 知识库/考后/学习-<drama>/ for each 学习 entry the console has opened since, and again for one whose skill comparison
+    exam_ops has since revealed; returns whether a step failed."""
     try:
         rows = console_list()
     except Stop as e:
@@ -865,7 +1096,7 @@ def learning(record, record_path, sched, now):
             print("学习剧：等管理台的 exam-open.mjs --list 带上 open")
             return False
         key = "学习-%d" % entry
-        if row["open"] is None or record.get(key, {}).get("stage") == "released":
+        if row["open"] is None or (record.get(key, {}).get("stage") == "released" and not ab_ready(record[key], rounds or {})):
             continue
         try:
             if key not in record:
@@ -874,10 +1105,14 @@ def learning(record, record_path, sched, now):
                                    shells=[str(s) for s in hold.get("shells", [])], names=list(hold.get("names", [])),
                                    works=sorted(str(w) for w in hold.get("works", [])), scripts=family_scripts(rows, entry))
             rec = record[key]
-            release_learning(rec, sched, now)
+            again = rec["stage"] == "released"
+            release_learning(rec, sched, now, rounds)
             rec.pop("error", None)
-            rec.update(releasedAt=iso(now), stage="released")
-            print("%s：已开卷，材料在 %s" % (key, rec["kbDir"]))
+            if again:
+                print("%s：补上了技能对照，材料在 %s" % (key, rec["kbDir"]))
+            else:
+                rec.update(releasedAt=iso(now), stage="released")
+                print("%s：已开卷，材料在 %s" % (key, rec["kbDir"]))
         except (Stop, OSError, ts.InputError) as e:
             if key in record:
                 record[key]["error"] = "%s：%s" % (type(e).__name__, e)

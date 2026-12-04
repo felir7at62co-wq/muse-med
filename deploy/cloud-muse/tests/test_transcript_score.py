@@ -206,6 +206,19 @@ def test_a_prose_original_is_refused(tmp_path):
         ts.report(rt, rs, ht, hs)
 
 
+def test_an_original_that_is_a_script_in_some_episodes_only_is_compared_in_those(tmp_path):
+    ref = write(tmp_path / 'ref', split(LINES[:20], [10, 10]), theirs, pad=True)
+    for ep in (3, 4, 5, 6, 7, 8):
+        (ref / f'第{ep:03d}集.md').write_text('林夏推门进来的时候，周屿正在厨房里忙着。她看了他一眼，没有说话。\n' * 5, encoding='utf-8')
+    hyp = write(tmp_path / 'hyp', split(LINES[:20], [10, 10]))
+    rt, rs = ts.read_side(str(ref))
+    ht, hs = ts.read_side(str(hyp))
+    with pytest.raises(ts.InputError, match='20 行 / 8 集'):
+        ts.report(rt, rs, ht, hs)
+    res = ts.report(rt, rs, ht, hs, episodes={1, 2})
+    assert res['total']['same'] == 20 and res['total']['line_rate'] == 100.0
+
+
 def test_one_file_with_episode_headings_is_read_like_a_folder(tmp_path):
     f = tmp_path / '全剧.md'
     f.write_text('前言不算\n' + ''.join(ours(lines, ep).replace(f'第{ep}集', f'# 第 {ep} 集') for ep, lines in split(LINES, [10, 10, 10]).items()),
@@ -259,6 +272,11 @@ def test_diff_shows_both_texts_and_guesses_the_category_from_asr(tmp_path):
     extra = next(line for line in md.splitlines() if line.startswith('多 |'))
     assert '外面好像有人在敲门' in extra and '疑似编句' in extra
     assert '## 第1集' in md and '## 第2集' in md
+    # Under each episode heading, one line of that episode's numbers to sort episodes by.
+    heads = re.findall(r'^## 第(\d+)集\n\n(.*)$', md, re.M)
+    assert [ep for ep, _ in heads] == ['1', '2', '3']
+    assert all(re.fullmatch(r'本集：台词对上率 [\d.]+%，对上 \d+，有出入 \d+，缺 \d+，多 \d+。', line) for _, line in heads)
+    assert '缺 1' in heads[0][1] or '缺 1' in heads[1][1]
 
 
 # ---- the root queue ----------------------------------------------------------------------------------------------------

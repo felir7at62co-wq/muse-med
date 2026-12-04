@@ -473,10 +473,13 @@ def compare(ref_texts, hyp_texts, episodes=None, full=False, aliases=None):
 
     Each row has kind same, differ, miss, extra or outside, the ref and hyp line indexes, and `ep`, the transcription episode it
     is counted in. Original lines before the first and after the last aligned one are outside the transcription's range unless
-    the transcription starts at episode 1 (then the head counts) or `full` says it covers the whole drama."""
-    strict = len(lines_of(ref_texts, narration=False))
-    if strict < max(10, MIN_LINES_PER_EPISODE * len(ref_texts)):
-        raise InputError("原稿台词行太少（%d 行 / %d 集），多半不是剧本格式（小说体或叙述体），不能逐句比" % (strict, len(ref_texts)))
+    the transcription starts at episode 1 (then the head counts) or `full` says it covers the whole drama. With `episodes`, only
+    the original's episodes among them are checked for script format, so a drama whose original is a script in some episodes
+    only can be compared in those."""
+    scope = [ep for ep in ref_texts if episodes is not None and ep in episodes] or list(ref_texts)
+    strict = len(lines_of(ref_texts, set(scope), narration=False))
+    if strict < max(10, MIN_LINES_PER_EPISODE * len(scope)):
+        raise InputError("原稿台词行太少（%d 行 / %d 集），多半不是剧本格式（小说体或叙述体），不能逐句比" % (strict, len(scope)))
     ref = lines_of(ref_texts)
     hyp = lines_of(hyp_texts, episodes)
     if not hyp:
@@ -672,7 +675,10 @@ def diff_markdown(ref_texts, hyp_texts, episodes=None, full=False, aliases=None,
         if r["ep"] != cur:
             cur = r["ep"]
             segs = asr_segments(asr_dir, cur)
-            out += ["", "## 第%d集" % cur, "", "状态 | 原稿（集.句） | 原稿 | 转写（集.句） | 转写 | 相似 | 成片时间 | 提示", "---|---|---|---|---|---|---|---"]
+            ep_total = tally(ref, hyp, rows, mapping, {cur})
+            out += ["", "## 第%d集" % cur, "", "本集：台词对上率 %s，对上 %d，有出入 %d，缺 %d，多 %d。" % (
+                fmt_pct(ep_total["line_rate"]), *(ep_total[k] for k in ("same", "differ", "missing", "extra"))), "",
+                "状态 | 原稿（集.句） | 原稿 | 转写（集.句） | 转写 | 相似 | 成片时间 | 提示", "---|---|---|---|---|---|---|---"]
         ref_asr = hyp_asr = 0.0
         t = None
         if segs and r["kind"] != "same":

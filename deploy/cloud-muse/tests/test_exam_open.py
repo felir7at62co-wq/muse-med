@@ -99,6 +99,7 @@ def world(tmp_path):
     eo.HOME, eo.SCORE_LOG, eo.CONSOLE_DB, eo.ORIGINALS = str(home), str(tmp_path / 'score-log.jsonl'), str(db), str(tmp_path / 'originals')
     eo.WORKSPACE_PARENT, eo.NODE, eo.CONSOLE = str(tmp_path / 'muse-cloud'), sys.executable, str(console)
     eo.SESSIONS, eo.BOTS, eo.EXAM_OPS = str(tmp_path / 'sessions'), str(tmp_path / 'bots.json'), str(ops / 'exam_ops.py')
+    eo.AB_LOG = str(home / 'ab-log.jsonl')
     return dict(eo=eo, root=tmp_path, home=home, ws=ws, kb=kb, db=db, console=console, ops=ops)
 
 
@@ -499,6 +500,124 @@ def test_asr_behind_a_symlink_a_bot_planted_is_never_read(world):
     code, _, _ = run(world)
     assert code == 0 and record(world)['学习-2']['asr'] is False
     assert '99.0 秒' not in (learn_dir(world) / '对照' / '第001-003集.md').read_text(encoding='utf-8')
+
+
+def partial_original(world, script_episodes):
+    """Make the invented 学习 drama's original a script in episodes 1–2 only, with four prose episodes after them."""
+    orig = world['root'] / 'originals' / ('剧壳-' + LSHELL)
+    extra = {1: '阿盐：那就这样定了。', 2: '海伯：快去快回。'}
+    for ep in (1, 2):
+        (orig / ('第%03d集.md' % ep)).write_text('\n'.join(LEARN[ep] + [extra[ep]]) + '\n', encoding='utf-8')
+    for ep in (3, 4, 5, 6):
+        (orig / ('第%03d集.md' % ep)).write_text('阿盐走到盐田边上，看着海伯把油布一块一块铺开，谁也没有说话。\n' * 3, encoding='utf-8')
+    sched = json.loads((world['home'] / 'schedule.json').read_text(encoding='utf-8'))
+    if script_episodes:
+        sched['dramas'][LSHELL]['scriptEpisodes'] = script_episodes
+    (world['home'] / 'schedule.json').write_text(json.dumps(sched, ensure_ascii=False), encoding='utf-8')
+
+
+def test_a_learning_drama_whose_original_is_a_script_in_some_episodes_is_compared_in_those(world):
+    allow_open(world)
+    learning_drama(world, HAND_IN)
+    partial_original(world, '1–2')
+    code, _, _ = run(world)
+    d = learn_dir(world)
+    assert code == 0 and pages(d) == ['原稿/第001-006集.md', '对照/第001-006集.md', '稿/第001-006集.md', '索引.md']
+    index = (d / '索引.md').read_text(encoding='utf-8')
+    assert '只比原稿是剧本格式的第 1–2 集' in index and '这些集：台词对上率' in index
+    assert '## 第3集' not in (d / '对照' / '第001-006集.md').read_text(encoding='utf-8')
+
+
+def test_a_learning_drama_whose_original_is_not_a_script_still_opens_without_a_comparison(world):
+    allow_open(world)
+    learning_drama(world, HAND_IN)
+    partial_original(world, None)
+    code, _, _ = run(world)
+    d = learn_dir(world)
+    assert code == 0 and record(world)['学习-2']['stage'] == 'released'
+    assert pages(d) == ['原稿/第001-006集.md', '稿/第001-006集.md', '索引.md']
+    assert '对照：没有，原稿台词行太少' in (d / '索引.md').read_text(encoding='utf-8')
+
+
+AB = 'AB-20261205-1'
+DRAWN = dict(event='drawn', at='2026-12-05T09:00:00+08:00', number=AB, candidate='abc123def456', skill='转写技能', shell=LSHELL,
+             entry=2, episodes='1-3')
+REVEALED = dict(event='revealed', at='2026-12-06T10:00:00+08:00', number=AB, map=dict(X='B', Y='A'))
+OUTCOME = dict(event='outcome', at='2026-12-06T10:00:00+08:00', number=AB, better='Y', result='loss')
+
+
+def ab_log(world, *events):
+    with open(world['home'] / 'ab-log.jsonl', 'a', encoding='utf-8') as f:
+        f.write('{"cut short\n')
+        for ev in events:
+            f.write(json.dumps(ev, ensure_ascii=False) + '\n')
+
+
+def ab_pass(world, p, rate, changed=None):
+    """A held AB pass of the 学习 drama's episodes 1–2 (one line changed when `changed`), scored at `rate`."""
+    base = world['home'] / 'held' / '2026-12-05' / ('%s-%s' % (AB, p))
+    (base / 'episodes').mkdir(parents=True)
+    for ep in (1, 2):
+        lines = [changed if changed and (ep, k) == (1, 1) else line for k, line in enumerate(LEARN[ep])]
+        (base / 'episodes' / ('第%d集.md' % ep)).write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    row = dict(id='ab' + p, shell=LSHELL, folder='%s-%s' % (AB, p), source='production', by='exam-ops', status='scored',
+               served_at='2026-12-05T0%d:00:00+00:00' % (1 if p == 'X' else 2),
+               total=dict(line_rate=rate, speaker_rate=100.0, person_rate=100.0, same=7, differ=1, missing=0, extra=0))
+    with open(world['root'] / 'score-log.jsonl', 'a', encoding='utf-8') as f:
+        f.write(json.dumps(row, ensure_ascii=False) + '\n')
+
+
+def test_a_revealed_skill_comparison_goes_into_the_learning_folder_as_ab_x_and_ab_y(world):
+    allow_open(world)
+    learning_drama(world, HAND_IN)
+    ab_pass(world, 'X', 80.0, changed='海伯：太阳很好，晒得雪白。')
+    ab_pass(world, 'Y', 70.0)
+    ab_log(world, DRAWN, REVEALED, OUTCOME)
+    code, _, _ = run(world)
+    d, rec = learn_dir(world), record(world)['学习-2']
+    assert code == 0 and rec['ab'] == [AB] and rec['abWaiting'] == []
+    assert {'AB-X/对照.md', 'AB-X/稿.md', 'AB-Y/对照.md', 'AB-Y/稿.md'} <= set(pages(d))
+    index = (d / '索引.md').read_text(encoding='utf-8')
+    assert '\n- 新写法是 X 遍（候选 abc123def456，技能 转写技能）\n' in index and '考务判：Y 遍好，新写法输。' in index
+    assert '80.0%' in index and '70.0%' in index and '[对照](AB-X/对照.md)' in index
+    x, y = (d / 'AB-X' / '稿.md').read_text(encoding='utf-8'), (d / 'AB-Y' / '稿.md').read_text(encoding='utf-8')
+    assert '> 技能对照 %s 的 X 遍：新写法' % AB in x and '晒得雪白' in x and '> 技能对照 %s 的 Y 遍：现行技能' % AB in y
+    diff = (d / 'AB-X' / '对照.md').read_text(encoding='utf-8')
+    assert '本集：台词对上率' in diff and '## 第3集' not in diff
+    assert sorted(p.name for p in (world['home'] / 'held' / '2026-12-05').iterdir()) == ['%s-X' % AB, '%s-Y' % AB]
+
+
+def test_a_skill_comparison_not_yet_revealed_waits_and_a_later_run_adds_it(world):
+    allow_open(world)
+    learning_drama(world, HAND_IN)
+    ab_pass(world, 'X', 80.0)
+    ab_pass(world, 'Y', 70.0)
+    ab_log(world, DRAWN)
+    run(world)
+    d, rec = learn_dir(world), record(world)['学习-2']
+    index = (d / '索引.md').read_text(encoding='utf-8')
+    assert rec['abWaiting'] == [AB] and '还没揭开哪遍是新写法' in index and '新写法是' not in index and not (d / 'AB-X').exists()
+    commits = git(world['kb'], 'rev-list', '--count', 'HEAD')
+    run(world, '2026-12-07T12:15:00+08:00')
+    assert git(world['kb'], 'rev-list', '--count', 'HEAD') == commits
+    ab_log(world, REVEALED)
+    code, _, _ = run(world, '2026-12-07T12:30:00+08:00')
+    rec = record(world)['学习-2']
+    assert code == 0 and rec['stage'] == 'released' and rec['ab'] == [AB] and rec['abWaiting'] == []
+    assert (d / 'AB-X' / '对照.md').exists() and '考务判：还没判。' in (d / '索引.md').read_text(encoding='utf-8')
+    assert git(world['kb'], 'log', '-1', '--format=%s').startswith('考后：学习《%s》补上技能对照 %s' % (LTITLE, AB))
+    assert '补上技能对照 %s' % AB in (world['ws'] / '转写监督' / '考后待写.md').read_text(encoding='utf-8')
+
+
+def test_a_sunday_exam_in_the_ab_log_says_which_passes_used_the_new_version(world):
+    four_scored(world)
+    allow_open(world)
+    ab_log(world, dict(event='revealed', number='转写-' + SHEET, candidate='abc123def456', skill='转写技能',
+                       map={'1': 'A', '2': 'A', '3': 'B', '4': 'B'}),
+           dict(event='outcome', number='转写-' + SHEET, result='win'))
+    code, rec, _ = run(world)
+    assert code == 0 and rec['abWaiting'] == []
+    assert '- 技能对照：第 3、4 遍用新写法，其余用现行技能（候选 abc123def456，技能 转写技能）；新写法赢。' in (kb_dir(world) / '索引.md').read_text(encoding='utf-8')
 
 
 def test_without_any_exam_sheet_there_is_nothing_to_open(world):
