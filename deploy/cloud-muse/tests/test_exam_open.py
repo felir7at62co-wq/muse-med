@@ -85,7 +85,9 @@ def world(tmp_path):
         'import json, os\n'
         'class Stop(Exception):\n    pass\n'
         'HERE = os.path.dirname(os.path.abspath(__file__))\n'
-        'def run_check(since):\n    return ""\n'
+        'def run_check(since):\n'
+        '    open(os.path.join(HERE, "since.txt"), "w").write(str(since))\n'
+        '    return ""\n'
         'def touches(report, shell):\n'
         '    p = os.path.join(HERE, "touched.json")\n'
         '    return json.load(open(p)) if os.path.exists(p) else []\n', encoding='utf-8')
@@ -273,6 +275,52 @@ def test_an_entry_an_administrator_removed_counts_as_opened(world):
     con.close()
     code, rec, _ = run(world)
     assert code == 0 and rec['stage'] == 'released' and rec['verdict'] == '没查全'
+
+
+NUMBER = '转写-20261205-1'
+
+
+def proposal_slip(world, passes=2):
+    """Turn the weekly slip into one from a 考务 proposal: the drama leaves schedule.json and comes from proposals/."""
+    (world['home'] / 'state.json').write_text(json.dumps(dict(
+        slips=[dict(date=SHEET, shell=SHELL, at=SHEET_AT, number=NUMBER)],
+        proposals=[dict(number=NUMBER, kind='转写', at='2026-12-05T10:00:00+08:00', shells=[SHELL], passes=passes)]),
+        ensure_ascii=False), encoding='utf-8')
+    (world['home'] / 'proposals').mkdir()
+    q = dict(kind='转写', titles=[TITLE, '雾港来信，归期未定'], hongguo=[HONGGUO], shells=[SHELL], episodes=[1, 2], passes=passes)
+    (world['home'] / 'proposals' / (NUMBER + '.json')).write_text(
+        json.dumps(dict(number=NUMBER, received_at='2026-12-05T10:00:00+08:00', proposal=q), ensure_ascii=False), encoding='utf-8')
+    sched = json.loads((world['home'] / 'schedule.json').read_text(encoding='utf-8'))
+    sched['dramas'] = {}
+    (world['home'] / 'schedule.json').write_text(json.dumps(sched, ensure_ascii=False), encoding='utf-8')
+
+
+def test_a_slip_from_a_proposal_settles_at_its_planned_passes_and_opens_under_its_number(world):
+    proposal_slip(world)
+    for n in (1, 2):
+        held_pass(world, n)
+        scored(world, n, '2026-12-06T1%d:00:00+00:00' % n)
+    allow_open(world)
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        code = world['eo'].main(['--now', '2026-12-07T12:00:00+08:00'])
+    rec = record(world)[NUMBER]
+    assert code == 0 and rec['stage'] == 'released' and rec['settledBy'] == '打满 2 遍分' and len(rec['scores']) == 2
+    assert (world['ops'] / 'since.txt').read_text(encoding='utf-8') == '2026-12-05'
+    d = world['kb'] / '考后' / ('%s-%s' % (NUMBER, TITLE))
+    index = (d / '索引.md').read_text(encoding='utf-8')
+    assert '# %s《%s》考后材料' % (NUMBER, TITLE) in index and '成绩只认考试单之后最早打的 2 次分' in index
+    assert 'dramas: ["%s", "雾港来信，归期未定"]' % TITLE in index
+
+
+def test_a_slip_whose_drama_cannot_be_found_stops_alone(world):
+    four_scored(world)
+    allow_open(world)
+    state = json.loads((world['home'] / 'state.json').read_text(encoding='utf-8'))
+    state['slips'].append(dict(date='2026-12-13', shell='999', at='2026-12-13T17:30:00+08:00'))
+    (world['home'] / 'state.json').write_text(json.dumps(state), encoding='utf-8')
+    code, rec, out = run(world)
+    assert code == 1 and rec['stage'] == 'released' and '排期里没有剧壳-999' in out
+    assert '转写-2026-12-13' not in record(world)
 
 
 def test_an_entry_removed_just_before_the_console_opens_it_counts_as_opened(world):

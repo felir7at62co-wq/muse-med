@@ -8,13 +8,17 @@ read, and every step runs once, so a run continues where the last one stopped.
 
   exam_open.py [--scores-per-exam N] [--settle-days N]
 
-For each exam sheet exam_ops wrote (`slips` in its state.json), named by its question id 转写-<date>:
+For each exam sheet exam_ops wrote (`slips` in its state.json), named by its question id: 转写-<date> for the weekly drama
+from schedule.json, or the `number` (转写-<YYYYMMDD>-<n>) of a 考务 proposal, whose drama, episodes and planned passes are in
+/var/lib/muse-exam/proposals/<number>.json:
 1. Result. The exam's result is the first `--scores-per-exam` (default 4) scores the score service gave that 剧壳 after the
-   sheet, for folders named the way the sheet says (`<剧名>-<红果编号>-考<YYYYMMDD>-第<N>遍`). It settles when that many are
-   scored or `--settle-days` (default 7) days after the sheet; later scores are practice and are not the exam's result.
+   sheet, or as many as a proposal plans passes, for folders named the way the sheet says
+   (`<剧名>-<红果编号>-考<YYYYMMDD>-第<N>遍`). It settles when that many are scored or `--settle-days` (default 7) days after
+   the sheet; later scores are practice and are not the exam's result.
 2. Last check. Three checks run: the knowledge-base check for the exam's console entry over every commit, the console's
-   exam-audit over the exam's window, and exam_ops's touch check since the draw day. A hit voids the result (neither a win nor
-   a loss), and the drama opens anyway. The reports stay under /var/lib/muse-exam/open/ and kb-check/.
+   exam-audit over the exam's window, and exam_ops's touch check since the draw day (for a proposal, the day root took it). A
+   hit voids the result (neither a win nor a loss), and the drama opens anyway. The reports stay under
+   /var/lib/muse-exam/open/ and kb-check/.
 3. Open. The console's exam-open.mjs marks the entry opened and rewrites the gateway's exam file, run as the console
    database's owner with actor root:exam_ops. Until the console has that command the exam waits at this step; an entry an
    administrator removed counts as opened.
@@ -164,6 +168,29 @@ def drama_names(drama, fallback):
     return names or [fallback]
 
 
+def exam_drama(slip, sched, state):
+    """What a slip examines: title, 红果 id and names, how many scores make its result (None: --scores-per-exam) and the first
+    day of its touch check. A weekly slip's drama is in schedule.json; a slip from a 考务 proposal carries `number` and its
+    drama is in proposals/<number>.json."""
+    number = slip.get("number")
+    if number:
+        try:
+            with open(os.path.join(HOME, "proposals", number + ".json"), encoding="utf-8") as f:
+                saved = json.load(f)
+            q = saved["proposal"]
+            titles = [t for t in q["titles"] if isinstance(t, str) and t]
+            taken = next((x.get("at") for x in state.get("proposals", []) if x.get("number") == number), None) or saved["received_at"]
+            return dict(hongguoTitle=titles[0], hongguo=str(q["hongguo"][0]), names=titles, perExam=int(q["passes"]),
+                        since=str(taken)[:10])
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+            raise Stop("读不了提案 %s（%s）" % (number, type(e).__name__))
+    drama = sched.get("dramas", {}).get(str(slip["shell"]))
+    if drama is None or "drawDay" not in sched:
+        raise Stop("排期里没有剧壳-%s 或抽签日" % slip["shell"])
+    return dict(hongguoTitle=drama["hongguoTitle"], hongguo=str(drama["hongguo"]), names=drama_names(drama, drama["hongguoTitle"]),
+                perExam=None, since=sched["drawDay"])
+
+
 def pass_pattern(drama, sheet):
     return re.compile(r"^[^/\0]+-%s-考%s-第(\d+)遍$" % (re.escape(str(drama["hongguo"])), sheet.replace("-", "")))
 
@@ -257,7 +284,7 @@ def last_check(rec, sched, now):
         reasons.append("工具记录有确定作弊（%d 个 Bot）" % len(certain))
     if leaks:
         reasons.append("阅卷泄题（%d 个）" % len(leaks))
-    touched = touch_check(rec["shell"], sched["drawDay"])
+    touched = touch_check(rec["shell"], rec["drama"]["since"])
     if touched:
         reasons.append("被碰过：" + "、".join(touched))
     rec.update(entry=entry, verdict="作废" if reasons else "有效", reasons=reasons,
@@ -543,7 +570,7 @@ def write_tree(parent_fd, tree):
 
 def release(rec, sched, now):
     """Write 知识库/考后/<question id>-<drama>/ and the review note; returns whether done. The held passes stay as the record."""
-    drama = sched["dramas"][rec["shell"]]
+    drama = rec["drama"]
     title = drama["hongguoTitle"].replace("/", "／")
     held = find_held(pass_pattern(drama, rec["sheet"]))
     waiting = [s["folder"] for s in rec["scores"] if s["folder"] not in {f for _, f, _ in held}]
@@ -566,7 +593,7 @@ def release(rec, sched, now):
     finally:
         os.close(ref_fd)
     rec["scripts"] = family_scripts(console_list() if rec.get("entry") is not None else None, rec.get("entry"))
-    meta = dict(dramas=drama_names(drama, title), shells=[rec["shell"]], works=rec.get("works") or ["hongguo:%s" % drama["hongguo"]],
+    meta = dict(dramas=drama["names"], shells=[rec["shell"]], works=rec.get("works") or ["hongguo:%s" % drama["hongguo"]],
                 scripts=rec["scripts"])
     tree, passes = {}, []
     for name, eps in in_tens(ref_texts, max(ref_texts)).items():
@@ -753,7 +780,7 @@ def release_learning(rec, sched, now):
 
 def advance(rec, sched, now, per_exam, settle_days):
     """Take one exam as far as it can go now."""
-    if rec["stage"] == "scoring" and not settle(rec, sched["dramas"][rec["shell"]], now, per_exam, settle_days):
+    if rec["stage"] == "scoring" and not settle(rec, rec["drama"], now, rec["drama"]["perExam"] or per_exam, settle_days):
         return
     if rec["stage"] == "settled":
         last_check(rec, sched, now)
@@ -801,17 +828,20 @@ def main(argv=None):
         record = json.load(open(record_path, encoding="utf-8")) if os.path.exists(record_path) else {}
         failed = False
         for slip in state.get("slips", []):
-            key = "转写-" + slip["date"]
-            rec = record.setdefault(key, dict(key=key, shell=str(slip["shell"]), sheet=slip["date"], sheetAt=slip["at"],
-                                              stage="scoring"))
-            if rec["stage"] == "released":
+            key = slip.get("number") or "转写-" + slip["date"]
+            if record.get(key, {}).get("stage") == "released":
                 continue
             try:
+                if key not in record:
+                    record[key] = dict(key=key, shell=str(slip["shell"]), sheet=slip["date"], sheetAt=slip["at"], stage="scoring",
+                                       drama=exam_drama(slip, sched, state))
+                rec = record[key]
                 advance(rec, sched, now, a.scores_per_exam, a.settle_days)
                 rec.pop("error", None)
             except (Stop, OSError, ts.InputError, kc.InputError) as e:
-                rec["error"] = "%s：%s" % (type(e).__name__, e)
-                print("%s 停在 %s：%s" % (key, rec["stage"], e), file=sys.stderr)
+                if key in record:
+                    record[key]["error"] = "%s：%s" % (type(e).__name__, e)
+                print("%s 停在 %s：%s" % (key, record.get(key, {}).get("stage", "出考试单之后"), e), file=sys.stderr)
                 failed = True
             save(record_path, record)
         failed = learning(record, record_path, sched, now) or failed
