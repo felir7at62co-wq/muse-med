@@ -6,7 +6,9 @@ import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import { sameAudioSource } from './audio-source.ts'
 
 type Row = Record<string, unknown>
-type Status = 'bound' | 'missing' | 'bind_existing' | 'identify_period'
+type Status = 'bound' | 'missing' | 'bind_existing' | 'identify_period' | 'identify_speaker'
+
+const offscreenDirection = /(?:\bOS\b|\bVO\b|心声|内心|画外|旁白|电话(?:中|那边|另一[端头]))/iu
 /** One explicit speaking role and the evidence on this exact paid preview. */
 export interface SpeakingVoice {
   name: string
@@ -151,7 +153,7 @@ export function hasPromptSpeech(prompt: string): boolean {
 /** Identify speaker cues on the frozen card and verify audio against both saved material lists.
  * @param preview - Immutable paid preview, including saved prompt and material lists.
  * @param characters - Characters and adopted voice profiles in the same project.
- * @returns Only speakers supported by an explicit dialogue cue and a known project or card identity.
+ * @returns Speakers with an explicit dialogue cue, including named offscreen roles awaiting an identity.
  */
 export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, characters: Row[]): SpeakingVoice[] {
   const config = JSON.parse(String(preview.payload.modelConfig)) as Row
@@ -160,6 +162,17 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
   const modelRows = rows(typeof config.materialList === 'string' ? JSON.parse(config.materialList) : config.materialList)
   const audio = materials.filter(row => row.materialType === 'audio')
   const names = new Set(characters.flatMap(aliases))
+  const offscreenNames = new Set<string>()
+  // A phone or voice-over role may have no visual asset and no character entry on its first appearance.
+  const offscreenCue = new RegExp(String.raw`(?:^|[。！？.!?；;])\s*([\p{L}\p{N}·]{1,30})\s*[（(]([^（）()\r\n]*)[）)]`
+    + String.raw`\s*(?:@\[[^\]\n]+\]\([^()\s]+\)\s*)?[：:]\s*(?=[“"「『])`, 'gmu')
+  for (const cue of prompt.matchAll(offscreenCue)) {
+    const name = cue[1] as string
+    const direction = cue[2] as string
+    if (!offscreenDirection.test(direction) || /^(?:旁白|解说|画外音|画外声|心声|内心独白|VO|OS)$/iu.test(name)) continue
+    names.add(name)
+    offscreenNames.add(name)
+  }
   const faces = new Map<string, Set<string>>()
   for (const marker of prompt.matchAll(/@\[([^\]\n]+)\]\(([^()\s]+)\)/gu)) {
     const face = materials.find(row => row.materialType === 'image' && row.materialKey === marker[2])
@@ -182,8 +195,9 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
   // Reuse the production grammar for negative prompts, on-screen text and silent actions.
   // Speaker-bound @audio markers may occur between a stage direction and its colon.
   const voiced = prompt.replace(/@\[[^\]\n]+\]\([^()\s]+\)(?=\s*[：:])/gu, '')
-  if (!hasPromptSpeech(voiced)) return []
+  const hasSpeech = hasPromptSpeech(voiced)
   for (const name of names) {
+    if (!hasSpeech && !offscreenNames.has(name)) continue
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
     const cue = new RegExp('(?:^|[\\s：:，,；;。！？.!?])' + escaped
       + '\\s*(?:[（(]([^（）()\\n]*)[）)]\\s*)?(?:@\\[[^\\]\\n]+\\]\\(([^()\\s]+)\\)\\s*)?'
@@ -191,8 +205,9 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
     const spoken = [...prompt.matchAll(cue)].filter((match) => {
       const lineStart = prompt.lastIndexOf('\n', match.index)
       const before = prompt.slice(lineStart + 1, match.index + match[0].indexOf(name))
-      if (/(?:不说话|不发声|无对白|无台词)/u.test(match[1] ?? '')
-        || /^(?:无|无台词|无对白|不说话|不发声|none|null)[。.!！]?$/iu.test(String(match[3]).trim())
+      const content = String(match[3]).trim().replace(/^[“"「『](.*)[”"」』]$/u, '$1').trim()
+      if (/(?:不说话|不发声|没有发声|无对白|无台词)/u.test(match[1] ?? '')
+        || /^(?:无|无台词|无对白|不说话|不发声|none|null)[。.!！]?$/iu.test(content)
         || /(?:^|[\s；;：:])(?:负面提示|负向提示|禁止|规则)\s*[:：]/u.test(before)
         || /(?:^|[\s；;：:])(?:场景名称|场景|字幕|画面文字|屏幕文字|屏幕显示|动作|主体状态追踪)\s*[:：][^；;。！？]*$/u.test(before)
         || /(?:不要|不得|避免|禁止)\s*$/u.test(before)) return false
@@ -204,7 +219,13 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
     const faceIds = faces.get(name)
     const assetId = typeof character?.asset_id === 'number' || typeof character?.asset_id === 'string'
       ? String(character.asset_id) : faceIds?.size === 1 ? [...faceIds][0] : undefined
-    if (!assetId && !text(character?.character_id) && !faceIds?.size) continue
+    if (!assetId && !text(character?.character_id) && !faceIds?.size) {
+      if (offscreenNames.has(name)) {
+        const slot = `unresolved:${name}/`
+        result.set(slot, { name, slot, status: 'identify_speaker', clear_dialogue: false })
+      }
+      continue
+    }
     const identity = assetId ? 'asset:' + assetId : character?.character_id
       ? 'character:' + text(character.character_id) : 'unresolved:' + name
     const profiles = voiceProfiles(character)
@@ -227,7 +248,7 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
     const status: Status = ambiguous ? 'identify_period' : matches.length === 1 ? 'bound'
       : suppliedVoice ? 'bind_existing' : 'missing'
     const slot = identity + '/' + text(period?.voice_period_id)
-    const direct = spoken.some(match => !/(?:\bOS\b|\bVO\b|心声|内心|画外|旁白)/iu.test(match[1] ?? ''))
+    const direct = spoken.some(match => !offscreenDirection.test(match[1] ?? ''))
     result.set(slot, { name, slot, status, clear_dialogue: direct || result.get(slot)?.clear_dialogue === true,
       ...(status === 'bind_existing' && existingKeys.length ? { existing_material_keys: existingKeys } : {}) })
   }

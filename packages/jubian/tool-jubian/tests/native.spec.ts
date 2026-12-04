@@ -2341,12 +2341,15 @@ describe('submit_video_batch', () => {
       submitVideoMethod(clientFor(provider), workers[index]!, item)))
     const winner = results.findIndex(result => result.put_sent === true)
     expect(winner).toBeGreaterThanOrEqual(0)
+    expect(results[winner]).toMatchObject({ voice_sample_slots: ['asset:81285/'] })
     const loser = results[1 - winner]!
     expect(loser).toMatchObject({ status: 'waiting_for_voice_reference', put_sent: false,
       waiting_speakers: [{ original_idempotency_key: items[winner]!.idempotency_key }] })
     expect(await ledger.find(items[1 - winner]!.idempotency_key)).toBeUndefined()
     expect(await ledger.find(items[winner]!.idempotency_key)).toMatchObject({ voice_sample_slots: ['asset:81285/'] })
-    expect(await submitVideoMethod(clientFor(provider), ledger, items[winner]!)).toMatchObject({ replayed: true })
+    expect(await submitVideoMethod(clientFor(provider), ledger, items[winner]!)).toMatchObject({
+      replayed: true, voice_sample_slots: ['asset:81285/'],
+    })
     expect(putCalls(provider)).toHaveLength(1)
   })
 
@@ -2354,10 +2357,27 @@ describe('submit_video_batch', () => {
     const { provider, items } = await batch(4, ['陆沉舟：「来了。」', '陆沉舟：「回家。」', '苏晚：「到了。」', '两人无声点头。'])
     const result = await submitVideoBatchMethod(clientFor(provider), ledger, { items })
     expect(result).toMatchObject({ total: 4, waiting_for_voice_reference: 1 })
+    expect(result.results[0]).toMatchObject({ voice_sample_slots: ['asset:81285/'] })
+    expect(result.results[3]).not.toHaveProperty('voice_sample_slots')
     expect(result.results[1]).toMatchObject({ status: 'waiting_for_voice_reference', put_sent: false,
       waiting_speakers: [{ speaker: '陆沉舟', original_idempotency_key: items[0]!.idempotency_key }] })
     expect(putCalls(provider).map(call => Number(call.body?.id)).sort()).toEqual([916953, 916955, 916956])
     expect(await ledger.find(items[1]!.idempotency_key)).toBeUndefined()
+  })
+
+  it('withholds a named phone role on the frozen pack while permitting the silent pack', async () => {
+    const { provider, items } = await batch(2, ['镜头一：车里点开免提。顾经理（画外电话里的声音）：「请到大厅。」', '无对白。'])
+    const preview = await prepareVideoMethod(clientFor(provider), ledger, {
+      storyboard_id: 916953, project_dir: join(root, 'project'),
+    })
+    expect(preview.voice_continuity_review).toMatchObject({ speakers: [{ name: '顾经理', status: 'identify_speaker' }] })
+    expect(preview.next).toContain('先按剧本登记角色及声线时期')
+    const result = await submitVideoBatchMethod(clientFor(provider), ledger, { items })
+    expect(result.results[0]).toMatchObject({ status: 'waiting_for_voice_reference', put_sent: false,
+      waiting_speakers: [{ speaker: '顾经理', reason: 'identify_speaker' }] })
+    expect(result.results[1]).not.toHaveProperty('voice_sample_slots')
+    expect(putCalls(provider).map(call => call.body?.id)).toEqual([916954])
+    expect(await ledger.find(items[0]!.idempotency_key)).toBeUndefined()
   })
 
   it('reuses a historical paid sample from a verified legacy preview before permitting further dialogue', async () => {

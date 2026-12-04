@@ -73,4 +73,26 @@ describe('character dialogue voice evidence', () => {
       '@[伙伴](other) @[小星](face)'), [])).toMatchObject([{ name: '小星' }])
     expect(speakingVoices(card('@[小星](face)（平静）：「你好。」'), [])).toMatchObject([{ name: '小星', clear_dialogue: true }])
   })
+
+  it('identifies a named phone speaker with no face or project character, even when the phone is the only speech', () => {
+    const phone = '镜头一：车里点开免提。顾经理（画外电话里的声音，语速很急）：「会议马上开始。」'
+    expect(speakingVoices(card(phone), [actor])).toEqual([
+      { name: '顾经理', slot: 'unresolved:顾经理/', status: 'identify_speaker', clear_dialogue: false },
+    ])
+    const registered = { character_id: 'manager', name: '顾经理', voice_profiles: [{ voice_period_id: 'adult' }] }
+    expect(speakingVoices(card(phone), [actor, registered])).toMatchObject([
+      { name: '顾经理', slot: 'character:manager/adult', status: 'missing', clear_dialogue: false },
+    ])
+    const approved = { ...registered, voice_profiles: [{ ...child, voice_period_id: 'adult' }] }
+    expect(speakingVoices(card(phone.replace('）：「', '）@[电话声线](voice)：「')), [approved])).toMatchObject([
+      { name: '顾经理', slot: 'character:manager/adult', status: 'bound', clear_dialogue: false },
+    ])
+  })
+
+  it('does not require a new character identity for directions and on-screen examples of a phone cue', () => {
+    expect(speakingVoices(card('负面提示：顾经理（画外电话里的声音）：「请进。」'), [actor])).toEqual([])
+    expect(speakingVoices(card('镜头一：屏幕文字：「顾经理（画外电话里的声音）：『请进』。」'), [actor])).toEqual([])
+    expect(speakingVoices(card('旁白（VO）：「三天以后。」'), [actor])).toEqual([])
+    expect(speakingVoices(card('顾经理（画外电话中没有发声）：「无对白。」'), [actor])).toEqual([])
+  })
 })

@@ -32,9 +32,10 @@ function receiptRows(report: Record<string, unknown>): Record<string, unknown>[]
     row !== null && typeof row === 'object' && !Array.isArray(row))
 }
 
-function noticeText(run: GenerationWatchRun): string {
+function noticeText(run: GenerationWatchRun, voiceSamples: ReadonlyMap<string, readonly string[]>): string {
   const packs = run.packs.map(pack => ({ idempotency_key: pack.key, task_id: pack.taskId,
     status: pack.outcome?.status, detail: pack.outcome?.detail,
+    voice_sample_slots: voiceSamples.get(pack.key),
     subtask_ids: pack.outcome?.outputs?.map(output => output.subtask_id) }))
   const voiceFollowup = packs.some(pack => pack.status === 'succeeded')
     ? ' 下载审片时，若这是角色首次清晰对白，立即执行 tweet-drama-voice-continuity：按角色和时期查本项目已认可音频。'
@@ -44,6 +45,7 @@ function noticeText(run: GenerationWatchRun): string {
     : ''
   return '剧变分包后台查询已结束。请沿本集已有制作范围继续处理，无需等待用户再发继续。'
     + ' succeeded 仅证明远端任务及子结果已核实。用 jubian_video subtasks 核对，再用 jubian_media download resume=true 下载实际产物并审片。'
+    + (voiceSamples.size ? ' 本次各包的 voice_sample_slots 是已保留的角色和时期取样位。按同一行 task_id 和原 key 回收，不换镜重投。已上传未核对，或只登记了其他角色，都不能把该取样位标为完成。' : '')
     + voiceFollowup
     + ' failed/unverified 只做原 key 对账，不重提付费。仅在本集所有应有分包核实后才进入整集合成。'
     + `\n${JSON.stringify(packs)}`
@@ -370,7 +372,21 @@ export class GenerationWatchRuntime {
       this.controller.signal.throwIfAborted()
       current = { ...current, packs, nextPollAt: Math.min(current.deadlineAt, Date.now() + this.options.watchPollIntervalMs) }
       if (packs.every(pack => pack.outcome !== undefined)) {
-        current.notice = createGenerationWatchNotice(noticeText(current))
+        const completed = new Set(packs.filter(pack => pack.outcome?.status === 'succeeded').map(pack => pack.key))
+        const voiceSamples = new Map<string, readonly string[]>()
+        if (completed.size) {
+          const records = await this.options.ledger.records().catch((error: unknown) => {
+            this.options.warn('Generation watch could not read the original voice sample slots', error)
+            return []
+          })
+          for (const record of records) {
+            if (completed.has(record.idempotency_key) && record.voice_sample_slots?.length) {
+              voiceSamples.set(record.idempotency_key, record.voice_sample_slots)
+            }
+          }
+        }
+        this.controller.signal.throwIfAborted()
+        current.notice = createGenerationWatchNotice(noticeText(current, voiceSamples))
       }
       if (JSON.stringify(current) !== JSON.stringify(run)) await this.options.store.put(current)
     }
