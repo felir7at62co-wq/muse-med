@@ -88,3 +88,27 @@ it('retains a fixed HTTP failure when cancelling its unread private body rejects
   await expect(f.client.request(request, 'private-jubian')).rejects.toMatchObject({ code: 'unavailable',
     message: 'Muse voice registration coordination: unavailable' })
 })
+
+const digestRequest = { ...request, registration_sha256: 'sha256:' + 'a'.repeat(64) }
+const legacyDetail = { error: 'Invalid voice reservation request', error_code: 'invalid_request' }
+it('recognizes only the legacy field rejection on a valid modern acquire', async () => {
+  const f = await fixture(async () => Response.json(legacyDetail, { status: 400 }))
+  await expect(f.client.request(digestRequest, 'token')).rejects.toMatchObject({ code: 'legacy-registration' })
+  for (const other of [request, { ...digestRequest, script_id: 0 }, { ...digestRequest, script_id: 0.5 }, { ...digestRequest, operation_key: 'x'.repeat(257) },
+    { ...digestRequest, action: 'complete' as const }, { ...digestRequest, character_id: ' ' }, { ...digestRequest, character_id: 'a\nb' },
+    { ...digestRequest, registration_sha256: 'bad' }, { ...digestRequest, extra: 1 }]) {
+    await expect(f.client.request(other, 'token')).rejects.toMatchObject({ code: 'rejected' })
+  }
+})
+it.each([null, 3, {}, { error_code: 'invalid_request' }, { ...legacyDetail, error: 'invalid project' },
+  { ...legacyDetail, error_code: 'other' }])('keeps other 400 responses outside compatibility negotiation', async (detail) => {
+  const f = await fixture(async () => Response.json(detail, { status: 400 }))
+  await expect(f.client.request(digestRequest, 'token')).rejects.toMatchObject({ code: 'rejected' })
+})
+it('does not negotiate for a previous login', async () => {
+  const f = await fixture(async () => {
+    await writeMuseSession(f.sessionFile, { baseUrl: f.baseUrl, cookie: '__Host-muse=replaced', username: 'another' })
+    return Response.json(legacyDetail, { status: 400 })
+  })
+  await expect(f.client.request(digestRequest, 'token')).rejects.toMatchObject({ code: 'account-changed' })
+})

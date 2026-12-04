@@ -46,7 +46,7 @@ export interface VoiceCoordinator {
 }
 
 /** Bounded local reasons that distinguish account, deployment and transport failures. */
-export type VoiceCoordinationUnavailableCode = 'sign-in-required' | 'account-changed' | 'not-configured' | 'network' | 'unavailable'
+export type VoiceCoordinationUnavailableCode = 'sign-in-required' | 'account-changed' | 'not-configured' | 'network' | 'unavailable' | 'legacy-registration'
 
 /** A failed coordination request affects only voice registration, never the whole video workflow. */
 export class VoiceCoordinationUnavailableError extends Error {
@@ -59,7 +59,7 @@ export class VoiceCoordinationUnavailableError extends Error {
 function unavailableCode(error: unknown): VoiceCoordinationUnavailableCode {
   if (error instanceof Error && 'code' in error) {
     const code = error.code
-    if (code === 'sign-in-required' || code === 'account-changed' || code === 'not-configured' || code === 'network') return code
+    if (code === 'sign-in-required' || code === 'account-changed' || code === 'not-configured' || code === 'network' || code === 'legacy-registration') return code
   }
   return 'unavailable'
 }
@@ -86,7 +86,10 @@ export function readVoiceCoordination(value: unknown, request: MuseVoiceSlotRequ
     || (source.started_now !== undefined && typeof source.started_now !== 'boolean')
     || (source.started_now === true && (state !== 'submitted' || source.owner_operation !== true))
     || (source.lease_id !== undefined && (typeof source.lease_id !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(source.lease_id)))) invalid()
-  if (state === 'reserved' && (source.owner_operation !== true || typeof source.lease_id !== 'string')) invalid()
+  if (state === 'reserved') {
+    if (source.owner_operation === true ? typeof source.lease_id !== 'string'
+      : request.action !== 'read' || source.lease_id !== undefined) invalid()
+  }
   if (state === 'busy' && (source.blocking_state !== 'reserved' && source.blocking_state !== 'submitted')) invalid()
   if (state === 'busy' && (source.lease_id !== undefined || source.owner_operation === true)) invalid()
   if (source.replaces_asset_id !== undefined && (typeof source.replaces_asset_id !== 'number'

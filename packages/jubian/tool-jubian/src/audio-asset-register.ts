@@ -59,7 +59,7 @@ async function sharedResult(client: JubianClient, assets: AudioAsset[], slot: st
     reuse_current: canonical !== undefined && canonical.asset_id !== createdId, duplicate_assets: duplicates,
     shared_slot_verified: canonical !== undefined, speaker_verified: false, atomic_registration: false,
     next: canonical === undefined
-      ? '尚未读到该角色、时期的共享音频条目；沿用原 key 对账，不重新登记。'
+      ? '尚未读到该角色、时期的共享音频条目；沿用原 key 对账，不重新登记。继续不依赖此声线的镜头；仅剩受影响镜头时告知制作人。'
       : '已对照到同角色、同人生时期的当前复用候选；必须 audio_get 回读、试听核对说话人和时期。'
         + '若别人的资产成为当前条目，将本地候选归档。重复远端条目只列出，不自动删除。'
         + 'exclusive_registration=true 表示共享协调已确认该声线；新客户端首次登记受协调保护，供应商接口与旧客户端仍非原子登记。' }
@@ -98,6 +98,7 @@ const PENDING_REASONS: Record<VoiceCoordinationUnavailableCode | 'busy' | 'uncon
   'sign-in-required': '当前 Muse 未登录或登录已过期；后续需要复用共享声线时再恢复登录。',
   'account-changed': '执行期间 Muse 账号发生变化；在当前账号回读原操作与共享音频，不重新登记。',
   'not-configured': '当前运行环境尚未提供共享声线登记服务；没有降级为无协调登记。',
+  'legacy-registration': '当前网关仍需旧版声线标签，无法确认现有短名资产。保留原资产和声线标准，待网关同步后用原 key 回读。',
   network: '共享登记网络请求暂未确认；只查询原操作或已有共享音频，不补发登记。',
   unavailable: '共享登记暂不可用；保留候选，后续只核对原操作。',
   busy: '其他成员正在登记该角色、该人生时期的声线；回读已有音频，等待其结果，不竞争登记。',
@@ -214,13 +215,29 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
   const scope: MuseVoiceSlotRequest | undefined = slot === undefined ? undefined : {
     action: prior === undefined && existing.length < 2 ? 'acquire' : 'read', script_id: args.script_id,
     character_id: need(args.character_id), voice_period_id: need(args.voice_period_id), operation_key: key }
+  let providerName = args.asset_name
   let coordination: VoiceCoordinationState | undefined
   let ready: AudioAsset | undefined
   if (scope !== undefined) {
     if (coordinator === undefined && prior === undefined) return coordinationPending('coordination_unavailable', key, 'not-configured')
     if (coordinator !== undefined) {
-      try { coordination = await coordinator.request(scope.action === 'acquire'
-        ? { ...scope, registration_sha256: registrationDigest } : scope) }
+      try {
+        try {
+          coordination = await coordinator.request(scope.action === 'acquire' ? { ...scope, registration_sha256: registrationDigest } : scope)
+        } catch (error) {
+          if (scope.action !== 'acquire' || !(error instanceof VoiceCoordinationUnavailableError)
+            || error.code !== 'legacy-registration') throw error
+          // Older gateways can only attest a tagged name. Never duplicate a short-name asset
+          // to obtain a tag, or use a new key to recover an already submitted reservation.
+          if (existing.length) {
+            coordination = await coordinator.request({ ...scope, action: 'read' })
+            if (coordination.state !== 'ready') return coordinationPending('coordination_pending', key, 'legacy-registration', coordination)
+          } else {
+            coordination = await coordinator.request(scope)
+            providerName = name
+          }
+        }
+      }
       catch (error) {
         if (error instanceof JubianError && error.code === 'CONTRACT_CHANGED') throw error
         if (prior === undefined && slotAssets[0]?.liveness === 'deleted') {
@@ -290,7 +307,7 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
         attempt.submitted = true
         attempt.outcome = 'unknown'
         return scope === undefined ? await client.request({ method: 'POST', path: '/aigc/asset', body: need(payload) })
-          : await client.request({ method: 'POST', path: '/aigc/asset/batchAdd', body: [{ ...need(payload), assetName: args.asset_name }] })
+          : await client.request({ method: 'POST', path: '/aigc/asset/batchAdd', body: [{ ...need(payload), assetName: providerName }] })
       }, undefined, { scriptId: args.script_id, verifyReplayBody: true })
       responseStatus = result.outcome
       replayed = result.replayed
@@ -357,6 +374,9 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
       provider_http_status: failedReceipt.http_status, provider_business_code: failedReceipt.application_code }),
     created_asset_id: createdId, new_asset_ids: replayed ? [] : created.map(asset => asset.asset_id),
     matching_assets: matched, paid_requests: 0,
+    ...(scope !== undefined && !createdAsset && responseStatus === 'unknown' ? {
+      work_can_continue: true, failure_scope: 'voice_registration', retry_registration: false,
+    } : {}),
     next: createdAsset !== undefined
       ? '音频资产已回读核对名称、项目、类别与 URL。试听认可后保存角色声线，再用原卡 audio_preview/audio_apply 绑定；没有生成音频或视频。'
       : '无法唯一确定本次音频资产；沿用原 key，用 audio_list/audio_get 核对实际名称与 URL，不猜 ID、不重新登记。',
