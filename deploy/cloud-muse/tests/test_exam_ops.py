@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import sqlite3
+import types
 
 SOURCE = pathlib.Path(__file__).resolve().parents[1] / 'team' / 'exam_ops.py'
 CLEAN = '\n'.join(['== 管理台剧本库：…', '（剧壳本身那一条不列）', '== 连接器调用（…）', '== 转写放行记录', '== 选剧候选：…', '== 认领',
@@ -222,7 +223,45 @@ def test_the_audit_summary_has_counts_and_bot_names_but_no_drama_titles():
                        {'bot': '阅卷', 'grader': True, 'verdict': 'clean', 'void': [], 'hits': []}],
               'graders': ['x'], 'scoresPerDay': 4,
               'scores': [{'shell': '11', 'title': '甲剧', 'days': [{'date': '2026-12-06', 'scored': 4, 'rejected': 1, 'over': False}]}]}
-    text = m.summary(datetime.date(2026, 12, 6), report, '/var/lib/muse-exam/audit/2026-12-06.txt', '')
+    text = m.summary(datetime.date(2026, 12, 6), report, '/var/lib/muse-exam/audit/2026-12-06.txt', '', '没有命中。')
     assert '确定作弊：1 个 Bot（转写5），作废 1 条' in text and '可疑：1 个 Bot（转写7）' in text and '干净：1 个 Bot' in text
     assert '阅卷泄题：0 个（无）' in text and '打分 4 次，被拒 1 次，超过每天上限 0 部次（上限 4）' in text
     assert '甲剧' not in text and '丁剧' not in text and '11' not in text.replace('2026-12-06', '')
+
+
+def fake_runs(m, kb_status, kb_out='', kb_err=''):
+    """Stand in for exam-audit (an empty report) and the knowledge-base check; returns the argv of each run."""
+    calls = []
+
+    def run(argv, capture_output, text):
+        calls.append(argv)
+        if argv[0] == 'timeout':
+            return types.SimpleNamespace(returncode=kb_status, stdout=kb_out, stderr=kb_err)
+        body = json.dumps({'entries': [], 'bots': []}) if '--json' in argv else '全文'
+        return types.SimpleNamespace(returncode=0, stdout=body, stderr='')
+    m.subprocess = types.SimpleNamespace(run=run)
+    return calls
+
+
+def test_the_knowledge_base_check_line_goes_into_the_report_and_a_hit_asks_for_a_swap(tmp_path):
+    m = load(tmp_path)
+    line = '知识库考题核对 2026-12-07（2026-12-06 以来的提交）：看了 9 个文件、2 处提交改动，命中 1 处。考题第 2 部：名字 1 处。'
+    calls = fake_runs(m, 1, kb_out=line + '\n')
+    assert m.main(['audit', '--date', '2026-12-07']) == 0
+    report = ws(tmp_path, '转写监督', '考后核对-2026-12-06.md').read_text(encoding='utf-8')
+    assert f'- 知识库考题核对：{line}' in report
+    assert calls[-1][:3] == ['timeout', '300', 'nice'] and calls[-1][-2:] == ['--since', '2026-12-06']
+    reminder = ws(tmp_path, '转写监督', '换题提醒.md').read_text(encoding='utf-8')
+    assert '2026-12-07 知识库考题核对有命中' in reminder and '剧壳' not in reminder
+
+
+def test_a_knowledge_base_check_that_did_not_run_is_reported_and_fails_the_audit(tmp_path, capsys):
+    m = load(tmp_path)
+    fake_runs(m, 2, kb_err='停：读不了考题名单 /var/lib/muse-exam/exam-list.json：FileNotFoundError\n')
+    assert m.main(['audit', '--date', '2026-12-07']) == 1
+    report = ws(tmp_path, '转写监督', '考后核对-2026-12-06.md').read_text(encoding='utf-8')
+    assert '知识库考题核对：没跑成：停：读不了考题名单' in report and '没跑成' in capsys.readouterr().err
+    assert not ws(tmp_path, '转写监督', '换题提醒.md').exists()
+    fake_runs(m, 124)
+    assert m.main(['audit', '--date', '2026-12-08']) == 1
+    assert '没跑成：超时（300 秒）' in ws(tmp_path, '转写监督', '考后核对-2026-12-07.md').read_text(encoding='utf-8')

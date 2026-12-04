@@ -23,7 +23,9 @@ backupOrder, learnOrder, excluded, examEpisodesPerPass, drawDay and each drama's
         Nothing else is moved; nothing is deleted.
   exam_ops.py audit [--date YYYY-MM-DD]
         Run the console's exam-audit.mjs over the day before `date`, keep the full report under `/var/lib/muse-exam/audit/`,
-        and write `转写监督/考后核对-<that day>.md` with counts and Bot names only, never a drama name.
+        run the grading line's knowledge-base exam check (`kb_exam_check.py`) for commits since that day, and write
+        `转写监督/考后核对-<that day>.md` with counts, Bot names and the check's one line, never a drama name. A check hit
+        also goes into `转写监督/换题提醒.md`; a check that could not run is written into the report and stops with an error.
   exam_ops.py install [--list <exam-list.json>] [--learn]
         Copy this script to /opt/muse/exam-ops and enable the timers: slip Sunday 17:30, hold every 15 minutes, audit daily
         08:00 (Asia/Shanghai), and with --learn the hourly learning sheet. --list replaces the exam list (root 0600).
@@ -62,6 +64,7 @@ SESSIONS = "/var/lib/muse-cloud/home/sessions"
 BOTS = "/var/lib/muse-cloud/home/bot/state.json"
 SCORE_LOG = "/var/lib/muse-learning-score/score-log.jsonl"
 SCORE_UNIT = "muse-learning-score.service"
+KB_CHECK = "/opt/muse/learning-score/kb_exam_check.py"
 INSTALL_DIR = "/opt/muse/exam-ops"
 UNIT_DIR = "/etc/systemd/system"
 OWNER = "muse-cloud"
@@ -362,7 +365,22 @@ def scores_per_day():
     return int(m.group(1)) if m else 4
 
 
-def summary(day, report, full_path, scores_note):
+def kb_check(day):
+    """(status, line) of the knowledge-base exam check for commits since `day`: 0 no hit, 1 hits, 2 it did not run.
+
+    The check prints one line with counts only; its details stay in its root-only log.
+    """
+    r = subprocess.run(["timeout", "300", "nice", "-n", "19", "/usr/bin/python3", "-I", KB_CHECK, "--since", day.isoformat()],
+                       capture_output=True, text=True)
+    out = r.stdout.strip().splitlines()
+    if r.returncode in (0, 1) and out:
+        return r.returncode, out[-1]
+    err = r.stderr.strip().splitlines()
+    why = "超时（300 秒）" if r.returncode == 124 else (err[-1][:200] if err else f"退出码 {r.returncode}，没有结论行")
+    return 2, f"没跑成：{why}"
+
+
+def summary(day, report, full_path, scores_note, kb_line):
     """Counts and Bot names from an exam-audit JSON report; no drama names and no entry titles."""
     bots = report.get("bots", [])
 
@@ -386,6 +404,7 @@ def summary(day, report, full_path, scores_note):
                      f"超过每天上限 {sum(1 for d in days if d.get('over'))} 部次（上限 {report.get('scoresPerDay')}）")
     else:
         lines.append(f"- 原稿打分：{scores_note}")
+    lines.append(f"- 知识库考题核对：{kb_line}")
     lines.append(f"- 全文：{full_path}")
     return "\n".join(lines) + "\n"
 
@@ -412,12 +431,18 @@ def cmd_audit(args):
         with open(path, "w", encoding="utf-8") as f:
             f.write(body)
         os.chmod(path, 0o600)
+    kb_status, kb_line = kb_check(day)
     fd = workspace_dir(SUPERVISION)
     try:
-        write_into(fd, f"考后核对-{day.isoformat()}.md", summary(day, json.loads(raw.stdout), full, scores_note))
+        write_into(fd, f"考后核对-{day.isoformat()}.md", summary(day, json.loads(raw.stdout), full, scores_note, kb_line))
+        if kb_status == 1:
+            append_into(fd, "换题提醒.md", f"- {run_day.isoformat()} 知识库考题核对有命中，要按换题顺序换题，不改 git 历史"
+                        "（细节只给 root 看：/var/lib/muse-exam/kb-check/）\n")
     finally:
         os.close(fd)
     print(f"写了 {SUPERVISION}/考后核对-{day.isoformat()}.md，全文 {full}")
+    if kb_status == 2:
+        raise Stop(f"知识库考题核对{kb_line}")
 
 
 def unit_texts(script):
@@ -433,7 +458,7 @@ def unit_texts(script):
 
 
 def cmd_install(args):
-    for need in (NODE, EXAM_AUDIT, CONSOLE_DB, SCHEDULE, CHECK, "/usr/bin/python3"):
+    for need in (NODE, EXAM_AUDIT, CONSOLE_DB, SCHEDULE, CHECK, KB_CHECK, "/usr/bin/python3"):
         if not os.path.exists(need):
             raise Stop(f"缺 {need}")
     console_entries("exam")
