@@ -285,8 +285,10 @@ interface ToolArgsMap {
     output?: string;
     /** render 是否忽略 exports/.render_cache 里的逐镜缓存并全部重编；默认 false。 */
     force?: boolean;
-    /** render 可选：仅用于完整单集。独立复核并复用输入完全一致的已有候选。没有可复用收据时保留已有文件并另存候选。以返回的 output 为实际成片路径。 */
+    /** render 可选：仅用于完整单集。独立复核并复用输入完全一致的已有候选。没有可复用收据时保留已有文件并另存候选。以返回的 output 为实际成片路径。无人值守短剧的完整续渲染在编码前复核正式交付所需的源片证据。 */
     resume?: boolean;
+    /** render 可选：工作预览设 true，保留续渲染能力并跳过无人值守任务新增的正式源片预检。项目本身的严格要求仍适用。 */
+    candidate_only?: boolean;
     /** stage_delivery 必填。本集 02_剪映草稿 下由 jianying_draft 返回的实际草稿目录。 */
     draft?: string;
   } & Record<string, JsonValue>;
