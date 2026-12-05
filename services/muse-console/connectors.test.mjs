@@ -89,6 +89,8 @@ test('a card shows the expiry its token states, says 快到期 within the warnin
  const card=id=>{const from=html.indexOf('id="'+id+'"');return html.slice(from,html.indexOf('</div>',from));};
  assert.match(card('nexus'),/已过期/);assert.match(card('drama-shell'),/快到期/);assert.match(card('drama-shell'),/12\/07 10:00:00 到期/);
  assert.match(card('jubian'),/已连接/);assert.match(card('jubian'),/到期/);
+ const off=connectorsBody({base:'/console',csrf:'t',now,warnMs:0,states:[{id:'nexus',state:'ready',checkedAt:null,reason:null,expiresAt:now-1000},{id:'drama-shell',state:'ready',checkedAt:null,reason:null,expiresAt:now+2*day}]});
+ assert.doesNotMatch(off,/快到期/,'with the warning off a card says nothing before the expiry');assert.match(off,/已过期/);assert.match(off,/12\/07 10:00:00 到期/);
  // The account-token card says it is not the gateway's 剧变 service key, so an empty one does not read as broken generation.
  assert.match(card('jubian'),/剧变账号令牌/);assert.match(card('jubian'),/和网关调剧变模型用的服务密钥是两回事/);assert.doesNotMatch(card('nexus'),/服务密钥/);
 });

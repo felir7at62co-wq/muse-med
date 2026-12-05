@@ -22,11 +22,11 @@ const query=params=>{const search=new URLSearchParams();for(const [key,value] of
 
 /**
  * The connector cards. The 剧变 access token card (shown when the gateway lists it, to the owner only) also takes the 剧变 user id.
- * A token that states its expiry shows it; within `warnMs` of it the card says 快到期, and past it 已过期.
- * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null,expiresAt?:number|null}>,now?:number,warnMs?:number,focus?:string|null,error?:{id:string,code:string}|null}} data Base path, form token, the viewer's states from the gateway (one card for each connector it keeps), the time and warning lead time, the card asked for with `?c=`, and the last failed save.
+ * A token that states its expiry shows it; within `warnMs` of it the card says 快到期 (never with `warnMs` 0), and past it 已过期.
+ * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null,expiresAt?:number|null}>,now?:number,warnMs?:number,focus?:string|null,error?:{id:string,code:string}|null}} data Base path, form token, the viewer's states from the gateway (one card for each connector it keeps), the time and warning lead time (default 0), the card asked for with `?c=`, and the last failed save.
  * @returns {string} Page body.
  */
-export function connectorsBody({base,csrf,states,now=Date.now(),warnMs=3*86_400_000,focus=null,error=null}){
+export function connectorsBody({base,csrf,states,now=Date.now(),warnMs=0,focus=null,error=null}){
  const byId=new Map(states.map(item=>[item.id,item]));
  const cards=CONNECTORS.filter(({id})=>byId.has(id)).map(({id,name})=>{
   const item=byId.get(id),ends=item.state!=='none'&&Number.isSafeInteger(item.expiresAt)?item.expiresAt:null;

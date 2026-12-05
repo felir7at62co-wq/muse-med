@@ -182,8 +182,9 @@ export function loadConfig(env=process.env){
   dataOrigin:dataOrigin(env),
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
   connectors:flag(env,'MUSE_CONSOLE_CONNECTORS'),
-  // Days before a connector token's own expiry when the top line and its card start warning (owner's batch 2, P-C1).
-  connectorWarnDays:wholeNumber(env,'MUSE_CONSOLE_CONNECTOR_WARN_DAYS',3,1,30),
+  // Days before a connector token's own expiry when the top line and its card start warning (P-C1); 0, the default, warns
+  // only once it has expired (owner 12-05: fill it in again after it expires).
+  connectorWarnDays:wholeNumber(env,'MUSE_CONSOLE_CONNECTOR_WARN_DAYS',0,0,30),
   // Rows per candidate line and day, and per 剧种 in A 线 (owner 12-04: 50, adjustable without a release; read at startup).
   candidatesPerLine:wholeNumber(env,'MUSE_CONSOLE_CANDIDATES_PER_LINE',50,1,500),
  });

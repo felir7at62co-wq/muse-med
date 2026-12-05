@@ -62,5 +62,7 @@ test('a token is warned about before the expiry it states and shown as expired a
   assert.match(html,/消耗连接器过期了/);assert.doesNotMatch(html,/剧变连接器/);
   const later=createAlerts({connectors,records:()=>db,now:()=>now,warnMs:day});
   await later.warm({session:'s1'});assert.deepEqual(later.of({session:'s1'},false).connectors.map(item=>item.state),['expired'],'two days away is not yet within a one-day warning');
+  const off=createAlerts({connectors,records:()=>db,now:()=>now,warnMs:0});
+  await off.warm({session:'s1'});assert.deepEqual(off.of({session:'s1'},false).connectors,[{id:'nexus',name:'消耗',state:'expired'}],'with the warning off only the expired one shows');
  }finally{close();}
 });

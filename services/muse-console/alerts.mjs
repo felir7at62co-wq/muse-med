@@ -30,11 +30,11 @@ export function unpaidLines(db,{now,windowMs=LINE_WINDOW_MS}){
 /**
  * Alerts kept per viewer and refreshed in the background of page views.
  * A connector shows when it is expired or failed, when the expiry its token states has passed (as expired), or when that expiry
- * is less than `warnMs` away (`expiring`, with `expiresAt`), so a lapsing sign-in is renewed before what it reads stops.
- * @param {{connectors?:{list(session:string):Promise<{id:string,state:string,expiresAt?:number|null}[]>}|null,records:()=>import('node:sqlite').DatabaseSync,now?:()=>number,ttlMs?:number,waitMs?:number,warnMs?:number}} deps Connector source (absent when the console has none), the export database, a clock and the warning lead time.
+ * is less than `warnMs` away (`expiring`, with `expiresAt`); with `warnMs` 0 nothing shows before the expiry.
+ * @param {{connectors?:{list(session:string):Promise<{id:string,state:string,expiresAt?:number|null}[]>}|null,records:()=>import('node:sqlite').DatabaseSync,now?:()=>number,ttlMs?:number,waitMs?:number,warnMs?:number}} deps Connector source (absent when the console has none), the export database, a clock and the warning lead time (default 0, no warning).
  * @returns {{warm(viewer:{session:string},admin:boolean):Promise<void>,of(viewer:{session:string},admin:boolean):{connectors:{id:string,name:string,state:string,expiresAt?:number}[],lines:{provider:string,at:number}[]}}} Alerts.
  */
-export function createAlerts({connectors=null,records,now=Date.now,ttlMs=ALERT_TTL_MS,waitMs=ALERT_WAIT_MS,warnMs=3*86_400_000}){
+export function createAlerts({connectors=null,records,now=Date.now,ttlMs=ALERT_TTL_MS,waitMs=ALERT_WAIT_MS,warnMs=0}){
  const byViewer=new Map(),pending=new Map();
  let lines={at:0,value:[]};
  const names=new Map(CONNECTORS.map(item=>[item.id,item.name]));
