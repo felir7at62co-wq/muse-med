@@ -39,6 +39,7 @@ import {QUOTA_CSS} from './pages/quota.mjs';
 import {createQuotaRoutes} from './quota-routes.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serviceStates} from './status.mjs';
+import {timeGateway} from './timing.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
@@ -278,6 +279,9 @@ function navOf(ctx){
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
 export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,unitStates=serviceStates,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined),feishuSchedule=null,knowledgePages=createKnowledgePages({sources:config.knowledgeSources??[]})}){
+ // Each response says how long it waited for the gateway (Server-Timing), and spending totals are reused briefly.
+ const timing=timeGateway(gateway,{now});
+ gateway=timing.gateway;
  const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow};
  const base=config.basePath;
  const navScript=base+'/assets/nav.js?v='+NAV_VERSION,timelineScript=base+'/assets/timeline.js?v='+TIMELINE_VERSION;
@@ -1363,7 +1367,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   throw status('not_found',404);
  }
 
- const handle=async function handle(req,res){
+ const handle=async function handle(req,res){await timing.serve(res,()=>respond(req,res));};
+ async function respond(req,res){
   try{
    const url=new URL(req.url??'/','http://console.invalid');
    // A frame of this origin (Muse's web client, served through the gateway's relay, holds console pages in its chat cards):
@@ -1648,7 +1653,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    send(res,[400,403,404,409,410,413,415,502].includes(code)?code:500,messagePage({title:code===403?'没有权限':code===404?'找不到页面':code===410?'入口已关闭':code===502?'暂时读不到':code===409?'没有改成':'出错了',text,back:backOf(req)}));
    if(code>=500)console.error(JSON.stringify({level:'error',code:String(error?.message??'unknown').slice(0,80)}));
   }
- };
+ }
  // main()'s daily timer builds the candidate list through the same single-flight function.
  handle.buildCandidates=buildCandidatesNow;
  return handle;

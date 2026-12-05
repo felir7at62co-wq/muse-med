@@ -190,9 +190,10 @@ test('生成记录 · 语言 shows the chat money of exactly the filtered people
   const refused=cell(await app.page('u0','/console/records?range=today&person=uC'));
   assert.match(refused,/<span class="sv">—<\/span>/);assert.match(refused,/账本不让看这个人/);assert.doesNotMatch(refused,/¥/,'a refused read is not ¥0');
   down=true;
-  const away=cell(await app.page('u0','/console/records?range=today&group=lead:uA&part=stats'));
+  // A window not read in the last 30 seconds asks the ledger again (timing.mjs reuses one that was).
+  const away=cell(await app.page('u0','/console/records?range=7d&group=lead:uA&part=stats'));
   assert.match(away,/<span class="sv">—<\/span>/);assert.match(away,/额度服务连不上，请稍后再试/);assert.doesNotMatch(away,/¥/);
-  assert.deepEqual((await app.api('u0','records?range=today')).spend,{chatFen:null,heldFen:null,unpriced:null,error:'额度服务连不上，请稍后再试'});
+  assert.deepEqual((await app.api('u0','records?range=7d')).spend,{chatFen:null,heldFen:null,unpriced:null,error:'额度服务连不上，请稍后再试'});
  }finally{await app.close();}
 });
 
