@@ -18,7 +18,8 @@ it.each([
   'http://localhost/feedback', 'http://localhost:19488/feedback',
   'http://127.0.0.1:19488/feedback', 'http://[::1]:19488/feedback',
 ])('accepts an HTTPS or exact loopback HTTP feedback page (%s)', (feedbackUrl) => {
-  expect(MuseAccountPageConfig({ feedbackUrl })).toEqual({ feedbackUrl, gatewayRetryMs: 3_000, videoBatchPollMs: 5_000 })
+  expect(MuseAccountPageConfig({ feedbackUrl }))
+    .toEqual({ feedbackUrl, gatewayRetryMs: 3_000, videoBatchPollMs: 5_000, detailsTimeoutMs: 20_000, usageTimeoutMs: 15_000 })
 })
 
 it.each([
@@ -62,3 +63,15 @@ it.each([
     expect(openSettings).not.toHaveBeenCalled()
   } else expect(openSettings).toHaveBeenCalledOnce()
 })
+
+const WAITS = ['detailsTimeoutMs', 'usageTimeoutMs'] as const
+
+it.each(WAITS.flatMap(key => [1_000, 20_000, 120_000].map(value => [key, value] as const)))(
+  'accepts a whole-millisecond %s within one second and two minutes (%s)', (key, value) => {
+    expect(MuseAccountPageConfig({ feedbackUrl: 'https://muse.example/feedback', [key]: value })[key]).toBe(value)
+  })
+
+it.each(WAITS.flatMap(key => [0, 999, 120_001, 1_500.5].map(value => [key, value] as const)))(
+  'rejects a %s outside one second to two minutes (%s)', (key, value) => {
+    expect(() => MuseAccountPageConfig({ feedbackUrl: 'https://muse.example/feedback', [key]: value })).toThrow()
+  })

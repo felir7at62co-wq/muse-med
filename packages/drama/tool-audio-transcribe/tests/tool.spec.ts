@@ -34,7 +34,7 @@ async function fixture(gate?: TranscribeReleaseGate, nextStep: readonly UserMess
   if (gate !== undefined) ctx.provide('museTranscribeRelease', gate)
   const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
   await ctx.plugin(MuseAccountService, { controller: {
-    details: async () => { throw new Error('Unused fixture details') },
+    details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status, logout: status, login: async () => { throw new Error('login is not part of a model tool call') },
   } })
   await ctx.plugin(SystemPrompt).await()

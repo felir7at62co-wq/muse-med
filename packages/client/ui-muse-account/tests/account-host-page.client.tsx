@@ -12,6 +12,7 @@ import { mountMuseAccountSettings } from '../src/client/mount.ts'
 
 interface AccountTransport {
   details(request: import('@deepseek-ai/dsh-muse-account/types').MuseAccountDetailsRequest): Promise<RemoteResult<import('@deepseek-ai/dsh-muse-account/types').MuseAccountDetails>>
+  usage(request: import('@deepseek-ai/dsh-muse-account/types').MuseAccountDetailsRequest): Promise<RemoteResult<import('@deepseek-ai/dsh-muse-account/types').MuseAccountRelayUsage>>
   status(request: MuseAccountStatusRequest): Promise<RemoteResult<MuseAccountStatus>>
   login(request: MuseAccountLoginRequest): Promise<RemoteResult<MuseAccountLoginResult>>
   logout(): Promise<RemoteResult<MuseAccountStatus>>

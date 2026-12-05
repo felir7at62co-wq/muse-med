@@ -33,6 +33,7 @@ afterAll(dom.dispose)
 interface PageFixture {
   mountAccountPage: (host: {
     details(request: import('../../../host/muse-account/src/types.ts').MuseAccountDetailsRequest): Promise<RemoteResult<import('../../../host/muse-account/src/types.ts').MuseAccountDetails>>
+    usage(request: import('../../../host/muse-account/src/types.ts').MuseAccountDetailsRequest): Promise<RemoteResult<import('../../../host/muse-account/src/types.ts').MuseAccountRelayUsage>>
     status(request: MuseAccountStatusRequest): Promise<RemoteResult<MuseAccountStatus>>
     login(request: MuseAccountLoginRequest): Promise<RemoteResult<MuseAccountLoginResult>>
     logout(): Promise<RemoteResult<MuseAccountStatus>>
@@ -92,6 +93,7 @@ async function bench() {
       const page = await mountAccountPage({
         status: request => outcome(() => service.status(request)),
         details: request => outcome(() => service.details(request)),
+        usage: request => outcome(() => service.usage(request)),
         login: request => outcome(() => service.login(request)),
         logout: () => outcome(() => service.logout()),
         startBrowserLogin: () => outcome(() => service.startBrowserLogin()),

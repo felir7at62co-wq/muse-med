@@ -1,5 +1,5 @@
 /** HTTP adapter for the MUSE account gateway. Credentials stay in request bodies. */
-import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountRelayDetails } from './types.ts'
+import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountRelayDetails, MuseAccountRelayUsage } from './types.ts'
 import { readMuseAccountDetails, readMuseAccountProfile } from './account-details.ts'
 import { museAccountRelayQuery, probeMuseAccountRelayIdentity, readMuseAccountRelayIdentity, readMuseAccountRelayUsage } from './account-relay-details.ts'
 import { readMuseAccountRelayWorkbench } from './account-history.ts'
@@ -52,6 +52,8 @@ export interface MuseAccountGateway {
   register(username: string, password: string): Promise<string>
   identity(cookie: string): Promise<MuseAccountIdentity>
   details(cookie: string, request: MuseAccountDetailsRequest): Promise<MuseAccountDetails>
+  /** Read one account-data-v1 usage page; `request` selects its period, range and cursor. */
+  usage(cookie: string, request: MuseAccountDetailsRequest): Promise<MuseAccountRelayUsage>
   signOut(cookie: string): Promise<void>
 }
 
@@ -150,8 +152,7 @@ export function createMuseAccountGateway(baseUrl: string, requestTimeoutMs: numb
     return
   }
 
-  async function relayDetails(cookie: string, options: MuseAccountDetailsRequest, knownAccount?: MuseAccountRelayDetails['account']): Promise<MuseAccountRelayDetails> {
-    const relayQuery = museAccountRelayQuery(options)
+  async function relayDetails(cookie: string, knownAccount?: MuseAccountRelayDetails['account']): Promise<MuseAccountRelayDetails> {
     const account = knownAccount ?? await readMuseAccountRelayIdentity(await personalGet('/api/muse/identity', cookie))
     const profileResponse = await optionalPersonalGet('/api/muse/profile', cookie)
     const profile = profileResponse === undefined ? undefined : await readMuseAccountProfile(profileResponse, account)
@@ -160,18 +161,17 @@ export function createMuseAccountGateway(baseUrl: string, requestTimeoutMs: numb
       read: async (range, signal) => await optionalPersonalGet('/api/workbench?' + new URLSearchParams({ scope: 'self', ...range }).toString(), cookie, signal),
     })
     const organization = profile?.organization ?? workbench.organization
-    const usage = await readMuseAccountRelayUsage(await personalGet('/api/muse/usage?' + relayQuery.toString(), cookie))
     return { protocol: 'account-data-v1', account, ...(profile === undefined ? {} : { profile }),
       ...(organization === undefined ? {} : { organization }), ...(workbench.history === undefined ? {} : { history: workbench.history }),
       availability: { profile: profile === undefined ? 'unavailable' : 'available',
         groups: profile === undefined ? 'unavailable' : 'available',
-        feishuOrganization: organization?.status === 'available' ? 'available' : 'unavailable' }, usage }
+        feishuOrganization: organization?.status === 'available' ? 'available' : 'unavailable' } }
   }
 
   return {
     async details(cookie, options) {
       const account = await probeRelayIdentity(cookie)
-      if (account !== undefined) return await relayDetails(cookie, options, account)
+      if (account !== undefined) return await relayDetails(cookie, account)
       const query = new URLSearchParams()
       if (options.period !== undefined) query.set('period', options.period)
       if (options.offset !== undefined) query.set('offset', String(options.offset))
@@ -181,7 +181,7 @@ export function createMuseAccountGateway(baseUrl: string, requestTimeoutMs: numb
         if (response.status === 404) {
           try { await response.body?.cancel() }
           catch (_error) { /* The unsupported details endpoint does not supply account data. */ }
-          return await relayDetails(cookie, options)
+          return await relayDetails(cookie)
         }
         if (response.status === 303 || response.status === 401) throw new MuseGatewayError('invalid-credentials')
         if (response.status === 429) throw new MuseGatewayError('rate-limited')
@@ -193,6 +193,9 @@ export function createMuseAccountGateway(baseUrl: string, requestTimeoutMs: numb
           catch (_error) { /* A rejected response keeps its bounded failure classification. */ }
         }
       }
+    },
+    async usage(cookie, options) {
+      return await readMuseAccountRelayUsage(await personalGet('/api/muse/usage?' + museAccountRelayQuery(options).toString(), cookie))
     },
     async signIn(username, password) {
       const response = await post('/login', new URLSearchParams({ username, password }))

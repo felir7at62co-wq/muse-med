@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/muse-account-usage-read/guide.md
+/:
+  en: 8500f388bd033206
+  zh: 5f62ce803d88b554
+/muse-relay-usage-is-a-separate-account-read:
+  en: 9c0885c642a6e014
+  zh: 1f0135a55a53abad
+/muse-relay-usage-is-a-separate-account-read/change:
+  en: 8c98e0a813ec9b28
+  zh: 5ffb705a6e68d638
+/muse-relay-usage-is-a-separate-account-read/migration:
+  en: 804e531c0068d072
+  zh: c8a2cd31cf0a9364

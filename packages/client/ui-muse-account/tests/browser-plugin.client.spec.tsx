@@ -40,6 +40,7 @@ async function bench() {
   const mount = vi.fn(() => Promise.resolve(disposeMount))
   const status = vi.fn(async () => ({ ok: true as const, value: { state: 'signed-out' as const } }))
   const details = vi.fn(async () => ({ ok: false as const, error: { code: 'muse-account/gateway-unavailable', message: 'private detail' } }))
+  const usage = vi.fn(async () => ({ ok: false as const, error: { code: 'muse-account/gateway-unavailable', message: 'private usage' } }))
   const login = vi.fn(async () => ({ ok: false as const, error: { code: 'muse-account/invalid-credentials', message: 'private' } }))
   const logout = vi.fn(async () => ({ ok: true as const, value: { state: 'signed-out' as const } }))
   const browser = {
@@ -57,17 +58,24 @@ async function bench() {
   ctx.provide('remote', {
     $mount: mount,
     get museAccount() {
-      return ctx.get('remote.museAccount') as { status: typeof status; details: typeof details; login: typeof login; logout: typeof logout; feedback: typeof feedback } & typeof browser & typeof videos
+      return ctx.get('remote.museAccount') as {
+        status: typeof status
+        details: typeof details
+        usage: typeof usage
+        login: typeof login
+        logout: typeof logout
+        feedback: typeof feedback
+      } & typeof browser & typeof videos
     },
   })
-  ctx.provide('remote.museAccount', { status, details, login, logout, feedback, ...browser, ...videos })
+  ctx.provide('remote.museAccount', { status, details, usage, login, logout, feedback, ...browser, ...videos })
   const slots = ctx.get('slots') as SlotRegistry
   slots.register({ name: 'root', children: {
     'settings.section': { kind: 'list', scope: 'root' },
     'settings.launcher': { kind: 'single', scope: 'root' },
     'settings.onboarding': { kind: 'list', scope: 'root' },
   } } as never, () => null)
-  return { ctx, slots, locale, mount, disposeMount, status, details, login, logout, feedback, ...browser, ...videos }
+  return { ctx, slots, locale, mount, disposeMount, status, details, usage, login, logout, feedback, ...browser, ...videos }
 }
 
 describe('MUSE account browser plugin', () => {
@@ -196,6 +204,8 @@ describe('MUSE account browser plugin', () => {
     await injected.status({ verify: false })
     expect(await injected.details({ period: '7d', offset: 50, limit: 50 })).toEqual({ ok: false, code: 'muse-account/gateway-unavailable' })
     expect(b.details).toHaveBeenCalledWith({ period: '7d', offset: 50, limit: 50 })
+    expect(await injected.usage({ period: '30d', offset: 0, limit: 50 })).toEqual({ ok: false, code: 'muse-account/gateway-unavailable' })
+    expect(b.usage).toHaveBeenCalledWith({ period: '30d', offset: 0, limit: 50 })
     const refusal = await injected.login({ username: 'writer', password: 'private-password', registerIfMissing: false })
     await injected.logout()
     const id = 'attempt' as import('@deepseek-ai/dsh-muse-account/types').MuseBrowserLoginId

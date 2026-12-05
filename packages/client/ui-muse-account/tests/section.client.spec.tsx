@@ -22,8 +22,11 @@ const ATTEMPT: MuseBrowserLoginAttempt = {
 function props(overrides: Partial<MuseAccountInjected> = {}): MuseAccountSectionProps {
   const injected: MuseAccountInjected = {
     gatewayRetryMs: 60_000,
+    detailsTimeoutMs: 60_000,
+    usageTimeoutMs: 60_000,
     status: vi.fn(async () => ({ ok: true as const, value: SIGNED_OUT })),
     details: vi.fn(async () => ({ ok: false as const, code: 'muse-account/gateway-unavailable' })),
+    usage: vi.fn(async () => ({ ok: false as const, code: 'muse-account/gateway-unavailable' })),
     login: vi.fn(async () => ({ ok: true as const, value: { outcome: 'signed-in' as const, status: SIGNED_IN } })),
     logout: vi.fn(async () => ({ ok: true as const, value: SIGNED_OUT })),
     startBrowserLogin: vi.fn(async () => ({ ok: false as const, code: 'muse-account/gateway-unavailable' })),
@@ -443,6 +446,7 @@ it('opens only the supplied management URL for a verified administrator', async 
   fireEvent.click(await screen.findByRole('button', { name: 'adminManagement' }))
   expect(screen.getByRole('heading', { name: 'title', level: 3 })).toBeDefined()
   expect(open).toHaveBeenCalledExactlyOnceWith(adminUrl, '_blank', 'noopener,noreferrer')
+  expect(screen.getByRole('status').textContent).toBe('openedInBrowser')
 })
 
 it.each([
@@ -462,13 +466,14 @@ it.each([
   },
 )
 
-it('opens the supplied computer list for a signed-in account and offers no link without one', async () => {
+it('opens the supplied computer list in the browser, says so, and offers no link without one', async () => {
   const computersUrl = 'https://muse.test/computers'
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
   const account: MuseAccountStatus = { ...SIGNED_IN, verified: false, computersUrl }
   const { unmount } = render(<MuseAccountSection {...props({ status: async () => ({ ok: true, value: account }) })} />)
   fireEvent.click(await screen.findByRole('button', { name: 'computers' }))
   expect(open).toHaveBeenCalledExactlyOnceWith(computersUrl, '_blank', 'noopener,noreferrer')
+  expect(screen.getByRole('status').textContent).toBe('openedInBrowser')
   unmount()
   render(<MuseAccountSection {...props({ status: async () => ({ ok: true, value: SIGNED_IN }) })} />)
   await screen.findByText('accountNamed')

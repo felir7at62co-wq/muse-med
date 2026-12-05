@@ -34,10 +34,10 @@ import type { MuseCreditMe, MuseCreditSummary, MuseCreditTransferResult, MuseCre
 import type { MuseAdministratorChange, MuseAdministratorChangeRequest, MuseAdministratorConfirmRequest, MuseAdministratorConfirmation, MuseAdministrators } from './types.ts'
 import type { MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock, MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest } from './types.ts'
 import type { MuseRankFilter, MuseRankOptions, MuseRankView } from './types.ts'
-import type { MuseConnectorStates, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
+import type { MuseConnectorStates, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountRelayUsage, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
 
 /** Account operations implemented by the product-home controller. */
-type AccountOperations = Pick<MuseAccountController, 'status' | 'login' | 'logout' | 'details'>
+type AccountOperations = Pick<MuseAccountController, 'status' | 'login' | 'logout' | 'details' | 'usage'>
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -622,13 +622,24 @@ export class MuseAccountService extends TypertRemoteService {
   }
 
   /**
-   * Read profile, assigned groups, and token usage for the saved Muse login.
-   * @param request - Usage period and page; omission of fields selects gateway defaults.
+   * Read profile and assigned groups for the saved Muse login; legacy gateways also return token usage.
+   * @param request - Usage period and page for legacy gateways; omission of fields selects gateway defaults.
    * @returns Validated current-account data without credentials or model content.
    */
   @Remote('details')
   async details(request: MuseAccountDetailsRequest): Promise<MuseAccountDetails> {
     try { return await this.controller.details(request) }
+    catch (error) { throw remoteFailure(error) }
+  }
+
+  /**
+   * Read one account-data-v1 usage page for the saved Muse login, apart from {@link details}.
+   * @param request - Usage period, range and cursor; omission of fields selects gateway defaults.
+   * @returns Validated relay usage without credentials or model content.
+   */
+  @Remote('usage')
+  async usage(request: MuseAccountDetailsRequest): Promise<MuseAccountRelayUsage> {
+    try { return await this.controller.usage(request) }
     catch (error) { throw remoteFailure(error) }
   }
 

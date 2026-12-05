@@ -9,9 +9,13 @@ export interface MuseAccountPageConfig {
   gatewayRetryMs: number
   /** Milliseconds between reads of a Bot or group page's video batches while DS Bot shows the page's background bubble. */
   videoBatchPollMs: number
+  /** Milliseconds the account page waits for an account-details read before it offers a retry and drops the late answer. */
+  detailsTimeoutMs: number
+  /** Milliseconds the account page waits for one usage page before its usage card offers a retry and drops the late answer. */
+  usageTimeoutMs: number
 }
 
-/** Validate the product's public feedback URL, the account page's retry interval and the video batch read interval. */
+/** Validate the public feedback URL, the retry interval, the account-details and usage waits and the video batch read interval. */
 export const MuseAccountPageConfig: z<Partial<MuseAccountPageConfig>, MuseAccountPageConfig> = z.object({
   feedbackUrl: z.transform(z.string().pattern(
     /^(?:https:\/\/[^/\s?#]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]+)?)\/[^\s]*$/u,
@@ -26,6 +30,8 @@ export const MuseAccountPageConfig: z<Partial<MuseAccountPageConfig>, MuseAccoun
   }).required(),
   gatewayRetryMs: z.number().step(1).min(1_000).max(60_000).default(3_000),
   videoBatchPollMs: z.number().step(1).min(1_000).max(60_000).default(5_000),
+  detailsTimeoutMs: z.number().step(1).min(1_000).max(120_000).default(20_000),
+  usageTimeoutMs: z.number().step(1).min(1_000).max(120_000).default(15_000),
 })
 
 /** Bootstrap key for the public page configuration; the bundled ds-bot plugin also reads `feedbackUrl` from it. */

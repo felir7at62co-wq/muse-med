@@ -2984,9 +2984,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'details\') async details(request: MuseAccountDetailsRequest): Promise<MuseAccountDetails>',
-        description: 'Read profile, assigned groups, and token usage for the saved Muse login.',
-        parameters: [{ name: 'request', description: 'Usage period and page; omission of fields selects gateway defaults.' }],
+        description: 'Read profile and assigned groups for the saved Muse login; legacy gateways also return token usage.',
+        parameters: [{ name: 'request', description: 'Usage period and page for legacy gateways; omission of fields selects gateway defaults.' }],
         returns: 'Validated current-account data without credentials or model content.',
+      },
+      {
+        signature: '@Remote(\'usage\') async usage(request: MuseAccountDetailsRequest): Promise<MuseAccountRelayUsage>',
+        description: 'Read one account-data-v1 usage page for the saved Muse login, apart from details.',
+        parameters: [{ name: 'request', description: 'Usage period, range and cursor; omission of fields selects gateway defaults.' }],
+        returns: 'Validated relay usage without credentials or model content.',
       },
       {
         signature: '@Remote(\'login\') async login(request: MuseAccountLoginRequest): Promise<MuseAccountLoginResult>',
@@ -9528,7 +9534,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseAccountRelayDetails',
-    declaration: 'export interface MuseAccountRelayDetails {\n    readonly protocol: \'account-data-v1\';\n    readonly account: {\n        readonly id: MuseAccountId;\n        readonly username: string;\n    };\n    readonly profile?: MuseAccountProfile;\n    readonly organization?: MuseAccountProfile[\'organization\'];\n    readonly history?: MuseAccountRelayHistory;\n    readonly availability: {\n        readonly profile: \'available\' | \'unavailable\';\n        readonly groups: \'available\' | \'unavailable\';\n        readonly feishuOrganization: \'available\' | \'unavailable\';\n    };\n    readonly usage: MuseAccountRelayUsage;\n}',
+    declaration: 'export interface MuseAccountRelayDetails {\n    readonly protocol: \'account-data-v1\';\n    readonly account: {\n        readonly id: MuseAccountId;\n        readonly username: string;\n    };\n    readonly profile?: MuseAccountProfile;\n    readonly organization?: MuseAccountProfile[\'organization\'];\n    readonly history?: MuseAccountRelayHistory;\n    readonly availability: {\n        readonly profile: \'available\' | \'unavailable\';\n        readonly groups: \'available\' | \'unavailable\';\n        readonly feishuOrganization: \'available\' | \'unavailable\';\n    };\n}',
   },
   {
     name: 'MuseAccountRelayHistory',

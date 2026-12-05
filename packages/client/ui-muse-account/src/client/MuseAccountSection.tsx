@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { MuseAccountDetails as AccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from '@deepseek-ai/dsh-muse-account/types'
+import type { MuseAccountDetails as AccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountRelayUsage, MuseAccountStatus, MuseAccountStatusRequest } from '@deepseek-ai/dsh-muse-account/types'
 import type { MuseAccountLocaleKey } from './locales.ts'
 import type { MuseBrowserLoginAttempt, MuseBrowserLoginId, MuseBrowserLoginResult } from '@deepseek-ai/dsh-muse-account/types'
 import css from './MuseAccountSection.module.css'
@@ -16,10 +16,16 @@ export type MuseAccountOutcome<T> = { readonly ok: true; readonly value: T } | {
 export interface MuseAccountInjected {
   /** Milliseconds between automatic account checks while the gateway cannot be reached. */
   readonly gatewayRetryMs: number
+  /** Milliseconds to wait for an account-details read before offering a retry. */
+  readonly detailsTimeoutMs: number
+  /** Milliseconds to wait for one usage page before offering a retry in the usage card. */
+  readonly usageTimeoutMs: number
   /** Read the stored identity or verify its cookie with the gateway. */
   status: (request: MuseAccountStatusRequest) => Promise<MuseAccountOutcome<MuseAccountStatus>>
-  /** Read the current account's own profile, groups and model usage. */
+  /** Read the current account's own profile and groups; legacy services also return model usage. */
   details: (request: MuseAccountDetailsRequest) => Promise<MuseAccountOutcome<AccountDetails>>
+  /** Read one account-data-v1 usage page of the current account. */
+  usage: (request: MuseAccountDetailsRequest) => Promise<MuseAccountOutcome<MuseAccountRelayUsage>>
   /** Submit user-entered credentials directly to the Host. */
   login: (request: MuseAccountLoginRequest) => Promise<MuseAccountOutcome<MuseAccountLoginResult>>
   /** Remove the saved session cookie. */
@@ -249,6 +255,15 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
     }
   }
 
+  /**
+   * Open a website page; Desktop hands it to the system browser, so the app itself does not change and says where it went.
+   * @param url - The Host-supplied page, opened without credentials.
+   */
+  const openInBrowser = (url: string | undefined): void => {
+    window.open(url, '_blank', 'noopener,noreferrer')
+    setNotice('openedInBrowser')
+  }
+
   return (
     <div className={css.section}>
       <h3 className={css.title}>{t('title')}</h3>
@@ -267,9 +282,9 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
               <Button disabled={busy} onClick={() => { void readStatus() }}>{t('verify')}</Button>
               {account.computersUrl === undefined
                 ? null
-                : <Button disabled={busy} onClick={() => { window.open(account.computersUrl, '_blank', 'noopener,noreferrer') }}>{t('computers')}</Button>}
+                : <Button disabled={busy} onClick={() => { openInBrowser(account.computersUrl) }}>{t('computers')}</Button>}
               {account.verified && account.admin === true && account.adminUrl
-                ? <Button disabled={busy} onClick={() => { window.open(account.adminUrl, '_blank', 'noopener,noreferrer') }}>{t('adminManagement')}</Button>
+                ? <Button disabled={busy} onClick={() => { openInBrowser(account.adminUrl) }}>{t('adminManagement')}</Button>
                 : null}
               <Button disabled={busy} onClick={() => { void signOut() }}>{t('signOut')}</Button>
             </div>
@@ -293,7 +308,8 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
           </div>}
       {notice === undefined ? null : <p className={css.notice} role="status">{t(notice)}</p>}
       {account?.state === 'signed-in' && account.verified && onSignedIn === undefined
-        ? <MuseAccountDetails key={account.username} t={t} details={details} onInvalidSession={invalidateSession} />
+        ? <MuseAccountDetails key={account.username} t={t} details={details} detailsTimeoutMs={props.detailsTimeoutMs}
+          usage={props.usage} usageTimeoutMs={props.usageTimeoutMs} onInvalidSession={invalidateSession} />
         : null}
     </div>
   )

@@ -54,6 +54,7 @@
     "src/client/MuseAccountHistory.tsx",
     "src/client/MuseAccountRelayDetails.tsx",
     "src/client/MuseAccountUsageFooter.tsx",
+    "src/client/account-read.ts",
     "src/client/MuseAccountSection.tsx",
     "src/client/video-batch-source.ts",
     "src/client/VideoBatchSource.tsx"

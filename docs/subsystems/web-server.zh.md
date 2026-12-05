@@ -457,11 +457,18 @@ async creditTransfer(request: MuseCreditTransferRequest, signal?: AbortSignal): 
 @Remote('status') async status(request: MuseAccountStatusRequest): Promise<MuseAccountStatus>
 
 /**
- * Read profile, assigned groups, and token usage for the saved Muse login.
- * @param request - Usage period and page; omission of fields selects gateway defaults.
+ * Read profile and assigned groups for the saved Muse login; legacy gateways also return token usage.
+ * @param request - Usage period and page for legacy gateways; omission of fields selects gateway defaults.
  * @returns Validated current-account data without credentials or model content.
  */
 @Remote('details') async details(request: MuseAccountDetailsRequest): Promise<MuseAccountDetails>
+
+/**
+ * Read one account-data-v1 usage page for the saved Muse login, apart from {@link details}.
+ * @param request - Usage period, range and cursor; omission of fields selects gateway defaults.
+ * @returns Validated relay usage without credentials or model content.
+ */
+@Remote('usage') async usage(request: MuseAccountDetailsRequest): Promise<MuseAccountRelayUsage>
 
 /**
  * Sign in using UI-submitted credentials; registration requires an explicit choice.

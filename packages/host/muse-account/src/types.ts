@@ -210,7 +210,10 @@ export interface MuseAccountRelayHistory {
   }
 }
 
-/** Account-data-v1 identity and relay measurements, with optional verified personal profile support. */
+/**
+ * Account-data-v1 identity, optional verified personal profile, departments and recorded history. Relay usage pages are read
+ * separately as {@link MuseAccountRelayUsage}, so a slow usage read does not delay these fields.
+ */
 export interface MuseAccountRelayDetails {
   readonly protocol: 'account-data-v1'
   readonly account: { readonly id: MuseAccountId; readonly username: string }
@@ -225,7 +228,6 @@ export interface MuseAccountRelayDetails {
     readonly groups: 'available' | 'unavailable'
     readonly feishuOrganization: 'available' | 'unavailable'
   }
-  readonly usage: MuseAccountRelayUsage
 }
 
 /** Current-account data with explicit gateway capabilities and measurement coverage. */
