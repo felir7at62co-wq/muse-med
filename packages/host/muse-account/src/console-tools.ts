@@ -15,7 +15,8 @@
  * a change that spends no money goes ahead under the account's role without a card, and one only the person may approve
  * is refused with a pointer to the Bot's own chat, because a group cannot show a card (owner decision 2026-11-30).
  * Someone else using this Muse, any other group's turn, a subagent's session and a turn DS Bot cannot place change
- * nothing and read only the selection data the editor Bots choose from (`SELECTION_READS`), without the people in it.
+ * nothing and read only the selection data the editor Bots choose from and the script library (`OUTSIDE_READS`), without
+ * the people in them.
  * Who asked is decided before the ability list is read, so such a turn never sees the list, the signed-in person's name
  * or role, or which abilities this account holds from which names it is refused.
  *
@@ -56,25 +57,28 @@ export type ConsoleAsker = 'owner' | 'own-schedule' | 'account' | 'room' | 'chat
 /** A JSON object as the console sent it. */
 type JsonRecord = Record<string, unknown>
 
-/** A selection read's result as a turn this account did not ask sees it, or undefined when it is not in a form the view knows. */
+/** An outside read's result as a turn this account did not ask sees it, or undefined when it is not in a form the view knows. */
 type OutsideView = (result: JsonRecord) => JsonRecord | undefined
 
 /**
- * Read-only selection data the editor Bots choose topics from — the candidate list, the data boards, the reserve and the
- * Douyin daily views — each with what a turn this account did not ask may see of it. These answer in any turn, a turn
- * another Bot forwarded included (owner decision 2026-11-30 20:22, feedback afb891fc); every other read keeps the turn
- * rule, and nothing here writes. A read is a selection read only through its entry here, so none reaches such a turn
- * before someone has decided what of it that turn may see.
+ * The reads a turn this account did not ask may make, each with what such a turn may see of it: the selection data the
+ * editor Bots choose topics from — the candidate list, the data boards, the reserve and the Douyin daily views (owner
+ * decision 2026-11-30 20:22, feedback afb891fc) — and the script library's list and one script with its text (owner
+ * decision 2026-12-06, feedback bb177719). These answer in any turn, a turn another Bot forwarded, another person using
+ * this Muse and a subagent's session included; every other read keeps the turn rule, and nothing here writes. A read
+ * reaches such a turn only through its entry here, so none does before someone has decided what of it that turn may see.
  */
 const OUTSIDE_VIEWS: ReadonlyMap<string, OutsideView> = new Map<string, OutsideView>([
   ['tasks.candidates', candidatesOutside],
   ['data.boards', unchanged],
   ['data.reserve', reserveOutside],
   ['data.douyin', unchanged],
+  ['scripts.list', scriptsOutside],
+  ['scripts.read', scriptOutside],
 ])
 
-/** The selection reads by name; what an outside turn sees of each is in `OUTSIDE_VIEWS`. */
-export const SELECTION_READS: ReadonlySet<string> = new Set(OUTSIDE_VIEWS.keys())
+/** The reads an outside turn may make, by name; what it sees of each is in `OUTSIDE_VIEWS`. */
+export const OUTSIDE_READS: ReadonlySet<string> = new Set(OUTSIDE_VIEWS.keys())
 
 /** How a prepared change was answered on the card. */
 type Answer = { go: true } | { go: false; reason: string }
@@ -99,8 +103,10 @@ const NOTHING_CHANGED = '什么都没改。'
  * @returns The sentence.
  */
 export function notThePersonsTurnText(what: string, nothing: string, also = ''): string {
-  return `这一轮不是用户本人在 Muse 里亲手发起的（团队 Bot 转来的回报、别人借用这台 Muse、子代理开的会话、来源认不出的消息，都算），所以不能${what}。`
-    + '账号和权限没有问题，不用重新登录或换账号。等用户本人在对话里说一句话，再用同样的参数重试一次。' + also + nothing
+  return `能不能${what}看的是这一轮由谁发起，所以同一件事这一轮不行、下一轮可能就行。`
+    + '这一轮是团队 Bot 转来的回报、别人借用这台 Muse、子代理开的会话或来源认不出的消息发起的，不算本人，'
+    + `所以不能${what}；本人在 Muse 里打字、或在 Bot 自己的私聊里点卡答复的那一轮可以。`
+    + '账号和权限没有问题，不用重新登录或换账号。等用户本人在对话里说一句话或点一下卡，再用同样的参数重试一次。' + also + nothing
 }
 
 /**
@@ -124,7 +130,7 @@ export function notThePersonsTurn(what: string, nothing: string, also = ''): Jso
 
 /** How one console read ended for the turn that asked, before it is worded for whoever reads it. */
 export type ConsoleReadOutcome =
-  /** A turn this account did not ask named something other than a selection read; the list was not read. */
+  /** A turn this account did not ask named something other than an outside read; the list was not read. */
   | { readonly kind: 'not-your-turn' }
   | { readonly kind: 'list'; readonly list: MuseConsoleAbilities }
   | { readonly kind: 'missing' }
@@ -134,14 +140,14 @@ export type ConsoleReadOutcome =
   | { readonly kind: 'export' }
   /** The console's answer, reduced by the read's outside view in a turn this account did not ask. */
   | { readonly kind: 'done'; readonly answer: unknown }
-  /** A selection read in a turn this account did not ask whose answer its outside view does not know. */
+  /** An outside read in a turn this account did not ask whose answer its outside view does not know. */
   | { readonly kind: 'unreadable' }
   /** The console call failed; `reason` is the console's own sentence where it gave one. */
   | { readonly kind: 'failed'; readonly code: MuseConsoleFailure; readonly reason?: string }
 
 /**
  * One console read under the turn rule, shared by `muse_console_read` and the `muse` command's Host connection. A turn
- * this account did not ask (`elsewhere`, or one nothing places) reads only the selection reads, through their outside
+ * this account did not ask (`elsewhere`, or one nothing places) reads only the outside reads, through their outside
  * views, and is refused before the ability list is read. Every other turn reads what the account may read.
  * @param client - Console calls with the saved Muse sign-in.
  * @param who - Who the turn belongs to.
@@ -153,7 +159,7 @@ export type ConsoleReadOutcome =
 export async function readInTurn(client: MuseConsoleClient, who: ConsoleAsker | 'unknown', name: string,
   args: Record<string, unknown>, labels: MuseCallLabels): Promise<ConsoleReadOutcome> {
   const outside = who === 'elsewhere' || who === 'unknown'
-  if (outside && !SELECTION_READS.has(name)) return { kind: 'not-your-turn' }
+  if (outside && !OUTSIDE_READS.has(name)) return { kind: 'not-your-turn' }
   let list: MuseConsoleAbilities
   try { list = await client.abilities() } catch (error) { return failedOf(error) }
   if (name === 'abilities') return { kind: 'list', list }
@@ -165,7 +171,7 @@ export async function readInTurn(client: MuseConsoleClient, who: ConsoleAsker | 
   try {
     const answer = await client.ability(name, args, labels)
     if (!outside) return { kind: 'done', answer }
-    // A selection read in a turn this account did not ask: the rows without who took, asked for or worked on them.
+    // An outside read in a turn this account did not ask: the rows without who took, asked for, wrote or worked on them.
     const shown = outsideAnswer(name, answer)
     return shown === undefined ? { kind: 'unreadable' } : { kind: 'done', answer: shown }
   } catch (error) { return failedOf(error) }
@@ -183,7 +189,7 @@ function failedOf(error: unknown): ConsoleReadOutcome {
 
 /** The ability list as one turn may see it. */
 export interface TurnAbilities {
-  /** A turn this account did not ask: it sees only the selection reads, and not who is signed in. */
+  /** A turn this account did not ask: it sees only the outside reads, and not who is signed in. */
   readonly outside: boolean
   readonly at: number
   readonly moneyUnit?: MuseConsoleAbilities['moneyUnit']
@@ -193,7 +199,7 @@ export interface TurnAbilities {
 }
 
 /**
- * The ability list for the `muse` command inside a turn. A turn this account did not ask gets only the selection reads'
+ * The ability list for the `muse` command inside a turn. A turn this account did not ask gets only the outside reads'
  * entries, which tell it nothing `readInTurn` would not answer, and never the signed-in person.
  * @param client - Console calls with the saved Muse sign-in.
  * @param who - Who the turn belongs to.
@@ -204,12 +210,12 @@ export async function abilitiesInTurn(client: MuseConsoleClient, who: ConsoleAsk
   const list = await client.abilities()
   const unit = list.moneyUnit === undefined ? {} : { moneyUnit: list.moneyUnit }
   if (who !== 'elsewhere' && who !== 'unknown') return { outside: false, at: list.at, ...unit, me: list.me, abilities: list.abilities }
-  return { outside: true, at: list.at, ...unit, abilities: list.abilities.filter(item => SELECTION_READS.has(item.name)) }
+  return { outside: true, at: list.at, ...unit, abilities: list.abilities.filter(item => OUTSIDE_READS.has(item.name)) }
 }
 
 /**
  * Who a call's turn belongs to: DS Bot's answer. Without DS Bot nothing says the person asked, so the turn is `unknown`
- * and reads as someone else's: it reads only the selection data, without the people in it, and changes nothing.
+ * and reads as someone else's: it reads only the outside reads, without the people in them, and changes nothing.
  * @param ctx - A scope that may see DS Bot's `museSpend` service.
  * @param exec - The call; only its agent is read.
  * @returns Who the turn belongs to, or `unknown`.
@@ -308,9 +314,10 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       + '其它 do 填清单里的一个能力名，args 填它要的参数。它只读，不改任何东西；要改东西用 muse_console_change。'
       + '金额一律是分，100 分 = 1 元。'
       + '这个账号自己的 Bot 群聊和聊天软件里发来的也能看，看到的仍只是这个账号本来就能看的，不能外传给别处；'
-      + '借这台 Muse 的别人、别的群、子代理开的会话什么都拿不到。'
+      + '借这台 Muse 的别人、别的群、子代理开的会话只能读下面例外里的几项。'
       + '注意：一轮里只要有一条别人借这台 Muse 发的、或别的群里别人发的消息，整轮就不给，读取也一样；数据站的通知不挡读，只让这一轮只看不改。'
-      + '例外：选题用的只读数据（tasks.candidates 候选单、data.boards 数据榜、data.reserve 储备、data.douyin 抖音逐日）在别的 Bot 转来的一轮里也能读。',
+      + '例外：选题用的只读数据（tasks.candidates 候选单、data.boards 数据榜、data.reserve 储备、data.douyin 抖音逐日）和剧本库（scripts.list 清单、scripts.read 一本和正文）'
+      + '在别的 Bot 转来的一轮、借这台 Muse 的别人、子代理开的会话里也能读，那时回答里不带人名。',
     parameters: {
       do: { type: 'string', required: true, description: 'abilities，或者能力清单里的一个名字，如 feedback.list、tasks.list、scripts.read。' },
       args: { type: 'object', additionalProperties: true, description: '这一项要的参数；不知道要什么就先问 abilities。' },
@@ -321,11 +328,11 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       const doName = args.do
       // Who asked is decided before anything about this account is read. A turn this account did not ask learns
       // neither the list nor the signed-in person's name and role, nor which abilities this account holds from which
-      // names it is refused: every name outside the selection reads gets the same answer, and the list is not fetched.
+      // names it is refused: every name outside the outside reads gets the same answer, and the list is not fetched.
       const outcome = await readInTurn(client, whoAsked(exec), doName, argsOf(args.args), { bot: callBotOf(ctx, exec.agent?.id) })
       switch (outcome.kind) {
         case 'not-your-turn':
-          return notThePersonsTurn('读管理台的数据', '管理台的数据没有给出。', `选题用的只读数据照样能读：${[...SELECTION_READS].join('、')}。`)
+          return notThePersonsTurn('读管理台的数据', '管理台的数据没有给出。', `选题和剧本库的只读数据照样能读，不带人名：${[...OUTSIDE_READS].join('、')}。`)
         case 'failed': return { state: 'failed', code: outcome.code, guidance: CONSOLE_FAILURES[outcome.code] }
         case 'list': return json({ state: 'done', ...outcome.list, guidance: guidanceOf(outcome.list) })
         case 'missing': return { state: 'refused', guidance: `没有 ${doName} 这一项。先 do:"abilities" 看这个账号能做什么。` }
@@ -461,7 +468,7 @@ const argsOf = (value: unknown): Record<string, unknown> =>
 
 const DONE = '改好了，管理台里已经记下这一笔。页面上能撤回的，也能照旧撤回。'
 
-/** A selection read whose answer is not in a form its outside view knows, in a turn this account did not ask. */
+/** An outside read whose answer is not in a form its outside view knows, in a turn this account did not ask. */
 export const OUTSIDE_UNREADABLE = '这一项的回答认不出来，这一轮又不能确定是本人要的，所以不给。请本人在 Muse 里直接看。'
 
 /** The object a JSON value holds, or undefined for anything else. */
@@ -472,8 +479,8 @@ const recordOf = (value: unknown): JsonRecord | undefined =>
 const arrayOf = (value: unknown): readonly unknown[] | undefined => Array.isArray(value) ? value : undefined
 
 /**
- * A selection read's answer as a turn this account did not ask sees it.
- * @param name - The selection read.
+ * An outside read's answer as a turn this account did not ask sees it.
+ * @param name - The outside read.
  * @param answer - The console's answer, its envelope included.
  * @returns The answer with its result reduced by the read's outside view, or undefined when the read has none or its
  *   result is not in a form the view knows.
@@ -550,6 +557,111 @@ function reserveOutside(result: JsonRecord): JsonRecord | undefined {
     } })
   }
   return { ...result, items: shown }
+}
+
+/** Facts of one script that name no person, as `scripts.list` rows and the `script` of `scripts.read` carry them. */
+const SCRIPT_FACTS = ['id', 'title', 'platform', 'work_id', 'kind', 'style', 'episodes', 'episodes_total', 'duration_seconds',
+  'chars', 'status', 'state', 'current_version', 'created_at', 'updated_at', 'archived', 'heat', 'exam'] as const
+
+/**
+ * The named fields an object holds, and no others.
+ * @param fields - The object.
+ * @param names - The fields to keep.
+ * @returns A new object with only those fields.
+ */
+function picked(fields: JsonRecord, names: readonly string[]): JsonRecord {
+  return Object.fromEntries(names.filter(name => Object.hasOwn(fields, name)).map(name => [name, fields[name]]))
+}
+
+/**
+ * The named fields of a value that is an object, or null for anything else.
+ * @param value - The value.
+ * @param names - The fields to keep.
+ * @returns The kept fields, or null.
+ */
+function pickedOf(value: unknown, names: readonly string[]): JsonRecord | null {
+  const fields = recordOf(value)
+  return fields === undefined ? null : picked(fields, names)
+}
+
+/**
+ * A script's audience, genre and custom tags as plain values, without who added each.
+ * @param value - The tags as the console sent them: per kind, values or `{value, by}` entries.
+ * @returns Each kind's values, or null when the tags are not an object.
+ */
+function tagsOutside(value: unknown): JsonRecord | null {
+  const tags = recordOf(value)
+  if (tags === undefined) return null
+  const valueOf = (entry: unknown): string[] => {
+    if (typeof entry === 'string') return [entry]
+    const text = recordOf(entry)?.value
+    return typeof text === 'string' ? [text] : []
+  }
+  return Object.fromEntries(['audience', 'genre', 'custom'].map(kind => [kind, (arrayOf(tags[kind]) ?? []).flatMap(valueOf)]))
+}
+
+/**
+ * Where a script came from (`lineage` of a list row, `madeFrom` of one script), without who wrote its source or method.
+ * @param value - The console's record.
+ * @returns Source, method, previous version, first version, original drama and what is missing, or null when it is not
+ *   an object.
+ */
+function lineageOutside(value: unknown): JsonRecord | null {
+  const lineage = recordOf(value)
+  if (lineage === undefined) return null
+  const origin = recordOf(lineage.origin)
+  return {
+    source: pickedOf(lineage.source, ['value', 'inferred']), method: pickedOf(lineage.method, ['value', 'inferred']),
+    parent: pickedOf(lineage.parent, ['id', 'title', 'version', 'inferred']), root: pickedOf(lineage.root, ['id', 'title']),
+    origin: origin === undefined ? null : { source: origin.source ?? null, drama: pickedOf(origin.drama, ['title', 'workId', 'platform']) },
+    pending: lineage.pending ?? null,
+  }
+}
+
+/**
+ * The script library's list without the people in it: each row keeps the script's own facts, its tags and where it came
+ * from, and loses who saved it, who holds it and what they do next.
+ * @param result - One page of the list.
+ * @returns The page's rows and its next cursor, or undefined when the rows are not an object list.
+ */
+function scriptsOutside(result: JsonRecord): JsonRecord | undefined {
+  const rows = arrayOf(result.rows)
+  if (rows === undefined) return undefined
+  const shown: JsonRecord[] = []
+  for (const row of rows) {
+    const fields = recordOf(row)
+    if (fields === undefined) return undefined
+    shown.push({ ...picked(fields, SCRIPT_FACTS), tags: tagsOutside(fields.tags), lineage: lineageOutside(fields.lineage) })
+  }
+  return { rows: shown, next: result.next ?? null }
+}
+
+/**
+ * One script without the people in it: its own facts, the episodes asked for with their text, its tags and where it came
+ * from. Who holds it, the versions with who saved each, related scripts, the origin record and the tag log are left out.
+ * @param result - The script as the console sent it.
+ * @returns The script, or undefined when it or its episodes are not in a form this view knows.
+ */
+function scriptOutside(result: JsonRecord): JsonRecord | undefined {
+  const script = recordOf(result.script)
+  if (script === undefined) return undefined
+  let episodes: JsonRecord | null = null
+  if (result.episodes !== null && result.episodes !== undefined) {
+    const part = recordOf(result.episodes)
+    const list = arrayOf(part?.episodes)
+    if (part === undefined || list === undefined) return undefined
+    const shown: JsonRecord[] = []
+    for (const entry of list) {
+      const episode = recordOf(entry)
+      if (episode === undefined) return undefined
+      shown.push(picked(episode, ['order', 'title', 'content', 'han']))
+    }
+    episodes = { ...picked(part, ['version', 'total']), episodes: shown }
+  }
+  return {
+    script: picked(script, SCRIPT_FACTS), ...typeof result.exam === 'string' ? { exam: result.exam } : {}, episodes,
+    madeFrom: lineageOutside(result.madeFrom), tags: tagsOutside(result.tags),
+  }
 }
 
 /**

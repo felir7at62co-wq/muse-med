@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
-import { askedInMuse, typedInMuse, whoAsked } from '../src/host/company.js'
+import { askedInMuse, ownerChatRefusal, typedInMuse, whoAsked } from '../src/host/company.js'
 import { fakeContext } from './fake-ctx.js'
 
 // Muse: company data reaches only the person at this Muse, through a Main Bot's own chat.
@@ -146,7 +146,42 @@ test('who asked is decided from each message\'s own source, not from who runs th
   assert.equal(turn([{ kind: 'user', rpcId: UUID }, { kind: 'user', principal: { kind: 'member', id: 'u2' } }]), 'elsewhere')
   assert.equal(turn([{ kind: 'schedule' }, { kind: 'user', rpcId: 'feishu-1' }]), 'chat')
   assert.equal(turn([{ kind: 'user', rpcId: UUID }, { kind: 'user', rpcId: 'station:data' }]), 'chat')
-  assert.equal(turn([{ kind: 'user-question-reply' }]), 'elsewhere')
+  // In a Bot's own chat, the owner's answer to a question card is theirs even with no message before it.
+  assert.equal(turn([{ kind: 'user-question-reply' }]), 'owner')
+})
+
+test('the owner\'s answer to a question card in their Bot\'s own private chat is their own word, whichever turn put the card', async (t) => {
+  const { rt, run, asked, stop } = await start()
+  t.after(stop)
+  Object.assign(rt, { imSharesChat: id => id === 'reached', imOriginOf: () => undefined })
+  const report = { role: 'user', source: { kind: 'bot', senderSessionId: 'own' } }
+  const card = { role: 'assistant', content: [{ type: 'text', text: '两件都做吗？' }] }
+  const answer = (extra = {}) => ({ role: 'user', source: { kind: 'user-question-reply', callId: 'q1', outcome: 'answered', ...extra } })
+  const exec = (messages, id = 'a') => ({ agent: { id, session: { id, header: {}, deriveMessages: () => messages } } })
+  const who = (messages, id) => whoAsked(rt, exec(messages, id))
+  // Another Bot's report put the card; the owner's answer there counts as their typing 好, and a card may follow it.
+  assert.equal(who([report, card, answer()]), 'owner')
+  assert.equal(ownerChatRefusal(rt, exec([report, card, answer()])), undefined)
+  // A message that arrives after the answer counts by its own source.
+  assert.equal(who([report, card, answer(), report]), 'elsewhere')
+  assert.notEqual(ownerChatRefusal(rt, exec([report, card, answer(), report])), undefined)
+  // An answer that names another person using this Muse is theirs, also on a card the owner's own typing put.
+  const principal = { kind: 'member', id: 'u2' }
+  assert.equal(who([report, card, answer({ principal })]), 'elsewhere')
+  assert.equal(who([...TYPED, card, answer({ principal })]), 'elsewhere')
+  assert.notEqual(ownerChatRefusal(rt, exec([...TYPED, card, answer({ principal })])), undefined)
+  // A chat app's answer carries its request id and goes by the turn that put the card.
+  assert.equal(who([report, card, answer({ rpcId: 'im:feishu:1' })]), 'elsewhere')
+  assert.equal(who([...TYPED, card, answer({ rpcId: 'im:feishu:1' })]), 'owner')
+  // Only in a Bot's own private chat: not one a chat app shares, not a group, not a Session that is no Bot's chat.
+  assert.equal(who([report, card, answer()], 'reached'), 'chat')
+  rt.groupOwners.set('roomy', { botId: 'a', roomId: 'r1' })
+  assert.equal(who([report, card, answer()], 'roomy'), 'chat')
+  assert.equal(who([report, card, answer()], 'plain'), 'elsewhere')
+  // Company data and moving money still take a message the owner typed.
+  assert.equal(askedInMuse([report, card, answer()]), false)
+  assert.match(await run({ view: 'usage' }, { messages: [report, card, answer()] }), /ask in Muse/)
+  assert.deepEqual(asked, [])
 })
 
 test('a member\'s turn in this account\'s own group is the room\'s, called by the owner\'s typing or by the Bots alone', async (t) => {

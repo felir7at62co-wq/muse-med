@@ -658,7 +658,7 @@ export function install(rt) {
       if (args.action === 'settings') {
         const change = args.mode !== undefined || args.releasers !== undefined || args.backlog_cap !== undefined || args.production_cap !== undefined
         if (change) {
-          if (whoAsked(rt, exec) !== 'owner') return JSON.stringify({ state: 'refused', reason: '只有主理人在 Muse 里亲手打字时能改放行设置。' })
+          if (whoAsked(rt, exec) !== 'owner') return JSON.stringify({ state: 'refused', reason: '只有主理人在 Muse 里亲手打字，或在 Bot 自己的私聊里点卡答复时，能改放行设置。' })
           while (savingPrefs !== undefined) await savingPrefs
           const next = { ...prefs() }
           if (args.mode !== undefined) next.mode = args.mode

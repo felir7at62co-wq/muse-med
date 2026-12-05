@@ -1,14 +1,16 @@
 /**
  * `muse_script_hand_in`: hand a finished script in to the console's script library, with where it came from.
  *
- * The episodes are read from Markdown files in the calling Session's working folder, so the script's text never passes
- * through a tool argument the model writes. A draft of a new script (not final, no `scriptId`) is handed in without a card,
+ * The episodes are read from Markdown files in the calling Session's working folder or in a folder `scriptHandInRoots`
+ * names, so the script's text never passes through a tool argument the model writes; a symbolic link counts where it
+ * leads. A draft of a new script (not final, no `scriptId`) is handed in without a card,
  * so a Bot can hand one in on a schedule at night (owner decision 2026-11-30): the account's own turns, its schedules and
  * its own Bot room only. A final script, or a new version of a script already in the library, first shows the person one card (DS Bot's
  * `museSpend.ask`, asked under every permission mode): the title, what kind of work it is, the drama it came from, the
  * library script and version it was made from, how many episodes and characters, whether it is final, and its tags.
  * Only a yes sends it; a group cannot show that card, so from the Bot room it is asked in the Bot's own chat instead.
- * A chat app's turn and someone else using this Muse send nothing either way. The console decides
+ * A chat app's turn and someone else using this Muse send nothing either way. Where the Host supplies an exam check, a
+ * hand-in whose text reaches a held exam entry is refused before the card with {@link EXAM_REFUSAL}. The console decides
  * who may add to which script, records who handed it in, and never deletes; this tool adds no permission of its own.
  *
  * Every script says where it came from (design `.artifacts/web-console/剧本来源溯源-设计-1130.md` §6): a new script's first
@@ -54,6 +56,20 @@ const METHOD_CHARS = 20
 const ASK_PERSON = '看不出来就先问用户，不要猜：'
 
 const NOTHING_SENT = '什么都没交。'
+/** What the model is told when a hand-in reaches a held exam entry: no drama, entry or reason. */
+export const EXAM_REFUSAL = '这份稿子不能交进剧本库，请换个写法。'
+
+/** Where a hand-in reads its episodes from and what screens them. */
+export interface ScriptHandInOptions {
+  /** Absolute folders whose files may be handed in besides the calling Session's working folder. */
+  readonly roots: readonly string[]
+  /**
+   * Whether a text reaches a held exam entry (its original, its drama's name or an id). The title, the original drama's
+   * name and every episode's title and text are checked; absent, nothing is checked.
+   */
+  readonly heldExam?: (text: string) => boolean
+}
+
 /** A chat app's turn hands nothing in; the person goes on in Muse with the files already prepared. */
 const CHAT_REFUSAL = '聊天软件里发来的不能往剧本库交稿：要本人在 Muse 里提出，定稿和新一版还要本人在卡片上看一次。'
   + '准备好的分集文件留在工作目录里，不用重做；请用户到 Muse 里这个 Bot 自己的私聊说一声交稿，到时用同样的文件和剧名、来源、集数、标签再交。'
@@ -103,15 +119,21 @@ function within(root: string, path: string): boolean {
 class HandInRefusal extends Error {}
 
 /**
- * Read the episodes from the working folder: each a regular file inside it (a symbolic link may not lead out), in the
- * order given, at most {@link HAND_IN_MAX_BYTES} in all.
- * @param cwd - The Session's working folder.
+ * Read the episodes: each a regular file inside the working folder or one of `roots` (a symbolic link may not lead out of
+ * them), in the order given, at most {@link HAND_IN_MAX_BYTES} in all.
+ * @param cwd - The Session's working folder; relative file names resolve against it.
+ * @param roots - Further folders whose files may be handed in.
  * @param episodes - Episode numbers, files and optional titles.
  * @returns The episodes with their text.
  */
-async function readEpisodes(cwd: string, episodes: readonly EpisodeArg[]): Promise<{ order: number; title?: string; content: string }[]> {
-  let root: string
-  try { root = await realpath(cwd) } catch (_error) { throw new HandInRefusal('当前对话的工作目录找不到了。') }
+async function readEpisodes(cwd: string, roots: readonly string[],
+  episodes: readonly EpisodeArg[]): Promise<{ order: number; title?: string; content: string }[]> {
+  const folders: string[] = []
+  try { folders.push(await realpath(cwd)) } catch (_error) { throw new HandInRefusal('当前对话的工作目录找不到了。') }
+  for (const root of roots) {
+    try { folders.push(await realpath(root)) } catch (_error) { throw new HandInRefusal(`交稿目录 ${root} 找不到了，请告诉管理员。`) }
+  }
+  const where = roots.length === 0 ? '只能交当前工作目录里的文件。' : `只能交当前工作目录和 ${roots.join('、')} 里的文件。`
   const seen = new Set<number>()
   let bytes = 0
   const out = []
@@ -123,7 +145,7 @@ async function readEpisodes(cwd: string, episodes: readonly EpisodeArg[]): Promi
     const named = isAbsolute(episode.file) ? resolve(episode.file) : resolve(cwd, episode.file)
     let full: string
     try { full = await realpath(named) } catch (_error) { throw new HandInRefusal(`找不到第 ${episode.order} 集的文件 ${episode.file}。`) }
-    if (full === root || !within(root, full)) throw new HandInRefusal('只能交当前工作目录里的文件。')
+    if (!folders.some(root => full !== root && within(root, full))) throw new HandInRefusal(where)
     const info = await stat(full).catch(() => undefined)
     if (info === undefined || !info.isFile()) throw new HandInRefusal(`第 ${episode.order} 集的 ${episode.file} 不是文件。`)
     bytes += info.size
@@ -209,17 +231,29 @@ function originOf(args: {
 }
 
 /**
+ * Every text a hand-in carries that the exam check reads.
+ * @param body - What will be sent.
+ * @returns The title, the original drama's name, and each episode's title and text.
+ */
+function handedTexts(body: MuseScriptHandIn): string[] {
+  return [body.title, body.work?.title ?? '', ...body.episodes.flatMap(episode => [episode.title ?? '', episode.content])]
+    .filter(value => value !== '')
+}
+
+/**
  * Mount `muse_script_hand_in`.
  * @param ctx - Tool scope; `museSpend` is read for the card and for who is asking, `approval` to ask under every mode.
  * @param client - Console calls with the saved Muse sign-in.
+ * @param options - Further folders to read from, and the exam check.
  */
-export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): void {
+export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, options: ScriptHandInOptions): void {
   const ask = (): OwnerAsk | undefined => ctx.get('museSpend') as OwnerAsk | undefined
 
   ctx.tools.register(defineTool({
     name: SCRIPT_HAND_IN_TOOL, deferLoading: true,
     description: '把写好的剧本交进网页管理台的剧本库（新剧本，或已有剧本的新一版），用这台电脑上登录的 Muse 账号。'
-      + '正文从当前工作目录里按集的 Markdown 文件读，不要把正文写进参数。'
+      + '正文从当前工作目录里按集的 Markdown 文件读'
+      + (options.roots.length === 0 ? '' : `，${options.roots.join('、')} 里的也能交（写绝对路径）`) + '，不要把正文写进参数。'
       + '每本都要写清从哪来：新剧本没有做法的写 source（原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走导入，不用交稿），'
       + '转写和小说转剧本再写 work（原剧或原著在数据站的编号和名字，小说用 data_station_novel 回来的 workId 和书名）；'
       + '在剧本库某份剧本上做的写 method（换梗 swap、改编 adapt、精修 refine，别的做法直接写做法名）和 parent（那份的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找），这时不用写 source；'
@@ -281,7 +315,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
           return values === undefined ? [] : [[tagKind, values]]
         }))
         body = {
-          title, ...origin, episodes: await readEpisodes(cwd, episodes),
+          title, ...origin, episodes: await readEpisodes(cwd, options.roots, episodes),
           ...(args.bot === undefined || args.bot === '' ? {} : { bot: args.bot }),
           ...(args.scriptId === undefined ? {} : { scriptId: args.scriptId }),
           status: args.final === true ? 'final' : 'checking',
@@ -291,6 +325,12 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
       } catch (error) {
         if (error instanceof HandInRefusal) return { state: 'refused', guidance: error.message + NOTHING_SENT }
         throw error
+      }
+      const heldExam = options.heldExam
+      if (heldExam !== undefined && handedTexts(body).some(value => heldExam(value))) {
+        // Which entry it reached is not said to the model; the Host log records only that one was reached.
+        ctx.logger.info(`${SCRIPT_HAND_IN_TOOL}: a hand-in reached a held exam entry and was refused`)
+        return { state: 'refused', guidance: EXAM_REFUSAL + NOTHING_SENT }
       }
       // A new script's draft needs no card: it is only 待查 in the library, and finalizing it still asks the person.
       const draft = body.status !== 'final' && body.scriptId === undefined

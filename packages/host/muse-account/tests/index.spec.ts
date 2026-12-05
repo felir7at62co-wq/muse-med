@@ -861,6 +861,12 @@ it('refuses a relative account pin file at load', async () => {
     .rejects.toThrow('accountPinFile must be absolute')
 })
 
+it('refuses a relative hand-in folder at load', async () => {
+  const { ctx, home } = await fixture()
+  await expect(apply(ctx, Config({ baseUrl, accountHome: home, consoleTools: true, scriptHandInRoots: [home, 'workspace'] })))
+    .rejects.toThrow('scriptHandInRoots must be absolute paths')
+})
+
 it.each([
   ['the pinned account', 'a1b2c3d4e5f60718', 1, true],
   ['another account', 'ffffffffffffffff', 0, false],

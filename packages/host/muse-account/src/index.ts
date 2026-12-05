@@ -293,6 +293,12 @@ export interface Config {
    */
   readonly consoleTools: boolean
   /**
+   * Absolute folders whose files `muse_script_hand_in` also hands in, besides the calling Session's working folder; a
+   * symbolic link that leads out of every allowed folder is refused. Cloud Muse lists its shared workspace and the Main
+   * Bot's own; Muse Desktop lists none.
+   */
+  readonly scriptHandInRoots: string[]
+  /**
    * Offer `muse_kb` to every Bot without loading it first: the console's knowledge reads with this Muse's sign-in, the
    * account's rights for its own turns and only company-wide pages for every other turn.
    */
@@ -456,6 +462,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   consolePagesPath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console'),
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
   consoleTools: Schema.boolean().default(false),
+  scriptHandInRoots: Schema.array(Schema.string()).default([]),
   knowledgeTool: Schema.boolean().default(false),
   // A one-member union: a bare Schema.object defaults to {}, which would make root and fingerprints required everywhere.
   knowledgeGuard: Schema.union([Schema.object({ root: Schema.string().required(), fingerprints: Schema.string().required() })]),
@@ -498,6 +505,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (!isAbsolute(accountHome)) throw new Error('muse-account: accountHome must be absolute')
   if (config.accountPinFile !== undefined && !isAbsolute(config.accountPinFile)) throw new Error('muse-account: accountPinFile must be absolute')
   if (config.jubianConsoleTokenRef !== undefined && !config.connectors) throw new Error('muse-account: jubianConsoleTokenRef requires connectors')
+  if (config.scriptHandInRoots.some(root => !isAbsolute(root))) throw new Error('muse-account: scriptHandInRoots must be absolute paths')
   let secrets: (() => Promise<readonly string[]>) | undefined
   if (config.maskSignInToken) {
     secrets = mountMuseSecretRedaction(ctx, {
@@ -717,7 +725,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (config.consoleTools) {
       mountMuseConsoleTools(ctx, console_)
       mountMuseCliTurns(ctx, console_, { directory: join(accountHome, 'cli') })
-      mountMuseScriptHandIn(ctx, console_)
+      mountMuseScriptHandIn(ctx, console_, { roots: config.scriptHandInRoots })
       mountMuseScriptFetch(ctx, console_)
       mountMuseReleaseStore(ctx, console_)
       mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json'),
