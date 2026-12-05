@@ -2,8 +2,6 @@
 
 const TOKEN_VARIABLES=new Set(['p','c','cr','cc','cc1h','img','img_cr','img_c','audio','audio_c']);
 const MAX_EXPRESSION=4000,MAX_DEPTH=64;
-/** MediaKit standard upscale at 720P and ≤30 fps, per output second, in fen (0.75 元/分钟, Volcengine's list price the owner gave on 12-01). */
-export const MEDIAKIT_UPSCALE_FEN_PER_SECOND=1.25;
 /** Volcengine AI MediaKit list prices (owner, 12-01): standard upscale 元/分钟 before the resolution × fps coefficient, and the pro subtitle-erase tool (精细化版) 元/分钟 of erased length. */
 export const MEDIAKIT_PRICES=Object.freeze({upscaleStandardPerMinute:0.75,erasePerMinute:1});
 const UPSCALE_ROWS={'240p':1,'360p':1,'480p':1,'540p':1,'720p':1,'1080p':2,'2k':4,'4k':8,'6k':16,'8k':32};
@@ -264,16 +262,23 @@ export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetc
    * @returns {{yuan:number|null, state:string, why?:string, version:string|null}} Price; `exact` from a price expression, `estimated` from a ratio only.
    */
   tokenYuan(model,usage){return {...tokenYuan(model,usage),version:list?.version??null};},
-  /** Quote a MediaKit standard upscale by output length, resolution and frame rate; the length may be unknown before MediaKit reports it.
+  /** Quote a MediaKit standard upscale by output length, resolution and frame rate. An unknown length is quoted at `maxSeconds`, the longest
+   * source the relay accepts, as the most the job can cost; without `maxSeconds` it stays unpriced until MediaKit reports the length.
    * @param {number|null} seconds Source (= output) length.
    * @param {string} [resolution] Output resolution (default 720p).
+   * @param {{fps?:number|null, maxSeconds?:number}} [source] Source frame rate (unknown counts as ≤30) and the longest accepted length.
    * @returns {{fen:number|null, basis:string, state:string}} Quote in fen.
    */
-  upscale(seconds,resolution='720p'){
-   const coefficient=mediakitUpscaleCoefficient(resolution);
+  upscale(seconds,resolution='720p',{fps=null,maxSeconds}={}){
+   const coefficient=mediakitUpscaleCoefficient(resolution,fps);
    if(coefficient===null)return {fen:null,state:'unpriced',basis:'这个分辨率没有画质提升的价'};
-   if(!Number.isFinite(seconds)||seconds<=0)return {fen:null,state:'unpriced',basis:`标准版每分钟 ¥${MEDIAKIT_PRICES.upscaleStandardPerMinute} × 系数 ${coefficient}；源视频时长未知，出片后按火山回报的时长结算`};
-   return {fen:fenOf(seconds/60*coefficient*MEDIAKIT_PRICES.upscaleStandardPerMinute),state:'estimated',basis:`标准版 ${Math.round(seconds*10)/10} 秒 × 每分钟 ¥${MEDIAKIT_PRICES.upscaleStandardPerMinute} × 系数 ${coefficient}（${resolution}）`};
+   const rate=`每分钟 ¥${MEDIAKIT_PRICES.upscaleStandardPerMinute} × 系数 ${coefficient}（${resolution}${Number.isFinite(fps)&&fps>30?` ${Math.round(fps)}fps`:''}）`;
+   if(!Number.isFinite(seconds)||seconds<=0){
+    if(!Number.isFinite(maxSeconds)||maxSeconds<=0)return {fen:null,state:'unpriced',basis:`标准版每分钟 ¥${MEDIAKIT_PRICES.upscaleStandardPerMinute} × 系数 ${coefficient}；源视频时长未知，出片后按火山回报的时长结算`};
+    const fen=fenOf(maxSeconds/60*coefficient*MEDIAKIT_PRICES.upscaleStandardPerMinute);
+    return {fen,state:'estimated',basis:`源视频时长读不出来，按最长 ${maxSeconds} 秒算，最多 ${money(fen)}：标准版${rate}；出片后按火山回报的时长结算`};
+   }
+   return {fen:fenOf(seconds/60*coefficient*MEDIAKIT_PRICES.upscaleStandardPerMinute),state:'estimated',basis:`标准版 ${Math.round(seconds*10)/10} 秒 × ${rate}`};
   },
   /** Settle an upscale from MediaKit's reported output length and frame rate.
    * @param {number|undefined} seconds Reported length.
@@ -287,12 +292,18 @@ export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetc
    if(coefficient!==null&&Number.isFinite(seconds)&&seconds>=0)return {fen:fenOf(seconds/60*coefficient*MEDIAKIT_PRICES.upscaleStandardPerMinute),state:'exact'};
    return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced'}:{fen:quoteFen,state:'estimated'};
   },
-  /** Quote a subtitle erase (pro tool, 精细化版) by the video length, since our calls give no time ranges.
+  /** Quote a subtitle erase (pro tool, 精细化版) by the video length, since our calls give no time ranges. An unknown length is quoted at
+   * `maxSeconds` as the most the job can cost; without `maxSeconds` it stays unpriced until MediaKit reports the length.
    * @param {number|null} [seconds] Source length.
+   * @param {{maxSeconds?:number}} [source] The longest accepted length.
    * @returns {{fen:number|null, basis:string, state:string}} Quote in fen.
    */
-  erase(seconds=null){
-   if(!Number.isFinite(seconds)||seconds<=0)return {fen:null,state:'unpriced',basis:`精细化版每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}；源视频时长未知，出片后按火山回报的时长结算`};
+  erase(seconds=null,{maxSeconds}={}){
+   if(!Number.isFinite(seconds)||seconds<=0){
+    if(!Number.isFinite(maxSeconds)||maxSeconds<=0)return {fen:null,state:'unpriced',basis:`精细化版每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}；源视频时长未知，出片后按火山回报的时长结算`};
+    const fen=fenOf(maxSeconds/60*MEDIAKIT_PRICES.erasePerMinute);
+    return {fen,state:'estimated',basis:`源视频时长读不出来，按最长 ${maxSeconds} 秒算，最多 ${money(fen)}：精细化版每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}；出片后按火山回报的时长结算`};
+   }
    return {fen:fenOf(seconds/60*MEDIAKIT_PRICES.erasePerMinute),state:'estimated',basis:`精细化版 ${Math.round(seconds*10)/10} 秒 × 每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}`};
   },
   /** Settle an erase from MediaKit's reported length.

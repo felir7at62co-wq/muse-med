@@ -1,14 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {chmod,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {realpathSync} from 'node:fs';
+import {readFileSync,realpathSync} from 'node:fs';
 import {openGenStore} from './gen-store.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
 import {JubianGenError} from './jubian-gen.mjs';
-import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable,parseGenNotes,applyGenNotes} from './gen-relay.mjs';
+import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable,parseGenNotes,applyGenNotes,probeVideo,parseVideoProbe} from './gen-relay.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createVideoProjectStore} from './video-projects-store.mjs';
 import {createCredit} from './credit.mjs';
@@ -48,12 +48,12 @@ function fakeJubian({images,submit,status,models=ALL_IDS}={}){
 }
 const success=(extra={})=>async()=>({images:[{url:'https://cdn.jubian.example/out/1.png?token=abc'}],usage:{input:82,output:229,image:0,cached:0},...extra});
 
-async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,credit,viewers,videoProjects,models,limits={},offset={ms:0},storeFile,start=true}={}){
+async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,credit,viewers,videoProjects,probe,models,limits={},offset={ms:0},storeFile,start=true}={}){
  const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-relay-'));
  const now=()=>Date.now()+offset.ms;
  const store=await openGenStore(storeFile??join(root,'generations','generations.sqlite'),{now});
  const pricing=createGenPricing({fetchImpl:async()=>new Response(JSON.stringify(PRICES),{status:200}),onWarn:()=>{}});await pricing.ready();
- const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
+ const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
  const recovered=start?relay.start():undefined;
  const server=http.createServer((req,res)=>{void relay.handle(req,res,{path:new URL(req.url,'http://x').pathname,session:{id:req.headers['x-account'],token:'t'},currentSession:()=>({token:'t'})});});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -69,6 +69,25 @@ async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),medi
  const settled=async(id,account='acct')=>waitFor(async()=>{const value=await job(id,account);return ['done','failed','uncertain','canceled'].includes(value.state)?value:undefined;});
  return {root,store,relay,tos,jubian,mediakit,call,job,settled,logs,offset,recovered};
 }
+
+test('ffprobe reads a source over HTTPS with the MOV demuxer only; every failure names a reason and never the link',{skip:process.platform==='win32'&&'uses a shell script as ffprobe'},async t=>{
+ const dir=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-probe-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const script=async(name,body)=>{const file=join(dir,name);await writeFile(file,'#!/bin/sh\n'+body+'\n');await chmod(file,0o755);return file;};
+ const args=join(dir,'args.txt');
+ const good=await script('good',`printf '%s\\n' "$@" > '${args}'; echo '{"streams":[{"avg_frame_rate":"30000/1001","r_frame_rate":"30/1"}],"format":{"duration":"12.480000"}}'`);
+ const url='https://muse.tos-cn-beijing.volces.com/muse-gen/in/a.mp4?X-Tos-Signature=s';
+ assert.deepEqual(await probeVideo(url,good),{seconds:12.48,fps:30000/1001});
+ const passed=readFileSync(args,'utf8').trim().split('\n');
+ assert.deepEqual(passed.slice(0,6),['-v','error','-protocol_whitelist','https,tls,tcp','-f','mov']);assert.equal(passed.at(-1),url);
+ assert.deepEqual(await probeVideo(url,await script('exit','exit 1')),{failed:'exit 1'});
+ assert.deepEqual(await probeVideo(url,await script('text','echo not json')),{failed:'unreadable output'});
+ assert.deepEqual(await probeVideo(url,await script('empty',`echo '{"format":{}}'`)),{failed:'no duration'});
+ assert.deepEqual(await probeVideo(url,await script('slow','sleep 5'),{timeoutMs:100}),{failed:'timed out'});
+ assert.deepEqual(await probeVideo(url,join(dir,'missing')),{failed:'ffprobe unavailable'});
+ assert.deepEqual(parseVideoProbe({streams:[{avg_frame_rate:'0/0',r_frame_rate:'25/1'}],format:{duration:'3'}}),{seconds:3,fps:25},'an empty average falls back to the base rate');
+ assert.deepEqual(parseVideoProbe({streams:[{avg_frame_rate:'90000/1'}],format:{duration:'3'}}),{seconds:3,fps:null},'an implausible rate is unknown');
+ assert.equal(parseVideoProbe({format:{duration:'0'}}),null);
+});
 
 test('model table and settings validate strictly',()=>{
  const table=validateGenModels(DEFAULT_GEN_MODELS);
@@ -102,12 +121,17 @@ test('model table and settings validate strictly',()=>{
  for(const [name,bad] of [['MUSE_GEN_PORTRAIT_MAX_MB','0'],['MUSE_GEN_PORTRAIT_MAX_MB','31'],['MUSE_GEN_PORTRAIT_CHECK_SECONDS','4'],['MUSE_GEN_PORTRAIT_CHECK_TRIES','121'],['MUSE_GEN_PORTRAIT_SUBMIT_SECONDS','59'],['MUSE_GEN_PORTRAIT_SUBMIT_SECONDS','1.5']])
   assert.throws(()=>resolveGenConfig({[name]:bad},{accountFile:'/a/b.json'}),new RegExp('Invalid '+name),name+'='+bad);
  assert.deepEqual([...resolveGenConfig({MUSE_GEN_UNAVAILABLE:'doubao-seedance-2-0-fast-260128=无权限'},{accountFile:'/var/lib/muse/accounts/accounts.json'}).unavailable],[['doubao-seedance-2-0-fast-260128','无权限']]);
+ const mediakit=config=>(({ffprobe,mediakitMaxSeconds})=>({ffprobe,mediakitMaxSeconds}))(config);
+ assert.deepEqual(mediakit(resolveGenConfig({},{accountFile:'/a/b.json'})),{ffprobe:'ffprobe',mediakitMaxSeconds:600});
+ assert.deepEqual(mediakit(resolveGenConfig({MUSE_GEN_FFPROBE:'/usr/bin/ffprobe',MUSE_GEN_MEDIAKIT_MAX_SECONDS:'7200'},{accountFile:'/a/b.json'})),{ffprobe:'/usr/bin/ffprobe',mediakitMaxSeconds:7200});
+ for(const [name,bad] of [['MUSE_GEN_FFPROBE','bin/ffprobe'],['MUSE_GEN_MEDIAKIT_MAX_SECONDS','9'],['MUSE_GEN_MEDIAKIT_MAX_SECONDS','7201']])
+  assert.throws(()=>resolveGenConfig({[name]:bad},{accountFile:'/a/b.json'}),new RegExp('Invalid '+name),name+'='+bad);
  assert.ok(table.image.models.has('gpt-image-2.6-flare'),'gpt-image-2.6-flare is optional, outside the chain');
  assert.deepEqual([...table.video.models.keys()],['doubao-seedance-2-0-260128','doubao-seedance-2-5-260628','doubao-seedance-2-0-fast-260128','doubao-seedance-2-5-flash-261115']);
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,chain:['nope']}}),/image chain/);
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,moveOn:['content_rejected']}}),/moveOn/);
  assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000,videoCapMarginPercent:10,refetchTries:6,refetchMs:600000,
-  portraitMaxBytes:10485760,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000});
+  portraitMaxBytes:10485760,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,ffprobe:'ffprobe',mediakitMaxSeconds:600});
  assert.throws(()=>resolveGenConfig({MUSE_GEN_THUMBS:'maybe'},{accountFile:'/a/b.json'}),/MUSE_GEN_THUMBS/);
  assert.equal(resolveGenConfig({MUSE_GEN_REFUSED_HOLD_MINUTES:'30'},{accountFile:'/a/b.json'}).refusedHoldMs,1800000);
  for(const bad of ['0','10081','1.5','soon',''])assert.throws(()=>resolveGenConfig({MUSE_GEN_REFUSED_HOLD_MINUTES:bad},{accountFile:'/a/b.json'}),/MUSE_GEN_REFUSED_HOLD_MINUTES/);
@@ -364,7 +388,8 @@ test('MediaKit upscale and erase price the reported duration at Volcengine list 
  const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'b'.repeat(64)}});
  s.tos.objects.set(s.tos.puts[0].key,{bytes:5_000_000,contentType:'video/mp4'});
  const quote=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:upload.body.ref}});
- assert.deepEqual(quote.body,{fen:null,yuan:null,basis:'MediaKit 画质提升，标准版每分钟 ¥0.75 × 系数 2；源视频时长未知，出片后按火山回报的时长结算',model:'mediakit-upscale'});
+ assert.deepEqual(quote.body,{fen:1500,yuan:'15.00',basis:'MediaKit 画质提升，源视频时长读不出来，按最长 600 秒算，最多 ¥15.00：标准版每分钟 ¥0.75 × 系数 2（1080p）；出片后按火山回报的时长结算',model:'mediakit-upscale'});
+ assert.ok(s.logs.includes(`[muse-gen] source ${upload.body.ref} length unreadable (no probe configured); quoting the longest accepted length`));
  const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u1',source:upload.body.ref,carded:false}})).body.job_id);
  assert.equal(up.state,'done');assert.deepEqual(up.cost,{fen:31,yuan:'0.31',state:'exact',basis:'MediaKit 画质提升标准版，按 12.4 秒、1080p'});
  assert.ok(s.logs.some(line=>new RegExp(`^\\[muse-gen\\] job ${up.job_id} upscale done at \\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z, [0-9.]+ s after it was created, [0-9.]+ s after it started$`).test(line)),'a finished job logs when it finished and how long it took');
@@ -376,6 +401,32 @@ test('MediaKit upscale and erase price the reported duration at Volcengine list 
  const again=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u2',source:up.outputs[0].ref,carded:false}});
  assert.equal(again.status,202,'a generated clip can be upscaled');
  assert.equal((await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:up.outputs[0].ref}})).body.fen,31,'its stored length prices the quote');
+});
+
+test('an uploaded MediaKit source is measured once through a short signed link; too long is refused, unreadable is quoted at the longest length',async t=>{
+ const probes=[],lengths={};
+ const probe=async url=>{probes.push(url);const ref=Object.keys(lengths).find(key=>url.includes(key));return lengths[ref];};
+ const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'running'};}};
+ const s=await setup(t,{mediakit,probe});
+ const upload=async length=>{
+  const answer=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'c'.repeat(64)}});
+  const key=s.tos.puts.at(-1).key;s.tos.objects.set(key,{bytes:5_000_000,contentType:'video/mp4'});lengths[answer.body.ref]=length;return answer.body.ref;
+ };
+ const fast=await upload({seconds:20,fps:50});
+ const up=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:fast}});
+ assert.deepEqual([up.body.fen,up.body.basis],[100,'MediaKit 画质提升，标准版 20 秒 × 每分钟 ¥0.75 × 系数 4（1080p 50fps）']);
+ assert.equal((await s.call('POST','/api/muse/gen/erase/quote',{body:{source:fast}})).body.fen,34);
+ assert.equal(probes.length,1,'an upload is measured once');
+ assert.match(probes[0],/X-Tos-Signature/);assert.equal(s.tos.signed.at(-1).expiresSec,300);
+ const long=await upload({seconds:700.4,fps:25});
+ const refused=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'l1',source:long,carded:false}});
+ assert.deepEqual([refused.status,refused.body.reason],[400,'源视频 700 秒，画质提升和擦字幕最长 600 秒']);
+ const broken=await upload({failed:'exit 1'});
+ const capped=await s.call('POST','/api/muse/gen/erase/quote',{body:{source:broken}});
+ assert.equal(capped.body.fen,1000);
+ assert.ok(s.logs.includes(`[muse-gen] source ${broken} length unreadable (exit 1); quoting the longest accepted length`));
+ await s.call('POST','/api/muse/gen/erase/quote',{body:{source:broken}});
+ assert.equal(probes.filter(url=>url.includes(broken)).length,2,'an unreadable upload is read again next time');
 });
 
 test('media links: owner, viewers, readiness, thumbnails and unknown refs',async t=>{
@@ -455,8 +506,11 @@ test('models list the logical image channel first, concrete models with price an
  const seedance=body.video.models.find(m=>m.id==='doubao-seedance-2-0-260128');
  assert.equal(seedance.status,'unknown');assert.equal(seedance.price.unit,'second');assert.match(seedance.price.basis,/720p 每秒约/);assert.deepEqual(seedance.resolutions,['480p','720p','1080p']);
  assert.equal(body.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').price.yuan_per_unit,null);
- assert.deepEqual(body.upscale,{resolutions:['720p','1080p','2k','4k'],price:{unit:'second',yuan_per_unit:0.0125,basis:'按源视频每秒 1.25 分'}});
- assert.equal(body.erase.price.yuan_per_unit,null);
+ // Upscale is listed per resolution (standard tool, ≤30 fps), its single price at the resolution a submit without one gets; erase is ¥1 a minute.
+ assert.deepEqual(body.upscale,{resolutions:['720p','1080p','2k','4k'],max_seconds:600,
+  price:{unit:'second',yuan_per_unit:0.025,basis:'标准版每分钟 ¥0.75 × 分辨率系数，30 帧以内：720p 每秒 ¥0.0125，1080p 每秒 ¥0.025，2k 每秒 ¥0.05，4k 每秒 ¥0.1；31–60 帧 ×2，60 帧以上 ×4；不选分辨率时按 1080p'},
+  prices:[{resolution:'720p',yuan_per_unit:0.0125},{resolution:'1080p',yuan_per_unit:0.025},{resolution:'2k',yuan_per_unit:0.05},{resolution:'4k',yuan_per_unit:0.1}]});
+ assert.deepEqual(body.erase,{max_seconds:600,price:{unit:'second',yuan_per_unit:1/60,basis:'精细化版每分钟 ¥1，按源视频时长'}});
 });
 
 test('batch video estimates add up per item and name the item that cannot be priced, recording nothing',async t=>{

@@ -1,9 +1,10 @@
 /** Generation relay (`/api/muse/gen/*`): images through 剧变 with the `muse-image` channel chain, Seedance videos and MediaKit upscale/erase on a named model, background jobs with bounded queues and polling, outputs copied into our TOS bucket, signed links and uploads, and the per-person quota stop. Media bytes pass through the gateway only for 剧变 b64 images and image references. */
 import {randomBytes,createHash} from 'node:crypto';
-import {dirname,join} from 'node:path';
+import {spawn} from 'node:child_process';
+import {dirname,isAbsolute,join} from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {openGenStore,codePointPrefix,GEN_STATES,GEN_KINDS} from './gen-store.mjs';
-import {createGenPricing} from './gen-pricing.mjs';
+import {createGenPricing,MEDIAKIT_PRICES,mediakitUpscaleCoefficient} from './gen-pricing.mjs';
 import {creditLabels} from './credit-labels.mjs';
 import {MICROS_PER_YUAN} from './credit-store.mjs';
 import {createJubianGen,JubianGenError,outcomeUnknown,PORTRAIT_ID} from './jubian-gen.mjs';
@@ -167,10 +168,50 @@ export function validateGenModels(value){
  return Object.freeze({quotaPerYuan,image:Object.freeze({chain:Object.freeze([...chain]),cooldownMs:cooldownMinutes*60000,moveOn:Object.freeze([...moveOn]),models:image}),video:Object.freeze({models:video}),upscale:Object.freeze({resolutions:Object.freeze([...value.upscale.resolutions])})});
 }
 
+/** Length and frame rate from ffprobe's JSON (`format.duration`, the first video stream's `avg_frame_rate` or `r_frame_rate`).
+ * @param {object} result Parsed ffprobe output.
+ * @returns {{seconds:number, fps:number|null}|null} The values, or null without a positive duration; a frame rate outside 1–240 counts as unknown.
+ */
+export function parseVideoProbe(result){
+ const seconds=Number(result?.format?.duration);
+ if(!Number.isFinite(seconds)||seconds<=0)return null;
+ const stream=result?.streams?.[0];
+ const fps=[stream?.avg_frame_rate,stream?.r_frame_rate].map(rate=>{const [n,d]=String(rate??'').split('/').map(Number);return n/d;}).find(rate=>Number.isFinite(rate)&&rate>=1&&rate<=240);
+ return {seconds,fps:fps??null};
+}
+
+/** Read a video's length and frame rate with ffprobe over a signed HTTPS link (uploads go straight to storage, so the gateway never holds
+ * their bytes). Only HTTPS and the MOV/MP4 demuxer are allowed, so a source cannot make ffprobe open local files or follow playlists.
+ * @param {string} url Signed HTTPS link to the source; it is never returned or logged.
+ * @param {string} ffprobe ffprobe executable.
+ * @param {{timeoutMs?:number}} [options] Kill ffprobe after this long (default 20 s).
+ * @returns {Promise<{seconds:number, fps:number|null}|{failed:string}>} The values, or why they could not be read.
+ */
+export function probeVideo(url,ffprobe,{timeoutMs=20000}={}){
+ return new Promise(resolve=>{
+  let done=false,text='';
+  const finish=value=>{if(!done){done=true;clearTimeout(timer);resolve(value);}};
+  const child=spawn(ffprobe,['-v','error','-protocol_whitelist','https,tls,tcp','-f','mov','-select_streams','v:0',
+   '-show_entries','format=duration:stream=avg_frame_rate,r_frame_rate','-of','json',url],{windowsHide:true,stdio:['ignore','pipe','ignore']});
+  const timer=setTimeout(()=>{child.kill('SIGKILL');finish({failed:'timed out'});},timeoutMs);
+  child.stdout.on('data',chunk=>{text+=chunk;if(text.length>8192){child.kill('SIGKILL');finish({failed:'too much output'});}});
+  child.on('error',()=>finish({failed:'ffprobe unavailable'}));
+  child.on('close',code=>{
+   if(code!==0){finish({failed:`exit ${code}`});return;}
+   let result;
+   try{result=JSON.parse(text);}catch(error){void error;finish({failed:'unreadable output'});return;}
+   finish(parseVideoProbe(result)??{failed:'no duration'});
+  });
+ });
+}
+
 /** Resolve generation settings from the environment.
  * @param {object} env Deployment environment.
  * @param {object} context `{accountFile}` absolute path of the account file; the database defaults beside `model-usage/`.
- * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, videoCapMarginPercent:number, refetchTries:number, refetchMs:number, unavailable?:Map<string,string>, notes?:Map<string,string>}} Settings;
+ * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, videoCapMarginPercent:number, refetchTries:number, refetchMs:number, ffprobe:string, mediakitMaxSeconds:number, unavailable?:Map<string,string>, notes?:Map<string,string>}} Settings;
+ *  `ffprobe` (`MUSE_GEN_FFPROBE`, an absolute path, default `ffprobe` on PATH) reads an upscale or erase source's length and frame rate before the quote, and
+ *  `mediakitMaxSeconds` (`MUSE_GEN_MEDIAKIT_MAX_SECONDS`, whole seconds 10–7200, default 600) is the longest source either accepts; a source whose length
+ *  cannot be read is quoted at that length;
  *  `refusedHoldMs` (`MUSE_GEN_REFUSED_HOLD_MINUTES`, whole minutes 1–10080, default 360) is how long a video model 剧变 refused stays unavailable;
  *  `videoCapMarginPercent` (`MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT`, 0–100, default 10) is added to a video quote unless that model's output at that resolution was measured;
  *  `refetchTries` (`MUSE_GEN_OUTPUT_REFETCH_TRIES`, 0–48, default 6) and `refetchMs` (`MUSE_GEN_OUTPUT_REFETCH_MINUTES`, whole minutes 1–240, default 10) are how often and how far apart
@@ -195,7 +236,10 @@ export function resolveGenConfig(env,{accountFile}){
  const whole=(name,fallback,min,max)=>{const raw=env[name]??fallback;if(!/^[0-9]{1,4}$/.test(raw)||Number(raw)<min||Number(raw)>max)throw Error(`Invalid ${name}; use a whole number ${min}–${max}`);return Number(raw);};
  const portrait={portraitMaxBytes:whole('MUSE_GEN_PORTRAIT_MAX_MB','10',1,30)*1048576,portraitCheckMs:whole('MUSE_GEN_PORTRAIT_CHECK_SECONDS','30',5,3600)*1000,
   portraitCheckTries:whole('MUSE_GEN_PORTRAIT_CHECK_TRIES','20',0,120),portraitSubmitMs:whole('MUSE_GEN_PORTRAIT_SUBMIT_SECONDS','180',60,600)*1000};
- return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),refetchTries:Number(tries),refetchMs:Number(gap)*60000,...portrait,...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
+ const ffprobe=env.MUSE_GEN_FFPROBE??'ffprobe';
+ if(ffprobe!=='ffprobe'&&!isAbsolute(ffprobe))throw Error('Invalid MUSE_GEN_FFPROBE; use an absolute path');
+ const mediakit={ffprobe,mediakitMaxSeconds:whole('MUSE_GEN_MEDIAKIT_MAX_SECONDS','600',10,7200)};
+ return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),refetchTries:Number(tries),refetchMs:Number(gap)*60000,...portrait,...mediakit,...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
 }
 
 class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
@@ -250,15 +294,17 @@ function sniffImage(bytes){
 }
 
 /** Create the relay over opened parts. Parts that are missing turn their routes into 503 `gen_not_configured`.
- * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, credit?, viewers?, videoProjects?, models?, thumbs?, now?, random?, limits?}`; `videoProjects`
- *  (video-projects-store.mjs) records the clip of a video job that names one; `credit` (credit.mjs) holds its quote, settles final costs and reconciles held charges on startup.
+ * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, credit?, viewers?, videoProjects?, probe?, models?, thumbs?, now?, random?, limits?}`; `videoProjects`
+ *  (video-projects-store.mjs) records the clip of a video job that names one; `credit` (credit.mjs) holds its quote, settles final costs and reconciles held charges on startup;
+ *  `probe(url)` reads an uploaded upscale or erase source's length and frame rate like `probeVideo`; without it an upload's length is unknown and quoted at
+ *  `limits.mediakitMaxSeconds`.
  * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `supplierSettled({key, micros})`, `stopAdmission()`, `close()`, `status()`.
  */
-export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
+export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
  const limits={imageTotal:8,imagePerAccount:3,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:400,queuePerAccount:40,pollTracked:5000,
   rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,refusedHoldMs:6*3600000,refetchTries:6,refetchMs:600000,
-  portraitMaxBytes:10*1048576,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,...overrides};
- const imageQueue=[],submitQueue=[],activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map(),portraitWatches=new Map();
+  portraitMaxBytes:10*1048576,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,mediakitMaxSeconds:600,...overrides};
+ const imageQueue=[],submitQueue=[],activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map(),portraitWatches=new Map(),measured=new Map();
  const controller=new AbortController();
  let imageRunning=0,submitRunning=0,pollRunning=0,closed=false,admitting=true,timer,sticky,catalog={ids:null,at:-Infinity,task:undefined};
  const hex=()=>random(12).toString('hex');
@@ -313,6 +359,18 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(want&&output.kind!==want)throw invalid(want==='image'?'这里要一张图片':'这里要一段视频');
   return {ref,key:output.key,kind:output.kind,mime:output.mime,bytes:output.bytes,...Number.isFinite(output.sec)?{sec:output.sec}:{}};
  }
+ // Length and frame rate of an upscale or erase source: a generated clip's stored length, otherwise the probe over a five-minute signed link.
+ // An unreadable upload is logged with the reason only and stays unknown; a read upload is remembered, since an upload never changes.
+ async function measure(source){
+  if(Number.isFinite(source.sec))return {seconds:source.sec,fps:null};
+  const known=measured.get(source.ref);if(known)return known;
+  const result=probe?await probe(tos.presignGet(source.key,{expiresSec:300})):{failed:'no probe configured'};
+  if(result.failed!==undefined){console.error(`[muse-gen] source ${source.ref} length unreadable (${result.failed}); quoting the longest accepted length`);return {seconds:null,fps:null};}
+  if(measured.size>=1000)measured.delete(measured.keys().next().value);
+  measured.set(source.ref,result);return result;
+ }
+ const tooLong=seconds=>seconds!==null&&seconds>limits.mediakitMaxSeconds?invalid(`源视频 ${Math.round(seconds)} 秒，画质提升和擦字幕最长 ${limits.mediakitMaxSeconds} 秒`):null;
+ const upscaleDefault=()=>models.upscale.resolutions.includes('1080p')?'1080p':models.upscale.resolutions[0];
  async function resolveRefs(list,session,want,max,resolve=ref=>resolveRef(ref,session,want)){
   if(list===undefined)return [];
   if(!Array.isArray(list)||list.length>max)throw invalid(`参考文件最多 ${max} 个`);
@@ -494,11 +552,12 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   only(body,['request_id','project','purpose','episode','source',kind==='upscale'?'resolution':'region','carded']);
   const source=await resolveRef(body.source,session,'video');
   if(kind==='upscale'){
-   const resolution=body.resolution??(models.upscale.resolutions.includes('1080p')?'1080p':models.upscale.resolutions[0]);
+   const resolution=body.resolution??upscaleDefault();
    if(!models.upscale.resolutions.includes(resolution))throw invalid('画质提升不支持这个分辨率');
-   const price=pricing.upscale(source.sec,resolution);
+   const {seconds,fps}=await measure(source),long=tooLong(seconds);if(long)throw long;
+   const price=pricing.upscale(seconds,resolution,{fps,maxSeconds:limits.mediakitMaxSeconds});
    return {...base,kind,provider:'mediakit',model:'mediakit-upscale',requested:'mediakit-upscale',quote:price,basis:`MediaKit 画质提升，${price.basis}`,
-    units:{resolution,...source.sec?{seconds:source.sec}:{}},params:{source:{ref:source.ref,key:source.key},resolution}};
+    units:{resolution,...seconds?{seconds}:{},...fps?{fps}:{}},params:{source:{ref:source.ref,key:source.key},resolution}};
   }
   let region;
   if(body.region!==undefined){
@@ -506,9 +565,10 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(!plain(r)||Object.keys(r).some(key=>!['x','y','w','h'].includes(key))||['x','y','w','h'].some(key=>typeof r[key]!=='number'||!Number.isFinite(r[key])||r[key]<0||r[key]>1)||r.w<=0||r.h<=0||r.x+r.w>1+1e-9||r.y+r.h>1+1e-9)throw invalid('region 要是 0–1 的 {x, y, w, h}，框不能超出画面');
    region={x:r.x,y:r.y,w:r.w,h:r.h};
   }
-  const price=pricing.erase(source.sec);
+  const {seconds}=await measure(source),long=tooLong(seconds);if(long)throw long;
+  const price=pricing.erase(seconds,{maxSeconds:limits.mediakitMaxSeconds});
   return {...base,kind,provider:'mediakit',model:'mediakit-erase',requested:'mediakit-erase',quote:price,basis:`MediaKit 字幕擦除，${price.basis}`,
-   units:{...source.sec?{seconds:source.sec}:{}},params:{source:{ref:source.ref,key:source.key},...region?{region}:{}}};
+   units:{...seconds?{seconds}:{}},params:{source:{ref:source.ref,key:source.key},...region?{region}:{}}};
  }
 
  // ---- views ----
@@ -521,6 +581,12 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const parts=[];let perSecond=null;
   for(const resolution of models.video.models.get(id).resolutions){const q=pricing.video({model:id,seconds:100,resolution,ratio:VIDEO_DEFAULT_RATIO});if(q.fen===null)continue;parts.push(`${resolution} 每秒约 ¥${(q.fen/10000).toFixed(2)}`);if(resolution==='720p'||perSecond===null)perSecond=q.fen/10000;}
   return parts.length?{unit:'second',yuan_per_unit:Math.round(perSecond*10000)/10000,basis:`按剧变价目估算：${parts.join('，')}`}:{unit:'second',yuan_per_unit:null,basis:'剧变价目表里没有这个模型的价格'};
+ }
+ // MediaKit standard upscale per output second at ≤30 fps; 31–60 fps doubles it and higher rates quadruple it.
+ const upscalePerSecond=resolution=>Math.round(mediakitUpscaleCoefficient(resolution)*MEDIAKIT_PRICES.upscaleStandardPerMinute/60*1e6)/1e6;
+ function upscalePrice(){
+  const rates=models.upscale.resolutions.map(resolution=>`${resolution} 每秒 ¥${upscalePerSecond(resolution)}`).join('，');
+  return {unit:'second',yuan_per_unit:upscalePerSecond(upscaleDefault()),basis:`标准版每分钟 ¥${MEDIAKIT_PRICES.upscaleStandardPerMinute} × 分辨率系数，30 帧以内：${rates}；31–60 帧 ×2，60 帧以上 ×4；不选分辨率时按 ${upscaleDefault()}`};
  }
  function imagePrice(entry){
   const q=pricing.image({model:entry.id,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:1,refs:0});
@@ -1028,8 +1094,9 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    image:{logical:{id:IMAGE_LOGICAL,default:true,chain,current,cooldown_min:models.image.cooldownMs/60000,ratios:RATIOS.filter(r=>union(inChain,'ratios').includes(r)),counts:union(inChain,'counts').sort((a,b)=>a-b)},
     models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...statusView(entry),...entry.note?{note:entry.note}:{},ratios:entry.ratios,counts:entry.counts}))},
    video:{models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...statusView(entry),...entry.note?{note:entry.note}:{},ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
-   upscale:mediakit?{resolutions:models.upscale.resolutions,price:{unit:'second',yuan_per_unit:0.0125,basis:'按源视频每秒 1.25 分'}}:null,
-   erase:mediakit?{price:{unit:'second',yuan_per_unit:null,basis:'字幕擦除还没有定价（火山价格未核对）'}}:null,
+   upscale:mediakit?{resolutions:models.upscale.resolutions,max_seconds:limits.mediakitMaxSeconds,price:upscalePrice(),
+    prices:models.upscale.resolutions.map(resolution=>({resolution,yuan_per_unit:upscalePerSecond(resolution)}))}:null,
+   erase:mediakit?{max_seconds:limits.mediakitMaxSeconds,price:{unit:'second',yuan_per_unit:MEDIAKIT_PRICES.erasePerMinute/60,basis:`精细化版每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}，按源视频时长`}}:null,
   });
  }
 
@@ -1145,7 +1212,7 @@ export async function openGenRelay({env=process.env,accountFile,globalModels,sto
  try{
   // The keyless price list is fetched only when 剧变 is configured; startup waits at most 3 s for it.
   if(jubian.configured())await Promise.race([pricing.ready(),delay(3000)]);
-  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models,thumbs:config.thumbs,now,limits:{refusedHoldMs:config.refusedHoldMs,refetchTries:config.refetchTries,refetchMs:config.refetchMs,portraitMaxBytes:config.portraitMaxBytes,portraitCheckMs:config.portraitCheckMs,
+  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe:url=>probeVideo(url,config.ffprobe),models,thumbs:config.thumbs,now,limits:{mediakitMaxSeconds:config.mediakitMaxSeconds,refusedHoldMs:config.refusedHoldMs,refetchTries:config.refetchTries,refetchMs:config.refetchMs,portraitMaxBytes:config.portraitMaxBytes,portraitCheckMs:config.portraitCheckMs,
    portraitCheckTries:config.portraitCheckTries,portraitSubmitMs:config.portraitSubmitMs}});
   const recovered=relay.start();
   console.log(`[muse-gen] ready: storage ${tos?'on':'off'}, MediaKit ${mediakit?'on':'off'}, 剧变 ${jubian.configured()?'on':'off'}; recovered ${recovered.queued} queued, ${recovered.polling} polling, ${recovered.uncertain} uncertain`);
