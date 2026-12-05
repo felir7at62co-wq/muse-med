@@ -285,10 +285,8 @@ it.skipIf(!hasFfmpeg)('saves a near-limit partial blind reply without duplicatin
   const bytes = await readFile(result.receipt_path, 'utf8')
   expect(Buffer.byteLength(bytes)).toBeLessThanOrEqual(128 * 1024)
   const saved: unknown = JSON.parse(bytes)
-  expect(saved).toMatchObject({ assessment: response,
-    source_observation: { utterances: expect.arrayContaining([expect.objectContaining({
-      index: 0, start_us: 1_000_000, end_us: 1_005_000,
-    })]) } })
+  expect(saved).toMatchObject({ assessment: response })
+  expect(saved).toHaveProperty('source_observation.utterances.0', { index: 0, start_us: 1_000_000, end_us: 1_005_000 })
   await expect(readContentListeningAttempt({ ...base, attemptPath: result.attempt_path })).resolves.toMatchObject({
     status: 'candidate_available', scope: 'partial', grants_approval: false, listening_verified: false,
   })

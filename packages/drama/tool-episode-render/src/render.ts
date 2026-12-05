@@ -212,12 +212,14 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const paths = episodePaths(input.project, input.episode)
   if (input.resume === true) await assertRenderResumeDirectory(input.project, dirname(input.output))
   const authored = input.authoredDialogue === undefined ? undefined : await captureAuthoredDialogue(input.project, input.authoredDialogue)
-  const captured = input.resume === true ? await Promise.all([
-    readRenderResumeFile(resolve(input.project, 'project_config.json'), true),
-    readRenderResumeFile(input.timelinePath), readRenderResumeFile(input.subtitleSrt),
-    ...[input.mixProfile, input.subtitlePlan].flatMap(path => path === undefined ? [] : [readRenderResumeFile(path)]),
+  const captured = input.resume === true ? [
+    ...await Promise.all([
+      readRenderResumeFile(resolve(input.project, 'project_config.json'), true),
+      readRenderResumeFile(input.timelinePath), readRenderResumeFile(input.subtitleSrt),
+      ...[input.mixProfile, input.subtitlePlan].flatMap(path => path === undefined ? [] : [readRenderResumeFile(path)]),
+    ]),
     ...(authored === undefined ? [] : [authored.file]),
-  ]) : undefined
+  ] : undefined
   const subtitleWarnings = await subtitleReviewWarnings(input.subtitleSrt)
   const timeline = await readTimeline(input.timelinePath, settings.enforceSubtitleVisual)
   const endingEffectFit = timeline.endingEffectFit ?? settings.defaultEndingEffectFit
