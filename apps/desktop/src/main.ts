@@ -84,6 +84,7 @@ import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { DesktopCompletionNotice } from './completion-notice.ts'
 import { DesktopNotificationHelp, notificationSettingsPage } from './notification-help.ts'
+import { DesktopSessionNotices, SESSION_NOTICE_SETTLE_MS, parseSessionNoticeRequest } from './session-notices.ts'
 import { prepareDesktopFanqieEnvironment } from './fanqie-runtime.ts'
 import { applyDesktopProductIdentity, DESKTOP_PRIMARY_ACCOUNT, desktopProductVersion } from './product-identity.ts'
 import { resolveDevelopmentProtocolRegistration } from './development-protocol.ts'
@@ -656,6 +657,22 @@ async function main(): Promise<void> {
   })
   const appPreload = fileURLToPath(new URL('./preload-app.cjs', import.meta.url))
   const applicationUrl = `${SCHEME}://app/`
+  // DS Bot's per-session notices; a click focuses Muse and tells the application document which session to open.
+  const sessionNotices = new DesktopSessionNotices({
+    native: { isSupported: () => Notification.isSupported(), isForeground: museInForeground, create: options => new Notification(options),
+      onFocus: onMuseFocus },
+    open: (sessionId) => {
+      if (quitting || shuttingDown || sessionEnding || shellInstallerOwnsQuit) return
+      focusPrimaryWindow()
+      const window = mainWindow
+      if (window === undefined || window.isDestroyed() || window.webContents.isDestroyed()
+        || !window.webContents.getURL().startsWith(applicationUrl)) return
+      window.webContents.send(DESKTOP_IPC.notificationsOpenSession, sessionId)
+    },
+    refused: () => { notificationHelp.failed() },
+    settleMs: SESSION_NOTICE_SETTLE_MS,
+  })
+  app.on('will-quit', () => { sessionNotices.dispose() })
   let hostUrl: string | undefined
   let hostCookie: string | undefined
   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
@@ -1232,6 +1249,12 @@ async function main(): Promise<void> {
   ipcMain.handle(DESKTOP_IPC.deviceInfo, (event) => {
     assertProductSender(event)
     return readDeviceInfo()
+  })
+  ipcMain.handle(DESKTOP_IPC.notificationsNotify, (event, request: unknown) => {
+    assertProductSender(event)
+    const notice = parseSessionNoticeRequest(request)
+    if (notice === undefined) throw new TypeError('session notice needs a session id of 1 to 256 characters and a string title and body')
+    return sessionNotices.notify(notice)
   })
   ipcMain.handle(DESKTOP_IPC.systemDnsStatus, (event) => {
     assertProductSender(event)

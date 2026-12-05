@@ -4,7 +4,7 @@ import type { FileSaveResult } from '@deepseek-ai/dsh-client-ui-file-actions/typ
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopShortcutInput, ShortcutConfigSnapshot, ShortcutSaveResult } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopSystemDnsSetResult, type DesktopUpdatePresentation } from './ipc.ts'
+import { DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopSessionNoticeResult, type DesktopSystemDnsSetResult, type DesktopUpdatePresentation } from './ipc.ts'
 import { PLATFORM_IPC } from './platform-ipc.ts'
 import { markDocumentPlatform, syncWindowFullscreen } from './preload-platform.ts'
 import { syncNativeTheme } from './preload-theme.ts'
@@ -40,6 +40,16 @@ function createProductApi(): DshDesktopProductApi {
       }) },
     },
     deviceInfo: () => ipcRenderer.invoke(DESKTOP_IPC.deviceInfo) as Promise<string>,
+    notifications: {
+      notify: request => (ipcRenderer.invoke(DESKTOP_IPC.notificationsNotify, request) as Promise<DesktopSessionNoticeResult>)
+        // A refused sender, an invalid request or a main process that is shutting down cannot show a notice.
+        .catch((_error: unknown) => 'unsupported' as const),
+      onOpenSession(listener) {
+        const handle = (_event: Electron.IpcRendererEvent, sessionId: string): void => { listener(sessionId) }
+        ipcRenderer.on(DESKTOP_IPC.notificationsOpenSession, handle)
+        return () => { ipcRenderer.off(DESKTOP_IPC.notificationsOpenSession, handle) }
+      },
+    },
     systemDns: {
       status: () => ipcRenderer.invoke(DESKTOP_IPC.systemDnsStatus) as Promise<{ saved: boolean; active: boolean }>,
       set: enabled => ipcRenderer.invoke(DESKTOP_IPC.systemDnsSet, enabled) as Promise<DesktopSystemDnsSetResult>,

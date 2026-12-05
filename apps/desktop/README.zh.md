@@ -163,6 +163,8 @@ Desktop Host 为所有桌面会话只组合一次短剧设置和剧变工具；�
 
 当没有 Muse 窗口获得焦点时，根 Agent 的一个轮次完成后还会请求无声的原生通知，主窗口隐藏或最小化时同样适用。前台完成任务和提问提示不弹通知。点击通知会返回 Muse，但不切换到其他会话；通知不会自动唤起窗口。只保留最新一条通知。回到前台、更换所属文档、销毁窗口、渲染进程失败、Host 停止或更换以及应用退出都会清理通知；不回放历史或错过的事件。通知使用当前壳语言，不包含任务内容。Windows 使用安装包的应用 ID；操作系统支持、通知权限和勿扰模式可能抑制横幅。操作系统拒绝通知时，例如 macOS 没给通知权限，Muse 只提示一次**系统通知没打开**，说明去系统通知设置里打开 Muse；在 macOS 和 Windows 上还带一个打开该设置的按钮。Muse 在后台时被拒，提示会等到某个 Muse 窗口获得焦点再出现。提示出现后在 Electron userData 下写入 `notification-help-shown`，之后的拒绝和以后的运行都不再提示；更新保留该标记，卸载会删除它。
 
+应用文档还可以通过 `window.dshDesktop.notifications` 为自己的会话弹无声通知；DS Bot 在 `window.dshDesktop?.protocolVersion === 1` 且有 `notify` 函数时使用它。`notify({ sessionId, title, body })` 接收文档已经翻译好的文字，标题截到 120 字、正文截到 400 字，每个会话只保留一条：同一会话的新通知替换旧通知。操作系统显示了通知或 5 秒内没有任何回应时返回 `shown`，系统拒绝时返回 `refused`，系统不支持通知、Desktop 正在退出或请求不合法时返回 `unsupported`；它从不报错。被拒时同样只提示一次**系统通知没打开**，文档不必自己再提示。`onOpenSession(listener)` 返回取消订阅的函数；点击通知会把 Muse 提到前面，再把该通知的会话 ID 交给监听者。某个 Muse 窗口获得焦点或应用退出时，这些通知会被清理。
+
 本地启动页提供启动状态与恢复。插件清单、安装、启用及包诊断使用共享 Host [插件管理器](../../packages/boot/plugin-manager/README.zh.md)，不再并行运行另一套原生包写入器。应用渲染进程不能直接访问文件系统、shell 或任意 pnpm 参数。
 
 应用 preload 只向 `dsh-app://app` 文档暴露启动就绪、致命启动失败上报、原生目录选择、用于 composer 路径引用的 `__DSH_HOST_PATHS__` 桥接和租约范围内的 Browser 桥接。产品页面还获得含 `productName: muse-med` 的 Desktop 标记、更新展示数据和打开原生确认的操作，不能选择安装产物或授权安装。Muse 产品标记使设置仅显示 MUSE 账号入口，隐藏 DeepSeek 账号与余额入口。插件管理使用 Web 应用经过认证的 HTTP API；独立插件窗口是唯一额外的管理文档。Electron 在 `dsh-app://shell/` 本地提供该窗口文档、更新弹窗文档和资源，不依赖 Host 就绪。任何渲染进程都不会获得文件系统访问、原始 Electron IPC、shell 或任意 pnpm 参数。

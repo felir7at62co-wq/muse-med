@@ -258,6 +258,24 @@ it('exposes constrained shortcut operations and releases configuration subscript
   off(); expect(electron.ipcRenderer.off).toHaveBeenCalledWith(DESKTOP_IPC.shortcutsChanged, handler)
 })
 
+it('sends session notices to the main process, answers unsupported on any failure and releases click subscriptions', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  const request = { sessionId: 's1', title: '回复好了', body: '帮我整理的剧本' }
+  electron.ipcRenderer.invoke.mockResolvedValueOnce('refused').mockRejectedValueOnce(new Error('rejected IPC'))
+  await expect(api.notifications.notify(request)).resolves.toBe('refused')
+  await expect(api.notifications.notify(request)).resolves.toBe('unsupported')
+  expect(electron.ipcRenderer.invoke).toHaveBeenCalledWith(DESKTOP_IPC.notificationsNotify, request)
+  const listener = vi.fn()
+  const off = api.notifications.onOpenSession(listener)
+  const handler = electron.ipcRenderer.on.mock.calls.find(([name]) => name === DESKTOP_IPC.notificationsOpenSession)![1] as
+    (event: unknown, sessionId: string) => void
+  handler({}, 's1')
+  expect(listener).toHaveBeenCalledExactlyOnceWith('s1')
+  off(); expect(electron.ipcRenderer.off).toHaveBeenCalledWith(DESKTOP_IPC.notificationsOpenSession, handler)
+})
+
 it('withholds the product API from same-origin child frames', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/'))
   vi.stubGlobal('process', { ...process, isMainFrame: false })
