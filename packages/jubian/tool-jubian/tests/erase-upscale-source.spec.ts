@@ -13,8 +13,8 @@ import * as episodeDelivery from '../src/episode-delivery.ts'
 import { createJubianEraseUpscaleSourceProofs, JUBIAN_PROCESSING_SOURCE_META_KEY,
   type AcceptedJubianProcessingSource, type JubianEraseUpscaleSourceInput } from '../src/erase-upscale-source.ts'
 
-vi.mock(import('node:fs/promises'), async (importOriginal) => {
-  const original = await importOriginal()
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:fs/promises')>()
   return { ...original, realpath: vi.fn(original.realpath) }
 })
 
