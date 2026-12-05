@@ -1,6 +1,11 @@
 #!/bin/bash
-# Checks server/live-profile.sh on throwaway directories. Linux only (GNU find). Run by hand: bash tests/live-profile.test.sh
+# Checks server/live-profile.sh on throwaway directories. Run by hand: bash tests/live-profile.test.sh
+# Linux only: the script and this test use GNU find (-printf) and GNU touch (-d '1 minute'), as on the cloud server.
+# Elsewhere, macOS included, it prints SKIP and exits 0.
 set -euo pipefail
+if ! find --version 2>/dev/null | grep -q GNU || ! touch --version 2>/dev/null | grep -q GNU; then
+  echo "SKIP: needs GNU find and GNU touch; run it on Linux (the cloud server or a Linux container)"; exit 0
+fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(mktemp -d); trap 'rm -rf "$ROOT"' EXIT
 OPERATIONS=$ROOT/ops; OPS=$OPERATIONS/release-main-0000000000; LIVE=$ROOT/live; NEXT=$ROOT/next
