@@ -200,6 +200,24 @@ test('generation copy carries the amount 剧变\'s own charge settled, also into
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
+test('an image job stored with the old muse-image hint reads back as 「这个模型现在不能用」, the stored text unchanged',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-gen-hint-'));
+ try{
+  const source=gatewayTable(join(dir,'g.sqlite')),target=openExport(join(dir,'e.sqlite'));
+  const old='这个模型的供应商暂时不可用；用 muse-image 会自动换其他渠道';
+  const add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,started_at,updated_at,error_kind,error_text) VALUES(?,?,?,?,?,?,?,?,?,?)');
+  add.run('a','u1','image','jubian','gpt-image-2','failed',1000,1000,'upstream_unavailable',old);
+  add.run('b','u1','image','jubian','gpt-image-2','failed',1100,1100,'upstream_unavailable','出图模型 gpt-image-2 现在不能用（请求太多）');
+  add.run('c','u1','video','jubian','v','failed',1200,1200,'upstream_unavailable',old);
+  exportGenerations(source,target,{retentionMs:1e12,now:2000});
+  const query=generationQuery(new URLSearchParams({from:new Date(0).toISOString(),to:new Date(5000).toISOString()}),{viewer:'u1',canSee:()=>true,now:5000});
+  assert.deepEqual(listGenerations(target,query,{nameOf:id=>id}).items.map(item=>[item.id,item.error.text]),
+   [['c',old],['b','出图模型 gpt-image-2 现在不能用（请求太多）'],['a','这个模型现在不能用']]);
+  assert.equal(target.prepare("SELECT error_text FROM generations WHERE id='a'").get().error_text,old);
+  source.close();target.close();
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
 test('the script library answers everyone signed in (owner 11-29)',async()=>{
  const app=await serve();
  try{

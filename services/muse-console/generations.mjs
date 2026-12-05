@@ -27,6 +27,9 @@ export const KINDS=['image','video','upscale','erase'];
 /** Job states. */
 export const STATES=['queued','running','done','failed','canceled','uncertain'];
 const DAY=86_400_000,OVERLAP=120_000,BATCH=5000,SCAN=2000,MAX_DAYS=31;
+/** What the gateway stored for a failed named image model before 12-06. The gateway reads it back as MODEL_UNAVAILABLE, and the console does the same; the database keeps it. */
+const OLD_EXPLICIT_IMAGE='这个模型的供应商暂时不可用；用 muse-image 会自动换其他渠道',MODEL_UNAVAILABLE='这个模型现在不能用';
+const errorText=item=>item.kind==='image'&&item.error_text===OLD_EXPLICIT_IMAGE?MODEL_UNAVAILABLE:String(item.error_text??'').slice(0,160);
 
 /**
  * Create the generation tables in the export database.
@@ -207,7 +210,7 @@ function row(item,nameOf){
   prompt_preview:item.prompt_preview??'',startedAt:new Date(item.started_at).toISOString(),finishedAt:item.finished_at?new Date(item.finished_at).toISOString():null,
   cost:{fen:item.cost_fen===null||item.cost_state==='unpriced'?null:Number(item.cost_fen),state:item.cost_fen===null?'unpriced':(item.cost_state==='exact'?'exact':item.cost_state==='unpriced'?'unpriced':'estimated'),records:item.cost_fen===null?0:1,...micros===null?{}:{micros}},
   outputs:list.slice(0,12).map(output=>({ref:String(output?.ref??''),type:output?.kind??output?.type??null,w:output?.w??null,h:output?.h??null,sec:output?.sec??null,thumb:output?.thumb??null,adopted:output?.adopted===true})),
-  moreOutputs:Math.max(0,list.length-12),error:item.error_kind?{kind:item.error_kind,text:String(item.error_text??'').slice(0,160)}:null};
+  moreOutputs:Math.max(0,list.length-12),error:item.error_kind?{kind:item.error_kind,text:errorText(item)}:null};
 }
 
 /**
