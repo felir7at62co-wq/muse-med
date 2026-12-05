@@ -175,6 +175,8 @@ curl -s -H "$H" -F lease=… -F 'checks={"passed":true}' -F 'file=@剧本.docx' 
 
 ### 储备推送（唤醒云端 Muse 主 Bot）
 
+**现状：11-30 起关闭（主人定）。** 正式站用 drop-in `no-station-events.conf`（[示例](../deploy/no-station-events.conf.example)）去掉下面两项设置，`server.env` 原样留着；云上 Muse 的收件口 11-24 起也停了（`muse-cloud` 的 `station-events-retired.conf`）。关着时数据站启动日志写一行「储备推送：关」，不检查发件箱，游标停在关之前的位置，之后的变化都留在发件箱里。要接回去得主人定，接之前先定积压的旧变化是照推还是跳过。
+
 任务表的每一次状态变化本来就记在 `transcription_job_events`（自增 id）里，这张表就是推送的发件箱。另有一行游标 `station_event_cursor`（`name='main-bot'`）记着主 Bot 已确认收到的最后一个事件 id。
 
 - **何时推：** 每 `MUSE_DATA_STATION_EVENTS_POLL_SECONDS` 秒（默认 15，5–300）检查一次。旧版桌面 Muse 的「立即转写」、任务失败或转为待处理的事件，下一次检查就推；其他变化等最早一条满 `MUSE_DATA_STATION_EVENTS_BATCH_SECONDS` 秒（默认 300，10–3600）后一起推。一次最多 200 条。

@@ -188,6 +188,9 @@ try {
       stationEvents = undefined;
       console.error('[muse-data-web] 储备 push off:', error instanceof Error ? error.message.slice(0, 200) : 'Error');
     }
+  } else {
+    // Off on purpose on the live station (owner 11-30); say so, since an unconfigured push otherwise logs nothing.
+    console.log('[muse-data-web] 储备推送：关（没有配置推送地址和密钥文件）');
   }
   const lvpaopao = new LvpaopaoStore(database, repository, { configured: Boolean(lvpaopaoService), offlineMs: config.lvpaopaoOfflineMs, alertsConfigured: Boolean(lvpaopaoWebhook) });
   await lvpaopao.initialize();
