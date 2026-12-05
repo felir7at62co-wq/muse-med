@@ -218,7 +218,8 @@ test('a move that fails while the plugin unloads hands its input back to the par
 
   // carry went back in order at the front of next-turn; the held message stayed put.
   assert.deepEqual(inboxTexts(host.agentOf('b')), ['Now build it', 'and this too', 'waiting input'])
-  assert.equal(host.warnings.length, 0)
+  // Only the turned-away steps of the part that is moving on are warned about.
+  assert.deepEqual(host.warnings.filter(line => !line.includes('was turned away')), [])
   assert.ok(host.infos.some(line => line.includes('input kept in part')))
 })
 
@@ -228,7 +229,7 @@ test('a move that never started keeps carry and one pause note in the inbox; a r
   t.after(host.stop)
   await moveWriter(host, [said('m1', 'keep me', 'e1')])
   await until(() => host.infos.some(line => line.includes('plugin unloaded')))
-  assert.equal(host.warnings.length, 0)
+  assert.deepEqual(host.warnings.filter(line => !line.includes('was turned away')), [])
   assert.deepEqual(inboxTexts(host.agentOf('b')), [PAUSE, 'keep me'])
   // The part stayed put and kept its input, so it stays marked.
   assert.deepEqual(host.state().switching, { b: { botId: 'b' } })
