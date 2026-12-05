@@ -76,6 +76,13 @@
 - id: preset-standard
   disabled: true
 
+# The "@" menu lists files and the team, not Sessions. DSH's Session list holds every Bot's parts, group relays and
+# skill reviews, which users do not recognize; a chat is referenced through DS Bot's "+ → Reference a chat", whose
+# mention still resolves.
+- id: session-reference
+  config:
+    sessionCandidates: false
+
 # All product agents inherit this Host provider. The runtime supplies its real bundled path.
 - id: skill-filesystem
   disabled: false

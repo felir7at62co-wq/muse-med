@@ -127,7 +127,7 @@ export async function apply(ctx) {
       const child = childSessions[0]
       assert.equal(child.header.parentSession, agent.session.id)
       assert.deepEqual(descriptors.map(({ version, ...rest }) => (assert.equal(typeof version, 'number'), rest)),
-        [{ mode: 'one-shot', provider: 'muse-skill-evolution', label: 'Skill review', requestsBefore: 0 }],
+        [{ mode: 'one-shot', provider: 'muse-skill-evolution', label: '技能复查', requestsBefore: 0 }],
         'A review is a described one-shot child of its chat before its first request, so DSH reads it through the chat')
       assert.equal(child.requestHeader().tools, undefined, 'A tool-free request omits the native header tools field')
       const reply = child.deriveMessages().findLast(message => message.role === 'assistant')

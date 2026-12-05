@@ -18,6 +18,9 @@ const COMPARISON_FILE = '对照.md'
 const COMPARISON_PART = '对照-'
 const EXCLUDED_DIRECTORIES = new Set(['原稿', '稿'])
 
+/** Title of an after-exam proposal Session: what Session lists show instead of its id. */
+export const AFTER_EXAM_TITLE = '考后技能提案'
+
 /** Tool-free proposal instructions for the after-exam step. */
 export const AFTER_EXAM_SYSTEM = [
   'Propose at most one single-place change to one examinable Skill, learned from opened after-exam material.',

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { applyEdit, reviewCompletedTurn, runToolFreeReview, scrubEvidence, shortenPaths } from './reviewer.js'
 import { assertSkillWriteAllowed } from './permissions.js'
 import { feedbackFailure, validateFeedbackRecord } from './feedback.js'
-import { AFTER_EXAM_SYSTEM, afterExamInput, candidateId, dropCandidate, examinableSkills, localIso, occurrences, parseChange, readReceipt, readyMaterial } from './after-exam.js'
+import { AFTER_EXAM_SYSTEM, AFTER_EXAM_TITLE, afterExamInput, candidateId, dropCandidate, examinableSkills, localIso, occurrences, parseChange, readReceipt, readyMaterial } from './after-exam.js'
 
 const DAY_MS = 86_400_000
 const sha256 = text => createHash('sha256').update(text).digest('hex')
@@ -446,7 +446,7 @@ export class EvolutionRuntime extends Service {
       started = { ...started, inputHash, inputFile, evidence: input.evidence, ...(input.omitted.length ? { omitted: input.omitted } : {}) }
       await this.store.recordRun(started)
       const reply = await runToolFreeReview(this.ctx, this.config, { sessionId: started.reviewSessionId, system: AFTER_EXAM_SYSTEM, section: 'muse-skill-evolution:after-exam',
-        text: input.text, route, meta: {}, source: { kind: 'muse-skill-evolution', form: 'notice', summary: 'Propose one Skill change from opened after-exam material', material: job.material.folder } },
+        text: input.text, route, meta: {}, source: { kind: 'muse-skill-evolution', form: 'notice', summary: 'Propose one Skill change from opened after-exam material', material: job.material.folder }, title: AFTER_EXAM_TITLE },
       this.controller.signal)
       const change = parseChange(reply, listed.skills, proposed, job.material.names, options)
       if (change.action === 'none') { await this.store.recordRun({ ...started, state: 'none', finishedAt: Date.now() }); return }

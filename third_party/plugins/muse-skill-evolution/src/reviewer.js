@@ -151,16 +151,18 @@ export function reviewInput(job, catalog, config) {
 
 /** Provider named in the descriptor of a review Session; a one-shot child is never resumed through it. */
 export const REVIEW_PROVIDER = 'muse-skill-evolution'
+/** Title of a review of a chat, and its child label: what Session lists and the `@` menu show instead of its id. */
+export const REVIEW_TITLE = '技能复查'
 
 /**
  * Run one tool-free, single-step native review Session and return its completed text.
  * @param {object} ctx - Host Agent and Session services.
  * @param {object} config - Validated output and deadline limits.
- * @param {object} request - Review Session identity, system text, model input, route, Session metadata, message source and child label.
+ * @param {object} request - Review Session identity, system text, model input, route, Session metadata, message source and title.
  * @param {AbortSignal} signal - Cancellation owned by the caller.
  * @returns {Promise<string>} The assistant text of the completed review turn.
  */
-export async function runToolFreeReview(ctx, config, { sessionId: id, system, section, text, route, meta, source, label }, signal) {
+export async function runToolFreeReview(ctx, config, { sessionId: id, system, section, text, route, meta, source, title }, signal) {
   const sessionId = brandString(id)
   let reason
   const unsubscribe = ctx.on('session/event', (session, event) => {
@@ -182,8 +184,13 @@ export async function runToolFreeReview(ctx, config, { sessionId: id, system, se
         // A review of a chat is a one-shot child of it. DSH reads a child only through its parent's address and only
         // with this descriptor, appended before the first request; without one it reports the child as corrupt.
         if (meta.parentSession !== undefined) {
-          agent.session.append('subagent/descriptor', { version: SUBAGENT_DESCRIPTOR_VERSION, mode: 'one-shot', provider: REVIEW_PROVIDER,
-            ...(label === undefined ? {} : { label }) })
+          agent.session.append('subagent/descriptor', { version: SUBAGENT_DESCRIPTOR_VERSION, mode: 'one-shot', provider: REVIEW_PROVIDER, label: title })
+        }
+        // A user-pinned title names the review in Session lists; the title is cosmetic, so a refusal only logs.
+        try {
+          ctx.get('sessionTitle')?.rename(agent.session, title)
+        } catch (error) {
+          ctx.logger.warn(`A Skill review Session keeps no title: ${error instanceof Error ? error.message : String(error)}`)
         }
         agentCtx.systemPrompt.section({ name: section, order: 0, text: system, complete: true, interpolate: false })
         agentCtx.tools.restrict({ allow: [], includeOwn: true })
@@ -223,7 +230,7 @@ export async function reviewCompletedTurn(ctx, config, job, catalog, signal) {
   const reply = await runToolFreeReview(ctx, config, { sessionId: job.reviewSessionId, system: REVIEW_SYSTEM, section: 'muse-skill-evolution:review', text, route: job.route,
     meta: { ...(job.source.cwd === undefined ? {} : { cwd: job.source.cwd }), parentSession: brandString(job.source.sessionId) },
     source: { kind: 'muse-skill-evolution', form: 'notice', summary: 'Review reusable work experience', sourceSessionId: job.source.sessionId, sourceTurn: job.source.turn },
-    label: 'Skill review' }, signal)
+    title: REVIEW_TITLE }, signal)
   const evidence = JSON.parse(text)
   const proposal = parseReview(reply, config, evidence.work, evidence.catalogCoverage)
   return { proposal, reviewSessionId: job.reviewSessionId, evidenceCount: evidence.work.length,

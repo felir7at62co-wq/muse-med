@@ -14,7 +14,7 @@ import { join } from 'node:path'
 
 function fixture(overrides = {}) {
   const config = { ...Config({ idleMs: 0, minToolCalls: 2, ...overrides }), skillsRoot: overrides.skillsRoot ?? '/tmp/muse-generated-skills' }
-  const records = new Map(), listeners = new Map(), proposals = [], modelCalls = [], applied = []
+  const records = new Map(), listeners = new Map(), proposals = [], modelCalls = [], applied = [], titled = [], warnings = []
   let notifyStarted
   const started = new Promise(resolve => { notifyStarted = resolve })
   const route = { provider: 'fixture', model: 'source-model' }
@@ -24,7 +24,11 @@ function fixture(overrides = {}) {
   const emit = (name, ...args) => { for (const listener of listeners.get(name) ?? []) listener(...args) }
   const ctx = {
     reflect: { provide() {} },
-    logger: { warn() {} },
+    get: name => name === 'sessionTitle' ? { rename: (target, title) => {
+      if (overrides.titleRefused) throw new Error('session is not live in this store')
+      titled.push({ sessionId: target.id, title })
+    } } : undefined,
+    logger: { warn: message => { warnings.push(message) } },
     on(name, listener) {
       const set = listeners.get(name) ?? new Set()
       listeners.set(name, set); set.add(listener)
@@ -37,7 +41,7 @@ function fixture(overrides = {}) {
         const captured = { options, sections: [], restrictions: [], hooks: new Map(), appended: [], input: null, disposed: false }
         modelCalls.push(captured)
         options.setup({ systemPrompt: { section: section => captured.sections.push(section) }, tools: { restrict: restriction => captured.restrictions.push(restriction) },
-          on: (name, handler) => { captured.hooks.set(name, handler) } }, { session: { append: (type, data) => { captured.appended.push({ type, data }) } } })
+          on: (name, handler) => { captured.hooks.set(name, handler) } }, { session: { id: options.sessionId, append: (type, data) => { captured.appended.push({ type, data }) } } })
         const handle = {
           agent: {
             session: { ...child, deriveMessages: () => [{ role: 'assistant', content: [{ type: 'text', text: overrides.reply ?? JSON.stringify({ action: 'create',
@@ -80,7 +84,7 @@ function fixture(overrides = {}) {
     event('turn/end', { turn, reason: { kind: reason } }, target)
   }
   const settle = async () => { await runtime.writes; runtime.timer?.ref(); await runtime.whenIdle() }
-  return { config, ctx, runtime, completed, settle, records, proposals, modelCalls, applied, rootAgent, session, event, started, store, agents, emit }
+  return { config, ctx, runtime, completed, settle, records, proposals, modelCalls, applied, titled, warnings, rootAgent, session, event, started, store, agents, emit }
 }
 
 test('rejects invalid configuration and incomplete or sensitive review proposals', () => {
@@ -141,7 +145,9 @@ test('completed root tool work creates a native logged reviewer with the origina
   assert.equal(call.options.meta.parentSession, 'source')
   assert.equal(call.options.meta.origin, 'subagent')
   // A one-shot child descriptor lets DSH read the review through its chat's address.
-  assert.deepEqual(call.appended, [{ type: 'subagent/descriptor', data: { version: SUBAGENT_DESCRIPTOR_VERSION, mode: 'one-shot', provider: 'muse-skill-evolution', label: 'Skill review' } }])
+  assert.deepEqual(call.appended, [{ type: 'subagent/descriptor', data: { version: SUBAGENT_DESCRIPTOR_VERSION, mode: 'one-shot', provider: 'muse-skill-evolution', label: '技能复查' } }])
+  // Session lists name it by a pinned title rather than its id.
+  assert.deepEqual(f.titled, [{ sessionId: call.options.sessionId, title: '技能复查' }])
   assert.equal(call.options.agentOptions.model, 'source-model')
   assert.equal(call.sections[0].complete, true)
   assert.deepEqual(call.restrictions, [{ allow: [], includeOwn: true }])
@@ -150,6 +156,14 @@ test('completed root tool work creates a native logged reviewer with the origina
   assert.match(call.input.content[0].text, /I verified the evidence/)
   assert.equal(f.proposals.length, 1)
   assert.equal(f.applied.length, 1)
+  assert.equal([...f.records.values()][0].state, 'applied')
+})
+
+test('a refused review title is logged and the review still completes', async t => {
+  const f = fixture({ titleRefused: true }); t.after(() => f.runtime.dispose())
+  await f.runtime.start(); f.completed(); await f.settle()
+  assert.deepEqual(f.titled, [])
+  assert.deepEqual(f.warnings, ['A Skill review Session keeps no title: session is not live in this store'])
   assert.equal([...f.records.values()][0].state, 'applied')
 })
 
@@ -642,6 +656,7 @@ test('an opened, completed folder starts a tool-free proposal while every Bot is
   assert.equal(call.options.meta.parentSession, undefined)
   assert.equal(call.options.meta.origin, 'subagent')
   assert.deepEqual(call.appended, [])
+  assert.deepEqual(f.titled, [{ sessionId: call.options.sessionId, title: '考后技能提案' }])
   assert.deepEqual(call.options.agentOptions, { provider: 'exam-provider', model: 'exam-model', maxTokens: f.config.outputMaxTokens })
   const text = call.input.content[0].text
   assert.doesNotMatch(text, /NEVER_READ|LEARNING_NOT_READY/)
