@@ -8,8 +8,8 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { defineContentToolFixture, executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import { afterEach, describe, expect, it } from 'vitest'
-import { addedLines, callChanges, ExamGuard, GUARD_REFUSAL, idCandidates, mountKnowledgeGuard } from '../src/knowledge-guard.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { addedLines, callChanges, createExamTextCheck, ExamGuard, GUARD_REFUSAL, idCandidates, mountKnowledgeGuard } from '../src/knowledge-guard.ts'
 
 interface Fixture { entry: number; cases: Array<{ about: string; text: string; hits: string[] }>; document: unknown }
 const FIXTURE = JSON.parse(readFileSync(new URL('../../../../services/muse-console/fixtures/exam-guard.json', import.meta.url), 'utf8')) as Fixture
@@ -46,6 +46,37 @@ describe('the fingerprint file', () => {
       ['shell:007_a', 'shell:7_a', 'shell:007', 'shell:7', 'shell:a', 'work:hongguo', 'work:12-34', 'work:12', 'work:34']))
     expect(idCandidates('一共 625 元')).not.toContain('shell:625')
     expect(idCandidates('shells: [625]')).toContain('shell:625')
+  })
+})
+
+describe('the shared check', () => {
+  it('checks any text, logs where a hit came from and never the text, and holds nothing while the file is unusable', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'muse-exam-check-'))
+    directories.push(dir)
+    const fingerprints = join(dir, 'exam-guard.json')
+    const ctx = new Context()
+    contexts.push(ctx)
+    const info = vi.spyOn(ctx.logger, 'info').mockImplementation(() => undefined)
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+    const check = createExamTextCheck(ctx, fingerprints)
+    expect(check(`第一集 ${NAME}`, '剧本/第1集.md')).toEqual([])
+    expect(warn).toHaveBeenCalledOnce()
+    writeFileSync(fingerprints, JSON.stringify(FIXTURE.document))
+    expect(check(`第一集 ${NAME}`, '剧本/第1集.md')).toEqual([{ entry: FIXTURE.entry, kind: 'name', size: 7 }])
+    expect(check(COPIED)).toEqual([{ entry: FIXTURE.entry, kind: 'text', size: 7 }])
+    expect(check('今天复盘了节奏。', '剧本/第2集.md')).toEqual([])
+    const lines = info.mock.calls.map(([line]) => String(line))
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toContain('剧本/第1集.md')
+    expect(lines.join('\n')).not.toContain(NAME)
+    expect(lines.join('\n')).not.toContain(COPIED.slice(0, 12))
+    writeFileSync(fingerprints, 'not json')
+    expect(check(NAME)).toEqual([])
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
+
+  it('needs an absolute fingerprint path', () => {
+    expect(() => createExamTextCheck(new Context(), 'exam-guard.json')).toThrow(/absolute/)
   })
 })
 
@@ -98,7 +129,7 @@ async function mounted() {
       },
     }))
   }
-  const guard = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountKnowledgeGuard(scope, { root, fingerprints }) } })
+  const guard = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountKnowledgeGuard(scope, root, createExamTextCheck(scope, fingerprints)) } })
   await guard
   let calls = 0
   const call = async (name: string, args: Record<string, unknown>) => {
@@ -152,7 +183,8 @@ describe('Muse file tools under knowledgeGuard', () => {
     expect((await call('write', page)).refused).toBe(false)
   })
 
-  it('needs absolute paths', () => {
-    expect(() => { mountKnowledgeGuard(new Context(), { root: '知识库', fingerprints: '/x.json' }) }).toThrow(/absolute/)
+  it('needs an absolute knowledge base path', () => {
+    const ctx = new Context()
+    expect(() => { mountKnowledgeGuard(ctx, '知识库', createExamTextCheck(ctx, '/x.json')) }).toThrow(/absolute/)
   })
 })

@@ -35,7 +35,7 @@ import { MuseAdminConsoleClient } from './admin-console.ts'
 import { MuseConsoleClient } from './console.ts'
 import { mountMuseConsoleTools } from './console-tools.ts'
 import { mountMuseKnowledgeTool } from './knowledge-tool.ts'
-import { mountKnowledgeGuard } from './knowledge-guard.ts'
+import { createExamTextCheck, mountKnowledgeGuard } from './knowledge-guard.ts'
 import type { KnowledgeGuardConfig } from './knowledge-guard.ts'
 import { mountMuseCliTurns } from './cli-turns.ts'
 import { mountMuseReleaseStore } from './release-store.ts'
@@ -708,6 +708,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { company.dispose() }, 'muse-account: stop company-console reads')
     admin = company
   }
+  // One read of the 考题 fingerprint file for every path that checks what a Bot writes or sends.
+  const examCheck = config.knowledgeGuard === undefined ? undefined : createExamTextCheck(ctx, config.knowledgeGuard.fingerprints)
   if (config.consoleTools || config.knowledgeTool) {
     const console_ = new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), consolePath: config.adminConsolePath,
       requestTimeoutMs: config.adminRequestTimeoutMs })
@@ -723,7 +725,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     if (config.knowledgeTool) mountMuseKnowledgeTool(ctx, console_)
   }
-  if (config.knowledgeGuard !== undefined) mountKnowledgeGuard(ctx, config.knowledgeGuard)
+  if (config.knowledgeGuard !== undefined && examCheck !== undefined) mountKnowledgeGuard(ctx, config.knowledgeGuard.root, examCheck)
   let generationRecords: MuseGenerationRecordsClient | undefined
   if (config.generationRecords) {
     const reads = new MuseGenerationRecordsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),

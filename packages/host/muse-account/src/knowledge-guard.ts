@@ -4,8 +4,9 @@
  * console's 考题 fingerprint file describes them (services/muse-console/exam-guard.mjs). The model is told only
  * {@link GUARD_REFUSAL}; which entry the text hit goes to the Host log, which Bots do not read.
  *
- * The file is read again whenever it changes. A missing, unreadable or invalid file holds nothing and is logged once per
- * change of its state: the knowledge base's git hooks (deploy/cloud-muse/kb-guard) and root's nightly check stay behind it.
+ * {@link createExamTextCheck} reads the file, again whenever it changes, and checks any text against it; every write path
+ * of one Host shares that one check. A missing, unreadable or invalid file holds nothing and is logged once per change of
+ * its state: the knowledge base's git hooks (deploy/cloud-muse/kb-guard) and root's nightly check stay behind it.
  * Shell commands are not checked here; the git hooks check what they commit.
  * @module
  */
@@ -269,20 +270,30 @@ export function callChanges(name: string, args: Record<string, unknown>, cwd: st
 }
 
 /**
- * Refuse a file-tool call whose added lines inside `config.root` reach a held exam entry.
- * @param ctx - Host context; the listener is disposed with it.
- * @param config - knowledge base root and fingerprint file, both absolute.
- * @throws Error at load when either path is not absolute.
+ * Check one text against the held exam fingerprints. A hit is logged with `where`, never with the text.
+ * @param text - the text as it would be written or sent.
+ * @param where - what the text is, for the log line only: a tool and path, or a file name.
+ * @returns every held entry the text reaches; empty when it may go on, also while the fingerprint file is missing,
+ *  unreadable or invalid.
  */
-export function mountKnowledgeGuard(ctx: Context, config: KnowledgeGuardConfig): void {
-  if (!isAbsolute(config.root) || !isAbsolute(config.fingerprints)) {
-    throw new Error('muse-account: knowledgeGuard root and fingerprints must be absolute paths')
-  }
+export type ExamTextCheck = (text: string, where?: string) => readonly GuardHit[]
+
+/**
+ * The fingerprint check of one Host, shared by every path that checks what a Bot writes or sends: the file is read on
+ * first use and again whenever its inode, size or modification time changes. A file that cannot be used holds nothing
+ * and is logged once per change of its state.
+ * @param ctx - Host context, for the log.
+ * @param fingerprints - the console's `MUSE_CONSOLE_EXAM_GUARD_FILE`.
+ * @returns the check.
+ * @throws Error at load when `fingerprints` is not absolute.
+ */
+export function createExamTextCheck(ctx: Context, fingerprints: string): ExamTextCheck {
+  if (!isAbsolute(fingerprints)) throw new Error('muse-account: knowledgeGuard fingerprints must be an absolute path')
   let loaded: { state: string; guard: ExamGuard | undefined } | undefined
   const current = (): ExamGuard | undefined => {
     let state: string
     try {
-      const stat = statSync(config.fingerprints)
+      const stat = statSync(fingerprints)
       state = `${stat.ino}:${stat.size}:${stat.mtimeMs}`
     } catch (error) {
       state = `missing:${(error as NodeJS.ErrnoException).code ?? 'unknown'}`
@@ -290,27 +301,37 @@ export function mountKnowledgeGuard(ctx: Context, config: KnowledgeGuardConfig):
     if (loaded?.state === state) return loaded.guard
     let guard: ExamGuard | undefined
     try {
-      guard = new ExamGuard(readFileSync(config.fingerprints, 'utf8'))
+      guard = new ExamGuard(readFileSync(fingerprints, 'utf8'))
     } catch (error) {
-      ctx.logger.warn(`knowledge guard: the fingerprint file ${config.fingerprints} cannot be used (${error instanceof Error ? error.name : 'unknown'}); writes into ${config.root} are not checked`)
+      ctx.logger.warn(`exam guard: the fingerprint file ${fingerprints} cannot be used (${error instanceof Error ? error.name : 'unknown'}); texts are not checked`)
     }
     loaded = { state, guard }
     return guard
   }
+  return (text, where) => {
+    const hits = current()?.check(text) ?? []
+    if (hits.length > 0) ctx.logger.info(`exam guard held a text: ${JSON.stringify({ where: where ?? null, hits })}`)
+    return hits
+  }
+}
 
+/**
+ * Refuse a file-tool call whose added lines inside `root` reach a held exam entry.
+ * @param ctx - Host context; the listener is disposed with it.
+ * @param root - the knowledge base folder.
+ * @param check - the Host's {@link createExamTextCheck}.
+ * @throws Error at load when `root` is not absolute.
+ */
+export function mountKnowledgeGuard(ctx: Context, root: string, check: ExamTextCheck): void {
+  if (!isAbsolute(root)) throw new Error('muse-account: knowledgeGuard root must be an absolute path')
   ctx.on('tools/pre-execute', async (exec: ToolExecution, next): Promise<PreToolDecision> => {
     const changes = callChanges(exec.name, exec.arguments as Record<string, unknown>, exec.agent?.session.header.cwd ?? process.cwd())
     if (changes.length === 0) return await next()
-    const root = realPath(config.root)
+    const base = realPath(root)
     for (const change of changes) {
-      const where = relative(root, realPath(change.path))
+      const where = relative(base, realPath(change.path))
       if (where.startsWith('..' + sep) || where === '..' || isAbsolute(where)) continue
-      const guard = current()
-      if (guard === undefined) break
-      const hits = guard.check(addedLines(change.before, change.after))
-      if (hits.length === 0) continue
-      ctx.logger.info(`knowledge guard held a write: ${JSON.stringify({ tool: exec.name, path: where, hits })}`)
-      return { kind: 'deny', reason: GUARD_REFUSAL }
+      if (check(addedLines(change.before, change.after), `${exec.name} ${where}`).length > 0) return { kind: 'deny', reason: GUARD_REFUSAL }
     }
     return await next()
   })
