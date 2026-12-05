@@ -110,7 +110,17 @@ export interface DouyinDrama {
 export interface DouyinSeenMix { id: string; name: string; episodes: number | null; author: string | null; }
 
 /** One page of the 抖音全部收录. */
-export interface DouyinCollectionPage { items: DouyinDrama[]; total: number; page: number; limit: number; }
+export interface DouyinCollectionPage {
+  items: DouyinDrama[];
+  total: number;
+  page: number;
+  limit: number;
+  /**
+   * The newest Beijing day any topic was read, or null before the first reading. Topics are read by turns, so a row's
+   * `topic.day` can be older; comparing the two shows how old a row's play count is.
+   */
+  latestReadingDay: string | null;
+}
 
 /** One Beijing day of a collected drama; a source with nothing that day leaves its fields null. */
 export interface DouyinDramaDay {

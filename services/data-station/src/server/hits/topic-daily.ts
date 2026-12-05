@@ -13,6 +13,8 @@ import { readHashtag } from './douyin-topic.ts';
 
 const SETTINGS_KEY = 'douyin_topic_daily_v1';
 const DAY_MS = 86_400_000;
+/** Dramas read every day by default: the fastest-growing ones, whose daily gains and 连涨 the run keeps continuous. */
+export const DEFAULT_DAILY_KEEP = 60;
 /** Beijing is UTC+8 all year. */
 const BEIJING_MS = 8 * 3_600_000;
 /** Refusals that hold for every later read of the run, so the run stops instead of asking again for each drama. */
@@ -76,6 +78,11 @@ export interface DouyinTopicDailyOptions {
   intervalMs: number;
   /** Consecutive days with growth that make a drama `rising`. */
   risingDays: number;
+  /**
+   * How many of the fastest-growing dramas are read every day before the rest take turns, 0–10000; default
+   * `DEFAULT_DAILY_KEEP`. More keeps more daily gains (a fuller 日增榜); fewer lets the rest come round sooner.
+   */
+  keep?: number;
   /** Wait after a run a refusal stopped (all accounts paused, budget used up) before the same day is tried again; default 30 minutes. */
   retryMs?: number;
   now?: () => number;
@@ -109,9 +116,13 @@ const sleeping = (ms: number, signal: AbortSignal) => new Promise<void>((resolve
 });
 
 /**
- * Reads every known Douyin topic once a Beijing day and answers the daily curves. Dramas whose topic grew on each of the
- * last `risingDays` days are read first, then the rest by Hongguo heat, so a short budget keeps the curves that matter
- * continuous.
+ * Reads every known Douyin topic once a Beijing day and answers the daily curves. The budget rarely covers every topic,
+ * so a run reads in two parts until the budget stops it:
+ * 1. the `keep` fastest-growing dramas, fastest first, every day, so their daily gains and 连涨 stay continuous. Growth is
+ *    the last daily gain, or for a drama read days apart the average gain per day between its last two readings, which
+ *    lets a drama that took off while waiting its turn join them the next day;
+ * 2. the rest by turns: never read first, then the longest unread, equal days by Hongguo heat.
+ * Reading 连涨 dramas first (the earlier order) read the same dramas every day, since a topic's play count only grows.
  */
 export class DouyinTopicDaily {
   readonly #now: () => number;
@@ -128,8 +139,9 @@ export class DouyinTopicDaily {
    */
   constructor(readonly database: Pick<PGlite, 'query' | 'exec'>, readonly topics: () => Promise<Map<string, DouyinTopicCheck>>,
     readonly reader: Pick<DtkReader, 'read'>, readonly options: DouyinTopicDailyOptions) {
-    z.object({ hour: z.number().int().min(0).max(23), intervalMs: z.number().int().min(0).max(600_000), risingDays: z.number().int().min(1).max(30) })
-      .parse({ hour: options.hour, intervalMs: options.intervalMs, risingDays: options.risingDays });
+    z.object({ hour: z.number().int().min(0).max(23), intervalMs: z.number().int().min(0).max(600_000), risingDays: z.number().int().min(1).max(30),
+      keep: z.number().int().min(0).max(10_000).optional() })
+      .parse({ hour: options.hour, intervalMs: options.intervalMs, risingDays: options.risingDays, keep: options.keep });
     this.#now = options.now ?? Date.now;
     this.#sleep = options.sleep ?? sleeping;
   }
@@ -214,9 +226,17 @@ export class DouyinTopicDaily {
     const ids = watched.map(([workId]) => workId);
     const heat = new Map((await this.database.query<{ id: string; metrics: unknown }>("SELECT id,payload->'metrics' AS metrics FROM works WHERE id = ANY($1)", [ids])).rows
       .map(row => [row.id, heatOf(row.metrics)]));
-    const rising = new Set((await this.latest()).filter(item => item.rising).map(item => item.workId));
-    const order = watched.filter(([workId]) => !done.has(workId))
-      .sort(([a], [b]) => Number(rising.has(b)) - Number(rising.has(a)) || (heat.get(b) ?? -1) - (heat.get(a) ?? -1) || a.localeCompare(b));
+    const history = await this.#history(watched.map(([workId, check]) => [workId, check.hashtagId]));
+    const byHeat = (a: string, b: string) => (heat.get(b) ?? -1) - (heat.get(a) ?? -1) || a.localeCompare(b);
+    const growth = (workId: string) => history.get(workId)?.growth ?? null;
+    const kept = new Map(ids.filter(workId => (growth(workId) ?? 0) > 0)
+      .sort((a, b) => growth(b)! - growth(a)! || byHeat(a, b))
+      .slice(0, this.options.keep ?? DEFAULT_DAILY_KEEP).map((workId, index) => [workId, index]));
+    const order = watched.filter(([workId]) => !done.has(workId)).sort(([a], [b]) => {
+      const keptA = kept.get(a), keptB = kept.get(b);
+      if (keptA !== undefined || keptB !== undefined) return (keptA ?? Infinity) - (keptB ?? Infinity);
+      return (history.get(a)?.lastDay ?? '').localeCompare(history.get(b)?.lastDay ?? '') || byHeat(a, b);
+    });
     for (const [index, [workId, check]] of order.entries()) {
       if (index) await this.#sleep(this.options.intervalMs, signal);
       try {
@@ -237,7 +257,32 @@ export class DouyinTopicDaily {
     status.finishedAt = new Date(this.#now()).toISOString();
     await this.#save(status);
     console.log(`[muse-data-web] douyin topic daily ${day}: watched ${status.watched}, read ${status.read}, failed ${status.failed}`
-      + `${done.size ? `, already read ${done.size}` : ''}${status.stoppedBecause ? `, stopped: ${status.stoppedBecause}` : ''}`);
+      + `, read every day ${kept.size}${done.size ? `, already read ${done.size}` : ''}${status.stoppedBecause ? `, stopped: ${status.stoppedBecause}` : ''}`);
+  }
+
+  /**
+   * Each drama's last reading day of its current topic and how fast that topic grows: the gain between its last two
+   * readings per day between them (a plain daily gain when they are a day apart), or null with fewer than two counts.
+   * @param watched - Drama ids with their current topic ids.
+   * @returns By drama id; a drama never read under its current topic is missing.
+   */
+  async #history(watched: readonly [string, string][]): Promise<Map<string, { lastDay: string; growth: number | null }>> {
+    if (!watched.length) return new Map();
+    const rows = (await this.database.query<{ work_id: string; day: string; view_count: string | number | null }>(`
+      SELECT work_id, day, view_count FROM (
+        SELECT d.work_id, d.day, d.view_count, row_number() OVER (PARTITION BY d.work_id ORDER BY d.day DESC) AS n
+        FROM douyin_topic_daily d JOIN unnest($1::text[], $2::text[]) AS w(work_id, hashtag_id) ON d.work_id = w.work_id AND d.hashtag_id = w.hashtag_id
+      ) recent WHERE n <= 2 ORDER BY work_id, day DESC`, [watched.map(([workId]) => workId), watched.map(([, hashtagId]) => hashtagId)])).rows;
+    const recent = new Map<string, typeof rows>();
+    for (const row of rows) recent.set(row.work_id, [...recent.get(row.work_id) ?? [], row]);
+    const history = new Map<string, { lastDay: string; growth: number | null }>();
+    for (const [workId, [last, before]] of recent) {
+      const days = before ? (Date.parse(`${last!.day}T00:00:00Z`) - Date.parse(`${before.day}T00:00:00Z`)) / DAY_MS : 0;
+      const growth = before && last!.view_count !== null && before.view_count !== null && days > 0
+        ? (Number(last!.view_count) - Number(before.view_count)) / days : null;
+      history.set(workId, { lastDay: last!.day, growth });
+    }
+    return history;
   }
 
   /**

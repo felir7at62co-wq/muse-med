@@ -45,6 +45,7 @@ export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top
 .clp{display:flex;flex-direction:column;gap:8px;padding:0 16px 16px}.clp .dyh{margin-top:6px}
 .cl{display:grid;grid-template-columns:minmax(180px,1fr) 120px 84px 96px 40px;gap:12px;align-items:center;font-size:12px;padding:4px 0;border-top:.5px solid var(--line)}
 .cl small.up{margin-left:6px}
+.rd{display:flex;flex-direction:column;align-items:flex-end;gap:2px}.rd small{font-size:11px;font-weight:400;white-space:nowrap}.rd small.stale{color:var(--ink2)}
 .hot{margin:0;padding:0 0 0 18px;display:flex;flex-direction:column;gap:6px;font-size:12px}.hot li{display:flex;gap:10px;justify-content:space-between}.hot li>span:first-child{min-width:0}.hot .note{white-space:nowrap}
 .aud{margin:0;font-size:13px;line-height:20px}.old{font-size:11px;padding:0 6px;border-radius:4px;background:color-mix(in srgb,var(--amber) 16%,transparent);color:var(--amber)}
 .st2{font-size:12px;color:var(--ink2);font-weight:500;margin:18px 0 6px 2px}
@@ -233,10 +234,17 @@ function collectedTable({rows,base}){
   return rowLine(row,columns,minWidth,`<span class="two"><b>${escape(row.title)}</b><span>${escape(row.meta)}</span></span><span>${oursCell(row.script,{base})}</span>${labels.map(label=>`<span class="num">${big(value(label))}</span>`).join('')}<span class="tm" data-first-collected>${escape(firstDay(row.firstCollectedAt))}</span>`);}).join('');
  return head+(lines||noWorks('没有作品'));
 }
-function douyinTable({rows,open,detail,link,base}){
+// Which day a row's play count was read, such as 「读数 12-01 · 早 4 天」, grey when older than the newest reading.
+function readingDay(day,latest){
+ if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))return '';
+ const behind=latest?Math.round((Date.parse(latest+'T00:00:00Z')-Date.parse(day+'T00:00:00Z'))/86_400_000):0;
+ return behind>0?`<small class="stale">读数 ${day.slice(5)} · 早 ${behind} 天</small>`:`<small>读数 ${day.slice(5)}</small>`;
+}
+
+function douyinTable({rows,open,detail,link,base,latestReadingDay=null}){
  const columns='minmax(220px,1.8fr) 116px 100px 100px 96px',minWidth=220+116+100+100+96+16*5+32;
  const head=header(columns,minWidth,[['作品'],['我们'],['话题播放',true],['最新日增',true],['收录于']]);
- const lines=rows.map(row=>rowLine(row,columns,minWidth,`<span class="two"><b>${opener(row,open,link)}</b><span>${escape(row.meta)}${row.rising?' <span class="up">在涨</span>':''}</span></span><span>${row.script||row.matched?oursCell(row.script,{base}):'<span class="note">—</span>'}</span><span class="num">${big(row.views)}</span><span class="num${row.gain>0?' up':''}">${row.gain===null?'—':'+'+big(row.gain)}</span><span class="tm" data-first-collected>${escape(firstDay(row.firstCollectedAt))}</span>`,
+ const lines=rows.map(row=>rowLine(row,columns,minWidth,`<span class="two"><b>${opener(row,open,link)}</b><span>${escape(row.meta)}${row.rising?' <span class="up">在涨</span>':''}</span></span><span>${row.script||row.matched?oursCell(row.script,{base}):'<span class="note">—</span>'}</span><span class="num rd"><span>${big(row.views)}</span>${readingDay(row.readingDay,latestReadingDay)}</span><span class="num${row.gain>0?' up':''}">${row.gain===null?'—':'+'+big(row.gain)}</span><span class="tm" data-first-collected>${escape(firstDay(row.firstCollectedAt))}</span>`,
   open===row.id&&detail?douyinFacts(row,detail):'')).join('');
  return head+(lines||noWorks('没有作品'));
 }
@@ -245,10 +253,10 @@ const SORTS={collected:[['heat','热度'],['recent','最近采集']],'douyin-col
 /**
  * 榜单: the shared filter bar over one list. A board or the 抖音日增榜 shows one day with official ranks, or a range
  * merged from each day's last collection; 全部收录 pages through every collected work by heat or recency.
- * @param {object} data `base`, `admin`, the station `options`, `choice` (`rankChoice`), `today`, `shown` (the range on screen, or null for 不限), `daily`, `rows`, `total` (全部收录), the opened row's `detail`, `updatedAt`, `notice`, and `empty` with `latest` (whether 查看最近采集日 applies).
+ * @param {object} data `base`, `admin`, the station `options`, `choice` (`rankChoice`), `today`, `shown` (the range on screen, or null for 不限), `daily`, `rows`, `total` (全部收录), `latestReadingDay` (抖音全部收录: the newest topic reading day), the opened row's `detail`, `updatedAt`, `notice`, and `empty` with `latest` (whether 查看最近采集日 applies).
  * @returns {string} Page body.
  */
-export function dataBoardBody({base,admin,options,choice,today,shown,daily=true,rows,total=0,detail=null,updatedAt=null,notice=null,empty=null,latest=false}){
+export function dataBoardBody({base,admin,options,choice,today,shown,daily=true,rows,total=0,detail=null,updatedAt=null,notice=null,empty=null,latest=false,latestReadingDay=null}){
  const {platform,category,list}=choice,kind=list.kind,collects=kind==='collected'||kind==='douyin-collected';
  const params={platform:platform.id,category,list:list.id,from:choice.range?.from,to:choice.range?.to,sort:choice.sort==='heat'?null:choice.sort,q:choice.q};
  const link=changes=>base+'/data'+query({...params,...changes});
@@ -267,7 +275,7 @@ export function dataBoardBody({base,admin,options,choice,today,shown,daily=true,
 <div class="stat"><span class="sl">我们有剧本</span><span class="sv">${number(have)}<span class="note"> / ${number(rows.length)}</span></span><span class="meter" role="img" aria-label="${escape(`有剧本 ${have} / ${rows.length}`)}"><i style="width:${rows.length?(100*have/rows.length).toFixed(1):0}%"></i></span></div>
 <div class="stat"><span class="sl">正在转写</span><span class="sv">${number(running)}</span></div></div>`;
  const table=kind==='board'?boardTable({rows,daily,open:choice.open,detail,link,base}):kind==='douyin-gain'?gainTable({rows,daily,open:choice.open,detail,link,base})
-  :kind==='collected'?collectedTable({rows,base}):douyinTable({rows,open:choice.open,detail,link,base});
+  :kind==='collected'?collectedTable({rows,base}):douyinTable({rows,open:choice.open,detail,link,base,latestReadingDay});
  const pages=collects?Math.max(1,Math.ceil(total/PAGE_SIZE)):1;
  const body=empty?`<div class="card"><div class="rke"><b>${escape(empty)}</b>${latest?`<a class="btn sm" href="${escape(link({from:null,to:null}))}">查看最近采集日</a>`:''}</div></div>`
   :`${stats}<div class="card cq"><div class="tw">${table}</div>${collects?pager({page:choice.page,pages,href:page=>link({page:page>1?page:null}),anchor:''}):''}</div>`;

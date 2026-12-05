@@ -35,6 +35,15 @@ function gainText(value: number | null): string {
   return `${value > 0 ? '+' : ''}${compact(value)}`;
 }
 
+/**
+ * Which day a row's play count was read, such as 「读数 12-01 · 早 4 天」; topics are read by turns, so a row can be older
+ * than the newest reading.
+ */
+function readingText(day: string, latest: string | null): string {
+  const behind = latest ? Math.round((Date.parse(`${latest}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86_400_000) : 0;
+  return `读数 ${day.slice(5)}${behind > 0 ? ` · 早 ${behind} 天` : ''}`;
+}
+
 function DramaTitle({ drama, openDetail }: { drama: DouyinDrama; openDetail: (id: string) => void }) {
   if (drama.work) return <WorkLink work={drama.work} onOpen={openDetail} />;
   const mix = drama.mixes[0];
@@ -72,7 +81,7 @@ export function DouyinCollectionPanel({ category, categories, range, q, bar, ver
     {bar(range)}
     <div className="board-hero"><div className="board-hero-heading"><span className="collector-logo logo-douyin" aria-hidden="true">{PLATFORM_GLYPHS.douyin}</span><div>
       <h3>抖音 · 全部收录{category && categories[category] && <span className="period-badge">{categories[category]}</span>}</h3>
-      <p>话题读数和成员搜索看到过的剧，都记在这里；每天的播放量单独记一行，不覆盖。{q.trim() ? '正在搜索全部日期。' : range ? '按收录日期（第一次看到）筛选。' : ''}</p>
+      <p>话题读数和成员搜索看到过的剧，都记在这里；每天的播放量单独记一行，不覆盖。话题每天轮着读，「读数」是这行播放量读到的那天，早于最新读数的会写「早几天」。{q.trim() ? '正在搜索全部日期。' : range ? '按收录日期（第一次看到）筛选。' : ''}</p>
     </div></div></div>
     <div className="catalog-toolbar"><span className="muted small">当前筛选 {value?.total ?? '—'} 部</span><div className="toolbar-right"><span className="muted small">排序</span>
       <select aria-label="作品排序" value={sort} onChange={event => setSort(event.target.value as CollectionSort)}><option value="heat">热度</option><option value="gain">最新日增</option><option value="recent">最近收录</option></select>
@@ -84,7 +93,7 @@ export function DouyinCollectionPanel({ category, categories, range, q, bar, ver
             <tbody>{value.items.map(drama => <Fragment key={drama.id}><tr data-testid="work-row">
               <td><DramaTitle drama={drama} openDetail={openDetail} /></td>
               <td>{drama.category ? categories[drama.category] ?? drama.category : <span className="muted">未分大类</span>}<div className="work-observed">{drama.sources.map(source => SOURCE_LABELS[source]).join(' · ')}</div></td>
-              <td className="metric-cell"><strong>{compact(drama.topic?.views)}</strong>{drama.topic && <small>{drama.topic.name ? `#${drama.topic.name} · ` : ''}{drama.topic.day}</small>}</td>
+              <td className="metric-cell"><strong>{compact(drama.topic?.views)}</strong>{drama.topic && <small>{drama.topic.name ? `#${drama.topic.name} · ` : ''}{readingText(drama.topic.day, value.latestReadingDay)}</small>}</td>
               <td className="metric-cell"><strong>{gainText(drama.topic?.gain ?? null)}</strong>{drama.topic?.rising && <small className="rising-badge"><TrendingUp size={12} />连涨</small>}</td>
               <td className="metric-cell"><strong>{drama.search ? `${drama.search.posts} 帖` : '—'}</strong>{drama.search && <small>{drama.search.likes === null ? '' : `${compact(drama.search.likes)} 赞 · `}{drama.search.day}</small>}</td>
               <td className="change-cell">{dateText(drama.firstCollectedAt)}</td>

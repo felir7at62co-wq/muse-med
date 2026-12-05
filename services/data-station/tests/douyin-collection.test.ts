@@ -76,6 +76,7 @@ describe('抖音全部收录 and 抖音日增榜', () => {
       ['hongguo:3', 1], ['hongguo:1', 2], ['hongguo:4', 2], ['hongguo:2', 4]]);
     await database.query('DELETE FROM douyin_topic_daily');
     expect(await collection.gainBoard()).toBeNull();
+    expect((await collection.list()).latestReadingDay).toBeNull();
   });
 
   it('records search pages under the matched Hongguo drama or the unmatched series, and folds a series into its drama once matched', async () => {
@@ -114,7 +115,7 @@ describe('抖音全部收录 and 抖音日增榜', () => {
     expect((await collection.list({ from: '2026-12-02' })).items.map(drama => drama.id)).toEqual(['hongguo:2', 'hongguo:3']);
     expect((await collection.list({ to: '2026-11-30' })).items.map(drama => drama.id)).toEqual(['hongguo:1']);
     expect((await collection.list({ q: '新话题' })).items.map(drama => drama.id)).toEqual(['hongguo:3']);
-    expect(await collection.list({ page: 2, limit: 2 })).toMatchObject({ total: 3, page: 2, limit: 2, items: [{ id: 'hongguo:3' }] });
+    expect(await collection.list({ page: 2, limit: 2 })).toMatchObject({ total: 3, page: 2, limit: 2, items: [{ id: 'hongguo:3' }], latestReadingDay: '2026-12-05' });
     expect(await collection.days('hongguo:1', 2)).toEqual([
       { day: '2026-12-04', views: 1300, gain: 100, posts: null, likes: null, episodes: null },
       { day: '2026-12-05', views: 1400, gain: 100, posts: null, likes: null, episodes: null }]);
@@ -153,7 +154,7 @@ describe('抖音全部收录 and 抖音日增榜', () => {
     const board = await (await get('/api/douyin-topic/board?from=2026-12-02&to=2026-12-04&category=manju')).json() as DouyinGainBoard;
     expect(board.items.map(item => item.work.id)).toEqual(['hongguo:2']);
     const page = await (await get('/api/douyin-collection?sort=recent&limit=1')).json() as DouyinCollectionPage;
-    expect(page).toMatchObject({ total: 3, limit: 1, items: [{ id: 'hongguo:3' }] });
+    expect(page).toMatchObject({ total: 3, limit: 1, items: [{ id: 'hongguo:3' }], latestReadingDay: '2026-12-05' });
     expect(await (await get('/api/douyin-collection/hongguo:2/days?days=1')).json()).toEqual({ id: 'hongguo:2',
       days: [{ day: '2026-12-05', views: 5400, gain: 50, posts: null, likes: null, episodes: null }] });
     for (const path of ['/api/douyin-topic/board?from=2026-12-02', '/api/douyin-topic/board?from=2026-01-01&to=2026-12-04', '/api/douyin-topic/board?category=x',

@@ -39,7 +39,7 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
   /** Limits on every Douyin search, shared by members and hit selection, and each account's verification pause. */
   douyinSearchBudget: { perHour: number; perDay: number; topicPerDay: number };
   /** The daily topic reading: Beijing start hour, spacing between reads and the days of growth that count as rising. */
-  douyinTopicDaily: { hour: number; intervalMs: number; risingDays: number };
+  douyinTopicDaily: { hour: number; intervalMs: number; risingDays: number; keep: number };
   /** Douyin clips and hot comments of candidate and reserve dramas; absent leaves collection off. */
   douyinClips?: { startHour: number; endHour: number; intervalMs: number; searchCount: number; commentClips: number; commentCount: number;
     hotEveryDays: number; otherEveryDays: number };
@@ -123,6 +123,7 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     MUSE_DATA_DOUYIN_TOPIC_DAILY_HOUR: z.coerce.number().int().min(0).max(23).default(6),
     MUSE_DATA_DOUYIN_TOPIC_DAILY_INTERVAL_SECONDS: z.coerce.number().int().min(0).max(600).default(20),
     MUSE_DATA_DOUYIN_TOPIC_RISING_DAYS: z.coerce.number().int().min(1).max(30).default(3),
+    MUSE_DATA_DOUYIN_TOPIC_DAILY_KEEP: z.coerce.number().int().min(0).max(10_000).default(60),
     MUSE_DATA_DOUYIN_CLIPS: z.enum(['0', '1']).default('0'),
     MUSE_DATA_DOUYIN_CLIPS_START_HOUR: z.coerce.number().int().min(0).max(23).default(9),
     MUSE_DATA_DOUYIN_CLIPS_END_HOUR: z.coerce.number().int().min(1).max(24).default(22),
@@ -214,7 +215,7 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
   const douyinSearchBudget = { perHour: config.MUSE_DATA_DOUYIN_SEARCH_PER_HOUR, perDay: config.MUSE_DATA_DOUYIN_SEARCH_PER_DAY,
     topicPerDay: config.MUSE_DATA_DOUYIN_TOPIC_PER_DAY };
   const douyinTopicDaily = { hour: config.MUSE_DATA_DOUYIN_TOPIC_DAILY_HOUR, intervalMs: config.MUSE_DATA_DOUYIN_TOPIC_DAILY_INTERVAL_SECONDS * 1000,
-    risingDays: config.MUSE_DATA_DOUYIN_TOPIC_RISING_DAYS };
+    risingDays: config.MUSE_DATA_DOUYIN_TOPIC_RISING_DAYS, keep: config.MUSE_DATA_DOUYIN_TOPIC_DAILY_KEEP };
   if (config.MUSE_DATA_DOUYIN_CLIPS_START_HOUR >= config.MUSE_DATA_DOUYIN_CLIPS_END_HOUR) throw new Error('MUSE_DATA_DOUYIN_CLIPS_START_HOUR must be before MUSE_DATA_DOUYIN_CLIPS_END_HOUR');
   const douyinClips = config.MUSE_DATA_DOUYIN_CLIPS === '0' ? {} : { douyinClips: { startHour: config.MUSE_DATA_DOUYIN_CLIPS_START_HOUR,
     endHour: config.MUSE_DATA_DOUYIN_CLIPS_END_HOUR, intervalMs: config.MUSE_DATA_DOUYIN_CLIPS_INTERVAL_SECONDS * 1000,
