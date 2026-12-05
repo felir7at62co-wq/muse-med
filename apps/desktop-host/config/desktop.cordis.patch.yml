@@ -142,6 +142,16 @@
 - id: session-log-deepseek
   disabled: true
 
+# Muse sends nothing to the upstream harness collector (dsh-otel-collector.deepseeksvc.com): not the
+# Desktop product analytics, and not the Session-log prefix the upstream uploads after a Like or Dislike.
+# Like and Dislike stay in the local Session log.
+- id: product-analytics
+  disabled: true
+- id: desktop-product-telemetry
+  disabled: true
+- id: session-telemetry-otel
+  disabled: true
+
 - id: webserver
   disabled: false
   config:
