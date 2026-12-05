@@ -5,6 +5,7 @@ import { copyFile, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm,
 import { basename, dirname, extname, format, isAbsolute, parse, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { hasSeparateAudio, verifySelectedSourceReviews } from './approved-sources.ts'
 import { checkMusicDecision } from './bgm.ts'
 import { fileSha256 } from './cache.ts'
@@ -699,6 +700,7 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
     const prepared = await checkPreparedSources(project, episode, render, verified.clips,
       requireSpeech, requireSourceReview, input.sourceQaVerifier).catch(async (error: unknown) => {
       if (input.settings.unattendedReview !== true || !(error instanceof Error)) throw error
+      if (error instanceof HarnessError && error.code === 'SOURCE_DOWNLOAD_RECEIPT_MISSING') throw error
       const message = error.message
       if (!/选源|审核集号|所选画面|去字幕|SOURCE_QA_|独立原声/u.test(message)) throw error
       const next = '核对所列镜头的当前集号、包号、任务和审核摘要，替换本包串集素材或清理旧字幕，再执行 prepare、render resume=true、生成同版草稿并复验。'
