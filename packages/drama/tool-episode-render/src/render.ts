@@ -69,6 +69,7 @@ import { assertRenderResumeDirectory, assertRenderResumeInputs, findRenderResume
   renderMusicStem, renderResumeRequest, type RenderResumeRequest } from './render-resume.ts'
 import { preflightPreparedSourceSubtitles, type ScanSource } from './source-subtitles-preflight.ts'
 import { preflightRenderMusicDecision, renderMusicEvidenceError } from './render-music-preflight.ts'
+import { failedAttemptMedia } from './render-attempt.ts'
 
 /** Microseconds in one second. */
 const MICROSECONDS_PER_SECOND = 1_000_000
@@ -178,7 +179,8 @@ export function endingTailSource(preparedShot: string, encodedSegments: readonly
  * @throws {Error} When an input is missing, a command fails, or the tail frame cannot be proved.
  */
 export async function renderEpisode(input: RenderInput): Promise<DramaRenderReport> {
-  const { toolkit, settings } = input
+  const { settings } = input
+  let toolkit = input.toolkit
   const paths = episodePaths(input.project, input.episode)
   if (input.resume === true) await assertRenderResumeDirectory(input.project, dirname(input.output))
   const captured = input.resume === true ? await Promise.all([
@@ -491,6 +493,10 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const gpuUsed = choice.encoder !== 'libx264'
   await mkdir(paths.cacheDir, { recursive: true })
   const cacheDir = resumeRequest === undefined ? paths.cacheDir : await mkdtemp(resolve(paths.cacheDir, 'resume-'))
+  await using attemptMedia = resumeRequest === undefined ? undefined : await failedAttemptMedia(cacheDir, toolkit.channel)
+  toolkit = attemptMedia === undefined ? toolkit : {
+    ffmpeg: toolkit.ffmpeg, ffprobe: toolkit.ffprobe, channel: attemptMedia.channel,
+  }
   const renderLog = resumeRequest === undefined ? paths.renderLog : resolve(cacheDir, 'render.log')
   await mkdir(dirname(output), { recursive: true })
   // A caller may explicitly put a delivery in the cache directory.
@@ -525,6 +531,9 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   for (const [index, clip] of clips.entries()) {
     const source = resolve(paths.videoDir, shotFileName(clip.shot))
     const target = resolve(cacheDir, shotFileName(clip.shot))
+    attemptMedia?.track(target)
+    attemptMedia?.track(`${target}.restore-checkpoint`)
+    attemptMedia?.track(`${target}.checkpoint`)
     const cut = cuts[index] as DeliveryFrameCut
     const frames = cut.end_frame - cut.start_frame
     const encodeArgs = [
@@ -594,6 +603,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       + `sequential_tail_md5=${tailFrame.sequentialTailMd5} `
       + `from_sequential_decode=${String(tailFrame.fromSequentialDecode)}`)
     const ending = resolve(cacheDir, 'ending.mp4')
+    attemptMedia?.track(ending)
     await buildEndingClip(toolkit, tailFrame.path, endingAssets.effect, ending, choice.encoder, choice.args, policy.delivery, endingTiming)
     if (expectedPictureClock !== undefined) {
       await requirePictureFrameGrid(toolkit, ending, fps, expectedPictureClock.total_frames - expectedPictureClock.body_end_frame)
@@ -613,12 +623,14 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   })
   await writeFile(concatFile, `${concatEntries.join('\n')}\n`, 'utf8')
   const base = resolve(cacheDir, 'base.mp4')
+  attemptMedia?.track(base)
   await runFfmpeg(toolkit, ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', concatFile, '-c', 'copy', base])
   if (expectedPictureClock !== undefined) await requireRenderedPicturePts(toolkit, base, expectedPictureClock)
 
   const ass = resolve(cacheDir, 'display.ass')
   await writeFile(ass, `\ufeff${buildAssDocument(cues, settings, policy)}`, 'utf8')
   const subtitled = resolve(cacheDir, 'subtitled.mp4')
+  attemptMedia?.track(subtitled)
   await runFfmpeg(toolkit, [
     '-y', '-v', 'error', '-i', base,
     ...(expectedPictureClock === undefined ? ['-t', totalSeconds.toFixed(6)] : ['-frames:v', String(expectedPictureClock.total_frames)]),
@@ -797,5 +809,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       : [])],
     logPath: renderLog,
   }
-  return buildReport(reportInput)
+  const report = buildReport(reportInput)
+  attemptMedia?.complete()
+  return report
 }

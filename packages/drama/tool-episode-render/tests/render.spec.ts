@@ -596,13 +596,20 @@ describe('renderEpisode', () => {
   })
 
   it.each([
+    { interrupted: 'shot_001.mp4', reused: [], encoded: [1, 2] },
     { interrupted: 'shot_002.mp4', reused: [1], encoded: [2] },
+    { interrupted: 'ending.mp4', reused: [1, 2], encoded: [] },
     { interrupted: 'base.mp4', reused: [1, 2], encoded: [] },
     { interrupted: 'subtitled.mp4', reused: [1, 2], encoded: [] },
+    { interrupted: 'output.mp4', reused: [1, 2], encoded: [] },
   ])('reuses only completed shots after interruption at $interrupted', async ({ interrupted, reused, encoded }) => {
     const p = await preparedProject()
     await expect(render(p, interruptedRenderChannel(p, interrupted), false, undefined, { resume: true }))
       .rejects.toThrow('render interrupted')
+    const attempts = (await readdir(p.paths.cacheDir, { withFileTypes: true }))
+      .filter(entry => entry.isDirectory() && entry.name.startsWith('resume-'))
+    expect(attempts).toHaveLength(1)
+    expect((await readdir(join(p.paths.cacheDir, attempts[0]!.name))).filter(name => name.endsWith('.mp4'))).toEqual([])
     const checkpointFiles = (names: string[]) => names.filter(name => name.startsWith('resume-shot_'))
     expect(checkpointFiles(await readdir(p.paths.cacheDir)).sort()).toEqual(reused.flatMap(shot => [
       `resume-${shotFileName(shot)}`, `resume-${shotFileName(shot)}.identity`,
@@ -616,6 +623,33 @@ describe('renderEpisode', () => {
     expect(retry.calls.some(call => call.args.includes('concat'))).toBe(true)
     expect(retry.calls.some(call => call.args.at(-1)?.endsWith('subtitled.mp4'))).toBe(true)
     expect(checkpointFiles(await readdir(p.paths.cacheDir))).toEqual([])
+  })
+
+  it('retains a failed attempt when its channel cannot prove the process exited', async () => {
+    const p = await preparedProject(), base = renderChannel(p, { resume: true })
+    const reason = new Error('process range is unknown')
+    let partial = ''
+    const unknown = { ...base, channel: { run: async (command: string, args: readonly string[]) => {
+      const target = args.at(-1) ?? ''
+      if (command === 'ffmpeg' && basename(target) === 'shot_001.mp4') {
+        partial = target
+        await writeFile(target, 'private partial whose writer exit is unproved')
+        throw reason
+      }
+      return await base.channel.run(command, args)
+    } } }
+    await expect(render(p, unknown, false, undefined, { resume: true })).rejects.toBe(reason)
+    expect(await readFile(partial, 'utf8')).toBe('private partial whose writer exit is unproved')
+    await expect(readFile(p.output)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('leaves ordinary render caches and a pre-existing output unchanged on encoding failure', async () => {
+    const p = await preparedProject()
+    await mkdir(dirname(p.output), { recursive: true })
+    await writeFile(p.output, 'previous candidate')
+    await expect(render(p, interruptedRenderChannel(p, 'shot_001.mp4'))).rejects.toThrow('render interrupted')
+    expect(await readFile(join(p.paths.cacheDir, 'shot_001.mp4'), 'utf8')).toBe('unreadable partial')
+    expect(await readFile(p.output, 'utf8')).toBe('previous candidate')
   })
 
   it.each([
