@@ -46,21 +46,28 @@ async function stubAgent(
   roots.push(root)
   await writeFile(join(root, 'README.md'), 'readme')
   const session = ctx.sessions.create(SessionId(id), { meta: includeCwd ? { cwd: root } : {} })
-  const agent = {
+  const unsupported = (): never => {
+    throw new Error('this test Agent supports only file reference guidance')
+  }
+  const agent: Agent = {
     id: session.id,
     options: {},
     session,
     status: 'idle',
-    acceptsNextStep: false,
     ctx: agentCtx,
+    model: { current: unsupported, select: unsupported },
+    inbox: {
+      nextTurn: [], nextStep: [],
+      clear: unsupported, append: unsupported, prepend: unsupported, replace: unsupported, remove: unsupported, splice: unsupported,
+    },
     followup() {},
     steer() {},
     inject() {},
     send() {},
-    updateInbox() { return 'not-found' as const },
     cancel() {},
     whenIdle: () => Promise.resolve(),
-  } as unknown as Agent
+    runMaintenance: task => task(new AbortController().signal),
+  }
   return { agent, dispose: await ctx.agents.register(agent) }
 }
 

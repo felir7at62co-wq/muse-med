@@ -5,5 +5,5 @@ import { expect, it } from 'vitest'
 
 it('turns off Session candidates, so the "@" menu never lists Bot parts, group relays or skill reviews by id', () => {
   const product = loadOverlayPatches('muse-med', join(import.meta.dirname, '../config/desktop.cordis.patch.yml'))
-  expect(product.filter(patch => patch.id === 'session-reference').map(patch => patch.config as unknown)).toEqual([{ sessionCandidates: false }])
+  expect(product.filter(patch => patch.id === 'session-reference').map((patch): unknown => patch.config)).toEqual([{ sessionCandidates: false }])
 })
