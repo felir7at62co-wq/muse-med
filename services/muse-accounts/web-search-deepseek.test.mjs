@@ -83,11 +83,24 @@ test('a DeepSeek failure keeps its error code when DeepSeek is the only source, 
  assert.equal(res.statusCode,200);assert.deepEqual(skipped.map(item=>item.url),[R]);
 });
 
-test('when every source fails, DeepSeek\'s own failure is reported, not the fallback\'s, and the log names each source\'s code',async t=>{
+test('when every source fails, DeepSeek\'s own failure is reported, not the fallback\'s, and the log names each source\'s HTTP status and error code',async t=>{
  const logged=t.mock.method(console,'error',()=>{});
  const service=createWebSearch({globalModels:{searchCredential:official,jubianSearchCredential:jubian},
   fetcher:route({[D]:()=>json({},429),[R]:()=>json({error:{code:'model_not_found',message:'No available channel for model gpt-5-mini'}},503)})});
  const res=await call(service);await service.close();
  assert.equal(res.statusCode,429);assert.equal(res.body.error_code,'web_search_rate_limited');
- assert.deepEqual(logged.mock.calls.map(call=>call.arguments[0]),['[muse-web-search] every source failed: deepseek web_search_rate_limited, gpt web_search_upstream_failed']);
+ assert.deepEqual(logged.mock.calls.map(call=>call.arguments[0]),['[muse-web-search] every source failed: deepseek HTTP 429, gpt HTTP 503 model_not_found']);
+});
+
+test('an exhausted DeepSeek balance is named in the log; a source without an HTTP answer keeps its failure code',async t=>{
+ const logged=t.mock.method(console,'error',()=>{});
+ const service=createWebSearch({globalModels:{searchCredential:official,jubianSearchCredential:jubian},
+  fetcher:route({[D]:()=>json({error:{message:'Insufficient Balance',type:'unknown_error',param:null,code:'invalid_request_error'}},402),[R]:()=>Promise.reject(new TypeError('fetch failed'))})});
+ const res=await call(service);await service.close();
+ assert.equal(res.statusCode,502);assert.equal(res.body.error_code,'web_search_upstream_failed');
+ assert.deepEqual(logged.mock.calls.map(call=>call.arguments[0]),['[muse-web-search] every source failed: deepseek HTTP 402 余额不足 invalid_request_error, gpt web_search_upstream_failed']);
+ const noisy=createWebSearch({globalModels:{searchCredential:official,jubianSearchCredential:jubian},
+  fetcher:route({[D]:()=>new Response('<html>'+'x'.repeat(5000)+'</html>',{status:500,headers:{'content-type':'text/html'}}),[R]:()=>json({error:{code:'bad code with spaces'}},400)})});
+ logged.mock.resetCalls();await call(noisy);await noisy.close();
+ assert.deepEqual(logged.mock.calls.map(call=>call.arguments[0]),['[muse-web-search] every source failed: deepseek HTTP 500, gpt HTTP 400']);
 });
