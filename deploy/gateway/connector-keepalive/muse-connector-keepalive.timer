@@ -1,0 +1,13 @@
+# Starts muse-connector-keepalive.service at :07, :22, :37 and :52. With at most 30 s of delay no two runs are more than
+# 16 minutes apart, inside RuoYi's 20-minute renewal window.
+[Unit]
+Description=Muse connector keepalive every 15 minutes
+
+[Timer]
+OnCalendar=*:07/15
+RandomizedDelaySec=30
+AccuracySec=10s
+Unit=muse-connector-keepalive.service
+
+[Install]
+WantedBy=timers.target

@@ -61,6 +61,19 @@ The 剧壳 import ([`shell-import.mjs`](../../services/muse-accounts/README.md))
 
 The script prints states and counts only; it never opens the connector key file, the connector databases or an env file.
 
+<a id="connector-keepalive"></a>
+## Connector keepalive
+
+[`connector-keepalive/`](connector-keepalive/) holds `muse-connector-keepalive.service` and `.timer`, which run [`connector-keepalive.mjs`](../../services/muse-accounts/README.md#connectors) every 15 minutes (at :07, :22, :37 and :52) as `muse-gateway`. The service reads the `WorkingDirectory` of `muse-minimal-accounts.service` at every start and runs the file from there, so it always comes from the live release and follows every `switch.sh activate` and `rollback` without a step of its own; when that directory does not end in `/gateway/services/muse-accounts` it stops with exit code 2. Its connector settings repeat the gateway's r41.1 drop-in; change both together.
+
+Install once, after `activate` of the first release whose `services/muse-accounts` contains `connector-keepalive.mjs`:
+
+1. Copy both files to `/etc/systemd/system/` and run `systemctl daemon-reload`. They replace the units of the same names that the 2026-12-04 trial wrote, which ran a copy under `/opt/muse/platform/connector-keepalive-20261204`; that directory can stay, and removing it is a separate logged step.
+2. Run `systemctl start muse-connector-keepalive.service`. `systemctl show -p Result muse-connector-keepalive.service` must print `success`, and `journalctl -u muse-connector-keepalive.service -n 10` must show one line per saved token and a `summary` line.
+3. Run `systemctl enable --now muse-connector-keepalive.timer` and log the change in the gateway change queue.
+
+`systemctl disable --now muse-connector-keepalive.timer` stops it. A rollback to a release without the file makes every run fail at Node's module lookup; disable the timer before such a rollback.
+
 ## Settings for the next release
 
 [`next-release.conf`](next-release.conf) lists the `Environment=` lines the next gateway release writes into its own drop-in. The release scripts copy them into the new drop-in, and the release then empties this file back to `[Service]`.

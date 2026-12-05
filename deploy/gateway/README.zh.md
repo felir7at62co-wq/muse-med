@@ -61,6 +61,19 @@
 
 脚本只打印状态和数量，从不打开连接器钥匙文件、连接器数据库或环境文件。
 
+<a id="connector-keepalive"></a>
+## 连接器保活
+
+[`connector-keepalive/`](connector-keepalive/) 里是 `muse-connector-keepalive.service` 和 `.timer`，以 `muse-gateway` 身份每 15 分钟（:07、:22、:37、:52）跑一次 [`connector-keepalive.mjs`](../../services/muse-accounts/README.zh.md#connectors)。服务每次启动都读 `muse-minimal-accounts.service` 的 `WorkingDirectory`，在那里跑这个文件，所以用的总是线上发布版，每次 `switch.sh activate` 和 `rollback` 都自动跟着走，不用另做一步；那个目录不是以 `/gateway/services/muse-accounts` 结尾时，它以退出码 2 停下。它的连接器设置照抄网关 r41.1 的 drop-in，两边要一起改。
+
+在第一个 `services/muse-accounts` 里有 `connector-keepalive.mjs` 的发布版 `activate` 之后，装一次：
+
+1. 把两个文件拷到 `/etc/systemd/system/`，再 `systemctl daemon-reload`。它们替换 2026-12-04 试运行写的同名单元，那一版跑的是 `/opt/muse/platform/connector-keepalive-20261204` 下的副本；那个目录可以留着，要删就另做一步并记下来。
+2. `systemctl start muse-connector-keepalive.service`。`systemctl show -p Result muse-connector-keepalive.service` 必须打印 `success`，`journalctl -u muse-connector-keepalive.service -n 10` 里必须是每个存着的 token 一行，外加一行 `summary`。
+3. `systemctl enable --now muse-connector-keepalive.timer`，并在网关变更队列里记一笔。
+
+`systemctl disable --now muse-connector-keepalive.timer` 就停了。退回到没有这个文件的发布版后，每次运行都会在 Node 找模块时失败；这样退回之前先关掉定时器。
+
 ## 下次发版要带的设置
 
 [`next-release.conf`](next-release.conf) 列出下一次网关发版要写进自己 drop-in 的 `Environment=` 行。发版脚本把它们抄进新的 drop-in，发完把这个文件清回只剩 `[Service]`。
