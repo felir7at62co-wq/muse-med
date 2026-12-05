@@ -543,13 +543,13 @@ it('says with a quote whether submitting would ask on the money card and why', a
   const preview = vi.fn(() => ({ card: true, why: '价格没有算出来，按大额处理，会在花钱卡上问主人。' }))
   const f = await fixture({ confirm: vi.fn(), preview })
   f.client.quote.mockResolvedValue({ fen: null, basis: '未定价' })
-  expect(await f.call('subtitle_erase', { quote: true, source: 'out-1' })).toMatchObject({ state: 'quote', fen: null, will_ask_card: true,
-    card_reason: '价格没有算出来，按大额处理，会在花钱卡上问主人。' })
+  expect(await f.call('subtitle_erase', { quote: true, source: 'out-1' })).toMatchObject({ state: 'quote', submitted: false, fen: null, will_ask_card: true,
+    card_reason: '如果提交：价格没有算出来，按大额处理，会在花钱卡上问主人。' })
   expect(preview.mock.calls[0]).toEqual([expect.objectContaining({ fen: undefined })])
   const bare = await fixture()
   bare.client.quote.mockResolvedValue({ fen: 40, basis: '按张' })
   expect(await bare.call('image_generate', { quote: true, items: [{ prompt: 'a' }] })).toMatchObject({ will_ask_card: true,
-    card_reason: '这里没有主人的花钱规则，每次付费都要确认。' })
+    card_reason: '如果提交：这里没有主人的花钱规则，每次付费都要确认。' })
 })
 
 it('reads and saves several jobs at once, and lists short rows with notes shared by several rows given once', async () => {

@@ -856,13 +856,16 @@ export function mountMuseGenerationTools(ctx: Context,
       ...(after !== null && after < 0 ? { note: `报价超过本月剩余额度（约 ¥${(quota.left_fen / 100).toFixed(2)}），提交会被拒` } : {}) } }
   }
 
-  /** Whether submitting at this price would ask the owner now, as the spending rule sees it; nothing when it cannot say. */
+  /**
+   * Whether submitting at this price would ask the owner now, as the spending rule sees it; nothing when it cannot say. The
+   * reason starts with 「如果提交：」 because the spending rule words it as if the call were being submitted.
+   */
   function cardPreview(exec: ToolRunContext, fen: number | null): { will_ask_card?: boolean; card_reason?: string } {
     const gate = ctx.get('museSpend') as SpendGate | undefined
-    if (gate === undefined) return { will_ask_card: true, card_reason: '这里没有主人的花钱规则，每次付费都要确认。' }
+    if (gate === undefined) return { will_ask_card: true, card_reason: '如果提交：这里没有主人的花钱规则，每次付费都要确认。' }
     if (gate.preview === undefined) return {}
     const preview = gate.preview({ exec, fen: fen ?? undefined })
-    return { will_ask_card: preview.card, card_reason: preview.why }
+    return { will_ask_card: preview.card, card_reason: `如果提交：${preview.why}` }
   }
 
   /** Upload the local files of each item into its request body; uploads cost nothing and let the gateway price by the real input. */
@@ -959,7 +962,7 @@ export function mountMuseGenerationTools(ctx: Context,
     if (quoteOnly) {
       if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
       const { total, most, priced } = await priceAll(exec, operation, await bodiesOf(exec, planned))
-      return generationResult({ state: 'quote', fen: total, yuan: total === null ? null : (total / 100).toFixed(2),
+      return generationResult({ state: 'quote', submitted: false, fen: total, yuan: total === null ? null : (total / 100).toFixed(2),
         ...(total === null && most !== null ? { cap_fen: most } : {}), items: priced,
         ...unpricedNote(priced, 'quote'), ...cardPreview(exec, total ?? most), ...quotaAfter(await readQuota(exec.signal), total) })
     }
