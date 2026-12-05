@@ -140,7 +140,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-session-persistence': ['SessionPersistenceNotFoundError'],
   // Recovery recognizes the subprocess provider's missing-executable class with instanceof.
   '@deepseek-ai/dsh-subprocess': ['SubprocessExecutableNotFoundError'],
-  '@deepseek-ai/dsh-tools': ['defineTool', 'ToolContextUnavailableError'],
+  '@deepseek-ai/dsh-tools': ['defineTool'],
   '@deepseek-ai/dsh-tools/pipeline': ['TOOL_BODY_META_KEY'],
   // Listens on the caller's ctx for the Agent's inbox events, which only the Agent's own dsh-tools peer emits to.
   '@deepseek-ai/dsh-tools/user-message-release': ['releaseOnUserMessage'],
