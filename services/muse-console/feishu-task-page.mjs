@@ -128,8 +128,13 @@ function editorBody({base,path,task,feishu,csrf,projectUrl,projectHref}){
 }
 
 function gridBody(feishu,all,path){
- // A record with no 剧名 and no filled cell is a blank row left in Feishu; one count stands for all of them.
- const rows=all.filter(row=>row.project||row.display.some(({value})=>value));
+ // A link cell (父记录 and the like) shows the 剧名 of the records it names, or how many when they have none.
+ const titles=new Map(all.map(row=>[row.id,row.project]));
+ const linked=links=>{const named=links.map(id=>titles.get(id)).filter(Boolean);return named.length===links.length?named.join('、'):`${links.length} 条记录`;};
+ all=all.map(row=>row.display.some(cell=>cell.links)?{...row,display:row.display.map(cell=>cell.links?{...cell,value:cell.links.length?linked(cell.links):''}:cell)}:row);
+ // A record with no 剧名 and no filled cell is a blank row left in Feishu; one count stands for all of them. A link to
+ // another record is where the row sits, not what it holds.
+ const rows=all.filter(row=>row.project||row.display.some(({value,links})=>value&&!links));
  // A field no schedule key uses and no shown record fills (Feishu's default 文本 5 and the like) only widens the grid.
  const keep=feishu.columns.map((column,index)=>index===0||column.mapped||rows.some(row=>row.display[index]?.value));
  const shown=feishu.columns.filter((_,index)=>keep[index]),hidden=feishu.columns.filter((_,index)=>!keep[index]);
