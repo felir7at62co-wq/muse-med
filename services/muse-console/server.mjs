@@ -38,6 +38,7 @@ import {CREDIT_CSS} from './pages/credit.mjs';
 import {QUOTA_CSS} from './pages/quota.mjs';
 import {createQuotaRoutes} from './quota-routes.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
+import {serviceStates} from './status.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
@@ -273,17 +274,17 @@ function navOf(ctx){
 
 /**
  * Create the request handler.
- * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object,segments?:ReturnType<typeof loadSegments>,feishuSchedule?:ReturnType<typeof createFeishuSchedule>,knowledgePages?:ReturnType<typeof createKnowledgePages>}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`, `segments` the 受众分组 (default the configured or bundled file), `feishuSchedule` supplies the optional Feishu task table, and `knowledgePages` the markdown sources of the knowledge library (default the configured ones).
+ * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,unitStates?:typeof serviceStates,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object,segments?:ReturnType<typeof loadSegments>,feishuSchedule?:ReturnType<typeof createFeishuSchedule>,knowledgePages?:ReturnType<typeof createKnowledgePages>}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`, `segments` the 受众分组 (default the configured or bundled file), `feishuSchedule` supplies the optional Feishu task table, and `knowledgePages` the markdown sources of the knowledge library (default the configured ones).
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
-export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined),feishuSchedule=null,knowledgePages=createKnowledgePages({sources:config.knowledgeSources??[]})}){
+export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,unitStates=serviceStates,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined),feishuSchedule=null,knowledgePages=createKnowledgePages({sources:config.knowledgeSources??[]})}){
  const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow};
  const base=config.basePath;
  const navScript=base+'/assets/nav.js?v='+NAV_VERSION,timelineScript=base+'/assets/timeline.js?v='+TIMELINE_VERSION;
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
  const alerts=createAlerts({connectors:sources.connectors??null,records,now,warnMs:config.connectorWarnDays*86_400_000});
  const bannerOf=ctx=>alertBanner(base,alerts.of(ctx.viewer,manages(ctx.scope)));
- let overview={at:0,value:null},station={at:0,value:null};
+ let overview={at:0,value:null},station={at:0,value:null},units={at:0,value:null};
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
  // The same-origin console address the browser came from, so an error page can offer a working 上一页 without inline script
@@ -488,9 +489,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  async function serverPage(ctx){
   if(!manages(ctx.scope))throw status('administrator_required',403);
   if(door&&ctx.now-overview.at>30_000)overview={at:ctx.now,value:await safeOverview(door)};
+  const told=door?overview.value:{error:'door_not_configured'};
+  // Without the door's service list, systemd itself says whether each configured unit runs and when it last started.
+  if(!Array.isArray(told?.services)&&ctx.now-units.at>30_000)units={at:ctx.now,value:await unitStates(config.services).catch(()=>null)};
   // Whether the data station answers; its unit's own state comes from the door's service list.
   if(sources.data&&ctx.now-station.at>30_000)station={at:ctx.now,value:await Promise.resolve().then(()=>sources.data.health()).then(()=>({ok:true}),()=>({ok:false}))};
-  return evaluate({overview:door?overview.value:{error:'door_unavailable'},dataStation:sources.data?station.value:null,counts:readCounts(state,ctx.now-26*3_600_000),breakdowns:readBreakdowns(state),restarts:readRestarts(state,ctx.now-86_400_000),
+  return evaluate({overview:told,systemd:Array.isArray(told?.services)?null:units.value,dataStation:sources.data?station.value:null,counts:readCounts(state,ctx.now-26*3_600_000),breakdowns:readBreakdowns(state),restarts:readRestarts(state,ctx.now-86_400_000),
    routes:routeHealth(ctx),files:{stopList:fileAge(config.stopListFile,ctx.now),viewers:fileAge(config.viewersFile,ctx.now)},now:ctx.now});
  }
 

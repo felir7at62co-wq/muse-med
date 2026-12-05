@@ -121,7 +121,9 @@ const rangeSeg=(ranges,range,link)=>seg(ranges.map(item=>({label:item.label,on:i
 
 /**
  * The usage overview from the money ledger: the viewer's tree 公司 → 部门 → 组 → 人 with 收到, 已花, 占着 and 剩, and for
- * the chosen row where the money went by service, model, Bot and day.
+ * the chosen row where the money went by service, model, Bot and day. Person rows show only under the chosen 部门 or 组
+ * (for a chosen person, the row they sit under); `data.loose` lists the people the tree puts under no 部门 or 组 row
+ * (no department known, or a department without a wallet).
  * @param {{base:string,range:string,ranges:object[],span:{from:number,to:number},data:Awaited<ReturnType<import('../usage-data.mjs').usageLedger>>}} input Console base path, range and the ledger figures.
  * @returns {string} Page body.
  */
@@ -133,21 +135,33 @@ export function usageBody({base,range,ranges,span,data}){
   return params.toString();
  };
  const href=row=>row.kind==='person'?base+'/usage/person?'+query({id:row.account}):base+'/usage?'+query(row.kind==='company'?{}:{wallet:row.id});
- const link=changes=>base+'/usage?'+query({...data.focus&&data.focus.kind!=='company'?{wallet:data.focus.id}:{},...changes});
+ const link=changes=>base+'/usage?'+query({...data.focus&&data.focus.kind!=='company'?{wallet:data.focus.id}:{},...data.loose?{loose:'1'}:{},...changes});
  const fenCell=(value,off)=>`<span class="num${value?'':' off'}">${off?'':ledgerFen(value)}</span>`;
- const lines=data.rows.map(row=>{
+ const parents=new Map(),path=[];
+ for(const row of data.rows){
+  while(path.length&&path.at(-1).depth>=row.depth)path.pop();
+  parents.set(row.id,path.at(-1)??null);path.push(row);
+ }
+ const holder=row=>{const up=parents.get(row.id);return up?.kind==='dept'||up?.kind==='group'?up:null;};
+ const under=(row,id)=>{for(let up=parents.get(row.id);up;up=parents.get(up.id))if(up.id===id)return true;return false;};
+ const focus=data.focus;
+ const open=focus?.kind==='dept'||focus?.kind==='group'?focus.id:focus?.kind==='person'?holder(focus)?.id??null:null;
+ const looseOn=!open&&(data.loose||focus?.kind==='person');
+ const shows=row=>row.kind!=='person'||(open?under(row,open):looseOn&&!holder(row));
+ const people=data.rows.filter(row=>row.kind==='person'),hidden=people.filter(row=>!shows(row)).length,loose=people.filter(row=>!holder(row)).length;
+ const hint=!open&&hidden?`<p class="note" style="padding:10px 16px">选一个部门或组看每个人${loose&&!looseOn?` · <a href="${escape(base+'/usage?'+query({loose:'1'}))}">另有 ${number(loose)} 人不在上面的部门或组里</a>`:''}</p>`:'';
+ const lines=data.rows.filter(shows).map(row=>{
   const on=data.focus?.id===row.id;
   return `<div class="row urow ${row.kind}${on?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(href(row))}"${on?' aria-current="true"':''}><b>${escape(row.label)}</b>${row.disabled?' <span class="tag">已停用</span>':''}</a>
 <span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${ledgerFen(row.wallet.left)}</span>${fenCell(row.spentFen)}${fenCell(row.wallet.held)}${fenCell(row.wallet.received,row.kind==='company')}</div>`;
  });
- const focus=data.focus;
  // A 停用 account stays out of the tree until this asks for it, as on 额度 and 账号.
  const retiredSeg=data.retiredCount?`<a class="note" href="${escape(link({state:data.retired?null:'disabled'}))}">${data.retired?'看正常账号':'已停用 '+data.retiredCount}</a>`:'';
  return `<div class="head"><h1>用量监控</h1><span class="sp"></span>${retiredSeg}${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
 ${focus?`<div class="head" style="margin-top:4px"><h2 class="st" style="margin:0">${escape(focus.label)}</h2><span class="sp"></span></div>${ledgerStats(focus.wallet,data.spent,focus.kind==='company',ranges,range)}
 <div class="card cpanel">${data.services.length||data.models.length?breakdowns(data,span):noData}</div>`:''}
-${lines.length?`<div class="card"><div class="tw"><div class="row urow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花</span><span class="num">占着</span><span class="num">收到</span></div>${lines.join('')}</div></div>`:data.error?'':`<p class="note">没有可看的</p>`}`;
+${lines.length?`<div class="card"><div class="tw"><div class="row urow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花</span><span class="num">占着</span><span class="num">收到</span></div>${lines.join('')}</div>${hint}</div>`:data.error?'':`<p class="note">没有可看的</p>`}`;
 }
 
 /**

@@ -49,7 +49,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -110,7 +110,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
   create:async(cookie,entry,context)=>{if(entry.requestId==='console-'+'9'.repeat(24))throw new SourceError('rate_limited',429);if(entry.requestId==='console-'+'8'.repeat(24))throw Object.assign(new SourceError('rate_limited',429),{reason:'今天已提交 20 条意见，请明天再试'});const item={id:String(created.length+1).padStart(32,'e'),ownerId:accounts[cookie],username:cookie,status:'new',revision:1,createdAt:new Date(now).toISOString(),attachments:[],history:[],...entry};created.push({cookie,entry,context,item});return item;},
   attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
  // `knowledgeTtl` reads the knowledge pages again that often (0: every request), so a test can add pages while it runs.
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,...download?{download}:{},...live?{live}:{},
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,unitStates,...download?{download}:{},...live?{live}:{},
   ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -438,10 +438,14 @@ test('a lead sees the members of assigned departments; administrators see everyo
   assert.match(lead,/&lt;丙&gt;/);assert.doesNotMatch(lead,/>丁</);assert.match(lead,/组长/);
   assert.equal((await app.get('lead','/console/usage/person?id=u3')).status,200);
   assert.equal((await app.get('lead','/console/usage/person?id=u4')).status,403);
-  const admin=await (await app.get('adm','/console/usage?range=today')).text();
+  const company=await (await app.get('adm','/console/usage?range=today')).text();
+  assert.doesNotMatch(company,/usage\/person\?/,'the company view lists departments and groups, no people');assert.match(company,/选一个部门或组看每个人/);
+  const admin=await (await app.get('adm','/console/usage?range=today&wallet=d%3Ad0')).text();
   assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/>额度管理</);assert.match(admin,/服务器状态/);
   const quota=await (await app.get('own','/console/quota')).text();
   assert.match(quota,/class="pill p-off"><i aria-hidden="true"><\/i>只记账</);assert.match(quota,/额度就是收到的钱，花完也不拦/);assert.doesNotMatch(quota,/本月额度|按月/);
+  assert.match(quota,/<span class="sl">在管人员<\/span>[^]*?<span class="sl">网关里启用、能发钱的账号<\/span>/,'额度 says whom it counts');
+  assert.match(await (await app.get('own','/console/admin')).text(),/<span class="sl">账号<\/span><span class="sv big">[\d,]+<\/span><span class="sl">组织名单里在用的账号<\/span>/,'账号 says whom it counts');
  }finally{await app.close();}
 });
 
@@ -1389,6 +1393,7 @@ test('设置 shows the Douyin accounts and the 绿泡泡 collector to administra
   assert.match(page,/<input type="password" name="cookie"/);
   assert.match(page,/<span>没登录<\/span>/);assert.match(page,/src="\/console\/data\/lvpaopao\/screen\?at=2026-12-01T03%3A00%3A10Z"/);assert.match(page,/assets\/lvpaopao\.js/);
   assert.match(page,/action="\/console\/data\/lvpaopao\/login"/);
+  assert.match(page,/飞书告警没配置：采集端失联或要扫码时只在这里显示，不会通知人/,'the station sends no Feishu notice');
   const screen=await app.get('own','/console/data/lvpaopao/screen?at=x');
   assert.equal(screen.status,200);assert.equal(screen.headers.get('content-type'),'image/png');assert.equal(screen.headers.get('cache-control'),'no-store');
   assert.deepEqual(Buffer.from(await screen.arrayBuffer()),PNG);
@@ -1640,10 +1645,10 @@ test('a 停用 account stays out of 账号, 额度 and 用量 until the 停用 f
   assert.doesNotMatch(quota,/data-account="u4"/,'额度 leaves it out');
   assert.match(quota,/href="\/console\/quota\?[^\"]*state=disabled[^\"]*"[^>]*>已停用 1<\/a>/,'the quota filter is reachable');
   assert.match(await (await app.get('own','/console/quota?state=disabled')).text(),/data-account="u4"/,'and can show it');
-  const usage=await (await app.get('own','/console/usage')).text();
+  const usage=await (await app.get('own','/console/usage?wallet=d%3Ad0')).text();
   assert.doesNotMatch(usage,/id=u4/,'用量 leaves it out');
   assert.match(usage,/href="\/console\/usage\?[^\"]*state=disabled[^\"]*"[^>]*>已停用 1<\/a>/,'the usage filter is reachable');
-  assert.match(await (await app.get('own','/console/usage?state=disabled')).text(),/id=u4/,'and can show it');
+  assert.match(await (await app.get('own','/console/usage?state=disabled&wallet=d%3Ad0')).text(),/id=u4/,'and can show it');
   assert.equal((await app.get('own','/console/quota?who=u4')).status,200,'a link to the person still opens their ledger row');
   const ownUsage=await app.get('own','/console/usage/person?id=u4');
   assert.equal(ownUsage.status,200,'and their own usage page opens too');
@@ -2624,6 +2629,18 @@ test('knowledge revisions and pending Muse suggestions are separate, with curren
  }finally{await app.close();}
 });
 
+test('without a patrol door the server page says why and still shows each service and its restarts from systemd',async()=>{
+ const asked=[];
+ const app=await serve({unitStates:async services=>{asked.push(services);return [{unit:'muse-cloud.service',state:'running',sinceAt:Date.now()-60_000,restarts:2}];}});
+ try{
+  const html=await (await app.get('own','/console/server')).text();
+  assert.match(html,/巡查窗没配：管理台没设 MUSE_CONSOLE_PATROL_SOCKET/);
+  assert.match(html,/<b>muse-cloud\.service<\/b><span>24 小时内重启过<\/span>/);
+  assert.deepEqual(asked,[[]],'the configured services, read once within 30 seconds');
+  await app.get('own','/console/server');assert.equal(asked.length,1);
+ }finally{await app.close();}
+});
+
 test('403 and 404 keep a way back: 回公司图, 上一页, and for 403 who to ask',async()=>{
  const app=await serve();
  try{
@@ -2819,7 +2836,7 @@ test('a stopped account carries 已停用 beside its name on its ledger, the usa
   const ledger=await (await app.get('own','/console/quota?who=u3')).text();
   assert.match(ledger,/人员详情/);
   assert.match(ledger,tag,'the ledger detail names the stopped person with the mark');
-  const tree=await (await app.get('own','/console/usage?state=disabled')).text();
+  const tree=await (await app.get('own','/console/usage?state=disabled&wallet=d%3Ad0')).text();
   assert.match(tree,tag,'the usage tree marks the stopped row');
   const personal=await (await app.get('own','/console/usage/person?id=u3')).text();
   assert.match(personal,tag,'the personal usage page marks the name');

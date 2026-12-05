@@ -79,7 +79,7 @@ test('the 剧变 access token goes to the gateway with the 剧变 user id typed 
  const html=connectorsBody({base:'/console',csrf:'t',states:[{id:'nexus',state:'none',checkedAt:null,reason:null},{id:'jubian-billing',state:'expired',checkedAt:1764237600000,reason:'剧变说访问令牌或用户 ID 不对'}],focus:'jubian-billing',error:{id:'jubian-billing',code:'invalid_request'}});
  const card=html.slice(html.indexOf('id="jubian-billing"'));
  assert.equal((html.match(/name="user"/g)??[]).length,1);assert.match(card,/name="user"/);
- assert.match(card,/剧变访问令牌/);assert.match(card,/系统访问令牌/);assert.match(card,/placeholder="访问令牌"/);assert.match(card,/没存上：用户 ID 或令牌格式不对/);assert.match(card,/剧变说访问令牌或用户 ID 不对/);
+ assert.match(card,/剧变对账令牌/);assert.match(card,/系统访问令牌/);assert.match(card,/placeholder="访问令牌"/);assert.match(card,/没存上：用户 ID 或令牌格式不对/);assert.match(card,/剧变说访问令牌或用户 ID 不对/);
  assert.doesNotMatch(html.slice(0,html.indexOf('id="jubian-billing"')),/name="user"|用户 ID/);
 });
 
@@ -89,6 +89,8 @@ test('a card shows the expiry its token states, says 快到期 within the warnin
  const card=id=>{const from=html.indexOf('id="'+id+'"');return html.slice(from,html.indexOf('</div>',from));};
  assert.match(card('nexus'),/已过期/);assert.match(card('drama-shell'),/快到期/);assert.match(card('drama-shell'),/12\/07 10:00:00 到期/);
  assert.match(card('jubian'),/已连接/);assert.match(card('jubian'),/到期/);
+ // The account-token card says it is not the gateway's 剧变 service key, so an empty one does not read as broken generation.
+ assert.match(card('jubian'),/剧变账号令牌/);assert.match(card('jubian'),/和网关调剧变模型用的服务密钥是两回事/);assert.doesNotMatch(card('nexus'),/服务密钥/);
 });
 
 test('connector pages escape what they show and never echo a token',()=>{

@@ -382,3 +382,19 @@ test('the filter bar links every choice, greys 大类 where a platform has none,
  assert.match(custom,/<span class="err" role="alert">开始日期不能晚于结束日期<\/span>/);
  assert.match(page('list=热播榜',{empty:'当天未采集',latest:true}),/<b>当天未采集<\/b><a class="btn sm" href="\/c\/data\?platform=hongguo&amp;list=%E7%83%AD%E6%92%AD%E6%A6%9C">查看最近采集日<\/a>/);
 });
+
+test('a platform with more than 16 lists offers them as a menu that keeps the other choices',()=>{
+ const boards=Array.from({length:17},(_,index)=>({id:`男频 · 阅读榜 · 分类${index+1}`,label:`男频 · 阅读榜 · 分类${index+1}`,kind:'board',category:null}));
+ const options={...RANK_OPTIONS,platforms:[...RANK_OPTIONS.platforms,{id:'fanqie',label:'番茄',categories:false,defaultList:'all',
+  lists:[{id:'all',label:'全部收录',kind:'collected',category:null},...boards]}]};
+ const page=query=>{
+  const choice=rankChoice(options,new URLSearchParams(query),'2026-12-04');
+  return dataBoardBody({base:'/c',admin:false,options,choice,today:'2026-12-04',shown:choice.range,rows:[]});
+ };
+ const menu=page('platform=fanqie&list=男频 · 阅读榜 · 分类3&from=2026-11-28&to=2026-12-04&q=甜&sort=recent');
+ assert.match(menu,/<form class="rks" method="get" action="\/c\/data"><input type="hidden" name="platform" value="fanqie"><input type="hidden" name="from" value="2026-11-28"><input type="hidden" name="to" value="2026-12-04"><input type="hidden" name="q" value="甜"><select name="list" aria-label="榜单筛选">/);
+ assert.match(menu,/<option value="男频 · 阅读榜 · 分类3" selected>男频 · 阅读榜 · 分类3<\/option>/);
+ assert.equal((menu.match(/<option /g)??[]).length,18);
+ assert.doesNotMatch(menu,/<div class="chips" role="group" aria-label="榜单筛选">/);
+ assert.match(page('platform=hongguo'),/<div class="chips" role="group" aria-label="榜单筛选">/,'a few lists stay chips');
+});

@@ -127,16 +127,21 @@ function editorBody({base,path,task,feishu,csrf,projectUrl,projectHref}){
  </section>`;
 }
 
-function gridBody(feishu,rows,path){
- const fields=feishu.columns.map(({type})=>COLUMNS.get(type)??TEXT_COLUMN);
+function gridBody(feishu,all,path){
+ // A record with no 剧名 and no filled cell is a blank row left in Feishu; one count stands for all of them.
+ const rows=all.filter(row=>row.project||row.display.some(({value})=>value));
+ // A field no schedule key uses and no shown record fills (Feishu's default 文本 5 and the like) only widens the grid.
+ const keep=feishu.columns.map((column,index)=>index===0||column.mapped||rows.some(row=>row.display[index]?.value));
+ const shown=feishu.columns.filter((_,index)=>keep[index]),hidden=feishu.columns.filter((_,index)=>!keep[index]);
+ const fields=shown.map(({type})=>COLUMNS.get(type)??TEXT_COLUMN);
  const columns=fields.map(({width},index)=>index===0?'<col class="task-grid-lead">':`<col style="width:${width}px">`).join('');
  const gridWidth=fields.slice(1).reduce((sum,{width})=>sum+width,ACTION_WIDTH);
- const headers=feishu.columns.map(({name})=>{
+ const headers=shown.map(({name})=>{
   const label=escape(name);
   return `<th scope="col" title="${label}">${label}</th>`;
  }).join('');
  const records=rows.map(row=>{
-  const cells=row.display.map(({value},index)=>{
+  const cells=row.display.filter((_,index)=>keep[index]).map(({value},index)=>{
    const text=escape(value);
    return `<td data-format="${fields[index].format}">${text?`<span class="task-grid-value" title="${text}">${text}</span>`:''}</td>`;
   }).join('');
@@ -152,7 +157,8 @@ function gridBody(feishu,rows,path){
     <thead><tr>${headers}<th scope="col" class="task-grid-operation">操作</th></tr></thead><tbody>${records}</tbody>
    </table>
   </div>
-  ${rows.length?'':'<p class="note task-grid-empty">当前飞书视图没有记录。</p>'}
+  ${[all.length?'':'当前飞书视图没有记录。',all.length>rows.length?`另有 ${all.length-rows.length} 条空记录没显示，在飞书里填写或删除。`:'',
+   hidden.length?`没有内容的字段没显示：${hidden.map(({name})=>name).join('、')}。`:''].filter(Boolean).map(text=>`<p class="note task-grid-empty">${escape(text)}</p>`).join('')}
  </div>`;
 }
 

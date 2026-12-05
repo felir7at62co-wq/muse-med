@@ -14,7 +14,8 @@
 import {SourceError,jsonCaller,cookieHeader} from './sources.mjs';
 
 /** The connectors the console can name, in page order; the gateway says which it keeps and shows each viewer. */
-export const CONNECTORS=Object.freeze([{id:'jubian',name:'剧变'},{id:'nexus',name:'消耗'},{id:'drama-shell',name:'剧壳'},{id:'jubian-billing',name:'剧变访问令牌'}]);
+// 剧变 has two tokens here, neither the gateway's own 剧变 service key that model calls use: each person's account token and the owner's billing token.
+export const CONNECTORS=Object.freeze([{id:'jubian',name:'剧变账号令牌'},{id:'nexus',name:'消耗'},{id:'drama-shell',name:'剧壳'},{id:'jubian-billing',name:'剧变对账令牌'}]);
 /** The connector whose token goes with a 剧变 user id. */
 export const ACCESS_CONNECTOR='jubian-billing';
 /** States the gateway reports for a person's connector. */

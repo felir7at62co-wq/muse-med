@@ -455,3 +455,9 @@ test('剧变 clip cards and traces use the recorded fee state',()=>{
  assert.deepEqual([...html.matchAll(/<span class="wcost">([^<]*)<\/span>/g)].map(match=>match[1]),cases.map(item=>item.card));
  assert.deepEqual([...html.matchAll(/<dt>花费<\/dt><dd>([^<]*)<\/dd>/g)].map(match=>match[1]),cases.map(item=>item.label+' · 不占我们的额度'));
 });
+
+test('a drama without a workbench project says its videos live on the overview and links there',()=>{
+ const html=workbenchBody({base:'/console',name:'剧 A',tab:'video',csrf:'t',viewer:'u3',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),fulls:new Map(),me:null,
+  cards:[],jobs:{clips:[],places:new Map(),byId:new Map()},error:null,nameOf:()=>null,now:0});
+ assert.match(html,/这部剧还没有工作台视频项目。总览里的视频是直接生成的/);assert.match(html,/<a href="\/console\/project\?p=%E5%89%A7%20A">回总览看视频<\/a>/);
+});

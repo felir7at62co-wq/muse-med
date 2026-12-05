@@ -292,7 +292,8 @@ test('the usage table shows the chosen window rather than lifetime spending',asy
  store.transfer({requestKey:'open:ann',legs:[{from:'company',to:'p:ann',micros:fen(100)}],actor:'system',via:'opening'});
  store.settle({key:'chat:prior',account:'ann',kind:'chat',micros:fen(60),state:'exact'});
  const {read}=gateway(store),span=spanOf('month',NOW);
- const data=await usageLedger({read,params:new URLSearchParams(),names,span,chatTokens:()=>({total:0,models:new Map()})});
+ // ann's department has no wallet, so the tree lists her outside every department row, under `loose=1`.
+ const data=await usageLedger({read,params:new URLSearchParams('loose=1'),names,span,chatTokens:()=>({total:0,models:new Map()})});
  const html=usageBody({base:'/console',range:'month',ranges:SPEND_RANGES,span,data});
  const row=[...html.matchAll(/<div class="row urow person[^>]*>([\s\S]*?)<\/div>/g)].find(match=>match[1].includes('id=ann'));
  assert.ok(row,'the visible person row');

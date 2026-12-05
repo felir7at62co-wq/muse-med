@@ -193,7 +193,7 @@ function recordFields(record) {
 /**
  * Resolve one schedule mapping against the selected Feishu view's metadata.
  * @param {{mapping:object,fields:object[],visibleFieldIds:string[],publicOrigin?:string,projectPath?:string}} options Stable field IDs and expected numeric field types, API metadata, ordered visible IDs, and the Muse origin for hyperlink project references.
- * @returns {object} Search fields, ordered display metadata, and record conversion methods. A single-select delivery is true only for `deliveredOption`. `deliveryStatus(record)` returns its exact option ID, or null for an empty cell or checkbox. Set `pendingOption` to null to clear the cell on undo, or to the ID of an existing option. Invalid configuration or upstream cells carry HTTP 502, while invalid write fields carry HTTP 400.
+ * @returns {object} Search fields, ordered display metadata (`mapped` is true for a field a schedule key uses), and record conversion methods. A single-select delivery is true only for `deliveredOption`. `deliveryStatus(record)` returns its exact option ID, or null for an empty cell or checkbox. Set `pendingOption` to null to clear the cell on undo, or to the ID of an existing option. Invalid configuration or upstream cells carry HTTP 502, while invalid write fields carry HTTP 400.
  */
 export function createFeishuScheduleFields(options) {
  const {mapping, fields, visibleFieldIds} = options;
@@ -231,7 +231,7 @@ export function createFeishuScheduleFields(options) {
   if (!id(fieldId, FIELD_ID) || !metadata.has(fieldId) || visible.has(fieldId)) throw fail('飞书视图字段顺序无效。', 502);
   visible.add(fieldId);
   const {field_name:name, type} = metadata.get(fieldId);
-  return Object.freeze({id:fieldId, name, type});
+  return Object.freeze({id:fieldId, name, type, mapped:used.has(fieldId)});
  }));
  const fieldNames = Object.freeze([...new Set([...displayFields.map(field => field.name), ...[...mapped.values()].map(field => field.name)])]);
 

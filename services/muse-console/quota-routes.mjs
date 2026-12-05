@@ -73,11 +73,13 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
    const body=creditBody({base,csrf:csrf(ctx),data:{...pooled,rows:pooled.rows.filter(row=>row.kind!=='person')},notice,values,done,newId,query,isDisabled:ctx.names.isDisabled});
    render(res,ctx,body,pooled.error&&code===200?502:code);return;
   }
-  data??=await quotaPeople({...inputs(ctx),recovery:true});
+  // The people and their settled spending are independent ledger reads, made together.
+  const [listed,spent]=await Promise.all([data??quotaPeople({...inputs(ctx),recovery:true}),quotaSpend({...inputs(ctx),range})]);
+  data=listed;
   const everyone=data.rows??[];
   if(!data.error&&!showRetired)data={...data,rows:everyone.filter(row=>!retired.has(row.account))};
   if(!data.error)data={...data,rows:(data.rows??[]).map(row=>({...row,disabled:retired.has(row.account)})),retired:showRetired,retiredCount:everyone.filter(row=>retired.has(row.account)).length};
-  const spending=data.error?{spent:null}:await quotaSpend({...inputs(ctx),range});
+  const spending=data.error?{spent:null}:spent;
   let detail=null;
   if(!data.error&&!grant){
    const edit=params.get('grant'),who=params.get('who');

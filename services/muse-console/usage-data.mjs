@@ -88,7 +88,7 @@ const byKindOrder=(a,b)=>{const at=kind=>{const i=SERVICES.findIndex(([id])=>id=
  * Everything one 用量 page shows.
  * @param {{read:(path:string)=>Promise<{status:number,body:any}>,params:URLSearchParams,names:{nameOf:(id:string)=>string,departmentOptions:Array<[string,string]>,members?:object[]},span:{from:number,to:number},
  *  chatTokens:(accounts:string[]|null)=>{total:number,models:Map<string,number>},focusAccount?:string|null}} input Gateway read, the query (`who` an account or `wallet` a department or group wallet id), the range and the chat token reader (the console's own request records).
- * @returns {Promise<object>} `{error, rows, focus, services, spent, models, bots, days, tokens, partial, hasCompany}`; `error` is a Chinese sentence when the ledger could not be read and `spent` is the window's settled money from `spent.mjs`.
+ * @returns {Promise<object>} `{error, rows, focus, services, spent, models, bots, days, tokens, partial, hasCompany, loose}`; `error` is a Chinese sentence when the ledger could not be read, `spent` is the window's settled money from `spent.mjs` and `loose` is `loose=1` in the query (list the people the tree puts under no department or group row).
  */
 export async function usageLedger({read,params,names,span,chatTokens,focusAccount=null}){
  const deptName=deptNameOf(names);
@@ -128,7 +128,7 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  const use=person&&charged;
  const accounts=focus.kind==='company'?null:person?[focus.account]:allRows.filter(row=>row.kind==='person'&&(focus.kind==='dept'?row.dept===focus.id:row.group===focus.id)).map(row=>row.account);
  const tokens=chatTokens(accounts);
- return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,retired:showRetired,retiredCount,
+ return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,retired:showRetired,retiredCount,loose:params.get('loose')==='1',
   services:allServices(figures(spent?.byKind,use?maps.kind:null,{partial:charged?.partial})).sort(byKindOrder).map(item=>({...item,label:serviceName(item.key)})),
   models:figures(models?.rows,use?maps.model:null,{partial:charged?.partial}),bots:figures(bots?.rows,use?maps.bot:null,{partial:charged?.partial}),
   days:(days?.rows??[]).map(row=>({key:row.key,fen:row.fen,calls:row.calls})),tokens};

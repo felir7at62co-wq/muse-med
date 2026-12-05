@@ -62,6 +62,7 @@ export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top
 .rk{display:flex;flex-direction:column;gap:10px;padding:12px 16px}.rkr{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.rkl{flex:none;width:32px;font-size:12px;color:var(--ink2)}
 .seg span[aria-disabled]{display:inline-flex;align-items:center;height:28px;padding:0 12px;border-radius:999px;color:var(--ink2);font-size:12px;opacity:.45;white-space:nowrap}
 .rkc{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-left:42px}.rkc input[type=date]{height:32px;padding:0 10px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}.rkc .err{color:var(--danger);font-size:12px}
+.rks{display:flex;align-items:center;gap:8px;flex:1 1 240px;min-width:0;max-width:420px}.rks select{flex:1;min-width:0;padding:0 10px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
 .rke{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:24px 16px}.rke b{font-weight:500}.ttl{font-weight:600}
 @media (max-width:760px){.rkl{width:100%}.rkc{padding-left:0}.xp{grid-template-columns:1fr}.stats.s3{grid-template-columns:1fr 1fr}.dirs{grid-template-columns:1fr 1fr}.af{grid-template-columns:1fr}}`;
 
@@ -152,6 +153,9 @@ export function stationDownBody(){
 <p class="notice" role="status">数据站后台在重启，稍后刷新</p>`;
 }
 
+// Past this many lists (番茄 has dozens), the lists are a menu, as on the station's page.
+const LIST_CHIPS_MAX=16;
+
 // The 数据榜 filter bar, drawn from the station's options like its web page and the desktop: 大类 · 平台 · 榜单 · 日期.
 function rankBar({base,options,choice,shown,today,link}){
  const {platform,category,list,lists,board,preset,range,problem}=choice;
@@ -160,7 +164,11 @@ function rankBar({base,options,choice,shown,today,link}){
   :`<span aria-disabled="true">${escape(item.label)}</span>`).join('');
  const platforms=seg(options.platforms.map(item=>({label:escape(item.label),on:item.id===platform.id,
   href:link({platform:item.id,category:item.categories?category:null,list:null,sort:null,q:null})})),'平台筛选');
- const listChips=lists.map(item=>`<a href="${escape(link({list:item.id,sort:null}))}"${item.id===list.id?' aria-current="page"':''}>${escape(item.label)}</a>`).join('');
+ // The menu keeps what a chip's link keeps: everything but the list and its order.
+ const listKeep=Object.entries({platform:platform.id,category,from:range?.from,to:range?.to,q:choice.q}).filter(([,value])=>value);
+ const listPicker=lists.length>LIST_CHIPS_MAX
+  ?`<form class="rks" method="get" action="${escape(base+'/data')}">${listKeep.map(([key,value])=>`<input type="hidden" name="${key}" value="${escape(value)}">`).join('')}<select name="list" aria-label="榜单筛选">${lists.map(item=>`<option value="${escape(item.id)}"${item.id===list.id?' selected':''}>${escape(item.label)}</option>`).join('')}</select><button class="btn dark sm" type="submit">看</button></form>`
+  :`<div class="chips" role="group" aria-label="榜单筛选">${lists.map(item=>`<a href="${escape(link({list:item.id,sort:null}))}"${item.id===list.id?' aria-current="page"':''}>${escape(item.label)}</a>`).join('')}</div>`;
  const presets=(board?BOARD_PRESETS:COLLECTED_PRESETS).map(name=>{
   const href=name==='latest'||name==='all'?link({from:null,to:null}):name==='custom'?link({...shown??{from:today,to:today},custom:'1'}):link(presetRange(name,today));
   return `<a href="${escape(href)}"${preset===name?' aria-current="page"':''}>${PRESET_LABELS[name]}</a>`;
@@ -173,7 +181,7 @@ function rankBar({base,options,choice,shown,today,link}){
 <input type="date" name="from" value="${escape(range?.from??shown?.from??today)}" max="${escape(today)}" aria-label="开始日期" required><span class="note">至</span><input type="date" name="to" value="${escape(range?.to??shown?.to??today)}" max="${escape(today)}" aria-label="结束日期" required><button class="btn dark sm" type="submit">好</button>${problem?`<span class="err" role="alert">${escape(problem)}</span>`:''}</form>`:'';
  return `<div class="card rk" data-rank-bar><div class="rkr"><span class="rkl">大类</span><div class="seg" role="group" aria-label="大类筛选">${categories}</div>${platform.categories?'':'<span class="note">这个平台没有大类</span>'}</div>
 <div class="rkr"><span class="rkl">平台</span>${platforms}</div>
-<div class="rkr"><span class="rkl">榜单</span><div class="chips" role="group" aria-label="榜单筛选">${listChips}</div></div>
+<div class="rkr"><span class="rkl">榜单</span>${listPicker}</div>
 <div class="rkr"><span class="rkl">日期</span><div class="chips" role="group" aria-label="日期筛选">${presets}</div><span class="date">${arrow(earlier,'往前','<path d="M10 3.5 5.5 8l4.5 4.5"></path>')}<span data-rank-range>${escape(label)}</span>${arrow(canLater?later:null,'往后','<path d="M6 3.5l4.5 4.5L6 12.5"></path>')}</span></div>
 ${custom}</div>`;
 }
@@ -391,6 +399,8 @@ function lvpaopaoCard({base,hidden,lvpaopao,loginRequested}){
  const status=lvpaopao,state=status.needsHuman?'bad':status.state==='collecting'?'run':status.state==='ok'?'ok':'off';
  const waiting=(status.commands??[]).some(command=>command?.action==='start-login');
  const button=status.state==='not_configured'?'':`<div class="bar2">${waiting?'<span class="note">等 Mac 接手</span>':postButton(base+'/data/lvpaopao/login',hidden,{},'发起登录',status.needsHuman?'dark':'ghost')}</div>`;
+ // Without the station's Feishu webhook nobody hears of a silent Mac except here.
+ const unheard=status.state!=='not_configured'&&status.alertsConfigured===false?'<div class="bar2"><span class="note">飞书告警没配置：采集端失联或要扫码时只在这里显示，不会通知人</span></div>':'';
  const capturedAt=status.loginScreen?.capturedAt;
  const watch=status.state!=='not_configured'&&(waiting||status.state==='waiting-login'||(loginRequested&&status.wechat?.loggedIn!==true));
  const screenUrl=base+'/data/lvpaopao/screen';
@@ -400,7 +410,7 @@ function lvpaopaoCard({base,hidden,lvpaopao,loginRequested}){
 <script src="${escape(base+'/assets/lvpaopao.js?v=2')}" defer></script>`:'';
  return `${head}<div class="card"><div class="tw"><div class="row lvp th"><span></span><span>状态</span><span>心跳</span><span>上次成功</span><span>微信</span></div>
 <div class="row lvp"><span class="dot ${state}"></span><span class="two"><b>${escape(status.label??status.state)}</b>${status.message?`<span class="note${state==='bad'?' bad':''}">${escape(status.message)}</span>`:''}</span>
-<span class="tm">${escape(at(status.lastHeartbeatAt))}</span><span class="tm">${escape(at(status.lastSuccessAt))}</span><span>${escape(WECHAT(status.wechat))}</span></div></div>${button}${screen}</div>`;
+<span class="tm">${escape(at(status.lastHeartbeatAt))}</span><span class="tm">${escape(at(status.lastSuccessAt))}</span><span>${escape(WECHAT(status.wechat))}</span></div></div>${unheard}${button}${screen}</div>`;
 }
 
 // Whether a topic rose or fell over the window: a fraction of its first day with heat.

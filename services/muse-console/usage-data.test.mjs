@@ -42,13 +42,31 @@ test('the overview lists the ledger tree with its figures and opens a department
 test('the 已停用 list links keep the filter into the person page',async()=>{
  const now=Date.now(),span={from:now-30*86_400_000,to:now+1},ledger=createFakeLedger();
  const disabledNames={...names,members:[{id:'u4',name:'丁',disabled:true}]};
- const data=await usageLedger({read:path=>ledger.credit('own',path),params:new URLSearchParams('state=disabled'),names:disabledNames,span,chatTokens});
+ const data=await usageLedger({read:path=>ledger.credit('own',path),params:new URLSearchParams('state=disabled&wallet=d:d0'),names:disabledNames,span,chatTokens});
  assert.equal(data.retired,true);
  assert.ok(data.rows.some(row=>row.kind==='person'&&row.account==='u4'),'the disabled person is listed under the filter');
  const html=usageBody({base:'/console',range:'month',ranges,span,data});
  assert.match(html,/usage\/person\?[^"]*id=u4[^"]*state=disabled|usage\/person\?[^"]*state=disabled[^"]*id=u4/,'an entry keeps state=disabled');
 });
 
+const personLinks=html=>[...html.matchAll(/usage\/person\?[^"]*?id=([^"&]+)/g)].map(match=>match[1]).sort();
+
+test('the overview lists people only under the chosen department or group, and names the people outside both',async()=>{
+ const now=Date.now(),span={from:now-30*86_400_000,to:now+1},ledger=createFakeLedger();
+ const loose={id:'p:u9',kind:'person',received_fen:0,given_fen:0,spent_fen:0,held_fen:0,left_fen:0,name:'戊',group:null,dept:null};
+ const read=async path=>{const answer=await ledger.credit('own',path);if(path.startsWith('/api/muse/credit/wallets'))answer.body.items.push(loose);return answer;};
+ const page=async query=>usageBody({base:'/console',range:'month',ranges,span,data:await usageLedger({read,params:new URLSearchParams(query),names,span,chatTokens})});
+ const company=await page('');
+ assert.deepEqual(personLinks(company),[],'the company view lists departments and groups only');
+ assert.match(company,/<b>制作部<\/b>/);assert.match(company,/<b>组长乙 组<\/b>/);
+ assert.match(company,/选一个部门或组看每个人 · <a href="\/console\/usage\?range=month&amp;loose=1">另有 1 人不在上面的部门或组里<\/a>/);
+ assert.deepEqual(personLinks(await page('wallet=d:d0')),['u2','u3','u4'],'a department lists everyone under it, its groups included');
+ assert.deepEqual(personLinks(await page('wallet=g:u2')),['u2','u3'],'a group lists its own people');
+ const outside=await page('loose=1');
+ assert.deepEqual(personLinks(outside),['u9'],'loose=1 lists the people outside every department and group');
+ assert.match(outside,/选一个部门或组看每个人<\/p>/);
+ assert.match(outside,/aria-label="时间"><a href="\/console\/usage\?range=month&amp;loose=1"/,'the range switch keeps that list');
+});
 
 test('days of a range are filled in, Beijing dates',()=>{
  const to=Date.parse('2026-12-03T10:00:00+08:00'),from=Date.parse('2026-12-01T00:00:00+08:00');
