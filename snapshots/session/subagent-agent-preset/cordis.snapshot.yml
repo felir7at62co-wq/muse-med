@@ -85,3 +85,8 @@
     toolName: subagent
     maxDepth: 1
     allowedAgentPresets: [reviewer]
+
+- insert:
+    # This replay owns a later-turn completion: settle only after PARENT_WAITING ends turn 1.
+    - id: preset-completion-fence
+      name: '../../../packages/test-support/session-snapshot/tests/fixtures/subagent-send-message-fence.ts'

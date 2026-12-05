@@ -30,6 +30,8 @@ kind: "package-reference"
 
 创作模式保留 `requireCompleteReview=false` 的旧 `video_inspect` 采样和可信收据，另启用 `sourceReviewCompanion=true`，增加 `video_source_review`。伴随工具使用完整 scan／next／observe／status 流程和相同持久来源核对记录，不限制旧宫格工具。`requireCompleteReview=true` 的短剧模式仍使用完整 `video_inspect` 名称。调用当前部署实际提供的完整入口，无需更换对话。
 
+活跃审看完成扫描并记录全部画面后，实质疑点使结果增加 `revisit_request`。它提供当前注册工具名、同一 `review_id` 和未解决的 `frame_ids`，数量受当前图片批次上限约束。按请求查看缓存原图，再用 `observe` 和 `status` 更新、回读同一审看。普通画面事实写入 `visible` 或 `change`；只有实看后没有具体疑点时才省略 `uncertainty`。复看未增加证据时，保留疑点并说明缺少哪种证据，避免反复重看同批。按 review ID 回读保存状态不读取视频、ASR 或图片，也可返回此请求；已关闭或未完成审看不返回。原有 `complete` 和 `next` 值继续表示进度；未解决的观察疑点仍使严格证据核验失败。
+
 `next` 将首批未记录画面作为真实图片返回。每张图片抽取完成后，先保存附件引用再处理下一张；后续抽取失败时复用已保存的图片。每张图片的具名附件须进入成功的图像模型请求，并由 `observe` 记录具体可见内容和变化，才算完成。可选 `uncertainty` 仅记录需要前后画面帮助澄清的具体疑点；省略时按空字符串保存。一般画面说明放在 `visible` 或 `change`。有实际疑点的记录会补入一轮邻近画面；`无。`、`无疑点`、`无新增疑点`、`none`、`n/a` 等完整空标记不触发补帧，原记录文字保留。导出的 `hasReviewUncertainty` 让 Host 选图复用同一判定；附带具体疑点的描述仍属不确定性，`无新增信息` 不属于空标记。仍无法确认的内容保留为未知，不猜测。全部完成后在 `.muse/video-observations` 写出带版本的完整 JSON 报告，并返回 `observation_report`、`observation_report_sha256`、`observation_session_id` 与 `review_id`，供上下文压缩后的写稿阶段检索早期观察。状态响应最多列一批；`total`、`recorded`、`pending` 和 `frames_not_shown` 对应完整清单。增量 `video/review` 会话事件让进度在重载或上下文压缩后恢复；源文件变化后须重扫。帧图清理只选择仍在当前模型上下文中的消息；被替换的历史消息不会成为清理目标，会话恢复后也一样。未完成的扫描和观察保留为对应视频来源的证据缺口，不限制会话中的 `screenplay_export_docx`、`present` 或其他文件交付。导出或展示文件不完成观察记录，也不批准创作质量。视频检查和证据读取仍校验所选视频的当前来源版本。
 
 同源 OCR 已签发时，完成审看的 `observe` 在 `source_records` 中返回 OCR 文件与审看引用。续做时用 `status` 同时传 `review_id` 和 `include_source_records: true`。它列出当前会话为已记录源片路径和版本签发的 OCR 文件，并在已签发报告与保存的观察一致时提供完整审看引用。按实际选片的覆盖区间选择 OCR 报告。使用方仍核验视频和报告字节、覆盖区间与内容判定。
