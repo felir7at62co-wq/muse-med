@@ -120,6 +120,8 @@ interface ToolArgsMap {
     resume?: boolean;
     /** render 可选：工作预览设 true，保留续渲染能力并跳过无人值守任务新增的正式源片预检。项目本身的严格要求仍适用。 */
     candidate_only?: boolean;
+    /** render 可选：需正式出片时设 true 并配合 resume=true。沿用原时间线，编码前复验短剧源片、外加字幕和项目要求的配乐证据。不能与 candidate_only=true 同用。 */
+    formal_delivery?: boolean;
     /** stage_delivery 必填。本集 02_剪映草稿 下由 jianying_draft 返回的实际草稿目录。 */
     draft?: string;
   } & Record<string, JsonValue>;

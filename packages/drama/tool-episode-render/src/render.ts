@@ -111,6 +111,8 @@ export interface RenderInput {
   readonly resume?: boolean
   /** An unattended resumable output is a working preview. Explicit project policy still applies. */
   readonly candidateOnly?: boolean
+  /** Explicit formal delivery in a regular session uses the same preflight as an unattended task. */
+  readonly formalDelivery?: boolean
   /** Host access to actual OCR execution and durable visual observation evidence. */
   readonly sourceQaVerifier?: SourceQaVerifier
   /** Private staged source evidence retaining its original logical project paths. */
@@ -195,14 +197,18 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     input.project, timeline.delivery, settings.defaultSubtitleVisual, settings.enforceSubtitleVisual,
   )
   const effectiveSettings = deliveryRenderSettings(settings, policy.delivery)
-  const wantsDelivery = settings.strictSourcePreflight === true && input.resume === true && input.candidateOnly !== true
+  const wantsDelivery = input.formalDelivery === true
+    || (settings.strictSourcePreflight === true && input.resume === true && input.candidateOnly !== true)
   const shortDrama = (wantsDelivery || settings.unattendedReview === true || input.sourceSubtitleScan !== undefined)
     && await findShortDramaProject(input.project) !== undefined
-  const taskDelivery = wantsDelivery && shortDrama
-  const strictSpeech = policy.delivery.subtitle?.require_speech_coverage === true || taskDelivery
+  if (input.formalDelivery === true && !shortDrama) {
+    throw new HarnessError('正式渲染需要已识别的短剧项目，请使用项目工作区和 prepare 生成的时间线。', 'RENDER_FORMAL_PROJECT_REQUIRED')
+  }
+  const formalDelivery = wantsDelivery && shortDrama
+  const strictSpeech = policy.delivery.subtitle?.require_speech_coverage === true || formalDelivery
   const strictSources = policy.delivery.require_source_review === true
     || (input.sourceQaStage !== undefined && input.sourceQaExpectedSha !== undefined)
-    || (settings.unattendedReview === true && shortDrama) || taskDelivery
+    || (settings.unattendedReview === true && shortDrama) || formalDelivery
   const scanner = shortDrama ? input.sourceSubtitleScan : undefined
   const document = strictSources || scanner !== undefined || await pathExists(paths.sources)
     ? await readJsonDocument(paths.sources, '已准备选源') : undefined
@@ -229,7 +235,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   }
   const bodyEndSeconds = bodyEndSecondsOf(clips)
   const strictMusic = policy.delivery.audio?.require_music_decision === true
-  const scopedMusic = strictMusic && settings.strictMusicPreflight === true
+  const scopedMusic = strictMusic && (settings.strictMusicPreflight === true || input.formalDelivery === true)
   const loadProfile = () => input.mixProfile === undefined ? undefined
     : loadAudioMixProfile(input.project, input.mixProfile, effectiveSettings)
   const scopedProfile = scopedMusic ? await loadProfile() : undefined
@@ -251,7 +257,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     const reviewPaths = input.sourceQaStage === undefined ? paths : episodePaths(input.sourceQaStage.project, input.episode)
     const reviews = await verifySelectedSourceReviews(reviewPaths, rows, true, true, input.sourceQaVerifier, input.sourceQaStage)
       .catch(async (error: unknown) => {
-        if (taskDelivery && (pendingEpisodeSourceReview(error) !== undefined
+        if (formalDelivery && (pendingEpisodeSourceReview(error) !== undefined
           || (error instanceof HarnessError && error.code === 'SOURCE_CONTENT_REVIEW_REQUIRED'))) {
           await scanSubtitles?.()
         }

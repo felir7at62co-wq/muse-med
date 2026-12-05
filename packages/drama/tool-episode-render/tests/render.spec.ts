@@ -1257,8 +1257,8 @@ describe('renderEpisode', () => {
     expect(channel.calls.some(call => call.args.includes(prepared.bgm))).toBe(mode === 'music')
   })
 
-  async function strictMusicRenderFixture(mode: 'music' | 'none' = 'music') {
-    const prepared = await preparedProject()
+  async function strictMusicRenderFixture(mode: 'music' | 'none' = 'music', project?: Prepared) {
+    const prepared = project ?? await preparedProject()
     const bgm = join(prepared.project, 'audio', 'bgm', '02.wav')
     const bgmGeneration = join(prepared.project, 'audio', 'bgm', '02.generation.json')
     const bgmPlan = join(prepared.project, 'bgm-plan.json')
@@ -1290,6 +1290,39 @@ describe('renderEpisode', () => {
     return { prepared, call, channel, plan, bgm, bgmPlan, bgmGeneration, mixProfile, receipt,
       settings: { ...settings, channel: channel.channel, strictMusicPreflight: true } }
   }
+
+  it('binds source QA, external subtitles, and the existing compose receipt for explicit formal delivery', async () => {
+    const prepared = await reviewedProject()
+    const f = await strictMusicRenderFixture('music', prepared)
+    const call = { ...f.call, formalDelivery: true }
+    const regular = { ...settings, channel: f.channel.channel }
+    await expect(runDramaRender(call, regular, prepared.verifier))
+      .rejects.toHaveProperty('code', 'RENDER_FORMAL_PROJECT_REQUIRED')
+    expect(f.channel.calls).toEqual([])
+    await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241,
+      project_bible: { delivery: { audio: { require_music_decision: true } } } }))
+    const capture = await captureEpisodeSourceReview(prepared.project, '02', prepared.timeline,
+      { ...settings, unattendedReview: true }, prepared.verifier)
+    if (capture === undefined) throw new Error('Missing the captured source QA')
+    prepared.verifier.mockClear()
+
+    const otherTimeline = join(prepared.project, 'editing', 'copy-timeline.json')
+    await copyFile(prepared.timeline, otherTimeline)
+    await expect(runDramaRender({ ...call, timeline: otherTimeline }, regular, prepared.verifier))
+      .rejects.toHaveProperty('code', 'RENDER_BGM_EVIDENCE_REQUIRED')
+    expect(f.channel.calls).toEqual([])
+    expect(prepared.verifier).not.toHaveBeenCalled()
+
+    const rendered = await runDramaRender(call, regular, prepared.verifier)
+    expect(rendered.ok).toBe(true)
+    expect(prepared.verifier).toHaveBeenCalledTimes(2)
+    const receipt = await readSourceRecord(sourceRecordPathFor(rendered.output))
+    expect(receipt?.delivery_inputs).toMatchObject({ source_qa_sha256: capture.sourceQaSha256, subtitle_display: 'external',
+      music: { mode: 'music', gain: 0.3, plan_path: f.bgmPlan, bed_path: f.bgm, generation_path: f.bgmGeneration } })
+    for (const file of [...capture.files, { path: f.bgmGeneration, sha256: await fileSha256(f.bgmGeneration) }]) {
+      expect(receipt?.input_files).toContainEqual(file)
+    }
+  })
 
   it.each(['music', 'none'] as const)('resumes scoped strict %s with the existing decision and no receipt argument', async (mode) => {
     const f = await strictMusicRenderFixture(mode)
