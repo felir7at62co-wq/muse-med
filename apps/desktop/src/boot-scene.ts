@@ -145,6 +145,7 @@ export class DesktopBootScene {
     this.landingStarted = true
     this.complete('open')
     const rect = await this.locate(window.webContents)
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- close() can run while locate() is awaited.
     if (this.surface === undefined || window.isDestroyed()) return
     this.landing = rect === null ? null : sceneLanding(rect, window.getContentBounds())
     this.publish()
@@ -199,8 +200,14 @@ export class DesktopBootScene {
     const { id, messages: m } = this.locale()
     return {
       revision: this.revision, locale: id, label: m.bootSceneLabel,
-      stages: [m.bootStageAdapt, m.bootStageStoryboard, m.bootStageAssets, m.bootStageRender, m.bootStageVoice, m.bootStageEdit, m.bootStageDeliver],
-      captions: [m.bootStepEnvironment, m.bootStepProfile, m.bootStepTools, m.bootStepHost, m.bootStepConnect, m.bootStepSettings, m.bootStepOpen],
+      stages: [
+        m.bootStageAdapt, m.bootStageStoryboard, m.bootStageAssets, m.bootStageRender,
+        m.bootStageVoice, m.bootStageEdit, m.bootStageDeliver,
+      ],
+      captions: [
+        m.bootStepEnvironment, m.bootStepProfile, m.bootStepTools, m.bootStepHost,
+        m.bootStepConnect, m.bootStepSettings, m.bootStepOpen,
+      ],
       readyCaption: m.bootReady, slowCaption: m.bootSlow,
       done: BOOT_SCENE_STEPS.map(step => this.done.has(step)),
       ...(this.landing === undefined ? {} : { landing: this.landing }),

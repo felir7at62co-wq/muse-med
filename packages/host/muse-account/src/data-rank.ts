@@ -74,7 +74,10 @@ export function rankSpanDays(from: string, to: string): number {
  * @param filter - Platform and list IDs.
  * @returns The platform and the list, or undefined when the platform does not offer it.
  */
-export function rankListOf(options: MuseRankOptions, filter: Pick<MuseRankFilter, 'platform' | 'list'>) {
+export function rankListOf(
+  options: MuseRankOptions,
+  filter: Pick<MuseRankFilter, 'platform' | 'list'>,
+): { platform: MuseRankOptions['platforms'][number]; list: MuseRankOptions['platforms'][number]['lists'][number] } | undefined {
   const platform = options.platforms.find(entry => entry.id === filter.platform)
   const list = platform?.lists.find(entry => entry.id === filter.list)
   return platform === undefined || list === undefined ? undefined : { platform, list }

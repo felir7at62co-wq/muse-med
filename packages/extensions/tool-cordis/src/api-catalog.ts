@@ -2815,6 +2815,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'One page of matching works, newest observation first, and how many match.',
       },
       {
+        signature: '@Remote(\'dataRankOptions\') async dataRankOptions(): Promise<MuseRankOptions>',
+        description: 'The data station\'s rank filter choices (数据榜), which the data drawer and the rank card draw their filters from.',
+        parameters: [],
+        returns: 'Categories, platforms in order with their lists, defaults and the longest range.',
+      },
+      {
+        signature: '@Remote(\'dataRank\') async dataRank(filter: MuseRankFilter): Promise<MuseRankView>',
+        description: 'One data-station rank list (数据榜) as the signed-in member, as the data drawer and the rank card show it.',
+        parameters: [{ name: 'filter', description: 'Platform, list and category IDs, optional Beijing dates, words and page.' }],
+        returns: 'One page of the list with what it covers.',
+      },
+      {
         signature: '@Remote(\'dataCollector\') async dataCollector(): Promise<MuseDataCollector>',
         description: 'The 绿泡泡 collector\'s connection to the data station.',
         parameters: [],
@@ -9847,6 +9859,34 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseMarketInstallation',
     declaration: 'export interface MuseMarketInstallation {\n    readonly release: MarketRelease;\n    readonly enabled: false;\n}',
+  },
+  {
+    name: 'MuseRankCategory',
+    declaration: 'export type MuseRankCategory = \'manju\' | \'ai\' | \'real\';',
+  },
+  {
+    name: 'MuseRankColumn',
+    declaration: 'export interface MuseRankColumn {\n    readonly key: string;\n    readonly label: string;\n}',
+  },
+  {
+    name: 'MuseRankFilter',
+    declaration: 'export interface MuseRankFilter {\n    readonly platform: MuseDataPlatform;\n    readonly list: string;\n    readonly category: MuseRankCategory | null;\n    readonly from: string | null;\n    readonly to: string | null;\n    readonly q: string;\n    readonly page: number;\n    readonly limit: number;\n}',
+  },
+  {
+    name: 'MuseRankItem',
+    declaration: 'export interface MuseRankItem {\n    readonly position: number | null;\n    readonly id: string;\n    readonly title: string;\n    readonly category: MuseRankCategory | null;\n    readonly tags: readonly string[];\n    readonly values: readonly (number | null)[];\n    readonly change: number | null;\n    readonly daysOnBoard: number | null;\n    readonly averageRank: number | null;\n    readonly firstCollectedAt: string | null;\n    readonly rising: boolean | null;\n}',
+  },
+  {
+    name: 'MuseRankListKind',
+    declaration: 'export type MuseRankListKind = \'collected\' | \'board\' | \'douyin-gain\' | \'douyin-collected\';',
+  },
+  {
+    name: 'MuseRankOptions',
+    declaration: 'export interface MuseRankOptions {\n    readonly categories: readonly {\n        readonly id: MuseRankCategory;\n        readonly label: string;\n        readonly hint: string | null;\n    }[];\n    readonly platforms: readonly {\n        readonly id: MuseDataPlatform;\n        readonly label: string;\n        readonly categories: boolean;\n        readonly lists: readonly {\n            readonly id: string;\n            readonly label: string;\n            readonly kind: MuseRankListKind;\n            readonly category: MuseRankCategory | null;\n        }[];\n        readonly defaultList: string;\n    }[];\n    readonly defaults: {\n        readonly platform: MuseDataPlatform;\n        readonly list: string;\n    };\n    readonly maxRangeDays: number;\n}',
+  },
+  {
+    name: 'MuseRankView',
+    declaration: 'export interface MuseRankView {\n    readonly filter: MuseRankFilter;\n    readonly kind: MuseRankListKind;\n    readonly labels: {\n        readonly platform: string;\n        readonly list: string;\n        readonly category: string | null;\n    };\n    readonly command: string;\n    readonly period: \'day\' | \'range\' | \'all\';\n    readonly from: string | null;\n    readonly to: string | null;\n    readonly days: number | null;\n    readonly covered: number | null;\n    readonly columns: readonly MuseRankColumn[];\n    readonly total: number;\n    readonly items: readonly MuseRankItem[];\n}',
   },
   {
     name: 'MuseVideoBatchActivities',

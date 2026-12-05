@@ -247,6 +247,19 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 @Remote('dataWorks') async dataWorks(request: MuseDataWorksRequest): Promise<MuseDataWorks>
 
 /**
+ * The data station's rank filter choices (数据榜), which the data drawer and the rank card draw their filters from.
+ * @returns Categories, platforms in order with their lists, defaults and the longest range.
+ */
+@Remote('dataRankOptions') async dataRankOptions(): Promise<MuseRankOptions>
+
+/**
+ * One data-station rank list (数据榜) as the signed-in member, as the data drawer and the rank card show it.
+ * @param filter - Platform, list and category IDs, optional Beijing dates, words and page.
+ * @returns One page of the list with what it covers.
+ */
+@Remote('dataRank') async dataRank(filter: MuseRankFilter): Promise<MuseRankView>
+
+/**
  * The 绿泡泡 collector's connection to the data station.
  * @returns Its state, label and message.
  */
