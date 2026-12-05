@@ -272,6 +272,13 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 @Remote('connectorStates') async connectorStates(): Promise<MuseConnectorStates>
 
 /**
+ * The latest copy of the desktop 剧变 token to this person's 剧变 connector on the gateway, after every copy already
+ * started has finished. The token itself is never returned.
+ * @returns `idle`, `signed-out`, `saved` with what the gateway's test found, or `failed` with the reason.
+ */
+@Remote('jubianConsoleSave') async jubianConsoleSave(): Promise<MuseJubianConsoleSave>
+
+/**
  * Company services and model routes, as the signed-in administrator.
  * @returns Service states and the last 24 hours of each model route.
  */
@@ -428,6 +435,13 @@ async readLocalStatus(): Promise<MuseAccountStatus>
  * @returns Total, used and left in fen, the lead who adds money, spending by kind and the last week's pace.
  */
 @Remote('credit') async credit(): Promise<MuseCreditMe>
+
+/**
+ * What the signed-in account spent over a range on every device, chat included, for the settings usage page.
+ * @param range - Start and end in ms.
+ * @returns Total and chat fen and the range the ledger counted.
+ */
+@Remote('creditSpent') async creditSpent(range: MuseCreditSpentRequest): Promise<MuseCreditSpent>
 
 /**
  * Spending totals within the signed-in person's reach. Host only; failures keep their `MuseCreditError` code and sentence.

@@ -2839,6 +2839,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'One state per connector, each with the web page where its token is saved.',
       },
       {
+        signature: '@Remote(\'jubianConsoleSave\') async jubianConsoleSave(): Promise<MuseJubianConsoleSave>',
+        description: 'The latest copy of the desktop 剧变 token to this person\'s 剧变 connector on the gateway, after every copy already started has finished. The token itself is never returned.',
+        parameters: [],
+        returns: '`idle`, `signed-out`, `saved` with what the gateway\'s test found, or `failed` with the reason.',
+      },
+      {
         signature: '@Remote(\'adminSystems\') async adminSystems(): Promise<MuseAdminSystems>',
         description: 'Company services and model routes, as the signed-in administrator.',
         parameters: [],
@@ -2963,6 +2969,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'The signed-in person\'s money from the account gateway\'s ledger, for the account button\'s usage bar.',
         parameters: [],
         returns: 'Total, used and left in fen, the lead who adds money, spending by kind and the last week\'s pace.',
+      },
+      {
+        signature: '@Remote(\'creditSpent\') async creditSpent(range: MuseCreditSpentRequest): Promise<MuseCreditSpent>',
+        description: 'What the signed-in account spent over a range on every device, chat included, for the settings usage page.',
+        parameters: [{ name: 'range', description: 'Start and end in ms.' }],
+        returns: 'Total and chat fen and the range the ledger counted.',
       },
       {
         signature: 'async creditSummary(query: { readonly by: MuseCreditSummary[\'by\']; readonly who?: MuseCreditWho; readonly from?: number; readonly to?: number }, signal?: AbortSignal): Promise<MuseCreditSummary>',
@@ -4432,9 +4444,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'async listCandidates( agent: Agent, query: string = \'\', limit: number = this.config.candidateLimit, signal?: AbortSignal, ): Promise<SessionReferenceCandidate[]>',
-        description: 'List reference candidates, ranked by working-directory affinity.\n\nDiscovery runs at keystroke rate, so titles and subagent labels only ever come from projection reads; sessions without either fall back to their id.',
+        description: 'List reference candidates, ranked by working-directory affinity.\n\nDiscovery runs at keystroke rate, so titles and subagent labels only ever come from projection reads; sessions without either fall back to their id. With `sessionCandidates` off it lists none and reads no session.',
         parameters: [{ name: 'agent', description: 'target agent; self is excluded and its cwd drives ranking.' }, { name: 'query', description: 'optional case-insensitive session-id/cwd/title/display-title substring.' }, { name: 'limit', description: 'optional positive result cap.' }, { name: 'signal', description: 'optional cancellation boundary for host autocomplete teardown.' }],
-        returns: 'candidates with canonical mention labels and presentation titles.',
+        returns: 'candidates with canonical mention labels and presentation titles; none when `sessionCandidates` is off.',
       },
       {
         signature: '@Remote(\'candidates\') async remoteExportCandidates( agent: Agent, query: string, signal: AbortSignal, ): Promise<SessionReferenceMentionCandidate[]>',
@@ -9210,7 +9222,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MarketLocalConfig',
-    declaration: 'export interface MarketLocalConfig {\n    readonly root: string;\n    readonly limits: MarketLimits;\n    readonly beforeRemove?: (id: MarketReleaseId) => Promise<void>;\n}',
+    declaration: 'export interface MarketLocalConfig {\n    readonly root: string;\n    readonly limits: MarketLimits;\n    readonly beforeRemove?: (id: MarketReleaseId) => Promise<void>;\n    readonly ledgerLockWaitMs?: number;\n}',
   },
   {
     name: 'MarketManifest',
@@ -9630,7 +9642,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseAdminUsage',
-    declaration: 'export interface MuseAdminUsage extends MuseAdminUsageRequest {\n    readonly at: number;\n    readonly exportedAt: number | null;\n    readonly scope: {\n        readonly role: \'owner\' | \'admin\' | \'lead\';\n        readonly everyone: boolean;\n    };\n    readonly totals: {\n        readonly tokens: {\n            readonly input: number;\n            readonly output: number;\n            readonly cacheRead: number;\n        };\n        readonly chatCalls: number;\n        readonly imageFen: number;\n        readonly videoFen: number;\n        readonly images: number;\n        readonly videos: number;\n        readonly unpriced: number;\n        readonly totalFen: number;\n    };\n    readonly series: readonly {\n        readonly dayStart: number;\n        readonly tokens: number;\n        readonly image: number;\n        readonly video: number;\n    }[];\n    readonly people: readonly MuseAdminUsagePerson[];\n    readonly models: readonly MuseAdminUsageModel[];\n    readonly mediaConnected: boolean;\n}',
+    declaration: 'export interface MuseAdminUsage extends MuseAdminUsageRequest {\n    readonly at: number;\n    readonly exportedAt: number | null;\n    readonly scope: {\n        readonly role: \'owner\' | \'admin\' | \'lead\';\n        readonly everyone: boolean;\n    };\n    readonly totals: {\n        readonly tokens: {\n            readonly input: number;\n            readonly output: number;\n            readonly cacheRead: number;\n        };\n        readonly chatCalls: number;\n        readonly imageFen: number;\n        readonly videoFen: number;\n        readonly images: number;\n        readonly videos: number;\n        readonly unpriced: number;\n        readonly totalFen: number;\n    };\n    readonly series: readonly {\n        readonly dayStart: number;\n        readonly tokens: number;\n        readonly image: number;\n        readonly video: number;\n    }[];\n    readonly people: readonly MuseAdminUsagePerson[];\n    readonly models: readonly MuseAdminUsageModel[];\n    readonly mediaConnected: boolean;\n    readonly ledger?: {\n        readonly error: string | null;\n        readonly services: readonly {\n            readonly key: string;\n            readonly fen: number;\n        }[];\n    } | undefined;\n}',
   },
   {
     name: 'MuseAdminUsageModel',
@@ -9679,6 +9691,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseCreditMe',
     declaration: 'export interface MuseCreditMe {\n    readonly mode: \'off\' | \'record\' | \'enforce\';\n    readonly total_fen: number;\n    readonly used_fen: number;\n    readonly left_fen: number;\n    readonly lead_name: string | null;\n    readonly admin: boolean;\n    readonly group: string | null;\n    readonly dept: string | null;\n    readonly dept_name: string | null;\n    readonly by_kind: readonly {\n        readonly kind: string;\n        readonly calls: number;\n        readonly fen: number;\n    }[];\n    readonly week_fen: number;\n    readonly days_left: number | null;\n}',
+  },
+  {
+    name: 'MuseCreditSpent',
+    declaration: 'export interface MuseCreditSpent {\n    readonly fen: number;\n    readonly chatFen: number;\n    readonly from: number;\n    readonly to: number;\n}',
+  },
+  {
+    name: 'MuseCreditSpentRequest',
+    declaration: 'export interface MuseCreditSpentRequest {\n    readonly from: number;\n    readonly to: number;\n}',
   },
   {
     name: 'MuseCreditSummary',
@@ -9835,6 +9855,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseGenerationRecordState',
     declaration: 'export type MuseGenerationRecordState = \'queued\' | \'running\' | \'done\' | \'failed\' | \'canceled\' | \'uncertain\';',
+  },
+  {
+    name: 'MuseJubianConsoleSave',
+    declaration: 'export type MuseJubianConsoleSave = {\n    readonly state: \'idle\';\n} | {\n    readonly state: \'signed-out\';\n} | {\n    readonly state: \'saved\';\n    readonly connector: \'ready\' | \'expired\' | \'failed\';\n    readonly reason?: string;\n} | {\n    readonly state: \'failed\';\n    readonly code: string;\n    readonly reason?: string;\n};',
   },
   {
     name: 'MuseMarketBindingEntry',

@@ -3052,7 +3052,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:83`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:84`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3271,6 +3271,14 @@ export interface Config {
   readonly connectors: boolean
   /** Deadline for one connector read and its complete reply. */
   readonly connectorRequestTimeoutMs: number
+  /**
+   * Credential reference of the desktop 剧变 token. When set, each new value of it is also stored in this person's 剧变
+   * connector on the gateway, where the company console reads their 剧变 projects with it; clearing it leaves that copy.
+   * Successful 剧变 asset and storyboard writes then ask the gateway to read that project again. Requires `connectors`.
+   */
+  readonly jubianConsoleTokenRef?: string
+  /** Shortest time between two requests that the gateway read the same 剧变 project again. */
+  readonly jubianConsoleRefreshMs: number
   /** Largest complete JSON reply accepted for one connector read, such as one day of drama spend. */
   readonly connectorMaxReplyBytes: number
   /** How long a cached settled day of drama spend is used before the gateway is asked again. */
