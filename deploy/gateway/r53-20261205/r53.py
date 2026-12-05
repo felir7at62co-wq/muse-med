@@ -47,7 +47,7 @@ ledger and the generation store only to copy them and the two ASR limits only wh
 import http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
-COMMIT = '121cee6f171ebb87451ec2b7dd54c86e22c0af95'
+COMMIT = '699b3d6d66e1141ca202f53100c3182f641a4872'
 UNIT = 'muse-minimal-accounts.service'
 R = '/opt/muse/platform/releases'; SUB = 'gateway/services/muse-accounts'
 LIVE = f'{R}/20261204-r52g'; NEW = f'{R}/20261205-r53'
