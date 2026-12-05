@@ -28,7 +28,7 @@ async function fixture() {
 describe('local publication service', () => {
   it('refuses relative storage before creating a service', async () => {
     const ctx = new Context()
-    try { expect(() => new MuseMarket(ctx, { ...limits, root: 'relative-market' })).toThrow('invalid-storage') }
+    try { expect(() => new MuseMarket(ctx, { ...limits, root: 'relative-market', ledgerLockWaitMs: 10_000 })).toThrow('invalid-storage') }
     finally { await ctx.fiber.dispose() }
   })
 
@@ -61,7 +61,7 @@ describe('local publication service', () => {
 
   it('refuses relative storage configuration before acquiring a service', async () => {
     const ctx = new Context(); cleanups.push(() => ctx.fiber.dispose())
-    expect(() => new MuseMarket(ctx, { root: 'relative', ...limits })).toThrow('invalid-storage')
+    expect(() => new MuseMarket(ctx, { root: 'relative', ...limits, ledgerLockWaitMs: 10_000 })).toThrow('invalid-storage')
   })
 
   it('rejects noncanonical base64 and preserves storage failures and observer containment', async () => {
