@@ -36,9 +36,11 @@ import {
 const temporary: string[] = []
 const publication = vi.hoisted(() => ({ target: '', rollbackTarget: '', rollback: '', cleanupFailure: false,
   replaceRead: '', reads: 0, removeClockAfter: '', removeClock: '', freeBytes: 0 }))
+const volumeProbe = vi.hoisted(() => vi.fn<() => Promise<void>>().mockResolvedValue(undefined))
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>()
   return { ...actual, statfs: async (path: string) => {
+    await volumeProbe()
     const values = await actual.statfs(path)
     return publication.freeBytes === 0 ? values : Object.assign(values, { bsize: 1, bavail: publication.freeBytes })
   }, writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
@@ -79,6 +81,7 @@ afterEach(async () => {
   publication.rollback = ''
   publication.cleanupFailure = false
   publication.freeBytes = 0
+  volumeProbe.mockReset().mockResolvedValue(undefined)
   publication.replaceRead = ''
   publication.reads = 0
   publication.removeClockAfter = ''
@@ -296,7 +299,7 @@ function renderChannel(prepared: Prepared, options: {
   return stubChannel(handlers)
 }
 
-type ClockScenario = 'verified' | 'unavailable source frame' | 'short ending' | 'missing burned video' | 'short burn' | 'output changed' | 'short concat' | 'short output' | 'short audio' | 'capped output' | 'space ran out'
+type ClockScenario = 'verified' | 'unavailable source frame' | 'short ending' | 'missing burned video' | 'short burn' | 'output changed' | 'short concat' | 'short output' | 'short audio' | 'capped output' | 'space ran out' | 'volume probe failed'
 
 function deliveryClockChannel(prepared: Prepared, scenario: ClockScenario) {
   const base = renderChannel(prepared, { resume: true, durationSeconds: 4 })
@@ -309,6 +312,10 @@ function deliveryClockChannel(prepared: Prepared, scenario: ClockScenario) {
       if (scenario === 'space ran out') {
         publication.freeBytes = 128 * 1024 ** 2 - 1
         throw new Error('short write')
+      }
+      if (scenario === 'volume probe failed') {
+        volumeProbe.mockRejectedValue(new Error('cannot read current volume capacity'))
+        throw Object.assign(new Error('mux input failed'), { code: 'EIO' })
       }
       if (scenario === 'capped output') {
         const outcome = await base.channel.run(command, args)
@@ -1413,13 +1420,17 @@ describe('renderEpisode', () => {
       expect(channel.calls.filter(call => call.args.includes('+faststart'))).toHaveLength(1)
     })
 
-  it('streams the verified picture into the final mux when the cache volume cannot hold both full intermediates', async () => {
+  it.each([false, true])('streams the verified picture in low space with separate music stem=%s', async (withMusicStem) => {
     const f = await preparedProject()
     await writeFile(f.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: 1_000_000 },
       { shot: 2, startUs: 1_000_000, durationUs: 1_000_000 }], 2))
-    publication.freeBytes = 128 * 1024 ** 2 + 20
+    const mixProfile = withMusicStem ? join(f.project, 'mix.json') : undefined
+    if (mixProfile !== undefined) {
+      await writePlaceholder(mixProfile, JSON.stringify({ schema_version: 1, mode: 'legacy', analysis_window_ms: 100 }))
+    }
+    publication.freeBytes = 128 * 1024 ** 2 + 20 + (withMusicStem ? 192_000 * 4 + 4096 : 0)
     const channel = deliveryClockChannel(f, 'verified')
-    const result = await render(f, channel, false, undefined, { resume: true })
+    const result = await render(f, channel, false, undefined, { resume: true, ...(mixProfile === undefined ? {} : { mixProfile }) })
     expect(result.ok).toBe(true)
     const mux = channel.calls.find(call => call.args.includes('+faststart'))
     expect(mux?.args.slice(0, 10)).toEqual(['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-protocol_whitelist', 'file', '-i'])
@@ -1436,10 +1447,32 @@ describe('renderEpisode', () => {
     expect(receipt?.delivery_inputs?.picture_clock).toMatchObject({ status: 'verified_cfr', total_frames: 240 })
   })
 
+  it.each(['ENOSYS', 'ENOTSUP'])('uses normal rendering when available space probing reports %s', async (code) => {
+    const f = await preparedProject()
+    await writeFile(f.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: 1_000_000 },
+      { shot: 2, startUs: 1_000_000, durationUs: 1_000_000 }], 2))
+    volumeProbe.mockRejectedValueOnce(Object.assign(new Error('volume probe unavailable'), { code }))
+    const channel = deliveryClockChannel(f, 'verified')
+    expect((await render(f, channel, false, undefined, { resume: true })).ok).toBe(true)
+    expect(channel.calls.find(call => call.args.includes('+faststart'))?.args).not.toContain('-fs')
+  })
+
+  it.each([
+    { name: 'a filesystem error', error: Object.assign(new Error('volume disappeared'), { code: 'EIO' }) },
+    { name: 'an error without a code', error: new Error('volume disappeared') },
+    { name: 'an unexpected rejection', error: 'volume disappeared' },
+  ])('preserves $name during the disk check', async ({ error }) => {
+    const f = await preparedProject()
+    await writeFile(f.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: 1_000_000 },
+      { shot: 2, startUs: 1_000_000, durationUs: 1_000_000 }], 2))
+    volumeProbe.mockRejectedValueOnce(error)
+    await expect(render(f, deliveryClockChannel(f, 'verified'), false, undefined, { resume: true })).rejects.toBe(error)
+  })
+
   it.each([
     ['short concat', 'RENDER_FRAME_CLOCK'], ['short output', 'RENDER_FRAME_CLOCK'],
     ['short audio', 'RENDER_AUDIO_CLOCK'], ['no output space', 'RENDER_STORAGE'],
-    ['capped output', 'RENDER_STORAGE'], ['space ran out', 'RENDER_STORAGE'],
+    ['capped output', 'RENDER_STORAGE'], ['space ran out', 'RENDER_STORAGE'], ['volume probe failed', 'EIO'],
   ] as const)('preserves the existing delivery on a limited-space %s', async (scenario, expectedCode) => {
     const f = await preparedProject()
     await writeFile(f.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: 1_000_000 },
