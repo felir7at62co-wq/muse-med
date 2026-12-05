@@ -65,6 +65,8 @@ Market 的 HTTP 界面不适用于无端口的桌面传输。归档的 Codex 构
 
 订阅用量入口通过构建覆盖层使用每实例独立的 CSS 锚点，不再依赖已移除的 `useAnchoredPosition` 基础组件。Client 产物检查会实际挂载有账号和无账号的入口，并验证面板关闭与卸载。
 
+覆盖层还给 `/fast` 指令加上菜单名「速度」和仪表盘图标；它的说明，以及当前模型没有快速档时的提示，都不再提供应商名。Client 产物检查会用中英文读取这一行，并确认卸载后它被移除。
+
 桌面构建里，订阅插件的图片和视频工具无论加载顺序都注册为 `dsh_subscriptions_image_generate` 和 `dsh_subscriptions_video_generate`。`image_generate` 和 `video_generate` 归 Muse 账号插件。参见[工具名迁移指南](../../docs/upgrade-guide/v0.2.2-rc.2/muse-subscription-tool-names/guide.zh.md)。
 
 订阅运行产物仅导出 JavaScript，不发布 TypeScript 声明文件。保留的上游 TypeScript 源码保持不变。归档恢复构建保留旧 Codex native-CLI 子代理路径；替换插件使用普通 DSH 子代理。旧画板、PSD、标注与增强偏好不直接迁移。

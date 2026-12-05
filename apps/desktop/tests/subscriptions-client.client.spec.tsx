@@ -19,6 +19,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 
 interface BrowserPlugin { inject: string[]; apply: (ctx: Context) => void }
 interface BrowserRow { factory: (require: (name: string) => object) => BrowserPlugin }
+/** The `/` menu row fields the subscription bundle registers through `commandUi`. */
+interface CommandRow { name: string; label?: () => string; description?: () => string; icon?: unknown }
 const client = process.env['MUSE_SUBSCRIPTIONS_CLIENT_BUNDLE']
 let context: Context | undefined
 const previousLoader = Object.getOwnPropertyDescriptor(window, '__ModuleLoader__')
@@ -34,7 +36,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-it.skipIf(client === undefined)('keeps native attachments and mounts the usage dock with independent dismissible panels', async () => {
+it.skipIf(client === undefined)('keeps native attachments, mounts the usage dock with independent dismissible panels and names /fast', async () => {
   if (client === undefined) throw new Error('MUSE_SUBSCRIPTIONS_CLIENT_BUNDLE must name the staged browser bundle')
   const modules: Record<string, object> = {
     react, 'react/jsx-runtime': jsxRuntime, 'react-dom': reactDom,
@@ -61,7 +63,8 @@ it.skipIf(client === undefined)('keeps native attachments and mounts the usage d
     'conversation.composer.dock': { kind: 'list', scope: 'session' },
     'tool.call.toolview': { kind: 'keyed', scope: 'session' },
   } }, (() => null) as never)
-  ctx.provide('locale', new LocaleRuntime(ctx))
+  const locale = new LocaleRuntime(ctx)
+  ctx.provide('locale', locale)
   const readFileDrag = vi.fn()
   ctx.slots.register({ name: 'conversation.input.attachments', locale: 'conversation',
     inject: () => ({ readFileDrag }),
@@ -84,6 +87,11 @@ it.skipIf(client === undefined)('keeps native attachments and mounts the usage d
     return { ok: true, value: {} }
   }) }
   ctx.provide('connection', { rpc })
+  const commands: CommandRow[] = []
+  ctx.provide('commandUi', { register: (row: CommandRow) => {
+    commands.push(row)
+    return () => { commands.splice(commands.indexOf(row), 1) }
+  } })
   vi.spyOn(window, 'open').mockReturnValue(null)
   // jsdom omits the native dialog close method used by the unchanged settings page.
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true,
@@ -91,6 +99,13 @@ it.skipIf(client === undefined)('keeps native attachments and mounts the usage d
   })
   const fiber = ctx.plugin(plugin)
   await fiber.await()
+  const fast = commands.find(row => row.name === 'fast')
+  if (fast === undefined) throw new Error('Subscription /fast command was not registered')
+  expect(fast.icon).toBe(primitives.IconGaugeOutlineRegular)
+  locale.setLocale('zh')
+  expect([fast.label?.(), fast.description?.()]).toEqual(['速度', '切换回复速度（标准/快速）'])
+  locale.setLocale('en')
+  expect([fast.label?.(), fast.description?.()]).toEqual(['Speed', 'Switch the reply speed (Standard/Fast)'])
   const mediaKeys = () => ctx.slots.entries('tool.call.toolview').map(entry => entry.options.key).sort()
   expect(mediaKeys()).toEqual(['dsh_subscriptions_image_generate', 'dsh_subscriptions_video_generate'])
   for (const media of ctx.slots.entries('tool.call.toolview')) {
@@ -147,6 +162,7 @@ it.skipIf(client === undefined)('keeps native attachments and mounts the usage d
   expect(document.querySelector('.dsh-subscription-usage-panel')).toBeNull()
   await fiber.dispose()
   expect(mediaKeys()).toEqual([])
+  expect(commands).toEqual([])
   expect(ctx.slots.entries('settings.section')).toHaveLength(0)
   expect(ctx.slots.entries('conversation.composer.dock')).toHaveLength(0)
   expect(ctx.slots.entries('conversation.input.attachments')).toEqual([nativeAttachment])
