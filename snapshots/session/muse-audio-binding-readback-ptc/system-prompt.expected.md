@@ -262,7 +262,7 @@ interface ToolArgsMap {
     /** 仅 mine：整数编码，原样转发为 shareTargetType，不解释业务取值，无默认值；漫剧项目传 1。pool 拒绝此参数。 */
     share_target_type?: number;
   } & Record<string, JsonValue>;
-  /** 剧变项目制作接入：上传 Word/TXT 对象、登记已有 Word 稿件、由已登记稿件创建手动制作项目。options/get/file/bindable 读取所需表单选项和精确稿件身份。上传对象不等于登记稿件；稿件 ID 不等于制作项目 ID。版权、来源和团队按实际信息填写。上传、登记、创建均需原 idempotency_key，结果未知时用 jubian_project.operation 查询原回执，不换 key 重发；受理与回读核实分别报告。 */
+  /** 剧变项目制作接入：上传 Word/TXT 对象、登记已有 Word 稿件、由已登记稿件创建手动制作项目。options/get/file/bindable 读取所需表单选项和精确稿件身份。上传对象不等于登记稿件；稿件 ID 不等于制作项目 ID。登记要两份 Word：剧本稿和原文；原创稿也要另交一份原文 Word，先告诉用户准备。版权、来源和团队按实际信息填写。上传、登记、创建均需原 idempotency_key，结果未知时用 jubian_project.operation 查询原回执，不换 key 重发；受理与回读核实分别报告。 */
   jubian_manuscript: {
     method: "options" | "bindable" | "get" | "file" | "upload_document" | "register" | "start_produce";
     /** 已存在的稿件 ID，用于 get/file/start_produce；与项目 script_id 不同。 */
@@ -277,7 +277,7 @@ interface ToolArgsMap {
     owner?: "produce" | "editor";
     /** upload_document 必填，同时提供 idempotency_key：本地 DOC/DOCX/UTF-8 TXT 绝对路径；返回 URL、object_key 和文件哈希。稿件登记只接受 Word。 */
     document_path?: string;
-    /** register 的真实稿件信息。先 options 读取当前标签。两份 Word 分别是剧本稿和原文文件，不自动将同一文件冒充原文。 */
+    /** register 的真实稿件信息。先 options 读取当前标签。两份 Word 分别是剧本稿和原文文件；原创稿也必须有用户提供的原文 Word，不编造原文，也不把剧本稿冒充原文。 */
     metadata?: {
       scriptName: string;
       scriptFormat: 1 | 2 | 3 | 4;

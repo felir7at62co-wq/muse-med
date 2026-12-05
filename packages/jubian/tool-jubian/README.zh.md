@@ -33,7 +33,7 @@ Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary
 
 ### 上传剧本与创建项目
 
-`jubian_manuscript` 读取当前登记选项和稿件身份，原样上传本地 DOC/DOCX/UTF-8 TXT 对象，登记 Word 剧本与原文文件，并通过 `start_produce` 创建绑定稿件的手动项目。`jubian_project` 创建或读取手动项目，并查询原操作回执。版权、原文文件、团队和项目设置须明确提供；迭代、重写、剧本重做类登记还要写明来源剧本名和来源平台，采买改编只能在剧变工作台登记。上传、登记和项目创建分别报告；项目回读须核对精确 ID 和稿件绑定。本次调用发出的登记会被回读：在同名的可绑定稿件中按两份 Word 的 objectKey 找到新稿件（查找范围受 `projectSharePageSize` 和 `projectSharePageLimit` 限制），逐项比对发送的字段，剧变存成空值的（`lost_fields`）或存成别的值的（`changed_fields`）都在结果和提示里点名；原 key 回放不发请求。`start_produce` 本身已经创建项目，同一请求不要再调用 `create`。这些操作不会启动 AI 解析或视频生成。
+`jubian_manuscript` 读取当前登记选项和稿件身份，原样上传本地 DOC/DOCX/UTF-8 TXT 对象，登记 Word 剧本与原文文件，并通过 `start_produce` 创建绑定稿件的手动项目。登记要两份 Word：剧本稿和单独的原文；原创稿也要用户另交一份原文 Word，剧本稿不能顶替原文。`jubian_project` 创建或读取手动项目，并查询原操作回执。版权、原文文件、团队和项目设置须明确提供；迭代、重写、剧本重做类登记还要写明来源剧本名和来源平台，采买改编只能在剧变工作台登记。上传、登记和项目创建分别报告；项目回读须核对精确 ID 和稿件绑定。本次调用发出的登记会被回读：在同名的可绑定稿件中按两份 Word 的 objectKey 找到新稿件（查找范围受 `projectSharePageSize` 和 `projectSharePageLimit` 限制），逐项比对发送的字段，剧变存成空值的（`lost_fields`）或存成别的值的（`changed_fields`）都在结果和提示里点名；原 key 回放不发请求。`start_produce` 本身已经创建项目，同一请求不要再调用 `create`。这些操作不会启动 AI 解析或视频生成。
 
 内容项目创建前检查平台是否已有同稿件、同工作台的关联。在同一账本内，两个创建入口共用持久关联锁：已有提交会阻止不同 key 再建，即使原结果未知。此保护不协调不同账本目录或电脑。
 

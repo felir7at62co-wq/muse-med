@@ -196,7 +196,7 @@ export async function manuscriptMethod(client: JubianClient, ledger: JubianLedge
       const tags = await tagOptions(client)
       return { script_formats: MANUSCRIPT_SCRIPT_FORMATS, producer_types: MANUSCRIPT_PRODUCER_TYPES,
         tags: Object.fromEntries(MANUSCRIPT_TAG_CATEGORIES.map(category => [category, tags[category].map(view)])),
-        next: '按当前标签 ID 填写 metadata：creationType 一个，genreTagIds 1–4 个，eraTagId 与 audienceTagId 各一个。creationType 的 code 为 iteration、rewrite、drama_rework 时，sourceScriptName 和 sourcePlatformName 都按用户实际信息填写，问用户时说「原剧本名」和「来源平台（最多 100 字）」，不要把字段名说给用户；purchased_adaptation（采买改编）要关联改编记录，只能在剧变工作台登记。版权与原文来源按用户实际信息填写；不从 UI 默认值、文件上传或模型推断。稿件登记分别需要剧本和原文两份 Word 的真实文件信息。' }
+        next: '按当前标签 ID 填写 metadata：creationType 一个，genreTagIds 1–4 个，eraTagId 与 audienceTagId 各一个。creationType 的 code 为 iteration、rewrite、drama_rework 时，sourceScriptName 和 sourcePlatformName 都按用户实际信息填写，问用户时说「原剧本名」和「来源平台（最多 100 字）」，不要把字段名说给用户；purchased_adaptation（采买改编）要关联改编记录，只能在剧变工作台登记。版权与原文来源按用户实际信息填写；不从 UI 默认值、文件上传或模型推断。稿件登记分别需要剧本和原文两份 Word 的真实文件信息；原创稿也要用户另交一份原文 Word。' }
     }
     case 'bindable': {
       const query = resolvedQuery(args)
