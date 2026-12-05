@@ -12,6 +12,10 @@ line, so a command line that carries anything shaped like a key, token, secret o
 
 It also sets `MUSE_JOURNAL_LOG=info` when the live drop-in names no MUSE_JOURNAL_LOG, which mounts the masked journal
 exporter (`@deepseek-ai/dsh-desktop-host/journal-log`) so plugin logs reach the journal; a level already set is kept.
+
+It also sets `MUSE_FANQIE_PYTHON_PATH` to the primary runtime's Python when the live drop-in names none. The agent presets
+mount the fanqie plugin and read its Python from that variable, `cloud.patch.yml` cannot reach preset-mounted rows, and
+without it every fanqie tool fails with `missing_runtime`. A path already set is kept.
 """
 from __future__ import annotations
 
@@ -27,7 +31,9 @@ REPORT_FLAGS = (
     '--report-exclude-network',
     f'--report-directory={REPORT_DIRECTORY}',
 )
-JOURNAL_LOG = 'Environment=MUSE_JOURNAL_LOG=info'
+PRIMARY_PYTHON = '/opt/muse/cloud/runtime/primary-runtime-1.3.0/dependencies/python/bin/python3'
+# Inserted after MUSE_CLOUD_RELEASE, in this order, when the live drop-in does not name the variable.
+DEFAULT_ENVIRONMENT = (('MUSE_JOURNAL_LOG', 'info'), ('MUSE_FANQIE_PYTHON_PATH', PRIMARY_PYTHON))
 SECRET_ARGUMENT = re.compile(r'(?i)(key|token|secret|passw(or)?d)[^=\s]*=\S{6,}')
 
 
@@ -83,10 +89,11 @@ def next_dropin(text: str, live_release: str, new_release: str, live_name: str) 
     if len(targets) != 1:
         raise DropinError('expected exactly one node ExecStart for the new release')
     lines[targets[0]] = with_report_flags(lines[targets[0]], script)
-    if not any(line.startswith('Environment=MUSE_JOURNAL_LOG=') for line in lines):
-        release_line = next(i for i, line in enumerate(lines) if line.startswith('Environment=MUSE_CLOUD_RELEASE='))
-        lines.insert(release_line + 1, JOURNAL_LOG)
-        targets = [targets[0] + 1] if targets[0] > release_line else targets
+    added = [f'Environment={name}={value}' for name, value in DEFAULT_ENVIRONMENT
+             if not any(line.startswith(f'Environment={name}=') for line in lines)]
+    release_line = next(i for i, line in enumerate(lines) if line.startswith('Environment=MUSE_CLOUD_RELEASE='))
+    lines[release_line + 1:release_line + 1] = added
+    targets = [targets[0] + len(added)] if targets[0] > release_line else targets
     if SECRET_ARGUMENT.search(lines[targets[0]]):
         raise DropinError('the node ExecStart carries a key-shaped argument, which a report would record; move it to an environment file')
     header = f'# Cloud Muse release {new_release.rsplit("/", 1)[1]} (installed by release-main scripts; replaces {live_name}).'

@@ -65,6 +65,8 @@
 
 插件日志（`ctx.logger`）也进 journal：`dropin.py` 在每次发布的 drop-in 里设 `MUSE_JOURNAL_LOG=info`（已经设了级别就保留），由此挂上 [`apps/desktop-host/src/journal-log.ts`](../../apps/desktop-host/src/journal-log.ts) 里的 journal 输出。每条消息在 stdout 上写一行，带 journald 能读的 syslog 优先级，所以 `journalctl -u muse-cloud -p warning` 只看警告和错误。写出前先遮掉像密钥的内容（服务商 key、Bearer 令牌、JWT、私钥、`key=`/`token=`/`password=` 的值、URL 里的账号密码），换行压成一行，每行最多 4000 个字符。想少一些，在 drop-in 里把 `MUSE_JOURNAL_LOG` 设成 `warn` 或 `error`。
 
+番茄插件的 Python 也由服务单元给：会话预设挂载 `muse-fanqie-download`，从 `MUSE_FANQIE_PYTHON_PATH` 读路径；部署补丁打不到预设挂载的行，所以 `cloud.patch.yml` 改不了它。`dropin.py` 在每次发布的 drop-in 里把它设成主运行时的 Python（`/opt/muse/cloud/runtime/primary-runtime-1.3.0/dependencies/python/bin/python3`，带 PyCryptodome），已经设了路径就保留；没有它，番茄的工具都会报 `missing_runtime`。
+
 ## TOS 里的原片
 
 [`media-tos/raw_to_tos.py`](media-tos/raw_to_tos.py) 把已交付转写剧的媒体文件挪进 TOS 存储桶 `muse`，存进去的对象与本地文件大小和 MD5（ETag）一致后，删掉服务器上那份。它以 root 身份在 Jingliu 的运行环境和服务环境变量下运行，用 Jingliu 的 `app.storage.presign` 签名，从不读取或打印任何凭据或签名网址。每小时一次的 `muse-raw-to-tos.timer`（每小时第 17 分）运行 `auto`：先 `move`，再 `media`，最后 `index`。`转写生产/<剧名>-<work_id>/原片/` 里的原片在以下条件都满足时挪走：`剧本库/<剧名>` 里的 `第N集.md` 不少于 `原片/` 里的 `.mp4`，剧名不在 `转写监督/SKIP_SERIES-排除剧.md` 里，且最近两小时这部剧没有会话写入、也没有取回过任何一集。原片已挪走的剧，其余图片、音频和视频（包括它在 `补片` 和 `剧源备料` 下的副本）由 `media` 跟着挪。TOS 里已有同名对象但内容不同时，这部剧停下，什么都不删。
