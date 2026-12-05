@@ -176,6 +176,14 @@ hasActiveWork(): boolean
 
 Source: [`packages/jubian/tool-jubian/src/episode-delivery-service.ts`](../../packages/jubian/tool-jubian/src/episode-delivery-service.ts)
 
+<a id="ctxjubianeraseupscalesource--jubianeraseupscalesourceverifier"></a>
+
+### `ctx.jubianEraseUpscaleSource` — `JubianEraseUpscaleSourceVerifier`
+
+Read existing Jubian tool results and verify the exact local video and download receipt for each stage.
+
+Source: [`packages/jubian/tool-jubian/src/erase-upscale-source.ts`](../../packages/jubian/tool-jubian/src/erase-upscale-source.ts)
+
 <a id="ctxjubiangenerationsessionbindings--generationsessionbindings"></a>
 
 ### `ctx.jubianGenerationSessionBindings` — `GenerationSessionBindings`

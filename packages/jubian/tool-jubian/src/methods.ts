@@ -13,8 +13,10 @@
  * `generate` routes to native preparation or submission; its historical keys
  * return only the original ledger record without querying the provider.
  */
+import { createHash } from 'node:crypto'
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
+import type { AcceptedJubianProcessingSource } from './erase-upscale-source.ts'
 import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { JubianError, reconcileUpscaleBatchCharges } from '@deepseek-ai/dsh-jubian'
@@ -40,7 +42,7 @@ import { ASSET_CATEGORY_TYPES } from './naming.ts'
 import type { AssetCategory, Naming } from './naming.ts'
 import { uploadAudioReferenceMethod, uploadReferenceMethod } from './reference.ts'
 import type { ReferenceUploadDeps } from './reference.ts'
-import { bodyHash, estimatedCostReservation, need, recordedWriteBudget, requireKey, writeUnderLedger } from './write.ts'
+import { bodyHash, estimatedCostReservation, need, recordedWriteBudget, requireKey, writeUnderLedger, type WriteOutcome } from './write.ts'
 import { storyboardEditMethod } from './storyboard-edit.ts'
 import { storyboardCreateReadback } from './storyboard-create-readback.ts'
 import { defaultProjectInventoryLimits } from './project-inventory.ts'
@@ -342,6 +344,7 @@ export interface MethodDeps {
   /** Bounded read-only discovery of existing sources on an original card. */
   videoSources?: VideoSourceOptions
   recordHistoricalVideoSources?: (rows: readonly HistoricalVideoSourceEvidence[]) => void
+  recordAcceptedProcessingSource?: (source: AcceptedJubianProcessingSource) => void
   /** Shared project inventory bounds for complete free-storyboard creation readback. */
   projectInventoryLimits?: { pageSize: number; pageLimit: number }
   /** Foreground cancellation for provider reads and reservation. */
@@ -414,7 +417,7 @@ async function taskMediaRequest(client: JubianClient, taskId: number, fallbackSc
   if (source === undefined) throw new JubianError('CONTRACT_CHANGED')
   const sourceUrl = version === 'current' ? source.video_url : source.base_video_url ?? source.video_url
   if (sourceUrl === null || source.duration_seconds === null) throw new JubianError('CONTRACT_CHANGED')
-  return { task, media: {
+  return { task, sourceSubtaskId: source.subtask_id, media: {
     scriptId: need(task.script_id ?? fallbackScriptId, 'script_id'),
     episodeId: need(task.episode_id ?? undefined),
     episodeCount: task.episode_count ?? 1,
@@ -423,6 +426,16 @@ async function taskMediaRequest(client: JubianClient, taskId: number, fallbackSc
     duration: source.duration_seconds,
     videoUrl: sourceUrl,
   } }
+}
+
+/** Retain the source already read for the accepted request without another provider lookup. */
+async function recordAcceptedProcessingSource(deps: MethodDeps, stage: AcceptedJubianProcessingSource['stage'], inputTaskId: number,
+  acceptedId: string | null, submittedSource: ReturnType<typeof taskMediaRequest> | undefined,
+  result: Pick<WriteOutcome, 'replayed' | 'outcome'>) {
+  if (!deps.recordAcceptedProcessingSource || result.replayed || result.outcome !== 'accepted' || !acceptedId || !submittedSource) return
+  const { media, sourceSubtaskId } = await submittedSource
+  deps.recordAcceptedProcessingSource({ stage, scriptId: media.scriptId, inputTaskId, taskId: Number(acceptedId),
+    source: { subtaskId: sourceSubtaskId, resultId: media.firstResultId, urlSha256: createHash('sha256').update(media.videoUrl).digest('hex') } })
 }
 
 /** Provider statuses that mean a task is still moving and a retry would race it. */
@@ -1515,6 +1528,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
         // Upscaling is asynchronous and was measured taking minutes, so this
         // returns the submission rather than waiting for the result.
         const acceptedId = readUpscaleTaskId({ data: result.data })
+        await recordAcceptedProcessingSource(deps, 'upscale', taskId, acceptedId, source, result)
         let accounting: string | undefined
         if (result.outcome === 'accepted' && acceptedId && projectId !== undefined && result.budget.upscale_accounting) {
           try {
@@ -1981,6 +1995,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         }
         const acceptedTaskId = result.replayed && acceptedJob !== undefined
           ? String(acceptedJob) : readSubtitleTaskId({ code: 200, data: result.data })
+        await recordAcceptedProcessingSource(deps, 'erase_subtitle', taskId, acceptedTaskId, source, result)
         return { ...result, accepted_task_id: acceptedTaskId,
           ...(automatic && selectedRoute !== 'recorded-jubian' && !useGateway
             ? { provider: 'jubian', erase_model_id: modelId } : {}),

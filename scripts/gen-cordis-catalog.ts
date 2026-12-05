@@ -106,6 +106,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   approvedEpisodeRenderer: 'settings.md',
   jubianEpisodeDelivery: 'settings.md',
   jubianHistoricalVideoSource: 'settings.md',
+  jubianEraseUpscaleSource: 'settings.md',
   shotScriptVoice: 'settings.md',
   jubianImage: 'settings.md',
   settingsController: 'settings.md',

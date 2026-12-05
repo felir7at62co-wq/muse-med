@@ -73,6 +73,7 @@
     "src/video-session-types.ts",
     "src/video-sources.ts",
     "src/prior-video-source.ts",
+    "src/erase-upscale-source.ts",
     "src/production.ts",
     "src/video-recovery-project.ts",
     "src/video-recovery.ts",
