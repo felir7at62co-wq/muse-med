@@ -3129,6 +3129,8 @@ export interface Config {
   readonly generationRequestTimeoutMs: number
   /** Deadline for one direct upload of a reference image or source video to company storage. */
   readonly generationUploadTimeoutMs: number
+  /** Deadline for one video submission that names a portrait, which 剧变 may enrol while the gateway waits; above the gateway's own wait. */
+  readonly generationPortraitSubmitTimeoutMs: number
   /** Maximum complete JSON reply accepted from the generation endpoints. */
   readonly generationMaxReplyBytes: number
   /** Largest reference image uploaded for generation; the gateway enforces its own limit too. */
@@ -3157,6 +3159,12 @@ export interface Config {
   readonly assetCard: boolean
   /** How long the asset card follows a submitted image before it shows the image as not made. */
   readonly assetCardFollowMs: number
+  /** With `videoGeneration`, register each character image of the asset card as a 剧变 portrait through the gateway (free). */
+  readonly assetCardPortraits: boolean
+  /** Character images registered as portraits, or read again, at once. */
+  readonly assetCardPortraitConcurrency: number
+  /** How old a pending portrait's saved state may be before reading the asset card asks the gateway again, in milliseconds. */
+  readonly assetCardPortraitCheckMs: number
   /** Largest generated output one save downloads. */
   readonly generationMaxDownloadBytes: number
   /** Deadline for downloading one generated output. */

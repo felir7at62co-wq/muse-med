@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
@@ -7,7 +7,7 @@ import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
-import { HostConnectionService } from '@deepseek-ai/dsh-client-connection'
+import { HostConnectionService, type ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import { BrowserAuth } from '../../../client/connection/src/browser-auth.ts'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { MuseDesktopBridge, type MuseDesktopTunnelOptions } from '../src/desktop-bridge.ts'
@@ -233,6 +233,37 @@ it('registers the video tools and runs video batches only when video generation 
     expect(generationNames(ctx).sort()).toEqual(videoGeneration
       ? ['generation_job', 'image_generate', 'subtitle_erase', 'video_batch', 'video_generate', 'video_settings', 'video_upscale']
       : ['generation_job', 'image_generate', 'subtitle_erase', 'video_upscale'])
+  }
+})
+
+it('registers the asset card\'s character images as portraits only when video generation is turned on', async () => {
+  for (const videoGeneration of [false, true]) {
+    const { ctx, home, sessionFile } = await fixture()
+    await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=Tk9_Tk9_Tk9_Tk9_x' })
+    const project = join(home, 'work', 'drama')
+    await mkdir(join(project, 'assets'), { recursive: true })
+    await writeFile(join(project, 'assets', 'asset-card.json'), JSON.stringify({ version: 1, items: [{ id: 'a1', category: 'character',
+      name: '陈山', prompt: '陈山', picked: 1, versions: [{ n: 1, state: 'done', at: '2026-12-01T00:00:00.000Z', quote_fen: 60,
+        file: 'assets/角色/陈山-v1.png', ref: 'ref-1' }] }] }))
+    const portraits: string[] = []
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (!url.includes('/api/muse/gen/portraits')) return Response.json(catalog)
+      portraits.push(init?.body as string)
+      return Response.json({ char_id: 'c_1', status: 'pending', checked_at: null })
+    }))
+    const routes = new Map<string, ConnectionFetchRoute>()
+    ctx.provide('connection', { fetch: { register: (route: ConnectionFetchRoute) => { routes.set(route.path, route); return async () => { routes.delete(route.path) } } } } as never)
+    ctx.provide('sessionPersistence', { stat: async () => ({ header: { cwd: join(home, 'work') } }) } as never)
+    await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
+    await ctx.plugin(SubprocessLocal); await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
+    await apply(ctx, Config({ baseUrl, accountHome: home, generationTools: true, videoGeneration }))
+    await vi.waitFor(() => { expect(routes.has('/api/muse-asset/card')).toBe(true) })
+    const read = await routes.get('/api/muse-asset/card')!.fetch(new Request('http://host/api/muse-asset/card?sessionId=s1&project=drama'))
+    expect(read.status).toBe(200)
+    if (videoGeneration) await vi.waitFor(() => { expect(portraits).toEqual([JSON.stringify({ ref: 'ref-1' })]) })
+    else expect(portraits).toEqual([])
   }
 })
 

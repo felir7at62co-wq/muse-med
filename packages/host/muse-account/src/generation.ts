@@ -10,7 +10,8 @@ import type {
   MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
   MuseGenerationAlternative, MuseGenerationMediaLink, MuseGenerationMediaRefusal, MuseGenerationMediaType, MuseGenerationModels,
   MuseGenerationOptions, MuseGenerationPage, MuseGenerationQuota, MuseGenerationQuote,
-  MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests, MuseVideoEstimate, MuseVideoEstimateItem,
+  MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests, MusePortrait, MusePortraitId,
+  MuseVideoEstimate, MuseVideoEstimateItem,
 } from './generation-types.ts'
 
 /** Gateway job IDs and storage references are short opaque tokens. */
@@ -18,6 +19,10 @@ const token = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 const jobId = z.string().regex(token).transform(value => brandString<MuseGenerationJobId>(value))
 const requestId = z.string().regex(token).transform(value => brandString<MuseGenerationRequestId>(value))
 const ref = z.string().regex(token).transform(value => brandString<MuseGenerationRef>(value))
+/** The gateway's portrait ID; a video names it as `portrait:<id>`. */
+export const PORTRAIT_ID = /^c_[A-Za-z0-9_-]{1,80}$/u
+/** A portrait ID in the gateway's format, branded. */
+export const portraitId = z.string().regex(PORTRAIT_ID).transform(value => brandString<MusePortraitId>(value))
 const state = z.enum(['queued', 'running', 'done', 'failed', 'canceled', 'uncertain'])
 const kind = z.enum(['image', 'video', 'upscale', 'erase'])
 const mediaType = z.enum(['image', 'video'])
@@ -102,7 +107,11 @@ const family = z.object({
 })
 // A gateway without spending caps sends no cap_fen; null is a cap it could not work out.
 const estimate = z.object({ fen, yuan: yuan.nullable().optional(), cap_fen: fen.optional(), basis: text(500),
-  items: z.array(z.object({ fen, yuan: yuan.nullable().optional(), cap_fen: fen.optional(), basis: text(500) })).max(200) })
+  items: z.array(z.object({ fen, yuan: yuan.nullable().optional(), cap_fen: fen.optional(), basis: text(500) })).max(200),
+  portrait_fallback: z.array(z.object({ char_id: portraitId, fail_reason: text(1000).optional(), text: text(1000) })).max(100).optional() })
+const portrait = z.object({ char_id: portraitId, status: z.enum(['pending', 'active', 'failed']), fail_reason: text(1000).optional(),
+  checked_at: text(64).nullable() }).transform(({ char_id, status, fail_reason, checked_at }) => ({ char_id, status, checked_at,
+  ...(fail_reason === undefined ? {} : { fail_reason }) }))
 // upscale and erase are null while the gateway has no subtitle and upscale supplier configured.
 const models = z.object({ image: family, video: family,
   upscale: z.object({ resolutions: choices.optional(), price: price.optional() }).nullable(),
@@ -132,7 +141,7 @@ const REFUSALS: Readonly<Record<string, MuseGenerationFailure>> = {
   quota_exhausted: 'quota-exhausted', upstream_unavailable: 'upstream-unavailable', request_conflict: 'request-conflict',
   forbidden: 'forbidden', not_found: 'not-found', not_ready: 'not-ready', gone: 'gone', invalid_request: 'invalid-input',
   gen_not_configured: 'server-not-configured', gateway_restarting: 'unavailable', cursor_mismatch: 'invalid-input',
-  model_unavailable: 'invalid-input',
+  model_unavailable: 'invalid-input', portrait_fallback_unconfirmed: 'portrait-fallback-unconfirmed',
 }
 
 /** Fixed generation failure; the gateway's short reason is kept only for codes it owns. */
@@ -225,12 +234,13 @@ export class MuseGenerationClient {
    * that cannot be read leave acceptance unknown.
    */
   private async request<T>(method: 'GET' | 'POST', path: string, body: object | undefined, schema: z.ZodType<T>,
-    signal: AbortSignal | undefined, paid = false, labels: Readonly<Record<string, string>> = {}): Promise<T> {
+    signal: AbortSignal | undefined, paid = false, labels: Readonly<Record<string, string>> = {},
+    timeoutMs = this.options.requestTimeoutMs): Promise<T> {
     signal?.throwIfAborted()
     const session = await readMuseSession(this.options.sessionFile, this.origin)
     signal?.throwIfAborted()
     if (session === null) throw new MuseGenerationError('sign-in-required')
-    const ceiling = AbortSignal.timeout(this.options.requestTimeoutMs)
+    const ceiling = AbortSignal.timeout(timeoutMs)
     const requestSignal = AbortSignal.any([ceiling, ...(signal === undefined ? [] : [signal])])
     let response: Response | undefined
     try {
@@ -332,11 +342,16 @@ export class MuseGenerationClient {
    * @param labels - The Session, Bot and batch the money ledger reports the charge under; they never change the receipt.
    * @returns The gateway receipt.
    * @throws {MuseGenerationError} `uncertain` when acceptance cannot be confirmed; resend the same key and content to read it.
+   *   `portrait-fallback-unconfirmed` when a clip names a portrait whose enrolment failed without `confirm_portrait_fallback`.
    */
   async submit<K extends MuseGenerationKind>(operation: K, key: MuseGenerationRequestId, body: MuseGenerationRequests[K], carded: boolean,
     signal?: AbortSignal, labels: MuseCallLabels = {}): Promise<MuseGenerationReceipt> {
+    // 剧变 enrols a portrait during the first video that names it, so the gateway may take longer to answer that submission.
+    const video = operation === 'video' ? body as MuseGenerationRequests['video'] : undefined
+    const named = [...(video?.refs ?? []), ...(video?.first_frame === undefined ? [] : [video.first_frame])]
+    const portrait = named.some(each => each.startsWith('portrait:'))
     return await this.request('POST', `/api/muse/gen/${operation}`, { request_id: key, ...body, carded }, receipt, signal, true,
-      museCallLabelHeaders(labels))
+      museCallLabelHeaders(labels), portrait ? this.options.portraitSubmitTimeoutMs : this.options.requestTimeoutMs)
   }
 
   /**
@@ -394,6 +409,26 @@ export class MuseGenerationClient {
   async videoEstimate(items: readonly MuseVideoEstimateItem[], signal?: AbortSignal): Promise<MuseVideoEstimate> {
     if (items.length === 0 || items.length > 200) throw new MuseGenerationError('invalid-input')
     return await this.request('POST', '/api/muse/gen/video/estimate', { items }, estimate, signal)
+  }
+
+  /**
+   * Register one stored face image as a portrait with 剧变 through the gateway. It is free, and the same image returns the same ID.
+   * @param image - An uploaded or generated png, jpeg or webp image the caller may reference.
+   * @param signal - Caller cancellation.
+   * @returns The portrait, `pending` until a video first names it.
+   */
+  async enrolPortrait(image: MuseGenerationRef, signal?: AbortSignal): Promise<MusePortrait> {
+    return await this.request('POST', '/api/muse/gen/portraits', { ref: image }, portrait, signal)
+  }
+
+  /**
+   * Read where a portrait's enrolment stands; the gateway reads 剧变 again when its stored state is old.
+   * @param id - A portrait of the caller or of a video project the caller is a member of.
+   * @param signal - Caller cancellation.
+   * @returns The portrait.
+   */
+  async portrait(id: MusePortraitId, signal?: AbortSignal): Promise<MusePortrait> {
+    return await this.request('GET', `/api/muse/gen/portraits/${encodeURIComponent(id)}`, undefined, portrait, signal)
   }
 
   /**

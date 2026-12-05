@@ -10,11 +10,11 @@ import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
 import type { MuseCallBot, MuseCallLabels } from './call-labels.ts'
-import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
+import { MuseGenerationError, PORTRAIT_ID, portraitId, type MuseGenerationClient } from './generation.ts'
 import type {
   MuseGenerationJob, MuseGenerationJobId, MuseGenerationModel, MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId,
-  MuseVideoBatchCounts, MuseVideoBatchEdits, MuseVideoBatchEpisode, MuseVideoBatchId, MuseVideoBatchParams, MuseVideoBatchShot,
-  MuseVideoBatchStop, MuseVideoBatchView, MuseVideoEstimateItem,
+  MusePortraitFallback, MusePortraitId, MuseVideoBatchCounts, MuseVideoBatchEdits, MuseVideoBatchEpisode, MuseVideoBatchId,
+  MuseVideoBatchParams, MuseVideoBatchShot, MuseVideoBatchStop, MuseVideoBatchView, MuseVideoEstimateItem,
 } from './generation-types.ts'
 import type { MuseVideoBatchActivities, MuseVideoBatchActivity } from './types.ts'
 
@@ -28,6 +28,8 @@ const LIST_LIMIT = 20
 const MAX_SHOT_SECONDS = 60
 
 const token = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
+/** A reference to a portrait: `portrait:<id>`; the gateway sends it to 剧变 as `portrait://<id>`. */
+const PORTRAIT_REF = 'portrait:'
 const batchIdPattern = /^vb[0-9a-f]{10}$/u
 const ref = z.string().regex(token).transform(value => brandString<MuseGenerationRef>(value))
 const jobId = z.string().regex(token).transform(value => brandString<MuseGenerationJobId>(value))
@@ -54,7 +56,7 @@ const sentBody = z.object({
   duration_sec: z.number().positive(), model: z.string().min(1), resolution: z.string().exactOptional(), ratio: ratio.exactOptional(),
   audio: z.boolean().exactOptional(), project: z.string().exactOptional(), purpose: z.literal('shot').exactOptional(),
   episode: z.number().int().min(1).max(10_000).exactOptional(), clip: clipPlace.exactOptional(),
-  expected_quote_fen: fen.nullable().exactOptional(),
+  expected_quote_fen: fen.nullable().exactOptional(), confirm_portrait_fallback: z.literal(true).exactOptional(),
 })
 const shotRecord = z.object({
   shot: z.string().min(1).max(40), seq: z.number().int().positive(), prompt: z.string().min(1),
@@ -103,6 +105,11 @@ const batchRecord = z.object({
    * that card had no cap; absent before a start and in batches written before it was kept.
    */
   line: z.object({ before_fen: fen, cap_fen: fen }).nullable().optional(),
+  /**
+   * Portraits the latest estimate named whose enrolment failed. The money card of a start or resume shows them, and once it is
+   * confirmed the shots that name them are sent with `confirm_portrait_fallback`.
+   */
+  portrait_fallback: z.array(z.object({ char_id: portraitId, fail_reason: z.string().optional(), text: z.string() })).optional(),
   /** Whether the end notice reached the confirming conversation. */
   notified: z.boolean(),
 })
@@ -182,6 +189,26 @@ export interface MuseVideoBatchPending {
    * null while any of them is unpriced.
    */
   readonly cap_fen: number | null
+  /** Portraits those shots name whose enrolment failed, with the first shot that names each and how many do. */
+  readonly portrait_fallback: ReadonlyArray<MuseVideoPortraitFallback>
+}
+
+/** A portrait whose enrolment failed, as a money card names it: 剧变 sends its original image instead, which moderation may refuse. */
+export interface MuseVideoPortraitFallback extends MusePortraitFallback {
+  readonly episode: string
+  readonly shot: string
+  readonly shots: number
+}
+
+/**
+ * The portraits a shot names in its references or first frame, each once.
+ * @param shot - The shot.
+ * @returns Their IDs.
+ */
+function portraitsOf(shot: ShotRecord): MusePortraitId[] {
+  const named = [...shot.refs, ...(shot.first_frame === undefined ? [] : [shot.first_frame])]
+  return [...new Set(named.filter(each => each.startsWith(PORTRAIT_REF)).map(each => each.slice(PORTRAIT_REF.length)))]
+    .map(id => brandString<MusePortraitId>(id))
 }
 
 /** A batch as it would be after a start, quote or resume, priced but not saved; it is committed only if nothing changed meanwhile. */
@@ -506,7 +533,12 @@ function pendingOf(record: MuseVideoBatchRecord, capFallbackPercent: number): Mu
     retried_earlier_fen: retried.reduce((total, shot) => total + shot.earlier_fen, 0),
     retried_fen: sumOrNull(retried.map(shot => shot.estimate_fen)),
     read_back: unread.length, read_back_fen: sumOrNull(unread.map(shot => shot.estimate_fen)),
-    cap_fen: capOf([...queued, ...unread], capFallbackPercent) }
+    cap_fen: capOf([...queued, ...unread], capFallbackPercent),
+    portrait_fallback: (record.portrait_fallback ?? []).flatMap((fallback) => {
+      const naming = shotsOf(record).filter(({ shot }) => shot.state === 'queued' && portraitsOf(shot).includes(fallback.char_id))
+      const first = naming[0]
+      return first === undefined ? [] : [{ ...fallback, episode: first.episode.episode, shot: first.shot.shot, shots: naming.length }]
+    }) }
 }
 
 /** Split one estimate entry's price or cap over its shots in whole fen; an unknown amount leaves each shot unknown. */
@@ -522,6 +554,9 @@ function jobCost(job: MuseGenerationJob): NonNullable<ShotRecord['cost']> {
 /** Short fixed account of a failure that has no gateway sentence. */
 function failureText(error: unknown): string {
   if (!(error instanceof MuseGenerationError)) return '出片后台出错。'
+  if (error.code === 'portrait-fallback-unconfirmed') {
+    return '这个镜头用到的人像入库没通过，网关没有收下这个镜头，也没扣钱；接着出时付款卡会写明这个人像改用原图生成，请对方确认。'
+  }
   if (error.reason !== undefined) return unlinked(error.reason)
   const texts: Partial<Record<MuseGenerationError['code'], string>> = {
     'quota-exhausted': '生成额度用完了。', 'upstream-unavailable': '供应商暂时不可用。', 'invalid-input': '网关不接受这个镜头。',
@@ -1013,6 +1048,9 @@ export class MuseVideoBatches {
     }
     const reference = (value: string) => {
       if (!token.test(value)) throw new MuseGenerationError('invalid-input', `${where}的参考编号格式不对。`)
+      if (value.startsWith(PORTRAIT_REF) && !PORTRAIT_ID.test(value.slice(PORTRAIT_REF.length))) {
+        throw new MuseGenerationError('invalid-input', `${where}的人像要写成 portrait:c_…，编号来自 muse_asset_card。`)
+      }
       return brandString<MuseGenerationRef>(value)
     }
     return { shot: plan.shot, seq, prompt: plan.prompt, refs: (plan.refs ?? []).map(reference), files: [...(plan.files ?? [])],
@@ -1040,19 +1078,30 @@ export class MuseVideoBatches {
     }
   }
 
-  /** Price the chosen shots with the gateway's free estimate, grouped per episode by length. */
+  /**
+   * Price the chosen shots with the gateway's free estimate, grouped per episode by length and the portraits they name, and keep
+   * the portraits whose enrolment failed.
+   */
   private async price(record: MuseVideoBatchRecord, include: (shot: ShotRecord) => boolean,
     signal: AbortSignal | undefined): Promise<void> {
     const { params } = record
     const groups: Array<{ readonly shots: ShotRecord[]; readonly item: MuseVideoEstimateItem }> = []
     for (const episode of record.episodes) {
-      const byLength = new Map<number, ShotRecord[]>()
-      for (const shot of episode.shots.filter(include)) byLength.set(shot.duration_sec, [...(byLength.get(shot.duration_sec) ?? []), shot])
-      for (const [duration, shots] of byLength) {
+      const byKind = new Map<string, { readonly duration: number; readonly portraits: MusePortraitId[]; readonly shots: ShotRecord[] }>()
+      for (const shot of episode.shots.filter(include)) {
+        const portraits = portraitsOf(shot).sort()
+        const key = `${String(shot.duration_sec)}\0${portraits.join(',')}`
+        const group = byKind.get(key) ?? { duration: shot.duration_sec, portraits, shots: [] }
+        group.shots.push(shot)
+        byKind.set(key, group)
+      }
+      for (const { duration, portraits, shots } of byKind.values()) {
         groups.push({ shots, item: { model: params.model, ...(params.resolution === null ? {} : { resolution: params.resolution }),
-          ...(params.ratio === null ? {} : { ratio: params.ratio }), duration_sec: duration, shots: shots.length } })
+          ...(params.ratio === null ? {} : { ratio: params.ratio }), duration_sec: duration, shots: shots.length,
+          ...(portraits.length === 0 ? {} : { portraits }) } })
       }
     }
+    const fallback = new Map<string, MusePortraitFallback>()
     for (let start = 0; start < groups.length; start += ESTIMATE_ITEMS) {
       const chunk = groups.slice(start, start + ESTIMATE_ITEMS)
       const answer = await this.options.client.videoEstimate(chunk.map(group => group.item), signal)
@@ -1063,7 +1112,10 @@ export class MuseVideoBatches {
         if (item?.cap_fen === undefined) for (const shot of group.shots) delete shot.cap_fen
         else share(item.cap_fen, group.shots, 'cap_fen')
       })
+      for (const entry of answer.portrait_fallback ?? []) fallback.set(entry.char_id, entry)
     }
+    if (fallback.size === 0) delete record.portrait_fallback
+    else record.portrait_fallback = [...fallback.values()]
   }
 
   private draft(record: MuseVideoBatchRecord, base: number | undefined, changes: readonly string[]): MuseVideoBatchDraft {
@@ -1210,7 +1262,9 @@ export class MuseVideoBatches {
       ...(params.resolution === null ? {} : { resolution: params.resolution }), ...(params.ratio === null ? {} : { ratio: params.ratio }),
       ...(params.audio === null ? {} : { audio: params.audio }), ...(record.project === null ? {} : { project: record.project }),
       purpose: 'shot', ...episodeNumber(episode.episode), ...(shot.clip === undefined ? {} : { clip: shot.clip }),
-      expected_quote_fen: shot.estimate_fen }
+      expected_quote_fen: shot.estimate_fen,
+      ...(portraitsOf(shot).some(id => (record.portrait_fallback ?? []).some(entry => entry.char_id === id))
+        ? { confirm_portrait_fallback: true as const } : {}) }
     const key = brandString<MuseGenerationRequestId>(`${record.batch_id}-${shot.seq}${shot.retries === 0 ? '' : `-r${shot.retries}`}`)
     signal.throwIfAborted()
     shot.sent = { key, body, carded: true }

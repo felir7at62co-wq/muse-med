@@ -12,7 +12,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationClient, MuseGenerationError } from '../src/generation.ts'
 import type { MuseGenerationSaver } from '../src/generation-tools.ts'
-import type { MuseGenerationJobId, MuseGenerationRef } from '../src/generation-types.ts'
+import type { MuseGenerationJobId, MuseGenerationRef, MusePortraitId } from '../src/generation-types.ts'
 import { MuseVideoBatches, videoBatchId } from '../src/video-batch.ts'
 import { writeMuseSession } from '../src/session.ts'
 import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier, videoModelSettings } from '../src/video-tools.ts'
@@ -34,6 +34,8 @@ interface Setup {
   readonly decide?: Parameters<typeof videoGateway>[0]
   /** The generation tools' save, for saving whole batches. */
   readonly save?: MuseGenerationSaver
+  /** Most episodes and shots of one batch; 3 and 8 when omitted. */
+  readonly limits?: { readonly maxEpisodes: number; readonly maxShots: number }
 }
 
 async function fixture(setup: Setup = {}) {
@@ -48,12 +50,13 @@ async function fixture(setup: Setup = {}) {
     set: vi.fn(async (_session: string, _name: string, value: unknown) => { stored = value; return value }) }
   if (setup.noSettings !== true) ctx.provide('museBotSettings', settings)
   const gateway = videoGateway(setup.decide)
-  const batches = new MuseVideoBatches({ client: gateway.client, folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2,
+  const limits = setup.limits ?? { maxEpisodes: 3, maxShots: 8 }
+  const batches = new MuseVideoBatches({ client: gateway.client, folder, ...limits, concurrency: 2, pollMs: 2,
     capFallbackPercent: 6, stoppedShownMs: 60_000, upload: vi.fn(), notify: videoBatchNotifier(ctx),
     detach: async (operation) => { await operation() }, warn: vi.fn() })
   open.push(batches)
   await batches.load()
-  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountMuseVideoTools(scope, batches, { maxEpisodes: 3, maxShots: 8 }, setup.save) } })
+  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountMuseVideoTools(scope, batches, limits, setup.save) } })
   await fiber.await()
   const driver = await mountAgentLoopTestHarness(ctx)
   const agent = await driver.create(SessionId(`video-${randomUUID()}`), {}, { cwd })
@@ -140,8 +143,8 @@ async function listedBy(body: object) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'muse-video-models-'))); roots.push(dir)
   const baseUrl = 'https://muse.test', sessionFile = join(dir, 'session.json')
   await writeMuseSession(sessionFile, { baseUrl, cookie: '__Host-muse=secret-session', username: 'alice' })
-  return new MuseGenerationClient({ baseUrl, sessionFile, requestTimeoutMs: 2000, uploadTimeoutMs: 2000, maxReplyBytes: 65_536,
-    maxImageBytes: 16, maxVideoBytes: 1024, fetcher: async () => Response.json(body) })
+  return new MuseGenerationClient({ baseUrl, sessionFile, requestTimeoutMs: 2000, uploadTimeoutMs: 2000, portraitSubmitTimeoutMs: 2000,
+    maxReplyBytes: 65_536, maxImageBytes: 16, maxVideoBytes: 1024, fetcher: async () => Response.json(body) })
 }
 
 // The gateway's list while every video model is closed: each one carries `status: "unavailable"` and the same reason.
@@ -483,4 +486,21 @@ it('saves every done shot of a batch as project, episode and shot, and keeps res
     episodes: [{ episode: '1', folder: 'source/media/generated/雨夜_第一部/第1集' }, { episode: '番外' }] })
   expect(save.mock.calls.map(call => [call[1].folder, call[1].stem])).toEqual([[['雨夜_第一部', '第1集'], '001'], [['雨夜_第一部', '第1集'], '002']])
   expect(await f.call('video_batch', { action: 'save', batch_id: started.batch_id, episode: '第9集' })).toMatchObject({ code: 'invalid-input' })
+})
+
+it('names each failed portrait on the money card with the shots that use it, in place of episode lines', async () => {
+  const f = await fixture({ saved, limits: { maxEpisodes: 30, maxShots: 40 } })
+  const fallback = Array.from({ length: 6 }, (_, index) => ({ char_id: brandString<MusePortraitId>(`c_${index + 1}`), text: `这个人像入库没通过 ${index + 1}` }))
+  f.gateway.client.videoEstimate.mockImplementationOnce(async items => ({ fen: 10_800, basis: '按秒',
+    items: items.map(item => ({ fen: item.shots * item.duration_sec * 100, basis: '按秒' })), portrait_fallback: fallback }))
+  const episodes = Array.from({ length: 26 }, (_, index) => ({ episode: `${index + 1}`, shots: Array.from({ length: index === 0 ? 2 : 1 }, (_shot, place) => ({
+    shot: `${place + 1}`, prompt: `第${index + 1}集`, duration_sec: 4, ...(index < 6 ? { refs: [`portrait:c_${index + 1}`] } : {}) })) }))
+  const result = await f.call('video_generate', { project: '雨夜', episodes })
+  expect(result).toMatchObject({ state: 'started' })
+  const lines = (f.spend.ask.mock.calls[0]![0] as { reason: string }).reason.split('\n')
+  expect(lines.slice(4, 10)).toEqual(['人像 c_1（第 1 集「1」等 2 镜用到）：这个人像入库没通过 1', '人像 c_2（第 2 集「1」用到）：这个人像入库没通过 2',
+    '人像 c_3（第 3 集「1」用到）：这个人像入库没通过 3', '人像 c_4（第 4 集「1」用到）：这个人像入库没通过 4', '人像 c_5（第 5 集「1」用到）：这个人像入库没通过 5',
+    '…（还有 1 个人像入库没通过，同样改用原图）'])
+  expect([lines.length, lines[10], lines.at(-2), lines.at(-1)]).toEqual([35, '第 1 集 2 镜 8 秒 ¥8.00', '第 24 集 1 镜 4 秒 ¥4.00', '…（还有 2 集）'])
+  expect((await done(f, result.batch_id))?.state).toBe('done')
 })

@@ -67,7 +67,7 @@ export async function apply(ctx) {
   const sessionFile = join(process.env.DSH_HOME, 'video-project-session.json')
   await writeFile(sessionFile, JSON.stringify({ baseUrl, cookie, revision: 'snapshot', username: account }), { flag: 'wx', mode: 0o600 })
   const client = new MuseGenerationClient({
-    baseUrl, sessionFile, requestTimeoutMs: 10_000, uploadTimeoutMs: 10_000, maxReplyBytes: 1024 * 1024,
+    baseUrl, sessionFile, requestTimeoutMs: 10_000, uploadTimeoutMs: 10_000, portraitSubmitTimeoutMs: 10_000, maxReplyBytes: 1024 * 1024,
     maxImageBytes: 1024, maxVideoBytes: 1024,
   })
   ctx.effect(() => mountMuseVideoProjectTools(ctx, client), 'mount video_project for snapshot')

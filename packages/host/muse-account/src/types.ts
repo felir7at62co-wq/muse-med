@@ -583,6 +583,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-gen/unavailable': { readonly reason?: string }
     'muse-gen/upload-failed': { readonly reason?: string }
     'muse-gen/file-too-large': { readonly reason?: string }
+    'muse-gen/portrait-fallback-unconfirmed': { readonly reason?: string }
     'muse-credit/sign-in-required': {}
     'muse-credit/not-configured': {}
     'muse-credit/rate-limited': {}

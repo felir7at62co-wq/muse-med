@@ -23,8 +23,13 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { GENERATION_RATIOS, generationFailure, type MuseImageGeneration, type MuseImageItem } from './generation-tools.ts'
-import type { MuseGenerationJobId, MuseGenerationRatio } from './generation-types.ts'
+import { PORTRAIT_ID, type MuseGenerationClient } from './generation.ts'
+import {
+  GENERATION_RATIOS, generationFailure, type MuseGenerationUploads, type MuseImageGeneration, type MuseImageItem,
+} from './generation-tools.ts'
+import type {
+  MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef, MusePortrait, MusePortraitId, MusePortraitStatus,
+} from './generation-types.ts'
 
 /** The tool that shows the card; its calls carry `{ kind, project }` for the chat to draw the card from. */
 export const ASSET_CARD_TOOL = 'muse_asset_card'
@@ -67,6 +72,52 @@ export interface AssetVersion {
   readonly jubian?: AssetJubian | undefined
   /** Receipts for earlier categories of this asset, kept when the asset's category changes. */
   readonly jubian_history?: Partial<Record<AssetCategory, AssetJubian>> | undefined
+  /** This character image as a 剧变 portrait, once the gateway registered it. */
+  readonly portrait?: AssetPortrait | undefined
+}
+
+/**
+ * A character image registered as a 剧变 portrait: `pending` until the first video that names it, then `active`, or `failed`
+ * with 剧变's reason, after which a video naming it uses the original image.
+ */
+export interface AssetPortrait {
+  readonly char_id: MusePortraitId
+  readonly status: MusePortraitStatus
+  readonly fail_reason?: string | undefined
+  /** When this computer last read the state from the gateway, ISO 8601. */
+  readonly checked_at: string
+}
+
+/** The gateway's portrait registration, as the asset card calls it. */
+export interface AssetPortraitService {
+  /** Register a stored image as a portrait; free, and the same image returns the same portrait. */
+  enrol(image: MuseGenerationRef, signal: AbortSignal): Promise<MusePortrait>
+  /** Read where a portrait's enrolment stands. */
+  status(id: MusePortraitId, signal: AbortSignal): Promise<MusePortrait>
+  /** Upload an image of the project, for a version the gateway holds no reference of. */
+  upload(project: string, file: string, signal: AbortSignal): Promise<MuseGenerationRef>
+}
+
+/**
+ * The portrait service of the gateway: registration and reads through the current login, and uploads through the shared cache.
+ * @param client - Current-login gateway transport.
+ * @param uploads - The upload cache the generation tools share.
+ * @returns The service.
+ */
+export function gatewayPortraits(client: Pick<MuseGenerationClient, 'enrolPortrait' | 'portrait'>,
+  uploads: Pick<MuseGenerationUploads, 'upload'>): AssetPortraitService {
+  return { enrol: async (image, signal) => await client.enrolPortrait(image, signal),
+    status: async (id, signal) => await client.portrait(id, signal),
+    upload: async (project, file, signal) => await uploads.upload(project, file, 'image', signal) }
+}
+
+/** Portrait registration of character images: the gateway calls, how many run at once and how often a pending one is read again. */
+export interface AssetPortraitOptions {
+  readonly service: AssetPortraitService
+  /** Character images registered or read at once. */
+  readonly concurrency: number
+  /** How old a pending portrait's saved state may be before reading the card asks the gateway again. */
+  readonly checkMs: number
 }
 
 /**
@@ -213,6 +264,8 @@ export interface AssetCardOptions {
   readonly publish?: ((card: Record<string, unknown>) => Promise<void>) | undefined
   /** How long an image is followed after it was submitted before it is shown as not made. */
   readonly followMs: number
+  /** Register character images as 剧变 portraits; absent, none is registered. */
+  readonly portraits?: AssetPortraitOptions | undefined
 }
 
 const fail = (message: string): never => { throw new ToolArgsError([message]) }
@@ -285,7 +338,8 @@ export function assetCardFrom(value: unknown): AssetCard {
         ...(cost === undefined ? {} : { cost_fen: fen(cost) ?? null }), ...optional('file', optionalString(version['file'])),
         ...optional('reason', optionalString(version['reason'])), ...optional('ref', optionalString(version['ref'])),
         ...optional('jubian', jubianFrom(version['jubian'])),
-        ...optional('jubian_history', jubianHistoryFrom(version['jubian_history'])) }
+        ...optional('jubian_history', jubianHistoryFrom(version['jubian_history'])),
+        ...optional('portrait', portraitFrom(version['portrait'])) }
     })
     const picked = raw['picked']
     return { id: raw['id'], category: category as AssetCategory, name: raw['name'], prompt: raw['prompt'],
@@ -297,6 +351,19 @@ export function assetCardFrom(value: unknown): AssetCard {
 }
 
 const JUBIAN_STATES = ['syncing', 'done', 'failed', 'no-project'] as const
+const PORTRAIT_STATES: readonly MusePortraitStatus[] = ['pending', 'active', 'failed']
+
+/** A version's portrait as the file holds it; one that cannot be read is left out, so the version is registered again. */
+function portraitFrom(value: unknown): AssetPortrait | undefined {
+  if (!isObject(value) || typeof value['char_id'] !== 'string' || !PORTRAIT_ID.test(value['char_id'])
+    || !PORTRAIT_STATES.includes(value['status'] as MusePortraitStatus) || typeof value['checked_at'] !== 'string') return undefined
+  return { char_id: brandString<MusePortraitId>(value['char_id']), status: value['status'] as MusePortraitStatus,
+    ...optional('fail_reason', optionalString(value['fail_reason'])), checked_at: value['checked_at'] }
+}
+
+/** A portrait the gateway reported, as the version keeps it. */
+const portraitRecord = (portrait: MusePortrait): AssetPortrait => ({ char_id: portrait.char_id, status: portrait.status,
+  ...optional('fail_reason', portrait.fail_reason), checked_at: new Date().toISOString() })
 
 /** A version's 剧变 record as the file holds it; one that cannot be read is left out, so the next pick registers again. */
 function jubianFrom(value: unknown): AssetJubian | undefined {
@@ -418,6 +485,8 @@ function summaryOf(project: string, card: AssetCard): object {
     return { id: item.id, category: item.category, name: item.name, state: assetState(item), versions: item.versions.filter(version => version.state === 'done').length,
       ...(picked?.file === undefined ? {} : { image: picked.file }),
       ...(picked?.jubian?.state === 'done' && typeof picked.jubian.asset_id === 'string' ? { jubian_asset_id: picked.jubian.asset_id } : {}),
+      ...(item.category === 'character' && picked?.portrait !== undefined ? { portrait: `portrait:${picked.portrait.char_id}`,
+        portrait_status: picked.portrait.status, ...optional('portrait_fail_reason', picked.portrait.fail_reason) } : {}),
       ...(item.quote_fen === undefined ? {} : { quote_fen: item.quote_fen }) }
   })
   const open = card.items.filter(item => ['not-made', 'failed'].includes(assetState(item)))
@@ -440,12 +509,17 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
 
   /** Read live: the follow can be stopped during any await. */
   const stopped = (): boolean => stop.signal.aborted
-  /** Work this scope waits for when it goes away: follows and 剧变 syncs. */
-  const own = (key: string, work: () => Promise<void>): void => {
-    if (following.has(key) || stopped()) return
+  /** Work this scope waits for when it goes away: follows, 剧变 syncs and portraits. Work already running under `key` is joined. */
+  const own = async (key: string, work: () => Promise<void>): Promise<void> => {
+    const known = following.get(key)
+    if (known !== undefined || stopped()) {
+      await known
+      return
+    }
     const running = work().catch((error: unknown) => { ctx.logger.warn('muse-account: asset card background work failed', error) })
       .finally(() => { following.delete(key) })
     following.set(key, running)
+    await running
   }
 
   const turns = new Map<string, Promise<unknown>>()
@@ -466,11 +540,13 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     try { parsed = JSON.parse(text) } catch (error) { return fail(`${CARD_FILE} 不是 JSON：${messageOf(error)}`) }
     return assetCardFrom(parsed)
   }
+  /** The saved card of a project, an empty one when there is none. */
+  const loadOrEmpty = async (project: string): Promise<AssetCard> => await load(project) ?? { version: 1, items: [] }
   /** Change the card of a project in its turn; `change` gets the saved card (an empty one when there is none). */
   type Changed<T> = { card: AssetCard; value: T }
   const update = async <T>(project: string, change: (card: AssetCard) => Changed<T> | Promise<Changed<T>>): Promise<Changed<T>> => {
     const changed = await inTurn(project, async () => {
-      const done = await change(await load(project) ?? { version: 1, items: [] })
+      const done = await change(await loadOrEmpty(project))
       await writeFileAtomic(join(await assetFolder(project), CARD_FILE), `${JSON.stringify(done.card, null, 2)}\n`, { mode: 0o644 })
       return done
     })
@@ -487,7 +563,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     waiting.set(project, setTimeout(() => {
       waiting.delete(project)
       dirty.add(project)
-      own(`publish\0${project}`, async () => {
+      void own(`publish\0${project}`, async () => {
         while (dirty.delete(project) && !stopped()) {
           const card = await inTurn(project, async () => await load(project))
           if (card === undefined) return
@@ -524,7 +600,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
   const syncPicked = (project: string, id: string, again: boolean): void => {
     const sync = ctx.get('jubianAssetSync') as AssetSyncService | undefined
     if (sync === undefined) return
-    own(`sync\0${project}\0${id}`, async () => {
+    void own(`sync\0${project}\0${id}`, async () => {
       let retry = again
       for (;;) {
         const card = await inTurn(project, async () => await load(project))
@@ -620,6 +696,53 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     }
   }
 
+  // Character images registered or read at once: a waiter takes the slot a finished registration frees.
+  let freeSlots = options.portraits?.concurrency ?? 0
+  const slotWaiters: Array<() => void> = []
+  const inSlot = async (work: () => Promise<void>): Promise<void> => {
+    while (freeSlots === 0) await new Promise<void>((resolve) => { slotWaiters.push(resolve) })
+    freeSlots -= 1
+    try { await work() } finally {
+      freeSlots += 1
+      slotWaiters.shift()?.()
+    }
+  }
+  /** A made version as registration needs it: its number, its saved file and the gateway's reference when it has one. */
+  type MadeVersion = Pick<AssetVersion, 'n' | 'ref'> & { readonly file: string }
+  /**
+   * Register a made character version as a 剧变 portrait; free. A version the gateway holds no reference of is uploaded first.
+   * A failure leaves the version without a portrait until its next registration: a card read or a pick.
+   */
+  const enrol = (portraits: AssetPortraitOptions, project: string, id: string, version: MadeVersion): Promise<void> =>
+    own(`portrait\0${project}\0${id}\0${String(version.n)}`, async () => { await inSlot(async () => {
+      const image = version.ref === undefined ? await portraits.service.upload(project, version.file, stop.signal)
+        : brandString<MuseGenerationRef>(version.ref)
+      const enrolled = await portraits.service.enrol(image, stop.signal)
+      await changeVersion(project, id, version.n, () => ({ portrait: portraitRecord(enrolled) }))
+    }) })
+  /** Read a pending portrait's state from the gateway again. */
+  const recheck = (portraits: AssetPortraitOptions, project: string, id: string, n: number, charId: MusePortraitId): Promise<void> =>
+    own(`portrait-state\0${project}\0${id}\0${String(n)}`, async () => { await inSlot(async () => {
+      const state = await portraits.service.status(charId, stop.signal)
+      await changeVersion(project, id, n, () => ({ portrait: portraitRecord(state) }))
+    }) })
+  /**
+   * Register the version in use of each character that has no portrait yet, and read a pending one again once its saved state
+   * is older than `checkMs`.
+   * @returns The work started or joined.
+   */
+  const portraitWork = (project: string, card: AssetCard): Array<Promise<void>> => {
+    const portraits = options.portraits
+    if (portraits === undefined) return []
+    return card.items.flatMap((item) => {
+      const picked = item.versions.find(version => version.n === item.picked && version.state === 'done')
+      if (item.category !== 'character' || picked?.file === undefined) return []
+      if (picked.portrait === undefined) return [enrol(portraits, project, item.id, { n: picked.n, file: picked.file, ref: picked.ref })]
+      const stale = picked.portrait.status === 'pending' && Date.now() - Date.parse(picked.portrait.checked_at) >= portraits.checkMs
+      return stale ? [recheck(portraits, project, item.id, picked.n, picked.portrait.char_id)] : []
+    })
+  }
+
   /** Read a done image's job until it is done, then save it; a failure or a follow that runs out marks the version failed. */
   const followOne = async (project: string, item: AssetItem, version: AssetVersion): Promise<void> => {
     const since = Date.parse(version.at)
@@ -657,12 +780,17 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         code = generationFailure(error).code
       }
       const outcome = { first: false }
+      const file = saved?.split(sep).join('/')
       await changeVersion(project, item.id, version.n, (_version, current) => {
-        if (saved === undefined) return { state: 'failed', cost_fen: cost, reason: `出好了但没存下来（${code ?? 'unavailable'}）` }
+        if (file === undefined) return { state: 'failed', cost_fen: cost, reason: `出好了但没存下来（${code ?? 'unavailable'}）` }
         outcome.first = current.picked === undefined
-        return { state: 'done', cost_fen: cost, file: saved.split(sep).join('/'), ...optional('ref', ref), ...(outcome.first ? { picked: version.n, casting_key: newCastingKey() } : {}) }
+        return { state: 'done', cost_fen: cost, file, ...optional('ref', ref), ...(outcome.first ? { picked: version.n, casting_key: newCastingKey() } : {}) }
       })
       if (outcome.first) syncPicked(project, item.id, false)
+      // Every new character version is registered at once, so a later pick of it can be used in a video right away.
+      if (options.portraits !== undefined && item.category === 'character' && file !== undefined) {
+        void enrol(options.portraits, project, item.id, { n: version.n, file, ref })
+      }
       return
     }
   }
@@ -671,7 +799,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     for (const item of card.items) {
       for (const version of item.versions) {
         if (version.state !== 'making' || version.job_id === undefined) continue
-        own(`${project}\0${item.id}\0${String(version.n)}`, async () => { await followOne(project, item, version) })
+        void own(`${project}\0${item.id}\0${String(version.n)}`, async () => { await followOne(project, item, version) })
       }
       // A version in use that was never put into 剧变, as one picked before this Host could, goes now.
       const picked = item.versions.find(version => version.n === item.picked && version.state === 'done')
@@ -679,6 +807,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         syncPicked(project, item.id, false)
       }
     }
+    void portraitWork(project, card)
   }
 
   const toolProject = async (exec: ToolRunContext, project: string | undefined): Promise<string> => {
@@ -707,6 +836,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       + 'Call it with the assets taken from the script; each item needs a category, a name and the prompt the image is made from. Calling again with the same name and category (or id) changes that asset and keeps its versions; new names are added; remove takes ids away. '
       + 'The card is kept in assets/asset-card.json of the project; images are saved as assets/<kind>/<name>-v<n>.<ext>, and image in the result is the file of the version in use, to use as the reference for later shots. '
       + 'When the project\'s project_config.json names a 剧变 project, the version in use of each character, scene and prop is also published into that project\'s 剧变 asset library (free), ready for storyboard cards and videos once 剧变 has reviewed it; later versions of the same asset become versions of the same 剧变 asset, and jubian_asset_id in the result is its asset ID there. '
+      + 'With Muse video on, each character\'s images are also registered with 剧变 as portraits (free) and this call waits for the version in use: portrait in the result (portrait:c_…) goes into video_generate refs for that character, and portrait_status is pending until the first video that uses it, then active, or failed with portrait_fail_reason (a video then uses the original image after the money card says so). '
       + 'The title also names the card in the web console, where the team sees it. Calling it changes nothing that costs money; muse_asset_generate makes the images.',
     parameters: {
       project: { type: 'string', description: 'Drama project folder in the workspace; the workspace when omitted.' },
@@ -773,7 +903,13 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         return { value: undefined, card: { version: 1, ...optional('title', args.title ?? saved.title), items } }
       })
       followAll(project, card)
-      return { ...summaryOf(project, card), ...(notes.length === 0 ? {} : { notes }) }
+      // The summary names each character's portrait for video references, so this call waits for their registration.
+      await Promise.all(portraitWork(project, card))
+      const latest = await inTurn(project, async () => await loadOrEmpty(project))
+      const unregistered = options.portraits === undefined ? 0 : latest.items.filter(item => item.category === 'character'
+        && item.versions.some(version => version.n === item.picked && version.state === 'done' && version.portrait === undefined)).length
+      if (unregistered > 0) notes.push(`有 ${unregistered} 个角色的人像这次没登记上，视频先用它们的图片文件；下次读资产卡会再试`)
+      return { ...summaryOf(project, latest), ...(notes.length === 0 ? {} : { notes }) }
     },
   })), `muse-account: ${ASSET_CARD_TOOL}`)
 
@@ -886,6 +1022,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       return { value: undefined, card: { ...saved, items: saved.items.map(each => (each.id === id ? chooseAssetVersion(each, n) : each)) } }
     })
     syncPicked(project, id, true)
+    void portraitWork(project, card)
     return json({ project, card })
   })
 }

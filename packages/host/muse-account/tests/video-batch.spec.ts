@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationError } from '../src/generation.ts'
-import type { MuseGenerationJobId, MuseGenerationRef, MuseVideoBatchId, MuseVideoBatchParams } from '../src/generation-types.ts'
+import type { MuseGenerationJobId, MuseGenerationRef, MusePortraitId, MuseVideoBatchId, MuseVideoBatchParams } from '../src/generation-types.ts'
 import {
   MuseVideoBatches, videoBatchId, type MuseVideoBatchOptions, type MuseVideoBatchRecord, type MuseVideoEpisodePlan,
 } from '../src/video-batch.ts'
@@ -45,6 +45,9 @@ const settled = async (batches: MuseVideoBatches, id: MuseVideoBatchId) => {
   return batches.view(id)
 }
 const keys = (submitted: ReadonlyArray<{ key: string }>, id: string) => submitted.map(item => item.key.slice(id.length))
+/** Each submitted shot's key suffix with its `confirm_portrait_fallback`. */
+const confirmations = (submitted: ReadonlyArray<{ key: string; body: object }>, id: string) =>
+  submitted.map(item => [item.key.slice(id.length), (item.body as { confirm_portrait_fallback?: true }).confirm_portrait_fallback])
 type ShotsOnDisk = MuseVideoBatchRecord['episodes'][number]['shots']
 /** Every shot of a batch as its file holds it now. */
 const onDisk = async (folder: string, id: string): Promise<ShotsOnDisk> =>
@@ -817,4 +820,58 @@ it('says what a failed shot cost, and what a resume pays again for it', async ()
   await batches.start(draft, { sessionId: 'session-1', cwd: '/work' })
   expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'done', spent: { fen: 1200 } })
   expect(batches.view(start.batch_id, '1').shots?.[0]).toMatchObject({ state: 'done', cost_fen: 500, earlier_fen: 200 })
+})
+
+it('names each shot\'s portraits in the estimate, shows a failed one on the card and confirms it on the shots that name it', async () => {
+  const { client, submitted } = gateway()
+  const priced = client.videoEstimate.getMockImplementation()
+  const fallback = { char_id: brandString<MusePortraitId>('c_1'), fail_reason: '不是人脸', text: '这个人像入库没通过（原因：不是人脸），会改用原图生成，可能被审核拦下；被拦下不扣钱' }
+  // c_9 was not asked for, so no shot of this start names it and the card does not show it.
+  client.videoEstimate.mockImplementationOnce(async (items, signal) => ({ ...await priced!(items, signal),
+    portrait_fallback: [fallback, { char_id: brandString<MusePortraitId>('c_9'), text: '另一个' }] }))
+  const { batches } = await setup(client, { concurrency: 1 })
+  const draft = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: PARAMS, seconds: 'script', episodes: [{ episode: '1', shots: [
+    { shot: '1', prompt: '陈山回头', refs: ['portrait:c_1', 'ref-x'], duration_sec: 5 },
+    { shot: '2', prompt: '林月看陈山', refs: ['portrait:c_2'], first_frame: 'portrait:c_1', duration_sec: 5 },
+    { shot: '3', prompt: '空镜', duration_sec: 5 },
+    { shot: '4', prompt: '陈山走远', refs: ['portrait:c_1', 'portrait:c_1'], duration_sec: 5 },
+  ] }] })
+  expect(client.videoEstimate.mock.calls[0]![0]).toEqual([
+    { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', duration_sec: 5, shots: 2, portraits: ['c_1'] },
+    { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', duration_sec: 5, shots: 1, portraits: ['c_1', 'c_2'] },
+    { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', duration_sec: 5, shots: 1 }])
+  expect(draft.pending.portrait_fallback).toEqual([{ ...fallback, episode: '1', shot: '1', shots: 3 }])
+  const view = await batches.start(draft, { sessionId: 'session-1', cwd: undefined })
+  await settled(batches, view.batch_id)
+  expect(confirmations(submitted, view.batch_id)).toEqual([['-1', true], ['-2', true], ['-3', undefined], ['-4', true]])
+  expect((submitted[1]!.body as { refs: string[]; first_frame: string })).toMatchObject({ refs: ['portrait:c_2'], first_frame: 'portrait:c_1' })
+
+  await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
+    episodes: [{ episode: '1', shots: [{ shot: '1', prompt: 'p', refs: ['portrait:陈山'], duration_sec: 5 }] }] }))
+    .rejects.toMatchObject({ code: 'invalid-input' })
+  await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
+    episodes: [{ episode: '1', shots: [{ shot: '1', prompt: 'p', first_frame: 'portrait:x_1', duration_sec: 5 }] }] }))
+    .rejects.toMatchObject({ code: 'invalid-input', reason: '「1」的「1」的人像要写成 portrait:c_…，编号来自 muse_asset_card。' })
+})
+
+it('stops on a shot refused for a failed portrait nobody confirmed, then names it on the resume card and confirms it', async () => {
+  const { client, submitted } = gateway()
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('portrait-fallback-unconfirmed', '有人像入库没通过，确认后带上 confirm_portrait_fallback 再提交'))
+  const { batches } = await setup(client, { concurrency: 1 })
+  const params = { ...PARAMS, ratio: null }
+  const draft = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params, seconds: 'script', episodes: [{ episode: '1', shots: [
+    { shot: '1', prompt: '陈山回头', refs: ['portrait:c_1'], duration_sec: 5 }, { shot: '2', prompt: '陈山走远', refs: ['portrait:c_1'], duration_sec: 5 },
+  ] }] })
+  expect(draft.pending.portrait_fallback).toEqual([])
+  const view = await batches.start(draft, { sessionId: 'session-1', cwd: undefined })
+  expect(await settled(batches, view.batch_id)).toMatchObject({ state: 'stopped', totals: { failed: 1, queued: 1 }, stop: { reason: 'failed', episode: '1', shot: '1',
+    text: '这个镜头用到的人像入库没通过，网关没有收下这个镜头，也没扣钱；接着出时付款卡会写明这个人像改用原图生成，请对方确认。' } })
+  const fallback = { char_id: brandString<MusePortraitId>('c_1'), text: '这个人像入库没通过，会改用原图生成，可能被审核拦下；被拦下不扣钱' }
+  client.videoEstimate.mockResolvedValueOnce({ fen: 1000, basis: '按秒', items: [{ fen: 1000, basis: '按秒' }], portrait_fallback: [fallback] })
+  const again = await batches.replan(view.batch_id, {})
+  expect(again.pending.portrait_fallback).toEqual([{ ...fallback, episode: '1', shot: '1', shots: 2 }])
+  expect(client.videoEstimate.mock.calls.at(-1)![0]).toEqual([{ model: 'seedance-2.0', resolution: '720p', duration_sec: 5, shots: 2, portraits: ['c_1'] }])
+  await batches.start(again, { sessionId: 'session-1', cwd: undefined })
+  expect(await settled(batches, view.batch_id)).toMatchObject({ state: 'done' })
+  expect(confirmations(submitted, view.batch_id)).toEqual([['-1-r1', true], ['-2', true]])
 })

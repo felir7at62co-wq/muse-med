@@ -18,10 +18,15 @@ import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { assetCardFrom, assetStem, mountMuseAssetCard, type AssetCard, type AssetSyncService } from '../src/asset-card.ts'
+import {
+  assetCardFrom, assetStem, gatewayPortraits, mountMuseAssetCard, type AssetCard, type AssetPortraitOptions, type AssetPortraitService,
+  type AssetSyncService,
+} from '../src/asset-card.ts'
 import { mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
 import type { MuseGenerationClient } from '../src/generation.ts'
-import type { MuseGenerationJob, MuseGenerationJobId, MuseGenerationRef, MuseGenerationRequestId } from '../src/generation-types.ts'
+import type {
+  MuseGenerationJob, MuseGenerationJobId, MuseGenerationRef, MuseGenerationRequestId, MusePortrait, MusePortraitId,
+} from '../src/generation-types.ts'
 
 const contexts: Context[] = [], roots: string[] = [], servers: Server[] = []
 afterEach(async () => {
@@ -34,7 +39,8 @@ const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000
 const job = (id: string, state: MuseGenerationJob['state'], extra: Partial<MuseGenerationJob> = {}): MuseGenerationJob =>
   ({ job_id: brandString<MuseGenerationJobId>(id), kind: 'image', state, outputs: state === 'done' ? [{ ref: brandString<MuseGenerationRef>(`ref-${id}`), type: 'image' }] : [], ...extra })
 
-async function fixture(answer: 'yes' | 'no' = 'yes', sync?: AssetSyncService, publish?: (card: Record<string, unknown>) => Promise<void>) {
+async function fixture(answer: 'yes' | 'no' = 'yes', sync?: AssetSyncService, publish?: (card: Record<string, unknown>) => Promise<void>,
+  portraits?: AssetPortraitOptions) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-asset-card-'))); roots.push(cwd)
   const project = join(cwd, 'drama')
   await mkdir(project)
@@ -71,7 +77,8 @@ async function fixture(answer: 'yes' | 'no' = 'yes', sync?: AssetSyncService, pu
     const { images } = mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageModel: 'muse-image', imageWaitMs: 0, pollMs: 10,
       maxItems: 3, concurrency: 2, directory: 'source/media/generated', maxDownloadBytes: 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg',
       ffprobePath: 'ffprobe', commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536, videoGeneration: false })
-    mountMuseAssetCard(scope, images, { pollMs: 10, followMs: 60_000, ...(publish === undefined ? {} : { publish }) })
+    mountMuseAssetCard(scope, images, { pollMs: 10, followMs: 60_000, ...(publish === undefined ? {} : { publish }),
+      ...(portraits === undefined ? {} : { portraits }) })
   } })
   const driver = await mountAgentLoopTestHarness(ctx)
   const agent = await driver.create(SessionId(sessionId), {}, { cwd })
@@ -461,4 +468,152 @@ it('shows each change on the web console with names, states, costs and result re
   expect(last).toMatchObject({ items: [{ picked: 1, versions: [{ n: 1, state: 'done', cost_fen: 55, ref: 'ref-job-1' }] }, {}, {}] })
   const text = JSON.stringify(posts)
   for (const hidden of ['prompt', 'job_id', 'request_id', 'file', 'assets/']) expect(text).not.toContain(hidden)
+})
+
+/** A fake portrait service of the gateway: registrations number the portraits c_1, c_2…; a read reports the portrait failed. */
+function portraitService() {
+  let next = 0
+  return {
+    enrol: vi.fn<AssetPortraitService['enrol']>(async () => {
+      next += 1
+      return { char_id: brandString<MusePortraitId>(`c_${next}`), status: 'pending' as const, checked_at: null }
+    }),
+    status: vi.fn<AssetPortraitService['status']>(async id => ({ char_id: id, status: 'failed' as const, fail_reason: '不是人脸', checked_at: '2026-12-05T00:00:00.000Z' })),
+    upload: vi.fn<AssetPortraitService['upload']>(async (_project, file) => brandString<MuseGenerationRef>(`up-${file.length}`)),
+  }
+}
+
+/** A saved card with one made character version per entry, as an older Muse left it. */
+async function savedCard(project: string, items: ReadonlyArray<Record<string, unknown>>): Promise<void> {
+  await mkdir(join(project, 'assets'), { recursive: true })
+  await writeFile(join(project, 'assets', 'asset-card.json'), JSON.stringify({ version: 1, items }))
+}
+const made = (id: string, name: string, version: Record<string, unknown>, category = 'character') =>
+  ({ id, category, name, prompt: name, picked: 1, versions: [{ n: 1, state: 'done', at: '2026-12-01T00:00:00.000Z', quote_fen: 60,
+    file: `assets/角色/${name}-v1.png`, ...version }] })
+
+it('registers each new character version as a portrait from its generated image and names it to the agent, never scenes or posters', async () => {
+  const service = portraitService()
+  const f = await fixture('yes', undefined, undefined, { service, concurrency: 2, checkMs: 60_000 })
+  await f.call('muse_asset_card', LIST)
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-k1' })
+  for (const id of ['job-1', 'job-2', 'job-3']) f.jobs.set(id, job(id, 'done'))
+  await f.until(async () => (await f.card()).items.every(item => item.versions[0]?.state === 'done') && (await f.card()).items[0]?.versions[0]?.portrait !== undefined)
+  expect(service.enrol.mock.calls.map(call => call[0])).toEqual(['ref-job-1'])
+  expect(service.upload).not.toHaveBeenCalled()
+  expect((await f.card()).items[0]?.versions[0]?.portrait).toMatchObject({ char_id: 'c_1', status: 'pending' })
+  const summary = await f.call('muse_asset_card', { project: 'drama' })
+  const items = summary['items'] as Array<Record<string, unknown>>
+  expect(items[0]).toMatchObject({ portrait: 'portrait:c_1', portrait_status: 'pending' })
+  expect(items[0]).not.toHaveProperty('portrait_fail_reason')
+  expect(items[1]).not.toHaveProperty('portrait')
+  expect(summary).not.toHaveProperty('notes')
+
+  // A new version that could not be saved is not registered.
+  f.client.media.mockResolvedValueOnce([{ ref: brandString<MuseGenerationRef>('ref-job-4'), code: 'gone' }])
+  await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], request_id: 'asset-k2' })
+  f.jobs.set('job-4', job('job-4', 'done'))
+  await f.until(async () => (await f.card()).items[0]?.versions[1]?.state === 'failed')
+  expect((await f.card()).items[0]?.versions[1]?.reason).toBe('出好了但没存下来（gone）')
+  // Nor is a done job that left no image.
+  await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], request_id: 'asset-k3' })
+  f.jobs.set('job-5', job('job-5', 'done', { outputs: [] }))
+  await f.until(async () => (await f.card()).items[0]?.versions[2]?.state === 'failed')
+  expect((await f.card()).items[0]?.versions[2]?.reason).toBe('出好了但没存下来（unavailable）')
+  expect(service.enrol).toHaveBeenCalledTimes(1)
+})
+
+it('registers an older card\'s characters when the card is read, two at a time, and reads a stale pending portrait again', async () => {
+  const service = portraitService()
+  let active = 0, most = 0
+  const gates: Array<() => void> = []
+  const hold = async () => {
+    active += 1; most = Math.max(most, active)
+    await new Promise<void>((resolve) => { gates.push(resolve) })
+    active -= 1
+  }
+  let next = 0
+  service.enrol.mockImplementation(async () => {
+    await hold()
+    next += 1
+    return { char_id: brandString<MusePortraitId>(`c_${next}`), status: 'pending', checked_at: null }
+  })
+  service.status.mockImplementation(async (id) => {
+    await hold()
+    return { char_id: id, status: 'failed', fail_reason: '不是人脸', checked_at: '2026-12-05T00:00:00.000Z' }
+  })
+  const f = await fixture('yes', undefined, undefined, { service, concurrency: 2, checkMs: 60_000 })
+  const fresh = new Date().toISOString()
+  await savedCard(f.project, [
+    made('a1', '陈山', { ref: 'ref-old-1' }),
+    made('a2', '林月', {}),
+    made('a3', '老道', { portrait: { char_id: 'c_old', status: 'pending', checked_at: '2026-12-01T00:00:00.000Z' } }),
+    made('a4', '小妖', { portrait: { char_id: 'c_active', status: 'active', checked_at: '2026-12-01T00:00:00.000Z' } }),
+    made('a5', '阿福', { portrait: { char_id: 'c_fresh', status: 'pending', checked_at: fresh } }),
+    made('a6', '山神庙', {}, 'scene'),
+    { id: 'a7', category: 'character', name: '未出', prompt: '未出', versions: [] },
+  ])
+  await f.card()
+  await f.until(async () => gates.length === 2)
+  expect(most).toBe(2)
+  for (let released = 0; released < 3; released += 1) {
+    await f.until(async () => gates.length > 0)
+    gates.shift()?.()
+  }
+  await f.until(async () => (await f.card()).items[2]?.versions[0]?.portrait?.status === 'failed' && (await f.card()).items[1]?.versions[0]?.portrait !== undefined
+    && (await f.card()).items[0]?.versions[0]?.portrait !== undefined)
+  expect(most).toBe(2)
+  expect(service.enrol.mock.calls.map(call => call[0]).sort()).toEqual(['ref-old-1', `up-${'assets/角色/林月-v1.png'.length}`])
+  expect(service.upload).toHaveBeenCalledWith(f.project, 'assets/角色/林月-v1.png', expect.any(AbortSignal))
+  expect(service.status.mock.calls.map(call => call[0])).toEqual(['c_old'])
+
+  // The agent's read waits for nothing more: every character has a portrait and none is stale.
+  const summary = await f.call('muse_asset_card', { project: 'drama' })
+  expect(summary['items']).toMatchObject([{ portrait_status: 'pending' }, { portrait_status: 'pending' },
+    { portrait: 'portrait:c_old', portrait_status: 'failed', portrait_fail_reason: '不是人脸' }, { portrait: 'portrait:c_active', portrait_status: 'active' },
+    { portrait: 'portrait:c_fresh', portrait_status: 'pending' }, { category: 'scene' }, { state: 'not-made' }])
+  expect(service.enrol).toHaveBeenCalledTimes(2)
+  expect(service.status).toHaveBeenCalledTimes(1)
+})
+
+it('says when a character could not be registered, and registers the version the person picks', async () => {
+  const service = portraitService()
+  service.enrol.mockRejectedValueOnce(new Error('网关暂时连不上'))
+  const f = await fixture('yes', undefined, undefined, { service, concurrency: 1, checkMs: 60_000 })
+  const character = made('a1', '陈山', { ref: 'ref-v1' })
+  await savedCard(f.project, [{ ...character, versions: [...character.versions,
+    { n: 2, state: 'done', at: '2026-12-02T00:00:00.000Z', quote_fen: 60, file: 'assets/角色/陈山-v2.png', ref: 'ref-v2' }] }])
+  const first = await f.call('muse_asset_card', { project: 'drama' })
+  expect(first['notes']).toEqual(['有 1 个角色的人像这次没登记上，视频先用它们的图片文件；下次读资产卡会再试'])
+  expect(first['items']).toMatchObject([{ id: 'a1' }])
+  expect((first['items'] as Array<Record<string, unknown>>)[0]).not.toHaveProperty('portrait')
+
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 2 } })).status).toBe(200)
+  await f.until(async () => (await f.card()).items[0]?.versions[1]?.portrait !== undefined)
+  expect(service.enrol.mock.calls.map(call => call[0])).toEqual(['ref-v1', 'ref-v2'])
+  expect(await f.call('muse_asset_card', { project: 'drama' })).toMatchObject({ items: [{ portrait: 'portrait:c_1' }] })
+})
+
+it('calls the gateway for portraits and uploads a version through the shared upload cache', async () => {
+  const portrait: MusePortrait = { char_id: brandString<MusePortraitId>('c_1'), status: 'active', checked_at: null }
+  const image = brandString<MuseGenerationRef>('ref-1')
+  const client = { enrolPortrait: vi.fn(async () => portrait), portrait: vi.fn(async () => portrait) }
+  const uploads = { upload: vi.fn(async () => image) }
+  const service = gatewayPortraits(client, uploads)
+  const signal = new AbortController().signal
+  expect(await service.enrol(image, signal)).toBe(portrait)
+  expect(await service.status(portrait.char_id, signal)).toBe(portrait)
+  expect(await service.upload('/drama', 'assets/角色/陈山-v1.png', signal)).toBe(image)
+  expect(client.enrolPortrait).toHaveBeenCalledWith(image, signal)
+  expect(client.portrait).toHaveBeenCalledWith(portrait.char_id, signal)
+  expect(uploads.upload).toHaveBeenCalledWith('/drama', 'assets/角色/陈山-v1.png', 'image', signal)
+})
+
+it('reads a saved portrait and leaves out one it cannot read, so the version is registered again', () => {
+  const read = (portrait: unknown) => assetCardFrom({ version: 1, items: [made('a1', '陈山', { portrait })] }).items[0]?.versions[0]?.portrait
+  expect(read({ char_id: 'c_1', status: 'failed', fail_reason: '不是人脸', checked_at: '2026-12-05T00:00:00.000Z' }))
+    .toEqual({ char_id: 'c_1', status: 'failed', fail_reason: '不是人脸', checked_at: '2026-12-05T00:00:00.000Z' })
+  expect(read({ char_id: 'c_1', status: 'pending', checked_at: '2026-12-05T00:00:00.000Z' })).toEqual({ char_id: 'c_1', status: 'pending', checked_at: '2026-12-05T00:00:00.000Z' })
+  for (const bad of [null, { char_id: 'x_1', status: 'pending', checked_at: 'now' }, { char_id: 'c_1', status: 'enrolling', checked_at: 'now' },
+    { char_id: 'c_1', status: 'pending' }, { status: 'pending', checked_at: 'now' }]) expect(read(bad)).toBeUndefined()
 })

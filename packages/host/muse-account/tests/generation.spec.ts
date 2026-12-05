@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { afterEach, expect, it } from 'vitest'
 import { MuseGenerationClient } from '../src/generation.ts'
-import type { MuseGenerationJobId, MuseGenerationRef, MuseGenerationRequestId } from '../src/generation-types.ts'
+import type { MuseGenerationJobId, MuseGenerationRef, MuseGenerationRequestId, MusePortraitId } from '../src/generation-types.ts'
 import { writeMuseSession } from '../src/session.ts'
 
 const dirs: string[] = []
@@ -14,7 +14,8 @@ afterEach(async () => { await Promise.all(dirs.splice(0).map(path => rm(path, { 
 
 interface Seen { readonly url: string; readonly init: RequestInit }
 
-async function fixture(reply: (url: string, init: RequestInit) => Response | Promise<Response>, signedIn = true) {
+async function fixture(reply: (url: string, init: RequestInit) => Response | Promise<Response>, signedIn = true,
+  deadlines: { readonly requestTimeoutMs?: number; readonly portraitSubmitTimeoutMs?: number } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'muse-generation-'))
   dirs.push(dir)
   const baseUrl = 'https://muse.test', sessionFile = join(dir, 'session.json')
@@ -25,8 +26,8 @@ async function fixture(reply: (url: string, init: RequestInit) => Response | Pro
     seen.push({ url, init: init ?? {} })
     return await reply(url, init ?? {})
   }
-  const client = new MuseGenerationClient({ baseUrl, sessionFile, requestTimeoutMs: 2000, uploadTimeoutMs: 2000, maxReplyBytes: 65_536,
-    maxImageBytes: 16, maxVideoBytes: 1024, fetcher })
+  const client = new MuseGenerationClient({ baseUrl, sessionFile, requestTimeoutMs: 2000, uploadTimeoutMs: 2000,
+    portraitSubmitTimeoutMs: 2000, maxReplyBytes: 65_536, maxImageBytes: 16, maxVideoBytes: 1024, fetcher, ...deadlines })
   return { client, seen }
 }
 
@@ -274,4 +275,50 @@ it('reports a paid submission whose key conflicts or whose 2xx receipt cannot be
   await expect(broken.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'uncertain' })
   const read = await fixture(() => new Response('{"job_id":', { status: 200, headers: { 'content-type': 'application/json' } }))
   await expect(read.client.job(brandString<MuseGenerationJobId>('job-1'))).rejects.toMatchObject({ code: 'invalid-response' })
+})
+
+const portraitId = (value: string) => brandString<MusePortraitId>(value)
+const FALLBACK = [{ char_id: 'c_1', fail_reason: '不是人脸', text: '这个人像入库没通过（原因：不是人脸），会改用原图生成，可能被审核拦下；被拦下不扣钱' }]
+
+it('registers and reads portraits, names them in estimates, and refuses a clip whose failed portrait was not confirmed', async () => {
+  const { client, seen } = await fixture((url) => {
+    if (url.endsWith('/api/muse/gen/portraits')) {
+      return Response.json({ char_id: 'c_1', status: 'pending', reused: true, checked_at: null, created_at: '2026-12-05T00:00:00.000Z' })
+    }
+    if (url.endsWith('/api/muse/gen/portraits/c_1')) {
+      return Response.json({ char_id: 'c_1', status: 'failed', fail_reason: '不是人脸', fallback_text: FALLBACK[0]!.text,
+        checked_at: '2026-12-05T00:01:00.000Z', created_at: '2026-12-05T00:00:00.000Z' })
+    }
+    if (url.endsWith('/video/estimate')) {
+      return Response.json({ fen: 500, cap_fen: 530, basis: '共 1 项', items: [{ fen: 500, cap_fen: 530, basis: '5 秒 × 1 条' }], portrait_fallback: FALLBACK })
+    }
+    return Response.json({ code: 'portrait_fallback_unconfirmed', reason: '有人像入库没通过，确认后带上 confirm_portrait_fallback 再提交', portrait_fallback: FALLBACK },
+      { status: 409 })
+  })
+  expect(await client.enrolPortrait(ref('ref-1'))).toEqual({ char_id: 'c_1', status: 'pending', checked_at: null })
+  expect([seen[0]!.url, seen[0]!.init.method, JSON.parse(seen[0]!.init.body as string)]).toEqual(['https://muse.test/api/muse/gen/portraits', 'POST', { ref: 'ref-1' }])
+  expect(await client.portrait(portraitId('c_1'))).toEqual({ char_id: 'c_1', status: 'failed', fail_reason: '不是人脸', checked_at: '2026-12-05T00:01:00.000Z' })
+  expect(seen[1]!.init.method).toBe('GET')
+  const estimate = await client.videoEstimate([{ model: 'seedance-2.0', duration_sec: 5, shots: 1, portraits: [portraitId('c_1')] }])
+  expect(estimate.portrait_fallback).toEqual(FALLBACK)
+  expect(JSON.parse(seen[2]!.init.body as string)).toEqual({ items: [{ model: 'seedance-2.0', duration_sec: 5, shots: 1, portraits: ['c_1'] }] })
+  // The gateway refused the clip before any charge, so the refusal is certain, not an unknown acceptance.
+  await expect(client.submit('video', key, { prompt: 'p', refs: [ref('portrait:c_1')] }, true))
+    .rejects.toMatchObject({ code: 'portrait-fallback-unconfirmed' })
+  await client.submit('video', key, { prompt: 'p', refs: [ref('portrait:c_1')], confirm_portrait_fallback: true }, true).catch(() => undefined)
+  expect(JSON.parse(seen[4]!.init.body as string)).toMatchObject({ refs: ['portrait:c_1'], confirm_portrait_fallback: true })
+  const odd = await fixture(() => Response.json({ char_id: 'portrait-1', status: 'pending', checked_at: null }))
+  await expect(odd.client.enrolPortrait(ref('ref-1'))).rejects.toMatchObject({ code: 'invalid-response' })
+})
+
+it('waits longer for a video that names a portrait, which 剧变 may enrol while the gateway answers', async () => {
+  // The gateway answers after 300 ms unless the request's deadline aborts it first.
+  const { client } = await fixture(async (_url, init) => await new Promise<Response>((resolve, reject) => {
+    const timer = setTimeout(() => { resolve(Response.json({ job_id: 'job-1', request_id: 'batch-1', state: 'queued' })) }, 300)
+    init.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(new Error('aborted')) })
+  }), true, { requestTimeoutMs: 100, portraitSubmitTimeoutMs: 5000 })
+  await expect(client.submit('video', key, { prompt: 'p', refs: [ref('portrait:c_1')] }, true)).resolves.toMatchObject({ job_id: 'job-1' })
+  await expect(client.submit('video', key, { prompt: 'p', first_frame: ref('portrait:c_1') }, true)).resolves.toMatchObject({ job_id: 'job-1' })
+  await expect(client.submit('video', key, { prompt: 'p', refs: [ref('ref-1')] }, true)).rejects.toMatchObject({ code: 'uncertain' })
+  await expect(client.submit('image', key, { prompt: 'p', refs: [ref('portrait:c_1')] }, true)).rejects.toMatchObject({ code: 'uncertain' })
 })

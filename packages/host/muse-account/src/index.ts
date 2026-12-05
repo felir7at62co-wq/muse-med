@@ -25,7 +25,7 @@ import { MuseMediaImporter } from './media-import.ts'
 import { mountMuseMediaTools } from './media-tools.ts'
 import { MuseGenerationClient } from './generation.ts'
 import { mountMuseGenerationTools, MuseGenerationUploads } from './generation-tools.ts'
-import { mountMuseAssetCard } from './asset-card.ts'
+import { gatewayPortraits, mountMuseAssetCard } from './asset-card.ts'
 import { MuseVideoBatches } from './video-batch.ts'
 import { mountMuseVideoProjectTools, videoProjectReader } from './video-project-tools.ts'
 import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from './video-tools.ts'
@@ -155,6 +155,8 @@ export interface Config {
   readonly generationRequestTimeoutMs: number
   /** Deadline for one direct upload of a reference image or source video to company storage. */
   readonly generationUploadTimeoutMs: number
+  /** Deadline for one video submission that names a portrait, which 剧变 may enrol while the gateway waits; above the gateway's own wait. */
+  readonly generationPortraitSubmitTimeoutMs: number
   /** Maximum complete JSON reply accepted from the generation endpoints. */
   readonly generationMaxReplyBytes: number
   /** Largest reference image uploaded for generation; the gateway enforces its own limit too. */
@@ -183,6 +185,12 @@ export interface Config {
   readonly assetCard: boolean
   /** How long the asset card follows a submitted image before it shows the image as not made. */
   readonly assetCardFollowMs: number
+  /** With `videoGeneration`, register each character image of the asset card as a 剧变 portrait through the gateway (free). */
+  readonly assetCardPortraits: boolean
+  /** Character images registered as portraits, or read again, at once. */
+  readonly assetCardPortraitConcurrency: number
+  /** How old a pending portrait's saved state may be before reading the asset card asks the gateway again, in milliseconds. */
+  readonly assetCardPortraitCheckMs: number
   /** Largest generated output one save downloads. */
   readonly generationMaxDownloadBytes: number
   /** Deadline for downloading one generated output. */
@@ -369,6 +377,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   videoGeneration: Schema.boolean().default(false),
   generationRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
   generationUploadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
+  generationPortraitSubmitTimeoutMs: Schema.number().step(1).min(60_000).max(660_000).default(240_000),
   generationMaxReplyBytes: Schema.number().step(1).min(1024).max(16_777_216).default(1_048_576),
   generationMaxImageBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(20_971_520),
   generationMaxVideoBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
@@ -380,6 +389,9 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   generationDirectory: Schema.string().pattern(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u).default('source/media/generated'),
   assetCard: Schema.boolean().default(true),
   assetCardFollowMs: Schema.number().step(1).min(60_000).max(86_400_000).default(1_800_000),
+  assetCardPortraits: Schema.boolean().default(true),
+  assetCardPortraitConcurrency: Schema.number().step(1).min(1).max(8).default(2),
+  assetCardPortraitCheckMs: Schema.number().step(1).min(1_000).max(86_400_000).default(60_000),
   generationMaxDownloadBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
   generationDownloadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
   videoBatchMaxEpisodes: Schema.number().step(1).min(1).max(1_000).default(100),
@@ -516,8 +528,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     const client = new MuseGenerationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
       requestTimeoutMs: config.generationRequestTimeoutMs, uploadTimeoutMs: config.generationUploadTimeoutMs,
-      maxReplyBytes: config.generationMaxReplyBytes, maxImageBytes: config.generationMaxImageBytes,
-      maxVideoBytes: config.generationMaxVideoBytes })
+      portraitSubmitTimeoutMs: config.generationPortraitSubmitTimeoutMs, maxReplyBytes: config.generationMaxReplyBytes,
+      maxImageBytes: config.generationMaxImageBytes, maxVideoBytes: config.generationMaxVideoBytes })
     generation = client
     const uploads = new MuseGenerationUploads(client)
     // Batches run in the background of this plugin scope; a batch still running when it unloads becomes interrupted.
@@ -565,6 +577,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               consolePath: config.adminConsolePath, requestTimeoutMs: config.adminRequestTimeoutMs }) : undefined
             if (web !== undefined) cards.effect(() => () => { web.dispose() }, 'muse-account: stop asset card posts')
             mountMuseAssetCard(cards, generated.images, { pollMs: config.generationPollMs, followMs: config.assetCardFollowMs,
+              ...(config.assetCardPortraits && batches !== undefined ? { portraits: { service: gatewayPortraits(client, uploads),
+                concurrency: config.assetCardPortraitConcurrency, checkMs: config.assetCardPortraitCheckMs } } : {}),
               ...(web === undefined ? {} : { publish: async (card) => { await web.putAssetCard(card) } }) })
           })
         }

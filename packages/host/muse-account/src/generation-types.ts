@@ -11,6 +11,9 @@ export type MuseGenerationRequestId = Branded<'MuseGenerationRequestId'>
 /** Opaque storage reference for an uploaded input or a generated output; it is never a URL. */
 export type MuseGenerationRef = Branded<'MuseGenerationRef'>
 
+/** Gateway ID (`c_…`) of a face image registered as a 剧变 portrait; a video names it as `portrait:<id>` in `refs` or `first_frame`. */
+export type MusePortraitId = Branded<'MusePortraitId'>
+
 /** Paid operations relayed by the gateway. */
 export type MuseGenerationKind = 'image' | 'video' | 'upscale' | 'erase'
 
@@ -137,6 +140,12 @@ export interface MuseVideoRequest extends MuseGenerationCommon {
   readonly based_on?: MuseGenerationRef
   /** Confirmed quote for submission, including an unpriced `null`; ignored when quoting or recovering an accepted request. */
   readonly expected_quote_fen?: number | null
+  /**
+   * The person confirmed on the money card that the failed portraits this clip names fall back to their original images; without
+   * it such a submission is refused with `portrait-fallback-unconfirmed`. Like `expected_quote_fen`, it is not part of the request
+   * a key is bound to.
+   */
+  readonly confirm_portrait_fallback?: true
 }
 
 /** Video upscale of one stored source. */
@@ -212,6 +221,8 @@ export interface MuseVideoEstimateItem {
   readonly ratio?: MuseGenerationRatio
   readonly duration_sec: number
   readonly shots: number
+  /** Portraits the entry's clips name, each once and at most the model's reference image count. */
+  readonly portraits?: readonly MusePortraitId[]
 }
 
 /** Total and per-item video price; null where a price cannot be worked out. */
@@ -227,6 +238,32 @@ export interface MuseVideoEstimate {
     readonly cap_fen?: number | null | undefined
     readonly basis: string
   }>
+  /** Portraits the entries name whose enrolment failed, each once; absent when there are none. */
+  readonly portrait_fallback?: readonly MusePortraitFallback[] | undefined
+}
+
+/** Where a portrait's enrolment stands: `pending` until 剧变 enrols it during the first video that names it, then `active` or `failed`. */
+export type MusePortraitStatus = 'pending' | 'active' | 'failed'
+
+/** One portrait as the gateway reports it. */
+export interface MusePortrait {
+  readonly char_id: MusePortraitId
+  readonly status: MusePortraitStatus
+  /** 剧变's reason, given with `failed`. */
+  readonly fail_reason?: string | undefined
+  /** When the gateway last read the state from 剧变, ISO 8601; null before its first read. */
+  readonly checked_at: string | null
+}
+
+/**
+ * A portrait whose enrolment failed, named before a video uses it: 剧变 then sends the original image, which moderation may
+ * refuse at no charge.
+ */
+export interface MusePortraitFallback {
+  readonly char_id: MusePortraitId
+  readonly fail_reason?: string | undefined
+  /** The gateway's sentence for the money card. */
+  readonly text: string
 }
 
 /**
@@ -417,7 +454,7 @@ export interface MuseGenerationModels {
 export type MuseGenerationFailure =
   | 'sign-in-required' | 'quota-exhausted' | 'upstream-unavailable' | 'request-conflict' | 'rate-limited' | 'invalid-input'
   | 'forbidden' | 'not-found' | 'not-ready' | 'gone' | 'uncertain' | 'server-not-configured' | 'invalid-response'
-  | 'unavailable' | 'upload-failed' | 'file-too-large'
+  | 'unavailable' | 'upload-failed' | 'file-too-large' | 'portrait-fallback-unconfirmed'
 
 /** Origin-bound private session and explicit transport limits supplied by the product. */
 export interface MuseGenerationOptions {
@@ -427,6 +464,8 @@ export interface MuseGenerationOptions {
   readonly requestTimeoutMs: number
   /** Deadline for one direct storage upload. */
   readonly uploadTimeoutMs: number
+  /** Deadline for one video submission that names a portrait, which 剧变 may enrol while the gateway waits. */
+  readonly portraitSubmitTimeoutMs: number
   /** Maximum complete JSON reply accepted from the gateway. */
   readonly maxReplyBytes: number
   /** Largest image the gateway accepts for upload. */

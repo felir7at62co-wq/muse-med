@@ -170,6 +170,9 @@ const retriedCost = (pending: MuseVideoBatchDraft['pending']): string => pending
   ? `这次重出 ${money(pending.retried_fen)}`
   : `上次已扣 ¥${(pending.retried_earlier_fen / 100).toFixed(2)}，这次重出再扣 ${money(pending.retried_fen)}`
 
+/** Portraits a money card names one by one; the rest share one line. */
+const PORTRAIT_LINES = 5
+
 /** The money card's text for starting or resuming a batch, in at most 40 lines. */
 function confirmation(draft: MuseVideoBatchDraft, resume: boolean): string {
   const { view, pending } = draft
@@ -177,6 +180,11 @@ function confirmation(draft: MuseVideoBatchDraft, resume: boolean): string {
   const first = labels[0] ?? '', last = labels.at(-1) ?? ''
   const range = labels.length <= 1 ? episodeName(first)
     : /^\d+$/u.test(first) && /^\d+$/u.test(last) ? `第 ${first}–${last} 集` : `${first}–${last}`
+  // Each portrait that falls back to its original image gets a line, taken from the episode lines so the card keeps 40 lines.
+  const fallback = pending.portrait_fallback.slice(0, PORTRAIT_LINES).map(entry =>
+    `人像 ${entry.char_id}（${episodeName(entry.episode)}「${entry.shot}」${entry.shots === 1 ? '' : `等 ${entry.shots} 镜`}用到）：${entry.text}`)
+  if (pending.portrait_fallback.length > PORTRAIT_LINES) fallback.push(`…（还有 ${pending.portrait_fallback.length - PORTRAIT_LINES} 个人像入库没通过，同样改用原图）`)
+  const episodes = 30 - fallback.length
   const lines = [
     `${resume ? '续出确认' : '出片确认'} · ${view.project ?? '未命名项目'}`,
     ...(resume ? [`批次 ${view.batch_id} 接着出${pending.retried === 0 ? '' : `，其中 ${pending.retried} 个镜头是重出失败的（${retriedCost(pending)}）`}`] : []),
@@ -187,9 +195,10 @@ function confirmation(draft: MuseVideoBatchDraft, resume: boolean): string {
       : `报价 ${money(pending.estimate_fen)} · 花费上限 ${money(pending.cap_fen)}`,
     ...(pending.read_back === 0 ? [] : [`另有 ${pending.read_back} 镜上次结果不确定：按原编号原样再发一次去查回，已经收下的不会重复扣费；`
       + `如果当时没送到，这次就会出片，${money(pending.read_back_fen)}，不在上面的报价里，已算进花费上限`]),
-    ...pending.episodes.slice(0, 30).map(episode =>
+    ...fallback,
+    ...pending.episodes.slice(0, episodes).map(episode =>
       `${episodeName(episode.episode)} ${episode.shots} 镜 ${minutes(episode.seconds)} ${money(episode.estimate_fen)}`),
-    ...(pending.episodes.length > 30 ? [`…（还有 ${pending.episodes.length - 30} 集）`] : []),
+    ...(pending.episodes.length > episodes ? [`…（还有 ${pending.episodes.length - episodes} 集）`] : []),
   ]
   return lines.join('\n')
 }
@@ -381,12 +390,12 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
     },
   }))
 
-  const refs = { type: 'array', items: { type: 'string' }, description: 'Result refs used as references.' } as const
+  const refs = { type: 'array', items: { type: 'string' }, description: 'Result refs used as references, or a character\'s portrait from muse_asset_card (portrait:c_…).' } as const
   const files = { type: 'array', items: { type: 'string' }, description: 'Image files in the working folder used as references.' } as const
 
   ctx.tools.register(defineTool({
     name: 'video_generate', deferLoading: true,
-    description: `Produce video shots for one or more episodes as one batch, charged to the signed-in person. When the person asks for video, call without quote and do not ask in chat first: the money card is the only confirmation. In the same reply, just before that call, tell the person in one sentence that the card is coming, with the price when you already know it, for example 「报价 ¥X，确认卡发给你了，点确认就开始出片」. The Bot's saved video settings apply; model, resolution, ratio and audio override them for this batch only, and the model is always used as named, never switched. Without a saved or named model nothing is generated: the result lists the models with prices so you can ask the person and save the answer with video_settings set. Each shot's length is its duration_sec from the shot script, or the saved fixed seconds. quote:true saves the plan with the gateway's estimate as an awaiting batch and returns its batch_id; nothing is asked, uploaded or charged. Without quote, or with batch_id of an awaiting batch (optionally with model, resolution, ratio, audio, from_episode and to_episode), the person confirms the whole batch once on the money card whatever it costs; the batch then runs in the background. Use quote:true only when the person asks for the price alone. A batch holds at most ${options.maxEpisodes} episodes and ${options.maxShots} shots. Any failed or uncertain shot stops further submissions, and so does spending past the cap on the money card.`,
+    description: `Produce video shots for one or more episodes as one batch, charged to the signed-in person. When the person asks for video, call without quote and do not ask in chat first: the money card is the only confirmation. In the same reply, just before that call, tell the person in one sentence that the card is coming, with the price when you already know it, for example 「报价 ¥X，确认卡发给你了，点确认就开始出片」. The Bot's saved video settings apply; model, resolution, ratio and audio override them for this batch only, and the model is always used as named, never switched. Without a saved or named model nothing is generated: the result lists the models with prices so you can ask the person and save the answer with video_settings set. Each shot's length is its duration_sec from the shot script, or the saved fixed seconds. When a shot shows a character of the asset card, put that character's portrait from muse_asset_card in refs instead of its image file, so its real-looking face passes 剧变's review; a portrait whose registration failed falls back to its original image, and the money card says so. quote:true saves the plan with the gateway's estimate as an awaiting batch and returns its batch_id; nothing is asked, uploaded or charged. Without quote, or with batch_id of an awaiting batch (optionally with model, resolution, ratio, audio, from_episode and to_episode), the person confirms the whole batch once on the money card whatever it costs; the batch then runs in the background. Use quote:true only when the person asks for the price alone. A batch holds at most ${options.maxEpisodes} episodes and ${options.maxShots} shots. Any failed or uncertain shot stops further submissions, and so does spending past the cap on the money card.`,
     parameters: {
       batch_key: { type: 'string', description: 'Optional stable key of 1–40 letters, digits, - or _. In this conversation the same key always names the same batch, so a repeated call never starts a second one.' },
       batch_id: { type: 'string', description: 'An awaiting batch from quote:true to start instead of episodes.' },
