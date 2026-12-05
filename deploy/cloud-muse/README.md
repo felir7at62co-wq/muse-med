@@ -54,7 +54,7 @@ Three drop-ins beside the release drop-in hold settings the owner chose for this
 | Drop-in | Setting | Why |
 |---|---|---|
 | `machine-ssh.conf` | `Environment=MUSE_MACHINE_SSH_HOSTS=1` | The machine probe lists the SSH host aliases of this host, which the Bots use to reach the owner's Mac (owner, 2026-11-28). |
-| `video-slots.conf` | `Environment=MUSE_VIDEO_SLOTS=8` | Eight concurrent video inspections for the transcription Bots; without it the count follows the host's CPU threads. |
+| `video-slots.conf` | `Environment=MUSE_VIDEO_SLOTS=12` | Twelve concurrent video inspections for the transcription Bots; without it the count follows the host's CPU threads. |
 | `video-prep.conf` | `Environment=MUSE_VIDEO_PREP_DIR=/opt/muse/cloud/state/video-prep` and `ReadWritePaths=/opt/muse/cloud/state/video-prep` | Where the short-drama presets keep video preprocessing: OCR prepared ahead of the episodes a transcription Bot will read, at most 8 GiB (`prepMaxBytes`) and paused below 10 GiB free (`prepMinFreeBytes`) (owner's choice). Create the directory for `muse-cloud` before the release that installs the drop-in. Without it the presets keep it under the product home; an empty value turns preprocessing off. Rehearsals use a throwaway directory instead. The unit runs with `ProtectSystem=strict`, so the drop-in also names the directory in `ReadWritePaths`: without it the video inspection plugin cannot write there, refuses to start, and no Bot Session resumes. Prepare and check stop when the unit cannot write the folder. |
 
 ## The `muse` command for the Bots
