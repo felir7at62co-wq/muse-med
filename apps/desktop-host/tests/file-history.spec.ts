@@ -1,4 +1,4 @@
-/** File history copies what file tools touch and tells a session when another one rewrote its file. */
+/** File history copies what file tools touch and tells a session when another one changed its file. */
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -47,8 +47,12 @@ async function boot(config: FileHistory.Config = {}, options: { withoutRoot?: bo
     async execute(args: { path: string }, exec) {
       const target = await ctx.fs.resolve(join(cwd, args.path))
       const info = await ctx.fs.stat(target)
+      if (info === undefined) {
+        ctx.emit('fs/observed', target, { kind: 'absent' }, exec)
+        throw new Error(`cannot read "${args.path}": not found`)
+      }
       const text = await ctx.fs.readText(target)
-      ctx.emit('fs/observed', target, info === undefined ? { kind: 'absent' } : { kind: 'present', version: info.version }, exec)
+      ctx.emit('fs/observed', target, { kind: 'present', version: info.version }, exec)
       return [{ type: 'text', text }]
     },
   })))
@@ -109,6 +113,26 @@ describe('file history notices', () => {
     await t.run(editor, 'fake_write', { path: 'ledger.md', text: 'a\n' })
     await writeFile(join(t.cwd, 'ledger.md'), 'b\n')
     expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))).toMatch(/ledger\.md：该文件已被其他程序于 /u)
+  })
+
+  it('says a file was removed or moved away and keeps the version the session saw', async () => {
+    const t = await boot()
+    const editor = t.session('editor')
+    await t.run(editor, 'fake_write', { path: 'frame-0001.md', text: 'F00001\n' })
+    await rm(join(t.cwd, 'frame-0001.md'))
+    const line = t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))!
+    expect(line).toMatch(/^frame-0001\.md：该文件已被其他程序于 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 删除或移走；你上次看到的版本留在 (\S+)$/u)
+    expect(await readFile(/留在 (\S+)$/u.exec(line)![1]!, 'utf8')).toBe('F00001\n')
+    expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'm' }))).toBeFalsy()
+  })
+
+  it('says a file the session found missing was created', async () => {
+    const t = await boot()
+    const editor = t.session('editor'), other = t.session('other')
+    await t.run(editor, 'fake_read', { path: 'reply.md' }).catch(() => undefined)
+    await t.run(other, 'fake_write', { path: 'reply.md', text: '收到\n' })
+    const line = t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))
+    expect(line).toMatch(/^reply\.md：该文件已被会话 other 于 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 创建$/u)
   })
 
   it('stays quiet about its own writes and its family', async () => {

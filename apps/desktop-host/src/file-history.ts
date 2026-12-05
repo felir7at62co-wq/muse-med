@@ -1,6 +1,6 @@
 /**
  * Keep earlier versions of the files sessions work with, and tell a session when a file it read or
- * wrote was rewritten by another session or program.
+ * wrote was rewritten, removed or created by another session or program.
  *
  * Every file a file tool reads or writes is copied into one directory per session working directory
  * under `root` (deduplicated, `keepVersions` per file, `maxStoreBytes` per directory and `maxTotalBytes`
@@ -29,7 +29,7 @@ import type { FileWriter } from './file-history-store.ts'
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     /**
-     * A file the session read or wrote was rewritten by another session or program.
+     * A file the session read or wrote was rewritten, removed or created by another session or program.
      * @persistenceAttribution
      */
     'muse-file-history': { kind: 'muse-file-history' } & ContextFormed
@@ -109,19 +109,39 @@ export function formatTime(at: number): string {
 }
 
 /**
- * The line a session reads when a file it worked with was rewritten.
+ * How a file differs from what a session last read or wrote: `removed` when it no longer exists, `created`
+ * when the session last found it missing, otherwise `rewritten`.
+ */
+export type FileChange = 'rewritten' | 'removed' | 'created'
+
+const CHANGE_WORDS: Record<FileChange, string> = { rewritten: '改写', removed: '删除或移走', created: '创建' }
+
+/**
+ * Classify a change between two different signatures.
+ * @param before - signature the session last saw; undefined when the file was missing.
+ * @param after - current signature; undefined when the file is missing.
+ * @returns the change.
+ */
+function changeOf(before: string | undefined, after: string | undefined): FileChange {
+  if (after === undefined) return 'removed'
+  return before === undefined ? 'created' : 'rewritten'
+}
+
+/**
+ * The line a session reads when a file it worked with changed.
  * @param file - the file as the session should name it.
- * @param writer - who rewrote it.
- * @param at - when the rewrite was found, Unix epoch milliseconds.
+ * @param change - how the file differs from what the session last saw.
+ * @param writer - who changed it.
+ * @param at - when the change was found, Unix epoch milliseconds.
  * @param copy - where the content the session last saw is kept, if it was copied.
  * @returns one line.
  */
-export function noticeLine(file: string, writer: FileWriter, at: number, copy: string | undefined): string {
+export function noticeLine(file: string, change: FileChange, writer: FileWriter, at: number, copy: string | undefined): string {
   let who = '其他程序'
   if (writer.kind === 'tool') who = `会话 ${writer.session} `
   else if (writer.kind === 'shell') who = `会话 ${writer.sessions.join(' 或 ')}（运行命令期间）`
   const kept = copy === undefined ? '' : `；你上次看到的版本留在 ${copy}`
-  return `${file}：该文件已被${who}于 ${formatTime(at)} 改写${kept}`
+  return `${file}：该文件已被${who}于 ${formatTime(at)} ${CHANGE_WORDS[change]}${kept}`
 }
 
 /**
@@ -244,7 +264,7 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
         const copy = signature === undefined ? undefined : await state.store.capture(path, Date.now())
         if (current !== undefined && !ownWork(state, current.writer)) {
           const kept = seen.copy === undefined ? undefined : join(state.store.root, seen.copy)
-          lines.push(noticeLine(display(state, path), current.writer, current.at, kept))
+          lines.push(noticeLine(display(state, path), changeOf(seen.signature, signature), current.writer, current.at, kept))
         }
         state.seen.set(path, { signature, copy })
       }
@@ -252,7 +272,7 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
     if (lines.length === 0) return undefined
     return createUserMessage({
       content: [{ type: 'text', text: lines.join('\n') }],
-      source: { ...SOURCE, form: 'notice', summary: `file history: ${lines.length} file(s) rewritten by others` },
+      source: { ...SOURCE, form: 'notice', summary: `file history: ${lines.length} file(s) changed by others` },
     })
   }
 
