@@ -56,7 +56,7 @@ export function MuseAccountDetails({ t, details, detailsTimeoutMs, usage, usageT
   if (result === undefined) return <div className={css.details} data-muse-account-details aria-busy={busy}>
     <div className={css.initial}>
       {busy ? <StateDot state="ongoing" /> : null}
-      {failed ? <Button disabled={busy} onClick={reload}>{t('detailsRetry')}</Button> : null}
+      {failed ? <Button variant="outline" disabled={busy} onClick={reload}>{t('detailsRetry')}</Button> : null}
     </div>
   </div>
   const value = result.value
@@ -75,7 +75,7 @@ export function MuseAccountDetails({ t, details, detailsTimeoutMs, usage, usageT
               cursor: undefined, range: undefined, previous: [] }))
           }}>{periods.map(period => <option key={period} value={period}>{t(periodCopy[period])}</option>)}</select>
         </label>
-        <Button disabled={busy} onClick={reload}>{t('refreshUsage')}</Button>
+        <Button variant="outline" disabled={busy} onClick={reload}>{t('refreshUsage')}</Button>
       </div>
       <p className={css.note}>{t('accountScope')}</p>
       <p className={css.note}>{t('usageScope')}</p>

@@ -271,7 +271,7 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
       {account === undefined
         ? <div className={css.actions}>
           {notice === undefined ? <p className={css.status} aria-busy="true">{t('loading')}</p> : null}
-          {notice === undefined ? null : <Button disabled={busy} onClick={() => { void readStatus() }}>{t('retry')}</Button>}
+          {notice === undefined ? null : <Button variant="outline" disabled={busy} onClick={() => { void readStatus() }}>{t('retry')}</Button>}
         </div>
         : account.state === 'signed-in'
           ? <div className={css.group}>
@@ -279,14 +279,14 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
             <p className={css.status}>{t(account.verified ? 'verified' : 'verificationPending')}</p>
             {account.workspaceLabel === undefined ? null : <p className={css.status}>{t('workspaceNamed', { workspace: account.workspaceLabel })}</p>}
             <div className={css.actions}>
-              <Button disabled={busy} onClick={() => { void readStatus() }}>{t('verify')}</Button>
+              <Button variant="outline" disabled={busy} onClick={() => { void readStatus() }}>{t('verify')}</Button>
               {account.computersUrl === undefined
                 ? null
-                : <Button disabled={busy} onClick={() => { openInBrowser(account.computersUrl) }}>{t('computers')}</Button>}
+                : <Button variant="outline" disabled={busy} onClick={() => { openInBrowser(account.computersUrl) }}>{t('computers')}</Button>}
               {account.verified && account.admin === true && account.adminUrl
-                ? <Button disabled={busy} onClick={() => { openInBrowser(account.adminUrl) }}>{t('adminManagement')}</Button>
+                ? <Button variant="outline" disabled={busy} onClick={() => { openInBrowser(account.adminUrl) }}>{t('adminManagement')}</Button>
                 : null}
-              <Button disabled={busy} onClick={() => { void signOut() }}>{t('signOut')}</Button>
+              <Button variant="outline" disabled={busy} onClick={() => { void signOut() }}>{t('signOut')}</Button>
             </div>
           </div>
           : <div className={css.group}>
@@ -300,9 +300,9 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
               : <div className={css.group}>
                 <p className={css.status} role="status">{t('browserWaiting', { code: browserAttempt.code })}</p>
                 <div className={css.actions}>
-                  <Button onClick={() => { window.open(browserAttempt.authorizeUrl, '_blank', 'noopener,noreferrer') }}>{t('browserReopen')}</Button>
-                  {notice === undefined ? null : <Button onClick={() => { setNotice(undefined); setBrowserAttempt({ ...browserAttempt }) }}>{t('browserCheck')}</Button>}
-                  <Button disabled={busy} onClick={() => { void cancelBrowser() }}>{t('browserCancel')}</Button>
+                  <Button variant="outline" onClick={() => { window.open(browserAttempt.authorizeUrl, '_blank', 'noopener,noreferrer') }}>{t('browserReopen')}</Button>
+                  {notice === undefined ? null : <Button variant="outline" onClick={() => { setNotice(undefined); setBrowserAttempt({ ...browserAttempt }) }}>{t('browserCheck')}</Button>}
+                  <Button variant="outline" disabled={busy} onClick={() => { void cancelBrowser() }}>{t('browserCancel')}</Button>
                 </div>
               </div>}
           </div>}

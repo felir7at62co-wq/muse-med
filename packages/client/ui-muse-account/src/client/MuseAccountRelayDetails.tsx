@@ -75,7 +75,7 @@ export function MuseAccountRelayDetails({ t, value, usage, usageTimeoutMs, onInv
             {periods.map(item => <option key={item} value={item}>{t(periodCopy[item])}</option>)}
           </select>
         </label>
-        <Button disabled={busy} onClick={firstPage}>{t('refreshUsage')}</Button>
+        <Button variant="outline" disabled={busy} onClick={firstPage}>{t('refreshUsage')}</Button>
       </div>
       {value.history === undefined ? null : <p className={css.note}>{t('historyOverlap')}</p>}
       <p className={css.note}>{t('accountScope')}</p>
@@ -83,7 +83,7 @@ export function MuseAccountRelayDetails({ t, value, usage, usageTimeoutMs, onInv
       {result === undefined
         ? <div className={css.initial}>
           {busy ? <StateDot state="ongoing" /> : null}
-          {failed ? <Button onClick={firstPage}>{t('usageRetry')}</Button> : null}
+          {failed ? <Button variant="outline" onClick={firstPage}>{t('usageRetry')}</Button> : null}
         </div>
         : <RelayUsagePage t={t} value={result.value} query={result.query} busy={busy} failed={failed} setQuery={setQuery} />}
     </section>

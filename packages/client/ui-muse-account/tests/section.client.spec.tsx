@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { MuseAccountSection, type MuseAccountInjected, type MuseAccountSectionProps } from '../src/client/MuseAccountSection.tsx'
 import { MuseAccountOnboarding } from '../src/client/MuseAccountOnboarding.tsx'
 import type { MuseAccountStatus, MuseAccountStatusRequest, MuseBrowserLoginAttempt, MuseBrowserLoginId } from '@deepseek-ai/dsh-muse-account/types'
+import buttonCss from '@deepseek-ai/dsh-client-ui-primitives/src/Button.module.css'
 
 afterEach(() => {
   cleanup()
@@ -447,6 +448,14 @@ it('opens only the supplied management URL for a verified administrator', async 
   expect(screen.getByRole('heading', { name: 'title', level: 3 })).toBeDefined()
   expect(open).toHaveBeenCalledExactlyOnceWith(adminUrl, '_blank', 'noopener,noreferrer')
   expect(screen.getByRole('status').textContent).toBe('openedInBrowser')
+})
+
+it('draws an outline on each signed-in account action, so it reads as a button before hover', async () => {
+  const account: MuseAccountStatus = { ...SIGNED_IN, admin: true, adminUrl: 'https://muse.test/admin', computersUrl: 'https://muse.test/computers' }
+  render(<MuseAccountSection {...props({ status: async () => ({ ok: true, value: account }) })} />)
+  for (const name of ['verify', 'computers', 'adminManagement', 'signOut']) {
+    expect((await screen.findByRole('button', { name })).classList.contains(buttonCss.outline!), name).toBe(true)
+  }
 })
 
 it.each([
