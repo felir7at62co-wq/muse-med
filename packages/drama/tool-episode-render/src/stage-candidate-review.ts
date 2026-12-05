@@ -2,8 +2,14 @@
 import { createHash } from 'node:crypto'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { pendingEpisodeSourceReview } from './approved-sources.ts'
-import { stageEpisodeDelivery } from './stage-delivery.ts'
+import { findShortDramaProject } from './delivery-policy.ts'
+import { episodePaths } from './paths.ts'
+import { preflightPreparedSourceSubtitles, type ScanSource } from './source-subtitles-preflight.ts'
+import { MissingStageSourceRecord, stageEpisodeDelivery } from './stage-delivery.ts'
+import { parseSrtDocument } from './subtitles.ts'
+import { parseTimelineDocument } from './timeline.ts'
 import type { DramaRenderReport } from './types.ts'
 import { verifyEpisode } from './verify.ts'
 
@@ -18,6 +24,7 @@ async function scopedBytes(project: string, path: string, limit: number): Promis
 }
 
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+const PREPARED_INPUT_LIMIT = 8 * 1024 * 1024
 async function readScopedReport(project: string, path: string, expected?: string): Promise<Record<string, unknown> | undefined> {
   try {
     const bytes = await scopedBytes(project, path, 1024 * 1024)
@@ -64,17 +71,42 @@ export async function currentEpisodeWarnings(project: string, episode: string, s
   return [...warnings]
 }
 
+async function diagnoseBlockedSources(input: Parameters<typeof stageEpisodeDelivery>[0], original: Error, scan: ScanSource): Promise<void> {
+  try {
+    scan.signal.throwIfAborted()
+    if (await findShortDramaProject(input.project) === undefined) return
+    const paths = episodePaths(input.project, input.episode)
+    const [timeline, subtitles, sources] = await Promise.all([input.timelinePath, input.subtitleSrt, paths.sources]
+      .map(path => scopedBytes(input.project, path, PREPARED_INPUT_LIMIT)))
+    if (!timeline || !subtitles || !sources) return
+    const sourceDocument: unknown = JSON.parse(sources.toString('utf8').replace(/^\uFEFF/u, ''))
+    const timelineDocument: unknown = JSON.parse(timeline.toString('utf8').replace(/^\uFEFF/u, ''))
+    const { clips } = parseTimelineDocument(timelineDocument, input.timelinePath, input.settings.enforceSubtitleVisual)
+    await preflightPreparedSourceSubtitles(paths, sourceDocument, clips,
+      parseSrtDocument(subtitles.toString('utf8'), input.subtitleSrt), scan)
+  } catch (error) {
+    scan.signal.throwIfAborted()
+    if (error instanceof HarnessError && error.code === 'SOURCE_SUBTITLE_REPAIR_REQUIRED') {
+      throw new HarnessError(`归档暂停：${original.message}\n当前准备选片的复核发现：${error.message}`, error.code, { cause: original })
+    }
+  }
+}
+
 /**
  * Stage the current episode and carry unresolved editorial choices into its unattended preview.
  * @param input - Episode paths, verified inputs, and active review settings.
  * @param draft - Path of the draft being staged.
+ * @param scan - Host-owned OCR for source-related refusals on the active unattended task.
  * @returns Delivery or preview report with warnings tied to this episode and output.
  */
 export async function stageDeliveryForSession(
-  input: Parameters<typeof stageEpisodeDelivery>[0], draft: string,
+  input: Parameters<typeof stageEpisodeDelivery>[0], draft: string, scan?: ScanSource,
 ): Promise<DramaRenderReport> {
   const report = await stageEpisodeDelivery(input, draft).catch(async (error: unknown) => {
     const pending = pendingEpisodeSourceReview(error)
+    if (scan !== undefined && error instanceof Error && (pending !== undefined || error instanceof MissingStageSourceRecord)) {
+      await diagnoseBlockedSources(input, error, scan)
+    }
     if (input.settings.unattendedReview !== true || pending === undefined) throw error
     const preview = await verifyEpisode(input)
     const warning = pending.message + ' 本集暂存为工作预览，先做下一集；补齐选源后再归档。'

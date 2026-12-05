@@ -66,7 +66,7 @@ import type { EndingEffectTiming } from './types.ts'
 import { measureSubtitleLayout, subtitleVisualChecks } from './subtitle-layout.ts'
 import { assertRenderResumeDirectory, assertRenderResumeInputs, findRenderResumeCandidate, readRenderResumeFile,
   renderMusicStem, renderResumeRequest, type RenderResumeRequest } from './render-resume.ts'
-import { preflightSourceSubtitles, type ScanSource } from './source-subtitles-preflight.ts'
+import { preflightPreparedSourceSubtitles, type ScanSource } from './source-subtitles-preflight.ts'
 
 /** Microseconds in one second. */
 const MICROSECONDS_PER_SECOND = 1_000_000
@@ -221,17 +221,8 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     throw new Error('drama_render render 的 resume 只支持完整单集时间线。')
   }
   const selectedVideos = clips.map(clip => resolve(paths.videoDir, shotFileName(clip.shot)))
-  const beforeEncode = unattendedPreflight === undefined ? undefined : await (async () => {
-    const rows = new Map(parseShotManifest(document, paths.sources).map(row => [row.shot, row]))
-    const sources = clips.map((clip) => {
-      const row = rows.get(clip.shot)
-      if (row === undefined) throw new Error(`镜头 ${clip.shot} 缺少已准备的选源，请重新 prepare。`)
-      const prepared = resolve(paths.videoDir, shotFileName(clip.shot))
-      return { ...clip, prepared, source: resolve(input.project, row.video),
-        ...(row.package === undefined ? {} : { package: row.package }) }
-    })
-    return preflightSourceSubtitles(input.project, sources, await readSubtitleCues(input.subtitleSrt), unattendedPreflight)
-  })()
+  const beforeEncode = unattendedPreflight === undefined ? undefined : await preflightPreparedSourceSubtitles(
+    paths, document, clips, await readSubtitleCues(input.subtitleSrt), unattendedPreflight)
   subtitleWarnings.push(...beforeEncode?.warnings ?? [])
   const sourceQa = !strictSources || document === undefined ? undefined : await (async () => {
     const rows = parseShotManifest(document, paths.sources)
