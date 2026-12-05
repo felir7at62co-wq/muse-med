@@ -116,6 +116,8 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 - **钱的树**（`MUSE_CONSOLE_MONEY_TREE_FILE`，不设就不写）：`{version, generated_at, groups, departments, names}`，跟谁能看名单一起写。`groups` 是每个组长对应组里的人（不含主人）；`departments` 是每个飞书部门（城市以下离它最近、名字以「部」结尾的飞书部门，没有就取城市下面第一级，和网关额度账本的算法一样）对应的 `heads`，也就是在这个部门里分到部门的那些组的组长；`names` 是不超过 40 个字的显示名。网关的额度账本用它判断谁能动谁的钱，超过一小时就不再用；网关会拒绝的账号不写进去。
 - **考试名单**（`MUSE_CONSOLE_EXAM_FILE`，不设就不写）：`{version, generated_at, holds: [{note, shells, names}], grader_bots?}`，跟谁能看名单一起写，对照考试名单每改一次也马上写：被拦的剧壳编号和剧名 key（名单条目自己的标记，加上它拦下的剧本库剧本的标记），按条目的那句话分组；已开放的条目和条目给出的剧本不写进去，所以交卷开放的学习条目要等下一次 10 分钟的写入才到网关，exam-open.mjs 加 `--exam-file` 开放的条目马上就到。网关用 `MUSE_EXAM_FILE` 读它：被拦的剧在剧壳搜索结果里用 `exam`（那句话）代替简介，剧本文件既不列出也不给链接。`grader_bots` 只在列了阅卷 Bot 时写，是它们的 DS Bot 编号；带着其中一个编号标签的调用，网关什么都不拦。
 
+管理台还给云上 Muse 写**考题指纹**（`MUSE_CONSOLE_EXAM_GUARD_FILE`，不设就不写；[exam-guard.mjs](exam-guard.mjs)），跟考试名单一起写，里面没有明文：每个还没开放的考题条目，它拦下的每个剧本每 12 个字一段、它的剧名、剧壳编号和作品编号，都存加盐的哈希。Muse 的 `write`、`edit`、`apply_patch`（muse-account 的 `knowledgeGuard`）和知识库的 git 钩子（[kb-guard](../../deploy/cloud-muse/kb-guard/kb_guard.py)）拒收这样新加的行：连着五段和原稿相同（折叠后 60 字以上，71 字以上一定拦住）、含有折叠后 3 字以上的被拦剧名、在「剧壳」后面写了被拦的剧壳编号，或写了被拦的作品编号；只告诉写的人换个写法，碰到的是哪一条记进 Bot 读不到的日志。exam-open.mjs 加 `--guard-file` 时马上重写，开放的考题的页就能写进去。
+
 一个人一天没弹审批卡的花费超过 ¥4,000 时给主人的提醒先排在状态库里；钱包的提醒由网关发，管理台不再排额度提醒。飞书出口接上之前不会发出去。
 
 ## Data

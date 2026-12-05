@@ -123,6 +123,7 @@ test -d /opt/muse/console/releases/$name
 prev=\$(readlink /opt/muse/console/current); echo "\$prev" > $STAGE/previous; echo "previous \$prev"
 install -d -o muse-console -g muse-console -m 0700 /var/lib/muse-console/state
 install -d -o muse-console -g muse-gateway -m 2750 /var/lib/muse-console/quota /var/lib/muse-console/access
+install -d -o muse-console -g muse-cloud -m 2750 /var/lib/muse-console/exam-guard
 install -o root -g muse-console -m 0640 $staged/console.env /etc/muse-console/console.env
 install -o root -g muse-console -m 0640 $staged/roles.json /etc/muse-console/roles.json
 install -o root -g muse-console -m 0640 $staged/knowledge-sources.json /etc/muse-console/knowledge-sources.json

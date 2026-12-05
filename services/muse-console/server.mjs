@@ -55,6 +55,7 @@ import {feedbackPeople,withPeople} from './feedback-people.mjs';
 import {buildGraph} from './graph.mjs';
 import {knowledgeSchema} from './knowledge.mjs';
 import {examsSchema,addExam,openExam,removeExam,addGrader,removeGrader,listGraders,writeExamFile,examFamilies,heldFor} from './exams.mjs';
+import {writeExamGuardFile} from './exam-guard.mjs';
 import {examsBody} from './pages/exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {createKnowledgePages} from './knowledge-pages.mjs';
@@ -1373,6 +1374,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    let late=false;
    try{writeExamFile({config,state,records,now:ctx.now});}
    catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));late=true;}
+   try{writeExamGuardFile({config,state,records,now:ctx.now});}
+   catch(error){console.error(JSON.stringify({level:'error',code:'exam_guard_write_failed',reason:String(error?.message??'').slice(0,60)}));late=true;}
    const anchor=done.startsWith('grader_')?'#graders':Number.isSafeInteger(id)&&id>0&&done!=='removed'?'#e'+id:'';
    redirect(res,base+'/exams?'+new URLSearchParams({done,...Number.isSafeInteger(id)&&id>0?{id:String(id)}:{},...held===null?{}:{held:String(held)},...late?{late:'1'}:{}})+anchor);return;
   }

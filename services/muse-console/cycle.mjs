@@ -2,13 +2,15 @@
  * Background work of the console process:
  * - every minute, the stop list the gateway reads (always empty) and the reminder queue;
  * - at least every 10 minutes and after every role or organization change, the viewers file, the money-tree file and the
- *   对照考试名单 file the gateway reads (the list also writes its file at once when it changes, exams.mjs).
+ *   对照考试名单 file the gateway reads, and the 考题 fingerprints the cloud Muse reads (the list also writes both at once when it
+ *   changes, exams.mjs and exam-guard.mjs).
  * All files are written atomically. A failure is logged and retried on the next tick; it never stops the pages.
  */
 import {statSync} from 'node:fs';
 import {viewersDocument,writeAtomic} from './access.mjs';
 import {moneyTreeDocument,assignmentsOf} from './money-tree.mjs';
 import {writeExamFile} from './exams.mjs';
+import {writeExamGuardFile} from './exam-guard.mjs';
 import {effectivePeople} from './people.mjs';
 import {clearMovedQuotas,stopListDocument,queueNoCardNotices} from './quota.mjs';
 import {mediaWithoutCard} from './generations.mjs';
@@ -39,8 +41,8 @@ export const currentLeads=deps=>currentPeople(deps).leads;
 export const groupPeople=({org,state,owner})=>new Map([...currentPeople({org,state}).groups].filter(([id])=>id!==owner).map(([id,group])=>[id,new Set(group.people.keys())]));
 
 /**
- * Write the viewers file now, after the money-tree and exam files; a failed money-tree or exam write is logged and does
- * not stop the others. The exam file follows the library too: a script added since names more of a held drama.
+ * Write the viewers file now, after the money-tree, exam and fingerprint files; a failed one of those is logged and does
+ * not stop the others. The exam files follow the library too: a script added since names more of a held drama.
  * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,records?:()=>import('node:sqlite').DatabaseSync,now:number}} deps
  *  Configuration, stores and time; `records` (the export database) gives the exam file the spend table's 剧目 and 上线剧名.
  * @returns {boolean} False when no viewers file is configured.
@@ -48,6 +50,7 @@ export const groupPeople=({org,state,owner})=>new Map([...currentPeople({org,sta
 export function writeViewers({config,org,state,records,now}){
  try{writeMoneyTree({config,org,state,now});}catch(error){console.error(JSON.stringify({level:'error',code:'money_tree_write_failed',reason:String(error?.message??'').slice(0,60)}));}
  try{writeExamFile({config,state,records,now});}catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));}
+ try{writeExamGuardFile({config,state,records,now});}catch(error){console.error(JSON.stringify({level:'error',code:'exam_guard_write_failed',reason:String(error?.message??'').slice(0,60)}));}
  if(!config.viewersFile)return false;
  writeAtomic(config.viewersFile,JSON.stringify(viewersDocument({roles:config.roles,leads:currentLeads({org,state}),now,org:org.current()})));
  return true;

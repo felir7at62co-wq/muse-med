@@ -35,6 +35,8 @@ import { MuseAdminConsoleClient } from './admin-console.ts'
 import { MuseConsoleClient } from './console.ts'
 import { mountMuseConsoleTools } from './console-tools.ts'
 import { mountMuseKnowledgeTool } from './knowledge-tool.ts'
+import { mountKnowledgeGuard } from './knowledge-guard.ts'
+import type { KnowledgeGuardConfig } from './knowledge-guard.ts'
 import { mountMuseCliTurns } from './cli-turns.ts'
 import { mountMuseReleaseStore } from './release-store.ts'
 import { mountMuseConsoleCard } from './console-card.ts'
@@ -295,6 +297,11 @@ export interface Config {
    * account's rights for its own turns and only company-wide pages for every other turn.
    */
   readonly knowledgeTool: boolean
+  /**
+   * Refuse `write`, `edit` and `apply_patch` into a knowledge base folder when the lines they add repeat a held exam
+   * original or name a held exam drama, by the console's 考题 fingerprint file (knowledge-guard.ts). Off when absent.
+   */
+  readonly knowledgeGuard?: KnowledgeGuardConfig
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
   /**
@@ -450,6 +457,8 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
   consoleTools: Schema.boolean().default(false),
   knowledgeTool: Schema.boolean().default(false),
+  // A one-member union: a bare Schema.object defaults to {}, which would make root and fingerprints required everywhere.
+  knowledgeGuard: Schema.union([Schema.object({ root: Schema.string().required(), fingerprints: Schema.string().required() })]),
   generationRecords: Schema.boolean().default(true),
   connectors: Schema.boolean().default(false),
   connectorRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
@@ -714,6 +723,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     if (config.knowledgeTool) mountMuseKnowledgeTool(ctx, console_)
   }
+  if (config.knowledgeGuard !== undefined) mountKnowledgeGuard(ctx, config.knowledgeGuard)
   let generationRecords: MuseGenerationRecordsClient | undefined
   if (config.generationRecords) {
     const reads = new MuseGenerationRecordsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
