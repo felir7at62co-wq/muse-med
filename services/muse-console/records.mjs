@@ -56,7 +56,7 @@ function priced(groups,prices){
  * @param {DatabaseSync} db Export database.
  * @param {object} prices Price lookup from `prices.mjs`.
  * @param {{from:number,to:number,accountIds?:string[]|null,provider?:string,model?:string}} range Range widened to the start of `from`'s day, and optional restrictions.
- * @returns {{requests:number,people:number,failed:number,active:number,tokens:{input:number,output:number,cacheRead:number},cost:{yuan:number,unpricedRequests:number}}} Totals; `cost` is the price-table estimate, which the pages no longer show (chat is not charged, owner 11-28).
+ * @returns {{requests:number,people:number,failed:number,active:number,tokens:{input:number,output:number,cacheRead:number},cost:{yuan:number,unpricedRequests:number}}} Totals; `cost` is the price-table estimate, which the pages do not show: chat's money comes from the gateway's ledger.
  */
 export function summary(db,prices,range){
  const {sql,params}=dailyWhere(range);

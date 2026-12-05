@@ -3,8 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BOARDS, ORIGIN, SEARCH_WINDOW_LIMIT, parseRanking, parseDetail, parseSearchResponse,
   IncompletePageError, SearchUnavailableError } from './parser.js';
 
-const DEFAULTS = Object.freeze({ requestTimeoutMs: 15000, maxResponseBytes: 8388608, cacheTtlMs: 300000, maxPages: 5, requestIntervalMs: 1000, maxCacheEntries: 128, incompletePageRetries: 2 });
-const LIMITS = { requestTimeoutMs: [100, 120000], maxResponseBytes: [1024, 33554432], cacheTtlMs: [0, 3600000], maxPages: [1, 20], requestIntervalMs: [0, 60000], maxCacheEntries: [1, 1024], incompletePageRetries: [0, 4] };
+const DEFAULTS = Object.freeze({ requestTimeoutMs: 15000, maxResponseBytes: 8388608, cacheTtlMs: 300000, maxPages: 5, requestIntervalMs: 1000, maxCacheEntries: 128, incompletePageRetries: 2, searchTimeoutMs: 45000 });
+const LIMITS = { requestTimeoutMs: [100, 120000], maxResponseBytes: [1024, 33554432], cacheTtlMs: [0, 3600000], maxPages: [1, 20], requestIntervalMs: [0, 60000], maxCacheEntries: [1, 1024], incompletePageRetries: [0, 4], searchTimeoutMs: [1000, 600000] };
 const note = '仅覆盖所选官方公开热播榜的已抓取分页，不是红果全库；分页完整性见coverage.complete，已抓取观察值的指标完整性见coverage.metrics。收藏展示值可能取整，不同页面不是同一时刻快照。';
 const metricFields = ['collection', 'likes', 'heat'];
 

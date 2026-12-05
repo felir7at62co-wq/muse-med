@@ -38,7 +38,7 @@ Every count retains its displayed label, raw text, numeric interpretation, preci
 
 ### Configuration
 
-Validated settings are `requestTimeoutMs` (default 15,000), `maxResponseBytes` (5 MiB), `requestIntervalMs` (800), `cacheTtlMs` (300,000), `maxCacheEntries` (128), `maxPages` (3, allowed 1–10) and `allowLegacyResponseHeaders` (true). The cache retains each original observation time and expires by TTL; `refresh:true` bypasses it. The client accepts only generated official HTTPS metadata paths, sends no account credentials, rejects redirects, and cancels owned reads on unload.
+Validated settings are `requestTimeoutMs` (default 15,000), `maxResponseBytes` (5 MiB), `requestIntervalMs` (800), `cacheTtlMs` (300,000), `maxCacheEntries` (128), `maxPages` (3, allowed 1–10), `allowLegacyResponseHeaders` (true) and `searchTimeoutMs` (45,000, allowed 1,000–600,000). `qimao_search` may run beside other tool calls, so a model can search several platforms in one step; its requests still go through the same one-at-a-time queue, and it returns a timeout after `searchTimeoutMs`. The cache retains each original observation time and expires by TTL; `refresh:true` bypasses it. The client accepts only generated official HTTPS metadata paths, sends no account credentials, rejects redirects, and cancels owned reads on unload.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

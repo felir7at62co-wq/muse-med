@@ -19,7 +19,8 @@ export const USAGE_RANGES=RANGES;
 const fail=(code,status)=>Object.assign(Error(code),{status});
 const chosen=(value,list,fallback)=>list.some(item=>item.id===value)?value:fallback;
 
-// Chat is not charged (owner 11-28): it is counted in tokens; money is paid generation only.
+// Chat costs money (owner 12-04) but these request records count it in tokens only; its money is in the gateway's
+// ledger (`usage-data.mjs`), so the fen here are paid generation only.
 const totalTokens=tokens=>tokens.input+tokens.output;
 const noMedia=()=>({imageFen:0,videoFen:0,images:0,videos:0,seconds:0,unpriced:0});
 

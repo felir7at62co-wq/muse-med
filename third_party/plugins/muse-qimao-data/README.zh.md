@@ -38,7 +38,7 @@ Desktop 源码包清单携带本组合包。标准、PTC、Cordis、短剧、编
 
 ### 配置
 
-经校验的配置为 `requestTimeoutMs`（默认 15,000）、`maxResponseBytes`（5 MiB）、`requestIntervalMs`（800）、`cacheTtlMs`（300,000）、`maxCacheEntries`（128）、`maxPages`（3，范围 1–10）和 `allowLegacyResponseHeaders`（true）。缓存保留每次原观察时间并按 TTL 失效，`refresh:true` 跳过缓存。客户端仅接受程序生成的官方 HTTPS 元数据路径，不发送账号凭据，拒绝重定向，卸载时取消自身读取任务。
+经校验的配置为 `requestTimeoutMs`（默认 15,000）、`maxResponseBytes`（5 MiB）、`requestIntervalMs`（800）、`cacheTtlMs`（300,000）、`maxCacheEntries`（128）、`maxPages`（3，范围 1–10）、`allowLegacyResponseHeaders`（true）和 `searchTimeoutMs`（45,000，范围 1,000–600,000）。`qimao_search` 可以和别的工具调用同时跑，模型一步里能同时搜几个平台；它的请求仍走同一个一次一个的队列，到 `searchTimeoutMs` 返回超时。缓存保留每次原观察时间并按 TTL 失效，`refresh:true` 跳过缓存。客户端仅接受程序生成的官方 HTTPS 元数据路径，不发送账号凭据，拒绝重定向，卸载时取消自身读取任务。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现

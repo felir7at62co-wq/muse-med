@@ -9,6 +9,8 @@ export type MetricField = 'heat' | 'cumulativePopularity' | 'readOccurrences';
 export interface QimaoConfig {
   requestTimeoutMs?: number; maxResponseBytes?: number; requestIntervalMs?: number; cacheTtlMs?: number;
   maxCacheEntries?: number; maxPages?: number; allowLegacyResponseHeaders?: boolean;
+  /** Longest one `qimao_search` call may run, in milliseconds (default 45000). */
+  searchTimeoutMs?: number;
 }
 export interface Metric {
   label: string; raw: string | null; value: number | null; approximate: boolean; precisionStep: number | null;

@@ -323,7 +323,7 @@ ${who(row)}
 ${pill(state,label)}</div>`;
   });
  }else{
-  // Chat is not charged (owner 11-28): the records show tokens, not money.
+  // Chat costs money (owner 12-04), but a request record carries only its tokens; the money is in the gateway's ledger.
   const tokens=totals.tokens??{input:0,output:0,cacheRead:0};
   head=`<div class="stat"><span class="sl"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:${tab.color}"></span>Tokens · 输入 ${escape(tokenText(tokens.input))} · 输出 ${escape(tokenText(tokens.output))}</span><span class="sv big">${escape(tokenText(tokens.input+tokens.output))}</span></div>
 <a class="stat" href="${escape(link({status:''}))}"><span class="sl">调用 · ${number(totals.people)} 人</span><span class="sv">${number(totals.requests)}</span></a>

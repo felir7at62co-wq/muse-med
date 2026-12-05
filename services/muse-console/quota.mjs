@@ -2,8 +2,8 @@
  * Monthly quotas for paid generation (images, upscale and erase, video), in two levels (owner 11-27): the owner and the
  * full administrators give each group a monthly amount (`group_quotas`, by lead), and the lead shares it out among the
  * group's people, themself included (`quotas` with `group_lead`); what a lead shares out cannot pass the group's amount.
- * The owner and administrators also give quotas to people outside groups. Chat is not charged and has no limit (owner
- * 11-28); its use is shown in tokens on the usage pages.
+ * The owner and administrators also give quotas to people outside groups. These amounts leave chat out; chat costs money
+ * from the same wallet (owner 12-04), and the usage pages show its tokens and its ledger money.
  *
  * These monthly amounts stop nobody and send no reminders (owner 12-04): the one 额度 is the money a person's wallet
  * received in the gateway's ledger, which refuses paid calls once it is spent. The console still writes the stop list
@@ -182,7 +182,7 @@ const yuanText=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits
 
 /**
  * Queue the owner reminder for a person whose paid generation without an approval card passed the daily line (image
- * and video jobs the gateway marks as without a card; chat is not charged and never counts).
+ * and video jobs the gateway marks as without a card; chat never counts).
  * @param {import('node:sqlite').DatabaseSync} db State database.
  * @param {{daily:Map<string,number>,limitFen?:number,nameOf:(id:string)=>string,owner:string,link:string,now:number}} input Today's no-card spend per person in fen.
  * @returns {number} Reminders queued.

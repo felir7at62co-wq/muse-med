@@ -291,11 +291,12 @@ export function abilitiesFor(reach){
   plan:planKnowledgeSuggestion,commit:submitKnowledgeSuggestion});
 
  if(!member)add(twinRead('usage',{name:'usage.overview',title:'用量：总览',
-  summary:'今天、7 天、本月或上月的用量：聊天按字计、不算钱，出图和出片按分计；分部门、分人、分模型排行。'
+  summary:'今天、7 天、本月或上月的用量。聊天按 Token 计费，也花钱。钱以 `ledger` 为准（单位分，已花含聊天；`ledger.services` 里的语言模型一项是聊天的钱）；'
+   +'外层的请求记录里，聊天只有 Token 数，`totalFen` 只算出图和出片。分部门、分人、分模型排行。'
    +'组长只看自己和组员，`scope` 说明覆盖谁，不是全公司时回复要照 `coverageNote` 说明。金额单位是分。',
   args:{range:'today、7d、month、last，默认 month',kind:'all、language、image、video，默认 all'}}));
  add({name:'usage.person',kind:'read',title:'用量：一个人',asker:'account',
-  summary:'一个人的用量、额度、这个月花了多少、分项目、分模型、每天的字数和钱。不填 person 就是自己；'
+  summary:'一个人的用量、额度、这个月花了多少、分项目、分模型、每天的 Token 数和钱；聊天也花钱，钱以 `ledger` 为准。不填 person 就是自己；'
    +'员工只能看自己，组长能看组员。金额单位是分。',
   args:{person:'人的名字，写全名；不填是自己',id:'账号 id，和 person 二选一',range:'today、7d、month、last，默认 month'},
   run:async(ctx,args)=>{

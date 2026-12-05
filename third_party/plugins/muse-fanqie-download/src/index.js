@@ -23,7 +23,9 @@ export function apply(ctx, config = {}) {
         bookIds: { type: 'array', items: { type: 'string' }, description: '一部或多部书籍ID或官方书籍页链接；默认最多10本' },
         ...(operation === 'download' ? { outputDir: { type: 'string', description: '当前工作区内目录，默认 downloads/fanqie' } } : {}),
       }, required: [operation === 'search' ? 'query' : 'bookIds'] },
-      timeoutMs: client.config.callTimeoutMs,
+      timeoutMs: operation === 'search' ? client.config.searchTimeoutMs : client.config.callTimeoutMs,
+      // Each search runs in its own engine process and writes no file, so it may run beside other tool calls.
+      ...(operation === 'search' ? { isConcurrencySafe: () => true } : {}),
       output: { schema: { type: 'object', additionalProperties: true, properties: { ok: { type: 'boolean' }, complete: { type: 'boolean' } }, required: ['ok', 'complete'] },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }] },
       execute: (args, exec) => client.call(operation, args, ctx.agents.requireInitiator().session.header.cwd, exec.signal),

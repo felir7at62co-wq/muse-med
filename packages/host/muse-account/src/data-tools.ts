@@ -94,6 +94,8 @@ export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationCli
       page: { type: 'integer', description: '页码，从 1 开始，默认 1。' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    // One read-only station request bounded by `dataRequestTimeoutMs`; it may run beside the platform searches.
+    isConcurrencySafe: () => true,
     presentCall: args => ({ card: 'generic', title: args.query ?? args.platform ?? '全收录', kind: 'read' }),
     async execute(args) {
       try {
