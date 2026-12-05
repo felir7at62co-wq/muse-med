@@ -71,13 +71,21 @@
     },
     {
       "name": "muse_connector_token",
-      "description": "把用户在对话里发来的连接器 token 存进这个人自己的 Muse 账号；网关先拿它测一次，测出什么结果都存下。connector：nexus 是「消耗」，drama-shell 是「剧壳」，jubian 是「剧变账号令牌」，jubian-billing 是「剧变对账令牌」（只有主人能存，要同时填剧变用户 ID user）。token 照抄用户发来的值。只存这台电脑登录的人自己在 Muse 里打字发来的 token。返回连接器名、测试结果和尾号。存完以后对话里的这个值会被隐去，别的工具参数里出现它会被拒绝。不要在回复里复述 token。",
+      "description": "存连接器 token，或者给用户出一张填写卡。connector：nexus 是「消耗」，drama-shell 是「剧壳」，jubian 是「剧变账号令牌」，jubian-billing 是「剧变对账令牌」（只有主人能存，要同时有剧变用户 ID）。action=save：把用户在对话里发来的 token 存进这个人自己的 Muse 账号，token 照抄用户发来的值，jubian-billing 同时填 user。网关先拿它测一次，测出什么结果都存下；返回连接器名、测试结果和尾号。存完以后对话里的这个值会被隐去，别的工具参数里出现它会被拒绝。action=card：不填 token，在对话里给用户出一张填写卡，用户填的 token 不经过你，直接存进网关，存好后会告诉你结果。用户要填、要换 token，或者别的工具说连接器没填、已过期时出卡；快到期了不出卡。只为这台电脑登录的人自己在 Muse 里的对话存 token 或出卡。不要在回复里复述 token。",
       "parameters": {
         "type": "object",
         "properties": {
+          "action": {
+            "type": "string",
+            "description": "save 存用户发来的 token；card 给用户出填写卡。",
+            "enum": [
+              "save",
+              "card"
+            ]
+          },
           "connector": {
             "type": "string",
-            "description": "存到哪个连接器。",
+            "description": "哪个连接器。",
             "enum": [
               "nexus",
               "drama-shell",
@@ -87,16 +95,16 @@
           },
           "token": {
             "type": "string",
-            "description": "用户发来的 token，原样照抄。"
+            "description": "save 时必填：用户发来的 token，原样照抄。card 不填。"
           },
           "user": {
             "type": "integer",
-            "description": "剧变用户 ID，1 到 2147483647；只有 jubian-billing 要填。"
+            "description": "剧变用户 ID，1 到 2147483647；只有 jubian-billing 的 save 要填。"
           }
         },
         "required": [
-          "connector",
-          "token"
+          "action",
+          "connector"
         ]
       },
       "deferLoading": true
@@ -230,13 +238,21 @@
       },
       {
         "name": "muse_connector_token",
-        "description": "把用户在对话里发来的连接器 token 存进这个人自己的 Muse 账号；网关先拿它测一次，测出什么结果都存下。connector：nexus 是「消耗」，drama-shell 是「剧壳」，jubian 是「剧变账号令牌」，jubian-billing 是「剧变对账令牌」（只有主人能存，要同时填剧变用户 ID user）。token 照抄用户发来的值。只存这台电脑登录的人自己在 Muse 里打字发来的 token。返回连接器名、测试结果和尾号。存完以后对话里的这个值会被隐去，别的工具参数里出现它会被拒绝。不要在回复里复述 token。",
+        "description": "存连接器 token，或者给用户出一张填写卡。connector：nexus 是「消耗」，drama-shell 是「剧壳」，jubian 是「剧变账号令牌」，jubian-billing 是「剧变对账令牌」（只有主人能存，要同时有剧变用户 ID）。action=save：把用户在对话里发来的 token 存进这个人自己的 Muse 账号，token 照抄用户发来的值，jubian-billing 同时填 user。网关先拿它测一次，测出什么结果都存下；返回连接器名、测试结果和尾号。存完以后对话里的这个值会被隐去，别的工具参数里出现它会被拒绝。action=card：不填 token，在对话里给用户出一张填写卡，用户填的 token 不经过你，直接存进网关，存好后会告诉你结果。用户要填、要换 token，或者别的工具说连接器没填、已过期时出卡；快到期了不出卡。只为这台电脑登录的人自己在 Muse 里的对话存 token 或出卡。不要在回复里复述 token。",
         "parameters": {
           "type": "object",
           "properties": {
+            "action": {
+              "type": "string",
+              "description": "save 存用户发来的 token；card 给用户出填写卡。",
+              "enum": [
+                "save",
+                "card"
+              ]
+            },
             "connector": {
               "type": "string",
-              "description": "存到哪个连接器。",
+              "description": "哪个连接器。",
               "enum": [
                 "nexus",
                 "drama-shell",
@@ -246,16 +262,16 @@
             },
             "token": {
               "type": "string",
-              "description": "用户发来的 token，原样照抄。"
+              "description": "save 时必填：用户发来的 token，原样照抄。card 不填。"
             },
             "user": {
               "type": "integer",
-              "description": "剧变用户 ID，1 到 2147483647；只有 jubian-billing 要填。"
+              "description": "剧变用户 ID，1 到 2147483647；只有 jubian-billing 的 save 要填。"
             }
           },
           "required": [
-            "connector",
-            "token"
+            "action",
+            "connector"
           ]
         },
         "deferLoading": true

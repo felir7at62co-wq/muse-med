@@ -53,6 +53,7 @@ export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
   'llm/retry',
   'llm/retry-started',
   'model/selection',
+  'muse-account/connector-card',
   'muse-account/connector-token-masked',
   'muse-market/bound',
   'permission/preset',

@@ -1,0 +1,5 @@
+.card { display:flex; flex-direction:column; gap:10px; max-width:480px; margin:0; padding:12px 14px; border:1px solid var(--dsw-alias-border-default,var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2))); border-radius:16px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-size:13px; }
+.title { margin:0; font-size:14px; font-weight:500; }
+.field { display:flex; flex-direction:column; gap:4px; color:var(--dsw-alias-label-secondary); font-size:12px; }
+.status { margin:0; }
+.foot { display:flex; justify-content:flex-end; padding-top:2px; }

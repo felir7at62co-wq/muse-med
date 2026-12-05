@@ -66,6 +66,7 @@
     "src/jubian-console-sync.ts",
     "src/nexus.ts",
     "src/connector-tools.ts",
+    "src/connector-card.ts",
     "src/connector-token-tool.ts",
     "src/shell-upload.ts",
     "src/console.ts",

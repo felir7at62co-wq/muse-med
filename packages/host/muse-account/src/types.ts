@@ -2,8 +2,10 @@
 
 import type {} from '@deepseek-ai/dsh-typert-protocol'
 import type { Branded } from '@deepseek-ai/dsh-brand'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ContextFormed } from '@deepseek-ai/dsh-llm'
+import type { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm/brand'
+import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type { SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection/types'
 import type { FeedbackCategory } from '@deepseek-ai/dsh-command-feedback/types'
 
 /** Durable record ID returned by the Muse opinion inbox. */
@@ -692,6 +694,46 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /**
+     * The person saved a token in the fill-in card of one `muse_connector_token` call. The token went from the card to
+     * the gateway without entering the Session; the event records the connector, what the gateway's test found and the
+     * token's last four characters. The next model step receives a notice that reports it.
+     */
+    'muse-account/connector-card': {
+      /** The `muse_connector_token` call that showed the card. */
+      callId: ToolCallId
+      /** `nexus` (消耗), `drama-shell` (剧壳), `jubian` (剧变账号令牌) or `jubian-billing` (剧变对账令牌). */
+      connector: 'nexus' | 'drama-shell' | 'jubian' | 'jubian-billing'
+      /** What the gateway's test found, or `saved-here` for a 剧变 account token kept on this computer only. */
+      status: 'ready' | 'expired' | 'failed' | 'saved-here'
+      /** The gateway's short Chinese reason, or why the copy of a `saved-here` token failed. */
+      reason?: string
+      /** The last four characters of a token of at least 12 characters. */
+      tail?: string
+    }
+  }
+}
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    /**
+     * Notice of tokens the person saved in connector fill-in cards; other readers keep the recorded text without this
+     * plugin. `through` is the sequence number of the last `muse-account/connector-card` event it reports.
+     * @persistenceAttribution
+     */
+    'muse-connector-card': { kind: 'muse-connector-card'; through: SessionSeq } & ContextFormed
+  }
+}
+
+declare module '@deepseek-ai/dsh-session-projection/types' {
+  interface SessionProjectionMap {
+    /** Connector token fill-in cards of the open Session and what saving each found. */
+    museConnectorCards: SessionProjectionSummaryExcluded<MuseConnectorCardView>
+  }
+}
+
 /** A data-station platform. */
 export type MuseDataPlatform = 'hongguo' | 'lvpaopao' | 'douyin' | 'fanqie' | 'qimao'
 
@@ -1165,6 +1207,43 @@ export type MuseJubianConsoleSave =
   | { readonly state: 'signed-out' }
   | { readonly state: 'saved'; readonly connector: 'ready' | 'expired' | 'failed'; readonly reason?: string }
   | { readonly state: 'failed'; readonly code: string; readonly reason?: string }
+
+/** One connector token fill-in card as the conversation shows it; it never holds the token. */
+export interface MuseConnectorCard {
+  /** `nexus` (消耗), `drama-shell` (剧壳), `jubian` (剧变账号令牌) or `jubian-billing` (剧变对账令牌). */
+  readonly connector: 'nexus' | 'drama-shell' | 'jubian' | 'jubian-billing'
+  /**
+   * `open` waits for the person to fill it in. After a save, `ready`, `expired` or `failed` is what the gateway's test
+   * found, and `saved-here` is a 剧变 account token kept on this computer whose copy to the gateway has not succeeded.
+   */
+  readonly status: 'open' | 'ready' | 'expired' | 'failed' | 'saved-here'
+  /** The gateway's short Chinese reason for `expired` or `failed`, or why the copy of a `saved-here` token failed. */
+  readonly reason?: string | undefined
+  /** The last four characters of a token of at least 12 characters. */
+  readonly tail?: string | undefined
+}
+
+/** The fill-in cards of one Session, by the id of the `muse_connector_token` call that showed each. */
+export interface MuseConnectorCardView {
+  readonly cards: Readonly<Record<string, MuseConnectorCard>>
+}
+
+/**
+ * Why a token from a fill-in card was not saved. `unknown-card`: the Session shows no such card; `not-owner`: another
+ * person using this Muse through desktop access sent the save, which would use the signed-in person's login; `invalid-token` and
+ * `invalid-user`: the input was refused before any request; `owner-only`: only the owner may save a 剧变对账令牌;
+ * `local-store-failed`: this computer's credential store failed; `sign-in-required`: this computer is not signed in to
+ * Muse; `rate-limited`: too many saves in a minute; `not-configured`: the gateway does not offer this connector;
+ * `uncertain`: the gateway's answer was lost or unreadable, so the token may be saved; `unavailable`: any other failure.
+ */
+export type MuseConnectorCardFailure =
+  | 'unknown-card' | 'not-owner' | 'invalid-token' | 'invalid-user' | 'owner-only' | 'local-store-failed' | 'sign-in-required'
+  | 'rate-limited' | 'not-configured' | 'uncertain' | 'unavailable'
+
+/** What saving a token from a fill-in card did: the card as it now reads, or why nothing was saved. */
+export type MuseConnectorCardResult =
+  | { readonly status: 'saved'; readonly card: MuseConnectorCard }
+  | { readonly status: 'not-saved'; readonly code: MuseConnectorCardFailure; readonly reason?: string | undefined }
 
 /** The signed-in person's money in fen, from the account gateway's money ledger (`GET /api/muse/credit/me`). */
 export interface MuseCreditMe {

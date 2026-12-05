@@ -421,7 +421,8 @@ it('stores a connector token sent in a conversation only when configured, and re
   expect(() => Config({ baseUrl, connectors: true, connectorTokenSave: 'relay' as never })).toThrow()
   expect(Config({ baseUrl }).connectorTokenSave).toBeUndefined()
   await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime); await ctx.plugin(MemoryCredentials)
-  const fiber = ctx.plugin({ inject: accountInject.filter(key => key !== 'sessionProjections' && key !== 'agentDefaultModel'), apply: (scope: Context) =>
+  await ctx.plugin(SessionProjectionRegistry)
+  const fiber = ctx.plugin({ inject: accountInject.filter(key => key !== 'agentDefaultModel'), apply: (scope: Context) =>
     apply(scope, Config({ baseUrl, accountHome: home, connectors: true, jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN', connectorTokenSave: 'own-session' })) })
   await fiber.await()
   expect(ctx.tools.get('muse_connector_token')?.deferLoading).toBe(true)
@@ -429,7 +430,7 @@ it('stores a connector token sent in a conversation only when configured, and re
   // The 剧变 account token goes to this computer's credential, which the copy to the gateway reads.
   ctx.provide('museSpend', { ask: async () => ({ go: true }), whoAsked: () => 'owner' } as never)
   const result = await executeToolFixture(ctx, { name: 'muse_connector_token', callId: ToolCallId('save-1'), signal: new AbortController().signal,
-    arguments: { connector: 'jubian', token: 'test-token-0000-1234' } })
+    arguments: { action: 'save', connector: 'jubian', token: 'test-token-0000-1234' } })
   expect(result).toMatchObject({ isError: false, value: { state: 'saved-here', connector: 'jubian', tail: '1234' } })
   expect((await ctx.credentials.resolve(credentialRef('JUBIANAI_ADMIN_TOKEN')))?.value).toBe('test-token-0000-1234')
   await fiber.dispose()
@@ -445,6 +446,7 @@ it('stores a connector token sent in a conversation only when configured, and re
   // Without this computer's 剧变 credential the tool still mounts, and every token goes to the gateway.
   const gatewayOnly = await fixture()
   await gatewayOnly.ctx.plugin(SystemPrompt); await gatewayOnly.ctx.plugin(ToolRuntime)
+  await gatewayOnly.ctx.plugin(SessionProjectionRegistry)
   await apply(gatewayOnly.ctx, Config({ baseUrl, accountHome: gatewayOnly.home, connectors: true, connectorTokenSave: 'own-session' }))
   expect(gatewayOnly.ctx.tools.get('muse_connector_token')?.deferLoading).toBe(true)
 })

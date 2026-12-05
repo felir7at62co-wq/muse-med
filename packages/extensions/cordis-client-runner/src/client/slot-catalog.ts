@@ -261,6 +261,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'the runtime itself (built in; always present)',
     occupants: [
       'client-ui-muse-data BotRankCard',
+      'client-ui-muse-data BotConnectorCard',
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'bot.tool.card\', () => ctx.slots.register(\n      { name: \'bot.tool.card\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
@@ -6147,14 +6148,14 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'tool.call.images\', () => ctx.slots.register(\n      { name: \'tool.call.images\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-tool/src/client/contract/slots.ts:39',
+    source: 'packages/client/ui-tool/src/client/contract/slots.ts:38',
   },
   {
     key: 'tool.call.toolview',
     kind: 'keyed',
     scope: 'session',
-    summary: 'Dispatch Tool views by wire name, including custom tools, using `key: \'<tool name>\'`; typos never render.',
-    doc: 'Dispatch Tool views by wire name, including custom tools, using `key: \'<tool name>\'`; typos never render.\nClaimed keys replace the view; others use the generic row. Owner has `name` and lazy `args`; preparing args may be incomplete.',
+    summary: 'Dispatch Tool views by wire name, custom tools included, with `key: \'<tool name>\'`; others use the generic row, typos never render.',
+    doc: 'Dispatch Tool views by wire name, custom tools included, with `key: \'<tool name>\'`; others use the generic row, typos never render.',
     registerOptions: [
       {
         name: 'key',
@@ -6204,6 +6205,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-ui-deliverables PresentRow key \'present\'',
       'client-ui-muse-data ToolRankCard',
+      'client-ui-muse-data ToolConnectorCard',
       'client-ui-skill SkillRow key \'skill\'',
       'client-ui-skill SkillCatalogRow key \'skill_catalog\'',
       'client-ui-tool AskQuestionRow key \'ask_user_question\'',
@@ -6270,7 +6272,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'tool.call.toolview\', () => ctx.slots.register(\n      { name: \'tool.call.toolview\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-tool/src/client/contract/slots.ts:21',
+    source: 'packages/client/ui-tool/src/client/contract/slots.ts:20',
   },
   {
     key: 'tool.view.cordis',

@@ -57,6 +57,7 @@ import { MuseConnectorClient } from './connectors.ts'
 import { MuseJubianConsoleSync } from './jubian-console-sync.ts'
 import { mountMuseConnectorTools } from './connector-tools.ts'
 import { mountMuseShellUploadTool } from './shell-upload.ts'
+import type { MuseConnectorCards } from './connector-card.ts'
 import { mountMuseConnectorTokenTool } from './connector-token-tool.ts'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -768,6 +769,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
   let connectors: MuseConnectorClient | undefined
   let jubianConsole: MuseJubianConsoleSync | undefined
+  let connectorCards: MuseConnectorCards | undefined
   if (config.connectors) {
     const client = new MuseConnectorClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
       requestTimeoutMs: config.connectorRequestTimeoutMs, maxReplyBytes: config.connectorMaxReplyBytes })
@@ -791,7 +793,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     if (config.connectorTokenSave === 'own-session') {
       const tokenRef = config.jubianConsoleTokenRef
-      mountMuseConnectorTokenTool(ctx, { client,
+      connectorCards = await mountMuseConnectorTokenTool(ctx, { client,
         ...jubianConsole === undefined || tokenRef === undefined ? {} : { jubian: { tokenRef, copy: jubianConsole } } })
     }
   }
@@ -808,6 +810,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }),
     ...(administrators === undefined ? {} : { administrators }), ...(generationRecords === undefined ? {} : { generationRecords }),
     ...(generation === undefined ? {} : { generation }), ...(videoBatches === undefined ? {} : { videoBatches }),
-    ...(connectors === undefined ? {} : { connectors }), ...(jubianConsole === undefined ? {} : { jubianConsole }) })
+    ...(connectors === undefined ? {} : { connectors }), ...(jubianConsole === undefined ? {} : { jubianConsole }),
+    ...(connectorCards === undefined ? {} : { connectorCards }) })
   await service.await()
 }

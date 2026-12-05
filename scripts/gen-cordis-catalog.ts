@@ -1110,6 +1110,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   MuseRankView: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseConnectorStates: 'gateway connector states for Settings → Connectors are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseJubianConsoleSave: 'the 剧变 token copy on the gateway and its project rereads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseConnectorCardResult: 'connector token fill-in card saves are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseAdminSystems: 'administrator company reads are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseAdminPeople: 'administrator company reads are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseAdminUsage: 'administrator company reads are owned by packages/host/muse-account/README.md and src/types.ts',

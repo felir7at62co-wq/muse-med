@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-05-muse-connector-card.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-05-muse-connector-card.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-05-muse-connector-card:
+  en: c8d2e6608811f100
+  zh: 9b4aeb95c9d17c75
+/2026-12-05-muse-connector-card/summary:
+  en: 262b580ac1b3b3e5
+  zh: c1135c2c6421a132
+/2026-12-05-muse-connector-card/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-05-muse-connector-card/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-05-muse-connector-card/compatibility:
+  en: 1418c9b58a84a336
+  zh: 9060dd0767c92684
+/2026-12-05-muse-connector-card/verification:
+  en: 4d48db9193a1e486
+  zh: 1c5e76d1327bc6b4
+/2026-12-05-muse-connector-card/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

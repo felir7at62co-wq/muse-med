@@ -1,0 +1,34 @@
+{
+  "gatewayRequests": [
+    "PUT /drama-shell/token"
+  ],
+  "saved": {
+    "status": "saved",
+    "card": {
+      "connector": "drama-shell",
+      "status": "ready",
+      "tail": "5678"
+    }
+  },
+  "savedAgain": {
+    "status": "saved",
+    "card": {
+      "connector": "drama-shell",
+      "status": "ready",
+      "tail": "5678"
+    }
+  },
+  "cardEvents": [
+    {
+      "callId": "call_card",
+      "connector": "drama-shell",
+      "status": "ready",
+      "tail": "5678"
+    }
+  ],
+  "noticesPerRequest": [
+    0,
+    1
+  ],
+  "tokenInRequests": false
+}

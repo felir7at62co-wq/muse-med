@@ -151,7 +151,7 @@ it('recalls the connector token tool by Chinese requests while keeping it deferr
   const account = loadOverlayPatches('desktop-connector-token-composition', patchPath)
     .flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'muse-account')
   expect(account?.config).toHaveProperty('connectorTokenSave', 'own-session')
-  for (const query of ['存 token', '消耗 token', '剧壳 token', '剧变令牌']) {
+  for (const query of ['存 token', '消耗 token', '剧壳 token', '剧变令牌', '填写卡']) {
     expect(catalogIndex.search(query, config.maxResults ?? 8).map(result => result.name), query).toContain('muse_connector_token')
   }
   expect(config.alwaysLoad).not.toContain('muse_connector_token')

@@ -1,4 +1,7 @@
-/** Mount the Muse data tab in the Bot drawer, the rank card of `data_station_rank` results and the workspace tab in the right sidebar. */
+/**
+ * Mount the Muse data tab in the Bot drawer, the rank card of `data_station_rank` results, the connector fill-in card of
+ * `muse_connector_token` results and the workspace tab in the right sidebar.
+ */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
@@ -11,6 +14,8 @@ import type {} from '@deepseek-ai/dsh-muse-account/remote'
 import type { MuseDataPlatform, MuseDataStockRequest, MuseRankFilter } from '@deepseek-ai/dsh-muse-account/types'
 import { DrawerData } from './DrawerData.tsx'
 import { BotRankCard, ToolRankCard } from './rank-card-slots.tsx'
+import { BotConnectorCard, ToolConnectorCard, type ConnectorCardInjected } from './ConnectorCard.tsx'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { WorkspaceTab } from './WorkspaceTab.tsx'
 
 /**
@@ -51,9 +56,12 @@ function param(address: string, name: string): string {
 
 /** The tool whose results draw the rank card. */
 const RANK_TOOL = 'data_station_rank'
+/** The tool whose results draw the connector fill-in card. */
+const CONNECTOR_TOOL = 'muse_connector_token'
 
 /**
- * Mount the workspace tab and, once the account Host serves the data station, the data tab and the rank card.
+ * Mount the workspace tab and, once the account Host serves the data station, the data tab, the rank card and the connector
+ * fill-in card.
  * @param ctx - Client shell and authenticated remote namespaces.
  */
 export function installNative(ctx: Context): void {
@@ -138,5 +146,14 @@ export function installNative(ctx: Context): void {
     const card = () => ({ hooks: { accountEpoch: epoch } })
     host.slots.inject('bot.tool.card', () => host.slots.register({ name: 'bot.tool.card', key: RANK_TOOL, locale, inject: card }, BotRankCard))
     host.slots.inject('tool.call.toolview', () => host.slots.register({ name: 'tool.call.toolview', key: RANK_TOOL, locale, inject: card }, ToolRankCard))
+    // The connector fill-in card sends the typed token to the account Host for the Session that shows the card.
+    const connectorCard = (sessionId: SessionId): ConnectorCardInjected => ({
+      save: async (callId, token, user) => {
+        const result = await api.connectorCardSave(sessionId, callId, token, user)
+        return result.ok ? result.value : undefined
+      },
+    })
+    host.slots.inject('bot.tool.card', () => host.slots.register({ name: 'bot.tool.card', key: CONNECTOR_TOOL, locale, inject: connectorCard }, BotConnectorCard))
+    host.slots.inject('tool.call.toolview', () => host.slots.register({ name: 'tool.call.toolview', key: CONNECTOR_TOOL, locale, inject: connectorCard }, ToolConnectorCard))
   })
 }

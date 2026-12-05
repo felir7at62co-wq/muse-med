@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-client-ui-muse-data",
-  "description": "Muse data station tab in the Bot drawer, the rank card in conversations and the workspace tab in the right sidebar",
+  "description": "Muse data station tab in the Bot drawer, the rank card and connector fill-in card in conversations and the workspace tab in the right sidebar",
   "version": "0.2.2-rc.2",
   "publishConfig": {
     "access": "public"

@@ -38,7 +38,10 @@ import type { MuseAdministratorChange, MuseAdministratorChangeRequest, MuseAdmin
 import type { MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock, MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest } from './types.ts'
 import type { MuseRankFilter, MuseRankOptions, MuseRankView } from './types.ts'
 import type { MuseJubianConsoleSync } from './jubian-console-sync.ts'
-import type { MuseJubianConsoleSave } from './types.ts'
+import type { MuseConnectorCardResult, MuseJubianConsoleSave } from './types.ts'
+import type { MuseConnectorCards } from './connector-card.ts'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { MuseConnectorStates, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountRelayUsage, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
 
 /** Account operations implemented by the product-home controller. */
@@ -78,6 +81,8 @@ export interface MuseAccountServiceOptions {
   readonly connectors?: Pick<MuseConnectorClient, 'states' | 'pageUrl'>
   /** The copy of the desktop 剧变 token to the gateway's 剧变 connector; absent where the product does not make it. */
   readonly jubianConsole?: Pick<MuseJubianConsoleSync, 'latest'>
+  /** Saves tokens typed into connector fill-in cards; absent unless `connectorTokenSave` mounts the cards. */
+  readonly connectorCards?: Pick<MuseConnectorCards, 'save'>
   /** The account gateway's money ledger as the signed-in person sees it. */
   readonly credit?: Pick<MuseCreditClient, 'me' | 'summary' | 'wallets' | 'transfers' | 'transfer'>
 }
@@ -110,6 +115,7 @@ export class MuseAccountService extends TypertRemoteService {
   private readonly videoBatches: MuseAccountServiceOptions['videoBatches']
   private readonly connectors: MuseAccountServiceOptions['connectors']
   private readonly jubianConsole: MuseAccountServiceOptions['jubianConsole']
+  private readonly connectorCards: MuseAccountServiceOptions['connectorCards']
   private readonly creditClient: MuseAccountServiceOptions['credit']
 
   /**
@@ -135,6 +141,7 @@ export class MuseAccountService extends TypertRemoteService {
     this.videoBatches = options.videoBatches
     this.connectors = options.connectors
     this.jubianConsole = options.jubianConsole
+    this.connectorCards = options.connectorCards
     this.creditClient = options.credit
     ctx.on('muse-account/desktop-refused', () => { void this.confirmLoginAfterRejection() })
   }
@@ -279,6 +286,23 @@ export class MuseAccountService extends TypertRemoteService {
   async jubianConsoleSave(): Promise<MuseJubianConsoleSave> {
     if (!this.jubianConsole) throw new RemoteError('muse-connector/unavailable', 'Muse connectors: unavailable', {})
     return await this.jubianConsole.latest()
+  }
+
+  /**
+   * Save the token the person typed into a connector fill-in card, the way a token sent in the conversation is saved, and
+   * record what the gateway's test found in the card's Session. The token is neither returned nor recorded. A save from
+   * another person's Peer answers `not-owner`, because it would use the signed-in person's login.
+   * @param agent - The Session that shows the card.
+   * @param callId - The `muse_connector_token` call that showed the card.
+   * @param token - What the person typed.
+   * @param user - The 剧变 user id; read only for a `jubian-billing` card.
+   * @returns The card as it now reads, or why nothing was saved.
+   */
+  @Remote('connectorCardSave')
+  async connectorCardSave(agent: Agent, callId: string, token: string, user?: number): Promise<MuseConnectorCardResult> {
+    if (!this.connectorCards) throw new RemoteError('muse-connector/unavailable', 'Muse connectors: unavailable', {})
+    if (principalOf(this.ctx.invocation) !== undefined) return { status: 'not-saved', code: 'not-owner' }
+    return await this.connectorCards.save(agent, ToolCallId(callId), token, user)
   }
 
   private async withData<Result>(read: (data: NonNullable<MuseAccountServiceOptions['data']>) => Promise<Result>): Promise<Result> {
