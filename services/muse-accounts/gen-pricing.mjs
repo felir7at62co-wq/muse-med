@@ -226,7 +226,7 @@ export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetc
    *  (剧变's `pricing_version`, or `measured <fen> fen/image`); null when unpriced or 剧变's list names no version.
    */
   image({model,priceAs,fenPerImage,quoteTokens,count,refs=0}){
-   if(Number.isSafeInteger(fenPerImage))return {fen:fenPerImage*count,state:'estimated',version:measuredVersion(fenPerImage),basis:`按实测估算：每张约 ${money(fenPerImage)}（剧变价目表没有这个模型的价格）`};
+   if(Number.isSafeInteger(fenPerImage))return {fen:fenPerImage*count,state:'estimated',version:measuredVersion(fenPerImage),basis:`按剧变实际扣费估算：每张约 ${money(fenPerImage)}`};
    if(!quoteTokens)return {fen:null,state:'unpriced',version:null,basis:'这个模型还没有估价用量'};
    const one=tokenPrice(priceAs??model,{input:quoteTokens.input+refs*(quoteTokens.perRef??0),image:refs*(quoteTokens.perRef??0),output:quoteTokens.output});
    if(one.fen===null)return {fen:null,state:'unpriced',version:null,basis:one.why};

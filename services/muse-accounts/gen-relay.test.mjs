@@ -93,8 +93,9 @@ test('model table and settings validate strictly',()=>{
  const table=validateGenModels(DEFAULT_GEN_MODELS);
  assert.deepEqual(table.image.chain,['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gemini-3.1-flash-image']);
  assert.equal(table.image.cooldownMs,900000);
- // Each GPT image model quotes its own usage: flare from its measured jobs, models without measured jobs the high-quality figure.
- assert.deepEqual(['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gpt-image-2.6-flare'].map(id=>table.image.models.get(id).quoteTokens.output),[6300,6300,600,6300,6300]);
+ // GPT image models without measured charges quote the high-quality figure; flare and the Gemini models quote what 剧变 charged per image on 12-05.
+ assert.deepEqual(['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2-high','gpt-image-2.6-flare'].map(id=>table.image.models.get(id).quoteTokens.output),[6300,6300,6300,6300]);
+ assert.deepEqual(['gpt-image-2.5-flare','gemini-3.1-flash-lite-image','gemini-3.1-flash-image'].map(id=>table.image.models.get(id).fenPerImage),[20,40,9]);
  const withVideo=(unavailable)=>({...DEFAULT_GEN_MODELS,video:{models:DEFAULT_GEN_MODELS.video.models.map((m,i)=>i?m:{...m,unavailable})}});
  assert.equal(validateGenModels(withVideo({reason:'无权限'})).video.models.get('doubao-seedance-2-0-260128').unavailable.reason,'无权限');
  for(const bad of [{reason:''},{reason:' 无权限'},{reason:'a,b'},{reason:'a=b'},{reason:'x'.repeat(101)},{reason:'无权限',since:1},'无权限',{}])assert.throws(()=>validateGenModels(withVideo(bad)),/unavailable/,JSON.stringify(bad));
