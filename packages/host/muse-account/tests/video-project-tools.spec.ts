@@ -67,6 +67,17 @@ it('passes answers on, keeps a refusal with its reason and current object, and r
   expect(f.videoProject).toHaveBeenCalledTimes(3)
 })
 
+it('tells the agent after a shot changes that the shot script in the working folder is its to change, and nothing after other changes', async () => {
+  const f = await fixture(async () => ({ status: 200, body: { id: S, rev: 4 } }))
+  for (const args of [{ action: 'update', kind: 'shot', id: S, rev: 3, fields: { prompt: '先看到湿透的袖口' } },
+    { action: 'create', kind: 'shot', episode_id: E, fields: { prompt: '新镜头' } }, { action: 'delete', kind: 'shot', id: S, rev: 4 }]) {
+    const result = await f.call(args)
+    expect(result).toMatchObject({ state: 'ok', value: { id: S, rev: 4 } })
+    expect(String(result['guidance'])).toContain('change it there to match in this turn without asking the person again')
+  }
+  expect(await f.call({ action: 'update', kind: 'episode', id: E, rev: 1, fields: { title: '雨夜' } })).toEqual({ state: 'ok', value: { id: S, rev: 4 } })
+})
+
 it('reads projects, episodes and clip links for the cut card, and turns a refusal into a coded error with the gateway reason', async () => {
   const videoProject = vi.fn(async (_method: string, path: string) => path.startsWith('episodes/')
     ? { status: 200, body: { episode_id: E, number: 3, shots: [], next_cursor: null } }

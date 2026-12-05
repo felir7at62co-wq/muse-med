@@ -140,7 +140,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 每个批次以原子写入保存为 `<accountHome>/generation/batches/<batch_id>.json`：每次提交前后立即写入，任务进度等其他变化在一秒内写入。文件里的 `cards` 按时间先后记下每次开始和 resume 的付款卡：那一轮的开始时间、在那之前已花的钱，以及卡上的预估价和花费上限，所以只看文件就能把花费和每次确认的上限对上。Host 启动时发现仍在运行的批次，或插件卸载时仍在运行的批次，都标为 `interrupted`，可以接着出。它的确认对话会收到一条同样的通知，写明中断时在出的镜头：对话下次打开时送达，已经打开的对话立即送达。
 
-`video_project` 读写网页管理台工作台和剪辑卡共用的项目、集、按顺序的镜头和片子：get、list、create、update、delete、choose（让一条出好的片子成为某个镜头用的那一条）和 media（我们的片子给签名链接，剧变的片子给任务号）。每次调用对应网关的一条路由，网关怎么回就原样交回，拒绝也一样，带着 `reason`；`rev` 过时时带着 `current`。我们自己出的片子由 `video_generate` 记下；在剧变出的片子用 create kind clip 带上任务号记下。 同一个登录还提供 `museVideoProjects` 服务（读项目、分集和片子链接），剪辑卡给连到视频项目的项目文件夹用它。
+`video_project` 读写网页管理台工作台和剪辑卡共用的项目、集、按顺序的镜头和片子：get、list、create、update、delete、choose（让一条出好的片子成为某个镜头用的那一条）和 media（我们的片子给签名链接，剧变的片子给任务号）。每次调用对应网关的一条路由，网关怎么回就原样交回，拒绝也一样，带着 `reason`；`rev` 过时时带着 `current`。新建、修改或删除镜头后，结果的 `guidance` 说明工作目录里的文件没有改，让智能体不再问用户，直接把工作目录里镜头脚本文件（例如 `episode_packages/<集>/shot_script.txt`）里的同一镜头改成一致；改不了就写明哪个文件、哪个镜头还是旧的。我们自己出的片子由 `video_generate` 记下；在剧变出的片子用 create kind clip 带上任务号记下。 同一个登录还提供 `museVideoProjects` 服务（读项目、分集和片子链接），剪辑卡给连到视频项目的项目文件夹用它。
 
 用 `list shot` 带 `episode_id` 按顺序读长集，每页最多 8 镜。下一页传回包里的 `next_cursor`。读取期间这集发生修改，网关若回 `stale`，就从不带游标的第一页重读。桌面剪辑会自动读完各页。
 

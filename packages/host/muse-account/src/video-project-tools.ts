@@ -155,6 +155,9 @@ export function videoProjectReader(client: Pick<MuseGenerationClient, 'videoProj
   }
 }
 
+/** What a created, changed or deleted shot leaves to the agent: the same shot in a shot script file in the working folder. */
+const SHOT_SCRIPT_SYNC = 'This changed the shot in the video project only; no file in the working folder changed. If the shot is also written in a shot script or storyboard file there (such as episode_packages/<episode>/shot_script.txt or shot_reviews/<episode>/shot_script.txt), change it there to match in this turn without asking the person again, since they asked for this change; if you cannot, tell them which file and which shot still have the old text.'
+
 /**
  * Register `video_project` on the current scope.
  * @param ctx - Tool scope.
@@ -193,7 +196,10 @@ export function mountMuseVideoProjectTools(ctx: Context, client: Pick<MuseGenera
       try {
         const route = videoProjectRoute(args as VideoProjectArgs)
         const answer = await client.videoProject(route.method, route.path, route.body, exec.signal)
-        if (answer.status >= 200 && answer.status < 300) return generationResult({ state: 'ok', value: answer.body })
+        if (answer.status >= 200 && answer.status < 300) {
+          const shotChanged = args.kind === 'shot' && (args.action === 'create' || args.action === 'update' || args.action === 'delete')
+          return generationResult({ state: 'ok', value: answer.body, ...(shotChanged ? { guidance: SHOT_SCRIPT_SYNC } : {}) })
+        }
         return generationResult({ state: 'refused', status: answer.status, ...(typeof answer.body === 'object' && answer.body !== null ? answer.body : {}) })
       } catch (error) {
         exec.signal.throwIfAborted()
