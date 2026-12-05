@@ -165,16 +165,17 @@
    if(isRing(d.n)){const w=Math.max(1.5,Math.min(3,r*.32));ctx.fillStyle=C.card;ctx.fill();ctx.beginPath();ctx.arc(d.s.x,d.s.y,Math.max(.4,r-w/2),0,Math.PI*2);ctx.lineWidth=w;ctx.strokeStyle=d.st.c;ctx.stroke();
     if(d.st.hi){ctx.beginPath();ctx.arc(d.s.x,d.s.y,r+1,0,Math.PI*2);ctx.lineWidth=2;ctx.strokeStyle=C.card;ctx.stroke();}}
    else{ctx.fillStyle=d.st.c;ctx.fill();if(d.st.hi){ctx.lineWidth=2;ctx.strokeStyle=C.card;ctx.stroke();}}}
-  // Labels: forced ones first, then bigger dots; a label that would overlap one already placed is left out. A label that
-  // would run past the right edge or under the zoom buttons or the count moves to the left of its dot, and is left out
-  // when that side is blocked too.
+  // Labels: the selected, hovered or dragged node's first, then its neighbours', then bigger dots. Each goes right of its
+  // dot, or left when the right side would run past an edge, under the zoom buttons or the count, or over a label already
+  // placed. A label blocked on both sides is left out, except the selected, hovered or dragged one, which is always drawn.
   ctx.font=FONT;ctx.textBaseline='middle';ctx.lineJoin='round';
-  const placed=[],plain=[],boxed=[],off=rect=>rect[0]+rect[2]>view.w||controls.some(o=>overlap(o,rect));
+  const placed=[],plain=[],boxed=[],off=rect=>rect[0]<0||rect[0]+rect[2]>view.w||controls.some(o=>overlap(o,rect));
+  const free=rect=>!off(rect)&&!placed.some(o=>overlap(o,rect));
   for(const d of dots.filter(d=>d.st.label&&(d.st.force||d.r>=5.5)).sort((a,b)=>(b.st.force-a.st.force)||(b.st.hi-a.st.hi)||(b.r-a.r))){
    const w=ctx.measureText(d.st.label).width,at=x=>d.st.hi?[x-4,d.s.y-11,w+12,22]:[x-2,d.s.y-9,w+4,18];
-   let x=d.s.x+d.r+6,rect=at(x);
-   if(off(rect)){const left=d.s.x-d.r-(d.st.hi?14:8)-w,moved=at(left);if(moved[0]>=0&&!off(moved)){x=left;rect=moved;}}
-   if(!d.st.force&&(off(rect)||placed.some(o=>overlap(o,rect))))continue;placed.push(rect);(d.st.hi?boxed:plain).push({d,x,w});}
+   const right=d.s.x+d.r+6,left=d.s.x-d.r-(d.st.hi?14:8)-w;
+   const x=[right,left].find(side=>free(at(side)))??(!d.st.hi?null:off(at(right))&&!off(at(left))?left:right);
+   if(x===null)continue;placed.push(at(x));(d.st.hi?boxed:plain).push({d,x,w});}
   for(const {d,x} of plain){ctx.lineWidth=3;ctx.strokeStyle=C.card;ctx.strokeText(d.st.label,x,d.s.y);ctx.fillStyle=d.st.fade?mix(C.ink,C.card,d.st.fade):C.ink;ctx.fillText(d.st.label,x,d.s.y);}
   for(const {d,x,w} of boxed){ctx.save();ctx.shadowColor='rgba(0,0,0,.14)';ctx.shadowBlur=10;ctx.fillStyle=C.card;rounded(x-4,d.s.y-11,w+12,22,7);ctx.fill();ctx.restore();
    ctx.strokeStyle=C.line;ctx.lineWidth=1;rounded(x-4,d.s.y-11,w+12,22,7);ctx.stroke();ctx.fillStyle=C.ink;ctx.fillText(d.st.label,x+2,d.s.y+.5);}}
