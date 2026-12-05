@@ -283,8 +283,10 @@ interface ToolArgsMap {
       scriptFormat: 1 | 2 | 3 | 4;
       /** 当前 creationType 标签 ID。 */
       creationType: number;
-      /** 迭代/换梗所依据的原本名称。 */
+      /** creationType 标签 code 为 iteration、rewrite、drama_rework 时必填：所依据的原剧本名称；其他类型不发送。 */
       sourceScriptName?: string;
+      /** 与 sourceScriptName 同时必填：原剧本所在平台，按用户实际信息填写，最多 100 字；其他类型不发送。 */
+      sourcePlatformName?: string;
       /** 真实制作团队，当前选项见 options。 */
       producerType: 1 | 2;
       episodeCount: number;
