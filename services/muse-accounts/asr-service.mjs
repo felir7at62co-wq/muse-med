@@ -9,6 +9,8 @@ import {Transform} from 'node:stream';
 import {setTimeout as delay} from 'node:timers/promises';
 import {resolveAsrResources,resourceForJob} from './asr-resources.mjs';
 import {AsrProviderError,isTerminalAsrQueryCode} from './asr-provider.mjs';
+import {asrMicros} from './credit.mjs';
+import {MICROS_PER_YUAN} from './credit-store.mjs';
 
 function fail(status,message,code,retryAfter){return Object.assign(Error(message),{status,...code?{code}:{},...retryAfter?{retryAfter}:{}});}
 const validKey=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -58,13 +60,15 @@ export function parseAudioMetadata(result){
 
 /**
  * Create one gateway-local job ledger. Run one account gateway process per ledger root.
- * The caller injects private storage and provider operations; no secrets enter receipts.
+ * The caller injects private storage and provider operations; no secrets enter receipts. `options.asrRate(serviceVersion)` gives the
+ * yuan per audio hour the money ledger charges (null while it charges nothing); with it, job answers carry their cost.
  */
 export function createAsrService(options){
  const {root,storage,providerKind='standard',storageKind='tos',maxQueuedJobs=20,maxPendingUploadsPerAccount=4,pollIntervalMs=5000,queryBackoffMaxMs=60000,queryBlockedRetryMs=300000,terminalQueryConfirmations=3,maxProcessingSeconds=21600,autoStart=true,probe=probeAudio,now=Date.now,maxAudioBytes,maxDurationSeconds,maxDailySeconds,maxDailyJobs,maxActiveJobs,retentionSeconds}=options;
  const pool=resolveAsrResources(options),{maxConcurrentJobs}=pool;
  // Called once a job finished with audio the provider processed (complete or silent), after its receipt is durable; the money ledger charges it.
  const onSettled=typeof options.onSettled==='function'?options.onSettled:undefined;
+ const asrRate=typeof options.asrRate==='function'?options.asrRate:()=>null;
  const settled=(account,job)=>{if(!onSettled)return;try{onSettled(account,{id:job.id,duration:job.duration,serviceVersion:job.serviceVersion??(job.providerKind==='flash'?'flash':'standard-v1'),status:job.status});}catch(error){void error;console.error('MUSE ASR charge was not recorded');}};
  const resources=new Map(pool.resources.map(row=>[row.poolId,row])),groups=new Map(pool.quotaGroups.map(row=>[row.id,row]));
  if(!root||pool.resources.some(row=>row.serviceVersion!=='flash')&&!storage||![maxAudioBytes,maxDurationSeconds,maxDailySeconds,maxDailyJobs,maxActiveJobs,retentionSeconds,maxConcurrentJobs,maxQueuedJobs,maxPendingUploadsPerAccount,pollIntervalMs,terminalQueryConfirmations,maxProcessingSeconds].every(n=>Number.isSafeInteger(n)&&n>0)||maxActiveJobs!==1||!['tos','gateway'].includes(storageKind))throw Error('Invalid ASR gateway configuration');
@@ -108,7 +112,11 @@ export function createAsrService(options){
   if(!flash&&unresolved&&job.queryRetry?.nextAttemptAtMs>observedAt)recovery.retry_after=Math.ceil((job.queryRetry.nextAttemptAtMs-observedAt)/1000);
   const failure=job.providerFailure,diagnostic=failure?{...['timeout','transport','http','response','json','result','audio'].includes(failure.reason)?{reason:failure.reason}:{},...['submit','query','flash'].includes(failure.operation)?{operation:failure.operation}:{},...Number.isInteger(failure.httpStatus)&&failure.httpStatus>=100&&failure.httpStatus<=599?{http_status:failure.httpStatus}:{},...typeof failure.providerCode==='string'&&/^\d{5,10}$/.test(failure.providerCode)?{provider_code:failure.providerCode}:{}}:undefined;
   if(failure?.quotaType&&['qps','concurrency','audio_duration','audio_duration_saas','audio_duration_lifetime','text_words_lifetime','tokens_lifetime'].includes(failure.quotaType))diagnostic.quota_type=failure.quotaType;
-  return {id:job.id,status:job.status==='queued'?'processing':job.status,...job.status==='queued'&&waiting.some(entry=>jobKey(entry)===jobKey(job))?{queued:true}:job.status==='processing'&&typeof job.providerQueued==='boolean'?{queued:job.providerQueued}:{},...job.purpose?{purpose:job.purpose}:{},...job.serviceVersion?{service_version:job.serviceVersion}:{},recovery,...diagnostic&&Object.keys(diagnostic).length?{provider_diagnostic:diagnostic}:{},...job.status==='complete'?{segments:job.segments}:{},...job.retentionExpired?{retentionExpired:true}:{},...['provider_rejected','provider_unavailable','storage_unavailable'].includes(job.failureCode)&&['uncertain','failed'].includes(job.status)?{error_code:job.failureCode}:{},account_inflight:inflight(job.account)};
+  // The verified length and what it costs at the ledger's list price: quoted until the job ends, charged when it finished with audio, nothing when it failed.
+  const rate=Number.isFinite(job.duration)?asrRate(job.serviceVersion??(flash?'flash':'standard-v1')):null;
+  const fen=rate===null?null:job.status==='failed'?0:Math.ceil(asrMicros(job.duration,rate)/(MICROS_PER_YUAN/100));
+  const cost=fen===null?undefined:{yuan_per_hour:rate,fen,yuan:(fen/100).toFixed(2),state:['complete','silent'].includes(job.status)?'charged':job.status==='failed'?'not_charged':'quoted'};
+  return {id:job.id,status:job.status==='queued'?'processing':job.status,...Number.isFinite(job.duration)?{duration_sec:job.duration}:{},...cost?{cost}:{},...job.status==='queued'&&waiting.some(entry=>jobKey(entry)===jobKey(job))?{queued:true}:job.status==='processing'&&typeof job.providerQueued==='boolean'?{queued:job.providerQueued}:{},...job.purpose?{purpose:job.purpose}:{},...job.serviceVersion?{service_version:job.serviceVersion}:{},recovery,...diagnostic&&Object.keys(diagnostic).length?{provider_diagnostic:diagnostic}:{},...job.status==='complete'?{segments:job.segments}:{},...job.retentionExpired?{retentionExpired:true}:{},...['provider_rejected','provider_unavailable','storage_unavailable'].includes(job.failureCode)&&['uncertain','failed'].includes(job.status)?{error_code:job.failureCode}:{},account_inflight:inflight(job.account)};
  }
  const resourceOf=job=>resourceForJob(job,resources,pool.defaultPoolId);
  const applicationService=resource=>resource.appId+'\0'+resource.resourceId;
@@ -452,12 +460,14 @@ export function createAsrService(options){
   },
   /** Await accepted jobs through completion and report durable-ledger failures. */
   async idle(){await initialized;await reservationTail;while(active.size||workers.size||expiring.size){await Promise.all([...active.values()].map(item=>item.promise).concat([...workers.values()].map(item=>item.promise),[...expiring.values()]));await reservationTail;}if(workerFailure)throw workerFailure;},
-  /** Upload verified audio and make at most one billable submit per account/key. */
-  async submit(account,key,expectedHash,language,req,purpose){
+  /** Upload verified audio and make at most one billable submit per account/key. `service` picks a configured service version instead of the
+   * purpose's route; resending the key with another service is an idempotency conflict. */
+  async submit(account,key,expectedHash,language,req,purpose,service){
    await initialized;if(workerFailure||closing)throw fail(503,'ASR job storage is unavailable');
    if(!validKey(key)||!(/^[0-9a-f]{64}$/i).test(expectedHash)||!['zh','auto'].includes(language)||purpose!==undefined&&!['subtitles','screenplay'].includes(purpose))throw fail(400,'Invalid ASR request fields','invalid_request');
-   const serviceVersion=purpose===undefined?resources.get(pool.defaultPoolId).serviceVersion:pool.routes[purpose];
-   const conflict=job=>job.hash!==expectedHash||job.language!==language||job.purpose!==purpose;
+   if(service!==undefined&&!pool.resources.some(row=>row.serviceVersion===service))throw fail(400,'This transcription service is not enabled on this server','invalid_request');
+   const serviceVersion=service??(purpose===undefined?resources.get(pool.defaultPoolId).serviceVersion:pool.routes[purpose]);
+   const conflict=job=>job.hash!==expectedHash||job.language!==language||job.purpose!==purpose||service!==undefined&&job.serviceVersion!==undefined&&job.serviceVersion!==service;
    const activeKey=account+'\0'+key;
    if(active.has(activeKey)){
     const running=active.get(activeKey);req.resume();
@@ -515,6 +525,12 @@ export function createAsrService(options){
    return publicJob(await read(account,key));
   },
   /** Return an in-memory, task-anonymous operational snapshot without reading or changing receipts. */
+  /** The service versions this server can run, with the list price the ledger charges and which purpose each route uses.
+   * @returns {{services:{service_version:string, yuan_per_hour:number|null}[], default:string, routes:{subtitles:string, screenplay:string}}} Choices for `submit`'s `service`. */
+  services(){
+   const versions=[...new Set(pool.resources.map(row=>row.serviceVersion))].sort();
+   return {services:versions.map(version=>({service_version:version,yuan_per_hour:asrRate(version)})),default:resources.get(pool.defaultPoolId).serviceVersion,routes:{...pool.routes}};
+  },
   diagnostics(){
    const observedAt=now(),occupied=new Set([...active.keys(),...workers.keys(),...waiting.map(jobKey)]);
    const versions=new Map([...new Set([...resources.values()].map(resource=>resource.serviceVersion))].map(serviceVersion=>[serviceVersion,{service_version:serviceVersion,active:0,workers:0,waiting:0,occupied:new Set()}]));

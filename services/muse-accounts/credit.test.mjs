@@ -310,12 +310,14 @@ test('generation recovery keeps an old unusable answer unpriced and charges a pr
 });
 
 test('transcription and search are checked before and charged after',()=>{
- const {store,credit}=setup();
+ const {store,credit,state}=setup();
  assert.equal(credit.check('ann').quota_kind,'unallocated');
  give(credit,'p:ann',1);
  assert.equal(credit.check('ann'),null);
  credit.asrSettle('ann',{id:'4f0c',duration:1800,serviceVersion:'standard-v2'});
  assert.equal(store.charge('asr:4f0c').micros,400000);
+ assert.deepEqual(['flash','standard-v1','standard-v2','nobody'].map(version=>credit.asrRate(version)),[4.5,2.3,0.8,null],'the rate a transcription answer quotes is the one charged');
+ state.mode='off';assert.equal(credit.asrRate('flash'),null,'a ledger that charges nothing quotes nothing');state.mode='enforce';
  credit.searchCharge('ann',{searchId:'s1',source:'deepseek'});
  credit.searchCharge('ann',{searchId:'s2',source:'gpt'});
  assert.equal(store.charge('search:s1').micros,5000);assert.equal(store.charge('search:s2').basis,'unpriced');

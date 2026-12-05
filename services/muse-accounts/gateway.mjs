@@ -425,6 +425,13 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    if(!current||current.token!==s.token||!current.account.admin||!adminAccess.elevated(current.account,current.token)){answer(403,{error:'Elevated administrator access required'});return;}
    answer(200,asr.diagnostics());return;
   }
+  // The transcription services a client may pick with `x-muse-asr-service`, with the list price the ledger charges per audio hour.
+  if(path==='/api/asr/services'){
+   const answer=(status,value)=>reply(res,status,JSON.stringify(value),{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
+   if(req.method!=='GET'){answer(405,{error:'Unsupported ASR method or path'});return;}
+   if(!asr){answer(503,{error:'Muse cloud transcription is not configured on this server'});return;}
+   answer(200,asr.services());return;
+  }
   if(path==='/api/asr/jobs'||path.startsWith('/api/asr/jobs/')){
    const answer=(status,value,retryAfter)=>reply(res,status,JSON.stringify(value),{'content-type':'application/json; charset=utf-8',...retryAfter?{'retry-after':String(retryAfter)}:{}});
    if(!asr){answer(503,{error:'Muse cloud transcription is not configured on this server'});return;}
@@ -436,7 +443,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
      // The money ledger refuses a new transcription when nothing is left; the finished job is charged by its verified length.
      const refused=credit?.check(s.id);
      if(refused){req.resume();answer(402,{error:refused.reason,error_code:'quota_exhausted',quota_kind:refused.quota_kind,left_fen:refused.left_fen,...refused.lead_name?{lead_name:refused.lead_name}:{}});return;}
-     const job=await asr.submit(s.id,req.headers['idempotency-key'],req.headers['x-audio-sha256'],req.headers['x-audio-language'],req,req.headers['x-muse-asr-purpose']);
+     const job=await asr.submit(s.id,req.headers['idempotency-key'],req.headers['x-audio-sha256'],req.headers['x-audio-language'],req,req.headers['x-muse-asr-purpose'],req.headers['x-muse-asr-service']);
      answer(202,job);return;
     }
     const match=/^\/api\/asr\/jobs\/([0-9a-f-]{36})$/i.exec(path);
@@ -828,7 +835,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
    const credentials={appId:resource.appId,accessToken:resource.accessToken,resourceId:resource.resourceId,timeoutMs:config.timeoutMs,speakerDiarization:config.speakerDiarization,speakerDiarizationVersion:config.speakerDiarizationVersion,speakerLongAudioSeconds:config.speakerLongAudioSeconds};
    return {...resource,provider:{submit:input=>submitAsr(credentials,input),query:id=>queryAsr(credentials,id),recognize:input=>recognizeFlashAsr(credentials,input)}};
   });
-  asr=createAsrService({onSettled:credit?(account,job)=>credit.asrSettle(account,job):undefined,root:config.root,storage,storageKind:config.storageKind,resources,quotaGroups:config.quotaGroups,defaultPoolId:config.defaultPoolId,legacyAppId:config.legacyAppId,routes:config.routes,providerKind:config.providerKind,autoStart:false,pollIntervalMs:config.pollIntervalMs,queryBackoffMaxMs:config.queryBackoffMaxMs,queryBlockedRetryMs:config.queryBlockedRetryMs,terminalQueryConfirmations:config.terminalQueryConfirmations,maxProcessingSeconds:config.maxProcessingSeconds,maxConcurrentJobs:config.maxConcurrentJobs,maxQueuedJobs:config.maxQueuedJobs,maxPendingUploadsPerAccount:config.maxPendingUploadsPerAccount,probe:file=>import('./asr-service.mjs').then(module=>module.probeAudio(file,config.ffprobePath)),maxAudioBytes:config.maxAudioBytes,maxDurationSeconds:config.maxDurationSeconds,maxDailySeconds:config.maxDailySeconds,maxDailyJobs:config.maxDailyJobs,maxActiveJobs:config.maxActiveJobs,retentionSeconds:config.retentionSeconds});
+  asr=createAsrService({onSettled:credit?(account,job)=>credit.asrSettle(account,job):undefined,asrRate:credit?version=>credit.asrRate(version):undefined,root:config.root,storage,storageKind:config.storageKind,resources,quotaGroups:config.quotaGroups,defaultPoolId:config.defaultPoolId,legacyAppId:config.legacyAppId,routes:config.routes,providerKind:config.providerKind,autoStart:false,pollIntervalMs:config.pollIntervalMs,queryBackoffMaxMs:config.queryBackoffMaxMs,queryBlockedRetryMs:config.queryBlockedRetryMs,terminalQueryConfirmations:config.terminalQueryConfirmations,maxProcessingSeconds:config.maxProcessingSeconds,maxConcurrentJobs:config.maxConcurrentJobs,maxQueuedJobs:config.maxQueuedJobs,maxPendingUploadsPerAccount:config.maxPendingUploadsPerAccount,probe:file=>import('./asr-service.mjs').then(module=>module.probeAudio(file,config.ffprobePath)),maxAudioBytes:config.maxAudioBytes,maxDurationSeconds:config.maxDurationSeconds,maxDailySeconds:config.maxDailySeconds,maxDailyJobs:config.maxDailyJobs,maxActiveJobs:config.maxActiveJobs,retentionSeconds:config.retentionSeconds});
   await asr.ready();
   asrSweepIntervalSeconds=config.sweepIntervalSeconds;asrRequestRatePerMinute=config.requestRatePerMinute;
  }

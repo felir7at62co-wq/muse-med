@@ -24,6 +24,12 @@ export const CREDIT_MODES=Object.freeze(['off','record','enforce']);
 export const OPENING_YUAN=5000;
 /** Prices that do not come from 剧变's list: Volcengine speech recognition per audio hour by service (volc.bigasr.auc_turbo 极速版, volc.bigasr.auc 1.0, volc.seedasr.auc 2.0; public list prices read 11-25), web search per successful search by source (null = unpriced, recorded at 0), and `chatPerMillion`: per-model chat prices in 元 per million tokens `{input, cached, output, estimate?}` that replace 剧变's list for that model (for a model the list prices only with a placeholder ratio); `estimate: true` marks a provisional price, recorded with basis `estimate` (shown 「估」). */
 export const DEFAULT_CREDIT_PRICES=Object.freeze({asrPerHour:{flash:4.5,'standard-v1':2.3,'standard-v2':0.8},searchPerCall:{deepseek:0.005,gpt:null,claude:null},chatPerMillion:{}});
+/** What a transcription costs at its list price, in micros, as the ledger charges it.
+ * @param {number} duration Verified audio seconds.
+ * @param {number} yuanPerHour List price per audio hour.
+ * @returns {number} Micros, rounded up.
+ */
+export function asrMicros(duration,yuanPerHour){return Math.ceil(duration/3600*yuanPerHour*MICROS_PER_YUAN);}
 const RUNWAY_CHECK_MS=600000,STEPS=[80,95,100],OWNER_STEPS=[50,80,95,100],RUNWAY_STEP=1,RUNWAY_DAYS=3;
 const FEN=MICROS_PER_YUAN/100;
 const yuanText=micros=>'¥'+(Math.max(0,micros)/MICROS_PER_YUAN).toFixed(2);
@@ -74,7 +80,7 @@ export function parseMoneyTree(value){
  * reconciliation) until 剧变's amount settles it, and one that 剧变's call log has not named within `supplierUnmatchedMs` is reported, not settled.
  * `onSupplierSettled({key, micros})` runs synchronously after the ledger write each time a charge's amount becomes 剧变's: when 剧变's amount
  * settles it and when a reconciliation by 剧变 corrects it (`micros` is then the corrected total). A throw is logged once and never undoes the write.
- * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrSettle`, `searchCharge`), 剧变's own charges
+ * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrRate`, `asrSettle`, `searchCharge`), 剧变's own charges
  * (`supplierResume`, `supplierCharges`, `supplierSweep`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
  */
 export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,onSupplierSettled=()=>{},now=Date.now}){
@@ -471,11 +477,17 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    const wallet=store.wallet('p:'+id),result={available:wallet?.available??0,refusal:!wallet||wallet.received===0?'unallocated':wallet.available<=0?'used_up':undefined};
    return result.refusal?refusal(id,result):null;
   },
+  /** The list price per audio hour `asrSettle` charges for a transcription service. @param {string} serviceVersion `flash`, `standard-v1` or `standard-v2`.
+   * @returns {number|null} Yuan per hour, or null while the ledger is off or the service has no list price. */
+  asrRate(serviceVersion){
+   const rate=prices.asrPerHour?.[serviceVersion];
+   return mode()!=='off'&&typeof rate==='number'?rate:null;
+  },
   /** Charge a finished transcription by its verified audio length and service. @param {string} id Account. @param {object} job `{id, duration, serviceVersion}`. @returns {void} */
   asrSettle(id,job){
    if(mode()==='off'||!Number.isFinite(job?.duration))return;
    const rate=prices.asrPerHour?.[job.serviceVersion];
-   store.settle({key:'asr:'+job.id,account:id,kind:'asr',micros:typeof rate==='number'?Math.ceil(job.duration/3600*rate*MICROS_PER_YUAN):0,state:'estimated',
+   store.settle({key:'asr:'+job.id,account:id,kind:'asr',micros:typeof rate==='number'?asrMicros(job.duration,rate):0,state:'estimated',
     units:{seconds:Math.round(job.duration*10)/10},labels:{...placeLabels(id),model_requested:job.serviceVersion,basis:typeof rate==='number'?'list':'unpriced'}});
    remind(id);
   },

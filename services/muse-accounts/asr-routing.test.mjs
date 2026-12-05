@@ -23,7 +23,7 @@ async function fixture(t,provider,extra={}){
  const root=await mkdtemp(join(tmpdir(),'muse-asr-route-'));
  const config={root,storage,...declaration(provider),probe:async()=>10,maxAudioBytes:1024,maxDurationSeconds:7200,maxDailySeconds:180000,maxDailyJobs:1000,maxActiveJobs:1,maxQueuedJobs:30,maxPendingUploadsPerAccount:4,retentionSeconds:86400,pollIntervalMs:10,...extra};
  const service=createAsrService(config);t.after(async()=>{await service.close?.();await rm(root,{recursive:true,force:true});});await service.ready();
- return {root,service,config,submit:(purpose,account='alice',id=randomUUID())=>service.submit(account,id,hash,'zh',Readable.from(bytes),purpose)};
+ return {root,service,config,submit:(purpose,account='alice',id=randomUUID(),version)=>service.submit(account,id,hash,'zh',Readable.from(bytes),purpose,version)};
 }
 
 test('three applications expose nine services without multiplying the shared standard grant',()=>{
@@ -54,6 +54,29 @@ test('purpose routes pin service and application; changing purpose under the sam
   await assert.rejects(env.submit('subtitles','alice',screenplay.id),{status:409,code:'idempotency_conflict'});
   await assert.rejects(env.submit(undefined,'alice',screenplay.id),{status:409});assert.ok(calls.includes('standard-v2'));assert.ok(calls.includes('flash'));
  }finally{release.resolve();}
+});
+
+test('a client may pick any configured service; the answer carries the verified length and its list-price cost',async t=>{
+ const RATES={flash:4.5,'standard-v1':2.3,'standard-v2':0.8};
+ const env=await fixture(t,()=>({recognize:async()=>({status:'silent'}),submit:async()=>{},query:async()=>({status:'silent'})}),{asrRate:version=>RATES[version]??null});
+ assert.deepEqual(env.service.services(),{services:[{service_version:'flash',yuan_per_hour:4.5},{service_version:'standard-v1',yuan_per_hour:2.3},{service_version:'standard-v2',yuan_per_hour:0.8}],
+  default:'flash',routes:{subtitles:'flash',screenplay:'standard-v2'}});
+ const picked=await env.submit('screenplay','alice',randomUUID(),'standard-v1');
+ assert.equal(picked.service_version,'standard-v1','the pick overrides the purpose route');
+ assert.deepEqual([picked.duration_sec,picked.cost],[10,{yuan_per_hour:2.3,fen:1,yuan:'0.01',state:'quoted'}]);
+ await assert.rejects(env.submit('screenplay','alice',picked.id,'standard-v2'),{status:409,code:'idempotency_conflict'});
+ await assert.rejects(env.submit(undefined,'alice',randomUUID(),'standard-v3'),{status:400,code:'invalid_request'});
+ const flash=await env.submit('subtitles');
+ await env.service.idle();
+ const done=await env.service.get('alice',flash.id);
+ assert.deepEqual([done.status,done.cost],['silent',{yuan_per_hour:4.5,fen:2,yuan:'0.02',state:'charged'}],'10 s at ¥4.5 an hour is 12,500 micros, charged as 2 fen');
+});
+
+test('without a ledger rate the answer carries the length and no cost',async t=>{
+ const env=await fixture(t,()=>({recognize:async()=>({status:'silent'}),submit:async()=>{},query:async()=>({status:'silent'})}));
+ const job=await env.submit('subtitles');
+ assert.equal(job.duration_sec,10);assert.equal(job.cost,undefined);
+ await env.service.idle();
 });
 
 test('the worker submits immutable screenplay purpose and probed audio duration to its original provider',async t=>{
