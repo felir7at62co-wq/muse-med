@@ -13,6 +13,11 @@ import * as episodeDelivery from '../src/episode-delivery.ts'
 import { createJubianEraseUpscaleSourceProofs, JUBIAN_PROCESSING_SOURCE_META_KEY,
   type AcceptedJubianProcessingSource, type JubianEraseUpscaleSourceInput } from '../src/erase-upscale-source.ts'
 
+vi.mock(import('node:fs/promises'), async (importOriginal) => {
+  const original = await importOriginal()
+  return { ...original, realpath: vi.fn(original.realpath) }
+})
+
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const scriptId = 7241, storyboardId = 3202113
 const rowKind = { generate: 1, erase_subtitle: 10, upscale: 20 } as const
@@ -130,6 +135,7 @@ async function fixture(options: { detached?: boolean; outsideMedia?: boolean; ca
     noNativeLink?: boolean
     failedDownload?: boolean
     wrongDownloadUrl?: boolean
+    sharedStageUrl?: boolean
     lateDownloads?: boolean
     includeLegacyData?: boolean
     wrongMetadataScript?: boolean
@@ -149,7 +155,7 @@ async function fixture(options: { detached?: boolean; outsideMedia?: boolean; ca
     if (!options.terminalOnly) query(upscaled, 'upscale', upscaleRunner, options.wrongInputUrl ? original.url : erasure.url, true,
       options.upscaleRunningReadback)
     if (options.conflictingReadback) query(upscaled, 'upscale', upscaleRunner, original.url, true)
-    query(upscaled, 'upscale', upscaleRunner)
+    query(upscaled, 'upscale', upscaleRunner, options.sharedStageUrl ? erasure.url : upscaled.url)
     const download = options.wrongDownloadUrl === true
       ? { ...upscaled.result, source_sha256: erasure.result.source_sha256 } : upscaled.result
     media(upscaled, upscaleRunner, { unlinked: options.noNativeLink === true, isError: options.failedDownload === true }, download)
@@ -160,8 +166,8 @@ async function fixture(options: { detached?: boolean; outsideMedia?: boolean; ca
   }
   const signal = new AbortController().signal
   const check = (binding = input) => verify(reviewer, binding, signal)
-  const alternateDownload = async () => {
-    const path = join(projectDir, 'other-authentic-hd.mp4'), receiptPath = join(projectDir, 'other-authentic-hd.json')
+  const alternateDownload = async (name = 'other-authentic-hd') => {
+    const path = join(projectDir, name + '.mp4'), receiptPath = join(projectDir, name + '.json')
     const result = { ...upscaled.result, path, download_receipt_path: receiptPath }
     await copyFile(upscaled.binding.path, path)
     await writeFile(receiptPath, JSON.stringify({ version: 1, ...result }))
@@ -170,10 +176,11 @@ async function fixture(options: { detached?: boolean; outsideMedia?: boolean; ca
   const discovery = { projectDir, scriptId, storyboardId, taskId: original.binding.taskId, episode: '10' }
   const packages = join(projectDir, 'episode_packages', '10')
   await mkdir(packages, { recursive: true })
-  await writeFile(join(packages, 'package.json'), JSON.stringify({ episode: '10', script_id: scriptId,
+  const manifest = join(packages, 'package.json')
+  await writeFile(manifest, JSON.stringify({ episode: '10', script_id: scriptId,
     video_tasks: [{ storyboard_id: storyboardId, task_id: original.binding.taskId }] }))
   return { ctx, root, workspace, registry, removeRegistry, producer, reviewer, input, config, projection,
-    record, recordChain, check, verify, signal, lookup, discovery, alternateDownload }
+    record, recordChain, check, verify, signal, lookup, discovery, alternateDownload, manifest }
 }
 
 it('verifies an exact completed chain from the requesting or another ordinary Session in the same project', async () => {
@@ -289,7 +296,7 @@ it('can read an exact archived producer and withholds a later tampered receipt',
   await expect(f.lookup(reviewer, input, f.signal)).resolves.toEqual({ status: 'not_found' })
 })
 
-it('does not choose a provenance session when the exact lookup is ambiguous or incomplete', async () => {
+it('does not select a source Session when the exact lookup is ambiguous or incomplete', async () => {
   const f = await fixture()
   f.recordChain()
   await f.alternateDownload()
@@ -309,6 +316,110 @@ it('verifies the explicit canonical local download when the session index is una
   await copyFile(f.input.upscaled.path, join(f.input.projectDir, 'same-bytes-alias.mp4'))
   await expect(f.lookup(f.reviewer, direct, f.signal)).resolves.toEqual({ status: 'found', chain: f.input })
   await expect(f.lookup(f.reviewer, { ...direct, scriptId: scriptId + 1 }, f.signal)).rejects.toThrow('SOURCE_ERASE_UPSCALE_OWNER')
+})
+
+it('requires a current native Session and a valid episode manifest before finding the source', async () => {
+  const f = await fixture()
+  const { realpath: resolvePath } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  const denied = Object.assign(new Error('Episode manifest access denied'), { code: 'EACCES' })
+  const path = vi.mocked(realpath)
+  await expect(f.lookup(undefined, f.discovery, f.signal)).rejects.toThrow('SOURCE_ERASE_UPSCALE_OWNER')
+  await path.withImplementation(file => String(file) === f.manifest ? Promise.reject(denied) : resolvePath(file), async () => {
+    await expect(f.lookup(f.reviewer, f.discovery, f.signal)).rejects.toBe(denied)
+  })
+  await path.withImplementation(async (file) => {
+    const resolved = await resolvePath(file)
+    if (resolved === f.manifest) await unlink(resolved)
+    return resolved
+  }, async () => {
+    await expect(f.lookup(f.reviewer, f.discovery, f.signal)).rejects.toThrow('SOURCE_ERASE_UPSCALE_EPISODE')
+  })
+  await writeFile(f.manifest, '{')
+  await expect(f.lookup(f.reviewer, f.discovery, f.signal)).rejects.toThrow('SOURCE_ERASE_UPSCALE_EPISODE')
+})
+
+it('withholds a found chain if the episode manifest changes during Session discovery', async () => {
+  const f = await fixture()
+  f.recordChain()
+  const searchSessions = vi.fn(async () => {
+    await writeFile(f.manifest, JSON.stringify({ episode: '10', script_id: scriptId,
+      video_tasks: [{ storyboard_id: storyboardId, task_id: f.discovery.taskId + 1 }] }))
+    return { items: [{ header: f.producer.header }] }
+  })
+  f.ctx.provide('sessionQuery', { searchSessions } as never)
+  await expect(f.lookup(f.reviewer, f.discovery, f.signal)).rejects.toThrow('SOURCE_ERASE_UPSCALE_EPISODE')
+})
+
+it.each(['failedDownload', 'sharedStageUrl', 'wrongInputUrl'] as const)('excludes a discovery candidate with %s', async (option) => {
+  const f = await fixture()
+  f.recordChain({ [option]: true })
+  const input = { ...f.discovery, evidenceSessionId: f.producer.id }
+  await expect(f.lookup(f.reviewer, input, f.signal)).resolves.toEqual({ status: 'not_found' })
+})
+
+it('reports incomplete discovery when one Session exceeds the candidate limit', async () => {
+  const f = await fixture()
+  f.recordChain()
+  for (let i = 0; i < 32; i++) await f.alternateDownload('authentic-hd-' + String(i))
+  const input = { ...f.discovery, evidenceSessionId: f.producer.id }
+  await expect(f.lookup(f.reviewer, input, f.signal)).resolves.toEqual({ status: 'incomplete' })
+})
+
+it('reports a disabled search and propagates other Session index errors', async () => {
+  const f = await fixture()
+  const disabled = Object.assign(new Error('Search disabled'), { code: 'SESSION_QUERY_SEARCH_DISABLED' })
+  const unexpected = new Error('Session search failed')
+  const searchSessions = vi.fn().mockRejectedValueOnce(disabled).mockRejectedValueOnce(unexpected)
+  f.ctx.provide('sessionQuery', { searchSessions } as never)
+  await expect(f.lookup(f.reviewer, f.discovery, f.signal)).resolves.toEqual({ status: 'search_unavailable' })
+  await expect(f.lookup(f.reviewer, f.discovery, f.signal)).rejects.toBe(unexpected)
+})
+
+it('rechecks workspace ownership after Session search and before reading evidence', async () => {
+  const f = await fixture()
+  const searchSessions = vi.fn(() => {
+    f.workspace.sessionIds.splice(f.workspace.sessionIds.indexOf(f.reviewer.id), 1)
+    return Promise.resolve({ items: [{ header: f.producer.header }] })
+  })
+  f.ctx.provide('sessionQuery', { searchSessions } as never)
+  await expect(f.lookup(f.reviewer, f.discovery, f.signal)).rejects.toThrow('SOURCE_ERASE_UPSCALE_OWNER')
+})
+
+it('reports missing archived evidence and propagates other archive read failures', async () => {
+  const f = await fixture({ detached: true })
+  const missing = Object.assign(new Error('Session missing'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+  const unexpected = new Error('Session archive failed')
+  const inspectSession = vi.fn().mockRejectedValueOnce(missing).mockRejectedValueOnce(unexpected)
+  f.ctx.provide('sessionQuery', { inspectSession } as never)
+  const input = { ...f.discovery, evidenceSessionId: f.producer.id }
+  await expect(f.lookup(f.reviewer, input, f.signal)).resolves.toEqual({ status: 'not_found' })
+  await expect(f.lookup(f.reviewer, input, f.signal)).rejects.toBe(unexpected)
+})
+
+it('propagates an unexpected download receipt I/O error', async () => {
+  const f = await fixture()
+  f.recordChain()
+  const read = episodeDelivery.readEpisodeBytes
+  const denied = Object.assign(new Error('Download receipt access denied'), { code: 'EACCES' })
+  const readBytes = vi.spyOn(episodeDelivery, 'readEpisodeBytes')
+  onTestFinished(() => { readBytes.mockRestore() })
+  const input = { ...f.discovery, evidenceSessionId: f.producer.id }
+  await readBytes.withImplementation((file, maxBytes, signal) => file === f.input.upscaled.receiptPath
+    ? Promise.reject(denied) : read(file, maxBytes, signal), async () => {
+    await expect(f.lookup(f.reviewer, input, f.signal)).rejects.toBe(denied)
+  })
+})
+
+it('deduplicates identical evidence from owned Sessions and ignores an out-of-workspace hit', async () => {
+  const f = await fixture()
+  f.recordChain()
+  const duplicate = f.ctx.sessions.create(undefined, { seed: f.producer.snapshotEvents() })
+  const unrelated = f.ctx.sessions.create(undefined, { seed: f.producer.snapshotEvents() })
+  f.workspace.sessionIds.push(duplicate.id)
+  const items = [unrelated, f.producer, duplicate].map(session => ({ header: session.header }))
+  const searchSessions = vi.fn().mockResolvedValue({ items })
+  f.ctx.provide('sessionQuery', { searchSessions } as never)
+  await expect(f.lookup(f.reviewer, f.discovery, f.signal)).resolves.toEqual({ status: 'found', chain: f.input })
 })
 
 const rows = (...values: unknown[]) => ({ subtasks: { rows: values } })

@@ -317,6 +317,8 @@ async function bindEpisode(input: z.infer<typeof lookupIdentity>, signal: AbortS
   return async () => { if (!(await read()).equals(original)) throw fail() }
 }
 
+type LookupBinding = JubianEraseUpscaleSourceInput & { evidenceSessionId: SessionId }
+
 function lookupCandidates(facts: readonly Fact[], input: z.infer<typeof lookupIdentity>, evidenceSessionId: SessionId) {
   const { taskId, episode: _episode, ...project } = input
   const downloads = new Map<string, Download[]>()
@@ -343,7 +345,7 @@ function lookupCandidates(facts: readonly Fact[], input: z.infer<typeof lookupId
   const related = (source: number, stage: z.infer<typeof operation>) => [...new Set(facts.flatMap(item =>
     item.kind === 'submit' && item.inputTaskId === source && item.stage === stage && item.scriptId === project.scriptId ? [item.taskId] : []))]
     .flatMap(taskId => available(taskId, stage))
-  const results: { binding: JubianEraseUpscaleSourceInput; chain: Download[] }[] = []
+  const results: { binding: LookupBinding; chain: Download[] }[] = []
   const originals = available(taskId, 'generate'), erased = related(taskId, 'erase_subtitle')
   let checked = 0
   for (const erasure of erased) {
@@ -406,14 +408,17 @@ export async function createJubianEraseUpscaleSourceProofs(ctx: Context): Promis
         const matches = await query.searchSessions({ query: String(project.taskId), limit: searchLimit,
           sessionFilters: [{ kind: 'id', values: authority.workspace.sessionIds }], eventFilters: [{ kind: 'type', values: ['tool/call'] }] }, { signal })
         if (matches.nextCursor !== undefined) return { status: 'incomplete' }
-        for (const item of matches.items) if (authority.owns(item.header.id)) ids.add(item.header.id)
+        for (const item of matches.items) {
+          if (!authority.owns(item.header.id)) continue
+          ids.add(item.header.id)
+        }
       } catch (error) {
         if (errorCode(error) !== 'SESSION_QUERY_SEARCH_DISABLED') throw error
         searchAvailable = false
       }
     }
     if (hint !== undefined && !authority.owns(hint)) throw ownerError()
-    let found: JubianEraseUpscaleSourceInput | undefined
+    let found: LookupBinding | undefined
     for (const id of ids) {
       signal.throwIfAborted()
       if (!authority.owns(id)) throw ownerError()
@@ -444,7 +449,7 @@ export async function createJubianEraseUpscaleSourceProofs(ctx: Context): Promis
       }
     }
     if (found !== undefined) {
-      await authority.assertCurrent(found.evidenceSessionId ?? session.id)
+      await authority.assertCurrent(found.evidenceSessionId)
       await assertEpisode()
       return { status: 'found', chain: found }
     }
