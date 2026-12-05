@@ -14,7 +14,7 @@
 | `muse-dev-registration-credit.service` | 正式注册送额度程序的代码，每 15 秒扫一遍开发网关 | `muse-registration-credit-week-20261203.service` |
 | `muse-dev-spend.timer` | 每 10 分钟把开发网关的模型请求和它们在剧变的请求编号从日志抄到 `/var/lib/muse-dev/spend` | 无 |
 
-开发版不跑云上 Muse、剧本库同步、剧壳导入和飞书账号对应：它们要用正式凭据碰正式数据或外部服务。[config/peripherals.json](config/peripherals.json) 列着每个加载网关或管理台代码的单元，以及开发版为什么跟或不跟；冒烟发现新的这类单元没登记就会失败。
+开发版不跑云上 Muse、剧本库同步、剧壳导入和飞书账号对应：它们要用正式凭据碰正式数据或外部服务。开发版也没有数据站：开发版管理台的数据榜（`/console/data`）回 503，数据榜在正式站只读测试。[config/peripherals.json](config/peripherals.json) 列着每个加载网关或管理台代码的单元，以及开发版为什么跟或不跟；冒烟发现新的这类单元没登记就会失败。
 
 开发版和正式环境分开：用户是自己的（`muse-dev-gateway`、`muse-dev-console`），数据在 `/var/lib/muse-dev`，配置在 `/etc/muse-dev`，版本在 `/opt/muse/dev/releases`，`/opt/muse/dev/current` 指向在用的那个。正式环境的数据、配置、密钥，开发版的进程一个也看不见，只有下面「模型花费」里说的那份正式剧变 key 的副本例外。`muse-dev.slice` 把整个开发版限制在 4 个 CPU、4 GB 内存以内。登录 cookie 叫 `__Host-muse-dev`，开发版的登录顶替不了正式的。开发版没有飞书登录，不让自己注册。
 
