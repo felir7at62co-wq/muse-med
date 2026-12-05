@@ -542,7 +542,7 @@ def test_a_learning_drama_whose_original_is_not_a_script_still_opens_without_a_c
 AB, CAND = 'AB-20261205-1', 'abc123def456'
 # The lines exam_ops writes for one round: locked names no round, slip says only the side.
 LOCKED = dict(at='2026-12-05T08:50:00+08:00', event='locked', candidate=CAND, skill='转写技能', base_sha256='0' * 64, by='muse-skill-evolution')
-DRAWN = dict(at='2026-12-05T09:00:00+08:00', event='drawn', candidate=CAND, number=AB, shell=LSHELL, family=LSHELL)
+DRAWN = dict(at='2026-12-05T09:00:00+08:00', event='drawn', candidate=CAND, number=AB, shell=LSHELL, family=LSHELL, scored='1-10')
 SLIP_X = dict(at='2026-12-05T09:00:00+08:00', event='slip', candidate=CAND, number=AB, side='X')
 REVEALED = dict(at='2026-12-06T10:00:00+08:00', event='revealed', candidate=CAND, number=AB, map=dict(X='B', Y='A'))
 OUTCOME = dict(at='2026-12-06T10:00:00+08:00', event='outcome', candidate=CAND, skill='转写技能', number=AB, family=LSHELL,
@@ -582,12 +582,29 @@ def test_a_revealed_skill_comparison_goes_into_the_learning_folder_as_ab_x_and_a
     assert {'AB-X/对照.md', 'AB-X/稿.md', 'AB-Y/对照.md', 'AB-Y/稿.md'} <= set(pages(d))
     index = (d / '索引.md').read_text(encoding='utf-8')
     assert '\n- 新写法是 X 遍（候选 abc123def456，技能 转写技能）\n' in index and '考务判：Y 遍好，新写法输。' in index
-    assert '题号 %s，做第 1–3 集' % AB in index
+    assert '题号 %s，做第 1–3 集' % AB in index and '原稿只有' not in index
     assert '80.0%' in index and '70.0%' in index and '[对照](AB-X/对照.md)' in index
     x, y = (d / 'AB-X' / '稿.md').read_text(encoding='utf-8'), (d / 'AB-Y' / '稿.md').read_text(encoding='utf-8')
     assert '> 技能对照 %s 的 X 遍：新写法' % AB in x and '晒得雪白' in x and '> 技能对照 %s 的 Y 遍：现行技能' % AB in y
     assert '本集：台词对上率' in (d / 'AB-X' / '对照.md').read_text(encoding='utf-8')
     assert sorted(p.name for p in (world['home'] / 'held' / '2026-12-05').iterdir()) == ['%s-X' % AB, '%s-Y' % AB]
+
+
+@pytest.mark.parametrize('logged, scheduled', [('1-2', None), (None, '1–2')], ids=['logged', 'scheduled'])
+def test_a_skill_comparison_on_an_original_scripted_in_some_episodes_compares_only_those(world, logged, scheduled):
+    allow_open(world)
+    learning_drama(world, HAND_IN)
+    partial_original(world, scheduled)
+    ab_pass(world, 'X', 80.0)
+    ab_pass(world, 'Y', 70.0)
+    drawn = {k: v for k, v in DRAWN.items() if k != 'scored'}
+    ab_log(world, LOCKED, dict(drawn, scored=logged) if logged else drawn, SLIP_X, REVEALED, OUTCOME)
+    code, _, _ = run(world)
+    d = learn_dir(world)
+    x = (d / 'AB-X' / '对照.md').read_text(encoding='utf-8')
+    index = (d / '索引.md').read_text(encoding='utf-8')
+    assert code == 0 and '## 第2集' in x and '## 第3集' not in x
+    assert '题号 %s，做第 1–3 集' % AB in index and '原稿只有第 1–2 集是剧本格式' in index
 
 
 def test_a_skill_comparison_not_yet_revealed_waits_and_a_later_run_adds_it(world):

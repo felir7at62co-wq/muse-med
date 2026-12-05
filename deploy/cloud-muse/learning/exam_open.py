@@ -40,7 +40,8 @@ comparison covers the episodes schedule.json's `scriptEpisodes` names; an origin
 
 Skill comparisons (AB) come from exam_ops' root-only /var/lib/muse-exam/ab-log.jsonl. Once a round drawn on a 学习 drama is
 revealed (its `revealed` line maps X and Y to A and B, B the new version), its folder also gets AB-X/ and AB-Y/: each held pass
-`<number>-X` / `<number>-Y` as 稿 and 对照 over the episodes that pass holds, every page opening with which version it used, and
+`<number>-X` / `<number>-Y` as 稿, and as 对照 over the episodes of that pass the round is scored on (the `scored` episodes of
+exam_ops' `drawn` line, which are schedule.json's `scriptEpisodes`), every page opening with which version it used, and
 索引.md gets a 技能对照（AB） section whose line `- 新写法是 <X|Y> 遍` says which pass used the new version, with both scores and
 the 考务's verdict. A Sunday exam whose slip carried a candidate gets one line once exam_ops logs its `outcome` under the exam's
 question number (passes 3 and 4 used the new version). Nothing of a round is written before it is revealed; a drama or exam that
@@ -464,6 +465,15 @@ AB_RESULTS = dict(win="新写法赢", loss="新写法输", tie="平，不算输�
 SUNDAY_NEW_PASSES = "3、4"  # exam_ops' Sunday rule: passes 1 and 2 use the live skill, 3 and 4 the candidate
 
 
+def logged_episodes(value):
+    """The episodes of the `scored` text on exam_ops' `drawn` line (such as 1,3,6-10); None when the line has none or it cannot
+    be read, so the round compares the episodes schedule.json's `scriptEpisodes` names."""
+    try:
+        return ts.parse_episodes(value) if isinstance(value, str) else None
+    except ts.InputError:
+        return None  # an unreadable text compares as a round drawn before exam_ops logged its episodes
+
+
 def ab_map(value):
     """A revealed pass → version map ({"X": "B", "Y": "A"}); B is the new version."""
     return {str(k): v for k, v in value.items() if v in ("A", "B")} if isinstance(value, dict) else {}
@@ -471,8 +481,8 @@ def ab_map(value):
 
 def ab_rounds():
     """{question number: round} from exam_ops' AB log; {} when there is none. A round keeps what its events said: candidate and
-    skill (the first event that names them), shell (drawn), map (revealed, or outcome when it carries one), better and result
-    (outcome). A Sunday exam appears only through its outcome. A cut or foreign line is skipped."""
+    skill (the first event that names them), shell and scored (drawn; scored is a set of episodes or None), map (revealed, or
+    outcome when it carries one), better and result (outcome). A Sunday exam appears only through its outcome. A cut or foreign line is skipped."""
     rounds = {}
     try:
         f = open(AB_LOG, encoding="utf-8")
@@ -491,8 +501,10 @@ def ab_rounds():
                 if isinstance(ev.get(k), str):
                     rnd.setdefault(k, ev[k])
             kind = ev.get("event")
-            if kind == "drawn" and "shell" in ev:
-                rnd["shell"] = ev["shell"]
+            if kind == "drawn":
+                if "shell" in ev:
+                    rnd["shell"] = ev["shell"]
+                rnd["scored"] = logged_episodes(ev.get("scored"))
             elif kind in ("revealed", "outcome"):
                 if ab_map(ev.get("map")) and (kind == "revealed" or "map" not in rnd):
                     rnd["map"] = ab_map(ev["map"])
@@ -528,9 +540,11 @@ def in_production(folder):
         os.close(fd)
 
 
-def ab_pages(rnd, ref_texts, meta, title, now, hongguo):
-    """(pages, rows) of one revealed skill comparison: AB-X/ and AB-Y/ with each held pass's 稿 and 对照 (over the episodes the
-    pass holds, which exam_ops' sheet set), and one row per pass for the index. A pass not held has no pages and a note instead."""
+def ab_pages(rnd, ref_texts, meta, title, now, hongguo, keep):
+    """(pages, rows) of one revealed skill comparison: AB-X/ and AB-Y/ with each held pass's 稿 and 对照, and one row per pass for
+    the index. The 对照 covers the pass's episodes among `keep`, the episodes the round is scored on (None: all of them), so the
+    prose episodes of an original that is a script in some episodes only stay out of it as they stay out of the score. A pass
+    not held has no pages and a note instead."""
     number = rnd["number"]
     held = held_ab(number)
     scores = {}
@@ -550,12 +564,15 @@ def ab_pages(rnd, ref_texts, meta, title, now, hongguo):
             row["note"] = base
             continue
         row["episodes"] = set(texts)
+        row["compared"] = compared = set(texts) if keep is None else set(texts) & set(keep)
         kinds = [("稿", "%s 遍的稿（%s）" % (p, version), as_text(texts))]
-        if ref_texts:
+        if ref_texts and not compared:
+            row["note"] = "没有对照：这一遍做的集原稿都不是剧本格式"
+        elif ref_texts:
             asr = asr_dir(base)
             fd = None if asr else production_asr(hongguo)
             try:
-                kinds.append(("对照", "%s 遍和原稿的逐句对照" % p, ts.diff_markdown(ref_texts, texts, episodes=set(texts), asr_dir=asr or fd)))
+                kinds.append(("对照", "%s 遍和原稿的逐句对照" % p, ts.diff_markdown(ref_texts, texts, episodes=compared, asr_dir=asr or fd)))
             except ts.InputError as e:
                 row["note"] = "没有对照：%s" % e
             finally:
@@ -575,9 +592,12 @@ def ab_section(rnd, rows):
     """The index's 技能对照（AB） lines for one revealed round; `- 新写法是 <X|Y> 遍` is the line readers parse."""
     new = next((p for p in AB_PASSES if rnd["map"].get(p) == "B"), "?")
     episodes = set().union(*(r.get("episodes", ()) for r in rows))
+    compared = set().union(*(r.get("compared", ()) for r in rows))
     lines = ["", "## 技能对照（AB）", "",
              "- 新写法是 %s 遍（候选 %s，技能 %s）" % (new, rnd.get("candidate") or "—", rnd.get("skill") or "—"),
              "- 题号 %s，做第 %s 集：同一个考生先做 X 遍、再做 Y 遍，考务判的时候不知道哪遍是新写法。" % (rnd["number"], ts.ranges(episodes) or "—"),
+             *(["- 原稿只有第 %s 集是剧本格式，其余几集是散文：打分和对照只算这几集。" % ts.ranges(compared)]
+               if compared and compared != episodes else []),
              "- 考务判：%s。" % ab_verdict(rnd), "",
              "遍 | 技能 | 打分时间 | 台词对上率 | 说话人正确率 | 认人正确率 | 对上 | 有出入 | 缺 | 多 | 页",
              "---|---|---|---:|---:|---:|---:|---:|---:|---:|---"]
@@ -983,7 +1003,8 @@ def release_learning(rec, sched, now, rounds=None):
             waiting.append(rnd["number"])
             lines.append("- 技能对照 %s：exam_ops 还没揭开哪遍是新写法，揭开后补上 AB-X/、AB-Y/。" % rnd["number"])
             continue
-        pages, rows = ab_pages(rnd, ref_texts, meta, title, now, drama.get("hongguo"))
+        pages, rows = ab_pages(rnd, ref_texts, meta, title, now, drama.get("hongguo"),
+                             keep if rnd.get("scored") is None else rnd["scored"])
         tree.update(pages)
         lines += ab_section(rnd, rows)
         (waiting if any(r.get("note") == "还没挪进暂存处" for r in rows) else done).append(rnd["number"])
