@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {mkdir,open,link,readFile,rm,lstat,realpath} from 'node:fs/promises';
 import {isAbsolute,join,dirname,resolve} from 'node:path';
 import {validId} from './store.mjs';
-import {DAY,UUID,addSummary,canonical,count,createUsageReader,emptySummary,newestPage,publicSummary} from './usage-ledger-reader.mjs';
+import {DAY,SUMMARIES,UUID,addSummary,canonical,count,createUsageReader,emptySummary,newestPage,publicSummary} from './usage-ledger-reader.mjs';
 
 const COUNT_KEYS=['prompt_tokens','completion_tokens','total_tokens','input_tokens','output_tokens','prompt_cache_hit_tokens','prompt_cache_miss_tokens','reasoning_tokens'];
 const DETAILS={prompt_tokens_details:['cached_tokens','audio_tokens'],completion_tokens_details:['reasoning_tokens','audio_tokens','accepted_prediction_tokens','rejected_prediction_tokens'],input_tokens_details:['cached_tokens','audio_tokens'],output_tokens_details:['reasoning_tokens','audio_tokens']};
@@ -76,8 +76,13 @@ export async function openUsageLedger(root,{now=Date.now,maxQueryDays=366,onErro
   for(const wake of waiters)wake();waiters.clear();
  }
  // Summaries of unchangeable account days, oldest dropped first. The stamp changes when a record directory is added or removed.
- const settledDays=new Map(),running=new Map();
+ // The reader also saves them under SUMMARIES, so a restarted gateway does not read settled days again.
+ const settledDays=new Map(),running=new Map();let summaryWarning=false;
  function remember(place,entry){settledDays.delete(place);settledDays.set(place,entry);if(settledDays.size>MAX_SETTLED_DAYS)settledDays.delete(settledDays.keys().next().value);}
+ function summariesFailed(){
+  if(summaryWarning)return;summaryWarning=true;
+  console.error('[muse-usage] Saved day totals could not be read or written; settled days are read from their records, which is slower. Check that '+join(root,SUMMARIES)+' is a private directory writable by the gateway.');
+ }
  function claimHeavy(scan){
   const heavy=[...running.values()].filter(other=>other!==scan&&other.heavy),owners=new Set([...scan.waiters].map(waiter=>waiter.owner).filter(owner=>owner!==null));
   if(heavy.length>=maxHeavyScans||heavy.some(other=>[...other.waiters].some(waiter=>owners.has(waiter.owner))))throw new UsageLedgerError('usage_busy',429);
@@ -96,8 +101,13 @@ export async function openUsageLedger(root,{now=Date.now,maxQueryDays=366,onErro
  async function scanUsage(q,scan,earlier){
   const {signal,cancelled}=scan,summary=emptySummary(),page=newestPage(q.limit,q.cursor);
   try{
-   const {rows}=await reader.list({root,from:q.from,to:q.to,accountId:q.accountId});signal.throwIfAborted();
-   for(const row of rows){const cached=settledDays.get(accountDay(row.day,row.accountId));row.known=cached?.stamp===row.stamp?cached.summary:null;}
+   const {rows,summaryFailed}=await reader.list({root,from:q.from,to:q.to,accountId:q.accountId,before:today()});signal.throwIfAborted();if(summaryFailed)summariesFailed();
+   for(const row of rows){
+    const place=accountDay(row.day,row.accountId),cached=settledDays.get(place);
+    if(cached?.stamp===row.stamp)row.known=cached.summary;
+    else if(row.saved!==null&&!unsettled.has(place)){row.known=row.saved;remember(place,{stamp:row.stamp,summary:row.saved});}
+    else row.known=null;
+   }
    const unread=rows.reduce((total,row)=>row.known===null?total+(row.records??heavyRecords+1):total,0);
    // Arrival order decides between heavy scans, not the order in which their directories finish listing.
    if(unread>heavyRecords){await Promise.all(earlier);signal.throwIfAborted();claimHeavy(scan);}
@@ -108,7 +118,10 @@ export async function openUsageLedger(root,{now=Date.now,maxQueryDays=366,onErro
     if(known!==null)addSummary(summary,known);
     if(known!==null&&!wanted)continue;
     const unchangeable=day<today()&&!unsettled.has(place);
-    const part=await readAccountDay({root,day,accountId,totals:known===null,page:wanted?{limit:q.limit,cursor:q.cursor}:null,cancelled},place);
+    // Requests of another gateway process on this root are not in unsettled, so a day with unfinished records is saved only once none can still be running.
+    const save=known===null&&unchangeable?{stamp,settledLongAgo:day<new Date(now()-86400000).toISOString().slice(0,10)}:null;
+    const part=await readAccountDay({root,day,accountId,totals:known===null,page:wanted?{limit:q.limit,cursor:q.cursor}:null,cancelled,save},place);
+    if(part.saved===false)summariesFailed();
     for(const item of part.items)if(page.accepts(item))page.insert(day,item);
     if(known===null){addSummary(summary,part.summary);if(unchangeable)remember(place,{stamp,summary:part.summary});}
    }
