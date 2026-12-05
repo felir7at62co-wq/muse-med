@@ -196,7 +196,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    if(state==='expired'){fail(409,'connector_expired');return true;}
    const started=connectors.jubian.sync.refresh(account,project?{project}:{});
    started.done?.catch(()=>{});
-   send(202,{started:started.started,...started.reason?{reason:started.reason}:{}});return true;
+   send(202,{started:started.started,...started.queued?{queued:true}:{},...started.reason?{reason:started.reason}:{}});return true;
   }
   if(req.method!=='GET'){send(405,{code:'invalid_request',reason:REASONS.invalid_request});return true;}
   if(connector==='nexus'&&parts[1]==='day'&&parts.length===2){

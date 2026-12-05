@@ -15,8 +15,12 @@
  *   `source: "jubian"`). A manuscript whose 剧变 update time did not change is not downloaded again until `manuscriptRecheckMs`
  *   passes; one whose file hash did not change is not written again. At most `maxDownloads` files are downloaded per round, so the
  *   first full import spreads over several rounds.
- * - Refresh (a person opening the console): the same people round for that one person, at most once per `refreshMs`; with a project
- *   the person sees, that project's storyboards, episodes and tasks are read now.
+ * - Refresh without a project (a person opening the console): the same people round for that one person, at most once per `refreshMs`.
+ * - Refresh with a project (the desktop after it wrote to 剧变): only that project's tasks, storyboards, episodes and assets, at most
+ *   once per person and project per `refreshMs`; requests inside that window become one read when it ends. A project the person
+ *   was never seen with is looked up in their project list first, and one they do not see is not read.
+ * - Assets: with each project's storyboards and episodes, its parent assets of the four kinds (at most `maxListPages` pages of 100
+ *   each). A complete read of a kind replaces what is kept for it; an incomplete one only adds and updates.
  */
 import {createHash} from 'node:crypto';
 import {chmod,mkdir,rename,rm,stat,writeFile} from 'node:fs/promises';
@@ -26,6 +30,8 @@ import {planEpisodes,scriptText,unreadableReason,ScriptTextError} from './script
 import {safeName} from './shell-import.mjs';
 
 const MINUTE=60000,DAY_MS=86400000;
+/** 剧变 asset kinds read per project: 1 character, 2 scene, 3 prop, 4 audio. */
+const ASSET_TYPES=Object.freeze([1,2,3,4]);
 /** Largest episode file the console reads from the import folder. */
 const MAX_EPISODE_BYTES=2*1024*1024;
 const beijingDay=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
@@ -35,7 +41,8 @@ const titleKey=text=>String(text??'').normalize('NFKC').toLowerCase().replace(/[
 /** Open the sync's database next to the connector store.
  * @param {string} dir Connector store directory (0700).
  * @returns {Promise<import('node:sqlite').DatabaseSync>} Tables `jubian_people`, `jubian_projects`, `jubian_project_viewers`,
- *  `jubian_project_days`, `jubian_tasks`, `jubian_storyboards`, `jubian_episodes`, `jubian_manuscripts` and `jubian_runs`.
+ *  `jubian_project_days`, `jubian_tasks`, `jubian_storyboards`, `jubian_episodes`, `jubian_assets`, `jubian_asset_reads`, `jubian_manuscripts`
+ *  and `jubian_runs`.
  */
 export async function openJubianDb(dir){
  await mkdir(dir,{recursive:true,mode:0o700});
@@ -59,7 +66,12 @@ export async function openJubianDb(dir){
   CREATE INDEX IF NOT EXISTS jubian_episodes_script ON jubian_episodes(script_id);
   CREATE TABLE IF NOT EXISTS jubian_manuscripts(manuscript_id INTEGER PRIMARY KEY,name TEXT,episode_count INTEGER,status TEXT,updated_at INTEGER,seen_by TEXT,listed_at INTEGER NOT NULL,
    file_name TEXT,sha256 TEXT,bytes INTEGER,checked_update INTEGER,checked_at INTEGER,imported_at INTEGER,episodes INTEGER,skipped TEXT);
-  CREATE TABLE IF NOT EXISTS jubian_runs(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,account_id TEXT,at INTEGER NOT NULL,finished_at INTEGER,result TEXT,calls INTEGER);`);
+  CREATE TABLE IF NOT EXISTS jubian_runs(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,account_id TEXT,at INTEGER NOT NULL,finished_at INTEGER,result TEXT,calls INTEGER);
+  CREATE TABLE IF NOT EXISTS jubian_assets(asset_id INTEGER PRIMARY KEY,script_id INTEGER NOT NULL,asset_type INTEGER,name TEXT,status TEXT,failed INTEGER NOT NULL,
+   is_local INTEGER NOT NULL,created_at INTEGER,first_seen_at INTEGER NOT NULL,seen_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS jubian_assets_script ON jubian_assets(script_id,asset_type);
+  CREATE TABLE IF NOT EXISTS jubian_asset_reads(script_id INTEGER NOT NULL,asset_type INTEGER NOT NULL,read_at INTEGER NOT NULL,total INTEGER,complete INTEGER NOT NULL,
+   PRIMARY KEY(script_id,asset_type));`);
  return db;
 }
 
@@ -67,17 +79,18 @@ export async function openJubianDb(dir){
  * @param {object} options `store` (connector store), `reads` (createJubianReads), `db` (openJubianDb), `secure()` (whether the 剧变 base
  *  may carry a token), the manuscript import `root` (unset: manuscripts are not imported), and optional bounds: `peopleIntervalMs`,
  *  `manuscriptIntervalMs`, `refreshMs`, `probeLimit`, `probeFreshMs`, `activeMs`, `maxProjectPages`, `maxListPages`, `maxCallsPerPerson`,
- *  `maxManuscriptPages`, `maxDownloads`, `manuscriptRecheckMs`, `backoffMs`; `now`, `log`.
+ *  `maxManuscriptPages`, `maxDownloads`, `manuscriptRecheckMs`, `backoffMs`; `now`, `log`, and `setTimer`/`clearTimer` for queued project refreshes.
  * @returns {object} Round operations, `stop()` for timers, and `close()` to drain admitted work; rounds never overlap.
  */
 export function createJubianSync({store,reads,db,secure=()=>true,root,peopleIntervalMs=30*MINUTE,manuscriptIntervalMs=4*60*MINUTE,refreshMs=2*MINUTE,
  probeLimit=20,probeFreshMs=25*MINUTE,activeMs=3*DAY_MS,maxProjectPages=10,maxListPages=10,maxCallsPerPerson=60,maxManuscriptPages=20,maxDownloads=20,
- manuscriptRecheckMs=7*DAY_MS,backoffMs=30*MINUTE,now=Date.now,log=()=>{}}){
+ manuscriptRecheckMs=7*DAY_MS,backoffMs=30*MINUTE,now=Date.now,log=()=>{},
+ setTimer=(work,ms)=>{const timer=setTimeout(work,ms);timer.unref?.();return timer;},clearTimer=clearTimeout}){
  class Stop extends Error{constructor(reason){super(reason);this.reason=reason;}}
  class Expired extends Error{}
  class CredentialChanged extends Error{}
  let pausedUntil=0,timers=[],chain=Promise.resolve(),closed=false,closing;
- const lastRefresh=new Map();
+ const lastRefresh=new Map(),deferred=new Map();
  // Rounds and refreshes run one after another, so two never read 剧变 for the same person at once.
  const serial=work=>{
   if(closed)return Promise.resolve({result:'closed'});
@@ -151,9 +164,9 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
   for(let page=1;page<=maxListPages;page++){
    const result=await who.call(endpoint,{script_id:scriptId,page},async token=>{const value=await read(token,page);return {...value,rows:value.value.rows.length};});
    total=result.value.total;rows.push(...result.value.rows);
-   if(!result.value.rows.length||total===null||rows.length>=total)return {rows,complete:true};
+   if(!result.value.rows.length||total===null||rows.length>=total)return {rows,total,complete:true};
   }
-  return {rows,complete:false};
+  return {rows,total,complete:false};
  }
  async function detail(who,scriptId){
   const storyboards=await readAll(who,'jubian/project-detail',scriptId,(token,page)=>reads.storyboards(token,scriptId,page,100));
@@ -169,6 +182,28 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
    const episode=db.prepare('INSERT INTO jubian_episodes(episode_id,script_id,number,name,seen_at) VALUES(?,?,?,?,?) ON CONFLICT(episode_id) DO UPDATE SET number=excluded.number,name=excluded.name,seen_at=excluded.seen_at');
    for(const row of episodes.rows)episode.run(row.episode_id,scriptId,row.number,row.name,now());
    db.prepare('UPDATE jubian_projects SET detail_at=? WHERE script_id=?').run(now(),scriptId);
+   db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');throw error;}
+  for(const assetType of ASSET_TYPES){
+   try{await assets(who,scriptId,assetType);}
+   catch(error){if(error instanceof Expired||error instanceof Stop||error instanceof CredentialChanged)throw error;log(`assets of type ${assetType} failed for project ${scriptId}: ${String(error?.message??error).slice(0,80)}`);}
+  }
+ }
+ // One kind of a project's parent assets. A complete read replaces that kind (assets deleted on 剧变 disappear here); an
+ // incomplete one only adds and updates. first_seen_at keeps the first time the gateway read an asset.
+ async function assets(who,scriptId,assetType){
+  const read=await readAll(who,'jubian/project-assets',scriptId,(token,page)=>reads.assets(token,scriptId,assetType,page,100));
+  who.assertCurrent();
+  const at=now();
+  db.exec('BEGIN');
+  try{
+   const upsert=db.prepare(`INSERT INTO jubian_assets(asset_id,script_id,asset_type,name,status,failed,is_local,created_at,first_seen_at,seen_at) VALUES(?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(asset_id) DO UPDATE SET script_id=excluded.script_id,asset_type=excluded.asset_type,name=excluded.name,status=excluded.status,failed=excluded.failed,
+    is_local=excluded.is_local,created_at=coalesce(excluded.created_at,created_at),seen_at=excluded.seen_at`);
+   for(const row of read.rows)upsert.run(row.asset_id,scriptId,assetType,row.name,row.status,row.failed?1:0,row.is_local?1:0,row.created_at,at,at);
+   if(read.complete)db.prepare('DELETE FROM jubian_assets WHERE script_id=? AND asset_type=? AND asset_id NOT IN (SELECT value FROM json_each(?))').run(scriptId,assetType,JSON.stringify(read.rows.map(row=>row.asset_id)));
+   db.prepare(`INSERT INTO jubian_asset_reads(script_id,asset_type,read_at,total,complete) VALUES(?,?,?,?,?)
+    ON CONFLICT(script_id,asset_type) DO UPDATE SET read_at=excluded.read_at,total=excluded.total,complete=excluded.complete`).run(scriptId,assetType,at,read.total,read.complete?1:0);
    db.exec('COMMIT');
   }catch(error){db.exec('ROLLBACK');throw error;}
  }
@@ -198,7 +233,31 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
   if(deep||rose||(before.detail_at??null)===null&&(boardTotal??0)>0)await detail(who,scriptId);
  }
 
- async function syncPerson(account,{project}={}){
+ // Every project the token sees, kept with this person as a viewer; a complete listing drops the projects they no longer see.
+ async function listProjects(who,account,started){
+  const listed=[];let total=null,complete=false;
+  for(let page=1;page<=maxProjectPages;page++){
+   const result=await who.call('jubian/projects',{page},async token=>{const value=await reads.projects(token,page,100);return {...value,rows:value.value.rows.length};});
+   total=result.value.total;listed.push(...result.value.rows);
+   if(!result.value.rows.length||total===null||listed.length>=total){complete=true;break;}
+  }
+  who.assertCurrent();
+  db.exec('BEGIN');
+  try{
+   const upsert=db.prepare(`INSERT INTO jubian_projects(script_id,name,manuscript_name,manuscript_id,episode_count,creator_id,creator_name,created_at,updated_at,listed_at) VALUES(?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(script_id) DO UPDATE SET name=excluded.name,manuscript_name=excluded.manuscript_name,manuscript_id=coalesce(excluded.manuscript_id,manuscript_id),episode_count=excluded.episode_count,
+    creator_id=coalesce(excluded.creator_id,creator_id),creator_name=coalesce(excluded.creator_name,creator_name),created_at=coalesce(excluded.created_at,created_at),updated_at=excluded.updated_at,listed_at=excluded.listed_at`);
+   const seen=db.prepare('INSERT INTO jubian_project_viewers(script_id,account_id,seen_at) VALUES(?,?,?) ON CONFLICT(script_id,account_id) DO UPDATE SET seen_at=excluded.seen_at');
+   for(const row of listed){upsert.run(row.script_id,row.name,row.manuscript_name,row.manuscript_id,row.episode_count,row.creator_id,row.creator_name,row.created_at,row.updated_at,now());seen.run(row.script_id,account,now());}
+   // A complete listing says which projects this person no longer sees.
+   if(complete)db.prepare('DELETE FROM jubian_project_viewers WHERE account_id=? AND seen_at<?').run(account,started);
+   db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');throw error;}
+  upsertPerson(account,{projects_at:now(),projects_complete:complete?1:0});
+  return listed;
+ }
+
+ async function syncPerson(account){
   const who=person(account),started=now();
   const run=db.prepare("INSERT INTO jubian_runs(kind,account_id,at) VALUES('person',?,?)").run(account,started).lastInsertRowid;
   const finish=result=>{db.prepare('UPDATE jubian_runs SET finished_at=?,result=?,calls=? WHERE id=?').run(now(),result,who.calls,run);return {result,calls:who.calls};};
@@ -214,36 +273,14 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
     if(error instanceof Expired||error instanceof Stop||error instanceof CredentialChanged)throw error;
     upsertPerson(account,{balance_reason:error?.code===403?'剧变没给这个账号看余额的权限':'读余额失败'});
    }
-   // Every project the token sees.
-   const listed=[];let total=null,complete=false;
-   for(let page=1;page<=maxProjectPages;page++){
-    const result=await who.call('jubian/projects',{page},async token=>{const value=await reads.projects(token,page,100);return {...value,rows:value.value.rows.length};});
-    total=result.value.total;listed.push(...result.value.rows);
-    if(!result.value.rows.length||total===null||listed.length>=total){complete=true;break;}
-   }
-   who.assertCurrent();
-   db.exec('BEGIN');
-   try{
-    const upsert=db.prepare(`INSERT INTO jubian_projects(script_id,name,manuscript_name,manuscript_id,episode_count,creator_id,creator_name,created_at,updated_at,listed_at) VALUES(?,?,?,?,?,?,?,?,?,?)
-     ON CONFLICT(script_id) DO UPDATE SET name=excluded.name,manuscript_name=excluded.manuscript_name,manuscript_id=coalesce(excluded.manuscript_id,manuscript_id),episode_count=excluded.episode_count,
-     creator_id=coalesce(excluded.creator_id,creator_id),creator_name=coalesce(excluded.creator_name,creator_name),created_at=coalesce(excluded.created_at,created_at),updated_at=excluded.updated_at,listed_at=excluded.listed_at`);
-    const seen=db.prepare('INSERT INTO jubian_project_viewers(script_id,account_id,seen_at) VALUES(?,?,?) ON CONFLICT(script_id,account_id) DO UPDATE SET seen_at=excluded.seen_at');
-    for(const row of listed){upsert.run(row.script_id,row.name,row.manuscript_name,row.manuscript_id,row.episode_count,row.creator_id,row.creator_name,row.created_at,row.updated_at,now());seen.run(row.script_id,account,now());}
-    // A complete listing says which projects this person no longer sees.
-    if(complete)db.prepare('DELETE FROM jubian_project_viewers WHERE account_id=? AND seen_at<?').run(account,started);
-    db.exec('COMMIT');
-   }catch(error){db.exec('ROLLBACK');throw error;}
-   upsertPerson(account,{projects_at:now(),projects_complete:complete?1:0});
-   // Probe the most recently updated or active projects nobody probed lately; the asked-for project is read in full.
-   const asked=project!==undefined&&listed.some(row=>row.script_id===project)?project:null;
+   await listProjects(who,account,started);
+   // Probe the most recently updated or active projects nobody probed lately.
    const candidates=db.prepare(`SELECT p.script_id,p.probed_at FROM jubian_projects p JOIN jubian_project_viewers v ON v.script_id=p.script_id AND v.account_id=?
     ORDER BY max(coalesce(p.updated_at,0),coalesce(p.active_at,0)) DESC,p.script_id DESC LIMIT ?`).all(account,probeLimit);
    for(const item of candidates){
-    if(item.script_id===asked)continue;
     if(item.probed_at!==null&&now()-item.probed_at<probeFreshMs)continue;
     try{await probe(who,item.script_id);}catch(error){if(error instanceof Expired||error instanceof Stop||error instanceof CredentialChanged)throw error;log(`probe failed for project ${item.script_id}: ${String(error?.message??error).slice(0,80)}`);}
    }
-   if(asked!==null)await probe(who,asked,{deep:true});
    upsertPerson(account,{synced_at:now()});
    return finish('ok');
   }catch(error){
@@ -254,6 +291,27 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
    log('person sync failed: '+String(error?.message??error).slice(0,160));
    return finish('failed');
   }finally{upsertPerson(account,{refreshing_since:null});}
+ }
+
+ // One project for one person, after the desktop wrote to it on 剧变: that project's tasks, storyboards, episodes and assets,
+ // without the balance or the other projects. A project this person was never seen with is first looked up in their project
+ // list; one they do not see is not read.
+ async function syncProject(account,project){
+  const who=person(account),started=now();
+  const run=db.prepare("INSERT INTO jubian_runs(kind,account_id,at) VALUES('project',?,?)").run(account,started).lastInsertRowid;
+  const finish=result=>{db.prepare('UPDATE jubian_runs SET finished_at=?,result=?,calls=? WHERE id=?').run(now(),result,who.calls,run);return {result,calls:who.calls};};
+  try{
+   const known=db.prepare('SELECT 1 FROM jubian_project_viewers WHERE script_id=? AND account_id=?').get(project,account);
+   if(!known&&!(await listProjects(who,account,started)).some(row=>row.script_id===project))return finish('not-visible');
+   await probe(who,project,{deep:true});
+   return finish('ok');
+  }catch(error){
+   if(error instanceof CredentialChanged)return finish('credential-changed');
+   if(error instanceof Expired){upsertPerson(account,{reason:'token 已过期'});return finish('expired');}
+   if(error instanceof Stop)return finish(error.reason);
+   log(`project ${project} refresh failed: `+String(error?.message??error).slice(0,160));
+   return finish('failed');
+  }
  }
 
  async function people(){
@@ -371,12 +429,17 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
   }
  }
 
- function stop(){for(const timer of timers){clearInterval(timer);clearTimeout(timer);}timers=[];}
- return {
+ function stop(){for(const timer of timers){clearInterval(timer);clearTimeout(timer);}timers=[];for(const timer of deferred.values())clearTimer(timer);deferred.clear();}
+ const api={
   people:()=>serial(people),
   manuscripts:()=>serial(manuscripts),
-  /** One person's round now, at most once per refreshMs; with `project` (a 剧变 project id this person sees) that project is read in full.
-   * @returns {{started:boolean,reason?:string,done?:Promise<object>}} Whether a refresh started; `done` settles when it ends.
+  /** A refresh, at most one read per person and project per refreshMs. Without `project`: that person's whole round, and a
+   * request within refreshMs is refused as `recent`. With `project` (a 剧变 project id): only that project; a request within
+   * refreshMs is kept as one read when the window ends, however many arrive.
+   * @param {string} account Account id.
+   * @param {{project?:number}} [options] The 剧变 project to read.
+   * @returns {{started:boolean,queued?:true,reason?:string,done?:Promise<object>}} Whether a read started now or is queued for the
+   *  window's end; `done` settles when a started read ends.
    */
   refresh(account,{project}={}){
    if(closed)return {started:false,reason:'closed'};
@@ -384,11 +447,16 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
    if(!usable(account))return {started:false,reason:'not-ready'};
    if(now()<pausedUntil)return {started:false,reason:'paused'};
    const key=account+'|'+(project??''),last=lastRefresh.get(key);
-   if(last!==undefined&&now()-last<refreshMs)return {started:false,reason:'recent'};
+   if(last!==undefined&&now()-last<refreshMs){
+    if(project===undefined)return {started:false,reason:'recent'};
+    if(!deferred.has(key))deferred.set(key,setTimer(()=>{deferred.delete(key);api.refresh(account,{project}).done?.catch(()=>{});},last+refreshMs-now()));
+    return {started:false,queued:true};
+   }
    lastRefresh.set(key,now());
    if(lastRefresh.size>10000)for(const [entry,at] of lastRefresh)if(now()-at>=refreshMs)lastRefresh.delete(entry);
+   if(project!==undefined)return {started:true,done:serial(()=>syncProject(account,project))};
    upsertPerson(account,{refreshing_since:now()});
-   return {started:true,done:serial(()=>syncPerson(account,{project}))};
+   return {started:true,done:serial(()=>syncPerson(account))};
   },
   /** Start both rounds on their intervals; the first people round runs at once, the first manuscript round a minute later. */
   start(){
@@ -405,4 +473,5 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
    closed=true;stop();closing=chain.then(()=>undefined);return closing;
   },
  };
+ return api;
 }
