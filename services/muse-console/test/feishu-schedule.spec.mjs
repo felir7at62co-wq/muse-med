@@ -90,7 +90,7 @@ async function fixture(t){
  }};
  const data=makeFeishu(journal);
  const segments={version:'test',undecided:'Unassigned',segments:[{id:'test',name:'Fixture',main:true,gender:null,words:[]}]};
- const consoleApp=createConsole({config:{basePath:base,publicOrigin,loginPath:'/account',roles},prices:{cost:()=>null},
+ const consoleApp=createConsole({config:{basePath:base,publicOrigin,loginPath:'/account',signIn:'feishu',roles},prices:{cost:()=>null},
   gateway,records:()=>records,state,org,secret,now:()=>now,segments,feishuSchedule:data.schedule});
  server=createServer(consoleApp).listen(0,'127.0.0.1');
  await once(server,'listening');

@@ -90,6 +90,9 @@ function graphExtras(env){
  return [...new Set(named)];
 }
 
+/** Sign-in methods a site can offer at its login path. */
+export const SIGN_IN_METHODS=Object.freeze(['feishu','password']);
+
 function wholeNumber(env,name,fallback,min,max){
  const raw=env[name]?.trim();
  const value=raw?Number(raw):fallback;
@@ -138,7 +141,7 @@ function services(path){
 /**
  * Read the console configuration from environment variables.
  * @param {Record<string,string|undefined>} env Process environment.
- * @returns {Readonly<object>} Port, paths, origins, cookie name, base path, login path, roles and watched services. Optional paths and origins are null when unset, which turns the matching page off.
+ * @returns {Readonly<object>} Port, paths, origins, cookie name, base path, login path and sign-in method, roles and watched services. Optional paths and origins are null when unset, which turns the matching page off.
  */
 export function loadConfig(env=process.env){
  // The script library is open to everyone signed in (owner 11-29); a department list left in an env file is not read.
@@ -149,11 +152,15 @@ export function loadConfig(env=process.env){
  if(!/^[A-Za-z0-9_.-]{1,64}$/.test(cookieName))fail('MUSE_CONSOLE_COOKIE_NAME is invalid');
  const loginPath=(env.MUSE_CONSOLE_LOGIN_PATH??'/account').trim();
  if(!/^\/[A-Za-z0-9/_-]{0,80}$/.test(loginPath))fail('MUSE_CONSOLE_LOGIN_PATH must be a site path');
+ const signIn=(env.MUSE_CONSOLE_SIGN_IN??'feishu').trim();
+ if(!SIGN_IN_METHODS.includes(signIn))fail('MUSE_CONSOLE_SIGN_IN must be '+SIGN_IN_METHODS.join(' or '));
  return Object.freeze({
   port:port(env,'MUSE_CONSOLE_PORT'),
   basePath,
   cookieName,
   loginPath,
+  // How people sign in on this site, named on the 401 page: feishu on the main site, password where only site accounts exist (the dev site).
+  signIn,
   gatewayOrigin:loopbackOrigin(env,'MUSE_CONSOLE_GATEWAY_ORIGIN'),
   exportDb:absolutePath(env,'MUSE_CONSOLE_EXPORT_DB'),
   pricesFile:absolutePath(env,'MUSE_CONSOLE_PRICES_FILE'),

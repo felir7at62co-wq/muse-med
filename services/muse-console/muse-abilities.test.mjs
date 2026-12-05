@@ -86,7 +86,7 @@ async function serve(stub){
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:Date.now()});
  const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');const id=tokens[value];
   return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},
+ const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},
   cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null,
   gatewayOrigin:'http://127.0.0.1:'+stub.server.address().port};
  const server=createServer(createConsole({config,prices,gateway,records:()=>{throw Error('no records');},state,org:store,
@@ -330,7 +330,7 @@ async function readFixture(){
   {id:'u0',name:'主人',departmentPaths:[]},{id:'u2',name:'组长',departmentPaths:[[{id:'d1',name:'一组'}]]},
   {id:'u3',name:'丙',departmentPaths:[[{id:'d1',name:'一组'}]]},{id:'u4',name:'丁',departmentPaths:[]}]},at);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:at});
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:[]},
+ const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:[]},
   cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
  // The context the console builds for one viewer, as answerMuse hands it to an ability.
  const contextOfViewer=id=>contextOf({state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:'s1'},

@@ -132,7 +132,7 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 ## Configuration
 
-`deploy/console.example.env` 列出所有变量。必填：端口、网关地址（本机明文 HTTP）、主站公开地址、复印库、状态库、组织副本文件、价格表、服务清单和角色文件（`deploy/roles.example.json`）。可选，各自打开一页或一项后台工作：停用名单、谁能看名单、巡查窗 socket、剧本库目录、下载页目录（这一版里构建好的 `apps/muse-download-web`）、数据站 socket（`MUSE_CONSOLE_DATA_SOCKET`，数据站「只给管理台」模式的 Unix socket：管理台把认出来的账号、名字和角色带过去，不带 Cookie；有它就不用下面的地址）、数据站地址（填主站公开地址，由 nginx 加数据站的钥匙；回退时用）、市场目录地址、考试名单文件，以及知识库来源文件和读取记录保留天数。`MUSE_CONSOLE_CANDIDATES_PER_LINE`（1 到 500 的整数，主人 12-04 起默认 50）是每条候选线、以及 A 线每个剧种的行数，启动时读。配置不对，进程启动时就停下。
+`deploy/console.example.env` 列出所有变量。必填：端口、网关地址（本机明文 HTTP）、主站公开地址、复印库、状态库、组织副本文件、价格表、服务清单和角色文件（`deploy/roles.example.json`）。可选，各自打开一页或一项后台工作：停用名单、谁能看名单、巡查窗 socket、剧本库目录、下载页目录（这一版里构建好的 `apps/muse-download-web`）、数据站 socket（`MUSE_CONSOLE_DATA_SOCKET`，数据站「只给管理台」模式的 Unix socket：管理台把认出来的账号、名字和角色带过去，不带 Cookie；有它就不用下面的地址）、数据站地址（填主站公开地址，由 nginx 加数据站的钥匙；回退时用）、市场目录地址、考试名单文件，以及知识库来源文件和读取记录保留天数。`MUSE_CONSOLE_SIGN_IN` 说这个站在登录页怎么登录，401 页按它提示：`feishu`（默认，主站）或 `password`（只有站内账号，比如开发站）。`MUSE_CONSOLE_CANDIDATES_PER_LINE`（1 到 500 的整数，主人 12-04 起默认 50）是每条候选线、以及 A 线每个剧种的行数，启动时读。配置不对，进程启动时就停下。
 
 ## Android download
 

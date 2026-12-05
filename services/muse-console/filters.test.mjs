@@ -51,7 +51,7 @@ async function serve({credit=createFakeLedger().credit}={}){
  createTask(state,{actor:'u0',fields:{title:'甲组的剧',group:'uA',editor:'uB'},now});
  createTask(state,{actor:'u0',fields:{title:'丙组的剧',group:'uC',editor:'uD'},now});
  createTask(state,{actor:'u0',fields:{title:'没分组的剧',asset:'uE'},now});
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:['u1']},cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
+ const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:['u1']},cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
  const known=new Set(answer.members.map(member=>member.id));
  const gateway={credit,viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');return known.has(value)?{state:'signed-in',account:{id:value,name:value},gatewayAdmin:value==='u0',session:value}:{state:'anonymous'};}};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret:formSecret(state)}));

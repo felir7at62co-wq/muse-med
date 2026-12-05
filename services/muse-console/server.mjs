@@ -90,6 +90,8 @@ import {renderFeishuTaskPage,saveFeishuTask} from './feishu-task-page.mjs';
 import {resolveFeishuProject,feishuProjectHref,renderFeishuProjectDelivery} from './feishu-v2-projects.mjs';
 import {feishuScheduleHrefForScript,readFeishuScriptDraft} from './feishu-v2-scripts.mjs';
 
+/** The 401 page's hint, by the site's sign-in method (`config.signIn`). */
+const SIGN_IN_TEXT=Object.freeze({feishu:'用飞书登录主站后再打开管理台。',password:'用账号和密码登录后再打开管理台。'});
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
 const CSS=USAGE_CSS+CREDIT_CSS+QUOTA_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELEASES_CSS;
@@ -1398,7 +1400,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    // A form post asks the gateway again rather than trusting the cached identity, so a person disabled or signed out
    // anywhere changes nothing here from that moment on.
    const viewer=await gateway.viewer(req.headers.cookie,{fresh:req.method==='POST'});
-   if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'用飞书登录主站后再打开管理台。',href:config.loginPath,label:'去登录'}));return;}
+   if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:SIGN_IN_TEXT[config.signIn],href:config.loginPath,label:'去登录'}));return;}
    const ctx=contextOf(viewer,deps),params=url.searchParams;
    // 嵌入版 (Muse's page cards open console pages in a webview): `?embed=card` drops the sidebar and keeps doing so for
    // every later page of that browser session through a session cookie on the console's path, so links, forms and the

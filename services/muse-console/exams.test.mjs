@@ -365,7 +365,7 @@ async function serve(){
  const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,Date.now());
  const gateway={viewer:async cookie=>{const value=String(cookie??'').split('=').slice(1).join('=');const id=accounts[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
  const examFile=join(dir,'exams.json');
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},cookieName:'__Host-muse',
+ const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},cookieName:'__Host-muse',
   stopListFile:null,viewersFile:null,examFile};
  const secret=formSecret(state);
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret}));

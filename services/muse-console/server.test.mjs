@@ -49,7 +49,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu'}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -87,7 +87,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const records=openRecords(path),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},scriptsDepartments,
+ const config={basePath:'/console',loginPath:'/account',signIn,services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},scriptsDepartments,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{}),
   ...(knowledgeSources?{knowledgeSources:parseKnowledgeSources({version:1,sources:knowledgeSources(dir)})}:{})};
  const gateway={credit:ledger.credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
@@ -384,7 +384,8 @@ test('without a 剧变 copy the projects page has no tabs and the 剧变 tab say
 test('members see only their own usage and records, and none of the management pages',async()=>{
  const app=await serve();
  try{
-  assert.equal((await app.get(null,'/console/usage')).status,401);
+  const anonymous=await app.get(null,'/console/usage');
+  assert.equal(anonymous.status,401);assert.match(await anonymous.text(),/用飞书登录主站后再打开管理台/);
   const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/graph','everyone opens on 公司图');
   const own=await (await app.get('c','/console/usage/person')).text();
   assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/>额度管理</);assert.match(own,/我的用量/);
@@ -936,7 +937,18 @@ test('the data station is only read through the site itself or loopback, since r
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_SOCKET:'/run/muse-data/station.sock',MUSE_CONSOLE_DATA_ORIGIN:'https://muse.test'}).dataSocket,'/run/muse-data/station.sock','the socket and the fallback origin may both be set');
   for(const bad of ['run/station.sock','/run/'+'x'.repeat(100)])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DATA_SOCKET:bad}),/MUSE_CONSOLE_DATA_SOCKET/);
   assert.deepEqual(loadConfig(env).roles,{owner:'u0',admins:['u1']});
+  assert.equal(loadConfig(env).signIn,'feishu','the main site signs in with Feishu unless set');
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_SIGN_IN:' password '}).signIn,'password');
+  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_SIGN_IN:'oauth'}),/MUSE_CONSOLE_SIGN_IN must be feishu or password/);
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a site without Feishu sign-in asks for its own account on the 401 page',async()=>{
+ const app=await serve({signIn:'password'});
+ try{
+  const page=await app.get(null,'/console/usage'),text=await page.text();
+  assert.equal(page.status,401);assert.match(text,/用账号和密码登录后再打开管理台/);assert.doesNotMatch(text,/飞书/);
+ }finally{await app.close();}
 });
 
 test('the sidebar stays in the window with the person at its foot, and people show their full name over their department',async()=>{
