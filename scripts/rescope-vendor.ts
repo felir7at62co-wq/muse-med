@@ -90,6 +90,9 @@ const GENERIC_SKIPS: readonly GenericSkip[] = [
   { file: 'apps/desktop-host/tests/qimao-presets.spec.ts', upstream: ['cordis'] },
   { file: 'apps/desktop-host/tests/source-research-presets.expected.e2e.ts', upstream: ['cordis'] },
   { file: 'third_party/plugins/dsh-skill-mcp-panel/test-tool-filter.mjs', upstream: ['cordis'] },
+  // DS Bot names the Cordis Agent preset by its id in its preset copy and the client bundle built from it.
+  { file: 'third_party/plugins/ds-bot/src/client/agent-preset.js', upstream: ['cordis'] },
+  { file: 'third_party/plugins/ds-bot/client.js', upstream: ['cordis'] },
   { file: 'packages/preset/agent-preset-registry/tests/display.spec.ts', upstream: ['cordis'] },
   { file: 'packages/preset/agent-preset-registry/tests/deprecated-id.spec.ts', upstream: ['cordis'] },
   { file: 'apps/desktop-host/config/desktop.cordis.patch.yml', upstream: ['cordis'] },
@@ -515,7 +518,9 @@ export function isRescopeExcluded(file: string): boolean {
   // Fixed upstream registry resolutions and source-verification scripts are not Harness package references.
   if (file === 'third_party/plugins/dsh-bridge/package-lock.json'
     || file === 'third_party/plugins/dsh-im/package-lock.json'
-    || file === 'third_party/plugins/dshmarket/package-lock.json') return true
+    || file === 'third_party/plugins/dshmarket/package-lock.json'
+    || file === 'third_party/plugins/ds-bot/dev/harness/package-lock.json'
+    || file === 'third_party/muse-android/mobile/package-lock.json') return true
   if (/^vendor\/[^/]+\/(README\.md|LICENSE)$/.test(file)) return true // upstream files kept verbatim
   return !EXTENSIONS.some(extension => file.endsWith(extension))
 }
