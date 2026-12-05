@@ -567,11 +567,16 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    ...output?.key?{media:{tos_key:output.key},...Number.isFinite(output.sec)?{seconds:output.sec}:{}}:{}});
  }
  function finish(row,params,fields){
-  const final={cost_fen:row.cost_fen,cost_state:row.cost_state,...fields};
-  const ok=store.update(row.id,{...final,params_json:scrub(params),finished_at:now()},['running','queued']);
+  const final={cost_fen:row.cost_fen,cost_state:row.cost_state,...fields},at=now();
+  const ok=store.update(row.id,{...final,params_json:scrub(params),finished_at:at},['running','queued']);
   if(ok&&credit)try{credit.genSettle(row,final);}catch(error){console.error(`[muse-credit] job ${row.id} charge was not settled: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
   if(ok&&row.kind==='video')syncFinishedClip(row.id,final);
-  if(ok&&fields.status!=='done')console.error(`[muse-gen] job ${row.id} ${row.kind} ${fields.status} ${fields.error_kind??''}`.trim());
+  if(ok){
+   // One line per finished job with its time, so slow work can be told apart from a client that reads the result late.
+   const took=from=>Number.isSafeInteger(from)?Math.round((at-from)/100)/10:null;
+   const line=`[muse-gen] job ${row.id} ${row.kind} ${fields.status}${fields.status!=='done'&&fields.error_kind?' '+fields.error_kind:''} at ${iso(at)}, ${took(row.created_at)} s after it was created, ${took(row.started_at??row.created_at)} s after it started`;
+   if(fields.status==='done')console.log(line);else console.error(line);
+  }
   return ok;
  }
  function failAdmission(row,{releaseHold=true}={}){

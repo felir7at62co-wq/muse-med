@@ -361,6 +361,7 @@ test('MediaKit upscale and erase price the reported duration at Volcengine list 
  assert.deepEqual(quote.body,{fen:null,yuan:null,basis:'MediaKit 画质提升，标准版每分钟 ¥0.75 × 系数 2；源视频时长未知，出片后按火山回报的时长结算',model:'mediakit-upscale'});
  const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u1',source:upload.body.ref,carded:false}})).body.job_id);
  assert.equal(up.state,'done');assert.deepEqual(up.cost,{fen:31,yuan:'0.31',state:'exact',basis:'MediaKit 画质提升标准版，按 12.4 秒、1080p'});
+ assert.ok(s.logs.some(line=>new RegExp(`^\\[muse-gen\\] job ${up.job_id} upscale done at \\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z, [0-9.]+ s after it was created, [0-9.]+ s after it started$`).test(line)),'a finished job logs when it finished and how long it took');
  assert.equal(calls[0][1].resolution,'1080p');assert.equal(calls[0][1].clientToken,up.job_id);assert.match(calls[0][1].videoUrl,/X-Tos-Signature/);
  const er=await s.settled((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e1',source:upload.body.ref,region:{x:0,y:0.7,w:1,h:0.2},carded:false}})).body.job_id);
  assert.equal(er.state,'done');assert.deepEqual(er.cost,{fen:14,yuan:'0.14',state:'exact',basis:'MediaKit 字幕擦除精细化版，按 8 秒'});
@@ -586,6 +587,7 @@ test('a finished video whose output is never stored ends failed, keeps its charg
  assert.equal(lost.cost.fen,233);
  assert.equal(JSON.parse(s.store.get(sent.body.job_id).units_json).output_lost,true);
  assert.ok(s.logs.some(line=>/output not stored after 3 reads of the task; charged 233 fen, recorded for a refund/.test(line)));
+ assert.ok(s.logs.some(line=>/^\[muse-gen\] job gj_\w+ video failed storage_failed at \S+Z, [0-9.]+ s after it was created, [0-9.]+ s after it started$/.test(line)));
 });
 
 test('a video job that names shots records its clip before it runs and lands it in place when done',async t=>{
