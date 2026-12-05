@@ -77,6 +77,17 @@ TOLERATED = {
     'agent/disposed listener read catch of undefined': re.compile(
         r"agent-registry: agent \"[^\"]+\": agent/disposed listener threw: "
         r"TypeError: Cannot read properties of undefined \(reading 'catch'\)$"),
+    # Video preprocessing drops the frame images of its oldest video to stay under its frame cap, as designed (2026-12-05).
+    'video preprocessing evicted frames at its cap': re.compile(
+        r'^\[warn\] tool-video-inspect: video preprocessing evicted the frame images of [0-9a-f]{64} '
+        r'to stay within prepFrameMaxBytes$'),
+}
+# Startup noise: counted while the process is younger than STARTUP_WINDOW_S; the same line later is unknown.
+STARTUP_WINDOW_S = 300
+STARTUP = {
+    # ds-bot's first Session listing can time out while 7,900 Sessions load after a restart (2026-12-05).
+    'list_bots Session list timed out at startup': re.compile(
+        r'^\[warn\] ds-bot: ds-bot: the Session list for list_bots is not available: The operation was aborted due to timeout$'),
 }
 
 
@@ -472,11 +483,26 @@ def ready(expected, prior_pid, timeout):
 
 # ---------- journal ----------
 
-def journal(for_pid, minutes=None):
+def journal_lines(for_pid, until=None):
+    """The PID's journal messages, up to the epoch second `until` when given."""
     args = ['journalctl', f'_PID={for_pid}', f'_SYSTEMD_UNIT={UNIT}', '-o', 'cat', '--no-pager']
-    lines = subprocess.check_output(args, text=True).splitlines()
+    if until is not None:
+        args.append(f'--until=@{int(until)}')
+    return subprocess.check_output(args, text=True).splitlines()
+
+
+def started_at(for_pid):
+    """Epoch seconds at which the process started."""
+    return time.time() - int(subprocess.check_output(['ps', '-o', 'etimes=', '-p', str(for_pid)], text=True).strip())
+
+
+def journal(for_pid, minutes=None):
+    lines = journal_lines(for_pid)
+    early = journal_lines(for_pid, started_at(for_pid) + STARTUP_WINDOW_S)
+    allowed = {k: sum(1 for line in early if rx.search(line)) for k, rx in STARTUP.items()}
     known = {k: 0 for k in KNOWN}
     tolerated = {k: 0 for k in TOLERATED}
+    startup = {k: 0 for k in STARTUP}
     unknown = []
     in_block = False
     for line in lines:
@@ -492,9 +518,13 @@ def journal(for_pid, minutes=None):
         if label:
             tolerated[label] += 1
             continue
+        label = next((k for k, rx in STARTUP.items() if rx.search(line) and startup[k] < allowed[k]), None)
+        if label:
+            startup[label] += 1
+            continue
         if PROBLEM.search(line):
             unknown.append(line[:220])
-    return {'known': known, 'tolerated': tolerated, 'unknown': unknown}
+    return {'known': known, 'tolerated': tolerated, 'startup': startup, 'unknown': unknown}
 
 
 def probe(unit, port, profile):
@@ -599,7 +629,7 @@ def check(before_path, expected, release, restart_wait, out, accept_feishu_addit
     static_checks(release, results)
     j = journal(current)
     record('journal: only the known startup warnings', not j['unknown'], '; '.join(j['unknown'][:5]))
-    results.append(('INFO journal counts', True, json.dumps({**j['known'], **j['tolerated']}, ensure_ascii=False)))
+    results.append(('INFO journal counts', True, json.dumps({**j['known'], **j['tolerated'], **j['startup']}, ensure_ascii=False)))
     if restart_wait:
         started = int(cmd('systemctl', 'show', UNIT, '-p', 'ActiveEnterTimestamp', '--timestamp=unix', '--value').lstrip('@'))
         left = started + restart_wait - time.time()
@@ -633,7 +663,7 @@ def live_check(expected):
     static_checks(release, results)
     j = journal(current)
     results.append(('journal: only the known startup warnings', not j['unknown'], '; '.join(j['unknown'][:5])))
-    results.append(('INFO journal counts', True, json.dumps({**j['known'], **j['tolerated']}, ensure_ascii=False)))
+    results.append(('INFO journal counts', True, json.dumps({**j['known'], **j['tolerated'], **j['startup']}, ensure_ascii=False)))
     results.append(('INFO NRestarts', True, cmd('systemctl', 'show', UNIT, '-p', 'NRestarts', '--value')))
     for name, ok, detail in results:
         tag = 'INFO' if name.startswith('INFO') else ('WARN' if name.startswith('WARN') and not ok else ('PASS' if ok else 'FAIL'))

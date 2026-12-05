@@ -18,13 +18,42 @@ def gate():
     return module
 
 
-def journal_of(monkeypatch, gate, lines):
-    """journalctl answers with these lines for the checked PID."""
+def journal_of(monkeypatch, gate, lines, early=None, age_s=3600, calls=None):
+    """journalctl answers with these lines for the checked PID, and with `early` (default: all) up to its --until."""
     def check_output(args, **kwargs):
+        if calls is not None:
+            calls.append(args)
+        if args[0] == 'ps':
+            return f'  {age_s}\n'
         assert args[0] == 'journalctl' and f'_SYSTEMD_UNIT={gate.UNIT}' in args
-        return ''.join(line + '\n' for line in lines)
+        until = any(arg.startswith('--until=@') for arg in args)
+        return ''.join(line + '\n' for line in (early if until and early is not None else lines))
     monkeypatch.setattr(gate.subprocess, 'check_output', check_output)
     return gate.journal(1234)
+
+
+LIST_BOTS_TIMEOUT = ('[warn] ds-bot: ds-bot: the Session list for list_bots is not available: '
+                     'The operation was aborted due to timeout')
+
+
+def test_a_list_bots_timeout_counts_only_within_five_minutes_of_the_start(gate, monkeypatch):
+    calls = []
+    result = journal_of(monkeypatch, gate, [LIST_BOTS_TIMEOUT, LIST_BOTS_TIMEOUT], early=[LIST_BOTS_TIMEOUT],
+                        age_s=1000, calls=calls)
+    assert result['startup']['list_bots Session list timed out at startup'] == 1
+    assert result['unknown'] == [LIST_BOTS_TIMEOUT]
+    until = next(int(arg.removeprefix('--until=@')) for args in calls for arg in args if arg.startswith('--until=@'))
+    assert abs(until - (gate.time.time() - 1000 + gate.STARTUP_WINDOW_S)) <= 2
+
+
+def test_video_preprocessing_evicting_frames_at_its_cap_is_runtime_noise(gate, monkeypatch):
+    evicted = ('[warn] tool-video-inspect: video preprocessing evicted the frame images of '
+               '5dceef1cd0335661042ca4dca7d8796aecf3f033010e7d5c7a08bb64637b70b1 to stay within prepFrameMaxBytes')
+    other = ('[warn] tool-video-inspect: video preprocessing evicted the frame images of '
+             '5dceef1cd0335661042ca4dca7d8796aecf3f033010e7d5c7a08bb64637b70b1 and is still over prepFrameMaxBytes')
+    result = journal_of(monkeypatch, gate, [evicted, other])
+    assert result['tolerated']['video preprocessing evicted frames at its cap'] == 1
+    assert result['unknown'] == [other[:220]]
 
 
 def test_daytime_runtime_noise_is_counted_and_not_a_failure(gate, monkeypatch):
