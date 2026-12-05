@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -204,7 +205,7 @@ class CoverageTests(unittest.TestCase):
         original = (self.root / "episodes/03.txt").read_bytes()
         def run(*args):
             result = subprocess.run([sys.executable, "-B", str(script), str(self.root), *args],
-                                    text=True, capture_output=True, check=False, timeout=30)
+                                    text=True, encoding="utf-8", capture_output=True, check=False, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return json.loads(result.stdout)
         lines = run("source-lines", "03")
@@ -220,12 +221,56 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(run("accept", "03")["accept_status"], "passed")
         self.assertEqual(run("gate", "03")["status"], "passed")
         self.assertEqual((self.root / "episodes/03.txt").read_bytes(), original)
-        self.assertEqual(json.loads((self.root / "shots_and_matches/ep03-coverage-acceptance.json").read_text())["source_sha256"], sha(source))
+        self.assertEqual(json.loads((self.root / "shots_and_matches/ep03-coverage-acceptance.json").read_text(encoding="utf-8"))["source_sha256"], sha(source))
+
+    def test_real_cli_json_is_utf8_with_legacy_inherited_stdout(self):
+        source = "第01集\n1-1 公司大厅 日 内\n小林：新职位🙂。"
+        put(self.root / "episodes/01.txt", source)
+        self.manifest({"01": {"sha256": sha(source), "char_count": len(source)}})
+        script = Path(__file__).resolve().parents[2] / "skills/tweet-drama-core/scripts/episode_coverage.py"
+        original = (self.root / "episodes/01.txt").read_bytes()
+        for encoding in ("cp936", "ascii"):
+            env = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": encoding}
+            for args, code in ((["source-lines", "01"], 0), (["gate", "01"], 1)):
+                with self.subTest(encoding=encoding, command=args[0]):
+                    result = subprocess.run([sys.executable, "-B", str(script), str(self.root), *args],
+                                            env=env, capture_output=True, check=False, timeout=30)
+                    self.assertEqual(result.returncode, code, result.stderr.decode("utf-8", errors="replace"))
+                    output = result.stdout.decode("utf-8")
+                    report = json.loads(output)
+                    if args[0] == "source-lines":
+                        self.assertEqual(report["source_sha256"], sha(source))
+                        self.assertEqual([row["source_text"] for row in report["entries"]], source.splitlines())
+                        self.assertIn("小林：新职位🙂。", output)
+                    else:
+                        self.assertEqual(report["status"], "blocked")
+                        self.assertTrue(report["reasons"])
+                        self.assertFalse((self.root / "shots_and_matches/ep01-coverage-acceptance.json").exists())
+        self.assertEqual((self.root / "episodes/01.txt").read_bytes(), original)
 
     def test_skill_package_includes_coverage_gate(self):
         package = Path(__file__).resolve().parents[2] / "package.json"
         resources = json.loads(package.read_text(encoding="utf-8"))["files"]
         self.assertIn("skills/tweet-drama-core/scripts/episode_coverage.py", resources)
+
+    def test_real_cli_help_and_usage_errors_are_utf8_with_legacy_streams(self):
+        script = Path(__file__).resolve().parents[2] / "skills/tweet-drama-core/scripts/episode_coverage.py"
+        cases = ((["--help"], 0), (["audit", "--episode-only"], 2),
+                 (["accept", "--episode-only"], 2), (["gate", "01", "02", "--episode-only"], 2))
+        for encoding in ("cp936", "ascii"):
+            env = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": encoding}
+            for args, code in cases:
+                with self.subTest(encoding=encoding, args=args):
+                    result = subprocess.run([sys.executable, "-B", str(script), str(self.root), *args],
+                                            env=env, capture_output=True, check=False, timeout=30)
+                    self.assertEqual(result.returncode, code)
+                    if code == 0:
+                        self.assertIn("逐集原文到镜头的离线覆盖验收", result.stdout.decode("utf-8"))
+                        self.assertEqual(result.stderr, b"")
+                    else:
+                        self.assertEqual(result.stdout, b"")
+                        self.assertIn("--episode-only仅用于显式指定一个集号的accept/gate", result.stderr.decode("utf-8"))
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
