@@ -2,8 +2,10 @@
 on a copy of the live r52g release (r53-build.sh). r53 is main at COMMIT, which holds every r52g change: the owner's 剧变 access
 token and personal log, connector expiry reminders, the P-C5/C8/C10/C11/C13 log lines, the SIGTERM drain and systemd sockets
 (installed separately, not by this release), video holds, caps, refetches, portraits and supplier amounts in micro-yuan, and task
-refunds netted against their pre-charges. The ledger, the video project file, credit-store.mjs, store.mjs, package.json and the
-Studio cloud files are r52g's; the generation store gains two portrait tables and the column cost_micros in place at the first
+refunds netted against their pre-charges. The ledger, the video project file, credit-store.mjs, package.json and the Studio cloud
+files are r52g's. store.mjs adds signOutEverywhere and leaves account creation as it was; the live registration-credit worker
+refuses a store.mjs whose digest its config does not list, so activate adds r53's digest to that list (r52g's stays) before the
+switch and restarts the worker after it. The generation store gains two portrait tables and the column cost_micros in place at the first
 start, at user_version 2, which r52g still opens, so activate and undo change no database label or mark. Videos keep being
 charged at the gateway's own price. The drop-in points the unit at r53, keeps MUSE_CREDIT_SUPPLIER_LOG, and adds
 MUSE_OWNER_ACCOUNT_ID, MUSE_GEN_NOTES (both registered in the gateway queue) and TimeoutStopSec=30, so the gateway's own 20 s
@@ -32,8 +34,10 @@ Root, on the server, except `local-trial`. Modes:
   console-refresh <commit> <tar>   replace the staging console's app with git archive of <commit>, keeping its state, and restart it
   reset-probe <admin|member>       give one staging probe account a fresh password kept in staging-passwords.json and restart
   activate       copy the live ledger to /var/backups/muse-credit/<time>/ and the live generation store beside it (VACUUM INTO,
-                 quick_check; paths in activation.json); install the r53 drop-in, check TimeoutStopUSec=30s, restart once and
-                 check GET /login 200 and GET /register 403; on failure remove the drop-in and return to r52g
+                 quick_check; paths in activation.json); add r53's store.mjs digest to the registration-credit worker's trusted
+                 list (the old file goes to OPS first); install the r53 drop-in, check TimeoutStopUSec=30s, restart once and
+                 check GET /login 200 and GET /register 403, then restart the worker and wait for its first scan; on failure
+                 remove the drop-in and return to r52g (the added digest stays: it trusts only r53's store.mjs)
   after          read-only: same process, restarts, journal errors, nginx counts, model outcomes, ledger and new log lines since activation
   undo [--dry-run]  move the r53 drop-in aside and restart once onto r52g (same ledger rows, labels and settings; the stop
                  timeout returns to the stability drop-in's 20 s). The ledger's quick undo needs no restart: `mode record` or `mode off`.
@@ -379,13 +383,54 @@ def problems_release():
     return P
 
 
+def worker_trust(config):
+    """`config` (the registration-credit worker's settings) with r53's store.mjs digest added to trustedStoreSha256; r52g's stays."""
+    digest, trusted = sha(f'{NEW_SUB}/store.mjs'), list(config.get('trustedStoreSha256') or [])
+    return {**config, 'trustedStoreSha256': trusted if digest in trusted else trusted + [digest]}
+
+
+def trust_r53_store():
+    """Add r53's store.mjs digest to WORKER_CONFIG in place: the old file is copied into OPS first, then a private temporary file
+    in the same folder with the old owner and mode is renamed over it. The running worker keeps the list it loaded until it
+    restarts. Returns whether the digest was added and where the old file went."""
+    text = WORKER_CONFIG.read_text(); config = json.loads(text); new = worker_trust(config)
+    if new == config: return {'added': False, 'backup': None}
+    backup = OPS / f'{WORKER_CONFIG.name}.{time.strftime("%Y%m%dT%H%M%S")}.bak'
+    shutil.copyfile(WORKER_CONFIG, backup); backup.chmod(0o600)
+    st, tmp = WORKER_CONFIG.stat(), WORKER_CONFIG.with_name(f'.{WORKER_CONFIG.name}.{secrets.token_hex(6)}.tmp')
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.fchown(fd, st.st_uid, st.st_gid); os.fchmod(fd, st.st_mode & 0o7777)
+        with os.fdopen(fd, 'w') as h: h.write(json.dumps(new, indent=2 if '\n ' in text else None) + '\n'); h.flush(); os.fsync(h.fileno())
+        os.replace(tmp, WORKER_CONFIG)
+    finally: tmp.unlink(missing_ok=True)
+    return {'added': True, 'backup': str(backup)}
+
+
+def restart_worker(timeout=90):
+    """Restart the live registration-credit worker so it loads its trusted list again, and wait for its first scan line or its
+    failure line. Returns the unit state, scan lines seen and problem lines; never raises."""
+    since = time.strftime('%Y-%m-%d %H:%M:%S')
+    subprocess.run(['systemctl', 'restart', WORKER_UNIT], capture_output=True)
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        lines = journal(WORKER_UNIT, since).splitlines()
+        scans = sum(l.startswith('[registration-credit] {') for l in lines)
+        bad = [clean(l, 160) for l in lines if re.search(r'delivery_failed|status_write_failed', l)]
+        if scans or bad: return {'active': show('ActiveState', WORKER_UNIT), 'scans': scans, 'problems': bad}
+        time.sleep(3)
+    return {'active': show('ActiveState', WORKER_UNIT), 'scans': 0, 'problems': [f'no scan line within {timeout} s']}
+
+
 def check():
     P = problems_live()
     pid = show('MainPID')
     print(json.dumps({'unit': show('ActiveState'), 'pid': pid, 'cwd': cwd(pid), 'NRestarts': show('NRestarts'), 'since': show('ActiveEnterTimestamp'),
                       'lastDropin': (dropins() or [None])[-1], 'ledgerMode': (CREDIT / 'mode.json').read_text().strip() if (CREDIT / 'mode.json').exists() else None,
                       'ledgerVersion': ledger_state()[0], 'ledgerMarks': ledger_marks(), 'videoVersion': video_state()[0], 'asrDailyCaps': asr_caps(),
-                      'registrationWorker': show('ActiveState', WORKER_UNIT), 'r53': NEW, 'r53Built': Path(NEW, 'SOURCE_COMMIT').is_file(),
+                      'registrationWorker': show('ActiveState', WORKER_UNIT),
+                      'workerTrustsR53': Path(NEW_SUB, 'store.mjs').is_file() and worker_trust(json.loads(WORKER_CONFIG.read_text())) == json.loads(WORKER_CONFIG.read_text()),
+                      'r53': NEW, 'r53Built': Path(NEW, 'SOURCE_COMMIT').is_file(),
                       'staging': show('ActiveState', SUNIT), 'stagingWorker': show('ActiveState', WUNIT), 'consoleStaging': show('ActiveState', CUNIT),
                       'stageRecord': json.loads(STAGE_RECORD.read_text()).get('steps') if STAGE_RECORD.exists() else None, 'problems': P}, ensure_ascii=False))
 
@@ -492,7 +537,8 @@ def start_worker():
     m = re.search(r'(/opt/muse/platform/releases/[^ ;]+/registration-credit-worker\.mjs)', show('ExecStart', WORKER_UNIT))
     if not m: sys.exit(f"STOP: {WORKER_UNIT}'s worker script is missing")
     folder = S / 'registration-credit'; folder.mkdir(mode=0o700); shutil.chown(folder, 'muse-gateway', 'muse-gateway')
-    config = {**json.loads(WORKER_CONFIG.read_text()), 'gatewayUnit': SUNIT, 'statusFile': str(folder / 'status.json'), 'reconcileMs': 1000}
+    # The trusted list as activate leaves it: r53's store.mjs digest added beside r52g's.
+    config = {**worker_trust(json.loads(WORKER_CONFIG.read_text())), 'gatewayUnit': SUNIT, 'statusFile': str(folder / 'status.json'), 'reconcileMs': 1000}
     conf = folder / 'config.json'; conf.write_text(json.dumps(config)); conf.chmod(0o600); shutil.chown(conf, 'muse-gateway', 'muse-gateway')
     script = folder / 'registration-drill.mjs'; shutil.copyfile(Path(__file__).with_name('registration-drill.mjs'), script)
     script.chmod(0o600); shutil.chown(script, 'muse-gateway', 'muse-gateway')
@@ -985,6 +1031,8 @@ def activate():
     backup = backup_ledger()
     backup['generations'] = backup_gen(Path(backup['path']).parent)
     print('copies: ' + json.dumps(backup), flush=True)
+    trust = trust_r53_store()
+    print('registration-credit worker trusts r53\'s store.mjs: ' + json.dumps(trust), flush=True)
     t, epoch = time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time())
     OURS.write_text(dropin()); OURS.chmod(0o644); reload()
     files = re.findall(r'/[^ ;]+', show('EnvironmentFiles'))
@@ -1002,11 +1050,17 @@ def activate():
         try: back = health(LIVE_SUB)
         except Exception as e2: sys.exit(f'STOP: r53 did not come up ({e}) AND the way back to r52g failed ({e2}): THE GATEWAY MAY BE DOWN, needs a person now')
         sys.exit(f'STOP: r53 did not come up ({e}); drop-in removed, back on r52g: {json.dumps(back)}')
+    worker = restart_worker()
+    print('registration-credit worker: ' + json.dumps(worker, ensure_ascii=False), flush=True)
     time.sleep(30)
-    res.update(at=t, atEpoch=epoch, rssGB=rss(str(res['pid'])), ledgerBackup=backup, **start_summary(journal(UNIT, t)))
+    res.update(at=t, atEpoch=epoch, rssGB=rss(str(res['pid'])), ledgerBackup=backup, workerTrust=trust, registrationWorker=worker,
+               **start_summary(journal(UNIT, t)))
     STATE.write_text(json.dumps(res, ensure_ascii=False) + '\n'); print(json.dumps(res, ensure_ascii=False), flush=True)
     for k in ('listen', 'supplier', 'gen', 'connectors', 'jubianSync', 'consolePages', 'registration', 'chain', 'credit'):
         if not res.get(k) or (k == 'connectors' and 'ready' not in res[k]): print(f'WARNING: start line {k} missing or not ready; the gateway itself is healthy. r53.py undo returns to r52g.')
+    if worker['problems'] or not worker['scans']:
+        print(f'WARNING: the registration-credit worker has not scanned r53 ({worker["problems"]}); sign-up credit waits until it does. '
+              f'journalctl -u {WORKER_UNIT}; r53.py undo returns to r52g, whose store.mjs the worker still trusts.')
 
 
 ACCESS = re.compile(r'\[(\d{2}/\w{3}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\] "([A-Z]+) ([^ ?"]*)[^"]*" (\d{3}) ')
@@ -1116,7 +1170,8 @@ def undo():
           'the same ledger rows, labels and settings and charges chat and images by the same rules, from the key\'s call log only (a saved '
           'owner access token stays in the connector store, unused); the stop timeout returns to 20 s; MUSE_OWNER_ACCOUNT_ID and MUSE_GEN_NOTES '
           'go with this drop-in. r52g opens the generation store with r53\'s added tables and column; a queued video that names a portrait: '
-          'reference fails there without a charge.')
+          'reference fails there without a charge. The registration-credit worker\'s trusted list keeps r52g\'s store.mjs digest, so '
+          'the worker needs no change.')
     if P: sys.exit('STOP: ' + '; '.join(P))
     if dry: print('dry run: preconditions hold; nothing changed'); return
     OPS.mkdir(mode=0o700, exist_ok=True)
