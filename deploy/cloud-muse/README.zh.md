@@ -116,6 +116,21 @@ Bot 读不到 `/var/lib/muse-shell-import` 里藏着的原稿。Bot 用 `/var/li
 
 [`learning/exam_open.py`](learning/exam_open.py) 在转写考试考完后开放它；每部考题剧只考一次。`muse-exam-open.timer` 每 15 分钟以 root 运行它，每一步只做一次，记在只有 root 能读的 `/var/lib/muse-exam/opened.json`。对 exam_ops 的 `state.json` 里的每张考试单，成绩只认考试单之后、按考试单命名的文件夹最早打的四次分（`SCORES_PER_EXAM`），满四次或考试单后满七天就定下（`SETTLE_DAYS`）；之后的分是练习。考务提案出的考试单带 `number`（`转写-<YYYYMMDD>-<n>`），下面的文件夹用它命名；它的剧、计划遍数（成绩认几次分）和 root 收下它的日子（开考前核查从这天查起）取自 `/var/lib/muse-exam/proposals/<number>.json`。接着做最后一查：用 `kb_exam_check` 查这条考题的全部提交，用管理台的 `exam-audit.mjs` 查考期内的工具记录，再跑 exam_ops 的开考前核查。命中就作废这次成绩，照样开放。然后由管理台的 `exam-open.mjs` 以管理台数据库属主的身份、改动人 `root:exam_ops` 标记开放，并重写网关的考试名单文件（`--records`、`--exam-file`）；管理台还没有这个命令时考试停在这一步，管理员拿掉的条目算作已开放。开放以后，它写 `知识库/考后/<题号>-<剧名>/`，考后材料只放这一处：`索引.md`（考了什么、哪天因为什么开的、最后一查、成绩）、整部原稿每 10 集一页（`原稿/第001-010集.md` 等，用打分时的那份剧壳导入），以及暂存的每一遍的 `第N遍/稿.md` 和 `第N遍/对照.md`（带 ASR 提示的 `diff`）。每页都带管理台列出它、把它连到记录上要用的 frontmatter，其中 `scripts` 是这条条目家族里的剧本库剧本（`exam-open.mjs --list`）；超过管理台 256 KB 单页上限的页按集的标题切开。git 以知识库属主身份提交这个文件夹，作者 `exam_ops`；`复盘.md` 和 `剧目/` 页留给学习的 Bot 写。`/var/lib/muse-exam/held/` 里的各遍原样留底，`转写监督/考后待写.md` 加一行，告诉写复盘的 Bot。学习条目在 Muse 交了这部剧的定稿、或者有人标了交卷时，在管理台里开放（`exam-open.mjs --list` 的 `open`）；下一轮写 `知识库/考后/学习-<剧名>/`：`索引.md`，以及每 10 集一页的原稿（`原稿/`）、开卷那一版的整部稿（`稿/`）和两者的对照（`对照/`，`转写生产/<剧名>-<红果编号>/transcript/raw` 里有 ASR 时带成片时间）。有人标交卷的条目没有指定哪一版，只写原稿和索引；`复盘.md` 由视频转写主编写。对照只比 `schedule.json` 的 `scriptEpisodes` 列出的集，原稿在这些集里不是剧本格式就不写对照，照样开放。技能对照（AB）取自 exam_ops 只有 root 能读的 `/var/lib/muse-exam/ab-log.jsonl`：抽在学习剧上的一轮揭开以后，这个文件夹再加 `AB-X/` 和 `AB-Y/`（暂存的每一遍的稿，和它在这一轮打分的那几集上的对照，这几集是 exam_ops 抽剧那一行按 schedule.json 的 `scriptEpisodes` 写下的；每页开头写这遍用的是哪个版本），`索引.md` 加一节「技能对照（AB）」，其中 `- 新写法是 <X|Y> 遍` 这一行写哪遍用了新写法，旁边是两遍的分数和考务的结论。考试单带了候选的周日考试，等 exam_ops 按题号记下 `outcome`，索引里加一行写哪几遍用了新写法（第 3、4 遍）；先开放的考试到那时再写一次。一轮揭开之前什么都不写；剧先开放的，揭开后再写一次。`/var/lib/muse-cloud` 以下的路径都不跟随符号链接打开。日志在 `/var/log/muse-exam-open.log`。
 
+## 转写准确度回归用例
+
+[`learning/transcript_regress.py`](learning/transcript_regress.py) 按回归用例核对转写稿，不调模型。一条用例记一处测试员在稿子里查到的准确度错误，以及怎么判断同一集重跑后是否又错；每条给出好了、又错了或要人看，附上判定依据的稿件行和测试员的证据截图。它读台词行的方式和 `transcript_score.py` 一样。`install.sh` 不装它，在稿件所在的机器上跑。
+
+```sh
+python3 transcript_regress.py check <cases.json> <root> --exam-list <exam-list.json> [--exam-list ...] --baseline
+python3 transcript_regress.py check <cases.json> <root> --exam-list <exam-list.json> --name '{drama}/第{episode}集-回归-<commit>.md' [--json]
+```
+
+用例文件（`kind: transcript-regress-cases`、`version: 1`）每条有编号、剧名和红果编号、集数、写用例时依据的稿子（`baseline`，相对 `<root>`）、原片和它的 SHA-256、重跑的请求原话、原片里实际是什么、证据截图。每项检查是 `must_not` 或 `must_have`（在去掉空格的一行上找正则；带 `who` 时只算这一行说到这些人的部分，按分句开头的人名判断，所以 `大伯和大嫂…两手插在裤袋里` 两人都算，`大嫂两手插兜，大伯一手叉腰` 不算大伯）、`says`（台词里有某句字幕）、`order`（一句台词在另一句前面）、`cast_has`（某场的人物行有某人）或 `rule`（下面的通用规则没有发现问题）。正文检查看 `anchor` 那句字幕台词所在的那一场、它前后 `near` 行，或从 `between` 的一句到另一句之间的行；说明检查看提到 `window` 时间段内的时间、或符合 `line_has` 的说明行。`must_have`、`says`、`order` 找不到时按 `missing` 判，稿子里找不到定位用的台词判要人看。一条用例取各项里最重的结果。先用 `--baseline` 跑，每条都判又错了，用例才能拿来核对重跑。
+
+稿子的说明部分是从第一个写着说明、核对、备注、依据或存疑的标题（或 `---` 行，或写着不属于正文的行）到文末，加上同目录名为 `<稿件文件名>-*.md` 的文件，比如单独的核对单；前面是正文。每份核对的稿子还要过通用规则：R1，分:秒的秒数小于 60，时间段不以总秒数结尾（`01:31.5–133`），也不倒着写；R2，说明里说正文采用的引文（`正文…写「X」`）要在正文里，说明里说没有台词的人不能在正文里说话；R3，每场说话的人都在这场的人物行；R4 列出同一目录里前面几集都没用过的名字。
+
+用例的剧名、红果编号或考题名单（exam_ops 的 `exam-list.json`，`entries[].title/names/works`）里任何一条的名字对得上，就在读稿子之前拒绝，拒绝信息只写用例编号，所以考题剧和学习剧不会变成回归材料。用例文件引了字幕、写了原片位置，所以放在 git 之外。退出码：每条都好了是 0，有又错了或要人看是 1，用法或输入错误（含被拒的用例）是 2。
+
 ## 回滚与清理
 
 运行 [`./rollback.sh S --check-only`](rollback.sh) 查看回滚计划。切换后的检查失败时运行 `./rollback.sh S`。该命令恢复先前的配置目录、服务 drop-in 和云端配置，带回当前用户设置，并确认正在提供先前版本的客户端。它只解除本次发布设置的转写暂停。仅在状态受损时使用 `--restore-state`，恢复备份会覆盖切换后新增的 Bot 和会话变更。
