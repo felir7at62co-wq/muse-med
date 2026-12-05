@@ -9,7 +9,7 @@ import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-prod
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { delimiter, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   app,
@@ -1474,6 +1474,7 @@ async function main(): Promise<void> {
     : undefined
   const upgradeBackupNotice = process.platform === 'win32' && app.isPackaged && process.env.LOCALAPPDATA
     ? new UpgradeBackupNotice({ reports: join(process.env.LOCALAPPDATA, 'Muse-Upgrade-Reports'),
+      installDirectory: dirname(process.execPath),
       acknowledgements: join(app.getPath('userData'), 'upgrade-backup-notices'), locale: () => locale,
       show: (options) => {
         const window = currentDialogWindow()
