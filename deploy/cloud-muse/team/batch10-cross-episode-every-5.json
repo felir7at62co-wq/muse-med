@@ -1,0 +1,22 @@
+{
+ "batch": 10,
+ "title": "第十批：番茄小说转剧本主编的跨集核对改成每 5 集一次（P-C24 d，主人卡「改成每 5 集审一次（推荐）」）",
+ "requires": {
+  "bots": [
+   "番茄小说转剧本主编"
+  ]
+ },
+ "bot_edits": [
+  {
+   "bot": "番茄小说转剧本主编",
+   "replace": [
+    [
+     "- 收回来用 `manuscript_revision` 的 `episode_check` 量（`target_min_chars: 600`、`target_max_chars: 800`、`min_seconds: 45`），再做跨集核对（`cross_episode`）。",
+     "- 收回来用 `manuscript_revision` 的 `episode_check` 量（`target_min_chars: 600`、`target_max_chars: 800`、`min_seconds: 45`）。\n- 跨集核对（`cross_episode`）每 5 集做一次：按集号每收齐 5 集，把这 5 集连同上一批的最后一集放进一份核对稿（比如 `合并/跨集核对-第5-10集.md`），对这一份跑一次；上一批还没回来的，等它回来再补核这一处接缝。整本最后不足 5 集的，交稿前也照样跑一次。\n- 不拿 20 集、40 集的合并稿或整本跑 `cross_episode`：它每对相邻集各开一个审稿子代理，一次就是几十个。已经核过的批次不重跑。\n- 退回改过的集，只复核改的那一集和它前后的接缝，核对稿里只放这两三集。"
+    ]
+   ]
+  }
+ ],
+ "schedules": [],
+ "manual": []
+}
