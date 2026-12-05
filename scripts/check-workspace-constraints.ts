@@ -90,7 +90,7 @@ const appPackageFiles: Readonly<Record<string, readonly string[]>> = {
     'lib/index.js', 'lib/native-preset.js', 'config/desktop.cordis.patch.yml',
     'presets', 'skills', 'craft-skills', 'config/defaults.cordis.patch.yml', 'lib/cli.js',
     'lib/creation-policy.js', 'lib/creation-skills.js', 'lib/short-drama-guidance.js', 'lib/editing-policy.js',
-    'lib/craft.js', 'lib/machine-context.js',
+    'lib/craft.js', 'lib/machine-context.js', 'lib/file-history.js', 'lib/journal-log.js',
     'lib/manuscript-revisions.js', 'lib/manuscript-continuity-preset.js', 'lib/manuscript-source-review.js',
     'lib/jianying-draft.js', 'lib/feishu-migration.js',
     'lib/source-recovery.js', 'lib/office.js', 'lib/retired-bot.js', 'lib/product-drama-settings.js', 'licenses', 'muse-cut-card', 'lib/computer-use.js',
@@ -207,7 +207,9 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-muse-market': ['lib/package.js', 'lib/browser.js', 'lib/format.js', 'lib/activation.js', 'lib/cloud.js', 'lib/cloud-host.js', 'lib/shared-*.js', 'lib/cloud-values.js', 'lib/legacy.js', 'lib/cloud-values.browser.js'],
   '@deepseek-ai/dsh-skill': ['lib/name.js'],
   // Tools entry points share error classes and invocation stages through runtime chunks.
-  '@deepseek-ai/dsh-tools': ['lib/pipeline.js', 'lib/shared-*.js'],
+  '@deepseek-ai/dsh-tools': ['lib/pipeline.js', 'lib/user-message-release.js', 'lib/shared-*.js'],
+  // The plugin and voice-script entry points share runtime chunks.
+  '@deepseek-ai/dsh-tool-shot-script': ['lib/voice-script.js', 'lib/shared-*.js'],
   // The embedded OAR implementation retains its upstream license.
   '@deepseek-ai/dsh-experimental-subagent-oar': ['LICENSE-OAR'],
   // CUA publishes its client API and attributed native source for local macOS builds.
