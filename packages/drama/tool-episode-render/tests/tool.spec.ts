@@ -647,7 +647,8 @@ describe('registration', () => {
       required: string[]
     }
     expect(Object.keys(parameters.properties).sort()).toEqual([
-      'alignment', 'audio', 'bgm', 'bgm_generation', 'bgm_plan', 'draft', 'duration_seconds', 'ending_audio', 'ending_effect', 'episode', 'force',
+      'alignment', 'audio', 'authored_dialogue', 'bgm', 'bgm_generation', 'bgm_plan', 'draft', 'duration_seconds', 'ending_audio', 'ending_effect',
+      'episode', 'force',
       'intended_use', 'last_shot', 'lines', 'method', 'mix_profile', 'output', 'project', 'resume', 'shots',
       'speech_decisions', 'speech_transcripts', 'start_seconds', 'subtitle_plan', 'subtitle_srt', 'timeline',
     ])

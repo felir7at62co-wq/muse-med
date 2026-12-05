@@ -92,6 +92,7 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 | `episode` | 总是 | 集号；所有路径都补成两位 |
 | `shots` | `subtitles`、`prepare`、`speech_coverage` | 成片清单：`{"shots":[{"shot":1,"video":"media/02/p1-clean.mp4","audio":"可选"}]}` |
 | `lines` | `subtitles` | 逐镜台词计划：`{"shots":[{"shot":1,"lines":["第一句","第二句"]}]}`；每一项就是一条字幕，已按交付长度切好 |
+| `authored_dialogue` | 可选，仅 `render` 且 `resume=true` | 项目内原稿对白计划 `{schema_version:1,shots:[{shot,lines}]}`，每个渲染镜号唯一对应；绑定实际路径和 SHA 供后续听校，不改画面、字幕或混音 |
 | `alignment` | `subtitles` | 识别时间：`{"shots":[{"shot":1,"strategy":"asr_aligned","cues":[{"text":"识别文本","start":0.0,"end":0.8}]}]}`，镜内相对。只取时间，文本必须与剧本台词一致 |
 | `timeline` | `render`、`verify`、`audio_preview`、`subtitle_overlay`、`subtitle_layout`、`speech_coverage`、`stage_delivery` | 时间线 JSON，通常是 `prepare` 写出的那个 |
 | `subtitle_srt` | `prepare`、`render`、`verify`、`subtitle_overlay`、`subtitle_layout`、`speech_coverage`、`stage_delivery`（`subtitles` 可选） | 要写出、安装、烧录或检查的 SRT。覆盖检查使用完整显示 SRT，归档使用实际烧录的 SRT。`subtitles` 省略时写 `editing/<集>.srt` |
@@ -133,6 +134,8 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 部署配置本地读音检查后，可以通过 `enableLocalDialoguePatch` 启用 `drama_patch_dialogue`。工具使用当前普通会话对同一句话得出的两份读音结果，目标片须有疑似错读，供体片须匹配原定读音。指定两段等长的 80–600 毫秒区间。工具保留目标画面数据及区间之外的原声，写完后回读 MOV，再返回路径与摘要。输出是待验候选，说话人、整段试听和正式选源仍待核。先复查新原声和时间，再重新制作字幕或申请正式采用。
 
 部署启用 `enableContentListeningReview` 后可调用 `drama_review_audio`。`prepare` 为当前 MP4 留存同版整集混音。`preflight` 用本机对照绑定母轨和实际成片，标记弱声、掉声和错位区间，提供同版字幕时也可定位末条字幕后的同源信号。`review` 使用一个明确配置的专用音频线路，并核对同版字幕和已绑定原稿。盲听先收集实际听到的对白，再在本地对照原稿。说话人核对使用同次制作分包中已批准的声线，缺失时保留不确定。`review_status` 对同版成片回读原尝试，即使评审报告生成失败也能查看已记录的服务响应编号和模型用量。金额对账和正式听校仍需各自完成。
+
+`review` 可选 `range: {start_seconds, end_seconds}`，每次选择一个不超过120秒的连续片段。完整 MP4 及播放轨证据仍须匹配，片段另记录原片48 kHz采样坐标并把观察映射回原片时间。省略区间时，短片保持整集听校；长片返回明确的区间调用指导而不发送声音。每次调用仅提交所选区间，相邻调用可重叠2秒保留上下文，不能据单次结果声称其他区间已覆盖。片段盲听只留存实听观察，不拿片段与整集原稿对照或宣布漏说。片段回执仍为批准标志为假的模型意见；`review_status` 保留原区间及计费尝试，不重复请求。
 
 正式采用前，同一普通会话须核对当前分包同一剧变卡片的两条不同原始结果与本次下载回执。保留修音工具输出的原路径 MOV，画面与声音均使用它。所选分包审核中的 `local_dialogue_patch` 绑定两份原片回执，以及对该 MOV 实际完成的读音复测。按该文件字节对应的逐词时间重建字幕。仍需完成 OCR、画面审核与完整声文和内容检查。在执行修音的同一会话调用 `drama_render` 完成正式渲染与归档。
 

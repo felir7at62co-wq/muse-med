@@ -23,6 +23,7 @@ export function registerContentListeningTool(scope: Context, settings: RenderSet
       + 'preflight 在本机比较已绑定的正文母轨和成片混音，定位掉声和错位候选，无需调用模型。'
       + 'review 仅用已明确配置的专用音频线路，可能产生模型费用。优先用 blind_dialogue 先盲听并在本机核对原稿；'
       + '中断后用 review_status 回读同版原尝试、回复编号及已知模型用量，无需再次请求。'
+      + 'review 的 range 可选择当前成片内一个不超过120秒的连续片段；每次仅请求该段，意见不代表整集已听校。'
       + '如需核对说话人，提供同一制作分包有登记且经核准的原始声线。只输出待核意见与费用对账记录，不作为交付批准。',
     parameters: {
       method: { type: 'string', enum: ['prepare', 'preflight', 'review', 'review_status'], required: true,
@@ -35,6 +36,10 @@ export function registerContentListeningTool(scope: Context, settings: RenderSet
       subtitle_srt: { type: 'string', description: '实际成片绑定的显示字幕文件。review 必填，preflight 可选以检查片尾字幕时间。' },
       authored_dialogue: { type: 'string', description: 'review 必填。实际成片绑定的本集原稿对白计划 JSON。' },
       mode: { type: 'string', enum: ['blind_dialogue'], description: '先听实际混音再核对原稿，不能与声线上下文同用。' },
+      range: { type: 'object', additionalProperties: false, properties: {
+        start_seconds: { type: 'number', required: true, description: '当前实际成片内的片段起点，非负秒数。' },
+        end_seconds: { type: 'number', required: true, description: '片段终点，须在成片内且与起点间隔不超过120秒。' },
+      }, description: '仅 review 可选；省略时保持整集听校。长片须逐次明确选择区间，可重叠2秒；不会自动请求其他片段。片段时间在回执中绑定原片采样位置。' },
       voice_context: { type: 'object', additionalProperties: false, properties: {
         source_script: { type: 'string', required: true, description: '正式制作分包绑定的原分镜文件。' },
         references: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
@@ -54,6 +59,7 @@ export function registerContentListeningTool(scope: Context, settings: RenderSet
         throw new Error('声音检查需在项目内保留试听材料或结果；当前会话仅可读取。')
       }
       if (!Number.isSafeInteger(args.episode) || args.episode < 1) throw new Error('episode 必须是正整数。')
+      if (args.range !== undefined && args.method !== 'review') throw new Error('range 仅用于 review 的单个成片片段。')
       const { signal } = exec
       const [workspace, project] = await Promise.all([
         scope.fs.resolve(policy.workspaceRoot, { signal }),
@@ -111,6 +117,7 @@ export function registerContentListeningTool(scope: Context, settings: RenderSet
       const parseVoiceScript = voiceContext === undefined ? undefined : scope.get('shotScriptVoice')
       const review = await reviewContentListening({ ...base, preparationPath, subtitleSrt, authoredDialoguePath,
         ...(args.mode === undefined ? {} : { mode: args.mode }),
+        ...(args.range === undefined ? {} : { range: args.range }),
         ...(voiceContext === undefined ? {} : { voiceContext }),
         ...(parseVoiceScript === undefined ? {} : { parseVoiceScript }),
         ...(transport === undefined ? {} : { transport }) })

@@ -17,6 +17,7 @@
  * @module @deepseek-ai/dsh-tool-episode-render/render
  */
 
+import { createHash } from 'node:crypto'
 import { appendFile, link, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -24,6 +25,7 @@ import { dirname, resolve } from 'node:path'
 import { audioMixReport, loadAudioMixProfile, requireNewAudioOutput, requireProjectAudioFile } from './audio.ts'
 import { readBgmPlan } from './bgm.ts'
 import { fileSha256, readCacheIdentity } from './cache.ts'
+import { contentListeningAuthoredDialogueSchema, readContentListeningBytes } from './content-listening-request.ts'
 import { buildSourceRecord, sourceRecordPathFor, writeSourceRecord, type DeliveryRenderInputs } from './source-record.ts'
 import {
   audioMixFilter,
@@ -65,7 +67,7 @@ import { subtitleClockPath, writeDerivedSubtitleClock } from './subtitle-clock.t
 import type { EndingEffectTiming } from './types.ts'
 import { measureSubtitleLayout, subtitleVisualChecks } from './subtitle-layout.ts'
 import { assertRenderResumeDirectory, assertRenderResumeInputs, findRenderResumeCandidate, readRenderResumeFile,
-  renderMusicStem, renderResumeRequest, type RenderResumeRequest } from './render-resume.ts'
+  renderMusicStem, renderResumeRequest, type RenderResumeFile, type RenderResumeRequest } from './render-resume.ts'
 
 /** Microseconds in one second. */
 const MICROSECONDS_PER_SECOND = 1_000_000
@@ -86,6 +88,8 @@ export interface RenderInput {
   readonly subtitleSrt: string
   /** Optional explicit source-bound subtitle-overlay plan. */
   readonly subtitlePlan?: string
+  /** Original dialogue plan captured in the source identity of an explicitly resumable render. */
+  readonly authoredDialogue?: string
   /** The last body shot this render delivers. */
   readonly lastShot: number
   /** Absolute path of the BGM bed. */
@@ -138,6 +142,34 @@ async function requireFile(path: string, label: string, fix: string): Promise<vo
   if (size === 0) throw new Error(`${label}是空文件：${path}。${fix}`)
 }
 
+/** Capture the exact bounded original dialogue bytes before rendering or reusing a candidate. */
+async function captureAuthoredDialogue(project: string, candidate: string): Promise<{
+  file: RenderResumeFile
+  shots: readonly number[]
+}> {
+  let path: string
+  let bytes: Buffer
+  try {
+    path = await requireProjectAudioFile(project, candidate)
+    bytes = await readContentListeningBytes(path, 256 * 1024)
+  }
+  catch (cause) {
+    throw new Error('authored_dialogue 须为项目内不超过256KiB的非空普通 JSON 文件，读取期间须保持不变。', { cause })
+  }
+  if (await requireProjectAudioFile(project, path) !== path) {
+    throw new Error('读取期间 authored_dialogue 已变化，请重新执行 render。')
+  }
+  let document: unknown
+  try { document = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/u, '')) }
+  catch (cause) { throw new Error('authored_dialogue 不是有效的原稿对白计划 JSON。', { cause }) }
+  const plan = contentListeningAuthoredDialogueSchema.safeParse(document)
+  if (!plan.success) {
+    throw new Error('authored_dialogue 需提供 schema_version=1 和 shots 中每镜的 shot、lines；静默镜头 lines 填空数组。',
+      { cause: plan.error })
+  }
+  return { file: { path, sha256: createHash('sha256').update(bytes).digest('hex') }, shots: plan.data.shots.map(row => row.shot) }
+}
+
 /** One line of the concat list, in the form the concat demuxer reads. */
 function concatLine(path: string): string {
   return `file '${path.split('\\').join('/')}'`
@@ -174,13 +206,20 @@ export function endingTailSource(preparedShot: string, encodedSegments: readonly
  */
 export async function renderEpisode(input: RenderInput): Promise<DramaRenderReport> {
   const { toolkit, settings } = input
+  if (input.authoredDialogue !== undefined && input.resume !== true) {
+    throw new Error('authored_dialogue 仅用于 render 且 resume=true，需绑定本次实际原稿对白计划。')
+  }
   const paths = episodePaths(input.project, input.episode)
   if (input.resume === true) await assertRenderResumeDirectory(input.project, dirname(input.output))
-  const captured = input.resume === true ? await Promise.all([
-    readRenderResumeFile(resolve(input.project, 'project_config.json'), true),
-    readRenderResumeFile(input.timelinePath), readRenderResumeFile(input.subtitleSrt),
-    ...[input.mixProfile, input.subtitlePlan].flatMap(path => path === undefined ? [] : [readRenderResumeFile(path)]),
-  ]) : undefined
+  const authored = input.authoredDialogue === undefined ? undefined : await captureAuthoredDialogue(input.project, input.authoredDialogue)
+  const captured = input.resume === true ? [
+    ...await Promise.all([
+      readRenderResumeFile(resolve(input.project, 'project_config.json'), true),
+      readRenderResumeFile(input.timelinePath), readRenderResumeFile(input.subtitleSrt),
+      ...[input.mixProfile, input.subtitlePlan].flatMap(path => path === undefined ? [] : [readRenderResumeFile(path)]),
+    ]),
+    ...(authored === undefined ? [] : [authored.file]),
+  ] : undefined
   const subtitleWarnings = await subtitleReviewWarnings(input.subtitleSrt)
   const timeline = await readTimeline(input.timelinePath, settings.enforceSubtitleVisual)
   const endingEffectFit = timeline.endingEffectFit ?? settings.defaultEndingEffectFit
@@ -213,6 +252,13 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const clips = selectBodyClips(timeline, input.lastShot)
   if (captured !== undefined && clips.length !== timeline.clips.length) {
     throw new Error('drama_render render 的 resume 只支持完整单集时间线。')
+  }
+  if (authored !== undefined) {
+    const selectedShots = new Set(clips.map(clip => clip.shot))
+    if (new Set(authored.shots).size !== authored.shots.length || authored.shots.length !== clips.length
+      || authored.shots.some(shot => !selectedShots.has(shot))) {
+      throw new Error('authored_dialogue 的镜号须唯一且完整对应本次实际渲染的全部镜头；静默镜头 lines 填空数组。')
+    }
   }
   const selectedVideos = clips.map(clip => resolve(paths.videoDir, shotFileName(clip.shot)))
   const sourceQa = !strictSources || document === undefined ? undefined : await (async () => {

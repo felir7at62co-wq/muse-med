@@ -7418,6 +7418,10 @@ Source: [`packages/drama/tool-bgm-compose/src/index.ts`](../packages/drama/tool-
       "type": "string",
       "description": "台词计划 JSON 路径，形如 {\"shots\":[{\"shot\":1,\"lines\":[\"第一句\",\"第二句\"]}]}；subtitles 必填。prepare 可与 alignment 一起传入，供生成字幕的时间线失效时自动修复一次。相对路径以 project 为基准，绝对路径保持不变。每镜按原文顺序去标点并按语义切成单行显示字幕，建议每条不超过 14 个有效字；工具不改文字，样式和覆盖问题只作提示。"
     },
+    "authored_dialogue": {
+      "type": "string",
+      "description": "仅 render 且 resume=true 可用。项目内本集原稿对白计划 JSON，形如 {\"schema_version\":1,\"shots\":[{\"shot\":1,\"lines\":[\"原文对白\"]}]}；静默镜头用 lines=[]。每个实际渲染镜号须唯一对应一项；文件路径和摘要随成片来源保留，供后续核听。相对路径以 project 为基准。"
+    },
     "alignment": {
       "type": "string",
       "description": "语音识别对齐文档 JSON 路径，subtitles 必填，形如 {\"shots\":[{\"shot\":1,\"cues\":[{\"text\":\"识别文本\",\"start\":0.0,\"end\":0.8}]}]}（镜内、相对该镜起点，秒）。文件相对路径以 project 为基准，绝对路径保持不变。只取它的时间：字幕显示文字仍来自 lines，识别文本仅用于核对是不是同一段表演。用于 prepare 自动修复时，每镜的 source_sha256 必须匹配当前选择的声音文件。缺某一镜、段数不符或文本对不上只作提示；不会要求清零或用户审批。"

@@ -2,14 +2,16 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { HarnessError, type AudioReviewProviderResponse, type AudioReviewTransport } from '@deepseek-ai/dsh-llm'
 import type { ShotScriptVoiceParser } from '@deepseek-ai/dsh-tool-shot-script'
 import { z } from 'zod'
 import { requireProjectAudioFile } from './audio.ts'
 import { parseContentListeningAssessment } from './content-listening-assessment.ts'
-import { reconcileBlindDialogue } from './content-listening-blind.ts'
-import { buildContentListeningRequest } from './content-listening-request.ts'
+import { parseBlindDialogueObservation, reconcileBlindDialogue } from './content-listening-blind.ts'
+import { buildContentListeningRequest, contentListeningSourceRangeSchema,
+  type ContentListeningRange, type ContentListeningSourceRange } from './content-listening-request.ts'
 import { matchesListeningSourcePath, type ContentListeningProject } from './content-listening-source.ts'
 import { voiceContextEvidence, type ContentListeningVoiceContext } from './content-listening-voices.ts'
 import { fileSha256 } from './cache.ts'
@@ -27,6 +29,7 @@ const attemptSchema = z.object({
   source_sha256: sha256,
   source_record_sha256: sha256,
   audio_sha256: sha256,
+  source_range: contentListeningSourceRangeSchema.optional(),
   provider: z.string().min(1),
   model: z.string().min(1),
   voice_context: voiceContextEvidence.optional(),
@@ -42,7 +45,7 @@ const providerReceiptSchema = z.strictObject({
 })
 const attemptSourceSchema = z.object({
   version: z.literal(SOURCE_RECORD_VERSION), episode: z.string(),
-  output: z.object({ path: z.string().min(1), sha256 }),
+  output: z.object({ path: z.string().min(1), sha256, duration_seconds: z.number().positive().optional() }),
 })
 const preparationSchema = z.strictObject({
   status: z.literal('prepared_for_review'),
@@ -69,11 +72,17 @@ const storedReview = z.strictObject({
   assessment: z.unknown(),
   dialogue_findings: z.unknown().optional(),
   voice_context: voiceContextEvidence.optional(),
+  scope: z.literal('partial').optional(),
+  source_sha256: sha256.optional(),
+  source_record_sha256: sha256.optional(),
+  source_range: contentListeningSourceRangeSchema.optional(),
+  source_observation: z.unknown().optional(),
+  dialogue_comparison: z.literal('not_performed_for_partial_audio').optional(),
   token_usage: tokenUsage.optional(),
   provider_request_id: providerRequestId.optional(),
 })
 
-/** Advisory review output. Unknown evidence always remains pending. */
+/** Advisory review of full playback or one excerpt. A partial opinion never establishes whole-film coverage. */
 export interface ContentListeningReview {
   readonly status: 'needs_review' | 'issues_found'
   readonly mode?: 'blind_dialogue'
@@ -82,6 +91,10 @@ export interface ContentListeningReview {
   readonly source_sha256: string
   readonly audio_sha256: string
   readonly duration_us: number
+  readonly scope?: 'partial'
+  readonly source_record_sha256?: string
+  readonly source_range?: ContentListeningSourceRange
+  readonly dialogue_comparison?: 'not_performed_for_partial_audio'
   readonly provider: string
   readonly model: string
   readonly findings_count: number
@@ -136,6 +149,10 @@ type ContentListeningAttempt = {
   readonly status: 'candidate_available' | 'pending_provider' | 'response_received'
   readonly attempt_path: string
   readonly source_sha256: string
+  readonly scope?: 'partial'
+  readonly source_record_sha256?: string
+  readonly source_range?: ContentListeningSourceRange
+  readonly dialogue_comparison?: 'not_performed_for_partial_audio'
   readonly provider: string
   readonly model: string
   readonly candidate_path?: string
@@ -180,6 +197,10 @@ export async function readContentListeningAttempt(input: ContentListeningProject
     || attempt.source_sha256 !== outputSha256 || attempt.source_record_sha256 !== recordSha256) {
     throw reviewError('CONTENT_LISTENING_REVIEW_INPUT', '听校尝试对应其他集或其他成片版本。')
   }
+  if (attempt.source_range !== undefined && (record.output.duration_seconds === undefined
+    || Math.abs(Math.round(record.output.duration_seconds * 1_000_000) - attempt.source_range.source_duration_us) > 1000)) {
+    throw reviewError('CONTENT_LISTENING_REVIEW_INPUT', '听校片段的原片时长与当前来源回执不符。')
+  }
   const candidatePath = join(directory, 'candidate.json')
   const providerPath = join(directory, 'provider-response.json')
   const [candidateValue, providerValue] = await Promise.all([
@@ -187,6 +208,10 @@ export async function readContentListeningAttempt(input: ContentListeningProject
   ])
   const candidate = storedReview.safeParse(candidateValue)
   const available = candidate.success && candidate.data.identity === attempt.identity
+    && isDeepStrictEqual(candidate.data.source_range, attempt.source_range)
+    && (attempt.source_range === undefined || (candidate.data.scope === 'partial'
+      && candidate.data.source_sha256 === attempt.source_sha256
+      && candidate.data.source_record_sha256 === attempt.source_record_sha256))
   const receipt = providerValue === undefined ? undefined : providerReceiptSchema.parse(providerValue)
   const expectedHashes = [attempt.audio_sha256, ...(attempt.voice_context?.references.map(ref => ref.wav_sha256) ?? [])]
   if (receipt !== undefined && (receipt.identity !== attempt.identity || receipt.provider !== attempt.provider
@@ -200,6 +225,10 @@ export async function readContentListeningAttempt(input: ContentListeningProject
   return {
     status: available ? 'candidate_available' : receipt === undefined ? 'pending_provider' : 'response_received',
     attempt_path: attemptPath, source_sha256: attempt.source_sha256,
+    ...(attempt.source_range === undefined ? {} : { scope: 'partial' as const, source_range: attempt.source_range,
+      source_record_sha256: attempt.source_record_sha256,
+      ...(available && candidate.data.dialogue_comparison !== undefined
+        ? { dialogue_comparison: candidate.data.dialogue_comparison } : {}) }),
     provider: attempt.provider, model: attempt.model,
     ...(available ? { candidate_path: candidatePath } : {}),
     ...(candidateValue !== undefined && !available ? { invalid_candidate: true } : {}),
@@ -222,7 +251,7 @@ function reviewGuidedAudio(durationUs: number, value: unknown, hasVoiceReference
 }
 
 /**
- * Review one prepared current MP4 through the explicit audio route.
+ * Review one prepared current MP4 or an explicit excerpt through the configured audio route.
  * @param input - Existing local preparation, actual displayed subtitles, original authored lines and a Host transport.
  * @returns A saved advisory assessment and its durable attempt identity.
  * @throws An unfinished request is kept for reconciliation. It does not trigger an automatic second provider request.
@@ -235,6 +264,7 @@ export async function reviewContentListening(input: ContentListeningProject & {
   readonly authoredDialoguePath: string
   readonly preparationPath: string
   readonly mode?: 'blind_dialogue'
+  readonly range?: ContentListeningRange
   readonly voiceContext?: ContentListeningVoiceContext
   readonly parseVoiceScript?: ShotScriptVoiceParser
   readonly transport?: AudioReviewTransport
@@ -258,6 +288,7 @@ export async function reviewContentListening(input: ContentListeningProject & {
   const request = await buildContentListeningRequest({ ...input, preparation })
   const blind = request.blindDialogue
   const voice = request.voice?.evidence
+  const sourceRange = request.sourceRange
   const offeredWavs = [request.wav, ...(request.voice?.wav ?? [])]
   const offeredHashes = [request.wavSha256, ...(voice?.references.map(ref => ref.wav_sha256) ?? [])]
   const identity = createHash('sha256').update(JSON.stringify([
@@ -266,6 +297,7 @@ export async function reviewContentListening(input: ContentListeningProject & {
     input.episode, preparation.source_sha256, preparation.source_record_sha256,
     request.wavSha256, request.subtitleSha256, request.authoredDialogueSha256,
     route.provider, route.model, request.prompt, ...(voice === undefined ? [] : [voice]),
+    ...(sourceRange === undefined ? [] : [sourceRange]),
   ])).digest('hex')
   const parent = join(project, 'audio', 'content-listening-reviews')
   await mkdir(parent, { recursive: true })
@@ -286,19 +318,43 @@ export async function reviewContentListening(input: ContentListeningProject & {
       `同版听校已有本地记录。请用 review_status 核对原结果和费用，保留原尝试 ${attemptPath}`)
   }
   const assess = (response: unknown) => {
+    const onSource = (rows: readonly { start_us: number; end_us: number }[], origin: ContentListeningSourceRange) =>
+      rows.map((row, index) => ({ index,
+        start_us: row.start_us + origin.start_us,
+        end_us: row.end_us === request.durationUs ? origin.end_us
+          : Math.min(origin.end_us, row.end_us + origin.start_us),
+      }))
+    if (blind !== undefined && sourceRange !== undefined) {
+      const observation = parseBlindDialogueObservation(request.durationUs, response)
+      let cursor = 0
+      const pending: { kind: 'unreviewed' | 'uncertain'; start_us: number; end_us: number }[] = []
+      for (const range of observation.ranges) {
+        if (range.start_us > cursor) pending.push({ kind: 'unreviewed', start_us: cursor, end_us: range.start_us })
+        if (range.status === 'uncertain') pending.push({ ...range, kind: 'uncertain' })
+        cursor = range.end_us
+      }
+      if (cursor < request.durationUs) pending.push({ kind: 'unreviewed', start_us: cursor, end_us: request.durationUs })
+      return { status: 'needs_review' as const, count: pending.length,
+        assessment: observation, dialogueFindings: pending,
+        sourceObservation: { ranges: onSource(observation.ranges, sourceRange),
+          utterances: onSource(observation.utterances, sourceRange) } }
+    }
     if (blind !== undefined) {
       const review = reconcileBlindDialogue(preparation.duration_us, response, blind.lines)
       return { status: review.status, count: review.findings.length,
-        assessment: review.observation, dialogueFindings: review.findings }
+        assessment: review.observation, dialogueFindings: review.findings, sourceObservation: undefined }
     }
-    const { status, ranges, assessments, findings } = reviewGuidedAudio(preparation.duration_us, response, voice !== undefined)
-    return { status, count: findings.length, assessment: { ranges, assessments, findings }, dialogueFindings: undefined }
+    const { status, ranges, assessments, findings } = reviewGuidedAudio(request.durationUs, response, voice !== undefined)
+    return { status, count: findings.length, assessment: { ranges, assessments, findings }, dialogueFindings: undefined,
+      sourceObservation: sourceRange === undefined ? undefined : {
+        ranges: onSource(ranges, sourceRange), findings: onSource(findings, sourceRange) } }
   }
   try {
     signal?.throwIfAborted()
     await writeFile(attemptPath, JSON.stringify({
       identity, episode: input.episode, source_sha256: preparation.source_sha256, source_record_sha256: preparation.source_record_sha256,
-      audio_sha256: request.wavSha256, duration_us: preparation.duration_us,
+      audio_sha256: request.wavSha256, duration_us: request.durationUs,
+      ...(sourceRange === undefined ? {} : { source_range: sourceRange }),
       audio_sample_rate: request.sampleRate, audio_sample_count: request.sampleCount,
       subtitle_sha256: request.subtitleSha256, authored_dialogue_sha256: request.authoredDialogueSha256,
       provider: route.provider, model: route.model, reserved_at: new Date().toISOString(),
@@ -343,6 +399,9 @@ export async function reviewContentListening(input: ContentListeningProject & {
   const receipt = encodeListeningReceipt({ identity, listening_verified: false, grants_approval: false,
     assessment: report.assessment,
     ...(input.mode === undefined ? {} : { mode: input.mode, dialogue_findings: report.dialogueFindings }),
+    ...(sourceRange === undefined ? {} : { scope: 'partial', source_range: sourceRange, source_observation: report.sourceObservation,
+      source_sha256: preparation.source_sha256, source_record_sha256: preparation.source_record_sha256,
+      ...(blind === undefined ? {} : { dialogue_comparison: 'not_performed_for_partial_audio' }) }),
     ...(voice === undefined ? {} : { voice_context: voice }),
     ...(actual.usage === undefined ? {} : { token_usage: actual.usage }),
     ...(actual.requestId === undefined ? {} : { provider_request_id: actual.requestId }),
@@ -351,7 +410,10 @@ export async function reviewContentListening(input: ContentListeningProject & {
   return { status: report.status, listening_verified: false, grants_approval: false,
     ...(input.mode === undefined ? {} : { mode: input.mode }),
     source_sha256: preparation.source_sha256, audio_sha256: request.wavSha256,
-    duration_us: preparation.duration_us,
+    duration_us: request.durationUs,
+    ...(sourceRange === undefined ? {} : { scope: 'partial' as const, source_range: sourceRange,
+      source_record_sha256: preparation.source_record_sha256,
+      ...(blind === undefined ? {} : { dialogue_comparison: 'not_performed_for_partial_audio' as const }) }),
     provider: route.provider, model: route.model, findings_count: report.count,
     ...(voice === undefined ? {} : { voice_reference_count: voice.references.length }),
     receipt_path: receiptPath, attempt_path: attemptPath, cost_status: 'pending_reconciliation' }

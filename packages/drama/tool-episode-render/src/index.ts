@@ -196,6 +196,8 @@ interface DramaRenderArguments {
   shots?: string
   /** Path of the per-shot line plan; required by `subtitles`. */
   lines?: string
+  /** Original dialogue plan captured only by an explicitly resumable render. */
+  authoredDialogue?: string
   /** Optional recognition alignment for `subtitles`, whose times replace the measured ones. */
   alignment?: string
   /** Path of the episode timeline; required by `render` and `verify`. */
@@ -394,6 +396,9 @@ export function resolveCall(args: DramaRenderArguments): ResolvedCall {
     throw new Error(`drama_render 的 episode 必须是正整数集号，收到 ${JSON.stringify(args.episode)}。`
       + '请填 1、2、3 这样的集号，工具会补成两位（01、02、03）。')
   }
+  if (args.authoredDialogue !== undefined && (args.method !== 'render' || args.resume !== true)) {
+    throw new Error('authored_dialogue 仅用于 render 且 resume=true，需绑定本次实际原稿对白计划。')
+  }
   const project = resolve(args.project)
   const episode = episodeNumberOf(args.episode)
   const paths = episodePaths(project, episode)
@@ -495,6 +500,7 @@ export function resolveCall(args: DramaRenderArguments): ResolvedCall {
       timelinePath,
       subtitleSrt,
       ...(args.subtitlePlan === undefined ? {} : { subtitlePlan: resolve(project, args.subtitlePlan) }),
+      ...(args.authoredDialogue === undefined ? {} : { authoredDialogue: resolve(project, args.authoredDialogue) }),
       lastShot,
       ...(bgm === undefined ? {} : { bgm: resolve(project, bgm) }),
       ...(args.mixProfile === undefined ? {} : { mixProfile: resolve(project, args.mixProfile) }),
@@ -816,6 +822,7 @@ export async function runDramaRender(
       timelinePath: call.timelinePath,
       subtitleSrt: call.subtitleSrt,
       ...(call.subtitlePlan === undefined ? {} : { subtitlePlan: call.subtitlePlan }),
+      ...(call.authoredDialogue === undefined ? {} : { authoredDialogue: call.authoredDialogue }),
       lastShot: call.lastShot,
       ...(call.bgm === undefined ? {} : { bgm: call.bgm }),
       ...(call.mixProfile === undefined ? {} : { mixProfile: call.mixProfile }),
@@ -1273,6 +1280,9 @@ export function apply(ctx: Context, config: Config = {}): void {
           + 'prepare 可与 alignment 一起传入，供生成字幕的时间线失效时自动修复一次。'
           + '相对路径以 project 为基准，绝对路径保持不变。每镜按原文顺序去标点并按语义切成单行显示字幕，'
           + '建议每条不超过 14 个有效字；工具不改文字，样式和覆盖问题只作提示。' },
+      authored_dialogue: { type: 'string', description: '仅 render 且 resume=true 可用。项目内本集原稿对白计划 JSON，'
+        + '形如 {"schema_version":1,"shots":[{"shot":1,"lines":["原文对白"]}]}；静默镜头用 lines=[]。'
+        + '每个实际渲染镜号须唯一对应一项；文件路径和摘要随成片来源保留，供后续核听。相对路径以 project 为基准。' },
       alignment: { type: 'string',
         description: '语音识别对齐文档 JSON 路径，subtitles 必填，形如'
           + ' {"shots":[{"shot":1,"cues":[{"text":"识别文本","start":0.0,"end":0.8}]}]}（镜内、相对该镜起点，秒）。'
@@ -1341,7 +1351,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     },
     execute: async ({ subtitle_srt, subtitle_plan, last_shot, ending_audio, ending_effect, bgm_plan,
       mix_profile, start_seconds, duration_seconds, intended_use, bgm_generation,
-      speech_transcripts, speech_decisions, ...args }, exec) => {
+      speech_transcripts, speech_decisions, authored_dialogue, ...args }, exec) => {
       const session = exec.agent?.session
       const unattended = unattendedReviewMode(ctx)
       const withProof = async (detail: string, verify: (scope: ProofScope, signal: AbortSignal) => void | Promise<void>) => {
@@ -1373,6 +1383,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         ...args,
         ...(subtitle_srt === undefined ? {} : { subtitleSrt: subtitle_srt }),
         ...(subtitle_plan === undefined ? {} : { subtitlePlan: subtitle_plan }),
+        ...(authored_dialogue === undefined ? {} : { authoredDialogue: authored_dialogue }),
         ...(speech_transcripts === undefined ? {} : { speechTranscripts: speech_transcripts }),
         ...(speech_decisions === undefined ? {} : { speechDecisions: speech_decisions }),
         ...(bgm_plan === undefined ? {} : { bgmPlan: bgm_plan }),
