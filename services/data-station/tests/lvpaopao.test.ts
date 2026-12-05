@@ -149,4 +149,16 @@ describe('绿泡泡 collector API', () => {
     expect(sent[1]).toContain('已恢复');
     expect(sent[1]).toContain('11/15 09:21');
   });
+
+  it('keeps an outage unannounced until a webhook is configured, then announces it', async () => {
+    await store.heartbeat(heartbeat() as never);
+    now += 21 * 60_000;
+    const silent = new LvpaopaoWatchdog(store, null);
+    await silent.tick();
+    const card = (await repository.collectors()).find(item => item.platform === 'lvpaopao') as CollectorStatus;
+    expect(card.state).toBe('failed');
+    const sent: string[] = [];
+    await new LvpaopaoWatchdog(store, async text => { sent.push(text); }).tick();
+    expect(sent).toEqual([expect.stringContaining('Mac 采集端失联')]);
+  });
 });
