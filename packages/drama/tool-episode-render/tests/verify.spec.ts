@@ -343,8 +343,12 @@ describe('verifyEpisode', () => {
     return { project, output, timeline, subtitle }
   }
 
-  it.each(['project', 'policy', 'ordinary', 'unattended', 'changed', 'missing receipt', 'other project'] as const)(
-    'returns an output-specific listening form only for a verified attended short-drama output (%s)', async (mode) => {
+  it.each([
+    'project', 'policy', 'ordinary', 'unattended', 'changed', 'missing receipt', 'other project',
+    'legacy receipt', 'empty input list', 'missing delivery inputs', 'incomplete shot list',
+    'technical preview', 'missing source review', 'invalid source review', 'missing display declaration', 'retained overlay',
+  ] as const)(
+    'returns an output-specific listening form only for a verified attended render with delivery evidence (%s)', async (mode) => {
       const files = await delivered()
       const project = mode === 'other project' ? await tempProject() : files.project
       if (mode === 'other project') temporary.push(project)
@@ -360,6 +364,26 @@ describe('verifyEpisode', () => {
       const receipt = sourceRecordPathFor(files.output)
       if (mode === 'changed') await writePlaceholder(files.output, 'different bytes')
       if (mode === 'missing receipt') await rm(receipt)
+      else if (mode !== 'legacy receipt') {
+        const previous: unknown = JSON.parse(await readFile(receipt, 'utf8'))
+        const timelineSha = await fileSha256(files.timeline)
+        const subtitleSha = await fileSha256(files.subtitle)
+        const videos = [{ shot: 1, sha256: 'd'.repeat(64) }, { shot: 2, sha256: 'e'.repeat(64) }]
+        await writePlaceholder(receipt, JSON.stringify(Object.assign({}, previous, {
+          request_sha256: 'a'.repeat(64),
+          inputs: [timelineSha, subtitleSha],
+          input_files: mode === 'empty input list' ? []
+            : [{ path: files.timeline, sha256: timelineSha }, { path: files.subtitle, sha256: subtitleSha }],
+          ...(mode === 'missing delivery inputs' ? {} : { delivery_inputs: {
+            timeline_sha256: timelineSha, subtitle_sha256: subtitleSha, master_audio_sha256: 'c'.repeat(64),
+            videos: mode === 'incomplete shot list' ? videos.slice(0, 1) : videos,
+            ...(mode === 'technical preview' || mode === 'missing source review' ? {}
+              : { source_qa_sha256: mode === 'invalid source review' ? 'legacy-unbound' : 'b'.repeat(64) }),
+            ...(mode === 'technical preview' || mode === 'missing display declaration' || mode === 'policy'
+              ? {} : { subtitle_display: mode === 'retained overlay' ? 'overlay' : 'external' }),
+          } }),
+        })))
+      }
       const channel = stubChannel([
         probeHandler({ [files.output]: { durationSeconds: 116.733332, video: {}, audio: {} } }),
         decodeHandler(), () => ({}),
@@ -368,6 +392,13 @@ describe('verifyEpisode', () => {
         method: 'verify', project, episode: 2, output: files.output, timeline: files.timeline, subtitleSrt: files.subtitle,
       }, { ...resolveSettings({ fontsDir: '' }), channel, unattendedReview: mode === 'unattended' })
       expect(report.ok).toBe(mode !== 'changed')
+      const requestsPreflight = [
+        'legacy receipt', 'empty input list', 'missing delivery inputs', 'incomplete shot list',
+        'technical preview', 'missing source review', 'invalid source review', 'missing display declaration', 'retained overlay',
+      ].includes(mode)
+      expect(report.warnings.some(message => message.includes('正式渲染预检'))).toBe(requestsPreflight)
+      if (requestsPreflight) expect(Object.keys(report)[0]).toBe('warnings')
+      expect(report.summary.warnings).toBe(report.warnings.length)
       if (mode === 'project' || mode === 'policy') {
         const request = report.content_listening_request
         expect(request?.tool).toBe('ask_user_question')

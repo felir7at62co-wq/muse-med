@@ -21,7 +21,7 @@ import { readVideoBans } from './video.ts'
 import { DEFAULT_DELIVERY, deliveryRenderSettings, MIN_BITRATE_BPS } from './delivery.ts'
 import { firstStreamOfType, frameRateOf, mediaFactsOf, probeMedia } from './ffmpeg.ts'
 import { buildReport, NO_TAIL_FRAME, type ReportInput } from './report.ts'
-import { sourceRecordPathFor, readSourceRecord } from './source-record.ts'
+import { sourceRecordPathFor, readSourceRecord, type DeliverySourceRecord } from './source-record.ts'
 import { readSubtitleCues } from './subtitles.ts'
 import { assertBodyOnlyAnimation, findShortDramaProject, resolveDeliveryPolicy } from './delivery-policy.ts'
 import { readTimeline } from './timeline.ts'
@@ -438,10 +438,10 @@ async function videoBanChecks(input: VerifyInput, shots: readonly number[]): Pro
  *
  * A render receipt binds its episode, output location, and reviewed file bytes.
  * @param input - The resolved verify call.
- * @returns The source record verdict and the verified digest when it binds the current output.
+ * @returns The source record verdict and the record when it binds the current output.
  * @throws {Error} When the sidecar exists but cannot be read as a record.
  */
-async function sourceRecordCheck(input: VerifyInput): Promise<{ check: RenderCheck; sha256?: string }> {
+async function sourceRecordCheck(input: VerifyInput): Promise<{ check: RenderCheck; record?: DeliverySourceRecord }> {
   const path = sourceRecordPathFor(input.output)
   const recorded = await readSourceRecord(path)
   if (recorded === undefined) {
@@ -473,7 +473,7 @@ async function sourceRecordCheck(input: VerifyInput): Promise<{ check: RenderChe
     + `当前文件 sha256=${current.slice(0, 16)}…`,
     '成片字节与来源清单不符：同一路径上的文件已经被换过，清单里那些检查与审核不再对应当前文件。'
     + '请对当前文件重新跑 render 与审核，不要用旧结论交付。')
-  return check.ok ? { check, sha256: current } : { check }
+  return check.ok ? { check, record: recorded } : { check }
 }
 
 /** Everything one `verify` call needs. */
@@ -567,15 +567,30 @@ export async function verifyEpisode(input: VerifyInput): Promise<DramaRenderRepo
     logPath: '',
   }
   const report = buildReport(reportInput)
-  if (!report.ok || source.sha256 === undefined || input.includeContentListeningRequest !== true
+  if (!report.ok || source.record === undefined || input.includeContentListeningRequest !== true
     || input.settings.unattendedReview === true) return report
-  if (policy.delivery.require_source_review !== true && await findShortDramaProject(input.project) === undefined) return report
+  const shortDrama = await findShortDramaProject(input.project) !== undefined
+  if (!shortDrama && policy.delivery.require_source_review !== true) return report
   const projectPrefix = join(await realpath(input.project), sep)
   if (!(await realpath(input.output)).startsWith(projectPrefix)) return report
+  const render = source.record.delivery_inputs
+  const sourceQaSha = render?.source_qa_sha256
+  const requireSpeech = shortDrama || policy.delivery.subtitle?.require_speech_coverage === true
+  if (!Array.isArray(source.record.input_files) || source.record.input_files.length === 0
+    || !Array.isArray(render?.videos) || render.videos.length !== timeline.clips.length
+    || typeof sourceQaSha !== 'string' || !/^[a-f0-9]{64}$/u.test(sourceQaSha)
+    || (requireSpeech && render.subtitle_display !== 'external')) {
+    const { warnings, summary, ...technical } = report
+    return {
+      warnings: ['技术检查已通过。请先做正式渲染预检，并复验带当前源片和所需字幕绑定的来源回执，再请人工试听。', ...warnings],
+      ...technical,
+      summary: { ...summary, warnings: warnings.length + 1 },
+    }
+  }
   return {
     content_listening_request: {
       tool: 'ask_user_question',
-      arguments: { questions: [contentListeningQuestion(input.output, source.sha256, media.durationSeconds)] },
+      arguments: { questions: [contentListeningQuestion(input.output, source.record.output.sha256, media.durationSeconds)] },
       guidance: '需要正式交付、缺少同版有效回答且人工在场时，将 arguments 原样传给 ask_user_question。无人值守时保留待听校。',
     },
     ...report,
