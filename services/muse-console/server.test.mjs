@@ -1088,6 +1088,8 @@ test('a phone opens one 菜单 button into a drawer: 常看 first, then the grou
   assert.equal(asset.status,200);assert.match(asset.headers.get('content-type'),/text\/javascript/);
   const script=await asset.text();
   assert.match(script,/scrollIntoView/);assert.match(script,/aria-expanded/);assert.doesNotMatch(script,/data-collapsed|localStorage/,'nothing folds, so there is nothing to remember');
+  assert.match(script,/pagehide[\s\S]*sessionStorage\.setItem/,'the tab keeps the sidebar position across page changes');
+  assert.match(script,/sidebar\.scrollTop[+-]=/,'the current entry comes into the column without moving the page');
   assert.match(script,/Escape/);assert.match(script,/button\.focus\(\)/,'Escape closes it and focus returns to the button');
   // Without the script the phone shows the drawer's full list.
   const html=await (await app.get('c','/console/usage/person')).text();

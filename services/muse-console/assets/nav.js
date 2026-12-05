@@ -1,7 +1,9 @@
 // Muse console navigation (the shell in html.mjs). At 760px and narrower the sidebar becomes one row: the page name and
 // a 菜单 button that opens the drawer, which starts on the entries read most. This brings the current page into view.
 // Escape and the menu button close the drawer and return focus to the button. An outside click closes the drawer. Without
-// this script the phone shows the drawer's full list (the shell's noscript style).
+// this script the phone shows the drawer's full list (the shell's noscript style). Wider than 760px the sidebar is a column
+// that scrolls on its own: the tab keeps its scroll position across page changes (sessionStorage), and the current page is
+// then scrolled into the column by moving the column alone, never the page.
 (()=>{
  'use strict';
  const button=document.querySelector('.navbtn'),panel=document.getElementById('console-drawer'),sidebar=document.getElementById('console-nav');
@@ -50,4 +52,17 @@
    item?.focus({preventScroll:true});
   }
  });
+ const KEY='muse-console-nav-top';
+ window.addEventListener('pagehide',()=>{
+  try{sessionStorage.setItem(KEY,String(Math.round(sidebar.scrollTop)));}catch{/* no storage: the next page starts with the current entry in sight */}
+ });
+ let kept=null;
+ try{kept=sessionStorage.getItem(KEY);}catch{/* no storage: the current entry is brought into sight below */}
+ if(kept!==null&&Number.isFinite(Number(kept)))sidebar.scrollTop=Number(kept);
+ const here=sidebar.querySelector('[aria-current="page"]');
+ if(here&&sidebar.clientHeight>0){
+  const view=sidebar.getBoundingClientRect(),row=here.getBoundingClientRect();
+  if(row.top<view.top)sidebar.scrollTop-=view.top-row.top;
+  else if(row.bottom>view.bottom)sidebar.scrollTop+=row.bottom-view.bottom;
+ }
 })();
