@@ -54,22 +54,42 @@ async function serve({gatewayAdmins=[],access}={}){
  const ctxOf=who=>contextOf({state:'signed-in',account:{id:WHO[who]??who,name:who},session:'s'},deps);
  return {dir,config,state,org,get,post,ctxOf,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
-test('the 账号 bar sends 停用, 启用 and 退出所有设备 to the gateway, for a gateway administrator only',async()=>{
+test('the 账号 bar sends 停用, 启用 and 退出所有设备 to the gateway, for a gateway administrator only, after a confirmation',async()=>{
  const calls=[];
  const app=await serve({gatewayAdmins:['u0'],access:async(session,change)=>{calls.push({session,...change});
   return change.id==='u1'?{status:403,body:{error:{code:'administrator_protected'}}}:{status:200,body:{version:1,...change,disabled:change.action==='disable'}};}});
+ // The first press answers with the confirmation; its own button sends the change with the roster it names.
+ const confirmed=async fields=>{
+  const first=await app.post('own','/console/admin/people',fields);
+  assert.equal(first.status,200);const roster=/name="roster" value="([0-9a-f]{16})"/.exec(await first.text())?.[1];
+  assert.ok(roster);return app.post('own','/console/admin/people',{...fields,roster});
+ };
  try{
   const page=await (await app.get('own','/console/admin')).text();
-  for(const [op,label] of [['signout','退出所有设备'],['disable','停用'],['enable','启用']])assert.match(page,new RegExp(`name="op" value="${op}">${label}</button>`));
+  for(const [op,label] of [['signout','退出所有设备'],['disable','停用'],['enable','启用']])assert.match(page,new RegExp(`name="op" value="${op}" disabled>${label}</button>`),'nobody ticked: disabled');
+  assert.match(page,/name="op" value="group" disabled>移过去<\/button>/);
+  assert.match(await (await app.get('own','/console/admin?pick=u3')).text(),/name="op" value="disable">停用<\/button>/,'someone ticked: enabled');
   assert.doesNotMatch(await (await app.get('adm','/console/admin')).text(),/value="signout"/,'a console administrator the gateway does not call one sees no access buttons');
-  const done=await app.post('own','/console/admin/people',{pick:['u3','u4'],op:'disable'});
+  const asked=await app.post('own','/console/admin/people',{pick:['u3','u4'],op:'disable'});
+  assert.equal(asked.status,200);const dialog=/<dialog open class="accd" data-acc-confirm[\s\S]*?<\/dialog>/.exec(await asked.text())?.[0]??'';
+  assert.match(dialog,/停用 2 个人？/);assert.match(dialog,/对谁：&lt;丙&gt;、丁/);assert.match(dialog,/停用后他们登不上 Muse 和管理台/);
+  assert.match(dialog,/确认停用 2 人/);assert.match(dialog,/name="pick" value="u3">.*name="pick" value="u4">/);
+  assert.match(dialog,/href="\/console\/admin\?pick=u3%2Cu4" data-cancel>取消/);
+  assert.deepEqual(calls,[],'the first press reaches nobody');
+  const done=await confirmed({pick:['u3','u4'],op:'disable'});
   assert.equal(done.status,303);assert.equal(done.headers.get('location'),'/console/admin?access=disable&n=2');
   assert.deepEqual(calls,[{session:'s-u0',id:'u3',action:'disable'},{session:'s-u0',id:'u4',action:'disable'}]);
   assert.match(await (await app.get('own',done.headers.get('location'))).text(),/已停用 2 人，他们已经掉线。/);
-  const refused=await app.post('own','/console/admin/people',{pick:['u1','u3'],op:'signout'});
+  calls.length=0;
+  const stale=await app.post('own','/console/admin/people',{pick:['u3'],op:'disable',roster:/name="roster" value="([0-9a-f]{16})"/.exec(dialog)[1]});
+  assert.equal(stale.status,200);const again=await stale.text();
+  assert.match(again,/名单刚变了，请再看一眼。/);assert.match(again,/停用 1 个人？/);assert.deepEqual(calls,[],'a changed list is shown again, not sent');
+  const out=await (await app.post('own','/console/admin/people',{pick:['u0','u3'],op:'signout'})).text();
+  assert.match(out,/各设备都要重新登录；账号照常能用/);assert.match(out,/你自己也在里面/);
+  const refused=await confirmed({pick:['u1','u3'],op:'signout'});
   assert.equal(refused.status,403);const text=await refused.text();
   assert.match(text,/1 人已在所有设备上退出/);assert.match(text,/管理员甲没有改：只有主人能改管理员的账号。/);
-  calls.length=0;await app.post('own','/console/admin/people',{pick:['u0','u3'],op:'signout'});
+  calls.length=0;await confirmed({pick:['u0','u3'],op:'signout'});
   assert.deepEqual(calls.map(call=>call.id),['u3','u0'],'the viewer signs themself out last');
   assert.equal((await app.post('own','/console/admin/people',{op:'enable'})).status,400,'nobody ticked');
   calls.length=0;assert.equal((await app.post('lead','/console/admin/people',{pick:['u3'],op:'disable'})).status,403);
@@ -248,7 +268,7 @@ test('the 账号 page: checkboxes, select-all, the bar, quick filters, and 记�
  }finally{await app.close();}
 });
 
-test('the selection bar sits in the page above the tables, never over them, and stays dimmed until someone is ticked',async()=>{
+test('the selection bar sits in the page above the tables, never over them, and stays dimmed and disabled until someone is ticked',async()=>{
  const app=await serve();
  try{
   const page=await (await app.get('own','/console/admin')).text();
@@ -258,6 +278,11 @@ test('the selection bar sits in the page above the tables, never over them, and 
   // The bar comes after the rows in the markup, so its CSS counter has counted them.
   assert.ok(page.indexOf('class="pickbar"')>page.indexOf('name="pick"'));
   assert.ok(page.indexOf('class="pickbar"')<page.indexOf('</form>',page.indexOf('class="accf"')),'inside the same form');
+  // The script disables every change button again whenever the last box is unticked or the bar's 取消 clears them.
+  const script=readFileSync(new URL('./assets/accounts.js',import.meta.url),'utf8');
+  assert.match(script,/querySelectorAll\('\.pickbar button\[type=submit\]'\)/);
+  assert.match(script,/const none=!form\.querySelector\('\.ck:checked'\);for\(const button of changes\)button\.disabled=none;/);
+  assert.match(script,/addEventListener\('change',sync\)/);assert.match(script,/addEventListener\('reset',\(\)=>setTimeout\(sync\)\)/);
  }finally{await app.close();}
 });
 

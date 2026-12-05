@@ -655,7 +655,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   })):null;
   return {people,mode:wallets?.mode??null,spent:total?.actual??null,unpriced:total?total.byKind.reduce((sum,kind)=>sum+(kind.unpriced??0),0):null};
  }
- function accountsBodyOf(ctx,params,{notice=null,picked=null,figures=null}={}){
+ function accountsBodyOf(ctx,params,{notice=null,picked=null,figures=null,confirm=null}={}){
   const view=accountsView(ctx,params,figures),{people}=view;
   const accessCount=/^[1-9]\d{0,2}$/.test(params.get('n')??'')?Number(params.get('n')):0;
   notice??=ACCESS_ACTIONS.includes(params.get('access'))&&accessCount?accessNotice(params.get('access'),accessCount):null;
@@ -671,7 +671,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return accountsBody({base,csrf:formToken(secret,ctx.viewer.session),tree:bySize(tree(view.shown,person=>person.account,view.placement,{zero:()=>0,add:sum=>sum+1})),filterHtml,...view.filters,counts:view.counts,
    ledger:figures,notice,picked:pick,done:batch,
    targets:[...place.groups].map(([id,name])=>({id,name})),people:people.filter(person=>!person.disabled).map(person=>({id:person.account,name:person.name})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN')),
-   log:peopleLog(state,{limit:30}),nameOf:ctx.names.nameOf,access:ctx.viewer.gatewayAdmin===true});
+   log:peopleLog(state,{limit:30}),nameOf:ctx.names.nameOf,access:ctx.viewer.gatewayAdmin===true,confirm});
  }
  const accountsPage=async(res,ctx,params,options={})=>page(res,ctx,{active:'accounts',title:'用户管理',code:options.code,body:accountsBodyOf(ctx,params,{...options,figures:await accountMoney(ctx)})});
  // The selection bar's form: the people ticked one by one, plus everyone shown under a ticked group or department.
@@ -693,7 +693,18 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const view=accountsView(ctx,filters,filters.get('state')==='unallocated'?await accountMoney(ctx):null),groupsTicked=new Set(form.getAll('all')),departmentsTicked=new Set(form.getAll('alld'));
   for(const person of view.shown)if(!person.fixed&&(groupsTicked.has(groupKey(person))||departmentsTicked.has(person.department?.id??'')))picks.add(person.account);
   const op=form.get('op'),to=form.get('to'),manager=form.get('manager');
-  if(ACCESS_ACTIONS.includes(op)){await accessPost(res,ctx,{action:op,picks,filters,back});return;}
+  if(ACCESS_ACTIONS.includes(op)){
+   // The first press only shows whom the change reaches; the confirmation sends the list it showed as `roster`, and a list
+   // that changed in between (someone joined or left a ticked group) is shown again instead of sent.
+   const roster=createHash('sha256').update([...picks].sort().join(',')).digest('hex').slice(0,16);
+   if(picks.size&&form.get('roster')!==roster){
+    const people=[...picks].map(id=>({id,name:ctx.names.nameOf(id)})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
+    await accountsPage(res,ctx,filters,{picked:picks,confirm:{action:op,roster,people,self:picks.has(ctx.me.id),
+     fields:{pick:form.getAll('pick').slice(0,200),all:[...groupsTicked],alld:[...departmentsTicked]},notice:form.has('roster')?'名单刚变了，请再看一眼。':null}});
+    return;
+   }
+   await accessPost(res,ctx,{action:op,picks,filters,back});return;
+  }
   const input=op==='group'?{field:'group',value:to==='none'?'':to??null}:op==='lead_on'||op==='lead_off'?{field:'lead',value:op==='lead_on'}
    :op==='manager'?{field:'manager',value:manager==='none'?'':manager??null}:{field:op??'',value:null};
   let made;

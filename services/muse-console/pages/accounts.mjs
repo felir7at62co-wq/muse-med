@@ -5,8 +5,9 @@
  * and a search over name, sign-in name and 职位.
  *
  * The owner and full administrators tick people (one by one, or a whole group or department) and use the bar above the
- * tables to move them to another group, make them 组长 or 组员, or set their 上级 (people.mjs). No script: the bar stays in
- * the page flow, its buttons dimmed through CSS `:has()` until someone is ticked, and counts the ticked rows with a CSS
+ * tables to move them to another group, make them 组长 or 组员, or set their 上级 (people.mjs). The bar stays in the page
+ * flow, its buttons dimmed through CSS `:has()` and disabled (from the server while nobody is ticked, and by
+ * assets/accounts.js as boxes change) until someone is ticked, and counts the ticked rows with a CSS
  * counter (it comes after the rows in the markup and is shown first by `order`); a ticked group or department marks its
  * rows the same way, and the server expands it to the people shown under it. A group without a lead reads 「缺组长」. The
  * list, the totals and 记录 are live regions (`assets/live.js`); a box a person ticked keeps its tick. 部门 and 组 fold open
@@ -16,7 +17,8 @@
  *
  * For a viewer the gateway calls an administrator, the bar also carries 停用, 启用 and 退出所有设备. The gateway owns
  * these: the console forwards each ticked person to it with the viewer's own login, and the gateway decides who may change
- * whom and signs the person out on every device before it answers.
+ * whom and signs the person out on every device before it answers. Each of the three first opens a confirmation that names
+ * the people, their count and what follows; only its own button sends the change.
  */
 import {escape,number,pill,seg} from '../html.mjs';
 import {walletWords} from '../quota-people.mjs';
@@ -57,6 +59,10 @@ details[open]>summary>.car::before{transform:rotate(45deg)}
 .pickbar .pc{font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}.pickbar .pc::before{content:'已选 ' counter(pick) ' 人'}
 .pickbar select{height:30px;max-width:170px;border-radius:999px;padding:0 10px}.pickbar .sep{width:1px;height:20px;background:var(--line2)}
 .pickbar .pa{display:inline-flex;gap:4px;align-items:center}
+.accd{width:min(100% - 24px,460px);margin:auto;padding:0;border:.5px solid var(--line2);color:var(--ink);background:var(--card);border-radius:14px;box-shadow:0 14px 36px rgb(0 0 0 / .16)}
+.accd[open]:not(:modal){position:fixed;inset:0;z-index:10;box-shadow:0 0 0 100vmax rgb(0 0 0 / .34)}
+.accd form{display:grid;gap:10px;padding:16px}.accd h2{margin:0;font-size:16px;line-height:24px;font-weight:600}.accd p{margin:0;font-size:13px;line-height:20px}
+.accd .then{color:var(--danger)}.accd .acts{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap;padding-top:4px}.btn.danger{background:var(--danger);color:#fff}
 .lg{display:grid;grid-template-columns:104px minmax(80px,.6fr) minmax(220px,2fr) 84px;gap:16px;align-items:start;padding:10px 16px;border-top:.5px solid var(--line)}
 .lg.un{opacity:.6}.lg .ln{display:flex;flex-direction:column;gap:3px}.lg .ln span{color:var(--ink2)}.lg .ln b,.lg .ln em{font-weight:500;font-style:normal;color:var(--ink)}.lg .tm{white-space:nowrap}.lg form{justify-self:end}
 .lg .ar2{font-style:normal;color:var(--ink2);margin:0 6px}.lg .ln .qn{color:var(--ink2)}.lg .ln .qn.miss{color:var(--amber)}
@@ -101,12 +107,35 @@ function logEntry(entry,ctx){
  return `<div class="lg${entry.undone?' un':''}"><span class="tm">${escape(when(entry.at))}</span><b>${escape(ctx.nameOf(entry.actor))}${entry.undoes?' <span class="tag">撤回</span>':''}</b><span class="ln">${shown.map(row=>changeLine(row,ctx.nameOf)).join('')}${rest>0?`<span>还有 ${number(rest)} 人</span>`:''}${(entry.quota??[]).map(item=>quotaLine(item,ctx.nameOf)).join('')}</span>${act}</div>`;
 }
 
+/** 停用, 启用 and 退出所有设备 in the order the bar shows them. */
+const ACCESS_OPS=['signout','disable','enable'];
+/** Each access change's button word and what follows for the people it reaches. */
+const ACCESS_WORDS={
+ signout:{verb:'退出所有设备',then:'他们在每台设备上的登录都会失效，各设备都要重新登录；账号照常能用。'},
+ disable:{verb:'停用',then:'停用后他们登不上 Muse 和管理台，已经登着的设备也会马上掉线；要再用，得有人点「启用」。'},
+ enable:{verb:'启用',then:'启用后他们又能登录了，要自己重新登录一次。'},
+};
+const NAMES_SHOWN=20;
+
+// The confirmation an access change opens first: whom it reaches, how many, and what follows. Its form carries the ticks as
+// sent (`pick`, `all`, `alld`) and `roster`, the server's digest of the people named, so the change goes only to them.
+function accessConfirm({base,csrf,keep,confirm,cancel}){
+ const {action,people,fields,self,notice}=confirm,words=ACCESS_WORDS[action],n=people.length;
+ const names=people.slice(0,NAMES_SHOWN).map(item=>item.name).join('、')+(n>NAMES_SHOWN?` 等 ${number(n)} 人`:'');
+ const sent=[...fields.pick.map(id=>hidden('pick',id)),...fields.all.map(id=>hidden('all',id)),...fields.alld.map(id=>hidden('alld',id))].join('');
+ const selfLine=self&&action==='signout'?'<p>你自己也在里面：做完你这边也要重新登录。</p>':'';
+ return `<dialog open class="accd" data-acc-confirm aria-labelledby="accd-title"><form method="post" action="${escape(base+'/admin/people')}">${hidden('csrf',csrf)}${keep}${sent}${hidden('op',action)}${hidden('roster',confirm.roster)}
+<h2 id="accd-title">${escape(words.verb)} ${number(n)} 个人？</h2>${notice?`<p class="notice" role="alert">${escape(notice)}</p>`:''}
+<p>对谁：${escape(names)}</p><p class="then">${escape(words.then)}</p>${selfLine}
+<div class="acts"><a class="btn ghost sm" href="${escape(cancel)}" data-cancel>取消</a><button class="btn sm danger" type="submit">确认${escape(words.verb)} ${number(n)} 人</button></div></form></dialog>`;
+}
+
 /**
  * The account list with its selection bar and change record.
- * @param {{base:string,csrf:string,tree:object[],departments:{id:string,name:string}[],groups:{id:string,name:string}[],q:string,dept:string,group:string,role:string,state:string,counts:object,ledger:{people:Map<string,{left:number|null,held:number,received:number,spent:number|null}>|null,mode:string|null,spent:number|null,unpriced:number|null}|null,notice:string|null,picked:Set<string>,done:object|null,targets:{id:string,name:string}[],people:{id:string,name:string}[],log:object[],nameOf:(id:string)=>string}} data `tree` from `placement.tree` over the shown people (`account`, `name`, `username`, `role`, `jobTitle`, `manager`, `state` (quota-people.mjs `walletState`, null while the ledger does not answer), `disabled`, `fixed` for the owner, whom nobody changes); `ledger` holds the wallet's 剩 and 本月已花 per account and the company total (null when the ledger did not answer); the departments and groups to filter by; filters and totals; the people ticked; the batch just made (`done`, from `peopleLog`); the groups people can move to, everyone who can be a 上级, and the record; `access` adds 停用, 启用 and 退出所有设备 to the bar (the viewer is a gateway administrator).
+ * @param {{base:string,csrf:string,tree:object[],departments:{id:string,name:string}[],groups:{id:string,name:string}[],q:string,dept:string,group:string,role:string,state:string,counts:object,ledger:{people:Map<string,{left:number|null,held:number,received:number,spent:number|null}>|null,mode:string|null,spent:number|null,unpriced:number|null}|null,notice:string|null,picked:Set<string>,done:object|null,targets:{id:string,name:string}[],people:{id:string,name:string}[],log:object[],nameOf:(id:string)=>string,access?:boolean,confirm?:{action:'signout'|'disable'|'enable',people:{id:string,name:string}[],roster:string,self:boolean,fields:{pick:string[],all:string[],alld:string[]},notice:string|null}|null}} data `tree` from `placement.tree` over the shown people (`account`, `name`, `username`, `role`, `jobTitle`, `manager`, `state` (quota-people.mjs `walletState`, null while the ledger does not answer), `disabled`, `fixed` for the owner, whom nobody changes); `ledger` holds the wallet's 剩 and 本月已花 per account and the company total (null when the ledger did not answer); the departments and groups to filter by; filters and totals; the people ticked; the batch just made (`done`, from `peopleLog`); the groups people can move to, everyone who can be a 上级, and the record; `access` adds 停用, 启用 and 退出所有设备 to the bar (the viewer is a gateway administrator); `confirm`, set by the first press of one of those three, opens the confirmation that names the people it reaches, with the ticks as sent and the server's `roster` digest of those people.
  * @returns {string} Page body.
  */
-export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='',role,state,counts,ledger=null,notice,picked,done,targets,people,log,nameOf,access=false}){
+export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='',role,state,counts,ledger=null,notice,picked,done,targets,people,log,nameOf,access=false,confirm=null}){
  const expand=!!(q||dept||group||person||role&&role!=='all'||state&&state!=='all');
  const href=changes=>base+'/admin?'+new URLSearchParams(Object.entries({q,dept,group,person,role,state,...changes}).filter(([,value])=>value&&value!=='all').map(([key,value])=>[key,String(value)])).toString();
  const keep=Object.entries({q,dept,group,person,role,state}).filter(([,value])=>value&&value!=='all').map(([name,value])=>hidden(name,value)).join('');
@@ -123,18 +152,20 @@ export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='
  const sections=tree.map(department=>`<details class="card dep" data-key="d:${escape(department.id??'')}" open><summary class="dh">${caret}${open(department.groups.flatMap(g=>g.items))?`<input class="ck" type="checkbox" name="alld" value="${escape(department.id??'')}" aria-label="全选 ${escape(department.name)}">`:''}<b>${escape(department.name)}</b>${count(department.total)}</summary>
 <div class="tw">${HEAD}${department.groups.map(g=>groupBlock(department,g)).join('')}</div></details>`).join('');
  const choose=(name,placeholder,options)=>`<select name="${name}" aria-label="${placeholder}"><option value="" selected disabled>${placeholder}</option>${options.map(item=>`<option value="${escape(item.id)}">${escape(item.name)}</option>`).join('')}</select>`;
+ // Every change button is disabled while nobody is ticked; assets/accounts.js keeps that in step with the boxes.
+ const off=picked.size?'':' disabled',act=(op,label,style='')=>`<button class="btn sm${style}" type="submit" name="op" value="${op}"${off}>${label}</button>`;
  const bar=`<div class="pickbar" role="group" aria-label="改选中的人"><span class="pc" aria-live="polite"></span><span class="sep"></span>
-<span class="pa">${choose('to','移到组…',[...targets,{id:'none',name:'不在任何组'}])}<button class="btn sm dark" type="submit" name="op" value="group">移过去</button></span><span class="sep"></span>
-<button class="btn sm" type="submit" name="op" value="lead_on">设为组长</button><button class="btn sm" type="submit" name="op" value="lead_off">设为组员</button><span class="sep"></span>
-<span class="pa">${choose('manager','上级…',[...people,{id:'none',name:'无上级'}])}<button class="btn sm" type="submit" name="op" value="manager">改上级</button></span>
-${access?'<span class="sep"></span><button class="btn sm" type="submit" name="op" value="signout">退出所有设备</button><button class="btn sm" type="submit" name="op" value="disable">停用</button><button class="btn sm" type="submit" name="op" value="enable">启用</button>':''}
+<span class="pa">${choose('to','移到组…',[...targets,{id:'none',name:'不在任何组'}])}${act('group','移过去',' dark')}</span><span class="sep"></span>
+${act('lead_on','设为组长')}${act('lead_off','设为组员')}<span class="sep"></span>
+<span class="pa">${choose('manager','上级…',[...people,{id:'none',name:'无上级'}])}${act('manager','改上级')}</span>
+${access?`<span class="sep"></span>${ACCESS_OPS.map(op=>act(op,ACCESS_WORDS[op].verb)).join('')}`:''}
 <button class="btn ghost sm" type="reset">取消</button></div>`;
  const chips=[{label:'全部',on:state==='all',href:href({state:null})},...STATES.map(([id,label])=>({label:`${label}${counts[id]?`<span class="n${id==='disabled'?'':' warn'}">${number(counts[id])}</span>`:''}`,on:state===id,href:href({state:id})}))];
  const first=done?.rows[0],doneText=!first?'':first.field==='head'?`${first.after.subject??''}的组长改成「${first.after.label}」`:`${number(done.rows.length)} 人的${PEOPLE_FIELDS[first.field]}改成「${first.after.label}」`;
  const doneLine=done?`<div class="notice dn" role="status"><span>${escape([doneText,...(done.quota??[]).map(item=>quotaText(item,nameOf))].join('；'))}</span>${done.canUndo?undoForm({base,csrf,keep,entry:done}):''}</div>`:'';
  const record=`<div class="card" id="log" data-live-part="log" data-live="org" data-live-every="5"><div class="lgh"><b>记录</b></div>${log.length?log.map(entry=>logEntry(entry,{base,csrf,keep,nameOf})).join(''):'<div class="lg"><span class="note">还没有改动</span></div>'}</div>`;
  return `<style>${ACCOUNTS_CSS}</style><div class="head"><h1>用户管理</h1><span class="sp"></span><span class="note" data-live-part="month" data-live="quota,generations" data-live-every="8">本月已花 ${money(ledger?.spent??null)}${ledger?.unpriced?` · ${number(ledger.unpriced)} 次未定价`:''}</span><a class="btn ghost sm" href="#log">记录</a></div>
-${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}${doneLine}
+${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}${doneLine}${confirm?accessConfirm({base,csrf,keep,confirm,cancel:href({pick:confirm.people.map(item=>item.id).slice(0,200).join(',')})}):''}
 <div class="stats s5" data-live-part="stats" data-live="org,quota" data-live-every="5"><div class="stat"><span class="sl">账号</span><span class="sv big">${number(counts.people)}</span><span class="sl">组织名单里在用的账号</span></div><div class="stat"><span class="sl">部门</span><span class="sv">${number(counts.departments)}</span></div><div class="stat"><span class="sl">组长</span><span class="sv">${number(counts.leads)}</span></div><div class="stat"><span class="sl">停用</span><span class="sv${counts.disabled?' bad':''}">${number(counts.disabled)}</span></div><div class="stat"><span class="sl">没收到钱</span><span class="sv${counts.unallocated?' warn':''}">${counts.unallocated===null?'—':number(counts.unallocated)}</span></div></div>
 <div class="bar">${seg([['all','全部'],...ROLE_ORDER.map(id=>[id,ROLE_LABELS[id]])].map(([id,label])=>({label,on:role===id,href:href({role:id})})),'角色')}
 ${seg(chips,'状态')}
