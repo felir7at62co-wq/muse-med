@@ -416,11 +416,11 @@
         capabilities:
           - id: jubian
             title: 剧变（出视频）
-            description: 出视频用剧变：镜头视频、按集出片都在这里提交，用用户自己的剧变账号。用户点名剧变、或项目本来就在剧变上时，也在这里查项目与素材、出图、去字幕和超分。工具报未连接时，请用户到 设置 → 连接器 里连接剧变。
+            description: 出视频用剧变：镜头视频、按集出片都在这里提交，用用户自己的剧变账号。用户点名剧变、或项目本来就在剧变上时，也在这里查项目与素材、出图、去字幕和超分。工具报未连接时，请用户到 设置 → 连接器 里连接剧变。平时转高清和擦字幕用 video_upscale、subtitle_erase，走 Muse 登录，不需要连剧变。
             tools: ['jubian_*']
           - id: generation
             title: 图片与视频生成
-            description: 生图、按镜头出视频、转高清和擦字幕，按人记账。查看视频项目、出片批次与结果。
+            description: 生图、按镜头出视频、转高清和擦字幕，用 Muse 登录、按人记账，不需要连剧变。查看视频项目、出片批次与结果。
             tools: [image_generate, video_project, video_settings, video_generate, video_batch, video_upscale, subtitle_erase, generation_job, image_contact_sheet]
           - id: interaction
             title: 对话交互与反馈
