@@ -50,7 +50,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   }
 })
 
-async function fixture(withRegisteredVoice = false, duration = 0.5, referenceDuration = 1, recordThroughAlias = false) {
+async function fixture(withRegisteredVoice = false, duration = 0.5, referenceDuration = 1, recordThroughAlias = false, silence = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-listen-candidate-')))
   const project = recordThroughAlias ? join(root, 'project') : root
   const projectAlias = recordThroughAlias ? join(root, 'alias') : project
@@ -74,7 +74,7 @@ async function fixture(withRegisteredVoice = false, duration = 0.5, referenceDur
   const toolkit = createMediaToolkit({ ffmpeg, ffprobe, channel: { run: runner.runCommand } })
   const encoded = await runner.runCommand(ffmpeg, ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
     `color=black:s=24x24:r=24:d=${String(duration)}`, '-f', 'lavfi', '-i',
-    `aevalsrc=0.05*sin(2*PI*440*t)|0.08*sin(2*PI*550*t):s=48000:d=${String(duration)}:c=stereo`,
+    `${silence ? 'anullsrc=r=48000:cl=stereo:d=' : 'aevalsrc=0.05*sin(2*PI*440*t)|0.08*sin(2*PI*550*t):s=48000:d='}${String(duration)}${silence ? '' : ':c=stereo'}`,
     '-c:v', 'mpeg4', '-c:a', 'aac', output])
   expect(encoded.code, encoded.stderr).toBe(0)
   await writeFile(subtitleSrt, '1\n00:00:00,010 --> 00:00:00,400\n你好\n')
@@ -136,6 +136,242 @@ async function loadShotParser() {
   if (parse === undefined) throw new Error('Native shot-script parser unavailable')
   return parse
 }
+
+it.skipIf(!hasFfmpeg)('retains a partial blind opinion with original sample coordinates without comparing it to the whole script', async () => {
+  const { project, input, base } = await fixture(false, 3)
+  const route = { provider: 'partial-review-fixture', model: 'bounded-audio' }
+  const request = vi.fn<AudioReviewTransport['request']>(async ({ wav, prompt }) => {
+    expect(wav).toHaveLength(1)
+    expect(prompt).toContain('范围 0–1000000')
+    expect(prompt).not.toContain('你好')
+    return { ...route, audioSha256: wav.map(bytes => createHash('sha256').update(bytes).digest('hex')),
+      listeningVerified: false, grantsApproval: false,
+      response: { ranges: [{ start_us: 0, end_us: 1_000_000, status: 'reviewed' }],
+        utterances: [{ start_us: 100_000, end_us: 300_000, text: '实听片段' }] } }
+  })
+  const transport = { configuredRoutes: () => [route], request }
+  const args = { ...input, transport, mode: 'blind_dialogue' as const, range: { start_seconds: 1, end_seconds: 2 } }
+  const result = await reviewContentListening(args)
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(result).toMatchObject({ scope: 'partial', status: 'needs_review', duration_us: 1_000_000,
+    dialogue_comparison: 'not_performed_for_partial_audio', listening_verified: false, grants_approval: false,
+    source_range: { source_duration_us: 3_000_000, start_sample: 48_000, end_sample: 96_000,
+      sample_rate: 48_000, start_us: 1_000_000, end_us: 2_000_000 } })
+  const candidateBytes = await readFile(result.receipt_path)
+  const saved: unknown = JSON.parse(candidateBytes.toString('utf8'))
+  expect(saved).toMatchObject({ scope: 'partial', dialogue_findings: [], source_sha256: result.source_sha256,
+    source_record_sha256: result.source_record_sha256,
+    dialogue_comparison: 'not_performed_for_partial_audio', source_range: result.source_range,
+    source_observation: { ranges: [{ start_us: 1_000_000, end_us: 2_000_000 }],
+      utterances: [{ index: 0, start_us: 1_100_000, end_us: 1_300_000 }] } })
+  await expect(reviewContentListening(args)).rejects.toMatchObject({ code: 'CONTENT_LISTENING_REVIEW_PENDING' })
+  await expect(readContentListeningAttempt({ ...base, attemptPath: result.attempt_path })).resolves.toMatchObject({
+    status: 'candidate_available', scope: 'partial', source_range: result.source_range,
+    dialogue_comparison: 'not_performed_for_partial_audio', listening_verified: false, grants_approval: false,
+  })
+  expect(request).toHaveBeenCalledTimes(1)
+  if (result.source_range === undefined || result.source_record_sha256 === undefined) throw Error('Missing actual source coordinates')
+  await writeFile(result.receipt_path, encodeListeningReceipt({ identity: basename(dirname(result.attempt_path)),
+    listening_verified: false, grants_approval: false, scope: 'partial', assessment: {},
+    source_sha256: result.source_sha256, source_record_sha256: result.source_record_sha256,
+    source_range: { ...result.source_range, start_sample: 0, start_us: 0 } }))
+  await expect(readContentListeningAttempt({ ...base, attemptPath: result.attempt_path })).resolves.toMatchObject({
+    status: 'pending_provider', invalid_candidate: true, scope: 'partial', source_range: result.source_range,
+  })
+  if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) throw Error('Missing original candidate object')
+  for (const sourceRange of [
+    { ...result.source_range, end_sample: result.source_range.start_sample },
+    { ...result.source_range, start_us: result.source_range.start_us + 1 },
+    { ...result.source_range, end_us: result.source_range.end_us + 1 },
+    { ...result.source_range, source_duration_us: result.source_range.end_us - 1 },
+    { ...result.source_range, source_duration_us: 121_000_000, start_sample: 0, end_sample: 5_808_000,
+      start_us: 0, end_us: 121_000_000 },
+  ]) {
+    // Simulate a malformed persisted candidate rather than rejecting it in the writer's schema.
+    await writeFile(result.receipt_path, JSON.stringify({ ...saved, source_range: sourceRange }))
+    await expect(readContentListeningAttempt({ ...base, attemptPath: result.attempt_path })).resolves.toMatchObject({
+      status: 'pending_provider', invalid_candidate: true, scope: 'partial', source_range: result.source_range,
+      listening_verified: false, grants_approval: false,
+    })
+  }
+  for (const changed of [
+    { source_sha256: '0'.repeat(64), source_record_sha256: result.source_record_sha256 },
+    { source_sha256: result.source_sha256, source_record_sha256: '0'.repeat(64) },
+  ]) {
+    await writeFile(result.receipt_path, encodeListeningReceipt({ identity: basename(dirname(result.attempt_path)),
+      listening_verified: false, grants_approval: false, scope: 'partial', assessment: {}, source_range: result.source_range, ...changed }))
+    await expect(readContentListeningAttempt({ ...base, attemptPath: result.attempt_path })).resolves.toMatchObject({
+      status: 'pending_provider', invalid_candidate: true, source_range: result.source_range,
+    })
+  }
+  await writeFile(result.receipt_path, candidateBytes)
+  const attemptBytes = await readFile(result.attempt_path)
+  const attempt: unknown = JSON.parse(attemptBytes.toString('utf8'))
+  if (attempt === null || typeof attempt !== 'object' || Array.isArray(attempt)) throw Error('Missing original attempt object')
+  try {
+    await writeFile(result.attempt_path, JSON.stringify({ ...attempt,
+      source_range: { ...result.source_range, source_duration_us: 4_000_000 } }))
+    await expect(readContentListeningAttempt({ ...base, attemptPath: result.attempt_path }))
+      .rejects.toMatchObject({ code: 'CONTENT_LISTENING_REVIEW_INPUT', message: '听校片段的原片时长与当前来源回执不符。' })
+  } finally { await writeFile(result.attempt_path, attemptBytes) }
+  await expect(readContentListeningAttempt({ ...base, attemptPath: result.attempt_path })).resolves.toMatchObject({
+    status: 'candidate_available', scope: 'partial', source_range: result.source_range,
+  })
+  expect(request).toHaveBeenCalledTimes(1)
+  expect((await readdir(join(project, 'audio', 'content-listening-reviews')))).toHaveLength(1)
+}, 30_000)
+
+it.skipIf(!hasFfmpeg)('keeps partial blind gaps and uncertain spans pending without comparing the whole script', async () => {
+  const { input } = await fixture(false, 3)
+  const route = { provider: 'partial-pending-fixture', model: 'bounded-audio' }
+  const request = vi.fn<AudioReviewTransport['request']>(async ({ wav }) => ({ ...route,
+    audioSha256: wav.map(bytes => createHash('sha256').update(bytes).digest('hex')),
+    listeningVerified: false, grantsApproval: false,
+    response: {
+      ranges: [
+        { start_us: 200_000, end_us: 400_000, status: 'reviewed' },
+        { start_us: 400_000, end_us: 600_000, status: 'uncertain' },
+        { start_us: 600_000, end_us: 800_000, status: 'reviewed' },
+      ],
+      utterances: [{ start_us: 200_000, end_us: 300_000, text: '片内实听' }],
+    } }))
+  const result = await reviewContentListening({ ...input, transport: { configuredRoutes: () => [route], request },
+    mode: 'blind_dialogue', range: { start_seconds: 1, end_seconds: 2 } })
+  expect(result).toMatchObject({ status: 'needs_review', scope: 'partial', findings_count: 3,
+    dialogue_comparison: 'not_performed_for_partial_audio', listening_verified: false, grants_approval: false })
+  const saved: unknown = JSON.parse(await readFile(result.receipt_path, 'utf8'))
+  expect(saved).toMatchObject({
+    dialogue_comparison: 'not_performed_for_partial_audio',
+    dialogue_findings: [
+      { kind: 'unreviewed', start_us: 0, end_us: 200_000 },
+      { kind: 'uncertain', start_us: 400_000, end_us: 600_000 },
+      { kind: 'unreviewed', start_us: 800_000, end_us: 1_000_000 },
+    ],
+    assessment: { utterances: [{ start_us: 200_000, end_us: 300_000, text: '片内实听' }] },
+  })
+  expect(request).toHaveBeenCalledTimes(1)
+}, 30_000)
+
+it.skipIf(!hasFfmpeg)('maps a fractional-microsecond excerpt tail to its frozen source end sample', async () => {
+  const { input } = await fixture()
+  const route = { provider: 'fractional-range-fixture', model: 'bounded-audio' }
+  const request = vi.fn<AudioReviewTransport['request']>(async ({ wav }) => ({ ...route,
+    audioSha256: wav.map(bytes => createHash('sha256').update(bytes).digest('hex')),
+    listeningVerified: false, grantsApproval: false,
+    response: { ranges: [{ start_us: 0, end_us: 83, status: 'reviewed' }], utterances: [] } }))
+  const result = await reviewContentListening({ ...input, transport: { configuredRoutes: () => [route], request },
+    mode: 'blind_dialogue', range: { start_seconds: 4 / 48_000, end_seconds: 8 / 48_000 } })
+  expect(result).toMatchObject({ duration_us: 83,
+    source_range: { start_sample: 4, end_sample: 8, start_us: 83, end_us: 167 }, grants_approval: false })
+  const saved: unknown = JSON.parse(await readFile(result.receipt_path, 'utf8'))
+  expect(saved).toMatchObject({ assessment: { ranges: [{ start_us: 0, end_us: 83 }] },
+    source_observation: { ranges: [{ index: 0, start_us: 83, end_us: 167 }] } })
+  expect(request).toHaveBeenCalledTimes(1)
+}, 30_000)
+
+it.skipIf(!hasFfmpeg)('saves a near-limit partial blind reply without duplicating its text in source-coordinate metadata', async () => {
+  const { input, base } = await fixture(false, 3)
+  const route = { provider: 'large-range-fixture', model: 'bounded-audio' }
+  const response = { ranges: [{ start_us: 0, end_us: 1_000_000, status: 'reviewed' }],
+    utterances: Array.from({ length: 128 }, (_, index) => ({ start_us: index * 7000, end_us: index * 7000 + 5000,
+      text: '声'.repeat(155) })) }
+  expect(Buffer.byteLength(JSON.stringify(response))).toBeGreaterThan(60_000)
+  expect(Buffer.byteLength(JSON.stringify(response))).toBeLessThanOrEqual(64 * 1024)
+  const request = vi.fn<AudioReviewTransport['request']>(async ({ wav }) => ({ ...route,
+    audioSha256: wav.map(bytes => createHash('sha256').update(bytes).digest('hex')),
+    response, listeningVerified: false, grantsApproval: false }))
+  const result = await reviewContentListening({ ...input, transport: { configuredRoutes: () => [route], request },
+    mode: 'blind_dialogue', range: { start_seconds: 1, end_seconds: 2 } })
+  const bytes = await readFile(result.receipt_path, 'utf8')
+  expect(Buffer.byteLength(bytes)).toBeLessThanOrEqual(128 * 1024)
+  const saved: unknown = JSON.parse(bytes)
+  expect(saved).toMatchObject({ assessment: response,
+    source_observation: { utterances: expect.arrayContaining([expect.objectContaining({
+      index: 0, start_us: 1_000_000, end_us: 1_005_000,
+    })]) } })
+  await expect(readContentListeningAttempt({ ...base, attemptPath: result.attempt_path })).resolves.toMatchObject({
+    status: 'candidate_available', scope: 'partial', grants_approval: false, listening_verified: false,
+  })
+  expect(request).toHaveBeenCalledTimes(1)
+}, 30_000)
+
+it.skipIf(!hasFfmpeg)('keeps identical silence from different source intervals as distinct attempts and preserves failed-segment accounting', async () => {
+  const { input, base } = await fixture(false, 3, 1, false, true)
+  const route = { provider: 'range-identity-fixture', model: 'bounded-audio' }
+  const request = vi.fn<AudioReviewTransport['request']>(async ({ wav, onProviderResponse }) => {
+    const facts = { ...route, audioSha256: wav.map(bytes => createHash('sha256').update(bytes).digest('hex')),
+      requestId: ProviderRequestId('partial-response'), usage: { inputTokens: 3 } }
+    await onProviderResponse?.(facts)
+    if (request.mock.calls.length === 2) throw Error('Simulated provider result loss')
+    return { ...facts, listeningVerified: false, grantsApproval: false,
+      response: { ranges: [{ start_us: 0, end_us: 1_000_000, status: 'reviewed' }], utterances: [] } }
+  })
+  const transport = { configuredRoutes: () => [route], request }
+  const first = await reviewContentListening({ ...input, transport, mode: 'blind_dialogue', range: { start_seconds: 0, end_seconds: 1 } })
+  const secondArgs = { ...input, transport, mode: 'blind_dialogue' as const, range: { start_seconds: 1, end_seconds: 2 } }
+  let failedAttempt = ''
+  try { await reviewContentListening(secondArgs) } catch (error) {
+    if (!(error instanceof Error)) throw error
+    expect(error.message).toContain('保留原尝试 ')
+    failedAttempt = error.message.split('保留原尝试 ')[1] ?? ''
+  }
+  expect(failedAttempt).not.toBe('')
+  expect(failedAttempt).not.toBe(first.attempt_path)
+  expect(request.mock.calls[0]?.[0].wav[0]).toEqual(request.mock.calls[1]?.[0].wav[0])
+  await expect(readContentListeningAttempt({ ...base, attemptPath: failedAttempt })).resolves.toMatchObject({
+    status: 'response_received', scope: 'partial', source_range: { start_sample: 48_000, end_sample: 96_000 },
+    provider_request_id: 'partial-response', token_usage: { inputTokens: 3 }, listening_verified: false, grants_approval: false,
+  })
+  await expect(reviewContentListening(secondArgs)).rejects.toMatchObject({ code: 'CONTENT_LISTENING_REVIEW_PENDING' })
+  expect(request).toHaveBeenCalledTimes(2)
+}, 30_000)
+
+it.skipIf(!hasFfmpeg)('reviews one excerpt against its registered voice without describing the attachment as the whole film', async () => {
+  const { input, voiceContext } = await fixture(true)
+  if (voiceContext === undefined) throw Error('Missing registered voice fixture')
+  const route = { provider: 'partial-voice-fixture', model: 'bounded-audio' }
+  const request = vi.fn<AudioReviewTransport['request']>(async ({ wav, prompt }) => {
+    expect(wav).toHaveLength(2)
+    expect(prompt).toContain('附件 1 是待核片段。')
+    expect(prompt).not.toContain('附件 1 是待核整集。')
+    const ok = { status: 'ok', reason: '当前片段的登记声线对照。' }
+    return { ...route, audioSha256: wav.map(bytes => createHash('sha256').update(bytes).digest('hex')),
+      listeningVerified: false, grantsApproval: false,
+      response: { ranges: [{ start_us: 0, end_us: 300_000, reason: '只听校附件片段。' }],
+        assessments: { pronunciation: ok, dialogue_completeness: ok, speaker: ok, continuity: ok }, findings: [] } }
+  })
+  const result = await reviewContentListening({ ...input, voiceContext, parseVoiceScript: await loadShotParser(),
+    transport: { configuredRoutes: () => [route], request }, range: { start_seconds: .1, end_seconds: .4 } })
+  expect(result).toMatchObject({ status: 'needs_review', scope: 'partial', duration_us: 300_000, voice_reference_count: 1,
+    source_range: { start_sample: 4800, end_sample: 19200 }, listening_verified: false, grants_approval: false })
+  expect(request).toHaveBeenCalledTimes(1)
+}, 30_000)
+
+it.skipIf(!hasFfmpeg)('maps guided findings to the selected source interval and refuses a reply outside the submitted audio', async () => {
+  const { input, base } = await fixture(false, 3)
+  const route = { provider: 'range-guided-fixture', model: 'bounded-audio' }
+  let beyond = false
+  const request = vi.fn<AudioReviewTransport['request']>(async ({ wav }) => {
+    const ok = { status: 'ok', reason: '当前片段内已核对。' }
+    return { ...route, audioSha256: wav.map(bytes => createHash('sha256').update(bytes).digest('hex')),
+      listeningVerified: false, grantsApproval: false,
+      response: { ranges: [{ start_us: 0, end_us: beyond ? 1_000_001 : 1_000_000, reason: '仅覆盖本片段。' }],
+        assessments: { pronunciation: ok, dialogue_completeness: ok, speaker: { status: 'uncertain', reason: '无独立声线。' }, continuity: ok },
+        findings: [{ axis: 'speaker', status: 'uncertain', start_us: 100_000, end_us: 400_000, reason: '不能确认身份。' }] } }
+  })
+  const transport = { configuredRoutes: () => [route], request }
+  const result = await reviewContentListening({ ...input, transport, range: { start_seconds: 1, end_seconds: 2 } })
+  const saved: unknown = JSON.parse(await readFile(result.receipt_path, 'utf8'))
+  expect(saved).toMatchObject({ scope: 'partial', listening_verified: false, grants_approval: false,
+    source_observation: { findings: [{ index: 0, start_us: 1_100_000, end_us: 1_400_000 }] } })
+  const reopened = await readContentListeningAttempt({ ...base, attemptPath: result.attempt_path })
+  expect(reopened).toMatchObject({ status: 'candidate_available', scope: 'partial', source_range: result.source_range })
+  expect(reopened.dialogue_comparison).toBeUndefined()
+  beyond = true
+  await expect(reviewContentListening({ ...input, transport, range: { start_seconds: 2, end_seconds: 3 } }))
+    .rejects.toMatchObject({ code: 'CONTENT_LISTENING_ASSESSMENT_INVALID' })
+  expect(request).toHaveBeenCalledTimes(2)
+}, 30_000)
 
 it.skipIf(!hasFfmpeg)('uses current native media once and never converts pending notes into approval', async () => {
   const { project, outputSha, authoredDialoguePath, authored, base, input } = await fixture()

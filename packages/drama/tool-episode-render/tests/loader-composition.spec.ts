@@ -21,6 +21,7 @@ import { localClipRepairBindingSchema } from '../src/local-clip-evidence.ts'
 import { sourceClockConformBindingSchema } from '../src/source-clock-conform.ts'
 import type { DramaRenderReport } from '../src/types.ts'
 import * as Render from '../src/index.ts'
+import * as RenderCore from '../src/render.ts'
 import * as Media from '../src/ffmpeg.ts'
 import { createMediaRunner, ffmpeg, ffprobe, hasFfmpeg } from './audio-ffmpeg-harness.ts'
 import * as AudioReview from '../src/content-listening-review.ts'
@@ -65,6 +66,30 @@ async function loadRenderer(ctx: Context, root: string, agentConfig: Pick<Render
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()
 }
+
+it('forwards an explicit authored-dialogue render input through the Loader and rejects other operations', async () => {
+  const root = await tempProject()
+  const ctx = new Context()
+  const render = vi.spyOn(RenderCore, 'renderEpisode').mockRejectedValue(new Error('EXACT_AUTHORED_RENDER_BRIDGE'))
+  try {
+    await loadRenderer(ctx, root)
+    const tool = ctx.tools.get('drama_render')
+    if (tool === undefined) throw Error('Missing Loader-owned renderer')
+    const args = { method: 'render', project: root, episode: 21, timeline: 'timeline.json', subtitle_srt: 'display.srt',
+      authored_dialogue: 'authored.json', last_shot: 1, bgm: 'bgm.wav', resume: true }
+    expect(validateJsonSchemaValue(tool.parameters, args, '')).toEqual([])
+    await expect(tool.execute({ ...args, resume: false }, runContext())).rejects.toThrow('authored_dialogue')
+    await expect(tool.execute({ ...args, method: 'verify' }, runContext())).rejects.toThrow('authored_dialogue')
+    expect(render).not.toHaveBeenCalled()
+    await expect(tool.execute(args, runContext())).rejects.toThrow('EXACT_AUTHORED_RENDER_BRIDGE')
+    expect(render).toHaveBeenCalledTimes(1)
+    expect(render).toHaveBeenCalledWith(expect.objectContaining({ authoredDialogue: join(root, 'authored.json'), resume: true }))
+  } finally {
+    render.mockRestore()
+    await ctx.fiber.dispose()
+    await cleanup(root)
+  }
+})
 
 it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip and conform receipts through the Loader', async () => {
   const root = await tempProject()
@@ -233,6 +258,8 @@ it.each([false, true])('only exposes the provisioned audio tools (enabled: %s) a
     await expect(review.execute(reviewArgs, exec)).rejects.toThrow('当前会话仅可读取')
     await expect(patch.execute(patchArgs, exec)).rejects.toThrow('仅可读取文件')
     agent.session.append('sandbox/mode', { mode: 'workspace-write' })
+    await expect(review.execute({ ...reviewArgs, range: { start_seconds: 0, end_seconds: 1 } }, exec))
+      .rejects.toThrow('range 仅用于 review')
     await expect(patch.execute(patchArgs, exec)).rejects.toThrow('OFFLINE_PRONUNCIATION_SESSION')
     expect(await readdir(project)).toEqual(before)
     expect(media).not.toHaveBeenCalled()
@@ -314,6 +341,11 @@ it('routes an opted-in listening request with bounded local files and an explici
       .resolves.toMatchObject({ status: 'needs_review', listening_verified: false, grants_approval: false })
     expect(review).toHaveBeenLastCalledWith(expect.objectContaining({
       mode: 'blind_dialogue', preparationPath: join(project, 'prepare.json'), transport,
+    }))
+    await expect(tool.execute({ ...inputs, mode: 'blind_dialogue', range: { start_seconds: 118, end_seconds: 130.25 } }, exec))
+      .resolves.toMatchObject({ status: 'needs_review', listening_verified: false, grants_approval: false })
+    expect(review).toHaveBeenLastCalledWith(expect.objectContaining({
+      mode: 'blind_dialogue', range: { start_seconds: 118, end_seconds: 130.25 },
     }))
     await expect(tool.execute({ ...inputs, voice_context }, exec)).resolves.toMatchObject({ status: 'needs_review' })
     expect(review).toHaveBeenLastCalledWith(expect.objectContaining({

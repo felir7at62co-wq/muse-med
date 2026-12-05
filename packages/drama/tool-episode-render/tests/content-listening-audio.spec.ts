@@ -1,20 +1,63 @@
 /** Real media coverage for extracting the current final mix for review. */
-import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import type { AudioReviewTransport } from '@deepseek-ai/dsh-llm'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { fileSha256 } from '../src/cache.ts'
 import { pictureDurationUs, prepareContentListeningAudio } from '../src/content-listening-audio.ts'
 import { preflightContentListening } from '../src/content-listening-preflight.ts'
+import { reviewContentListening, readContentListeningAttempt } from '../src/content-listening-review.ts'
 import { matchesListeningSourcePath } from '../src/content-listening-source.ts'
 import { createMediaToolkit } from '../src/ffmpeg.ts'
 import { resolveSettings, runDramaRender } from '../src/index.ts'
 import { episodePaths } from '../src/paths.ts'
+import { renderEpisode } from '../src/render.ts'
+import * as ListeningRequest from '../src/content-listening-request.ts'
 import { readSourceRecord, writeSourceRecord, sourceRecordPathFor, SOURCE_RECORD_VERSION } from '../src/source-record.ts'
 import type { MediaToolkit } from '../src/types.ts'
 import { createMediaRunner, ffmpeg, ffprobe, hasFfmpeg } from './audio-ffmpeg-harness.ts'
 
-it.skipIf(!hasFfmpeg)('prepares and preflights a native render whose source record names the selected project alias', async () => {
+it('rejects a directly invoked authored-dialogue render without resume before media or project I/O', async () => {
+  const run = vi.fn<MediaToolkit['channel']['run']>().mockRejectedValue(new Error('Unexpected media command'))
+  const project = process.cwd()
+  for (const resume of [undefined, false]) {
+    await expect(renderEpisode({ project, episode: '21', toolkit: { ffmpeg: 'unused', ffprobe: 'unused', channel: { run } },
+      settings: resolveSettings(), timelinePath: join(project, '.local', 'not-created-timeline.json'),
+      subtitleSrt: join(project, '.local', 'not-created.srt'), authoredDialogue: join(project, '.local', 'not-created-plan.json'),
+      output: join(project, '.local', 'not-created.mp4'), lastShot: 1, force: false,
+      ...(resume === undefined ? {} : { resume }) })).rejects.toThrow('authored_dialogue 仅用于 render 且 resume=true')
+  }
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('refuses an authored-plan directory redirected to identical project bytes after the bounded read', async () => {
+  const project = await realpath(await mkdtemp(join(tmpdir(), 'dsh-authored-identity-')))
+  onTestFinished(async () => { await rm(project, { recursive: true, force: true }) })
+  const original = join(project, 'original'), replacement = join(project, 'replacement')
+  const moved = join(project, 'original-before-redirect'), planPath = join(original, 'plan.json')
+  const bytes = JSON.stringify({ schema_version: 1, shots: [{ shot: 1, lines: [] }] })
+  await Promise.all([mkdir(original), mkdir(replacement)])
+  await Promise.all([writeFile(planPath, bytes), writeFile(join(replacement, 'plan.json'), bytes)])
+  const read = ListeningRequest.readContentListeningBytes
+  const redirected = vi.spyOn(ListeningRequest, 'readContentListeningBytes').mockImplementationOnce(async (...args) => {
+    const content = await read(...args)
+    await rename(original, moved)
+    await symlink(replacement, original, 'junction')
+    return content
+  })
+  onTestFinished(() => { redirected.mockRestore() })
+  const run = vi.fn<MediaToolkit['channel']['run']>().mockRejectedValue(new Error('Unexpected media command'))
+  await expect(renderEpisode({ project, episode: '21', toolkit: { ffmpeg: 'unused', ffprobe: 'unused', channel: { run } },
+    settings: resolveSettings(), timelinePath: join(project, 'timeline.json'), subtitleSrt: join(project, 'subtitle.srt'),
+    authoredDialogue: planPath, output: join(project, 'exports', 'film.mp4'), lastShot: 1, force: false, resume: true }))
+    .rejects.toThrow('读取期间 authored_dialogue 已变化')
+  expect(run).not.toHaveBeenCalled()
+  expect(await readFile(join(moved, 'plan.json'), 'utf8')).toBe(bytes)
+})
+
+it.skipIf(!hasFfmpeg)('binds authored dialogue through native render, preparation and a partial listening attempt under the selected project alias', async () => {
   const temp = await realpath(await mkdtemp(join(tmpdir(), 'dsh-listening-render-alias-')))
   const project = join(temp, 'project'), projectAlias = join(temp, 'alias')
   const runner = createMediaRunner()
@@ -25,6 +68,7 @@ it.skipIf(!hasFfmpeg)('prepares and preflights a native render whose source reco
   const paths = episodePaths(projectAlias, '21')
   const subtitleSrt = join(projectAlias, 'editing', 'fixture.srt')
   const mixProfile = join(projectAlias, 'audio', 'mix.json')
+  const authoredDialogue = join(projectAlias, 'authored-dialogue.json')
   const output = join(projectAlias, 'exports', 'alias-21.mp4')
   await Promise.all([paths.videoDir, dirname(paths.masterAudio), dirname(paths.timeline), dirname(output)]
     .map(directory => mkdir(directory, { recursive: true })))
@@ -41,28 +85,91 @@ it.skipIf(!hasFfmpeg)('prepares and preflights a native render whose source reco
     })),
     writeFile(subtitleSrt, '1\n00:00:00,100 --> 00:00:00,400\nFixture\n'),
     writeFile(mixProfile, JSON.stringify({ schema_version: 1, mode: 'no_bgm', original_gain: 1, analysis_window_ms: 20 })),
+    writeFile(authoredDialogue, JSON.stringify({ schema_version: 1, shots: [{ shot: 1, lines: ['Fixture'] }] })),
     capture(['-f', 'lavfi', '-i', 'testsrc2=s=480x854:r=30:d=1', '-vf', 'noise=alls=60:allf=t+u',
       '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '13', '-pix_fmt', 'yuv420p', join(paths.videoDir, 'shot_001.mp4')]),
     capture(['-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=48000:duration=1', '-ac', '2', '-c:a', 'pcm_s16le', paths.masterAudio]),
   ])
   const settings = { ...resolveSettings({ ffmpegPath: ffmpeg, ffprobePath: ffprobe, preferNvenc: false,
     ...(process.env.DSH_FONTS_DIR === undefined ? {} : { fontsDir: process.env.DSH_FONTS_DIR }) }), channel: runner.channel }
-  const report = await runDramaRender({ method: 'render', project: projectAlias, episode: 21, timeline: paths.timeline,
-    subtitleSrt, lastShot: 1, mixProfile, output, resume: true }, settings)
+  const renderArgs = { method: 'render' as const, project: projectAlias, episode: 21, timeline: paths.timeline,
+    subtitleSrt, lastShot: 1, mixProfile, output, resume: true, authoredDialogue }
+  const nativeRun = vi.spyOn(runner.channel, 'run')
+  await expect(runDramaRender({ ...renderArgs, resume: false }, settings)).rejects.toThrow('authored_dialogue')
+  await expect(runDramaRender({ ...renderArgs, method: 'verify' }, settings)).rejects.toThrow('authored_dialogue')
+  const validPlan = await readFile(authoredDialogue)
+  for (const invalid of [
+    { schema_version: 1, shots: [] },
+    { schema_version: 1, shots: [{ shot: 1, lines: [] }, { shot: 1, lines: [] }] },
+    { schema_version: 1, shots: [{ shot: 2, lines: [] }] },
+    { version: 1, episodes: [] },
+  ]) {
+    await writeFile(authoredDialogue, JSON.stringify(invalid))
+    await expect(runDramaRender(renderArgs, settings)).rejects.toThrow()
+  }
+  await writeFile(authoredDialogue, '{')
+  await expect(runDramaRender(renderArgs, settings)).rejects.toThrow('不是有效的原稿对白计划 JSON')
+  for (const bytes of [Buffer.alloc(0), Buffer.alloc(256 * 1024 + 1, 0x20)]) {
+    await writeFile(authoredDialogue, bytes)
+    await expect(runDramaRender(renderArgs, settings)).rejects.toThrow('authored_dialogue')
+  }
+  await writeFile(authoredDialogue, validPlan)
+  const outside = join(temp, 'outside-authored.json')
+  await writeFile(outside, validPlan)
+  await expect(runDramaRender({ ...renderArgs, authoredDialogue: outside }, settings)).rejects.toThrow()
+  const originalTimeline = await readFile(paths.timeline)
+  try {
+    await writeFile(paths.timeline, JSON.stringify({ delivery: geometry, body_end: 1,
+      clips: [{ shot: 1, start_us: 0, duration_us: 500_000 }, { shot: 1, start_us: 500_000, duration_us: 500_000 }] }))
+    await expect(runDramaRender({ ...renderArgs, lastShot: 2 }, settings)).rejects.toThrow('authored_dialogue 的镜号须唯一且完整')
+  } finally { await writeFile(paths.timeline, originalTimeline) }
+  expect(nativeRun).not.toHaveBeenCalled()
+  const report = await runDramaRender(renderArgs, settings)
   expect(report.ok, JSON.stringify(report.checks)).toBe(true)
   const record = await readSourceRecord(sourceRecordPathFor(report.output))
   expect(record?.output.path).toBe(report.output)
   expect(record?.input_files?.find(file => file.path === join(projectAlias, 'project_config.json'))?.sha256).toMatch(/^[a-f0-9]{64}$/u)
+  expect(record?.input_files).toContainEqual({ path: await realpath(authoredDialogue), sha256: await fileSha256(authoredDialogue) })
   const actualOutput = await realpath(report.output)
   expect(actualOutput).not.toBe(report.output)
   const toolkit = createMediaToolkit({ ffmpeg, ffprobe, channel: runner.channel })
   const base = { toolkit, project, projectAlias, episode: '21', output: actualOutput }
-  await expect(prepareContentListeningAudio(base)).resolves.toMatchObject({
+  const prepared = await prepareContentListeningAudio(base)
+  expect(prepared).toMatchObject({
     source_path: actualOutput, source_sha256: record?.output.sha256, duration_us: 1_000_000,
   })
   await expect(preflightContentListening({ ...base, subtitleSrt: await realpath(subtitleSrt) })).resolves.toMatchObject({
     source_sha256: record?.output.sha256, external_requests: 0, source_music_mode: 'none',
   })
+  const route = { provider: 'native-range-fixture', model: 'bounded-audio' }
+  const request = vi.fn<AudioReviewTransport['request']>(async ({ wav, prompt }) => {
+    expect(prompt).not.toContain('Fixture')
+    return { ...route, audioSha256: wav.map(bytes => createHash('sha256').update(bytes).digest('hex')),
+      listeningVerified: false, grantsApproval: false,
+      response: { ranges: [{ start_us: 0, end_us: 600_000, status: 'reviewed' }], utterances: [] } }
+  })
+  const listeningInput = { ...base, subtitleSrt: await realpath(subtitleSrt), authoredDialoguePath: await realpath(authoredDialogue),
+    preparationPath: prepared.receipt_path, mode: 'blind_dialogue' as const,
+    range: { start_seconds: .2, end_seconds: .8 }, transport: { configuredRoutes: () => [route], request } }
+  const opinion = await reviewContentListening(listeningInput)
+  expect(opinion).toMatchObject({ scope: 'partial', source_sha256: record?.output.sha256,
+    dialogue_comparison: 'not_performed_for_partial_audio', source_range: { start_sample: 9600, end_sample: 38400 },
+    listening_verified: false, grants_approval: false })
+  await expect(readContentListeningAttempt({ ...base, attemptPath: opinion.attempt_path })).resolves.toMatchObject({
+    status: 'candidate_available', scope: 'partial', source_range: opinion.source_range, grants_approval: false,
+  })
+  const originalReceipt = await readFile(sourceRecordPathFor(actualOutput))
+  await writeFile(authoredDialogue, JSON.stringify({ schema_version: 1, shots: [{ shot: 1, lines: ['Changed dialogue'] }] }))
+  await expect(reviewContentListening({ ...listeningInput, range: { start_seconds: 0, end_seconds: .5 } }))
+    .rejects.toMatchObject({ code: 'CONTENT_LISTENING_REVIEW_INPUT' })
+  expect(request).toHaveBeenCalledTimes(1)
+  const revised = await runDramaRender(renderArgs, settings)
+  expect(revised.ok, JSON.stringify(revised.checks)).toBe(true)
+  expect(revised.output).not.toBe(report.output)
+  const revisedRecord = await readSourceRecord(sourceRecordPathFor(revised.output))
+  expect(revisedRecord?.request_sha256).not.toBe(record?.request_sha256)
+  expect(revisedRecord?.input_files).toContainEqual({ path: await realpath(authoredDialogue), sha256: await fileSha256(authoredDialogue) })
+  expect(await readFile(sourceRecordPathFor(actualOutput))).toEqual(originalReceipt)
 }, 90_000)
 
 it('refuses foreign links and identical files at a different identity when binding receipts', async () => {
