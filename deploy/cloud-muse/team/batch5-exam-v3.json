@@ -169,7 +169,7 @@
   }
  ],
  "manual": [
-  "root 写 /var/lib/muse-exam/ops.json（root 0600）：consoleAdd 用管理台的 exam-import.mjs（以管理台用户跑，`--list /dev/stdin --write`，带 --console、--gateway、--db、--records、--actor exam-ops、--exam-file）；管理台开放由判卷线的开放任务调 exam-open.mjs，不在这里配。制作题的 `hide: footage` 要等藏原稿线 6bf30b1603 上正式；在那之前 consoleAdd 会拒制作题。",
+  "root 写 /var/lib/muse-exam/ops.json（root 0600）：consoleAdd 用管理台的 exam-import.mjs（以管理台用户跑，`--list /dev/stdin --write`，带 --console、--gateway、--db、--records、--actor exam-ops、--exam-file）；管理台开放由判卷线的开放任务调 exam-open.mjs，不在这里配。制作题的 `hide: footage` 要等藏原稿线那项改动上正式；在那之前 consoleAdd 会拒制作题。",
   "root 装考务的定时任务（配置线）：python3 -I exam_ops.py install --learn --propose。每 10 分钟收提案和封存、每天 07:00 剧壳消耗快照，装收件箱 .exam-drop（root 1733）和 tools/exam_propose.py（root 0755）。开放是判卷线的 muse-exam-open.timer（exam_open.py 从装好的 exam_ops.py 导入 run_check、touches、Stop，这三个不改）。撤回：python3 -I /opt/muse/exam-ops/exam_ops.py install --learn（关掉 propose 一组，收件箱和名单留着）。",
   "考务沿用阅卷的 Bot 编号：阅卷名单里已经有它就不用动；还没有的，主人或全权管理员在管理台对照考试页把这个编号加进阅卷名单，改编考试才开。"
  ]

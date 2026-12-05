@@ -27,32 +27,32 @@ def release(ops, name, at, *marks):
 
 
 def test_an_old_unchecked_switch_does_not_hold_back_a_checked_latest_one(tmp_path):
-    release(tmp_path, '106b56917e', 1_000, 'switched.ok')
-    release(tmp_path, '7733e65033', 2_000, 'switched.ok', 'checked.ok')
+    release(tmp_path, '0a0a0a0a01', 1_000, 'switched.ok')
+    release(tmp_path, '0b0b0b0b02', 2_000, 'switched.ok', 'checked.ok')
     team = load_module(tmp_path)
     assert team.release_waiting() is None
-    assert '7733e65033 已 check' in team.release_line()
+    assert '0b0b0b0b02 已 check' in team.release_line()
 
 
 def test_the_latest_switch_holds_back_until_it_is_checked(tmp_path):
-    release(tmp_path, '6a8db4420f', 1_000, 'switched.ok', 'checked.ok')
-    latest = release(tmp_path, '7733e65033', 2_000, 'switched.ok')
+    release(tmp_path, '0a0a0a0a01', 1_000, 'switched.ok', 'checked.ok')
+    latest = release(tmp_path, '0b0b0b0b02', 2_000, 'switched.ok')
     team = load_module(tmp_path)
     assert team.release_waiting() == str(latest)
     assert '还没 check，apply 会被挡' in team.release_line()
 
 
 def test_a_rolled_back_latest_switch_does_not_hold_back(tmp_path):
-    release(tmp_path, '7733e65033', 2_000, 'switched.ok', 'rolled-back.ok')
+    release(tmp_path, '0b0b0b0b02', 2_000, 'switched.ok', 'rolled-back.ok')
     team = load_module(tmp_path)
     assert team.release_waiting() is None
 
 
 def test_a_prepared_release_that_never_switched_is_not_the_latest_switch(tmp_path):
-    release(tmp_path, '7733e65033', 2_000, 'switched.ok', 'checked.ok')
-    (tmp_path / 'release-main-a7ed1999f4').mkdir()
+    release(tmp_path, '0b0b0b0b02', 2_000, 'switched.ok', 'checked.ok')
+    (tmp_path / 'release-main-0c0c0c0c03').mkdir()
     team = load_module(tmp_path)
-    assert team.latest_switch().endswith('7733e65033')
+    assert team.latest_switch().endswith('0b0b0b0b02')
     assert team.release_waiting() is None
 
 

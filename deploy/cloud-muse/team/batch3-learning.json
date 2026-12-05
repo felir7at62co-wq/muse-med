@@ -145,6 +145,6 @@
  "manual": [
   "root 装考试定时任务（配置线）：python3 -I exam_ops.py install --learn。名单、排期、开考前核查.py 判卷线已放在 /var/lib/muse-exam/（root 0700）。定时：周日 17:30 写考试单（出之前跑开考前核查）、每小时看交卷换学习单、每 15 分钟挪走打完分的考试文件夹、每天 08:00 写考后核对。每部考题只出一次；管理台标了开放的不出。撤回：python3 -I /opt/muse/exam-ops/exam_ops.py remove（/var/lib/muse-exam 留着）。",
   "装完马上跑一次 python3 -I /opt/muse/exam-ops/exam_ops.py learn，写出第一张学习单（20:00 学习集派单要读它）。",
-  "验打分（服务判卷线已装）：技术管理发 python3 tools/transcript_score.py request 不存在 --shell <任一考题剧壳编号> --production --wait 60，应回「找不到这部转写」。撤打分服务归判卷线：bash /root/muse-learning-score-install/2443101c41/deploy/cloud-muse/learning/install.sh --remove。"
+  "验打分（服务判卷线已装）：技术管理发 python3 tools/transcript_score.py request 不存在 --shell <任一考题剧壳编号> --production --wait 60，应回「找不到这部转写」。撤打分服务归判卷线：用装它的那份 deploy/cloud-muse/learning/install.sh 跑 --remove。"
  ]
 }
