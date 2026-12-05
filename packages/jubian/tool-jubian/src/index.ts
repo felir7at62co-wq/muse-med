@@ -1274,8 +1274,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const bridge = await characterReferenceBridge(exec.agent)
         return await bridge.upload(exec.agent.session, characterReferenceUploadRequest(input), exec.signal)
       }
+      const sessionDirectory = exec.agent && ctx.get('workingDirectory')?.get(exec.agent.session)
       return await assetMethod(client, ledger, input, { naming, audioReferenceScan, assetRegistrationScan, voiceCoordinator,
-        publish: { ...assetPublish, signal: exec.signal },
+        sessionDirectory, publish: { ...assetPublish, signal: exec.signal },
         ...(assetNameLimit === undefined ? {} : { assetNameLimit }) })
     })(args),
   }))

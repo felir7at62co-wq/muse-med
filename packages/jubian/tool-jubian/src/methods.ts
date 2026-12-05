@@ -386,6 +386,8 @@ function imageCatalogueRead(value: unknown, allowedImageStandards: readonly numb
 export interface MethodDeps {
   /** Effective Session directory used for creation when it contains a project binding. */
   creationWorkspaceDir?: string | undefined
+  /** The calling Session's working directory; relative local file arguments name files in it. */
+  sessionDirectory?: string | undefined
   /** Bounded read-only discovery of existing sources on an original card. */
   videoSources?: VideoSourceOptions
   /** Bounds for the read-only per-episode download reconciliation. */
@@ -1222,9 +1224,9 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
     case 'upload_reference':
       // Free and task-free, but it does write one object into the provider's
       // bucket: the URL it returns is the only shape `gpt-image-2` accepts.
-      return await uploadReferenceMethod(client, { image_path: args.image_path }, deps.reference)
+      return await uploadReferenceMethod(client, { image_path: args.image_path }, deps.reference, deps.sessionDirectory)
     case 'upload_audio':
-      return await uploadAudioReferenceMethod(client, { audio_path: args.audio_path }, deps.reference)
+      return await uploadAudioReferenceMethod(client, { audio_path: args.audio_path }, deps.reference, deps.sessionDirectory)
     case 'create_folder':
       return await createFolderMethod(client, ledger, args, deps)
     case 'move':

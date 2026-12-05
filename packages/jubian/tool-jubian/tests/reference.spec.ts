@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { fixtureHistoryClient } from './fixtures/history-write-client.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -81,6 +81,17 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
+/** A two-second mono 16-bit PCM WAV at 8 kHz. */
+function twoSecondWave(): Buffer {
+  const wave = Buffer.alloc(44 + 32000)
+  wave.write('RIFF', 0); wave.writeUInt32LE(wave.length - 8, 4); wave.write('WAVEfmt ', 8)
+  wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22)
+  wave.writeUInt32LE(8000, 24); wave.writeUInt32LE(16000, 28)
+  wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34); wave.write('data', 36)
+  wave.writeUInt32LE(32000, 40)
+  return wave
+}
+
 async function file(name: string, bytes: Uint8Array): Promise<string> {
   const path = join(root, name)
   await writeFile(path, bytes)
@@ -143,15 +154,9 @@ describe('upload_reference', () => {
   })
 
   it.each(['injected', 'default'])('uploads a measured short PCM voice file with %s transport and clock', async (mode) => {
-    const wave = Buffer.alloc(44 + 32000)
-    wave.write('RIFF', 0); wave.writeUInt32LE(wave.length - 8, 4); wave.write('WAVEfmt ', 8)
-    wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22)
-    wave.writeUInt32LE(8000, 24); wave.writeUInt32LE(16000, 28)
-    wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34); wave.write('data', 36)
-    wave.writeUInt32LE(32000, 40)
     const stub = transport()
     const global = vi.spyOn(globalThis, 'fetch').mockImplementation(stub.fetch)
-    const result = await uploadAudioReferenceMethod(fixtureHistoryClient(), { audio_path: await file('voice.wav', wave) },
+    const result = await uploadAudioReferenceMethod(fixtureHistoryClient(), { audio_path: await file('voice.wav', twoSecondWave()) },
       mode === 'injected' ? { fetch: stub.fetch, now: () => new Date('2026-09-20T10:11:12Z') } : {})
       .finally(() => { global.mockRestore() })
     expect(stub.uploads).toHaveLength(1)
@@ -233,6 +238,40 @@ describe('upload_reference', () => {
       code: 'INVALID_ARGUMENT',
       detail: 'image_path points to a missing local file; verify the previous step created the image at that path; no upload was attempted',
     })
+    expect(stub.uploads).toHaveLength(0)
+    expect(stub.bundleLoads).toBe(0)
+  })
+
+  it('reads relative image and voice paths from the Session working directory, full-width names included', async () => {
+    const image = 'EP01｜角色｜林小满.png', voice = 'EP01｜林小满｜声线.wav'
+    await mkdir(join(root, 'refs'))
+    await writeFile(join(root, 'refs', image), pngHeader(1024, 1024))
+    await writeFile(join(root, 'refs', voice), twoSecondWave())
+    const stub = transport()
+    expect(await uploadReferenceMethod(fixtureHistoryClient(), { image_path: `refs/${image}` }, { fetch: stub.fetch }, root))
+      .toMatchObject({ reencoded: false })
+    expect(await uploadReferenceMethod(fixtureHistoryClient(), { image_path: join(root, 'refs', image) }, { fetch: stub.fetch }))
+      .toMatchObject({ reencoded: false })
+    expect(await uploadAudioReferenceMethod(fixtureHistoryClient(), { audio_path: `refs/${voice}` }, { fetch: stub.fetch }, root))
+      .toMatchObject({ materialType: 'audio', audioDuration: 2 })
+    expect(stub.uploads).toHaveLength(3)
+  })
+
+  it('refuses a relative path without a Session directory and says a relative file was looked up there', async () => {
+    const stub = transport()
+    await expect(uploadReferenceMethod(fixtureHistoryClient(), { image_path: 'refs/a.png' }, { fetch: stub.fetch }))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT', detail: 'image_path is a relative path and this call has no Session '
+        + 'working directory; give an absolute path; no upload was attempted' })
+    await expect(uploadAudioReferenceMethod(fixtureHistoryClient(), { audio_path: 'voice.wav' }, { fetch: stub.fetch }))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT', detail: 'audio_path is a relative path and this call has no Session '
+        + 'working directory; give an absolute path; no upload was attempted' })
+    await expect(uploadReferenceMethod(fixtureHistoryClient(), { image_path: 'refs/absent.png' }, { fetch: stub.fetch }, root))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT', detail: 'image_path points to a missing local file in the Session '
+        + 'working directory; verify the previous step created the image at that path; no upload was attempted' })
+    vi.mocked(readFile).mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }))
+    await expect(uploadAudioReferenceMethod(fixtureHistoryClient(), { audio_path: 'voice.wav' }, { fetch: stub.fetch }, root))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT', detail: 'audio_path could not be read as a local file in the Session '
+        + 'working directory; check the path and file permissions; no upload was attempted' })
     expect(stub.uploads).toHaveLength(0)
     expect(stub.bundleLoads).toBe(0)
   })
