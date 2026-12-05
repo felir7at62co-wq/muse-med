@@ -954,6 +954,38 @@ test('the sidebar stays in the window with the person at its foot, and people sh
  }finally{await app.close();}
 });
 
+test('储备 进度 shows the cloud first: the 剧本库 copy, then a started 候选 with who does it, then the station, and says where the station differs',async()=>{
+ const job=(state,episode=0)=>({state,progress:{episode,totalEpisodes:10,message:null},qualifiedAt:'2026-11-27T00:00:00Z',lastError:null,review:null});
+ const items=[['1',job('transcribing',4)],['2',job('queued')],['3',job('queued')],['4',null],['5',job('downloading',1)],['6',job('failed')],['7',job('published')]]
+  .map(([id,state])=>({work:{id:'hongguo:'+id,title:'剧'+id,tags:[],episodeCount:10},evaluation:{},job:state,script:null}));
+ const data={hits:async()=>({summary:{stock:1,addedToday:0,active:2,queued:2,failures:1},total:7,items,generatedAt:'2026-11-28T10:00:00Z'})};
+ const app=await serve({data});
+ try{
+  const copy=(id,status,count)=>addVersion(app.state,{scriptKey:'folder:'+id,meta:{title:'剧'+id,workId:'hongguo:'+id,status,kind:'transcribe',episodesTotal:10},
+   episodes:Array.from({length:count},(_,at)=>({order:at+1,title:'',content:'x'})),submittedAt:1,source:'folder'});
+  copy('1','final',10);copy('2','checking',3);copy('7','final',10);
+  const task=fields=>createTask(app.state,{actor:'u0',fields,now:1}).id;
+  const t3=task({title:'剧3',group:'u2',editor:'u3'}),t4=task({title:'剧4',group:'u2'}),t5=task({title:'剧5'});
+  const start=app.state.prepare("INSERT INTO candidates(day,line,key,position,title,data_json,taken_by,taken_at,task_id) VALUES('2026-12-05','A',?,?,?,'{}',?,1,?)");
+  start.run('A:hongguo:3',1,'剧3','u2',t3);start.run('A:hongguo:4',2,'剧4','u2',t4);start.run('A:hongguo:5',3,'剧5','u1',t5);
+  const page=await (await app.get('own','/console/data?view=reserve')).text();
+  const cell=id=>{const row=page.slice(page.indexOf('<b>剧'+id+'</b>'));return row.slice(0,row.indexOf('</div>'));};
+  assert.match(cell(1),/href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a><span class="note">数据站：转写中<\/span>/,'a final copy; the station still transcribes');
+  assert.match(cell(2),/<span class="sd running"><i><\/i>转写中 3\/10<\/span><span class="track"><i style="width:30.0%"><\/i><\/span><\/a><span class="note">数据站：排队/,'a running copy with its episodes');
+  assert.match(cell(3),new RegExp(`href="/console/tasks\\?view=table#t${t3}"><span class="sd running"><i></i>已开工 · &lt;丙&gt;</span></a><span class="note">数据站：排队`),'the task row\'s 编辑');
+  assert.match(cell(4),/已开工 · 组长乙[^<]*<\/span><\/a><\/span>/,'its group, and no station line without a station job');
+  assert.match(cell(5),/已开工 · 管理员甲<\/span><\/a><span class="note">数据站：下载中/,'the person who started it');
+  assert.match(cell(6),/<span class="sd failed"><i><\/i>失败<\/span>/);assert.doesNotMatch(cell(6),/数据站：/,'only the station: no second line');
+  assert.match(cell(7),/有剧本<\/span><\/a><\/span>/);assert.doesNotMatch(cell(7),/数据站：/,'a final copy and a published job agree');
+  assert.match(page,/数据站排队<\/span><span class="sv">2<\/span>/);
+  assert.match(page,/云上已在做<\/span><span class="sv">6<\/span><span class="sl">有剧本或已开工<\/span>/);
+  const member=await (await app.get('d','/console/data?view=reserve')).text();
+  assert.match(member,/已开工 · &lt;丙&gt;/);assert.doesNotMatch(member,new RegExp('#t'+t3+'"'),'no link to a task row the viewer does not see');
+  deleteTask(app.state,{id:t3,actor:'u0',now:2});
+  assert.doesNotMatch(await (await app.get('own','/console/data?view=reserve')).text(),/已开工 · &lt;丙&gt;/,'a withdrawn task row is no longer started');
+ }finally{await app.close();}
+});
+
 test('script library pages preserve search, open older cursor links and keep the episode reader More link',async()=>{
  const app=await serve();
  try{
@@ -1356,7 +1388,7 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   assert.match(opened,/女主这一巴掌&lt;b&gt;打得太爽了&lt;\/b&gt;/);assert.match(opened,/<b>观众在说<\/b><span class="old">已过期<\/span>/);
   assert.deepEqual(seen.filter(item=>item[0]==='clips'),[['clips','hongguo:1']],'only for the opened row');assert.match(opened,/最高名次<\/span><span>#1/);assert.match(opened,/href="https:\/\/example.test\/hongguo:1"/);
   const reserve=await (await app.get('c','/console/data?view=reserve')).text();
-  assert.match(reserve,/储备<\/span><span class="sv big">9/);assert.match(reserve,/有剧本<\/span><span class="sv">5/);assert.match(reserve,/20\/80/);assert.match(reserve,/25万/);assert.match(reserve,/3,400万/);assert.doesNotMatch(reserve.slice(reserve.indexOf('<main class="main">')),/<button/,'the reserve itself has no button; the phone menu button is page chrome');
+  assert.match(reserve,/储备<\/span><span class="sv big">9/);assert.match(reserve,/有剧本<\/span><span class="sv">5/);assert.match(reserve,/有剧本<\/span><\/a><span class="note">数据站：转写中<\/span>/,'our final copy first, then what the station still shows');assert.match(reserve,/25万/);assert.match(reserve,/3,400万/);assert.doesNotMatch(reserve.slice(reserve.indexOf('<main class="main">')),/<button/,'the reserve itself has no button; the phone menu button is page chrome');
   assert.match(reserve,/href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本/,'our copy, linked');
   const failed=await (await app.get('c','/console/data?view=reserve&filter=failed')).text();
   assert.match(failed,/储备<\/span><span class="sv big">9/,'the reserve\'s size does not shrink with the filter');

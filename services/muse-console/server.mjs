@@ -61,7 +61,7 @@ import {graphBody,graphPayload} from './pages/graph.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,holdTaskDrama,mayReleaseHold,uploadScriptFor,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptKinds,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
 import {loadSegments} from './segments.mjs';
-import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue} from './candidates.mjs';
+import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue,startedOf} from './candidates.mjs';
 import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,migrateLineage,TAG_KINDS,LINEAGE_KINDS} from './script-origins.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
@@ -605,6 +605,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const key=row.drama_key??dramaKey(row.title);if(key&&!byTitle.has(key))byTitle.set(key,script);
   }
   return work=>byWork.get(work.id)??byTitle.get(dramaKey(work.title))??null;
+ }
+ // 储备's 已开工: a drama started from the 候选 list (key `A:<work id>`) whose task row is still live, with who does it: the
+ // row's 编辑, else its group, else the person who started it. The row is linked only for a viewer who sees it.
+ function reserveStarts(ctx){
+  const started=startedOf(state),place=groupsOf(ctx),rights=rightsOf(ctx,place);
+  return workId=>{
+   const taken=started.get('A:'+workId),task=taken?getTask(state,taken.task):null;
+   if(!task||task.deletedAt!==null)return null;
+   const who=task.editor?ctx.names.nameOf(task.editor):task.group?place.groups.get(task.group)??null:null;
+   return {task:rights.sees(task)?task.id:null,who:who??ctx.names.nameOf(taken.by)};
+  };
  }
  const beijingDate=iso=>new Date(Date.parse(iso)+8*3_600_000).toISOString().slice(0,10);
  const shiftDate=(date,days)=>new Date(Date.parse(date+'T00:00:00Z')+days*86_400_000).toISOString().slice(0,10);
@@ -1564,7 +1575,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const filter=['script','active','queued','failed'].includes(params.get('filter'))?params.get('filter'):'all',scriptOf=scriptsForData();
      const board=await sources.data.hits(dataViewer(ctx),{filter}),every=filter==='all'?board:await sources.data.hits(dataViewer(ctx),{filter:'all',limit:1});
      const total=Number.isSafeInteger(every.total)?every.total:every.items.length;
-     page(res,ctx,{active:'data',title:'储备',body:reserveBody({base,admin,board,filter,total,scripts:new Map(board.items.map(item=>[item.work.id,scriptOf({id:item.work.id,title:item.work.title})]))})});return;
+     const startOf=reserveStarts(ctx),started=new Map(board.items.map(item=>[item.work.id,startOf(item.work.id)]).filter(([,start])=>start));
+     page(res,ctx,{active:'data',title:'储备',body:reserveBody({base,admin,board,filter,total,scripts:new Map(board.items.map(item=>[item.work.id,scriptOf({id:item.work.id,title:item.work.title})])),started})});return;
     }
     if(view==='topics'){
      const platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';

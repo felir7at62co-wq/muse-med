@@ -20,6 +20,7 @@ export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chips a{display:inline-flex;align-items:center;height:30px;padding:0 12px;border-radius:999px;background:var(--hover);color:var(--ink2);font-size:12px;text-decoration:none;white-space:nowrap}
 .chips a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
 .res{grid-template-columns:minmax(200px,1.6fr) 96px minmax(120px,.8fr) minmax(140px,1fr) 96px 110px;min-width:860px}
+.pgc{display:flex;flex-direction:column;gap:3px;min-width:0}.pgc .track{max-width:140px}.pgc .note{font-size:11px}.pgc a{color:inherit;text-decoration:none}.pgc a:hover .sd{text-decoration:underline}
 .col5{grid-template-columns:16px minmax(160px,1.4fr) 140px 130px 110px;min-width:640px}.col5 form{display:inline}
 .sd.failed i{background:var(--danger)}.sd.failed{color:var(--danger)}.sd.queued i{background:var(--amber)}
 .hov:hover{background:var(--hover)}.row.hov{position:relative}.row.hov a.open{color:inherit;text-decoration:none}.row.hov a.open::after{content:'';position:absolute;inset:0}.row.hov a.open:focus-visible{outline:none}.row.hov:has(a.open:focus-visible){outline:2px solid var(--accent);outline-offset:-2px}.row.hov a.t{position:relative;z-index:1}
@@ -280,29 +281,50 @@ ${body}
 }
 
 const JOB_STATES={queued:['queued','排队'],downloading:['running','下载中'],transcribing:['running','转写中'],checking:['running','检查中'],published:['have','可下载'],failed:['failed','失败'],'needs-attention':['failed','待处理'],rejected:['none','复核淘汰']};
+const bar=(done,total,word)=>`<span class="rbody" title="${escape(word)}"><span class="track"><i style="width:${(100*done/total).toFixed(1)}%"></i></span><span class="note">${number(done)}/${number(total)}</span></span>`;
+// 进度 on 储备 (owner 12-05) shows the cloud's own progress first: the 剧本库 copy (有剧本, or 转写中 with its episodes), else
+// a drama started from the 候选 list whose task row is still live (已开工 · who does it), else the station's job. Where the
+// cloud and the station disagree, a second line says what the station shows. The console reads the 剧本库 copy only, not 转写生产.
+function cloudProgress(script,start,base){
+ if(script){
+  const done=script.total?Math.min(script.episodes,script.total):0;
+  const cell=script.state==='final'?dot('have','有剧本'):script.total?`${dot('running',`转写中 ${number(done)}/${number(script.total)}`)}<span class="track"><i style="width:${(100*done/script.total).toFixed(1)}%"></i></span>`:dot('running',`转写中 ${number(script.episodes)} 集`);
+  return `<a href="${escape(base+'/scripts/'+script.id)}">${cell}</a>`;
+ }
+ if(!start)return null;
+ const cell=dot('running','已开工 · '+start.who);
+ return start.task===null?cell:`<a href="${escape(base+'/tasks?view=table#t'+start.task)}">${cell}</a>`;
+}
+// Whether the station's job says the same as the cloud: a final script and a published job, a running script and a running job.
+const sameAsStation=(script,state)=>!!script&&(script.state==='final'?state==='have':state==='running');
+
 /**
- * 储备: the automatic picks with collection, Douyin topic views, transcription progress and the script; no 转写 button.
- * @param {{base:string,admin:boolean,board:object,filter:string,total:number,scripts:Map<string,object>}} data Station `HitBoard` for the filter, the reserve's size over every filter, and the library's scripts by station work id.
+ * 储备: the automatic picks with collection, Douyin topic views, progress and the script; no 转写 button.
+ * @param {{base:string,admin:boolean,board:object,filter:string,total:number,scripts:Map<string,object>,started?:Map<string,{task:number|null,who:string}>}} data Station `HitBoard` for the filter, the reserve's size over every filter, the library's scripts by station work id, and the dramas started from the 候选 list by station work id with who does them (`task` null when the viewer does not see that task row).
  * @returns {string} Page body.
  */
-export function reserveBody({base,admin,board,filter,total,scripts}){
+export function reserveBody({base,admin,board,filter,total,scripts,started=new Map()}){
  const filters=[['all','全部'],['script','有剧本'],['active','转写中'],['queued','排队中'],['failed','失败']];
+ let working=0;
  const lines=board.items.map(item=>{
   const job=item.job,[state,word]=job?JOB_STATES[job.state]??['running',String(job.state)]:[null,null];
   const episodes=Number(job?.progress?.totalEpisodes??item.work.episodeCount??0),done=job?.state==='published'?episodes:Math.min(episodes,Number(job?.progress?.episode??0));
   const why=job?.state==='rejected'?job.review?.reason:job?.lastError?.reason;
-  const progress=!job?'<span class="note">—</span>':(state==='running'||state==='have')&&episodes>0
-   ?`<span class="rbody" title="${escape(word)}"><span class="track"><i style="width:${(100*done/episodes).toFixed(1)}%"></i></span><span class="note">${number(done)}/${number(episodes)}</span></span>`
+  const station=!job?'<span class="note">—</span>':(state==='running'||state==='have')&&episodes>0
+   ?bar(done,episodes,word)
    :`<span${why?` title="${escape(why)}"`:''}>${dot(state,word)}</span>`;
-  const script=scripts.get(item.work.id)??null;
+  const script=scripts.get(item.work.id)??null,cloud=cloudProgress(script,started.get(item.work.id)??null,base);
+  if(cloud)working++;
+  const progress=cloud?`<span class="pgc">${cloud}${job&&!sameAsStation(script,state)?`<span class="note"${why?` title="${escape(why)}"`:''}>数据站：${escape(word)}</span>`:''}</span>`:station;
   const ours=script?oursCell(script,{base}):item.script?dot('have','有剧本'):'<span class="note">—</span>';
   return `<div class="row res"><span class="two"><b>${escape(item.work.title??'（无标题）')}</b><span>${escape(item.work.tags.slice(0,3).join(' · '))}</span></span>
 <span class="num">${big(item.evaluation?.collection?.value??null)}</span><span class="num">${big(item.evaluation?.douyin?.viewCount??null)}</span>${progress}
 <span class="tm">${escape(job?.qualifiedAt?md(new Date(Date.parse(job.qualifiedAt)+8*3_600_000).toISOString().slice(0,10)):'—')}</span><span>${ours}</span></div>`;
  }).join('');
  const s=board.summary,listed=Number.isSafeInteger(board.total)?board.total:board.items.length;
+ const partly=listed>board.items.length?`只数了列出的前 ${number(board.items.length)} 部`:filter!=='all'?'只数了这一栏':'有剧本或已开工';
  return `<style>${DATA_CSS}</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'reserve',admin)}</div>
-<div class="stats"><div class="stat"><span class="sl">储备</span><span class="sv big">${number(total)}</span></div><div class="stat"><span class="sl">有剧本</span><span class="sv">${number(s.stock)}</span></div><div class="stat"><span class="sl">转写中</span><span class="sv">${number(s.active)}</span></div><div class="stat"><span class="sl">排队</span><span class="sv">${number(s.queued)}</span></div></div>
+<div class="stats s5"><div class="stat"><span class="sl">储备</span><span class="sv big">${number(total)}</span></div><div class="stat"><span class="sl">有剧本</span><span class="sv">${number(s.stock)}</span></div><div class="stat"><span class="sl">转写中</span><span class="sv">${number(s.active)}</span></div><div class="stat"><span class="sl">数据站排队</span><span class="sv">${number(s.queued)}</span></div><div class="stat"><span class="sl">云上已在做</span><span class="sv">${number(working)}</span><span class="sl">${escape(partly)}</span></div></div>
 <div class="bar">${seg(filters.map(([id,label])=>({label,on:filter===id,href:base+'/data'+query({view:'reserve',filter:id==='all'?null:id})})),'状态')}</div>
 <div class="card"><div class="tw"><div class="row res th"><span>作品</span><span style="text-align:right">收藏</span><span style="text-align:right">抖音话题</span><span>进度</span><span>入选</span><span>剧本</span></div>${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有作品</span></div>'}</div></div>
 <p class="note">${listed>board.items.length?`列出前 ${number(board.items.length)} 部，共 ${number(listed)} 部 · `:''}数据更新于 ${escape(time(Date.parse(board.generatedAt)))}</p>`;
