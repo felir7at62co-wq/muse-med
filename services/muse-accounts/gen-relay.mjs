@@ -48,7 +48,11 @@ const PURPOSES=Object.freeze(['asset','shot','poster','other']);
 const OLD_EXPLICIT_IMAGE=`这个模型的供应商暂时不可用；用 ${IMAGE_LOGICAL} 会自动换其他渠道`;
 const WHY={upstream_quota:'余额或额度不足',supplier_refused:'供应商拒绝了这个模型',rate_limited:'请求太多',server_error:'供应商出错',unsent:'连不上供应商',not_configured:'没有配置钥匙'};
 
-const GPT=Object.freeze({protocol:'openai',ratios:['1:1','2:3'],counts:[1,2,3,4],sizes:{'1:1':'1024x1024','2:3':'1024x1536'},maxRefs:8,quoteTokens:{input:300,output:6300,perRef:1100}});
+const GPT=Object.freeze({protocol:'openai',ratios:['1:1','2:3'],counts:[1,2,3,4],sizes:{'1:1':'1024x1024','2:3':'1024x1536'},maxRefs:8});
+/** Per-image usage a GPT image quote assumes (settlement uses the usage 剧变 reports). `high` is the high-quality 1024×1536 figure, kept for models
+ * without measured jobs; `flare` is above what gpt-image-2.5-flare used in the production generation store on 12-06 (5 images without
+ * references: 229–515 output and 107–293 input tokens). */
+const GPT_QUOTE=Object.freeze({high:Object.freeze({input:300,output:6300,perRef:1100}),flare:Object.freeze({input:300,output:600,perRef:1100})});
 const GEMINI=Object.freeze({protocol:'gemini',ratios:['1:1','2:3','3:4','9:16','16:9','21:9'],counts:[1],maxRefs:8});
 /** Aspect ratio of a video submit or estimate item that names none. */
 const VIDEO_DEFAULT_RATIO='9:16';
@@ -57,7 +61,9 @@ const SEEDANCE=Object.freeze({ratios:['9:16','16:9','4:3','3:4','1:1','21:9'],du
 export const DEFAULT_GEN_MODELS=Object.freeze({
  quotaPerYuan:500000,
  image:{chain:['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gemini-3.1-flash-image'],cooldownMinutes:15,moveOn:MOVE_KINDS,
-  models:[{id:'gpt-image-2.6-sunburst',...GPT},{id:'gpt-image-2.5-sunburst',...GPT},{id:'gpt-image-2.5-flare',...GPT},{id:'gpt-image-2-high',...GPT,priceAs:'gpt-image-2'},{id:'gpt-image-2.6-flare',...GPT},
+  models:[{id:'gpt-image-2.6-sunburst',...GPT,quoteTokens:GPT_QUOTE.high},{id:'gpt-image-2.5-sunburst',...GPT,quoteTokens:GPT_QUOTE.high},
+   {id:'gpt-image-2.5-flare',...GPT,quoteTokens:GPT_QUOTE.flare},{id:'gpt-image-2-high',...GPT,priceAs:'gpt-image-2',quoteTokens:GPT_QUOTE.high},
+   {id:'gpt-image-2.6-flare',...GPT,quoteTokens:GPT_QUOTE.high},
    {id:'gemini-3.1-flash-image',...GEMINI,imageSize:'1K',fenPerImage:9},{id:'gemini-3-pro-image',...GEMINI,imageSize:'1K',fenPerImage:18},
    {id:'gemini-2.5-flash-image',...GEMINI,fenPerImage:12},{id:'gemini-3.1-flash-lite-image',...GEMINI,imageSize:'1K',fenPerImage:5}]},
  video:{models:[{id:'doubao-seedance-2-0-260128',...SEEDANCE,resolutions:['480p','720p','1080p']},{id:'doubao-seedance-2-5-260628',...SEEDANCE,resolutions:['480p','720p','1080p']},
