@@ -1,0 +1,99 @@
+/**
+ * Shell documents load several classic scripts that share one global scope, where a second top-level `let`, `const`
+ * or `class` of the same name is a SyntaxError that stops that whole script. These tests read every shell document's
+ * scripts for such clashes and run the boot document's scripts in one page.
+ */
+import { readdirSync, readFileSync } from 'node:fs'
+import { runInContext } from 'node:vm'
+import { JSDOM } from 'jsdom'
+import ts from 'typescript'
+import { expect, it, vi } from 'vitest'
+import type { BootSceneApi, BootSceneView } from '../src/boot-scene.ts'
+
+const renderer = new URL('../renderer/', import.meta.url)
+
+/** One top-level name a classic script declares; `lexical` names (`let`, `const`, `class`) may not be declared twice. */
+interface Declared { readonly name: string; readonly lexical: boolean }
+
+function bound(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text]
+  return name.elements.flatMap(element => ts.isOmittedExpression(element) ? [] : bound(element.name))
+}
+
+function declared(file: string, source: string): Declared[] {
+  return ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS).statements.flatMap((statement): Declared[] => {
+    if (ts.isVariableStatement(statement)) {
+      const lexical = (statement.declarationList.flags & ts.NodeFlags.BlockScoped) !== 0
+      return statement.declarationList.declarations.flatMap(declaration => bound(declaration.name).map(name => ({ name, lexical })))
+    }
+    if (ts.isFunctionDeclaration(statement) && statement.name) return [{ name: statement.name.text, lexical: false }]
+    if (ts.isClassDeclaration(statement) && statement.name) return [{ name: statement.name.text, lexical: true }]
+    return []
+  })
+}
+
+/**
+ * Names that more than one classic script of a document declares where one of them is lexical.
+ * @param scripts - Each script's name and source, in document order.
+ * @returns `name: first script, later script` for every clash.
+ */
+function clashes(scripts: ReadonlyArray<readonly [string, string]>): string[] {
+  const seen = new Map<string, Declared & { readonly file: string }>()
+  const found: string[] = []
+  for (const [file, source] of scripts) {
+    for (const entry of declared(file, source)) {
+      const earlier = seen.get(entry.name)
+      if (earlier === undefined) seen.set(entry.name, { ...entry, file })
+      else if (earlier.file !== file && (earlier.lexical || entry.lexical)) found.push(`${entry.name}: ${earlier.file}, ${file}`)
+    }
+  }
+  return found
+}
+
+/**
+ * A document's classic scripts in document order: inline ones, and those under `renderer/`. Module scripts have their own
+ * scope, and bundles under `lib/` are build output that is not on a clean tree.
+ */
+function classicScripts(document: string): Array<[string, string]> {
+  const page = new JSDOM(readFileSync(new URL(document, renderer), 'utf8')).window.document
+  return [...page.querySelectorAll('script')].flatMap((script, index): Array<[string, string]> => {
+    if (script.type === 'module') return []
+    const src = script.getAttribute('src')
+    if (src === null) return [[`${document} inline #${index}`, script.text]]
+    return src.includes('/') ? [] : [[src, readFileSync(new URL(src, renderer), 'utf8')]]
+  })
+}
+
+it('finds a top-level name declared lexically by two scripts, and allows repeated var and function names', () => {
+  expect(clashes([['a.js', 'const palette = 1\nvar shared = 1\nfunction twice() {}'],
+    ['b.js', 'let [palette] = [2]\nvar shared = 2\nfunction twice() {}\nclass Fresh {}']])).toEqual(['palette: a.js, b.js'])
+  expect(clashes([['a.js', 'function name() {}'], ['b.js', 'class name {}']])).toEqual(['name: a.js, b.js'])
+  expect(clashes([['a.js', 'const { inner } = {}; { const block = 1 }'], ['b.js', 'const block = 2']])).toEqual([])
+})
+
+it.each(readdirSync(renderer).filter(file => file.endsWith('.html')))('%s declares each top-level name in one script', (document) => {
+  expect(clashes(classicScripts(document))).toEqual([])
+})
+
+it('runs every boot.html script in one page and draws the stages from the first view', async () => {
+  const dom = new JSDOM(readFileSync(new URL('boot.html', renderer), 'utf8'), { runScripts: 'outside-only', pretendToBeVisual: true })
+  try {
+    dom.window.matchMedia = vi.fn((media: string) => Object.assign(new dom.window.EventTarget(),
+      { matches: false, media, onchange: null, addListener: vi.fn(), removeListener: vi.fn() }))
+    const steps = 7
+    const view: BootSceneView = { revision: 1, locale: 'zh', label: '启动中', stages: Array.from({ length: steps }, (_, i) => `阶段${i}`),
+      captions: Array.from({ length: steps }, (_, i) => `说明${i}`), readyCaption: '好了', slowCaption: '稍等', done: Array<boolean>(steps).fill(false) }
+    const api = { status: vi.fn(async () => view), finished: vi.fn(async () => {}),
+      subscribe: vi.fn(() => () => {}) } satisfies BootSceneApi
+    Object.assign(dom.window, { dshBootScene: api })
+    for (const [file, source] of classicScripts('boot.html')) {
+      expect(() => { runInContext(source, dom.getInternalVMContext(), { filename: file }) }, file).not.toThrow()
+    }
+    const page = dom.window.document
+    expect(api.subscribe).toHaveBeenCalledOnce()
+    await vi.waitFor(() => { expect(page.getElementById('scene')?.hidden).toBe(false) })
+    expect(page.querySelectorAll('#stage .bot')).toHaveLength(steps)
+    expect(page.getElementById('caption')?.textContent).toBe('说明0')
+    expect(page.documentElement.style.getPropertyValue('--bt-ink-orange')).not.toBe('')
+  } finally { dom.window.close() }
+})

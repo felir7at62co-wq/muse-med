@@ -7,7 +7,8 @@ const caption = document.getElementById('caption')
 const dots = document.getElementById('dots')
 const note = document.getElementById('note')
 const flyer = document.getElementById('flyer')
-const palette = window.matchMedia('(prefers-color-scheme: dark)')
+// shell-theme.js runs first in the same global scope and already declares `palette`.
+const colorScheme = window.matchMedia('(prefers-color-scheme: dark)')
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
 // Stage geometry in viewBox units (600 x 300): Bots stand on the floor line, Muse hangs above them.
 const stageX = index => 60 + index * 80
@@ -31,12 +32,12 @@ let leaving = false
 
 const applyInks = () => {
   for (const [ink, [light, dark]] of Object.entries(cast.inks)) {
-    document.documentElement.style.setProperty(`--bt-ink-${ink}`, palette.matches ? dark : light)
+    document.documentElement.style.setProperty(`--bt-ink-${ink}`, colorScheme.matches ? dark : light)
   }
 }
 applyInks()
-palette.addEventListener('change', applyInks)
-window.addEventListener('pagehide', () => { palette.removeEventListener('change', applyInks) }, { once: true })
+colorScheme.addEventListener('change', applyInks)
+window.addEventListener('pagehide', () => { colorScheme.removeEventListener('change', applyInks) }, { once: true })
 
 function buildStage(count) {
   const bot = (markup, index) => `<g class="bot" data-i="${index}"><ellipse class="shadow" cx="0" cy="-2" rx="34" ry="5"/>`
