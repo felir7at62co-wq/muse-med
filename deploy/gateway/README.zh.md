@@ -181,6 +181,12 @@ r52f 是 r52d 再加两处改动，都是让聊天和出图按剧变实际扣的
 
 r52g 是 r52f 再把调用记录的读取均匀摊开，网关没有别的改动。任意 20 分钟内仍最多读 16 次，但两次至少隔 75 秒，不再是 37.5 秒：按 12-04 的流量 r52f 大约每 62 秒读一次，每个 20 分钟窗口开始后约 16 分钟就用完 16 次，然后停约 4 分钟，比最新 1000 条覆盖的时间还长，所以 17:10 那次停顿后有 1,465 笔扣费一直是 `estimated`。`MUSE_CREDIT_SUPPLIER_LOG_READS` 少到做不到每 `MUSE_CREDIT_SUPPLIER_LOG_MS` 读一次时，网关拒绝启动；附加配置两个都没设。运行代码里只有 `supplier-charges.mjs` 有改动，所以 `activate` 和 `undo` 不改任何数据库标签或标记，扣费在两个方向上都按 r52f 的规则。它的附加配置排在 r52f 的之后。脚本在 [`r52g-20261204/`](r52g-20261204/)；暂存沿用 r52 的单元名、端口和目录，所以要先跑 `r52f.py stage-stop`。`activate` 重启前先把线上账本复制到 `/var/backups/muse-credit/<时间>/`，r52g 起不来时回到 r52f；`r52g.py undo` 把附加配置挪开，重启一次回到 r52f。
 
+## r53 发布脚本
+
+r53 就是 `main` 的 `121cee6f17`，含 r52g 的全部改动，另外有：主人的剧变访问令牌和个人日志、连接器到期提醒、P-C5、P-C8、P-C10、P-C11、P-C13 的日志行、收到 SIGTERM 后的排空和 systemd 套接字代码（这次不装套接字）、视频暂停、花费上限和成片重拉、人像、精确到百万分之一元的供应商金额，以及任务退款抵掉预扣。账本、视频项目文件、`credit-store.mjs`、`store.mjs`、`package.json` 和 Studio 云端文件都是 r52g 的。r53 第一次启动时在生成库里原地加 `portraits`、`portrait_grants` 两张表和 `generations.cost_micros` 一列，`user_version` 仍是 2，r52g 照样能打开，所以 `activate` 和 `undo` 不改任何数据库标签或标记。它的附加配置排在 r52g 的之后，保留 `MUSE_CREDIT_SUPPLIER_LOG`，另加 `MUSE_OWNER_ACCOUNT_ID`、`MUSE_GEN_NOTES`（2026-12-04 在网关变更队列登记的值）和 `TimeoutStopSec=30`；30 秒盖过稳定性附加配置的 20 秒，让网关自己 20 秒的停止期限先到。`r53.py` 从不强杀旧进程，只让 systemd 的停止超时去杀，符合[套接字激活](#socket-activation)一节的要求。
+
+脚本在 [`r53-20261205/`](r53-20261205/)；暂存沿用 r52 的单元名、端口和目录，所以要先跑 `r52g.py stage-stop`。暂存以探测管理员为主人，带线上的 `MUSE_GEN_NOTES` 和 `TimeoutStopSec=30`。`stage-check` 在 r52g 的检查之外还查：两个端口都是自己监听的启动行；访问令牌卡只有主人看得到；说明能被 r53 自己的解析器读通；按剧变公开价目，2.0 480p 5 秒 9:16 报价和上限都是 233 分；暂存生成库和暂存管理台的副本里有人像两张表和新列；线上生成库的副本先被 r53 打开两次、再被 r52g 打开；还有停止演练：第三个 r53 网关（`muse-r53-stop-drill.service`，`127.0.0.1:19417`）挂着一个空闲的长连接，经 systemd 停止要在 20 秒内结束，不出现超期行，也不被强杀；`r53.py stop-drill r52g` 用 r52g 的网关跑同样的演练。`activate` 重启前先把线上账本和生成库复制到 `/var/backups/muse-credit/<时间>/`，重新加载后 `TimeoutStopUSec` 不是 `30s` 就拒绝，r53 起不来时回到 r52g；`r53.py undo` 把附加配置挪开，重启一次回到 r52g，停止超时回到 20 秒，排队中引用 `portrait:` 的视频在那里失败，不扣钱。
+
 ## 主人钱包检查
 
 [`wallet-check/`](wallet-check/) 是 2026-12-02 装在 `/opt/muse/platform/wallet-check/` 的只读检查，用来每小时看一次主人的账本钱包（主脑要求低于 ¥2000 和低于 ¥1000 时各说一声）。`owner-wallet.sh` 以网关用户运行 `owner-wallet.mjs`，只读打开 `credit/credit.sqlite`，只打印已花、冻结、剩余三个数（元）。不读钥匙，不改任何东西。
