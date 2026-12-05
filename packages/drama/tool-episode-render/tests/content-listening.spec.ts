@@ -71,8 +71,9 @@ describe('content listening evidence', () => {
     const improvised = { id: 'ep10-output-listening', question: question.question,
       options: [...question.options, { label: '暂时无法试听' }] }
     for (const candidate of [{ ...improvised, options: question.options }, { ...improvised, id: question.id }]) {
-      expect(() => verify([header, asked(1, callId, candidate), answered(2, [pass], { questionId: candidate.id })]))
-        .toThrow('CONTENT_REVIEW_PENDING')
+      expect(() => {
+        verify([header, asked(1, callId, candidate), answered(2, [pass], { questionId: candidate.id })])
+      }).toThrow('CONTENT_REVIEW_PENDING')
     }
   })
 

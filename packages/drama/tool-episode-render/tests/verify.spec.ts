@@ -369,15 +369,16 @@ describe('verifyEpisode', () => {
       }, { ...resolveSettings({ fontsDir: '' }), channel, unattendedReview: mode === 'unattended' })
       expect(report.ok).toBe(mode !== 'changed')
       if (mode === 'project' || mode === 'policy') {
-        expect(report.content_listening_request).toEqual({
-          tool: 'ask_user_question',
-          arguments: { questions: [{
+        const request = report.content_listening_request
+        expect(request?.tool).toBe('ask_user_question')
+        expect(request?.arguments).toEqual({
+          questions: [{
             id: `content-listening-${sha}`,
             question: `请实际完整试听 ${files.output}（SHA-256 ${sha}），覆盖0–116.733332秒，核对实际发音、漏说错说、说话人及声音衔接。是否已完成且没有未决问题？`,
             options: [{ label: '已完整试听，发音与声音内容通过' }, { label: '有问题或尚未完整试听' }],
-          }] },
-          guidance: expect.stringContaining('将 arguments 原样传给 ask_user_question'),
+          }],
         })
+        expect(request?.guidance).toContain('将 arguments 原样传给 ask_user_question')
       } else expect(report.content_listening_request).toBeUndefined()
     },
   )
