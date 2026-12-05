@@ -8,6 +8,7 @@
 
 import type { BgmLicenseRecord, BgmUsage, LicenseInfo } from '@deepseek-ai/dsh-bgm-license-info'
 import type { SpeechCoverageReport } from './speech-coverage.ts'
+import type { contentListeningQuestion } from './content-listening.ts'
 
 /** The operation one `drama_render` call runs. */
 export type DramaRenderMethod = 'prepare' | 'render' | 'verify' | 'subtitles' | 'audio_preview' | 'subtitle_overlay'
@@ -530,6 +531,12 @@ export interface SubtitleLayoutSummary {
  * Explicit audio profiles add optional `audio_mix` evidence.
  */
 export interface DramaRenderReport {
+  /** Valid arguments for a human listening question about the exact verified output. */
+  readonly content_listening_request?: {
+    readonly tool: 'ask_user_question'
+    readonly arguments: { questions: [ReturnType<typeof contentListeningQuestion>] }
+    readonly guidance: string
+  }
   /** A technically verified episode package awaiting content review. */
   readonly delivery_package?: {
     readonly status: 'candidate'

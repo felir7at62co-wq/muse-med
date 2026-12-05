@@ -23,7 +23,7 @@ import { dirname, join, resolve } from 'node:path'
 import { AUDIO_MIX_RESULT_SCHEMA, previewAudio } from './audio.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createVideoSourceQaVerifier, type VideoSourceQaVerifier } from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
 import z from '@deepseek-ai/schemastery'
 import { FONT_FAMILY_PATTERN, deliveryRenderSettings } from './delivery.ts'
@@ -864,7 +864,7 @@ export async function runDramaRender(
       ...(call.transcriptsPath === undefined ? {} : { transcriptsPath: call.transcriptsPath }),
       ...(call.decisionsPath === undefined ? {} : { decisionsPath: call.decisionsPath }),
     }, call.draft)
-    : await verifyEpisode(verification)
+    : await verifyEpisode({ ...verification, includeContentListeningRequest: true })
 }
 
 /** One sentence every check field repeats. */
@@ -880,6 +880,21 @@ const RESULT_SCHEMA = {
       enum: ['prepare', 'render', 'verify', 'subtitles', 'audio_preview', 'subtitle_overlay', 'speech_coverage', 'subtitle_layout', 'stage_delivery'],
       description: '产生本结果的操作。',
     },
+    content_listening_request: { type: 'object', additionalProperties: false,
+      description: '当前已验短剧成片的标准人工试听表单。',
+      properties: {
+        tool: { type: 'string', required: true, enum: ['ask_user_question'] },
+        arguments: { type: 'object', required: true, additionalProperties: false, properties: {
+          questions: { type: 'array', required: true,
+            items: { type: 'object', additionalProperties: false, properties: {
+              id: { type: 'string', required: true },
+              question: { type: 'string', required: true },
+              options: { type: 'array', required: true,
+                items: { type: 'object', additionalProperties: false, properties: { label: { type: 'string', required: true } } } },
+            } } },
+        } },
+        guidance: { type: 'string', required: true },
+      } },
     delivery_package: { type: 'object', additionalProperties: false,
       description: '单集归档候选及同集草稿。candidate 表示技术检查和来源核对通过，内容验收仍待确认。',
       properties: {
@@ -1153,6 +1168,13 @@ const DESCRIPTION = '处理一集短剧的字幕、渲染准备、成片与检�
   + '尾帧通过 framemd5 与顺序解码末帧核对，失败先顺序重取，仍无法证明则报错。'
   + '缺参数/文件、命令失败等无法执行的问题报错；成片质量问题保留文件与实测参数，按 checks、ok=false、failures 返回中文修法。'
 
+function unattendedVerifyAssignment(ctx: Context, agent: ToolRunContext['agent']): boolean {
+  if (agent === undefined) return false
+  const coordinator = (ctx.get as (name: string) => unknown)('sessionCoordinator') as
+    { isUnattendedProduction?: (origin: typeof agent) => boolean } | undefined
+  return typeof coordinator?.isUnattendedProduction === 'function' && coordinator.isUnattendedProduction(agent)
+}
+
 /** Copy immutable review collections into the tool's mutable JSON output types without changing the internal report. */
 function toolSpeechCoverage(report: SpeechCoverageReport) {
   return { ...report,
@@ -1344,6 +1366,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       speech_transcripts, speech_decisions, ...args }, exec) => {
       const session = exec.agent?.session
       const unattended = unattendedReviewMode(ctx)
+      const deferVerifyListening = args.method === 'verify' && unattendedVerifyAssignment(ctx, exec.agent)
       const withProof = async (detail: string, verify: (scope: ProofScope, signal: AbortSignal) => void | Promise<void>) => {
         const state = (status: 'waiting' | 'resumed' | 'cancelled') => {
           ctx.logger.info('EP%s %s: %s (%s)', args.episode, detail, status, exec.callId)
@@ -1384,7 +1407,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         ...(last_shot === undefined ? {} : { lastShot: last_shot }),
         ...(ending_audio === undefined ? {} : { endingAudio: ending_audio }),
         ...(ending_effect === undefined ? {} : { endingEffect: ending_effect }),
-      }, unattended ? { ...settings, unattendedReview: true } : settings, (binding, projectRoot) => withProof(
+      }, unattended || deferVerifyListening ? { ...settings, unattendedReview: true } : settings, (binding, projectRoot) => withProof(
         'SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少源片复验服务', async (scope, signal) => {
           if (binding.localDialoguePatch !== undefined) {
             if (scope.verifyDialogue === undefined) throw Error('SOURCE_DIALOGUE_PATCH: 当前 Muse 未启用同一会话的修音源片复验。')

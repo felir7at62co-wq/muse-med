@@ -1226,6 +1226,20 @@ interface ToolOutputMap {
   drama_render: {
     /** 产生本结果的操作。 */
     method: "prepare" | "render" | "verify" | "subtitles" | "audio_preview" | "subtitle_overlay" | "speech_coverage" | "subtitle_layout" | "stage_delivery";
+    /** 当前已验短剧成片的标准人工试听表单。 */
+    content_listening_request?: {
+      tool: "ask_user_question";
+      arguments: {
+        questions: {
+          id: string;
+          question: string;
+          options: {
+            label: string;
+          }[];
+        }[];
+      };
+      guidance: string;
+    };
     /** 单集归档候选及同集草稿。candidate 表示技术检查和来源核对通过，内容验收仍待确认。 */
     delivery_package?: {
       status: "candidate";

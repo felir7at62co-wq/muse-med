@@ -21,6 +21,7 @@ import { offlineWordReceipt, type OfflineWordReceiptVerifier } from '../src/offl
 import type { LocalDialoguePatchSourceBinding } from '../src/source-qa.ts'
 import * as Speech from '../src/speech-coverage.ts'
 import * as Staging from '../src/stage-delivery.ts'
+import * as Verify from '../src/verify.ts'
 import * as VideoInspection from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
 import { episodePaths } from '../src/paths.ts'
 import { verifyPreparedSubtitleClock } from '../src/prepare.ts'
@@ -163,6 +164,34 @@ it('rejects listening decisions without their transcript mapping and draft argum
     .toThrow(/speech_decisions 需要同时提供 speech_transcripts/u)
   expect(() => resolveCall({ method: 'verify', project: '.', episode: 2, draft: 'draft' }))
     .toThrow(/draft 仅用于 stage_delivery/u)
+})
+
+it('defers the verify listening question only for the active unattended assignment in an attended Host', async () => {
+  const ctx = new Context()
+  await mountAgentLoopTestDependencies(ctx)
+  const harness = await mountAgentLoopTestHarness(ctx)
+  const assigned = await harness.create(SessionId('verify-unattended-assignment'))
+  const ordinary = await harness.create(SessionId('verify-ordinary-session'))
+  const isUnattendedProduction = vi.fn((agent: typeof assigned) => agent === assigned)
+  const stopAfterSettings = vi.spyOn(Verify, 'verifyEpisode').mockRejectedValue(Error('verify settings inspected'))
+  try {
+    apply(ctx)
+    const tool = ctx.tools.get('drama_render')
+    if (tool === undefined) throw Error('Renderer registration missing')
+    const args = { method: 'verify', project: '.', episode: 2, output: 'candidate.mp4',
+      timeline: 'timeline.json', subtitle_srt: 'final.srt' }
+    await expect(tool.execute(args, { ...runContext(), agent: ordinary })).rejects.toThrow('verify settings inspected')
+    expect(stopAfterSettings.mock.lastCall?.[0].settings.unattendedReview).toBeUndefined()
+    ctx.provide('sessionCoordinator', { mode: { unattended: false }, isUnattendedProduction } as never)
+    await expect(tool.execute(args, { ...runContext(), agent: assigned })).rejects.toThrow('verify settings inspected')
+    expect(stopAfterSettings.mock.lastCall?.[0].settings.unattendedReview).toBe(true)
+    await expect(tool.execute(args, { ...runContext(), agent: ordinary })).rejects.toThrow('verify settings inspected')
+    expect(stopAfterSettings.mock.lastCall?.[0].settings.unattendedReview).toBeUndefined()
+    expect(isUnattendedProduction.mock.calls).toEqual([[assigned], [ordinary]])
+  } finally {
+    stopAfterSettings.mockRestore()
+    await ctx.fiber.dispose()
+  }
 })
 
 it.each([false, true])('carries optional listening artifacts into the real staging entry without accepting an invalid draft: %s', async (speech) => {
