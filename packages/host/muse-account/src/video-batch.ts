@@ -101,10 +101,11 @@ const batchRecord = z.object({
   /** When the latest start or resume ran the batch; absent in batches written before it was kept. */
   run_started_at: z.string().optional(),
   /**
-   * The spending line of the latest start or resume: what was spent before it and the cap its money card showed; null when
-   * that card had no cap; absent before a start and in batches written before it was kept.
+   * The money card of each start and resume, oldest first: when that run started, what the batch had spent before it, and the
+   * estimate and cap the card showed, null when it showed none. The latest card sets the spending line. Absent before a start
+   * and in batches written before cards were kept.
    */
-  line: z.object({ before_fen: fen, cap_fen: fen }).nullable().optional(),
+  cards: z.array(z.object({ started_at: z.string(), before_fen: fen, estimate_fen: fen.nullable(), cap_fen: fen.nullable() })).optional(),
   /**
    * Portraits the latest estimate named whose enrolment failed. The money card of a start or resume shows them, and once it is
    * confirmed the shots that name them are sent with `confirm_portrait_fallback`.
@@ -368,11 +369,12 @@ function capOf(shots: readonly ShotRecord[], fallbackPercent: number): number | 
  * @returns The card's cap and the total spending at which the batch stops, or null when the card had no cap.
  */
 function lineOf(record: MuseVideoBatchRecord, fallbackPercent: number): { cap_fen: number; stop_at_fen: number } | null {
-  if (record.line === undefined) {
+  const card = record.cards?.at(-1)
+  if (card === undefined) {
     const cap = capOf(shotsOf(record).map(entry => entry.shot), fallbackPercent)
     return cap === null ? null : { cap_fen: cap, stop_at_fen: cap }
   }
-  return record.line === null ? null : { cap_fen: record.line.cap_fen, stop_at_fen: record.line.before_fen + record.line.cap_fen }
+  return card.cap_fen === null ? null : { cap_fen: card.cap_fen, stop_at_fen: card.before_fen + card.cap_fen }
 }
 /** Gateway text without any link, for a stop reason the person and the model read. */
 const unlinked = (text: string): string => text.replace(/https?:\/\/\S+/gu, '…').slice(0, 320)
@@ -981,8 +983,8 @@ export class MuseVideoBatches {
     record.cwd ??= origin.cwd ?? null
     record.finished_at = null
     record.notified = false
-    const before = lineSpent(shotsOf(record).map(entry => entry.shot))
-    record.line = draft.pending.cap_fen === null ? null : { before_fen: before, cap_fen: draft.pending.cap_fen }
+    record.cards = [...record.cards ?? [], { started_at: now, before_fen: lineSpent(shotsOf(record).map(entry => entry.shot)),
+      estimate_fen: draft.pending.estimate_fen, cap_fen: draft.pending.cap_fen }]
     delete record.stop
     await this.flush(record)
     this.launch(record, true)

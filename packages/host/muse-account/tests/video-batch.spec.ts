@@ -52,6 +52,10 @@ type ShotsOnDisk = MuseVideoBatchRecord['episodes'][number]['shots']
 /** Every shot of a batch as its file holds it now. */
 const onDisk = async (folder: string, id: string): Promise<ShotsOnDisk> =>
   (JSON.parse(await readFile(join(folder, `${id}.json`), 'utf8')) as MuseVideoBatchRecord).episodes.flatMap(entry => entry.shots)
+/** Each money card a batch's file keeps, as what was spent before it, its estimate and its cap. */
+const cardsOnDisk = async (folder: string, id: string) =>
+  (JSON.parse(await readFile(join(folder, `${id}.json`), 'utf8')) as MuseVideoBatchRecord).cards?.map(card =>
+    [card.before_fen, card.estimate_fen, card.cap_fen])
 
 it('prices shots per episode grouped by length, splits estimates of more than 200 entries, and keeps an unknown price unknown', async () => {
   const { client } = gateway()
@@ -332,7 +336,7 @@ it('stops a resumed batch past the cap on its resume card, on top of what was sp
     const { client, submitted } = gateway(key => key.endsWith('-2') ? { state: 'failed', cost: { fen: 200, state: 'exact' }, error: { kind: 'upstream', text: '额度不足' } }
       : key.endsWith('-2-r1') ? { state: 'done', cost: { fen: retry, state: 'exact' } }
         : key.endsWith('-3') || key.endsWith('-4') ? { state: 'done', cost: { fen: 337, state: 'exact' } } : { state: 'done' })
-    const { batches } = await setup(client, { concurrency: 1 })
+    const { batches, folder } = await setup(client, { concurrency: 1 })
     const start = await started(batches, [episode('1', [5, 5, 5, 5])])
     expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', spent: { fen: 700 }, totals: { done: 1, failed: 1, queued: 2 } })
     // The gateway gives no cap for what is left, so the resume card adds 6% to 1,011 and rounds up.
@@ -342,6 +346,7 @@ it('stops a resumed batch past the cap on its resume card, on top of what was sp
     const resumed = await batches.start(draft, { sessionId: 'session-1', cwd: undefined })
     // 700 was spent before the resume, so the batch stops past 700 + 1,072.
     expect(resumed.estimate).toMatchObject({ cap_fen: 1072, stop_at_fen: 1772, guard: 'on' })
+    expect(await cardsOnDisk(folder, start.batch_id)).toEqual([[0, start.estimate.fen, start.estimate.cap_fen], [700, 1011, 1072]])
     const view = await settled(batches, start.batch_id)
     if (!stops) {
       expect(view).toMatchObject({ state: 'done', spent: { fen: 1772 } })
@@ -357,7 +362,7 @@ it('stops a resumed batch past the cap on its resume card, on top of what was sp
 it('guards a priced resume of a batch whose first run was unpriced, without carrying prices to the whole batch', async () => {
   const { client } = gateway(key => key.endsWith('-2') ? { state: 'failed', error: { kind: 'upstream', text: '额度不足' } }
     : key.endsWith('-2-r1') ? { state: 'done', cost: { fen: 531, state: 'exact' } } : { state: 'done', cost: { fen: null, state: 'unpriced' } })
-  const { batches } = await setup(client, { concurrency: 1 })
+  const { batches, folder } = await setup(client, { concurrency: 1 })
   client.videoEstimate.mockResolvedValueOnce({ fen: null, basis: '未定价', items: [{ fen: null, basis: '未定价' }] })
   const start = await started(batches, [episode('1', [5, 5])])
   expect(start.estimate).toMatchObject({ fen: null, cap_fen: null, stop_at_fen: null, guard: 'off-unpriced' })
@@ -365,6 +370,7 @@ it('guards a priced resume of a batch whose first run was unpriced, without carr
   // The done shot has neither a price nor an estimate, so the line starts at 0.
   const resumed = await batches.start(await batches.replan(start.batch_id, {}), { sessionId: 'session-1', cwd: undefined })
   expect(resumed.estimate).toMatchObject({ fen: null, cap_fen: 530, stop_at_fen: 530, guard: 'on' })
+  expect(await cardsOnDisk(folder, start.batch_id)).toEqual([[0, null, null], [0, 500, 530]])
   // The retried shot was the last one, so the batch is done with the stop it passed recorded.
   const view = await settled(batches, start.batch_id)
   expect(view).toMatchObject({ state: 'done', spent: { fen: 531 }, stop: { reason: 'over-estimate', text: '这次确认后已花 ¥5.31，超过了 ¥5.30。' } })
