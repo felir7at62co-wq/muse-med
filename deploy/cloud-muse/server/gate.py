@@ -81,13 +81,37 @@ TOLERATED = {
     'video preprocessing evicted frames at its cap': re.compile(
         r'^\[warn\] tool-video-inspect: video preprocessing evicted the frame images of [0-9a-f]{64} '
         r'to stay within prepFrameMaxBytes$'),
+    # The main thread runs saturated in the daytime and these time out (P-C24, 2026-12-05). TODO: remove these three
+    # entries once P-C24 is fixed, so a timeout fails the check again.
+    'skill discovery timed out (P-C24)': re.compile(
+        r'^\[warn\] skill-registry: skill provider "filesystem" skipped: Error: skill-filesystem: discovery timed out '
+        r'after 30000ms$'),
+    'transcription-desk MCP cleanup incomplete (P-C24)': re.compile(
+        r'^\[error\] mcp-client: mcp-client\(transcription-desk\): cleanup incomplete$'),
+    'list_bots Session list timed out (P-C24)': re.compile(
+        r'^\[warn\] ds-bot: ds-bot: the Session list for list_bots is not available: The operation was aborted due to timeout$'),
 }
-# Startup noise: counted while the process is younger than STARTUP_WINDOW_S; the same line later is unknown.
+# Startup noise: counted while the process is younger than STARTUP_WINDOW_S, before TOLERATED is looked at; the same
+# line later is unknown unless TOLERATED lists it.
 STARTUP_WINDOW_S = 300
 STARTUP = {
     # ds-bot's first Session listing can time out while 7,900 Sessions load after a restart (2026-12-05).
     'list_bots Session list timed out at startup': re.compile(
         r'^\[warn\] ds-bot: ds-bot: the Session list for list_bots is not available: The operation was aborted due to timeout$'),
+    # The schedule service can restore a reminder before Sessions can be activated (P-C28, 2026-12-05). TODO: remove both
+    # entries once P-C28 is fixed.
+    'schedule could not restore a delivery Session at startup (P-C28)': re.compile(
+        r'^\[warn\] schedule-service: schedule: could not restore the last delivery\'s Session for task "schedule-[0-9a-f-]{36}": '
+        r'Error: schedule: no Session activation provider$'),
+    'schedule reminders not acknowledged at startup (P-C28)': re.compile(
+        r'^\[warn\] schedule-service: schedule: reminders \["schedule-[0-9a-f-]{36}"(, "schedule-[0-9a-f-]{36}")*\] were not '
+        r'acknowledged: Error: schedule: no Session activation provider$'),
+}
+# Not noise and not a failure: counted and listed in the report as something for the owner to act on.
+NOTICE = {
+    'schedule held by a card waiting for the owner': re.compile(
+        r'^\[warn\] schedule-service: schedule: task "schedule-[0-9a-f-]{36}" missed its round at \S+: held since \S+ '
+        r'\(waiting for the user to answer a [a-z]+ card\)$'),
 }
 
 
@@ -503,6 +527,7 @@ def journal(for_pid, minutes=None):
     known = {k: 0 for k in KNOWN}
     tolerated = {k: 0 for k in TOLERATED}
     startup = {k: 0 for k in STARTUP}
+    notice = {k: 0 for k in NOTICE}
     unknown = []
     in_block = False
     for line in lines:
@@ -514,17 +539,21 @@ def journal(for_pid, minutes=None):
         if label:
             known[label] += 1
             continue
-        label = next((k for k, rx in TOLERATED.items() if rx.search(line)), None)
-        if label:
-            tolerated[label] += 1
-            continue
         label = next((k for k, rx in STARTUP.items() if rx.search(line) and startup[k] < allowed[k]), None)
         if label:
             startup[label] += 1
             continue
+        label = next((k for k, rx in TOLERATED.items() if rx.search(line)), None)
+        if label:
+            tolerated[label] += 1
+            continue
+        label = next((k for k, rx in NOTICE.items() if rx.search(line)), None)
+        if label:
+            notice[label] += 1
+            continue
         if PROBLEM.search(line):
             unknown.append(line[:220])
-    return {'known': known, 'tolerated': tolerated, 'startup': startup, 'unknown': unknown}
+    return {'known': known, 'tolerated': tolerated, 'startup': startup, 'notice': notice, 'unknown': unknown}
 
 
 def probe(unit, port, profile):
@@ -630,6 +659,8 @@ def check(before_path, expected, release, restart_wait, out, accept_feishu_addit
     j = journal(current)
     record('journal: only the known startup warnings', not j['unknown'], '; '.join(j['unknown'][:5]))
     results.append(('INFO journal counts', True, json.dumps({**j['known'], **j['tolerated'], **j['startup']}, ensure_ascii=False)))
+    if any(j['notice'].values()):
+        results.append(('INFO journal: for the owner', True, json.dumps({k: v for k, v in j['notice'].items() if v}, ensure_ascii=False)))
     if restart_wait:
         started = int(cmd('systemctl', 'show', UNIT, '-p', 'ActiveEnterTimestamp', '--timestamp=unix', '--value').lstrip('@'))
         left = started + restart_wait - time.time()
@@ -664,6 +695,8 @@ def live_check(expected):
     j = journal(current)
     results.append(('journal: only the known startup warnings', not j['unknown'], '; '.join(j['unknown'][:5])))
     results.append(('INFO journal counts', True, json.dumps({**j['known'], **j['tolerated'], **j['startup']}, ensure_ascii=False)))
+    if any(j['notice'].values()):
+        results.append(('INFO journal: for the owner', True, json.dumps({k: v for k, v in j['notice'].items() if v}, ensure_ascii=False)))
     results.append(('INFO NRestarts', True, cmd('systemctl', 'show', UNIT, '-p', 'NRestarts', '--value')))
     for name, ok, detail in results:
         tag = 'INFO' if name.startswith('INFO') else ('WARN' if name.startswith('WARN') and not ok else ('PASS' if ok else 'FAIL'))

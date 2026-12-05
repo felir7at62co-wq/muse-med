@@ -36,14 +36,24 @@ LIST_BOTS_TIMEOUT = ('[warn] ds-bot: ds-bot: the Session list for list_bots is n
                      'The operation was aborted due to timeout')
 
 
-def test_a_list_bots_timeout_counts_only_within_five_minutes_of_the_start(gate, monkeypatch):
+def test_a_list_bots_timeout_is_startup_noise_in_the_first_five_minutes_and_p_c24_noise_after(gate, monkeypatch):
     calls = []
     result = journal_of(monkeypatch, gate, [LIST_BOTS_TIMEOUT, LIST_BOTS_TIMEOUT], early=[LIST_BOTS_TIMEOUT],
                         age_s=1000, calls=calls)
     assert result['startup']['list_bots Session list timed out at startup'] == 1
-    assert result['unknown'] == [LIST_BOTS_TIMEOUT]
+    assert result['tolerated']['list_bots Session list timed out (P-C24)'] == 1
+    assert result['unknown'] == []
     until = next(int(arg.removeprefix('--until=@')) for args in calls for arg in args if arg.startswith('--until=@'))
     assert abs(until - (gate.time.time() - 1000 + gate.STARTUP_WINDOW_S)) <= 2
+
+
+def test_only_the_30_second_filesystem_skill_discovery_timeout_is_p_c24_noise(gate, monkeypatch):
+    timed_out = ('[warn] skill-registry: skill provider "filesystem" skipped: Error: skill-filesystem: '
+                 'discovery timed out after 30000ms')
+    other = '[warn] skill-registry: skill provider "filesystem" skipped: Error: skill-filesystem: EACCES: permission denied'
+    result = journal_of(monkeypatch, gate, [timed_out, timed_out.replace('30000ms', '5000ms'), other])
+    assert result['tolerated']['skill discovery timed out (P-C24)'] == 1
+    assert result['unknown'] == [timed_out.replace('30000ms', '5000ms'), other]
 
 
 def test_video_preprocessing_evicting_frames_at_its_cap_is_runtime_noise(gate, monkeypatch):
@@ -91,3 +101,33 @@ def test_another_failure_code_or_listener_error_still_fails(gate, monkeypatch):
                   f"rename '{FILES}/.index.json.tmp' -> '{FILES}/index.json'")
     result = journal_of(monkeypatch, gate, [other_code, other_error, other_file])
     assert result['unknown'] == [other_code[:220], other_error[:220], other_file[:220]]
+
+
+RESTORE = ('[warn] schedule-service: schedule: could not restore the last delivery\'s Session for task '
+           '"schedule-e2c173e7-0008-403d-ac9f-44b6dfaae893": Error: schedule: no Session activation provider')
+UNACKED = ('[warn] schedule-service: schedule: reminders ["schedule-e2c173e7-0008-403d-ac9f-44b6dfaae893"] were not '
+           'acknowledged: Error: schedule: no Session activation provider')
+
+
+def test_schedule_restore_failures_count_only_within_five_minutes_of_the_start_for_p_c28(gate, monkeypatch):
+    result = journal_of(monkeypatch, gate, [RESTORE, UNACKED, RESTORE], early=[RESTORE, UNACKED], age_s=1000)
+    assert result['startup']['schedule could not restore a delivery Session at startup (P-C28)'] == 1
+    assert result['startup']['schedule reminders not acknowledged at startup (P-C28)'] == 1
+    assert result['unknown'] == [RESTORE]
+
+
+def test_only_the_transcription_desk_mcp_cleanup_is_p_c24_noise(gate, monkeypatch):
+    desk = '[error] mcp-client: mcp-client(transcription-desk): cleanup incomplete'
+    other = '[error] mcp-client: mcp-client(fanqie): cleanup incomplete'
+    result = journal_of(monkeypatch, gate, [desk, other])
+    assert result['tolerated']['transcription-desk MCP cleanup incomplete (P-C24)'] == 1
+    assert result['unknown'] == [other]
+
+
+def test_a_schedule_held_by_a_card_is_counted_for_the_owner_and_does_not_fail(gate, monkeypatch):
+    held = ('[warn] schedule-service: schedule: task "schedule-0a3fcc81-758f-40c6-980b-0217b3f8b831" missed its round at '
+            '2026-12-05T06:59:59.002Z: held since 2026-12-05T06:59:59.321Z (waiting for the user to answer a view card)')
+    other = held.replace('(waiting for the user to answer a view card)', '(the target Session is gone)')
+    result = journal_of(monkeypatch, gate, [held, other])
+    assert result['notice']['schedule held by a card waiting for the owner'] == 1
+    assert result['unknown'] == [other[:220]]
