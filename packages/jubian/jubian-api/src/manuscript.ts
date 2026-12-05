@@ -188,10 +188,13 @@ function uploadBody(owner: ManuscriptOwner, input: ManuscriptUploadInput, option
     argument('A purchased_adaptation registration needs an adaptation record, which only the Jubian workbench offers')
   }
   const needsSource = creation.code !== null && SOURCE_CREATION_CODES.has(creation.code)
-  const sourceScriptName = needsSource ? nonblank(input.sourceScriptName ?? '', 'sourceScriptName') : null
-  const sourcePlatformName = needsSource ? nonblank(input.sourcePlatformName ?? '', 'sourcePlatformName') : null
+  // The parenthesized names are the form's own words, so a question to the user never shows a field name.
+  const sourceScriptName = needsSource ? nonblank(input.sourceScriptName ?? '', 'sourceScriptName（原剧本名）') : null
+  const sourcePlatformName = needsSource
+    ? nonblank(input.sourcePlatformName ?? '', `sourcePlatformName（来源平台，最多 ${SOURCE_PLATFORM_MAX_LENGTH} 字）`)
+    : null
   if (sourcePlatformName !== null && sourcePlatformName.length > SOURCE_PLATFORM_MAX_LENGTH) {
-    argument(`sourcePlatformName must not exceed ${SOURCE_PLATFORM_MAX_LENGTH} characters`)
+    argument(`sourcePlatformName（来源平台）最多 ${SOURCE_PLATFORM_MAX_LENGTH} 字，现在 ${sourcePlatformName.length} 字`)
   }
   let copyrightOwner: string | null = null
   switch (input.hasCopyright) {

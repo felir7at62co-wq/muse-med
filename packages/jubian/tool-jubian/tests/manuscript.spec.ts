@@ -81,6 +81,8 @@ describe('manuscript reads', () => {
       producer_types: [{ value: 1 }, { value: 2 }], tags: { creationType: [{ tag_id: 10, code: 'original' }] } })
     expect(f.calls).toHaveLength(4)
     expect(f.calls.every(call => call.method === 'GET')).toBe(true)
+    // P-B56: the question to the user uses the form's own words and states the platform's length limit.
+    expect(result.next).toContain('问用户时说「原剧本名」和「来源平台（最多 100 字）」，不要把字段名说给用户')
   })
 
   it('maps name and paging to the bindable selector and reports first-page coverage separately', async () => {

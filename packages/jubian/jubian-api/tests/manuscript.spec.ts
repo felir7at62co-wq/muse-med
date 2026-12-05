@@ -89,12 +89,15 @@ describe('existing manuscript registration', () => {
   })
 
   it.each([11, 12, 14])('requires the source name and platform for the source creation tag %s', (creationType) => {
-    expect(() => buildManuscriptUploadRequest('produce', { ...INPUT, creationType }, OPTIONS)).toThrow()
+    // P-B56: each refusal names the field in the form's own words, so the question to the user can use them.
+    expect(() => buildManuscriptUploadRequest('produce', { ...INPUT, creationType }, OPTIONS))
+      .toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT', detail: 'sourceScriptName（原剧本名）' }))
     // Feedback 9cd9d249: Jubian refused a source-script registration without its platform ("请填写来源平台").
     expect(() => buildManuscriptUploadRequest('produce', { ...INPUT, creationType, sourceScriptName: '来源故事' }, OPTIONS))
-      .toThrow(/sourcePlatformName/)
+      .toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT', detail: 'sourcePlatformName（来源平台，最多 100 字）' }))
     expect(() => buildManuscriptUploadRequest('produce', { ...INPUT, creationType, sourceScriptName: '来源故事',
-      sourcePlatformName: '平'.repeat(101) }, OPTIONS)).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }))
+      sourcePlatformName: '平'.repeat(101) }, OPTIONS)).toThrow(expect.objectContaining({
+      code: 'INVALID_ARGUMENT', detail: 'sourcePlatformName（来源平台）最多 100 字，现在 101 字' }))
     expect(buildManuscriptUploadRequest('produce', { ...INPUT, creationType, sourceScriptName: ' 来源故事 ',
       sourcePlatformName: ` ${'平'.repeat(100)} ` }, OPTIONS).body)
       .toEqual({ ...BODY, creationType: String(creationType), sourceScriptName: '来源故事', sourcePlatformName: '平'.repeat(100) })
