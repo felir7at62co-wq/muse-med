@@ -3141,8 +3141,11 @@ export interface Config {
   readonly generationMaxImageBytes: number
   /** Largest source video uploaded for upscale or subtitle erase; the gateway enforces its own limit too. */
   readonly generationMaxVideoBytes: number
-  /** Image model used when a call names none; `muse-image` is the gateway's logical model that walks its channel chain. */
-  readonly generationImageModel: string
+  /**
+   * Model family of the image model a call without a named model uses: the first model whose ID is this value or starts with
+   * it and `-`, available now, in the gateway's image channel order. A model outside the family needs the person's choice.
+   */
+  readonly generationImageFamily: string
   /** How long `image_generate` waits for its jobs to finish before returning the ones still running; 0 returns at once. */
   readonly generationImageWaitMs: number
   /** Interval between job reads while `image_generate` or `generation_job` get waits. */

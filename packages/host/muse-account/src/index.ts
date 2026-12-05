@@ -164,8 +164,11 @@ export interface Config {
   readonly generationMaxImageBytes: number
   /** Largest source video uploaded for upscale or subtitle erase; the gateway enforces its own limit too. */
   readonly generationMaxVideoBytes: number
-  /** Image model used when a call names none; `muse-image` is the gateway's logical model that walks its channel chain. */
-  readonly generationImageModel: string
+  /**
+   * Model family of the image model a call without a named model uses: the first model whose ID is this value or starts with
+   * it and `-`, available now, in the gateway's image channel order. A model outside the family needs the person's choice.
+   */
+  readonly generationImageFamily: string
   /** How long `image_generate` waits for its jobs to finish before returning the ones still running; 0 returns at once. */
   readonly generationImageWaitMs: number
   /** Interval between job reads while `image_generate` or `generation_job` get waits. */
@@ -395,7 +398,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   generationImageWaitMs: Schema.number().step(1).min(0).max(600_000).default(60_000),
   generationPollMs: Schema.number().step(1).min(500).max(60_000).default(2_000),
   generationJobWaitMs: Schema.number().step(1).min(0).max(600_000).default(120_000),
-  generationImageModel: Schema.string().pattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u).default('muse-image'),
+  generationImageFamily: Schema.string().pattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u).default('gpt-image'),
   generationMaxItems: Schema.number().step(1).min(1).max(100).default(24),
   generationConcurrency: Schema.number().step(1).min(1).max(8).default(3),
   generationDirectory: Schema.string().pattern(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u).default('source/media/generated'),
@@ -570,7 +573,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (ctx.get('sandbox') !== undefined) generationDependencies.push('sandbox')
     try {
       await ctx.inject(generationDependencies, (scope) => {
-        const generated = mountMuseGenerationTools(scope, client, uploads, { imageModel: config.generationImageModel,
+        const generated = mountMuseGenerationTools(scope, client, uploads, { imageFamily: config.generationImageFamily,
           imageWaitMs: config.generationImageWaitMs, pollMs: config.generationPollMs, jobWaitMs: config.generationJobWaitMs,
           maxItems: config.generationMaxItems, concurrency: config.generationConcurrency,
           directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,

@@ -1,5 +1,6 @@
 /** Short Chinese lines that tell the agent which model really made a result, why the gateway changed channels, and the cost. */
 import type { MuseGenerationJob, MuseGenerationModels, MuseGenerationQuota } from './generation-types.ts'
+import { defaultImageModel, imageFamilyModels } from './image-family.ts'
 
 /** The gateway's channel-failure kinds, as the agent reads them. Unknown kinds read as a channel error. */
 const REASONS: Readonly<Record<string, string>> = {
@@ -63,42 +64,54 @@ export function costNote(job: Pick<MuseGenerationJob, 'cost' | 'state'>, quoted?
 }
 
 /**
- * Every note for one job: the channels tried, what a channel change means for the next images of the same set, what
- * repeating a failed job's request does, and the cost.
+ * What to do after an image model's channel was unavailable: nothing switched by itself, and another model needs the person's
+ * choice. An older gateway names its logical model in `hint`, which changes channels without asking, so that model is ruled out.
+ * @param error - The job's error.
+ * @param family - The image model family a call without a named model uses.
+ * @returns The note.
+ */
+function unavailableNote(error: NonNullable<MuseGenerationJob['error']>, family: string): string {
+  return `这个模型的渠道暂时不可用，没有自动换模型。对方点名要这个模型的话，换之前先问；否则不点名模型再出，会用第一个可用的 ${family} 模型，`
+    + `卡片上写明模型和价钱。${family} 以外的模型，先用 ask_user_question 把 generation_job models 列出的模型和价格给对方选`
+    + (error.hint === undefined ? '' : `；不要改用 ${error.hint}，它会不问就换渠道`)
+}
+
+/**
+ * Every note for one job: the channels tried, what a channel change means for the next images of the same set, what to do
+ * after an image model's channel was unavailable, what repeating a failed job's request does, and the cost.
  * @param job - A job read from the gateway.
- * @param imageModel - The image model sent when a call names none.
+ * @param family - The image model family a call without a named model uses.
  * @param quoted - The quote this job was submitted with, when the caller knows it.
  * @returns The notes in reading order; empty when there is nothing to say.
  */
-export function jobNotes(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model' | 'attempts' | 'cost'>, imageModel: string,
+export function jobNotes(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model' | 'attempts' | 'cost' | 'error'>, family: string,
   quoted?: number | null): string[] {
   const switched = switchNote(job)
   const follow = switched !== undefined && job.kind === 'image' && job.state === 'done'
-    ? `之后不点名模型的出图（用 ${imageModel}）会先从 ${String(job.model)} 开始，同一组图可能出自不同模型；`
+    ? `同一组图可能出自不同模型；之后不点名模型的出图会用第一个可用的 ${family} 模型，`
       + '要固定一个模型可以在 model 里点名，generation_job models 列出各模型现在的状态和价格'
     : undefined
+  const unavailable = job.kind === 'image' && job.error?.kind === 'upstream_unavailable' ? unavailableNote(job.error, family) : undefined
   // The gateway answers a repeated request_id with the original record whatever its state, so a failed job is never redone under it.
   const again = job.state === 'failed' || job.state === 'canceled'
     ? '同一个 request_id 原样再发只会读回这条记录，不会重出；要重出，换一个新的 request_id'
     : undefined
-  return [switched, follow, again, costNote(job, quoted)].filter((note): note is string => note !== undefined)
+  return [switched, follow, unavailable, again, costNote(job, quoted)].filter((note): note is string => note !== undefined)
 }
 
 /**
- * The image channel order, the models the gateway lists but does not run with their reason, and the models that failed
- * recently, in short lines.
+ * Which model an image call without a named model uses now and the family's order, the models the gateway lists but does
+ * not run with their reason, and the models that failed recently, in short lines.
  * @param models - The gateway's model lists.
- * @returns The notes; empty when the gateway gave no logical image model and no failing model.
+ * @param family - The image model family a call without a named model uses.
+ * @returns The notes, starting with the default image model.
  */
-export function modelNotes(models: MuseGenerationModels): string[] {
-  const notes: string[] = []
-  const { logical } = models.image
-  if (logical !== undefined) {
-    const current = logical.current ?? logical.chain[0]
-    const start = current === undefined ? '' : `，现在从 ${current} 开始`
-    const order = logical.chain.length === 0 ? '' : `，顺序 ${logical.chain.join(' → ')}`
-    notes.push(`出图默认 ${logical.id}${start}${order}`)
-  }
+export function modelNotes(models: MuseGenerationModels, family: string): string[] {
+  const members = imageFamilyModels(models.image, family)
+  const chosen = defaultImageModel(models.image, family, {})
+  const now = chosen === undefined ? `现在没有能用的 ${family} 模型` : `现在是 ${chosen.id}`
+  const order = members.length === 0 ? '' : `，顺序 ${members.map(model => model.id).join(' → ')}`
+  const notes = [`不点名模型的出图用 ${family} 里第一个能用的模型，${now}${order}；用 ${family} 以外的模型前先问对方`]
   for (const model of [...models.image.models, ...models.video.models]) {
     if (model.unavailable !== undefined) notes.push(`${model.id} 暂不可用：${model.unavailable.reason}`)
     else if (model.status === 'failing') notes.push(`${model.id} 最近出错（${reason(model.last_error_kind)}）`)

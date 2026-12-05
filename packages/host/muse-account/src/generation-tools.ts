@@ -15,6 +15,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
 import { callBotOf } from './call-labels.ts'
 import { jobNotes, modelNotes, quotaNote } from './generation-notes.ts'
+import { defaultImageModel } from './image-family.ts'
 import type {
   MuseGenerationAlternative, MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
   MuseGenerationMediaLink, MuseGenerationMediaType, MuseGenerationQuota, MuseGenerationQuote, MuseGenerationRatio, MuseGenerationReceipt,
@@ -51,8 +52,8 @@ interface SpendGate {
 
 /** Limits, defaults and executables chosen by the product configuration. */
 export interface MuseGenerationToolOptions {
-  /** Image model used when a call names none; the gateway's logical image model walks its own channel chain. */
-  readonly imageModel: string
+  /** Model family whose first available model an image item without a named model uses; see {@link defaultImageModel}. */
+  readonly imageFamily: string
   /** How long image_generate waits for its jobs to finish before returning the ones still running; 0 returns at once. */
   readonly imageWaitMs: number
   /** Interval between job reads while image_generate or generation_job get waits. */
@@ -139,6 +140,22 @@ class ImageChoicesError extends MuseGenerationError {
 const CHANNELS = ' channels lists each image channel this call could use with the ratios and counts it takes. When reason refuses the ratio, count or references, one channel must take an item\'s ratio and count together: pick a pair that one channel lists, or ask for several images at that ratio as several items of count 1. Fewer reference images also fit more channels.'
 
 /**
+ * The refusal when no model of the family can take an item: nothing is quoted or submitted, and the image models usable now
+ * come with their prices and status for the person to choose from.
+ * @param image - The gateway's image models.
+ * @param family - The configured model family.
+ * @returns An `upstream-unavailable` error, with those models as alternatives when there are any.
+ */
+function noFamilyModel(image: MuseGenerationModelFamily, family: string): MuseGenerationError {
+  const usable = image.models.filter(model => model.unavailable === undefined)
+    .map(model => ({ id: model.id, ...(model.price === undefined ? {} : { price: model.price }),
+      ...(model.status === undefined ? {} : { status: model.status }) }))
+  return new MuseGenerationError('upstream-unavailable',
+    `现在没有能出这张图的 ${family} 模型：都暂不可用、最近出错，或不支持这组比例和张数。没有报价，也没有提交；换别的模型要先问对方。`,
+    undefined, undefined, usable.length === 0 ? undefined : usable)
+}
+
+/**
  * A submitting call stopped while it submitted or waited, carrying what the gateway accepted. The tool pipeline records a
  * coded error thrown after a stop as the call's result, so the receipts reach the conversation instead of a bare abort.
  */
@@ -172,28 +189,24 @@ const FOLLOW = 'A finished item carries its result refs, the model that made it,
 /**
  * A tool's refusal or partial failure, without response bodies, links or credentials.
  * @param error - The failure a tool call caught.
- * @returns The failed result with its code, the gateway's sentence, hint, alternatives or usable image channels, and fixed
- *   guidance.
+ * @returns The failed result with its code, the gateway's sentence, alternatives or usable image channels, and fixed guidance.
  */
 export function generationFailure(error: unknown): {
   readonly state: 'failed'
   readonly code: MuseGenerationFailure | SaveCode
   readonly reason?: string
   readonly retryAfter?: number
-  readonly hint?: string
   readonly alternatives?: readonly MuseGenerationAlternative[]
   readonly channels?: readonly ImageChannel[]
   readonly guidance: string
 } {
   const code = error instanceof MuseGenerationError || error instanceof SaveError ? error.code : 'unavailable'
   const gateway = error instanceof MuseGenerationError ? error : undefined
-  // A named model that failed is never replaced here: the person or the agent decides from the hint or the alternatives.
-  const choice = gateway?.alternatives !== undefined
-    ? ' Nothing was switched. Show the person the reason and these other models with their prices, and let them choose.'
-    : gateway?.hint !== undefined ? ` ${gateway.hint} picks a working channel itself.` : ''
+  // A model that failed is never replaced here, and an older gateway's hint is not passed on: the person chooses.
+  const choice = gateway?.alternatives === undefined ? ''
+    : ' Nothing was switched to another model. Put these models with their prices on ask_user_question and let the person choose, then call again with the chosen one in model.'
   return { state: 'failed' as const, code, ...(gateway?.reason === undefined ? {} : { reason: gateway.reason }),
     ...(gateway?.retryAfter === undefined ? {} : { retryAfter: gateway.retryAfter }),
-    ...(gateway?.hint === undefined ? {} : { hint: gateway.hint }),
     ...(gateway?.alternatives === undefined ? {} : { alternatives: gateway.alternatives }),
     ...(error instanceof ImageChoicesError ? { channels: error.channels } : {}),
     ...(gateway?.quota?.limit_fen === undefined ? {} : { quota_limit_fen: gateway.quota.limit_fen }),
@@ -576,7 +589,7 @@ function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen:
   const uncertain = outcomes.flatMap(item => item.code === 'uncertain' ? [item.index] : [])
   const refused = outcomes.flatMap(item => item.job_id === undefined && item.code !== 'uncertain' ? [item.index] : [])
   const acceptedFen = sum(accepted.map(item => priced[item.index - 1]?.fen ?? null))
-  // Each distinct failure is explained once; the items keep their code, the gateway's sentence and any hint or alternatives.
+  // Each distinct failure is explained once; the items keep their code, the gateway's sentence and any alternatives.
   const failures = new Map<string, string>()
   // A note on several finished items, such as one channel change, is given once in shared_notes with their item numbers.
   const noted = noteSharing(outcomes.map((_item, index) => finished?.get(index)?.notes ?? []))
@@ -774,9 +787,15 @@ function compactJob(job: MuseGenerationJob) {
     ...(present(job.project) ? { project: job.project } : {}), ...(present(job.episode) ? { episode: job.episode } : {}),
     ...(prompt === '' ? {} : { prompt }), ...(job.outputs.length === 0 ? {} : { refs: job.outputs.map(output => output.ref) }),
     ...(job.cost === undefined ? {} : { cost_fen: job.cost.fen, ...(job.cost.state === 'exact' ? {} : { cost_state: job.cost.state }) }),
-    ...(job.error === undefined ? {} : { error: { kind: job.error.kind, text: job.error.text,
-      ...(job.error.hint === undefined ? {} : { hint: job.error.hint }) } }),
+    ...(job.error === undefined ? {} : { error: { kind: job.error.kind, text: job.error.text } }),
     ...(present(job.finished_at) ? { finished_at: job.finished_at } : {}) }
+}
+
+/** The job as the agent reads it, without an older gateway's error `hint`: that logical model changes channels without asking. */
+function shownJob(job: MuseGenerationJob): MuseGenerationJob {
+  if (job.error === undefined) return job
+  const { hint: _hint, ...error } = job.error
+  return { ...job, error }
 }
 
 /** One Chinese line counting jobs by state; a job that could not be read counts apart. */
@@ -1000,10 +1019,10 @@ export function mountMuseGenerationTools(ctx: Context,
         catch (_error) { exec.signal.throwIfAborted(); continue }
         if (job.state === 'queued' || job.state === 'running') continue
         open.delete(index)
-        const notes = jobNotes(job, options.imageModel, priced[index]?.fen)
+        const notes = jobNotes(job, options.imageFamily, priced[index]?.fen), shown = shownJob(job)
         finished.set(index, { job, notes, result: { state: job.state,
           ...(job.model === undefined || job.model === null ? {} : { model: job.model }), outputs: job.outputs,
-          ...(job.cost === undefined ? {} : { cost: job.cost }), ...(job.error === undefined ? {} : { error: job.error }) } })
+          ...(job.cost === undefined ? {} : { cost: job.cost }), ...(shown.error === undefined ? {} : { error: shown.error }) } })
       }
     }
     return finished
@@ -1182,18 +1201,37 @@ export function mountMuseGenerationTools(ctx: Context,
       ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...(item.count === undefined ? {} : { count: item.count }),
       ...(item.based_on === undefined ? {} : { based_on: generationRef(item.based_on) }),
       ...(item.purpose === undefined ? {} : { purpose: item.purpose }), ...episodeTag(item.episode),
-      model: model ?? options.imageModel, ...generationProject(project) },
+      ...(model === undefined ? {} : { model }), ...generationProject(project) },
     files: (item.files ?? []).map(path => ({ path, field: 'refs' as const, kind: 'image' as const })) }
+  }
+
+  /**
+   * The items of one image request as the gateway takes them, each naming its model. Without a named model, one read of the
+   * gateway's model list gives each item its {@link defaultImageModel}, so the quote, the money card and the submission agree.
+   * @param exec - The calling tool run.
+   * @param request - The request's items, its named model if any, and its drama title.
+   * @returns The planned items.
+   * @throws MuseGenerationError `upstream-unavailable` when no model of the family can take an item; nothing is quoted then.
+   */
+  async function imagePlans(exec: ToolRunContext, request: MuseImageRequest): Promise<Planned<'image'>[]> {
+    const planned = request.items.map(item => imagePlanned(item, request.model, request.project))
+    if (request.model !== undefined) return planned
+    const { image } = await client.models(exec.signal)
+    return planned.map((plan) => {
+      const chosen = defaultImageModel(image, options.imageFamily, plan.body)
+      if (chosen === undefined) throw noFamilyModel(image, options.imageFamily)
+      return { ...plan, body: { ...plan.body, model: chosen.id } }
+    })
   }
 
   const images: MuseImageGeneration = {
     quote: async (exec, request) => {
-      const planned = request.items.map(item => imagePlanned(item, request.model, request.project))
+      const planned = await imagePlans(exec, request)
       if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
       return (await priceAll(exec, 'image', await bodiesOf(exec, planned))).priced.map(item => item.fen)
     },
     submit: async (exec, request) => {
-      const planned = request.items.map(item => imagePlanned(item, request.model, request.project))
+      const planned = await imagePlans(exec, request)
       const submitted = await submitPlanned(exec, 'image', request.label, request.request_id, planned)
       if ('refused' in submitted) return { state: 'not-confirmed', reason: submitted.refused }
       const items = submitted.outcomes.map(outcome => ({ index: outcome.index, request_id: outcome.request_id,
@@ -1212,7 +1250,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   ctx.tools.register(defineTool({
     name: 'image_generate', deferLoading: true,
-    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. Each prompt is sent with a line asking for no real brands, trademarks or logos and no readable text; allow_text keeps only the brand part. References are result refs from earlier jobs or image files in the working folder. Without model, ${options.imageModel} uses whichever channel currently works; a named model is used exactly. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.${options.videoGeneration ? '' : ' Video is not made here: the 剧变 connector\'s video tools (jubian_video and the rest, with the person\'s own 剧变 account) make video.'}`,
+    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. Each prompt is sent with a line asking for no real brands, trademarks or logos and no readable text; allow_text keeps only the brand part. References are result refs from earlier jobs or image files in the working folder. Without model, each item uses the first available ${options.imageFamily} model in the gateway's channel order, and the quote and the money card name it with its price; a named model is used exactly. When no ${options.imageFamily} model can take an item, nothing is quoted or submitted: ask the person on ask_user_question before using another model. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.${options.videoGeneration ? '' : ' Video is not made here: the 剧变 connector\'s video tools (jubian_video and the rest, with the person\'s own 剧变 account) make video.'}`,
     parameters: {
       request_id: requestId, quote, model, project,
       items: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
@@ -1231,7 +1269,7 @@ export function mountMuseGenerationTools(ctx: Context,
     presentCall: args => ({ card: 'generic', title: `${args.items.length} image prompt(s)`, kind: 'execute' }),
     async execute(args, exec) {
       return submitOrFail(exec.signal, async () => {
-        const planned = args.items.map(item => imagePlanned(item, args.model, args.project))
+        const planned = await imagePlans(exec, { items: args.items, model: args.model, project: args.project })
         return run(exec, 'image', '生图', args.request_id, planned, args.quote === true, args.dir)
       })
     },
@@ -1288,7 +1326,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   ctx.tools.register(defineTool({
     name: 'generation_job', deferLoading: true,
-    description: `Read generation jobs and models, and save results. get reads one job_id (with wait_seconds it keeps reading until the job ends, which is how to follow an upscale, an erase or an image still running): state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis; with job_ids it reads up to ${options.maxItems} jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry hint (the image model that picks a working channel itself) or alternatives (other video models with prices), and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices and last known status, for images the default model's channel order, and this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; job_ids saves up to ${options.maxItems} jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale that came back silent. Nothing here submits or spends.`,
+    description: `Read generation jobs and models, and save results. get reads one job_id (with wait_seconds it keeps reading until the job ends, which is how to follow an upscale, an erase or an image still running): state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis; with job_ids it reads up to ${options.maxItems} jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry alternatives (other video models with prices); when an image model's channel was unavailable, the notes say to ask the person before another model is used; and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices and last known status, notes which ${options.imageFamily} model an image without model uses now, and gives this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; job_ids saves up to ${options.maxItems} jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale that came back silent. Nothing here submits or spends.`,
     parameters: {
       action: { type: 'string', enum: ['get', 'list', 'save', 'models'], required: true },
       job_id: { type: 'string', description: 'One job for get or save.' },
@@ -1322,15 +1360,17 @@ export function mountMuseGenerationTools(ctx: Context,
         }
         if (args.action === 'models') {
           const listed = await client.models(exec.signal), quota = await readQuota(exec.signal)
+          // The gateway's logical image model changes channels without asking, so only exact models are shown; a note names the default.
+          const shown = { ...listed, image: { models: listed.image.models } }
           // While this Host makes no video, the gateway's video models are left out and the note names where video is made.
-          const { video: _video, ...others } = listed
+          const { video: _video, ...others } = shown
           const models = options.videoGeneration ? listed : { ...listed, video: { models: [] } }
           // Without a quota or before quotas are enforced the gateway has no quota information, so nothing is shown.
           const line = quota === undefined ? undefined : quotaNote(quota)
-          const notes = [...modelNotes(models), ...(options.videoGeneration ? [] : [VIDEO_ELSEWHERE]),
+          const notes = [...modelNotes(models, options.imageFamily), ...(options.videoGeneration ? [] : [VIDEO_ELSEWHERE]),
             ...(line === undefined ? [] : [line])]
-          return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }),
-            ...(options.videoGeneration ? listed : others), ...(quota === undefined || line === undefined ? {} : { quota }) })
+          return generationResult({ state: 'ok', notes,
+            ...(options.videoGeneration ? shown : others), ...(quota === undefined || line === undefined ? {} : { quota }) })
         }
         if (args.action === 'get') {
           const deadline = Date.now() + waitMs(args.wait_seconds)
@@ -1340,7 +1380,7 @@ export function mountMuseGenerationTools(ctx: Context,
             const read = await readUntil(deadline, exec.signal, async () => await pool(ids, options.concurrency, async (id) => {
               try {
                 const job = await client.job(brandString<MuseGenerationJobId>(id), exec.signal)
-                return { row: compactJob(job), notes: jobNotes(job, options.imageModel), open: openJob(job) }
+                return { row: compactJob(job), notes: jobNotes(job, options.imageFamily), open: openJob(job) }
               } catch (error) {
                 exec.signal.throwIfAborted()
                 return { row: { job_id: id, code: generationFailure(error).code }, notes: [], open: false }
@@ -1352,8 +1392,8 @@ export function mountMuseGenerationTools(ctx: Context,
           if (args.job_id === undefined || !token.test(args.job_id)) throw new MuseGenerationError('invalid-input', 'get 需要 job_id 或 job_ids。')
           const id = brandString<MuseGenerationJobId>(args.job_id)
           const job = await readUntil(deadline, exec.signal, async () => await client.job(id, exec.signal), openJob)
-          const notes = jobNotes(job, options.imageModel)
-          return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }), job })
+          const notes = jobNotes(job, options.imageFamily)
+          return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }), job: shownJob(job) })
         }
         if (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 50)) throw new MuseGenerationError('invalid-input', 'limit 只能是 1–50。')
         if (args.q !== undefined && args.q.length > 50) throw new MuseGenerationError('invalid-input', 'q 最多 50 个字。')
@@ -1364,8 +1404,8 @@ export function mountMuseGenerationTools(ctx: Context,
           ...(args.who === undefined ? {} : { who: args.who }), ...generationProject(args.project),
           ...(args.limit === undefined ? {} : { limit: args.limit }) }
         const page = await client.list(query, exec.signal)
-        const rows = page.items.map(row => args.full === true ? row : compactJob(row))
-        const { items, ...shared } = withNotes(rows, page.items.map(row => jobNotes(row, options.imageModel)))
+        const rows = page.items.map(row => args.full === true ? shownJob(row) : compactJob(row))
+        const { items, ...shared } = withNotes(rows, page.items.map(row => jobNotes(row, options.imageFamily)))
         return generationResult({ state: 'ok', ...page, items, ...shared })
       } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
     },

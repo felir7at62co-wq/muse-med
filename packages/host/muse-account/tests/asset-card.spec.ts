@@ -61,7 +61,7 @@ async function fixture(answer: 'yes' | 'no' = 'yes', sync?: AssetSyncService, pu
   const jobs = new Map<string, MuseGenerationJob>()
   let submitted = 0
   const client = {
-    quote: vi.fn<MuseGenerationClient['quote']>(async () => ({ fen: 60, basis: 'gpt-image-2', model: 'muse-image' })),
+    quote: vi.fn<MuseGenerationClient['quote']>(async () => ({ fen: 60, basis: 'gpt-image-2', model: 'gpt-image-2' })),
     submit: vi.fn<MuseGenerationClient['submit']>(async (_operation, key) => {
       submitted += 1
       const id = `job-${submitted}`
@@ -70,11 +70,13 @@ async function fixture(answer: 'yes' | 'no' = 'yes', sync?: AssetSyncService, pu
     }),
     job: vi.fn<MuseGenerationClient['job']>(async id => jobs.get(id) ?? job(id, 'failed')),
     media: vi.fn<MuseGenerationClient['media']>(async refs => refs.map(ref => ({ ref, url: `${origin}/${ref}.png`, expires_at: Date.now() + 60_000, kind: 'image' as const, mime: 'image/png', bytes: PNG.length }))),
-    list: vi.fn<MuseGenerationClient['list']>(), upload: vi.fn<MuseGenerationClient['upload']>(), models: vi.fn<MuseGenerationClient['models']>(),
+    list: vi.fn<MuseGenerationClient['list']>(), upload: vi.fn<MuseGenerationClient['upload']>(),
+    models: vi.fn<MuseGenerationClient['models']>(async () => ({ upscale: null, erase: null, video: { models: [] },
+      image: { models: [{ id: 'gemini-3.1-flash-image' }, { id: 'gpt-image-2', price: { unit: 'image' as const, yuan_per_unit: 0.6 } }] } })),
     quota: vi.fn<MuseGenerationClient['quota']>(),
   }
   const fiber = ctx.plugin({ inject: ['tools', 'connection', 'sessionPersistence'], apply: (scope: Context) => {
-    const { images } = mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageModel: 'muse-image', imageWaitMs: 0, pollMs: 10, jobWaitMs: 0,
+    const { images } = mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageFamily: 'gpt-image', imageWaitMs: 0, pollMs: 10, jobWaitMs: 0,
       maxItems: 3, concurrency: 2, directory: 'source/media/generated', maxDownloadBytes: 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg',
       ffprobePath: 'ffprobe', commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536, videoGeneration: false })
     mountMuseAssetCard(scope, images, { pollMs: 10, followMs: 60_000, ...(publish === undefined ? {} : { publish }),
@@ -142,6 +144,8 @@ it('makes the open assets once the spending rule agrees, follows each image into
   expect(f.confirm).toHaveBeenCalledTimes(1)
   expect(f.confirm.mock.calls[0]?.[0]).toMatchObject({ fen: 180 })
   expect(f.client.submit.mock.calls.map(call => call[1])).toEqual(['asset-k1-1', 'asset-k1-2', 'asset-k1-3'])
+  // Without a named model each image uses the first available gpt-image model, as image_generate does.
+  expect(f.client.submit.mock.calls.map(call => (call[2] as { model?: string }).model)).toEqual(['gpt-image-2', 'gpt-image-2', 'gpt-image-2'])
   expect((await f.card()).items.map(item => item.versions[0]?.state)).toEqual(['making', 'making', 'making'])
 
   // Asking again while they are being made submits nothing new.
