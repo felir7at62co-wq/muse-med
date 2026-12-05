@@ -15,7 +15,7 @@ import {createCredit} from './credit.mjs';
 import {createCreditStore, MICROS_PER_YUAN} from './credit-store.mjs';
 
 const GPT='tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)';
-const PRICES={success:true,group_ratio:{default:1},data:[
+const PRICES={success:true,pricing_version:'relay-test',group_ratio:{default:1},data:[
  {model_name:'gpt-image-2.5-sunburst',quota_type:0,model_ratio:37.5,completion_ratio:2,billing_expr:GPT},
  {model_name:'gpt-image-2.6-sunburst',quota_type:0,model_ratio:37.5,completion_ratio:2},
  {model_name:'doubao-seedance-2-0-260128',quota_type:0,billing_expr:'u("resolution") == "1080p" ? tier("1080p", u("tokens") * 51 / 1000000) : tier("480p_720p", u("tokens") * 46 / 1000000)'},
@@ -595,6 +595,7 @@ test('剧变\'s own charge for an image reaches its job as exact micro-yuan with
  assert.deepEqual((await s.settled(first.body.job_id)).cost,{fen:5,yuan:'0.05',state:'estimated',basis:estimate});
  assert.equal(credit.supplierCharges([{requestId:upstream,micros:84100}]),1);
  assert.equal(ledger.charge('gen:acct:supplier-1').micros,84100);
+ assert.equal(ledger.charge('gen:acct:supplier-1').price_version,'relay-test','the charge names the list version its estimate used');
  assert.deepEqual((await s.job(first.body.job_id)).cost,{fen:9,yuan:'0.09',state:'exact',basis:estimate+'；按剧变实际扣费 ¥0.0841 结算',micros:84100});
  assert.equal(credit.supplierCharges([{requestId:upstream,micros:41000}]),1,'剧变 reconciles the call');
  const listed=(await s.call('GET','/api/muse/gen/jobs')).body.items.find(item=>item.job_id===first.body.job_id);

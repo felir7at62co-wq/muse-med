@@ -638,9 +638,10 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    ...['estimated','exact','unpriced','refunded'].includes(fields.cost_state)?{cost_state:fields.cost_state}:{},
    ...output?.key?{media:{tos_key:output.key},...Number.isFinite(output.sec)?{seconds:output.sec}:{}}:{}});
  }
+ // `price_version` in `fields` names the price the cost used; it labels the ledger charge and is not a job column.
  function finish(row,params,fields){
-  const final={cost_fen:row.cost_fen,cost_state:row.cost_state,...fields},at=now();
-  const ok=store.update(row.id,{...final,params_json:scrub(params),finished_at:at},['running','queued']);
+  const final={cost_fen:row.cost_fen,cost_state:row.cost_state,...fields},at=now(),{price_version:priceVersion,...recorded}=final;void priceVersion;
+  const ok=store.update(row.id,{...recorded,params_json:scrub(params),finished_at:at},['running','queued']);
   if(ok&&credit)try{credit.genSettle(row,final);}catch(error){console.error(`[muse-credit] job ${row.id} charge was not settled: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
   if(ok&&row.kind==='video')syncFinishedClip(row.id,final);
   if(ok){
@@ -740,15 +741,17 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  async function completeImage(row,params,model,entry,result,attempts){
   const outputs=[],received=result.images.length;
   for(let index=0;index<received;index++){const item=result.images[index];result.images[index]=null;try{outputs.push(await storeImage(row,index,item));}catch(error){void error;console.error(`[muse-gen] job ${row.id} image ${index} not stored`);}}
-  const usage=result.usage,fallback=pricing.image({model,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:received,refs:params.refs?.length??0}).fen;
-  const cost=pricing.imageCost({model,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,usage,images:received,quoteFen:fallback});
+  const usage=result.usage,fallback=pricing.image({model,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:received,refs:params.refs?.length??0});
+  const cost=pricing.imageCost({model,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,usage,images:received,quoteFen:fallback.fen});
   const doubled=attempts.filter(item=>item.possible_double_charge).length;
   let basis=Number.isSafeInteger(entry.fenPerImage)?`剧变 ${model}，按实测每张约 ${money(entry.fenPerImage)} 估算`
    :usage&&cost.fen!==null?`剧变 ${model}，按 token：输入 ${usage.input}、输出 ${usage.output}${cost.state==='estimated'?'（按价目倍率折算）':''}`
    :cost.fen===null?`剧变 ${model}，价目表里没有这个模型的价格`:`剧变 ${model}，供应商没回用量，按报价估算`;
   if(doubled)basis+=`；另有 ${doubled} 次超时的尝试可能也扣了费`;
   const units={...parse(row.units_json,{}),images:outputs.length,...usage?{tokens_in:usage.input,tokens_out:usage.output}:{},...typeof result.requestId==='string'?{upstream_request_id:result.requestId}:{}};
-  const fields={model,units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis,outputs_json:JSON.stringify(outputs)};
+  // When the quote stands, it is the answering model's quote, whose version can differ from the held quote's (the chain's first model).
+  const fields={model,units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis,outputs_json:JSON.stringify(outputs),
+   price_version:cost.fen===null?null:cost.version??fallback.version};
   if(!outputs.length)return finish(row,params,{...fields,status:'failed',error_kind:'storage_failed',error_text:TEXT.storage});
   return finish(row,params,{...fields,status:'done',progress:null});
  }
@@ -820,7 +823,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const content=/sensitive|risk|moderation|policy|审核|违规|敏感/i.test(state.errorCode??'');
   if(Number.isSafeInteger(state.tokens)&&state.tokens>0&&row.kind==='video'){
    const cost=pricing.videoCost({model:row.model,tokens:state.tokens,resolution:params.resolution,quoteFen:row.quote_fen});
-   return finish(row,params,{...failure(row,params,content?'content_rejected':'task_failed'),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:`剧变 ${row.model}，失败但按 token 计费：${state.tokens}`});
+   return finish(row,params,{...failure(row,params,content?'content_rejected':'task_failed'),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:`剧变 ${row.model}，失败但按 token 计费：${state.tokens}`,price_version:cost.version});
   }
   return finish(row,params,failure(row,params,content?'content_rejected':'task_failed'));
  }
@@ -840,7 +843,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    cost=pricing.eraseCost(state.durationSec,row.quote_fen);basis=Number.isFinite(state.durationSec)?`MediaKit 字幕擦除精细化版，按 ${Math.round(state.durationSec*10)/10} 秒`:'MediaKit 字幕擦除，火山没回时长，按报价估算';
    units={...units,...Number.isFinite(state.durationSec)?{seconds:state.durationSec}:{}};
   }
-  const fields={units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis};
+  const fields={units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis,price_version:cost.version};
   let head;
   try{head=await fetchInto(key,state.resultUrl,'video/mp4');}
   catch(error){
@@ -921,7 +924,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const clip=job.clip?{entrance:'ours',job_id:id,account:session.id,...job.clip,prompt:job.prompt,quote_fen:job.quote.fen,
    model:{model:job.model,resolution:job.params.resolution,ratio:job.params.ratio,seconds:job.params.duration_sec,audio:job.params.audio}}:undefined;
   if(clip)try{videoProjects.checkClip(clip);}catch(error){if(error instanceof VideoProjectError)throw new HttpError(error.status,error.code,error.reason);throw error;}
-  const hold=()=>credit?.genHold({account:session.id,requestId:job.requestId,kind,model:job.model,quoteFen:job.quote.fen,labels:{...creditLabels(req.headers),...job.project?{project:String(job.project).slice(0,40)}:{}}});
+  const hold=()=>credit?.genHold({account:session.id,requestId:job.requestId,kind,model:job.model,quoteFen:job.quote.fen,
+   labels:{...creditLabels(req.headers),...job.project?{project:String(job.project).slice(0,40)}:{},price_version:job.quote.version}});
   const quotaError=refused=>new HttpError(402,'quota_exhausted',refused.reason,{left_fen:refused.left_fen,quota_kind:refused.quota_kind,...refused.need_fen===undefined?{}:{need_fen:refused.need_fen},...refused.lead_name?{lead_name:refused.lead_name}:{}});
   const task={status:'queued',cost_fen:job.quote.fen,cost_state:job.quote.fen===null?'unpriced':'estimated',cost_basis:job.basis,params_json:JSON.stringify(job.params)};
   // A staged job cannot be sent during recovery, including after a rollback to an older gateway.

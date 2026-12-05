@@ -246,19 +246,24 @@ test('a chat request no model answered is released; an answer without usage char
  assert.equal(store.charge('chat:r2').micros,1000);assert.equal(store.charge('chat:r2').basis,'quote');
 });
 
-test('a generation job needs its whole quote, settles at its cost, and releases when it costs nothing',()=>{
+test('a generation job needs its whole quote, settles at its cost, and releases when it costs nothing; its charge names the price version',()=>{
  const {store,credit}=setup();give(credit,'p:ann',10);
  const refused=credit.genHold({account:'ann',requestId:'v1',kind:'video',model:'seedance',quoteFen:6000});
  assert.equal(refused.quota_kind,'not_enough');assert.equal(refused.need_fen,6000);assert.equal(refused.reason,'这一单要 ¥60.00，你只剩 ¥10.00；找组长 张组长 加');
- assert.equal(credit.genHold({account:'ann',requestId:'v2',kind:'video',model:'seedance',quoteFen:600,labels:{batch_id:'b1'}}),null);
+ assert.equal(credit.genHold({account:'ann',requestId:'v2',kind:'video',model:'seedance',quoteFen:600,labels:{batch_id:'b1',price_version:'list-a'}}),null);
+ assert.equal(store.charge('gen:ann:v2').price_version,'list-a','the hold names the quote\'s price');
  credit.genSettle({account_id:'ann',request_id:'v2',model:'seedance',units_json:'{}'},{status:'uncertain'});
  assert.equal(store.charge('gen:ann:v2').state,'held');
- credit.genSettle({account_id:'ann',request_id:'v2',model:'seedance',units_json:'{}'},{status:'done',cost_fen:550,cost_state:'exact',units_json:'{"seconds":5}'});
+ credit.genSettle({account_id:'ann',request_id:'v2',model:'seedance',units_json:'{}'},{status:'done',cost_fen:550,cost_state:'exact',units_json:'{"seconds":5}',price_version:'list-b'});
  assert.equal(store.charge('gen:ann:v2').micros,5_500_000);assert.equal(store.charge('gen:ann:v2').batch_id,'b1');
+ assert.equal(store.charge('gen:ann:v2').price_version,'list-b','a cost priced again names that price');
  credit.genHold({account:'ann',requestId:'v3',kind:'image',model:'gpt-image-2',quoteFen:20});
  credit.genSettle({account_id:'ann',request_id:'v3',model:'gpt-image-2',units_json:'{}'},{status:'failed',cost_fen:0,cost_state:'estimated'});
  assert.equal(store.charge('gen:ann:v3').state,'released');
- assert.equal(store.wallet('p:ann').available,10*Y-5_500_000);
+ credit.genHold({account:'ann',requestId:'v4',kind:'image',model:'gpt-image-2',quoteFen:1,labels:{price_version:'list-a'}});
+ credit.genSettle({account_id:'ann',request_id:'v4',model:'gpt-image-2',units_json:'{}'},{status:'done',cost_fen:1,cost_state:'estimated',price_version:null});
+ assert.equal(store.charge('gen:ann:v4').price_version,'list-a','a standing quote keeps the hold\'s version');
+ assert.equal(store.wallet('p:ann').available,10*Y-5_500_000-10_000);
 });
 
 test('generation recovery settles only matching final jobs and retains active or missing outcomes',()=>{

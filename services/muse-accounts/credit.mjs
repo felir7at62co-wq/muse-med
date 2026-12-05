@@ -248,7 +248,8 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   const priced=Number.isSafeInteger(fields.cost_fen),micros=priced?fields.cost_fen*FEN:0,model=fields.model??row.model,basis=!priced?'unpriced':fields.cost_state==='exact'?'list':'quote';
   // An image made through 剧变 names its request id in `units`: its charge waits for 剧变's amount like a chat call's.
   const requestId=typeof units?.upstream_request_id==='string'&&UPSTREAM_ID.test(units.upstream_request_id)?units.upstream_request_id:undefined;
-  store.settle({key,micros,state:'estimated',units,labels:{model_answered:model,basis,...requestId?{upstream_request_id:requestId}:{}}});
+  // A cost priced again names its price's version; when the quote stood (`price_version` null) the hold's version stays.
+  store.settle({key,micros,state:'estimated',units,labels:{model_answered:model,basis,price_version:fields.price_version,...requestId?{upstream_request_id:requestId}:{}}});
   // A video keeps 剧变's submit request id for reconciliation but does not wait for 剧变's log entry: how 剧变 logs a
   // video task (at submit, at completion, or both) is not yet known, so its charge stays at the provider-token price.
   if(charge.kind!=='video')awaitSupplier(key,requestId,model,basis,micros);
@@ -397,7 +398,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   },
   /**
    * Hold a generation job's quote (all of it must be left) right before the job is created; same request, same hold.
-   * @param {object} input `{account, requestId, kind, model, quoteFen, labels}`.
+   * @param {object} input `{account, requestId, kind, model, quoteFen, labels}`; `labels.price_version` names the quote's price.
    * @returns {object|null} Refusal or null.
    */
   genHold({account:id,requestId,kind,model,quoteFen,labels={}}){
@@ -411,7 +412,8 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    * Settle a generation job when it ends: its cost in fen (unpriced counts 0 with basis `unpriced`); a job with cost 0 or
    * cancelled releases its hold; an uncertain job keeps it.
    * @param {object} row Job row (`account_id`, `request_id`, `kind`, `model`, `units_json`).
-   * @param {object} fields Final fields (`status`, `cost_fen`, `cost_state`).
+   * @param {object} fields Final fields (`status`, `cost_fen`, `cost_state`, and `price_version` naming the price the cost used, or null
+   *  when the quote stood and the hold's `price_version` stays).
    * @returns {void}
    */
   genSettle:settleGeneration,
