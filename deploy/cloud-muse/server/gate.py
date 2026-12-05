@@ -61,6 +61,10 @@ KNOWN = {
     'subprocess containment fallback': re.compile(r'subprocess-local is using weaker process-tree containment'),
     'deprecated projection stateOf': re.compile(r'sessionProjections\.stateOf\(session, "[A-Za-z]+"\) is deprecated'),
     'bundled office skill shadowed': re.compile(r'skill "office" from bundled ignored because a higher-priority skill already exists'),
+    # The switch's stop can run past TimeoutStopSec while model streams close; systemd then kills the old process and
+    # the new one reports it (P-C23, 2026-12-05). TODO: remove this entry once P-C23 is fixed, so an unclean stop fails again.
+    'previous run ended without a clean shutdown (P-C23)': re.compile(
+        r"^\[warn\] muse-account: Muse's previous run \(process \d+\) ended without a clean shutdown after "),
 }
 # Runtime noise seen in the same journal; counted and reported, not a failure.
 TOLERATED = {

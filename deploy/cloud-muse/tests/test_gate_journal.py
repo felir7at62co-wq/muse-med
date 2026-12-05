@@ -43,6 +43,16 @@ def test_daytime_runtime_noise_is_counted_and_not_a_failure(gate, monkeypatch):
     assert result['tolerated']['agent/disposed listener read catch of undefined'] == 1
 
 
+def test_only_the_unclean_previous_run_line_is_known_for_p_c23(gate, monkeypatch):
+    unclean = ("[warn] muse-account: Muse's previous run (process 1385104) ended without a clean shutdown after "
+               '2026-12-05T04:25:37.982Z; running tool calls: job_output, video_ocr; JavaScript memory 2.0 GB of 6.2 GB. '
+               'Trace: 2026-12-05T04-25-37-982Z-exit-p1385104.json')
+    other = "[warn] muse-account: Muse's previous run (process 1385104) could not write its exit trace: EACCES"
+    result = journal_of(monkeypatch, gate, [unclean, other])
+    assert result['known']['previous run ended without a clean shutdown (P-C23)'] == 1
+    assert result['unknown'] == [other[:220]]
+
+
 def test_another_failure_code_or_listener_error_still_fails(gate, monkeypatch):
     other_code = ('[warn] muse-account: Muse model request failed: provider="muse-cloud-jubian" model="deepseek-v4.1-flash-1017" '
                   'code="AUTH" status=401 requestId=null')
