@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { SUBAGENT_DESCRIPTOR_VERSION } from '@deepseek-ai/dsh-subagent'
 import { parseFeedback } from './feedback.js'
 
 /** Reusable-experience criteria adapted from DS Bot's Apache-2.0 learning prompt. */
@@ -148,15 +149,18 @@ export function reviewInput(job, catalog, config) {
   return text
 }
 
+/** Provider named in the descriptor of a review Session; a one-shot child is never resumed through it. */
+export const REVIEW_PROVIDER = 'muse-skill-evolution'
+
 /**
  * Run one tool-free, single-step native review Session and return its completed text.
  * @param {object} ctx - Host Agent and Session services.
  * @param {object} config - Validated output and deadline limits.
- * @param {object} request - Review Session identity, system text, model input, route, Session metadata and message source.
+ * @param {object} request - Review Session identity, system text, model input, route, Session metadata, message source and child label.
  * @param {AbortSignal} signal - Cancellation owned by the caller.
  * @returns {Promise<string>} The assistant text of the completed review turn.
  */
-export async function runToolFreeReview(ctx, config, { sessionId: id, system, section, text, route, meta, source }, signal) {
+export async function runToolFreeReview(ctx, config, { sessionId: id, system, section, text, route, meta, source, label }, signal) {
   const sessionId = brandString(id)
   let reason
   const unsubscribe = ctx.on('session/event', (session, event) => {
@@ -174,7 +178,13 @@ export async function runToolFreeReview(ctx, config, { sessionId: id, system, se
     handle = await ctx.agents.create({
       sessionId, signal: combined, meta: { ...meta, origin: 'subagent', delegationDepth: 1 },
       agentOptions: { ...route, maxTokens: config.outputMaxTokens },
-      setup: (agentCtx) => {
+      setup: (agentCtx, agent) => {
+        // A review of a chat is a one-shot child of it. DSH reads a child only through its parent's address and only
+        // with this descriptor, appended before the first request; without one it reports the child as corrupt.
+        if (meta.parentSession !== undefined) {
+          agent.session.append('subagent/descriptor', { version: SUBAGENT_DESCRIPTOR_VERSION, mode: 'one-shot', provider: REVIEW_PROVIDER,
+            ...(label === undefined ? {} : { label }) })
+        }
         agentCtx.systemPrompt.section({ name: section, order: 0, text: system, complete: true, interpolate: false })
         agentCtx.tools.restrict({ allow: [], includeOwn: true })
         agentCtx.on('agent/pre-step', async ({ step }, next) => {
@@ -212,7 +222,8 @@ export async function reviewCompletedTurn(ctx, config, job, catalog, signal) {
   const text = reviewInput(job, catalog, config)
   const reply = await runToolFreeReview(ctx, config, { sessionId: job.reviewSessionId, system: REVIEW_SYSTEM, section: 'muse-skill-evolution:review', text, route: job.route,
     meta: { ...(job.source.cwd === undefined ? {} : { cwd: job.source.cwd }), parentSession: brandString(job.source.sessionId) },
-    source: { kind: 'muse-skill-evolution', form: 'notice', summary: 'Review reusable work experience', sourceSessionId: job.source.sessionId, sourceTurn: job.source.turn } }, signal)
+    source: { kind: 'muse-skill-evolution', form: 'notice', summary: 'Review reusable work experience', sourceSessionId: job.source.sessionId, sourceTurn: job.source.turn },
+    label: 'Skill review' }, signal)
   const evidence = JSON.parse(text)
   const proposal = parseReview(reply, config, evidence.work, evidence.catalogCoverage)
   return { proposal, reviewSessionId: job.reviewSessionId, evidenceCount: evidence.work.length,

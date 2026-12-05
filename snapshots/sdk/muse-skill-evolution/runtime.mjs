@@ -36,12 +36,14 @@ export async function apply(ctx) {
   const childEndings = []
   const rootCalls = []
   const rootResults = []
+  const descriptors = []
   let waitCount = 0, reviewRequests = 0, catalogSeen = false, loadedBodySeen = false
   ctx.on('session/created', session => {
     if (session.header.origin === 'subagent') childSessions.push(session)
   })
   ctx.on('session/event', (session, event) => {
     if (session.header.origin === 'subagent' && event.type === 'turn/end') childEndings.push(event.data.reason)
+    if (session.header.origin === 'subagent' && event.type === 'subagent/descriptor') descriptors.push({ ...event.data, requestsBefore: reviewRequests })
     if (session.header.origin !== 'subagent' && event.type === 'tool/result' && event.data.message.isError !== true) {
       rootResults.push(event.data.message.source.callId)
     }
@@ -124,6 +126,9 @@ export async function apply(ctx) {
       assert.deepEqual(childCalls, [])
       const child = childSessions[0]
       assert.equal(child.header.parentSession, agent.session.id)
+      assert.deepEqual(descriptors.map(({ version, ...rest }) => (assert.equal(typeof version, 'number'), rest)),
+        [{ mode: 'one-shot', provider: 'muse-skill-evolution', label: 'Skill review', requestsBefore: 0 }],
+        'A review is a described one-shot child of its chat before its first request, so DSH reads it through the chat')
       assert.equal(child.requestHeader().tools, undefined, 'A tool-free request omits the native header tools field')
       const reply = child.deriveMessages().findLast(message => message.role === 'assistant')
       assert.ok(reply, `Native review must produce a completed assistant response: ${JSON.stringify(childEndings)}`)

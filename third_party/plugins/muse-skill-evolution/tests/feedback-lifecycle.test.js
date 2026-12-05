@@ -60,7 +60,7 @@ async function fixture(t) {
         async create(options) {
           const sections = [], restrictions = []
           options.setup({ systemPrompt: { section: value => { sections.push(value) } },
-            tools: { restrict: value => { restrictions.push(value) } }, on: () => () => {} })
+            tools: { restrict: value => { restrictions.push(value) } }, on: () => () => {} }, { session: { append() {} } })
           assert.deepEqual(restrictions, [{ allow: [], includeOwn: true }])
           assert.ok(sections.some(section => section.complete === true))
           const child = { id: options.sessionId, header: options.meta }

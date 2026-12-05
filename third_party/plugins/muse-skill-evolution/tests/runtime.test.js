@@ -7,6 +7,7 @@ import { createEvolutionStore } from '../src/store.js'
 import { AFTER_EXAM_SYSTEM } from '../src/after-exam.js'
 import { examTree, SKILL_TEXT } from './exam-tree.js'
 import { createHash } from 'node:crypto'
+import { SUBAGENT_DESCRIPTOR_VERSION } from '@deepseek-ai/dsh-subagent'
 import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -33,10 +34,10 @@ function fixture(overrides = {}) {
       list: () => [...agents.values()], get: id => agents.get(id),
       async create(options) {
         const child = { id: options.sessionId, header: { ...options.meta } }
-        const captured = { options, sections: [], restrictions: [], hooks: new Map(), input: null, disposed: false }
+        const captured = { options, sections: [], restrictions: [], hooks: new Map(), appended: [], input: null, disposed: false }
         modelCalls.push(captured)
         options.setup({ systemPrompt: { section: section => captured.sections.push(section) }, tools: { restrict: restriction => captured.restrictions.push(restriction) },
-          on: (name, handler) => { captured.hooks.set(name, handler) } })
+          on: (name, handler) => { captured.hooks.set(name, handler) } }, { session: { append: (type, data) => { captured.appended.push({ type, data }) } } })
         const handle = {
           agent: {
             session: { ...child, deriveMessages: () => [{ role: 'assistant', content: [{ type: 'text', text: overrides.reply ?? JSON.stringify({ action: 'create',
@@ -139,6 +140,8 @@ test('completed root tool work creates a native logged reviewer with the origina
   const call = f.modelCalls[0]
   assert.equal(call.options.meta.parentSession, 'source')
   assert.equal(call.options.meta.origin, 'subagent')
+  // A one-shot child descriptor lets DSH read the review through its chat's address.
+  assert.deepEqual(call.appended, [{ type: 'subagent/descriptor', data: { version: SUBAGENT_DESCRIPTOR_VERSION, mode: 'one-shot', provider: 'muse-skill-evolution', label: 'Skill review' } }])
   assert.equal(call.options.agentOptions.model, 'source-model')
   assert.equal(call.sections[0].complete, true)
   assert.deepEqual(call.restrictions, [{ allow: [], includeOwn: true }])
@@ -638,6 +641,7 @@ test('an opened, completed folder starts a tool-free proposal while every Bot is
   assert.deepEqual(call.restrictions, [{ allow: [], includeOwn: true }])
   assert.equal(call.options.meta.parentSession, undefined)
   assert.equal(call.options.meta.origin, 'subagent')
+  assert.deepEqual(call.appended, [])
   assert.deepEqual(call.options.agentOptions, { provider: 'exam-provider', model: 'exam-model', maxTokens: f.config.outputMaxTokens })
   const text = call.input.content[0].text
   assert.doesNotMatch(text, /NEVER_READ|LEARNING_NOT_READY/)
