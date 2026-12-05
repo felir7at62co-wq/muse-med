@@ -224,7 +224,7 @@ When the credential store resolves to nothing, the row falls back — only then 
 
 ### The token Settings page
 
-The same credential has a page under **Settings → Jubian**. That page belongs to this package rather than to a generic configuration surface: the generic surface writes any reference a page names, while this one writes only `JUBIANAI_ADMIN_TOKEN`.
+The same credential has a page under **Settings → Connect → Connectors → Jubian**. That page belongs to this package rather than to a generic configuration surface: the generic surface writes any reference a page names, while this one writes only `JUBIANAI_ADMIN_TOKEN`.
 
 It reports whether a value is configured, which source supplies it, and whether this deployment can write it. A read-only source — the inherited process environment, for example — disables both buttons and says so. Save stores the pasted value through the Host credential service, Clear removes it, and neither answers with the value: the field is empty after a successful write, and the status line is the only evidence that a token is stored.
 
