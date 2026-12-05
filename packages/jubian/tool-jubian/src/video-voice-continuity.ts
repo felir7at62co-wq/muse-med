@@ -14,6 +14,7 @@ export interface SpeakingVoice {
   status: Status
   clear_dialogue: boolean
   existing_material_keys?: string[]
+  registration?: { readonly characterId: string; readonly periodId: string }
 }
 
 function rows(value: unknown): Row[] {
@@ -228,7 +229,9 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
       : suppliedVoice ? 'bind_existing' : 'missing'
     const slot = identity + '/' + text(period?.voice_period_id)
     const direct = spoken.some(match => !/(?:\bOS\b|\bVO\b|心声|内心|画外|旁白)/iu.test(match[1] ?? ''))
+    const characterId = text(character?.character_id), periodId = text(period?.voice_period_id)
     result.set(slot, { name, slot, status, clear_dialogue: direct || result.get(slot)?.clear_dialogue === true,
+      ...(status === 'missing' && characterId && periodId ? { registration: { characterId, periodId } } : {}),
       ...(status === 'bind_existing' && existingKeys.length ? { existing_material_keys: existingKeys } : {}) })
   }
   return [...result.values()]

@@ -32,6 +32,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { assertPaidVideoIntent, captureEpisodeContext, confirmImplicitVideoTargets, paidVideoIntent,
   preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
+import { VoiceFallback } from './video-voice-fallback.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -61,7 +62,7 @@ import { ASSET_CATEGORIES, resolveNaming } from './naming.ts'
 import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
-import { paymentTarget, readVideoBatchPreviews, resolveVideoBatchOptions, videoBatchReport } from './native.ts'
+import { paymentTarget, readVideoBatchPreviews, resolveVideoBatchOptions, videoBatchReport, videoVoiceFallbackCandidates } from './native.ts'
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection, assertSavedVideoModel, readSavedVideoModel, unattendedMode } from './video-session.ts'
 export { JubianVideoSelection } from './video-session.ts'
@@ -742,6 +743,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const imageBatch = resolveImageBatchOptions(config)
   const imageReferenceScan = resolveImageReferenceScanOptions(config)
   const videoBatch = resolveVideoBatchOptions(config)
+  const voiceFallback = config.requireVideoIntent && config.generationWatch ? new VoiceFallback() : undefined
   const storyboardBatch = resolveStoryboardBatchOptions(config)
   const deletionTaskScan = resolveDeletionTaskScanOptions(config)
   const promptRiskReview = resolvePromptRiskReview(config.promptRiskReview)
@@ -1231,8 +1233,58 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const bridge = await characterReferenceBridge(exec.agent)
         return await bridge.upload(exec.agent.session, characterReferenceUploadRequest(input), exec.signal)
       }
-      return await assetMethod(client, ledger, input, { naming, audioReferenceScan, assetRegistrationScan, voiceCoordinator })
+      const settled = voiceFallback && exec.agent && input.method === 'register' && input.asset_type === 4
+        && input.script_id !== undefined && input.character_id && input.voice_period_id && input.idempotency_key
+        ? voiceFallback.beginRegistration(exec.agent.session, { script_id: input.script_id, character_id: input.character_id,
+          voice_period_id: input.voice_period_id, idempotency_key: input.idempotency_key }) : undefined
+      let result: Record<string, unknown> | undefined
+      try {
+        result = await assetMethod(client, ledger, input, { naming, audioReferenceScan, assetRegistrationScan, voiceCoordinator })
+        return result
+      } finally {
+        settled?.(result)
+      }
     })(args),
+  }))
+
+  if (voiceFallback) registerJubianTool(defineTool({
+    name: 'jubian_confirm_missing_voice',
+    description: '仅在同会话的声线登记回执明确为 legacy-registration、正常登记无果时使用。核对已授权的剧变项目和具体分镜后，请这位用户选择是否让这些镜头暂时缺少该声线。没有直接发单或修改声线的权限。普通登记错误、仍可复用的声线或只预览场景不询问；其他镜头继续。',
+    parameters: { video_previews: { ...ARGS.video_previews, required: true,
+      description: '只列出受影响的原预览和各自对应的原指纹。' } },
+    output: OUTPUT,
+    execute: async (args, exec) => {
+      const agent = exec.agent, questions = ctx.get('userQuestions')
+      if (!agent || !questions || ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) {
+        throw new Error('Voice fallback requires the original Muse session and a live user answer.')
+      }
+      const currentMessage = () => operatorIntent()?.stateOf(agent.session).messageId
+      const messageId = currentMessage()
+      if (!messageId) throw new Error('No active production request covers the requested previews.')
+      const assertIntent = need(videoIntentFor(agent))
+      const packs = await readVideoBatchPreviews(args.video_previews, videoBatch.maxItems)
+      for (const pack of packs) await assertIntent(paymentTarget(pack.preview_path, pack.preview))
+      const candidates = await videoVoiceFallbackCandidates(ledger, packs)
+      const approve = voiceFallback.prepareApproval(agent.session, candidates)
+      if (!approve) return { status: 'normal_voice_path', paid_requests: 0,
+        next: '这批镜头未取得全部角色的旧网关故障证据。已有声线继续绑定。待处理镜头保留预览，其他镜头可继续。' }
+      const label = '仅这些镜头临时缺少该声线'
+      const id = 'jubian-confirm-missing-voice'
+      const list = packs.map((pack) => {
+        const target = paymentTarget(pack.preview_path, pack.preview)
+        const names = candidates.filter(item => item.key === pack.idempotency_key).map(item => item.speaker).join('、')
+        const card = `分镜卡 ${target.storyboardId}（${names}）`
+        return target.episode === null ? card : `第 ${target.episode} 集${card}`
+      }).join('、')
+      const answer = await questions.ask({ agent, signal: exec.signal, questions: [{ id,
+        question: `剧变项目 ${need(packs[0]).preview.scriptId}。以下镜头的部分声线暂时无法登记：${list}。这些镜头临时缺少对应声线时，人物听感可能不一致。`,
+        options: [{ label: '继续等待绑定' }, { label }] }] })
+      exec.signal.throwIfAborted()
+      const selected = answer.answers.length === 1 ? answer.answers[0] : undefined
+      const confirmed = selected?.id === id && selected.selected.length === 1 && selected.selected[0] === label
+        && selected.custom === undefined && currentMessage() === messageId && approve(messageId)
+      return { status: confirmed ? 'confirmed_exact_previews' : 'waiting_for_voice_reference', paid_requests: 0 }
+    },
   }))
 
   registerJubianTool(defineTool({
@@ -1491,6 +1543,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
         }
         const assertVideoIntent = videoIntentFor(agent, confirmed)
+        const allowVoiceFallback = agent && voiceFallback?.allowance(agent.session,
+          () => operatorIntent()?.stateOf(agent.session).messageId)
         const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
         const assertVideoModel = !config.sessionVideoSelection || !agent ? undefined : (model: Record<string, unknown>) => {
           if (service) service.assertCurrent(agent, model, warnings)
@@ -1514,6 +1568,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
             ...(assertVideoIntent ? { assertVideoIntent } : {}),
+            ...(allowVoiceFallback ? { allowVoiceFallback } : {}),
             ...(selectionVideoModel ? { selectionVideoModel } : {}),
           })
           // Only this Host's successful watch enrollment may issue these identities.
@@ -1644,7 +1699,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
           dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
           captured.lease.assertCurrent()
-          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings, assertVideoIntent)
+          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings, assertVideoIntent, allowVoiceFallback)
           captured.lease.assertCurrent()
           if (waiting.size && method === 'submit_video_batch') {
             const original = need(input.video_previews, 'video_previews')
