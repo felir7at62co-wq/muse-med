@@ -67,6 +67,15 @@ describe('content listening evidence', () => {
     expect(() =>{  verify([header, asked(), answered(2, [pass])]) }).not.toThrow()
   })
 
+  it('does not accept a native answer to a model-authored listening form', () => {
+    const improvised = { id: 'ep10-output-listening', question: question.question,
+      options: [...question.options, { label: '暂时无法试听' }] }
+    for (const candidate of [{ ...improvised, options: question.options }, { ...improvised, id: question.id }]) {
+      expect(() => verify([header, asked(1, callId, candidate), answered(2, [pass], { questionId: candidate.id })]))
+        .toThrow('CONTENT_REVIEW_PENDING')
+    }
+  })
+
   it('rejects missing answers and a pass declaration pasted into a normal user message', () => {
     expect(() =>{  verify([]) }).toThrow('CONTENT_REVIEW_PENDING')
     const declaration = event(3, 'user/message', createUserMessage({ source: { kind: 'user' },

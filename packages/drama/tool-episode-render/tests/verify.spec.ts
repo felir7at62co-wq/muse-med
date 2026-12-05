@@ -7,7 +7,7 @@ import { fileSha256 } from '../src/cache.ts'
 import { sourceRecordPathFor } from '../src/source-record.ts'
 import { createMediaToolkit } from '../src/ffmpeg.ts'
 import { NO_MEDIA } from '../src/report.ts'
-import { resolveSettings } from '../src/index.ts'
+import { resolveSettings, runDramaRender } from '../src/index.ts'
 import type { MediaFacts, SubtitleCue } from '../src/types.ts'
 import {
   decodeAt,
@@ -342,6 +342,45 @@ describe('verifyEpisode', () => {
     }))
     return { project, output, timeline, subtitle }
   }
+
+  it.each(['project', 'policy', 'ordinary', 'unattended', 'changed', 'missing receipt', 'other project'] as const)(
+    'returns an output-specific listening form only for a verified attended short-drama output (%s)', async (mode) => {
+      const files = await delivered()
+      const project = mode === 'other project' ? await tempProject() : files.project
+      if (mode === 'other project') temporary.push(project)
+      if (mode === 'policy') {
+        const document: unknown = JSON.parse(await readFile(files.timeline, 'utf8'))
+        await writePlaceholder(files.timeline, JSON.stringify(Object.assign({}, document, {
+          delivery: { width: 1440, height: 2560, fps: 60, require_source_review: true },
+        })))
+      } else if (mode !== 'ordinary') {
+        await writePlaceholder(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 13501 }))
+      }
+      const sha = await fileSha256(files.output)
+      const receipt = sourceRecordPathFor(files.output)
+      if (mode === 'changed') await writePlaceholder(files.output, 'different bytes')
+      if (mode === 'missing receipt') await rm(receipt)
+      const channel = stubChannel([
+        probeHandler({ [files.output]: { durationSeconds: 116.733332, video: {}, audio: {} } }),
+        decodeHandler(), () => ({}),
+      ]).channel
+      const report = await runDramaRender({
+        method: 'verify', project, episode: 2, output: files.output, timeline: files.timeline, subtitleSrt: files.subtitle,
+      }, { ...resolveSettings({ fontsDir: '' }), channel, unattendedReview: mode === 'unattended' })
+      expect(report.ok).toBe(mode !== 'changed')
+      if (mode === 'project' || mode === 'policy') {
+        expect(report.content_listening_request).toEqual({
+          tool: 'ask_user_question',
+          arguments: { questions: [{
+            id: `content-listening-${sha}`,
+            question: `请实际完整试听 ${files.output}（SHA-256 ${sha}），覆盖0–116.733332秒，核对实际发音、漏说错说、说话人及声音衔接。是否已完成且没有未决问题？`,
+            options: [{ label: '已完整试听，发音与声音内容通过' }, { label: '有问题或尚未完整试听' }],
+          }] },
+          guidance: expect.stringContaining('将 arguments 原样传给 ask_user_question'),
+        })
+      } else expect(report.content_listening_request).toBeUndefined()
+    },
+  )
 
   it.each(['animation_3d', 'photorealistic'] as const)('verifies duration and geometry using a %s snapshot', async (visualMedium) => {
     const files = await delivered()

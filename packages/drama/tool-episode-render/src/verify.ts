@@ -12,8 +12,10 @@
  * @module @deepseek-ai/dsh-tool-episode-render/verify
  */
 
-import { isAbsolute, relative, resolve } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileSha256 } from './cache.ts'
+import { contentListeningQuestion } from './content-listening.ts'
 import { episodePaths, pathExists, shotFileName } from './paths.ts'
 import { readVideoBans } from './video.ts'
 import { DEFAULT_DELIVERY, deliveryRenderSettings, MIN_BITRATE_BPS } from './delivery.ts'
@@ -21,7 +23,7 @@ import { firstStreamOfType, frameRateOf, mediaFactsOf, probeMedia } from './ffmp
 import { buildReport, NO_TAIL_FRAME, type ReportInput } from './report.ts'
 import { sourceRecordPathFor, readSourceRecord } from './source-record.ts'
 import { readSubtitleCues } from './subtitles.ts'
-import { assertBodyOnlyAnimation, resolveDeliveryPolicy } from './delivery-policy.ts'
+import { assertBodyOnlyAnimation, findShortDramaProject, resolveDeliveryPolicy } from './delivery-policy.ts'
 import { readTimeline } from './timeline.ts'
 import { measureSubtitleLayout, subtitleVisualChecks } from './subtitle-layout.ts'
 import type {
@@ -436,17 +438,17 @@ async function videoBanChecks(input: VerifyInput, shots: readonly number[]): Pro
  *
  * A render receipt binds its episode, output location, and reviewed file bytes.
  * @param input - The resolved verify call.
- * @returns The source record verdict for this delivery.
+ * @returns The source record verdict and the verified digest when it binds the current output.
  * @throws {Error} When the sidecar exists but cannot be read as a record.
  */
-async function sourceRecordCheck(input: VerifyInput): Promise<RenderCheck> {
+async function sourceRecordCheck(input: VerifyInput): Promise<{ check: RenderCheck; sha256?: string }> {
   const path = sourceRecordPathFor(input.output)
   const recorded = await readSourceRecord(path)
   if (recorded === undefined) {
-    return verdict('output_source_record', 'warning', false,
+    return { check: verdict('output_source_record', 'warning', false,
       `这份成片没有来源清单（${path} 不存在）`,
       '无法证明当前文件就是当初检查过的那个。请重跑 render（它会写出清单），'
-      + '再对此文件跑 verify；在那之前不要把这份成片的检查结论当作对当前文件生效。')
+      + '再对此文件跑 verify；在那之前不要把这份成片的检查结论当作对当前文件生效。') }
   }
   const current = await fileSha256(input.output)
   const recordedEpisode = typeof recorded.episode === 'string' && recorded.episode.length > 0 ? recorded.episode : undefined
@@ -459,18 +461,19 @@ async function sourceRecordCheck(input: VerifyInput): Promise<RenderCheck> {
     mismatches.push(`输出路径 ${recordedPath} 与当前 ${input.output} 不符`)
   }
   if (mismatches.length > 0) {
-    return verdict('output_source_record', 'failure', false, `来源清单的${mismatches.join('，')}`,
-      '请为当前集和当前输出路径核对原始渲染记录。续跑需要与当前集及输出一致的记录。')
+    return { check: verdict('output_source_record', 'failure', false, `来源清单的${mismatches.join('，')}`,
+      '请为当前集和当前输出路径核对原始渲染记录。续跑需要与当前集及输出一致的记录。') }
   }
   if (current === recorded.output.sha256 && (recordedEpisode === undefined || recordedPath === undefined)) {
-    return verdict('output_source_record', 'warning', false, '来源清单缺少有效集号或绝对输出路径。',
-      '可以继续查看技术检查结果。自动续跑复用需要为当前集和输出重新生成来源清单。')
+    return { check: verdict('output_source_record', 'warning', false, '来源清单缺少有效集号或绝对输出路径。',
+      '可以继续查看技术检查结果。自动续跑复用需要为当前集和输出重新生成来源清单。') }
   }
-  return verdict('output_source_record', 'failure', current === recorded.output.sha256,
+  const check = verdict('output_source_record', 'failure', current === recorded.output.sha256,
     `清单记录 ${recorded.rendered_at} 渲染的 sha256=${recorded.output.sha256.slice(0, 16)}…，`
     + `当前文件 sha256=${current.slice(0, 16)}…`,
     '成片字节与来源清单不符：同一路径上的文件已经被换过，清单里那些检查与审核不再对应当前文件。'
     + '请对当前文件重新跑 render 与审核，不要用旧结论交付。')
+  return check.ok ? { check, sha256: current } : { check }
 }
 
 /** Everything one `verify` call needs. */
@@ -489,6 +492,8 @@ export interface VerifyInput {
   readonly timelinePath: string
   /** Absolute path of the subtitle the delivery claims to burn. */
   readonly subtitleSrt: string
+  /** Return the standard human listening form from the model-facing verify call. */
+  readonly includeContentListeningRequest?: boolean
 }
 
 /**
@@ -535,8 +540,9 @@ export async function verifyEpisode(input: VerifyInput): Promise<DramaRenderRepo
       describeSegments(silence),
       `检出持续 ${String(SILENCE_WARNING_SECONDS)} 秒以上的静音，未达失败线但值得确认是否符合这集的节奏。`),
     ...subtitleChecks(cues, timeline.bodyEndSeconds, media.durationSeconds),
-    await sourceRecordCheck(input),
   ]
+  const source = await sourceRecordCheck(input)
+  checks.push(source.check)
   const sources = new Map<number, string>()
   const reportInput: ReportInput = {
     method: 'verify',
@@ -560,5 +566,18 @@ export async function verifyEpisode(input: VerifyInput): Promise<DramaRenderRepo
     warnings: [...policy.warnings, ...layout?.warnings ?? []],
     logPath: '',
   }
-  return buildReport(reportInput)
+  const report = buildReport(reportInput)
+  if (!report.ok || source.sha256 === undefined || input.includeContentListeningRequest !== true
+    || input.settings.unattendedReview === true) return report
+  if (policy.delivery.require_source_review !== true && await findShortDramaProject(input.project) === undefined) return report
+  const projectPrefix = join(await realpath(input.project), sep)
+  if (!(await realpath(input.output)).startsWith(projectPrefix)) return report
+  return {
+    content_listening_request: {
+      tool: 'ask_user_question',
+      arguments: { questions: [contentListeningQuestion(input.output, source.sha256, media.durationSeconds)] },
+      guidance: '需要正式交付、缺少同版有效回答且人工在场时，将 arguments 原样传给 ask_user_question。无人值守时保留待听校。',
+    },
+    ...report,
+  }
 }
