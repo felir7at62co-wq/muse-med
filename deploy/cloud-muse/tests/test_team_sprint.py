@@ -184,3 +184,12 @@ def test_a_git_commit_writes_and_removes_only_its_paths_under_the_author_and_res
             assert 'STOP' in str(stop)
         else:
             raise AssertionError(bad)
+
+
+def test_prepend_and_append_add_paragraphs_around_the_edited_text(tmp_path):
+    team = load_module(tmp_path)
+    bots = {'转写9': {'id': 'b3', 'name': '转写9', 'instructions': '\n你是转写9。\n第二行。\n'}}
+    edit = {'bot': '转写9', 'prepend': '**红线**\n- 不重启。\n', 'replace': [['第二行。', '第二行改了。']], 'append': '尾段'}
+    [step] = team.build({'bot_edits': [edit]}, {'capabilities': []}, {'tasks': []}, bots)
+    assert step['new'] == '**红线**\n- 不重启。\n\n你是转写9。\n第二行改了。\n\n尾段'
+    assert step['old'] == '\n你是转写9。\n第二行。\n'

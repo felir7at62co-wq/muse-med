@@ -13,8 +13,8 @@ is exchanged for the session cookie, and neither is printed. No restart is neede
 
 A payload names Bots and schedules by their current name or title. Every text edit (Bot instructions, skill text,
 schedule prompt) is an exact replacement whose old text must occur once in the live text; otherwise the run stops before
-anything changes. A Bot edit may instead give a whole new `instructions` text, and its `set` may rename the Bot or change
-its `role` or `workDir` (the Bot keeps its id, chats and skills). A new Bot copies another Bot's settings and either edits
+anything changes. A Bot edit may instead give a whole new `instructions` text; `prepend` and `append` add a paragraph
+before or after the result. Its `set` may rename the Bot or change its `role` or `workDir` (the Bot keeps its id, chats and skills). A new Bot copies another Bot's settings and either edits
 the copied instructions or, with `instructions`, takes a whole new text; it gets the skills in `capabilities`, and with
 `copy_capabilities` also the source's skills except `drop_capabilities`. Every named skill must exist or be in the batch. Steps that only root can do on the server go in `manual`; plan prints them and
 apply does not run them. A payload may also write files under the cloud workspace for muse-cloud and make a folder there a
@@ -133,6 +133,8 @@ def build(payload, st, sch, bots, planned=()):
             new = e["instructions"].strip()
         else:
             new = replace_once(b.get("instructions") or "", e.get("replace", []), e["bot"])
+        if e.get("prepend"):
+            new = (e["prepend"].strip() + "\n\n" + new.lstrip()).strip()
         if e.get("append"):
             new = (new.rstrip() + "\n\n" + e["append"].strip()).strip()
         edited[e["bot"]] = new
