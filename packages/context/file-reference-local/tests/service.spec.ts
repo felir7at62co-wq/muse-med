@@ -40,6 +40,7 @@ async function stubAgent(
   ctx: Context,
   id = 'file-reference-agent',
   includeCwd = true,
+  agentCtx: Context = ctx,
 ): Promise<{ agent: Agent; dispose: () => Promise<void> }> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-file-reference-service-'))
   roots.push(root)
@@ -51,7 +52,7 @@ async function stubAgent(
     session,
     status: 'idle',
     acceptsNextStep: false,
-    ctx,
+    ctx: agentCtx,
     followup() {},
     steer() {},
     inject() {},
@@ -187,6 +188,20 @@ describe('LocalFileReferenceService', () => {
     await expect(ctx.fileReferences.list(agent, '', new AbortController().signal)).resolves.toEqual([])
     await expect(ctx.fileReferences.list(agent, 'src', new AbortController().signal)).resolves.toEqual([])
     expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('releases the guidance of an agent whose own scope unwound before its disposal was announced', async () => {
+    const ctx = await harness()
+    await ctx.plugin(LocalFileReferenceService)
+    const scope = ctx.plugin(function agentScope() {})
+    await scope
+    const { dispose } = await stubAgent(ctx, 'unwound-scope', true, scope.ctx)
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+
+    await scope.dispose()
+    await dispose()
+
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it('logs rejected prompt cleanup without failing service teardown', async () => {

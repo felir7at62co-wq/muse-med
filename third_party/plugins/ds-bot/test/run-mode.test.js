@@ -299,8 +299,12 @@ test('a running turn moves on at its next step and keeps its input', async (t) =
   await settle()
   assert.deepEqual(env.created, [])
   const input = createUserMessage({ content: [{ type: 'text', text: 'still needed' }], source: { kind: 'user' } })
+  const warned = []
+  env.ctx.logger.warn = (_template, line) => { warned.push(String(line)) }
   const step = await env.preStep('b', [input], 2)
   assert.deepEqual(step, { kind: 'reject' })
+  // The blocked turn records no reason, so the log names the Session and the path that took the step.
+  assert.ok(warned.includes('ds-bot: step 2 of b was turned away: its part moves on for its run mode'), warned.join('\n'))
   // A fresh part is made before the state names it.
   await until(() => env.archived.some(([id]) => id === 'b'), 'the fresh part')
   const fresh = env.state().bots.b.sessionId

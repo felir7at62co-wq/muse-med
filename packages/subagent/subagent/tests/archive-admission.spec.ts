@@ -247,10 +247,14 @@ describe('Subagent archive admission: lifetime', () => {
     ctx.provide('workspaceRegistry', { get archivedSessionIds() { return archived } } as never)
     const child = await liveAgent(ctx, childOf(ctx, 'orphan', parentId), 'idle')
     const fork = await liveAgent(ctx, ctx.sessions.create(SessionId('fork'), { meta: { parentSession: parentId } }), 'idle')
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     expect(await proposed(ctx, child)).toEqual({ kind: 'reject' })
     expect(await proposed(ctx, fork)).toEqual({ kind: 'enter', messages: [] })
     archived.length = 0
     expect(await proposed(ctx, child)).toEqual({ kind: 'enter', messages: [] })
+    expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
+      'subagent: archive admission turned away step 1 of "orphan": its ancestor "offline-parent" is archived',
+    ])
   })
 
   it('removes archive listeners on disposal and restores them on replacement', async () => {

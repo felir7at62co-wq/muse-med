@@ -99,6 +99,7 @@ Options go in the profile's `cordis.patch.yml`, under the `bot` entry. All of th
     autoRetryMinutes: [2, 5, 10, 15]  # delays before a Bot's own-chat turn that a 502/503/504, timeout or dropped connection stopped is tried again; [] turns it off
     scheduleQuietRemindRounds: 3    # quiet scheduled rounds in a row (only reading, a line of reply) before the task's Bot is told and decides; 0 turns it off
     scheduleQuietPauseRounds: 24    # quiet rounds in a row before a task not marked as monitoring is paused; 0 turns it off
+    scheduleBlockedWarnRounds: 3    # scheduled rounds in a row turned away before the Bot's first step before the host warns and list_team_schedules marks the task; 0 turns it off
     quotaNoticePercents: [50, 80, 95, 100]  # Muse: used shares of the person's money at which a Bot's own chat hears what is left
     quotaReadMs: 60000              # Muse: how often the person's money is read again for those notes
     updateCheck: true               # look for a newer DS Bot and a verified DSH when a window opens; default off

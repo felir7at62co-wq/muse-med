@@ -6,7 +6,7 @@ import { unsupportedModel, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-workspace'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ArchivedSessionGate } from '../src/archived-session-gate.ts'
 
 interface Harness {
@@ -59,11 +59,15 @@ describe('Archived-session gate', () => {
     const { ctx, archived } = await harness()
     const hidden = await liveAgent(ctx, ctx.sessions.create(SessionId('hidden')))
     const visible = await liveAgent(ctx, ctx.sessions.create(SessionId('visible')))
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     archived.push(hidden.id)
     expect(await proposed(ctx, hidden)).toEqual({ kind: 'reject' })
     expect(await proposed(ctx, visible)).toEqual({ kind: 'enter', messages: [] })
     archived.length = 0
     expect(await proposed(ctx, hidden)).toEqual({ kind: 'enter', messages: [] })
+    expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
+      'session-controller: archived Session gate turned away step 1 of "hidden": the Session is archived',
+    ])
   })
 
   it('rejects steps of subagent descendants of an archived session, at any depth, but not of its forks', async () => {
@@ -85,6 +89,7 @@ describe('Archived-session gate', () => {
       meta: { parentSession: SessionId('gone-parent'), origin: 'subagent' },
     }))
     archived.push(root.id, SessionId('gone-parent'))
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
 
     expect(await proposed(ctx, child)).toEqual({ kind: 'reject' })
     expect(await proposed(ctx, grandchild)).toEqual({ kind: 'reject' })
@@ -92,6 +97,11 @@ describe('Archived-session gate', () => {
     expect(await proposed(ctx, fork)).toEqual({ kind: 'enter', messages: [] })
     archived.length = 0
     expect(await proposed(ctx, grandchild)).toEqual({ kind: 'enter', messages: [] })
+    expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
+      'session-controller: archived Session gate turned away step 1 of "woken-child": its subagent ancestor "archived-root" is archived',
+      'session-controller: archived Session gate turned away step 1 of "woken-grandchild": its subagent ancestor "archived-root" is archived',
+      'session-controller: archived Session gate turned away step 1 of "orphan-child": its subagent ancestor "gone-parent" is archived',
+    ])
   })
 
   it('terminates on a damaged lineage that loops', async () => {
