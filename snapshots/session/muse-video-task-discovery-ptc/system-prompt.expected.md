@@ -192,7 +192,7 @@ interface ToolArgsMap {
     /** audio_delete_preview 必填：用户对该音频删除范围的授权。 */
     authorization_basis?: string;
   } & Record<string, JsonValue>;
-  /** read=读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；未保存项目预算时 source=uncapped，不设上限。update=仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效。read/update 不访问提供方。funds=只读当前剧变账号余额（available_cny=剩余减去运行中任务的预扣）和已登录 Muse 账号的额度，带 script_id 时同时返回该项目预算；某个账号读不到时给出原因，另一个照常返回。余额和额度只供 Agent 和用户参考，不拦截、不预留、不扣费。剧变视频提交前没有报价：estimated_cost_cny 是 Agent 自己按目录费率算的，可能远低于实际扣费；实际费用在任务生成后见任务行 real_cost，读到后本地已结算按该实扣计。 */
+  /** read=读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；未保存项目预算时 source=uncapped，不设上限。update=仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效。read/update 不访问提供方。funds=只读当前剧变凭据对应的账号（jubian_account：user_id、登录名 user_name、昵称 nick_name，不含令牌）、该账号余额（available_cny=剩余减去运行中任务的预扣）和已登录 Muse 账号的额度，带 script_id 时同时返回该项目预算；某一项读不到时给出原因，其余照常返回。余额和额度只供 Agent 和用户参考，不拦截、不预留、不扣费。剧变视频提交前没有报价：estimated_cost_cny 是 Agent 自己按目录费率算的，可能远低于实际扣费；实际费用在任务生成后见任务行 real_cost，读到后本地已结算按该实扣计。 */
   jubian_budget: {
     action: "read" | "update" | "funds";
     /** Exact Jubian project ID. Required by read and update; optional for funds, which then adds that project's budget. */

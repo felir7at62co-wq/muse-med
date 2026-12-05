@@ -1,4 +1,7 @@
-/** Read-only account money shown to the Agent and the user before paid work; reading it never refuses, reserves or charges. */
+/**
+ * Read-only account money shown to the Agent and the user before paid work, and the 剧变 account the stored sign-in
+ * belongs to; reading them never refuses, reserves or charges.
+ */
 import { JubianError, type JubianClient } from '@deepseek-ai/dsh-jubian'
 import type { MuseCreditMe } from '@deepseek-ai/dsh-muse-account'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
@@ -12,6 +15,16 @@ export interface JubianAccountBalance {
   readonly remaining_cny: number | null
   readonly withheld_cny: number | null
   readonly total_cny: number | null
+}
+
+/** The 剧变 account the stored sign-in belongs to, as `/getInfo` names it; the token is never part of it. */
+export interface JubianAccountIdentity {
+  readonly status: 'read'
+  readonly user_id: number
+  /** The account's sign-in name. */
+  readonly user_name: string
+  /** The account's nickname; null when it has none. */
+  readonly nick_name: string | null
 }
 
 /** The signed-in person's Muse ledger money in yuan. */
@@ -36,8 +49,10 @@ export interface FundsUnavailable {
   readonly reason: string
 }
 
-/** Both accounts read independently; one failing does not hide the other. */
+/** Each part read independently; one failing does not hide another. */
 export interface AccountFunds {
+  /** Who the stored 剧变 sign-in belongs to, read with the same request that finds the balance's account. */
+  readonly jubian_account: JubianAccountIdentity | FundsUnavailable
   readonly jubian: JubianAccountBalance | FundsUnavailable
   readonly muse: MuseAccountQuota | FundsUnavailable
 }
@@ -45,12 +60,6 @@ export interface AccountFunds {
 /** The 剧变 request capability the read needs. */
 export type FundsClient = Pick<JubianClient, 'request'>
 
-const JUBIAN_REASONS: Readonly<Record<string, string>> = {
-  AUTHENTICATION_REQUIRED: '剧变未登录或登录已失效',
-  PERMISSION_DENIED: '当前剧变账号无权读取余额',
-  RATE_LIMITED: '剧变请求过频，稍后再读',
-  NETWORK_ERROR: '剧变暂时连不上',
-}
 const MUSE_NOT_INSTALLED = '当前环境没有 Muse 账号服务'
 const MUSE_REASONS: Readonly<Record<string, string>> = {
   'sign-in-required': '需要先登录 Muse',
@@ -75,6 +84,10 @@ function tenThousandths(value: unknown): number | undefined {
   return parsed !== undefined && Number.isFinite(parsed) ? Math.round(parsed * 10000) : undefined
 }
 
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null
+}
+
 function yuan(units: number): number {
   return Math.round(units / 100) / 100
 }
@@ -87,8 +100,34 @@ async function data(client: FundsClient, path: string, signal: AbortSignal | und
   return (await client.request({ method: 'GET', path, ...(signal === undefined ? {} : { signal }) })).data
 }
 
-async function readJubian(client: FundsClient, signal: AbortSignal | undefined): Promise<JubianAccountBalance> {
-  const userId = positiveId(record(record(await data(client, '/getInfo', signal))?.user)?.userId)
+/** Why one 剧变 read failed, for the part named by `subject`; an unlisted code means the response was not recognized. */
+function jubianReason(code: string, subject: '余额' | '账号信息'): string {
+  switch (code) {
+    case 'AUTHENTICATION_REQUIRED': return '剧变未登录或登录已失效'
+    case 'PERMISSION_DENIED': return `当前剧变账号无权读取${subject}`
+    case 'RATE_LIMITED': return '剧变请求过频，稍后再读'
+    case 'NETWORK_ERROR': return '剧变暂时连不上'
+    default: return `剧变返回的${subject}无法识别`
+  }
+}
+
+function jubianUnavailable(subject: '余额' | '账号信息', signal: AbortSignal | undefined): (error: unknown) => FundsUnavailable {
+  return (error) => {
+    signal?.throwIfAborted()
+    const code = error instanceof JubianError ? error.code : 'NETWORK_ERROR'
+    return { status: 'unavailable', code, reason: jubianReason(code, subject) }
+  }
+}
+
+function readIdentity(user: Record<string, unknown> | undefined): JubianAccountIdentity {
+  const userId = positiveId(user?.userId), userName = text(user?.userName)
+  if (userId === undefined || userName === null) return contractChanged('getInfo did not name the current account')
+  return { status: 'read', user_id: userId, user_name: userName, nick_name: text(user?.nickName) }
+}
+
+async function readJubian(client: FundsClient, user: Record<string, unknown> | undefined,
+  signal: AbortSignal | undefined): Promise<JubianAccountBalance> {
+  const userId = positiveId(user?.userId)
   if (userId === undefined) return contractChanged('getInfo did not identify the current account')
   try {
     const rows = record(await data(client, `/quota/account/listUser?userId=${userId}&pageNum=1&pageSize=10`, signal))?.rows
@@ -122,20 +161,19 @@ async function readMuse(credit: (() => Promise<MuseCreditMe>) | undefined): Prom
 }
 
 /**
- * Read the current 剧变 account balance and the signed-in person's Muse ledger money, each independently.
+ * Read who the stored 剧变 sign-in belongs to, that account's balance and the signed-in person's Muse ledger money,
+ * each independently; the 剧变 identity and balance share one `/getInfo` read.
  * @param client - 剧变 client carrying the stored 剧变 sign-in; only fixed read-only GETs are sent.
  * @param credit - Muse ledger read of the signed-in person, absent when the composition has no Muse account service.
- * @param signal - Caller cancellation; an abort is rethrown instead of being reported as unavailable money.
- * @returns Each account's money, or why that account could not be read.
+ * @param signal - Caller cancellation; an abort is rethrown instead of being reported as an unavailable part.
+ * @returns Each part, or why that part could not be read.
  */
 export async function readAccountFunds(client: FundsClient, credit: (() => Promise<MuseCreditMe>) | undefined,
   signal?: AbortSignal): Promise<AccountFunds> {
-  const jubian = readJubian(client, signal).catch((error: unknown): FundsUnavailable => {
-    signal?.throwIfAborted()
-    const code = error instanceof JubianError ? error.code : 'NETWORK_ERROR'
-    return { status: 'unavailable', code, reason: JUBIAN_REASONS[code] ?? '剧变返回的余额无法识别' }
-  })
-  const [jubianFunds, museFunds] = await Promise.all([jubian, readMuse(credit)])
+  const user = data(client, '/getInfo', signal).then(info => record(record(info)?.user))
+  const account = user.then(readIdentity).catch(jubianUnavailable('账号信息', signal))
+  const jubian = user.then(async found => await readJubian(client, found, signal)).catch(jubianUnavailable('余额', signal))
+  const [jubianAccount, jubianFunds, museFunds] = await Promise.all([account, jubian, readMuse(credit)])
   signal?.throwIfAborted()
-  return { jubian: jubianFunds, muse: museFunds }
+  return { jubian_account: jubianAccount, jubian: jubianFunds, muse: museFunds }
 }

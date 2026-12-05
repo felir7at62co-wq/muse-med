@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { JubianClient } from '@deepseek-ai/dsh-jubian'
+import { JubianClient, JubianError } from '@deepseek-ai/dsh-jubian'
 import type { MuseCreditMe } from '@deepseek-ai/dsh-muse-account'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { readAccountFunds } from '../src/account-funds.ts'
@@ -21,7 +21,7 @@ function provider(route: Route): { client: JubianClient; sent: string[] } {
   return { client, sent }
 }
 
-const info = { body: { code: 200, msg: '操作成功', user: { userId: '91', userName: '编辑甲' }, permissions: [] } }
+const info = { body: { code: 200, msg: '操作成功', user: { userId: '91', userName: 'editor-a', nickName: '编辑甲' }, permissions: [] } }
 const credit: MuseCreditMe = { mode: 'record', total_fen: 50_000, used_fen: 12_345, left_fen: 37_655, lead_name: '组长乙', admin: false,
   group: 'g:lead', dept: 'd:drama', dept_name: '短剧部', by_kind: [], week_fen: 2_000, days_left: 131 }
 
@@ -33,6 +33,7 @@ describe('account funds', () => {
           { userId: 91, totalAmount: '1000.5', remainingAmount: '800.25', withholdAmount: 50.1 }] } }
         : undefined)
     await expect(readAccountFunds(client, async () => credit)).resolves.toEqual({
+      jubian_account: { status: 'read', user_id: 91, user_name: 'editor-a', nick_name: '编辑甲' },
       jubian: { status: 'read', source: 'quota-row', available_cny: 750.15, remaining_cny: 800.25, withheld_cny: 50.1, total_cny: 1000.5 },
       muse: { status: 'read', mode: 'record', left_cny: 376.55, used_cny: 123.45, total_cny: 500, week_cny: 20, days_left: 131, lead_name: '组长乙' },
     })
@@ -86,7 +87,34 @@ describe('account funds', () => {
   it('reports a failure outside the 剧变 client as unreachable', async () => {
     const client = { request: async () => { throw new TypeError('socket closed') } }
     await expect(readAccountFunds(client, async () => credit)).resolves.toMatchObject({
+      jubian_account: { status: 'unavailable', code: 'NETWORK_ERROR', reason: '剧变暂时连不上' },
       jubian: { status: 'unavailable', code: 'NETWORK_ERROR', reason: '剧变暂时连不上' },
+    })
+  })
+
+  it('names an account without a nickname, and reports an unnamed account while still reading its balance', async () => {
+    const balance = { body: { code: 200, total: 1, rows: [{ userId: 91, remainingAmount: 1 }] } }
+    const named = provider(path => path === '/getInfo'
+      ? { body: { code: 200, user: { userId: 91, userName: 'editor-a', nickName: ' ' } } } : balance)
+    await expect(readAccountFunds(named.client, undefined)).resolves.toMatchObject({
+      jubian_account: { status: 'read', user_id: 91, user_name: 'editor-a', nick_name: null },
+    })
+    const unnamed = provider(path => path === '/getInfo' ? { body: { code: 200, user: { userId: 91, userName: '' } } } : balance)
+    await expect(readAccountFunds(unnamed.client, undefined)).resolves.toMatchObject({
+      jubian_account: { status: 'unavailable', code: 'CONTRACT_CHANGED', reason: '剧变返回的账号信息无法识别' },
+      jubian: { status: 'read', available_cny: 1 },
+    })
+  })
+
+  it.each([
+    ['AUTHENTICATION_REQUIRED', '剧变未登录或登录已失效', '剧变未登录或登录已失效'],
+    ['PERMISSION_DENIED', '当前剧变账号无权读取账号信息', '当前剧变账号无权读取余额'],
+    ['RATE_LIMITED', '剧变请求过频，稍后再读', '剧变请求过频，稍后再读'],
+  ] as const)('reports a %s account read for both 剧变 parts', async (code, account, balance) => {
+    const client = { request: async () => { throw new JubianError(code) } }
+    await expect(readAccountFunds(client, undefined)).resolves.toMatchObject({
+      jubian_account: { status: 'unavailable', code, reason: account },
+      jubian: { status: 'unavailable', code, reason: balance },
     })
   })
 

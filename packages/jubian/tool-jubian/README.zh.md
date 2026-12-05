@@ -242,13 +242,13 @@ inherited process environment (read-only, highest)
 
 `jubian_budget` 和 `jubianBudget` 设置命名空间共享 `<账本目录>/authorization.json` 及计费调用账务读取方。组合短剧设置段时，未保存预算的项目读取为 `source: uncapped`，`limit_cents` 与 `remaining_cents` 为 null；其收费调用带有正数报价或估算即可不设上限发送；已保存的项目预算就是该项目的上限。没有该设置段时，未保存预算的项目在保存预算前被拒绝。聊天更新要求真实用户预算文字明确对应项目或 Session 的绑定项目，或真实 `ask_user_question` 回答明确询问该项目总预算。Assistant 自述、无关答案、已撤回授权或金额不符均不能授权更新。读取返回精确修订；更新保留已花、预留及估算，立即返回实际保存数据，无需重启。[项目圣经技能](../../drama/skills/skills/tweet-drama-project-bible/SKILL.md) 描述缺少授权时的询问。设置写入方将用户提交项目总额度视为授权；这一本地流程不对拥有直接文件访问权限的用户隔离文件。
 
-`jubian_budget` 的 `funds` 读取当前剧变账号余额（`available_cny` 是剩余金额减去运行中任务的预扣）和已登录用户的 Muse 额度。两个账号分别读取，读不到的一方返回固定代码和原因；带 `script_id` 时结果还包含该项目预算。这些数值只供 Agent 和用户参考，从不拒绝、预留或扣费。剧变视频提交前没有报价，Agent 的 `estimated_cost_cny` 可能远低于实际扣费；任务生成后，实际费用见任务行的 `real_cost`；读到后，本地已结算按该实扣计入。
+`jubian_budget` 的 `funds` 读取已保存的剧变登录属于哪个账号（`jubian_account`：来自 `/getInfo` 的 `user_id`、登录名 `user_name` 和昵称 `nick_name`，从不含令牌）、该账号余额（`available_cny` 是剩余金额减去运行中任务的预扣）和已登录用户的 Muse 额度。各部分分别读取，读不到的部分返回固定代码和原因；带 `script_id` 时结果还包含该项目预算。这些数值只供 Agent 和用户参考，从不拒绝、预留或扣费。剧变视频提交前没有报价，Agent 的 `estimated_cost_cny` 可能远低于实际扣费；任务生成后，实际费用见任务行的 `real_cost`；读到后，本地已结算按该实扣计入。
 
 已注册工具就是全部面向模型的表面。本包不发布系统提示词区段，因此模型需要的每条操作事实都写在工具描述或 schema 描述里。
 
 | 工具 | 方法 | 计费与副作用 |
 |---|---|---|
-| `jubian_budget` | `read`、`update`、`funds` | 免费；读取真实账务、账户余额与 Muse 额度，或核实用户授权后保存项目总额度 |
+| `jubian_budget` | `read`、`update`、`funds` | 免费；读取真实账务、剧变账号及其余额与 Muse 额度，或核实用户授权后保存项目总额度 |
 | `jubian_catalog` | `auth`、`models`、`rate`、`script`、`episodes` | 只读，不产生费用 |
 | `jubian_find` | `scope`（`mine`、`pool`）、`mine` 的 `production_type`／`share_target_type` 过滤 | 只读，不产生费用 |
 | `jubian_claim` | `inspect`、`claim` | inspect 只读；claim 需要用户明确授权、`canClaim=1` 与幂等键 |

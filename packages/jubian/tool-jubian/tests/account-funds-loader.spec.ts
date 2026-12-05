@@ -29,7 +29,7 @@ it.each([
     expect(init?.method).toBe('GET')
     const path = target.pathname.replace(/^\/prod-api/u, '') + target.search
     sent.push({ path, authorization: new Headers(init?.headers).get('authorization') })
-    if (path === '/getInfo') return Response.json({ code: 200, msg: '操作成功', user: { userId: 91 } })
+    if (path === '/getInfo') return Response.json({ code: 200, msg: '操作成功', user: { userId: 91, userName: 'editor-a', nickName: '编辑甲' } })
     if (path === '/quota/account/listUser?userId=91&pageNum=1&pageSize=10') {
       return Response.json({ code: 200, total: 1, rows: [{ userId: 91, totalAmount: 900, remainingAmount: '300.5', withholdAmount: 20 }] })
     }
@@ -50,10 +50,12 @@ it.each([
       arguments: { action: 'funds', ...(full ? { script_id: 2708 } : {}) }, signal: new AbortController().signal })
     expect(result.isError, JSON.stringify(result.content)).toBe(false)
     expect(result.value).toMatchObject({
+      jubian_account: { status: 'read', user_id: 91, user_name: 'editor-a', nick_name: '编辑甲' },
       jubian: { status: 'read', source: 'quota-row', available_cny: 280.5, remaining_cny: 300.5, withheld_cny: 20, total_cny: 900 },
       muse: full ? { status: 'read', mode: 'enforce', left_cny: 150, used_cny: 50, total_cny: 200 }
         : { status: 'unavailable', code: 'not-installed' },
     })
+    expect(JSON.stringify(result)).not.toContain('stored-token')
     if (full) expect(result.value).toMatchObject({ budget: { script_id: 2708 } })
     else expect(result.value).not.toHaveProperty('budget')
     expect(sent).toEqual([
