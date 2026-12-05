@@ -1,7 +1,7 @@
 /** Check selected media against the current episode's approved package picks. */
 import { createHash } from 'node:crypto'
-import { readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { fileSha256 } from './cache.ts'
 import type { EpisodePaths } from './paths.ts'
@@ -52,17 +52,41 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-async function evidenceFile(project: string, path: unknown, label: string, staged?: SourceQaStagedAccess): Promise<string> {
-  if (typeof path !== 'string' || !path.trim()) throw new Error(`${label} 缺少审核证据文件。`)
-  const [root, file] = staged === undefined ? await Promise.all([realpath(project), realpath(resolve(project, path))])
-    : [staged.project, staged.logical(resolve(project, path))]
+function insideProject(root: string, file: string): boolean {
   const rel = relative(root, file)
-  if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)
-    || (staged === undefined && !(await stat(file)).isFile())) {
+  return rel !== '' && !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)
+}
+
+function evidencePath(path: unknown, label: string): string {
+  if (typeof path !== 'string' || !path.trim()) throw new Error(`${label} 缺少审核证据文件。`)
+  return path
+}
+
+async function evidenceFile(project: string, path: unknown, label: string, staged?: SourceQaStagedAccess): Promise<string> {
+  const requested = resolve(project, evidencePath(path, label))
+  const [root, file] = staged === undefined ? await Promise.all([realpath(project), realpath(requested)])
+    : [staged.project, staged.logical(requested)]
+  if (!insideProject(root, file) || (staged === undefined && !(await stat(file)).isFile())) {
     throw new Error(`${label} 审核证据必须是项目内的文件。`)
   }
   if (staged !== undefined) await staged.hash(file)
   return file
+}
+
+async function missingDownloadReceipt(project: string, path: string): Promise<string | undefined> {
+  const requested = resolve(project, path)
+  if (!insideProject(project, requested)) return undefined
+  const [root, parent] = await Promise.all([realpath(project), realpath(dirname(requested)).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  })])
+  if (parent === undefined || !insideProject(root, resolve(parent, basename(requested)))) return undefined
+  // A dangling link is an existing path, even when realpath reports ENOENT.
+  try { await lstat(requested) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return relative(project, requested)
+    throw error
+  }
+  return undefined
 }
 
 const contentChecks = ['identity', 'wardrobe', 'scene', 'prop', 'action_and_dialogue', 'visible_artifacts',
@@ -89,9 +113,22 @@ function validErasureInterval(value: unknown): boolean {
 }
 
 async function verifyDownload(project: string, receiptPath: unknown, media: string, sha256: string | undefined,
-  label: string, capture: (path: string, sha256: string) => void, urlSha256?: string, staged?: SourceQaStagedAccess) {
-  const file = await evidenceFile(project, receiptPath, label, staged)
-  const bytes = await (staged === undefined ? readFile(file) : staged.read(file))
+  label: string, capture: (path: string, sha256: string) => void, urlSha256?: string, staged?: SourceQaStagedAccess,
+  role = '原片') {
+  const path = evidencePath(receiptPath, label)
+  const load = async () => {
+    const file = await evidenceFile(project, path, label, staged)
+    return { file, bytes: await (staged === undefined ? readFile(file) : staged.read(file)) }
+  }
+  const { file, bytes } = await load().catch(async (error: unknown) => {
+    if (staged === undefined && error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+      const missing = await missingDownloadReceipt(project, path)
+      if (missing !== undefined) throw new HarnessError(`${label} 缺少${role}的正式下载回执：${missing}。`
+        + '请在原制作会话的授权项目内回读原任务，核对现有选片和工具签发的回执，保留已绑定媒体。不要新建付费任务。',
+      'SOURCE_DOWNLOAD_RECEIPT_MISSING', { cause: error })
+    }
+    throw error
+  })
   const download = document(bytes, file)
   if (download.version !== 1 || download.kind !== 'video' || download.media_type !== 'video/mp4'
     || typeof download.path !== 'string' || resolve(project, download.path) !== resolve(project, media)
@@ -196,7 +233,7 @@ async function verifyContentEvidence(project: string, review: Record<string, unk
     if (hasSeparateAudio(project, row) && audioSha256 !== undefined && audioSha256 !== videoSha256) {
       throw new Error(`${label} 独立原声音轨缺少可验证的原片复验，不能按未处理片归档。`)
     }
-    await verifyDownload(project, review.original_download_receipt_path, row.video, videoSha256, label, capture, undefined, staged)
+    await verifyDownload(project, review.original_download_receipt_path, row.video, videoSha256, label, capture, undefined, staged, '所选画面')
     return
   }
 
@@ -220,7 +257,7 @@ async function verifyContentEvidence(project: string, review: Record<string, unk
     throw new Error(`${label} 去字幕选片需要正式去字幕结果、原片独立音轨及下载回执。`)
   }
   const picture = await verifyDownload(project, erasure.download_receipt_path, row.video, videoSha256,
-    label, capture, erasure.output_url_sha256, staged)
+    label, capture, erasure.output_url_sha256, staged, '去字幕画面')
   const original = await verifyDownload(project, review.original_download_receipt_path, row.audio, audioSha256,
     label, capture, undefined, staged)
   if (erasure.provider === 'volcengine-mediakit' || picture.erasureOrigin !== undefined) {

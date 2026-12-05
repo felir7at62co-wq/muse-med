@@ -420,7 +420,7 @@ describe('same-version draft picture clock', () => {
     })
 })
 
-async function reviewedFixture(strict = false, separate = false) {
+async function reviewedFixture(strict = false, separate = false, receiptDirectory = '') {
   const f = await fixture(undefined, { explicitVisual: false, text: '现在做饭', requireSpeechCoverage: strict })
   const packagePath = join(f.project, 'episode_packages', '26', 'package.json')
   const reviewPath = join(f.project, 'reviews', 'ep26-p01.json')
@@ -430,7 +430,7 @@ async function reviewedFixture(strict = false, separate = false) {
   const audioSha = await fileSha256(audio), sha = f.source.videos[0]!.sha256
   const qa = await sourceQaFixture(f.project, f.shot)
   const originalQa = separate ? await sourceQaFixture(f.project, audio, 'original') : undefined
-  const selectedDownload = separate ? join(f.project, 'clean-download.json') : download
+  const selectedDownload = separate ? join(f.project, receiptDirectory, 'clean-download.json') : download
   const cleanUrlSha = 'c'.repeat(64)
   await Promise.all([
     writePlaceholder(join(f.project, 'project_config.json'), JSON.stringify({
@@ -716,6 +716,49 @@ describe('stageEpisodeDelivery', () => {
     await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow('真实观察和试听')
     await expectNoDelivery(f)
   })
+
+  it.each(['missing', 'unreadable', 'inaccessible', 'invalid', 'present after a failed read', 'unreadable parent'] as const)(
+    'keeps a working candidate when its recorded processed download receipt is %s', async (kind) => {
+      const f = await reviewedFixture(true, true, 'provider-download')
+      const receipt = join('provider-download', 'clean-download.json')
+      const path = join(f.project, receipt)
+      await changeRender(f, (record) => {
+        const files = record.input_files as { path: string }[]
+        record.input_files = files.filter(file => file.path !== path)
+        delete (record.delivery_inputs as Record<string, unknown>).source_qa_sha256
+      })
+      const accessError = Object.assign(Error('receipt read denied'), { code: 'EACCES' })
+      const readError = Object.assign(Error('receipt temporarily unavailable'), { code: 'ENOENT' })
+      if (kind === 'missing' || kind === 'inaccessible') await unlink(path)
+      else if (kind === 'unreadable') storage.beforeRead = async (file) => { if (file === path) throw accessError }
+      else if (kind === 'invalid') await writeFile(path, '[]')
+      else {
+        let checkingParent = false
+        storage.beforeRead = async (file) => {
+          if (file !== path) return
+          checkingParent = true
+          throw readError
+        }
+        storage.realpathAlias = (file, canonical) => {
+          if (kind === 'unreadable parent' && checkingParent && file === dirname(path)) throw accessError
+          return canonical
+        }
+      }
+      if (kind === 'inaccessible') storage.beforeStat = async (file) => { if (file === path) throw accessError }
+
+      const input = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }
+      const stage = stageEpisodeDelivery(input, f.draft)
+      if (kind === 'missing') {
+        await expect(stage).rejects.toHaveProperty('code', 'SOURCE_DOWNLOAD_RECEIPT_MISSING')
+        await expect(stage).rejects.toThrow(`EP26 镜头 1 P1 缺少去字幕画面的正式下载回执：${receipt}`)
+      } else if (kind === 'unreadable' || kind === 'inaccessible' || kind === 'unreadable parent') {
+        await expect(stage).rejects.toBe(accessError)
+      } else if (kind === 'present after a failed read') await expect(stage).rejects.toBe(readError)
+      else await expect(stage).rejects.toThrow('选源证据不是 JSON 对象')
+      await expectNoDelivery(f)
+      expect(await fileSha256(f.input.output)).toBe(f.sha256)
+    },
+  )
 
   it('stages a timestamped ASR discrepancy, then releases the exact same bytes after evidence is corrected', async () => {
     const f = await reviewedFixture(true, true)
