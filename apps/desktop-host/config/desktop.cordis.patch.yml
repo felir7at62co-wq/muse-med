@@ -271,6 +271,8 @@
         dataStation: true
         # Connectors 消耗 and 剧壳: tokens are saved on the web console and kept by the gateway; Bots read through it.
         connectors: true
+        # The 剧变 token saved in Settings is also stored in this person's 剧变 connector, so the console reads their 剧变 projects (owner 12-05).
+        jubianConsoleTokenRef: JUBIANAI_ADMIN_TOKEN
         # Paid image, video, upscale and subtitle-erase generation through the account gateway, charged per person.
         generationTools: true
         # Our own video through the gateway beside the 剧变 connector; the gateway's model list says which video models are open.

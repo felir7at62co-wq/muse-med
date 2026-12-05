@@ -315,7 +315,7 @@ it('publishes account setup and explicit inbox submission over the authenticated
   await context.plugin(MuseAccountService, { controller })
   const service = context.get('museAccount') as MuseAccountService
 
-  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'creditSpent', 'status', 'details', 'usage', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'jubianConsoleSave', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'creditSpent', 'status', 'details', 'usage', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
   await expect(service.feedback({ sessionId: 'session' as never, target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/unavailable', details: {} })
   await expect(service.login({ username: 'writer', password: 'secret-value', registerIfMissing: false }))
@@ -355,7 +355,7 @@ it('forwards the receipt purpose through the Host service without adding transcr
     expect(await service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay')).toEqual({ id, status: 'processing', purpose: 'screenplay', service_version: 'standard-v2' })
     await service.audioStatus(id)
     expect(headers.map(row => row.get('x-muse-asr-purpose'))).toEqual(['screenplay', null])
-    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'creditSpent', 'status', 'details', 'usage', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'jubianConsoleSave', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'creditSpent', 'status', 'details', 'usage', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
     const controller = new AbortController(), reason = new Error('cancelled service call')
     controller.abort(reason)
     await expect(service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay', controller.signal)).rejects.toBe(reason)
@@ -718,4 +718,17 @@ it('reports the gateway connectors with their web pages, and maps refusals to fi
   const without = new Context(); contexts.push(without)
   await without.plugin(MuseAccountService, { controller })
   await expect((without.get('museAccount') as MuseAccountService).connectorStates()).rejects.toMatchObject({ code: 'muse-connector/unavailable' })
+})
+
+it('reports the latest copy of the desktop 剧变 token to the console, and is unavailable where no copy is made', async () => {
+  const signedOut = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
+  const controller = { status: signedOut, logout: signedOut, login: async () => { throw new Error('Unused fixture login') },
+    details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') } }
+  const latest = vi.fn(async () => ({ state: 'saved' as const, connector: 'ready' as const }))
+  const context = new Context(); contexts.push(context)
+  await context.plugin(MuseAccountService, { controller, jubianConsole: { latest } })
+  expect(await (context.get('museAccount') as MuseAccountService).jubianConsoleSave()).toEqual({ state: 'saved', connector: 'ready' })
+  const without = new Context(); contexts.push(without)
+  await without.plugin(MuseAccountService, { controller })
+  await expect((without.get('museAccount') as MuseAccountService).jubianConsoleSave()).rejects.toMatchObject({ code: 'muse-connector/unavailable' })
 })

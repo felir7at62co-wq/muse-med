@@ -51,6 +51,7 @@ import { mountMuseNovelTool, NOVEL_WAIT } from './novel-tools.ts'
 import { MuseNexusSpend } from './nexus.ts'
 import { readMuseSession } from './session.ts'
 import { MuseConnectorClient } from './connectors.ts'
+import { MuseJubianConsoleSync } from './jubian-console-sync.ts'
 import { mountMuseConnectorTools } from './connector-tools.ts'
 import { mountMuseShellUploadTool } from './shell-upload.ts'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -295,6 +296,14 @@ export interface Config {
   readonly connectors: boolean
   /** Deadline for one connector read and its complete reply. */
   readonly connectorRequestTimeoutMs: number
+  /**
+   * Credential reference of the desktop 剧变 token. When set, each new value of it is also stored in this person's 剧变
+   * connector on the gateway, where the company console reads their 剧变 projects with it; clearing it leaves that copy.
+   * Successful 剧变 asset and storyboard writes then ask the gateway to read that project again. Requires `connectors`.
+   */
+  readonly jubianConsoleTokenRef?: string
+  /** Shortest time between two requests that the gateway read the same 剧变 project again. */
+  readonly jubianConsoleRefreshMs: number
   /** Largest complete JSON reply accepted for one connector read, such as one day of drama spend. */
   readonly connectorMaxReplyBytes: number
   /** How long a cached settled day of drama spend is used before the gateway is asked again. */
@@ -435,6 +444,8 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   generationRecords: Schema.boolean().default(true),
   connectors: Schema.boolean().default(false),
   connectorRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
+  jubianConsoleTokenRef: Schema.string().pattern(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/u),
+  jubianConsoleRefreshMs: Schema.number().step(1).min(1_000).max(3_600_000).default(30_000),
   connectorMaxReplyBytes: Schema.number().step(1).min(1024).max(67_108_864).default(16_777_216),
   nexusSettledTtlMs: Schema.number().step(1).min(0).max(2_592_000_000).default(86_400_000),
   nexusFetchDaysPerQuery: Schema.number().step(1).min(1).max(92).default(31),
@@ -468,6 +479,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const accountHome = config.accountHome ?? dshHomePath('muse-account')
   if (!isAbsolute(accountHome)) throw new Error('muse-account: accountHome must be absolute')
   if (config.accountPinFile !== undefined && !isAbsolute(config.accountPinFile)) throw new Error('muse-account: accountPinFile must be absolute')
+  if (config.jubianConsoleTokenRef !== undefined && !config.connectors) throw new Error('muse-account: jubianConsoleTokenRef requires connectors')
   let secrets: (() => Promise<readonly string[]>) | undefined
   if (config.maskSignInToken) {
     secrets = mountMuseSecretRedaction(ctx, {
@@ -701,6 +713,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     generationRecords = reads
   }
   let connectors: MuseConnectorClient | undefined
+  let jubianConsole: MuseJubianConsoleSync | undefined
   if (config.connectors) {
     const client = new MuseConnectorClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
       requestTimeoutMs: config.connectorRequestTimeoutMs, maxReplyBytes: config.connectorMaxReplyBytes })
@@ -717,6 +730,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     mountMuseShellUploadTool(ctx, client,
       { partConcurrency: config.connectorUploadPartConcurrency, putTimeoutMs: config.connectorUploadPutTimeoutMs })
     connectors = client
+    if (config.jubianConsoleTokenRef !== undefined) {
+      jubianConsole = new MuseJubianConsoleSync(ctx, client,
+        { tokenRef: config.jubianConsoleTokenRef, refreshIntervalMs: config.jubianConsoleRefreshMs, now: () => performance.now() })
+    }
   }
   let administrators: MuseAdministratorsClient | undefined
   if (config.administrators) {
@@ -731,6 +748,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }),
     ...(administrators === undefined ? {} : { administrators }), ...(generationRecords === undefined ? {} : { generationRecords }),
     ...(generation === undefined ? {} : { generation }), ...(videoBatches === undefined ? {} : { videoBatches }),
-    ...(connectors === undefined ? {} : { connectors }) })
+    ...(connectors === undefined ? {} : { connectors }), ...(jubianConsole === undefined ? {} : { jubianConsole }) })
   await service.await()
 }

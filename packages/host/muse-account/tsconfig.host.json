@@ -62,6 +62,7 @@
     "src/video-tools.ts",
     "src/generation-records.ts",
     "src/connectors.ts",
+    "src/jubian-console-sync.ts",
     "src/nexus.ts",
     "src/connector-tools.ts",
     "src/shell-upload.ts",

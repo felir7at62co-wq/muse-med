@@ -63,6 +63,39 @@ it('reads the gateway with the Muse login only, names the web page, and maps the
   await expect(reads.nexusDay('2026-11-26')).rejects.toMatchObject({ code: 'invalid-response' })
 })
 
+it('stores the 剧变 token with the Muse login, never returns it, and asks for one project to be read again', async () => {
+  const token = 'jubian-secret-token-1'
+  const { client: calls, fetcher } = await client(() => json(200, { id: 'jubian', state: 'ready', checked_at: NOW, reason: null }))
+  expect(await calls.jubianSaveToken(token)).toEqual({ id: 'jubian', state: 'ready', checked_at: NOW, reason: null })
+  const [url, init] = fetcher.mock.calls[0]!
+  expect(url instanceof Request ? url.url : url?.toString()).toBe(`${origin}/api/muse/connectors/jubian/token`)
+  expect(init).toMatchObject({ method: 'PUT', body: JSON.stringify({ token }),
+    headers: { cookie: '__Host-muse=login-token-1', 'content-type': 'application/json' } })
+
+  fetcher.mockResolvedValueOnce(json(200, { id: 'jubian', state: 'expired', reason: '对方说 token 无效或已过期' }))
+  expect(await calls.jubianSaveToken(token)).toMatchObject({ state: 'expired', reason: '对方说 token 无效或已过期' })
+  fetcher.mockResolvedValueOnce(json(200, { id: 'jubian', state: 'ready', reason: `echo ${token}` }))
+  await expect(calls.jubianSaveToken(token)).rejects.toMatchObject({ code: 'invalid-response' })
+  fetcher.mockResolvedValueOnce(json(200, { id: 'jubian', state: 'none' }))
+  await expect(calls.jubianSaveToken(token)).rejects.toMatchObject({ code: 'invalid-response' })
+  fetcher.mockResolvedValueOnce(json(400, { code: 'invalid_request', reason: `不收 ${token}` }))
+  const quoted = await calls.jubianSaveToken(token).catch((error: unknown) => error)
+  expect(quoted).toBeInstanceOf(MuseConnectorError)
+  expect(quoted).toMatchObject({ code: 'invalid-input', reason: undefined })
+  fetcher.mockResolvedValueOnce(json(429, { code: 'rate_limited', reason: '太频繁了' }))
+  await expect(calls.jubianSaveToken(token)).rejects.toMatchObject({ code: 'rate-limited', reason: '太频繁了' })
+  fetcher.mockResolvedValueOnce(json(503, {}))
+  await expect(calls.jubianSaveToken(token)).rejects.toMatchObject({ code: 'not-configured', reason: undefined })
+
+  fetcher.mockResolvedValueOnce(json(202, { started: false, queued: true }))
+  expect(await calls.jubianRefresh(42)).toEqual({ started: false, queued: true })
+  const [refreshUrl, refresh] = fetcher.mock.calls.at(-1)!
+  expect(refreshUrl instanceof Request ? refreshUrl.url : refreshUrl?.toString()).toBe(`${origin}/api/muse/connectors/jubian/refresh`)
+  expect(refresh).toMatchObject({ method: 'POST', body: JSON.stringify({ project: 42 }) })
+  fetcher.mockResolvedValueOnce(json(409, { code: 'connector_not_connected' }))
+  await expect(calls.jubianRefresh(42)).rejects.toMatchObject({ code: 'not-connected' })
+})
+
 it('builds a period from gateway days, keeps settled days on disk and moves a corrected copy aside', async () => {
   const directory = await temp('muse-nexus-cache-')
   const days: Record<string, MuseNexusDay['rows']> = {

@@ -1119,6 +1119,19 @@ export interface MuseConnectorStates {
   }>
 }
 
+/**
+ * The latest copy of the desktop 剧变 token to this person's 剧变 connector on the gateway, for the 剧变 Settings card.
+ * `idle`: no copy since this Host started, or the gateway already held a token at the sign-in a copy waited for;
+ * `signed-out`: the token was saved while signed out and is copied at the next sign-in if the gateway holds none;
+ * `saved`: the gateway tested and stored it, `connector` being what its test found; `failed`: it was not stored, with the
+ * connector failure code and the gateway's short Chinese reason when it gave one.
+ */
+export type MuseJubianConsoleSave =
+  | { readonly state: 'idle' }
+  | { readonly state: 'signed-out' }
+  | { readonly state: 'saved'; readonly connector: 'ready' | 'expired' | 'failed'; readonly reason?: string }
+  | { readonly state: 'failed'; readonly code: string; readonly reason?: string }
+
 /** The signed-in person's money in fen, from the account gateway's money ledger (`GET /api/muse/credit/me`). */
 export interface MuseCreditMe {
   /** `off` keeps no ledger, `record` charges without refusing, `enforce` also refuses paid calls when nothing is left. */

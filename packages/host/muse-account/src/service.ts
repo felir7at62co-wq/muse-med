@@ -34,6 +34,8 @@ import type { MuseCreditMe, MuseCreditSpent, MuseCreditSpentRequest, MuseCreditS
 import type { MuseAdministratorChange, MuseAdministratorChangeRequest, MuseAdministratorConfirmRequest, MuseAdministratorConfirmation, MuseAdministrators } from './types.ts'
 import type { MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock, MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest } from './types.ts'
 import type { MuseRankFilter, MuseRankOptions, MuseRankView } from './types.ts'
+import type { MuseJubianConsoleSync } from './jubian-console-sync.ts'
+import type { MuseJubianConsoleSave } from './types.ts'
 import type { MuseConnectorStates, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountRelayUsage, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
 
 /** Account operations implemented by the product-home controller. */
@@ -71,6 +73,8 @@ export interface MuseAccountServiceOptions {
   readonly administrators?: Pick<MuseAdministratorsClient, 'list' | 'prepare' | 'confirm'>
   /** The gateway's connectors (消耗, 剧壳); absent where the product does not offer them. */
   readonly connectors?: Pick<MuseConnectorClient, 'states' | 'pageUrl'>
+  /** The copy of the desktop 剧变 token to the gateway's 剧变 connector; absent where the product does not make it. */
+  readonly jubianConsole?: Pick<MuseJubianConsoleSync, 'latest'>
   /** The account gateway's money ledger as the signed-in person sees it. */
   readonly credit?: Pick<MuseCreditClient, 'me' | 'summary' | 'wallets' | 'transfers' | 'transfer'>
 }
@@ -102,6 +106,7 @@ export class MuseAccountService extends TypertRemoteService {
   private readonly generation: MuseAccountServiceOptions['generation']
   private readonly videoBatches: MuseAccountServiceOptions['videoBatches']
   private readonly connectors: MuseAccountServiceOptions['connectors']
+  private readonly jubianConsole: MuseAccountServiceOptions['jubianConsole']
   private readonly creditClient: MuseAccountServiceOptions['credit']
 
   /**
@@ -126,6 +131,7 @@ export class MuseAccountService extends TypertRemoteService {
     this.generation = options.generation
     this.videoBatches = options.videoBatches
     this.connectors = options.connectors
+    this.jubianConsole = options.jubianConsole
     this.creditClient = options.credit
     ctx.on('muse-account/desktop-refused', () => { void this.confirmLoginAfterRejection() })
   }
@@ -257,6 +263,17 @@ export class MuseAccountService extends TypertRemoteService {
       const code = error instanceof MuseConnectorError ? error.code : 'unavailable'
       throw new RemoteError(`muse-connector/${code}`, `Muse connectors: ${code}`, {})
     }
+  }
+
+  /**
+   * The latest copy of the desktop 剧变 token to this person's 剧变 connector on the gateway, after every copy already
+   * started has finished. The token itself is never returned.
+   * @returns `idle`, `signed-out`, `saved` with what the gateway's test found, or `failed` with the reason.
+   */
+  @Remote('jubianConsoleSave')
+  async jubianConsoleSave(): Promise<MuseJubianConsoleSave> {
+    if (!this.jubianConsole) throw new RemoteError('muse-connector/unavailable', 'Muse connectors: unavailable', {})
+    return await this.jubianConsole.latest()
   }
 
   private async withData<Result>(read: (data: NonNullable<MuseAccountServiceOptions['data']>) => Promise<Result>): Promise<Result> {

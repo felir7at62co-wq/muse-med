@@ -10,6 +10,7 @@ import WebServer from '@deepseek-ai/dsh-host-webserver'
 import { HostConnectionService, type ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import { BrowserAuth } from '../../../client/connection/src/browser-auth.ts'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { MuseDesktopBridge, type MuseDesktopTunnelOptions } from '../src/desktop-bridge.ts'
 import { MuseDesktopRemote } from '../src/desktop-remote.ts'
 import { MuseAccountService } from '../src/service.ts'
@@ -22,7 +23,7 @@ import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -385,6 +386,33 @@ it('mounts the account service using the configured product home without an MCP 
   expect(await account(ctx).status({})).toEqual({ state: 'signed-out' })
   await expect(account(ctx).feedback({ sessionId: SessionId('missing'), target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/sign-in-required' })
+})
+
+it('copies the 剧变 token for the console beside the connectors, waits for a sign-in, and refreshes after writes', async () => {
+  const { ctx, home } = await fixture()
+  await expect(apply(ctx, Config({ baseUrl, accountHome: home, jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN' })))
+    .rejects.toThrow('jubianConsoleTokenRef requires connectors')
+  expect(() => Config({ baseUrl, connectors: true, jubianConsoleTokenRef: 'not a reference' })).toThrow()
+  expect(Config({ baseUrl }).jubianConsoleRefreshMs).toBe(30_000)
+  await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime); await ctx.plugin(MemoryCredentials)
+  await apply(ctx, Config({ baseUrl, accountHome: home, connectors: true, jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN' }))
+  expect(await account(ctx).jubianConsoleSave()).toEqual({ state: 'idle' })
+  await ctx.credentials.set(credentialRef('JUBIANAI_ADMIN_TOKEN'), 'jubian-token-1')
+  expect(await account(ctx).jubianConsoleSave()).toEqual({ state: 'signed-out' })
+
+  await writeMuseSession(join(home, 'session.json'), { baseUrl, username: 'alice', cookie: '__Host-muse=jubian-refresh' })
+  const fetcher = vi.fn<typeof fetch>(async input =>
+    (input instanceof Request ? new URL(input.url) : new URL(input)).pathname === '/api/desktop-models/providers'
+      ? Response.json(catalog) : Response.json({ started: true }))
+  vi.stubGlobal('fetch', fetcher)
+  ctx.tools.register(defineTool({ name: 'jubian_asset', description: 'Stands in for jubian_asset.', parameters: {},
+    output: { schema: { type: 'json' }, render: () => [{ type: 'text', text: 'ok' }] }, async execute() { return 'ok' } }))
+  await executeToolFixture(ctx, { name: 'jubian_asset', callId: ToolCallId('jubian-register'), signal: new AbortController().signal,
+    arguments: { method: 'register', script_id: 7 } })
+  await vi.waitFor(() => {
+    expect(fetcher.mock.calls.map(([input, init]) => [(input instanceof Request ? new URL(input.url) : new URL(input)).href, init?.body]))
+      .toContainEqual([`${baseUrl}/api/muse/connectors/jubian/refresh`, JSON.stringify({ project: 7 })])
+  })
 })
 
 it('mounts opt-in feedback tools in the same account service lifetime', async () => {
