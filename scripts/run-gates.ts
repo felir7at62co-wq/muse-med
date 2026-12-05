@@ -427,6 +427,7 @@ function sharedHygieneGates(): Gate[] {
     pnpmScript('no-top-level-await', 'verify-no-top-level-await', { label: 'no module-scope await' }),
     pnpmScript('plugin-entry-exports', 'verify-plugin-entry-exports', { label: 'plugin entry exports' }),
     pnpmScript('plugin-clients', 'verify-plugin-clients', { label: 'committed ds-bot and deep-view client bundles' }),
+    pnpmScript('community-source-review', 'verify-community-source-review', { label: 'community plugin source reviews' }),
   ]
 }
 
