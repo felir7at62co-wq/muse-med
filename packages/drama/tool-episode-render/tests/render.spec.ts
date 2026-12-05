@@ -1001,6 +1001,117 @@ describe('renderEpisode', () => {
     expect(channel.calls.some(call => call.args.includes(prepared.bgm))).toBe(mode === 'music')
   })
 
+  async function strictMusicRenderFixture(mode: 'music' | 'none' = 'music') {
+    const prepared = await preparedProject()
+    const bgm = join(prepared.project, 'audio', 'bgm', '02.wav')
+    const bgmGeneration = join(prepared.project, 'audio', 'bgm', '02.generation.json')
+    const bgmPlan = join(prepared.project, 'bgm-plan.json')
+    const mixProfile = join(prepared.project, 'mix.json')
+    const trackSha = 'a'.repeat(64)
+    const segment = { track: 'theme', source: prepared.bgm, start_seconds: 0, end_seconds: 114.733332,
+      source_start_seconds: 0, track_id: `sha256:${trackSha}`, source_sha256: trackSha }
+    const segments = mode === 'none' ? [] : [segment]
+    const plan = { episodes: [{ episode: '02', body_duration_seconds: 114.733332,
+      music_decision: mode, decision_reason: 'the scene warrants this decision', segments }] }
+    await Promise.all([
+      writePlaceholder(join(prepared.project, 'project_config.json'),
+        JSON.stringify({ project_bible: { delivery: { audio: { require_music_decision: true } } } })),
+      writePlaceholder(bgmPlan, JSON.stringify(plan)),
+      writePlaceholder(mixProfile, JSON.stringify({ schema_version: 1, mode: mode === 'none' ? 'no_bgm' : 'legacy',
+        analysis_window_ms: 100, music_gain: 0.3 })),
+    ])
+    const receipt = { method: 'compose', episode: '02', timeline: prepared.timeline, plan: bgmPlan, output: bgm,
+      body_duration_seconds: 114.733332, segments, media: { sha256: '' } }
+    if (mode === 'music') {
+      await writePlaceholder(bgm, 'actual composed music')
+      receipt.media.sha256 = await fileSha256(bgm)
+      await writePlaceholder(bgmGeneration, JSON.stringify(receipt))
+    }
+    const channel = renderChannel(prepared, { resume: true })
+    const call = { method: 'render' as const, project: prepared.project, episode: 2, timeline: prepared.timeline,
+      subtitleSrt: prepared.subtitle, lastShot: 2, bgmPlan, mixProfile, ...(mode === 'none' ? {} : { bgm }),
+      endingAudio: prepared.endingAudio, endingEffect: prepared.endingEffect, output: prepared.output, resume: true }
+    return { prepared, call, channel, plan, bgm, bgmPlan, bgmGeneration, mixProfile, receipt,
+      settings: { ...settings, channel: channel.channel, strictMusicPreflight: true } }
+  }
+
+  it.each(['music', 'none'] as const)('resumes scoped strict %s with the existing decision and no receipt argument', async (mode) => {
+    const f = await strictMusicRenderFixture(mode)
+    const rendered = await runDramaRender(f.call, f.settings)
+    const record = await readSourceRecord(sourceRecordPathFor(rendered.output))
+    expect(record?.delivery_inputs?.music).toEqual({ mode, gain: mode === 'none' ? 0 : 0.3, plan_path: f.bgmPlan,
+      ...(mode === 'none' ? {} : { bed_path: f.bgm, generation_path: f.bgmGeneration }),
+    })
+    expect(record?.input_files).toContainEqual({ path: f.bgmPlan, sha256: await fileSha256(f.bgmPlan) })
+    if (mode === 'music') {
+      expect(record?.input_files).toContainEqual({ path: f.bgmGeneration, sha256: await fileSha256(f.bgmGeneration) })
+      expect(record?.input_files).toContainEqual({ path: f.bgm, sha256: f.receipt.media.sha256 })
+    } else {
+      expect(record?.input_files?.some(file => file.path === f.bgmGeneration || file.path === f.bgm)).toBe(false)
+    }
+    f.channel.calls.length = 0
+    const retried = await runDramaRender(f.call, f.settings)
+    expect(retried.output).toBe(rendered.output)
+    expect(f.channel.calls.some(entry => entry.command === 'ffmpeg' && entry.args.includes(f.bgm))).toBe(false)
+  })
+
+  it.each(['missing', 'bytes', 'episode', 'timeline', 'output', 'gain', 'explicit', 'non-wav', 'large'] as const)(
+    'reports %s music evidence before FFmpeg starts on a scoped render', async (problem) => {
+      const f = await strictMusicRenderFixture()
+      const explicit = join(f.prepared.project, 'wrong.generation.json')
+      if (problem === 'missing') await rm(f.bgmGeneration)
+      if (problem === 'bytes') await writePlaceholder(f.bgm, 'different bed')
+      if (problem === 'episode') await writePlaceholder(f.bgmGeneration, JSON.stringify({ ...f.receipt, episode: '03' }))
+      if (problem === 'timeline') await writePlaceholder(f.bgmGeneration, JSON.stringify({ ...f.receipt, timeline: 'other.json' }))
+      if (problem === 'output') await writePlaceholder(f.bgmGeneration, JSON.stringify({ ...f.receipt, output: 'copied.wav' }))
+      if (problem === 'gain') await writePlaceholder(f.mixProfile, JSON.stringify({
+        schema_version: 1, mode: 'legacy', music_gain: 0, analysis_window_ms: 100 }))
+      if (problem === 'explicit') await writePlaceholder(explicit, '{}')
+      if (problem === 'large') await writePlaceholder(f.bgmGeneration, ' '.repeat(2_097_153))
+      const attempt = runDramaRender({ ...f.call, ...(problem === 'explicit' ? { bgmGeneration: explicit } : {}),
+        ...(problem === 'non-wav' ? { bgm: f.prepared.bgm } : {}) }, f.settings)
+      await expect(attempt).rejects.toHaveProperty('code', 'RENDER_BGM_EVIDENCE_REQUIRED')
+      await expect(attempt).rejects.toThrow('drama_bgm compose')
+      expect(f.channel.calls).toHaveLength(0)
+      await expect(readFile(f.call.output)).rejects.toHaveProperty('code', 'ENOENT')
+    })
+
+  it.each(['bgmPlan', 'bgm'] as const)('does not infer the absent %s on an unattended strict render', async (key) => {
+    const f = await strictMusicRenderFixture()
+    const args = { ...f.call }
+    const { [key]: _missing, ...rest } = args
+    await expect(runDramaRender(rest, f.settings)).rejects.toHaveProperty('code', 'RENDER_BGM_EVIDENCE_REQUIRED')
+    expect(f.channel.calls).toHaveLength(0)
+  })
+
+  it('gets the same binding from an explicit receipt as from the matching WAV sidecar', async () => {
+    const f = await strictMusicRenderFixture()
+    const explicit = await runDramaRender({ ...f.call, bgmGeneration: f.bgmGeneration }, f.settings)
+    const implicit = await runDramaRender(f.call, f.settings)
+    expect(implicit.output).toBe(explicit.output)
+  })
+
+  it('rejects changed music evidence after source probing and before encoding', async () => {
+    const f = await strictMusicRenderFixture()
+    const channel = { run: async (...args: Parameters<typeof f.channel.channel.run>) => {
+      const result = await f.channel.channel.run(...args)
+      if (args[0] === 'ffprobe') await writePlaceholder(f.bgmGeneration, '{}')
+      return result
+    } }
+    const attempt = runDramaRender(f.call, { ...f.settings, channel })
+    await expect(attempt).rejects.toHaveProperty('code', 'RENDER_BGM_EVIDENCE_REQUIRED')
+    await expect(attempt).rejects.toThrow('在预检后发生变化')
+    expect(f.channel.calls.some(entry => entry.command === 'ffmpeg')).toBe(false)
+  })
+
+  it('keeps the non-strict scoped render independent of composer evidence', async () => {
+    const f = await strictMusicRenderFixture()
+    await writePlaceholder(join(f.prepared.project, 'project_config.json'), '{}')
+    await rm(f.bgmGeneration)
+    const result = await runDramaRender(f.call, f.settings)
+    expect((await readSourceRecord(sourceRecordPathFor(result.output)))?.delivery_inputs?.music).toBeUndefined()
+  })
+
   it('allocates a different candidate when the source subtitles change and reuses the new one on replay', async () => {
     const prepared = await preparedProject()
     const channel = renderChannel(prepared, { resume: true })

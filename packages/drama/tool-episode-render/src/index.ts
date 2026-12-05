@@ -1318,7 +1318,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         + 'ducking 必须显式给 threshold_db(-60..0)、ratio(1..20)、attack_ms(0.01..2000)、release_ms(0.01..9000)、knee(1..8)。'
         + 'no_bgm 不要求或读取 bgm/bgm_plan，只省略新增配乐，保留源内声音；ducking 由原声能量驱动，不是纯对白分离。'
         + '未传配置保留旧默认；显式配置交付使用新路径，绝不覆盖已有成片或音乐 stem。' },
-      bgm_generation: { type: 'string', description: 'audio_preview 可选，严格配乐 render 采用配乐时必填：drama_bgm 返回的 generation.json，SHA-256 须匹配本次 BGM。试听报告另外显示逐曲源响度和实际增益。' },
+      bgm_generation: { type: 'string', description: 'audio_preview 可选。严格配乐 render 使用 drama_bgm 的 generation.json，SHA-256 须匹配本次 BGM。明确无人值守时可核对所选 WAV 的同名收据。试听报告另外显示逐曲源响度和实际增益。' },
       audio: { type: 'string', description: 'audio_preview 可选：项目内原声音频，默认 audio/<集>.wav；可能含源内音乐或音效。' },
       start_seconds: { type: 'number', description: 'audio_preview 必填：正文试听起点，非负秒数。' },
       duration_seconds: { type: 'number', description: 'audio_preview 必填：试听长度，大于 0、最多 60 秒且不越正文结束。输出在新建 audio/previews/ 目录，不覆盖旧试听。' },
@@ -1352,8 +1352,10 @@ export function apply(ctx: Context, config: Config = {}): void {
       const unattended = unattendedReviewMode(ctx)
       const unattendedProduction = (args.method === 'render' || args.method === 'stage_delivery') && isTaskUnattended(ctx, exec.agent)
       const sourceSubtitleScan = unattendedProduction ? createSourceSubtitleScanner(ctx, exec, sourceQaScope?.ledger) : undefined
-      const renderSettings = unattended ? { ...settings, unattendedReview: true }
+      const reviewSettings = unattended ? { ...settings, unattendedReview: true }
         : args.method === 'stage_delivery' && unattendedProduction ? { ...settings, deferListening: true } : settings
+      const renderSettings = args.method === 'render' && unattendedProduction
+        ? { ...reviewSettings, strictMusicPreflight: true } : reviewSettings
       const withProof = async (detail: string, verify: (scope: ProofScope, signal: AbortSignal) => void | Promise<void>) => {
         const state = (status: 'waiting' | 'resumed' | 'cancelled') => {
           ctx.logger.info('EP%s %s: %s (%s)', args.episode, detail, status, exec.callId)
