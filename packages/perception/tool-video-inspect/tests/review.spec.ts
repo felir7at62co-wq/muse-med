@@ -20,7 +20,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as Video from '../src/index.ts'
-import { createVideoSourceQaVerifier } from '../src/source-qa-evidence.ts'
+import { createVideoObservationVerifier, createVideoSourceQaVerifier } from '../src/source-qa-evidence.ts'
 import * as ImageOffload from '@deepseek-ai/dsh-compaction-image-offload'
 import { LlmError, IMAGE_OFFLOAD_REQUIRED_CODE, projectOffloadedImages } from '@deepseek-ai/dsh-llm'
 import * as Present from '@deepseek-ai/dsh-tool-present'
@@ -2248,18 +2248,46 @@ it('refuses a changed video during batch extraction and requires scanning its ne
   expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_REVIEW_SOURCE_CHANGED')
 })
 
-it('preserves pending frames when additional context exceeds the product budget', async () => {
-  const h = await fixture()
-  await h.run(h.call('scan'), undefined)
-  const count = h.review().frames.length
-  await h.plugin.dispose()
-  await h.ctx.plugin(Video, Video.Config({ requireCompleteReview: true, reviewBatchFrames: 2,
-    reviewChunkSeconds: 2, reviewMaxFrames: count })).await()
-  await h.run(h.call('observe', { observations: [{ frame_id: 'F00001', visible: '画面是红色背景，没有可见人物或道具。',
-    change: '初始画面。', uncertainty: '需核对邻近画面。' }] }), undefined)
-  expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_SCAN_LIMIT')
-  expect(h.review().frames.every(frame => frame.observation === undefined)).toBe(true)
-})
+it.each([{ reviewObserveNextBatch: false, available: 0 }, { reviewObserveNextBatch: true, available: 1 }])(
+  'saves observations at the optional context limit and keeps formal evidence strict (%j)', async ({ reviewObserveNextBatch, available }) => {
+    const h = await fixture()
+    await h.run(h.call('scan'), undefined)
+    expect(h.results().at(-1)?.isError, JSON.stringify(h.results().at(-1))).toBe(false)
+    const baselineIds = h.review().frames.map(frame => frame.id)
+    const first = h.review().frames[0]!, second = h.review().frames[1]!
+    await h.plugin.dispose()
+    await h.ctx.plugin(Video, Video.Config({ requireCompleteReview: true, reviewBatchFrames: 2,
+      reviewChunkSeconds: 2, reviewMaxFrames: baselineIds.length + available, reviewObserveNextBatch })).await()
+    await h.run(h.call('next'), undefined)
+    expect(h.results().at(-1)?.isError, JSON.stringify(h.results().at(-1))).toBe(false)
+    const observation = { visible: '画面是红色背景，没有可见人物或道具。',
+      change: '初始画面。', uncertainty: '需核对前后背景颜色是否已切换。' }
+    const result = () => {
+      const message = h.results().at(-1)
+      expect(message?.isError, JSON.stringify(message)).toBe(false)
+      const block = message?.content[0]
+      if (block?.type !== 'text') throw Error('Missing actual review result')
+      return JSON.parse(block.text) as Record<string, unknown>
+    }
+    await h.run(h.call('observe', { observations: [first, second].map(frame => ({ frame_id: frame.id, ...observation })) }), undefined)
+    const total = baselineIds.length + available
+    expect(result()).toMatchObject({ complete: false, next: 'next', recorded: 2, total,
+      unresolved_observation_count: 2,
+      deferred_visual_context: { status: 'frame_limit', frame_ids: available === 0 ? [first.id, second.id] : [second.id] } })
+    expect(h.review().frames.slice(0, 2).map(frame => frame.observation)).toEqual([observation, observation])
+    expect(h.review().frames.slice(0, baselineIds.length).map(frame => frame.id)).toEqual(baselineIds)
+    expect(h.review().frames.slice(baselineIds.length)).toHaveLength(available)
+    await h.run(h.call('status', { review_id: h.review().id }), undefined)
+    expect(result()).toMatchObject({ complete: false, pending: total - 2, unresolved_observation_count: 2 })
+    await finishReview(h, false)
+    expect(result()).toMatchObject({ complete: true, pending: 0, unresolved_observation_count: 2 })
+    const inspection = z.object({ observation_report: z.string(), observation_report_sha256: z.string() }).parse(result())
+    const verify = await createVideoObservationVerifier(h.ctx)
+    await expect(verify(h.agent.session, { mediaPath: h.input,
+      mediaSha256: createHash('sha256').update(await readFile(h.input)).digest('hex'), inspectionPath: inspection.observation_report,
+      inspectionSha256: inspection.observation_report_sha256, sessionId: h.agent.session.id, reviewId: h.review().id },
+    new AbortController().signal)).rejects.toThrow('SOURCE_QA_REVIEW')
+  }, 30_000)
 
 it('keeps independent model requests outside the episode admission ledger', async () => {
   const h = await fixture()
