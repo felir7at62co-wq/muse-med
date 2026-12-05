@@ -1849,6 +1849,104 @@ it('revisits recorded cached images beside the original notes without decoding, 
   expect(h.results().at(-1)?.isError).toBe(false)
 }, 30_000)
 
+const followUpResultSchema = z.object({ complete: z.boolean(), next: z.string(), pending: z.number(),
+  unresolved_observation_count: z.number().optional(), observation_report: z.string().optional(),
+  observation_report_sha256: z.string().optional(), revisit_request: z.object({ tool: z.string(),
+    arguments: z.object({ method: z.literal('revisit'), review_id: z.string(), frame_ids: z.array(z.string()) }),
+    after: z.string(),
+  }).optional() })
+
+function followUpResult(h: Awaited<ReturnType<typeof fixture>>, ptc = false) {
+  const block = actualContent(h, ptc, h.reviewTool).find(block => block.type === 'text')
+  if (block?.type !== 'text') throw Error('Missing review follow-up result')
+  return followUpResultSchema.parse(JSON.parse(block.text))
+}
+
+it.each([false, true])('continues completed unresolved observations through cached revisit without weakening evidence in ptc=%s', async (ptc) => {
+  const h = await fixture({ ptc })
+  const route = (call: RoutedCall) => toolRoute(ptc, call)
+  await h.run(route(h.call('scan')), undefined)
+  const original = h.review(), ids = original.frames.slice(0, 2).map(frame => frame.id)
+  await h.plugin.dispose()
+  await h.ctx.plugin(Video, Video.Config({ requireCompleteReview: true, reviewBatchFrames: 2,
+    reviewChunkSeconds: 2, reviewMaxFrames: original.frames.length })).await()
+  const observe = (uncertain: readonly string[]) => route(h.call('observe', { review_id: original.id,
+    observations: ids.map(frame_id => ({ frame_id, visible: '画面完整显示合成红色背景，没有人物或道具。',
+      change: '此处仍为红色背景。', ...uncertain.includes(frame_id) ? { uncertainty: '需结合相邻画面核实颜色变化。' } : {} })),
+  }))
+  await h.run(observe(ids), undefined)
+  expect(followUpResult(h, ptc)).not.toHaveProperty('revisit_request')
+  await finishReview(h, ptc)
+  const first = followUpResult(h, ptc)
+  expect(first).toMatchObject({ complete: true, pending: 0, next: 'complete', unresolved_observation_count: 2,
+    revisit_request: { tool: h.reviewTool, arguments: { method: 'revisit', review_id: original.id, frame_ids: ids } } })
+  expect(first.revisit_request!.after).toContain('不反复重看同批')
+  const verify = await createVideoObservationVerifier(h.ctx)
+  const mediaSha256 = createHash('sha256').update(await readFile(h.input)).digest('hex')
+  const binding = (result: ReturnType<typeof followUpResult>) => {
+    if (result.observation_report === undefined || result.observation_report_sha256 === undefined) throw Error('Missing issued observation report')
+    return { mediaPath: h.input, mediaSha256, inspectionPath: result.observation_report,
+      inspectionSha256: result.observation_report_sha256, sessionId: h.agent.session.id, reviewId: original.id }
+  }
+  await expect(verify(h.agent.session, binding(first), new AbortController().signal)).rejects.toThrow('SOURCE_QA_REVIEW')
+  const media = vi.spyOn(Media, 'runMedia'), before = JSON.stringify(h.review())
+  await h.run(route({ name: first.revisit_request!.tool, args: first.revisit_request!.arguments }), undefined)
+  expect(actualContent(h, ptc, h.reviewTool).filter(block => block.type === 'image')).toHaveLength(2)
+  expect(JSON.stringify(h.review())).toBe(before)
+  await h.run(observe([ids[1]!]), undefined)
+  const stillUncertain = followUpResult(h, ptc)
+  expect(stillUncertain).toMatchObject({ complete: true, pending: 0, next: 'complete', unresolved_observation_count: 1,
+    revisit_request: { arguments: { review_id: original.id, frame_ids: [ids[1]] } } })
+  await expect(verify(h.agent.session, binding(stillUncertain), new AbortController().signal)).rejects.toThrow('SOURCE_QA_REVIEW')
+  await h.run(route({ name: stillUncertain.revisit_request!.tool, args: stillUncertain.revisit_request!.arguments }), undefined)
+  await h.run(observe([]), undefined)
+  const resolved = followUpResult(h, ptc)
+  expect(resolved).toMatchObject({ complete: true, pending: 0, next: 'complete' })
+  expect(resolved).not.toHaveProperty('revisit_request')
+  expect(resolved).not.toHaveProperty('unresolved_observation_count')
+  await expect(verify(h.agent.session, binding(resolved), new AbortController().signal)).resolves.toBeUndefined()
+  expect(media).not.toHaveBeenCalled()
+}, 30_000)
+
+it.each([false, true])('offers bounded saved-state follow-up only for complete active reviews with companion=%s', async (companion) => {
+  const h = await fixture({ companion })
+  await finishReview(h)
+  const original = h.review(), frame = original.frames[0]!
+  const frames = Array.from({ length: 357 }, (_, index) => ({ ...frame, id: `F${String(index + 1).padStart(5, '0')}`,
+    observation: { visible: '完整合成背景中没有人物和道具。', change: '仍为同一背景。',
+      uncertainty: index < 88 ? '需进一步核对相邻颜色变化。' : '' } }))
+  saveReview(h.readReviews, h.agent.session, { ...original, frames })
+  const readBytes = vi.spyOn(h.ctx.fs, 'readBytes').mockRejectedValue(Error('Saved status must not read media or ASR'))
+  const images = vi.spyOn(h.ctx.attachments, 'readImage').mockRejectedValue(Error('Saved status must not read images'))
+  const media = vi.spyOn(Media, 'runMedia')
+  const status = { name: h.reviewTool, args: { method: 'status', review_id: original.id } }
+  for (const unresolved of [88, 3, 0]) {
+    saveReview(h.readReviews, h.agent.session, { ...original,
+      frames: frames.map((row, index) => ({ ...row, observation: { ...row.observation, uncertainty: index < unresolved ? row.observation.uncertainty : '' } })) })
+    const before = JSON.stringify(h.review())
+    await h.run(status, undefined)
+    const result = followUpResult(h)
+    expect(result).toMatchObject({ complete: true, pending: 0, next: 'complete' })
+    if (unresolved > 0) {
+      expect(result).toMatchObject({ unresolved_observation_count: unresolved, revisit_request: {
+        tool: h.reviewTool, arguments: { method: 'revisit', review_id: original.id, frame_ids: frames.slice(0, 2).map(row => row.id) },
+      } })
+    } else expect(result).not.toHaveProperty('revisit_request')
+    expect(JSON.stringify(h.review())).toBe(before)
+  }
+  saveReview(h.readReviews, h.agent.session, { ...original, frames, scan_complete: false })
+  await h.run(status, undefined)
+  expect(followUpResult(h)).toMatchObject({ complete: false, next: 'scan', unresolved_observation_count: 88 })
+  expect(followUpResult(h)).not.toHaveProperty('revisit_request')
+  saveReview(h.readReviews, h.agent.session, { ...original, frames, follow_up: { status: 'closed' } })
+  await h.run(status, undefined)
+  expect(followUpResult(h)).toMatchObject({ complete: true, next: 'closed', unresolved_observation_count: 88 })
+  expect(followUpResult(h)).not.toHaveProperty('revisit_request')
+  expect(readBytes).not.toHaveBeenCalled()
+  expect(images).not.toHaveBeenCalled()
+  expect(media).not.toHaveBeenCalled()
+}, 30_000)
+
 it('allows an explicit ASR association during revisit without changing frames or writing a replacement observation report', async () => {
   const h = await fixture()
   await h.run(h.call('scan'), h.record, undefined)
@@ -2515,6 +2613,12 @@ it('shrinks a partially oversized new batch to its retained pending count rather
   await h.run(h.call('next'), undefined)
   expect(h.results().at(-1)!.content.filter(block => block.type === 'image')).toHaveLength(2)
   expect(h.review().frames.every(frame => frame.observation === undefined)).toBe(true)
+  await finishReview(h)
+  saveReview(h.readReviews, h.agent.session, { ...h.review(), frames: h.review().frames.map(frame => ({ ...frame,
+    observation: { ...frame.observation!, uncertainty: '需核对相邻颜色变化。' },
+  })) })
+  await h.run({ name: h.reviewTool, args: { method: 'status', review_id: h.review().id } }, undefined)
+  expect(followUpResult(h).revisit_request?.arguments.frame_ids).toEqual(h.review().frames.slice(0, 2).map(frame => frame.id))
 })
 
 it('does not attribute unrelated image requests or their budget failures to an episode', async () => {

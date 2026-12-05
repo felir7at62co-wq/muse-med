@@ -50,10 +50,11 @@ function refusedIntervals(frames: VideoReview['frames']) {
   return intervals
 }
 
-function taskResult(review: VideoReview, limit: number, batch = false) {
+function taskResult(review: VideoReview, limit: number, toolName: string, batch = false, revisitLimit = limit) {
   const pending = review.frames.filter(frame => frame.observation === undefined)
   const unresolved = review.frames.filter(frame => frame.observation !== undefined
-    && hasReviewUncertainty(frame.observation.uncertainty)).length
+    && hasReviewUncertainty(frame.observation.uncertainty))
+  const complete = pendingReview(review) === 0
   const refused = pending.filter(frame => frame.refused_request_seq !== undefined)
   const intervals = refused.length ? refusedIntervals(review.frames) : []
   const selected = (pending.length ? pending : review.frames)
@@ -62,8 +63,16 @@ function taskResult(review: VideoReview, limit: number, batch = false) {
     follow_up: review.follow_up ?? { status: 'active' as const },
     scan_complete: review.scan_complete, scanned_until: review.scanned_until, duration: review.duration,
     total: review.frames.length, recorded: review.frames.length - pending.length, pending: pending.length,
-    complete: pendingReview(review) === 0,
-    ...unresolved > 0 ? { unresolved_observation_count: unresolved } : {},
+    complete,
+    ...unresolved.length > 0 ? { unresolved_observation_count: unresolved.length } : {},
+    ...complete && unresolved.length > 0 && review.follow_up?.status !== 'closed' ? { revisit_request: {
+      tool: toolName,
+      arguments: { method: 'revisit' as const, review_id: review.id,
+        frame_ids: unresolved.slice(0, revisitLimit).map(frame => frame.id) },
+      after: '按返回的缓存原图逐帧核对，用同一工具和review_id调用observe更新实际观察，再用status回读。'
+        + '普通画面事实写visible/change；实看后没有具体视觉疑点时省略uncertainty，仍无法核实的疑点保留。'
+        + '已实看且同批无新画面证据时，不反复重看同批；保留疑点并说明还需哪种证据。',
+    } } : {},
     ...refused.length ? { refused_sample_count: refused.length, refused_interval_count: intervals.length,
       refused_intervals: intervals.slice(0, 100), refused_samples: refused.slice(0, 100).map(frame => ({
         frame_id: frame.id, time_seconds: frame.time, request_seq: frame.refused_request_seq,
@@ -418,7 +427,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
             snapshot = matching[0]
           }
         }
-        const savedDescription = (review: VideoReview): ReviewResult => ({ ...taskResult(review, 0),
+        const savedDescription = (review: VideoReview): ReviewResult => ({ ...taskResult(review, 0, toolName, false, batchFrames),
           frames: [], frames_not_shown: review.frames.length, event_groups: [],
           notice: review.follow_up?.status === 'closed'
             ? '已结束本视频的后续跟进；原扫描、观察和证据缺口保留，不自动继续。'
@@ -534,7 +543,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
           const report = revisitedFrames === undefined && pendingReview(linked) === 0 ? await reportFor(linked) : undefined
           const reportReference = report === undefined ? undefined : { path: report.report.displayPath,
             sha256: createHash('sha256').update(report.contents).digest('hex') }
-          const materialize = (link: ReviewSpeechLink): ReviewResult => ({ ...taskResult(linked, batchFrames, batch),
+          const materialize = (link: ReviewSpeechLink): ReviewResult => ({ ...taskResult(linked, batchFrames, toolName, batch),
             ...deferredContext.size > 0 ? { deferred_visual_context: { status: 'frame_limit', frame_ids: [...deferredContext],
               notice: '已保存观察和疑点。达到帧数上限，本次未补齐列出帧的相邻画面；继续记录已排队的帧，保留尚未解决的疑点。' } } : {},
             ...revisitedFrames === undefined ? {} : {
@@ -632,7 +641,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
           const selection = { windowSeconds: config.reviewTimelineWindowSeconds,
             ...args.timeline_start_seconds === undefined ? {} : { startSeconds: args.timeline_start_seconds },
             ...args.timeline_end_seconds === undefined ? {} : { endSeconds: args.timeline_end_seconds } }
-          const result = boundedSpeech(link => ({ ...taskResult(linked, batchFrames),
+          const result = boundedSpeech(link => ({ ...taskResult(linked, batchFrames, toolName),
             source_timeline: buildVideoSourceTimeline(linked, selection, link.speech, link.speech_unavailable) }), link)
           if ((await ctx.fs.stat(target, signal))?.version !== review.source_version) throw Error('VIDEO_REVIEW_SOURCE_CHANGED: 视频在读取时间线期间变化，请回读。')
           saveReview(readReviews, session, linked)
@@ -649,7 +658,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
           const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
           const link = await speechFor(review)
           const linked = link.transcript_reference === undefined ? review : { ...review, transcript_reference: link.transcript_reference }
-          const result = boundedSpeech(link => ({ ...taskResult(linked, batchFrames), comparison: compareReviewDraft(linked, {
+          const result = boundedSpeech(link => ({ ...taskResult(linked, batchFrames, toolName), comparison: compareReviewDraft(linked, {
             path: draft.displayPath, version: before.version, text,
           }, link.speech, link.speech_unavailable) }), link)
           if ((await ctx.fs.stat(draft, signal))?.version !== before.version
