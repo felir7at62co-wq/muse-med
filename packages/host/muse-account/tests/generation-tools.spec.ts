@@ -19,7 +19,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
-import { mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
+import { IMAGE_CHECK, mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
 import { MuseGenerationError, type MuseGenerationClient } from '../src/generation.ts'
 import type { MuseGenerationJob, MuseGenerationJobId, MuseGenerationRef, MuseGenerationRequestId } from '../src/generation-types.ts'
 
@@ -117,19 +117,23 @@ it('defers four generation tools and removes every registration on unload', asyn
   expect(f.ctx.tools.schemas()).toEqual([])
 })
 
-it('asks the spending rule once with the whole batch price and submits each item under its own key', async () => {
+it('asks the spending rule once with the whole batch price and submits each item under its own key, asking for no brands or unasked text', async () => {
   const gate = { confirm: vi.fn().mockResolvedValue({ go: true, asked: true }) }
   const f = await fixture(gate)
   f.client.quote.mockResolvedValueOnce({ fen: 40, basis: 'gpt-image-2' }).mockResolvedValueOnce({ fen: 60, basis: 'gpt-image-2' })
   f.client.submit.mockResolvedValueOnce(receipt('job-1', 'props-1')).mockResolvedValueOnce(receipt('job-2', 'props-2'))
-  const result = await f.call('image_generate', { request_id: 'props', items: [{ prompt: '旧收音机，白底' }, { prompt: '火车票，白底', ratio: '3:4', count: 2 }] })
+  const result = await f.call('image_generate', { request_id: 'props', items: [{ prompt: '旧收音机，白底' }, { prompt: '火车票，白底', ratio: '3:4', count: 2, allow_text: true }] })
   expect(gate.confirm).toHaveBeenCalledTimes(1)
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ kind: 'spend', fen: 100, nothing: '没有提交' })
   expect(f.client.submit.mock.calls.map(call => [call[0], call[1], call[3]])).toEqual([['image', 'props-1', true], ['image', 'props-2', true]])
-  expect(f.client.submit.mock.calls[1]![2]).toMatchObject({ prompt: '火车票，白底', ratio: '3:4', count: 2 })
+  expect(f.client.submit.mock.calls.map(call => (call[2] as { prompt: string }).prompt)).toEqual([
+    '旧收音机，白底\n\n画面要求：不要出现真实品牌、商标或 logo，也不要出现任何可读文字，招牌、工牌、挂绳、衣服、包装、屏幕和背景上都不要。',
+    '火车票，白底\n\n画面要求：不要出现真实品牌、商标或 logo；画面里的文字只写提示词里给出的原文。'])
+  expect(f.client.submit.mock.calls[1]![2]).toMatchObject({ ratio: '3:4', count: 2 })
   expect(f.client.submit.mock.calls.every(call => !('expected_quote_fen' in call[2]))).toBe(true)
   expect(result).toMatchObject({ state: 'submitted', fen: 100, carded: true, jobs: [{ index: 1, job_id: 'job-1' }, { index: 2, job_id: 'job-2' }] })
   expect(result.summary).toBe('共 2 条；受理 2 条，报价 ¥1.00；2 条还在出')
+  expect(String(result.guidance)).toContain(IMAGE_CHECK)
 })
 
 it('treats an unknown price as unknown, stops when the owner does not confirm, and prices without spending on quote', async () => {

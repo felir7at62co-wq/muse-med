@@ -25,7 +25,7 @@ import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { PORTRAIT_ID, type MuseGenerationClient } from './generation.ts'
 import {
-  GENERATION_RATIOS, generationFailure, type MuseGenerationUploads, type MuseImageGeneration, type MuseImageItem,
+  GENERATION_RATIOS, IMAGE_CHECK, generationFailure, type MuseGenerationUploads, type MuseImageGeneration, type MuseImageItem,
 } from './generation-tools.ts'
 import type {
   MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef, MusePortrait, MusePortraitId, MusePortraitStatus,
@@ -226,6 +226,8 @@ export interface AssetItem {
   readonly ratio?: MuseGenerationRatio | undefined
   /** Reference images, relative to the project. */
   readonly files?: readonly string[] | undefined
+  /** Whether the person asked for readable words in the image, such as a prop's title; the prompt then asks only for no real brands. */
+  readonly allow_text?: boolean | undefined
   /** The quote of one more version, in fen; null when the gateway gave none, absent before the first quote. */
   readonly quote_fen?: number | null | undefined
   /** The version in use. */
@@ -328,6 +330,8 @@ export function assetCardFrom(value: unknown): AssetCard {
     if (ratio !== undefined && !GENERATION_RATIOS.includes(ratio as MuseGenerationRatio)) fail(`${at}的 ratio 不对。`)
     const files = raw['files']
     if (files !== undefined && !(Array.isArray(files) && files.every(file => typeof file === 'string'))) fail(`${at}的 files 要是路径列表。`)
+    const allowText = raw['allow_text']
+    if (allowText !== undefined && typeof allowText !== 'boolean') fail(`${at}的 allow_text 要是 true 或 false。`)
     const versions = (raw['versions'] as unknown[]).map((version, place): AssetVersion => {
       const where = `${at}的第 ${place + 1} 版`
       if (!isObject(version) || typeof version['n'] !== 'number' || !['making', 'done', 'failed'].includes(version['state'] as string)
@@ -344,6 +348,7 @@ export function assetCardFrom(value: unknown): AssetCard {
     const picked = raw['picked']
     return { id: raw['id'], category: category as AssetCategory, name: raw['name'], prompt: raw['prompt'],
       ...(ratio === undefined ? {} : { ratio: ratio as MuseGenerationRatio }), ...(files === undefined ? {} : { files: files as string[] }),
+      ...(typeof allowText === 'boolean' ? { allow_text: allowText } : {}),
       ...(raw['quote_fen'] === undefined ? {} : { quote_fen: fen(raw['quote_fen']) ?? null }),
       ...(typeof picked === 'number' ? { picked } : {}), ...optional('casting_key', optionalString(raw['casting_key'])), versions }
   })
@@ -824,6 +829,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
   const imageItem = (project: string, item: AssetItem): MuseImageItem => ({ prompt: item.prompt,
     ...(item.ratio === undefined ? {} : { ratio: item.ratio }),
     ...(item.files === undefined || item.files.length === 0 ? {} : { files: item.files.map(file => join(project, file)) }),
+    ...(item.allow_text === true ? { allow_text: true } : {}),
     purpose: item.category === 'poster' ? 'poster' : 'asset' })
   const output = {
     schema: { type: 'object', additionalProperties: true },
@@ -848,6 +854,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         prompt: { type: 'string', required: true, description: 'Full image prompt.' },
         ratio: { type: 'string', enum: [...GENERATION_RATIOS], description: 'Aspect ratio; the model default when omitted.' },
         files: { type: 'array', items: { type: 'string' }, description: 'Reference images in the project, such as a character\'s image for a poster.' },
+        allow_text: { type: 'boolean', description: 'true when the story needs readable words in the image, such as a prop\'s title, written out in the prompt; otherwise the prompt asks for no readable text. Omitted keeps the asset\'s setting.' },
       } } },
       remove: { type: 'array', items: { type: 'string' }, description: 'Ids of assets to take off the card; their saved images stay.' },
     },
@@ -868,7 +875,8 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
             ? items.find(item => item.category === given.category && item.name === given.name.trim())
             : items.find(item => item.id === given.id) ?? fail(`资产卡里没有 ${given.id}。`)
           const fields = { category: given.category, name: given.name.trim(), prompt: given.prompt,
-            ...(given.ratio === undefined ? {} : { ratio: given.ratio }), ...(files === undefined ? {} : { files }) }
+            ...(given.ratio === undefined ? {} : { ratio: given.ratio }), ...(files === undefined ? {} : { files }),
+            ...(given.allow_text === undefined ? {} : { allow_text: given.allow_text }) }
           if (known === undefined) {
             next += 1
             const item: AssetItem = { id: `a${next}`, ...fields, versions: [] }
@@ -964,7 +972,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       return { state: refused === undefined ? 'submitted' : submitted === 0 ? 'not-confirmed' : 'partial', submitted, of: chosen.length,
         ...(refused === undefined ? {} : { reason: refused }),
         ...(making.length === 0 ? {} : { skipped_making: making.map(item => item.id) }),
-        results, guidance: 'The card shows each image when it is done and saves it into the project; muse_asset_card reads the files back.' }
+        results, guidance: `The card shows each image when it is done and saves it into the project; muse_asset_card reads the files back. ${IMAGE_CHECK}` }
     },
   })), `muse-account: ${ASSET_GENERATE_TOOL}`)
 

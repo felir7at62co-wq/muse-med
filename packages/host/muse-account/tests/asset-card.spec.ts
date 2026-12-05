@@ -22,7 +22,7 @@ import {
   assetCardFrom, assetStem, gatewayPortraits, mountMuseAssetCard, type AssetCard, type AssetPortraitOptions, type AssetPortraitService,
   type AssetSyncService,
 } from '../src/asset-card.ts'
-import { mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
+import { IMAGE_CHECK, mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
 import type { MuseGenerationClient } from '../src/generation.ts'
 import type {
   MuseGenerationJob, MuseGenerationJobId, MuseGenerationRef, MuseGenerationRequestId, MusePortrait, MusePortraitId,
@@ -172,6 +172,23 @@ it('makes the open assets once the spending rule agrees, follows each image into
   expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a2', n: 1 } })).status).toBe(400)
   const summary = await f.call('muse_asset_card', { project: 'drama' })
   expect(summary).toMatchObject({ spent_fen: 55 + 60 + 60, left_to_make: 1, items: [{ id: 'a1', image: 'assets/角色/陈山-v2.png', versions: 2 }, { state: 'failed' }, { state: 'done' }] })
+})
+
+it('asks each image for no real brands and no readable text unless the asset needs its words, and to be checked whole', async () => {
+  const f = await fixture()
+  await f.call('muse_asset_card', { ...LIST, items: LIST.items.map(item => (item.category === 'poster' ? { ...item, allow_text: true } : item)) })
+  // Omitting allow_text keeps the asset's setting.
+  await f.call('muse_asset_card', { project: 'drama', items: [LIST.items[2]] })
+  expect((await f.card()).items.map(item => item.allow_text)).toEqual([undefined, undefined, true])
+  const result = await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-k1' })
+  expect(String(result['guidance'])).toContain(IMAGE_CHECK)
+  const plain = '\n\n画面要求：不要出现真实品牌、商标或 logo，也不要出现任何可读文字，招牌、工牌、挂绳、衣服、包装、屏幕和背景上都不要。'
+  expect(f.client.submit.mock.calls.map(call => (call[2] as { prompt: string }).prompt)).toEqual([`陈山，白底横版三视图${plain}`,
+    `破旧山神庙，夜${plain}`, '竖版海报，片名「春山回眸见仙君」\n\n画面要求：不要出现真实品牌、商标或 logo；画面里的文字只写提示词里给出的原文。'])
+  await f.call('muse_asset_card', { project: 'drama', items: [{ ...LIST.items[2], allow_text: false }] })
+  expect((await f.card()).items[2]?.allow_text).toBe(false)
+  expect(() => assetCardFrom({ version: 1, items: [{ id: 'a1', category: 'prop', name: 'x', prompt: 'p', allow_text: 'yes', versions: [] }] }))
+    .toThrow(/allow_text/)
 })
 
 it('records nothing when the owner does not agree', async () => {

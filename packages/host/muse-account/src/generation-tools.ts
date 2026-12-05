@@ -159,6 +159,12 @@ const REFUSED = 'Items in not_submitted were refused in this call and cost nothi
 const REFUSED_WITH_ACCEPTED = ' and returns the accepted items\' original receipts without charging them again; the money card then shows the whole call\'s quote.'
 const NOT_CONFIRMED = 'Nothing was submitted or charged. The same call can be sent again unchanged once the person agrees.'
 const UNCERTAIN_ITEMS = 'Items in uncertain may have been accepted and charged: call again with the same request_id and identical arguments to read their original receipts; never resend them under a new request_id. If the gateway answers the repeat the same way, find the job with generation_job list (newest first, filtered by kind and time) instead of submitting again.'
+/** Added to every image prompt: no real brands, trademarks or logos, and no readable text anywhere in the picture. */
+const NO_BRAND_NO_TEXT = '\n\n画面要求：不要出现真实品牌、商标或 logo，也不要出现任何可读文字，招牌、工牌、挂绳、衣服、包装、屏幕和背景上都不要。'
+/** Added instead when the person asked for words in the image: still no real brands, and only the words the prompt gives. */
+const NO_BRAND = '\n\n画面要求：不要出现真实品牌、商标或 logo；画面里的文字只写提示词里给出的原文。'
+/** How the agent checks a generated image for real brands and unasked text before it shows or uses the image. */
+export const IMAGE_CHECK = 'Before showing or using an image, look at the whole image at full size (read_image on the saved file), not only its subject: signs, badges, lanyards, clothes, packaging, screens and the background. If a real brand, trademark or logo appears, or readable text the person did not ask for, tell the person what and where, and offer to make it again on an ask_user_question card (image_generate with based_on, or a changed prompt) before using it.'
 const FOLLOW = 'A finished item carries its result refs, the model that made it, any channel change and the cost; follow the others with generation_job get. Results are references, not files: a ref goes into refs or based_on of a later call, and generation_job save downloads it.'
 
 /**
@@ -532,7 +538,7 @@ function tally(of: number, accepted: readonly Submitted[], acceptedFen: number |
  * before submission and which may have been accepted, each failure's guidance once, and what the agent can do next.
  */
 function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen: number | null }>, total: number | null,
-  carded: boolean, finished: ReadonlyMap<number, Settled> | undefined, waitMs: number): object {
+  carded: boolean, finished: ReadonlyMap<number, Settled> | undefined, waitMs: number, images: boolean): object {
   const accepted = outcomes.filter(item => item.job_id !== undefined)
   const uncertain = outcomes.flatMap(item => item.code === 'uncertain' ? [item.index] : [])
   const refused = outcomes.flatMap(item => item.job_id === undefined && item.code !== 'uncertain' ? [item.index] : [])
@@ -552,7 +558,8 @@ function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen:
   const saving = [...finished?.values() ?? []].some(settled => settled.save !== undefined)
   const guidance = [SUBMITTED[state],
     refused.length === 0 ? '' : REFUSED + (accepted.length === 0 ? '.' : REFUSED_WITH_ACCEPTED),
-    uncertain.length === 0 ? '' : UNCERTAIN_ITEMS, accepted.length === 0 ? '' : FOLLOW, saving ? SAVED_IN_CALL : '']
+    uncertain.length === 0 ? '' : UNCERTAIN_ITEMS, accepted.length === 0 ? '' : FOLLOW, saving ? SAVED_IN_CALL : '',
+    images && accepted.length > 0 ? IMAGE_CHECK : '']
   return { state, summary: tally(outcomes.length, accepted, acceptedFen, refused.length, uncertain.length, priced, finished, waitMs),
     ...(accepted.length === 0 && uncertain.length === 0 ? {} : unpricedNote(priced, 'submitted')),
     accepted: accepted.length, of: outcomes.length, fen: total, accepted_fen: acceptedFen, carded,
@@ -670,6 +677,8 @@ export interface MuseImageItem {
   readonly purpose?: 'asset' | 'shot' | 'poster' | 'other' | undefined
   readonly episode?: number | undefined
   readonly based_on?: string | undefined
+  /** Whether the person asked for readable words in this image; the prompt then asks only for no real brands or logos. */
+  readonly allow_text?: boolean | undefined
 }
 
 /** One submitted image item: its request key and quote, and the job it became or the code it failed with. */
@@ -930,7 +939,7 @@ export function mountMuseGenerationTools(ctx: Context,
       catch (error) { if (!stopped()) throw error }
     }
     if (finished !== undefined && dir !== undefined && !stopped()) finished = await saveFinished(exec, finished, dir)
-    const result = submission(outcomes, priced, total, carded, finished, options.imageWaitMs)
+    const result = submission(outcomes, priced, total, carded, finished, options.imageWaitMs, operation === 'image')
     // A stop must not lose the receipts of items the gateway accepted and charged; the tool pipeline records a coded error.
     if (stopped()) throw new GenerationStopped(result)
     return generationResult(result)
@@ -1131,7 +1140,8 @@ export function mountMuseGenerationTools(ctx: Context,
   /** One image item as the gateway takes it, with the working-folder files that become its references. */
   function imagePlanned(item: MuseImageItem, model: string | undefined, project: string | undefined): Planned<'image'> {
     if (item.count !== undefined && (!Number.isInteger(item.count) || item.count < 1 || item.count > 4)) throw new MuseGenerationError('invalid-input', 'count 只能是 1–4。')
-    return { body: { prompt: item.prompt, ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
+    return { body: { prompt: item.prompt + (item.allow_text === true ? NO_BRAND : NO_BRAND_NO_TEXT),
+      ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
       ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...(item.count === undefined ? {} : { count: item.count }),
       ...(item.based_on === undefined ? {} : { based_on: generationRef(item.based_on) }),
       ...(item.purpose === undefined ? {} : { purpose: item.purpose }), ...episodeTag(item.episode),
@@ -1153,7 +1163,7 @@ export function mountMuseGenerationTools(ctx: Context,
         fen: submitted.priced[outcome.index - 1]?.fen ?? null,
         ...('job_id' in outcome ? { job_id: outcome.job_id } : { code: outcome.code, ...(outcome.reason === undefined ? {} : { reason: outcome.reason }) }) }))
       return { state: 'submitted', items, result: generationResult(submission(submitted.outcomes, submitted.priced, submitted.total, submitted.carded,
-        undefined, 0)) }
+        undefined, 0, false)) }
     },
     job: async (id, signal) => await client.job(id, signal),
     saveInto: async (root, segments, job, stem, signal) => await guarded((async () => {
@@ -1165,7 +1175,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   ctx.tools.register(defineTool({
     name: 'image_generate', deferLoading: true,
-    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. References are result refs from earlier jobs or image files in the working folder. Without model, ${options.imageModel} uses whichever channel currently works; a named model is used exactly. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.${options.videoGeneration ? '' : ' Video is not made here: the 剧变 connector\'s video tools (jubian_video and the rest, with the person\'s own 剧变 account) make video.'}`,
+    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. Each prompt is sent with a line asking for no real brands, trademarks or logos and no readable text; allow_text keeps only the brand part. References are result refs from earlier jobs or image files in the working folder. Without model, ${options.imageModel} uses whichever channel currently works; a named model is used exactly. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.${options.videoGeneration ? '' : ' Video is not made here: the 剧变 connector\'s video tools (jubian_video and the rest, with the person\'s own 剧变 account) make video.'}`,
     parameters: {
       request_id: requestId, quote, model, project,
       items: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
@@ -1176,6 +1186,7 @@ export function mountMuseGenerationTools(ctx: Context,
         purpose: { type: 'string', enum: ['asset', 'shot', 'poster', 'other'], description: 'What the image is for, recorded with the job.' },
         episode: { type: 'integer', description: 'Episode number 1–10000, recorded with the job.' },
         based_on: { type: 'string', description: 'Result ref of the earlier image this one revises.' },
+        allow_text: { type: 'boolean', description: 'true only when the person asked for readable words in this image, such as a sign or a title, written out in the prompt.' },
       } } },
       dir: { type: 'string', description: 'Folder in the working folder. Each image done within the wait is saved there in this call, as generation_job save does (<dir>/<job_id>/1.<ext> …), so it needs no separate save. Without dir nothing is saved.' },
     },
