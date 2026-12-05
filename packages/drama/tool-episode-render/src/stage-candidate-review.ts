@@ -13,7 +13,13 @@ import { parseTimelineDocument } from './timeline.ts'
 import type { DramaRenderReport } from './types.ts'
 import { verifyEpisode } from './verify.ts'
 
-async function scopedBytes(project: string, path: string, limit: number): Promise<Buffer | undefined> {
+/** Read bounded plain-file data inside the canonical project.
+ * @param project - Project root used to check the resolved file.
+ * @param path - File path to read.
+ * @param limit - Maximum file size in bytes.
+ * @returns File bytes, or undefined if missing, inaccessible, unscoped or too large.
+ */
+export async function scopedBytes(project: string, path: string, limit: number): Promise<Buffer | undefined> {
   try {
     const info = await lstat(path)
     if (!info.isFile() || info.isSymbolicLink() || info.size > limit) return undefined

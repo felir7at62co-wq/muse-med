@@ -61,6 +61,7 @@ import { createLocalDialogueSourceVerifier, type LocalDialogueSourceVerifier } f
 import { installOfflineWordEvidence, type OfflineWordReceiptVerifier } from './offline-word-evidence.ts'
 import { openIssuedReceiptLedger, type IssuedReceiptLedger } from './issued-receipts.ts'
 import { createSourceSubtitleScanner, isTaskUnattended } from './source-subtitles-preflight.ts'
+import { registerSourceReviewReadiness } from './source-review-readiness.ts'
 
 export type { MediaCommandOutcome, ProcessChannel, RenderSettings } from './types.ts'
 export { prepareStagedEpisodeAudio, stagedEpisodeEndingAssets } from './prepare.ts'
@@ -1260,6 +1261,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     })
   })
   registerDramaVideo(ctx)
+  registerSourceReviewReadiness(ctx)
   ctx.tools.register(defineTool({
     name: 'drama_render',
     description: DESCRIPTION + (config.enableLocalDialoguePatch === true
