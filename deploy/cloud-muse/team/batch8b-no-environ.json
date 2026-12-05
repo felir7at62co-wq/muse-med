@@ -1,0 +1,1001 @@
+{
+ "batch": "8b",
+ "title": "第八批补丁：「云上 Muse 本身不归 Bot 改」那段加一条，不读 /proc/<pid>/environ、不打印环境变量（110 个 Bot）",
+ "requires": {
+  "bots": []
+ },
+ "bot_edits": [
+  {
+   "bot": "70:百发百中,带嫂子吃香喝辣（150集）",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "Meet-Muse 2",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "Muse",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "Muse技术反馈群",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "muse飞书测试",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "一绞蚕丝",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写1",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写10",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写2",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写3",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写4",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写5",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写6",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写7",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写8",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写9",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "井底回声（102集）",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "他抢我两箱蜂，我火了全村的蜜",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "全小区流放南荒，我建桃花源囤粮（150集）",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "冻结购物卡：拆穿室友的谎言",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "剔骨坊里的血汗账",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "千亩茶山：弃子的登顶之路",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "卸任总裁，全家哭求我拯救",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "天降小福星：荒年顿顿有肉香",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "宠宝干爹们追着巧巧送仙法",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "审稿",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "审稿2",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "山水不相逢",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "巡查专家",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "庄倩雯",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "我都成锦鲤了，系统说它只会摇签筒（77集）",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "技术管理",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "抢我祖宅，极品亲家跪求原谅（88集）",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编1",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编10",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编11",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编12",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编2",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编3",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编4",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编5",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编6",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编7",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编8",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编9",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编主编",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "改编主编2",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "未来成功人士",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "村霸欺我父子，拆棚只是开始",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "杨礼楷",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "杨礼楷, 杨礼楷",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "校花远嫁:酋长之子的骗局",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "潜龙还乡，千亿掌舵人的试局",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "灶上有名",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "灾荒年：带五妹大兴安岭建桃源（仿真人180集）",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "爆款产线SSS",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "番茄小说转剧本主编",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "疯娘竟是大院千金 笑我买黄金，暴涨后全班求带飞、",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "痴娘竟是船王千金（60集）",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "福到小满：岑家兴旺",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "穷丫头听声，满府贵人都求我",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "编剧组",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "考务",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "考生",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "自动化编辑-muse",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "致命倒计时，急诊封锁令",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "荒年小福星:四岁萌娃搬空现代粮仓（仿真人300集）",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "萌娃通菜市：一篮山货富全家",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "裴少爷今天也在打工",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "视频转写主编",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "豪门小保洁，知道得太多了",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "豪门：全家偷听我心声后",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写1",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写11",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写12",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写13",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写14",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写15",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写16",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写17",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写18",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写19",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写2",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写20",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写21",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写22",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写23",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写24",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写25",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写26",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写3",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写4",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写5",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写6",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写7",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写8",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写9",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写二十七",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "转写廿二",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "郭子良",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "金针渡世，首富一家宠我如命",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写1",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写2",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写3（停用）",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写4",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写5",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写6",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写7",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写8",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写9",
+   "replace": [
+    [
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。",
+     "- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- 不读 /proc/<pid>/environ、不打印环境变量；要看配置用 --dump-config 或问运维。"
+    ]
+   ]
+  }
+ ],
+ "schedules": [],
+ "manual": []
+}
