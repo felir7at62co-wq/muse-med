@@ -110,7 +110,8 @@ def test_a_touched_exam_is_skipped_for_good_and_reported_without_its_name(tmp_pa
     m.main(['slip', '--date', '2026-12-06'])
     assert '剧壳编号：22' in sheet(tmp_path, '2026-12-06')
     reminder = ws(tmp_path, '转写监督', '换题提醒.md').read_text(encoding='utf-8')
-    assert '1 部考题被碰过' in reminder and '11' not in reminder.replace('2026-12-06', '') and '甲剧' not in reminder
+    shown = reminder.replace(str(tmp_path), '').replace('2026-12-06', '')  # pytest's own path can hold "11"
+    assert '1 部考题被碰过' in reminder and '11' not in shown and '甲剧' not in reminder
     state = json.loads(pathlib.Path(m.STATE).read_text(encoding='utf-8'))
     assert [t['shell'] for t in state['touched']] == ['11'] and state['touched'][0]['why'] == ['转写放行']
     m.main(['slip', '--date', '2026-12-13'])
