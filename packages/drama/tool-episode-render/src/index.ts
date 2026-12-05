@@ -147,6 +147,8 @@ export interface Config {
   maxBgmVolume?: number
   /** Whether the GPU encoder is probed before each render; defaults to true. */
   preferNvenc?: boolean
+  /** Stream verified, resumable renders even if the intermediate cache has room. */
+  preferStreamedMux?: boolean
   /** Directory libass resolves the subtitle font from; defaults to `C:/Windows/Fonts`. */
   fontsDir?: string
   /** ASS subtitle font family; nonblank, no commas or line breaks; defaults to SimHei. */
@@ -179,6 +181,7 @@ export const Config: z<Config> = z.object({
   bgmVolume: z.number().min(0).max(8).default(DEFAULT_BGM_VOLUME),
   maxBgmVolume: z.number().min(0).max(8).default(8),
   preferNvenc: z.boolean().default(true),
+  preferStreamedMux: z.boolean().default(false),
   fontsDir: z.string().default(DEFAULT_FONTS_DIR),
   subtitleFontFamily: z.string().pattern(FONT_FAMILY_PATTERN).default(DEFAULT_SUBTITLE_FONT_FAMILY),
   watermarkFontFamily: z.string().pattern(FONT_FAMILY_PATTERN).default(DEFAULT_WATERMARK_FONT_FAMILY),
@@ -368,6 +371,7 @@ export function resolveSettings(config: Config = {}): RenderSettings {
     bgmVolume: config.bgmVolume ?? DEFAULT_BGM_VOLUME,
     maxBgmVolume: config.maxBgmVolume ?? 8,
     preferNvenc: config.preferNvenc ?? true,
+    ...(config.preferStreamedMux === true ? { preferStreamedMux: true } : {}),
     fontsDir: config.fontsDir ?? DEFAULT_FONTS_DIR,
     subtitleFontFamily: config.subtitleFontFamily ?? DEFAULT_SUBTITLE_FONT_FAMILY,
     watermarkFontFamily: config.watermarkFontFamily ?? DEFAULT_WATERMARK_FONT_FAMILY,

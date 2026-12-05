@@ -664,6 +664,8 @@ export interface RenderSettings {
   readonly bgmVolume: number
   /** Whether the GPU encoder is probed at all. */
   readonly preferNvenc: boolean
+  /** Prefer direct muxing for a resumable render with a verified picture clock. */
+  readonly preferStreamedMux?: boolean
   /** Directory libass resolves the subtitle font from. */
   readonly fontsDir: string
   /** Validated ASS subtitle font family. */

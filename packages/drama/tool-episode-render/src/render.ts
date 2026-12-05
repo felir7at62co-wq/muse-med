@@ -74,15 +74,17 @@ const MICROSECONDS_PER_SECOND = 1_000_000
 const STREAM_RENDER_RESERVE_BYTES = 128 * 1024 ** 2
 
 async function streamMuxByteLimit(
-  cacheDir: string, outputDir: string, segments: readonly string[], stemBytes: number,
+  cacheDir: string, outputDir: string, segments: readonly string[], stemBytes: number, preferStreamedMux: boolean,
 ): Promise<number | undefined> {
-  const cache = await statfs(cacheDir).catch((error: unknown) => {
-    if (error instanceof Error && 'code' in error && (error.code === 'ENOSYS' || error.code === 'ENOTSUP')) return undefined
-    throw error
-  })
-  if (cache === undefined) return undefined
-  const cachedBytes = (await Promise.all(segments.map(path => stat(path)))).reduce((sum, file) => sum + file.size, 0)
-  if (cache.bavail * cache.bsize >= 3 * cachedBytes + stemBytes + STREAM_RENDER_RESERVE_BYTES) return undefined
+  if (!preferStreamedMux) {
+    const cache = await statfs(cacheDir).catch((error: unknown) => {
+      if (error instanceof Error && 'code' in error && (error.code === 'ENOSYS' || error.code === 'ENOTSUP')) return undefined
+      throw error
+    })
+    if (cache === undefined) return undefined
+    const cachedBytes = (await Promise.all(segments.map(path => stat(path)))).reduce((sum, file) => sum + file.size, 0)
+    if (cache.bavail * cache.bsize >= 3 * cachedBytes + stemBytes + STREAM_RENDER_RESERVE_BYTES) return undefined
+  }
   const output = await statfs(outputDir)
   const bytes = output.bavail * output.bsize - stemBytes - STREAM_RENDER_RESERVE_BYTES
   if (bytes <= 0) throw new HarnessError('磁盘空间不足以保存本次成片。请腾出空间后续跑。', 'RENDER_STORAGE')
@@ -318,6 +320,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       || (available !== undefined && plannedClip.end_frame - plannedClip.start_frame > available))) sourcesSupportClock = false
   }
   const expectedPictureClock = sourcesSupportClock ? plannedClock : undefined
+  const preferStreamedMux = expectedPictureClock !== undefined && settings.preferStreamedMux === true
 
   let resumeRequest: RenderResumeRequest | undefined
   const strictMusic = policy.delivery.audio?.require_music_decision === true
@@ -352,11 +355,12 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     })) {
       throw new Error('源片复验后文件发生变化，请重新执行OCR与审看核验。')
     }
-    const { channel: _channel, ...effective } = effectiveSettings
+    const { channel: _channel, preferStreamedMux: _preferStreamedMux, ...effective } = effectiveSettings
     resumeRequest = renderResumeRequest(files, [input.project, input.episode, input.lastShot, effective, policy.delivery,
       policy.endingSeconds, policy.addWatermark, endingEffectFit,
       audioMixFilter({ ...mix, deliverySampleClock: { bodyEndSample, endSample: plannedAudioEndSample } }),
       ...(expectedPictureClock === undefined ? [] : [expectedPictureClock]),
+      ...(preferStreamedMux ? ['prefer-streamed-mux-v1'] : []),
       input.subtitlePlan ?? null,
       input.mixProfile ?? null, bgm ?? null, bgm === undefined ? null : input.bgmPlan ?? null, ...(music === undefined ? [] : [music]),
       ...(sourceQa === undefined ? [] : [sourceQa.sha256]),
@@ -583,7 +587,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const stemBytes = !musicStem || expectedPictureClock === undefined ? 0
     : Math.ceil(expectedPictureClock.total_frames * DELIVERY_AUDIO_SAMPLE_RATE / fps) * 4 + 4096
   const byteLimit = resumeRequest === undefined || expectedPictureClock === undefined ? undefined
-    : await streamMuxByteLimit(cacheDir, dirname(output), segments, stemBytes)
+    : await streamMuxByteLimit(cacheDir, dirname(output), segments, stemBytes, preferStreamedMux)
   const streamedClock = byteLimit === undefined ? undefined : expectedPictureClock
   const concatArgs = ['-f', 'concat', '-safe', '0', '-protocol_whitelist', 'file', '-i', concatFile]
   const burn = subtitleBurnFilter(ass, settings.fontsDir, policy.delivery)
