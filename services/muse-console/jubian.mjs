@@ -24,15 +24,20 @@ export const JUBIAN_TABLES=Object.freeze({
  jubian_storyboards:['storyboard_id','script_id','episode_id','name','sort','created_at','updated_at','seen_at'],
  jubian_episodes:['episode_id','script_id','number','name','seen_at'],
  jubian_manuscripts:['manuscript_id','name','episode_count','status','updated_at','listed_at','file_name','bytes','checked_at','imported_at','episodes','skipped'],
+ jubian_assets:['asset_id','script_id','asset_type','name','status','failed','is_local','created_at','first_seen_at','seen_at'],
+ jubian_asset_reads:['script_id','asset_type','read_at','total','complete'],
 });
 const KEYS={jubian_people:'account_id',jubian_projects:'script_id',jubian_project_viewers:'script_id,account_id',jubian_project_days:'script_id,day',
- jubian_tasks:'task_id',jubian_storyboards:'storyboard_id',jubian_episodes:'episode_id',jubian_manuscripts:'manuscript_id'};
+ jubian_tasks:'task_id',jubian_storyboards:'storyboard_id',jubian_episodes:'episode_id',jubian_manuscripts:'manuscript_id',jubian_assets:'asset_id',jubian_asset_reads:'script_id,asset_type'};
+/** Tables a gateway without the asset sync does not have yet, with their part of the fingerprint; while the gateway lacks one, the console's copy of it stays empty. */
+const LATER_TABLES=Object.freeze({jubian_assets:`(SELECT count(*)||':'||coalesce(max(seen_at),0) FROM jubian_assets)`,
+ jubian_asset_reads:`(SELECT count(*)||':'||coalesce(max(read_at),0) FROM jubian_asset_reads)`});
 // A cheap fingerprint of the gateway tables: row counts and newest times; the copy is redone only when it changes.
-const FINGERPRINT=`SELECT (SELECT count(*)||':'||coalesce(max(coalesce(synced_at,0)),0)||':'||coalesce(max(coalesce(balance_at,0)),0)||':'||coalesce(max(coalesce(refreshing_since,0)),0)||':'||coalesce(max(coalesce(projects_at,0)),0) FROM jubian_people)
+const FINGERPRINT=`(SELECT count(*)||':'||coalesce(max(coalesce(synced_at,0)),0)||':'||coalesce(max(coalesce(balance_at,0)),0)||':'||coalesce(max(coalesce(refreshing_since,0)),0)||':'||coalesce(max(coalesce(projects_at,0)),0) FROM jubian_people)
  ||'|'||(SELECT count(*)||':'||coalesce(max(listed_at),0)||':'||coalesce(max(coalesce(probed_at,0)),0)||':'||coalesce(max(coalesce(detail_at,0)),0) FROM jubian_projects)
  ||'|'||(SELECT count(*)||':'||coalesce(max(seen_at),0) FROM jubian_project_viewers)
  ||'|'||(SELECT count(*)||':'||coalesce(max(seen_at),0) FROM jubian_tasks)
- ||'|'||(SELECT count(*)||':'||coalesce(max(listed_at),0)||':'||coalesce(max(coalesce(checked_at,0)),0) FROM jubian_manuscripts) AS value`;
+ ||'|'||(SELECT count(*)||':'||coalesce(max(listed_at),0)||':'||coalesce(max(coalesce(checked_at,0)),0) FROM jubian_manuscripts)`;
 
 /**
  * Create the 剧变 tables in the export database.
@@ -43,12 +48,12 @@ export function jubianSchema(db){
  for(const [table,columns] of Object.entries(JUBIAN_TABLES))
   db.exec(`CREATE TABLE IF NOT EXISTS ${table}(${columns.join(',')},PRIMARY KEY(${KEYS[table]}))`);
  db.exec('CREATE INDEX IF NOT EXISTS jubian_tasks_script ON jubian_tasks(script_id,created_at);CREATE INDEX IF NOT EXISTS jubian_storyboards_script ON jubian_storyboards(script_id);'
-  +'CREATE INDEX IF NOT EXISTS jubian_viewers_account ON jubian_project_viewers(account_id);');
+  +'CREATE INDEX IF NOT EXISTS jubian_viewers_account ON jubian_project_viewers(account_id);CREATE INDEX IF NOT EXISTS jubian_assets_script ON jubian_assets(script_id,asset_type);');
 }
 
 /**
  * Copy the gateway's 剧变 tables whole when they changed since the last copy. Task rows older than `retentionMs` and day rows older
- * than 120 days are left out.
+ * than 120 days are left out. A gateway without the asset tables leaves their copies empty; any other missing table or column stops the copy.
  * @param {import('node:sqlite').DatabaseSync} source Gateway `jubian.sqlite` opened read-only.
  * @param {import('node:sqlite').DatabaseSync} target Console export database (has `meta`).
  * @param {object} [options] `retentionMs` (default 120 days) and `now`.
@@ -56,12 +61,15 @@ export function jubianSchema(db){
  */
 export function exportJubian(source,target,{retentionMs=120*DAY,now=Date.now()}={}){
  jubianSchema(target);
+ const absent=new Set();
  for(const [table,columns] of Object.entries(JUBIAN_TABLES)){
   const present=new Set(source.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(row=>row.name));
+  if(!present.size&&Object.hasOwn(LATER_TABLES,table)){absent.add(table);continue;}
   const missing=columns.filter(column=>!present.has(column));
   if(missing.length)throw Error('jubian_columns_missing:'+table+':'+missing.join(','));
  }
- const fingerprint=String(source.prepare(FINGERPRINT).get()?.value??'');
+ const later=Object.entries(LATER_TABLES).map(([table,part])=>absent.has(table)?`||'|-'`:`||'|'||${part}`).join('');
+ const fingerprint=String(source.prepare(`SELECT ${FINGERPRINT}${later} AS value`).get()?.value??'');
  const seen=target.prepare("SELECT value FROM meta WHERE key='jubian.fingerprint'").get()?.value;
  if(seen===fingerprint)return {skipped:'unchanged'};
  const since=now-retentionMs,firstDay=new Date(now-120*DAY+8*3600000).toISOString().slice(0,10);
@@ -71,6 +79,7 @@ export function exportJubian(source,target,{retentionMs=120*DAY,now=Date.now()}=
  try{
   for(const [table,columns] of Object.entries(JUBIAN_TABLES)){
    target.exec(`DELETE FROM ${table}`);
+   if(absent.has(table))continue;
    const [where,value]=filters[table]??['',undefined];
    const rows=source.prepare(`SELECT ${columns.join(',')} FROM ${table} ${where}`).all(...value===undefined?[]:[value]);
    const insert=target.prepare(`INSERT INTO ${table}(${columns.join(',')}) VALUES(${columns.map(()=>'?').join(',')})`);
