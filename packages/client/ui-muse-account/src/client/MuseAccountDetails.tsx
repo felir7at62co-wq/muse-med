@@ -10,6 +10,7 @@ import { MuseAccountRelayDetails } from './MuseAccountRelayDetails.tsx'
 import { MuseAccountProfileSections } from './MuseAccountProfileSections.tsx'
 import { MuseAccountUsageFooter } from './MuseAccountUsageFooter.tsx'
 import { useAccountRead, type AccountQuery } from './account-read.ts'
+import { summaryCount } from './summary-count.ts'
 
 type Period = NonNullable<MuseAccountDetailsRequest['period']>
 type DetailsProps = Pick<MuseAccountSectionProps, 't'>
@@ -76,14 +77,17 @@ export function MuseAccountDetails({ t, details, detailsTimeoutMs, usage, usageT
         </label>
         <Button disabled={busy} onClick={reload}>{t('refreshUsage')}</Button>
       </div>
+      <p className={css.note}>{t('accountScope')}</p>
       <p className={css.note}>{t('usageScope')}</p>
       <p className={css.note}>{t('usageTrackingSince', { date: timestamp(ledger.since) })}</p>
       <p className={css.note}>{t('usageUpdatedAt', { date: timestamp(ledger.updatedAt) })}</p>
       <p className={css.note}>{t('usageDisplayedPeriod', { period: t(periodCopy[result.query.period]) })}</p>
-      <dl className={css.metrics} data-muse-usage-summary>{summaryMetrics.map(([key, label]) => <div key={key}
-        className={key === 'totalTokens' ? css.totalMetric : undefined}>
-        <dt>{t(label)}</dt><dd>{number(ledger.summary[key])}</dd>
-      </div>)}</dl>
+      <dl className={css.metrics} data-muse-usage-summary>{summaryMetrics.map(([key, label]) => {
+        const count = summaryCount(t, ledger.summary[key])
+        return <div key={key} className={key === 'totalTokens' ? css.totalMetric : undefined}>
+          <dt>{t(label)}</dt><dd title={count.title}>{count.text}</dd>
+        </div>
+      })}</dl>
       <p className={css.note}>{t('usageMissing')}</p>
       <h4 className={css.heading}>{t('usageByModel')}</h4>
       {ledger.byModel.length === 0 ? <p className={css.note}>{t('noUsage')}</p> : <div className={css.scroll}>

@@ -169,7 +169,7 @@ export function mountMuseConsoleCard(ctx: Context, options: ConsoleCardOptions):
       + 'optionally one item by feedback_id), projects (项目: every drama with its stage and spend), project (one drama by its project name, at tab overview '
       + '(总览), workbench (工作台: its shots, where the person switches versions, edits prompts and makes a shot, optionally at an episode), assets (资产) or '
       + 'asset_card (资产卡)), jubian_projects (剧变项目: the 剧变 projects and each person\'s 剧变 balance), jubian_project (one 剧变 project by jubian_id), '
-      + 'and three that the card draws as figures with the full page in full screen: usage (用量: spend, chat words and generations over a range, for the person '
+      + 'and three that the card draws as figures with the full page in full screen: usage (用量: spend, chat tokens and generations over a range, for the person '
       + 'or, for a lead or administrator without person, everyone they see), quota (额度: this month\'s quota, for leads and administrators) and records '
       + '(生成记录: the newest image or video jobs). One card per page is enough. To read the data yourself use muse_console_read, and to change something on the '
       + 'person\'s behalf use muse_console_change, which asks them where the console requires it.',

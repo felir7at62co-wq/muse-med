@@ -116,7 +116,12 @@ test('counts read short and shares round', () => {
   assert.equal(compact(12_340), '12.3K')
   assert.equal(compact(999_999), '1M')
   assert.equal(compact(2_000_000), '2M')
-  assert.equal(compact(345_100_000), '345M')
+  assert.equal(compact(345_100_000), '345.1M')
+  // Chinese shortens by 万 and 亿, never by thousands.
+  assert.equal(compact(12_340, 'zh-CN'), '1.2万')
+  assert.equal(compact(15_800_000, 'zh-CN'), '1580万')
+  assert.equal(compact(195_365_030_000, 'zh-CN'), '1953.7亿')
+  assert.equal(compact(950, 'zh-CN'), '950')
   assert.equal(percent(1, 300), '<1')
   assert.equal(percent(0, 300), '0')
   assert.equal(percent(1, 3), '33')

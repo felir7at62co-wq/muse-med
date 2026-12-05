@@ -149,6 +149,9 @@ export const zh = {
   'video.reason.overEstimate': '花费超过了卡上的花费上限',
   'video.reason.stoppedByPerson': '被叫停',
   'video.reason.interrupted': 'Muse 重启时中断',
+  accountScope: '这个账号 · 所有设备',
+  // The BCP 47 tag that shortens token counts the reader's way: 万 and 亿 in Chinese, K and M in English.
+  numberLocale: 'zh-CN',
 } satisfies Record<string, string>
 
 /** Locale key set owned by this section. */
@@ -308,6 +311,8 @@ export const en = {
   'video.reason.overEstimate': 'spending passed the cap on the card',
   'video.reason.stoppedByPerson': 'stopped',
   'video.reason.interrupted': 'interrupted when Muse restarted',
+  accountScope: 'This account · all devices',
+  numberLocale: 'en-US',
 } satisfies Record<MuseAccountLocaleKey, string>
 
 /** Japanese interface copy. */
@@ -364,6 +369,8 @@ export const ja = {
   'video.reason.overEstimate': '費用がカードの上限を超えました',
   'video.reason.stoppedByPerson': '停止されました',
   'video.reason.interrupted': 'Muse の再起動で中断しました',
+  accountScope: 'このアカウント · すべての端末',
+  numberLocale: 'ja-JP',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish interface copy. */
@@ -420,6 +427,8 @@ export const es = {
   'video.reason.overEstimate': 'el gasto superó el tope de la tarjeta',
   'video.reason.stoppedByPerson': 'detenido',
   'video.reason.interrupted': 'interrumpido al reiniciar Muse',
+  accountScope: 'Esta cuenta · todos los dispositivos',
+  numberLocale: 'es-ES',
 } satisfies Record<keyof typeof en, string>
 
 /** French interface copy. */
@@ -476,6 +485,8 @@ export const fr = {
   'video.reason.overEstimate': 'la dépense a dépassé le plafond de la carte',
   'video.reason.stoppedByPerson': 'arrêté',
   'video.reason.interrupted': 'interrompu au redémarrage de Muse',
+  accountScope: 'Ce compte · tous les appareils',
+  numberLocale: 'fr-FR',
 } satisfies Record<keyof typeof en, string>
 
 /** German interface copy. */
@@ -532,6 +543,8 @@ export const de = {
   'video.reason.overEstimate': 'die Kosten haben die Obergrenze der Karte überschritten',
   'video.reason.stoppedByPerson': 'gestoppt',
   'video.reason.interrupted': 'beim Neustart von Muse unterbrochen',
+  accountScope: 'Dieses Konto · alle Geräte',
+  numberLocale: 'de-DE',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian interface copy. */
@@ -588,6 +601,8 @@ export const ru = {
   'video.reason.overEstimate': 'расходы превысили лимит на карточке',
   'video.reason.stoppedByPerson': 'остановлено',
   'video.reason.interrupted': 'прервано при перезапуске Muse',
+  accountScope: 'Этот аккаунт · все устройства',
+  numberLocale: 'ru-RU',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese interface copy. */
@@ -644,4 +659,6 @@ export const pt = {
   'video.reason.overEstimate': 'o gasto ultrapassou o teto do cartão',
   'video.reason.stoppedByPerson': 'parado',
   'video.reason.interrupted': 'interrompido ao reiniciar o Muse',
+  accountScope: 'Esta conta · todos os dispositivos',
+  numberLocale: 'pt-BR',
 } satisfies Record<keyof typeof en, string>

@@ -254,7 +254,7 @@ test('people are searched by name and department, with their leads by name and w
   assert.deepEqual([all.total, all.matched, all.people[2].leads], [3, 3, ['gone']])
 })
 
-test('usage counts chat in tokens without a price and only paid generation in yuan', async (t) => {
+test('usage counts chat in tokens and paid generation in yuan, with no money figure without the ledger', async (t) => {
   const { json, run, asked, stop } = await start()
   t.after(stop)
   const departments = await json({ view: 'usage' })
@@ -267,6 +267,7 @@ test('usage counts chat in tokens without a price and only paid generation in yu
     { department: '制作部 / 一组', people: 2, tokens: 8000, calls: 4, images: 1, videos: 0, unpricedJobs: 0, generationYuan: 1.5 },
   ])
   assert.equal(JSON.stringify(departments.chat).includes('yuan'), false)
+  assert.equal('spend' in departments, false)
   const person = await json({ view: 'usage', group: 'person', range: 'today' })
   assert.deepEqual(asked.at(-1), ['adminUsage', { range: 'today' }])
   assert.deepEqual(person.ranking[1], { name: '林一', department: '制作部 / 一组', tokens: 5000, calls: 2, generationYuan: 1.5, images: 1, videos: 0, unpricedJobs: 0 })
@@ -277,6 +278,16 @@ test('usage counts chat in tokens without a price and only paid generation in yu
   ])
   assert.match(await run({ view: 'usage', range: '30d' }), /usage covers today, 7d, month, last; 30d is for records/)
   assert.match(await run({ view: 'records', range: 'month' }), /records cover today, 7d, 30d; month is for usage/)
+})
+
+test('usage carries the ledger\'s money with chat priced in, and leaves it out when the ledger could not be read', async (t) => {
+  const ledger = { error: null, services: [{ key: 'chat', fen: 2345 }, { key: 'image', fen: 150 }, { key: 'video', fen: 1200 }] }
+  const priced = await start({ ...answers, adminUsage: async request => ({ ...await answers.adminUsage(request), ledger }) })
+  t.after(priced.stop)
+  assert.deepEqual((await priced.json({ view: 'usage' })).spend, { yuan: 36.95, chatYuan: 23.45 })
+  const failed = await start({ ...answers, adminUsage: async request => ({ ...await answers.adminUsage(request), ledger: { ...ledger, error: '额度服务连不上，请稍后再试' } }) })
+  t.after(failed.stop)
+  assert.equal('spend' in await failed.json({ view: 'usage' }), false)
 })
 
 test('usage says so when the console has no generation records', async (t) => {

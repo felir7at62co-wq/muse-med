@@ -5,6 +5,7 @@ import type { MuseAccountRelayHistory } from '@deepseek-ai/dsh-muse-account/type
 import type { MuseAccountSectionProps } from './MuseAccountSection.tsx'
 import type { MuseAccountLocaleKey } from './locales.ts'
 import css from './MuseAccountDetails.module.css'
+import { summaryCount } from './summary-count.ts'
 
 interface HistoryProps extends Pick<MuseAccountSectionProps, 't'> {
   readonly value: MuseAccountRelayHistory
@@ -26,18 +27,21 @@ const requestMetrics = [
  */
 export function MuseAccountHistory({ t, value }: HistoryProps): ReactNode {
   const summary = value.summary
-  const number = (count: number | null): string => count === null ? t('notReported') : count.toLocaleString()
+  const number = (count: number): string => count.toLocaleString()
   const since = value.recordingSince === null ? t('notReported')
     : new Date(value.recordingSince).toLocaleString('zh-CN', { timeZone: value.timeZone, hour12: false })
   return <section className={css.card} aria-label={t('historyTitle')} data-muse-account-history>
     <h4 className={css.heading}>{t('historyTitle')}</h4>
     {summary.requests === 0 && !value.limited ? <p className={css.note}>{t('historyEmpty')}</p> : null}
     <dl className={`${css.metrics} ${css.historyMetrics}`} data-muse-history-summary>
-      {tokenMetrics.map(([key, label, reports]) => <div key={key} className={key === 'totalTokens' ? css.totalMetric : undefined}>
-        <dt>{t(label)}</dt><dd>{number(summary[key])}<span className={css.metricCoverage}>{t('historyFieldReports', {
-          reports: number(summary[reports]), requests: number(summary.requests),
-        })}</span></dd>
-      </div>)}
+      {tokenMetrics.map(([key, label, reports]) => {
+        const count = summaryCount(t, summary[key])
+        return <div key={key} className={key === 'totalTokens' ? css.totalMetric : undefined}>
+          <dt>{t(label)}</dt><dd><span title={count.title}>{count.text}</span><span className={css.metricCoverage}>{t('historyFieldReports', {
+            reports: number(summary[reports]), requests: number(summary.requests),
+          })}</span></dd>
+        </div>
+      })}
       {requestMetrics.map(([key, label]) => <div key={key}><dt>{t(label)}</dt><dd>{number(summary[key])}</dd></div>)}
     </dl>
     <p className={css.note}>{t('historyScope')}</p>

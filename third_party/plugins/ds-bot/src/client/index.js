@@ -751,6 +751,10 @@ export function apply(ctx) {
   actions.museUserName = () => ui.getSnapshot().museUser ?? ''
   actions.canOpenAccount = () => (ctx.slots.entries?.('settings.section') ?? []).some(entry => entry.options.id === 'muse-account')
   actions.museAccountDetails = () => (museAccount ? museAccount.details({ period: 'today', limit: 1 }) : Promise.resolve(null))
+  // Muse: the account's money over a range (ms), chat included, for the usage page; null whenever the ledger does not answer.
+  actions.museAccountSpent = range => (typeof museAccount?.creditSpent === 'function'
+    ? museAccount.creditSpent(range).then(result => (result?.ok ? result.value : null), () => null)
+    : Promise.resolve(null))
   // Muse: a failed start sends its log to the administrator through the account plugin's feedback
   // inbox, which needs no Bot API; it attaches the signed-in account and redacts on the way.
   // The hint reads the account plugin's failure code, not its message, and shows its own line.

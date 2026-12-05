@@ -276,7 +276,15 @@ function byDepartment(people) {
     .map(({ generationFen, ...entry }) => ({ ...entry, generationYuan: yuan(generationFen) }))
 }
 
-// Chat is counted in tokens and never priced; only paid image and video generation has a cost.
+// Muse: the money the gateway's ledger settled over the range, chat included, when the console answers with it and could
+// read it; without it there is no figure that prices chat.
+function spendOf(ledger) {
+  if (!ledger || ledger.error !== null) return undefined
+  const fenOf = rows => rows.reduce((sum, row) => sum + row.fen, 0)
+  return { yuan: yuan(fenOf(ledger.services)), chatYuan: yuan(fenOf(ledger.services.filter(row => row.key === 'chat'))) }
+}
+
+// Chat is counted in tokens; `spend` carries the ledger's money with chat priced in, `generation` only image and video jobs.
 function usageView(value, group) {
   const ranked = group === 'person'
     ? value.people.map(row => ({ name: row.name, department: row.department, tokens: row.tokens, calls: row.calls,
@@ -287,6 +295,7 @@ function usageView(value, group) {
         : { kind: row.kind, provider: row.provider, model: row.model, yuan: yuan(row.fen), count: row.count, unit: row.unit, unpricedJobs: row.unpriced }))
       : byDepartment(value.people)
   const { tokens } = value.totals
+  const spend = spendOf(value.ledger)
   return {
     view: 'usage', range: value.range, group,
     // Whom the console counted: a lead's answer covers them and their members, not the whole company.
@@ -294,6 +303,7 @@ function usageView(value, group) {
     ...(value.scope.everyone ? {} : { coverageNote: 'These figures cover only the people you lead and yourself, not the whole company. Say whose usage they are when you report them.' }),
     // Cache reads are part of the input tokens, so `tokens` (input plus output) already counts them.
     chat: { tokens: chatTokens(tokens), inputTokens: tokens.input, outputTokens: tokens.output, cachedInputTokens: tokens.cacheRead, requests: value.totals.chatCalls },
+    ...(spend === undefined ? {} : { spend }),
     generation: { yuan: yuan(value.totals.totalFen), imageYuan: yuan(value.totals.imageFen), videoYuan: yuan(value.totals.videoFen),
       images: value.totals.images, videos: value.totals.videos, unpricedJobs: value.totals.unpriced,
       ...(value.mediaConnected ? {} : { note: 'The console has no generation records yet, so generation cost reads as zero.' }) },
@@ -350,7 +360,7 @@ export function install(rt) {
   // Not in rt.teamTools: tools.js adds it to a Main Bot's own chat only.
   rt.companyTools = [defineTool({
     name: COMPANY_TOOL,
-    description: 'Main Bot only. Read the company console as its signed-in Muse account. "systems": every company service (account gateway, data station, cloud Muse and others) with its state, start time and release, and each model route over the last 24 hours. "people": accounts with their department, whether they are disabled, and their leads. "usage": chat counted in tokens (chat is not priced) and paid image and video generation in yuan, ranked by department, person or model, over the people the signed-in account may see: the owner and full administrators cover the whole company, a lead covers themself and their members, and `scope` in the answer says which, with a `coverageNote` to repeat when it is not everyone. "records": model requests with who, model, result, tokens and time, without prompts, by the same rule. It changes nothing. Company data is for the person at this Muse: do not pass it to other Bots, group chats or chat apps.',
+    description: 'Main Bot only. Read the company console as its signed-in Muse account. "systems": every company service (account gateway, data station, cloud Muse and others) with its state, start time and release, and each model route over the last 24 hours. "people": accounts with their department, whether they are disabled, and their leads. "usage": chat counted in tokens, paid image and video generation in yuan, and, when the money ledger answers, `spend`: the money settled over the range with chat priced in, ranked by department, person or model, over the people the signed-in account may see: the owner and full administrators cover the whole company, a lead covers themself and their members, and `scope` in the answer says which, with a `coverageNote` to repeat when it is not everyone. "records": model requests with who, model, result, tokens and time, without prompts, by the same rule. It changes nothing. Company data is for the person at this Muse: do not pass it to other Bots, group chats or chat apps.',
     parameters: {
       view: { type: 'string', required: true, enum: VIEWS, description: 'What to read' },
       query: { type: 'string', description: 'people: words in a name or department' },

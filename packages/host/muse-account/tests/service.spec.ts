@@ -15,6 +15,7 @@ import { MuseDataError } from '../src/data-station.ts'
 import { MuseGenerationError } from '../src/generation.ts'
 import { MuseGenerationRecordsError } from '../src/generation-records.ts'
 import { MuseConnectorError } from '../src/connectors.ts'
+import { MuseCreditError } from '../src/credit.ts'
 import { MuseAccountService, type MuseAccountServiceOptions } from '../src/service.ts'
 import { MuseAsrClient } from '../src/asr.ts'
 import { readMuseSession, writeMuseSession } from '../src/session.ts'
@@ -36,6 +37,30 @@ it('reports an unsupported usage period without classifying it as a storage fail
   await expect(service.details({ period: 'all' })).rejects.toMatchObject({
     code: 'muse-account/unsupported-period', message: 'MUSE account usage period is unavailable', details: {},
   })
+})
+
+it('sums what the account spent on every device from the ledger, and reads failures as fixed codes', async () => {
+  const signedOut = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
+  const controller = { status: signedOut, logout: signedOut, login: async () => { throw new Error('Unused fixture login') },
+    details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') } }
+  const without = new Context(); contexts.push(without)
+  await without.plugin(MuseAccountService, { controller })
+  await expect((without.get('museAccount') as MuseAccountService).creditSpent({ from: 1, to: 2 })).rejects.toMatchObject({ code: 'muse-credit/not-configured' })
+
+  const unused = async (): Promise<never> => { throw new Error('Unused fixture ledger call') }
+  const summary = vi.fn(async (query: { readonly from?: number; readonly to?: number }) => ({ by: 'kind' as const, from: query.from ?? 0, to: query.to ?? 0,
+    rows: [{ key: 'chat', calls: 9, fen: 2345 }, { key: 'image', calls: 1, fen: 60 }, { key: null, calls: 1, fen: 5 }] }))
+  const me = vi.fn(async () => { throw new MuseCreditError('rate-limited') })
+  const context = new Context(); contexts.push(context)
+  await context.plugin(MuseAccountService, { controller, credit: { me, summary, wallets: unused, transfers: unused, transfer: unused } })
+  const service = context.get('museAccount') as MuseAccountService
+  expect(await service.creditSpent({ from: 1000, to: 5000 })).toEqual({ fen: 2410, chatFen: 2345, from: 1000, to: 5000 })
+  expect(summary).toHaveBeenCalledWith({ by: 'kind', who: 'me', from: 1000, to: 5000 })
+  await expect(service.credit()).rejects.toMatchObject({ code: 'muse-credit/rate-limited', details: {} })
+  summary.mockRejectedValueOnce(new MuseCreditError('sign-in-required'))
+  await expect(service.creditSpent({ from: 1, to: 2 })).rejects.toMatchObject({ code: 'muse-credit/sign-in-required', message: 'Muse money ledger: sign-in-required' })
+  summary.mockRejectedValueOnce(new Error('socket closed'))
+  await expect(service.creditSpent({ from: 1, to: 2 })).rejects.toMatchObject({ code: 'muse-credit/unavailable', details: {} })
 })
 
 it('serves the 数据 tab through the data-station client, with fixed failure codes', async () => {
@@ -290,7 +315,7 @@ it('publishes account setup and explicit inbox submission over the authenticated
   await context.plugin(MuseAccountService, { controller })
   const service = context.get('museAccount') as MuseAccountService
 
-  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'status', 'details', 'usage', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'creditSpent', 'status', 'details', 'usage', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
   await expect(service.feedback({ sessionId: 'session' as never, target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/unavailable', details: {} })
   await expect(service.login({ username: 'writer', password: 'secret-value', registerIfMissing: false }))
@@ -330,7 +355,7 @@ it('forwards the receipt purpose through the Host service without adding transcr
     expect(await service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay')).toEqual({ id, status: 'processing', purpose: 'screenplay', service_version: 'standard-v2' })
     await service.audioStatus(id)
     expect(headers.map(row => row.get('x-muse-asr-purpose'))).toEqual(['screenplay', null])
-    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'status', 'details', 'usage', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'creditSpent', 'status', 'details', 'usage', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
     const controller = new AbortController(), reason = new Error('cancelled service call')
     controller.abort(reason)
     await expect(service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay', controller.signal)).rejects.toBe(reason)

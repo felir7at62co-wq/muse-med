@@ -1007,6 +1007,14 @@ export interface MuseAdminUsage extends MuseAdminUsageRequest {
   readonly models: readonly MuseAdminUsageModel[]
   /** Whether the console holds generation records; without them generation cost reads as zero. */
   readonly mediaConnected: boolean
+  /**
+   * The gateway money ledger's settled spend over the range by service (`chat`, `image`, `video` and the other ledger kinds),
+   * in fen; `error` is the console's sentence when it could not read the ledger. Absent where the console keeps no ledger.
+   */
+  readonly ledger?: {
+    readonly error: string | null
+    readonly services: readonly { readonly key: string; readonly fen: number }[]
+  } | undefined
 }
 
 /** One page of model-request records to read. */
@@ -1151,6 +1159,23 @@ export interface MuseCreditSummary {
     /** Whether part of the row is an estimate rather than measured usage. */
     readonly estimated?: boolean | number | undefined
   }[]
+}
+
+/** The range `creditSpent` sums, in ms since the epoch. */
+export interface MuseCreditSpentRequest {
+  readonly from: number
+  readonly to: number
+}
+
+/** What the signed-in account spent over a range on every device, from the ledger's summary by kind. */
+export interface MuseCreditSpent {
+  /** Settled spend of every kind, chat included, in fen. */
+  readonly fen: number
+  /** The part of `fen` spent on chat. */
+  readonly chatFen: number
+  /** The range the ledger counted, in ms. */
+  readonly from: number
+  readonly to: number
 }
 
 /** One wallet after a transfer; `left_fen` is null for a wallet without a limit. */

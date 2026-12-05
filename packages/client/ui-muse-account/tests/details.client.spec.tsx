@@ -37,8 +37,9 @@ it('shows own Feishu hierarchy and MUSE groups with reported token coverage and 
   expect(screen.getByText('星河工作室 / 内容部 / 编剧组')).toBeDefined()
   expect(screen.getByText('组织标识：tenant-studio')).toBeDefined()
   const summary = document.querySelector('[data-muse-usage-summary]')!
-  expect(summary.textContent).toContain('输入 Token1,200')
-  expect(summary.textContent).toContain('总 Token1,500')
+  expect(summary.textContent).toContain('输入 Token1200')
+  expect(summary.textContent).toContain('总 Token1500')
+  expect(screen.getByText(zh.accountScope)).toBeDefined()
   expect(summary.textContent).toContain('已报告用量请求数1')
   const rows = within(screen.getByRole('table', { name: '请求明细' })).getAllByRole('row')
   expect(rows).toHaveLength(3)

@@ -11,6 +11,7 @@ import { MuseAccountOrganization } from './MuseAccountOrganization.tsx'
 import { MuseAccountHistory } from './MuseAccountHistory.tsx'
 import { MuseAccountUsageFooter } from './MuseAccountUsageFooter.tsx'
 import { useAccountRead, type AccountQuery } from './account-read.ts'
+import { summaryCount } from './summary-count.ts'
 
 type RelayPeriod = 'today' | '7d' | '30d'
 interface RelayDetailsProps extends Pick<MuseAccountSectionProps, 't'>, Pick<MuseAccountInjected, 'usage' | 'usageTimeoutMs'> {
@@ -77,6 +78,7 @@ export function MuseAccountRelayDetails({ t, value, usage, usageTimeoutMs, onInv
         <Button disabled={busy} onClick={firstPage}>{t('refreshUsage')}</Button>
       </div>
       {value.history === undefined ? null : <p className={css.note}>{t('historyOverlap')}</p>}
+      <p className={css.note}>{t('accountScope')}</p>
       <p className={css.note}>{t('relayUsageScope')}</p>
       {result === undefined
         ? <div className={css.initial}>
@@ -105,10 +107,12 @@ function RelayUsagePage({ t, value: usage, query, busy, failed, setQuery }: Rela
   const number = (count: number | null | undefined): string => count === null || count === undefined ? t('notReported') : count.toLocaleString()
   return <>
     <p className={css.note}>{t('relayUsagePeriod', { from: usage.from, to: usage.to })}</p>
-    <dl className={css.metrics} data-muse-usage-summary>{metrics.map(([key, label]) => <div key={key}
-      className={key === 'totalTokens' ? css.totalMetric : undefined}>
-      <dt>{t(label)}</dt><dd>{number(usage.summary[key])}</dd>
-    </div>)}</dl>
+    <dl className={css.metrics} data-muse-usage-summary>{metrics.map(([key, label]) => {
+      const count = summaryCount(t, usage.summary[key])
+      return <div key={key} className={key === 'totalTokens' ? css.totalMetric : undefined}>
+        <dt>{t(label)}</dt><dd title={count.title}>{count.text}</dd>
+      </div>
+    })}</dl>
     <p className={css.note}>{t('usageMissing')}</p>
     {usage.health.state === 'degraded' ? <p className={css.note} role="status">{t('usageDegraded')}</p> : null}
     <h4 className={css.heading}>{t('usageRequests')}</h4>

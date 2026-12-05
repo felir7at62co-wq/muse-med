@@ -30,7 +30,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSystems, MuseAdminUsage, MuseAdminUsageRequest } from './types.ts'
 import { museAdministratorFailure, type MuseAdministratorsClient } from './administrators.ts'
 import { MuseCreditError, type MuseCreditClient, type MuseCreditTransferRequest, type MuseCreditWho } from './credit.ts'
-import type { MuseCreditMe, MuseCreditSummary, MuseCreditTransferResult, MuseCreditTransfers, MuseCreditWallets } from './types.ts'
+import type { MuseCreditMe, MuseCreditSpent, MuseCreditSpentRequest, MuseCreditSummary, MuseCreditTransferResult, MuseCreditTransfers, MuseCreditWallets } from './types.ts'
 import type { MuseAdministratorChange, MuseAdministratorChangeRequest, MuseAdministratorConfirmRequest, MuseAdministratorConfirmation, MuseAdministrators } from './types.ts'
 import type { MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock, MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest } from './types.ts'
 import type { MuseRankFilter, MuseRankOptions, MuseRankView } from './types.ts'
@@ -538,12 +538,21 @@ export class MuseAccountService extends TypertRemoteService {
   @Remote('credit')
   async credit(): Promise<MuseCreditMe> {
     try { return await this.ledger().me() }
-    catch (error) {
-      const known = error instanceof MuseCreditError ? error.code : 'unavailable'
-      const code = known === 'sign-in-required' || known === 'not-configured' || known === 'rate-limited' || known === 'invalid-response'
-        ? known : 'unavailable'
-      throw new RemoteError(`muse-credit/${code}`, `Muse money ledger: ${code}`, {})
-    }
+    catch (error) { throw creditRemoteFailure(error) }
+  }
+
+  /**
+   * What the signed-in account spent over a range on every device, chat included, for the settings usage page.
+   * @param range - Start and end in ms.
+   * @returns Total and chat fen and the range the ledger counted.
+   */
+  @Remote('creditSpent')
+  async creditSpent(range: MuseCreditSpentRequest): Promise<MuseCreditSpent> {
+    try {
+      const summary = await this.ledger().summary({ by: 'kind', who: 'me', from: range.from, to: range.to })
+      const fen = (rows: MuseCreditSummary['rows']): number => rows.reduce((total, row) => total + row.fen, 0)
+      return { fen: fen(summary.rows), chatFen: fen(summary.rows.filter(row => row.key === 'chat')), from: summary.from, to: summary.to }
+    } catch (error) { throw creditRemoteFailure(error) }
   }
 
   /**
@@ -738,6 +747,14 @@ export class MuseAccountService extends TypertRemoteService {
       return await this.controller.status()
     } catch (error) { throw remoteFailure(error) }
   }
+}
+
+/** A money ledger failure as one of the fixed `muse-credit/*` codes; any other failure reads as `unavailable`. */
+function creditRemoteFailure(error: unknown): RemoteError {
+  const known = error instanceof MuseCreditError ? error.code : 'unavailable'
+  const code = known === 'sign-in-required' || known === 'not-configured' || known === 'rate-limited' || known === 'invalid-response'
+    ? known : 'unavailable'
+  return new RemoteError(`muse-credit/${code}`, `Muse money ledger: ${code}`, {})
 }
 
 /** Bound all failure text so an upstream response or file error cannot quote a secret. */

@@ -66,6 +66,11 @@ const usage = answered.extend({
   ])).max(2000),
   mediaConnected: z.boolean(),
   exportedAt: instant.nullable(),
+  // A ledger answer this reader cannot use reads as none rather than failing the usage figures it rides on.
+  ledger: z.object({
+    error: z.string().max(400).nullable(),
+    services: z.array(z.object({ key: z.string().max(64), fen: z.number() })).max(64),
+  }).optional().catch(undefined),
 })
 const records = answered.extend({
   range: z.enum(['today', '7d', '30d']),

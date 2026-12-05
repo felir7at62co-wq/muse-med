@@ -1,15 +1,18 @@
 // The figures of a small console card (usage, quota, generation records), drawn from the tool's own result: big numbers, a
 // bar per day for usage, and the few rows that matter most. The whole console page opens in the card's full screen.
 import { createElement as h } from 'react'
-import { t } from './i18n.js'
+import { dateLocale, t } from './i18n.js'
+import { compact } from './usage-data.js'
 
 const yuan = fen => (typeof fen === 'number' ? `¥${(fen / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—')
-const words = n => (n >= 10_000 ? `${(n / 10_000).toFixed(n >= 100_000 ? 0 : 1)}万` : String(n))
+// Token counts shortened as the usage page shortens them; the full count shows on hover.
+const tokens = count => compact(count, dateLocale())
+const fullCount = count => new Intl.NumberFormat(dateLocale()).format(count)
 const RANGES = { today: 'Today', '7d': 'Last 7 days', month: 'This month', last: 'Last month', '30d': 'Last 30 days' }
 const STATES = { done: 'Done', failed: 'Failed', running: 'Running', queued: 'Queued', canceled: 'Canceled', uncertain: 'Uncertain' }
 const rangeLabel = range => (RANGES[range] ? t(RANGES[range]) : range)
 
-const stat = (label, value, strong = false) => h('div', { className: `bt-cf-stat${strong ? ' strong' : ''}` }, h('span', null, label), h('b', null, value))
+const stat = (label, value, strong = false, title = undefined) => h('div', { className: `bt-cf-stat${strong ? ' strong' : ''}` }, h('span', null, label), h('b', { title }, value))
 
 function bars(series) {
   const top = Math.max(1, ...series.map(day => day.fen))
@@ -25,11 +28,14 @@ function meter(used, total) {
 }
 
 function usage(figures) {
-  const spend = figures.totals.imageFen + figures.totals.videoFen
+  // The gateway's money ledger prices chat too; without its answer only paid images and videos have a price.
+  const spent = figures.spend
+    ? stat(t('Spent, chat included'), yuan(figures.spend.fen), true)
+    : stat(t('Image and video spend'), yuan(figures.totals.imageFen + figures.totals.videoFen), true)
   return [
     h('div', { key: 'stats', className: 'bt-cf-stats' },
-      stat(t('Generation spend'), yuan(spend), true), stat(t('Images'), String(figures.totals.images)), stat(t('Videos'), String(figures.totals.videos)),
-      stat(t('Chat words'), words(figures.totals.tokens))),
+      spent, stat(t('Images'), String(figures.totals.images)), stat(t('Videos'), String(figures.totals.videos)),
+      stat(t('Chat tokens'), tokens(figures.totals.tokens), false, fullCount(figures.totals.tokens))),
     figures.quota && typeof figures.quota.quotaFen === 'number'
       ? h('div', { key: 'quota', className: 'bt-cf-line' }, h('span', null, t('Quota')), meter(figures.quota.usedFen, figures.quota.quotaFen),
         h('span', { className: 'bt-cf-num' }, `${yuan(figures.quota.usedFen)} / ${yuan(figures.quota.quotaFen)}`))
@@ -37,7 +43,7 @@ function usage(figures) {
     h('div', { key: 'bars' }, bars(figures.series)),
     figures.top?.length
       ? h('ol', { key: 'top', className: 'bt-cf-rows' }, ...figures.top.map((row, index) => h('li', { key: `${row.name}-${index}` },
-        h('span', { className: 'bt-cf-name' }, row.name), h('span', { className: 'bt-cf-dim' }, words(row.tokens)), h('b', { className: 'bt-cf-num' }, yuan(row.fen)))))
+        h('span', { className: 'bt-cf-name' }, row.name), h('span', { className: 'bt-cf-dim', title: fullCount(row.tokens) }, tokens(row.tokens)), h('b', { className: 'bt-cf-num' }, yuan(row.fen)))))
       : null,
   ]
 }
@@ -70,6 +76,13 @@ function records(figures) {
   ]
 }
 
+// Whose usage the figures are: one account across all its devices, the whole company, or a lead and their members.
+function scopeText(figures) {
+  if (figures.scope === 'person') return figures.name ? t('{name} account · all devices', { name: figures.name }) : t('This account · all devices')
+  if (figures.scope === 'team') return figures.everyone ? t('Whole company') : t('You and your members')
+  return null
+}
+
 /**
  * The figures of a small console card.
  * @param {{ board: string, figures: object }} page - The board and the figures the tool returned.
@@ -77,7 +90,8 @@ function records(figures) {
  */
 export function ConsoleFigures({ board, figures }) {
   const range = figures.range ? h('span', { className: 'bt-cf-dim' }, rangeLabel(figures.range)) : null
-  const who = figures.scope === 'person' && figures.name ? h('span', { className: 'bt-cf-dim' }, figures.name) : null
+  const whose = scopeText(figures)
+  const who = whose ? h('span', { className: 'bt-cf-dim' }, whose) : null
   const body = board === 'usage' ? usage(figures) : board === 'quota' ? quota(figures) : records(figures)
   return h('div', { className: 'bt-cf' }, who || range ? h('div', { className: 'bt-cf-meta' }, who, range) : null, ...body)
 }
