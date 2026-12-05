@@ -655,6 +655,39 @@ it('says plainly that a price is not known yet, asks as for a large amount, and 
   expect((await f.call('generation_job', { action: 'models' })).notes).toEqual(['gpt-image-2.6-sunburst 暂不可用：供应商停用这个模型'])
 })
 
+it('puts the price and how it is worked out on the money card, or the most it can cost when the gateway could not measure the source', async () => {
+  const gate = { confirm: vi.fn().mockResolvedValue({ go: true, asked: true }) }
+  const f = await fixture(gate)
+  f.client.submit.mockResolvedValue(receipt('job-9', 'up-1'))
+  f.client.quote.mockResolvedValue({ fen: 13, yuan: '0.13', cap_fen: 13, cap_yuan: '0.13', source_seconds: 10, model: 'mediakit-upscale',
+    basis: 'MediaKit 画质提升，标准版 10 秒 × 每分钟 ¥0.75 × 系数 1（720p）' })
+  expect(await f.call('video_upscale', { request_id: 'up-1', source: 'out-1' })).toMatchObject({ state: 'submitted', fen: 13 })
+  expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: 13,
+    reason: '画质提升（mediakit-upscale），共 1 条，报价 ¥0.13。计价：MediaKit 画质提升，标准版 10 秒 × 每分钟 ¥0.75 × 系数 1（720p）。' })
+  const measured = await f.call('video_upscale', { quote: true, source: 'out-1' })
+  expect(measured).toMatchObject({ fen: 13, items: [{ fen: 13, cap_fen: 13, source_seconds: 10 }] })
+  expect(measured).not.toHaveProperty('cap_fen')
+
+  const unmeasured = { fen: null, yuan: null, cap_fen: 38, cap_yuan: '0.38', model: 'mediakit-upscale',
+    basis: 'MediaKit 画质提升，标准版每分钟 ¥0.75 × 系数 1；源视频时长没量出来，按最长 30 秒算上限，出片后按火山回报的时长结算' }
+  f.client.quote.mockResolvedValue(unmeasured)
+  const quoted = await f.call('video_upscale', { quote: true, source: 'out-1' })
+  expect(quoted).toMatchObject({ state: 'quote', fen: null, cap_fen: 38, items: [{ fen: null, cap_fen: 38 }],
+    price_note: '这一笔的价格要出完按实际用量算，不是免费；网关给了上限，最多 ¥0.38，花钱卡和确认门槛都按这个上限算' })
+  expect(JSON.stringify(quoted['items'])).not.toContain('source_seconds')
+  gate.confirm.mockClear()
+  expect(await f.call('video_upscale', { request_id: 'up-2', source: 'out-1' })).toMatchObject({ state: 'submitted', fen: null,
+    price_note: '这一笔的价格要出完按实际用量算，不是免费；网关给了上限，最多 ¥0.38，提交前已按这个上限过了花钱规则' })
+  expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: 38,
+    reason: `画质提升（mediakit-upscale），共 1 条，报价未定，最多 ¥0.38。计价：${unmeasured.basis}。` })
+
+  // Items worked out on different bases leave the basis to each item, and an item with neither price nor cap leaves the call unpriced.
+  f.client.quote.mockResolvedValueOnce({ fen: 40, basis: '按张' }).mockResolvedValueOnce({ fen: null, basis: '这个模型还没有估价用量' })
+  gate.confirm.mockClear()
+  await f.call('image_generate', { request_id: 'mixed', items: [{ prompt: 'a' }, { prompt: 'b' }] })
+  expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: undefined, reason: '生图，共 2 条，报价 未定价。' })
+})
+
 it('keeps the receipts when the call is stopped while it waits for the images, and says a retry may meet an earlier charge', async () => {
   const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) }, { imageWaitMs: 5_000 })
   f.client.quote.mockResolvedValue({ fen: 40, basis: '按张' })

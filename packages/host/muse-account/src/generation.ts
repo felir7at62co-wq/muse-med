@@ -79,7 +79,8 @@ const job = z.object({
   return { ...rest, ...(shown === undefined || shown === null ? {} : { prompt: shown }) }
 })
 const receipt = z.object({ job_id: jobId, request_id: requestId, state })
-const quote = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500), model: text(200).optional() })
+const quote = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500), model: text(200).optional(),
+  cap_fen: fen.optional(), cap_yuan: yuan.nullable().optional(), source_seconds: z.number().positive().optional() })
 const page = z.object({ items: z.array(job).max(50), next: z.string().max(4096).nullable(),
   window: z.object({ from: text(64), to: text(64) }).optional() })
 const choices = z.array(z.string().max(64)).max(64)

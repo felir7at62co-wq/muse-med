@@ -497,10 +497,16 @@ interface Submitted {
  * What an unknown price means, in the agent's words, when any item has no quote: it is not free, the owner is asked as for a
  * large amount, and the finished job may still record no price.
  */
-function unpricedNote(priced: ReadonlyArray<{ fen: number | null }>, stage: 'quote' | 'submitted'): { price_note?: string } {
-  const count = priced.filter(item => item.fen === null).length
+function unpricedNote(priced: ReadonlyArray<{ fen: number | null; cap_fen?: number | null }>,
+  stage: 'quote' | 'submitted'): { price_note?: string } {
+  const unpriced = priced.filter(item => item.fen === null), count = unpriced.length
   if (count === 0) return {}
   const which = count === priced.length ? '这一笔' : `其中 ${count} 条`
+  const cap = sum(unpriced.map(item => item.cap_fen ?? null))
+  if (cap !== null) {
+    return { price_note: `${which}的价格要出完按实际用量算，不是免费；网关给了上限，最多 ${yuan(cap)}，`
+      + (stage === 'quote' ? '花钱卡和确认门槛都按这个上限算' : '提交前已按这个上限过了花钱规则') }
+  }
   const ask = stage === 'quote' ? '要主人在花钱卡上确认才会提交' : '提交前已经请主人确认'
   return { price_note: `${which}的价格还没定（网关没有给出报价），不是免费：按大额处理，${ask}；完成后任务里的花费也可能仍写未定价` }
 }
@@ -508,6 +514,28 @@ function unpricedNote(priced: ReadonlyArray<{ fen: number | null }>, stage: 'quo
 /** The sum of some amounts in fen, or null when any is unknown. */
 const sum = (values: ReadonlyArray<number | null>): number | null =>
   values.includes(null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0)
+
+/** The most some quoted items can be charged: each item's cap, or its price when it has none; null when any has neither. */
+function mostOf(quotes: readonly MuseGenerationQuote[]): number | null {
+  return sum(quotes.map(item => item.cap_fen ?? item.fen))
+}
+
+/**
+ * The money card's sentence for one call: the price, or the most it can be charged while the price waits for the actual
+ * usage, and how the gateway works it out when every item shares one basis.
+ * @param label - What the call makes, such as 画质提升.
+ * @param quotes - Each item's quote.
+ * @param total - The call's price; null when any item has none.
+ * @param most - The most the call can be charged; null when an unpriced item has no cap.
+ * @returns For example 「画质提升（mediakit-upscale），共 1 条，报价未定，最多 ¥0.38。计价：……」.
+ */
+function cardText(label: string, quotes: readonly MuseGenerationQuote[], total: number | null, most: number | null): string {
+  const models = [...new Set(quotes.flatMap(item => item.model === undefined ? [] : [item.model]))]
+  const [basis, ...otherBases] = new Set(quotes.map(item => item.basis))
+  const price = total !== null ? `报价 ${yuan(total)}` : most !== null ? `报价未定，最多 ${yuan(most)}` : '报价 未定价'
+  return `${label}${models.length === 0 ? '' : `（${models.join('、')}）`}，共 ${quotes.length} 条，${price}。`
+    + (basis !== undefined && otherBases.length === 0 ? `计价：${basis}。` : '')
+}
 
 /**
  * One Chinese line counting a submitting call's items: accepted and their quote, refused, uncertain, and for images what
@@ -880,8 +908,10 @@ export function mountMuseGenerationTools(ctx: Context,
     })
     const total = quotes.some(item => item.fen === null) ? null : quotes.reduce((sum, item) => sum + (item.fen ?? 0), 0)
     const priced = quotes.map((item, index) => ({ index: index + 1, fen: item.fen, ...(item.yuan == null ? {} : { yuan: item.yuan }),
+      ...(item.cap_fen === undefined ? {} : { cap_fen: item.cap_fen }),
+      ...(item.source_seconds === undefined ? {} : { source_seconds: item.source_seconds }),
       basis: item.basis, ...(item.model === undefined ? {} : { model: item.model }) }))
-    return { quotes, total, priced }
+    return { quotes, total, most: mostOf(quotes), priced }
   }
 
   /**
@@ -893,10 +923,8 @@ export function mountMuseGenerationTools(ctx: Context,
     if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
     const base = requestKey(requestId)
     const bodies = await bodiesOf(exec, planned)
-    const { quotes, total, priced } = await priceAll(exec, operation, bodies)
-    const models = [...new Set(quotes.flatMap(item => item.model === undefined ? [] : [item.model]))]
-    const decision = await spend(exec, `${label}${models.length === 0 ? '' : `（${models.join('、')}）`}，共 ${planned.length} 条，报价 ${yuan(total)}。`,
-      total)
+    const { quotes, total, most, priced } = await priceAll(exec, operation, bodies)
+    const decision = await spend(exec, cardText(label, quotes, total, most), total ?? most)
     if ('refused' in decision) return { refused: decision.refused }
     exec.signal.throwIfAborted()
     // Read live: a stop can come during any await below.
@@ -925,9 +953,10 @@ export function mountMuseGenerationTools(ctx: Context,
     planned: readonly Planned<K>[], quoteOnly: boolean, dir?: string): Promise<JsonValue> {
     if (quoteOnly) {
       if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
-      const { total, priced } = await priceAll(exec, operation, await bodiesOf(exec, planned))
-      return generationResult({ state: 'quote', fen: total, yuan: total === null ? null : (total / 100).toFixed(2), items: priced,
-        ...unpricedNote(priced, 'quote'), ...cardPreview(exec, total), ...quotaAfter(await readQuota(exec.signal), total) })
+      const { total, most, priced } = await priceAll(exec, operation, await bodiesOf(exec, planned))
+      return generationResult({ state: 'quote', fen: total, yuan: total === null ? null : (total / 100).toFixed(2),
+        ...(total === null && most !== null ? { cap_fen: most } : {}), items: priced,
+        ...unpricedNote(priced, 'quote'), ...cardPreview(exec, total ?? most), ...quotaAfter(await readQuota(exec.signal), total) })
     }
     const submitted = await submitPlanned(exec, operation, label, requestId, planned)
     if ('refused' in submitted) return generationResult({ state: 'not-confirmed', reason: submitted.refused, guidance: NOT_CONFIRMED })

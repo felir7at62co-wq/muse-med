@@ -91,6 +91,15 @@ export interface MuseGenerationQuote {
   readonly basis: string
   /** The model the gateway will try first. */
   readonly model?: string | undefined
+  /**
+   * The most the item can be charged, equal to `fen` when that is known; absent from a gateway without caps, null when it
+   * could not work one out.
+   */
+  readonly cap_fen?: number | null | undefined
+  /** `cap_fen` in yuan with two decimals, as text. */
+  readonly cap_yuan?: string | null | undefined
+  /** The source video's length in seconds as the gateway measured it for an upscale or erase; absent when it could not. */
+  readonly source_seconds?: number | undefined
 }
 
 /** Aspect ratios a generation request may name; suppliers may support a subset. */
