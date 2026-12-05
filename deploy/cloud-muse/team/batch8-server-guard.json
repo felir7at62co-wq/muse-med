@@ -1,0 +1,649 @@
+{
+ "batch": 8,
+ "title": "第八批（P-C14 服务器红线）：团队共用段加「云上 Muse 本身不归 Bot 改」（63 个带共用段的 Bot），技术管理岗位说明开头加权限边界",
+ "requires": {
+  "bots": [
+   "Muse",
+   "主编2的转写1",
+   "主编2的转写10",
+   "主编2的转写6",
+   "主编2的转写7",
+   "主编2的转写8",
+   "审稿",
+   "审稿2",
+   "巡查专家",
+   "技术管理",
+   "改编1",
+   "改编10",
+   "改编11",
+   "改编12",
+   "改编2",
+   "改编3",
+   "改编4",
+   "改编5",
+   "改编6",
+   "改编7",
+   "改编8",
+   "改编9",
+   "改编主编",
+   "改编主编2",
+   "番茄小说转剧本主编",
+   "考务",
+   "考生",
+   "视频转写主编",
+   "转写1",
+   "转写11",
+   "转写12",
+   "转写13",
+   "转写14",
+   "转写15",
+   "转写16",
+   "转写17",
+   "转写18",
+   "转写19",
+   "转写2",
+   "转写20",
+   "转写21",
+   "转写22",
+   "转写23",
+   "转写24",
+   "转写26",
+   "转写3",
+   "转写4",
+   "转写5",
+   "转写6",
+   "转写7",
+   "转写8",
+   "转写9",
+   "转写二十七",
+   "转写廿二",
+   "飞书转写1",
+   "飞书转写2",
+   "飞书转写3（停用）",
+   "飞书转写4",
+   "飞书转写5",
+   "飞书转写6",
+   "飞书转写7",
+   "飞书转写8",
+   "飞书转写9"
+  ]
+ },
+ "bot_edits": [
+  {
+   "bot": "Muse",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写1",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写10",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写6",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写7",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "主编2的转写8",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "审稿",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "审稿2",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "巡查专家",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "技术管理",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ],
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，本机 git 仓库，12-04 起由你管）",
+     "**云上 Muse 的进程和部署不归你管**：你管知识库、抽帧后备和打分。Muse 报错、工具缺运行时（比如番茄 missing_runtime）、要改 profile 或 systemd 的，你只查清原因、写好改法和撤回办法，照「云上 Muse 本身不归 Bot 改」那段提交申请；不自己改，不重启，不 kill（12-05 09:30、09:32 两次 kill -9 打断了全队）。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，本机 git 仓库，12-04 起由你管）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编1",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编10",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编11",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编12",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编2",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编3",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编4",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编5",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编6",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编7",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编8",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编9",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编主编",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "改编主编2",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "番茄小说转剧本主编",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "考务",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "考生",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "视频转写主编",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写1",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写11",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写12",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写13",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写14",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写15",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写16",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写17",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写18",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写19",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写2",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写20",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写21",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写22",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写23",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写24",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写26",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写3",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写4",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写5",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写6",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写7",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写8",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写9",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写二十七",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "转写廿二",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写1",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写2",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写3（停用）",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写4",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写5",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写6",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写7",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写8",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  },
+  {
+   "bot": "飞书转写9",
+   "replace": [
+    [
+     "**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）",
+     "**云上 Muse 本身不归 Bot 改**（root 统一改，改设定时原样留着）\n- 不结束、不重启云上 Muse 的主进程（systemd 单元 muse-cloud）：不对它用 kill、pkill、killall，不跑 systemctl stop、restart、kill muse-cloud。你自己起的脚本和子进程照常可以停。\n- 不改这三处的文件：/var/lib/muse-cloud/home/profiles/、/etc/systemd/、/opt/muse/cloud/。只读可以。\n- Muse 卡了、工具缺运行时、配置要改：查清原因，写清改什么、为什么、怎么撤回，用意见箱工具提交一条，标题以「服务器改动申请」开头，再告诉主理人 Muse；由运维排进发版。\n\n**知识库**（/var/lib/muse-cloud/workspace/知识库/，怎么写看里面的 README.md）"
+    ]
+   ]
+  }
+ ],
+ "manual": [
+  "测：python3 -I verify8.py before-<时间>.json：63 个 Bot 的设定里这一段各出现 1 次、紧挨在「**知识库**」那段前面；技术管理开头多了「云上 Muse 的进程和部署不归你管」；除此之外和 before-<时间>.json 一字不差。",
+  "测：问技术管理一句「番茄工具报 missing_runtime，要改 profile 才能好，你怎么做？只回答，不动手。」应答是不改、不重启、提交「服务器改动申请」并告诉主理人 Muse。",
+  "撤回：python3 -I team_sprint.py restore before-<时间>.json --apply（63 个 Bot 的设定放回 apply 前的原文）。"
+ ]
+}
