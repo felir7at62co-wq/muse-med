@@ -77,6 +77,44 @@ describe('shared Schedule management', () => {
     } finally { warn.mockRestore() }
   })
 
+  it('delivers a reminder that fell due before the Web controller mounted, without a warning', async () => {
+    const test = await harness({ sessionController: false })
+    tests.push(test)
+    const agent = agentFor(test.ctx)
+    await test.ctx.agents.register(agent)
+    test.resolve.mockResolvedValue({ agent })
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    await test.service.create({ prompt: 'Late', title: 'Late', timing: { kind: 'after', after_seconds: 1 }, target: { kind: 'session', sessionId: agent.session.id } }, agent.session.id)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(agent.followup).not.toHaveBeenCalled()
+    await test.ctx.plugin({
+      apply(ctx: typeof test.ctx) {
+        ctx.provide('sessionController', { resolveAgent: test.resolve } as never)
+      },
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(agent.followup).toHaveBeenCalledOnce()
+    expect((await test.service.list({ active: true })).items).toEqual([])
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('logs the failed delivery as before when no Web controller mounts within activationWaitSeconds', async () => {
+    const test = await harness({ sessionController: false, config: { activationWaitSeconds: 30 } })
+    tests.push(test)
+    const sessionId = SessionId('never-activated')
+    const warn = vi.spyOn(test.ctx.logger, 'warn').mockImplementation(() => {})
+    try {
+      const record = await test.service.create({ prompt: 'Never', title: 'Never', timing: { kind: 'after', after_seconds: 1 }, target: { kind: 'session', sessionId } }, sessionId)
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(warn).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        `schedule: reminders ${JSON.stringify([record.id])} were not acknowledged: Error: schedule: no Session activation provider`)
+      expect(test.resolve).not.toHaveBeenCalled()
+      expect((await test.service.list({ active: true })).items.map(task => task.id)).toEqual([record.id])
+    } finally { warn.mockRestore() }
+  })
+
   it('does not resume delivery after Schedule unload when the Web controller arrives', async () => {
     const test = await harness({ sessionController: false })
     tests.push(test)

@@ -3964,6 +3964,12 @@ export interface Config {
    * defaults to 60. A skipped round is logged, counted on `deliveryHeld.skipped`, and reported to the hold providers.
    */
   heldSkipMinutes?: number
+  /**
+   * Seconds a due reminder waits for the Session activation provider when none is mounted, counted from plugin load or
+   * from the provider's unload; omission defaults to 60, and 0 does not wait. The reminder stays due without a warning
+   * and is delivered when the provider mounts. When the wait runs out first, the delivery fails and is logged.
+   */
+  activationWaitSeconds?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-schedule -->

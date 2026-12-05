@@ -59,6 +59,7 @@ The service requires `agents`, `sessions`, `storageDomain`, and `sessionPersiste
 | `newSessionIntervalSeconds` | `60` | Delivery floor for `new` targets, from 60 through 604,800 seconds. |
 | `heldRecheckSeconds` | `60` | Wait, from 1 through 86,400 seconds, before a held reminder checks its target again. |
 | `heldSkipMinutes` | `60` | Minutes, from 1 through 10,080, a held recurring reminder waits before each further due round is skipped. |
+| `activationWaitSeconds` | `60` | Seconds, from 0 through 3,600, a due reminder waits without a warning for the fallback activation provider, counted from load or from the provider's unload; the reminder is delivered when the provider mounts, and after the wait the failed delivery is logged. |
 | `localTimeZone` | Host process zone | IANA zone that states times of `after`, `at`, and `every` tasks, which have no zone of their own: the tools' `scheduledAtLocal` and created Session titles. `localTimeZone()` returns it; an unknown zone fails at load. |
 
 The [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-schedule) defines all fields. Remote `deliveryLimits()` exposes the effective new-Session interval for UI hints.

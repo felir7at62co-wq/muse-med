@@ -3,7 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import { ScheduleRuntime, MAX_TIMER_DELAY_MS } from '../src/runtime.ts'
+import { ScheduleActivationPendingError, ScheduleRuntime, MAX_TIMER_DELAY_MS } from '../src/runtime.ts'
 import {
   createAfterScheduleRecord, createAtScheduleRecord, createDailyScheduleRecord, createEveryScheduleRecord, ScheduleId,
 } from '../src/domain.ts'
@@ -96,6 +96,90 @@ describe('Host Schedule timer', () => {
       expect(test.commit).not.toHaveBeenCalled()
       expect(tasks[0]?.status).toBe('active')
     } finally { warn.mockRestore() }
+  })
+
+  // P-C28: the first round after a restart fell due before the Web controller mounted and was logged as a failure.
+  it('keeps a reminder due without a warning while the activation provider is awaited, then delivers it', async () => {
+    const tasks = [task(createAfterScheduleRecord(ScheduleId('late'), 'Remember', 2, Date.now(), 'Remember'))]
+    const test = await setup(tasks)
+    const retryAt = Date.now() + 60_000
+    let mounted = false
+    const resolveAgent = vi.fn(async (sessionId: SessionId) => {
+      if (!mounted) throw new ScheduleActivationPendingError(retryAt)
+      return test.resolveAgent(sessionId)
+    })
+    const runtime = new ScheduleRuntime(test.ctx, () => tasks, work => work(), test.commit, test.changed, LIMITS, resolveAgent)
+    runtimes.push(runtime)
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    runtime.requestDrive()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(resolveAgent).toHaveBeenCalledOnce()
+    expect(test.followup).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(1)
+    mounted = true
+    runtime.requestDrive()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.followup).toHaveBeenCalledOnce()
+    expect(tasks[0]?.status).toBe('ended')
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('logs the failure as before once the wait for the activation provider runs out', async () => {
+    const tasks = [task(createAfterScheduleRecord(ScheduleId('never'), 'Remember', 2, Date.now(), 'Remember'))]
+    const test = await setup(tasks)
+    const retryAt = Date.now() + 60_000
+    const resolveAgent = vi.fn(async (): Promise<Agent> => {
+      if (Date.now() < retryAt) throw new ScheduleActivationPendingError(retryAt)
+      throw new Error('schedule: no Session activation provider')
+    })
+    const runtime = new ScheduleRuntime(test.ctx, () => tasks, work => work(), test.commit, test.changed, LIMITS, resolveAgent)
+    runtimes.push(runtime)
+    const warn = vi.spyOn(test.ctx.logger, 'warn').mockImplementation(() => {})
+    try {
+      runtime.requestDrive()
+      await vi.advanceTimersByTimeAsync(59_999)
+      expect(resolveAgent).toHaveBeenCalledOnce()
+      expect(warn).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(resolveAgent).toHaveBeenCalledTimes(2)
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        'schedule: reminders ["never"] were not acknowledged: Error: schedule: no Session activation provider')
+      expect(test.followup).not.toHaveBeenCalled()
+      expect(tasks[0]?.status).toBe('active')
+    } finally { warn.mockRestore() }
+  })
+
+  it('drives again at the earliest activation wait end, including a wait met while restoring a last delivery', async () => {
+    const delivered: ScheduleDeliveryReceipt = {
+      scheduledAt: '2026-09-15T23:00:00.000Z', deliveredAt: '2026-09-15T23:00:00.000Z',
+      messageId: MessageId('earlier'), targetSessionId: ORIGINAL,
+    }
+    const other = SessionId('other')
+    const tasks = [
+      boundTask(ORIGINAL, createAfterScheduleRecord(ScheduleId('restored'), 'Remember', 2, Date.now(), 'Remember'), {
+        lastDelivery: delivered,
+        deliveryHistory: { records: [delivered], earlierRecordsUnavailable: true, earlierRecordsPruned: false },
+      }),
+      boundTask(other, createAfterScheduleRecord(ScheduleId('other'), 'Remember', 2, Date.now(), 'Remember')),
+      boundTask(other, createAfterScheduleRecord(ScheduleId('later'), 'Later', 7_200, Date.now(), 'Later')),
+    ]
+    const test = await setup(tasks)
+    const waits = new Map([[ORIGINAL, Date.now() + 60_000], [other, Date.now() + 30_000]])
+    const resolveAgent = vi.fn(async (sessionId: SessionId): Promise<Agent> => {
+      throw new ScheduleActivationPendingError(waits.get(sessionId)!)
+    })
+    const runtime = new ScheduleRuntime(test.ctx, () => tasks, work => work(), test.commit, test.changed, LIMITS, resolveAgent)
+    runtimes.push(runtime)
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    runtime.requestDrive()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(resolveAgent.mock.calls).toEqual([[ORIGINAL], [other]])
+    await vi.advanceTimersByTimeAsync(27_999)
+    expect(resolveAgent).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(resolveAgent).toHaveBeenCalledTimes(4)
+    expect(warn).not.toHaveBeenCalled()
+    expect(test.followup).not.toHaveBeenCalled()
   })
 
   it('uses the embedding activation handler instead of the Web controller', async () => {
