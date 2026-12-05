@@ -17,7 +17,7 @@
  * @module @deepseek-ai/dsh-tool-episode-render/render
  */
 
-import { appendFile, link, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, link, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, statfs, unlink, writeFile } from 'node:fs/promises'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { dirname, resolve } from 'node:path'
@@ -69,6 +69,32 @@ import { assertRenderResumeDirectory, assertRenderResumeInputs, findRenderResume
 
 /** Microseconds in one second. */
 const MICROSECONDS_PER_SECOND = 1_000_000
+
+// Retain room for the final MP4 index and concurrent filesystem activity when using the limited-space path.
+const STREAM_RENDER_RESERVE_BYTES = 128 * 1024 ** 2
+
+async function streamMuxByteLimit(
+  cacheDir: string, outputDir: string, segments: readonly string[], stemBytes: number,
+): Promise<number | undefined> {
+  const cache = await statfs(cacheDir).catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && (error.code === 'ENOSYS' || error.code === 'ENOTSUP')) return undefined
+    throw error
+  })
+  if (cache === undefined) return undefined
+  const cachedBytes = (await Promise.all(segments.map(path => stat(path)))).reduce((sum, file) => sum + file.size, 0)
+  if (cache.bavail * cache.bsize >= 3 * cachedBytes + stemBytes + STREAM_RENDER_RESERVE_BYTES) return undefined
+  const output = await statfs(outputDir)
+  const bytes = output.bavail * output.bsize - stemBytes - STREAM_RENDER_RESERVE_BYTES
+  if (bytes <= 0) throw new HarnessError('磁盘空间不足以保存本次成片。请腾出空间后续跑。', 'RENDER_STORAGE')
+  return bytes
+}
+
+async function streamMuxRanOutOfStorage(output: string, byteLimit: number): Promise<boolean> {
+  const file = await stat(output).catch(() => undefined)
+  if (file !== undefined && file.size >= byteLimit) return true
+  const volume = await statfs(dirname(output)).catch(() => undefined)
+  return volume !== undefined && volume.bavail * volume.bsize <= STREAM_RENDER_RESERVE_BYTES
+}
 
 /** Everything one `render` call needs. */
 export interface RenderInput {
@@ -552,35 +578,49 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   })
   await writeFile(concatFile, `${concatEntries.join('\n')}\n`, 'utf8')
   const base = resolve(cacheDir, 'base.mp4')
-  await runFfmpeg(toolkit, ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', concatFile, '-c', 'copy', base])
-  if (expectedPictureClock !== undefined) await requireRenderedPicturePts(toolkit, base, expectedPictureClock)
-
   const ass = resolve(cacheDir, 'display.ass')
-  await writeFile(ass, `\ufeff${buildAssDocument(cues, settings, policy)}`, 'utf8')
   const subtitled = resolve(cacheDir, 'subtitled.mp4')
-  await runFfmpeg(toolkit, [
-    '-y', '-v', 'error', '-i', base,
-    ...(expectedPictureClock === undefined ? ['-t', totalSeconds.toFixed(6)] : ['-frames:v', String(expectedPictureClock.total_frames)]),
-    '-vf', subtitleBurnFilter(ass, settings.fontsDir, policy.delivery),
-    '-an', '-r', String(policy.delivery.fps), '-c:v', choice.encoder, ...choice.args, subtitled,
-  ])
-
-  const silentPicture = await probeMedia(toolkit, subtitled)
-  const pictureTrack = firstStreamOfType(silentPicture, 'video')
-  const pictureFrames = pictureTrack === undefined ? undefined : pictureClockFrames(silentPicture, pictureTrack, fps)
-  if (pictureFrames === undefined || (policy.endingSeconds > 0 && pictureFrames <= bodyEndFrame)) {
-    throw new HarnessError('烧录后的画面缺少可核对的帧时钟或完整片尾，请用当前时间线重新渲染。', 'RENDER_AUDIO_CLOCK')
-  }
-  if (expectedPictureClock !== undefined && pictureFrames !== expectedPictureClock.total_frames) {
-    throw new HarnessError('烧录后的画面帧数与已核对的正文和片尾不符，请重新渲染。', 'RENDER_FRAME_CLOCK')
+  const stemBytes = !musicStem || expectedPictureClock === undefined ? 0
+    : Math.ceil(expectedPictureClock.total_frames * DELIVERY_AUDIO_SAMPLE_RATE / fps) * 4 + 4096
+  const byteLimit = resumeRequest === undefined || expectedPictureClock === undefined ? undefined
+    : await streamMuxByteLimit(cacheDir, dirname(output), segments, stemBytes)
+  const streamedClock = byteLimit === undefined ? undefined : expectedPictureClock
+  const concatArgs = ['-f', 'concat', '-safe', '0', '-protocol_whitelist', 'file', '-i', concatFile]
+  const burn = subtitleBurnFilter(ass, settings.fontsDir, policy.delivery)
+  let pictureFrames: number
+  await writeFile(ass, `\ufeff${buildAssDocument(cues, settings, policy)}`, 'utf8')
+  if (streamedClock !== undefined) {
+    // Verify the concatenation before the CFR filter can hide a missing or displaced frame.
+    await requirePictureFrameGrid(toolkit, concatFile, fps, streamedClock.total_frames, 'concat')
+    pictureFrames = streamedClock.total_frames
+    log.push('render_storage=streamed_mux')
+  } else {
+    await runFfmpeg(toolkit, ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', concatFile, '-c', 'copy', base])
+    if (expectedPictureClock !== undefined) await requireRenderedPicturePts(toolkit, base, expectedPictureClock)
+    await runFfmpeg(toolkit, [
+      '-y', '-v', 'error', '-i', base,
+      ...(expectedPictureClock === undefined ? ['-t', totalSeconds.toFixed(6)] : ['-frames:v', String(expectedPictureClock.total_frames)]),
+      '-vf', burn, '-an', '-r', String(fps), '-c:v', choice.encoder, ...choice.args, subtitled,
+    ])
+    const silentPicture = await probeMedia(toolkit, subtitled)
+    const pictureTrack = firstStreamOfType(silentPicture, 'video')
+    const actualFrames = pictureTrack === undefined ? undefined : pictureClockFrames(silentPicture, pictureTrack, fps)
+    if (actualFrames === undefined || (policy.endingSeconds > 0 && actualFrames <= bodyEndFrame)) {
+      throw new HarnessError('烧录后的画面缺少可核对的帧时钟或完整片尾，请用当前时间线重新渲染。', 'RENDER_AUDIO_CLOCK')
+    }
+    if (expectedPictureClock !== undefined && actualFrames !== expectedPictureClock.total_frames) {
+      throw new HarnessError('烧录后的画面帧数与已核对的正文和片尾不符，请重新渲染。', 'RENDER_FRAME_CLOCK')
+    }
+    pictureFrames = actualFrames
+    consumedHashes.push(await fileSha256(subtitled))
   }
   const endSample = Math.round(pictureFrames * DELIVERY_AUDIO_SAMPLE_RATE / fps)
   const deliverySampleClock = { bodyEndSample: policy.endingSeconds === 0 ? endSample : bodyEndSample, endSample }
   log.push(`audio_sample_clock=${JSON.stringify({ sampleRate: DELIVERY_AUDIO_SAMPLE_RATE, ...deliverySampleClock })}`)
-  consumedHashes.push(await fileSha256(subtitled))
   await assertVideoHashesAllowed(input.project, consumedHashes)
   await assertVideosAllowed(input.project, [
-    ...selectedVideos, ...segments, subtitled, ...(endingAssets === undefined ? [] : [endingAssets.effect]),
+    ...selectedVideos, ...segments, ...(streamedClock === undefined ? [subtitled] : []),
+    ...(endingAssets === undefined ? [] : [endingAssets.effect]),
   ])
   const staging = await mkdtemp(resolve(dirname(output), '.drama-render-'))
   const stagedOutput = resolve(staging, 'output.mp4')
@@ -617,13 +657,18 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     })
   }
   let measured: { media: MediaFacts; checks: RenderCheck[] } | undefined
+  let writingMedia = true
   try {
     await runFfmpeg(toolkit, [
-      '-y', '-v', 'error', '-i', subtitled, '-i', paths.masterAudio,
+      '-y', '-v', 'error', ...(streamedClock === undefined ? ['-i', subtitled] : concatArgs), '-i', paths.masterAudio,
       ...(bgm === undefined ? [] : ['-stream_loop', '-1', '-i', bgm]),
       ...(endingAssets === undefined ? [] : ['-i', endingAssets.audio]),
       '-filter_complex', audioMixFilter({ ...mix, deliverySampleClock }),
-      '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy',
+      '-map', '0:v:0', '-map', '[a]',
+      ...(streamedClock === undefined ? ['-c:v', 'copy'] : [
+        '-frames:v', String(streamedClock.total_frames), '-vf', burn, '-r', String(fps), '-c:v', choice.encoder, ...choice.args,
+        '-fs', String(byteLimit),
+      ]),
       '-c:a', 'aac', '-b:a', '192k', '-ar', String(DELIVERY_AUDIO_SAMPLE_RATE),
       '-movie_timescale', String(DELIVERY_AUDIO_SAMPLE_RATE), '-movflags', '+faststart', stagedOutput,
       ...(musicStem ? ['-map', '[musicstem]', '-c:a', 'pcm_s16le', '-ar', String(DELIVERY_AUDIO_SAMPLE_RATE), '-ac', '2', stagedStem] : []),
@@ -637,9 +682,18 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     }
     consumedHashes.push(outputSha256)
     if (resumeRequest !== undefined) {
-      const media = await measure(toolkit, stagedOutput)
+      const probe = await probeMedia(toolkit, stagedOutput)
+      if (streamedClock !== undefined) {
+        const audio = firstStreamOfType(probe, 'audio')
+        if (audio?.startSeconds !== 0 || audio.sampleRate !== DELIVERY_AUDIO_SAMPLE_RATE || audio.durationSeconds === undefined
+          || Math.abs(audio.durationSeconds * DELIVERY_AUDIO_SAMPLE_RATE - endSample) > 0.1) {
+          throw new HarnessError('低磁盘空间渲染的成片音轨未覆盖完整时间线。请腾出空间后续跑。', 'RENDER_AUDIO_CLOCK')
+        }
+      }
+      const media = mediaFactsOf(probe)
       const checks = deliveryChecks(media, expectedDurationSeconds, policy.delivery)
       measured = { media, checks }
+      writingMedia = false
       await writeSourceRecord(stagedReceipt, receipt(media, checks, outputSha256, musicStem ? await fileSha256(stagedStem) : undefined))
     }
     await withFileLock(resolve(input.project, 'video-bans.json'), async () => {
@@ -675,6 +729,11 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
         }
       }
     })
+  } catch (error) {
+    if (writingMedia && byteLimit !== undefined && await streamMuxRanOutOfStorage(stagedOutput, byteLimit)) {
+      throw new HarnessError('封装时磁盘空间不足，未保存不完整的成片。请腾出空间再续跑。', 'RENDER_STORAGE', { cause: error })
+    }
+    throw error
   } finally {
     await rm(staging, { recursive: true, force: true })
   }
