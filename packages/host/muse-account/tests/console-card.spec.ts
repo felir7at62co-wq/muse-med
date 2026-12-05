@@ -53,6 +53,16 @@ it('names each console page the card can show, with the place to open at', () =>
   expect(() => consolePagePath({ board: 'project', project: '  ' })).toThrow(/project/)
   expect(() => consolePagePath({ board: 'project', project: '长'.repeat(101) })).toThrow(/100/)
   expect(() => consolePagePath({ board: 'jubian_project' })).toThrow(/jubian_id/)
+  expect(consolePagePath({ board: 'server' })).toBe('/server')
+})
+
+it('opens the server status as the live console page and reads nothing for it', async () => {
+  const read = vi.fn(async () => ({}))
+  const f = await fixture(read)
+  const result = await f.call({ board: 'server' }) as { value: unknown }
+  expect(result.value).toEqual({ board: 'server', title: '服务器状态', url: `${ORIGIN}/console/server`,
+    shown: 'The card is in the chat; the person works in it directly.' })
+  expect(read).not.toHaveBeenCalled()
 })
 
 it('answers the page address and heading the chat draws, and reads nothing itself', async () => {

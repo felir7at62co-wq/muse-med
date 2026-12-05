@@ -84,6 +84,12 @@ it('registers both tools and removes them on unload', async () => {
   expect(ctx.tools.schemas()).toEqual([])
 })
 
+it('sends a page the person wants to see to the console card instead of a table drawn from the read', async () => {
+  const { ctx } = await setup()
+  const read = ctx.tools.schemas().find(tool => tool.name === 'muse_console_read')
+  expect(read?.description).toContain('用 muse_console_card 把那一页作为卡片打开，不要读出来再画成表格')
+})
+
 it('lists what the account may do and says what to do next', async () => {
   const { ctx, client } = await setup({ who: 'owner' })
   const outcome = text(await run(ctx, 'muse_console_read', { do: 'abilities' }))

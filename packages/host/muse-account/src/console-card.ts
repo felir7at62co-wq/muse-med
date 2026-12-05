@@ -1,8 +1,8 @@
 /**
  * Console pages as cards in the chat. `muse_console_card` names a page of the team's web console (tasks, candidates, the script
- * library, a script to read, the feedback inbox, projects and one project's tabs, the 剧变 projects); the chat draws it as a card
- * that holds the live page, signed in as the person, so they read and act on it with the console's own rules. The tool reads and
- * changes nothing itself.
+ * library, a script to read, the feedback inbox, projects and one project's tabs, the 剧变 projects, the server status); the chat
+ * draws it as a card that holds the live page, signed in as the person, so they read and act on it with the console's own rules.
+ * The tool reads and changes nothing itself.
  *
  * The desktop shows the page in its own browser partition with the person's saved Muse login. `museConsoleSession` gives that
  * login to the Host's desktop glue, which hands it to the desktop's main process; it never reaches a tool result, the
@@ -24,7 +24,7 @@ export const CONSOLE_CARD_TOOL = 'muse_console_card'
 
 /** The console pages a card can show. */
 export const CONSOLE_BOARDS = ['tasks', 'candidates', 'scripts', 'my_scripts', 'script', 'feedback', 'usage', 'quota', 'records', 'projects', 'project',
-  'jubian_projects', 'jubian_project'] as const
+  'jubian_projects', 'jubian_project', 'server'] as const
 /** The boards a card draws from the console's figures, opening the full page in full screen. */
 export const FIGURE_BOARDS: ReadonlySet<ConsoleBoard> = new Set(['usage', 'quota', 'records'])
 /** One console page a card can show. */
@@ -103,6 +103,7 @@ export function consolePagePath(request: ConsoleCardRequest): string {
     case 'project': return projectPath(request)
     case 'jubian_projects': return '/projects?src=jubian'
     case 'jubian_project': return `/jubian/project?id=${String(positive(request.jubian_id, 'jubian_id') ?? fail('board=jubian_project 要给 jubian_id。'))}`
+    case 'server': return '/server'
   }
 }
 
@@ -128,6 +129,7 @@ function projectPath(request: ConsoleCardRequest): string {
 const HEADINGS: Readonly<Record<ConsoleBoard, string>> = {
   tasks: '任务表', candidates: '候选单', scripts: '剧本库', my_scripts: '剧本库 · 我们组的', script: '剧本', feedback: '意见箱',
   usage: '用量', quota: '额度', records: '生成记录', projects: '项目', project: '项目', jubian_projects: '剧变项目', jubian_project: '剧变项目',
+  server: '服务器状态',
 }
 
 /** A project card's heading after the drama's name. */
@@ -163,12 +165,14 @@ export function mountMuseConsoleCard(ctx: Context, options: ConsoleCardOptions):
     name: CONSOLE_CARD_TOOL, deferLoading: true,
     description: 'Show the person a page of the team\'s web console (管理台) as a card in the chat. The card holds the live page signed in as the person, '
       + 'so they read it and work in it themselves under the console\'s own rules, including anything that costs money, which the page confirms with its own quote. '
-      + 'When the person asks about or wants to work on tasks, candidates, scripts, projects, 剧变 projects, usage, quota or generation records, answer with the card '
+      + 'When the person asks about or wants to work on tasks, candidates, scripts, projects, 剧变 projects, usage, quota, generation records or the server status, '
+      + 'answer with the card '
       + 'and at most a sentence; do not retell the page in text. Boards: tasks (任务表, optionally scrolled to task_row), candidates (候选单: dramas ready to start), '
       + 'scripts (剧本库), my_scripts (剧本库 · 我们组的: the dramas the person\'s group holds), script (one script to read, optionally at an episode or a version), feedback (意见箱, '
       + 'optionally one item by feedback_id), projects (项目: every drama with its stage and spend), project (one drama by its project name, at tab overview '
       + '(总览), workbench (工作台: its shots, where the person switches versions, edits prompts and makes a shot, optionally at an episode), assets (资产) or '
       + 'asset_card (资产卡)), jubian_projects (剧变项目: the 剧变 projects and each person\'s 剧变 balance), jubian_project (one 剧变 project by jubian_id), '
+      + 'server (服务器状态: problems first, then services, error rates, disk and certificate expiry; for administrators), '
       + 'and three that the card draws as figures with the full page in full screen: usage (用量: spend, chat tokens and generations over a range, for the person '
       + 'or, for a lead or administrator without person, everyone they see), quota (额度: this month\'s quota, for leads and administrators) and records '
       + '(生成记录: the newest image or video jobs). One card per page is enough. To read the data yourself use muse_console_read, and to change something on the '
