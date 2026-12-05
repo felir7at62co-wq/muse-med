@@ -1830,7 +1830,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
     case 'delete_preview':
     case 'delete_apply':
       return storyboardDeleteMethod(client, ledger, args, deps.storyboardBatch ?? resolveStoryboardBatchOptions(),
-        deps.deletionTaskScan ?? resolveDeletionTaskScanOptions())
+        deps.deletionTaskScan ?? resolveDeletionTaskScanOptions(), deps.projectInventoryLimits ?? defaultProjectInventoryLimits)
     case 'edit_preview':
     case 'edit_batch_preview':
     case 'edit_apply':

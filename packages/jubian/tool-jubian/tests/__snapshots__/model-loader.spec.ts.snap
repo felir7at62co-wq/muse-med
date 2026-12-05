@@ -4,12 +4,12 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
 {
   "content": [
     {
-      "text": "Error: 删除检查：先调用 delete_preview，核对每张卡的项目、分集、内容、素材和关联生成记录。确认它们都在用户授权范围后，把完整 ID 列表传入 checked_storyboard_ids，再 delete_apply。",
+      "text": "Error: 删除检查：delete_apply 缺少 checked_storyboard_ids、idempotency_key。先调用 delete_preview，核对每张卡的项目、分集、内容、素材和关联生成记录；确认它们都在用户授权范围后，把 delete_preview 返回的 preview_path、全部目标 ID（checked_storyboard_ids）和 fingerprint（作 idempotency_key）一起传给 delete_apply。",
       "type": "text",
     },
   ],
   "error": {
-    "message": "删除检查：先调用 delete_preview，核对每张卡的项目、分集、内容、素材和关联生成记录。确认它们都在用户授权范围后，把完整 ID 列表传入 checked_storyboard_ids，再 delete_apply。",
+    "message": "删除检查：delete_apply 缺少 checked_storyboard_ids、idempotency_key。先调用 delete_preview，核对每张卡的项目、分集、内容、素材和关联生成记录；确认它们都在用户授权范围后，把 delete_preview 返回的 preview_path、全部目标 ID（checked_storyboard_ids）和 fingerprint（作 idempotency_key）一起传给 delete_apply。",
   },
   "isError": true,
 }
@@ -544,7 +544,7 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       "response_status": "accepted"
     }
   ],
-  "next": "删除以回读为准。unknown 保留原 key 回读对账，不能换 key 重删；未尝试的卡重新检查后另建计划。"
+  "next": "删除以回读为准。unknown 保留原 key 回读对账，不能换 key 重删；stale（预览后内容变了）和 not_deleted（没能再次核对，见 error_detail）没有发删除请求；这些卡和 not_attempted 的卡，只对它们重新 delete_preview，核对后用新计划删除。"
 }",
     "type": "text",
   },
