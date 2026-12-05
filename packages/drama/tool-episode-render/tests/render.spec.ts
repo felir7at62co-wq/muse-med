@@ -431,7 +431,7 @@ describe('renderEpisode', () => {
     for (const file of capture.files) expect(receipt?.input_files).toContainEqual(file)
   })
 
-  it.each([false, true])('checks source assessments and diagnoses overlapping dialogue before encoding (duplicate: %s)', async (duplicate) => {
+  it.each([false, true])('checks source review and overlapping dialogue before encoding (duplicate: %s)', async (duplicate) => {
     const prepared = await reviewedProject(), channel = renderChannel(prepared, { resume: true })
     await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241 }))
     const reviewPath = join(prepared.project, 'reviews', 'ep02-p01.json')
@@ -450,13 +450,10 @@ describe('renderEpisode', () => {
     })), { signal: new AbortController().signal })
     const result = render(prepared, channel, false, undefined, { resume: true, sourceQaVerifier: prepared.verifier,
       sourceSubtitleScan: scan, settings: { ...settings, strictSourcePreflight: true } })
-    if (duplicate) {
-      await expect(result).rejects.toMatchObject({ code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED' })
-      await expect(result).rejects.toThrow('镜头 1 / P1')
-    } else {
-      await expect(result).rejects.toMatchObject({ code: 'SOURCE_CONTENT_REVIEW_REQUIRED' })
-      await expect(result).rejects.toThrow('待核字段为 voice_and_speaker、av_sync')
-    }
+    const message: unknown = expect.stringContaining(duplicate ? '镜头 1 / P1' : '待核字段为 voice_and_speaker、av_sync')
+    await expect(result).rejects.toMatchObject({
+      code: duplicate ? 'SOURCE_SUBTITLE_REPAIR_REQUIRED' : 'SOURCE_CONTENT_REVIEW_REQUIRED', message,
+    })
     expect(scan).toHaveBeenCalledOnce()
     expect(channel.calls).toEqual([])
     expect(prepared.verifier).not.toHaveBeenCalled()
