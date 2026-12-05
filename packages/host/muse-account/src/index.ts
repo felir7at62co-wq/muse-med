@@ -725,7 +725,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (config.consoleTools) {
       mountMuseConsoleTools(ctx, console_)
       mountMuseCliTurns(ctx, console_, { directory: join(accountHome, 'cli') })
-      mountMuseScriptHandIn(ctx, console_, { roots: config.scriptHandInRoots })
+      mountMuseScriptHandIn(ctx, console_, { roots: config.scriptHandInRoots, examCheck })
       mountMuseScriptFetch(ctx, console_)
       mountMuseReleaseStore(ctx, console_)
       mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json'),

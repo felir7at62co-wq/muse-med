@@ -9,9 +9,11 @@
  * `museSpend.ask`, asked under every permission mode): the title, what kind of work it is, the drama it came from, the
  * library script and version it was made from, how many episodes and characters, whether it is final, and its tags.
  * Only a yes sends it; a group cannot show that card, so from the Bot room it is asked in the Bot's own chat instead.
- * A chat app's turn and someone else using this Muse send nothing either way. Where the Host supplies an exam check, a
- * hand-in whose text reaches a held exam entry is refused before the card with {@link EXAM_REFUSAL}. The console decides
- * who may add to which script, records who handed it in, and never deletes; this tool adds no permission of its own.
+ * A chat app's turn and someone else using this Muse send nothing either way. Where the Host has the 考题 fingerprint
+ * check (`knowledgeGuard`, knowledge-guard.ts), every episode file's whole text and then the fields sent beside them are
+ * checked before the card; a hit sends nothing, the model is told only {@link EXAM_REFUSAL}, and the check logs where.
+ * The console decides who may add to which script, records who handed it in, and never deletes; this tool adds no
+ * permission of its own.
  *
  * Every script says where it came from (design `.artifacts/web-console/剧本来源溯源-设计-1130.md` §6): a new script's first
  * version names its `source` (and, for a transcription or a novel conversion, the data-station `work`), one made from a
@@ -20,6 +22,7 @@
  */
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { setImmediate as yieldTurn } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -27,6 +30,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import { MuseConsoleError } from './console.ts'
 import type { MuseConsoleClient, MuseConsoleFailure, MuseScriptHandIn, MuseScriptHandInSource } from './console.ts'
 import { notThePersonsTurn, type OwnerAsk } from './console-tools.ts'
+import type { ExamTextCheck } from './knowledge-guard.ts'
 import { describeScriptContamination, scanScriptContamination } from './script-contamination.ts'
 
 /** Tool name, also named to the approval service as a tool whose question is asked under every permission mode. */
@@ -64,10 +68,10 @@ export interface ScriptHandInOptions {
   /** Absolute folders whose files may be handed in besides the calling Session's working folder. */
   readonly roots: readonly string[]
   /**
-   * Whether a text reaches a held exam entry (its original, its drama's name or an id). The title, the original drama's
-   * name and every episode's title and text are checked; absent, nothing is checked.
+   * The Host's 考题 fingerprint check (knowledge-guard.ts `createExamTextCheck`), shared with the knowledge base's write
+   * check. Absent (Muse Desktop), nothing is checked.
    */
-  readonly heldExam?: (text: string) => boolean
+  readonly examCheck?: ExamTextCheck | undefined
 }
 
 /** A chat app's turn hands nothing in; the person goes on in Muse with the files already prepared. */
@@ -108,6 +112,8 @@ const FAILURES = {
 const lengthOf = (text: string): number => Array.from(text).length
 
 interface EpisodeArg { readonly order: number; readonly file: string; readonly title?: string }
+/** One episode as read, and its file below the folder it was read from, for the exam check's log. */
+interface ReadEpisode { readonly episode: { order: number; title?: string; content: string }; readonly place: string }
 
 /** Whether `path` is `root` or below it. */
 function within(root: string, path: string): boolean {
@@ -124,10 +130,9 @@ class HandInRefusal extends Error {}
  * @param cwd - The Session's working folder; relative file names resolve against it.
  * @param roots - Further folders whose files may be handed in.
  * @param episodes - Episode numbers, files and optional titles.
- * @returns The episodes with their text.
+ * @returns The episodes with their text, each with its file below the folder it was read from.
  */
-async function readEpisodes(cwd: string, roots: readonly string[],
-  episodes: readonly EpisodeArg[]): Promise<{ order: number; title?: string; content: string }[]> {
+async function readEpisodes(cwd: string, roots: readonly string[], episodes: readonly EpisodeArg[]): Promise<ReadEpisode[]> {
   const folders: string[] = []
   try { folders.push(await realpath(cwd)) } catch (_error) { throw new HandInRefusal('当前对话的工作目录找不到了。') }
   for (const root of roots) {
@@ -136,7 +141,7 @@ async function readEpisodes(cwd: string, roots: readonly string[],
   const where = roots.length === 0 ? '只能交当前工作目录里的文件。' : `只能交当前工作目录和 ${roots.join('、')} 里的文件。`
   const seen = new Set<number>()
   let bytes = 0
-  const out = []
+  const out: ReadEpisode[] = []
   for (const episode of episodes) {
     if (!Number.isSafeInteger(episode.order) || episode.order < 1 || episode.order > 10_000 || seen.has(episode.order)) {
       throw new HandInRefusal(`集号 ${String(episode.order)} 不对：从 1 起，每集一个，不能重复。`)
@@ -145,7 +150,8 @@ async function readEpisodes(cwd: string, roots: readonly string[],
     const named = isAbsolute(episode.file) ? resolve(episode.file) : resolve(cwd, episode.file)
     let full: string
     try { full = await realpath(named) } catch (_error) { throw new HandInRefusal(`找不到第 ${episode.order} 集的文件 ${episode.file}。`) }
-    if (!folders.some(root => full !== root && within(root, full))) throw new HandInRefusal(where)
+    const folder = folders.find(root => full !== root && within(root, full))
+    if (folder === undefined) throw new HandInRefusal(where)
     const info = await stat(full).catch(() => undefined)
     if (info === undefined || !info.isFile()) throw new HandInRefusal(`第 ${episode.order} 集的 ${episode.file} 不是文件。`)
     bytes += info.size
@@ -154,7 +160,8 @@ async function readEpisodes(cwd: string, roots: readonly string[],
     if (content.trim() === '') throw new HandInRefusal(`第 ${episode.order} 集的 ${episode.file} 是空的。`)
     const contamination = scanScriptContamination(content)
     if (contamination.length > 0) throw new HandInRefusal(describeScriptContamination(episode.file, contamination))
-    out.push({ order: episode.order, ...(episode.title === undefined ? {} : { title: episode.title }), content })
+    out.push({ episode: { order: episode.order, ...(episode.title === undefined ? {} : { title: episode.title }), content },
+      place: relative(folder, full) })
   }
   return out
 }
@@ -231,13 +238,23 @@ function originOf(args: {
 }
 
 /**
- * Every text a hand-in carries that the exam check reads.
- * @param body - What will be sent.
- * @returns The title, the original drama's name, and each episode's title and text.
+ * Whether a hand-in reaches a held exam entry: each episode file's whole text (a hand-in is new to the library, so all of
+ * it counts), then the fields sent beside the files as one text. The check is synchronous, so the Host gets a turn
+ * between texts.
+ * @param check - The Host's exam check.
+ * @param body - What would be sent.
+ * @param read - The episodes as read, with their files.
+ * @returns True when any text reaches an entry.
  */
-function handedTexts(body: MuseScriptHandIn): string[] {
-  return [body.title, body.work?.title ?? '', ...body.episodes.flatMap(episode => [episode.title ?? '', episode.content])]
-    .filter(value => value !== '')
+async function reachesExam(check: ExamTextCheck, body: MuseScriptHandIn, read: readonly ReadEpisode[]): Promise<boolean> {
+  for (const { episode, place } of read) {
+    if (check(episode.content, `${SCRIPT_HAND_IN_TOOL} ${place}`).length > 0) return true
+    await yieldTurn()
+  }
+  const tags = Object.values(body.tags ?? {}).flat()
+  const fields = [body.title, body.work?.workId, body.work?.title, body.method, body.bot,
+    ...body.episodes.map(episode => episode.title), ...tags]
+  return check(fields.filter(value => value !== undefined && value !== '').join('\n'), `${SCRIPT_HAND_IN_TOOL} fields`).length > 0
 }
 
 /**
@@ -304,6 +321,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       const cwd = exec.agent?.session.header.cwd
       if (cwd === undefined) return { state: 'failed', code: 'workspace-required', guidance: '需要在一个有工作目录的对话里交稿。' + NOTHING_SENT }
       let body: MuseScriptHandIn
+      let read: ReadEpisode[]
       try {
         const origin = originOf(args)
         const title = args.title.trim()
@@ -314,8 +332,9 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
           const values = tagValues(tagKind as keyof typeof TAG_KINDS, (args.tags as Record<string, unknown>)[tagKind])
           return values === undefined ? [] : [[tagKind, values]]
         }))
+        read = await readEpisodes(cwd, options.roots, episodes)
         body = {
-          title, ...origin, episodes: await readEpisodes(cwd, options.roots, episodes),
+          title, ...origin, episodes: read.map(item => item.episode),
           ...(args.bot === undefined || args.bot === '' ? {} : { bot: args.bot }),
           ...(args.scriptId === undefined ? {} : { scriptId: args.scriptId }),
           status: args.final === true ? 'final' : 'checking',
@@ -326,10 +345,8 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
         if (error instanceof HandInRefusal) return { state: 'refused', guidance: error.message + NOTHING_SENT }
         throw error
       }
-      const heldExam = options.heldExam
-      if (heldExam !== undefined && handedTexts(body).some(value => heldExam(value))) {
-        // Which entry it reached is not said to the model; the Host log records only that one was reached.
-        ctx.logger.info(`${SCRIPT_HAND_IN_TOOL}: a hand-in reached a held exam entry and was refused`)
+      // Which file or entry it reached is not said to the model; the check logs that for the Host.
+      if (options.examCheck !== undefined && await reachesExam(options.examCheck, body, read)) {
         return { state: 'refused', guidance: EXAM_REFUSAL + NOTHING_SENT }
       }
       // A new script's draft needs no card: it is only 待查 in the library, and finalizing it still asks the person.
