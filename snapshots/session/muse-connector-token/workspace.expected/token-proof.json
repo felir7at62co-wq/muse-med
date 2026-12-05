@@ -1,0 +1,10 @@
+{
+  "gatewayRequests": [
+    "PUT /nexus/token",
+    "GET /nexus/day"
+  ],
+  "maskedCalls": [
+    "call_token"
+  ],
+  "tokenInLaterRequests": false
+}

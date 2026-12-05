@@ -53,6 +53,7 @@ export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
   'llm/retry',
   'llm/retry-started',
   'model/selection',
+  'muse-account/connector-token-masked',
   'muse-market/bound',
   'permission/preset',
   'plan/mode',
@@ -96,4 +97,5 @@ export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
 /** Event types whose model-visible effects require an explicit pure interpreter. */
 export const MESSAGE_PROJECTION_EVENT_TYPES: ReadonlySet<string> = new Set([
   'image/offload',
+  'muse-account/connector-token-masked',
 ])

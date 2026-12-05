@@ -63,6 +63,7 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-tools": "workspace:*",
+    "@deepseek-ai/dsh-muse-connector-token-mask": "workspace:*",
     "@deepseek-ai/dsh-agent": "workspace:*",
     "@deepseek-ai/dsh-agent-default-model": "workspace:*",
     "@deepseek-ai/dsh-api-session-controller": "workspace:*",

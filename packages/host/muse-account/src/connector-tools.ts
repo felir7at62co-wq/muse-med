@@ -13,6 +13,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { callBotOf } from './call-labels.ts'
 import { MuseConnectorError, type MuseConnectorClient, type MuseConnectorFailure, type MuseShellDrama } from './connectors.ts'
 import { beijingDay, NEXUS_CHANNELS, shiftDay, type MuseNexusSpend, type NexusAnswer } from './nexus.ts'
+import { TOKEN_IN_CHAT } from './connector-token-tool.ts'
 
 /** Validated bounds of the connector tools. */
 export interface MuseConnectorToolOptions {
@@ -24,6 +25,8 @@ export interface MuseConnectorToolOptions {
   readonly maxScriptFiles: number
   /** Deadline for downloading one script file. */
   readonly downloadTimeoutMs: number
+  /** Whether `muse_connector_token` is offered, so a missing or expired token's guidance names it. */
+  readonly tokenInChat?: boolean
   readonly now?: () => number
 }
 
@@ -52,10 +55,12 @@ const GUIDANCE: Record<MuseConnectorFailure, string> = {
   exam: '这部剧在做对照考试，考完再开放。现在请只根据成片来写。',
 }
 
-function failed(error: unknown) {
+// With `tokenInChat`, a missing or expired token's guidance also offers the conversation as a place to send it.
+function failed(error: unknown, tokenInChat: boolean) {
   const code: MuseConnectorFailure = error instanceof MuseConnectorError ? error.code : 'unavailable'
   const reason = error instanceof MuseConnectorError ? error.reason : undefined
-  return { state: 'error' as const, code, guidance: GUIDANCE[code], ...reason === undefined ? {} : { reason } }
+  const hint = tokenInChat && (code === 'not-connected' || code === 'expired') ? TOKEN_IN_CHAT : ''
+  return { state: 'error' as const, code, guidance: `${GUIDANCE[code]}${hint}`, ...reason === undefined ? {} : { reason } }
 }
 
 const beijing = (ms: number): string => new Date(ms).toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 16)
@@ -232,7 +237,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
         const period = args.from === undefined ? periodOf(args.range ?? '7d', today) : { from: args.from, to: args.to === undefined || args.to > today ? today : args.to }
         return shapedSpend(await spend.query({ ...period, group: args.group ?? 'all', limit, offset,
           ...drama === '' ? {} : { drama }, ...type === '' ? {} : { type }, ...daily === '' ? {} : { daily }, ...args.sort === undefined ? {} : { sort: args.sort } }))
-      } catch (error) { return failed(error) }
+      } catch (error) { return failed(error, options.tokenInChat === true) }
     },
   }))
 
@@ -254,7 +259,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
         remember(found.items)
         return { state: 'ok' as const, page: found.page, hasMore: found.has_more, dramas: found.items.map(listed),
           notes: [found.items.length === 0 ? '没找到。换个关键词，或只写剧名里最有特点的几个字。' : '用 drama_script_download 填 id 下剧本；同名的剧先看所属组和集数再选。'] }
-      } catch (error) { return failed(error) }
+      } catch (error) { return failed(error, options.tokenInChat === true) }
     },
   }))
 
@@ -327,7 +332,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
             if (error instanceof MuseConnectorError) {
               if (error.code === 'exam') return { ...examined(String(drama.id), drama.name, error.reason), files }
               if (['expired', 'not-connected', 'sign-in-required', 'not-configured', 'rate-limited'].includes(error.code)) {
-                return { ...failed(error), id: String(drama.id), files }
+                return { ...failed(error, options.tokenInChat === true), id: String(drama.id), files }
               }
               problems.push(`${script.name}：${GUIDANCE[error.code]}`)
             } else problems.push(`${script.name}：${error instanceof SaveError && error.message === 'too-large' ? '文件太大，没有下。' : '下载失败。'}`)
@@ -336,7 +341,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
         if (scripts.length > options.maxScriptFiles) problems.push(`这部剧有 ${scripts.length} 个剧本文件，这次只下了前 ${options.maxScriptFiles} 个。`)
         return { state: 'ok' as const, id: String(drama.id), ...drama.name === '' ? {} : { name: drama.name }, folder: relative(root, folder), files,
           notes: [...problems, files.length > 0 ? '剧本已在工作区，可以直接读。' : '没有下到文件。'] }
-      } catch (error) { return failed(error) }
+      } catch (error) { return failed(error, options.tokenInChat === true) }
     },
   }))
 }

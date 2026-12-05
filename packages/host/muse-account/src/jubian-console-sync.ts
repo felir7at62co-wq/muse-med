@@ -33,7 +33,7 @@ export interface MuseJubianConsoleSyncOptions {
 }
 
 /** The connector calls the copy and the refreshes make. */
-export type MuseJubianConsoleClient = Pick<MuseConnectorClient, 'jubianSaveToken' | 'jubianRefresh' | 'states'>
+export type MuseJubianConsoleClient = Pick<MuseConnectorClient, 'saveToken' | 'jubianRefresh' | 'states'>
 
 /**
  * Copies each new value of the desktop 剧变 token to the gateway, one copy at a time in the order the values were saved,
@@ -111,7 +111,7 @@ export class MuseJubianConsoleSync {
       return
     }
     try {
-      const saved = await this.client.jubianSaveToken(token)
+      const saved = await this.client.saveToken('jubian', token)
       this.waitingForSignIn = false
       this.status = { state: 'saved', connector: saved.state, ...saved.reason == null ? {} : { reason: saved.reason } }
     } catch (error) {

@@ -44,6 +44,7 @@ async function fixture() {
   const home = await mkdtemp(join(tmpdir(), 'muse-plugin-')); homes.push(home)
   const ctx = new Context(); contexts.push(ctx)
   await ctx.plugin(LlmRuntime)
+  await ctx.plugin(SessionStore)
   return { ctx, home, sessionFile: join(home, 'session.json') }
 }
 async function host(ctx: Context, parts: 'bridge' | 'connection' | 'complete' = 'complete', listen = '127.0.0.1') {
@@ -157,7 +158,6 @@ it('keeps failure traces off by default and, when configured, masks the stored s
   const token = 'Tk9_Tk9_Tk9_Tk9_x'
   await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: `__Host-muse=${token}` })
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(catalog)))
-  await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   const root = join(home, 'sessions')
   ctx.provide('sessionPersistence', {
@@ -182,7 +182,6 @@ it('keeps failure traces off by default and, when configured, masks the stored s
   })
   // Without the sign-in mask the trace keeps the pattern redaction and the client line.
   const unmasked = await fixture()
-  await unmasked.ctx.plugin(SessionStore)
   await unmasked.ctx.plugin(SessionProjectionRegistry)
   await apply(unmasked.ctx, Config({ baseUrl, accountHome: unmasked.home, maskSignInToken: false, failureTrace: {} }))
   const quiet = unmasked.ctx.sessions.create(SessionId('traced-unmasked'), { meta: { cwd: unmasked.home } })
@@ -415,6 +414,41 @@ it('copies the 剧变 token for the console beside the connectors, waits for a s
   })
 })
 
+it('stores a connector token sent in a conversation only when configured, and replays its masking wherever the plugin loads', async () => {
+  const { ctx, home } = await fixture()
+  await expect(apply(ctx, Config({ baseUrl, accountHome: home, connectorTokenSave: 'own-session' })))
+    .rejects.toThrow('connectorTokenSave requires connectors')
+  expect(() => Config({ baseUrl, connectors: true, connectorTokenSave: 'relay' as never })).toThrow()
+  expect(Config({ baseUrl }).connectorTokenSave).toBeUndefined()
+  await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime); await ctx.plugin(MemoryCredentials)
+  const fiber = ctx.plugin({ inject: accountInject.filter(key => key !== 'sessionProjections' && key !== 'agentDefaultModel'), apply: (scope: Context) =>
+    apply(scope, Config({ baseUrl, accountHome: home, connectors: true, jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN', connectorTokenSave: 'own-session' })) })
+  await fiber.await()
+  expect(ctx.tools.get('muse_connector_token')?.deferLoading).toBe(true)
+  expect(ctx.sessions.messageProjections.map(projection => projection.type)).toContain('muse-account/connector-token-masked')
+  // The 剧变 account token goes to this computer's credential, which the copy to the gateway reads.
+  ctx.provide('museSpend', { ask: async () => ({ go: true }), whoAsked: () => 'owner' } as never)
+  const result = await executeToolFixture(ctx, { name: 'muse_connector_token', callId: ToolCallId('save-1'), signal: new AbortController().signal,
+    arguments: { connector: 'jubian', token: 'test-token-0000-1234' } })
+  expect(result).toMatchObject({ isError: false, value: { state: 'saved-here', connector: 'jubian', tail: '1234' } })
+  expect((await ctx.credentials.resolve(credentialRef('JUBIANAI_ADMIN_TOKEN')))?.value).toBe('test-token-0000-1234')
+  await fiber.dispose()
+  expect(ctx.tools.get('muse_connector_token')).toBeUndefined()
+  expect(ctx.sessions.messageProjections.map(projection => projection.type)).not.toContain('muse-account/connector-token-masked')
+
+  const plain = await fixture()
+  await plain.ctx.plugin(SystemPrompt); await plain.ctx.plugin(ToolRuntime)
+  await apply(plain.ctx, Config({ baseUrl, accountHome: plain.home, connectors: true }))
+  expect(plain.ctx.tools.get('muse_connector_token')).toBeUndefined()
+  expect(plain.ctx.sessions.messageProjections.map(projection => projection.type)).toContain('muse-account/connector-token-masked')
+
+  // Without this computer's 剧变 credential the tool still mounts, and every token goes to the gateway.
+  const gatewayOnly = await fixture()
+  await gatewayOnly.ctx.plugin(SystemPrompt); await gatewayOnly.ctx.plugin(ToolRuntime)
+  await apply(gatewayOnly.ctx, Config({ baseUrl, accountHome: gatewayOnly.home, connectors: true, connectorTokenSave: 'own-session' }))
+  expect(gatewayOnly.ctx.tools.get('muse_connector_token')?.deferLoading).toBe(true)
+})
+
 it('mounts opt-in feedback tools in the same account service lifetime', async () => {
   const { ctx, home } = await fixture()
   await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
@@ -445,7 +479,6 @@ it.each(['none', 'bridge', 'connection'] as const)('refuses remote access before
 it('exchanges the real loopback Host token for a cookie and stops the account tunnel on disposal', async () => {
   const { ctx, home, sessionFile } = await fixture()
   const { tunnels, stops } = await host(ctx)
-  await ctx.plugin(SessionStore)
   const session = ctx.sessions.create(SessionId('feedback-session'))
   session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Visible request' }] }), { surfaceOp: 'append' })
   await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=account-private' })

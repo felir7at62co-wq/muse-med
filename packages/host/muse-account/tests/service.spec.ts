@@ -14,7 +14,7 @@ import { MuseAdministratorError } from '../src/administrators.ts'
 import { MuseDataError } from '../src/data-station.ts'
 import { MuseGenerationError } from '../src/generation.ts'
 import { MuseGenerationRecordsError } from '../src/generation-records.ts'
-import { MuseConnectorError } from '../src/connectors.ts'
+import { MuseConnectorError, type MuseConnectorState } from '../src/connectors.ts'
 import { MuseCreditError } from '../src/credit.ts'
 import { MuseAccountService, type MuseAccountServiceOptions } from '../src/service.ts'
 import { MuseAsrClient } from '../src/asr.ts'
@@ -739,7 +739,7 @@ it('reports the gateway connectors with their web pages, and maps refusals to fi
   const signedOut = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
   const controller = { status: signedOut, logout: signedOut, login: async () => { throw new Error('Unused fixture login') },
     details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') } }
-  const states = vi.fn(async () => [{ id: 'drama-shell', state: 'expired' as const, checked_at: 1 }, { id: 'jubian', state: 'ready' as const }])
+  const states = vi.fn<() => Promise<MuseConnectorState[]>>(async () => [{ id: 'drama-shell', state: 'expired', checked_at: 1 }, { id: 'jubian', state: 'ready' }])
   const connectors = { states, pageUrl: (id?: string) => `https://muse.test/console/connectors?c=${id}` }
   const context = new Context(); contexts.push(context)
   await context.plugin(MuseAccountService, { controller, connectors })
@@ -747,7 +747,15 @@ it('reports the gateway connectors with their web pages, and maps refusals to fi
   expect(await service.connectorStates()).toEqual({ connectors: [
     { id: 'nexus', state: 'none', page: 'https://muse.test/console/connectors?c=nexus' },
     { id: 'drama-shell', state: 'expired', page: 'https://muse.test/console/connectors?c=drama-shell' },
+    { id: 'jubian', state: 'ready', page: 'https://muse.test/console/connectors?c=jubian' },
   ] })
+  states.mockResolvedValueOnce([{ id: 'jubian-billing', state: 'failed', checked_at: 1, reason: '测试时连不上对方服务，稍后会再试' }])
+  expect((await service.connectorStates()).connectors).toEqual([
+    { id: 'nexus', state: 'none', page: 'https://muse.test/console/connectors?c=nexus' },
+    { id: 'drama-shell', state: 'none', page: 'https://muse.test/console/connectors?c=drama-shell' },
+    { id: 'jubian', state: 'none', page: 'https://muse.test/console/connectors?c=jubian' },
+    { id: 'jubian-billing', state: 'failed', page: 'https://muse.test/console/connectors?c=jubian-billing', reason: '测试时连不上对方服务，稍后会再试' },
+  ])
   states.mockRejectedValueOnce(new MuseConnectorError('sign-in-required'))
   await expect(service.connectorStates()).rejects.toMatchObject({ code: 'muse-connector/sign-in-required', details: {} })
   const without = new Context(); contexts.push(without)

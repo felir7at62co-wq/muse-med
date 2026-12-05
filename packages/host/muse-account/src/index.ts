@@ -57,9 +57,11 @@ import { MuseConnectorClient } from './connectors.ts'
 import { MuseJubianConsoleSync } from './jubian-console-sync.ts'
 import { mountMuseConnectorTools } from './connector-tools.ts'
 import { mountMuseShellUploadTool } from './shell-upload.ts'
+import { mountMuseConnectorTokenTool } from './connector-token-tool.ts'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import { bindUrlHost, normalizeBindAddress } from '@deepseek-ai/dsh-host-webserver'
+import { connectorTokenMaskProjection } from '@deepseek-ai/dsh-muse-connector-token-mask'
 
 export { MuseAccountService } from './service.ts'
 export { MuseAccountController } from './account.ts'
@@ -326,6 +328,12 @@ export interface Config {
   readonly jubianConsoleTokenRef?: string
   /** Shortest time between two requests that the gateway read the same 剧变 project again. */
   readonly jubianConsoleRefreshMs: number
+  /**
+   * Register `muse_connector_token`, which stores a connector token the person sent in a conversation. `own-session`
+   * stores only the signed-in person's own typing in this Muse, with this computer's Muse login, and the 剧变 account
+   * token in `jubianConsoleTokenRef` when that is set. Unset registers no tool. Requires `connectors`.
+   */
+  readonly connectorTokenSave?: 'own-session'
   /** Largest complete JSON reply accepted for one connector read, such as one day of drama spend. */
   readonly connectorMaxReplyBytes: number
   /** How long a cached settled day of drama spend is used before the gateway is asked again. */
@@ -478,6 +486,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   connectorRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
   jubianConsoleTokenRef: Schema.string().pattern(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/u),
   jubianConsoleRefreshMs: Schema.number().step(1).min(1_000).max(3_600_000).default(30_000),
+  connectorTokenSave: Schema.const('own-session'),
   connectorMaxReplyBytes: Schema.number().step(1).min(1024).max(67_108_864).default(16_777_216),
   nexusSettledTtlMs: Schema.number().step(1).min(0).max(2_592_000_000).default(86_400_000),
   nexusFetchDaysPerQuery: Schema.number().step(1).min(1).max(92).default(31),
@@ -516,6 +525,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (config.accountPinFile !== undefined && !isAbsolute(config.accountPinFile)) throw new Error('muse-account: accountPinFile must be absolute')
   if (config.jubianConsoleTokenRef !== undefined && !config.connectors) throw new Error('muse-account: jubianConsoleTokenRef requires connectors')
   if (config.scriptHandInRoots.some(root => !isAbsolute(root))) throw new Error('muse-account: scriptHandInRoots must be absolute paths')
+  if (config.connectorTokenSave !== undefined && !config.connectors) throw new Error('muse-account: connectorTokenSave requires connectors')
+  // Registered whatever the configuration, so a Session that hid a token replays wherever this plugin loads.
+  ctx.sessions.registerMessageProjection(connectorTokenMaskProjection)
   let secrets: (() => Promise<readonly string[]>) | undefined
   if (config.maskSignInToken) {
     secrets = mountMuseSecretRedaction(ctx, {
@@ -766,15 +778,21 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       account: async () => { const session = await readMuseSession(sessionFile, baseUrl); return session === null ? null : `${baseUrl}\n${session.username}` } })
     // A sign-in, sign-out or switch of account drops every cached day, so the next person starts empty.
     ctx.on('muse-account/session-changed', () => { spend.clear().catch((error: unknown) => { ctx.logger.warn('Muse drama spend cache could not be cleared', error) }) })
+    const tokenInChat = config.connectorTokenSave !== undefined
     mountMuseConnectorTools(ctx, spend, client, {
       scriptDirectory: config.connectorScriptDirectory, maxScriptBytes: config.connectorMaxScriptBytes,
-      maxScriptFiles: config.connectorMaxScriptFiles, downloadTimeoutMs: config.connectorDownloadTimeoutMs })
+      maxScriptFiles: config.connectorMaxScriptFiles, downloadTimeoutMs: config.connectorDownloadTimeoutMs, tokenInChat })
     mountMuseShellUploadTool(ctx, client,
-      { partConcurrency: config.connectorUploadPartConcurrency, putTimeoutMs: config.connectorUploadPutTimeoutMs })
+      { partConcurrency: config.connectorUploadPartConcurrency, putTimeoutMs: config.connectorUploadPutTimeoutMs, tokenInChat })
     connectors = client
     if (config.jubianConsoleTokenRef !== undefined) {
       jubianConsole = new MuseJubianConsoleSync(ctx, client,
         { tokenRef: config.jubianConsoleTokenRef, refreshIntervalMs: config.jubianConsoleRefreshMs, now: () => performance.now() })
+    }
+    if (config.connectorTokenSave === 'own-session') {
+      const tokenRef = config.jubianConsoleTokenRef
+      mountMuseConnectorTokenTool(ctx, { client,
+        ...jubianConsole === undefined || tokenRef === undefined ? {} : { jubian: { tokenRef, copy: jubianConsole } } })
     }
   }
   let administrators: MuseAdministratorsClient | undefined

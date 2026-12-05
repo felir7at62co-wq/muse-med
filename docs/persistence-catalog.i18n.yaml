@@ -9,8 +9,8 @@
   en: 1387c4505dde2faf
   zh: 48570fa1c13d6910
 /session-persistence-event-catalog/persistence-type-fingerprints:
-  en: fcdfa0ddf7ceb7f3
-  zh: 79974f75dde7c282
+  en: ff83dc4a2fe4bdf0
+  zh: c585e60dbaeadb2a
 /session-persistence-event-catalog/event-envelope:
   en: 5cae0233560db4d6
   zh: c8f5efc48be52095
@@ -164,6 +164,12 @@
 /session-persistence-event-catalog/events/model/model-selection-log-only:
   en: eaa8a66d8b20184a
   zh: 4814bbd0782e9c9a
+/session-persistence-event-catalog/events/muse-account:
+  en: 84f52f98c423bbf0
+  zh: 84f52f98c423bbf0
+/session-persistence-event-catalog/events/muse-account/muse-account-connector-token-masked-log-only:
+  en: 26dc1c10048acbcb
+  zh: ea11dcc803236ec0
 /session-persistence-event-catalog/events/muse-market:
   en: 43896dcb007c0499
   zh: 43896dcb007c0499
@@ -705,8 +711,11 @@
   en: b7d9d333c28657df
   zh: b7d9d333c28657df
 /session-persistence-event-catalog/resolved-persistence-types/model-selection~2:
-  en: 44ee287f3281d3bd
-  zh: 44ee287f3281d3bd
+  en: 716bb809068f25f3
+  zh: 716bb809068f25f3
+/session-persistence-event-catalog/resolved-persistence-types/muse-account-connector-token-masked:
+  en: dd62c9099c6a63a3
+  zh: dd62c9099c6a63a3
 /session-persistence-event-catalog/resolved-persistence-types/muse-coordination:
   en: 4cff53ebe51e956e
   zh: 4cff53ebe51e956e
@@ -1653,8 +1662,11 @@
   en: 6e9798686ff2340f
   zh: c858bf0fd9e46f63
 /session-persistence-event-catalog/resolved-persistence-types/attachmentid-bytes-height-mediatype:
-  en: 8f3de58f2f34261c
-  zh: 6934190499510693
+  en: 93f0b5dfbfce6b3f
+  zh: 927ddf70d54fd581
+/session-persistence-event-catalog/resolved-persistence-types/callid:
+  en: b0bbbd92745afbf6
+  zh: 3be5daed56035bea
 /session-persistence-event-catalog/resolved-persistence-types/callid-files-turn:
   en: 5f4d3f66ed86a14d
   zh: 7c729360fa1279e6
@@ -2484,8 +2496,11 @@
   en: c0ad371b1f636530
   zh: 6b79634088e8d9da
 /session-persistence-event-catalog/resolved-persistence-types/type-model-selection:
-  en: 219a0d339180826c
-  zh: 6e4b12d9ae378df2
+  en: 0aa10a1328ec25d8
+  zh: 00307450960b7db2
+/session-persistence-event-catalog/resolved-persistence-types/type-muse-account-connector-token-masked:
+  en: db40a90abba7dd9f
+  zh: 011eca7d450b42a4
 /session-persistence-event-catalog/resolved-persistence-types/type-muse-market-bound:
   en: e6d97608e4e6f81f
   zh: 09df19ac35cc6e69

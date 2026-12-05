@@ -670,6 +670,7 @@
     { "path": "./packages/guard/argument-loop" },
     { "path": "./packages/guard/prompt-usage" },
     { "path": "./packages/host/feishu-settings/tsconfig.host.json" },
+    { "path": "./packages/host/muse-connector-token-mask" },
     { "path": "./packages/host/muse-account/tsconfig.host.json" },
     { "path": "./packages/host/muse-market" },
     { "path": "./packages/api/character-library" },

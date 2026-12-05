@@ -1,7 +1,8 @@
 /** Pure first-party message interpreters for detached current-format replay, including browser readers. */
 
 import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
+import { connectorTokenMaskProjection } from '@deepseek-ai/dsh-muse-connector-token-mask'
 import type { SessionMessageProjection } from '@deepseek-ai/dsh-session/surface'
 
 /** Installed interpretation definitions; recovery listeners are mounted separately by their owning plugins. */
-export const currentSessionMessageProjections: readonly SessionMessageProjection[] = [imageOffloadProjection]
+export const currentSessionMessageProjections: readonly SessionMessageProjection[] = [imageOffloadProjection, connectorTokenMaskProjection]

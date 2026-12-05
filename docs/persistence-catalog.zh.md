@@ -57,6 +57,7 @@
 | `event:llm/retry` | event | `525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336` | [`{ type: "llm/retry" }`](#persistence-type-sha256-525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336) |
 | `event:llm/retry-started` | event | `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3` | [`{ type: "llm/retry-started" }`](#persistence-type-sha256-48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3) |
 | `event:model/selection` | event | `35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc` | [`{ type: "model/selection" }`](#persistence-type-sha256-35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc) |
+| `event:muse-account/connector-token-masked` | event | `f91e6d5ed5c3eacf46a2528bf0e76741151f7743fae8cd387adc495f9bad0049` | [`{ type: "muse-account/connector-token-masked" }`](#persistence-type-sha256-f91e6d5ed5c3eacf46a2528bf0e76741151f7743fae8cd387adc495f9bad0049) |
 | `event:muse-market/bound` | event | `40e3ad89ce197a959664a6b2bf0d3de17f76d285b1187e0a778474b856f24552` | [`{ type: "muse-market/bound" }`](#persistence-type-sha256-40e3ad89ce197a959664a6b2bf0d3de17f76d285b1187e0a778474b856f24552) |
 | `event:permission/preset` | event | `5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b` | [`{ type: "permission/preset" }`](#persistence-type-sha256-5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b) |
 | `event:plan/mode` | event | `a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f` | [`{ type: "plan/mode" }`](#persistence-type-sha256-a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f) |
@@ -789,6 +790,30 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 ```
 
 来源：[`packages/core/agent/src/types.ts:141`](../packages/core/agent/src/types.ts)
+
+### `muse-account/*`
+
+<a id="muse-accountconnector-token-masked--log-only"></a>
+
+#### `muse-account/connector-token-masked` — log-only
+
+```ts persistence-catalog
+/**
+ * Hide the token of one `muse_connector_token` call in every message on the surface before this event: user text,
+ * reasoning, assistant text and tool-call arguments, including that call's own. The named call is an assistant
+ * tool call on the current surface whose arguments hold a `token` of at least eight characters after the gateway's
+ * normalization. Later messages are not changed.
+ * @messageProjection
+ */
+'muse-account/connector-token-masked': {
+  /** The `muse_connector_token` call whose `token` argument is hidden. */
+  callId: ToolCallId
+}
+```
+
+类型：[ToolCallId](subsystems/core.zh.md)
+
+来源：[`packages/host/muse-connector-token-mask/src/index.ts:32`](../packages/host/muse-connector-token-mask/src/index.ts)
 
 ### `muse-market/*`
 
@@ -2455,6 +2480,14 @@ SHA-256: `9ac52f0f84fec2eb9f71c2937e497d759db5ca0da4836d93a679d113684141f2`
 SHA-256: `1d5f04a03ea75fc8eeece544129eba0f49f0c82046e9c404461920390135c7b2`
 
 `"model/selection"`
+
+<a id="persistence-type-sha256-af37391fa3e250a15693a1f4ade0289fc71546416dd9338d630405a9ed337a12"></a>
+
+### `"muse-account/connector-token-masked"`
+
+SHA-256: `af37391fa3e250a15693a1f4ade0289fc71546416dd9338d630405a9ed337a12`
+
+`"muse-account/connector-token-masked"`
 
 <a id="persistence-type-sha256-a772c5495c37dd2496f7d6fbb3ff162c4765e0a991b59442409a2c7612b45141"></a>
 
@@ -6802,6 +6835,18 @@ SHA-256: `b14ed9d0940f30765ddd59b7fd792c0c60ac0297d7c67318ad7bead8013e047c`
 | `name` | 可选 | `string` |
 | `width` | 必需 | `number` |
 
+<a id="persistence-type-sha256-64ed5eddf8de105f6be51b856a2827c26b900ca3a19605c7331deb356ba72cf8"></a>
+
+### `{ callId }`
+
+SHA-256: `64ed5eddf8de105f6be51b856a2827c26b900ca3a19605c7331deb356ba72cf8`
+
+来源：[`packages/host/muse-connector-token-mask/src/index.ts:32`](../packages/host/muse-connector-token-mask/src/index.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `callId` | 必需 | `string` |
+
 <a id="persistence-type-sha256-1528539c63db8b23506f0209a99ce77d8ad138adfbfcee3d4769b7382d93756c"></a>
 
 ### `{ callId, files, turn }`
@@ -10391,6 +10436,22 @@ SHA-256: `35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc`
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"model/selection"` |
+
+<a id="persistence-type-sha256-f91e6d5ed5c3eacf46a2528bf0e76741151f7743fae8cd387adc495f9bad0049"></a>
+
+<a id="persistence-type-eventmuse-accountconnector-token-masked"></a>
+
+### `{ type: "muse-account/connector-token-masked" }`
+
+SHA-256: `f91e6d5ed5c3eacf46a2528bf0e76741151f7743fae8cd387adc495f9bad0049`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`{ callId }`](#persistence-type-sha256-64ed5eddf8de105f6be51b856a2827c26b900ca3a19605c7331deb356ba72cf8) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"muse-account/connector-token-masked"` |
 
 <a id="persistence-type-sha256-40e3ad89ce197a959664a6b2bf0d3de17f76d285b1187e0a778474b856f24552"></a>
 

@@ -280,6 +280,8 @@
         connectors: true
         # The 剧变 token saved in Settings is also stored in this person's 剧变 connector, so the console reads their 剧变 projects (owner 12-05).
         jubianConsoleTokenRef: JUBIANAI_ADMIN_TOKEN
+        # A connector token the person sends in a Muse conversation is stored in their own account and hidden from later model requests (owner 12-05).
+        connectorTokenSave: own-session
         # Paid image, video, upscale and subtitle-erase generation through the account gateway, charged per person.
         generationTools: true
         # Our own video through the gateway beside the 剧变 connector; the gateway's model list says which video models are open.
@@ -400,6 +402,7 @@
           drama_script_search: [剧壳, 剧壳找剧, 剧壳剧本, 剧壳资源]
           drama_script_download: [剧壳下载, 下载剧壳剧本, 剧本下到工作区]
           drama_shell_upload: [剧壳上传, 上传到剧壳, 传剧壳, 剧壳建剧, 成片上传, 交付剧壳]
+          muse_connector_token: [存 token, 填 token, 连接器 token, 消耗 token, 剧壳 token, 剧变令牌, 剧变对账令牌, 连接消耗, 连接剧壳]
           muse_media_data: [抖音数据, 抖音作品数据, 抖音链接数据, 抖音播放量, 抖音点赞, 抖音评论数, 抖音互动数据]
           douyin_download: [抖音下载, 下载视频, 下载抖音视频, 抖音合集下载, 抖音下载进度, 抖音下载额度, 数据站下载]
           hongguo_search: [红果搜索, 搜红果短剧, 按剧名找短剧, 红果剧集编号, 抖音短剧剧名]
@@ -455,8 +458,8 @@
             tools: [screenplay_export_docx, load_workspace_dependencies, office_convert, office_recalculate, office_render, jianying_draft, drama_draft_dir, drama_render, drama_video, drama_bgm, bgm_match]
           - id: data-sourcing
             title: 数据选材与下载
-            description: 看数据站的数据榜，在数据站全收录里找剧和原著，查各剧的投放消耗（消耗连接器），在剧壳里找剧并下剧本，采集红果、七猫与抖音公开数据，保存观测快照、比较指标、人工核验作品关系并生成选材报告，搜索和下载小说、剧目及视频素材。
-            tools: [data_station_rank, data_station_search, data_station_requeue, data_station_novel, data_station_douyin_curve, data_station_douyin_clips, data_station_adx_board, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
+            description: 看数据站的数据榜，在数据站全收录里找剧和原著，查各剧的投放消耗（消耗连接器），存用户在对话里发来的连接器 token，在剧壳里找剧并下剧本，采集红果、七猫与抖音公开数据，保存观测快照、比较指标、人工核验作品关系并生成选材报告，搜索和下载小说、剧目及视频素材。
+            tools: [data_station_rank, data_station_search, data_station_requeue, data_station_novel, data_station_douyin_curve, data_station_douyin_clips, data_station_adx_board, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, muse_connector_token, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
           - id: knowledge
             title: 技能、MCP 与项目资料
             description: 管理学习技能与版本，读取已连接的 MCP 资源与项目资料。

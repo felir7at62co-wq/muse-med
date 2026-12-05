@@ -14,6 +14,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { MuseConnectorClient, MuseConnectorError, type MuseNexusDay } from '../src/connectors.ts'
 import { MuseNexusSpend } from '../src/nexus.ts'
 import { mountMuseConnectorTools } from '../src/connector-tools.ts'
+import { TOKEN_IN_CHAT } from '../src/connector-token-tool.ts'
 import { writeMuseSession } from '../src/session.ts'
 
 const contexts: Context[] = []
@@ -63,29 +64,41 @@ it('reads the gateway with the Muse login only, names the web page, and maps the
   await expect(reads.nexusDay('2026-11-26')).rejects.toMatchObject({ code: 'invalid-response' })
 })
 
-it('stores the 剧变 token with the Muse login, never returns it, and asks for one project to be read again', async () => {
+it('stores a connector token with the Muse login, never returns it, and asks for one 剧变 project to be read again', async () => {
   const token = 'jubian-secret-token-1'
   const { client: calls, fetcher } = await client(() => json(200, { id: 'jubian', state: 'ready', checked_at: NOW, reason: null }))
-  expect(await calls.jubianSaveToken(token)).toEqual({ id: 'jubian', state: 'ready', checked_at: NOW, reason: null })
+  expect(await calls.saveToken('jubian', token)).toEqual({ id: 'jubian', state: 'ready', checked_at: NOW, reason: null })
   const [url, init] = fetcher.mock.calls[0]!
   expect(url instanceof Request ? url.url : url?.toString()).toBe(`${origin}/api/muse/connectors/jubian/token`)
   expect(init).toMatchObject({ method: 'PUT', body: JSON.stringify({ token }),
     headers: { cookie: '__Host-muse=login-token-1', 'content-type': 'application/json' } })
+  for (const id of ['nexus', 'drama-shell'] as const) {
+    fetcher.mockResolvedValueOnce(json(200, { id, state: 'ready' }))
+    expect(await calls.saveToken(id, token)).toEqual({ id, state: 'ready' })
+    const [saveUrl, save] = fetcher.mock.calls.at(-1)!
+    expect(saveUrl instanceof Request ? saveUrl.url : saveUrl?.toString()).toBe(`${origin}/api/muse/connectors/${id}/token`)
+    expect(save).toMatchObject({ method: 'PUT', body: JSON.stringify({ token }) })
+  }
+  fetcher.mockResolvedValueOnce(json(200, { id: 'jubian-billing', state: 'expired', reason: '剧变说访问令牌或用户 ID 不对' }))
+  expect(await calls.saveToken('jubian-billing', token, 7)).toMatchObject({ state: 'expired' })
+  expect(fetcher.mock.calls.at(-1)?.[1]).toMatchObject({ method: 'PUT', body: JSON.stringify({ token, user: 7 }) })
+  fetcher.mockResolvedValueOnce(json(200, { id: 'nexus', state: 'ready' }))
+  await expect(calls.saveToken('drama-shell', token)).rejects.toMatchObject({ code: 'invalid-response' })
 
   fetcher.mockResolvedValueOnce(json(200, { id: 'jubian', state: 'expired', reason: '对方说 token 无效或已过期' }))
-  expect(await calls.jubianSaveToken(token)).toMatchObject({ state: 'expired', reason: '对方说 token 无效或已过期' })
+  expect(await calls.saveToken('jubian', token)).toMatchObject({ state: 'expired', reason: '对方说 token 无效或已过期' })
   fetcher.mockResolvedValueOnce(json(200, { id: 'jubian', state: 'ready', reason: `echo ${token}` }))
-  await expect(calls.jubianSaveToken(token)).rejects.toMatchObject({ code: 'invalid-response' })
+  await expect(calls.saveToken('jubian', token)).rejects.toMatchObject({ code: 'invalid-response' })
   fetcher.mockResolvedValueOnce(json(200, { id: 'jubian', state: 'none' }))
-  await expect(calls.jubianSaveToken(token)).rejects.toMatchObject({ code: 'invalid-response' })
+  await expect(calls.saveToken('jubian', token)).rejects.toMatchObject({ code: 'invalid-response' })
   fetcher.mockResolvedValueOnce(json(400, { code: 'invalid_request', reason: `不收 ${token}` }))
-  const quoted = await calls.jubianSaveToken(token).catch((error: unknown) => error)
+  const quoted = await calls.saveToken('jubian', token).catch((error: unknown) => error)
   expect(quoted).toBeInstanceOf(MuseConnectorError)
   expect(quoted).toMatchObject({ code: 'invalid-input', reason: undefined })
   fetcher.mockResolvedValueOnce(json(429, { code: 'rate_limited', reason: '太频繁了' }))
-  await expect(calls.jubianSaveToken(token)).rejects.toMatchObject({ code: 'rate-limited', reason: '太频繁了' })
+  await expect(calls.saveToken('jubian', token)).rejects.toMatchObject({ code: 'rate-limited', reason: '太频繁了' })
   fetcher.mockResolvedValueOnce(json(503, {}))
-  await expect(calls.jubianSaveToken(token)).rejects.toMatchObject({ code: 'not-configured', reason: undefined })
+  await expect(calls.saveToken('jubian', token)).rejects.toMatchObject({ code: 'not-configured', reason: undefined })
 
   fetcher.mockResolvedValueOnce(json(202, { started: false, queued: true }))
   expect(await calls.jubianRefresh(42)).toEqual({ started: false, queued: true })
@@ -158,7 +171,7 @@ it('reads at most the configured days, and stops at an expired connection withou
   await expect(spend.query({ from: '2026-11-01', to: '2026-12-01', limit: 5 })).rejects.toMatchObject({ code: 'invalid-input' })
 })
 
-async function tools(options: { cwd?: string; bot?: { id: string; name: string } } = {}) {
+async function tools(options: { cwd?: string; bot?: { id: string; name: string }; tokenInChat?: boolean } = {}) {
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   const query = vi.fn<MuseNexusSpend['query']>()
@@ -169,7 +182,8 @@ async function tools(options: { cwd?: string; bot?: { id: string; name: string }
     // A stand-in for DS Bot's Bot team, which names the Bot of the calling session.
     if (options.bot !== undefined) scope.provide('museCallLabels', { bot: () => options.bot } as never)
     mountMuseConnectorTools(scope, { query }, { shellSearch, shellScripts, shellFileUrl },
-      { scriptDirectory: '剧本库/剧壳', maxScriptBytes: 1_000, maxScriptFiles: 3, downloadTimeoutMs: 10_000, now: () => NOW })
+      { scriptDirectory: '剧本库/剧壳', maxScriptBytes: 1_000, maxScriptFiles: 3, downloadTimeoutMs: 10_000, now: () => NOW,
+        ...options.tokenInChat === undefined ? {} : { tokenInChat: options.tokenInChat } })
   } })
   await fiber.await()
   const agent = options.cwd === undefined ? undefined
@@ -210,9 +224,22 @@ it('answers spend with the period, freshness and next steps, and turns an expire
   const expired = await f.call('drama_spend_query', {})
   expect(expired).toMatchObject({ state: 'error', code: 'expired' })
   expect(expired.guidance).toContain('重新连接')
+  expect(expired.guidance).not.toContain('muse_connector_token')
   for (const args of [{ from: '11-01' }, { to: '2026-11-26' }, { limit: 0 }, { limit: 51 }]) {
     expect(await f.call('drama_spend_query', args), JSON.stringify(args)).toMatchObject({ state: 'error', code: 'invalid-input' })
   }
+})
+
+it('offers the conversation for a missing or expired token when muse_connector_token is registered', async () => {
+  const f = await tools({ tokenInChat: true })
+  for (const code of ['not-connected', 'expired'] as const) {
+    f.query.mockRejectedValueOnce(new MuseConnectorError(code))
+    expect((await f.call('drama_spend_query', {})).guidance, code).toMatch(new RegExp(`${TOKEN_IN_CHAT}$`, 'u'))
+  }
+  f.shellSearch.mockRejectedValueOnce(new MuseConnectorError('expired'))
+  expect((await f.call('drama_script_search', { keyword: '雨夜' })).guidance).toContain(TOKEN_IN_CHAT)
+  f.query.mockRejectedValueOnce(new MuseConnectorError('rate-limited'))
+  expect((await f.call('drama_spend_query', {})).guidance).not.toContain('muse_connector_token')
 })
 
 it('searches 剧壳 and downloads a drama\'s scripts into the working folder without replacing other files', async () => {

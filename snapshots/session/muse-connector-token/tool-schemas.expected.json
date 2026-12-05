@@ -1,0 +1,320 @@
+{
+  "initial": [
+    {
+      "name": "drama_spend_query",
+      "description": "查剧目投放消耗（连接器「消耗」，数据来自 nexus 后台的短剧消耗，用用户自己在网页上存的 token，只返回这个 token 查得到的数）。微信系 = 视频号端、视频号付费、视频号官小、腾讯ADQ，受众是下沉熟龄男女；巨量 = 抖音，受众是全年龄段。返回这段时间的总消耗、两组和五个渠道的合计、按剧目类型的合计、每天一条（今天是盘中数，标 intraday）、按消耗排的前 N 部剧，以及 notes 和 freshness：几点取的、哪几天没读到、明细和汇总对不对得上、下一步可以做什么。默认近 7 天、全部渠道、20 部；drama 按剧名筛，type 只看一种剧目类型，daily 填一部剧的准确剧名拿它每天的数。第一次查长时间段要逐天读，会慢一些。只读。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "type": "string",
+            "description": "yesterday 昨天，7d 近 7 天（默认，含今天），30d 近 30 天，month 本月；填了 from 就不用它。",
+            "enum": [
+              "yesterday",
+              "7d",
+              "30d",
+              "month"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "description": "起始日期（北京时间），如 2026-11-20；最长 92 天。"
+          },
+          "to": {
+            "type": "string",
+            "description": "结束日期，含当天；不填就是今天。"
+          },
+          "group": {
+            "type": "string",
+            "description": "all 全部（默认），wechat 微信系，juliang 巨量。",
+            "enum": [
+              "all",
+              "wechat",
+              "juliang"
+            ]
+          },
+          "drama": {
+            "type": "string",
+            "description": "剧名里的字，只看剧名或上线剧名含这些字的剧；最多 100 字。"
+          },
+          "type": {
+            "type": "string",
+            "description": "只看一种剧目类型，写准确的类型名，如 自制剧、外采、IP改编；结果里的 types 列出这段时间有哪些。"
+          },
+          "sort": {
+            "type": "string",
+            "description": "total 按所选渠道组的消耗（默认）；sphd 视频号端，sphmp 视频号付费，sphgx 视频号官小，adq 腾讯ADQ，jl 巨量。",
+            "enum": [
+              "total",
+              "sphd",
+              "sphmp",
+              "sphgx",
+              "adq",
+              "jl"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "列前几部剧，1 到 50，默认 20。"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "翻页：上一次结果里的 next。"
+          },
+          "daily": {
+            "type": "string",
+            "description": "一部剧的准确剧名，返回它这段时间每天的消耗。"
+          }
+        }
+      },
+      "deferLoading": true
+    },
+    {
+      "name": "muse_connector_token",
+      "description": "把用户在对话里发来的连接器 token 存进这个人自己的 Muse 账号；网关先拿它测一次，测出什么结果都存下。connector：nexus 是「消耗」，drama-shell 是「剧壳」，jubian 是「剧变账号令牌」，jubian-billing 是「剧变对账令牌」（只有主人能存，要同时填剧变用户 ID user）。token 照抄用户发来的值。只存这台电脑登录的人自己在 Muse 里打字发来的 token。返回连接器名、测试结果和尾号。存完以后对话里的这个值会被隐去，别的工具参数里出现它会被拒绝。不要在回复里复述 token。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "connector": {
+            "type": "string",
+            "description": "存到哪个连接器。",
+            "enum": [
+              "nexus",
+              "drama-shell",
+              "jubian",
+              "jubian-billing"
+            ]
+          },
+          "token": {
+            "type": "string",
+            "description": "用户发来的 token，原样照抄。"
+          },
+          "user": {
+            "type": "integer",
+            "description": "剧变用户 ID，1 到 2147483647；只有 jubian-billing 要填。"
+          }
+        },
+        "required": [
+          "connector",
+          "token"
+        ]
+      },
+      "deferLoading": true
+    },
+    {
+      "name": "tool_context",
+      "description": "Manage tool definitions for your current session. status lists loaded and pinned tools. load exposes exact tools for this session. pin also marks them as preferred; a configured preference provider can retain them for future sessions. release removes session loading and the preference; unpin removes only the preference and keeps currently loaded tools. Constant base tools, tool_search and tool_context cannot be released. Changes apply to your next model request; historical definitions and results remain in conversation history. Search can load a released tool again. This does not grant permissions or change other agents.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "description": "Read status, load for this session, pin preferred tools, release, or cancel a preference.",
+            "enum": [
+              "status",
+              "load",
+              "pin",
+              "release",
+              "unpin"
+            ]
+          },
+          "tools": {
+            "type": "array",
+            "description": "Exact tool names; required for changes. Use tool_search to find names.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "operation"
+        ]
+      }
+    },
+    {
+      "name": "tool_search",
+      "description": "Find authorized tools not loaded upfront by task or exact name; matching full definitions load next step. With no arguments, list capability groups without loading tools. Supply capability alone to browse and load a group, or combine it with query to narrow a search. A category query with no matches also searches globally. If results are omitted, use next_offset or narrow the query. No match does not establish that a capability is unavailable. Search does not execute tools.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Task description or exact tool name; supports Chinese and English. Omit both query and capability to list capabilities."
+          },
+          "capability": {
+            "type": "string",
+            "description": "Optional capability id from the directory. Omit to search across groups."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Zero-based result offset for the same query or capability; use next_offset from an earlier result. Defaults to zero."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum matching tools to load, from 1 to 8; defaults to 8."
+          }
+        }
+      }
+    }
+  ],
+  "changes": [
+    [
+      {
+        "name": "drama_spend_query",
+        "description": "查剧目投放消耗（连接器「消耗」，数据来自 nexus 后台的短剧消耗，用用户自己在网页上存的 token，只返回这个 token 查得到的数）。微信系 = 视频号端、视频号付费、视频号官小、腾讯ADQ，受众是下沉熟龄男女；巨量 = 抖音，受众是全年龄段。返回这段时间的总消耗、两组和五个渠道的合计、按剧目类型的合计、每天一条（今天是盘中数，标 intraday）、按消耗排的前 N 部剧，以及 notes 和 freshness：几点取的、哪几天没读到、明细和汇总对不对得上、下一步可以做什么。默认近 7 天、全部渠道、20 部；drama 按剧名筛，type 只看一种剧目类型，daily 填一部剧的准确剧名拿它每天的数。第一次查长时间段要逐天读，会慢一些。只读。",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "range": {
+              "type": "string",
+              "description": "yesterday 昨天，7d 近 7 天（默认，含今天），30d 近 30 天，month 本月；填了 from 就不用它。",
+              "enum": [
+                "yesterday",
+                "7d",
+                "30d",
+                "month"
+              ]
+            },
+            "from": {
+              "type": "string",
+              "description": "起始日期（北京时间），如 2026-11-20；最长 92 天。"
+            },
+            "to": {
+              "type": "string",
+              "description": "结束日期，含当天；不填就是今天。"
+            },
+            "group": {
+              "type": "string",
+              "description": "all 全部（默认），wechat 微信系，juliang 巨量。",
+              "enum": [
+                "all",
+                "wechat",
+                "juliang"
+              ]
+            },
+            "drama": {
+              "type": "string",
+              "description": "剧名里的字，只看剧名或上线剧名含这些字的剧；最多 100 字。"
+            },
+            "type": {
+              "type": "string",
+              "description": "只看一种剧目类型，写准确的类型名，如 自制剧、外采、IP改编；结果里的 types 列出这段时间有哪些。"
+            },
+            "sort": {
+              "type": "string",
+              "description": "total 按所选渠道组的消耗（默认）；sphd 视频号端，sphmp 视频号付费，sphgx 视频号官小，adq 腾讯ADQ，jl 巨量。",
+              "enum": [
+                "total",
+                "sphd",
+                "sphmp",
+                "sphgx",
+                "adq",
+                "jl"
+              ]
+            },
+            "limit": {
+              "type": "integer",
+              "description": "列前几部剧，1 到 50，默认 20。"
+            },
+            "offset": {
+              "type": "integer",
+              "description": "翻页：上一次结果里的 next。"
+            },
+            "daily": {
+              "type": "string",
+              "description": "一部剧的准确剧名，返回它这段时间每天的消耗。"
+            }
+          }
+        },
+        "deferLoading": true
+      },
+      {
+        "name": "muse_connector_token",
+        "description": "把用户在对话里发来的连接器 token 存进这个人自己的 Muse 账号；网关先拿它测一次，测出什么结果都存下。connector：nexus 是「消耗」，drama-shell 是「剧壳」，jubian 是「剧变账号令牌」，jubian-billing 是「剧变对账令牌」（只有主人能存，要同时填剧变用户 ID user）。token 照抄用户发来的值。只存这台电脑登录的人自己在 Muse 里打字发来的 token。返回连接器名、测试结果和尾号。存完以后对话里的这个值会被隐去，别的工具参数里出现它会被拒绝。不要在回复里复述 token。",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "connector": {
+              "type": "string",
+              "description": "存到哪个连接器。",
+              "enum": [
+                "nexus",
+                "drama-shell",
+                "jubian",
+                "jubian-billing"
+              ]
+            },
+            "token": {
+              "type": "string",
+              "description": "用户发来的 token，原样照抄。"
+            },
+            "user": {
+              "type": "integer",
+              "description": "剧变用户 ID，1 到 2147483647；只有 jubian-billing 要填。"
+            }
+          },
+          "required": [
+            "connector",
+            "token"
+          ]
+        },
+        "deferLoading": true
+      },
+      {
+        "name": "tool_context",
+        "description": "Manage tool definitions for your current session. status lists loaded and pinned tools. load exposes exact tools for this session. pin also marks them as preferred; a configured preference provider can retain them for future sessions. release removes session loading and the preference; unpin removes only the preference and keeps currently loaded tools. Constant base tools, tool_search and tool_context cannot be released. Changes apply to your next model request; historical definitions and results remain in conversation history. Search can load a released tool again. This does not grant permissions or change other agents.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "description": "Read status, load for this session, pin preferred tools, release, or cancel a preference.",
+              "enum": [
+                "status",
+                "load",
+                "pin",
+                "release",
+                "unpin"
+              ]
+            },
+            "tools": {
+              "type": "array",
+              "description": "Exact tool names; required for changes. Use tool_search to find names.",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "operation"
+          ]
+        }
+      },
+      {
+        "name": "tool_search",
+        "description": "Find authorized tools not loaded upfront by task or exact name; matching full definitions load next step. With no arguments, list capability groups without loading tools. Supply capability alone to browse and load a group, or combine it with query to narrow a search. A category query with no matches also searches globally. If results are omitted, use next_offset or narrow the query. No match does not establish that a capability is unavailable. Search does not execute tools.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Task description or exact tool name; supports Chinese and English. Omit both query and capability to list capabilities."
+            },
+            "capability": {
+              "type": "string",
+              "description": "Optional capability id from the directory. Omit to search across groups."
+            },
+            "offset": {
+              "type": "integer",
+              "description": "Zero-based result offset for the same query or capability; use next_offset from an earlier result. Defaults to zero."
+            },
+            "limit": {
+              "type": "integer",
+              "description": "Maximum matching tools to load, from 1 to 8; defaults to 8."
+            }
+          }
+        }
+      }
+    ]
+  ]
+}

@@ -66,6 +66,7 @@
     "src/jubian-console-sync.ts",
     "src/nexus.ts",
     "src/connector-tools.ts",
+    "src/connector-token-tool.ts",
     "src/shell-upload.ts",
     "src/console.ts",
     "src/console-tools.ts",
@@ -167,6 +168,9 @@
     },
     {
       "path": "../../util/values"
+    },
+    {
+      "path": "../muse-connector-token-mask"
     },
     {
       "path": "../../session/session-persistence"

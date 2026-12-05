@@ -10,6 +10,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseConnectorError, type MuseConnectorClient, type MuseShellCreated, type MuseShellDramaInfo, type MuseShellFile } from '../src/connectors.ts'
 import { classifyShellFile, mountMuseShellUploadTool } from '../src/shell-upload.ts'
+import { TOKEN_IN_CHAT } from '../src/connector-token-tool.ts'
 
 const contexts: Context[] = []
 const dirs: string[] = []
@@ -32,7 +33,7 @@ const drama = (extra: Partial<MuseShellDramaInfo> = {}): MuseShellDramaInfo =>
   ({ id: 88, title: '雨夜', episodes: 2, can_manage: true, group: '王龙组', status: null, ...extra })
 const REQUEST = /^[A-Za-z0-9_-]{16,64}$/u
 
-async function fixture(options: { noSpend?: boolean; partConcurrency?: number } = {}) {
+async function fixture(options: { noSpend?: boolean; partConcurrency?: number; tokenInChat?: boolean } = {}) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-shell-upload-'))); dirs.push(cwd)
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
@@ -71,7 +72,8 @@ async function fixture(options: { noSpend?: boolean; partConcurrency?: number } 
   })
   const sleep = vi.fn(async () => {})
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseShellUploadTool(scope, client, { partConcurrency: options.partConcurrency ?? 3, putTimeoutMs: 10_000, fetcher, sleep })
+    mountMuseShellUploadTool(scope, client, { partConcurrency: options.partConcurrency ?? 3, putTimeoutMs: 10_000, fetcher, sleep,
+      ...options.tokenInChat === undefined ? {} : { tokenInChat: options.tokenInChat } })
   } })
   await fiber.await()
   const agent = await (await mountAgentLoopTestHarness(ctx)).create(SessionId(`shell-upload-${randomUUID()}`), {}, { cwd })
@@ -488,6 +490,7 @@ it('stops at an expired connection and resumes later into the same drama, skippi
   const stopped = await f.call({ folder: '成片/雨夜' })
   expect(stopped).toMatchObject({ state: 'error', code: 'expired', drama: { id: '88' }, uploaded: [{ name: '第1集.mp4' }] })
   expect(stopped.guidance).toContain('重新连接')
+  expect(stopped.guidance).not.toContain('muse_connector_token')
   f.client.shellFiles.mockResolvedValue([file(1, '第1集.mp4', { md5: md5('video-1') }), file(5, '雨夜剧本.docx', { resource_type: 'script', md5: md5('script') })])
   const resumed = await f.call({ folder: '成片/雨夜' })
   expect(f.client.shellCreate).toHaveBeenCalledTimes(1)
@@ -623,4 +626,13 @@ it('lists the first 50 skipped files and says how many the list leaves out', asy
   await mkdir(only, { recursive: true })
   for (let index = 0; index < 55; index += 1) await writeFile(join(only, `草稿${index}.psd`), 'x')
   expect(await f.call({ folder: '成片/只有草稿' })).toMatchObject({ state: 'error', code: 'invalid-input', notUploadedNotListed: 5 })
+})
+
+it('offers the conversation for an expired token when muse_connector_token is registered', async () => {
+  const f = await fixture({ tokenInChat: true })
+  await dramaFolder(f.cwd)
+  f.client.shellInstant.mockRejectedValueOnce(new MuseConnectorError('expired'))
+  const stopped = await f.call({ folder: '成片/雨夜' })
+  expect(stopped).toMatchObject({ state: 'error', code: 'expired' })
+  expect(stopped.guidance).toMatch(new RegExp(`${TOKEN_IN_CHAT}$`, 'u'))
 })

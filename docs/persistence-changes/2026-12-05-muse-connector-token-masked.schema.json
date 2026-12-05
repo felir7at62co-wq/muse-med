@@ -1,0 +1,15 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {"key":"event:muse-account/connector-token-masked","kind":"event","event":"muse-account/connector-token-masked","surface":false,"digest":"f91e6d5ed5c3eacf46a2528bf0e76741151f7743fae8cd387adc495f9bad0049"}
+  ],
+  "types": [],
+  "nodes": {
+    "0657d3ca5ac4e7bf": {"kind":"primitive","type":"number"},
+    "4cd48f3e5108bd6e": {"kind":"primitive","type":"string"},
+    "64ed5eddf8de105f": {"kind":"object","properties":[{"name":"callId","type":"4cd48f3e5108bd6e","optional":false}],"indices":[]},
+    "af37391fa3e250a1": {"kind":"literal","value":"muse-account/connector-token-masked"},
+    "dacf3d5f3e4ff619": {"kind":"literal","value":true},
+    "f91e6d5ed5c3eacf": {"kind":"object","properties":[{"name":"data","type":"64ed5eddf8de105f","optional":false},{"name":"ignorable","type":"dacf3d5f3e4ff619","optional":true},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"time","type":"0657d3ca5ac4e7bf","optional":false},{"name":"type","type":"af37391fa3e250a1","optional":false}],"indices":[]}
+  }
+}

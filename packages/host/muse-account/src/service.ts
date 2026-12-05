@@ -14,7 +14,8 @@ import type { MuseDesktopRemote } from './desktop-remote.ts'
 import { MuseVoiceSlotError, type MuseVoiceSlotRequest, type MuseVoiceSlotsClient } from './voice-slots.ts'
 import { museDataFailure, type MuseDataStationClient } from './data-station.ts'
 import { readRank, type MuseRankStation } from './data-rank.ts'
-import { MuseConnectorError, MUSE_CONNECTORS, type MuseConnectorClient, type MuseConnectorId } from './connectors.ts'
+import { MUSE_CONNECTORS, type MuseConnectorId } from '@deepseek-ai/dsh-muse-connector-token-mask'
+import { MuseConnectorError, type MuseConnectorClient } from './connectors.ts'
 import { MuseAdminError, museAdminFailure, type MuseAdminConsoleClient } from './admin-console.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { museGenerationRecordsFailure, type MuseGenerationRecordsClient } from './generation-records.ts'
@@ -248,7 +249,8 @@ export class MuseAccountService extends TypertRemoteService {
   }
 
   /**
-   * Whether this person's gateway connectors hold a working token, for Settings → Connectors. The tokens themselves stay on the gateway.
+   * Whether this person's gateway connectors hold a working token, for Settings → Connectors: 消耗, 剧壳 and the 剧变
+   * account token, and the 剧变 billing token where the gateway lists it. The tokens themselves stay on the gateway.
    * @returns One state per connector, each with the web page where its token is saved.
    */
   @Remote('connectorStates')
@@ -257,7 +259,8 @@ export class MuseAccountService extends TypertRemoteService {
     const client = this.connectors
     try {
       const listed = new Map((await client.states()).map(entry => [entry.id, entry]))
-      return { connectors: MUSE_CONNECTORS.map((id: MuseConnectorId) => {
+      // The gateway lists the 剧变 billing token only to the owner, who alone may save one.
+      return { connectors: MUSE_CONNECTORS.filter(id => id !== 'jubian-billing' || listed.has(id)).map((id: MuseConnectorId) => {
         const entry = listed.get(id)
         return { id, state: entry?.state ?? 'none', page: client.pageUrl(id), ...entry?.reason == null ? {} : { reason: entry.reason } }
       }) }

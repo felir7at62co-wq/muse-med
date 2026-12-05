@@ -147,6 +147,17 @@ it('recalls the account data-station Douyin downloader without making it residen
   for (const retired of ['douyin_data', 'douyin_download_task']) expect(config.keywords).not.toHaveProperty(retired)
 })
 
+it('recalls the connector token tool by Chinese requests while keeping it deferred', () => {
+  const account = loadOverlayPatches('desktop-connector-token-composition', patchPath)
+    .flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'muse-account')
+  expect(account?.config).toHaveProperty('connectorTokenSave', 'own-session')
+  for (const query of ['存 token', '消耗 token', '剧壳 token', '剧变令牌']) {
+    expect(catalogIndex.search(query, config.maxResults ?? 8).map(result => result.name), query).toContain('muse_connector_token')
+  }
+  expect(config.alwaysLoad).not.toContain('muse_connector_token')
+  expect(capabilityMemberships('muse_connector_token', config.capabilities ?? [])).toContain('data-sourcing')
+})
+
 it('keeps the Hongguo downloader resident and recalls its title lookup for complete Douyin short dramas', async () => {
   const ctx = new Context()
   try {

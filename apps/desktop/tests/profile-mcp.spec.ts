@@ -113,7 +113,7 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
         remoteAccess: { __jsExpr: "process.env.MUSE_DESKTOP_DEVELOPMENT !== '1' || process.env.MUSE_DEV_REMOTE_ACCESS === '1'" },
         webSearch: true, feedbackTools: true, consoleTools: true, mediaTools: true, douyinDownloadTool: true,
         dataStation: true, generationTools: true, videoGeneration: true, connectors: true, knowledgeTool: true,
-        jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN',
+        jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN', connectorTokenSave: 'own-session',
         maskCredentialRefs: ['JUBIANAI_ADMIN_TOKEN', 'JUBIANAI_TOKEN'],
         textOnlyModels: [{ providerId: 'jubian', modelId: 'deepseek-v4.1-flash-abliterated' }],
         failureTrace: { calls: 20, summaryCalls: 5, maxFiles: 20, maxAgeDays: 14 },

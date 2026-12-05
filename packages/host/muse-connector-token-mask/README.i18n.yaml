@@ -1,0 +1,55 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/host/muse-connector-token-mask/README.md
+/:
+  en: 20b76c23f426bfc3
+  zh: ff5e6f5cb8a56962
+/deepseek-ai-dsh-muse-connector-token-mask:
+  en: eaeb4867805a2da5
+  zh: 62c5e1763ebe6cb9
+/deepseek-ai-dsh-muse-connector-token-mask/summary:
+  en: 5b82a6c96c78e713
+  zh: 4ab4b3db5738b46c
+/deepseek-ai-dsh-muse-connector-token-mask/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-muse-connector-token-mask/use-this-package:
+  en: b8042280299d4a4e
+  zh: 04fa69a3f003a573
+/deepseek-ai-dsh-muse-connector-token-mask/understand-the-implementation:
+  en: 42b15ac6321706aa
+  zh: 4ed0861911abaf5d
+/deepseek-ai-dsh-muse-connector-token-mask/understand-the-implementation/source-map:
+  en: d1bf07c504140277
+  zh: 72a0f05d53e39901
+/deepseek-ai-dsh-muse-connector-token-mask/understand-the-implementation/how-the-projection-applies:
+  en: 7ac716bbb6cc0800
+  zh: ccf1df6f4c940496
+/deepseek-ai-dsh-muse-connector-token-mask/understand-the-implementation/why-it-is-a-separate-package:
+  en: 97aa2f850e3e31b4
+  zh: 5dac97908ae14ef3
+/deepseek-ai-dsh-muse-connector-token-mask/further-exploration:
+  en: c39384fee0d0fc9e
+  zh: d92a2f339eaa010b
+/deepseek-ai-dsh-muse-connector-token-mask/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-muse-connector-token-mask/model-experience/hidden-connector-token:
+  en: 985775967349959c
+  zh: 5be3bf4872d99846
+/deepseek-ai-dsh-muse-connector-token-mask/model-experience/hidden-connector-token/what-the-model-sees:
+  en: 0c2d24b2e2470206
+  zh: 2115e49cbc18bf1d
+/deepseek-ai-dsh-muse-connector-token-mask/model-experience/hidden-connector-token/token-effect:
+  en: ca97efbcfae909ea
+  zh: 1079bcbb64284d5c
+/deepseek-ai-dsh-muse-connector-token-mask/model-experience/hidden-connector-token/kv-cache-effect:
+  en: b7542844af34c376
+  zh: ca195a971f9677ab
+/deepseek-ai-dsh-muse-connector-token-mask/known-limitations-and-deferred-work:
+  en: a836dd2627214b06
+  zh: 4c92cc9b415eb625
+/deepseek-ai-dsh-muse-connector-token-mask/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 3bb0c20c93f16f98

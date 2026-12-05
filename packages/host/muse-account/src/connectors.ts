@@ -2,19 +2,15 @@
  * Connector calls through the company gateway: 消耗 (nexus drama ad spend) and 剧壳 (the Jubian drama-shell library),
  * including the control calls of a 剧壳 upload (create a drama, presign, register, multipart); file bytes go from this
  * computer straight to the signed storage address, never through the gateway. Each person saves their own connector
- * token on the web console, and this client also stores the desktop's 剧变 token in the 剧变 connector; the gateway keeps
- * tokens encrypted, attaches them to the upstream call and records the call. Every other call carries only the signed-in
- * Muse login, and no reply carries a token.
+ * tokens on the web console, or through this client, which also stores the desktop's 剧变 token in the 剧变 connector;
+ * the gateway keeps tokens encrypted, attaches them to the upstream call and records the call. Every other call carries
+ * only the signed-in Muse login, and no reply carries a token.
  */
+import type { MuseConnectorId } from '@deepseek-ai/dsh-muse-connector-token-mask'
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
 import { museCallLabelHeaders, type MuseCallLabels } from './call-labels.ts'
 import { readMuseSession } from './session.ts'
-
-/** Connectors the gateway proxies. */
-export const MUSE_CONNECTORS = ['nexus', 'drama-shell'] as const
-/** One connector id. */
-export type MuseConnectorId = typeof MUSE_CONNECTORS[number]
 
 /** Fixed failures; gateway reply bodies are never retained beyond the gateway's own short Chinese reason. `forbidden` also
  * answers a write to a 剧壳 drama of another group; `create-uncertain` answers a 剧壳 create request whose earlier attempt got
@@ -49,7 +45,7 @@ const instant = z.union([z.number().int().nonnegative(), z.string().max(40)]).nu
 const money = z.number()
 const state = z.object({ id: text(40), state: z.enum(['none', 'ready', 'expired', 'failed']), checked_at: instant, reason: text(200).nullish() })
 const states = z.object({ connectors: z.array(state).max(20) })
-const jubianSaved = state.extend({ state: z.enum(['ready', 'expired', 'failed']) })
+const saved = state.extend({ state: z.enum(['ready', 'expired', 'failed']) })
 const jubianRefresh = z.object({ started: z.boolean(), queued: z.boolean().optional(), reason: text(40).optional() })
 const row = z.object({
   drama: text(200), online: text(200), type: text(200), total: money,
@@ -83,8 +79,8 @@ const multipart = z.object({ object_key: text(1000), upload_id: text(1000), part
 
 /** One connector's state for this person. */
 export type MuseConnectorState = z.infer<typeof state>
-/** The 剧变 connector as the gateway stored it after testing a token: `ready`, or `expired` or `failed` with its reason. */
-export type MuseJubianSaved = z.infer<typeof jubianSaved>
+/** A connector as the gateway stored it after testing a token: `ready`, or `expired` or `failed` with its reason. */
+export type MuseConnectorSaved = z.infer<typeof saved>
 /**
  * What the gateway did with one 剧变 project refresh: `started`, `queued` behind a read of the last two minutes, or not read
  * for `reason`, such as `paused` or `not-ready`.
@@ -161,7 +157,7 @@ export class MuseConnectorClient {
    * @param connector - Connector to open, or all of them.
    * @returns Absolute page address on the product origin.
    */
-  pageUrl(connector?: MuseConnectorId | 'jubian'): string {
+  pageUrl(connector?: MuseConnectorId): string {
     return `${this.origin}/console/connectors${connector === undefined ? '' : `?c=${connector}`}`
   }
 
@@ -174,22 +170,24 @@ export class MuseConnectorClient {
   }
 
   /**
-   * Store this person's 剧变 token in the gateway's 剧变 connector, which the company console reads their 剧变 projects with.
-   * The gateway tests the token with 剧变 before storing it. A reply or failure reason that quotes the token is refused
-   * without it.
-   * @param token - The 剧变 admin token.
+   * Store this person's token in one connector. The gateway tests it with the connector's upstream, then stores it in
+   * every outcome and answers the state it stored; `jubian-billing` is stored only for the owner, and the gateway answers
+   * `not-found` to anyone else. A reply or failure reason that quotes the token is refused without it.
+   * @param connector - Connector to store the token in.
+   * @param token - The token; the gateway strips a leading `Bearer `.
+   * @param user - The 剧变 user id the `jubian-billing` token belongs to, which the gateway checks; sent only for it.
    * @returns The connector state the gateway stored.
    */
-  async jubianSaveToken(token: string): Promise<MuseJubianSaved> {
-    let saved: MuseJubianSaved
+  async saveToken(connector: MuseConnectorId, token: string, user?: number): Promise<MuseConnectorSaved> {
+    let value: MuseConnectorSaved
     try {
-      saved = await this.read('/api/muse/connectors/jubian/token', jubianSaved, { token }, 'PUT')
+      value = await this.read(`/api/muse/connectors/${connector}/token`, saved, user === undefined ? { token } : { token, user }, 'PUT')
     } catch (error) {
       if (error instanceof MuseConnectorError && error.reason?.includes(token) === true) throw new MuseConnectorError(error.code)
       throw error
     }
-    if (JSON.stringify(saved).includes(token)) throw new MuseConnectorError('invalid-response')
-    return saved
+    if (value.id !== connector || JSON.stringify(value).includes(token)) throw new MuseConnectorError('invalid-response')
+    return value
   }
 
   /**

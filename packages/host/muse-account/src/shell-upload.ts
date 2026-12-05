@@ -28,6 +28,7 @@ import {
   MuseConnectorError, type MuseConnectorClient, type MuseConnectorFailure, type MuseShellCreated, type MuseShellDramaInfo,
   type MuseShellFile, type MuseShellFileFields,
 } from './connectors.ts'
+import { TOKEN_IN_CHAT } from './connector-token-tool.ts'
 
 /** Tool name, also named to the approval service as one whose question is asked under every permission mode. */
 export const SHELL_UPLOAD_TOOL = 'drama_shell_upload'
@@ -51,6 +52,8 @@ export interface MuseShellUploadOptions {
   readonly partConcurrency: number
   /** Deadline of one PUT to storage. */
   readonly putTimeoutMs: number
+  /** Whether `muse_connector_token` is offered, so a missing or expired token's guidance names it. */
+  readonly tokenInChat?: boolean
   readonly fetcher?: typeof fetch
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
@@ -112,10 +115,12 @@ interface Refusal { readonly state: 'error'; readonly code: string; readonly gui
 const refusal = (code: string, guidance: string, extra: Record<string, JsonValue> = {}): Refusal => ({ state: 'error', code, guidance, ...extra })
 const isRefusal = (value: object): value is Refusal => 'state' in value && value.state === 'error'
 
+const NOT_CONNECTED = '还没连接剧壳。请用户到 设置 → 连接 → 连接器 → 剧壳 连接。'
+const EXPIRED = '剧壳 token 已过期，已停止上传。请用户到 设置 → 连接 → 连接器 → 剧壳 重新连接，之后再调一次会接着传。'
 const GUIDANCE: Partial<Record<MuseConnectorFailure, string>> = {
   'sign-in-required': '未登录 Muse 账号或登录已失效。请用户先在设置中登录 Muse。',
-  'not-connected': '还没连接剧壳。请用户到 设置 → 连接 → 连接器 → 剧壳 连接。',
-  expired: '剧壳 token 已过期，已停止上传。请用户到 设置 → 连接 → 连接器 → 剧壳 重新连接，之后再调一次会接着传。',
+  'not-connected': NOT_CONNECTED,
+  expired: EXPIRED,
   'not-configured': '服务器上还没开剧壳连接器。请用户找管理员。',
   forbidden: '这部剧不是用户所在组的，不能往里传文件。',
   'rate-limited': '调用太频繁，稍后再调一次会接着传。',
@@ -337,6 +342,9 @@ type Target =
 export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadClient, options: MuseShellUploadOptions): void {
   const fetcher = options.fetcher ?? fetch
   const sleep = options.sleep ?? (async (ms: number, signal: AbortSignal) => { await wait(ms, undefined, { signal }) })
+  // With muse_connector_token registered, a missing or expired token's guidance also offers the conversation.
+  const guidance: Partial<Record<MuseConnectorFailure, string>> = options.tokenInChat === true
+    ? { ...GUIDANCE, 'not-connected': `${NOT_CONNECTED}${TOKEN_IN_CHAT}`, expired: `${EXPIRED}${TOKEN_IN_CHAT}` } : GUIDANCE
   // Folders with a call running: a second call for one folder could ask for and create a second drama.
   const busy = new Set<string>()
 
@@ -636,7 +644,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
     try {
       return await paced(signal, async () => await client.shellCreate(request.requestId, { title: request.title, episode_count: request.episodes, drama_type: request.dramaType, market: 'domestic' }))
     } catch (error) {
-      if (definite(error)) { await forget(); return refusal(error.code, GUIDANCE[error.code] ?? error.reason ?? '没有建成剧，稍后再试。') }
+      if (definite(error)) { await forget(); return refusal(error.code, guidance[error.code] ?? error.reason ?? '没有建成剧，稍后再试。') }
       let state
       try { state = await createState(request, signal) }
       catch (_error) { return doubt }
@@ -774,7 +782,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
             catch (_error) { return result('error', ['上传记录写不进文件夹，已经停下。让文件夹能写以后再调一次，会先对照剧壳里的文件，同名同内容的不会再传。'], { code: 'record-not-written' }) }
           } catch (error) {
             if (error instanceof MuseConnectorError && STOPPING.includes(error.code))
-              return { ...result('error', [GUIDANCE[error.code] ?? '已停止上传。'], { code: error.code }), guidance: GUIDANCE[error.code] ?? '已停止上传。' }
+              return { ...result('error', [guidance[error.code] ?? '已停止上传。'], { code: error.code }), guidance: guidance[error.code] ?? '已停止上传。' }
             signal.throwIfAborted()
             const reason = error instanceof MuseConnectorError ? error.reason ?? error.code
               : error instanceof Error ? error.message : String(error)
@@ -790,7 +798,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
         ].filter(Boolean))
       } catch (error) {
         if (signal.aborted) throw error
-        if (error instanceof MuseConnectorError) return refusal(error.code, GUIDANCE[error.code] ?? error.reason ?? '没有完成，稍后再试。')
+        if (error instanceof MuseConnectorError) return refusal(error.code, guidance[error.code] ?? error.reason ?? '没有完成，稍后再试。')
         return refusal('unavailable', '读文件或上传时出错，稍后再调一次会接着传。')
       } finally {
         if (folder !== undefined) busy.delete(folder)

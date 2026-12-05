@@ -1,0 +1,11 @@
+version: 1
+scenario: muse-connector-token
+profile: headless
+composition: muse-connector-token
+recording: authored
+header:
+  class: muse-connector-token
+  pin: true
+  changes: 1
+workspace:
+  final: true
