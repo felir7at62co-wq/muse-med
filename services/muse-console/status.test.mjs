@@ -16,3 +16,10 @@ test('each service carries its unit, its systemd state and its last start in mil
   ['other.service','exited',null,0],
   ['gone.service','unknown',null,null]]);
 });
+
+test('a one-shot unit says so, with the result and the end of its last run',async()=>{
+ const shown='ActiveState=inactive\nSubState=dead\nActiveEnterTimestamp=\nInactiveEnterTimestamp=Sat 2026-12-05 23:30:01 CST\nNRestarts=0\nType=oneshot\nResult=success\n';
+ const run=(command,args,options,done)=>done(null,shown);
+ const [item]=await serviceStates([{id:'x',name:'x',unit:'muse-console-export.service',release:null}],{run});
+ assert.deepEqual([item.state,item.sinceAt,item.endedAt,item.oneshot,item.result],['inactive',null,Date.parse('2026-12-05T15:30:01Z'),true,'success']);
+});

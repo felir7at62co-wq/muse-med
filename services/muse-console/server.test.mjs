@@ -2679,7 +2679,7 @@ test('without a patrol door the server page says why and still shows each servic
  try{
   const html=await (await app.get('own','/console/server')).text();
   assert.match(html,/巡查窗没配：管理台没设 MUSE_CONSOLE_PATROL_SOCKET/);
-  assert.match(html,/<b>muse-cloud\.service<\/b><span>24 小时内重启过<\/span>/);
+  assert.match(html,/<b>muse-cloud\.service<\/b><span>24 小时内退出过、被自动拉起<\/span>/);
   assert.deepEqual(asked,[[]],'the configured services, read once within 30 seconds');
   await app.get('own','/console/server');assert.equal(asked.length,1);
  }finally{await app.close();}

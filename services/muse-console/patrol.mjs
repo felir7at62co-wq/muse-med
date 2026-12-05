@@ -261,7 +261,7 @@ function healthRecords(alerts,now){
 
 /**
  * Apply the status rules.
- * @param {{overview:object|null,counts:Array<{unit:string,pattern:string,hourStart:number,count:number}>|null,breakdowns:Record<string,{readAt:number,rows:Array<{key:object,count:number}>}>|null,routes?:Array<{provider:string,requests:number,failed:number}>|null,files?:{stopList:{ageMs:number}|null,viewers:{ageMs:number}|null}|null,restarts?:Array<{unit:string,hourStart:number,restarts:number}>,dataStation?:{ok:boolean}|null,systemd?:Array<{unit:string,state:string,sinceAt:number|null,restarts:number|null}>|null,thresholds?:Partial<typeof DEFAULT_THRESHOLDS>,now:number}} input `overview` is the door's overview or `{error}`/null when the door failed; `systemd` is the configured units' own state (`serviceStates`), which fills the services when the overview has none; `counts`/`breakdowns` come from `readCounts`/`readBreakdowns`; `dataStation` is whether the console reached the data station (null when it has none, and then no tile).
+ * @param {{overview:object|null,counts:Array<{unit:string,pattern:string,hourStart:number,count:number}>|null,breakdowns:Record<string,{readAt:number,rows:Array<{key:object,count:number}>}>|null,routes?:Array<{provider:string,requests:number,failed:number}>|null,files?:{stopList:{ageMs:number}|null,viewers:{ageMs:number}|null}|null,restarts?:Array<{unit:string,hourStart:number,restarts:number}>,dataStation?:{ok:boolean}|null,systemd?:Array<{unit:string,state:string,sinceAt:number|null,endedAt?:number|null,restarts:number|null,oneshot?:boolean,result?:string|null}>|null,thresholds?:Partial<typeof DEFAULT_THRESHOLDS>,now:number}} input `overview` is the door's overview or `{error}`/null when the door failed; `systemd` is the configured units' own state (`serviceStates`), which fills the services when the overview has none; `counts`/`breakdowns` come from `readCounts`/`readBreakdowns`; `dataStation` is whether the console reached the data station (null when it has none, and then no tile).
  * @returns {{at:number,doorOk:boolean,problems:Array<{id:string,text:string,anchor:string}>,tiles:Array<{id:string,label:string,state:string,value:string,sub:string,anchor:string}>,services:object[],failed:Array<{unit:string,old:boolean}>,upstream:object[],health:object[],transcription:{hours:Array<{hourStart:number,claimed:number,published:number}>,covered:boolean}}} Never throws on missing or malformed input.
  */
 export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],dataStation=null,systemd=null,thresholds,now}){
@@ -279,27 +279,33 @@ export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],da
  // services
  const services=[];
  // Without the door's list, each configured unit's own systemd state still shows whether it runs and when it last started.
+ const label=at=>Number.isFinite(at)?new Date(at+ZONE_MS).toISOString().slice(5,16).replace('T',' '):null;
  const fromSystemd=!isList(part('services'))&&isList(systemd)&&systemd.length?systemd.filter(item=>item&&typeof item.unit==='string').map(item=>({unit:item.unit,
-  state:item.state==='running'?'active/running':str(item.state),since:Number.isFinite(item.sinceAt)?new Date(item.sinceAt+ZONE_MS).toISOString().slice(5,16).replace('T',' '):null,
-  restarts:item.restarts})):null;
+  state:item.state==='running'?'active/running':str(item.state),since:label(item.sinceAt),ended:label(item.endedAt),
+  restarts:item.restarts,oneshot:item.oneshot===true,result:item.result??null})):null;
  const list=fromSystemd??part('services');
  const gateway=t.gatewayUnit;
  if(isList(list)){
   for(const item of list){
    if(!item||typeof item.unit!=='string')continue;
    const running=item.state==='active/running';
+   // A one-shot job that ran to its end is not a stopped service.
+   const finished=!running&&item.oneshot===true&&item.result==='success'&&!str(item.state).includes('failed');
    const since=parseSince(item.since,now);
+   const recent=since!==null&&now-since<t.restartWindowMs;
+   // systemd counts only the restarts it makes itself after the process exits; a deploy or a manual restart leaves the counter alone.
    const restartedDelta=restarts.some(r=>r.unit===item.unit&&r.hourStart>=now-t.restartWindowMs-HOUR&&r.restarts>0);
-   const restarted=running&&(restartedDelta||(since!==null&&now-since<t.restartWindowMs));
-   const rowLevel=!running?'bad':restarted||item.startsAtBoot===false?'warn':'ok';
-   const note=!running?'没在跑（'+str(item.state)+'）':restarted?'24 小时内重启过':item.startsAtBoot===false?'开机不会自己起来':'';
-   services.push({unit:item.unit,state:str(item.state),running,restarted,restarts:Number.isInteger(item.restarts)?item.restarts:null,memoryMB:item.memoryMB?.process??item.memoryMB?.cgroup??null,since:item.since??null,level:rowLevel,note});
+   const restarted=running&&(restartedDelta||(recent&&Number.isInteger(item.restarts)&&item.restarts>0));
+   const rowLevel=finished?'ok':!running?'bad':restarted||item.startsAtBoot===false?'warn':'ok';
+   const note=finished?`一次性任务${item.ended?'，'+item.ended+' ':'，'}正常跑完`:!running?'没在跑（'+str(item.state)+'）':restarted?'24 小时内退出过、被自动拉起':item.startsAtBoot===false?'开机不会自己起来':recent?'24 小时内启动过（发版或手动）':'';
+   services.push({unit:item.unit,state:str(item.state),running,finished,restarted,restarts:Number.isInteger(item.restarts)?item.restarts:null,memoryMB:item.memoryMB?.process??item.memoryMB?.cgroup??null,since:item.since??null,level:rowLevel,note});
   }
  }
  if(isList(list)){
-  const bad=services.filter(s=>!s.running),warned=services.filter(s=>s.level==='warn');
+  const bad=services.filter(s=>s.level==='bad'),warned=services.filter(s=>s.level==='warn'),finished=services.filter(s=>s.finished);
   const state=bad.length?'bad':warned.length?'warn':'ok';
-  tile('services','服务',state,`${services.length-bad.length}/${services.length} 在跑`,bad.length?bad.map(s=>s.unit).join('、'):warned.length?'重启过 '+warned.length:'',  '#services');
+  const daemons=services.length-finished.length;
+  tile('services','服务',state,`${daemons-bad.length}/${daemons} 在跑`,bad.length?bad.map(s=>s.unit).join('、'):warned.length?'要看 '+warned.length:finished.length?`另有 ${finished.length} 个一次性任务跑完了`:'',  '#services');
   for(const s of bad)problems.push({id:'svc-'+s.unit,text:`服务 ${s.unit} 没在跑`,anchor:'#services',state:'bad'});
   for(const s of warned)problems.push({id:'svc-'+s.unit,text:`服务 ${s.unit} ${s.note}`,anchor:'#services',state:'warn'});
  }else{unreadable('services','服务','#services');doorProblem=true;}
