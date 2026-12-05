@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MessageBoxOptions, MessageBoxReturnValue } from 'electron'
@@ -18,9 +18,8 @@ async function setup() {
   const acknowledgements = join(root, 'ack')
   await mkdir(reports)
   const show = vi.fn<(options: MessageBoxOptions) => Promise<MessageBoxReturnValue>>(async () => ({ response: 0, checkboxChecked: false }))
-  const options = { reports, acknowledgements, locale: () => resolveDesktopLocale('zh'), show }
-  const put = async (idValue: string, completed = false) => {
-    const original = 'C:\\Muse'
+  const options = { reports, acknowledgements, installDirectory: 'C:\\Muse', locale: () => resolveDesktopLocale('zh'), show }
+  const put = async (idValue: string, completed = false, original = options.installDirectory) => {
     const backup = `${original}.old-${idValue}`
     const body = completed ? `Upgrade completed. Retained backup: ${backup}\r\nCurrent directory: ${original}\r\n`
       : `Prepared upgrade. Original directory: ${original}\r\nPlanned backup directory: ${backup}\r\nThe presence of this report does not mean the rename or installation completed.\r\n`
@@ -50,6 +49,33 @@ it('shows separate prepared and completed revisions and retains all original rep
   expect(await readFile(planned)).toEqual(original)
 })
 
+it('only shows and acknowledges receipts belonging to the executable installation directory', async () => {
+  const f = await setup()
+  await f.put(id, false, 'C:\\MUSE')
+  await f.put(id, true, 'C:\\MUSE')
+  const other = await f.put(otherId, false, 'C:\\Muse-copy')
+  const otherComplete = await f.put(otherId, true, 'C:\\Muse-copy')
+  const original = await Promise.all([readFile(other), readFile(otherComplete)])
+  const notice = new UpgradeBackupNotice({ ...f.options, installDirectory: 'c:/muse/' })
+  await notice.show()
+  expect(f.show).toHaveBeenCalledOnce()
+  expect(f.show.mock.calls[0]?.[0].message).toContain('更新已完成')
+  expect(f.show.mock.calls[0]?.[0].detail).toContain(id)
+  expect(await readdir(f.acknowledgements)).toHaveLength(1)
+  expect(await Promise.all([readFile(other), readFile(otherComplete)])).toEqual(original)
+})
+
+it('does not match the same directory name on a different drive or share', async () => {
+  const f = await setup()
+  await f.put(id, false, 'D:\\Muse')
+  await f.put(id, true, 'D:\\Muse')
+  await f.put(otherId, false, '\\\\host\\share\\Muse')
+  await f.put(otherId, true, '\\\\host\\share\\Muse')
+  await new UpgradeBackupNotice(f.options).show()
+  expect(f.show).not.toHaveBeenCalled()
+  await expect(readdir(f.acknowledgements)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
 it('does not acknowledge cancellation, disposal or corrupt completion as a successful upgrade', async () => {
   const f = await setup()
   await f.put(id)
@@ -70,21 +96,22 @@ it('does not acknowledge cancellation, disposal or corrupt completion as a succe
   expect(f.show.mock.calls[2]?.[0].message).toContain('更新已完成')
 })
 
-it('shows a damaged planned report for inspection without presenting its partial contents', async () => {
+it('shows an incomplete own report for inspection without presenting damaged contents', async () => {
   const f = await setup()
   const path = await f.put(id)
   await writeFile(path, Buffer.from('Upgrade completed. Retained backup: bogus', 'utf16le'))
+  const completion = await f.put(id, true)
   await new UpgradeBackupNotice(f.options).show()
   expect(f.show).toHaveBeenCalledOnce()
   expect(f.show.mock.calls[0]?.[0].message).toContain('状态未知')
-  expect(f.show.mock.calls[0]?.[0].detail).toContain(path)
+  expect(f.show.mock.calls[0]?.[0].detail).toContain(completion)
   expect(f.show.mock.calls[0]?.[0].detail).not.toContain('bogus')
 })
 
 it('shows a blocked upgrade without requiring a planned receipt', async () => {
   const f = await setup()
   const path = join(f.reports, `retained-upgrade-${id}.txt.blocked`)
-  await writeFile(path, Buffer.from('Upgrade blocked. Existing directory: C:\\Old\r\nRequested directory: C:\\New\r\n', 'utf16le'))
+  await writeFile(path, Buffer.from('Upgrade blocked. Existing directory: C:\\Muse\r\nRequested directory: C:\\New\r\n', 'utf16le'))
   await new UpgradeBackupNotice(f.options).show()
   expect(f.show).toHaveBeenCalledOnce()
   expect(f.show.mock.calls[0]?.[0].message).toContain('升级已被阻止')
@@ -94,25 +121,24 @@ it('shows a blocked upgrade without requiring a planned receipt', async () => {
 it('shows a blocked receipt with an invalid registered-path placeholder', async () => {
   const f = await setup()
   const path = join(f.reports, `retained-upgrade-${id}.txt.blocked`)
-  await writeFile(path, Buffer.from('Upgrade blocked. Existing directory: <invalid-registered-path>\r\nRequested directory: C:\\New\r\n', 'utf16le'))
+  await writeFile(path, Buffer.from('Upgrade blocked. Existing directory: <invalid-registered-path>\r\nRequested directory: C:\\Muse\r\n', 'utf16le'))
   await new UpgradeBackupNotice(f.options).show()
   expect(f.show.mock.calls[0]?.[0].message).toContain('升级已被阻止')
   expect(f.show.mock.calls[0]?.[0].detail).toContain('安装目录: 未知')
   expect(f.show.mock.calls[0]?.[0].detail).toContain(path)
 })
 
-it('points to an orphaned or damaged completion or blocked receipt without asserting success', async () => {
+it('leaves damaged reports without an identifiable installation untouched', async () => {
   const f = await setup()
   const completion = join(f.reports, `retained-upgrade-${id}.txt.completed`)
   const blocked = join(f.reports, `retained-upgrade-${otherId}.txt.blocked`)
   await writeFile(completion, Buffer.from('Upgrade completed. Retained backup: corrupt', 'utf16le'))
   await writeFile(blocked, Buffer.from('Upgrade blocked. Existing directory: corrupt', 'utf16le'))
   await new UpgradeBackupNotice(f.options).show()
-  expect(f.show).toHaveBeenCalledTimes(2)
-  expect(f.show.mock.calls[0]?.[0].message).toContain('状态未知')
-  expect(f.show.mock.calls[0]?.[0].detail).toContain(completion)
-  expect(f.show.mock.calls[1]?.[0].message).toContain('状态未知')
-  expect(f.show.mock.calls[1]?.[0].detail).toContain(blocked)
+  expect(f.show).not.toHaveBeenCalled()
+  await expect(readdir(f.acknowledgements)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(completion, 'utf16le')).toBe('Upgrade completed. Retained backup: corrupt')
+  expect(await readFile(blocked, 'utf16le')).toBe('Upgrade blocked. Existing directory: corrupt')
 })
 
 it('recognizes a valid identifier without braces and rejects malformed report names', async () => {
