@@ -21,7 +21,8 @@ export type JubianErrorCode =
   | 'INSUFFICIENT_BALANCE'
 
 const MESSAGES: Record<JubianErrorCode, string> = {
-  AUTHENTICATION_REQUIRED: 'Jubian login is unavailable or expired. The user saves a token under Settings → 剧变 (Jubian), '
+  AUTHENTICATION_REQUIRED: 'Jubian login is unavailable or expired. The user saves a token under '
+    + 'Settings → 连接 (Connect) → 连接器 (Connectors) → 剧变 (Jubian), '
     + 'or types it into a card in the chat where a request_secret tool takes the connection "jubian"',
   PERMISSION_DENIED: 'Jubian account cannot access this resource',
   RATE_LIMITED: 'Jubian rate limit reached',

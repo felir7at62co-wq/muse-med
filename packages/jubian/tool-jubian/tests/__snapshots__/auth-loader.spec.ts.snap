@@ -5,7 +5,7 @@ exports[`checks once, records rejection, then reads the renewed token without re
   {
     "content": [
       {
-        "text": "Error: AUTHENTICATION_REQUIRED: Jubian login is unavailable or expired. The user saves a token under Settings → 剧变 (Jubian), or types it into a card in the chat where a request_secret tool takes the connection "jubian": Jubian rejected the saved credential (凭证无效，请在设置里更新). Check the credential used by Muse. Renew it there if the server rejected it; website sign-in alone does not update that value.",
+        "text": "Error: AUTHENTICATION_REQUIRED: Jubian login is unavailable or expired. The user saves a token under Settings → 连接 (Connect) → 连接器 (Connectors) → 剧变 (Jubian), or types it into a card in the chat where a request_secret tool takes the connection "jubian": Jubian rejected the saved credential (剧变 token 无效，请到 设置 → 连接 → 连接器 → 剧变 重新填写). Check the credential used by Muse. Renew it there if the server rejected it; website sign-in alone does not update that value.",
         "type": "text",
       },
     ],

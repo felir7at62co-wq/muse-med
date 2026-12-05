@@ -31,13 +31,16 @@ it.each([
 ])('reports HTTP %i without claiming every failure is an expired login', async (status, code) => {
   const transport = vi.fn<typeof fetch>(async () => new Response('private remote text', { status }))
   const client = new JubianClient({ credential: async () => 'fixture', fetch: transport })
-  const detail = status === 401 ? 'HTTP 401; Jubian rejected the saved credential (凭证无效，请在设置里更新)' : `HTTP ${status}`
+  const detail = status === 401
+    ? 'HTTP 401; Jubian rejected the saved credential (剧变 token 无效，请到 设置 → 连接 → 连接器 → 剧变 重新填写)'
+    : `HTTP ${status}`
   await expect(catalogMethod(client, { method: 'auth' })).rejects.toMatchObject({ code, detail })
   expect(transport).toHaveBeenCalledTimes(1)
 })
 
 it.each([
-  ['', 'no Jubian token is stored'], ['invalid whitespace', 'cannot be used as a bearer token'],
+  ['', 'no Jubian token is stored (还没保存剧变 token，请到 设置 → 连接 → 连接器 → 剧变 填写)'],
+  ['invalid whitespace', 'cannot be used as a bearer token (剧变 token 无效，请到 设置 → 连接 → 连接器 → 剧变 重新填写)'],
 ])('distinguishes local credential failures without contacting the provider', async (value, reason) => {
   const transport = vi.fn<typeof fetch>()
   const client = new JubianClient({ credential: async () => value, fetch: transport })

@@ -3,9 +3,12 @@ import { JubianClient } from '../src/client.ts'
 import { JubianError } from '../src/error.ts'
 
 // What a caller is told when no usable token is there: where the user saves one.
-const SIGN_IN = 'Jubian login is unavailable or expired. The user saves a token under Settings → 剧变 (Jubian), '
+const SIGN_IN = 'Jubian login is unavailable or expired. The user saves a token under '
+  + 'Settings → 连接 (Connect) → 连接器 (Connectors) → 剧变 (Jubian), '
   + 'or types it into a card in the chat where a request_secret tool takes the connection "jubian"'
-const REJECTED = 'Jubian rejected the saved credential (凭证无效，请在设置里更新)'
+const MISSING_ZH = '还没保存剧变 token，请到 设置 → 连接 → 连接器 → 剧变 填写'
+const INVALID_ZH = '剧变 token 无效，请到 设置 → 连接 → 连接器 → 剧变 重新填写'
+const REJECTED = `Jubian rejected the saved credential (${INVALID_ZH})`
 
 const TOKEN = 'eyJhbGci.payload.sig'
 
@@ -249,11 +252,11 @@ describe('JubianClient.request', () => {
   it('names which leg of sign-in failed, and never the stored value', async () => {
     const empty = client(async () => jsonResponse({ code: 200, data: null }), async () => '')
     await expect(empty.request({ method: 'GET', path: '/x' })).rejects.toMatchObject({
-      code: 'AUTHENTICATION_REQUIRED', message: `${SIGN_IN}: no Jubian token is stored (凭证无效，请在设置里更新)`,
+      code: 'AUTHENTICATION_REQUIRED', message: `${SIGN_IN}: no Jubian token is stored (${MISSING_ZH})`,
     })
     const unusable = client(async () => jsonResponse({ code: 200, data: null }), async () => `${TOKEN} trailing`)
     await expect(unusable.request({ method: 'GET', path: '/x' })).rejects.toMatchObject({
-      code: 'AUTHENTICATION_REQUIRED', message: `${SIGN_IN}: the stored value cannot be used as a bearer token (凭证无效，请在设置里更新)`,
+      code: 'AUTHENTICATION_REQUIRED', message: `${SIGN_IN}: the stored value cannot be used as a bearer token (${INVALID_ZH})`,
     })
   })
 

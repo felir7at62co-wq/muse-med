@@ -25,8 +25,9 @@ import { historicalJubianRequest, jubianHistoryReadOnly, refuseJubianHistoryRequ
 /** Default provider origin; the path after it is the caller's. */
 export const JUBIAN_DEFAULT_BASE_URL = 'https://web.jubianai.net/prod-api'
 
-/** User-facing sentence for a credential that cannot authenticate; the model relays it as written. */
-const CREDENTIAL_INVALID_ZH = '凭证无效，请在设置里更新'
+/** User-facing sentences naming the page where the token is saved; the model relays them as written. */
+const CREDENTIAL_MISSING_ZH = '还没保存剧变 token，请到 设置 → 连接 → 连接器 → 剧变 填写'
+const CREDENTIAL_INVALID_ZH = '剧变 token 无效，请到 设置 → 连接 → 连接器 → 剧变 重新填写'
 /** Detail for a 401 from Jubian: the saved credential reached the provider and was refused. */
 const CREDENTIAL_REJECTED = `Jubian rejected the saved credential (${CREDENTIAL_INVALID_ZH})`
 const DEFAULT_TIMEOUT_MS = 30000
@@ -359,7 +360,7 @@ export class JubianClient {
     let stored: string
     try { stored = await this.credential() } catch { throw new JubianError('AUTHENTICATION_REQUIRED', 'the local credential store could not be read') }
     const trimmed = trimBearerToken(stored)
-    if (!trimmed) throw new JubianError('AUTHENTICATION_REQUIRED', `no Jubian token is stored (${CREDENTIAL_INVALID_ZH})`)
+    if (!trimmed) throw new JubianError('AUTHENTICATION_REQUIRED', `no Jubian token is stored (${CREDENTIAL_MISSING_ZH})`)
     if (!isUsableBearerToken(trimmed)) {
       throw new JubianError('AUTHENTICATION_REQUIRED', `the stored value cannot be used as a bearer token (${CREDENTIAL_INVALID_ZH})`)
     }
