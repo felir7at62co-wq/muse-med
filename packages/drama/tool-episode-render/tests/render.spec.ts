@@ -417,11 +417,11 @@ describe('renderEpisode', () => {
     for (const file of capture.files) expect(receipt?.input_files).toContainEqual(file)
   })
 
-  it.each([false, true])('checks source assessments and diagnoses overlapping dialogue before encoding (duplicate: %s)', async duplicate => {
+  it.each([false, true])('checks source assessments and diagnoses overlapping dialogue before encoding (duplicate: %s)', async (duplicate) => {
     const prepared = await reviewedProject(), channel = renderChannel(prepared, { resume: true })
     await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241 }))
     const reviewPath = join(prepared.project, 'reviews', 'ep02-p01.json')
-    const review = JSON.parse(await readFile(reviewPath, 'utf8'))
+    const review = JSON.parse(await readFile(reviewPath, 'utf8')) as { content_review: Record<string, unknown> }
     await writeFile(reviewPath, JSON.stringify({ ...review, content_review: {
       ...review.content_review, voice_and_speaker: 'unverified', av_sync: 'unverified',
     } }))
@@ -432,16 +432,16 @@ describe('renderEpisode', () => {
         path, source_version: 'current', duration_seconds: 5.05, interval: { start_seconds: 0, end_seconds: 5.05 },
         scan_status: 'complete', coverage: { failed_frame_count: 0, planned_frame_count: 1, processed_frame_count: 1,
           frame_interval_seconds: 0.5 }, frames: [{ timestamp_seconds: 2, image_height: 180, lines: duplicate
-            ? [{ text: dialogue, bounding_box: { y: 124, height: 10 } }] : [] }] } }],
+          ? [{ text: dialogue, bounding_box: { y: 124, height: 10 } }] : [] }] } }],
     })), { signal: new AbortController().signal })
     const result = render(prepared, channel, false, undefined, { resume: true, sourceQaVerifier: prepared.verifier,
       sourceSubtitleScan: scan, settings: { ...settings, strictSourcePreflight: true } })
     if (duplicate) {
-      await expect(result).rejects.toMatchObject({ code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED',
-        message: expect.stringContaining('镜头 1 / P1') })
+      await expect(result).rejects.toMatchObject({ code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED' })
+      await expect(result).rejects.toThrow('镜头 1 / P1')
     } else {
-      await expect(result).rejects.toMatchObject({ code: 'SOURCE_CONTENT_REVIEW_REQUIRED',
-        message: expect.stringContaining('待核字段为 voice_and_speaker、av_sync') })
+      await expect(result).rejects.toMatchObject({ code: 'SOURCE_CONTENT_REVIEW_REQUIRED' })
+      await expect(result).rejects.toThrow('待核字段为 voice_and_speaker、av_sync')
     }
     expect(scan).toHaveBeenCalledOnce()
     expect(channel.calls).toEqual([])
@@ -449,7 +449,7 @@ describe('renderEpisode', () => {
     await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it.each(['ordinary', 'candidate', 'partial'] as const)('keeps an unreviewed %s render available for preview', async mode => {
+  it.each(['ordinary', 'candidate', 'partial'] as const)('keeps an unreviewed %s render available for preview', async (mode) => {
     const prepared = await preparedProject()
     const channel = renderChannel(prepared, mode === 'partial' ? { durationSeconds: 7.05 } : { resume: true })
     await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241 }))
