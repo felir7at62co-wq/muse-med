@@ -151,6 +151,9 @@ it('sends nothing without a yes, and nothing for a chat app, someone else, or wh
     expect(ask).not.toHaveBeenCalled()
     expect(client.handIn).not.toHaveBeenCalled()
   }
+  // Feedback 24f4d397: a chat app's refusal says how the person goes on in Muse without redoing the prepared files.
+  const chat = await setup({ who: 'chat' })
+  expect(text(await run(chat.ctx, refine, cwd))).toContain('准备好的分集文件留在工作目录里，不用重做；请用户到 Muse 里这个 Bot 自己的私聊说一声交稿')
 })
 
 it('reads only files inside the working folder, and refuses what the library would refuse before asking', async () => {
