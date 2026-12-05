@@ -912,9 +912,15 @@ describe('Config', () => {
     expect(resolved.masterVolume).toBe(1.45)
     expect(resolved.bgmVolume).toBe(0.24)
     expect(resolved.preferNvenc).toBe(true)
+    expect(resolved.preferStreamedMux).toBe(false)
     expect(resolved.fontsDir).toBe('C:/Windows/Fonts')
     expect(resolved.subtitleFontFamily).toBe('SimHei')
     expect(resolved.watermarkFontFamily).toBe('Microsoft YaHei')
+  })
+
+  it('passes the deployment-only streamed mux preference through when enabled', () => {
+    expect(resolveSettings(Config({ preferStreamedMux: true })).preferStreamedMux).toBe(true)
+    expect(resolveSettings(Config({ preferStreamedMux: false })).preferStreamedMux).toBeUndefined()
   })
 
   it.each(['subtitleFontFamily', 'watermarkFontFamily'])('rejects invalid ASS font names in %s', (field) => {

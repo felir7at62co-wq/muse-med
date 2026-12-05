@@ -49,9 +49,12 @@ A replacement worker can reuse native offline word timing, pronunciation and loc
 | `bgmVolume` | `0.24` | Gain applied to the BGM bed; 0–8 |
 | `maxBgmVolume` | `8` | Effective BGM gain ceiling after project/profile overrides; Muse creative presets use 1 |
 | `preferNvenc` | `true` | Whether the GPU encoder is probed at all |
+| `preferStreamedMux` | `false` | Use bounded streamed muxing for resumable renders with a verified picture clock even when cache space is available |
 | `fontsDir` | `C:/Windows/Fonts` | Directory libass resolves the subtitle font from |
 | `subtitleFontFamily` | `SimHei` | ASS subtitle font family |
 | `watermarkFontFamily` | `Microsoft YaHei` | ASS watermark font family |
+
+`preferStreamedMux` is a deployment setting. The streamed render uses the output volume's measured free space for its size limit and retains the same frame, audio and publication checks. Without a verified picture clock, render follows the existing non-streamed path.
 
 Font families above are deployment defaults, not model tool parameters. Both must be nonblank strings without commas or line breaks; invalid values fail Config validation. A project can override the body subtitle family as described below, but not the watermark family. Deployments providing Noto Sans CJK SC can set both defaults to `Noto Sans CJK SC`. Selecting a family does not change `fontsDir` or install fonts. Legacy rendering may fall back if libass cannot find it; active `subtitle_visual` delivery requires the measured font selection to match the requested family. When the medium requires a mark and ending, the single ASS burn follows their concatenation and uses the same watermark family throughout.
 
@@ -427,7 +430,7 @@ Append-only. The tool registration carries a stable name, description, and schem
 These limits define what this package is and what it is not. They are current constraints, not a task backlog.
 
 - **ffmpeg and ffprobe are external** — the package starts whatever `ffmpegPath` and `ffprobePath` name. Missing `libass`, `minterpolate`, or the `screen` blend mode can fail measurement or encoding; the operation evidence retains the relevant command stderr.
-- **Delivery metadata does not expose arbitrary filters** — project-bible geometry, explicit medium and shared subtitle targets are validated and snapshotted; rate control, legacy subtitle outline, watermark, shipped ending hashes and limiter remain fixed. Only binaries, gains, encoder preference and fonts are plugin `Config` fields.
+- **Delivery metadata does not expose arbitrary filters** — project-bible geometry, explicit medium and shared subtitle targets are validated and snapshotted; rate control, legacy subtitle outline, watermark, shipped ending hashes and limiter remain fixed. Plugin configuration controls executable paths, gains, encoder and mux preferences, and fonts.
 - **Cache and log writes are not transactional** — failed renders can leave intermediate files for the next run to overwrite. Legacy final MP4 publication uses a staged sibling and rename after ban checks; explicit audio profiles publish MP4/music stems without replacement. Failures before publication retain the old delivery.
 - **Bans are not a global media filter** — generic FFmpeg tools and arbitrary external transcodes are not intercepted. Prepared copies are checked by their actual SHA256; official rendering associates encoded caches with the currently hashed source. Missing or stale mappings never establish an arbitrary transcode's original version.
 - **A required ending is rebuilt on every marked render** — the tail frame is re-extracted and re-proved, and the ending clip is re-encoded, even when the cache holds both. The proof is the point, and a cached ending could predate a re-cut.

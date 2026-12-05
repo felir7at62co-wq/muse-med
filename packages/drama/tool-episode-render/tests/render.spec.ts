@@ -1392,7 +1392,8 @@ describe('renderEpisode', () => {
         { shot: 2, startUs: clipDuration, durationUs: clipDuration }], clipDuration * 2 / 1_000_000))
       await writeFile(f.subtitle, srtDocument([{ start: '00:00:00,100', end: '00:00:00,500', text: '台词' }]))
       const channel = deliveryClockChannel(f, scenario)
-      const first = await render(f, channel, false, undefined, { resume: true })
+      const first = await render(f, channel, false, undefined, { resume: true,
+        settings: { ...settings, ...(scenario === 'unavailable source frame' ? { preferStreamedMux: true } : {}) } })
       expect(first.ok).toBe(true)
       const record = await readSourceRecord(sourceRecordPathFor(first.output))
       const mux = channel.calls.find(call => call.args.includes('+faststart'))
@@ -1401,6 +1402,7 @@ describe('renderEpisode', () => {
       const tailSource = seek?.args[seek.args.indexOf('-i') + 1]
       if (scenario === 'unavailable source frame') {
         expect(channel.clocks).toEqual([])
+        expect(mux?.args).not.toContain('-fs')
         expect(tailSource).toBe(join(f.paths.videoDir, 'shot_002.mp4'))
         expect(record?.delivery_inputs).not.toHaveProperty('picture_clock')
         expect(graph).toContain('atrim=end_sample=192800,alimiter')
@@ -1414,7 +1416,7 @@ describe('renderEpisode', () => {
       expect(record?.delivery_inputs?.picture_clock).toMatchObject({ fps: 60, body_end_frame: 120, total_frames: 240 })
       expect(graph).toContain('atrim=end_sample=192000,alimiter')
       expect(graph).toContain('adelay=delays=96000S:all=1')
-      const next = await render(f, channel, false, undefined, { resume: true })
+      const next = await render(f, channel, false, undefined, { resume: true, settings: { ...settings, preferStreamedMux: false } })
       expect(next).toMatchObject({ ok: true, output: first.output, written: [] })
       expect(channel.clocks.at(-1)).toMatchObject({ path: f.output, frames: 240 })
       expect(channel.calls.filter(call => call.args.includes('+faststart'))).toHaveLength(1)
@@ -1445,6 +1447,39 @@ describe('renderEpisode', () => {
       .not.toContain('subtitled.mp4')
     const receipt = await readSourceRecord(sourceRecordPathFor(result.output))
     expect(receipt?.delivery_inputs?.picture_clock).toMatchObject({ status: 'verified_cfr', total_frames: 240 })
+  })
+
+  it('uses bounded streamed mux when opted in after an ordinary render with the same inputs', async () => {
+    const f = await preparedProject()
+    await writeFile(f.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: 1_000_000 },
+      { shot: 2, startUs: 1_000_000, durationUs: 1_000_000 }], 2))
+    publication.freeBytes = 128 * 1024 ** 2 + 1024
+    const ordinary = deliveryClockChannel(f, 'verified')
+    const first = await render(f, ordinary, false, undefined, { resume: true })
+    expect(first).toMatchObject({ ok: true, output: f.output })
+    expect(ordinary.calls.find(call => call.args.includes('+faststart'))?.args).not.toContain('-fs')
+    const previous = await readFile(first.output)
+    const previousReceipt = await readFile(sourceRecordPathFor(first.output))
+    const optIn = { resume: true, settings: { ...settings, preferStreamedMux: true } }
+
+    publication.freeBytes = 128 * 1024 ** 2
+    const limited = deliveryClockChannel(f, 'verified')
+    await expect(render(f, limited, false, undefined, optIn)).rejects.toHaveProperty('code', 'RENDER_STORAGE')
+    expect(limited.calls.some(call => call.args.includes('+faststart'))).toBe(false)
+
+    publication.freeBytes += 1024
+    const streamed = deliveryClockChannel(f, 'verified')
+    const second = await render(f, streamed, false, undefined, optIn)
+    expect(second.ok).toBe(true)
+    expect(second.output).not.toBe(first.output)
+    const mux = streamed.calls.find(call => call.args.includes('+faststart'))!
+    expect(mux.args.slice(mux.args.indexOf('-fs'), mux.args.indexOf('-fs') + 2)).toEqual(['-fs', '1024'])
+    expect(streamed.clocks.map(({ path }) => basename(path))).toContain('concat.txt')
+    expect(streamed.calls.some(call => ['base.mp4', 'subtitled.mp4'].includes(basename(call.args.at(-1) ?? '')))).toBe(false)
+    const receipt = await readSourceRecord(sourceRecordPathFor(second.output))
+    expect(receipt?.delivery_inputs?.picture_clock).toMatchObject({ status: 'verified_cfr', total_frames: 240 })
+    expect(await readFile(first.output)).toEqual(previous)
+    expect(await readFile(sourceRecordPathFor(first.output))).toEqual(previousReceipt)
   })
 
   it.each(['ENOSYS', 'ENOTSUP'])('uses normal rendering when available space probing reports %s', async (code) => {

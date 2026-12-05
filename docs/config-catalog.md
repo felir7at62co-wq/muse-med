@@ -5254,6 +5254,8 @@ export interface Config {
   maxBgmVolume?: number
   /** Whether the GPU encoder is probed before each render; defaults to true. */
   preferNvenc?: boolean
+  /** Stream verified, resumable renders even if the intermediate cache has room. */
+  preferStreamedMux?: boolean
   /** Directory libass resolves the subtitle font from; defaults to `C:/Windows/Fonts`. */
   fontsDir?: string
   /** ASS subtitle font family; nonblank, no commas or line breaks; defaults to SimHei. */
