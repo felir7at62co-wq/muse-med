@@ -43,8 +43,9 @@ async function fixture() {
       identity: 'pass', wardrobe: 'pass', scene: 'pass', prop: 'pass', action_and_dialogue: 'pass', visible_artifacts: 'pass',
       continuity: 'pass', voice_and_speaker: 'awaiting_human_listening', av_sync: 'awaiting_human_listening',
       sensitive_content: 'pass', embedded_subtitles: 'absent' } }
-  const save = async (changes: Record<string, unknown> = {}) =>
+  const save = async (changes: Record<string, unknown> = {}) => {
     await writePlaceholder(reviewPath, JSON.stringify({ ...review, ...changes }))
+  }
   await save()
   const execution = { ...runContext(), agent }
   const call = async (changes: Record<string, unknown> = {}) =>
@@ -75,8 +76,10 @@ it('keeps cleaned-picture and independent original-audio evidence distinct, and 
 it('requires the pre-repair original for a local clip rather than reusing the selected clip evidence', async () => {
   const f = await fixture()
   const repair = { original_path: 'before-repair.mp4', original_sha256: previousSha }
-  const save = async (original: unknown) => await f.save({ subtitle_cleanup: 'not_required', local_clip_repair: repair,
-    source_qa: { version: 1, selected: f.selected, original } })
+  const save = async (original: unknown) => {
+    await f.save({ subtitle_cleanup: 'not_required', local_clip_repair: repair,
+      source_qa: { version: 1, selected: f.selected, original } })
+  }
   await save(evidence('before-repair.mp4', previousSha))
   expect(await f.call()).toMatchObject({ packages: [{ automatable_evidence_missing: [] }] })
   await save(f.original)
@@ -94,7 +97,9 @@ it('reports stale audio, missing frames, and missing receipts as work rather tha
   expect(await f.call()).toMatchObject({ packages: [{ automatable_evidence_missing: ['current_source_binding', 'source_qa.selected'],
     listening_pending: [], assessments_pending: ['voice_and_speaker', 'av_sync'] }] })
   await f.save({ video_path: null, audio_path: null })
-  expect(await f.call()).toMatchObject({ packages: [{ automatable_evidence_missing: expect.arrayContaining(['current_source_binding']) }] })
+  expect(await f.call()).toMatchObject({ packages: [{
+    automatable_evidence_missing: ['current_source_binding', 'source_qa.selected', 'source_qa.original'],
+  }] })
   await writePlaceholder(f.selection, JSON.stringify({ shots: [{ ...f.row, audio: undefined, audio_sha256: pictureSha }] }))
   await f.save({ audio_path: undefined, audio_sha256: undefined, subtitle_cleanup: 'not_required' })
   expect(await f.call()).toMatchObject({ packages: [{ automatable_evidence_missing: [] }] })
@@ -120,7 +125,8 @@ it('retains an unexpected parser failure rather than labelling it a malformed re
   const parse = JSON.parse, failure = new Error('unexpected parser failure')
   const spy = vi.spyOn(JSON, 'parse').mockImplementation((text, reviver) => {
     if (text === sentinel) throw failure
-    return parse(text, reviver)
+    const value: unknown = parse(text, reviver)
+    return value
   })
   try { await expect(f.call()).rejects.toBe(failure) } finally { spy.mockRestore() }
 })
