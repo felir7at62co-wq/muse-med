@@ -33,7 +33,7 @@ Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary
 
 ### 上传剧本与创建项目
 
-`jubian_manuscript` 读取当前登记选项和稿件身份，原样上传本地 DOC/DOCX/UTF-8 TXT 对象，登记 Word 剧本与原文文件，并通过 `start_produce` 创建绑定稿件的手动项目。`jubian_project` 创建或读取手动项目，并查询原操作回执。版权、原文文件、团队和项目设置须明确提供；迭代、重写、剧本重做类登记还要写明来源剧本名和来源平台，采买改编只能在剧变工作台登记。上传、登记和项目创建分别报告；项目回读须核对精确 ID 和稿件绑定。`start_produce` 本身已经创建项目，同一请求不要再调用 `create`。这些操作不会启动 AI 解析或视频生成。
+`jubian_manuscript` 读取当前登记选项和稿件身份，原样上传本地 DOC/DOCX/UTF-8 TXT 对象，登记 Word 剧本与原文文件，并通过 `start_produce` 创建绑定稿件的手动项目。`jubian_project` 创建或读取手动项目，并查询原操作回执。版权、原文文件、团队和项目设置须明确提供；迭代、重写、剧本重做类登记还要写明来源剧本名和来源平台，采买改编只能在剧变工作台登记。上传、登记和项目创建分别报告；项目回读须核对精确 ID 和稿件绑定。本次调用发出的登记会被回读：在同名的可绑定稿件中按两份 Word 的 objectKey 找到新稿件（查找范围受 `projectSharePageSize` 和 `projectSharePageLimit` 限制），逐项比对发送的字段，剧变存成空值的（`lost_fields`）或存成别的值的（`changed_fields`）都在结果和提示里点名；原 key 回放不发请求。`start_produce` 本身已经创建项目，同一请求不要再调用 `create`。这些操作不会启动 AI 解析或视频生成。
 
 内容项目创建前检查平台是否已有同稿件、同工作台的关联。在同一账本内，两个创建入口共用持久关联锁：已有提交会阻止不同 key 再建，即使原结果未知。此保护不协调不同账本目录或电脑。
 
@@ -48,7 +48,7 @@ Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary
 
 提供方可见清单不是全局访问权限审计。本地锁不协调其他电脑，提供方未提供条件写入保证。离线夹具验证已观察到的官方前端请求；真实账号分享、不可见授权的保留与接收人访问仍须在目标账号实际验证。工具不删除已有分享，不自动重试提交。
 
-`projectSharePageSize`（100，范围 1–1000）和 `projectSharePageLimit`（20，范围 1–100）限制单次项目或分享清单扫描。`projectShareMaxDirectoryItems`（10000，范围 1–100000）限制接收人解析，`projectShareMaxPreviewBytes`（2097152，范围 1024–33554432）限制冻结预览，`projectShareMaxResultChars`（24000，范围 2048–1000000）限制查询结果。达到限制不能形成可安全提交的基线。
+`projectSharePageSize`（100，范围 1–1000）和 `projectSharePageLimit`（20，范围 1–100）限制单次项目、分享或同名稿件清单扫描。`projectShareMaxDirectoryItems`（10000，范围 1–100000）限制接收人解析，`projectShareMaxPreviewBytes`（2097152，范围 1024–33554432）限制冻结预览，`projectShareMaxResultChars`（24000，范围 2048–1000000）限制查询结果。达到限制不能形成可安全提交的基线。
 
 在需要读取或改变剧变制作的任意 preset 里挂载这一行，然后把任务交给模型；工具会在描述中说明各自的副作用。
 

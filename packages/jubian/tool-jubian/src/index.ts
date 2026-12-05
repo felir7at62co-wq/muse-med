@@ -156,9 +156,9 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   documentUploadMaxBytes?: number
   /** Total document-upload timeout including destination discovery; positive integer milliseconds, default 120000. */
   documentUploadTimeoutMs?: number
-  /** Rows per project/share inventory page; integer 1..1000, default 100. */
+  /** Rows per project, share or same-name manuscript inventory page; integer 1..1000, default 100. */
   projectSharePageSize?: number
-  /** Maximum pages per project/share inventory; integer 1..100, default 20. */
+  /** Maximum pages per project, share or same-name manuscript inventory; integer 1..100, default 20. */
   projectSharePageLimit?: number
   /** Maximum selectable directory entries; integer 1..100000, default 10000. */
   projectShareMaxDirectoryItems?: number
@@ -1032,7 +1032,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     },
     output: OUTPUT,
     execute: (args, exec) => guarded<ManuscriptArgs>('jubian_manuscript', input =>
-      manuscriptMethod(client, ledger, input, { ...documentUploadOptions, signal: exec.signal }))(args),
+      manuscriptMethod(client, ledger, input, { ...documentUploadOptions, signal: exec.signal }, projectShare))(args),
   })))
 
   ctx.effect(() => registerJubianTool(defineTool({
