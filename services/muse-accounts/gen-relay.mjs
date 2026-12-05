@@ -33,7 +33,7 @@ const TEXT={
  clipNotRecorded:'片子记录没写上，这次没有出片，也没有扣钱',
  jobNotRecorded:'任务记录没写上，这次没有生成，也没有扣钱',
  notConfigured:'生成服务还没配置好',upstream:'供应商暂时不可用，请稍后再试',allImage:'所有出图渠道暂时都不可用，请稍后再试',
- explicitImage:`这个模型的供应商暂时不可用；用 ${IMAGE_LOGICAL} 会自动换其他渠道`,
+ modelUnavailable:'这个模型现在不能用',
  uncertain:'没有收到供应商的明确回答，结果不确定；不会自动重交，以免重复扣费',interrupted:'网关重启，任务还没发给供应商，请重新提交',
  content:'内容没有通过供应商审核，请修改提示词或参考图',rejected:'供应商不接受这次请求的参数',badResponse:'供应商回了结果，但没有成品',
  taskFailed:'供应商生成失败',storage:'成品没能存进对象存储，请联系管理员',
@@ -44,6 +44,8 @@ const CLIP_ADMISSION_FAILED=Object.freeze({status:'failed',error_kind:'interrupt
 const GEN_ADMISSION_FAILED=Object.freeze({...CLIP_ADMISSION_FAILED,error_text:TEXT.jobNotRecorded});
 /** Optional record label: what an output is for (the console groups project pages by it). */
 const PURPOSES=Object.freeze(['asset','shot','poster','other']);
+/** What a failed named-image job stored before 12-06; read back as TEXT.modelUnavailable, since those jobs kept no reason. */
+const OLD_EXPLICIT_IMAGE=`这个模型的供应商暂时不可用；用 ${IMAGE_LOGICAL} 会自动换其他渠道`;
 const WHY={upstream_quota:'余额或额度不足',supplier_refused:'供应商拒绝了这个模型',rate_limited:'请求太多',server_error:'供应商出错',unsent:'连不上供应商',not_configured:'没有配置钥匙'};
 
 const GPT=Object.freeze({protocol:'openai',ratios:['1:1','2:3'],counts:[1,2,3,4],sizes:{'1:1':'1024x1024','2:3':'1024x1536'},maxRefs:8,quoteTokens:{input:300,output:6300,perRef:1100}});
@@ -528,11 +530,9 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  function jobView(row,{list}){
   const outputs=parse(row.outputs_json,[]).filter(item=>plain(item)&&!item.gone).map(item=>({ref:item.ref,kind:item.kind,...Number.isFinite(item.w)?{w:item.w}:{},...Number.isFinite(item.h)?{h:item.h}:{},...Number.isFinite(item.sec)?{sec:item.sec}:{}}));
   const attempts=parse(row.attempts_json,[]);
-  const units=parse(row.units_json,{});
   let error;
   if(row.error_kind){
-   error={kind:row.error_kind,text:row.error_text??''};
-   if(row.error_kind==='upstream_unavailable'&&row.kind==='image'&&units.requested_model&&units.requested_model!==IMAGE_LOGICAL)error.hint=IMAGE_LOGICAL;
+   error={kind:row.error_kind,text:row.kind==='image'&&row.error_text===OLD_EXPLICIT_IMAGE?TEXT.modelUnavailable:row.error_text??''};
    if(row.error_kind==='upstream_unavailable'&&row.kind==='video')error.alternatives=alternatives(row.model);
   }
   return {job_id:row.id,request_id:row.request_id,kind:row.kind,state:row.status,...row.progress===null||row.progress===undefined?{}:{progress:row.progress},...error?{error}:{},outputs,
@@ -600,7 +600,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    case 'task_failed':return {status:'failed',error_kind:'upstream_failed',error_text:TEXT.taskFailed,...refund};
   }
   const why=WHY[kind]??'供应商出错';
-  const message=row.kind==='image'?(params.explicit?TEXT.explicitImage:TEXT.allImage):row.kind==='video'?`出视频模型 ${model} 暂时不可用（${why}），可以换一个模型再试`:TEXT.upstream;
+  const message=row.kind==='image'?(params.explicit?`出图模型 ${model} 现在不能用（${why}）`:TEXT.allImage):row.kind==='video'?`出视频模型 ${model} 暂时不可用（${why}），可以换一个模型再试`:TEXT.upstream;
   return {status:'failed',error_kind:'upstream_unavailable',error_text:message,...refund};
  }
  async function withRetry(operation){

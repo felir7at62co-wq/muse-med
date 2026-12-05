@@ -206,7 +206,11 @@ test('image timeouts move on with a possible double charge; refusals, explicit m
  mode='down';before=s.jubian.calls.length;
  const c=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t3',model:'gpt-image-2.5-flare',prompt:PROMPT,carded:false}})).body.job_id);
  assert.equal(c.state,'failed');assert.equal(s.jubian.calls.length-before,1,'a named model is never switched');
- assert.deepEqual(c.error,{kind:'upstream_unavailable',text:'这个模型的供应商暂时不可用；用 muse-image 会自动换其他渠道',hint:'muse-image'});
+ assert.deepEqual(c.error,{kind:'upstream_unavailable',text:'出图模型 gpt-image-2.5-flare 现在不能用（请求太多）'},'names the model and why, and points at no other channel');
+ // A job stored before 12-06 kept a sentence that pointed at muse-image and no reason; it reads back as the plain sentence.
+ const stored=new DatabaseSync(join(s.root,'generations','generations.sqlite'));
+ try{stored.exec('PRAGMA busy_timeout=5000');stored.prepare('UPDATE generations SET error_text=? WHERE id=?').run('这个模型的供应商暂时不可用；用 muse-image 会自动换其他渠道',c.job_id);}finally{stored.close();}
+ assert.deepEqual((await s.job(c.job_id)).error,{kind:'upstream_unavailable',text:'这个模型现在不能用'});
  before=s.jubian.calls.length;
  const d=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t4',prompt:PROMPT,carded:false}})).body.job_id);
  assert.equal(s.jubian.calls.length-before,5);assert.equal(d.error.text,'所有出图渠道暂时都不可用，请稍后再试');assert.equal(d.error.hint,undefined);
