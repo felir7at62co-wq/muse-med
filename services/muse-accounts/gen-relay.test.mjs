@@ -403,6 +403,22 @@ test('MediaKit upscale and erase price the reported duration at Volcengine list 
  assert.equal((await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:up.outputs[0].ref}})).body.fen,31,'its stored length prices the quote');
 });
 
+test('MediaKit without a reported length charges the stored output\'s measured length; only an unreadable output leaves the quote',async t=>{
+ let outputLength={seconds:12.4,fps:25};
+ const probe=async url=>url.includes('muse-gen/out/')?outputLength:{failed:'exit 1'};
+ const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'succeeded',resultUrl:'https://mediakit.example/out.mp4'};}};
+ const s=await setup(t,{mediakit,probe});
+ const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'d'.repeat(64)}});
+ s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:5_000_000,contentType:'video/mp4'});
+ const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'n1',source:upload.body.ref,carded:false}})).body.job_id);
+ assert.equal(s.store.get(up.job_id).quote_fen,1500,'the unreadable source was quoted at the longest length');
+ assert.deepEqual(up.cost,{fen:31,yuan:'0.31',state:'exact',basis:'MediaKit 画质提升标准版，火山没回时长，按出片实测 12.4 秒、1080p 25fps'});
+ outputLength={failed:'exit 1'};
+ const er=await s.settled((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'n2',source:upload.body.ref,carded:false}})).body.job_id);
+ assert.deepEqual(er.cost,{fen:1000,yuan:'10.00',state:'estimated',basis:'MediaKit 字幕擦除，火山没回时长，按报价估算'});
+ assert.ok(s.logs.includes(`[muse-gen] job ${er.job_id} output length unreadable (exit 1); the quote of 1000 fen stands`));
+});
+
 test('an uploaded MediaKit source is measured once through a short signed link; too long is refused, unreadable is quoted at the longest length',async t=>{
  const probes=[],lengths={};
  const probe=async url=>{probes.push(url);const ref=Object.keys(lengths).find(key=>url.includes(key));return lengths[ref];};
@@ -420,7 +436,7 @@ test('an uploaded MediaKit source is measured once through a short signed link; 
  assert.match(probes[0],/X-Tos-Signature/);assert.equal(s.tos.signed.at(-1).expiresSec,300);
  const long=await upload({seconds:700.4,fps:25});
  const refused=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'l1',source:long,carded:false}});
- assert.deepEqual([refused.status,refused.body.reason],[400,'源视频 700 秒，画质提升和擦字幕最长 600 秒']);
+ assert.deepEqual([refused.status,refused.body.reason],[400,'源视频超过 10 分钟，请先剪短或分段再转']);
  const broken=await upload({failed:'exit 1'});
  const capped=await s.call('POST','/api/muse/gen/erase/quote',{body:{source:broken}});
  assert.equal(capped.body.fen,1000);
@@ -609,6 +625,25 @@ test('剧变\'s own charge for an image reaches its job as exact micro-yuan with
  assert.equal(s.store.byRequest('acct','still-running').cost_micros,null);
  await s.relay.close();
  assert.equal(s.relay.supplierSettled({key:'gen:acct:supplier-1',micros:1}),false,'a closed relay records nothing');
+});
+
+test('a hold above the actual cost settles at the actual cost: ledger, wallet and job record agree (P-B45)',async t=>{
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true});t.after(()=>ledger.close());
+ const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
+ credit.transfer({actor:'acct',requestId:'fund-hold',from:'company',to:'p:acct',fen:10000,via:'console'});
+ const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'succeeded',resultUrl:'https://mediakit.example/out.mp4',durationSec:12.4};}};
+ const s=await setup(t,{credit,mediakit});
+ const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'e'.repeat(64)}});
+ s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:5_000_000,contentType:'video/mp4'});
+ const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'hold-1',source:upload.body.ref,carded:false}})).body.job_id);
+ assert.equal(s.store.get(up.job_id).quote_fen,1500,'the hold was the longest-length quote');
+ const charge=ledger.charge('gen:acct:hold-1');
+ assert.deepEqual([charge.held,charge.micros,up.cost.fen,up.cost.state],[0,310000,31,'exact']);
+ assert.deepEqual([ledger.wallet('p:acct').held,ledger.wallet('p:acct').spent],[0,310000],'the rest of the hold went back');
+ const image=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'hold-2',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.ok(s.store.get(image.job_id).quote_fen>image.cost.fen,'the image hold was above its cost');
+ assert.deepEqual([ledger.charge('gen:acct:hold-2').held,ledger.charge('gen:acct:hold-2').micros],[0,image.cost.fen*10000]);
+ assert.deepEqual([ledger.wallet('p:acct').held,ledger.wallet('p:acct').spent],[0,310000+image.cost.fen*10000]);
 });
 
 test('a refused image attempt keeps 剧变 request id in its stored attempt and out of the job view',async t=>{

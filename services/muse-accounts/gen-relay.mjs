@@ -369,7 +369,9 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(measured.size>=1000)measured.delete(measured.keys().next().value);
   measured.set(source.ref,result);return result;
  }
- const tooLong=seconds=>seconds!==null&&seconds>limits.mediakitMaxSeconds?invalid(`源视频 ${Math.round(seconds)} 秒，画质提升和擦字幕最长 ${limits.mediakitMaxSeconds} 秒`):null;
+ // The refusal names the configured limit (MUSE_GEN_MEDIAKIT_MAX_SECONDS) in minutes when it is whole minutes.
+ const maxLength=()=>limits.mediakitMaxSeconds%60===0?`${limits.mediakitMaxSeconds/60} 分钟`:`${limits.mediakitMaxSeconds} 秒`;
+ const tooLong=seconds=>seconds!==null&&seconds>limits.mediakitMaxSeconds?invalid(`源视频超过 ${maxLength()}，请先剪短或分段再转`):null;
  const upscaleDefault=()=>models.upscale.resolutions.includes('1080p')?'1080p':models.upscale.resolutions[0];
  async function resolveRefs(list,session,want,max,resolve=ref=>resolveRef(ref,session,want)){
   if(list===undefined)return [];
@@ -827,6 +829,17 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   }
   return finish(row,params,failure(row,params,content?'content_rejected':'task_failed'));
  }
+ // An upscale or erase priced by a length: MediaKit's report, or the stored output's when MediaKit reported none (`measuredBy` comes before the length in the basis).
+ function mediakitCost(row,params,units,seconds,fps,measuredBy){
+  const known=Number.isFinite(seconds),length=known?Math.round(seconds*10)/10:null;
+  if(row.kind==='upscale'){
+   const cost=pricing.upscaleCost(seconds,row.quote_fen,params.resolution,fps);
+   const basis=known?`MediaKit 画质提升标准版，${measuredBy}${length} 秒、${params.resolution}${Number.isFinite(fps)?' '+Math.round(fps)+'fps':''}`:'MediaKit 画质提升，火山没回时长，按报价估算';
+   return {cost,basis,units:{...units,...known?{seconds}:{}}};
+  }
+  const cost=pricing.eraseCost(seconds,row.quote_fen);
+  return {cost,basis:known?`MediaKit 字幕擦除精细化版，${measuredBy}${length} 秒`:'MediaKit 字幕擦除，火山没回时长，按报价估算',units:{...units,...known?{seconds}:{}}};
+ }
  async function completeTask(row,params,state){
   const key=`muse-gen/out/${month(row.created_at)}/${row.id}/0.mp4`;
   const seconds=row.kind==='video'?(Number.isFinite(state.durationSec)?state.durationSec:params.duration_sec):state.durationSec;
@@ -835,15 +848,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    cost=pricing.videoCost({model:row.model,tokens:state.tokens,resolution:params.resolution,quoteFen:row.quote_fen});
    basis=Number.isSafeInteger(state.tokens)&&cost.state==='exact'?`剧变 ${row.model}，按 token：${state.tokens}（${params.resolution} ${seconds} 秒）`:`剧变 ${row.model}，供应商没回用量，按报价估算`;
    units={...units,seconds,resolution:params.resolution,...Number.isSafeInteger(state.tokens)?{tokens:state.tokens}:{}};
-  }else if(row.kind==='upscale'){
-   cost=pricing.upscaleCost(state.durationSec,row.quote_fen,params.resolution,state.fps);
-   basis=Number.isFinite(state.durationSec)?`MediaKit 画质提升标准版，按 ${Math.round(state.durationSec*10)/10} 秒、${params.resolution}${Number.isFinite(state.fps)?' '+Math.round(state.fps)+'fps':''}`:'MediaKit 画质提升，火山没回时长，按报价估算';
-   units={...units,...Number.isFinite(state.durationSec)?{seconds:state.durationSec}:{}};
-  }else{
-   cost=pricing.eraseCost(state.durationSec,row.quote_fen);basis=Number.isFinite(state.durationSec)?`MediaKit 字幕擦除精细化版，按 ${Math.round(state.durationSec*10)/10} 秒`:'MediaKit 字幕擦除，火山没回时长，按报价估算';
-   units={...units,...Number.isFinite(state.durationSec)?{seconds:state.durationSec}:{}};
-  }
-  const fields={units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis,price_version:cost.version};
+  }else({cost,basis,units}=mediakitCost(row,params,units,state.durationSec,state.fps,'按 '));
+  let fields={units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis,price_version:cost.version};
   let head;
   try{head=await fetchInto(key,state.resultUrl,'video/mp4');}
   catch(error){
@@ -858,7 +864,18 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    console.error(`[muse-gen] job ${row.id} output not stored after ${refetches+1} reads of the task; charged ${fields.cost_fen??'unpriced'} fen, recorded for a refund at the supplier's amount`);
    return finish(row,params,{...fields,units_json:JSON.stringify({...units,output_lost:true}),status:'failed',error_kind:'storage_failed',error_text:TEXT.storageLost});
   }
-  const output={ref:`go_${row.id.slice(3)}_0`,kind:'video',key,mime:/^video\//.test(head.contentType??'')?head.contentType:'video/mp4',bytes:head.bytes,...Number.isFinite(seconds)?{sec:seconds}:{}};
+  // MediaKit reported no length: the stored output, as long as its source, is measured instead, so a quote made at the longest
+  // accepted length is not what the job costs. Only when the output cannot be read either does the quote stand.
+  if(row.kind!=='video'&&!Number.isFinite(state.durationSec)){
+   const read=probe?await probe(tos.presignGet(key,{expiresSec:300})):{failed:'no probe configured'};
+   if(closed)return;// A restart polls the task again.
+   if(read.failed===undefined){
+    ({cost,basis,units}=mediakitCost(row,params,units,read.seconds,read.fps,'火山没回时长，按出片实测 '));
+    fields={...fields,units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis,price_version:cost.version};
+   }else console.error(`[muse-gen] job ${row.id} output length unreadable (${read.failed}); the quote of ${row.quote_fen??'unpriced'} fen stands`);
+  }
+  const length=row.kind==='video'?seconds:units.seconds;
+  const output={ref:`go_${row.id.slice(3)}_0`,kind:'video',key,mime:/^video\//.test(head.contentType??'')?head.contentType:'video/mp4',bytes:head.bytes,...Number.isFinite(length)?{sec:length}:{}};
   return finish(row,params,{...fields,status:'done',progress:null,outputs_json:JSON.stringify([output])});
  }
 
