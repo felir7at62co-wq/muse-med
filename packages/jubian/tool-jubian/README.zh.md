@@ -242,7 +242,7 @@ inherited process environment (read-only, highest)
 
 `jubian_budget` 和 `jubianBudget` 设置命名空间共享 `<账本目录>/authorization.json` 及计费调用账务读取方。组合短剧设置段时，未保存预算的项目读取为 `source: uncapped`，`limit_cents` 与 `remaining_cents` 为 null；其收费调用带有正数报价或估算即可不设上限发送；已保存的项目预算就是该项目的上限。没有该设置段时，未保存预算的项目在保存预算前被拒绝。聊天更新要求真实用户预算文字明确对应项目或 Session 的绑定项目，或真实 `ask_user_question` 回答明确询问该项目总预算。Assistant 自述、无关答案、已撤回授权或金额不符均不能授权更新。读取返回精确修订；更新保留已花、预留及估算，立即返回实际保存数据，无需重启。[项目圣经技能](../../drama/skills/skills/tweet-drama-project-bible/SKILL.md) 描述缺少授权时的询问。设置写入方将用户提交项目总额度视为授权；这一本地流程不对拥有直接文件访问权限的用户隔离文件。
 
-`jubian_budget` 的 `funds` 读取当前剧变账号余额（`available_cny` 是剩余金额减去运行中任务的预扣）和已登录用户的 Muse 额度。两个账号分别读取，读不到的一方返回固定代码和原因；带 `script_id` 时结果还包含该项目预算。这些数值只供 Agent 和用户参考，从不拒绝、预留或扣费。剧变视频提交前没有报价，Agent 的 `estimated_cost_cny` 可能远低于实际扣费；任务生成后，实际费用见任务行的 `real_cost`。
+`jubian_budget` 的 `funds` 读取当前剧变账号余额（`available_cny` 是剩余金额减去运行中任务的预扣）和已登录用户的 Muse 额度。两个账号分别读取，读不到的一方返回固定代码和原因；带 `script_id` 时结果还包含该项目预算。这些数值只供 Agent 和用户参考，从不拒绝、预留或扣费。剧变视频提交前没有报价，Agent 的 `estimated_cost_cny` 可能远低于实际扣费；任务生成后，实际费用见任务行的 `real_cost`；读到后，本地已结算按该实扣计入。
 
 已注册工具就是全部面向模型的表面。本包不发布系统提示词区段，因此模型需要的每条操作事实都写在工具描述或 schema 描述里。
 
@@ -551,11 +551,11 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 只有 intent 没有 settle 的那条，就是超时留下的"未知态"，也是回答那次调用到底扣没扣费的唯一依据。只有 HTTP 为 2xx 且信封 `code` 为 `0` 或 `200` 时 `outcome` 才是 `accepted`；其余一律 `unknown`。
 
-受账本保护的写入回执将本次预留与项目累计分开。`budget.this_submission.reservation` 的 `recorded` 状态包含 `amount`、`unit` 和 `quote_or_estimate` 依据；`not_required` 表示非付费方法，`unavailable` 则保留付费历史记录缺少金额或货币的未知状态。`provider_billing: not_observed` 表明本回执不能证明提供方实扣，即使预留为已核实的零价也如此。`this_submission.estimated: true` 标明该金额来自估价；由调用方估价时，`this_submission.estimate_basis` 保留其声明的依据。
+受账本保护的写入回执将本次预留与项目累计分开。`budget.this_submission.reservation` 的 `recorded` 状态包含 `amount`、`unit` 和 `quote_or_estimate` 依据；`not_required` 表示非付费方法，`unavailable` 则保留付费历史记录缺少金额或货币的未知状态。`provider_billing: not_observed` 表明本回执不能证明提供方实扣，即使预留为已核实的零价也如此。账本记下与该请求关联的每个任务的 `real_cost` 后，`provider_billing` 为 `{status: observed, amount, unit: CNY, task_ids}`。`this_submission.estimated: true` 标明该金额来自估价；由调用方估价时，`this_submission.estimate_basis` 保留其声明的依据。
 
 `budget.project_accounting` 用 `accepted_reservations_cents` 和 `pending_reservations_cents` 报告本次提交前项目已接受与待定的本地预留合计，并带 `scope: project_before_submission`、`basis: local_reservations` 和 `unit`。未检查项目额度（包括不设上限的项目）或重放时，该字段为 null。新写入保留 `budget.status: authorized`；重放报告 `not_rechecked` 和原始预留，不重复授权，也不用当前项目累计替代原提交金额。原生视频提交／恢复与旧生成操作回放均使用这些分组；新批次每项分别报告自己的预留，并使用整批提交前共同的项目累计。
 
-实际费用报告单独采用提供方任务行 `real_cost` 观测。包括 ASR 在内的未返回费用保持未知，不当作零；已知任务行合计不代表整集官方总实扣。
+实际费用报告单独采用提供方任务行 `real_cost` 观测。工具得知任务 ID 时把请求与任务关联：原生视频提交或对账认领到自己的任务、超分或去字幕被接受，以及生图请求的生成图行指向同项目的生图任务时。通过 `jubian_video` 的 `task` 或 `tasks` 读到已结束的任务行，或在生图回读中读到任务行时，其 `real_cost` 记入关联的那一次请求；`budget_settled` 列出本次新记入的实扣，项目已结算随后按实扣计入该请求。同时关联多次请求的任务不记给任何一方。包括 ASR 在内的未返回费用保持未知，不当作零；已知任务行合计不代表整集官方总实扣。
 
 `erase_subtitle` 未提供显式估算时，会从实时 taskType=10 目录读取所选模型价格。`quzimuToB` 按源片时长向上取整到整分钟，再按目录元/分钟单价计算，并将人民币金额向上取整到分；仅当实时目录唯一匹配 `ark-erase-video-subtitle-pro / AI_MEDIA_KIT / 67`、数值价格为 `0` 且单位为 `元/条` 时，允许不依赖项目额度按 `0.00 CNY` 提交去字幕。提交前记录零价、模型规格和观察时间，原幂等 key 仍防止重复请求。其他零价路线保留正额预留；缺价、身份不唯一或单位不受支持不能证明免费。这些是保守的预算预留，并非实际结算账单。已知模型若无权读取目录，仍可沿用现有可信授权文件中的估算；两者都没有时，没有报价的请求仍被拒绝。调用方也可同时提供 `estimated_cost_cny` 和 `estimate_basis`，据当前价格或可比实际费用作正额人民币预留。估算不发送给提供方、不提高项目预算上限；同一 key 回放不会发出新请求。
 
@@ -826,7 +826,7 @@ Host 对 `dsh-tools`、`dsh-credentials`、`dsh-jubian` 和 `dsh-jubian-api` 的
 - **提供方的 `taskExecute` 与 `terminate` 没有实现** —— 流水线自己的客户端从不调用它们，在这里加上就只是没有证据的转写。如果哪天需要中止一个失控任务，`terminate` 就是最明显的缺口。
 - **不注册系统提示词区段** —— 部署方无法在不改包的情况下调整这些工具的模型指引，提供方一旦重命名某个方法，描述会一直过时到包被改动为止。
 
-视频提交接受每个 preview 的 Agent 估算 `estimated_cost_cny` 与 `estimate_basis`，依据项目模型的当前目录价格和用量或同规格已结算费用。剧变视频提交前没有报价，估算可能明显低于实际扣费；任务生成后，实际费用见提供方任务行的 `real_cost`。估算用于预留额度，不等于实际账单。批量提交在任何 PUT 前预留总额。时长上限未知不会阻止正整数秒，也不授权更换当前会话选定的模型。
+视频提交接受每个 preview 的 Agent 估算 `estimated_cost_cny` 与 `estimate_basis`，依据项目模型的当前目录价格和用量或同规格已结算费用。剧变视频提交前没有报价，估算可能明显低于实际扣费；任务生成后，实际费用见提供方任务行的 `real_cost`。估算用于预留额度，直到读到任务行的 `real_cost`，此后该请求按实扣结算。批量提交在任何 PUT 前预留总额。时长上限未知不会阻止正整数秒，也不授权更换当前会话选定的模型。
 
 <a id="dev-note"></a>
 ### 开发备注

@@ -41,7 +41,9 @@ import type { AssetNameLimit } from './naming.ts'
 import type { AssetCategory, Naming } from './naming.ts'
 import { uploadAudioReferenceMethod, uploadReferenceMethod } from './reference.ts'
 import type { ReferenceUploadDeps } from './reference.ts'
-import { bodyHash, estimatedCostReservation, need, recordedWriteBudget, requireKey, writeUnderLedger } from './write.ts'
+import { bodyHash, estimatedCostReservation, need, recordedWriteBudget, requireKey, withProviderBilling,
+  writeUnderLedger, type WriteBudgetReceipt } from './write.ts'
+import { settleImageTask, settleTaskRows, type SettledCharge } from './billing.ts'
 import { storyboardEditMethod } from './storyboard-edit.ts'
 import { storyboardCreateReadback } from './storyboard-create-readback.ts'
 import { defaultProjectInventoryLimits, productionRows } from './project-inventory.ts'
@@ -522,6 +524,8 @@ interface ImageReadback {
   observed_status: string | null
   waited_ms: number
   error: string | null
+  /** Provider task the generated-image row named, when the readback read one. */
+  task_id: number | null
 }
 
 /** Preserve the provider's classified terminal failure without exposing its raw message. */
@@ -534,12 +538,32 @@ function failedImageReadback(generation: NonNullable<ReturnType<typeof readImage
       : generation.error_code === 'insufficient_credits'
         ? `原生图任务${task}已因供应商额度不足失败；先由用户处理额度，不能自动重投。`
         : `原生图任务${task}已失败：供应商报告生成失败。原请求不可继续等待。`
-  return { status: 'failed', material_id: null, image_url: null, observed_status: 'failed', waited_ms: waitedMs, error }
+  return { status: 'failed', material_id: null, image_url: null, observed_status: 'failed', waited_ms: waitedMs, error,
+    task_id: generation.task_id }
+}
+
+/**
+ * Report the ledger charges a task read just recorded, under one field the agent can read.
+ * @param settled - Charges written by {@link settleTaskRows}.
+ * @returns `{ budget_settled }`, or nothing when no charge was written.
+ */
+function settledField(settled: readonly SettledCharge[]): { budget_settled?: readonly SettledCharge[] } {
+  return settled.length === 0 ? {} : { budget_settled: settled }
+}
+
+/**
+ * Attach the task an accepted processing request created to its ledger record.
+ * @param ledger - The write-path ledger.
+ * @param key - The request's idempotency key.
+ * @param taskId - Task ID from the acceptance response, or null when the response named none.
+ */
+async function linkAcceptedTask(ledger: JubianLedger, key: string | undefined, taskId: string | null): Promise<void> {
+  if (taskId !== null) await ledger.linkTasks(requireKey(key), [positiveInteger(taskId)])
 }
 
 /** One readback with nothing read and one reason why. */
 function unread(status: 'replayed' | 'unverified', error: string): ImageReadback {
-  return { status, material_id: null, image_url: null, observed_status: null, waited_ms: 0, error }
+  return { status, material_id: null, image_url: null, observed_status: null, waited_ms: 0, error, task_id: null }
 }
 
 /** How to keep a finished image locally: 剧变's image links can end in .jpg while the file is a PNG. */
@@ -662,7 +686,7 @@ async function awaitGeneratedImage(client: JubianClient, assetId: number,
         }
         const image = readGeneratedImage(onlyRow)
         return { status: 'active', material_id: image.material_id, image_url: image.url,
-          observed_status: observed, waited_ms: now() - started, error: null }
+          observed_status: observed, waited_ms: now() - started, error: null, task_id: generation?.task_id ?? null }
       } catch (error) {
         // The image row can lag the status it belongs to by one poll; any other
         // failure is a real one and is reported rather than slept over.
@@ -693,26 +717,26 @@ async function awaitGeneratedImage(client: JubianClient, assetId: number,
           throw new JubianError('CONTRACT_CHANGED', 'Generated image candidate requires a material identity and HTTPS URL')
         }
         return { status: 'generated', material_id: image.material_id, image_url: image.url,
-          observed_status: null, waited_ms: now() - started, error: null }
+          observed_status: null, waited_ms: now() - started, error: null, task_id: generation?.task_id ?? null }
       } catch (error) {
         if (!(error instanceof JubianError) || error.code !== 'CONTRACT_CHANGED') throw error
         lastError = error.message
       }
     } else if ((FAILED_STATUSES as readonly string[]).includes(observed.trim().toLowerCase())) {
       return { status: 'failed', material_id: null, image_url: null, observed_status: observed,
-        waited_ms: now() - started, error: `资产状态为 ${observed}，不会再有生成图。` }
+        waited_ms: now() - started, error: `资产状态为 ${observed}，不会再有生成图。`, task_id: null }
     }
     const elapsed = now() - started
     if (elapsed + interval > budget) {
       return { status: 'timeout', material_id: null, image_url: null, observed_status: observed,
-        waited_ms: elapsed,
+        waited_ms: elapsed, task_id: null,
         error: `回读超时：在 ${budget}ms 内没有核实可用生成图`
           + `（最后观察到的状态：${observed ?? '未提供'}${lastError === null ? '' : `；生成图读取失败：${lastError}`}）。`
           + '本地已记录受理，供应商实际扣费须另行核对；不要换 key 重投。' }
     }
     if (await releasedDuring(() => sleep(interval), release)) {
       return { status: 'still_running', material_id: null, image_url: null, observed_status: observed,
-        waited_ms: now() - started, error: '用户发来了新消息，回读等待已提前结束。' }
+        waited_ms: now() - started, error: '用户发来了新消息，回读等待已提前结束。', task_id: null }
     }
   }
 }
@@ -1263,7 +1287,8 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
     }
     case 'task': {
       const result = await client.request({ method: 'GET', path: `/admin/aigc/video/task/${need(args.task_id)}` })
-      return { task: readTaskPage(result.data) }
+      const task = readTaskPage(result.data)
+      return { task, ...settledField(await settleTaskRows(ledger, [task])) }
     }
     case 'sources':
       return { sources: await readVideoSources(client, { script_id: need(args.script_id),
@@ -1325,12 +1350,14 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
             returned: rows.length, queried_at: new Date().toISOString(), page_num: 1, page_size: size,
             pages_read: pagesRead, total_verified: complete, complete, has_more: complete ? false : null,
             next_page: null, project_complete: false },
+          ...settledField(await settleTaskRows(ledger, rows)),
           guidance: '只列出与该原视频结果精确匹配的历史处理任务。用 task 和 subtasks 回读所属集、原结果、任务状态与输出。'
             + 'complete=false 时，尚不能确定有无其他匹配任务。查询不发单。',
         }
       }
       const { tasks, evidence } = await readPage(num)
       return { tasks: { ...tasks, ...evidence, scope, project_complete: taskType === undefined && evidence.complete },
+        ...settledField(await settleTaskRows(ledger, tasks.rows)),
         guidance: 'tasks.rows 仅是本页；scope.task_type=null 表示没有按任务类型筛选。'
           + 'total_verified 和 complete 仅说明 scope 范围内的提供方列表；按类型筛选时 project_complete 恒为 false，'
           + '该类型为空不能说明项目没有任务。未按类型筛选且本次完整，也仅覆盖提供方本次返回的项目列表，不保证保留全部历史；已知任务 ID 仍须单独回读。'
@@ -1462,9 +1489,12 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           if (result['status'] !== 'returned' || result['outcome'] !== 'accepted'
             || result['replayed'] !== false) continue
           const assetId = typeof result['parent_asset_id'] === 'number' ? result['parent_asset_id'] : null
-          const requestedParentId = (prepared[index] as (typeof prepared)[number]).item.parent_asset_id
+          const { item, key } = prepared[index] as (typeof prepared)[number]
+          const requestedParentId = item.parent_asset_id
           const readback = await readbackAcceptedImage(client, assetId, deps.image ?? {}, requestedParentId, deps.release)
-          results[index] = { ...result, asset_status: readback.status,
+          const budget = readback.task_id === null ? result['budget'] : withProviderBilling(
+            result['budget'] as WriteBudgetReceipt, await settleImageTask(client, ledger, key, readback.task_id, scriptId))
+          results[index] = { ...result, budget, asset_status: readback.status,
             generation_status: imageGenerationStatus('accepted', false, readback.status),
             material_id: readback.material_id,
             image_url: readback.image_url, observed_asset_status: readback.observed_status,
@@ -1618,6 +1648,8 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
             : await readbackAcceptedImage(client, assetId, deps.image ?? {}, args.parent_asset_id, deps.release)
           : unread('unverified', '受理结果不是 accepted，无法确认资产是否真的创建；'
             + '仅凭原请求的精确身份只读对账，不能用同名历史资产认领，也不要换 key 重投。')
+      const budget = readback.task_id === null ? result.budget : withProviderBilling(result.budget,
+        await settleImageTask(client, ledger, requireKey(args.idempotency_key), readback.task_id, scriptId))
       return { replayed: result.replayed, outcome: result.outcome,
         ...(managedReference === undefined ? {} : { character_reference: {
           authorization_id: managedReference.authorizationId,
@@ -1637,7 +1669,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
         } }),
         generation_status: imageGenerationStatus(result.outcome, result.replayed, readback.status),
         idempotency_key: args.idempotency_key, response_sha256: result.response_sha256,
-        budget: result.budget,
+        budget,
         identity_reference: result.replayed ? unknownIdentityReference() : managedReference === undefined
           ? (await reference()).identity_reference
           : { status: 'explicit', asset_id: null, material_id: null, url: null,
@@ -1689,7 +1721,9 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
         () => ({ ...quote, scriptId: projectId as number }))
       // Upscaling is asynchronous and was measured taking minutes, so this
       // returns the submission rather than waiting for the result.
-      return { ...result, accepted_task_id: readUpscaleTaskId({ data: result.data }),
+      const acceptedTaskId = readUpscaleTaskId({ data: result.data })
+      await linkAcceptedTask(ledger, args.idempotency_key, acceptedTaskId)
+      return { ...result, accepted_task_id: acceptedTaskId,
         next: '转高清是异步任务，会持续数分钟到十几分钟。不要在这里等待——先做别的，'
           + '之后再用 subtasks 回读该任务的 hd_count / last_task_type / resolution 判断是否转好。'
           + '目标档位不承诺精确像素；交付报告区分目标与文件实际宽高，不因尺寸非精确 1080×1920 就将成功任务记为失败。' }
@@ -2140,7 +2174,9 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           throw new JubianError('CONTRACT_CHANGED', 'The recorded erasure key has no matching verified free quote; reconcile the original attempt')
         }
       }
-      return { ...result, accepted_task_id: readSubtitleTaskId({ code: 200, data: result.data }),
+      const acceptedTaskId = readSubtitleTaskId({ code: 200, data: result.data })
+      await linkAcceptedTask(ledger, key, acceptedTaskId)
+      return { ...result, accepted_task_id: acceptedTaskId,
         ...(onlyIfVerifiedFree ? { verified_free: true } : {}),
         next: '去字幕是异步任务。不要在这里等待——先做别的，之后用 subtasks 回读；只有 subtitle_erased=true 且 video_url 有值才表示当前文件已有成功的去字幕记录。'
           + (!result.replayed && estimate !== undefined

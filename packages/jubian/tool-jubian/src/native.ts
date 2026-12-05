@@ -590,6 +590,17 @@ interface VideoClaimReport extends Record<string, unknown> {
   task_id: string | null
 }
 
+/**
+ * Attach the task a submission claimed to its ledger record, so a later read of the task row settles it at the actual charge.
+ * @param ledger - The write-path ledger.
+ * @param key - The submission's idempotency key.
+ * @param report - The claim verdict; only `submitted` names this submission's own task.
+ */
+async function linkClaimedTask(ledger: JubianLedger, key: string,
+  report: { status: string; task_id: string | null }): Promise<void> {
+  if (report.status === 'submitted') await ledger.linkTasks(key, [positiveInteger(report.task_id)])
+}
+
 /** Turn one claim into the model-facing status plus the reconciliation guidance it earns. */
 function claimReport(claim: NativeClaim): VideoClaimReport {
   if (claim.status === 'matched') {
@@ -1116,7 +1127,7 @@ function assertRecordedVideo(recorded: JubianLedgerRecord, preview: NativeVideoP
   }
 }
 
-async function reconcileNativePreview(client: JubianClient, recorded: JubianLedgerRecord,
+async function reconcileNativePreview(client: JubianClient, ledger: JubianLedger, recorded: JubianLedgerRecord,
   preview: NativeVideoPreview, previewPath: string, signal?: AbortSignal): Promise<RecordedVideoReconciliation> {
   assertRecordedVideo(recorded, preview)
   const records = await listAllVideoTasks(client, preview.scriptId, { signal })
@@ -1125,9 +1136,11 @@ async function reconcileNativePreview(client: JubianClient, recorded: JubianLedg
   const claim = recorded.before_task_ids === undefined
     ? classifyExistingNativeMatches(hydrated, expectationOf(preview, []))
     : classifyNewNativeCandidates(hydrated, expectationOf(preview, recorded.before_task_ids))
+  const report = claimReport(claim)
+  await linkClaimedTask(ledger, recorded.idempotency_key, report)
   return { replayed: true, outcome: recorded.outcome ?? 'unknown', response_sha256: recorded.response_sha256,
     budget: recordedWriteBudget(recorded),
-    preview_path: previewPath, idempotency_key: preview.idempotencyKey, ...claimReport(claim),
+    preview_path: previewPath, idempotency_key: preview.idempotencyKey, ...report,
     next: `同一个 idempotency_key 已有一条记录（outcome=${recorded.outcome ?? 'unknown'}），`
       + '因此不会再发送任何 PUT。上面是对账结果：submitted 表示这次提交确实已经创建了任务；'
       + 'reconcile_required 表示暂时看不到新任务，继续用同一个 key 对账即可。' }
@@ -1149,7 +1162,7 @@ Promise<RecordedVideoReconciliation | undefined> {
   if (recorded === undefined) return undefined
   const frozen = await batchPreview(item)
   signal?.throwIfAborted()
-  return reconcileNativePreview(client, recorded, frozen.preview, frozen.preview_path, signal)
+  return reconcileNativePreview(client, ledger, recorded, frozen.preview, frozen.preview_path, signal)
 }
 
 /**
@@ -1186,7 +1199,7 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   // already caused a PUT may only ever be reconciled, and reconciliation must
   // still work after the operator has moved the storyboard on.
   const recorded = await ledger.find(key)
-  if (recorded !== undefined) return reconcileNativePreview(client, recorded, preview, previewPath, signal)
+  if (recorded !== undefined) return reconcileNativePreview(client, ledger, recorded, preview, previewPath, signal)
 
   if (reconcileOnly) throw new JubianError('CONTRACT_CHANGED', 'No recorded video submission for this key')
   client.assertHistoryWritable()
@@ -1297,6 +1310,7 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
     ? { status: 'reconcile_required', task_id: null, result_urls: [] as string[],
       next: 'PUT 已发出但第二次快照或认领失败：只做对账。用同一个 preview 和同一个 key 再调一次 submit_video。' }
     : claimReport(state.claim)
+  await linkClaimedTask(ledger, key, report)
   return { ...result, preview_path: previewPath, idempotency_key: key,
     ...report,
     status: state.putFailed || acceptedUnclaimed ? 'reconcile_required' : report.status,
@@ -1529,7 +1543,7 @@ Promise<VideoBatchReport> {
     }))
     const results = await Promise.all(confirmed.map((entry, index) => limitedRead(async () => {
       const item = items[index] as FrozenBatchItem
-      const result = await reconcileNativePreview(client, entry, item.preview, item.preview_path)
+      const result = await reconcileNativePreview(client, ledger, entry, item.preview, item.preview_path)
       const identity = { storyboard_id: item.preview.storyboardId }
       return result.status === 'submitted' ? { ...result, ...identity } : { ...result, ...identity,
         status: 'reconcile_required', next: '批量提交已有原 key 记录，但当前回读不能完整确认归属；只读核对，不要重发 PUT。' }
@@ -1626,6 +1640,7 @@ Promise<VideoBatchReport> {
     }
     const report = write.outcome === 'accepted' && claim !== null && claim.status === 'matched'
       ? claimReport(claim) : null
+    if (report !== null) await linkClaimedTask(ledger, item.idempotency_key, report)
     const submitted = report?.status === 'submitted'
     return { preview_path: item.preview_path, idempotency_key: item.idempotency_key,
       storyboard_id: item.preview.storyboardId, replayed: false, put_sent: write.put_sent,

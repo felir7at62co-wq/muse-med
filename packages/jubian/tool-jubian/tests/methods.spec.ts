@@ -3476,3 +3476,39 @@ it('reports the failed unselected image among older selected rows when the paren
   expect(calls.some(call => call.method === 'PUT')).toBe(false)
   expect(await ledger.records()).toHaveLength(1)
 })
+
+describe('image actual charge', () => {
+  const image = { asset_name: 'lead', asset_type: 1, prompt: 'ready', idempotency_key: 'charged-image' }
+  const billing = { status: 'observed', amount: '0.135', unit: 'CNY', task_ids: [7001] }
+
+  /** The paid image path whose generated-image row names task 7001, a finished image task. */
+  function chargedImageProvider() {
+    return stubImageClient((request) => {
+      if (request.path.includes('getSelectList')) return IMAGE_CATALOGUE
+      if (request.path.includes('/aigc/asset/list?') || request.path.includes('/aigc/material/list?')) {
+        return { total: 0, rows: [] }
+      }
+      if (request.path.includes('getGeneratedImageByAssetId')) {
+        return [{ ...GENERATED_IMAGE[0], resultStatus: 'succeeded', taskId: 7001 }]
+      }
+      if (request.path.endsWith('/aigc/video/task/7001')) {
+        return { id: 7001, taskType: 2, scriptId: 2708, taskStatus: 'succeeded', realCost: '0.135' }
+      }
+      if (request.method === 'GET' && request.path.includes('/aigc/asset/')) {
+        return { id: 83749, name: 'lead', assetType: 1, hsLocal: 0, hsAssetStatus: 'Active' }
+      }
+      return 83749
+    })
+  }
+
+  it.each(['image_generate', 'image_generate_batch'] as const)
+  ('settles %s at the real cost its image task row states', async (method) => {
+    const { client } = chargedImageProvider()
+    const result = await videoMethod(client, ledger, method === 'image_generate'
+      ? { method, script_id: 2708, ...image } : { method, script_id: 2708, items: [image] }, imageDeps())
+    const budget = method === 'image_generate' ? result.budget : (result.results as { budget: unknown }[])[0]!.budget
+    expect(budget).toMatchObject({ this_submission: { provider_billing: billing } })
+    expect(await ledger.find(image.idempotency_key)).toMatchObject({ task_ids: [7001],
+      task_charges: [{ task_id: 7001, amount: '0.135' }] })
+  })
+})

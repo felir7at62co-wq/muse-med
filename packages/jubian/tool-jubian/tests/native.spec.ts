@@ -1007,7 +1007,7 @@ describe('submit_video', () => {
       expect(requests[1]).toMatchObject({ method: 'GET', path: '/admin/aigc/video/task/335343' })
       expect(requests[2]).toMatchObject({ method: 'POST', body: { aigcVideoTaskId: '335343' } })
       expect(putCalls(provider)).toEqual([])
-      expect(await ledger.records()).toEqual(original)
+      expect(await ledger.records()).toEqual([{ ...original[0], task_ids: [335343] }])
     } finally { request.mockRestore() }
   })
 

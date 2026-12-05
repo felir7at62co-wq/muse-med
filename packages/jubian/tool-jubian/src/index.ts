@@ -867,7 +867,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     description: 'read=读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；未保存项目预算时 source=uncapped，不设上限。'
       + 'update=仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效。read/update 不访问提供方。'
       + 'funds=只读当前剧变账号余额（available_cny=剩余减去运行中任务的预扣）和已登录 Muse 账号的额度，带 script_id 时同时返回该项目预算；某个账号读不到时给出原因，另一个照常返回。'
-      + '余额和额度只供 Agent 和用户参考，不拦截、不预留、不扣费。剧变视频提交前没有报价：estimated_cost_cny 是 Agent 自己按目录费率算的，可能远低于实际扣费；实际费用在任务生成后见任务行 real_cost。',
+      + '余额和额度只供 Agent 和用户参考，不拦截、不预留、不扣费。剧变视频提交前没有报价：estimated_cost_cny 是 Agent 自己按目录费率算的，可能远低于实际扣费；实际费用在任务生成后见任务行 real_cost，读到后本地已结算按该实扣计。',
     parameters: {
       action: { type: 'string', required: true, enum: ['read', 'update', 'funds'] },
       script_id: { type: 'integer', description: 'Exact Jubian project ID. Required by read and update; optional for funds, which then adds that project\'s budget.' },
@@ -1373,7 +1373,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '随后第二次快照回读每个子项的 assetId/materialName/imageUrl 与顺序；'
       + '身份缺失是终态 subject_identity_lost，超时/5xx/连接中断/缺 task ID 只进入对账状态，绝不自动二次 PUT。'
       + '启用会话选择时，生成模型与分辨率以当前会话为准，不跟随 project_settings；未启用时沿用已存设置；已知型号按已记录范围校验，其他型号接受正整数秒、上限保持未知，不借用 15/30 秒上限，也不因上限未知自行停工或换模型。'
-      + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，不让用户手填单次估价；剧变视频提交前没有报价，此估算可能明显低于实际扣费，实际费用在任务生成后读任务行 real_cost。'
+      + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，不让用户手填单次估价；剧变视频提交前没有报价，此估算可能明显低于实际扣费，实际费用在任务生成后读任务行 real_cost，读到后本地账本按实扣结算。'
       + '项目保存了预算时须在其额度内；未保存时不设上限。'
       + 'submit_video_batch 先核查本次提交清单中的全部 preview 与总预算，任一失败则零 PUT；'
       + '全部通过后同轮有界并行提交不同分镜，按各项原 key 对账；未知结果不重投。'
@@ -1601,7 +1601,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '筛选结果为空不能推断项目没有任务。project_complete 仅表示本次读全未按类型筛选的提供方列表。'
       + '（subtasks 用 POST 承载查询体，仍然只读）。subtasks 返回分页对象：用 result.subtasks.rows 读取数组，'
       + 'result.subtasks.total 读取总数；不要直接对 result.subtasks 取 length 或按数组遍历。'
-      + '费用报告分列提交估算、账本占账与任务行 real_cost；本地 settled/reserved 按报价或估算占账，不是供应商账单。'
+      + '费用报告分列提交估算、账本占账与任务行 real_cost。task/tasks 读到已结束任务行的 real_cost 时，记为创建该任务的那次请求的实扣，'
+      + '结果的 budget_settled 列出新记入的条目；生图回读同样读任务行，budget.this_submission.provider_billing 给出实扣。'
+      + '有实扣的请求，本地 settled 按实扣计，其余按报价或估算占账。'
       + 'ASR 等未返回费用时保持未知，不填零，也不把已知任务行合计称为整集官方总实扣。'
       + '逐项核对 parent_task_id 等于查询 task_id、status 为 succeeded/completed 且 video_url 非空后，'
       + '把该 video_url 交 jubian_media download。运行中继续读原任务，失败则停止空轮询并报告；不能只凭 URL 判成功。'

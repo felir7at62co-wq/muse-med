@@ -11,6 +11,9 @@
  *
  *     settled spend + in-flight reservations + this quote <= the project's limit
  *
+ * A request whose tasks' rows have stated their `real_cost` counts as settled at that
+ * actual charge; until then it counts at its quote or estimate.
+ *
  * Three facts make that honest rather than decorative. A call whose intent line was
  * written and never settled was sent and may have been charged, so its quote counts
  * as reserved until it settles. A paid call with no quote cannot be compared against
@@ -27,7 +30,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { JubianLedger, JubianLedgerMethod, JubianLedgerRecord } from './ledger.ts'
+import { actualCharge, type JubianLedger, type JubianLedgerMethod, type JubianLedgerRecord } from './ledger.ts'
 import type { ProjectBudget } from './types.ts'
 import { withLedgerQueue } from './claim-queue.ts'
 
@@ -189,6 +192,12 @@ function summarise(records: readonly JubianLedgerRecord[], scriptId: number): {
       continue
     }
     if (record.script_id !== scriptId) continue
+    const actual = actualCharge(record)
+    if (actual !== undefined) {
+      summary.units.add(actual.unit)
+      summary.settled += centsOf(actual.amount) as number
+      continue
+    }
     const cents = centsOf(record.quoted_amount)
     if (cents === null || record.quote_unit === null) {
       summary.unquoted.push(record.record_id)
