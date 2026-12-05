@@ -1639,7 +1639,7 @@ test('the account unpriced count excludes priced calls in the same kind',async()
  finally{await app.close();}
 });
 
-test('a 停用 account stays out of 账号, 额度 and 用量 until the 停用 filter asks, and its ledger row still opens by link',async()=>{
+test('a 停用 account stays out of 账号, 额度 and 用量; the 停用 filter lists exactly the stopped accounts, and a ledger row still opens by link',async()=>{
  const app=await serve();
  try{
   app.org.update({...answer,members:answer.members.map(member=>member.id==='u4'?{...member,disabled:true}:member)},Date.now());
@@ -1649,11 +1649,18 @@ test('a 停用 account stays out of 账号, 额度 and 用量 until the 停用 f
   const quota=await (await app.get('own','/console/quota')).text();
   assert.doesNotMatch(quota,/data-account="u4"/,'额度 leaves it out');
   assert.match(quota,/href="\/console\/quota\?[^\"]*state=disabled[^\"]*"[^>]*>已停用 1<\/a>/,'the quota filter is reachable');
-  assert.match(await (await app.get('own','/console/quota?state=disabled')).text(),/data-account="u4"/,'and can show it');
+  const stopped=await (await app.get('own','/console/quota?state=disabled')).text();
+  assert.match(stopped,/data-account="u4"/,'and can show it');
+  assert.deepEqual([...stopped.matchAll(/data-account="([^"]+)"/g)].map(match=>match[1]),['u4'],'only the stopped account (P-A24)');
+  assert.match(stopped,/<h2>人员额度<\/h2><span class="note">1 人<\/span>/);
+  assert.match(stopped,/>看正常账号<\/a>/);
+  const opened=await (await app.get('own','/console/quota?state=disabled&who=u3')).text();
+  assert.match(opened,/人员详情/,'a person in use still opens by link under the filter');assert.doesNotMatch(opened,/<丙>[^<]*<\/b><span class="tag">已停用/);
   const usage=await (await app.get('own','/console/usage?wallet=d%3Ad0')).text();
   assert.doesNotMatch(usage,/id=u4/,'用量 leaves it out');
   assert.match(usage,/href="\/console\/usage\?[^\"]*state=disabled[^\"]*"[^>]*>已停用 1<\/a>/,'the usage filter is reachable');
-  assert.match(await (await app.get('own','/console/usage?state=disabled&wallet=d%3Ad0')).text(),/id=u4/,'and can show it');
+  const stoppedUsage0=await (await app.get('own','/console/usage?state=disabled&wallet=d%3Ad0')).text();
+  assert.match(stoppedUsage0,/id=u4/,'and can show it');assert.doesNotMatch(stoppedUsage0,/id=u[23]\b/,'only the stopped account');
   assert.equal((await app.get('own','/console/quota?who=u4')).status,200,'a link to the person still opens their ledger row');
   const ownUsage=await app.get('own','/console/usage/person?id=u4');
   assert.equal(ownUsage.status,200,'and their own usage page opens too');

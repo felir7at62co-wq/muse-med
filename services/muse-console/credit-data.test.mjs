@@ -37,6 +37,13 @@ test('stopped-account counts include only wallets the viewer may see',async()=>{
  assert.ok(!data.rows.some(row=>row.account==='u4'));
 });
 
+test('the 已停用 filter lists exactly the stopped people, and the plain list leaves them out',async()=>{
+ const ledger=createFakeLedger(),stopped={...names,members:[{id:'u4',disabled:true}]};
+ const people=async query=>(await creditData({read:path=>ledger.credit('own',path),params:new URLSearchParams(query),names:stopped,viewer:{id:'u0',admin:true},now:NOW})).rows.filter(row=>row.kind==='person').map(row=>row.account);
+ assert.deepEqual(await people('state=disabled'),['u4']);
+ assert.deepEqual(await people(''),['u2','u3']);
+});
+
 test('a name search narrows the credit tree to the person and the group and department above them',async()=>{
  const found=(await load('own','q='+encodeURIComponent('丙'))).data;
  assert.deepEqual(found.rows.map(row=>row.label),['制作部','组长乙 组','<丙>']);

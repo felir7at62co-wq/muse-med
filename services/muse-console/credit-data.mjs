@@ -132,11 +132,11 @@ export async function creditData({read,params,names,viewer,now}){
  try{wallets=await taken(read,'/api/muse/credit/wallets');}
  catch(error){if(error.reason||error.status===502)return {mode:null,rows:[],splits:new Map(),focus:null,error:error.reason?error.message:'额度服务连不上，请稍后再试'};throw error;}
  const items=wallets.items??[];
- // A 停用 account stays out of the list and out of the tree until the 已停用 filter asks for it.
+ // A 停用 account stays out of the list and out of the tree; the 已停用 filter lists exactly those people.
  const retired=new Set((names.members??[]).filter(member=>member.disabled).map(member=>member.id));
  const showRetired=params.get('state')==='disabled';
  const allRows=buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired:true});
- const rows=showRetired?allRows:allRows.filter(row=>row.kind!=='person'||!row.disabled);
+ const rows=allRows.filter(row=>row.kind!=='person'||row.disabled===showRetired);
  const owned=new Set(items.filter(item=>/^[dg]:/.test(item.id)).map(item=>item.id));
  const to=now+1;
  const quiet=async path=>{try{return await taken(read,path);}catch{return null;}};

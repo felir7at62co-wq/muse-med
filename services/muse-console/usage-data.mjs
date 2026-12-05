@@ -96,11 +96,11 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  try{wallets=await taken(read,'/api/muse/credit/wallets');}
  catch(error){if(error.reason||error.status===502)return {error:error.reason?error.message:'额度服务连不上，请稍后再试',rows:[],focus:null,services:[],models:[],bots:[],days:[],tokens:null};throw error;}
  const items=wallets.items??[];
- // A 停用 account stays out of the tree until the 已停用 filter asks for it, as on 额度 and 账号.
+ // A 停用 account stays out of the tree; the 已停用 filter lists exactly those people, as on 额度 and 账号.
  const retired=new Set((names.members??[]).filter(member=>member.disabled).map(member=>member.id));
  const showRetired=params.get('state')==='disabled';
  const allRows=usageRows(items,buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired:true}));
- const rows=showRetired?allRows:allRows.filter(row=>row.kind!=='person'||!row.disabled);
+ const rows=allRows.filter(row=>row.kind!=='person'||row.disabled===showRetired);
  const retiredCount=allRows.filter(row=>row.kind==='person'&&row.disabled).length;
  // A link straight to one person still opens even when the list hides 停用 accounts; the tree keeps hiding them.
  const asked=focusAccount&&ACCOUNT.test(focusAccount)?focusAccount:ACCOUNT.test(params.get('who')??'')?params.get('who'):null;

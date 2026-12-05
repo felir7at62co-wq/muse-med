@@ -58,7 +58,7 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
   // A member opening the ledger page is sent to their own 用量: the same 剩, 占着 and 已花 with their own charges, not a refusal.
   if(ctx.scope.role==='member'){redirect(res,base+'/usage/person');return;}
   const query=quotaQuery(params),completed=opened(ctx,'receipt',params.get('receipt'));
-  // A 停用 account stays out of the list until the 已停用 filter asks for it; a direct link to the person still opens.
+  // A 停用 account stays out of the list; the 已停用 filter lists exactly those accounts. A direct link to a person still opens.
   const retired=new Set((ctx.names.members??[]).filter(member=>member.disabled).map(member=>member.id));
   const showRetired=params.get('state')==='disabled';
   const range=quotaRange(query),view=query.get('view');
@@ -77,15 +77,15 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
   const [listed,spent]=await Promise.all([data??quotaPeople({...inputs(ctx),recovery:true}),quotaSpend({...inputs(ctx),range})]);
   data=listed;
   const everyone=data.rows??[];
-  if(!data.error&&!showRetired)data={...data,rows:everyone.filter(row=>!retired.has(row.account))};
+  if(!data.error)data={...data,rows:everyone.filter(row=>retired.has(row.account)===showRetired)};
   if(!data.error)data={...data,rows:(data.rows??[]).map(row=>({...row,disabled:retired.has(row.account)})),retired:showRetired,retiredCount:everyone.filter(row=>retired.has(row.account)).length};
   const spending=data.error?{spent:null}:spent;
   let detail=null;
   if(!data.error&&!grant){
    const edit=params.get('grant'),who=params.get('who');
-   // A link to a 停用 person still opens their ledger row: the list hides them, the link does not.
+   // A link to a person the list leaves out (停用, or in use while the 已停用 filter is on) still opens their ledger row.
    const outside=who&&!data.rows.some(item=>item.account===who)?everyone.find(item=>item.account===who):null;
-   const row=data.rows.find(item=>item.account===(edit??who))??(outside?{...outside,disabled:true}:null);
+   const row=data.rows.find(item=>item.account===(edit??who))??(outside?{...outside,disabled:retired.has(outside.account)}:null);
    if(edit&&row?.source)grant={stage:'edit',person:row,...values};
    else if(who&&!edit&&row){
     const full=await personCreditData({read:reader(ctx),row,now:ctx.now,range});
