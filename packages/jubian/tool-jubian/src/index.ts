@@ -86,7 +86,7 @@ import { createNativeGenerationDelivery } from './generation-watch-native-delive
 import { resolveVideoSourceOptions } from './video-sources.ts'
 import type { HistoricalVideoSourceEvidence } from './video-sources.ts'
 import { createHistoricalVideoSourceVerifier } from './prior-video-source.ts'
-import { createJubianEraseUpscaleSourceVerifier, JUBIAN_PROCESSING_SOURCE_META_KEY,
+import { createJubianEraseUpscaleSourceProofs, JUBIAN_PROCESSING_SOURCE_META_KEY,
   type AcceptedJubianProcessingSource } from './erase-upscale-source.ts'
 export type { JubianEraseUpscaleSourceInput, JubianEraseUpscaleSourceVerifier } from './erase-upscale-source.ts'
 export type { HistoricalVideoSourceIdentity } from './video-sources.ts'
@@ -480,6 +480,8 @@ const storyboardOutput = (generationBindings: WeakMap<object, GenerationPresenta
 const VIDEO_OUTPUT = {
   schema: { type: 'object', additionalProperties: true, properties: {
     sources: VIDEO_SOURCES_SCHEMA,
+    local_erased_upscale: { type: 'object', additionalProperties: true,
+      description: '本地原生处理回执查询。found 的 chain 含 evidenceSessionId、original、erasure 和 upscaled 的已校验路径、摘要和任务身份。' },
     tasks: { type: 'object', additionalProperties: true, properties: {
       ...VIDEO_PAGE_FIELDS,
       scope: { type: 'object', additionalProperties: false, required: true,
@@ -552,7 +554,7 @@ function guarded<A = MethodArgs>(
 
 const QA_READ_METHODS = {
   jubian_asset: new Set(['get', 'list', 'materials', 'generated_image']),
-  jubian_video: new Set(['task', 'tasks', 'subtasks', 'sources', 'unresolved']),
+  jubian_video: new Set(['task', 'tasks', 'subtasks', 'sources', 'find_local_erased_upscale', 'unresolved']),
 } as const
 
 function videoOperationArguments(input: MethodArgs, isolatedReferenceQa: boolean): MethodArgs {
@@ -667,10 +669,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.fiber.assertActive()
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
   })
+  let lookupLocalErasedUpscale: Awaited<ReturnType<typeof createJubianEraseUpscaleSourceProofs>>['lookup'] | undefined
   ctx.inject(['sessionProjections'], async (scope) => {
-    const verify = await createJubianEraseUpscaleSourceVerifier(scope)
+    const proof = await createJubianEraseUpscaleSourceProofs(scope)
     scope.fiber.assertActive()
-    scope.effect(() => scope.provide('jubianEraseUpscaleSource', verify))
+    scope.effect(() => scope.provide('jubianEraseUpscaleSource', proof.verify))
+    scope.effect(() => {
+      lookupLocalErasedUpscale = proof.lookup
+      return () => { if (lookupLocalErasedUpscale === proof.lookup) lookupLocalErasedUpscale = undefined }
+    })
   })
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
@@ -1638,6 +1645,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     name: 'jubian_video',
     description: '剧变（Jubian）视频任务查询与图片生成。task/tasks/subtasks/sources 只读'
       + '。提取或复用已有视频时，先 sources(script_id,storyboard_id) 查询原卡已生成来源；返回原任务、成片、运行状态与查询完整性，不要求与当前模型配置一致。'
+      + '本地已有去字幕再转高清成片时，先用 find_local_erased_upscale 回读原生下载回执，按返回的实际文件路径复用。'
       + '任务分页只说明本页状态，complete=false 或 unknown 不能推断没有成片；缺声线不等于授权重新生成。'
       + 'tasks 默认不按任务类型筛选；显式 task_type 只查该类型，total_verified/complete 仅对应返回的 scope，'
       + '筛选结果为空不能推断项目没有任务。project_complete 仅表示本次读全未按类型筛选的提供方列表。'
@@ -1685,15 +1693,18 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + WRITE_NOTE,
     parameters: {
       method: { type: 'string', required: true,
-        enum: ['task', 'tasks', 'subtasks', 'sources', 'unresolved', 'image_generate', 'image_generate_batch', 'upscale', 'retry'],
+        enum: ['task', 'tasks', 'subtasks', 'sources', 'find_local_erased_upscale', 'unresolved', 'image_generate', 'image_generate_batch', 'upscale', 'retry'],
         description: 'task=单个任务（含 cost 观测）；tasks=默认全部类型的项目任务分页（带查询范围、完整性与下一页）；'
           + '带 parent_result_id 可跨页找该原片已有的转高清或去字幕任务；'
           + 'sources=按 script_id 与 storyboard_id 只读查询已有成片来源，供下载、提取和复用；不生成；'
+          + 'find_local_erased_upscale=按本项目和原生成任务核验已存在的去字幕及高清下载；只读本机；'
           + 'subtasks=分页对象 subtasks，按 subtasks.rows 展开合并任务，使用子结果 storyboard_id 归卡；无该字段时按原卡查 sources 核实归属；'
           + 'unresolved=只读本地账本，列出没有确定结果的写入（进程重启后先做这一步，按返回的 next 逐笔对账，不要换 key 重发）；'
           + 'image_generate=生成一张图片（计费）；image_generate_batch=校验后有界并发生成多张图片（逐项计费）；'
           + 'upscale=转高清（计费、异步）；retry=重试终止失败且未计费的任务。' },
       task_id: ARGS.task_id, script_id: ARGS.script_id, storyboard_id: ARGS.storyboard_id,
+      project_dir: { ...ARGS.project_dir, description: 'find_local_erased_upscale：当前授权项目的绝对目录。' },
+      evidence_session_id: { type: 'string', description: 'find_local_erased_upscale 可选：已知原制作会话，须属于同一工作区。' },
       task_type: { type: 'integer', description: '仅 tasks 可选：按提供方正整数任务类型筛选，如 1=生成、10=去字幕、20=转高清；省略查询全部类型。' },
       parent_result_id: { type: 'integer', description: '仅 tasks 可选：原视频结果 ID。配合 task_type=20（转高清）或 10（去字幕），从第 1 页只读查找。' },
       page_num: ARGS.page_num, page_size: ARGS.page_size,
@@ -1706,7 +1717,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       image_aspect_ratio: ARGS.image_aspect_ratio,
       references: ARGS.references, character_reference: ARGS.character_reference,
       parent_asset_id: ARGS.parent_asset_id,
-      episode: ARGS.episode, asset_category: ARGS.asset_category, package_number: ARGS.package_number,
+      episode: { ...ARGS.episode, description: ARGS.episode.description + ' find_local_erased_upscale：必填当前集号。' },
+      asset_category: ARGS.asset_category, package_number: ARGS.package_number,
       task_name: ARGS.task_name,
       model_id: config.mediaKitPostprocess === true ? { ...ARGS.model_id,
         description: '转高清可选：任务类型实时目录的精确 modelId。省略时使用 MediaKit，SeedVR2 等其他模型须显式指定。' } : ARGS.model_id,
@@ -1724,6 +1736,14 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       } },
     execute: async (args, exec) => await guarded('jubian_video', async (received) => {
       const input = videoOperationArguments(received, qaCharacterReferenceStore !== undefined)
+      if (input.method === 'find_local_erased_upscale') {
+        if (lookupLocalErasedUpscale === undefined) throw Error('SOURCE_ERASE_UPSCALE_HOST_UNAVAILABLE: 原生处理回执服务尚未就绪。')
+        return { local_erased_upscale: await lookupLocalErasedUpscale(exec.agent?.session, {
+          projectDir: need(input.project_dir), scriptId: need(input.script_id), storyboardId: need(input.storyboard_id),
+          taskId: need(input.task_id), episode: need(input.episode),
+          ...(input.evidence_session_id === undefined ? {} : { evidenceSessionId: input.evidence_session_id }),
+        }, exec.signal) }
+      }
       processingSources.delete(args)
       if (historicalVideoSourceVerification && input.method === 'sources') historicalVideoSources.delete(args)
       const characterReferenceGeneration = input.character_reference === undefined

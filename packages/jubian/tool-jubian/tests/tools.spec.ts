@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { apply, inject, name, workspacePipelineToken } from '../src/index.ts'
 import type { Config } from '../src/index.ts'
 import { JubianImageRoutes } from '../src/image.ts'
@@ -13,6 +14,7 @@ import { JubianVideoSelection } from '../src/video-session.ts'
 import * as ReferenceBridge from '../src/character-reference-qa-bridge.ts'
 import * as ReferenceStore from '../src/character-reference-qa-authorization.ts'
 import * as Find from '../src/find.ts'
+import * as SourceProofs from '../src/erase-upscale-source.ts'
 
 interface Registered {
   name: string
@@ -416,10 +418,49 @@ describe('tool-jubian registration', () => {
     expect(inject).toEqual(['tools', 'credentials'])
   })
 
-  it('mounts account and conversation Remote services beside the tools', async () => {
+  it('mounts the source proof projection and Remote services beside the tools', async () => {
     const { mounted } = await mount()
-    expect(mounted[0]).toMatchObject({ inject: ['sessionProjections'] })
-    expect(mounted.slice(1)).toEqual([JubianToken, JubianBudgets, JubianImageRoutes, JubianVideoSelection])
+    const [projection, ...services] = mounted
+    expect(projection).toMatchObject({ inject: ['sessionProjections'] })
+    expect(projection).toHaveProperty('apply', expect.any(Function))
+    expect(services).toEqual([JubianToken, JubianBudgets, JubianImageRoutes, JubianVideoSelection])
+  })
+
+  it('routes local source lookup to the active native proof service', async () => {
+    const { registered, mounted, root } = await mount()
+    const video = registered.find(tool => tool.name === 'jubian_video')!
+    const [projection] = mounted as [{ apply(scope: Context): Promise<void> }]
+    const session = Session.create(SessionId('source-review'))
+    const signal = new AbortController().signal
+    const input = { method: 'find_local_erased_upscale', project_dir: root,
+      script_id: 7241, storyboard_id: 3202113, task_id: 1131108, episode: '10' }
+    const execution = { agent: { session }, signal }
+    await expect(video.execute(input, execution)).rejects.toThrow('SOURCE_ERASE_UPSCALE_HOST_UNAVAILABLE')
+
+    type Proof = Awaited<ReturnType<typeof SourceProofs.createJubianEraseUpscaleSourceProofs>>
+    const firstLookup = vi.fn<Proof['lookup']>().mockResolvedValue({ status: 'not_found' })
+    const nextLookup = vi.fn<Proof['lookup']>().mockResolvedValue({ status: 'incomplete' })
+    const verify = vi.fn<Proof['verify']>()
+    const install = vi.spyOn(SourceProofs, 'createJubianEraseUpscaleSourceProofs')
+      .mockResolvedValueOnce({ lookup: firstLookup, verify })
+      .mockResolvedValueOnce({ lookup: nextLookup, verify })
+    const first = new Context(), next = new Context()
+    onTestFinished(async () => {
+      install.mockRestore()
+      await first.fiber.dispose()
+      await next.fiber.dispose()
+    })
+    await projection.apply(first)
+    const source = { projectDir: root, scriptId: 7241, storyboardId: 3202113, taskId: 1131108, episode: '10' }
+    await expect(video.execute(input, execution)).resolves.toEqual({ local_erased_upscale: { status: 'not_found' } })
+    expect(firstLookup).toHaveBeenCalledExactlyOnceWith(session, source, signal)
+    await projection.apply(next)
+    await first.fiber.dispose()
+    await expect(video.execute({ ...input, evidence_session_id: 'producer' }, execution))
+      .resolves.toEqual({ local_erased_upscale: { status: 'incomplete' } })
+    expect(nextLookup).toHaveBeenCalledExactlyOnceWith(session, { ...source, evidenceSessionId: 'producer' }, signal)
+    await next.fiber.dispose()
+    await expect(video.execute(input, execution)).rejects.toThrow('SOURCE_ERASE_UPSCALE_HOST_UNAVAILABLE')
   })
 
   it('registers the domain tools and background watcher', async () => {
@@ -484,7 +525,8 @@ describe('tool-jubian registration', () => {
 
     const video = byName.get('jubian_video')!
     expect((video.properties as Record<string, { enum?: string[] }>).method!.enum)
-      .toEqual(['task', 'tasks', 'subtasks', 'sources', 'unresolved', 'image_generate', 'image_generate_batch', 'upscale', 'retry'])
+      .toEqual(['task', 'tasks', 'subtasks', 'sources', 'find_local_erased_upscale', 'unresolved',
+        'image_generate', 'image_generate_batch', 'upscale', 'retry'])
     const videoProperties = video.properties as Record<string, Record<string, unknown>>
     expect(videoProperties.image_aspect_ratio).toMatchObject({ type: 'string', enum: ['16:9', '9:16'] })
     expect(videoProperties.image_aspect_ratio!.description).toContain('省略时保持 16:9')
