@@ -414,11 +414,12 @@ describe('DramaSettingsSection — the component list', () => {
 
   it('shows each distinct status the inventory can report', async () => {
     const statuses: DramaComponentState['status'][] = ['loaded', 'starting', 'failed', 'conditional', 'inactive']
+    // One row per status: the list has fewer packages than the inventory has statuses.
     const bench = mount({}, {
-      components: DRAMA_COMPONENTS.map((component, index) => ({
-        component,
-        status: statuses[index] ?? 'absent',
-        ...index === 3 ? { condition: 'win32' } : {},
+      components: statuses.map((status, index) => ({
+        component: { pkg: `@deepseek-ai/example-${index}`, role: DRAMA_COMPONENTS[0]!.role },
+        status,
+        ...status === 'conditional' ? { condition: 'win32' } : {},
       })),
     })
     await bench.settle()

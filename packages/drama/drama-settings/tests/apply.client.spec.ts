@@ -386,6 +386,7 @@ describe('drama-settings browser plugin', () => {
           rows: [
             { entryId: 'drama-gate', moduleName: '@deepseek-ai/dsh-guard-drama', enabled: true, fiberPhase: 'active' as const },
             { entryId: 'tool-shot-script', moduleName: '@deepseek-ai/dsh-tool-shot-script', enabled: false, fiberPhase: 'active' as const },
+            { entryId: 'tool-bgm-compose', moduleName: '@deepseek-ai/dsh-tool-bgm-compose', enabled: true, fiberPhase: 'active' as const },
           ],
         }],
       },
@@ -400,7 +401,9 @@ describe('drama-settings browser plugin', () => {
     const statusOf = (pkg: string): string | undefined =>
       states.find(state => state.component.pkg === pkg)?.status
     expect(list).toHaveBeenCalledOnce()
-    expect(statusOf('@deepseek-ai/dsh-guard-drama')).toBe('loaded')
+    // A package the page does not list stays off it even when a preset loads it.
+    expect(statusOf('@deepseek-ai/dsh-guard-drama')).toBeUndefined()
+    expect(statusOf('@deepseek-ai/dsh-tool-bgm-compose')).toBe('loaded')
     expect(statusOf('@deepseek-ai/dsh-tool-shot-script')).toBe('inactive')
     expect(statusOf('@deepseek-ai/dsh-perception-bgm')).toBe('loaded')
     expect(statusOf('@deepseek-ai/dsh-tool-episode-render')).toBe('absent')

@@ -24,8 +24,6 @@ export interface DramaComponent {
 
 /** The composition, in pipeline order. */
 export const DRAMA_COMPONENTS: readonly DramaComponent[] = [
-  { pkg: '@deepseek-ai/dsh-guard-drama', role: 'component.guard.role' },
-  { pkg: '@deepseek-ai/dsh-tool-drama-assets', role: 'component.assets.role' },
   { pkg: '@deepseek-ai/dsh-tool-shot-script', role: 'component.shot.role' },
   { pkg: '@deepseek-ai/dsh-perception-bgm', role: 'component.bgm.role' },
   { pkg: '@deepseek-ai/dsh-tool-bgm-compose', role: 'component.bgmCompose.role' },

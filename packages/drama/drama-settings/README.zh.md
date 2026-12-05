@@ -103,7 +103,7 @@ kind: "package-bundle"
 
 ### 组件清单
 
-页面最后是按流水线顺序排列的组成，以及只读插件清单此刻对每个包的结论：`@deepseek-ai/dsh-guard-drama`（工具分发门禁）、`@deepseek-ai/dsh-tool-drama-assets`（生图前的资产对账）、`@deepseek-ai/dsh-tool-shot-script`（`drama_shot`）、`@deepseek-ai/dsh-perception-bgm`（`bgm_match`）、`@deepseek-ai/dsh-tool-bgm-compose`（`drama_bgm`）与 `@deepseek-ai/dsh-tool-episode-render`（`drama_render`）。匹配器是独立插件，不属于短剧包；行文案如此说明，而 BGM **目录**仍是它上面的一项独立设置。
+页面最后是按流水线顺序排列的组成，以及只读插件清单此刻对每个包的结论：`@deepseek-ai/dsh-tool-shot-script`（`drama_shot`）、`@deepseek-ai/dsh-perception-bgm`（`bgm_match`）、`@deepseek-ai/dsh-tool-bgm-compose`（`drama_bgm`）与 `@deepseek-ai/dsh-tool-episode-render`（`drama_render`）。匹配器是独立插件，不属于短剧包；行文案如此说明，而 BGM **目录**仍是它上面的一项独立设置。
 
 镜头脚本行显示“镜头脚本检查与分包建议（drama_shot）”。Muse 短剧模式配置其[提示型检查模式](../tool-shot-script/README.zh.md#review-modes)；设置页不选择此模式，也不把内容警告变成阻塞检查。
 
