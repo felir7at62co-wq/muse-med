@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Work } from '../../src/shared/types';
 import type { RankOptions } from '../../src/shared/rank';
 
-test('lists the 数据榜 platforms in order while the retired Douyin collector stays off', async ({ page, request }) => {
+test('lists the 数据榜 platforms in order while the retired Douyin collector stays off', async ({ page, request, baseURL }) => {
   await page.goto('/');
   await expect(page.getByRole('group', { name: '平台筛选' }).getByRole('button')).toHaveText(['红果', '抖音', '绿泡泡', '番茄', '七猫', '抖音搜索']);
   await page.getByRole('group', { name: '平台筛选' }).getByRole('button', { name: '抖音', exact: true }).click();
@@ -11,7 +11,7 @@ test('lists the 数据榜 platforms in order while the retired Douyin collector 
   await expect(page.getByTestId('collector-douyin')).toHaveCount(0);
   await expect(page.getByTestId('douyin-source-manager')).toHaveCount(0);
   expect((await request.get('/api/admin/douyin/sources')).status()).toBe(410);
-  expect((await request.post('/api/collectors/douyin/run', { headers: { origin: 'http://127.0.0.1:4318' }, data: {} })).status()).toBe(410);
+  expect((await request.post('/api/collectors/douyin/run', { headers: { origin: new URL(baseURL!).origin }, data: {} })).status()).toBe(410);
 });
 
 const missing: Work = { id: 'fanqie:7682593135821589528', sourceId: '7682593135821589528', platform: 'fanqie', kind: 'novel',

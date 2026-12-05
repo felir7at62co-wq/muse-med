@@ -33,8 +33,8 @@ async function fixture(scenario: Scenario = {}, changedPage = page, overrides: P
 import { createInterface } from 'node:readline';
 import { writeFileSync } from 'node:fs';
 const scenario=${JSON.stringify(scenario)};
-writeFileSync(${JSON.stringify(capture)},JSON.stringify({pid:process.pid,cwd:process.cwd(),keys:Object.keys(process.env),args:process.argv.slice(2)}));
 if(scenario.ignoreTerm)process.on('SIGTERM',()=>{});
+writeFileSync(${JSON.stringify(capture)},JSON.stringify({pid:process.pid,cwd:process.cwd(),keys:Object.keys(process.env),args:process.argv.slice(2)}));
 const lines=createInterface({input:process.stdin});
 lines.on('line',line=>{const request=JSON.parse(line);if(scenario.hang){setInterval(()=>{},1000);return;}
 if(scenario.partial){process.stdout.write('{"id":');process.exit(0);return;}
@@ -165,7 +165,8 @@ describe('Fanqie original free-reading adapter', () => {
     const { adapter, capture } = await fixture({ hang: true, ignoreTerm: true });
     const abort = new AbortController();
     const pending = adapter.directory(work, abort.signal);
-    for (let count = 0; count < 100; count++) { try { await readFile(capture); break; } catch { await new Promise(done => setTimeout(done, 5)); } }
+    // A busy machine can take seconds to start the worker; its capture exists once it ignores SIGTERM.
+    for (const deadline = Date.now() + 10_000; Date.now() < deadline;) { try { await readFile(capture); break; } catch { await new Promise(done => setTimeout(done, 5)); } }
     abort.abort(new Error('user stopped'));
     await expect(pending).rejects.toBeInstanceOf(Error); await processGone(capture);
   });
