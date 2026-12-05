@@ -23,7 +23,7 @@ import { dirname, join, resolve } from 'node:path'
 import { AUDIO_MIX_RESULT_SCHEMA, previewAudio } from './audio.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { createVideoSourceQaVerifier, type VideoSourceQaVerifier } from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
 import z from '@deepseek-ai/schemastery'
 import { FONT_FAMILY_PATTERN, deliveryRenderSettings } from './delivery.ts'
@@ -241,6 +241,8 @@ interface DramaRenderArguments {
   resume?: boolean
   /** Keep a resumable render as a working preview in an unattended task. */
   candidateOnly?: boolean
+  /** Request strict delivery evidence from a full short-drama resume. */
+  formalDelivery?: boolean
 }
 
 /** What every resolved call carries. */
@@ -400,6 +402,9 @@ export function resolveCall(args: DramaRenderArguments): ResolvedCall {
   const project = resolve(args.project)
   const episode = episodeNumberOf(args.episode)
   const paths = episodePaths(project, episode)
+  if (args.formalDelivery === true && (args.method !== 'render' || args.resume !== true || args.candidateOnly === true)) {
+    throw new ToolArgsError(['formal_delivery=true 仅用于 render 的完整单集续渲染，需要 resume=true，且不能与 candidate_only=true 同用。'])
+  }
   if ((args.speechTranscripts !== undefined && !['speech_coverage', 'prepare', 'stage_delivery'].includes(args.method))
     || (args.speechDecisions !== undefined && !['speech_coverage', 'stage_delivery'].includes(args.method))) {
     throw new Error('speech_transcripts 仅用于 prepare、speech_coverage 或严格 stage_delivery；speech_decisions 仅用于 speech_coverage 或严格 stage_delivery。')
@@ -509,6 +514,7 @@ export function resolveCall(args: DramaRenderArguments): ResolvedCall {
       force: args.force ?? false,
       ...(args.resume === true ? { resume: true } : {}),
       ...(args.candidateOnly === true ? { candidateOnly: true } : {}),
+      ...(args.formalDelivery === true ? { formalDelivery: true } : {}),
     }
   }
   if (args.method === 'subtitle_overlay') {
@@ -833,6 +839,7 @@ export async function runDramaRender(
       force: call.force,
       ...(call.resume === true ? { resume: true } : {}),
       ...(call.candidateOnly === true ? { candidateOnly: true } : {}),
+      ...(call.formalDelivery === true ? { formalDelivery: true } : {}),
       ...(sourceQaVerifier === undefined ? {} : { sourceQaVerifier }),
       ...(sourceQaStage === undefined ? {} : { sourceQaStage }),
       ...(sourceQaExpectedSha === undefined ? {} : { sourceQaExpectedSha }),
@@ -1344,6 +1351,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       resume: { type: 'boolean', description: 'render 可选：仅用于完整单集。独立复核并复用输入完全一致的已有候选。'
         + '没有可复用收据时保留已有文件并另存候选。以返回的 output 为实际成片路径。无人值守短剧的完整续渲染在编码前复核正式交付所需的源片证据。' },
       candidate_only: { type: 'boolean', description: 'render 可选：工作预览设 true，保留续渲染能力并跳过无人值守任务新增的正式源片预检。项目本身的严格要求仍适用。' },
+      formal_delivery: { type: 'boolean', description: 'render 可选：需正式出片时设 true 并配合 resume=true。沿用原时间线，编码前复验短剧源片、外加字幕和项目要求的配乐证据。不能与 candidate_only=true 同用。' },
       draft: { type: 'string', description: 'stage_delivery 必填。本集 02_剪映草稿 下由 jianying_draft 返回的实际草稿目录。' },
     },
     output: {
@@ -1352,7 +1360,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     },
     execute: async ({ subtitle_srt, subtitle_plan, last_shot, ending_audio, ending_effect, bgm_plan,
       mix_profile, start_seconds, duration_seconds, intended_use, bgm_generation,
-      speech_transcripts, speech_decisions, candidate_only, ...args }, exec) => {
+      speech_transcripts, speech_decisions, candidate_only, formal_delivery, ...args }, exec) => {
       const session = exec.agent?.session
       const unattended = unattendedReviewMode(ctx)
       const unattendedProduction = (args.method === 'render' || args.method === 'stage_delivery') && isTaskUnattended(ctx, exec.agent)
@@ -1402,6 +1410,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         ...(ending_audio === undefined ? {} : { endingAudio: ending_audio }),
         ...(ending_effect === undefined ? {} : { endingEffect: ending_effect }),
         ...(candidate_only === undefined ? {} : { candidateOnly: candidate_only }),
+        ...(formal_delivery === undefined ? {} : { formalDelivery: formal_delivery }),
       }, renderSettings, (binding, projectRoot) => withProof(
         'SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少源片复验服务', async (scope, signal) => {
           if (binding.localDialoguePatch !== undefined) {

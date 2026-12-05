@@ -134,8 +134,9 @@ it('checks an unattended render against timed source OCR without enabling OCR fo
     parameters: { file_path: { type: 'string', required: true }, start_seconds: { type: 'number' }, frame_interval_seconds: { type: 'number' } },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute: ocr }))
+  const channel = stubChannel([])
   const toolkit = vi.spyOn(RenderMedia, 'createMediaToolkit').mockReturnValue({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe',
-    channel: stubChannel([]).channel })
+    channel: channel.channel })
   onTestFinished(() => { toolkit.mockRestore() })
   const tool = ctx.tools.get('drama_render')
   if (tool === undefined) throw new Error('Missing renderer')
@@ -169,9 +170,10 @@ it('checks an unattended render against timed source OCR without enabling OCR fo
   const render = (agent: typeof owner, arguments_: Record<string, unknown>) =>
     executeToolFixture(ctx, { ...runContext(), agent, name: 'drama_render', arguments: arguments_ })
   const resume = { ...args, resume: true }
-  const pending = await render(owner, resume)
-  expect(pending.isError).toBe(true)
-  expect(JSON.stringify(pending.content)).toContain('EP10 镜头 1 P1 缺少本集选源审核')
+  for (const pending of [await render(owner, resume), await render(manual, { ...resume, formal_delivery: true })]) {
+    expect(pending.isError).toBe(true)
+    expect(JSON.stringify(pending.content)).toContain('EP10 镜头 1 P1 缺少本集选源审核')
+  }
   for (const preview of [await render(owner, { ...resume, candidate_only: true }), await render(manual, resume)]) {
     expect(preview.isError).toBe(true)
     expect(JSON.stringify(preview.content)).toContain('整集原声 master')
@@ -186,6 +188,9 @@ it('checks an unattended render against timed source OCR without enabling OCR fo
   await expect(tool.execute(args, { ...runContext(), agent: manual })).rejects.toThrow('整集原声 master')
   await expect(executeToolFixture(ctx, { ...runContext(), agent: owner, name: 'drama_render', arguments: args }))
     .resolves.toMatchObject({ isError: true, error: { info: { code: 'RENDER_BGM_EVIDENCE_REQUIRED' } } })
+  await expect(render(manual, { ...resume, formal_delivery: true }))
+    .resolves.toMatchObject({ isError: true, error: { info: { code: 'RENDER_BGM_EVIDENCE_REQUIRED' } } })
+  expect(channel.calls).toEqual([])
   expect(ocr).toHaveBeenCalledOnce()
 }, 30_000)
 
@@ -786,7 +791,7 @@ describe('registration', () => {
       required: string[]
     }
     expect(Object.keys(parameters.properties).sort()).toEqual([
-      'alignment', 'audio', 'bgm', 'bgm_generation', 'bgm_plan', 'candidate_only', 'draft', 'duration_seconds', 'ending_audio', 'ending_effect', 'episode', 'force',
+      'alignment', 'audio', 'bgm', 'bgm_generation', 'bgm_plan', 'candidate_only', 'draft', 'duration_seconds', 'ending_audio', 'ending_effect', 'episode', 'force', 'formal_delivery',
       'intended_use', 'last_shot', 'lines', 'method', 'mix_profile', 'output', 'project', 'resume', 'shots',
       'speech_decisions', 'speech_transcripts', 'start_seconds', 'subtitle_plan', 'subtitle_srt', 'timeline',
     ])
@@ -1131,6 +1136,15 @@ describe('resolveSettings', () => {
 })
 
 describe('resolveCall', () => {
+  it.each([
+    { method: 'verify' as const, resume: true },
+    { method: 'render' as const },
+    { method: 'render' as const, resume: true, candidateOnly: true },
+  ])('rejects incompatible explicit formal render options (%j)', (options) => {
+    expect(() => resolveCall({ project: '.', episode: 10, ...options, formalDelivery: true }))
+      .toThrow(expect.objectContaining({ name: 'ToolArgsError', code: 'INVALID_ARGS' }))
+  })
+
   it('resolves optional audition inputs and defaults only its original audio', () => {
     const project = resolve('audio-project')
     const input = { method: 'audio_preview' as const, project, episode: 1,
