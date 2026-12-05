@@ -542,6 +542,10 @@ function unread(status: 'replayed' | 'unverified', error: string): ImageReadback
   return { status, material_id: null, image_url: null, observed_status: null, waited_ms: 0, error }
 }
 
+/** How to keep a finished image locally: 剧变's image links can end in .jpg while the file is a PNG. */
+const SAVE_IMAGE = '要存到本地，用 jubian_media download（media_kind=image）下载 image_url，以返回的 path 为准：'
+  + '后缀按文件实际格式定，链接上的后缀可能和内容不符。'
+
 /**
  * The one instruction that matches what the readback actually established.
  * @param readback - The readback outcome.
@@ -552,10 +556,10 @@ function imageNext(readback: ImageReadback, assetId: number | null, requestedPar
   switch (readback.status) {
     case 'active':
       return '生成图已就绪：material_id 是可用于 confirm_casting 的生成材质 ID，image_url 是这张生成图。'
-        + '此时再落盘或审核，才不会拿到一个空资产。'
+        + `此时再落盘或审核，才不会拿到一个空资产。${SAVE_IMAGE}`
     case 'generated':
       return '候选图片已生成且材质 Active，父资产尚未确认出演。先查看 image_url，审核通过后用 material_id '
-        + '正常 confirm_casting，再回读父资产与已采用材质；不要重新付费生图。'
+        + `正常 confirm_casting，再回读父资产与已采用材质；不要重新付费生图。${SAVE_IMAGE}`
     case 'failed':
       return '提供方已判为失败，不会再有本次生成图；先核对失败原因、费用与授权，'
         + '不要自动换 key 重投。同一个 key 不会再次发送。'
@@ -598,7 +602,7 @@ function managedCharacterReferenceNext(readback: ImageReadback, assetId: number 
   switch (readback.status) {
     case 'active':
     case 'generated':
-      return `生成图已就绪；查看 image_url 并记录人工质量结论。${restriction}`
+      return `生成图已就绪；查看 image_url 并记录人工质量结论。${SAVE_IMAGE}${restriction}`
     case 'failed':
       return `提供方已判定失败；本次一次性授权不允许重投或更换幂等键。${restriction}`
     case 'timeout':

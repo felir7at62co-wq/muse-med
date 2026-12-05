@@ -133,6 +133,7 @@ it('records an active candidate without confirming its casting or charging again
     expect(results).toHaveLength(1)
     expect(results[0], JSON.stringify(results[0]!.content)).toMatchObject({ isError: false })
     expect(results).toMatchSnapshot('unconfirmed active image candidate')
+    expect(JSON.stringify(results[0]!.content)).toContain('用 jubian_media download（media_kind=image）下载 image_url，以返回的 path 为准')
     expect(adapter.requests).toHaveLength(2)
     expect(adapter.requests[1]!.messages.filter(message => message.role === 'tool')
       .map(message => message.content)).toEqual(results.map(result => result.content))
