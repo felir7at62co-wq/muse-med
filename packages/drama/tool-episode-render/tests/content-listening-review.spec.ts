@@ -300,7 +300,7 @@ it.skipIf(!hasFfmpeg)('keeps identical silence from different source intervals a
   const route = { provider: 'range-identity-fixture', model: 'bounded-audio' }
   const request = vi.fn<AudioReviewTransport['request']>(async ({ wav, onProviderResponse }) => {
     const facts = { ...route, audioSha256: wav.map(bytes => createHash('sha256').update(bytes).digest('hex')),
-      requestId: ProviderRequestId('partial-response'), usage: { inputTokens: 3 } }
+      requestId: ProviderRequestId('partial-response'), usage: { inputTokens: 3, outputTokens: 0 } }
     await onProviderResponse?.(facts)
     if (request.mock.calls.length === 2) throw Error('Simulated provider result loss')
     return { ...facts, listeningVerified: false, grantsApproval: false,
@@ -320,7 +320,7 @@ it.skipIf(!hasFfmpeg)('keeps identical silence from different source intervals a
   expect(request.mock.calls[0]?.[0].wav[0]).toEqual(request.mock.calls[1]?.[0].wav[0])
   await expect(readContentListeningAttempt({ ...base, attemptPath: failedAttempt })).resolves.toMatchObject({
     status: 'response_received', scope: 'partial', source_range: { start_sample: 48_000, end_sample: 96_000 },
-    provider_request_id: 'partial-response', token_usage: { inputTokens: 3 }, listening_verified: false, grants_approval: false,
+    provider_request_id: 'partial-response', token_usage: { inputTokens: 3, outputTokens: 0 }, listening_verified: false, grants_approval: false,
   })
   await expect(reviewContentListening(secondArgs)).rejects.toMatchObject({ code: 'CONTENT_LISTENING_REVIEW_PENDING' })
   expect(request).toHaveBeenCalledTimes(2)
