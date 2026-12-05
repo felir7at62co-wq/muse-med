@@ -76,7 +76,7 @@
 | `./dev.sh status` | 只读：当前版本、提交、基础版本、所有版本。 |
 | `./dev.sh build [提交]` / `activate [版本]` / `smoke` | `deploy` 的三步，一步一步来。 |
 
-`dev.sh` 在放着这个仓库的电脑上跑，只通过已经开着的主连接连服务器（`~/.ssh/muse-server-control`，可用 `MUSE_RELEASE_MASTER` 改）。会改东西的步骤在服务器上用 `systemd-run` 跑，连接断了也不会停在半路。`MUSE_DEV_REPO` 让 git 用同一个仓库的另一个工作区；每天跑的那份复制把它设成主工作区。
+`dev.sh` 在放着这个仓库的电脑上跑，只通过已经开着的主连接连服务器（`~/.ssh/muse-server-control`，可用 `MUSE_RELEASE_MASTER` 改）。会改东西的步骤在服务器上用 `systemd-run` 跑，连接断了也不会停在半路。`MUSE_DEV_REPO` 让 git 用同一个仓库的另一个工作区；每天跑的那份复制把它设成主工作区。`build`、`deploy`、`follow` 用 `pnpm` 构建下载页，`PATH` 里找不到 `pnpm` 时，还没连服务器就停下；请在登录 shell（`zsh -l`）里跑，每天跑的那份复制也是这样。
 
 ## 测试
 

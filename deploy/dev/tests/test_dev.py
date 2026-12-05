@@ -545,7 +545,9 @@ class Script(unittest.TestCase):
             write(fake / 'ssh', '#!/bin/sh\ncase "$*" in\n  *"-O check"*) exit 0;;\n'
                   '  *"\'status\'"*) printf \'{"commit": "%s"}\\n\' "$(cat "$HOME/have")";;\n'
                   '  *) echo "$*" >> "$HOME/ssh.log"; exit 1;;\nesac\n')
-            (fake / 'ssh').chmod(0o755)
+            write(fake / 'pnpm', '#!/bin/sh\nexit 0\n')
+            for f in fake.iterdir():
+                f.chmod(0o755)
             home.mkdir()
             env = {**os.environ, 'HOME': str(home), 'PATH': f'{fake}{os.pathsep}{os.environ["PATH"]}',
                    'MUSE_RELEASE_MASTER': str(t / 'socket')}
@@ -578,6 +580,25 @@ class Script(unittest.TestCase):
             self.assertIn(f'deploying main {moved[:10]}', result.stdout)
             self.assertTrue(log.exists())
             self.assertEqual(followed.read_text().strip(), first)
+
+    def test_build_without_pnpm_stops_before_reaching_the_server(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            repo, home, fake = t / 'repo', t / 'home', t / 'bin'
+            shutil.copytree(DEV, repo / 'deploy' / 'dev', ignore=shutil.ignore_patterns('__pycache__'))
+            git(repo, 'init', '-q', '-b', 'main')
+            git(repo, 'add', '-A')
+            git(repo, 'commit', '-qm', 'tools')
+            write(fake / 'ssh', '#!/bin/sh\ncase "$*" in\n  *"-O check"*) exit 0;;\n  *) echo "$*" >> "$HOME/ssh.log"; exit 1;;\nesac\n')
+            (fake / 'ssh').chmod(0o755)
+            home.mkdir()
+            path = [str(fake)] + [d for d in os.environ['PATH'].split(os.pathsep) if d and not (Path(d) / 'pnpm').exists()]
+            env = {**os.environ, 'HOME': str(home), 'PATH': os.pathsep.join(path), 'MUSE_RELEASE_MASTER': str(t / 'socket')}
+            env.pop('MUSE_DEV_REPO', None)
+            result = subprocess.run(['bash', str(repo / 'deploy' / 'dev' / 'dev.sh'), 'build'], env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('pnpm is not on PATH', result.stderr)
+            self.assertFalse((home / 'ssh.log').exists())
 
 
 if __name__ == '__main__':

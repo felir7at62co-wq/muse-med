@@ -76,7 +76,7 @@ Promotion needs the owner's consent for that release. It copies the dev release 
 | `./dev.sh status` | Read-only: current release, commit, base, releases. |
 | `./dev.sh build [commit]` / `activate [release]` / `smoke` | The three parts of `deploy`, one at a time. |
 
-`dev.sh` runs on the machine that holds this repository and reaches the server only through the running master connection (`~/.ssh/muse-server-control`, changed with `MUSE_RELEASE_MASTER`). Changing steps run on the server under `systemd-run`, so a dropped connection does not stop them halfway. `MUSE_DEV_REPO` points git at another checkout of the same repository; the daily copy sets it to the main checkout.
+`dev.sh` runs on the machine that holds this repository and reaches the server only through the running master connection (`~/.ssh/muse-server-control`, changed with `MUSE_RELEASE_MASTER`). Changing steps run on the server under `systemd-run`, so a dropped connection does not stop them halfway. `MUSE_DEV_REPO` points git at another checkout of the same repository; the daily copy sets it to the main checkout. `build`, `deploy` and `follow` build the download page with `pnpm` and stop before reaching the server when `pnpm` is not on `PATH`; run them from a login shell (`zsh -l`), as the daily copy does.
 
 ## Tests
 

@@ -99,6 +99,7 @@ build(){
   local commit c10 base_commit cloud
   commit="$(commit_of "${1:-main}")"; c10="${commit:0:10}"
   on_main "$commit"
+  command -v pnpm >/dev/null || die "pnpm is not on PATH, so the download page cannot be built; run dev.sh from a login shell (zsh -l), as the daily follow does"
   sync_tools
   base_commit="$(server_ro base | last_json commit)"
   git -C "$REPO" cat-file -e "$base_commit^{commit}" 2>/dev/null || die "production's release is built from ${base_commit:0:10}, which this repository does not have"
