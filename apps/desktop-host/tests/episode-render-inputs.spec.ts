@@ -50,7 +50,7 @@ async function withCapturedInodes<T>(path: string, opened: bigint, current: bigi
         try {
           const stat = handle.stat.bind(handle)
           const spy = vi.spyOn(handle, 'stat').mockImplementation(async (...options) => withInode(await stat(...options), opened, openedBytes))
-          restores.push(() => spy.mockRestore())
+          restores.push(() => { spy.mockRestore() })
         } catch (error) {
           await handle.close()
           throw error
