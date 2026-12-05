@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import test from 'node:test';
 import {createQuotaRoutes} from './quota-routes.mjs';
+import {createAuditLog} from './audit-log.mjs';
 import {formToken} from './forms.mjs';
 import {spanOf} from './views.mjs';
 import {createFakeLedger,CREDIT_PEOPLE} from './test/credit-fake.mjs';
@@ -12,8 +13,8 @@ const secret=Buffer.alloc(32,2);
 const names={nameOf:id=>id,departmentOptions:[],members:[]};
 const ticketOf=body=>body.match(/name="ticket" value="([^"]+)"/)?.[1];
 
-async function serve(t,credit){
- const routes=createQuotaRoutes({base:'/console',secret,gateway:{credit},render:(res,_ctx,body,code)=>{res.writeHead(code);res.end(body);},
+async function serve(t,credit,lines=[]){
+ const routes=createQuotaRoutes({base:'/console',secret,gateway:{credit},audit:createAuditLog({write:line=>lines.push(JSON.parse(line))}),render:(res,_ctx,body,code)=>{res.writeHead(code);res.end(body);},
   redirect:(res,location)=>{res.writeHead(303,{location});res.end();}});
  const server=createServer(async (req,res)=>{
   const session=req.headers['x-fixture-session'],viewer=owners[session],url=new URL(req.url,origin);
@@ -93,7 +94,7 @@ const listed=html=>[...html.matchAll(/<tr[^>]*data-account="([^"]+)"/g)].map(mat
 test('a visible wallet outside the recipient catalog can be reclaimed, with personal grants disabled',async t=>{
  const ledger=createFakeLedger({people:CREDIT_PEOPLE.filter(person=>person.id!=='u4')});
  ledger.wallets.set('p:u9',{id:'p:u9',kind:'person',received_fen:2000,given_fen:0,spent_fen:0,held_fen:0,left_fen:2000,name:'戊',group:null,dept:null});
- const app=await serve(t,ledger.credit),root='/console/quota';
+ const lines=[],app=await serve(t,ledger.credit,lines),root='/console/quota';
  const list=await (await app.get(root)).text();
  const row=rowOf(list,'u4');
  assert.match(row,/仅可收回/);assert.doesNotMatch(row,/加额度/);
@@ -116,11 +117,14 @@ test('a visible wallet outside the recipient catalog can be reclaimed, with pers
  assert.equal(result.status,303);
  assert.equal(ledger.wallets.get('p:u4').left_fen,498300);
  assert.deepEqual([...ledger.requests.values()].map(({from,to,fen})=>[from,to,fen]),[['p:u4','d:d0',500]]);
+ assert.deepEqual(lines,[{level:'info',code:'console_admin_action',actor:'u0',target:'p:u4',action:'credit_take',result:'ok',from:'p:u4',to:'d:d0',fen:500}],
+  'one journal line per transfer: who, whom, what, result and the amount, ids only');
 });
 
 test('a changed recipient placement recovers the same recorded grant after the reply was lost',async t=>{
  const ledger=createFakeLedger({loseFirstGrant:true}),root='/console/quota/grant';
  let hideReceipt=false;
+ const lines=[];
  const app=await serve(t,async(session,path,options)=>{
   if(path.startsWith('/api/muse/credit/transfers?wallet=p%3Anew')){
    const original=[...ledger.requests.values()][0];
@@ -129,7 +133,7 @@ test('a changed recipient placement recovers the same recorded grant after the r
    return {status:200,body:{items:[{...record,fen:original.fen+1},...hideReceipt?[]:[record]]}};
   }
   return ledger.credit(session,path,options);
- });
+ },lines);
  const proposal={stage:'review',account:'new',yuan:'12.34'};
  const ticket=ticketOf(await (await app.post(root,proposal)).text());
  assert.ok(ticket);
@@ -150,6 +154,8 @@ test('a changed recipient placement recovers the same recorded grant after the r
  assert.equal(ledger.wallets.get('p:new').left_fen,1234);
  assert.equal(ledger.requests.size,1);
  assert.equal(ledger.calls.filter(entry=>entry.method==='POST').length,1);
+ assert.deepEqual(lines.map(line=>[line.action,line.target,line.result,line.fen]),[['credit_grant','p:new','failed:gateway_unreachable',1234]],
+  'the one grant sent is logged once, as failed while its answer was lost');
 });
 
 test('the people, the recoverable wallets and the settled spending are read together',async t=>{

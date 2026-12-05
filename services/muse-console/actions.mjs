@@ -13,7 +13,7 @@ import {recordChange,transaction} from './state.mjs';
 import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode,uploadScript} from './scripts.mjs';
 import {groupsOf,groupOfReader,rightsOf,taskForClaim,dramaTasksReader,startedReader} from './taskdata.mjs';
 import {setTags,undoTagEntry,restoreTagEntry} from './script-origins.mjs';
-import {writePeople,undoPeople,overridesOf,withManagers,noteQuota,quotaNotes,LEADLESS} from './people.mjs';
+import {writePeople,undoPeople,overridesOf,withManagers,noteQuota,quotaNotes,peopleLog,LEADLESS} from './people.mjs';
 import {currentPeople,groupPeople,writeViewers,quotaTick} from './cycle.mjs';
 import {clearMovedQuotas,restoreShare} from './quota.mjs';
 import {TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet} from './tasks.mjs';
@@ -529,7 +529,7 @@ function clearShares(ctx,batch){
  * People already so are left out of the batch. Nobody changes the owner, who sees everyone whatever groups say.
  * @param {object} ctx Request context.
  * @param {{accounts:string[],field:string,value:string|boolean}} input People (1–200), the field and its new value.
- * @returns {{batch:number|null,changed:number}} The batch (null when nobody needed the change) and how many fields changed.
+ * @returns {{batch:number|null,changed:number,targets:Array<{target:string,field:string}>}} The batch (null when nobody needed the change), how many fields changed, and each changed person (or, for `head`, group) with its field.
  * @throws {Error} 403 `forbidden` or `owner_protected`; 400 `invalid_field` (部门 among them), `nobody`, `unknown_person`, `invalid_group`, `invalid_manager`, `one_lead`.
  */
 export function regroupPeople(ctx,{accounts,field,value}){
@@ -571,10 +571,10 @@ export function regroupPeople(ctx,{accounts,field,value}){
    changes.push({account,field,value,before:now.managerLabel(account),after:value?ctx.names.nameOf(value):NO_MANAGER_LABEL});
   }
  }
- if(!changes.length)return {batch:null,changed:0};
+ if(!changes.length)return {batch:null,changed:0,targets:[]};
  const batch=transaction(ctx.state,()=>{const made=writePeople(ctx.state,{changes,actor:ctx.me.id,now:ctx.now});clearShares(ctx,made);return made;});
  afterPeopleChange(ctx);
- return {batch,changed:changes.length};
+ return {batch,changed:changes.length,targets:changes.map(change=>({target:change.account,field:change.field}))};
 }
 
 /**
@@ -583,7 +583,7 @@ export function regroupPeople(ctx,{accounts,field,value}){
  * monthly amount as far as it still has room, all in the undo's transaction; what did not fit is noted as `missing`.
  * @param {object} ctx Request context.
  * @param {{batch:number}} input The batch.
- * @returns {{batch:number,restored:Array<{account:string,group:string,fen:number,missing:number}>}} The undo's batch and the shares given back.
+ * @returns {{batch:number,restored:Array<{account:string,group:string,fen:number,missing:number}>,targets:Array<{target:string,field:string}>}} The undo's batch, the shares given back, and each person (or group) the undo changed with its field.
  * @throws {Error} 403 `forbidden`; 400 `invalid`; 404 `not_found`; 409 `undone` or `superseded`.
  */
 export function undoPeopleChange(ctx,{batch}){
@@ -596,7 +596,8 @@ export function undoPeopleChange(ctx,{batch}){
   const restored=quotaNotes(ctx.state,batch).filter(item=>item.kind==='cleared'&&groups.get(item.group)?.has(item.account))
    .map(item=>restoreShare(ctx.state,{account:item.account,group:item.group,fen:item.fen,now:ctx.now}));
   noteQuota(ctx.state,{batch:undo,kind:'restored',items:restored});
-  return {batch:undo,restored};
+  const targets=peopleLog(ctx.state,{batch:undo})[0].rows.map(row=>({target:row.account,field:row.field}));
+  return {batch:undo,restored,targets};
  });
  afterPeopleChange(ctx);
  return made;

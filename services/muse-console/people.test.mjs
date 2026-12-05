@@ -20,6 +20,7 @@ import {placementOf} from './placement.mjs';
 import {groupsOf,rightsOf} from './taskdata.mjs';
 import {regroupPeople,undoPeopleChange} from './actions.mjs';
 import {effectiveLeads,effectivePeople,writePeople,undoPeople,holds,overrideValue,peopleLog} from './people.mjs';
+import {createAuditLog} from './audit-log.mjs';
 
 const PUBLIC='https://muse.test';
 const path=(...nodes)=>[[{id:'root',name:'企业（根部门）'},...nodes]];
@@ -34,7 +35,7 @@ const ORG={administrator:true,organization:{status:'ready',departments:[]},membe
  {id:'u6',name:'己',username:'f',departmentPaths:path({id:'d2',name:'二组'}),managerAccountId:'u5',managerName:'戊'}]};
 const WHO={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({gatewayAdmins=[],access}={}){
+async function serve({gatewayAdmins=[],access,audit}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-people-'));
  const exportPath=join(dir,'export.sqlite');openExport(exportPath).close();
  const records=openRecords(exportPath),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
@@ -45,7 +46,7 @@ async function serve({gatewayAdmins=[],access}={}){
  const gateway={credit:createFakeLedger().credit,access,viewer:async cookie=>{const id=WHO[/__Host-muse=([a-z]+)/.exec(cookie??'')?.[1]];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:gatewayAdmins.includes(id),session:'s-'+id}:{state:'anonymous'};}};
  const secret=formSecret(state),prices=createPrices({version:'t',currency:'CNY',rows:[]});
  const deps={config,prices,gateway,records:()=>records,state,org,secret,sources:{},now:()=>now};
- const server=createServer(createConsole(deps));
+ const server=createServer(createConsole({...deps,...audit?{audit}:{}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,url,init={})=>fetch(origin+url,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -95,6 +96,37 @@ test('the 账号 bar sends 停用, 启用 and 退出所有设备 to the gateway,
   calls.length=0;assert.equal((await app.post('lead','/console/admin/people',{pick:['u3'],op:'disable'})).status,403);
   assert.deepEqual(calls,[],'a lead never reaches the gateway');
  }finally{await app.close();}
+});
+
+test('each 账号 change is one journal line with ids only, and a journal that cannot be written changes nothing',async()=>{
+ const lines=[],calls=[];
+ const access=async(session,change)=>{calls.push(change.id);return change.id==='u1'?{status:403,body:{error:{code:'administrator_protected'}}}:{status:200,body:{version:1,...change}};};
+ const confirmed=async(app,fields)=>{
+  const roster=/name="roster" value="([0-9a-f]{16})"/.exec(await (await app.post('own','/console/admin/people',fields)).text())?.[1];
+  assert.ok(roster);return app.post('own','/console/admin/people',{...fields,roster});
+ };
+ const app=await serve({gatewayAdmins:['u0'],access,audit:createAuditLog({write:line=>lines.push(JSON.parse(line))})});
+ const brief=()=>lines.splice(0).map(({actor,target,action,result})=>[actor,target,action,result]);
+ try{
+  assert.equal((await confirmed(app,{pick:['u1','u3'],op:'signout'})).status,403);
+  assert.deepEqual(brief(),[['u0','u1','account_signout','refused:administrator_protected'],['u0','u3','account_signout','ok']]);
+  const moved=await app.post('own','/console/admin/people',{pick:['u3','u4'],op:'group',to:'u5'});
+  assert.equal(moved.status,303);
+  assert.deepEqual(brief(),[['u0','u3','people_group','ok'],['u0','u4','people_group','ok']]);
+  assert.equal((await app.post('own','/console/admin/people',{pick:'u3',op:'group'})).status,400);
+  assert.deepEqual(brief(),[['u0','u3','people_group','refused:invalid_group']]);
+  const batch=new URL(moved.headers.get('location'),PUBLIC).searchParams.get('batch');
+  assert.equal((await app.post('own','/console/admin/people/undo',{batch})).status,303);
+  assert.deepEqual(brief(),[['u0','u3','people_undo_group','ok'],['u0','u4','people_undo_group','ok']]);
+  assert.equal((await app.post('own','/console/admin/people/undo',{batch})).status,409);
+  assert.deepEqual(brief(),[['u0','batch:'+batch,'people_undo','refused:undone']]);
+ }finally{await app.close();}
+ const broken=await serve({gatewayAdmins:['u0'],access,audit:createAuditLog({write:()=>{throw Error('journal unavailable');}})});
+ try{
+  calls.length=0;
+  const done=await confirmed(broken,{pick:['u3'],op:'disable'});
+  assert.equal(done.status,303);assert.deepEqual(calls,['u3'],'the change went through without its line');
+ }finally{await broken.close();}
 });
 
 const membersOf=(leads,lead)=>[...(leads.get(lead)?.keys()??[])].sort();
@@ -179,7 +211,7 @@ test('rights: the owner and administrators change people, leads and members do n
   assert.throws(()=>regroupPeople(app.ctxOf('own'),{accounts:[],field:'group',value:''}),{message:'nobody'});
   assert.throws(()=>regroupPeople(app.ctxOf('own'),{accounts:['u3'],field:'manager',value:'nobody'}),{message:'invalid_manager'});
   // Already so: nothing is written; a lead named among the people moved to their own group keeps it.
-  assert.deepEqual(regroupPeople(app.ctxOf('own'),{accounts:['u2','u3','u4'],field:'group',value:'u2'}),{batch:null,changed:0});
+  assert.deepEqual(regroupPeople(app.ctxOf('own'),{accounts:['u2','u3','u4'],field:'group',value:'u2'}),{batch:null,changed:0,targets:[]});
   assert.equal(peopleLog(app.state).length,1);
   // The owner keeps seeing everyone whatever the groups say.
   regroupPeople(app.ctxOf('own'),{accounts:['u1','u2','u3','u4','u5','u6'],field:'lead',value:false});

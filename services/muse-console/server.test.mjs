@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {mkdirSync,mkdtempSync,rmSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -14,6 +15,7 @@ import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
 import {layout} from './html.mjs';
 import {claimDrama,assignDrama,releaseDrama,shelveDrama,withdrawFinal,editScriptEpisode,createTaskRow,changeTag,canEditScript} from './actions.mjs';
 import {createGatewayReader,cookieValue} from './gateway.mjs';
+import {createAuditLog} from './audit-log.mjs';
 import {openState,formSecret,changes} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {formToken} from './forms.mjs';
@@ -49,7 +51,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu'}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -90,7 +92,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const config={basePath:'/console',loginPath:'/account',signIn,services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},scriptsDepartments,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{}),
   ...(knowledgeSources?{knowledgeSources:parseKnowledgeSources({version:1,sources:knowledgeSources(dir)})}:{})};
- const gateway={credit:ledger.credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
+ const gateway={credit:ledger.credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous',reason:value?'session_rejected':'no_cookie'};}};
  const secret=formSecret(state);
  const feedbackItem={id:'f'.repeat(32),ownerId:'u3',status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
   attachments:[{name:'diagnostic.log',type:'application/octet-stream',size:30,file:'0.bin'}],
@@ -110,7 +112,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
   create:async(cookie,entry,context)=>{if(entry.requestId==='console-'+'9'.repeat(24))throw new SourceError('rate_limited',429);if(entry.requestId==='console-'+'8'.repeat(24))throw Object.assign(new SourceError('rate_limited',429),{reason:'今天已提交 20 条意见，请明天再试'});const item={id:String(created.length+1).padStart(32,'e'),ownerId:accounts[cookie],username:cookie,status:'new',revision:1,createdAt:new Date(now).toISOString(),attachments:[],history:[],...entry};created.push({cookie,entry,context,item});return item;},
   attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
  // `knowledgeTtl` reads the knowledge pages again that often (0: every request), so a test can add pages while it runs.
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,unitStates,...download?{download}:{},...live?{live}:{},
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,unitStates,...download?{download}:{},...live?{live}:{},...audit?{audit}:{},
   ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -779,10 +781,13 @@ test('gateway reader identifies viewers and refreshes the organization copy in t
   const who=headers.cookie.slice('__Host-muse='.length),path=new URL(url).pathname;
   if(path==='/api/workbench'){workbench++;return new Response(JSON.stringify({administrator:true,members:[]}),{status:200});}
   if(who==='gone')return new Response(null,{status:401});
+  if(who==='off'||who==='odd')return new Response(JSON.stringify({error:{code:'account_session_expired',reason:who==='off'?'account_disabled':'Account-Disabled!'}}),{status:401});
   return new Response(JSON.stringify({accountId:who,username:who,admin:who==='a'}),{status:200});
  }});
- assert.deepEqual(await reader.viewer(undefined),{state:'anonymous'});
- assert.equal((await reader.viewer('__Host-muse=gone')).state,'anonymous');
+ assert.deepEqual(await reader.viewer(undefined),{state:'anonymous',reason:'no_cookie'});
+ assert.deepEqual(await reader.viewer('__Host-muse=gone'),{state:'anonymous',reason:'session_rejected'});
+ assert.deepEqual(await reader.viewer('__Host-muse=off'),{state:'anonymous',reason:'account_disabled'},'the gateway\'s own reason is kept');
+ assert.deepEqual(await reader.viewer('__Host-muse=odd'),{state:'anonymous',reason:'session_rejected'},'a reason that is not a plain code is not');
  const member=await reader.viewer('__Host-muse=m');
  assert.deepEqual([member.state,member.gatewayAdmin,member.session],['signed-in',false,'m']);
  await reader.viewer('__Host-muse=a');await new Promise(resolve=>setTimeout(resolve,5));
@@ -941,6 +946,24 @@ test('the data station is only read through the site itself or loopback, since r
   assert.equal(loadConfig({...env,MUSE_CONSOLE_SIGN_IN:' password '}).signIn,'password');
   assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_SIGN_IN:'oauth'}),/MUSE_CONSOLE_SIGN_IN must be feishu or password/);
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a refused sign-in is one journal line per reason, method and path a minute, without the cookie, token, session, address or query',async()=>{
+ const lines=[];let flush=null;
+ const app=await serve({audit:createAuditLog({write:line=>lines.push(line),schedule:run=>{flush=run;}})});
+ try{
+  const cookie='SecretCookie0123456789',token='SecretToken0123456789abcdef',query='SecretQuery42',addresses={'x-forwarded-for':'203.0.113.77','x-real-ip':'198.51.100.9'};
+  for(let i=0;i<3;i++)assert.equal((await app.get(null,'/console/usage?q='+query,{headers:addresses})).status,401);
+  assert.equal((await app.get(cookie,'/console/usage?q='+query,{headers:addresses})).status,401);
+  assert.equal((await app.get(null,'/console/api/usage?q='+query,{headers:addresses})).status,401);
+  assert.equal((await app.get(null,'/console/api/usage?q='+query,{headers:{...addresses,'x-muse-account-token':token}})).status,401);
+  assert.deepEqual(lines,[],'counted, not yet written');
+  flush();
+  assert.deepEqual(lines.map(line=>JSON.parse(line)).map(({reason,method,path,count})=>[reason,method,path,count]),[
+   ['no_cookie','GET','/console/usage',3],['session_rejected','GET','/console/usage',1],['no_token','GET','/console/api/usage',1],['session_rejected','GET','/console/api/usage',1]]);
+  const text=lines.join('\n'),hash=value=>createHash('sha256').update(value).digest('hex');
+  for(const secret of [cookie,token,query,'q=',...Object.values(addresses),hash(cookie),hash(token)])assert.ok(!text.includes(secret),secret);
+ }finally{await app.close();}
 });
 
 test('a site without Feishu sign-in asks for its own account on the 401 page',async()=>{

@@ -59,10 +59,11 @@ export async function answerApi(req,res,{path,params,deps,headers}){
  if(req.method!=='GET'&&!posting&&!changing){send(405,{error:'method_not_allowed'},{allow:muse||name==='scripts'||name==='releases'||name==='asset-cards'?'GET, POST':'GET'});return;}
  if(req.headers.origin!==undefined){send(403,{error:'origin_refused'});return;}
  const token=req.headers['x-muse-account-token'];
- if(typeof token!=='string'||!TOKEN.test(token)){send(401,{error:'sign_in_required'});return;}
+ const refuse=reason=>{deps.audit.unauthorized({reason,path:deps.config.basePath+'/api'+path,method:req.method});send(401,{error:'sign_in_required'});};
+ if(typeof token!=='string'||!TOKEN.test(token)){refuse('no_token');return;}
  try{
   const viewer=await deps.gateway.viewer(deps.config.cookieName+'='+token);
-  if(viewer.state==='anonymous'){send(401,{error:'sign_in_required'});return;}
+  if(viewer.state==='anonymous'){refuse(viewer.reason);return;}
   // The Bot of the calling session as Muse labels it; only a grading Bot on the 对照考试名单 changes an answer (exams.mjs).
   const label=req.headers['x-muse-bot-id'],bot=typeof label==='string'&&BOT_ID.test(label)?label:null;
   const allowed=muse&&KNOWLEDGE_READS.test(name)?allow(deps,viewer.account.id,'knowledge')&&allow(deps,viewer.account.id+'\n'+(bot??''),'knowledge-bot')

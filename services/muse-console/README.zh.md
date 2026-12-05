@@ -146,6 +146,8 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 每个回应都带 `Server-Timing`：等网关每一种读各用了多久（`gw-viewer`、`gw-summary`、`gw-wallets`、`gw-recipients`、`gw-ledger`、`gw-access`）、等网关一共多久（`gw`）、沿用了几次已花的答案（`summary-reused`），以及到发出回应头为止的总时间（`total`）。页面慢时，在浏览器的网络面板里看得到。
 
+日志里，401 按原因、方法、路径每 60 秒合成一行 `console_401`，带次数 `count`。原因是 `no_cookie`、`no_token`、`session_rejected`，或者网关给的拒绝原因（它 401 回包里的 `error.reason`，只收小写字母和下划线）。管理员每改一个人或一个钱包，写一行 `console_admin_action`：`actor`、`target`、`action`（`account_disable`、`account_enable`、`account_signout`、`credit_grant`、`credit_give`、`credit_take`、`people_<字段>`、`people_undo_<字段>`）、`result`（`ok`、`refused:<码>` 或 `failed:<码>`），动钱的还有 `from`、`to` 和 `fen`。日志只写 id，不写名字、cookie、令牌、会话哈希、IP 和查询串；日志写不进去也不拦这次改动（`audit-log.mjs`）。
+
 回退：换回上一个发布和环境文件。状态库留着，旧版本不会用它。
 
 ## Tests

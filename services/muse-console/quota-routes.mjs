@@ -8,6 +8,7 @@ import {creditBody} from './pages/credit.mjs';
 import {quotaBody} from './pages/quota.mjs';
 import {readQuota,signQuota} from './quota-confirm.mjs';
 import {quotaPeople,quotaQuery,quotaRange,quotaSpend} from './quota-people.mjs';
+import {answerResult,errorResult} from './audit-log.mjs';
 
 const FAILED='额度服务没有回答，请稍后再试';
 const OUT_OF_SCOPE='你不能动这笔钱（只能分你管得着的额度）';
@@ -38,10 +39,10 @@ async function recordedGrant(read,actor,{person,requestId,fen}){
 
 /**
  * Serve the quota list, reviewed personal grants, and existing pool transfers.
- * @param {object} options Server shell renderer, redirect writer, gateway client and form secret.
+ * @param {object} options Server shell renderer, redirect writer, gateway client, form secret and the journal (`audit-log.mjs`), which gets one line per transfer sent to the ledger.
  * @returns {object} Page and POST handlers.
  */
-export function createQuotaRoutes({base,gateway,secret,render,redirect}){
+export function createQuotaRoutes({base,gateway,secret,render,redirect,audit}){
  const reader=ctx=>path=>gateway.credit(ctx.viewer.session,path);
  const inputs=ctx=>({read:reader(ctx),names:ctx.names,viewer:{id:ctx.me.id,admin:manages(ctx.scope)},now:ctx.now});
  const csrf=ctx=>formToken(secret,ctx.viewer.session);
@@ -137,10 +138,12 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
    return show({...proposal,stage:'confirm',ticket:signed(ctx,'grant',proposal)});
   }
   let result;
+  const line=outcome=>audit.action({actor:ctx.me.id,target:'p:'+person.account,action:'credit_grant',result:outcome,from:person.source.id,to:'p:'+person.account,fen:saved.fen});
   try{
    result=await gateway.credit(ctx.viewer.session,'/api/muse/credit/transfer',{method:'POST',body:{request_id:saved.requestId,
     from:person.source.id,to:'p:'+person.account,expected_dept:person.deptId,fen:saved.fen,...reason?{reason}:{},via:'console'}});
-  }catch(error){if(error?.status===502)return uncertain();throw error;}
+  }catch(error){line(errorResult(error));if(error?.status===502)return uncertain();throw error;}
+  line(answerResult(result));
   if(result.status===200||result.status===201){done();return;}
   if(['placement_changed','recipient_unavailable','forbidden'].includes(result.body?.code))return await findReceipt()?done():uncertain(CHANGED,result.status);
   if(result.status<400||result.status>=500||result.body?.code==='request_conflict')return uncertain();
@@ -164,7 +167,12 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
   if(op==='take'&&from.startsWith('p:')){params.set('view','people');params.set('who',from.slice(2));}
   else{params.set('view','pools');const wallet=op==='give'?to:from;if(wallet!=='company')params.set('wallet',wallet);}
   if(fen===null){await page(res,ctx,{params,notice:INVALID_AMOUNT,values,code:400});return;}
-  const result=await gateway.credit(ctx.viewer.session,'/api/muse/credit/transfer',{method:'POST',body:{request_id:requestId,from,to,fen,...values.reason?{reason:values.reason}:{},via:'console'}});
+  // 发 names the wallet that receives, 收回 the one taken from.
+  const line=outcome=>audit.action({actor:ctx.me.id,target:op==='give'?to:from,action:'credit_'+op,result:outcome,from,to,fen});
+  let result;
+  try{result=await gateway.credit(ctx.viewer.session,'/api/muse/credit/transfer',{method:'POST',body:{request_id:requestId,from,to,fen,...values.reason?{reason:values.reason}:{},via:'console'}});}
+  catch(error){line(errorResult(error));throw error;}
+  line(answerResult(result));
   if(result.status===200||result.status===201){redirect(res,receipt(ctx,params,{op,fen}));return;}
   await page(res,ctx,{params,notice:result.body?.reason??FAILED,values,code:result.status>=400&&result.status<600?result.status:502});
  }

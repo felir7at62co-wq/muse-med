@@ -40,6 +40,7 @@ import {createQuotaRoutes} from './quota-routes.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serviceStates} from './status.mjs';
 import {timeGateway} from './timing.mjs';
+import {createAuditLog,answerResult,errorResult} from './audit-log.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
@@ -277,14 +278,14 @@ function navOf(ctx){
 
 /**
  * Create the request handler.
- * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,unitStates?:typeof serviceStates,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object,segments?:ReturnType<typeof loadSegments>,feishuSchedule?:ReturnType<typeof createFeishuSchedule>,knowledgePages?:ReturnType<typeof createKnowledgePages>}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`, `segments` the 受众分组 (default the configured or bundled file), `feishuSchedule` supplies the optional Feishu task table, and `knowledgePages` the markdown sources of the knowledge library (default the configured ones).
+ * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,unitStates?:typeof serviceStates,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object,segments?:ReturnType<typeof loadSegments>,feishuSchedule?:ReturnType<typeof createFeishuSchedule>,knowledgePages?:ReturnType<typeof createKnowledgePages>,audit?:ReturnType<typeof createAuditLog>}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`, `segments` the 受众分组 (default the configured or bundled file), `feishuSchedule` supplies the optional Feishu task table, `knowledgePages` the markdown sources of the knowledge library (default the configured ones), and `audit` the journal of refused sign-ins and management actions (default standard output).
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
-export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,unitStates=serviceStates,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined),feishuSchedule=null,knowledgePages=createKnowledgePages({sources:config.knowledgeSources??[]})}){
+export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,unitStates=serviceStates,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined),feishuSchedule=null,knowledgePages=createKnowledgePages({sources:config.knowledgeSources??[]}),audit=createAuditLog()}){
  // Each response says how long it waited for the gateway (Server-Timing), and spending totals are reused briefly.
  const timing=timeGateway(gateway,{now});
  gateway=timing.gateway;
- const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow};
+ const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit};
  const base=config.basePath;
  const navScript=base+'/assets/nav.js?v='+NAV_VERSION,timelineScript=base+'/assets/timeline.js?v='+TIMELINE_VERSION;
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
@@ -703,7 +704,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const again=async error=>{const notice=notices[error?.message];if(!notice||![400,403,404,409].includes(error?.status))throw error;await accountsPage(res,ctx,filters,{notice,picked:picks,code:error.status});};
   if(path==='/admin/people/undo'){
    let undone;
-   try{undone=undoPeopleChange(ctx,{batch:/^\d{1,9}$/.test(form.get('batch')??'')?Number(form.get('batch')):0});}catch(error){await again(error);return;}
+   const batch=/^\d{1,9}$/.test(form.get('batch')??'')?Number(form.get('batch')):0;
+   try{undone=undoPeopleChange(ctx,{batch});}
+   catch(error){audit.action({actor:ctx.me.id,target:'batch:'+batch,action:'people_undo',result:errorResult(error)});await again(error);return;}
+   for(const {target,field} of undone.targets)audit.action({actor:ctx.me.id,target,action:'people_undo_'+field,result:'ok'});
    // The page says what came back, quota shares included.
    redirect(res,back({batch:undone.batch}));return;
   }
@@ -728,7 +732,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   try{
    if(input.value===null&&['group','manager'].includes(input.field))throw Object.assign(Error(input.field==='group'?'invalid_group':'invalid_manager'),{status:400});
    made=regroupPeople(ctx,{accounts:[...picks],...input});
-  }catch(error){await again(error);return;}
+  }catch(error){for(const id of picks)audit.action({actor:ctx.me.id,target:id,action:'people_'+input.field,result:errorResult(error)});await again(error);return;}
+  for(const {target,field} of made.targets)audit.action({actor:ctx.me.id,target,action:'people_'+field,result:'ok'});
   if(!made.batch){await accountsPage(res,ctx,filters,{notice:'都已经是这样了，没有改。',picked:picks});return;}
   redirect(res,back({batch:made.batch}));
  }
@@ -739,7 +744,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const refused=new Map();let changed=0;
   // The viewer goes last: signing themself out first would leave their login unable to change the others.
   for(const id of [...picks].sort((a,b)=>(a===ctx.me.id)-(b===ctx.me.id))){
-   const answer=await gateway.access(ctx.viewer.session,{id,action});
+   const line=result=>audit.action({actor:ctx.me.id,target:id,action:'account_'+action,result});
+   let answer;
+   try{answer=await gateway.access(ctx.viewer.session,{id,action});}catch(error){line(errorResult(error));throw error;}
+   line(answerResult(answer));
    if(answer.status===200){changed++;recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'account-access',subject:id,after:{action}});continue;}
    const code=answer.body?.error?.code;refused.set(id,ACCESS_REFUSALS[code]??(answer.status===400&&id===ctx.me.id?'不能在这里停用或启用自己':'网关没有答应，请刷新后再试'));
   }
@@ -963,7 +971,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   redirect(res,back()+'#'+shot);
  }
 
- const {page:quotaPage,grantPost,transferPost}=createQuotaRoutes({base,gateway,secret,redirect,
+ const {page:quotaPage,grantPost,transferPost}=createQuotaRoutes({base,gateway,secret,redirect,audit,
   render:(res,ctx,body,code)=>page(res,ctx,{active:'quota',title:'额度管理',body,code})});
  // ---- 任务表 ----
  // The page state from a query: view, filters, the open row, the record column. Unknown values fall back to none.
@@ -1400,7 +1408,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    // A form post asks the gateway again rather than trusting the cached identity, so a person disabled or signed out
    // anywhere changes nothing here from that moment on.
    const viewer=await gateway.viewer(req.headers.cookie,{fresh:req.method==='POST'});
-   if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:SIGN_IN_TEXT[config.signIn],href:config.loginPath,label:'去登录'}));return;}
+   if(viewer.state==='anonymous'){audit.unauthorized({reason:viewer.reason,path:url.pathname,method:req.method});send(res,401,messagePage({title:'请先登录',text:SIGN_IN_TEXT[config.signIn],href:config.loginPath,label:'去登录'}));return;}
    const ctx=contextOf(viewer,deps),params=url.searchParams;
    // 嵌入版 (Muse's page cards open console pages in a webview): `?embed=card` drops the sidebar and keeps doing so for
    // every later page of that browser session through a session cookie on the console's path, so links, forms and the

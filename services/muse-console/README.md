@@ -150,6 +150,8 @@ The public download page also offers the Android APK under 手机版. The consol
 
 Every response carries `Server-Timing`: how long it waited for each gateway read (`gw-viewer`, `gw-summary`, `gw-wallets`, `gw-recipients`, `gw-ledger`, `gw-access`), for any of them (`gw`), how many 已花 answers it reused (`summary-reused`) and its whole time up to the head (`total`). The browser's network panel shows them for a slow page.
 
+The journal gets one `console_401` line per reason, method and path every 60 seconds, with its `count`. The reason is `no_cookie`, `no_token`, `session_rejected`, or the gateway's own reason for a refused session (`error.reason` of its 401, lowercase letters and underscores). Each person or wallet an administrator changes gets one `console_admin_action` line: `actor`, `target`, `action` (`account_disable`, `account_enable`, `account_signout`, `credit_grant`, `credit_give`, `credit_take`, `people_<field>`, `people_undo_<field>`), `result` (`ok`, `refused:<code>` or `failed:<code>`), and for money `from`, `to` and `fen`. Lines carry ids only, never names, cookies, tokens, session hashes, addresses or query strings; a line that cannot be written never stops the change (`audit-log.mjs`).
+
 Rollback restores the previous release and environment file; the state database stays and is ignored by the old release.
 
 ## Tests
