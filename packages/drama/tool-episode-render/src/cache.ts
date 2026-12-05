@@ -1,8 +1,8 @@
 /** Content identities for prepared sources and successful per-shot encodes. */
 
 import { createHash } from 'node:crypto'
-import { constants, createReadStream } from 'node:fs'
-import { copyFile, link, lstat, readFile, rename, rm } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { link, lstat, readFile, rename, rm } from 'node:fs/promises'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 
 /** Two newline-terminated SHA-256 digests in hexadecimal. */
@@ -36,26 +36,37 @@ export async function readCacheIdentity(path: string): Promise<string> {
 }
 
 /**
- * Restore a matching checkpoint into a private attempt. A concurrent replacement can only cause a miss.
+ * Restore a matching checkpoint as a read-only input in a private attempt.
  * @param checkpoint - Shared media path for this shot.
  * @param identity - Digest of the source, encoder invocation, and cut.
  * @param target - New media path in the private attempt.
  * @returns The verified media digest on a hit.
  */
 export async function restoreShotCheckpoint(checkpoint: string, identity: string, target: string): Promise<string | undefined> {
+  const candidate = `${target}.restore-checkpoint`
+  let linked = false
   try {
     const sidecar = `${checkpoint}.identity`
     const receipt = await lstat(sidecar)
     if (!receipt.isFile() || receipt.size !== CHECKPOINT_RECEIPT_BYTES) return undefined
     const [recordedIdentity, digest] = (await readCacheIdentity(sidecar)).split('\n')
     if (recordedIdentity !== identity || !/^[a-f0-9]{64}$/u.test(digest ?? '')) return undefined
-    const media = await lstat(checkpoint)
-    if (!media.isFile() || media.size === 0) return undefined
-    await copyFile(checkpoint, target, constants.COPYFILE_EXCL)
-    if (await fileSha256(target) === digest) return digest
-    await rm(target, { force: true })
+    const media = await lstat(checkpoint, { bigint: true })
+    if (!media.isFile() || media.size === 0n) return undefined
+    await link(checkpoint, candidate)
+    linked = true
+    // Writers replace the shared path by rename. Verify the inode held by the private link.
+    const staged = await lstat(candidate, { bigint: true })
+    if (!staged.isFile() || staged.dev !== media.dev || staged.ino !== media.ino) return undefined
+    if (await fileSha256(candidate) !== digest) return undefined
+    // A miss permits FFmpeg to write to target. Publish the link only after it is verified.
+    await link(candidate, target)
+    return digest
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  } finally {
+    // A cleanup failure must not send FFmpeg to an already-published link.
+    if (linked) await rm(candidate, { force: true }).catch(() => undefined)
   }
   return undefined
 }

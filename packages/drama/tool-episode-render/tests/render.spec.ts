@@ -44,16 +44,10 @@ vi.mock('node:fs/promises', async (original) => {
     if (typeof args[0] === 'string' && publication.removeClock && basename(args[0]) === publication.removeClockAfter) {
       await actual.unlink(publication.removeClock)
     }
-  }, copyFile: async (...args: Parameters<typeof actual.copyFile>) => {
-    if (String(args[0]) === publication.checkpointPath && publication.checkpointFault === 'restore') {
-      throw Object.assign(new Error('Checkpoint copy denied'), { code: 'EACCES' })
-    }
-    await actual.copyFile(...args)
-    if (String(args[0]) === publication.checkpointPath && publication.checkpointFault === 'restored media') {
-      publication.replaceRead = String(args[1])
-      publication.replaceReadAt = 2
-    }
   }, link: async (...args: Parameters<typeof actual.link>) => {
+    if (String(args[0]) === publication.checkpointPath && publication.checkpointFault === 'restore') {
+      throw Object.assign(new Error('Checkpoint link denied'), { code: 'EACCES' })
+    }
     if (String(args[1]) === publication.target) {
       if (publication.rollbackTarget) {
         await actual.unlink(publication.rollbackTarget)
@@ -63,6 +57,9 @@ vi.mock('node:fs/promises', async (original) => {
       throw Object.assign(new Error('publication already exists'), { code: 'EEXIST' })
     }
     await actual.link(...args)
+    if (String(args[0]) === publication.checkpointPath && publication.checkpointFault === 'restored media') {
+      publication.replaceRead = String(args[1]).slice(0, -'.restore-checkpoint'.length)
+    }
   }, rm: async (...args: Parameters<typeof actual.rm>) => {
     if ((publication.cleanupFailure && String(args[0]).endsWith('concat.txt'))
       || (publication.checkpointFault === 'cleanup' && String(args[0]) === publication.checkpointPath)) {
@@ -75,6 +72,7 @@ vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual, createReadStream: (...args: Parameters<typeof actual.createReadStream>) => {
     if (String(args[0]) === publication.replaceRead && ++publication.reads === publication.replaceReadAt) {
+      if (publication.checkpointFault === 'restored media') actual.unlinkSync(publication.replaceRead)
       actual.writeFileSync(publication.replaceRead, 'file replaced after validation')
     }
     return actual.createReadStream(...args)
@@ -565,7 +563,7 @@ describe('renderEpisode', () => {
 
     expect(result).toMatchObject({ ok: true, encoded_shots: [1], reused_shots: [2] })
     expect(result.warnings).toContain('镜头 1 的续跑编码缓存不可用。')
-    expect(await readFile(result.log_path, 'utf8')).toContain('shot_checkpoint_error=Error: Checkpoint copy denied')
+    expect(await readFile(result.log_path, 'utf8')).toContain('shot_checkpoint_error=Error: Checkpoint link denied')
   })
 
   it('rejects changed private media after restoring a valid checkpoint', async () => {
