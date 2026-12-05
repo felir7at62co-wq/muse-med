@@ -55,8 +55,10 @@ export interface MuseGenerationToolOptions {
   readonly imageModel: string
   /** How long image_generate waits for its jobs to finish before returning the ones still running; 0 returns at once. */
   readonly imageWaitMs: number
-  /** Interval between job reads while image_generate waits. */
+  /** Interval between job reads while image_generate or generation_job get waits. */
   readonly pollMs: number
+  /** The longest generation_job get waits with wait_seconds for its jobs to end; 0 turns waiting off. */
+  readonly jobWaitMs: number
   /** Most items one image call may submit. */
   readonly maxItems: number
   /** Submissions, quotes, uploads and saved downloads in flight at once for one call. */
@@ -165,7 +167,7 @@ const NO_BRAND_NO_TEXT = '\n\n画面要求：不要出现真实品牌、商标�
 const NO_BRAND = '\n\n画面要求：不要出现真实品牌、商标或 logo；画面里的文字只写提示词里给出的原文。'
 /** How the agent checks a generated image for real brands and unasked text before it shows or uses the image. */
 export const IMAGE_CHECK = 'Before showing or using an image, look at the whole image at full size (read_image on the saved file), not only its subject: signs, badges, lanyards, clothes, packaging, screens and the background. If a real brand, trademark or logo appears, or readable text the person did not ask for, tell the person what and where, and offer to make it again on an ask_user_question card (image_generate with based_on, or a changed prompt) before using it.'
-const FOLLOW = 'A finished item carries its result refs, the model that made it, any channel change and the cost; follow the others with generation_job get. Results are references, not files: a ref goes into refs or based_on of a later call, and generation_job save downloads it.'
+const FOLLOW = 'A finished item carries its result refs, the model that made it, any channel change and the cost; follow the others with generation_job get and wait_seconds, which keeps reading them until they end, instead of spacing the reads out yourself. Results are references, not files: a ref goes into refs or based_on of a later call, and generation_job save downloads it.'
 
 /**
  * A tool's refusal or partial failure, without response bodies, links or credentials.
@@ -514,6 +516,9 @@ function unpricedNote(priced: ReadonlyArray<{ fen: number | null; cap_fen?: numb
 /** The sum of some amounts in fen, or null when any is unknown. */
 const sum = (values: ReadonlyArray<number | null>): number | null =>
   values.includes(null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0)
+
+/** Whether a job may still change: queued or running at the gateway. */
+const openJob = (job: Pick<MuseGenerationJob, 'state'>): boolean => job.state === 'queued' || job.state === 'running'
 
 /** The most some quoted items can be charged: each item's cap, or its price when it has none; null when any has neither. */
 function mostOf(quotes: readonly MuseGenerationQuote[]): number | null {
@@ -1280,11 +1285,12 @@ export function mountMuseGenerationTools(ctx: Context,
 
   ctx.tools.register(defineTool({
     name: 'generation_job', deferLoading: true,
-    description: `Read generation jobs and models, and save results. get reads one job_id: state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis; with job_ids it reads up to ${options.maxItems} jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry hint (the image model that picks a working channel itself) or alternatives (other video models with prices), and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices and last known status, for images the default model's channel order, and this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; job_ids saves up to ${options.maxItems} jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale that came back silent. Nothing here submits or spends.`,
+    description: `Read generation jobs and models, and save results. get reads one job_id (with wait_seconds it keeps reading until the job ends, which is how to follow an upscale, an erase or an image still running): state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis; with job_ids it reads up to ${options.maxItems} jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry hint (the image model that picks a working channel itself) or alternatives (other video models with prices), and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices and last known status, for images the default model's channel order, and this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; job_ids saves up to ${options.maxItems} jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale that came back silent. Nothing here submits or spends.`,
     parameters: {
       action: { type: 'string', enum: ['get', 'list', 'save', 'models'], required: true },
       job_id: { type: 'string', description: 'One job for get or save.' },
       job_ids: { type: 'array', items: { type: 'string' }, description: `Up to ${options.maxItems} jobs for get or save instead of job_id, such as every job of one image_generate call.` },
+      wait_seconds: { type: 'number', description: `get: wait up to this many seconds (at most ${String(options.jobWaitMs / 1000)}) for the jobs to end, reading them every ${String(options.pollMs / 1000)} s, and return as soon as none is queued or running.` },
       full: { type: 'boolean', description: 'list: return every field of each row instead of the short row.' },
       dir: { type: 'string', description: `Folder in the working folder that save writes under; default ${options.directory}.` },
       audio_from: { type: 'string', description: 'Video file in the working folder whose sound save puts into the saved video.' },
@@ -1324,23 +1330,25 @@ export function mountMuseGenerationTools(ctx: Context,
             ...(options.videoGeneration ? listed : others), ...(quota === undefined || line === undefined ? {} : { quota }) })
         }
         if (args.action === 'get') {
+          const deadline = Date.now() + waitMs(args.wait_seconds)
           if (args.job_ids !== undefined) {
             if (args.job_id !== undefined) throw new MuseGenerationError('invalid-input', 'job_ids 不能和 job_id 一起用。')
             const ids = jobIds(args.job_ids)
-            const read = await pool(ids, options.concurrency, async (id) => {
+            const read = await readUntil(deadline, exec.signal, async () => await pool(ids, options.concurrency, async (id) => {
               try {
                 const job = await client.job(brandString<MuseGenerationJobId>(id), exec.signal)
-                return { row: compactJob(job), notes: jobNotes(job, options.imageModel) }
+                return { row: compactJob(job), notes: jobNotes(job, options.imageModel), open: openJob(job) }
               } catch (error) {
                 exec.signal.throwIfAborted()
-                return { row: { job_id: id, code: generationFailure(error).code }, notes: [] }
+                return { row: { job_id: id, code: generationFailure(error).code }, notes: [], open: false }
               }
-            })
+            }), entries => entries.some(entry => entry.open))
             const { items, ...shared } = withNotes(read.map(entry => entry.row), read.map(entry => entry.notes))
             return generationResult({ state: 'ok', summary: jobTally(read.map(entry => entry.row)), jobs: items, ...shared })
           }
           if (args.job_id === undefined || !token.test(args.job_id)) throw new MuseGenerationError('invalid-input', 'get 需要 job_id 或 job_ids。')
-          const job = await client.job(brandString<MuseGenerationJobId>(args.job_id), exec.signal)
+          const id = brandString<MuseGenerationJobId>(args.job_id)
+          const job = await readUntil(deadline, exec.signal, async () => await client.job(id, exec.signal), openJob)
           const notes = jobNotes(job, options.imageModel)
           return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }), job })
         }
@@ -1359,6 +1367,34 @@ export function mountMuseGenerationTools(ctx: Context,
       } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
     },
   }))
+
+  /**
+   * How long generation_job get may wait: wait_seconds in milliseconds, at most `jobWaitMs`.
+   * @param seconds - wait_seconds as the agent gave it; omitted reads once.
+   * @returns Milliseconds to wait; 0 reads once.
+   */
+  function waitMs(seconds: number | undefined): number {
+    if (seconds === undefined) return 0
+    if (!Number.isFinite(seconds) || seconds < 0) throw new MuseGenerationError('invalid-input', 'wait_seconds 要是 0 或更大的秒数。')
+    return Math.min(seconds * 1000, options.jobWaitMs)
+  }
+
+  /**
+   * Read again every `pollMs` while the last read still has open work and the next read falls before the deadline.
+   * @param deadline - Time in milliseconds after which nothing is read again.
+   * @param signal - Caller cancellation; a stop ends the wait.
+   * @param read - One read of the jobs.
+   * @param open - Whether a read still has a job queued or running.
+   * @returns The last read.
+   */
+  async function readUntil<T>(deadline: number, signal: AbortSignal, read: () => Promise<T>, open: (value: T) => boolean): Promise<T> {
+    let value = await read()
+    while (open(value) && Date.now() + options.pollMs <= deadline) {
+      await sleep(options.pollMs, undefined, { signal })
+      value = await read()
+    }
+    return value
+  }
 
   /** Up to `maxItems` distinct job IDs the agent named. */
   function jobIds(values: readonly string[]): string[] {

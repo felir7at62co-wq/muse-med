@@ -64,7 +64,7 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: Ret
     media: vi.fn<MuseGenerationClient['media']>(), models: vi.fn<MuseGenerationClient['models']>(), quota: vi.fn<MuseGenerationClient['quota']>() }
   const quiet = setup.silent
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageModel: 'muse-image', imageWaitMs: setup.imageWaitMs ?? 0, pollMs: 10, maxItems: 3, concurrency: 2, directory: 'source/media/generated',
+    mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageModel: 'muse-image', imageWaitMs: setup.imageWaitMs ?? 0, pollMs: 10, jobWaitMs: 1_000, maxItems: 3, concurrency: 2, directory: 'source/media/generated',
       maxDownloadBytes: setup.maxDownloadBytes ?? 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe',
       commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536, videoGeneration: setup.noVideo !== true,
       ...(quiet === undefined ? {} : { silentJobs: { silent: (id: MuseGenerationJobId) => quiet.includes(id) } }) })
@@ -686,6 +686,39 @@ it('puts the price and how it is worked out on the money card, or the most it ca
   gate.confirm.mockClear()
   await f.call('image_generate', { request_id: 'mixed', items: [{ prompt: 'a' }, { prompt: 'b' }] })
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: undefined, reason: '生图，共 2 条，报价 未定价。' })
+})
+
+it('keeps reading jobs every poll interval when get is given wait_seconds, returning when they end or the longest wait runs out', async () => {
+  const f = await fixture()
+  const upscaled = { ...job('done', [{ ref: ref('out-9'), type: 'video' }]), kind: 'upscale' as const }
+  f.client.job.mockResolvedValueOnce({ ...upscaled, state: 'queued', outputs: [] }).mockResolvedValueOnce({ ...upscaled, state: 'running', outputs: [] })
+    .mockResolvedValue(upscaled)
+  expect(await f.call('generation_job', { action: 'get', job_id: 'job-1', wait_seconds: 30 })).toMatchObject({ state: 'ok', job: { state: 'done' } })
+  expect(f.client.job).toHaveBeenCalledTimes(3)
+
+  // Several jobs are read until none is open; a job that cannot be read does not hold the wait.
+  f.client.job.mockReset()
+  let reads = 0
+  f.client.job.mockImplementation(async (id) => {
+    if (id === 'job-3') throw new MuseGenerationError('not-found')
+    reads += 1
+    return { ...upscaled, job_id: id, state: id === 'job-2' && reads < 4 ? 'running' : 'done' }
+  })
+  const several = await f.call('generation_job', { action: 'get', job_ids: ['job-1', 'job-2', 'job-3'], wait_seconds: 30 })
+  expect(several['jobs']).toMatchObject([{ job_id: 'job-1', state: 'done' }, { job_id: 'job-2', state: 'done' }, { job_id: 'job-3', code: 'not-found' }])
+
+  // The wait stops at jobWaitMs (1 s here) with the job still running, and without wait_seconds get reads once.
+  f.client.job.mockReset()
+  f.client.job.mockResolvedValue({ ...upscaled, state: 'running', outputs: [] })
+  const started = Date.now()
+  expect(await f.call('generation_job', { action: 'get', job_id: 'job-1', wait_seconds: 600 })).toMatchObject({ job: { state: 'running' } })
+  expect(Date.now() - started).toBeLessThan(3_000)
+  expect(f.client.job.mock.calls.length).toBeGreaterThan(2)
+  f.client.job.mockClear()
+  await f.call('generation_job', { action: 'get', job_id: 'job-1' })
+  expect(f.client.job).toHaveBeenCalledTimes(1)
+  expect(await f.call('generation_job', { action: 'get', job_id: 'job-1', wait_seconds: -1 }))
+    .toMatchObject({ state: 'failed', code: 'invalid-input', reason: 'wait_seconds 要是 0 或更大的秒数。' })
 })
 
 it('keeps the receipts when the call is stopped while it waits for the images, and says a retry may meet an earlier charge', async () => {

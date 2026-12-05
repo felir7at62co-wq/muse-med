@@ -3143,8 +3143,10 @@ export interface Config {
   readonly generationImageModel: string
   /** How long `image_generate` waits for its jobs to finish before returning the ones still running; 0 returns at once. */
   readonly generationImageWaitMs: number
-  /** Interval between job reads while `image_generate` waits. */
+  /** Interval between job reads while `image_generate` or `generation_job` get waits. */
   readonly generationPollMs: number
+  /** The longest `generation_job` get waits with `wait_seconds` for its jobs to end; 0 turns waiting off. */
+  readonly generationJobWaitMs: number
   /** Most items one image call may submit. */
   readonly generationMaxItems: number
   /** Uploads, quotes, submissions and saved downloads in flight at once for one call. */
