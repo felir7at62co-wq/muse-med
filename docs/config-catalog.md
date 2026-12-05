@@ -3351,6 +3351,11 @@ export interface FailureTraceConfig {
 export interface Config extends MarketLimits {
   /** Absolute private storage root. */
   readonly root: string
+  /**
+   * Milliseconds a ledger writer waits while another process holds the ledger lock. Writers in this process queue
+   * for their turn first, so the wait covers only another process's hold, such as an install verifying its archive.
+   */
+  readonly ledgerLockWaitMs: number
 }
 
 /** Deployment-owned bounds for archives, expanded resources and local records. */

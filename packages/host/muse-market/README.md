@@ -66,7 +66,7 @@ Missing or changed cache bytes leave the recorded candidate visible and make loa
 
 ### Storage and configuration
 
-`root` selects an absolute private directory, defaulting to the resolved Harness home's `muse-market` directory. `archiveBytes`, `expandedBytes`, `fileCount` and `recordBytes` bound compressed archives, expanded files, entry counts and complete manifest/ledger records. Configuration is validated when the plugin loads.
+`root` selects an absolute private directory, defaulting to the resolved Harness home's `muse-market` directory. `archiveBytes`, `expandedBytes`, `fileCount` and `recordBytes` bound compressed archives, expanded files, entry counts and complete manifest/ledger records. Ledger writers in one process take turns before taking the ledger file lock, so Sessions that start together do not contend for it; `ledgerLockWaitMs`, 10 seconds by default, bounds the wait while another process holds that lock. Configuration is validated when the plugin loads.
 
 Storage reads private version-1 and version-2 `installations.json` records. Loading activation migrates version 1 to version 2 with empty defaults, preserving original bytes in exclusive `installations.v1.backup.json`. A conflicting backup or oversized successor refuses before ledger replacement. Successful bounded atomic replacement commits changes; failure retains the previous ledger. Removing an unused installation retains immutable cache bytes. Export verifies the archive and complete extracted tree before returning the original ZIP.
 

@@ -6,7 +6,7 @@ import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { isAbsolute } from 'node:path'
 import { collectMarketSkill } from './author.ts'
 import { MarketError, marketMetadata } from './format.ts'
-import { MuseMarketLocal, type MarketLocalConfig } from './local.ts'
+import { DEFAULT_LEDGER_LOCK_WAIT_MS, MuseMarketLocal, type MarketLocalConfig } from './local.ts'
 import { createMarketPackage, readMarketPackage } from './package.ts'
 import type { MuseMarketInstallation, MarketLimits, MarketMetadata, MarketReleaseId, MarketSourceId } from './types.ts'
 
@@ -16,6 +16,11 @@ export type * from './types.ts'
 export interface Config extends MarketLimits {
   /** Absolute private storage root. */
   readonly root: string
+  /**
+   * Milliseconds a ledger writer waits while another process holds the ledger lock. Writers in this process queue
+   * for their turn first, so the wait covers only another process's hold, such as an install verifying its archive.
+   */
+  readonly ledgerLockWaitMs: number
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -31,6 +36,7 @@ export default class MuseMarket extends TypertRemoteService {
     expandedBytes: Schema.natural().min(1024).max(256 * 1024 * 1024).default(64 * 1024 * 1024),
     fileCount: Schema.natural().min(2).max(4096).default(512),
     recordBytes: Schema.natural().min(1024).max(16 * 1024 * 1024).default(4 * 1024 * 1024),
+    ledgerLockWaitMs: Schema.natural().min(100).max(600_000).default(DEFAULT_LEDGER_LOCK_WAIT_MS),
   })
   private readonly local: MuseMarketLocal
   private operations: Promise<unknown> = Promise.resolve()
@@ -39,7 +45,7 @@ export default class MuseMarket extends TypertRemoteService {
   constructor(ctx: Context, private readonly config: Config) {
     if (!isAbsolute(config.root)) throw new MarketError('invalid-storage')
     super(ctx, 'museMarket')
-    this.local = new MuseMarketLocal({ root: config.root, limits: config,
+    this.local = new MuseMarketLocal({ root: config.root, limits: config, ledgerLockWaitMs: config.ledgerLockWaitMs,
       beforeRemove: async (id) => { await ctx.serial('muse-market/before-remove', id) } })
     ctx.effect(() => async () => { this.closing = true; await this.operations })
   }
@@ -49,7 +55,9 @@ export default class MuseMarket extends TypertRemoteService {
   /** Internal storage specification for co-located activation; not a Remote endpoint.
    * @returns Readonly resolved paths and bounds, without exposing archive contents.
    */
-  publicationStorage(): MarketLocalConfig { return { root: this.config.root, limits: this.config } }
+  publicationStorage(): MarketLocalConfig {
+    return { root: this.config.root, limits: this.config, ledgerLockWaitMs: this.config.ledgerLockWaitMs }
+  }
 
   private serial<T>(operation: () => Promise<T>, changed = false): Promise<T> {
     if (this.closing) return Promise.reject(new RemoteError('muse-market/operation-failed', 'Skill publication service is closing', { code: 'closing' }))
