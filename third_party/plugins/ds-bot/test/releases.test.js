@@ -351,6 +351,53 @@ test('list alone answers one line per drama: what is released, how much is still
   assert.match(listed.sampled_at, /\+08:00$/)
 })
 
+test('list alone heads with production: dramas with a released episode unwritten, their backlog and the limit, which never refuses', async (t) => {
+  const { rt, run, check, drama, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const script = '# 第1集\n\n1-1 夜 内 客厅\n\n人物：林夏\n\n林夏：（推门）我回来了，这一次不会再走。\n'
+  const files = (folder, { raw = [], scripts = [], videos = [] }) => {
+    for (const dir of ['原片', join('transcript', 'raw'), 'episodes']) mkdirSync(join(folder, dir), { recursive: true })
+    for (const n of raw) writeFileSync(join(folder, 'transcript', 'raw', `${String(n).padStart(4, '0')}-v1.json`), '[{"text":"我回来了"}]')
+    for (const n of scripts) writeFileSync(join(folder, 'episodes', `第${n}集.md`), script)
+    for (const n of videos) writeFileSync(join(folder, '原片', `${String(n).padStart(4, '0')}.mp4`), 'video')
+  }
+  const folder = name => join(drama, '..', name)
+  const otherWorkspace = join(rt.home, 'other-workspace')
+  rt.state.bots.b.workDir = otherWorkspace
+  // Released 1–3 with 3 unwritten: in production; its backlog is every raw result without a script, 3 and 4.
+  files(drama, { raw: [1, 2, 3, 4], scripts: [1, 2] })
+  await run({ action: 'grant', project: '.', episodes: '1-3' }, 'c')
+  // Every released episode written: not in production, and its unreleased raw result is not summed.
+  files(folder('写完了'), { raw: [1, 2, 3], scripts: [1, 2] })
+  await run({ action: 'grant', project: folder('写完了'), episodes: '1-2' }, 'c')
+  // All of a two-episode drama released, one script here and the other in a renamed copy with the same id elsewhere.
+  files(folder('同剧-7000000000000000001'), { videos: [1, 2], scripts: [2] })
+  files(join(otherWorkspace, '改名后的同剧-7000000000000000001'), { scripts: [1] })
+  await run({ action: 'grant', project: folder('同剧-7000000000000000001'), episodes: 'all' }, 'c')
+  // Released before anything was downloaded: in production.
+  files(folder('刚放行'), {})
+  await run({ action: 'grant', project: folder('刚放行'), episodes: 'all' }, 'c')
+  // A folder that cannot be read any more: counted, and named.
+  files(folder('读不到'), {})
+  await run({ action: 'grant', project: folder('读不到'), episodes: '1-5' }, 'c')
+  rmSync(folder('读不到'), { recursive: true, force: true })
+
+  const listed = await run({ action: 'list' }, 'b')
+  assert.deepEqual(listed.production, { count: 3, cap: 'none', backlog: 2, backlog_cap: 'none', at_cap: false,
+    dramas: ['迷雾迷饺', '刚放行', '读不到'], unreadable: ['读不到'] })
+  assert.equal('production' in await run({ action: 'list', project: '.' }, 'b'), false, 'only the list without a drama')
+  assert.equal('production' in await run({ action: 'list', detail: true }, 'b'), false, 'only the list without detail')
+
+  assert.equal((await run({ action: 'settings', production_cap: 3 }, 'c')).state, 'refused', 'only the person changes settings')
+  assert.equal((await run({ action: 'settings', production_cap: 1001 }, 'a', TYPED)).state, 'refused')
+  assert.equal((await run({ action: 'settings', production_cap: 3 }, 'a', TYPED)).production_cap, 3)
+  const full = await run({ action: 'list' }, 'b')
+  assert.deepEqual([full.production.cap, full.production.at_cap, full.production.note], [3, true, '到上限了（只提示，不拦）'])
+  assert.equal((await check('b', [3])).go, true, 'the production limit refuses nothing')
+  assert.equal((await run({ action: 'settings', production_cap: 0 }, 'a', TYPED)).production_cap, 'none')
+  assert.equal((await run({ action: 'list' }, 'b')).production.at_cap, false)
+})
+
 test('a summary keeps to sixty dramas and detail comes in pages of twenty', async (t) => {
   const { run, drama, stop } = await start({ mode: 'warn' })
   t.after(stop)

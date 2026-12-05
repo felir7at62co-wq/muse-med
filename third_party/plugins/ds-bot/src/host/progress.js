@@ -362,6 +362,62 @@ export async function scanTranscriptionBacklog(root, numbers, others, { fs = nod
   return { before: before.length, after: after.size }
 }
 
+/**
+ * Read released dramas for the release list's production count: each drama's folders named by its grants and its copies in
+ * other workspaces (the same Hongguo id, or the same title when either name has no id), each folder read as
+ * `drama_progress` reads it. The workspaces are listed once for all the dramas.
+ * @param {string[][]} dramas Per drama, the absolute folders its grants name.
+ * @param {Array<string | undefined>} others Other candidate workspaces.
+ * @param {{fs?: typeof nodeFs}} [options] Filesystem reads.
+ * @returns {Promise<Array<{total: number, scripts: Set<number>, backlog: number[]} | undefined>>} Per drama, in order: the
+ *   highest episode over its folders (`drama_progress`'s total), the episodes with a script in any folder and the episodes
+ *   with a raw result and no script in any folder; undefined when a named folder or a matched copy could not be read in full.
+ */
+export async function scanReleasedDramas(dramas, others, { fs = nodeFs } = {}) {
+  const lenient = path => fs.readdir(path, { withFileTypes: true }).catch(() => undefined)
+  // Every drama folder in the workspaces, and every folder there that could not be listed.
+  const copies = [], failed = []
+  const listing = async path => {
+    const entries = await lenient(path)
+    if (entries === undefined) failed.push(path)
+    return entries
+  }
+  for (const location of new Set(others.filter(path => typeof path === 'string' && isAbsolute(path)).map(path => resolve(path)))) {
+    const entries = await lenient(location)
+    if (entries !== undefined) await discover(location, entries, listing, copies)
+  }
+  const results = []
+  for (const folders of dramas) {
+    const ids = new Set(folders.map(folder => HONGGUO_ID.exec(basename(folder))?.[0]).filter(id => id !== undefined))
+    const titles = new Set(folders.map(folder => titleOf(basename(folder))))
+    const matches = path => {
+      const name = basename(path), id = HONGGUO_ID.exec(name)?.[0]
+      return id !== undefined && ids.size > 0 ? ids.has(id) : titles.has(titleOf(name))
+    }
+    const reads = progressReads(folders[0], fs)
+    const found = new Map()
+    for (const folder of folders) {
+      const entries = await reads.list(folder)
+      if (entries !== undefined) found.set(folder, entries)
+    }
+    for (const { dir, entries } of copies) if (!found.has(dir) && matches(dir)) found.set(dir, entries)
+    if (found.size < folders.length || failed.some(matches)) {
+      results.push(undefined)
+      continue
+    }
+    let total = 0
+    const raw = new Set(), scripts = new Set()
+    for (const [dir, entries] of found) {
+      const drama = await scanDrama(dir, entries, { ...reads, episodes: false, location: folders[0] })
+      total = Math.max(total, drama.row.episodes_total)
+      for (const n of drama.raw) raw.add(n)
+      for (const n of drama.script) scripts.add(n)
+    }
+    results.push(reads.scan.unreadable.length !== 0 ? undefined : { total, scripts, backlog: [...raw].filter(n => !scripts.has(n)).sort((a, b) => a - b) })
+  }
+  return results
+}
+
 async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, fs, location, transcriptionOnly = false }) {
   const damaged = (path, reason) => scan.damaged.push({ path: shown(path), reason })
   // Listings of the drama's subfolders by relative path; a subfolder the drama does not have is undefined, not an error.
