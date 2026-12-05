@@ -240,6 +240,8 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 
 退出登录、修改或重置密码、停用或启用账号、在所有设备上退出，都会撤销受影响记录并断开该账号的在线连接，然后才答复触发它的请求。网关账号页（`/admin`）每个账号的「停用」旁有「退出所有设备」；`POST /admin/signout` 用表单字段 `id` 执行，退出自己会回到 `/login`。管理台人员页用查看者自己的会话调用 `POST /api/admin/accounts/access`，表单字段为 `id` 和 `action`（`disable`、`enable` 或 `signout`）。账号会话撤销后答复 `{version:1,id,action,disabled}`；账号存储拒绝时答复 403 `{error:{code}}`，code 为 `forbidden`、`administrator_protected`、`account_protected` 或 `last_administrator`；账号不存在、动作不认识、或停用启用自己时答复 400。只有管理员能调用；只有主人能改主人或别的管理员。
 
+网关因登录无效拒绝 `/studio`、`/api/muse/…`、`/api/admin/usage`、`/api/admin/accounts` 或 `/api/admin/studio-usage` 的请求时，答复 401 `{error:{code:'account_session_expired',reason}}`；`/api/muse/gen/…` 和 `/api/muse/video-projects/…` 仍用各自带中文提示的 `{code,reason}`。`reason` 取以下之一：`no_token`（没带 cookie 或 Bearer token）、`no_session`（本网关进程不认识的 token）、`session_expired`、`session_signed_out`（退出登录或 `/admin/control/lock`）、`session_revoked`（在所有设备上退出、修改或重置密码、被取消管理员）、`account_disabled`、`account_missing`、`not_admin`（只允许管理员登录的开发网关）。网关只在内存里记住每个 token 为什么失效，最多记会话容量那么多个，所以上次重启之前失效的 token 读作 `no_session`。
+
 会话文件不存在是有效状态，网关以空会话启动，因此未增加新配置的部署仍可沿用原账号配置。旧网关进程中仅存于内存的会话无法重建，所以首次上线可能要求现有用户登录一次。启用持久化后签发的会话可跨后续网关重启和发布指针切换恢复。升级和回滚都应保留会话文件，且不得在开发与生产环境之间复制会话数据。
 
 服务从 `MUSE_ASR_CONFIG` 指向的私有 JSON 文件读取配置。省略此变量即关闭 ASR，已登录的 ASR 请求返回 503。Linux 上该文件须为权限 0600 的普通文件，包含以下字段：

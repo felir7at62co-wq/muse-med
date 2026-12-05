@@ -13,6 +13,7 @@ import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {openStore} from './store.mjs';
 import {createAccountServer} from './gateway.mjs';
+import {createMemorySessionStore} from './session-store.mjs';
 import {openUsageLedger} from './usage-ledger.mjs';
 import {createUsageReader} from './usage-ledger-reader.mjs';
 import {openSessionArchives} from './session-archives.mjs';
@@ -45,12 +46,31 @@ const event=seq=>({type:'fixture/event',seq,time:now(),data:{text:'private fixtu
 
 test('identity and administrator metadata reuse verified account roles; unauthenticated APIs never redirect',async t=>{
  const f=await fixture(t);
- for(const path of ['/api/muse/identity','/api/muse/usage','/api/muse/session-archives','/api/admin/usage','/api/admin/accounts']){const response=await f.request(path);assert.equal(response.status,401);assert.deepEqual(await response.json(),{error:{code:'account_session_expired'}});}
+ for(const path of ['/api/muse/identity','/api/muse/usage','/api/muse/session-archives','/api/admin/usage','/api/admin/accounts']){const response=await f.request(path);assert.equal(response.status,401);assert.deepEqual(await response.json(),{error:{code:'account_session_expired',reason:'no_token'}});}
  const identity=await(await f.call('/api/muse/identity')).json();assert.equal(identity.accountId,f.alice.id);assert.equal(identity.username,'alice');
  const token=f.cookies.alice.split('=')[1],bearer=await(await f.request('/api/muse/identity',{headers:{authorization:'Bearer '+token}})).json();assert.equal(bearer.accountId,f.alice.id);
  assert.equal((await f.call('/api/admin/accounts')).status,403);assert.equal((await f.call('/api/admin/usage')).status,403);
  const accounts=await(await f.call('/api/admin/accounts','admin')).json();assert.equal(accounts.items.length,3);assert.doesNotMatch(JSON.stringify(accounts),/fixture-password|salt|hash|cookie/);
  assert.equal((await f.call('/api/muse/usage?accountId='+f.bob.id)).status,400);
+});
+
+test('a refused identity request says why the login ended, and keeps saying it on later requests (P-C31)',async t=>{
+ let clock=now();const sessionStore=createMemorySessionStore({now:()=>clock});
+ const f=await fixture(t,{now:()=>clock,sessionStore,sessionTtlMs:600000});
+ const reason=async(who,headers)=>{const response=await(who?f.call('/api/muse/identity',who):f.request('/api/muse/identity',{headers}));assert.equal(response.status,401);const body=await response.json();assert.equal(body.error.code,'account_session_expired');return body.error.reason;};
+ assert.equal(await reason(),'no_token');
+ assert.equal(await reason(undefined,{authorization:'Bearer '+'x'.repeat(43)}),'no_session');
+ await f.store.setDisabled(f.bob.id,true,{actorId:f.admin.id});
+ assert.equal(await reason('bob'),'account_disabled');assert.equal(await reason('bob'),'account_disabled');
+ await f.store.signOutEverywhere(f.admin.id,{actorId:f.admin.id});
+ assert.equal(await reason('admin'),'session_revoked');
+ assert.equal((await f.call('/logout','alice',{method:'POST'})).status,303);
+ assert.equal(await reason('alice'),'session_signed_out');
+ const login=await f.request('/login',{method:'POST',headers:{origin},body:new URLSearchParams({username:'alice',password:'fixture-password'})});f.cookies.alice=login.headers.get('set-cookie').split(';')[0];
+ assert.equal((await f.call('/api/muse/identity')).status,200);
+ clock+=600001;
+ assert.equal(await reason('alice'),'session_expired');assert.equal(await reason('alice'),'session_expired');
+ await sessionStore.flush();assert.equal(sessionStore.size(),0);
 });
 
 test('studio forwarding uses the verified account, private worker header and existing gateway Origin checks',async t=>{
