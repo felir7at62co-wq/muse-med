@@ -45,18 +45,21 @@ const yuanText = (fen: number): string => (fen / 100).toFixed(2)
  * The cost of this job in one line, or nothing when the gateway gave no cost.
  * @param job - A job read from the gateway.
  * @param quoted - The quote this job was submitted with, when the caller knows it.
- * @returns For example 「本次花费 ¥0.60（按张），比报价 ¥0.40 多 ¥0.20」; a cost not settled yet says 冻结中, an unpriced one 未定价.
+ * @returns For example 「本次花费 ¥0.60（按张），比报价 ¥0.40 多 ¥0.20」; an estimate on a queued, running or uncertain job says
+ * 冻结中, an estimate on a finished job says 按估算结算, an unpriced cost 未定价.
  */
-export function costNote(job: Pick<MuseGenerationJob, 'cost'>, quoted?: number | null): string | undefined {
+export function costNote(job: Pick<MuseGenerationJob, 'cost' | 'state'>, quoted?: number | null): string | undefined {
   const { cost } = job
   if (cost === undefined) return undefined
   const basis = cost.basis === undefined || cost.basis === '' ? '' : `（${cost.basis}）`
   const amount = cost.yuan ?? (cost.fen === null ? null : yuanText(cost.fen))
   if (cost.state === 'unpriced' || amount === null) return `本次花费未定价${basis}`
-  if (cost.state !== 'exact') return `本次冻结中 ¥${amount}，还没结算${basis}`
+  // The gateway holds an estimate while a job is open; one left on a finished job is the amount it settled.
+  const open = job.state === 'queued' || job.state === 'running' || job.state === 'uncertain'
+  if (cost.state === 'estimated' && open) return `本次冻结中 ¥${amount}，还没结算${basis}`
   const versus = quoted === undefined || quoted === null || cost.fen === null || cost.fen === quoted ? ''
     : `，比报价 ¥${yuanText(quoted)} ${cost.fen > quoted ? '多' : '少'} ¥${yuanText(Math.abs(cost.fen - quoted))}`
-  return `本次花费 ¥${amount}${basis}${versus}`
+  return `${cost.state === 'exact' ? '本次花费' : '本次按估算结算'} ¥${amount}${basis}${versus}`
 }
 
 /**

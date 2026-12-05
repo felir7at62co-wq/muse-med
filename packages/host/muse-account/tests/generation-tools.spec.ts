@@ -744,7 +744,7 @@ it('keeps the receipts when the call is stopped while it waits for the images, a
   expect(String(refused.guidance)).toContain('never submit the same work under a new request_id')
 })
 
-it('marks an estimated cost as an estimate in short rows and in the call summary', async () => {
+it('marks an estimated cost as an estimate in short rows and in the call summary, held while the job is open and settled once it ends', async () => {
   const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) }, { imageWaitMs: 2_000 })
   const estimated: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-3'), kind: 'image', state: 'done',
     outputs: [{ ref: ref('out-3'), type: 'image' }], cost: { fen: 40, state: 'estimated', basis: '按报价估算' } }
@@ -755,4 +755,7 @@ it('marks an estimated cost as an estimate in short rows and in the call summary
   f.client.job.mockResolvedValue(estimated)
   expect((await f.call('image_generate', { request_id: 'est', items: [{ prompt: 'a' }] })).summary)
     .toBe('共 1 条；受理 1 条，报价 ¥0.40；出完 1 条，花费 ¥0.40（这几条报价 ¥0.40）')
+  expect((await f.call('generation_job', { action: 'get', job_id: 'job-3' })).notes).toEqual(['本次按估算结算 ¥0.40（按报价估算）'])
+  f.client.job.mockResolvedValue({ ...estimated, state: 'running', outputs: [] })
+  expect((await f.call('generation_job', { action: 'get', job_id: 'job-3' })).notes).toEqual(['本次冻结中 ¥0.40，还没结算（按报价估算）'])
 })
