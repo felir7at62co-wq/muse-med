@@ -2,7 +2,7 @@
  * Usage pages (overview and one person), read from the gateway's money ledger, and the old monthly quota page bodies
  * (no longer routed). Bodies only; the shell comes from `layout` in html.mjs. Amounts are fen; chat also shows tokens.
  */
-import {escape,number,yuan,time,day,percent,tint,initial,seg,tokenText,departmentText,nameAndDepartment,pill} from '../html.mjs';
+import {escape,number,yuan,time,day,percent,tint,initial,seg,tokenText,departmentText,nameAndDepartment,pill,pager,pageAt} from '../html.mjs';
 import {UNITS} from '../credit-data.mjs';
 import {SPEND_LINES,ROUNDING} from '../spent.mjs';
 import {daySeries} from '../usage-data.mjs';
@@ -117,13 +117,16 @@ const ledgerStats=(wallet,spent,company=false,ranges=null,range=null)=>{
 const serviceTable=data=>ledgerTable('服务',data.services,{label:item=>`<span class="leg"><span class="sw" style="background:${KIND_COLOR[item.key]??'var(--ink2)'}"></span>${escape(item.label)}</span>`,tokens:data.tokens});
 const breakdowns=(data,span)=>`<div class="cgrid">${serviceTable(data)}${ledgerTable('模型',data.models,{kind:'model',tokens:data.tokens})}${ledgerTable('机器人',data.bots)}</div>${dayChart(daySeries(span,data.days))}`;
 const noData='<p class="note" style="padding:10px 16px">没有记录</p>';
+/** People rows the usage tree lists on one page. */
+const PEOPLE_PAGE=50;
 const rangeSeg=(ranges,range,link)=>seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间');
 
 /**
  * The usage overview from the money ledger: the viewer's tree 公司 → 部门 → 组 → 人 with 收到, 已花, 占着 and 剩, and for
  * the chosen row where the money went by service, model, Bot and day. Person rows show only under the chosen 部门 or 组
- * (for a chosen person, the row they sit under); `data.loose` lists the people the tree puts under no 部门 or 组 row
- * (no department known, or a department without a wallet).
+ * (for a chosen person, the row they sit under), 50 to a page (`data.page`); `data.loose` lists the people the tree puts
+ * under no 部门 or 组 row (no department or group known, or, for a viewer who does not see the company, a department
+ * without a wallet). A 部门 or 组 without a wallet of its own (`unpooled`) shows no 剩 or 收到.
  * @param {{base:string,range:string,ranges:object[],span:{from:number,to:number},data:Awaited<ReturnType<import('../usage-data.mjs').usageLedger>>}} input Console base path, range and the ledger figures.
  * @returns {string} Page body.
  */
@@ -150,7 +153,11 @@ export function usageBody({base,range,ranges,span,data}){
  const shows=row=>row.kind!=='person'||(open?under(row,open):looseOn&&!holder(row));
  const people=data.rows.filter(row=>row.kind==='person'),hidden=people.filter(row=>!shows(row)).length,loose=people.filter(row=>!holder(row)).length;
  const hint=!open&&hidden?`<p class="note" style="padding:10px 16px">选一个部门或组看每个人${loose&&!looseOn?` · <a href="${escape(base+'/usage?'+query({loose:'1'}))}">另有 ${number(loose)} 人不在上面的部门或组里</a>`:''}</p>`:'';
- const lines=data.rows.filter(shows).map(row=>{
+ // The people listed come PEOPLE_PAGE at a time; 公司, 部门 and 组 rows always show.
+ const listed=people.filter(shows),at=pageAt(data.page??1,listed.length,PEOPLE_PAGE);
+ const onPage=new Set(listed.slice(at.offset,at.offset+PEOPLE_PAGE));
+ const pages=pager({page:at.number,pages:at.pages,href:page=>link({page:page>1?String(page):null}),anchor:'usage-tree'});
+ const lines=data.rows.filter(row=>shows(row)&&(row.kind!=='person'||onPage.has(row))).map(row=>{
   const on=data.focus?.id===row.id;
   return `<div class="row urow ${row.kind}${on?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(href(row))}"${on?' aria-current="true"':''}><b>${escape(row.label)}</b>${row.disabled?' <span class="tag">已停用</span>':''}</a>
 <span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${ledgerFen(row.wallet.left)}</span>${fenCell(row.spentFen)}${fenCell(row.wallet.held)}${fenCell(row.wallet.received,row.kind==='company')}</div>`;
@@ -161,7 +168,7 @@ export function usageBody({base,range,ranges,span,data}){
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
 ${focus?`<div class="head" style="margin-top:4px"><h2 class="st" style="margin:0">${escape(focus.label)}</h2><span class="sp"></span></div>${ledgerStats(focus.wallet,data.spent,focus.kind==='company',ranges,range)}
 <div class="card cpanel">${data.services.length||data.models.length?breakdowns(data,span):noData}</div>`:''}
-${lines.length?`<div class="card"><div class="tw"><div class="row urow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花</span><span class="num">占着</span><span class="num">收到</span></div>${lines.join('')}</div>${hint}</div>`:data.error?'':`<p class="note">没有可看的</p>`}`;
+${lines.length?`<div class="card" id="usage-tree"><div class="tw"><div class="row urow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花</span><span class="num">占着</span><span class="num">收到</span></div>${lines.join('')}</div>${pages}${hint}</div>`:data.error?'':`<p class="note">没有可看的</p>`}`;
 }
 
 /**

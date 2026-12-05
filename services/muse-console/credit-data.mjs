@@ -42,11 +42,16 @@ export const taken=async(read,path)=>{const result=await read(path);if(result.st
 /**
  * The tree of the wallets the viewer may see. A parent the viewer cannot see is left out and its children move up.
  * @param {Array<object>} items Wallets from `/wallets`. Person entries carry organization group and department IDs.
- * @param {{deptName:(id:string)=>string,nameOf:(account:string)=>string,retired?:Set<string>|null,showRetired?:boolean}} names Department and person names and the stopped-account display filter.
+ * @param {{deptName:(id:string)=>string,nameOf:(account:string)=>string,retired?:Set<string>|null,showRetired?:boolean,unpooled?:boolean}} names Department and person names, the stopped-account display filter, and `unpooled`: a 部门 or 组 the people's wallets name but that has no wallet of its own still gets a row, with no balance (`unpooled` on the row).
  * @returns {Array<object>} Rows in display order; person rows carry their account, department, group and disabled flag.
  */
-export function buildTree(items,{deptName,nameOf,retired=null,showRetired=false}){
+export function buildTree(items,{deptName,nameOf,retired=null,showRetired=false,unpooled=false}){
  items=items.map(item=>item.id.startsWith('p:')?{...item,group:walletLink('g',item.group),dept:walletLink('d',item.dept)}:item);
+ if(unpooled){
+  const held=new Set(items.map(item=>item.id));
+  const named=new Set(items.filter(item=>item.id.startsWith('p:')).flatMap(item=>[item.dept,item.group]).filter(id=>id&&!held.has(id)));
+  items=[...items,...[...named].map(id=>({id,unpooled:true,given_fen:null,spent_fen:null,held_fen:null,left_fen:null,received_fen:null}))];
+ }
  const byId=new Map(items.map(item=>[item.id,item]));
  const people=items.filter(item=>item.id.startsWith('p:')&&(showRetired||!retired?.has(item.id.slice(2))));
  const person=id=>byId.get('p:'+id);
@@ -57,7 +62,7 @@ export function buildTree(items,{deptName,nameOf,retired=null,showRetired=false}
   return item.name||nameOf(item.id.slice(2));
  };
  const row=(item,depth,extra={})=>({id:item.id,kind:item.id==='company'?'company':item.id[0]==='d'?'dept':item.id[0]==='g'?'group':'person',label:label(item),depth,
-  wallet:{given:item.given_fen,spent:item.spent_fen,held:item.held_fen,left:item.left_fen,received:item.received_fen},...extra});
+  wallet:{given:item.given_fen,spent:item.spent_fen,held:item.held_fen,left:item.left_fen,received:item.received_fen},...item.unpooled?{unpooled:true}:{},...extra});
  const byLabel=(a,b)=>a.label.localeCompare(b.label,'zh-CN');
  const out=[];
  const company=byId.get('company');

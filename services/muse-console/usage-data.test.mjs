@@ -68,6 +68,29 @@ test('the overview lists people only under the chosen department or group, and n
  assert.match(outside,/aria-label="时间"><a href="\/console\/usage\?range=month&amp;loose=1"/,'the range switch keeps that list');
 });
 
+test('departments and groups without a wallet of their own still get rows to open, and the people list 50 to a page (P-A28)',async()=>{
+ const now=Date.now(),span={from:now-30*86_400_000,to:now+1},ledger=createFakeLedger();
+ const extra=Array.from({length:120},(_,at)=>({id:'p:x'+String(at).padStart(3,'0'),received_fen:0,given_fen:0,spent_fen:0,held_fen:0,left_fen:0,name:'外'+at,group:null,dept:null}));
+ // The live ledger holds no 部门 or 组 wallets: only the company and the people, who still name their 部门 and 组.
+ const read=async path=>{const answer=await ledger.credit('own',path);
+  if(path.startsWith('/api/muse/credit/wallets'))answer.body.items=[...answer.body.items.filter(item=>!/^[dg]:/.test(item.id)),...extra];return answer;};
+ const page=async query=>usageBody({base:'/console',range:'month',ranges,span,data:await usageLedger({read,params:new URLSearchParams(query),names,span,chatTokens})});
+ const company=await page('');
+ assert.match(company,/<b>制作部<\/b>/);assert.match(company,/<b>组长乙 组<\/b>/);
+ assert.match(company,/另有 120 人不在上面的部门或组里/);
+ const dept=await page('wallet=d:d0');
+ assert.deepEqual(personLinks(dept),['u2','u3','u4'],'the department opens with its people');
+ assert.match(dept,/<b>制作部<\/b><\/a>\n<span class="num">—<\/span>/,'no wallet: no 剩');
+ assert.deepEqual(personLinks(await page('wallet=g:u2')),['u2','u3']);
+ const first=await page('loose=1');
+ assert.equal(personLinks(first).length,50);assert.match(first,/第 1 \/ 3 页/);
+ assert.match(first,/href="\/console\/usage\?range=month&amp;loose=1&amp;page=2#usage-tree">下一页/);
+ const last=await page('loose=1&page=3');
+ assert.equal(personLinks(last).length,20);assert.match(last,/第 3 \/ 3 页/);
+ const lead=await usageLedger({read:path=>ledger.credit('lead',path),params:new URLSearchParams(),names,span,chatTokens});
+ assert.ok(!lead.rows.some(row=>row.unpooled),'a viewer who does not see the company gets no rows without a wallet');
+});
+
 test('days of a range are filled in, Beijing dates',()=>{
  const to=Date.parse('2026-12-03T10:00:00+08:00'),from=Date.parse('2026-12-01T00:00:00+08:00');
  const out=daySeries({from,to},[{key:'2026-12-02',fen:5}]);

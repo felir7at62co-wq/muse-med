@@ -11,6 +11,7 @@
  */
 import {serviceName,SERVICES,UNITS,buildTree,deptNameOf,taken,ACCOUNT,walletId} from './credit-data.mjs';
 import {spentQuery,spentByRow,whoFor} from './spent.mjs';
+import {pageOf} from './html.mjs';
 
 const DAY=86_400_000,PAGE=200,CHARGE_CAP=1000;
 const q=encodeURIComponent;
@@ -88,7 +89,7 @@ const byKindOrder=(a,b)=>{const at=kind=>{const i=SERVICES.findIndex(([id])=>id=
  * Everything one 用量 page shows.
  * @param {{read:(path:string)=>Promise<{status:number,body:any}>,params:URLSearchParams,names:{nameOf:(id:string)=>string,departmentOptions:Array<[string,string]>,members?:object[]},span:{from:number,to:number},
  *  chatTokens:(accounts:string[]|null)=>{total:number,models:Map<string,number>},focusAccount?:string|null}} input Gateway read, the query (`who` an account or `wallet` a department or group wallet id), the range and the chat token reader (the console's own request records).
- * @returns {Promise<object>} `{error, rows, focus, services, spent, models, bots, days, tokens, partial, hasCompany, loose}`; `error` is a Chinese sentence when the ledger could not be read, `spent` is the window's settled money from `spent.mjs` and `loose` is `loose=1` in the query (list the people the tree puts under no department or group row).
+ * @returns {Promise<object>} `{error, rows, focus, services, spent, models, bots, days, tokens, partial, hasCompany, loose, page}`; `error` is a Chinese sentence when the ledger could not be read, `spent` is the window's settled money from `spent.mjs`, `loose` is `loose=1` in the query (list the people the tree puts under no department or group row) and `page` the page of people asked for (`page`, from 1).
  */
 export async function usageLedger({read,params,names,span,chatTokens,focusAccount=null}){
  const deptName=deptNameOf(names);
@@ -99,14 +100,15 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  // A 停用 account stays out of the tree; the 已停用 filter lists exactly those people, as on 额度 and 账号.
  const retired=new Set((names.members??[]).filter(member=>member.disabled).map(member=>member.id));
  const showRetired=params.get('state')==='disabled';
- const allRows=usageRows(items,buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired:true}));
+ // For a viewer who sees the company, every 部门 and 组 the people's wallets name gets a row to open, wallet or not.
+ const allRows=usageRows(items,buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired:true,unpooled:items.some(item=>item.id==='company')}));
  const rows=allRows.filter(row=>row.kind!=='person'||row.disabled===showRetired);
  const retiredCount=allRows.filter(row=>row.kind==='person'&&row.disabled).length;
  // A link straight to one person still opens even when the list hides 停用 accounts; the tree keeps hiding them.
  const asked=focusAccount&&ACCOUNT.test(focusAccount)?focusAccount:ACCOUNT.test(params.get('who')??'')?params.get('who'):null;
  const wallet=walletId(params.get('wallet'))?params.get('wallet'):null;
  const focus=(asked?allRows.find(row=>row.id==='p:'+asked):wallet?allRows.find(row=>row.id===wallet):null)??(asked||wallet?null:rows[0]??null);
- if(!focus)return {error:asked||wallet?'这里没有你能看的':null,rows,focus:null,services:[],models:[],bots:[],days:[],tokens:null,hasCompany:items.some(item=>item.id==='company'),retired:showRetired,retiredCount};
+ if(!focus)return {error:asked||wallet?'这里没有你能看的':null,rows,focus:null,services:[],models:[],bots:[],days:[],tokens:null,hasCompany:items.some(item=>item.id==='company'),retired:showRetired,retiredCount,page:pageOf(params)};
  const who=whoFor(focus),{from,to}=span;
  let failure=null;
  const quiet=async path=>{try{return await taken(read,path);}catch(error){failure??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;}};
@@ -128,7 +130,7 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  const use=person&&charged;
  const accounts=focus.kind==='company'?null:person?[focus.account]:allRows.filter(row=>row.kind==='person'&&(focus.kind==='dept'?row.dept===focus.id:row.group===focus.id)).map(row=>row.account);
  const tokens=chatTokens(accounts);
- return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,retired:showRetired,retiredCount,loose:params.get('loose')==='1',
+ return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,retired:showRetired,retiredCount,loose:params.get('loose')==='1',page:pageOf(params),
   services:allServices(figures(spent?.byKind,use?maps.kind:null,{partial:charged?.partial})).sort(byKindOrder).map(item=>({...item,label:serviceName(item.key)})),
   models:figures(models?.rows,use?maps.model:null,{partial:charged?.partial}),bots:figures(bots?.rows,use?maps.bot:null,{partial:charged?.partial}),
   days:(days?.rows??[]).map(row=>({key:row.key,fen:row.fen,calls:row.calls})),tokens};
