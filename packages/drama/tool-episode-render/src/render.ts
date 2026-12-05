@@ -494,7 +494,9 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   await mkdir(paths.cacheDir, { recursive: true })
   const cacheDir = resumeRequest === undefined ? paths.cacheDir : await mkdtemp(resolve(paths.cacheDir, 'resume-'))
   await using attemptMedia = resumeRequest === undefined ? undefined : await failedAttemptMedia(cacheDir, toolkit.channel)
-  if (attemptMedia !== undefined) toolkit = { ffmpeg: toolkit.ffmpeg, ffprobe: toolkit.ffprobe, channel: attemptMedia.channel }
+  toolkit = attemptMedia === undefined ? toolkit : {
+    ffmpeg: toolkit.ffmpeg, ffprobe: toolkit.ffprobe, channel: attemptMedia.channel,
+  }
   const renderLog = resumeRequest === undefined ? paths.renderLog : resolve(cacheDir, 'render.log')
   await mkdir(dirname(output), { recursive: true })
   // A caller may explicitly put a delivery in the cache directory.
