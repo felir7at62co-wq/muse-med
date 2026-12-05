@@ -10,7 +10,7 @@ test('the call log is off unless MUSE_CREDIT_SUPPLIER_LOG names a route and mode
  assert.equal(resolveSupplierChargeOptions({}),null);
  assert.equal(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:''}),null);
  assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/deepseek-v4.1-flash'}),
-  {route:'jubian',model:'deepseek-v4.1-flash',maxIntervalMs:90000,reads:16,windowMs:1200000,unmatchedMs:600000,quotaPerYuan:500000,selfIntervalMs:60000,selfOverlapMs:120000,selfPagesPerMinute:40,selfMaxPages:40});
+  {route:'jubian',model:'deepseek-v4.1-flash',maxIntervalMs:90000,reads:16,windowMs:1200000,unmatchedMs:600000,quotaPerYuan:500000,selfIntervalMs:60000,selfOverlapMs:900000,selfPagesPerMinute:40,selfMaxPages:40});
  assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/ZHIPU/GLM-5.3-Flash',MUSE_CREDIT_SUPPLIER_LOG_MS:'5000',MUSE_CREDIT_SUPPLIER_LOG_READS:'1000',
   MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS:'60000',MUSE_CREDIT_SUPPLIER_UNMATCHED_MS:'60000',MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN:'1000',
   MUSE_CREDIT_SUPPLIER_SELF_MS:'10000',MUSE_CREDIT_SUPPLIER_SELF_OVERLAP_MS:'0',MUSE_CREDIT_SUPPLIER_SELF_PAGES_PER_MINUTE:'600',MUSE_CREDIT_SUPPLIER_SELF_MAX_PAGES:'1'}),
@@ -210,6 +210,22 @@ test('the personal log is read by time with the access token, page by page until
  assert.equal(s.handed.length,151);
  s.access=null;assert.equal(await s.reader.poll(),0);assert.equal(s.requests.length,3);
  assert.throws(()=>createSupplierSelfLog({origin:'http://gw.example',credential:()=>null,quotaPerYuan:1,onEntries:()=>{},intervalMs:1,overlapMs:0,backMs:0,pagesPerMinute:1,maxPages:1}),/over https/);
+});
+
+test('an amount 剧变 fills in on the same entry seven minutes later is still handed over with the default 15-minute reach',async t=>{
+ t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
+ // A fake personal log that answers only the entries whose time falls in the asked window, as 剧变 does.
+ const log=[];let clock=1_800_000_000_000;const amounts=[];
+ const {selfOverlapMs,unmatchedMs}=resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m'});
+ const reader=createSupplierSelfLog({origin:'https://gw.example',credential:()=>({user:42,token:'sk-access',revision:'r1'}),quotaPerYuan:500000,intervalMs:60000,
+  overlapMs:selfOverlapMs,backMs:unmatchedMs,pagesPerMinute:40,maxPages:40,onEntries:entries=>amounts.push(...entries.map(entry=>[entry.requestId,entry.micros])),now:()=>clock,
+  fetch:async url=>{const q=new URL(url).searchParams,from=Number(q.get('start_timestamp')),to=Number(q.get('end_timestamp'));
+   return page(log.filter(item=>item.created_at>=from&&item.created_at<=to));}});
+ const call=row('jubianimg0001',0,{created_at:clock/1000-10});log.push(call);
+ await reader.poll();
+ assert.deepEqual(amounts,[['jubianimg0001',0]],'剧变 first logs the image at 0');
+ for(let minute=1;minute<=7;minute++){clock+=60000;if(minute===7)call.quota=100000;await reader.poll();}
+ assert.deepEqual(amounts,[['jubianimg0001',0],['jubianimg0001',200000]],'the amount filled in seven minutes later is read');
 });
 
 test('a window holding more entries than one read may take is shortened, and the rest is read as soon as there is room',async t=>{

@@ -39,6 +39,9 @@ export const SUPPLIER_ACCESS_CONNECTOR='jubian-billing';
 const SELF_PAGE_SIZE=100;
 // Entries are read up to this many seconds before now, so an entry written while pages are read cannot move a read page.
 const SELF_SETTLE_SECONDS=2;
+// Default reach of each personal-log read before the last one ended: 剧变 logs some image calls at 0 and fills in the amount on the same
+// entry minutes later (1.5–7 minutes on 12-05), and only a read whose window still holds the entry sees the new amount.
+const SELF_OVERLAP_MS=900000;
 
 /**
  * Resolve the reader's settings from the gateway environment; none when `MUSE_CREDIT_SUPPLIER_LOG` is unset.
@@ -65,7 +68,7 @@ export function resolveSupplierChargeOptions(env){
  const options={route:match[1],model:match[2],maxIntervalMs:number('MUSE_CREDIT_SUPPLIER_LOG_MS',90000,5000,600000),
   reads:number('MUSE_CREDIT_SUPPLIER_LOG_READS',16,1,1000),windowMs:number('MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS',1200000,60000,86400000),
   unmatchedMs:number('MUSE_CREDIT_SUPPLIER_UNMATCHED_MS',600000,60000,86400000),quotaPerYuan:number('MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN',500000,1,1e12),
-  selfIntervalMs:number('MUSE_CREDIT_SUPPLIER_SELF_MS',60000,10000,600000),selfOverlapMs:number('MUSE_CREDIT_SUPPLIER_SELF_OVERLAP_MS',120000,0,3600000),
+  selfIntervalMs:number('MUSE_CREDIT_SUPPLIER_SELF_MS',60000,10000,600000),selfOverlapMs:number('MUSE_CREDIT_SUPPLIER_SELF_OVERLAP_MS',SELF_OVERLAP_MS,0,3600000),
   selfPagesPerMinute:number('MUSE_CREDIT_SUPPLIER_SELF_PAGES_PER_MINUTE',40,1,600),selfMaxPages:number('MUSE_CREDIT_SUPPLIER_SELF_MAX_PAGES',40,1,1000)};
  if(Math.ceil(options.windowMs/options.reads)>options.maxIntervalMs)throw Error(`MUSE_CREDIT_SUPPLIER_LOG_READS (${options.reads}) is too few to read every MUSE_CREDIT_SUPPLIER_LOG_MS (${options.maxIntervalMs}) within MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS (${options.windowMs})`);
  return options;
@@ -306,7 +309,7 @@ export async function testSupplierAccess({origin,user,token,fetch:request=global
 /**
  * Read 剧变's charges from the owner's personal log with the owner's access token.
  * Each read asks for the consume entries from `overlapMs` before the end of the last complete read (on the first read, and never
- * earlier than, `backMs` before now) to two seconds before now, page by page until a page is not full. A window whose first page
+ * earlier than, the longer of `backMs` and `overlapMs` before now) to two seconds before now, page by page until a page is not full. A window whose first page
  * counts more entries than `maxPages` pages hold, or whose pages run past `maxPages`, is shortened and its later part read next;
  * a read stops when the last minute already holds `pagesPerMinute` pages and goes on as soon as there is room. A 401 or 403 calls
  * `onUnauthorized` with the token's revision and stops reading with that token; a 429 waits for its `Retry-After`.
@@ -343,7 +346,7 @@ export function createSupplierSelfLog({origin,credential,onUnauthorized=()=>{},o
   if(now()<quietUntil)return 0;
   const access=credential();
   if(!access||access.revision===refused)return 0;
-  const started=now(),floor=Math.floor((started-backMs)/1000),last=Math.floor(started/1000)-SELF_SETTLE_SECONDS;
+  const started=now(),floor=Math.floor((started-Math.max(backMs,overlapMs))/1000),last=Math.floor(started/1000)-SELF_SETTLE_SECONDS;
   const start=Math.max(floor,cursor===null?floor:cursor-Math.ceil(overlapMs/1000));
   let end=last,handed=0,pages=0,bytes=0;
   try{
