@@ -34,6 +34,10 @@
       "types": "./lib/types/assistant-stream.d.ts",
       "default": "./lib/types/assistant-stream.js"
     },
+    "./provider-refusal": {
+      "types": "./lib/types/provider-refusal.d.ts",
+      "default": "./lib/types/provider-refusal.js"
+    },
     "./typert": {
       "types": "./lib/typert.host.d.ts",
       "default": "./lib/typert.host.js"
