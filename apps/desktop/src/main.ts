@@ -83,6 +83,7 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { DesktopCompletionNotice } from './completion-notice.ts'
+import { DesktopNotificationHelp, notificationSettingsPage } from './notification-help.ts'
 import { prepareDesktopFanqieEnvironment } from './fanqie-runtime.ts'
 import { applyDesktopProductIdentity, DESKTOP_PRIMARY_ACCOUNT, desktopProductVersion } from './product-identity.ts'
 import { resolveDevelopmentProtocolRegistration } from './development-protocol.ts'
@@ -577,20 +578,22 @@ async function main(): Promise<void> {
     ...(channelState?.error === undefined ? {} : { configurationError: channelState.error }) })
   const systemLanguages = app.getPreferredSystemLanguages()
   let locale = windowsLanguage === undefined ? resolveDesktopStartupLocale(null, systemLanguages) : resolveDesktopLocale(windowsLanguage)
+  const museInForeground = (): boolean => {
+    const focused = BrowserWindow.getFocusedWindow()
+    return focused !== null && !focused.isDestroyed() && focused.isVisible() && !focused.isMinimized()
+  }
+  const onMuseFocus = (listener: () => void): (() => void) => {
+    app.on('browser-window-focus', listener)
+    return () => { app.off('browser-window-focus', listener) }
+  }
   const completionNotice = new DesktopCompletionNotice(() => locale, () => {
     if (!quitting && !shuttingDown && !sessionEnding && !shellInstallerOwnsQuit) focusPrimaryWindow()
   }, {
     isSupported: () => Notification.isSupported(),
-    isForeground: () => {
-      const focused = BrowserWindow.getFocusedWindow()
-      return focused !== null && !focused.isDestroyed() && focused.isVisible() && !focused.isMinimized()
-    },
+    isForeground: museInForeground,
     create: options => new Notification(options),
-    onFocus: (listener) => {
-      app.on('browser-window-focus', listener)
-      return () => { app.off('browser-window-focus', listener) }
-    },
-  })
+    onFocus: onMuseFocus,
+  }, () => { notificationHelp.failed() })
   app.on('will-quit', () => { completionNotice.dispose() })
   windowsLanguage = locale.id
   let mandatoryPolicy: DesktopMandatoryUpdatePolicy | undefined
@@ -628,6 +631,10 @@ async function main(): Promise<void> {
     }
     finally { ordinaryDialogs.delete(controller) }
   }
+  const notificationHelp = new DesktopNotificationHelp({ markerPath: join(app.getPath('userData'), 'notification-help-shown'),
+    locale: () => locale, show: ordinaryMessageBox, isForeground: museInForeground, onFocus: onMuseFocus,
+    settingsPage: notificationSettingsPage(process.platform), openExternal: page => shell.openExternal(page) })
+  app.on('will-quit', () => { notificationHelp.dispose() })
   // Copy comes from the same locale as the update prompts so the dialog
   // chrome and its content never mix languages.
   const showAbout = async (): Promise<void> => {

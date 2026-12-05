@@ -86,11 +86,13 @@ export class DesktopCompletionNotice {
    * @param locale - Reads the current shell language when a completion arrives.
    * @param returnToMuse - Returns to the application only after a notification click.
    * @param native - Native notification and application-focus operations.
+   * @param refused - Called when the operating system refuses a shown notice, such as macOS without notification permission.
    */
   constructor(
     private readonly locale: () => DesktopLocale,
     private readonly returnToMuse: () => void,
     private readonly native: CompletionNoticeNative,
+    private readonly refused: () => void,
   ) {
     this.stopFocus = native.onFocus(() => {
       this.attempt(() => {
@@ -133,6 +135,7 @@ export class DesktopCompletionNotice {
         if (this.current?.notification !== notification) return
         console.warn('desktop task completion: native notification failed', error)
         this.clear()
+        this.attempt(this.refused, 'could not report the refusal')
       })
       notification.once('click', () => {
         if (this.disposed || this.current?.notification !== notification) return

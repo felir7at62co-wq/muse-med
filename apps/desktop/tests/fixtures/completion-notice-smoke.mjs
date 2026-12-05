@@ -186,7 +186,7 @@ async function run() {
     record('before-focus')
     window.focus()
     record('after-focus')
-  }, native)
+  }, native, () => { record('refused') })
   const states = ['evidence=built-controller-real-electron-windows-fake-os-notification']
   const document = 'data:text/html;charset=utf-8,' + encodeURIComponent('<!doctype html><html><head><title>Completion notice smoke</title></head><body>Isolated completion notice test</body></html>')
   const foreground = () => windowState(window, () => { window.show(); window.focus() },
