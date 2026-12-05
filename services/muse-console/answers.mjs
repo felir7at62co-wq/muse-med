@@ -11,7 +11,7 @@
  * and not on the pages: a script of the 对照考试名单 (exams.mjs) keeps its row but carries `exam`, the entry's sentence,
  * instead of its text.
  */
-import {usageData,personData,recordsData,generationsData,callsData,routeHealth,ledgerUsageData} from './pagedata.mjs';
+import {usageData,personData,recordsData,recordsSpend,generationsData,callsData,routeHealth,ledgerUsageData} from './pagedata.mjs';
 import {quotaPeople,quotaQuery,filterQuotaPeople,walletWords} from './quota-people.mjs';
 import {manages,canSee} from './access.mjs';
 import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters,lineageReader} from './scripts.mjs';
@@ -143,11 +143,14 @@ export const answers={
   if(!canSee(ctx.scope,id))throw fail('not_allowed',403);
   return {...records,ledger:ledgerAnswer(await ledgerUsageData(ctx,ctx.params,{account:id}))};
  },
- records(ctx){
+ // 语言 also answers `spend`, the chat money of the same people and range from the ledger (`fen` null when it was not read).
+ async records(ctx){
   const wanted=Number(ctx.params.get('limit')??50),limit=Number.isInteger(wanted)&&wanted>=1&&wanted<=200?wanted:50;
   const data=recordsData(ctx,ctx.params,{limit});
   if(data.filters.kind!=='language')return {kind:data.filters.kind,range:data.filters.range,filter:data.filter.state,rows:data.rows.map(row=>job(row,ctx.names)),next:data.next?data.next.startedAt+'.'+data.next.id:null,totals:data.totals,exportedAt:data.exportedAt};
-  return {kind:'language',range:data.filters.range,filter:data.filter.state,rows:data.rows.map(row=>record(row,ctx.names)),next:data.next?data.next.startedAt+'.'+data.next.id:null,priceVersion:data.priceVersion,estimated:true,exportedAt:data.exportedAt};
+  const spend=await recordsSpend(ctx,ctx.params);
+  return {kind:'language',range:data.filters.range,filter:data.filter.state,rows:data.rows.map(row=>record(row,ctx.names)),next:data.next?data.next.startedAt+'.'+data.next.id:null,
+   spend:{chatFen:spend.fen,heldFen:spend.held,unpriced:spend.unpriced,error:spend.error},priceVersion:data.priceVersion,estimated:true,exportedAt:data.exportedAt};
  },
  generations:ctx=>generationsData(ctx,ctx.params),
  // The 额度管理 page's people (quota-people.mjs), in the viewer's ledger scope: 额度 is the money each wallet received,

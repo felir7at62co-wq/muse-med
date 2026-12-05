@@ -31,7 +31,7 @@ import {taken} from './credit-data.mjs';
 import {spentByAccount,spentQuery} from './spent.mjs';
 import {migrateHolds,holdPeople} from './migrate-holds.mjs';
 import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders} from './cycle.mjs';
-import {recordsData,callsData,routeHealth,ledgerUsageData,personProjects} from './pagedata.mjs';
+import {recordsData,recordsSpend,callsData,routeHealth,ledgerUsageData,personProjects} from './pagedata.mjs';
 import {walletState} from './quota-people.mjs';
 import {usageBody,personBody,USAGE_CSS} from './pages/usage.mjs';
 import {CREDIT_CSS} from './pages/credit.mjs';
@@ -1436,11 +1436,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const jobs=data.filters.kind!=='language',csv=jobs?jobsCsv(ctx,data.rows):recordsCsv(ctx,data.rows);
      send(res,200,'﻿'+csv.lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':`attachment; filename="muse-records${jobs?'-'+data.filters.kind:''}.csv"`});return;
     }
+    // 语言's chat money comes from the ledger, read only when the totals are drawn.
+    const spend=!params.has('part')||(params.get('part')??'').split(',').includes('stats')?await recordsSpend(ctx,params):null;
     const body=parts=>{
      const data=recordsData(ctx,params,{limit:100,parts,page:parts||params.get('before')?null:pageOf(params)}),filters=data.filters,filter=data.filter;
      const query=changes=>{const out=new URLSearchParams();const merged={...filters,...filter.query(),before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
       for(const key of ['kind','range','dept','group','person','department','provider','model','status','before','page'])if(merged[key])out.set(key,merged[key]);return out.toString();};
-     return recordsBody({base,totals:data.totals,filters,filter,
+     return recordsBody({base,totals:data.totals,spend,filters,filter,
       options:{providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,paging:data.paging,nameOf:ctx.names.nameOf,placeOf:filter.placeOf,disabledOf:ctx.names.isDisabled,
       bar:({before,extras})=>filterBar(filter,{action:base+'/records',href:changes=>base+'/records?'+query({before:null,...changes}),keep:[['kind',filters.kind],['status',filters.status]],before,extras}),
       exportedAt:data.exportedAt,priceVersion:data.priceVersion,query});

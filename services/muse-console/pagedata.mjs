@@ -13,6 +13,7 @@ import {mediaByAccount,mediaByModel,mediaDaily,mediaByProject,generationsConnect
 import {callQuery,listCalls,callsConnected} from './connectors.mjs';
 import {dayStart} from './export.mjs';
 import {usageLedger} from './usage-data.mjs';
+import {chatSpent} from './spent.mjs';
 
 /** Ranges of the usage pages: the console's one range switch. */
 export const USAGE_RANGES=RANGES;
@@ -137,7 +138,7 @@ export function personData(ctx,params){
  * @returns {object} Filters (the page's own plus `range`), the shared `filter`, totals, rows, choices, the next cursor and, for a numbered page, `paging`.
  */
 export function recordsData(ctx,params,{limit,parts=null,page=null}){
- const filter=filterOf(ctx,params,{range:'today'}),filters={...filtersOf(params),range:filter.range},range=spanOf(filter.range,ctx.now),db=ctx.records();
+ const {filter,filters,range}=recordsScope(ctx,params),db=ctx.records();
  const accountIds=filter.accounts;
  const people={filter,exportedAt:exportedAt(db),priceVersion:ctx.prices.version};
  // 图片 and 视频 list the paid generation jobs of the same people; the filters mean the same, the states are the jobs' own.
@@ -157,6 +158,30 @@ export function recordsData(ctx,params,{limit,parts=null,page=null}){
  }
  const found=numbered(page,limit,at=>list(db,ctx.prices,{...scope,...at}))??list(db,ctx.prices,{...scope,before:filters.before,limit});
  return {filters,range,totals:summary(db,ctx.prices,{...range,accountIds}),rows:found.rows,next:found.next,paging:found.paging??null,seen:choices(db,{...range,accountIds}),...people};
+}
+
+// The shared people filter, the page's own filters and the window a records answer covers.
+function recordsScope(ctx,params){
+ const filter=filterOf(ctx,params,{range:'today'});
+ return {filter,filters:{...filtersOf(params),range:filter.range},range:spanOf(filter.range,ctx.now)};
+}
+
+/**
+ * The chat money of the people and window 生成记录 · 语言 shows, read from the money ledger: a request record carries only
+ * its tokens. Image and video jobs carry their own money, so they get none here.
+ * @param {object} ctx Request context (`gateway.credit` and `viewer`; a console without the ledger has no `gateway.credit`).
+ * @param {URLSearchParams} params The records query (`kind` and the shared filter).
+ * @returns {Promise<{fen:number|null,held:number|null,unpriced:number|null,error:string|null}|null>} Whole fen settled and held
+ *  for chat and the chat calls without a price, or all null with the reason when the ledger could not be read (never 0 for
+ *  an unread ledger); null for image and video.
+ */
+export async function recordsSpend(ctx,params){
+ const {filter,filters,range}=recordsScope(ctx,params);
+ if(filters.kind!=='language')return null;
+ const unread=error=>({fen:null,held:null,unpriced:null,error});
+ if(!ctx.gateway?.credit)return unread('这里没有接额度服务');
+ try{return {...await chatSpent(path=>ctx.gateway.credit(ctx.viewer.session,path),{accounts:filter.accounts,...range}),error:null};}
+ catch(error){if(!error?.reason&&error?.status!==502)throw error;return unread(error.reason?error.message:'额度服务连不上，请稍后再试');}
 }
 // A numbered page (from 1) of a listing that can skip and count; null when the caller pages by cursor.
 function numbered(page,limit,read){

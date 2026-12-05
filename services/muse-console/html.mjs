@@ -93,6 +93,7 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:600}
 .btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 14px;border-radius:999px;border:0;background:var(--hover);color:var(--ink);font:inherit;font-weight:500;cursor:pointer;text-decoration:none;white-space:nowrap}
 .btn:hover{background:var(--active)}
 .stats{display:grid;grid-template-columns:1.6fr 1fr 1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.stats.s5{grid-template-columns:1.4fr 1fr 1fr 1fr 1fr}.stats.s5 .stat{justify-content:flex-start}
 .stat{display:flex;flex-direction:column;justify-content:flex-end;gap:6px;padding:16px 18px;min-width:0;background:var(--card);text-decoration:none;color:inherit}
 a.stat:hover{background:color-mix(in srgb,var(--card) 92%,var(--ink))}
 .sl{font-size:12px;line-height:16px;color:var(--ink2)}
@@ -171,7 +172,7 @@ a.t,.two b a,.l1 a{color:var(--link);text-decoration:none}a.t:hover,.two b a:hov
 .pill,.pill i,.sv,.num,.dot{transition:background-color .25s ease,color .25s ease}
 .stk{transition:height .3s ease}.stk i{transition:flex-grow .3s ease}.kbar i,.track i,.sb i,.meter i{transition:width .3s ease,background-color .25s ease}
 @media (prefers-reduced-motion:reduce){.lv-in,.lv-chg{animation:none}.pill,.pill i,.sv,.num,.dot,.stk,.stk i,.kbar i,.track i,.sb i,.meter i{transition:none}}
-@media (max-width:760px){.swipehint{display:flex;align-items:center;gap:6px;margin:0 2px 8px;font-size:12px;color:var(--ink2)}.swipehint svg{flex:none;width:14px;height:14px}.app{align-content:flex-start}.side{position:static;height:auto;min-width:0;max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px}.brand{flex:1 1 auto;min-width:0;height:44px;padding:0;gap:8px}.brand .word{display:none}.brand .here{display:block;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink2);font-weight:500}.navbtn{display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 14px;border-radius:999px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;font-weight:500;cursor:pointer}.navbtn[aria-expanded=true]{background:var(--thumb);box-shadow:var(--thumb-shadow)}#console-nav{display:none}.navd{display:none;flex-basis:100%;min-width:0;max-height:calc(100dvh - 60px);overflow-y:auto;scrollbar-width:thin;margin:0;padding:0}.navd[data-open]{display:block;padding:4px 0 8px}.navd .navpin{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin-bottom:16px}.navd .navg{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px}.nav a{min-height:44px}.foot{display:none}.main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stat:first-child:nth-last-child(2n+1){grid-column:1 / -1}.seg a{height:40px;padding:0 14px}}
+@media (max-width:760px){.swipehint{display:flex;align-items:center;gap:6px;margin:0 2px 8px;font-size:12px;color:var(--ink2)}.swipehint svg{flex:none;width:14px;height:14px}.app{align-content:flex-start}.side{position:static;height:auto;min-width:0;max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px}.brand{flex:1 1 auto;min-width:0;height:44px;padding:0;gap:8px}.brand .word{display:none}.brand .here{display:block;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink2);font-weight:500}.navbtn{display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 14px;border-radius:999px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;font-weight:500;cursor:pointer}.navbtn[aria-expanded=true]{background:var(--thumb);box-shadow:var(--thumb-shadow)}#console-nav{display:none}.navd{display:none;flex-basis:100%;min-width:0;max-height:calc(100dvh - 60px);overflow-y:auto;scrollbar-width:thin;margin:0;padding:0}.navd[data-open]{display:block;padding:4px 0 8px}.navd .navpin{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin-bottom:16px}.navd .navg{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px}.nav a{min-height:44px}.foot{display:none}.main{padding:16px}.stats,.stats.s5{grid-template-columns:1fr 1fr}.stat:first-child:nth-last-child(2n+1){grid-column:1 / -1}.seg a{height:40px;padding:0 14px}}
 @media (max-width:760px) and (hover:hover){.navbtn:hover{background:var(--hover)}}`;
 
 export const icon=path=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
@@ -290,10 +291,11 @@ const yuanOf=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:2
  *  部门 · 组 and full path), `bar` (the shared filter bar given the page's status switch and route and model selects) and
  *  `paging` (the numbered page shown, or null for an older page opened by `before`) and `filter` (the shared people
  *  filter, to tell an empty result of a filter from an empty record). Disabled accounts, which `disabledOf` names, keep
- *  their names marked 已停用 beside them.
+ *  their names marked 已停用 beside them. `spend` is 语言's chat money from the ledger (pagedata.mjs `recordsSpend`); its
+ *  cell says — with the reason, never ¥0, when the ledger was not read.
  * @returns {string} Page body.
  */
-export function recordsBody({base,totals,filters,filter=null,options,rows,next,paging=null,nameOf,placeOf,disabledOf=()=>false,bar,exportedAt,priceVersion,query}){
+export function recordsBody({base,totals,spend=null,filters,filter=null,options,rows,next,paging=null,nameOf,placeOf,disabledOf=()=>false,bar,exportedAt,priceVersion,query}){
  // Live regions: the totals, the rows (new ones come in on top, the shown rows still running are re-read) and the copy time.
  // An older page (`before`) keeps its rows as they are.
  const topic=(filters.kind??'language')==='language'?'requests':'generations';
@@ -323,9 +325,13 @@ ${who(row)}
 ${pill(state,label)}</div>`;
   });
  }else{
-  // Chat costs money (owner 12-04), but a request record carries only its tokens; the money is in the gateway's ledger.
-  const tokens=totals.tokens??{input:0,output:0,cacheRead:0};
+  // Chat costs money (owner 12-04), but a request record carries only its tokens; the money is the ledger's, for the same
+  // people and range as the other totals.
+  const tokens=totals.tokens??{input:0,output:0,cacheRead:0},read=spend&&spend.fen!==null;
+  const money=read?`<span class="sv">${escape(yuanOf(spend.fen))}</span><span class="sl">${spend.held?'冻结中 '+escape(yuanOf(spend.held))+' · ':''}钱以账本为准</span>`
+   :`<span class="sv">—</span><span class="sl">${escape(spend?.error??'账本没读到')}</span>`;
   head=`<div class="stat"><span class="sl"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:${tab.color}"></span>Tokens · 输入 ${escape(tokenText(tokens.input))} · 输出 ${escape(tokenText(tokens.output))}</span><span class="sv big">${escape(tokenText(tokens.input+tokens.output))}</span></div>
+<div class="stat"><span class="sl">聊天 · 花费${read&&spend.unpriced?' · '+number(spend.unpriced)+' 次未定价':''}</span>${money}</div>
 <a class="stat" href="${escape(link({status:''}))}"><span class="sl">调用 · ${number(totals.people)} 人</span><span class="sv">${number(totals.requests)}</span></a>
 <a class="stat" href="${escape(link({status:'failed'}))}"><span class="sl">失败</span><span class="sv${totals.failed?' bad':''}">${number(totals.failed)}</span></a>
 <a class="stat" href="${escape(link({status:'active'}))}"><span class="sl">进行中</span><span class="sv">${number(totals.active)}</span></a>`;
@@ -346,7 +352,7 @@ ${pill(state,label)}</div>`;
   :`<span class="note">还没有生成记录，<a class="t" href="${escape(base+'/projects')}">去项目</a>生成一次后这里会出现</span>`;
  return `<div class="head"><h1>生成记录</h1>${seg(KIND_TABS.map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id,status:'',provider:'',model:''})})),'种类')}<span class="sp"></span>
 <a class="btn" href="${escape(base+'/records.csv?'+query({before:null}))}">${icon(ICONS.download)}导出</a></div>
-<div class="stats" data-live-part="stats" data-live="${topic}" data-live-every="10">${head}</div>
+<div class="stats${jobs?'':' s5'}" data-live-part="stats" data-live="${topic}" data-live-every="10">${head}</div>
 <div class="bar">${bar({before:seg([['','全部'],['failed','失败'],['active','进行中']].map(([id,label])=>({label,on:filters.status===id,href:link({status:id})})),'状态'),
  extras:select('provider','线路',options.providers.map(value=>[value,value]),filters.provider)+select('model','模型',options.models.map(value=>[value,value]),filters.model)})}</div>
 <div class="card" id="list"><div class="tw">${columns}

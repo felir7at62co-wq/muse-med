@@ -108,6 +108,29 @@ export async function spentQuery(read,{who,from,to}){
  return {byKind,actual:total,held,quote:held,generation,chat,other,made,total};
 }
 
+/** Ledger reads `chatSpent` keeps in flight at once. */
+const CHAT_READS=8;
+
+/**
+ * The chat money of exactly the accounts a page filtered, for one window. Each account is read on its own: the gateway's
+ * `dept:` and `group:` place people by its own rules, which are not the console's 部门 and 组.
+ * @param {(path:string)=>Promise<{status:number,body:any}>} read Gateway read as the viewer.
+ * @param {{accounts:string[]|null,from:number,to:number}} input The accounts (null: everyone the viewer may see) and window.
+ * @returns {Promise<{fen:number,held:number,unpriced:number}>} Settled chat money, money held for chat calls still running
+ *  (whole fen) and chat calls the ledger recorded without a price. Rejects when any read fails, so a partial sum is never shown.
+ */
+export async function chatSpent(read,{accounts,from,to}){
+ const whos=accounts===null?['all']:accounts;
+ let micros=0,held=0,unpriced=0;
+ for(let at=0;at<whos.length;at+=CHAT_READS){
+  const answers=await Promise.all(whos.slice(at,at+CHAT_READS).map(who=>taken(read,'/api/muse/credit/summary?by=kind&who='+encodeURIComponent(who)+'&from='+from+'&to='+to)));
+  for(const row of answers.flatMap(answer=>answer.rows??[]).filter(row=>CHAT.has(row.key))){
+   micros+=Math.round(row.fen*MICROS_PER_FEN);held+=Math.round(row.held_fen*MICROS_PER_FEN);unpriced+=row.unpriced??0;
+  }
+ }
+ return {fen:fenOfMicros(micros),held:fenOfMicros(held),unpriced};
+}
+
 /**
  * One fen figure as both pages print it: whole fen, rounded the same way every time.
  * @param {number|null} fen Micro-yuan or fen from a ledger answer.

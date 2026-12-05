@@ -304,8 +304,9 @@ export function abilitiesFor(reach){
    return await answers.person({...ctx,params:paramsOf({id,range:args.range})});
   }});
  add({name:'records.list',kind:'read',title:'生成记录',
-  summary:'一条一条的模型请求：谁、什么模型、成没成、多少字、多久，不含对话内容。按范围、人、部门、线路、模型、结果筛，'
-   +'一页最多 200 条，`next` 是下一页的游标。`kind` 填 image 或 video 就改列出图片或视频的生成任务（谁、哪个项目哪一集、模型、状态、花了多少分），视频里含画质提升和字幕擦除。',
+  summary:'一条一条的模型请求：谁、什么模型、成没成、多少 Token、多久，不含对话内容。按范围、人、部门、线路、模型、结果筛，'
+   +'一页最多 200 条，`next` 是下一页的游标。聊天按 Token 计费，也花钱：每条记录不带钱，`spend.chatFen` 是这些人在这段时间聊天花的钱（分，以账本为准，'
+   +'不分线路、模型和结果），`spend.heldFen` 是还在跑的聊天冻结中的钱；`chatFen` 是 null 时是账本没读到（原因在 `spend.error`），不是 0。`kind` 填 image 或 video 就改列出图片或视频的生成任务（谁、哪个项目哪一集、模型、状态、花了多少分），视频里含画质提升和字幕擦除。',
   args:{kind:'language、image、video，默认 language',range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
    department:'部门 id 或部门名',provider:'线路，如 jubian',model:'模型 id',status:'failed、completed、active、interrupted',
    before:'上一页的 next',limit:'1–200，默认 50'},
