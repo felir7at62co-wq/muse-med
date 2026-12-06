@@ -193,3 +193,30 @@ def test_prepend_and_append_add_paragraphs_around_the_edited_text(tmp_path):
     [step] = team.build({'bot_edits': [edit]}, {'capabilities': []}, {'tasks': []}, bots)
     assert step['new'] == '**红线**\n- 不重启。\n\n你是转写9。\n第二行改了。\n\n尾段'
     assert step['old'] == '\n你是转写9。\n第二行。\n'
+
+
+def test_a_file_entry_can_edit_and_append_to_the_live_text_and_keeps_its_mode(tmp_path):
+    team = load_module(tmp_path)
+    team.WORKSPACE = str(tmp_path)
+    spec = tmp_path / '规范.md'
+    spec.write_text('# 规范\n\n表：\n| a | 1 |\n', encoding='utf-8')
+    spec.chmod(0o600)
+    entry = {'path': str(spec), 'edit': [['| a | 1 |\n', '| a | 1 |\n| b | 2 |\n']], 'append': '**新条**：只认 episode_check。\n'}
+    [step] = team.build({'files': [entry]}, {'capabilities': []}, {'tasks': []}, {})
+    assert step['content'] == '# 规范\n\n表：\n| a | 1 |\n| b | 2 |\n\n**新条**：只认 episode_check。\n'
+    assert step['old'] == '# 规范\n\n表：\n| a | 1 |\n'
+    assert step['mode'] == '0600'
+
+
+def test_an_edit_whose_text_is_not_there_once_or_whose_file_is_missing_stops_the_plan(tmp_path):
+    team = load_module(tmp_path)
+    team.WORKSPACE = str(tmp_path)
+    spec = tmp_path / '规范.md'
+    spec.write_text('甲\n甲\n', encoding='utf-8')
+    for entry in ({'path': str(spec), 'edit': [['甲\n', '乙\n']]}, {'path': str(spec), 'edit': [['丙', '丁']]}, {'path': str(tmp_path / '没有.md'), 'append': 'x'}):
+        try:
+            team.build({'files': [entry]}, {'capabilities': []}, {'tasks': []}, {})
+        except SystemExit as stop:
+            assert 'STOP' in str(stop)
+        else:
+            raise AssertionError(entry)

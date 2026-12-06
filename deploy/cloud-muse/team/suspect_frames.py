@@ -7,9 +7,19 @@ description is built from phrases that recur across many episodes, repeats the p
 cut, says 他/她 without a name, or names a shot size. It only reads files; the checker opens each image and judges.
 
   python3 suspect_frames.py <drama workspace> [--round 1|2] [--random 10] [--suspicious 10] [--json]
+  python3 suspect_frames.py <drama workspace> --must-check [--ep N ...] [--verify] [--json]
 
 Round 2 draws ten new random frames that round 1 did not pick. A frame whose image is gone (moved to TOS after filing)
 is listed with the ffmpeg command that cuts it again from 原片/ at the recorded time.
+
+--must-check (feedback aeb92118) lists, for each episode, the frames whose "who is it and what are they wearing" has to be
+checked against the picture before the episode is handed back, six to ten of them: (1) the first frame in which each
+person of the episode's 人物 lines is named, (2) the frame that records a change of scene (a change cell saying 换场, 转场,
+切到 or 场景), (3) frames that name nobody (他/她, 同前). It also lists the names of the 人物 lines that `outline/人物表.json`
+does not know and the names of the table that no frame description mentions. The list only says where to look; whether
+the record is right stays with whoever opens the picture. They write one line per listed frame into
+`qa/第N集-回帧核对.md`: frame name, time, the record's words, and 对 or what it was corrected to. --verify checks that file
+and exits 1 when a listed frame has no line there (or the file is missing). Needs `subtitle_band_check.py` beside it.
 """
 import argparse
 import collections
@@ -131,6 +141,140 @@ def where(drama, r):
     return None, f"图已不在，先确认 {src} 在（不在就 media_restore.py request 取回），再截：{ffmpeg} -ss {r['time']:.2f} -i '{src}' -frames:v 1 -vf scale=480:-1 /tmp/核真-{r['ep']}-{r['row']}.jpg"
 
 
+NAME_SPLIT = re.compile(r"[、，,；;\s]+")
+SCENE_CHANGE = re.compile(r"换场|转场|切到|切至|场景")
+
+
+def cast_table(drama):
+    """Name -> set of names that mean the same person, from outline/人物表.json; {} when there is none."""
+    path = os.path.join(drama, "outline", "人物表.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    out = {}
+    for c in data.get("characters", []) if isinstance(data, dict) else []:
+        if isinstance(c, dict) and c.get("name"):
+            out[c["name"]] = {c["name"], *[a for a in c.get("aliases", []) if isinstance(a, str) and a]}
+    return out
+
+
+def episode_cast(drama, ep):
+    """Names on the 人物： lines of the episode script, each once, in order."""
+    path = os.path.join(drama, "episodes", f"第{ep}集.md")
+    names = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("人物："):
+                    for n in NAME_SPLIT.split(line[3:].strip()):
+                        n = re.sub(r"[（(].*", "", n)
+                        if n and n not in names:
+                            names.append(n)
+    return names
+
+
+def spread(items, n):
+    """At most n of the items, evenly spread, in order."""
+    if len(items) <= n:
+        return items
+    return [items[round(i * (len(items) - 1) / (n - 1))] for i in range(n)] if n > 1 else items[:1]
+
+
+def must_check(drama, only):
+    """Per episode: the frames that must be opened, and the name problems."""
+    import subtitle_band_check as band
+    table = cast_table(drama)
+    known = {alias: name for name, aliases in table.items() for alias in aliases}
+    result = []
+    frames = os.path.join(drama, "frames")
+    for f in sorted(os.listdir(frames)):
+        m = EP.match(f)
+        if not m or (only and int(m.group(1)) not in only):
+            continue
+        ep = int(m.group(1))
+        rows, _ = band.read_record(os.path.join(frames, f))
+        rows = [r for r in rows if r["desc"]]
+        index = band.frame_index(drama, ep)
+        cast = episode_cast(drama, ep)
+        picked = {}
+
+        def add(row, kind, who=""):
+            picked.setdefault(row["line"], {"row": row, "kinds": []})["kinds"].append(kind + (f"：{who}" if who else ""))
+
+        first = []
+        for name in cast:
+            words = {name} | (table.get(known.get(name, name), set()))
+            hit = next((r for r in rows if any(w in r["desc"] for w in words)), None)
+            if hit is not None:
+                first.append((rows.index(hit), name, hit))
+        for _, name, hit in sorted(first, key=lambda x: x[0])[:4]:
+            add(hit, "首次出场", name)
+        for r in spread([r for r in rows if SCENE_CHANGE.search(r["change"] or "")], 3):
+            add(r, "换场后")
+        for r in spread([r for r in rows if PRONOUN.search(r["desc"]) or r["desc"].startswith("同前")], 3):
+            add(r, "没写名字")
+        listed = []
+        for line, entry in sorted(picked.items()):
+            r = entry["row"]
+            path = band.locate(drama, ep, r, index)
+            listed.append({"line": line, "frame": os.path.basename(path) if path else (r["jpg"] or r["number"]), "time": r["time"],
+                           "kinds": entry["kinds"], "desc": r["desc"], "image": path})
+        mentioned = " ".join(r["desc"] for r in rows)
+        unknown = [n for n in cast if table and n not in known]
+        unseen = [n for n in cast if n in known and not any(w in mentioned for w in table[known[n]])]
+        result.append({"episode": ep, "frames": listed, "not_in_table": unknown, "not_in_record": unseen})
+    return result
+
+
+def verify_review(drama, result):
+    """Episodes whose `qa/第N集-回帧核对.md` lacks a line for a listed frame: {episode: [frame names]}."""
+    missing = {}
+    for e in result:
+        path = os.path.join(drama, "qa", f"第{e['episode']}集-回帧核对.md")
+        text = ""
+        if os.path.exists(path):
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        lacking = [x["frame"] for x in e["frames"] if str(x["frame"]) not in text]
+        if lacking:
+            missing[e["episode"]] = lacking
+    return missing
+
+
+def print_must_check(drama, result, missing):
+    print(f"# 回帧核对清单：{os.path.basename(os.path.normpath(drama))}")
+    print("每帧打开图，对「谁、穿什么、在做什么」；对的写「对」，不对的写改成什么。写进 qa/第N集-回帧核对.md，一行一帧：帧名｜时间｜记录原文｜对／改成什么。\n")
+    for e in result:
+        print(f"## 第{e['episode']}集（{len(e['frames'])} 帧）")
+        print("| 类 | 行 | 帧 | 时间 | 记录写的 | 图 |")
+        print("| --- | --- | --- | --- | --- | --- |")
+        for x in e["frames"]:
+            t = f"{x['time']:.2f}s" if x["time"] is not None else "-"
+            print(f"| {'；'.join(x['kinds'])} | {x['line']} | {x['frame']} | {t} | {x['desc'].replace('|', '／')[:100]} | {x['image'] or '图已不在盘上'} |")
+        if e["not_in_table"]:
+            print(f"- 人物行里有、人物表里没有：{'、'.join(e['not_in_table'])}（表外，要补进人物表，或改成表里的名字）")
+        if e["not_in_record"]:
+            print(f"- 人物表里有、本集记录里一次没写：{'、'.join(e['not_in_record'])}（漏记？回帧看看）")
+        if e["episode"] in missing:
+            print(f"- qa/第{e['episode']}集-回帧核对.md 里还没有这几帧：{'、'.join(map(str, missing[e['episode']]))}")
+        print()
+
+
+def main_must_check(a):
+    drama = os.path.abspath(a.drama)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    result = must_check(drama, set(a.ep))
+    if not result:
+        sys.exit(f"{drama}/frames 下没有要查的 第N集-逐帧记录.md")
+    missing = verify_review(drama, result) if a.verify else {}
+    if a.json:
+        print(json.dumps({"episodes": result, "missing_review": missing}, ensure_ascii=False, indent=1))
+    else:
+        print_must_check(drama, result, missing)
+    return 1 if missing else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("drama")
@@ -138,7 +282,12 @@ def main():
     ap.add_argument("--random", type=int, default=10)
     ap.add_argument("--suspicious", type=int, default=10)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--must-check", action="store_true")
+    ap.add_argument("--ep", type=int, action="append", default=[])
+    ap.add_argument("--verify", action="store_true")
     a = ap.parse_args()
+    if a.must_check:
+        return main_must_check(a)
     drama = os.path.abspath(a.drama)
     eps = load(drama)
     if not eps:
@@ -162,4 +311,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

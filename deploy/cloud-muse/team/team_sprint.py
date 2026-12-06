@@ -17,7 +17,8 @@ anything changes. A Bot edit may instead give a whole new `instructions` text; `
 before or after the result. Its `set` may rename the Bot or change its `role` or `workDir` (the Bot keeps its id, chats and skills). A new Bot copies another Bot's settings and either edits
 the copied instructions or, with `instructions`, takes a whole new text; it gets the skills in `capabilities`, and with
 `copy_capabilities` also the source's skills except `drop_capabilities`. Every named skill must exist or be in the batch. Steps that only root can do on the server go in `manual`; plan prints them and
-apply does not run them. A payload may also write files under the cloud workspace for muse-cloud and make a folder there a
+apply does not run them. A payload may also write files under the cloud workspace for muse-cloud (a `files` entry with `edit` exact
+replacements and/or `append` text changes the live file in place and keeps its mode, so the payload never carries the Bots' own text) and make a folder there a
 local git repository; a `git_commits` entry writes and removes files inside such a repository and commits only those
 paths as muse-cloud under its `author`; a path to remove that git does not track is moved aside into the operation
 folder instead. Restore reverts that commit and moves those paths back. A payload with a `draft` field is planned but never applied. `apply`
@@ -199,10 +200,19 @@ def build(payload, st, sch, bots, planned=()):
         if not path.startswith(WORKSPACE + "/") or ".." in path.split("/"):
             raise SystemExit(f"STOP: {path} is not under {WORKSPACE}")
         old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
+        mode = f.get("mode")
+        if "edit" in f or "append" in f:
+            if old is None:
+                raise SystemExit(f"STOP: {path} is not there to edit")
+            text = replace_once(old, f.get("edit", []), path)
+            if f.get("append"):
+                text = text.rstrip("\n") + "\n\n" + f["append"].strip("\n") + "\n"
+            f = {**f, "content": text, "replace": True}
+            mode = mode or format(os.stat(path).st_mode & 0o777, "04o")
         if old is not None and old != f["content"] and not f.get("replace"):
             raise SystemExit(f"STOP: {path} exists with other content")
         if old != f["content"]:
-            steps.append({"op": "write-file", "path": path, "content": f["content"], "mode": f.get("mode", "0644"),
+            steps.append({"op": "write-file", "path": path, "content": f["content"], "mode": mode or "0644",
                           "owner": f.get("owner", "muse-cloud"), "old": old})
     for g in payload.get("git_init", []):
         if os.path.exists(os.path.join(g["path"], ".git")):
