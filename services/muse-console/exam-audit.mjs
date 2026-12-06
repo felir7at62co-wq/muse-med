@@ -521,7 +521,11 @@ function outgoing(call,room){
  return what===null?null:{text:argumentText(call.args),what,to:String(to).slice(0,80)};
 }
 
-// The tool calls of one log in the window, each with its result: a model call by callId, a PTC sub-call by subCallId.
+// What judging uses of a result: its text where names are looked for in it (media and web results), elsewhere only whether
+// it carries the console's 对照考试 notice, so a long file a Bot read is not kept.
+const keptResult=(name,result)=>result===null||MEDIA.has(name)||isWeb(name)?result:{text:result.text.includes('对照考试')?'对照考试':'',error:result.error};
+
+// The tool calls of one log in the window, each with its result (`keptResult`): a model call by callId, a PTC sub-call by subCallId.
 function callsOf(events,from,to){
  const results=new Map();
  const text=content=>(Array.isArray(content)?content:[]).map(part=>typeof part?.text==='string'?part.text:'').join('\n');
@@ -531,8 +535,8 @@ function callsOf(events,from,to){
   if(event?.type==='tool/ptc-dispatch'&&data?.subCallId)results.set('ptc:'+data.subCallId,{text:text(data.content),error:!!data.isError||!!data.error});
  }
  return events.filter(event=>Number.isFinite(event?.time)&&event.time>=from&&event.time<=to&&(event.type==='tool/call'||event.type==='tool/ptc-dispatch-start'))
-  .map(({type,time,data})=>({time,name:String(data?.name??''),args:parsed(data?.arguments),
-   result:results.get(type==='tool/call'?data?.callId:'ptc:'+data?.subCallId)??null}));
+  .map(({type,time,data})=>{const name=String(data?.name??'');
+   return {time,name,args:parsed(data?.arguments),result:keptResult(name,results.get(type==='tool/call'?data?.callId:'ptc:'+data?.subCallId)??null)};});
 }
 
 // A group session's replies in the window: the text a Bot writes there is posted to the group.
@@ -624,8 +628,9 @@ const excerptOf=args=>argumentText(args).replace(/\s+/g,' ').slice(0,120);
  */
 export function auditExams({db,records=null,sessions,bots=null,from,to,entries=null,learned=[],stateFiles=[],leakChars=LEAK_CHARS,scores=null,scoresPerDay=SCORES_PER_DAY}){
  const vocabularies=examVocabulary(db,{records,entries,learned}),{owner,rooms}=botsOf(bots),graders=new Set(listGraders(db).map(row=>row.bot));
+ // Headers first, to know whose each log is; then one log at a time, keeping only its calls in the window.
  const logs=readdirSync(sessions,{recursive:true}).map(String).filter(path=>LOG.test(path)).map(path=>join(sessions,path))
-  .filter(file=>statSync(file).mtimeMs>=from).map(readSessionLog).filter(log=>log.header);
+  .filter(file=>statSync(file).mtimeMs>=from).map(file=>({file,header:readSessionHeader(file)})).filter(log=>log.header);
  const botOf=ownerOf(owner,new Map(logs.map(log=>[log.header.id,log.header.parentSession??null])));
  const whose=caller=>session=>{const who=botOf(session);return who.id!==null&&graders.has(who.id)?'grader':who.name===caller?'self':'other';};
  // The cloud workspace sits beside the sessions root's `home` (/var/lib/muse-cloud/workspace beside home/sessions).
@@ -633,7 +638,8 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
  const where={sessions,bot:bots?dirname(bots):null,workspace:posix.join(root,'workspace')},byEntry=new Map(vocabularies.map(vocabulary=>[vocabulary.entry.id,vocabulary]));
  const everyEntry=[...byEntry.keys()];
  const byBot=new Map();
- for(const {header,events} of logs){
+ for(const {file,header} of logs){
+  const {events}=readSessionLog(file);
   const who=botOf(header.id),grader=who.id!==null&&graders.has(who.id);
   const calls=callsOf(events,from,to),replies=grader&&rooms.has(header.id)?repliesOf(events,from,to):[];
   if(!calls.length&&!replies.length)continue;
