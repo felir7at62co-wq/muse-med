@@ -381,46 +381,79 @@ test('a video supplier failure offers alternatives and never resubmits; unanswer
  assert.equal(s.jubian.calls.filter(call=>call.op==='submit').length,3);
 });
 
-test('MediaKit upscale and erase price the reported duration at Volcengine list prices, both name our signed source',async t=>{
+test('MediaKit upscale and erase price Muse\'s source length at Volcengine list prices, both name our signed source',async t=>{
  const calls=[];
  const mediakit={async submitUpscale(input){calls.push(['upscale',input]);return {taskId:'mk-1'};},async submitErase(input){calls.push(['erase',input]);return {taskId:'mk-2'};},
   async status(kind){return {state:'succeeded',resultUrl:'https://mediakit.example/out.mp4',durationSec:kind==='upscale'?12.4:8};}};
  const s=await setup(t,{mediakit});
  const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'b'.repeat(64)}});
  s.tos.objects.set(s.tos.puts[0].key,{bytes:5_000_000,contentType:'video/mp4'});
- const quote=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:upload.body.ref}});
- assert.deepEqual(quote.body,{fen:1500,yuan:'15.00',basis:'MediaKit 画质提升，源视频时长读不出来，按最长 600 秒算，最多 ¥15.00：标准版每分钟 ¥0.75 × 系数 2（1080p）；出片后按火山回报的时长结算',model:'mediakit-upscale'});
- assert.ok(s.logs.includes(`[muse-gen] source ${upload.body.ref} length unreadable (no probe configured); quoting the longest accepted length`));
- const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u1',source:upload.body.ref,carded:false}})).body.job_id);
- assert.equal(up.state,'done');assert.deepEqual(up.cost,{fen:31,yuan:'0.31',state:'exact',basis:'MediaKit 画质提升标准版，按 12.4 秒、1080p'});
+ const quote=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:upload.body.ref,source_seconds:12.4}});
+ assert.deepEqual(quote.body,{fen:31,yuan:'0.31',source_seconds:12.4,basis:'MediaKit 画质提升，标准版 12.4 秒 × 每分钟 ¥0.75 × 系数 2（1080p）',model:'mediakit-upscale'});
+ assert.ok(s.logs.includes(`[muse-gen] source ${upload.body.ref} length unreadable (no probe configured); using the length Muse read`));
+ const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u1',source:upload.body.ref,source_seconds:12.4,carded:false}})).body.job_id);
+ assert.equal(up.state,'done');assert.deepEqual(up.cost,{fen:31,yuan:'0.31',state:'exact',basis:'MediaKit 画质提升标准版，按源视频 12.4 秒、1080p'});
  assert.ok(s.logs.some(line=>new RegExp(`^\\[muse-gen\\] job ${up.job_id} upscale done at \\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z, [0-9.]+ s after it was created, [0-9.]+ s after it started$`).test(line)),'a finished job logs when it finished and how long it took');
  assert.equal(calls[0][1].resolution,'1080p');assert.equal(calls[0][1].clientToken,up.job_id);assert.match(calls[0][1].videoUrl,/X-Tos-Signature/);
- const er=await s.settled((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e1',source:upload.body.ref,region:{x:0,y:0.7,w:1,h:0.2},carded:false}})).body.job_id);
- assert.equal(er.state,'done');assert.deepEqual(er.cost,{fen:14,yuan:'0.14',state:'exact',basis:'MediaKit 字幕擦除精细化版，按 8 秒'});
+ const er=await s.settled((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e1',source:upload.body.ref,source_seconds:8,region:{x:0,y:0.7,w:1,h:0.2},carded:false}})).body.job_id);
+ assert.equal(er.state,'done');assert.deepEqual(er.cost,{fen:14,yuan:'0.14',state:'exact',basis:'MediaKit 字幕擦除精细化版，按源视频 8 秒'});
  assert.deepEqual(calls[1][1].region,{x:0,y:0.7,w:1,h:0.2});
- assert.equal((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e2',source:upload.body.ref,region:{x:0.5,y:0,w:0.6,h:1},carded:false}})).status,400);
+ assert.equal((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e2',source:upload.body.ref,source_seconds:8,region:{x:0.5,y:0,w:0.6,h:1},carded:false}})).status,400);
  const again=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u2',source:up.outputs[0].ref,carded:false}});
- assert.equal(again.status,202,'a generated clip can be upscaled');
- assert.equal((await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:up.outputs[0].ref}})).body.fen,31,'its stored length prices the quote');
+ assert.equal(again.status,202,'a generated clip can be upscaled without Muse\'s reading');
+ const stored=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:up.outputs[0].ref}});
+ assert.deepEqual([stored.body.fen,stored.body.source_seconds],[31,12.4],'its stored length prices the quote');
+ const checked=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:up.outputs[0].ref,source_seconds:20}});
+ assert.equal(checked.body.source_seconds,12.4,'Muse\'s reading of a generated clip is only compared');
+ assert.ok(s.logs.includes(`[muse-gen] source ${up.outputs[0].ref} length differs: Muse read 20 s, gateway read 12.4 s`));
 });
 
-test('MediaKit without a reported length charges the stored output\'s measured length; only an unreadable output leaves the quote',async t=>{
- let outputLength={seconds:12.4,fps:25};
- const probe=async url=>url.includes('muse-gen/out/')?outputLength:{failed:'exit 1'};
- const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'succeeded',resultUrl:'https://mediakit.example/out.mp4'};}};
+test('a source neither Muse nor the gateway can measure is refused with 422 before anything is held or recorded',async t=>{
+ const probe=async()=>({failed:'exit 1'});
+ const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'running'};}};
+ const s=await setup(t,{mediakit,probe});
+ const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'e'.repeat(64)}});
+ s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:5_000_000,contentType:'video/mp4'});
+ for(const [path,body] of [['upscale/quote',{}],['erase/quote',{}],['upscale',{request_id:'x1',carded:false}],['erase',{request_id:'x2',carded:false}]]){
+  const answer=await s.call('POST','/api/muse/gen/'+path,{body:{source:upload.body.ref,...body}});
+  assert.deepEqual([answer.status,answer.body],[422,{code:'source_length_unknown',reason:'量不出这段视频的时长，换个文件试试'}],path);
+ }
+ assert.ok(s.logs.includes(`[muse-gen] source ${upload.body.ref} length unreadable (exit 1); refused`));
+ assert.equal((await s.call('GET','/api/muse/gen/jobs')).body.items.length,0,'no job is recorded, so nothing is held');
+ assert.ok(!s.store.byRequest('acct','x1'));
+});
+
+test('an upscale or erase is charged at its quoted source length; MediaKit\'s length is recorded and a large difference logged',async t=>{
+ let phase='done';const reported={upscale:30};
+ const probe=async()=>({seconds:12.4,fps:25});
+ const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},
+  async status(kind){return phase==='running'?{state:'running'}:{state:'succeeded',resultUrl:'https://mediakit.example/out.mp4',...Number.isFinite(reported[kind])?{durationSec:reported[kind]}:{}};}};
  const s=await setup(t,{mediakit,probe});
  const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'d'.repeat(64)}});
  s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:5_000_000,contentType:'video/mp4'});
  const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'n1',source:upload.body.ref,carded:false}})).body.job_id);
- assert.equal(s.store.get(up.job_id).quote_fen,1500,'the unreadable source was quoted at the longest length');
- assert.deepEqual(up.cost,{fen:31,yuan:'0.31',state:'exact',basis:'MediaKit 画质提升标准版，火山没回时长，按出片实测 12.4 秒、1080p 25fps'});
- outputLength={failed:'exit 1'};
+ assert.deepEqual(up.cost,{fen:31,yuan:'0.31',state:'exact',basis:'MediaKit 画质提升标准版，按源视频 12.4 秒、1080p 25fps'});
+ assert.ok(s.logs.includes(`[muse-gen] job ${up.job_id} output length differs: quoted 12.4 s, MediaKit reported 30 s`));
+ const units=JSON.parse(s.store.get(up.job_id).units_json);
+ assert.deepEqual([units.seconds,units.fps,units.gateway_seconds,units.gateway_fps,units.mediakit_seconds,units.muse_seconds],[12.4,25,12.4,25,30,undefined]);
+ assert.equal(up.outputs[0].sec,30,'the output keeps the length MediaKit reported');
  const er=await s.settled((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'n2',source:upload.body.ref,carded:false}})).body.job_id);
- assert.deepEqual(er.cost,{fen:1000,yuan:'10.00',state:'estimated',basis:'MediaKit 字幕擦除，火山没回时长，按报价估算'});
- assert.ok(s.logs.includes(`[muse-gen] job ${er.job_id} output length unreadable (exit 1); the quote of 1000 fen stands`));
+ assert.deepEqual(er.cost,{fen:21,yuan:'0.21',state:'exact',basis:'MediaKit 字幕擦除精细化版，按源视频 12.4 秒'});
+ // A job quoted before quotes needed a length is charged at MediaKit's length, and at its quote when MediaKit reported none.
+ phase='running';reported.erase=8;
+ const legacy=async requestId=>{
+  const id=(await s.call('POST','/api/muse/gen/erase',{body:{request_id:requestId,source:upload.body.ref,carded:false}})).body.job_id;
+  await waitFor(()=>s.store.get(id)?.upstream_task_id);
+  assert.ok(s.store.update(id,{units_json:'{}'},['running']));return id;
+ };
+ const measured=await legacy('n3');phase='done';
+ assert.deepEqual((await s.settled(measured)).cost,{fen:14,yuan:'0.14',state:'exact',basis:'MediaKit 字幕擦除精细化版，按火山回报 8 秒'});
+ phase='running';delete reported.erase;
+ const quoted=await legacy('n4');phase='done';
+ assert.deepEqual((await s.settled(quoted)).cost,{fen:21,yuan:'0.21',state:'estimated',basis:'MediaKit 字幕擦除，火山没回时长，按报价估算'});
 });
 
-test('an uploaded MediaKit source is measured once through a short signed link; too long is refused, unreadable is quoted at the longest length',async t=>{
+test('an uploaded MediaKit source is measured once through a short signed link; too long is refused, an unreadable one is read again',async t=>{
  const probes=[],lengths={};
  const probe=async url=>{probes.push(url);const ref=Object.keys(lengths).find(key=>url.includes(key));return lengths[ref];};
  const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'running'};}};
@@ -431,19 +464,53 @@ test('an uploaded MediaKit source is measured once through a short signed link; 
  };
  const fast=await upload({seconds:20,fps:50});
  const up=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:fast}});
- assert.deepEqual([up.body.fen,up.body.basis],[100,'MediaKit 画质提升，标准版 20 秒 × 每分钟 ¥0.75 × 系数 4（1080p 50fps）']);
+ assert.deepEqual([up.body.fen,up.body.source_seconds,up.body.basis],[100,20,'MediaKit 画质提升，标准版 20 秒 × 每分钟 ¥0.75 × 系数 4（1080p 50fps）']);
  assert.equal((await s.call('POST','/api/muse/gen/erase/quote',{body:{source:fast}})).body.fen,34);
  assert.equal(probes.length,1,'an upload is measured once');
  assert.match(probes[0],/X-Tos-Signature/);assert.equal(s.tos.signed.at(-1).expiresSec,300);
  const long=await upload({seconds:700.4,fps:25});
  const refused=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'l1',source:long,carded:false}});
  assert.deepEqual([refused.status,refused.body.reason],[400,'源视频超过 10 分钟，请先剪短或分段再转']);
+ const shorter=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'l2',source:long,source_seconds:590,carded:false}});
+ assert.deepEqual([shorter.status,shorter.body.reason],[400,'源视频超过 10 分钟，请先剪短或分段再转'],'a shorter reading from Muse does not get past the gateway\'s');
+ assert.ok(s.logs.includes(`[muse-gen] source ${long} length differs: Muse read 590 s, gateway read 700.4 s`));
  const broken=await upload({failed:'exit 1'});
- const capped=await s.call('POST','/api/muse/gen/erase/quote',{body:{source:broken}});
- assert.equal(capped.body.fen,1000);
- assert.ok(s.logs.includes(`[muse-gen] source ${broken} length unreadable (exit 1); quoting the longest accepted length`));
- await s.call('POST','/api/muse/gen/erase/quote',{body:{source:broken}});
+ const quoted=await s.call('POST','/api/muse/gen/erase/quote',{body:{source:broken,source_seconds:30}});
+ assert.deepEqual([quoted.body.fen,quoted.body.source_seconds],[50,30]);
+ assert.ok(s.logs.includes(`[muse-gen] source ${broken} length unreadable (exit 1); using the length Muse read`));
+ await s.call('POST','/api/muse/gen/erase/quote',{body:{source:broken,source_seconds:30}});
  assert.equal(probes.filter(url=>url.includes(broken)).length,2,'an unreadable upload is read again next time');
+});
+
+test('Muse\'s reading prices a job while it agrees with the gateway\'s; past 1 s or 2 % the longer length and the dearer frame-rate tier are charged and logged',async t=>{
+ const lengths={};
+ const probe=async url=>lengths[Object.keys(lengths).find(key=>url.includes(key))];
+ const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'running'};}};
+ const s=await setup(t,{mediakit,probe});
+ const answer=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'f'.repeat(64)}});
+ s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:5_000_000,contentType:'video/mp4'});
+ const ref=answer.body.ref;lengths[ref]={seconds:20,fps:25};
+ const quote=async(body,kind='upscale')=>s.call('POST',`/api/muse/gen/${kind}/quote`,{body:{source:ref,...body}});
+ const agreed=(await quote({source_seconds:20.4,source_fps:29.97})).body;
+ assert.deepEqual([agreed.source_seconds,agreed.fen],[20.4,51],'0.4 s apart on 20 s is within 1 s and 2 %');
+ const short=(await quote({source_seconds:19.5})).body;
+ assert.deepEqual([short.source_seconds,short.fen],[20,50],'0.5 s apart on 20 s is past 2 %, so the longer is charged');
+ assert.ok(s.logs.includes(`[muse-gen] source ${ref} length differs: Muse read 19.5 s, gateway read 20 s`));
+ assert.equal((await quote({source_seconds:25})).body.source_seconds,25);
+ const fps=(await quote({source_seconds:20,source_fps:50})).body;
+ assert.deepEqual([fps.fen,fps.basis],[100,'MediaKit 画质提升，标准版 20 秒 × 每分钟 ¥0.75 × 系数 4（1080p 50fps）']);
+ assert.ok(s.logs.includes(`[muse-gen] source ${ref} frame rate differs: Muse read 50 fps, gateway read 25 fps`));
+ assert.equal(s.logs.filter(line=>/^\[muse-gen\] source .* differs/.test(line)).length,3,'agreeing readings log nothing');
+ assert.equal((await quote({source_seconds:20.0004})).body.source_seconds,20,'readings are rounded to three decimals');
+ const SECONDS='source_seconds 要是大于 0 的秒数',FPS='source_fps 要是大于 0、不超过 1000 的帧率';
+ for(const [body,reason,kind] of [[{source_seconds:0},SECONDS],[{source_seconds:null},SECONDS],[{source_seconds:'12'},SECONDS],[{source_seconds:0.0004},SECONDS],
+  [{source_seconds:12,source_fps:0},FPS],[{source_seconds:12,source_fps:1001},FPS],[{source_seconds:12,source_fps:30},'擦字幕不收 source_fps，只带 source_seconds','erase']]){
+  const refused=await quote(body,kind);
+  assert.deepEqual([refused.status,refused.body.code,refused.body.reason],[400,'invalid_request',reason],JSON.stringify(body));
+ }
+ assert.equal((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'r1',source:ref,source_seconds:20,carded:false}})).status,202);
+ const changed=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'r1',source:ref,source_seconds:20.4,carded:false}});
+ assert.deepEqual([changed.status,changed.body.code],[409,'request_conflict'],'a retry carries the same reading');
 });
 
 test('media links: owner, viewers, readiness, thumbnails and unknown refs',async t=>{
@@ -636,8 +703,8 @@ test('a hold above the actual cost settles at the actual cost: ledger, wallet an
  const s=await setup(t,{credit,mediakit});
  const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'e'.repeat(64)}});
  s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:5_000_000,contentType:'video/mp4'});
- const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'hold-1',source:upload.body.ref,carded:false}})).body.job_id);
- assert.equal(s.store.get(up.job_id).quote_fen,1500,'the hold was the longest-length quote');
+ const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'hold-1',source:upload.body.ref,source_seconds:12.4,carded:false}})).body.job_id);
+ assert.equal(s.store.get(up.job_id).quote_fen,31,'an upscale holds its quote at the source length and settles at it');
  const charge=ledger.charge('gen:acct:hold-1');
  assert.deepEqual([charge.held,charge.micros,up.cost.fen,up.cost.state],[0,310000,31,'exact']);
  assert.deepEqual([ledger.wallet('p:acct').held,ledger.wallet('p:acct').spent],[0,310000],'the rest of the hold went back');

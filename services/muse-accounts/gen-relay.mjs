@@ -212,8 +212,7 @@ export function probeVideo(url,ffprobe,{timeoutMs=20000}={}){
  * @param {object} context `{accountFile}` absolute path of the account file; the database defaults beside `model-usage/`.
  * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, videoCapMarginPercent:number, refetchTries:number, refetchMs:number, ffprobe:string, mediakitMaxSeconds:number, unavailable?:Map<string,string>, notes?:Map<string,string>}} Settings;
  *  `ffprobe` (`MUSE_GEN_FFPROBE`, an absolute path, default `ffprobe` on PATH) reads an upscale or erase source's length and frame rate before the quote, and
- *  `mediakitMaxSeconds` (`MUSE_GEN_MEDIAKIT_MAX_SECONDS`, whole seconds 10–7200, default 600) is the longest source either accepts; a source whose length
- *  cannot be read is quoted at that length;
+ *  `mediakitMaxSeconds` (`MUSE_GEN_MEDIAKIT_MAX_SECONDS`, whole seconds 10–7200, default 600) is the longest source either accepts;
  *  `refusedHoldMs` (`MUSE_GEN_REFUSED_HOLD_MINUTES`, whole minutes 1–10080, default 360) is how long a video model 剧变 refused stays unavailable;
  *  `videoCapMarginPercent` (`MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT`, 0–100, default 10) is added to a video quote unless that model's output at that resolution was measured;
  *  `refetchTries` (`MUSE_GEN_OUTPUT_REFETCH_TRIES`, 0–48, default 6) and `refetchMs` (`MUSE_GEN_OUTPUT_REFETCH_MINUTES`, whole minutes 1–240, default 10) are how often and how far apart
@@ -273,6 +272,21 @@ function text(value,{max,required,name}){
  return trimmed||undefined;
 }
 function only(body,allowed){if(!plain(body))throw invalid('请求体要是 JSON 对象');for(const key of Object.keys(body))if(!allowed.includes(key))throw invalid(`不认识的字段 ${key}`);}
+const round3=value=>Math.round(value*1000)/1000;
+/** Muse's own ffprobe reading of an upscale or erase source: `source_seconds` (both kinds) and `source_fps` (upscale only), each rounded to three
+ * decimals; a field Muse could not read is left out. */
+function museReading(body,kind){
+ const seconds=body.source_seconds===undefined?undefined:typeof body.source_seconds==='number'?round3(body.source_seconds):NaN;
+ if(seconds!==undefined&&!(Number.isFinite(seconds)&&seconds>0))throw invalid('source_seconds 要是大于 0 的秒数');
+ if(kind==='erase'&&body.source_fps!==undefined)throw invalid('擦字幕不收 source_fps，只带 source_seconds');
+ const fps=body.source_fps===undefined?undefined:typeof body.source_fps==='number'?round3(body.source_fps):NaN;
+ if(fps!==undefined&&!(Number.isFinite(fps)&&fps>0&&fps<=1000))throw invalid('source_fps 要是大于 0、不超过 1000 的帧率');
+ return {seconds,fps};
+}
+// Two readings of one length agree within 1 s and 2 % of the longer.
+const near=(a,b)=>Math.abs(a-b)<1&&Math.abs(a-b)<0.02*Math.max(a,b);
+// MediaKit's upscale frame-rate price columns: ≤30, ≤60 and above 60 fps.
+const fpsTier=fps=>fps>60?2:fps>30?1:0;
 
 // PNG / JPEG / WebP type and pixel size from the first bytes; nothing else is parsed.
 function sniffImage(bytes){
@@ -298,8 +312,8 @@ function sniffImage(bytes){
 /** Create the relay over opened parts. Parts that are missing turn their routes into 503 `gen_not_configured`.
  * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, credit?, viewers?, videoProjects?, probe?, models?, thumbs?, now?, random?, limits?}`; `videoProjects`
  *  (video-projects-store.mjs) records the clip of a video job that names one; `credit` (credit.mjs) holds its quote, settles final costs and reconciles held charges on startup;
- *  `probe(url)` reads an uploaded upscale or erase source's length and frame rate like `probeVideo`; without it an upload's length is unknown and quoted at
- *  `limits.mediakitMaxSeconds`.
+ *  `probe(url)` reads an uploaded upscale or erase source's length and frame rate like `probeVideo` to check Muse's own reading; without it only
+ *  Muse's reading prices an upload, and an upload Muse sends no length for is refused with 422 `source_length_unknown`.
  * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `supplierSettled({key, micros})`, `stopAdmission()`, `close()`, `status()`.
  */
 export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
@@ -361,19 +375,40 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(want&&output.kind!==want)throw invalid(want==='image'?'这里要一张图片':'这里要一段视频');
   return {ref,key:output.key,kind:output.kind,mime:output.mime,bytes:output.bytes,...Number.isFinite(output.sec)?{sec:output.sec}:{}};
  }
- // Length and frame rate of an upscale or erase source: a generated clip's stored length, otherwise the probe over a five-minute signed link.
- // An unreadable upload is logged with the reason only and stays unknown; a read upload is remembered, since an upload never changes.
+ // The gateway's reading of an upscale or erase source: a generated clip's stored length, otherwise the probe over a five-minute signed link.
+ // A read upload is remembered, since an upload never changes; an unreadable one carries the reason and is read again next time.
  async function measure(source){
-  if(Number.isFinite(source.sec))return {seconds:source.sec,fps:null};
+  if(Number.isFinite(source.sec))return {seconds:source.sec,fps:null,generated:true};
   const known=measured.get(source.ref);if(known)return known;
   const result=probe?await probe(tos.presignGet(source.key,{expiresSec:300})):{failed:'no probe configured'};
-  if(result.failed!==undefined){console.error(`[muse-gen] source ${source.ref} length unreadable (${result.failed}); quoting the longest accepted length`);return {seconds:null,fps:null};}
+  if(result.failed!==undefined)return {seconds:null,fps:null,failed:result.failed};
   if(measured.size>=1000)measured.delete(measured.keys().next().value);
   measured.set(source.ref,result);return result;
  }
+ // The length and frame rate a quote and its settlement use. Muse's own reading (`source_seconds`, `source_fps`) is used while it is within 1 s
+ // and 2 % of the gateway's; past that the longer length is charged, and a frame rate in a different price tier is charged at the dearer tier,
+ // because Muse's reading cannot be verified and MediaKit charges the real length. A generated clip's stored length always stands. Without either
+ // length the request is refused with 422 `source_length_unknown`, so nothing is held and no job is made.
+ async function sourceLength(source,muse){
+  const gateway=await measure(source),log=what=>console.error(`[muse-gen] source ${source.ref} ${what}`);
+  if(gateway.failed!==undefined)log(`length unreadable (${gateway.failed}); ${muse.seconds===undefined?'refused':'using the length Muse read'}`);
+  let seconds=gateway.seconds??muse.seconds??null;
+  if(gateway.seconds!==null&&muse.seconds!==undefined&&!near(muse.seconds,gateway.seconds)){
+   log(`length differs: Muse read ${muse.seconds} s, gateway read ${gateway.seconds} s`);
+   if(!gateway.generated)seconds=Math.max(muse.seconds,gateway.seconds);
+  }else if(muse.seconds!==undefined&&!gateway.generated)seconds=muse.seconds;
+  if(seconds===null)throw new HttpError(422,'source_length_unknown','量不出这段视频的时长，换个文件试试');
+  let fps=muse.fps??gateway.fps??null;
+  if(muse.fps!==undefined&&gateway.fps!==null&&fpsTier(muse.fps)!==fpsTier(gateway.fps)){
+   log(`frame rate differs: Muse read ${muse.fps} fps, gateway read ${gateway.fps} fps`);
+   fps=Math.max(muse.fps,gateway.fps);
+  }
+  return {seconds,fps,units:{...muse.seconds!==undefined?{muse_seconds:muse.seconds}:{},...gateway.seconds!==null?{gateway_seconds:gateway.seconds}:{},
+   ...muse.fps!==undefined?{muse_fps:muse.fps}:{},...gateway.fps!==null?{gateway_fps:gateway.fps}:{}}};
+ }
  // The refusal names the configured limit (MUSE_GEN_MEDIAKIT_MAX_SECONDS) in minutes when it is whole minutes.
  const maxLength=()=>limits.mediakitMaxSeconds%60===0?`${limits.mediakitMaxSeconds/60} 分钟`:`${limits.mediakitMaxSeconds} 秒`;
- const tooLong=seconds=>seconds!==null&&seconds>limits.mediakitMaxSeconds?invalid(`源视频超过 ${maxLength()}，请先剪短或分段再转`):null;
+ const tooLong=seconds=>seconds>limits.mediakitMaxSeconds?invalid(`源视频超过 ${maxLength()}，请先剪短或分段再转`):null;
  const upscaleDefault=()=>models.upscale.resolutions.includes('1080p')?'1080p':models.upscale.resolutions[0];
  async function resolveRefs(list,session,want,max,resolve=ref=>resolveRef(ref,session,want)){
   if(list===undefined)return [];
@@ -553,15 +588,16 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     units:{seconds:duration,resolution,requested_model:entry.id,...portraits.length?{portraits}:{}},params:{prompt,ratio,duration_sec:duration,resolution,audio,refs:refs.map(imageParams),
      ...first?{first_frame:imageParams(first)}:{},...body.based_on?{based_on:body.based_on}:{}}};
   }
-  only(body,['request_id','project','purpose','episode','source',kind==='upscale'?'resolution':'region','carded']);
+  const muse=museReading(body,kind);
+  only(body,['request_id','project','purpose','episode','source','source_seconds',...kind==='upscale'?['resolution','source_fps']:['region'],'carded']);
   const source=await resolveRef(body.source,session,'video');
   if(kind==='upscale'){
    const resolution=body.resolution??upscaleDefault();
    if(!models.upscale.resolutions.includes(resolution))throw invalid('画质提升不支持这个分辨率');
-   const {seconds,fps}=await measure(source),long=tooLong(seconds);if(long)throw long;
-   const price=pricing.upscale(seconds,resolution,{fps,maxSeconds:limits.mediakitMaxSeconds});
-   return {...base,kind,provider:'mediakit',model:'mediakit-upscale',requested:'mediakit-upscale',quote:price,basis:`MediaKit 画质提升，${price.basis}`,
-    units:{resolution,...seconds?{seconds}:{},...fps?{fps}:{}},params:{source:{ref:source.ref,key:source.key},resolution}};
+   const {seconds,fps,units:readings}=await sourceLength(source,muse),long=tooLong(seconds);if(long)throw long;
+   const price=pricing.upscale(seconds,resolution,{fps});
+   return {...base,kind,provider:'mediakit',model:'mediakit-upscale',requested:'mediakit-upscale',quote:price,basis:`MediaKit 画质提升，${price.basis}`,sourceSeconds:seconds,
+    units:{resolution,seconds,...fps!==null?{fps}:{},...readings},params:{source:{ref:source.ref,key:source.key},resolution}};
   }
   let region;
   if(body.region!==undefined){
@@ -569,10 +605,11 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(!plain(r)||Object.keys(r).some(key=>!['x','y','w','h'].includes(key))||['x','y','w','h'].some(key=>typeof r[key]!=='number'||!Number.isFinite(r[key])||r[key]<0||r[key]>1)||r.w<=0||r.h<=0||r.x+r.w>1+1e-9||r.y+r.h>1+1e-9)throw invalid('region 要是 0–1 的 {x, y, w, h}，框不能超出画面');
    region={x:r.x,y:r.y,w:r.w,h:r.h};
   }
-  const {seconds}=await measure(source),long=tooLong(seconds);if(long)throw long;
-  const price=pricing.erase(seconds,{maxSeconds:limits.mediakitMaxSeconds});
-  return {...base,kind,provider:'mediakit',model:'mediakit-erase',requested:'mediakit-erase',quote:price,basis:`MediaKit 字幕擦除，${price.basis}`,
-   units:{...seconds?{seconds}:{}},params:{source:{ref:source.ref,key:source.key},...region?{region}:{}}};
+  const {seconds,units:readings}=await sourceLength(source,muse),long=tooLong(seconds);if(long)throw long;
+  const price=pricing.erase(seconds);
+  return {...base,kind,provider:'mediakit',model:'mediakit-erase',requested:'mediakit-erase',quote:price,basis:`MediaKit 字幕擦除，${price.basis}`,sourceSeconds:seconds,
+   units:{seconds,...readings.muse_seconds===undefined?{}:{muse_seconds:readings.muse_seconds},...readings.gateway_seconds===undefined?{}:{gateway_seconds:readings.gateway_seconds}},
+   params:{source:{ref:source.ref,key:source.key},...region?{region}:{}}};
  }
 
  // ---- views ----
@@ -831,27 +868,33 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   }
   return finish(row,params,failure(row,params,content?'content_rejected':'task_failed'));
  }
- // An upscale or erase priced by a length: MediaKit's report, or the stored output's when MediaKit reported none (`measuredBy` comes before the length in the basis).
- function mediakitCost(row,params,units,seconds,fps,measuredBy){
-  const known=Number.isFinite(seconds),length=known?Math.round(seconds*10)/10:null;
+ // An upscale or erase is charged at the source length and frame rate its quote used; MediaKit's reported length is recorded as
+ // `mediakit_seconds` and logged when it differs. A job quoted without a length (before the quote required one) is charged at MediaKit's
+ // reported length and frame rate, and at its quote when MediaKit reported none.
+ function mediakitCost(row,params,units,state){
+  const quoted=Number.isFinite(units.seconds),reported=Number.isFinite(state.durationSec);
+  if(quoted&&reported&&!near(units.seconds,state.durationSec))console.error(`[muse-gen] job ${row.id} output length differs: quoted ${units.seconds} s, MediaKit reported ${state.durationSec} s`);
+  const seconds=quoted?units.seconds:state.durationSec,fps=quoted?units.fps??null:state.fps;
+  const measuredBy=quoted?'按源视频 ':'按火山回报 ',length=Number.isFinite(seconds)?Math.round(seconds*10)/10:null;
+  const recorded={...units,...reported?{mediakit_seconds:state.durationSec}:{},...!quoted&&reported?{seconds:state.durationSec}:{}};
   if(row.kind==='upscale'){
    const cost=pricing.upscaleCost(seconds,row.quote_fen,params.resolution,fps);
-   const basis=known?`MediaKit 画质提升标准版，${measuredBy}${length} 秒、${params.resolution}${Number.isFinite(fps)?' '+Math.round(fps)+'fps':''}`:'MediaKit 画质提升，火山没回时长，按报价估算';
-   return {cost,basis,units:{...units,...known?{seconds}:{}}};
+   const basis=length!==null?`MediaKit 画质提升标准版，${measuredBy}${length} 秒、${params.resolution}${Number.isFinite(fps)?' '+Math.round(fps)+'fps':''}`:'MediaKit 画质提升，火山没回时长，按报价估算';
+   return {cost,basis,units:recorded};
   }
   const cost=pricing.eraseCost(seconds,row.quote_fen);
-  return {cost,basis:known?`MediaKit 字幕擦除精细化版，${measuredBy}${length} 秒`:'MediaKit 字幕擦除，火山没回时长，按报价估算',units:{...units,...known?{seconds}:{}}};
+  return {cost,basis:length!==null?`MediaKit 字幕擦除精细化版，${measuredBy}${length} 秒`:'MediaKit 字幕擦除，火山没回时长，按报价估算',units:recorded};
  }
  async function completeTask(row,params,state){
   const key=`muse-gen/out/${month(row.created_at)}/${row.id}/0.mp4`;
-  const seconds=row.kind==='video'?(Number.isFinite(state.durationSec)?state.durationSec:params.duration_sec):state.durationSec;
+  const seconds=Number.isFinite(state.durationSec)?state.durationSec:params.duration_sec;
   let cost,basis,units=parse(row.units_json,{});
   if(row.kind==='video'){
    cost=pricing.videoCost({model:row.model,tokens:state.tokens,resolution:params.resolution,quoteFen:row.quote_fen});
    basis=Number.isSafeInteger(state.tokens)&&cost.state==='exact'?`剧变 ${row.model}，按 token：${state.tokens}（${params.resolution} ${seconds} 秒）`:`剧变 ${row.model}，供应商没回用量，按报价估算`;
    units={...units,seconds,resolution:params.resolution,...Number.isSafeInteger(state.tokens)?{tokens:state.tokens}:{}};
-  }else({cost,basis,units}=mediakitCost(row,params,units,state.durationSec,state.fps,'按 '));
-  let fields={units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis,price_version:cost.version};
+  }else({cost,basis,units}=mediakitCost(row,params,units,state));
+  const fields={units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis,price_version:cost.version};
   let head;
   try{head=await fetchInto(key,state.resultUrl,'video/mp4');}
   catch(error){
@@ -866,17 +909,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    console.error(`[muse-gen] job ${row.id} output not stored after ${refetches+1} reads of the task; charged ${fields.cost_fen??'unpriced'} fen, recorded for a refund at the supplier's amount`);
    return finish(row,params,{...fields,units_json:JSON.stringify({...units,output_lost:true}),status:'failed',error_kind:'storage_failed',error_text:TEXT.storageLost});
   }
-  // MediaKit reported no length: the stored output, as long as its source, is measured instead, so a quote made at the longest
-  // accepted length is not what the job costs. Only when the output cannot be read either does the quote stand.
-  if(row.kind!=='video'&&!Number.isFinite(state.durationSec)){
-   const read=probe?await probe(tos.presignGet(key,{expiresSec:300})):{failed:'no probe configured'};
-   if(closed)return;// A restart polls the task again.
-   if(read.failed===undefined){
-    ({cost,basis,units}=mediakitCost(row,params,units,read.seconds,read.fps,'火山没回时长，按出片实测 '));
-    fields={...fields,units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis,price_version:cost.version};
-   }else console.error(`[muse-gen] job ${row.id} output length unreadable (${read.failed}); the quote of ${row.quote_fen??'unpriced'} fen stands`);
-  }
-  const length=row.kind==='video'?seconds:units.seconds;
+  const length=row.kind==='video'?seconds:units.mediakit_seconds??units.seconds;
   const output={ref:`go_${row.id.slice(3)}_0`,kind:'video',key,mime:/^video\//.test(head.contentType??'')?head.contentType:'video/mp4',bytes:head.bytes,...Number.isFinite(length)?{sec:length}:{}};
   return finish(row,params,{...fields,status:'done',progress:null,outputs_json:JSON.stringify([output])});
  }
@@ -981,7 +1014,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   rate('quote',session.id,120);
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
   const job=await prepare(kind,await readJson(req),session,{quote:true});
-  answer(200,{fen:job.quote.fen,yuan:yuan(job.quote.fen),...kind==='video'?{cap_fen:job.quote.capFen??null,cap_yuan:yuan(job.quote.capFen??null)}:{},basis:job.basis,model:job.model,
+  answer(200,{fen:job.quote.fen,yuan:yuan(job.quote.fen),...kind==='video'?{cap_fen:job.quote.capFen??null,cap_yuan:yuan(job.quote.capFen??null)}:{},
+   ...job.sourceSeconds===undefined?{}:{source_seconds:job.sourceSeconds},basis:job.basis,model:job.model,
    ...job.portraitFallback?{portrait_fallback:job.portraitFallback}:{}});
  }
  async function estimate(req,session,answer){

@@ -77,11 +77,11 @@ test('quotes and costs come from the cached list; unknown prices stay null and n
  assert.deepEqual(pricing.eraseCost(12,null),{fen:20,state:'exact',version:'volc-mediakit erase 1 yuan/min'});
  assert.deepEqual(pricing.eraseCost(undefined,20),{fen:20,state:'estimated',version:null});
  assert.equal(pricing.erase().fen,null);
- // A measured frame rate above 30 doubles the coefficient; an unknown length is quoted at the longest accepted source as the most it can cost.
+ // A measured frame rate above 30 doubles the coefficient; an unknown length has no price.
  assert.deepEqual(pricing.upscale(20,'1080p',{fps:50}),{fen:100,state:'estimated',version:'volc-mediakit upscale 0.75 yuan/min',basis:'标准版 20 秒 × 每分钟 ¥0.75 × 系数 4（1080p 50fps）'});
- assert.deepEqual(pricing.upscale(null,'1080p',{maxSeconds:600}),{fen:1500,state:'estimated',version:'volc-mediakit upscale 0.75 yuan/min',basis:'源视频时长读不出来，按最长 600 秒算，最多 ¥15.00：标准版每分钟 ¥0.75 × 系数 2（1080p）；出片后按火山回报的时长结算'});
- assert.deepEqual(pricing.erase(20,{maxSeconds:600}),{fen:34,state:'estimated',version:'volc-mediakit erase 1 yuan/min',basis:'精细化版 20 秒 × 每分钟 ¥1'});
- assert.deepEqual(pricing.erase(null,{maxSeconds:600}),{fen:1000,state:'estimated',version:'volc-mediakit erase 1 yuan/min',basis:'源视频时长读不出来，按最长 600 秒算，最多 ¥10.00：精细化版每分钟 ¥1；出片后按火山回报的时长结算'});
+ assert.deepEqual(pricing.upscale(null,'1080p'),{fen:null,state:'unpriced',version:null,basis:'标准版每分钟 ¥0.75 × 系数 2（1080p）；源视频时长未知'});
+ assert.deepEqual(pricing.erase(20),{fen:34,state:'estimated',version:'volc-mediakit erase 1 yuan/min',basis:'精细化版 20 秒 × 每分钟 ¥1'});
+ assert.deepEqual(pricing.erase(null),{fen:null,state:'unpriced',version:null,basis:'精细化版每分钟 ¥1；源视频时长未知'});
 });
 
 test('a failed refresh keeps the last good list; no list means unpriced',async()=>{
