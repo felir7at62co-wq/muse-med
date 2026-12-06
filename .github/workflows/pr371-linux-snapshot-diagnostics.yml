@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
 
       - name: Use runner-owned temporary storage
@@ -55,6 +55,7 @@ jobs:
           assert.equal(git('merge-base', sourceHead, 'HEAD'), sourceHead)
           assert.deepEqual(git('diff', '--name-only', sourceHead, 'HEAD').split('\n'), [
             '.github/workflows/pr371-linux-snapshot-diagnostics.yml',
+            'snapshots/session/headless.snapshot.ts',
           ])
           const files = git('ls-files', 'snapshots/session').split('\n').filter(file =>
             /\/session(?:\.\d+)?(?:\.v\d+)?\.jsonl(?:\.(?:zstd|gz))?$/u.test(file)
@@ -96,6 +97,22 @@ jobs:
         run: |
           set -euo pipefail
           pnpm run build:artifacts 2>&1 | tee .artifacts/pr371-linux/build.log
+
+      - name: Verify strict visualization path and write-back controls
+        env:
+          DSH_EXAMPLE_MODE: lib
+          DSH_SNAPSHOT: replay
+        run: |
+          set -euo pipefail
+          pnpm exec vitest run --config vitest.snapshot.config.ts --project headless snapshots/session/headless.snapshot.ts -t 'visualization' --reporter=default --reporter=json --outputFile=.artifacts/pr371-linux/visualization-controls.json 2>&1 | tee .artifacts/pr371-linux/visualization-controls.log
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { readFileSync } from 'node:fs'
+          const result = JSON.parse(readFileSync('.artifacts/pr371-linux/visualization-controls.json', 'utf8'))
+          assert.equal(result.success, true)
+          assert.equal(result.numPassedTests, 8)
+          assert.equal(result.numFailedTests, 0)
+          NODE
 
       - name: Official keyless refresh of exactly four owners
         id: refresh
