@@ -142,6 +142,7 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-tool-jubian')).toEqual([
       { id: 'tool-jubian', name: '@deepseek-ai/dsh-tool-jubian', config: {
         mediaKitPostprocess: true,
+        episodeVideoBudget: { __jsExpr: "process.env.MUSE_EPISODE_VIDEO_BUDGET === '1'" },
         imagePlatformId: 'KU_AI', imageAllowedStandardIds: [76, 66, 86],
         imageAllowedRoutes: [
           { modelId: 'gpt-image-2.5-sunburst-c', platformId: 'DUO_YUAN_TAN_SUO' },
