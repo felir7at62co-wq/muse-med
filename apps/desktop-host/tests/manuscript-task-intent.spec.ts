@@ -59,6 +59,24 @@ it('recognizes an explicit revision added while continuing a new screenplay task
     continuations: [{ text: '继续，修改第3集剧情' }] })
 })
 
+it('starts an independent picture review when the continuation wording explicitly protects delivery files', () => {
+  const text = '继续，只复验画面，不改交付文件。'
+  const request = human(originalRequirement), followup = human(text)
+  expect(manuscriptDeliveryIntent(text)).toEqual({ writing: false, continuation: false, file: false })
+  expect(manuscriptTaskRequest([request, followup], 1000)).toEqual({
+    request: { message_id: followup.id, text: '继续，只复验画面，不改交付文件。' }, continuations: [], revision: false,
+  })
+})
+
+it.each([
+  ['继续，第三集不要动。', false],
+  ['继续，只复验画面。', false],
+  ['继续，只复验画面，不改交付文件，再把 Word 文件发给我。', true],
+  ['继续，只复验画面，不改交付文件。再改写第三集对白。', false],
+])('retains writing continuations that lack a delivery protection or still request writing or a file: %s', (text, file) => {
+  expect(manuscriptDeliveryIntent(text)).toMatchObject({ continuation: true, file })
+})
+
 it.each(['我的文件呢', '你给我文件', '把文件给我啊，混蛋', '给我文件', '现在把修改好的本子给我', '精修完把本子给我', '文件在哪？', '本子呢',
   '把Word发给我', '稿子怎么还没给我'])('keeps a bare request for the deliverable on the current task and requires a file: %s', (text) => {
   expect(manuscriptDeliveryIntent(text)).toMatchObject({ continuation: true, file: true })

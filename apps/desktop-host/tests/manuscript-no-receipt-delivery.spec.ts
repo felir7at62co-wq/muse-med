@@ -12,6 +12,7 @@ it.each([
   ['chat', '只聊这份短剧的剧情，不需要文件；code_stdout 和 code_reference 只是示例标签。'],
   ['no-file', '先讨论怎么改写四集短剧，直接在聊天里说明，不要生成或提供文件。'],
   ['picture-review', '继续第10集画面核验，不改视频、时间轴或交付文件。15.50 秒无对白字幕。不填写任何语音听校或发起生成。'],
+  ['picture-review-continuation', '帮我写四集短剧并交付真实本地 Markdown 文件。'],
 ] as const)('handles absent execution receipts for %s', async (mode, task) => {
   const patch = fileURLToPath(new URL('./fixtures/manuscript-no-receipt/cordis.yml', import.meta.url))
   const { stderr } = await runLoaderSmoke({

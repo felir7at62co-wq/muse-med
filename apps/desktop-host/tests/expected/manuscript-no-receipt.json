@@ -69,5 +69,20 @@
     "reviewerRequests": 0,
     "successfulPresentEvents": 0,
     "reminderBeforeActualExecution": false
+  },
+  "picture-review-continuation": {
+    "mode": "picture-review-continuation",
+    "fakeCodeWasNotExecuted": true,
+    "loggedGenericNotices": 0,
+    "noticeActuallyReceived": false,
+    "toolCalls": [
+      {
+        "id": "actual-write",
+        "name": "write"
+      }
+    ],
+    "reviewerRequests": 0,
+    "successfulPresentEvents": 0,
+    "reminderBeforeActualExecution": false
   }
 }
