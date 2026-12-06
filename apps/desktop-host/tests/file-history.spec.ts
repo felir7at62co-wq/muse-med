@@ -74,12 +74,16 @@ async function boot(config: FileHistory.Config = {}, options: { withoutRoot?: bo
     callId: ToolCallId(`file-history-${++calls}`), name, arguments: args, signal: new AbortController().signal,
     agent: { session: owner } as never,
   })
-  const notice = (result: { additionalContexts?: readonly UserMessage[] }) => result.additionalContexts
+  const rawNotice = (result: { additionalContexts?: readonly UserMessage[] }) => result.additionalContexts
     ?.filter(message => message.source.kind === 'muse-file-history')
     .flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : []))
     .join('\n')
-  return { ctx, cwd, root, session, run, notice }
+  // The notice lines without the reminder every notice ends with.
+  const notice = (result: { additionalContexts?: readonly UserMessage[] }) => rawNotice(result)?.replace(`\n${REREAD_ADVICE}`, '')
+  return { ctx, cwd, root, session, run, notice, rawNotice }
 }
+
+const REREAD_ADVICE = '要改这些文件，先重读再写；这条提示不是要你停手。'
 
 describe('file history notices', () => {
   it('tells the session whose file another session rewrote with a file tool, once', async () => {
@@ -107,12 +111,60 @@ describe('file history notices', () => {
     expect(t.notice(seen)).toMatch(/frames\.md：该文件已被会话 shell（运行命令期间）于 .* 改写；你上次看到的版本留在 /u)
   })
 
+  it('lists every session whose command was running and marks the reader as one of them', async () => {
+    const t = await boot()
+    const editor = t.session('editor'), other = t.session('other')
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let started!: () => void
+    const running = new Promise<void>((resolve) => { started = resolve })
+    // A second shell call of another session that is still running when the reader's own command writes.
+    t.ctx.effect(() => t.ctx.tools.register(defineContentToolFixture({
+      name: 'pwsh', description: 'Fixture held shell call',
+      parameters: { path: { type: 'string' }, text: { type: 'string' } },
+      async execute() {
+        started()
+        await held
+        return [{ type: 'text', text: 'ran' }]
+      },
+    })))
+    await t.run(editor, 'fake_write', { path: 'frames.md', text: 'F00001\n' })
+    const background = t.run(other, 'pwsh', { path: 'side.md', text: 'x' })
+    await running
+    const result = await t.run(editor, 'bash', { path: 'frames.md', text: 'F00001 tNNN\n' })
+    release()
+    await background
+    expect(t.notice(result)).toMatch(
+      /^frames\.md：该文件已被会话 other 或 editor（你自己）（运行命令期间，当时共 2 个会话在跑命令，分不清是哪个；其中有你自己这一条线，也可能是你自己写的）于 .* 改写；你上次看到的版本留在 /u,
+    )
+  })
+
+  it('names at most five sessions, marks the reader family, and counts the rest', () => {
+    const sessions = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+    const line = FileHistory.noticeLine('f.md', 'rewritten', { kind: 'shell', sessions }, 0, undefined, id => id === 'b' ? 'family' : undefined)
+    expect(line).toContain('该文件已被会话 a 或 b（你的上级或下级会话） 或 c 或 d 或 e 等 7 个（运行命令期间，当时共 7 个会话在跑命令，分不清是哪个；其中有你自己这一条线，也可能是你自己写的）于 ')
+    expect(FileHistory.noticeLine('f.md', 'rewritten', { kind: 'shell', sessions }, 0, undefined)).not.toContain('你自己')
+  })
+
+  it('ends every notice by asking the session to reread before writing', async () => {
+    const t = await boot()
+    const editor = t.session('editor'), other = t.session('other')
+    await t.run(editor, 'fake_write', { path: 'a.md', text: '1' })
+    await t.run(editor, 'fake_write', { path: 'b.md', text: '1' })
+    await t.run(other, 'fake_write', { path: 'a.md', text: '2' })
+    await t.run(other, 'fake_write', { path: 'b.md', text: '2' })
+    const text = t.rawNotice(await t.run(editor, 'fake_read', { path: 'a.md' }))!
+    expect(text.split('\n')).toHaveLength(3)
+    expect(text.endsWith(`\n${REREAD_ADVICE}`)).toBe(true)
+  })
+
   it('says another program when the file changed outside every call', async () => {
     const t = await boot()
     const editor = t.session('editor')
     await t.run(editor, 'fake_write', { path: 'ledger.md', text: 'a\n' })
     await writeFile(join(t.cwd, 'ledger.md'), 'b\n')
-    expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))).toMatch(/ledger\.md：该文件已被其他程序于 /u)
+    expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' })))
+      .toMatch(/ledger\.md：该文件已被其他程序（没有会话的命令对得上，可能是后台命令或别的进程）于 /u)
   })
 
   it('says a file was removed or moved away and keeps the version the session saw', async () => {
@@ -121,7 +173,7 @@ describe('file history notices', () => {
     await t.run(editor, 'fake_write', { path: 'frame-0001.md', text: 'F00001\n' })
     await rm(join(t.cwd, 'frame-0001.md'))
     const line = t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))!
-    expect(line).toMatch(/^frame-0001\.md：该文件已被其他程序于 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 删除或移走；你上次看到的版本留在 (\S+)$/u)
+    expect(line).toMatch(/^frame-0001\.md：该文件已被其他程序（没有会话的命令对得上，可能是后台命令或别的进程）于 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 删除或移走；你上次看到的版本留在 (\S+)$/u)
     expect(await readFile(/留在 (\S+)$/u.exec(line)![1]!, 'utf8')).toBe('F00001\n')
     expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'm' }))).toBeFalsy()
   })
