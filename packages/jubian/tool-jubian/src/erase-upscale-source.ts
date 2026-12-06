@@ -10,6 +10,7 @@ import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { z } from 'zod'
 import { readEpisodeBytes } from './episode-delivery.ts'
 import { contained, currentDigest, projectConfig, samePath } from './prior-video-source.ts'
+import { createJubianEraseUpscaleHistory } from './erase-upscale-history.ts'
 
 const id = z.number().int().positive()
 const sha = z.hash('sha256')
@@ -20,14 +21,16 @@ const status = z.enum(['running', 'succeeded', 'completed'])
 const operation = z.enum(['erase_subtitle', 'upscale'])
 const asset = z.strictObject({ taskId: id, subtaskId: id, resultId: id, path, sha256: sha, receiptPath: path, urlSha256: sha })
 const projectIdentity = z.object({ projectDir: path, scriptId: id, storyboardId: id })
-const projectFacts = projectIdentity.extend({ original: asset, erasure: asset, upscaled: asset })
 const episodeNumber = z.union([id, z.string().regex(/^\d+$/u).transform(Number).pipe(id)])
+const projectFacts = projectIdentity.extend({ original: asset, erasure: asset, upscaled: asset, episode: episodeNumber.optional() })
 const lookupIdentity = projectIdentity.extend({ taskId: id, episode: episodeNumber })
 const episodePackage = z.object({ episode: episodeNumber, script_id: id, video_tasks: z.array(z.unknown()) })
 const packageTask = z.object({ storyboard_id: id, task_id: id.optional() })
 
 /** Request an exact chain from a single ordinary Session in the same authorized workspace. */
 export interface JubianEraseUpscaleSourceInput extends z.infer<typeof projectFacts> {
+  /** Current episode ordinal, required when adopting read-only provider history. */
+  readonly episode?: number | undefined
   /** Defaults to the requesting Session. A historical producer must belong to the same workspace. */
   readonly evidenceSessionId?: SessionId
 }
@@ -374,9 +377,12 @@ export async function createJubianEraseUpscaleSourceProofs(ctx: Context): Promis
 }> {
   const projection = await ctx.sessionProjections.register({ key: 'jubianEraseUpscaleSource', stateVersion: 2, stateSchema,
     init: (_header, inheritedEventCount) => ({ inheritedEventCount, pending: {}, facts: [] }), apply: capture })
-  const read = <T>(session: Session, evidenceId: SessionId, inspect: (facts: readonly Fact[]) => T, signal: AbortSignal) => {
+  const history = await createJubianEraseUpscaleHistory(ctx)
+  const read = <T>(
+    session: Session, evidenceId: SessionId, inspect: (facts: readonly Fact[], saved: Session) => T, signal: AbortSignal,
+  ) => {
     const examine = (saved: Session) => saved.id === evidenceId && saved.header.origin !== 'subagent'
-      ? inspect(projection.stateOf(saved).facts) : undefined
+      ? inspect(projection.stateOf(saved).facts, saved) : undefined
     const live = evidenceId === session.id ? session : ctx.get('sessions')?.get(evidenceId)
     return live === undefined ? ctx.get('sessionQuery')?.inspectSession(evidenceId, examine, signal) : examine(live)
   }
@@ -388,10 +394,16 @@ export async function createJubianEraseUpscaleSourceProofs(ctx: Context): Promis
     if (!distinctMedia(project)) throw changed()
     const authority = await authorizeProject(ctx, session, project, signal)
     if (!authority.owns(evidenceId)) throw ownerError()
-    const chain = await read(session, evidenceId, facts => recordedChain(facts, project), signal)
-    if (!chain) throw Error('SOURCE_ERASE_UPSCALE_EVIDENCE: 未找到同一原生会话完整的原片、去字幕和转高清下载记录。')
-    await checkDownloads(chain, authority.projectRoot, signal)
+    const proof = await read(session, evidenceId, (facts, saved): { chain: Download[]; episode?: number } | undefined => {
+      const chain = recordedChain(facts, project)
+      return chain === undefined ? history.chain(saved, project) : { chain }
+    }, signal)
+    if (!proof) throw Error('SOURCE_ERASE_UPSCALE_EVIDENCE: 未找到同一原生会话完整的原片、去字幕和转高清下载记录。')
+    const assertEpisode = proof.episode === undefined ? undefined
+      : await bindEpisode({ ...project, taskId: project.original.taskId, episode: proof.episode }, signal)
+    await checkDownloads(proof.chain, authority.projectRoot, signal)
     await authority.assertCurrent(evidenceId)
+    await assertEpisode?.()
   }
   const lookup = async (session: Session | undefined, input: JubianEraseUpscaleLookupInput, signal: AbortSignal): Promise<LookupResult> => {
     signal.throwIfAborted()
@@ -422,7 +434,11 @@ export async function createJubianEraseUpscaleSourceProofs(ctx: Context): Promis
     for (const id of ids) {
       signal.throwIfAborted()
       if (!authority.owns(id)) throw ownerError()
-      const result = read(session, id, facts => ({ results: lookupCandidates(facts, project, id) }), signal)
+      const result = read(session, id, (facts, saved) => {
+        const current = lookupCandidates(facts, project, id), historical = history.candidates(saved, project, id)
+        return { results: current === undefined || historical === undefined || current.length + historical.length > candidateLimit
+          ? undefined : [...current, ...historical] }
+      }, signal)
       const inspected = await Promise.resolve(result).catch((error: unknown) => {
         if (errorCode(error) !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
         return undefined

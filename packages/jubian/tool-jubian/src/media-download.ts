@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, extname } from 'node:path'
+import { dirname, extname, relative } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { downloadMedia, type MediaKind } from '@deepseek-ai/dsh-jubian-api'
 import { z } from 'zod'
@@ -44,6 +44,27 @@ function candidatePath(path: string, source: string, attempt: number): string {
   if (attempt === 0) return path
   const extension = extname(path)
   return `${path.slice(0, path.length - extension.length)}-resume-${source.slice(0, 12)}-${attempt}${extension}`
+}
+
+function receiptPathFor(requested: string, kind: MediaKind, source: string): string {
+  return `${requested}.jubian-${kind}-${source.slice(0, 16)}.json`
+}
+
+/**
+ * Match validated absolute paths to the native downloader's bounded MP4 candidates.
+ * @param requested - Absolute path from the native download call.
+ * @param source - Exact URL SHA-256 from that call.
+ * @param saved - Absolute media path returned by the native downloader.
+ * @param receipt - Absolute sidecar path returned by the same result.
+ * @returns Whether decoded extension, resume candidate and sidecar all match.
+ */
+export function matchesNativeVideoDownloadPath(requested: string, source: string, saved: string, receipt: string): boolean {
+  if (relative(receiptPathFor(requested, 'video', source), receipt) !== '') return false
+  const target = downloadedMediaPath(requested, 'video/mp4')
+  for (let attempt = 0; attempt < candidateLimit; attempt++) {
+    if (relative(candidatePath(target, source, attempt), saved) === '') return true
+  }
+  return false
 }
 
 async function readReceipt(path: string): Promise<DownloadReceipt | undefined> {
@@ -95,7 +116,7 @@ export async function resumeMediaDownload(source: string, kind: MediaKind, reque
   erasureOrigin?: z.infer<typeof erasureOriginSchema>): Promise<Record<string, unknown>> {
   signal?.throwIfAborted()
   const sourceDigest = createHash('sha256').update(source).digest('hex')
-  const receiptPath = `${requested}.jubian-${kind}-${sourceDigest.slice(0, 16)}.json`
+  const receiptPath = receiptPathFor(requested, kind, sourceDigest)
   await mkdir(dirname(requested), { recursive: true })
   return await withFileLock(receiptPath, async () => {
     signal?.throwIfAborted()

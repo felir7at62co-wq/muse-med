@@ -77,6 +77,8 @@ Supply a managed `character_reference` only to `image_generate`. For callers tha
 
 To find an existing upscale or subtitle-removal task, pass the original video result as `parent_result_id` with `task_type=20` or `task_type=10`, respectively. The read starts at page 1 and returns only exact matches across the pages it inspected. When `complete` is false, the match count can be partial. Read the task and its children to verify the episode, result and status before reusing a file.
 
+`find_local_erased_upscale` can recover an existing original → subtitle-erased → upscaled chain from native read and download results in the same authorized workspace. It verifies the production card and episode package, both provider-returned parent-result links, each stage's initial result and base URL digest, and three fresh native downloads against current files and sidecars. A subtask's current URL may already identify a later stage; it does not replace that result's base URL. Deterministic MP4 resume aliases are accepted only with the downloader's exact sidecar. Missing, incomplete, conflicting or inherited evidence does not establish a chain. This read creates no processing order, accepted submission or content approval.
+
 ### Conversation video selection
 
 Choose the current conversation's video model and resolution from its composer menu.
