@@ -1,0 +1,13 @@
+version: 1
+scenario: drama-stage-warning-provenance
+profile: headless
+composition: drama-stage-warning-provenance
+recording: authored
+writerOutput: true
+header:
+  class: drama-stage-warning-provenance
+  pin: true
+  systemPromptSource: drama-subtitle-timing
+  toolSchemasSource: drama-subtitle-timing
+workspace:
+  final: true

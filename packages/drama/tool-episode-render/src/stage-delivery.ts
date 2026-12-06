@@ -846,22 +846,29 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
         await rmdir(staging)
       }
     })
-    if ((requireSpeech || requireSourceReview) && pending.length === 0) {
+    const reviewComplete = (requireSpeech || requireSourceReview) && pending.length === 0
+    if (reviewComplete) {
       await recordEpisodeReview(project, { episode, sha256, status: 'verified',
         working_output: output, candidate_receipt: receipt, pending })
     }
-    const pendingWarnings = [...(recovered ? ['已按同集同字节成片和当前输入摘要恢复来源回执。'] : []),
+    const warnings = [...verified.warnings, ...(reviewComplete ? [] : [CANDIDATE_WARNING]),
+      ...(recovered ? ['已按同集同字节成片和当前输入摘要恢复来源回执。'] : []),
       ...pending.map(item => `待人工复核：${item}`)]
+    const checks = [...verified.checks]
+    if (speechEvidence !== undefined) checks.push({ id: 'speech_coverage', severity: 'failure', ok: true,
+      detail: '本次外加字幕与所选原声的同源词级证据已核对。'
+        + (speechEvidence.pending.length ? `仍有 ${String(speechEvidence.pending.length)} 项声文待核。` : '无待核的声文决定。'), fix: '' })
+    if (musicDecision !== undefined) checks.push({ id: 'bgm_plan', severity: 'failure', ok: true,
+      detail: musicDecision.decision === 'music' ? '本次配乐计划、所用音轨与合成收据已核对。'
+        : '本次已核对不新增配乐的计划与决定。', fix: '' })
+    if (contentReview !== undefined) checks.push({ id: 'content_review', severity: 'failure', ok: true,
+      detail: pending.length === 0
+        ? '当前分包和成片的观察证据、内容结论与真实试听回答已绑定；不代表自动语义检测完美。'
+        : `无人值守归档：当前分包和成片的观察证据已绑定，另有${pending.length}项待人工复核（含整集试听时须全剧完成后人工听校），已写入交付回执。`,
+      fix: '' })
     return { ...verified, output: video, written,
-      checks: contentReview === undefined ? verified.checks : [...verified.checks, { id: 'content_review', severity: 'failure' as const,
-        ok: true, detail: pending.length === 0
-          ? '当前分包和成片的观察证据、内容结论与真实试听回答已绑定；不代表自动语义检测完美。'
-          : `无人值守归档：当前分包和成片的观察证据已绑定，另有${pending.length}项待人工复核（含整集试听时须全剧完成后人工听校），已写入交付回执。`,
-        fix: '' }],
-      not_checked: contentReview === undefined ? verified.not_checked : verified.not_checked.filter(id => id !== 'content_review'),
-      warnings: [...verified.warnings, CANDIDATE_WARNING, ...pendingWarnings],
-      summary: { ...verified.summary, checks: verified.summary.checks + (contentReview === undefined ? 0 : 1),
-        warnings: verified.summary.warnings + 1 + pendingWarnings.length },
+      checks, not_checked: verified.not_checked.filter(id => !checks.some(check => check.id === id)), warnings,
+      summary: { ...verified.summary, checks: checks.length, warnings: warnings.length },
       delivery_package: { status: 'candidate', video, draft, sha256, reused, receipt } }
   })
 }
