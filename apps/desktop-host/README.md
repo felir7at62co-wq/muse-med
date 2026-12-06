@@ -37,7 +37,7 @@ Desktop loads workspace storage from `lib/workspace-owned-storage.js` and projec
 
 The Desktop tool-discovery policy keeps routine file, command, image, video-inspection, search, interaction and task tools resident, together with the Hongguo series downloader. Specialized screenplay, asset, production, collection and delivery tools load through tool search when needed. The 图片与视频生成 capability lists Muse video project, settings, generation and batch tools. Bot-only definitions and preference services are absent from the default product.
 
-Jubian is an optional production channel: its tools are mounted, are found only by a search that names 剧变, and need the token saved under **Settings → Connectors → 剧变**. That page also holds Jubian's project video recovery, which stays off until it is turned on for a project folder. Its conversation video selector and its approved-render worker stay retired from this profile. Saved local files and historical Session records stay in place.
+Jubian is an optional production channel: its tools are mounted, are found only by a search that names 剧变, and need the token saved under **Settings → Connect → Connectors → Jubian**. That page also holds Jubian's project video recovery, which stays off until it is turned on for a project folder. Its conversation video selector and its approved-render worker stay retired from this profile. Saved local files and historical Session records stay in place.
 
 Desktop enables the existing [Open In controls](../../packages/client/ui-open-in-app/README.md) with their standard compact appearance for opening files in associated applications and showing their location in the system file manager.
 

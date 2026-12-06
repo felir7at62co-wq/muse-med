@@ -775,7 +775,7 @@ export interface MuseGenerationTools {
 }
 
 /** Where video is made while this Host's own video tools are off, in the agent's words. */
-const VIDEO_ELSEWHERE = '这里不出视频；出视频用剧变连接器的视频工具（jubian_video 等，用用户自己的剧变账号），工具报未连接时请用户到 设置 → 连接器 里连接剧变'
+const VIDEO_ELSEWHERE = '这里不出视频；出视频用剧变连接器的视频工具（jubian_video 等，用用户自己的剧变账号），工具报未连接时请用户到 设置 → 连接 → 连接器 → 剧变 里连接'
 
 const SAVED = 'Paths are relative to the working folder; present shows a saved file to the person. A file with a code was not saved: gone means the stored result expired, exists means a file is already there (save to another dir), and other codes can be retried. A job with a code was not saved at all: not-ready means it has not finished. audio source-has-no-audio or failed means that saved video is silent. audio removed means the job was asked for no sound and the saved video has none; not-removed means that sound could not be removed, so tell the person the saved video still has sound.'
 
