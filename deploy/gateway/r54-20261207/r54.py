@@ -28,7 +28,8 @@ Root, on the server, except `local-trial`. Modes:
                  the MediaKit limit, the TOS ffprobe drill (r54's probeVideo with /usr/bin/ffprobe reads the newest uploaded video
                  through a five-minute signed TOS link, as the gateway user with the live generation settings file; prints the
                  length and frame rate only) and systemd-analyze verify of the repository keepalive units. gen-store drill opens
-                 a copy of the live generation store with r54, r54 again, then r53; lock drill and stop drill run r54's code
+                 a copy of the live generation store once with r54, then once with r53; lock drill and stop drill run r54's code.
+                 The ledger copy and the generation store copy live under /var/tmp and are deleted when their drill ends
   stage-stop     stop the staging units and delete their folders
   console-refresh <commit> <tar>   replace the staging console's app with git archive of <commit>, keeping its state, and restart it
   reset-probe <admin|member>       give one staging probe account a fresh password kept in staging-passwords.json and restart
@@ -695,9 +696,9 @@ GEN_OPEN_JS = ("const {openGenStore}=await import(process.argv[1]);const s=await
 
 
 def gen_store_drill():
-    """A VACUUM INTO copy of the live generation store in a private folder under /var/tmp, opened by r54's gen-store.mjs, by r54
-    again, then by r53's: every open must succeed, the rows must stay, and the version must stay 2. The copy is deleted afterwards.
-    Returns the shapes and opens."""
+    """A VACUUM INTO copy of the live generation store in a private folder under /var/tmp, opened once by r54's gen-store.mjs and
+    once by r53's (主脑 12-07: one open each, no job content read or printed): both opens must succeed, the row count must stay,
+    and the version must stay 2. The copy is deleted afterwards. Returns the shapes (version and counts only) and opens."""
     folder = Path(tempfile.mkdtemp(prefix='r54-gen-drill-', dir='/var/tmp'))
     try:
         shutil.chown(folder, 'muse-gateway', 'muse-gateway'); folder.chmod(0o700)
@@ -705,7 +706,7 @@ def gen_store_drill():
         if sqlite_ro(GEN, f"VACUUM INTO '{copy}';", timeout=600) is None: return {'error': 'the generation store copy failed'}
         copy.chmod(0o600)                                          # VACUUM INTO follows the umask; openGenStore refuses a file others can read
         out = {'before': gen_shape(copy), 'opens': []}
-        for release, sub in (('r54', NEW_SUB), ('r54', NEW_SUB), ('r53', LIVE_SUB)):
+        for release, sub in (('r54', NEW_SUB), ('r53', LIVE_SUB)):
             r = subprocess.run([*AS_GATEWAY, NODE, '--no-warnings', '--input-type=module', '-e', GEN_OPEN_JS, f'{sub}/gen-store.mjs', str(copy)],
                                capture_output=True, text=True, timeout=120, cwd=sub, env={'PATH': '/usr/bin:/bin'})
             out['opens'].append({'release': release, 'ok': r.returncode == 0 and r.stdout.strip() == 'opened',
@@ -1023,7 +1024,7 @@ def stage_check():
     notes['consoleCostMicros'] = micros; steps['console-cost-micros'] = micros == '1'
     drill = gen_store_drill(); notes['genStoreDrill'] = drill
     before, after = drill.get('before') or {}, drill.get('after') or {}
-    steps['gen-store-drill'] = len(drill.get('opens', [])) == 3 and all(o['ok'] for o in drill['opens']) and drill.get('quickCheck') == 'ok' \
+    steps['gen-store-drill'] = len(drill.get('opens', [])) == 2 and all(o['ok'] for o in drill['opens']) and drill.get('quickCheck') == 'ok' \
         and before.get('version') == after.get('version') == 2 and before.get('rows') == after.get('rows') and after.get('portraitTables') == 2 and after.get('costMicros') == 1
     stop = stop_drill(); notes['stopDrill'] = stop
     steps['stop-drill'] = isinstance(stop.get('stopSeconds'), float) and stop['stopSeconds'] < 20 and stop.get('keepAlive') is True \
