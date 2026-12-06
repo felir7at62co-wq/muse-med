@@ -127,6 +127,53 @@ describe('unattended Main Session', () => {
     await test.main.whenIdle()
   })
 
+  it('keeps the original queued attempt when the Agent loop closes while a job releases capacity', async () => {
+    const test = await fixture({ maxWorkers: 1 }, reporting('completed', '完成'))
+    const worker = await test.makeAgent('shutdown-worker')
+    const done = Promise.withResolvers<JobOutcome>()
+    const job = test.ctx.jobs.start({ owner: worker.id, kind: 'bash', label: 'previous export',
+      run: () => ({ done: done.promise, cancel() { done.resolve({ status: 'killed' }) } }) })
+    const addressed = { ...request, sessionId: worker.id }
+    const pending = await test.service.dispatch(test.main, addressed)
+    const marker = await test.service.dispatch(test.main, { ...addressed, key: 'after-pending' })
+    expect(latest(pending).queuedForWorker).toBe(true)
+    const settled = test.ctx.jobs.wait(job, 15000, worker.id)
+    await test.ctx.agentLoop.shutdown()
+    done.resolve({ status: 'killed' })
+    await settled
+    // The serialized command drains the queue wake before the test controller refuses to notify the closed Main.
+    await expect(test.service.stop(test.main.id, marker.id, 1)).rejects.toThrow('test Session is not live')
+    expect(test.service.list(test.main.id).find(task => task.id === pending.id)).toEqual(pending)
+    const stored = await test.ctx.sessionQuery.readSession(worker.id)
+    expect(stored.events.some(event => event.type === 'user/message'
+      && event.data.source.kind === 'muse-coordination' && event.data.source.taskId === pending.id)).toBe(false)
+  })
+
+  it('wakes retained queued work when the Agent factory becomes ready', async () => {
+    const test = await fixture({ maxWorkers: 1 }, reporting('completed', '完成'))
+    const worker = await test.makeAgent('retained-worker')
+    const done = Promise.withResolvers<JobOutcome>()
+    const job = test.ctx.jobs.start({ owner: worker.id, kind: 'bash', label: 'previous export',
+      run: () => ({ done: done.promise, cancel() { done.resolve({ status: 'killed' }) } }) })
+    const addressed = { ...request, sessionId: worker.id }
+    const pending = await test.service.dispatch(test.main, addressed)
+    const marker = await test.service.dispatch(test.main, { ...addressed, key: 'after-pending' })
+    const admission = vi.spyOn(test.ctx.agents, 'acceptsNewAgents', 'get').mockReturnValue(false)
+    try {
+      done.resolve({ status: 'completed' })
+      await test.ctx.jobs.wait(job, 15000, worker.id)
+      await test.service.stop(test.main.id, marker.id, 1)
+      expect(test.service.list(test.main.id).find(task => task.id === pending.id)).toEqual(pending)
+    } finally {
+      admission.mockRestore()
+    }
+    test.ctx.emit('agents/factory-ready')
+    const completed = await waitTask(test, task => task.id === pending.id && latest(task).notifiedStatus === 'completed')
+    expect(completed.attempts).toHaveLength(1)
+    expect(latest(completed)).toMatchObject({ sessionId: worker.id, queuedForWorker: false, revision: 1 })
+    expect(await forwarded(test, worker.id)).toHaveLength(1)
+  })
+
   it('retains an assignment if another export starts during the final worker availability check', async () => {
     const test = await fixture({ redispatchLimit: 0 }, reporting('completed', '完成'))
     const worker = await test.makeAgent('late-export')
