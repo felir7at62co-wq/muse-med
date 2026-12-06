@@ -371,7 +371,7 @@ def text(report, code, max_list):
             out.append(f"   时间对不上  第{e['episode']}集 记录第 {g['line']} 行  {g['frame']}  记录 {g['record_time']:.2f}s，帧名 {g['name_time']:.2f}s")
     if listed > max_list:
         out.append(f"（还有 {listed - max_list} 条没列，加 --max-list 看全部）")
-    out.append({0: "结论：没有疑似。", 1: "结论：有疑似。逐帧打开列出的图：画面有字就把字写进这一行；确认没有字，就在 qa/第N集-字幕带复看.md 写一行「<帧名> 确认无字幕：<理由>」。",
+    out.append({0: "结论：没有查出疑似。淡字幕会漏：查出来的要看，没查出来的不保证没有字幕，qa 和汇报里不写「已查过无字幕」。", 1: "结论：有疑似。逐帧打开列出的图：画面有字就把字写进这一行；确认没有字，就在 qa/第N集-字幕带复看.md 写一行「<帧名> 确认无字幕：<理由>」。",
                 2: "结论：读不了，不算通过。"}[code])
     return "\n".join(out)
 
