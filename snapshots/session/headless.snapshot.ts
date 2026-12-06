@@ -1326,6 +1326,29 @@ function transformVisualizationSchema(tool: unknown, rewrite: (description: stri
   return { ...tool, description: rewrite(tool.description) }
 }
 
+/** Reverse only the owner-declared asset relocations, retaining the generated product text. */
+function visualizationRefreshOutput(schemaText: string, log: string, assets: string): { schemas: string; writer: string } {
+  const prefix = '{{cwd}}/.dsh/plugins/dsh-visualize/assets/'
+  const schemas = parseToolSchemasSnapshot(schemaText)
+  const rewrite = (tools: unknown[]) => tools.map(tool => transformVisualizationSchema(tool, (description) => {
+    const canonical = description.replaceAll(assets + '/', prefix)
+      .replaceAll(join('<DSH_HOME>', 'visualize', 'style.md'), '<DSH_HOME>/visualize/style.md')
+      .replaceAll(join('<workspace>', '.dsh', 'visualize-style.md'), '<workspace>/.dsh/visualize-style.md')
+    if (visualizationAssetDescription(canonical, assets, '/') !== description) {
+      throw new Error('Visualization refresh description must round-trip its selected asset paths')
+    }
+    return canonical
+  }))
+  const initial = rewrite(schemas.initial), changes = schemas.changes.map(rewrite)
+  const before = JSON.stringify(`Base directory for this skill: ${assets}/`).slice(1, -1)
+  const after = JSON.stringify(`Base directory for this skill: ${prefix}`).slice(1, -1)
+  const writer = log.replaceAll(before, after)
+  if (visualizationSkillLayout(writer, assets, '/') !== log) {
+    throw new Error('Visualization refresh Skill result must round-trip its selected asset path')
+  }
+  return { schemas: formatToolSchemasSnapshot(initial, changes), writer }
+}
+
 function visualizationBudgetText(value: string, paths: VisualizationBudgetPaths): string {
   let parsed: unknown
   try { parsed = JSON.parse(value) } catch (_error) { /* Plain tool text has no JSON quoting layer. */ }
@@ -2211,6 +2234,38 @@ describe('headless recorded-session snapshots', () => {
       return { ...row, data: { ...data, message: { ...message, content: content.map(block => ({ ...block, text: `${block.text}\nUnexpected Skill body.` })) } } }
     }).map(row => JSON.stringify(row)).join('\n') + '\n'
     expect(() => expect(visualizationSkillLayout(changed, assets, '/')).toBe(visualizationSkillLayout(log, assets, '/'))).toThrow()
+  })
+
+  it('writes visualization refresh outputs as reversible canonical paths without discarding generated fields', async () => {
+    const directory = join(snapshotsRoot, 'muse-visualize')
+    const [schemaText, log] = await Promise.all([
+      readFile(join(directory, 'tool-schemas.expected.json'), 'utf8'),
+      readFile(join(directory, 'writer.expected.jsonl'), 'utf8'),
+    ])
+    const schemas = parseToolSchemasSnapshot(schemaText)
+    const assets = '{{cwd}}/.dsh/profiles/headless/node_modules/@nagi-ovo/dsh-visualize/assets'
+    const generatedSchema = formatToolSchemasSnapshot(schemas.initial.map(tool =>
+      transformVisualizationSchema(tool, description => visualizationAssetDescription(description, assets, '/'))))
+    const generatedWriter = visualizationSkillLayout(log, assets, '/')
+    // This is the real refresh failure: strict replay consumes canonical paths, not runtime layout.
+    expect(() => visualizationSkillLayout(generatedWriter, assets, '/')).toThrow('Base directory')
+    const restored = visualizationRefreshOutput(generatedSchema, generatedWriter, assets)
+    expect(restored.schemas).toBe(schemaText)
+    expect(restored.writer).toBe(log)
+    const changed = visualizationRefreshOutput(
+      generatedSchema.replace('interactive HTML', 'new product HTML'),
+      generatedWriter.replace('预算方案 V1更新', '真实新正文'), assets)
+    expect(changed.schemas).toContain('new product HTML')
+    expect(changed.writer).toContain('真实新正文')
+    expect(changed.writer).not.toBe(log)
+    expect(() => visualizationRefreshOutput(generatedSchema, generatedWriter, assets + '/wrong')).toThrow()
+    expect(() => visualizationRefreshOutput(generatedSchema.replace('visualize-skill.md', 'wrong.md'), generatedWriter, assets))
+      .toThrow('exactly its three')
+    expect(() => visualizationRefreshOutput(generatedSchema,
+      generatedWriter.replace('预算方案 V1更新', `Base directory for this skill: ${assets}/`), assets))
+      .toThrow('outside its declared Skill result')
+    expect(() => visualizationRefreshOutput(generatedSchema,
+      generatedWriter.replace('Base directory for this skill:', 'Wrong Base directory:'), assets)).toThrow('Base directory')
   })
 
   it('preserves exact expected-input working estimates and all other context fields', async () => {
@@ -3929,7 +3984,18 @@ describe('headless recorded-session snapshots', () => {
       }
       let expected = retainedToolInput === undefined ? fixtures : canonicalBefore
       if (scenario.manifest.sessionFormat !== undefined || scenario.manifest.writerOutput === true) {
-        if (mode === 'refresh') await writeSessionFixtures(scenario, actualLogs, fixtures, actualContext)
+        if (mode === 'refresh') {
+          await writeSessionFixtures(scenario, actualLogs, fixtures, actualContext)
+          if (scenario.name === 'muse-visualize') {
+            if (visualizationAssets === undefined) throw new Error('Visualization refresh has no independently selected assets')
+            const schemaPath = join(scenario.dir, 'tool-schemas.expected.json'), writerPath = join(scenario.dir, writerSnapshotName(0))
+            const [schemaText, writer] = await Promise.all([readFile(schemaPath, 'utf8'), readFile(writerPath, 'utf8')])
+            const canonical = visualizationRefreshOutput(schemaText, writer,
+              normalizedVisualizationAssets(visualizationAssets, actualContext.cwd))
+            await writeFile(schemaPath, canonical.schemas)
+            await writeFile(writerPath, canonical.writer)
+          }
+        }
         expected = await Promise.all(fixtures.map((_, index) => readFile(join(scenario.dir, writerSnapshotName(index)), 'utf8')))
         for (const [index, content] of expected.entries()) {
           expect(sessionHeaderVersion(content, writerSnapshotName(index))).toBeLessThanOrEqual(SESSION_FORMAT_VERSION)

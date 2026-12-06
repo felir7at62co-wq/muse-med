@@ -301,6 +301,59 @@ it.each(['incomplete scan', 'unscanned tail', 'no frames', 'unexposed image', 'm
   await expect(f.verifyObservation()).rejects.toThrow('SOURCE_QA_REVIEW')
 })
 
+it.each([undefined, { needed: false, reason: '画面内容清楚，没有待核实的视觉疑点。' }])(
+  'accepts a complete explicit review with resolved observations and context selection %j', async (contextRequest) => {
+    const f = await fixture(), signal = new AbortController().signal
+    const review = structuredClone(f.review)
+    review.id = VideoReviewId('complete-explicit-review')
+    review.context_policy = 'explicit'
+    const observation = review.frames[0]?.observation
+    if (observation === undefined) throw Error('Expected the completed fixture observation')
+    if (contextRequest !== undefined) observation.context_request = contextRequest
+    saveReview(f.readReviews, f.session, review)
+    await writeFile(f.binding.inspectionPath, reviewEvidenceJson(review))
+    const inspectionSha256 = digest(await readFile(f.binding.inspectionPath))
+    const binding = { ...f.binding, reviewId: review.id, inspectionSha256 }
+    const observationBinding = { ...f.observation, reviewId: review.id, inspectionSha256 }
+    f.issue('video_inspect', { complete: true, path: review.path, source_version: review.source_version,
+      review_id: review.id, observation_session_id: f.session.id, observation_report: binding.inspectionPath,
+      observation_report_sha256: inspectionSha256 })
+    await expect(f.verify(binding)).resolves.toBeUndefined()
+    await expect(f.verifyObservation(observationBinding)).resolves.toBeUndefined()
+    const restored = Session.create(f.session.id, f.session.snapshotEvents(), f.session.header)
+    await expect(f.verifySourceQa(restored, binding, signal)).resolves.toBeUndefined()
+    await expect(f.verifyObservations(restored, observationBinding, signal)).resolves.toBeUndefined()
+  })
+
+it.each([undefined,
+  { needed: false, reason: '邻帧不能核实声音来源。' },
+  { needed: true, reason: '核对相邻画面中手部是否接触墙面。' },
+])('keeps unresolved source uncertainty rejected with explicit context selection %j', async (contextRequest) => {
+  const f = await fixture(), signal = new AbortController().signal
+  const review = structuredClone(f.review)
+  review.id = VideoReviewId('explicit-review')
+  review.context_policy = 'explicit'
+  const observation = review.frames[0]?.observation
+  if (observation === undefined) throw Error('Expected the completed fixture observation')
+  observation.uncertainty = contextRequest?.needed === true ? '人物手部是否接触墙面仍不确定。' : '无法仅凭画面确认声音来源。'
+  if (contextRequest !== undefined) observation.context_request = contextRequest
+  saveReview(f.readReviews, f.session, review)
+  await writeFile(f.binding.inspectionPath, reviewEvidenceJson(review))
+  const inspectionSha256 = digest(await readFile(f.binding.inspectionPath))
+  const binding = { ...f.binding, reviewId: review.id, inspectionSha256 }
+  const observationBinding = { ...f.observation, reviewId: review.id, inspectionSha256 }
+  f.issue('video_inspect', { complete: true, path: review.path, source_version: review.source_version,
+    review_id: review.id, observation_session_id: f.session.id, observation_report: binding.inspectionPath,
+    observation_report_sha256: inspectionSha256 })
+  expect(reviewsOf(f.readReviews, f.session)[review.path]?.frames[0]?.observation).toEqual(observation)
+  await expect(f.verify(binding)).rejects.toThrow('SOURCE_QA_REVIEW')
+  await expect(f.verifyObservation(observationBinding)).rejects.toThrow('SOURCE_QA_REVIEW')
+  const restored = Session.create(f.session.id, f.session.snapshotEvents(), f.session.header)
+  expect(reviewsOf(f.readReviews, restored)[review.path]).toEqual(review)
+  await expect(f.verifySourceQa(restored, binding, signal)).rejects.toThrow('SOURCE_QA_REVIEW')
+  await expect(f.verifyObservations(restored, observationBinding, signal)).rejects.toThrow('SOURCE_QA_REVIEW')
+})
+
 it.each(['missing', 'failed', 'pending'] as const)('requires successful committed observation issuance: %s', async (kind) => {
   const f = await fixture({ ocr: false, report: false })
   if (kind === 'failed') f.issue('video_inspect', { complete: true, path: f.observation.mediaPath,

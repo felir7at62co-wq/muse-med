@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-05-explicit-video-review-context.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-05-explicit-video-review-context.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-05-explicit-video-review-context:
+  en: a05db7dccdfb52a5
+  zh: ea11ec2316cae130
+/2026-12-05-explicit-video-review-context/summary:
+  en: 3b2924b030d5fde9
+  zh: e62ba3884bfbb23c
+/2026-12-05-explicit-video-review-context/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-05-explicit-video-review-context/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-05-explicit-video-review-context/compatibility:
+  en: 138e28cdc39da32e
+  zh: b3019501f9f5d7e6
+/2026-12-05-explicit-video-review-context/verification:
+  en: aa052922c222e97c
+  zh: 4e5ccbfa018705b0
+/2026-12-05-explicit-video-review-context/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269
