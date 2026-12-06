@@ -174,14 +174,21 @@ it('asks the human to approve resolved episode IDs and keeps the existing projec
   onTestFinished(async () => { await rm(project, { recursive: true, force: true }) })
   await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708 }))
   const ledgerRoot = join(project, 'ledger')
+  let catalogueReads = 0
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = input instanceof Request ? input.url : input.toString()
-    if (init?.method !== 'GET' || !url.includes('/aigc/episode/list?scriptId=2708&pageNum=1&pageSize=1000')) {
-      throw new Error('Unexpected fixture request ' + url)
+    if (init?.method === 'GET' && url.includes('/aigc/episode/list?scriptId=2708&pageNum=1&pageSize=1000')) {
+      return Response.json({ code: 200, data: { total: catalogueReads++ === 0 ? 3 : 2, rows: [
+        { id: 401, episodeCount: 11 }, { id: 402, episodeCount: 12 },
+      ] } })
     }
-    return Response.json({ code: 200, data: { total: 2, rows: [
-      { id: 401, episodeCount: 11 }, { id: 402, episodeCount: 12 },
-    ] } })
+    if (init?.method === 'GET' && url.endsWith('/admin/aigc/video/task/42')) {
+      return Response.json({ code: 200, data: { id: 42, taskStatus: 'failed', realCost: '0' } })
+    }
+    if (init?.method === 'POST' && url.endsWith('/admin/aigc/video/task/sub/list')) {
+      return Response.json({ code: 200, data: { rows: [{ id: 99, taskStatus: 'failed' }] } })
+    }
+    throw new Error('Unexpected fixture request ' + url)
   })
   onTestFinished(() => { fetch.mockRestore() })
   const { ctx } = await configurationFixture({ hmr: false, rows: [
@@ -210,10 +217,15 @@ it('asks the human to approve resolved episode IDs and keeps the existing projec
   const change = { action: 'update_episode_video', script_id: 2708,
     project_dir: project, limit_cny: '100.00', expected_revision: previous.revision, episode_ids: [401, 402] }
   const adapter = new MockAdapter([
+    toolCallResponse('missing-episode-scope', 'jubian_budget', { ...change, episode_ids: undefined }),
+    toolCallResponse('duplicate-episode-scope', 'jubian_budget', { ...change, episode_ids: [401, 401] }),
+    toolCallResponse('incomplete-episode-catalogue', 'jubian_budget', change),
     toolCallResponse('unauthorized-episode', 'jubian_budget', { ...change, episode_ids: [400] }),
+    toolCallResponse('stale-budget-scope', 'jubian_budget', { ...change, expected_revision: 'stale' }),
     toolCallResponse('refused-episode-budget', 'jubian_budget', change),
     toolCallResponse('approved-episode-budget', 'jubian_budget', change),
     toolCallResponse('retry-episode-budget', 'jubian_budget', change),
+    toolCallResponse('retry-without-provider-scope', 'jubian_video', { method: 'retry', task_id: 42, idempotency_key: 'fixture-retry' }),
     textResponse('核对结束。'),
   ])
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -230,7 +242,17 @@ it('asks the human to approve resolved episode IDs and keeps the existing projec
     episode_video_limits_cents: { '401': 10000, '402': 10000 },
   })
   const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
-  expect(results.map(result => result.data.message.isError ?? false)).toEqual([true, true, false, false])
+  expect(results.map(result => result.data.message.isError ?? false)).toEqual([true, true, true, true, true, true, false, false, true])
+  const responses = ['original bound Muse session', 'distinct positive provider episode IDs', 'catalogue is incomplete or ambiguous',
+    'distinct episodes of the bound project', 'Budget revision changed', 'was not approved',
+    'episode_video_limits_cents', 'episode_video_limits_cents', '未发送请求']
+  for (const [index, result] of results.entries()) {
+    expect(JSON.stringify(result.data.message.content)).toContain(responses[index])
+  }
+  expect(fetch.mock.calls.some(([input]) => {
+    const url = input instanceof Request ? input.url : input.toString()
+    return url.includes('/task/retry/')
+  })).toBe(false)
   const saved: unknown = JSON.parse(await readFile(join(ledgerRoot, 'authorization.json'), 'utf8'))
   expect(saved).toMatchObject({ episode_video_approval_history: [{
     kind: 'user-answer', reference: 'episode-budget-operator/approved-episode-budget',

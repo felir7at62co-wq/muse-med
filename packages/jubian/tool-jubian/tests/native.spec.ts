@@ -12,8 +12,18 @@ import { stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import { bodyHash } from '../src/write.ts'
 import { assertNewNativeDispatchAllowed, positiveInteger, prepareVideoMethod, reconcileRecordedVideo, recoverVideoSubmission,
-  planFreshVideoVoices, readVideoBatchPreviews, resolveVideoBatchOptions, selectAssetsMethod,
+  planFreshVideoVoices, readVideoBatchPreviews, recordedBudgetEpisode, resolveVideoBatchOptions, selectAssetsMethod,
   submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from '../src/native.ts'
+
+const previewReadErrors = vi.hoisted(() => new Map<string, Error>())
+vi.mock('node:fs/promises', async () => {
+  const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  return { ...actual, async readFile(...args: Parameters<typeof actual.readFile>) {
+    const failure = typeof args[0] === 'string' ? previewReadErrors.get(args[0]) : undefined
+    if (failure !== undefined) throw failure
+    return await actual.readFile(...args)
+  } }
+})
 
 const URL_LEAD = 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/lead.jpg'
 const URL_GUEST = 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/guest.jpg'
@@ -2667,6 +2677,27 @@ describe('submit_video_batch', () => {
     ])
   })
 
+  it('keeps an unlisted episode on the ordinary project allowance even when all other configured scopes differ', async () => {
+    const { provider, items } = await batch(1, [], [402])
+    await episodeLimits({ '401': 0 })
+    await submitVideoMethod(clientFor(provider), ledger, { ...items[0]!,
+      estimated_cost_cny: '5.00', estimate_basis: 'Current fixture rate' })
+    expect(putCalls(provider)).toHaveLength(1)
+    const records = await ledger.records()
+    expect(records).toHaveLength(1)
+    expect(records[0]?.video_episode_id).toBeUndefined()
+  })
+
+  it('requires a CNY reservation for the enrolled episode even if the project uses another currency', async () => {
+    const { provider, items } = await batch(1, [], [401])
+    await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
+      projects: { '2708': { limit: '1000', unit: 'USD', estimates: { storyboard_native_submit: '5.00' } } },
+      episode_video_limits: { '2708': { '401': 10000 } } }))
+    await expect(submitVideoMethod(clientFor(provider), ledger, items[0]!)).rejects.toThrow('缺少本集的有效人民币报价')
+    expect(putCalls(provider)).toHaveLength(0)
+    expect(await ledger.records()).toEqual([])
+  })
+
   it('requires live episode identity and applies the episode ceiling to legacy generate with a frozen preview', async () => {
     const missing = await batch(1)
     await episodeLimits({ '401': 0 })
@@ -2728,6 +2759,31 @@ describe('submit_video_batch', () => {
     await writeFile(original.preview_path, '{}')
     await expect(submitVideoMethod(clientFor(provider), ledger, fresh)).rejects.toThrow('未核实分集归属')
     expect(putCalls(provider)).toHaveLength(0)
+  })
+
+  it('distinguishes unavailable historical preview evidence from real filesystem errors', async () => {
+    const { items } = await batch(1)
+    const item = items[0]!, path = await realpath(item.preview_path)
+    const bytes = await readFile(path)
+    const preview = JSON.parse(bytes.toString('utf8')) as NativeVideoPreview
+    const { record } = await ledger.begin({ idempotencyKey: item.idempotency_key, method: 'storyboard_native_submit',
+      scriptId: preview.scriptId, requestSha256: bodyHash(preview.payload), quotedAmount: '5.00', quoteUnit: 'CNY',
+      beforeTaskIds: [], videoPreviewPath: path })
+    const episodeOf = recordedBudgetEpisode(dirname(dirname(path)))
+    await expect(episodeOf(record)).resolves.toBeUndefined()
+    await expect(episodeOf({ ...record, method: 'storyboard_generate' })).resolves.toBeUndefined()
+    await writeFile(path, '{')
+    await expect(episodeOf(record)).resolves.toBeUndefined()
+    await writeFile(path, bytes)
+    try {
+      previewReadErrors.set(path, Object.assign(new Error('preview disappeared during read'), { code: 'ENOENT' }))
+      await expect(episodeOf(record)).resolves.toBeUndefined()
+      const denied = Object.assign(new Error('preview read denied'), { code: 'EACCES' })
+      previewReadErrors.set(path, denied)
+      await expect(episodeOf(record)).rejects.toBe(denied)
+    } finally {
+      previewReadErrors.delete(path)
+    }
   })
 
   it('reserves different agent estimates and rejects an over-budget batch before any PUT', async () => {

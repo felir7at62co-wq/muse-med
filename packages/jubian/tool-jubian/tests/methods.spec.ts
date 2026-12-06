@@ -1635,11 +1635,13 @@ describe('jubian_video', () => {
     expect(calls[2]?.path).toContain('/retry/42')
   })
   it('blocks new unpriced retries for a budgeted episode but keeps ordinary episodes and original keys', async () => {
-    let identity: { scriptId?: number; episodeId?: number } = { scriptId: 2708, episodeId: 401 }
+    let identity: { scriptId?: number; episodeId?: number } = {}
     const { client, calls } = stubClient(request => request.path.includes('sub/list')
       ? { rows: [{ id: 99, taskStatus: 'failed' }] } : { id: 42, taskStatus: 'failed', realCost: '0', ...identity })
     const args = { method: 'retry', task_id: 42, idempotency_key: 'existing-retry' }
-    await expect(videoMethod(client, ledger, args)).resolves.toMatchObject({ outcome: 'accepted' })
+    await expect(videoMethod(client, ledger, args, { episodeVideoBudget: true }))
+      .resolves.toMatchObject({ outcome: 'accepted' })
+    identity = { scriptId: 2708, episodeId: 401 }
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1, projects: {},
       episode_video_limits: { '2708': { '401': 10000 } } }))
     await expect(videoMethod(client, ledger, args)).resolves.toMatchObject({ replayed: true })
