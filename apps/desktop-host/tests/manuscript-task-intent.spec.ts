@@ -171,6 +171,11 @@ it.each([
   ['别改剧本，只导出Word。', false, true],
   ['Write a new screenplay and give me a Word file.', true, true],
   ['Update the procurement report and give me a Word file.', false, true],
+  ['继续第10集画面核验，不改视频、时间轴或交付文件。15.50 秒无对白字幕。不填写任何语音听校或发起生成。', false, false],
+  ['第10集只复验画面，不填写语音听校，记录画面是否还有对白字幕。', false, false],
+  ['请改写第10集的对白，不改视频、时间轴或交付文件。', true, false],
+  ['请修改第10集的对白，不改视频、时间轴或原有交付文件，再导出一份新 Word。', true, true],
+  ['请填写缺失对白并交付 Word 文档，不填写语音听校。', true, true],
 ])('retains explicit writing and file requirements: %s', (text, writing, file) => {
   expect(manuscriptDeliveryIntent(text)).toMatchObject({ writing, file })
 })

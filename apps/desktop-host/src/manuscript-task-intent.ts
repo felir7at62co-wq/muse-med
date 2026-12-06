@@ -20,6 +20,7 @@ export class ManuscriptTaskContextLimitError extends Error {
 
 function positiveText(text: string): string {
   return text.replace(/(?:不需要|不|勿|无需|不要|不必|不用)(?:再)?(?:进行|涉及|做)?(?:剧本|短剧|分集|分场|剧情|台词|对白)?(?:新增|改写|重写|修改|改稿|改变|续写|润色|创作|写作|修订|修正|修复|纠正|改)(?:\s*[\/、和或]\s*(?:新增|改写|重写|修改|改稿|改变|续写|润色|创作|修订|修正|修复|纠正|改))*(?:剧情|内容|稿件|剧本)?/gu, '')
+    .replace(/(?:不需要|不要|不必|不用|无需|勿|别|不)(?:再)?\s*填写/gu, '')
     .replace(negatedBareRevision, '')
     .replace(/\b(?:do not|don't|without|no need to)\s+(?:revise|rewrite|fix|repair|edit)(?:\s+(?:the|this))?(?:\s+(?:screenplay|plot|dialogue))?/giu, '')
 }
@@ -72,7 +73,16 @@ const englishFileRequest = String.raw`(?:give|send|export|save|provide|deliver|o
 const englishFile = new RegExp(String.raw`\b${englishFileRequest}`, 'iu')
 const negatedEnglishFile = new RegExp(String.raw`\b(?:do not|don't|without|no need to)\s+${englishFileRequest}`, 'giu')
 
-/** Classify actual user requests, preserving short continuations and excluding negated editing or screenplay creation.
+// A negative edit constraint can list existing outputs among the objects it protects.
+const protectedOutputs = new RegExp(
+  String.raw`(?:不需要|不要|不必|不用|无需|勿|别|不)(?:再)?\s*(?:更改|修改|改动|改|覆盖|动|碰)\s*`
+  + String.raw`(?:(?:原有|现有|已有|当前)?(?:成片|视频|时间[轴线]|字幕|音频|台词|剧情|分镜|剪映草稿|草稿|素材|文件)`
+  + String.raw`\s*(?:[、/]|或|和|与|以及|及)\s*)*`
+  + String.raw`(?:(?:原有|现有|已有|正式|最终|本地|任何)\s*)*(?:交付|输出|导出)(?:的)?\s*(?:文件|文档)`,
+  'gu',
+)
+
+/** Classify human screenplay requests and short continuations while respecting negative edit, writing and delivery constraints.
  * @param text - Human-authored request, never manuscript contents or model prose.
  * @returns Writing, continuation and file requirement flags for this request.
  */
@@ -81,6 +91,7 @@ export function manuscriptDeliveryIntent(text: string): { writing: boolean; cont
   const action = /重写|改写|创作|写作|编写|续写|改稿|润色|精修|写|修改|修订|修正|修复|纠正|rewrite|write|revise|\bfix\b|\brepair\b/iu.test(positive)
     || /(?:生成|generate).{0,12}(?:剧本|短剧|分集|分场|screenplay)/iu.test(positive)
   const fileRequest = text.replace(/(?:不需要|不必|不要|不用|无需|勿|不)(?:再|另外|额外)?(?:(?:生成|导出|保存|交付|提供|输出)(?:\s*[或和、/]\s*(?:生成|导出|保存|交付|提供|输出))*)?\s*(?:文件|文档|Word|DOCX|Markdown)(?:\s*(?:格式)?(?:文件|文档))?/giu, '')
+    .replace(protectedOutputs, '')
     .replace(negatedEnglishFile, '')
   const file = /(?:交付|生成|导出|保存|提供|给我?|发送|发我|输出|做成|转成).{0,24}(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b)/iu.test(fileRequest)
     || /(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b|本子|稿子).{0,12}(?:交付|导出|保存|给我|发我)/iu.test(fileRequest)

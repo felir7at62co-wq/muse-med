@@ -11,6 +11,7 @@ it.each([
   ['tutorial', '讲解 Python 代码如何生成短剧文档，只讲原理与示例，不运行代码，也不交付文件。'],
   ['chat', '只聊这份短剧的剧情，不需要文件；code_stdout 和 code_reference 只是示例标签。'],
   ['no-file', '先讨论怎么改写四集短剧，直接在聊天里说明，不要生成或提供文件。'],
+  ['picture-review', '继续第10集画面核验，不改视频、时间轴或交付文件。15.50 秒无对白字幕。不填写任何语音听校或发起生成。'],
 ] as const)('handles absent execution receipts for %s', async (mode, task) => {
   const patch = fileURLToPath(new URL('./fixtures/manuscript-no-receipt/cordis.yml', import.meta.url))
   const { stderr } = await runLoaderSmoke({

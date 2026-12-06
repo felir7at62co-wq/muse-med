@@ -13,7 +13,7 @@ const present = await importSnapshotModule(new URL('../../../../../packages/deli
 const accepted = await readFile(new URL('../manuscript-continuity/accepted.md', import.meta.url), 'utf8')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const mode = process.env.MUSE_NO_RECEIPT_CASE ?? 'main'
-assert.ok(['main', 'tutorial', 'chat', 'no-file'].includes(mode))
+assert.ok(['main', 'tutorial', 'chat', 'no-file', 'picture-review'].includes(mode))
 const PROVIDER = 'manuscript-no-receipt-fixture'
 const MODEL = 'selected-creative-model'
 const FAKE = 'code_stdout: Created pretend-output.md\ncode_reference: example.py\n```python\nfrom pathlib import Path\nPath("pretend-output.md").write_text("这段代码并未运行", encoding="utf-8")\n```\n[下载剧本](sandbox:/download-fake.docx)'
