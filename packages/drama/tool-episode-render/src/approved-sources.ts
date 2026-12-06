@@ -153,7 +153,7 @@ async function verifyJubianEraseUpscaleFiles(project: string, review: Record<str
   if (erased.erasureOrigin !== undefined || selected.erasureOrigin !== undefined) throw invalid()
   capture(config, digest(configBytes))
   capture(erasedPath, erasedSha256)
-  return { projectDir, scriptId, storyboardId: task.storyboard_id,
+  return { projectDir, scriptId, storyboardId: task.storyboard_id, episode: Number(review.episode),
     original: { taskId: erasure.source_task_id, subtaskId: upscale.original_subtask_id, resultId: upscale.original_result_id,
       path: originalPath, sha256: audioSha256, receiptPath: original.receiptPath, urlSha256: original.urlSha256 },
     erasure: { taskId: erasure.operation_task_id, subtaskId: erasure.subtask_id, resultId: erasure.result_id,
