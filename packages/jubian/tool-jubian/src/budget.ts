@@ -49,12 +49,32 @@ function ambiguousBudget(text: string): boolean {
     || /每包|每次|单次|单包|per\s+(?:task|call|package)/i.test(text)
 }
 
-function approvedAmounts(text: string): number[] {
-  const subject = /(?:总预算|预算上限|预算|总额度|额度|(?:total\s+)?budget|ceiling|limit)\s*/
+/** Attribute an amount to its own budget clause, not later production instructions. */
+function episodeBudgetAmount(text: string, start: number, end: number): boolean {
+  const boundary = /[。！？!?；;，,\n]|\.(?=\s|$)/gu
+  const prefix = text.slice(0, start), suffix = text.slice(end)
+  const prior = [...prefix.matchAll(boundary)].at(-1), next = suffix.search(boundary)
+  const before = prefix.slice(prior === undefined ? 0 : prior.index + prior[0].length)
+  const after = next < 0 ? suffix : suffix.slice(0, next)
+  const project = [...before.matchAll(/项目|工程|整剧|全剧|\bproject(?=\s|[#：:=]|\d)|\bseries\b/giu)].at(-1)?.index ?? -1
+  const episode = [...before.matchAll(
+    /每(?:一)?集|本集|单集|下一集|第\s*(?:\d+|[零〇一二三四五六七八九十百千两]+)\s*集|\b(?:per|each|this|single)\s+episode\b|\bep(?:isode)?[ ._-]*\d+\b/giu,
+  )].at(-1)?.index ?? -1
+  const rate = /^\s*(?:(?:是|为|就是|is)\s*)?(?:元|CNY|yuan)?\s*(?:[\/／]\s*(?:集|episode\b)|每(?:一)?集|一集|per\s+episode\b)/iu
+  const allocation = /^\s*(?:元|CNY|yuan)?\s*(?:用于|给|供|for)\s*(?:第?\s*(?:\d+|[零〇一二三四五六七八九十百千两]+)\s*集|episode\s*\d+\b)/iu.exec(after)
+  const range = allocation !== null && /^\s*(?:[-–—~至到]|through|to)\s*(?:第|episode\s*)?\s*\d+/iu.test(after.slice(allocation[0].length))
+  return episode > project || rate.test(after) || allocation !== null && !range
+}
+
+const budgetSubject = /(?:总预算|预算上限|预算|总额度|额度|(?:total\s+)?budget|ceiling|limit)\s*/
+
+function approvedAmounts(text: string, projectTotal: boolean): number[] {
   const action = /(?:(?:调整|提高|增加|设置|设|改|定|批准|授权)(?:到|为|成)?|为|是|就是|set\s+(?:to|at)|raise\s+to|is|[=:：])?\s*/
   const amount = /[¥￥]?\s*(\d+(?:\.\d{1,2})?)(?![\d.万亿千百])/
-  const pattern = new RegExp(subject.source + action.source + amount.source, 'gi')
-  return [...text.matchAll(pattern)].map(match => budgetCents(match.slice(1).join('')))
+  const pattern = new RegExp(budgetSubject.source + action.source + amount.source, 'gi')
+  return [...text.matchAll(pattern)]
+    .filter(match => !projectTotal || !episodeBudgetAmount(text, match.index, match.index + match[0].length))
+    .map(match => budgetCents(match.slice(1).join('')))
 }
 
 // Tie a separate allowance to the source jobs shown to the operator. An HD-only
@@ -72,6 +92,7 @@ function matchesBudgetScope(text: string, sourceIds?: readonly number[]): boolea
 /**
  * Find exact user budget approval in the current maintained conversation messages.
  * Assistant prose and self-reported authorization never count; a later budget answer supersedes earlier amounts.
+ * Episode amounts do not authorize a project ceiling; an exact-source upscale allowance is separate.
  * @param messages - Current Session message projection, including genuine ask_user_question results.
  * @param sessionId - Session identity included in saved evidence references.
  * @param scriptId - Exact project whose total ceiling changes.
@@ -104,7 +125,7 @@ export function budgetApproval(messages: readonly Message[], sessionId: string, 
       if (projects.length > 1) return refuse()
       if (scopes[index] !== scriptId) continue
       if (ambiguousBudget(text) || !matchesBudgetScope(text, sourceIds)) return refuse()
-      const amounts = approvedAmounts(text)
+      const amounts = approvedAmounts(text, sourceIds === undefined)
       if (/[?？]|是否|能否|可以吗/i.test(text)
         || amounts.length !== 1 || amounts[0] !== cents) return refuse()
       return { kind: 'user-message', reference: `${sessionId}/${message.id}`, text }
@@ -127,6 +148,8 @@ export function budgetApproval(messages: readonly Message[], sessionId: string, 
     if (questionProjects.length !== 1 || questionProjects[0] !== scriptId
       || !/(总预算|总额度|预算上限|total\s+(?:budget|ceiling)|project\s+budget)/i.test(questionText)
       || ambiguousBudget(questionText) || !matchesBudgetScope(questionText, sourceIds)) return refuse()
+    if (sourceIds === undefined && [...questionText.matchAll(new RegExp(budgetSubject.source, 'gi'))]
+      .some(match => episodeBudgetAmount(questionText, match.index, match.index + match[0].length))) return refuse()
     const labels = Array.isArray(question.options) ? question.options.map(record).map(option => option?.label) : []
     if (answer.selected.some(selected => typeof selected !== 'string' || !labels.includes(selected))) return refuse()
     const selected: unknown[] = answer.selected
