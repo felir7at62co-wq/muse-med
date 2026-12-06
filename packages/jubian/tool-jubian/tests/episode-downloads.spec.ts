@@ -14,6 +14,8 @@ const SCRIPT = 5542, EPISODE = 46737
 const CARDS: Record<number, string> = { 101: 'EP01-P01', 102: 'EP01-P02', 103: 'EP01-P03', 104: 'EP01-P04', 105: 'EP01-P05' }
 const URLS: Record<number, string> = { 101: 'https://media.example/a.mp4', 102: 'https://media.example/b.mp4',
   103: 'https://media.example/c.mp4', 105: 'https://media.example/e.mp4' }
+/** Card 103's result was upscaled later: the provider keeps the original in tosVideoUrl and the new file in lastTosVideoUrl. */
+const UPSCALED: Record<number, string> = { 103: 'https://media.example/c-1080p.mp4' }
 
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 
@@ -41,7 +43,9 @@ function fixture() {
     } else if (path.startsWith('/admin/aigc/video/task/sub/list?')) {
       const id = Number(body?.aigcVideoTaskId), storyboard = id / 10
       data = { total: 1, rows: [{ id: id + 1, aigcVideoTaskId: id, scriptId: SCRIPT, storyboardId: storyboard, taskStatus: 'succeeded',
-        modelId: 'doubao-seedance-2.5', resolution: '480p', resultList: [{ firstResultId: id + 2, tosVideoUrl: URLS[storyboard] }] }] }
+        modelId: 'doubao-seedance-2.5', resolution: '480p', resultList: [{ firstResultId: id + 2, tosVideoUrl: URLS[storyboard],
+          ...UPSCALED[storyboard] === undefined ? {} : { lastTosVideoUrl: UPSCALED[storyboard], lastTaskType: 20,
+            lastResultStatus: 'succeeded', hdCount: 1 } }] }] }
     } else if (path.startsWith('/admin/aigc/video/task/list?')) {
       data = { total: 0, rows: [] }
     } else throw new Error(`Unexpected fixture read: ${path}`)
@@ -76,11 +80,13 @@ describe('per-episode download reconciliation', () => {
       resolveVideoSourceOptions(), resolveEpisodeDownloadOptions())
     expect(result).toMatchObject({
       complete: true,
-      summary: { cards: 5, cards_checked: 5, downloaded: 2, verified_files: 2, not_downloaded: [103], changed: [102],
+      summary: { cards: 5, cards_checked: 5, downloaded: 2, verified_files: 2, earlier_only: [], not_downloaded: [103], changed: [102],
         no_source: [104], unknown: [], unmatched_receipts: 1, name_mismatches: 1, unassigned_project_cards: 0 },
       cards: [
-        { storyboard_id: 101, status: 'downloaded', sources: [{ task_id: 1010, subtask_id: 1011, downloaded: true }],
-          files: [{ path: first, file: 'verified', name_matches_card: true }] },
+        { storyboard_id: 101, status: 'downloaded', current_downloaded: true,
+          sources: [{ task_id: 1010, subtask_id: 1011, first_result_id: 1012, downloaded: true, current_downloaded: true }],
+          files: [{ path: first, file: 'verified', name_matches_card: true, task_id: 1010, subtask_id: 1011, first_result_id: 1012,
+            version: 'current' }] },
         { storyboard_id: 102, status: 'changed', files: [{ path: changed, file: 'changed' }] },
         { storyboard_id: 103, status: 'not_downloaded', files: [] },
         { storyboard_id: 104, status: 'no_source', sources: [] },
@@ -92,6 +98,25 @@ describe('per-episode download reconciliation', () => {
     // The file named like card 103 does not count for it: its receipt names another source.
     expect(calls.every(call => call.method === 'GET' || call.path.startsWith('/admin/aigc/video/task/sub/list?'))).toBe(true)
     expect(calls.some(call => call.path.includes('/storyboard/201') || call.path.includes('/byStoryboard/201'))).toBe(false)
+  })
+
+  it('names the result behind each file and whether it is the result\'s current file or one a later upscale replaced', async () => {
+    const reconcile = async () => await reconcileEpisodeDownloads(fixture().client,
+      { script_id: SCRIPT, episode_id: EPISODE, download_dir: root }, resolveVideoSourceOptions(), resolveEpisodeDownloadOptions())
+    const earlier = await saved(root, 'EP01-P03-480p.mp4', URLS[103]!)
+    expect(await reconcile()).toMatchObject({
+      summary: { downloaded: 1, earlier_only: [103], not_downloaded: [101, 102, 105] },
+      cards: [{}, {}, { storyboard_id: 103, status: 'downloaded', current_downloaded: false,
+        sources: [{ task_id: 1030, subtask_id: 1031, first_result_id: 1032, downloaded: true, current_downloaded: false }],
+        files: [{ path: earlier, file: 'verified', task_id: 1030, subtask_id: 1031, first_result_id: 1032, version: 'earlier' }] }, {}, {}],
+    })
+    const current = await saved(root, 'EP01-P03-1080p.mp4', UPSCALED[103]!)
+    expect(await reconcile()).toMatchObject({
+      summary: { downloaded: 1, earlier_only: [] },
+      cards: [{}, {}, { storyboard_id: 103, current_downloaded: true,
+        sources: [{ downloaded: true, current_downloaded: true }],
+        files: [{ path: current, version: 'current' }, { path: earlier, version: 'earlier' }] }, {}, {}],
+    })
   })
 
   it('reports a bounded scan and an unchecked card instead of absence', async () => {
