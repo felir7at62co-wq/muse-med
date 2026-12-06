@@ -13,7 +13,7 @@ const present = await importSnapshotModule(new URL('../../../../../packages/deli
 const accepted = await readFile(new URL('../manuscript-continuity/accepted.md', import.meta.url), 'utf8')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const mode = process.env.MUSE_NO_RECEIPT_CASE ?? 'main'
-assert.ok(['main', 'tutorial', 'chat', 'no-file', 'picture-review', 'picture-review-continuation'].includes(mode))
+assert.ok(['main', 'tutorial', 'chat', 'no-file', 'picture-review', 'picture-review-continuation', 'video-stage-delivery'].includes(mode))
 const reviewAfterDraft = mode === 'picture-review-continuation'
 const reviewScope = '继续，只复验画面，不改交付文件。'
 const PROVIDER = 'manuscript-no-receipt-fixture'

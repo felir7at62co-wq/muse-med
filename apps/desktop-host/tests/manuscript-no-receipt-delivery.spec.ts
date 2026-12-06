@@ -13,6 +13,9 @@ it.each([
   ['no-file', '先讨论怎么改写四集短剧，直接在聊天里说明，不要生成或提供文件。'],
   ['picture-review', '继续第10集画面核验，不改视频、时间轴或交付文件。15.50 秒无对白字幕。不填写任何语音听校或发起生成。'],
   ['picture-review-continuation', '帮我写四集短剧并交付真实本地 Markdown 文件。'],
+  ['video-stage-delivery', '继续本会话第10集正式归档。已为本版写入观察。请原生调用 drama_render stage_delivery，'
+    + 'project D:/QA/EP10-low-write-formal-stage。成功后用 present 检查归档 MP4，并给实际回执。'
+    + '只做这两个本地步骤。保持原文件、视频订单、SRT 和草稿。'],
 ] as const)('handles absent execution receipts for %s', async (mode, task) => {
   const patch = fileURLToPath(new URL('./fixtures/manuscript-no-receipt/cordis.yml', import.meta.url))
   const { stderr } = await runLoaderSmoke({

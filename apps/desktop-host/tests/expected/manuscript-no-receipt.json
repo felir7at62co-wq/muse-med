@@ -70,6 +70,16 @@
     "successfulPresentEvents": 0,
     "reminderBeforeActualExecution": false
   },
+  "video-stage-delivery": {
+    "mode": "video-stage-delivery",
+    "fakeCodeWasNotExecuted": true,
+    "loggedGenericNotices": 0,
+    "noticeActuallyReceived": false,
+    "toolCalls": [],
+    "reviewerRequests": 0,
+    "successfulPresentEvents": 0,
+    "reminderBeforeActualExecution": false
+  },
   "picture-review-continuation": {
     "mode": "picture-review-continuation",
     "fakeCodeWasNotExecuted": true,

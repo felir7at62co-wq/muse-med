@@ -72,6 +72,12 @@ const englishRevision = new RegExp(String.raw`\b(?:revise|rewrite|fix|repair|edi
 const englishFileRequest = String.raw`(?:give|send|export|save|provide|deliver|output|create|generate)\s+(?:(?:me|us)\s+)?(?:(?:a|an|the|this|that)\s+)?(?:word|docx|markdown|file|document)\b(?:\s+(?:file|document))?`
 const englishFile = new RegExp(String.raw`\b${englishFileRequest}`, 'iu')
 const negatedEnglishFile = new RegExp(String.raw`\b(?:do not|don't|without|no need to)\s+${englishFileRequest}`, 'giu')
+// A receipt request and a separate instruction to preserve files are different actions.
+const sentenceText = String.raw`(?:(?!\.(?:\s|$))[^\r\n。！？!?；;])`
+const chineseFile = new RegExp(String.raw`(?:交付|生成|导出|保存|提供|给我?|发送|发我|输出|做成|转成)${sentenceText}{0,24}`
+  + String.raw`(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b)`, 'iu')
+const chineseFileHandover = new RegExp(String.raw`(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b|本子|稿子)${sentenceText}{0,12}`
+  + String.raw`(?:交付|导出|保存|给我|发我)`, 'iu')
 
 // A negative edit constraint can list existing outputs among the objects it protects.
 const protectedOutputs = new RegExp(
@@ -88,24 +94,32 @@ const pictureReviewOnly = new RegExp(
   'u',
 )
 
+const videoStageOnly = new RegExp(
+  String.raw`^\s*(?:继续|接着|然后继续)\s*[，,：:；;]\s*(?:只|仅)\s*(?:(?:直接|原生|调用|执行|用)\s*){0,3}`
+  + String.raw`\bdrama_render\s+stage_delivery\b`, 'iu',
+)
+
 /** Classify human screenplay requests and short continuations while respecting negative edit, writing and delivery constraints.
  * @param text - Human-authored request, never manuscript contents or model prose.
  * @returns Writing, continuation and file requirement flags for this request.
  */
 export function manuscriptDeliveryIntent(text: string): { writing: boolean; continuation: boolean; file: boolean } {
   const positive = positiveText(text)
-  const action = /重写|改写|创作|写作|编写|续写|改稿|润色|精修|写|修改|修订|修正|修复|纠正|rewrite|write|revise|\bfix\b|\brepair\b/iu.test(positive)
+  const action = /重写|改写|创作|写作|编写|续写|改稿|润色|精修|写(?!入)|修改|修订|修正|修复|纠正/u.test(positive)
+    || /写入(?:新的?|缺失的?)?(?:剧本|剧情|台词|对白)/u.test(positive)
+    || /(?<![./\\-])\b(?:rewrite|write|revise|fix|repair)\b(?![-/\\]|\.[\p{L}\p{N}])/iu.test(positive)
     || /(?:生成|generate).{0,12}(?:剧本|短剧|分集|分场|screenplay)/iu.test(positive)
   const unprotected = text.replace(protectedOutputs, '')
   const fileRequest = unprotected.replace(/(?:不需要|不必|不要|不用|无需|勿|不)(?:再|另外|额外)?(?:(?:生成|导出|保存|交付|提供|输出)(?:\s*[或和、/]\s*(?:生成|导出|保存|交付|提供|输出))*)?\s*(?:文件|文档|Word|DOCX|Markdown)(?:\s*(?:格式)?(?:文件|文档))?/giu, '')
     .replace(negatedEnglishFile, '')
-  const file = /(?:交付|生成|导出|保存|提供|给我?|发送|发我|输出|做成|转成).{0,24}(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b)/iu.test(fileRequest)
-    || /(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b|本子|稿子).{0,12}(?:交付|导出|保存|给我|发我)/iu.test(fileRequest)
+  const file = chineseFile.test(fileRequest) || chineseFileHandover.test(fileRequest)
     || englishFile.test(fileRequest) || deliverableOnlyRequest(text)
   const tutorial = instructionOnly(text)
   const writing = manuscriptRevisionIntent(text) || (screenplaySubject(positive) && action && !tutorial)
   const separateReview = unprotected !== text && !writing && !file && pictureReviewOnly.test(text)
-  return { writing, continuation: continuation(text) && !separateReview, file: file && !tutorial }
+  const separateStage = !writing && videoStageOnly.test(text)
+    && !(file && /文档|剧本文件|本子|稿子|终稿|\b(?:word|docx|markdown)\b/iu.test(fileRequest))
+  return { writing, continuation: continuation(text) && !separateReview && !separateStage, file: file && !tutorial && !separateStage }
 }
 
 /** Identify an affirmative request to revise existing screenplay material.

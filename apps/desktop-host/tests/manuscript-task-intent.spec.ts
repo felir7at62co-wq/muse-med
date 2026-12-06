@@ -198,6 +198,30 @@ it.each([
   expect(manuscriptDeliveryIntent(text)).toMatchObject({ writing, file })
 })
 
+it.each([
+  '继续本会话第10集正式归档。已为 films["10"] 写入本版观察和 audio.identical_to。'
+    + '请原生调用 drama_render stage_delivery，project D:/QA/EP10-low-write-formal-stage，output exports/current.mp4。'
+    + '成功后用 present 检查正式归档 MP4，并给实际回执。只做这两个本地步骤。保持原文件、视频订单、SRT 和草稿。',
+  '第10集已写入本版观察，请归档成片。',
+  '第10集从 D:/QA/low-write-formal-stage 回读成片。',
+  '第10集只回读 write.ts 的工具说明。',
+  '第10集归档后给实际回执。保持原文件。',
+  '第10集归档后给实际回执. 保持原文件。',
+])('keeps technical writes, paths and receipts outside screenplay delivery: %s', (text) => {
+  expect(manuscriptDeliveryIntent(text)).toEqual({ writing: false, continuation: false, file: false })
+  expect(manuscriptRevisionIntent(text)).toBe(false)
+})
+
+it.each([
+  ['继续，只用 drama_render stage_delivery 归档第10集 MP4 文件，给实际回执。保持原文件。', false, false, false],
+  ['继续，只调用原生 drama_render stage_delivery 归档第10集 MP4。再把 Word 文件发给我。', false, true, true],
+  ['继续，只用 drama_render stage_delivery 归档第10集。另写一段对白并交付 Word。', true, true, true],
+  ['请写入缺失台词并生成 Word。再用 drama_render stage_delivery 归档 MP4。', true, false, true],
+  ['请创作新剧本。导出 final.docx。', true, false, true],
+] as const)('distinguishes explicit video-only continuation from mixed delivery: %s', (text, writing, continuation, file) => {
+  expect(manuscriptDeliveryIntent(text)).toEqual({ writing, continuation, file })
+})
+
 it('recognizes repair as writing without relying on a negated code example', () => {
   expect(manuscriptDeliveryIntent('请修正 candidate.md 的剧情前后混乱，输出真实 final.md。').writing).toBe(true)
   expect(manuscriptDeliveryIntent('修复这份剧本并导出 Word。').writing).toBe(true)
