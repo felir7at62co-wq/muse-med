@@ -1129,7 +1129,12 @@ async function checkNativeEpisodeBudget(ledger: JubianLedger, scriptId: number, 
   return new Set(newReservations.keys())
 }
 
-/** Resolve an untagged order only from its original, verified local preview. */
+/**
+ * Resolve an untagged order from its original, verified local preview.
+ * @param directory - Workspace of the bound Jubian project.
+ * @param signal - Cancellation for the workspace and preview reads.
+ * @returns A resolver that returns the verified provider episode ID, or undefined if the evidence is incomplete.
+ */
 export function recordedBudgetEpisode(directory: string, signal?: AbortSignal):
 (record: JubianLedgerRecord) => Promise<number | undefined> {
   let project: ReturnType<typeof recoveryProject> | undefined
