@@ -11,7 +11,7 @@ words), with the draft lines behind the verdict and the tester's evidence images
 
 <root> is the folder the draft paths are relative to, usually a 剧本库. `--baseline` checks the draft each case was written from;
 every case must come out 又错了 there before the cases are trusted on reruns. `--name` gives the rerun drafts' paths with
-`{drama}` and `{episode}`, for example `'{drama}/第{episode}集-回归-7a3bfca2a6.md'`. A draft's notes are its lines from the first
+`{drama}` and `{episode}`, for example `'{drama}/第{episode}集-回归-<commit>.md'`. A draft's notes are its lines from the first
 heading that names 说明, 核对, 备注, 依据 or 存疑 (or a `---` line, or a line saying 不属于正文) to the end, plus every sibling file
 named `<draft stem>-*.md` such as a separate 核对单; the lines before are the body.
 
