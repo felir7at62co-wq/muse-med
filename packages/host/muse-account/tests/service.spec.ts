@@ -340,6 +340,34 @@ it('never forwards an unexpected storage error message across Remote', async () 
   })
 })
 
+it('forwards the chosen transcription service and lists the services through the Host service', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'muse-asr-service-'))
+  const context = new Context(), id = randomUUID(), seen: Array<{ url: string; service: string | null }> = []
+  const listing = { services: [{ service_version: 'flash', yuan_per_hour: 4.5 }, { service_version: 'standard-v2', yuan_per_hour: 0.8 }], default: 'flash', routes: { subtitles: 'flash', screenplay: 'standard-v2' } }
+  try {
+    const sessionFile = join(dir, 'session.json'), file = join(dir, 'clip.wav')
+    await writeMuseSession(sessionFile, { baseUrl: 'https://muse.test', cookie: '__Host-muse=fixture-session', username: 'alice' })
+    await writeFile(file, 'fixture audio')
+    const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-in', username: 'alice', verified: false })
+    const asr = new MuseAsrClient({ baseUrl: 'https://muse.test', sessionFile, requestTimeoutMs: 1000, fetcher: async (url, init) => {
+      const path = new URL(url instanceof URL ? url.href : typeof url === 'string' ? url : url.url).pathname
+      seen.push({ url: path, service: new Headers(init?.headers).get('x-muse-asr-service') })
+      return Response.json(path === '/api/asr/services' ? listing : { id, status: 'processing', service_version: 'standard-v2', cost: { yuan_per_hour: 0.8, fen: 1, yuan: '0.01', state: 'quoted' } })
+    } })
+    await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') }, status, login: async () => { throw new Error('Unused fixture login') }, logout: status }, asr })
+    const service = context.get('museAccount') as MuseAccountService
+    expect(await service.audioServices()).toEqual(listing)
+    expect(await service.submitAudio(file, id, 'a'.repeat(64), 'zh', undefined, undefined, 'standard-v2')).toMatchObject({ cost: { fen: 1, state: 'quoted' } })
+    expect(seen).toEqual([{ url: '/api/asr/services', service: null }, { url: '/api/asr/jobs', service: 'standard-v2' }])
+    const controller = new AbortController(), reason = new Error('cancelled service call')
+    controller.abort(reason)
+    await expect(service.audioServices(controller.signal)).rejects.toBe(reason)
+  } finally {
+    await context.fiber.dispose()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('forwards the receipt purpose through the Host service without adding transcription to Remote', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'muse-asr-service-'))
   const context = new Context(), id = randomUUID(), headers: Headers[] = []
@@ -554,6 +582,7 @@ it('keeps logout and feedback failures fixed and reports missing cloud transcrip
     .rejects.toMatchObject({ code: 'muse-feedback/unavailable' })
   await expect(service.submitAudio('/missing', 'id', 'digest', 'zh')).rejects.toThrow('unavailable')
   await expect(service.audioStatus('id')).rejects.toThrow('unavailable')
+  await expect(service.audioServices()).rejects.toThrow('unavailable')
 })
 
 it('preserves a recognized feedback refusal without forwarding its local detail', async () => {

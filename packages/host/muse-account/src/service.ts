@@ -6,7 +6,7 @@ import { MuseAccountController, MuseAccountInputError } from './account.ts'
 import { MuseGatewayError } from './gateway.ts'
 import type { MuseBrowserLogin } from './browser-login.ts'
 import type { MuseBrowserLoginAttempt, MuseBrowserLoginId, MuseBrowserLoginResult } from './types.ts'
-import { MuseAsrClient, type MuseAsrJob, type MuseAsrPurpose } from './asr.ts'
+import { MuseAsrClient, type MuseAsrJob, type MuseAsrPurpose, type MuseAsrServiceListing, type MuseAsrServiceVersion } from './asr.ts'
 import type { MuseModels } from './models.ts'
 import { MuseFeedbackError, type MuseFeedbackClient } from './feedback.ts'
 import type { MuseFeedbackRequest, MuseFeedbackReceipt } from './types.ts'
@@ -580,11 +580,23 @@ export class MuseAccountService extends TypertRemoteService {
    * @param language - Recognition language.
    * @param purpose - Receipt-bound use; omit only for a legacy receipt without a purpose.
    * @param signal - Cancellation of the local upload, without cancelling an accepted gateway task.
+   * @param service - Recognition service to run instead of the purpose's route; the persisted choice of the receipt.
    * @returns Account-scoped task status without session or provider credentials.
    */
-  async submitAudio(file: string, id: string, sha256: string, language: 'zh' | 'auto', purpose?: MuseAsrPurpose, signal?: AbortSignal): Promise<MuseAsrJob> {
+  async submitAudio(file: string, id: string, sha256: string, language: 'zh' | 'auto', purpose?: MuseAsrPurpose, signal?: AbortSignal,
+    service?: MuseAsrServiceVersion): Promise<MuseAsrJob> {
     if (!this.asr) throw new Error('MUSE cloud transcription is unavailable in this Host')
-    return await this.asr.submit(file, id, sha256, language, purpose, signal)
+    return await this.asr.submit(file, id, sha256, language, purpose, signal, service)
+  }
+
+  /**
+   * List the transcription services this account's gateway can run and what each costs per audio hour.
+   * @param signal - Cancellation of this request.
+   * @returns The services, the default service and the service each purpose routes to.
+   */
+  async audioServices(signal?: AbortSignal): Promise<MuseAsrServiceListing> {
+    if (!this.asr) throw new Error('MUSE cloud transcription is unavailable in this Host')
+    return await this.asr.services(signal)
   }
 
   /**

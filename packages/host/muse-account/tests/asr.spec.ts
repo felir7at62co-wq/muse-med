@@ -459,3 +459,60 @@ it('recovers an accepted upload and a stalled response body by querying the same
     await close
   }
 }, 15_000)
+
+it('names the chosen service in the upload and keeps the cost the gateway reports, not the other fields', async () => {
+  const id = randomUUID(), seen: Headers[] = []
+  const cost = { yuan_per_hour: 2.3, fen: 1, yuan: '0.01', state: 'quoted' }
+  const fetcher: typeof fetch = async (_url, init) => {
+    seen.push(new Headers(init!.headers))
+    return Response.json({ id, status: 'processing', service_version: 'standard-v1', duration_sec: 10, cost, price_note: 'extra' }, { status: 202 })
+  }
+  const { client, file } = await fixture(fetcher)
+  expect(await client.submit(file, id, 'a'.repeat(64), 'zh', 'screenplay', undefined, 'standard-v1')).toEqual({ id, status: 'processing', service_version: 'standard-v1', cost })
+  await client.submit(file, id, 'a'.repeat(64), 'zh', 'screenplay')
+  expect(seen.map(headers => headers.get('x-muse-asr-service'))).toEqual(['standard-v1', null])
+  expect(seen.map(headers => headers.get('x-muse-asr-purpose'))).toEqual(['screenplay', 'screenplay'])
+})
+
+it('keeps a job answer without a cost as it was, and refuses a cost that is not complete', async () => {
+  const id = randomUUID()
+  const answer = async (cost: unknown) => (await fixture(async () => Response.json({ id, status: 'complete', segments: [{ start: 0, end: 1, text: 'hi' }], ...cost === undefined ? {} : { cost } }))).client.get(id)
+  expect(await answer(undefined)).toEqual({ id, status: 'complete', segments: [{ start: 0, end: 1, text: 'hi' }] })
+  const good = { yuan_per_hour: 0.8, fen: 0, yuan: '0.00', state: 'not_charged' }
+  expect(await answer(good)).toMatchObject({ cost: good })
+  for (const bad of [null, [], 'free', { ...good, state: 'refunded' }, { ...good, fen: 1.5 }, { ...good, fen: -1 }, { ...good, yuan: '0.1' },
+    { ...good, yuan_per_hour: '0.8' }, { ...good, yuan_per_hour: -1 }, { yuan_per_hour: 0.8, fen: 0, state: 'charged' }]) {
+    await expect(answer(bad), JSON.stringify(bad)).rejects.toMatchObject({ code: 'response-invalid' })
+  }
+})
+
+it('lists the services the gateway offers with their prices, and says so when the gateway has no such route', async () => {
+  const listing = { services: [{ service_version: 'flash', yuan_per_hour: 4.5 }, { service_version: 'standard-v1', yuan_per_hour: 2.3 }, { service_version: 'standard-v2', yuan_per_hour: null }],
+    default: 'flash', routes: { subtitles: 'flash', screenplay: 'standard-v2' } }
+  const seen: Array<{ url: string; method: string | undefined }> = []
+  const { client } = await fixture(async (url, init) => {
+    seen.push({ url: url instanceof URL ? url.href : typeof url === 'string' ? url : url.url, method: init?.method })
+    return Response.json({ ...listing, note: 'extra' })
+  })
+  expect(await client.services()).toEqual(listing)
+  expect(seen).toEqual([{ url: 'https://muse.test/api/asr/services', method: 'GET' }])
+  await expect((await fixture(async () => Response.json({ error: 'Not Found' }, { status: 404 }))).client.services()).rejects.toMatchObject({ code: 'server-not-configured' })
+  await expect((await fixture(async () => new Response(null, { status: 303 }))).client.services()).rejects.toMatchObject({ code: 'sign-in-required' })
+  await expect((await fixture(async () => Response.json({ error: 'Muse cloud transcription is not configured on this server' }, { status: 503 }))).client.services())
+    .rejects.toMatchObject({ code: 'server-not-configured' })
+  for (const bad of [null, [], {}, { ...listing, services: [] }, { ...listing, default: 'standard-v3' }, { ...listing, routes: null }, { ...listing, routes: { subtitles: 'flash' } },
+    { ...listing, services: [{ service_version: 'flash', yuan_per_hour: '4.5' }] }, { ...listing, services: [{ service_version: 'other', yuan_per_hour: 1 }] },
+    { ...listing, services: [null] }, { ...listing, services: [{ service_version: 'flash', yuan_per_hour: -1 }] }]) {
+    await expect((await fixture(async () => Response.json(bad))).client.services(), JSON.stringify(bad)).rejects.toMatchObject({ code: 'response-invalid' })
+  }
+})
+
+it('tells a service the gateway has no resource for from any other refused request', async () => {
+  const id = randomUUID()
+  const refuse = async (body: unknown) => {
+    const { client, file } = await fixture(async () => Response.json(body, { status: 400 }))
+    return client.submit(file, id, 'a'.repeat(64), 'zh', undefined, undefined, 'standard-v1')
+  }
+  await expect(refuse({ error: 'This transcription service is not enabled on this server', error_code: 'invalid_request' })).rejects.toMatchObject({ code: 'service_not_enabled' })
+  await expect(refuse({ error: 'Invalid ASR request fields', error_code: 'invalid_request' })).rejects.toMatchObject({ code: 'request-rejected' })
+})

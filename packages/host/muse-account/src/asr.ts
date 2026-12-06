@@ -3,8 +3,34 @@ import { openAsBlob } from 'node:fs'
 import { readMuseAccountJson } from './account-details.ts'
 import { readMuseSession } from './session.ts'
 
-/** Transcription use chosen by the caller; the gateway owns the recognition service. */
+/** Transcription use chosen by the caller; the gateway routes each use to a recognition service unless the caller names one. */
 export type MuseAsrPurpose = 'subtitles' | 'screenplay'
+
+/** The recognition services a gateway can run: 极速版, 标准版 1.0 and 标准版 2.0. */
+export const MUSE_ASR_SERVICES = ['flash', 'standard-v1', 'standard-v2'] as const
+/** One recognition service, as `X-Muse-Asr-Service` names it and a job answer reports it. */
+export type MuseAsrServiceVersion = typeof MUSE_ASR_SERVICES[number]
+
+/** What the gateway's money ledger charges one transcription at the service's list price. */
+export interface MuseAsrCost {
+  /** List price per audio hour, in yuan. */
+  readonly yuan_per_hour: number
+  /** Amount in fen: the verified audio length at the list price, rounded up. */
+  readonly fen: number
+  /** The same amount in yuan with two decimals. */
+  readonly yuan: string
+  /** `quoted` while the job runs, `charged` once it finished with audio, `not_charged` when it failed. */
+  readonly state: 'quoted' | 'charged' | 'not_charged'
+}
+
+/** The services a gateway offers, with the list price per audio hour, and which service each use routes to by default. */
+export interface MuseAsrServiceListing {
+  readonly services: readonly { readonly service_version: MuseAsrServiceVersion; readonly yuan_per_hour: number | null }[]
+  /** The service a transcription without a use runs on. */
+  readonly default: MuseAsrServiceVersion
+  /** The service each use runs on when the caller names none. */
+  readonly routes: { readonly subtitles: MuseAsrServiceVersion; readonly screenplay: MuseAsrServiceVersion }
+}
 
 /** Bounded status returned by the account gateway, with optional safe routing metadata. */
 export type MuseAsrJob = MuseAsrMetadata & {
@@ -15,11 +41,13 @@ export type MuseAsrJob = MuseAsrMetadata & {
   readonly segments?: readonly MuseAsrSegment[]
   /** Receipts this account has not settled yet, as reported with a live response; absent from older gateways and receipts. */
   readonly account_inflight?: number
+  /** What this job costs; absent from gateways before the cost fields and while the ledger charges nothing. */
+  readonly cost?: MuseAsrCost
 }
 
 /** Safe gateway recovery instructions; no credential or provider response body is retained. */
 export interface MuseAsrMetadata {
-  readonly service_version?: 'flash' | 'standard-v1' | 'standard-v2'
+  readonly service_version?: MuseAsrServiceVersion
   readonly queued?: boolean
   readonly error_code?: 'provider_rejected' | 'provider_unavailable' | 'storage_unavailable'
   readonly provider_diagnostic?: {
@@ -88,6 +116,52 @@ export function parseMuseAsrMetadata(row: Record<string, unknown>): MuseAsrMetad
   }
 }
 
+function isMuseAsrService(value: unknown): value is MuseAsrServiceVersion {
+  return typeof value === 'string' && (MUSE_ASR_SERVICES as readonly string[]).includes(value)
+}
+
+/**
+ * Validate the cost a gateway answer or a stored receipt carries.
+ * @param value - The `cost` field as parsed from JSON; undefined when the gateway reported none.
+ * @returns The cost, or undefined when the field is absent.
+ * @throws {MuseAsrError} `response-invalid` for a field that is not a complete cost.
+ */
+export function parseMuseAsrCost(value: unknown): MuseAsrCost | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new MuseAsrError('response-invalid')
+  const { yuan_per_hour, fen, yuan, state } = value as Record<string, unknown>
+  if (typeof yuan_per_hour !== 'number' || !Number.isFinite(yuan_per_hour) || yuan_per_hour < 0
+    || typeof fen !== 'number' || !Number.isSafeInteger(fen) || fen < 0
+    || typeof yuan !== 'string' || !/^\d+\.\d{2}$/.test(yuan)
+    || (state !== 'quoted' && state !== 'charged' && state !== 'not_charged')) throw new MuseAsrError('response-invalid')
+  return { yuan_per_hour, fen, yuan, state }
+}
+
+/**
+ * Validate the gateway's list of transcription services.
+ * @param value - The parsed JSON answer of `GET /api/asr/services`.
+ * @returns The services, the default and the use routes.
+ * @throws {MuseAsrError} `response-invalid` for an answer that is not a complete listing.
+ */
+export function parseMuseAsrServiceListing(value: unknown): MuseAsrServiceListing {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new MuseAsrError('response-invalid')
+  const { services, default: fallback, routes } = value as Record<string, unknown>
+  if (!Array.isArray(services) || services.length === 0 || !isMuseAsrService(fallback)
+    || typeof routes !== 'object' || routes === null || Array.isArray(routes)) throw new MuseAsrError('response-invalid')
+  const { subtitles, screenplay } = routes as Record<string, unknown>
+  if (!isMuseAsrService(subtitles) || !isMuseAsrService(screenplay)) throw new MuseAsrError('response-invalid')
+  return {
+    services: services.map((row: unknown) => {
+      if (typeof row !== 'object' || row === null) throw new MuseAsrError('response-invalid')
+      const { service_version, yuan_per_hour } = row as Record<string, unknown>
+      if (!isMuseAsrService(service_version)
+        || (yuan_per_hour !== null && (typeof yuan_per_hour !== 'number' || !Number.isFinite(yuan_per_hour) || yuan_per_hour < 0))) throw new MuseAsrError('response-invalid')
+      return { service_version, yuan_per_hour }
+    }),
+    default: fallback, routes: { subtitles, screenplay },
+  }
+}
+
 /** A sentence with optional recognized words, timed in seconds from the submitted audio start. */
 export interface MuseAsrSegment {
   readonly start: number
@@ -130,7 +204,7 @@ function validSegments(value: unknown): boolean {
 export class MuseAsrError extends Error {
   constructor(readonly code: 'sign-in-required' | 'server-unavailable' | 'server-not-configured' | 'job-not-found' | 'request-rejected' | 'response-invalid'
     | 'server_draining' | 'queue_full' | 'upload_busy' | 'request_rate' | 'provider_rate' | 'daily_quota' | 'idempotency_conflict'
-    | 'quota_exhausted' | 'upload-timeout' | 'query-timeout', readonly retryAfterSeconds?: number) {
+    | 'quota_exhausted' | 'service_not_enabled' | 'upload-timeout' | 'query-timeout', readonly retryAfterSeconds?: number) {
     super(`MUSE cloud transcription: ${code}`)
   }
 }
@@ -165,6 +239,8 @@ async function rejection(response: Response, method: string | undefined): Promis
   if (status === 409 && code === 'idempotency_conflict') return new MuseAsrError(code)
   // The money ledger refused before anything was uploaded or charged; sending again is refused the same way.
   if (status === 402 && code === 'quota_exhausted') return new MuseAsrError(code)
+  // The gateway refuses a service it has no recognition resource for, by this text, before it records the ID.
+  if (status === 400 && detail?.error === 'This transcription service is not enabled on this server') return new MuseAsrError('service_not_enabled')
   return new MuseAsrError('request-rejected')
 }
 
@@ -208,11 +284,41 @@ function watchUpload(file: Blob, idleMs: number) {
   }
 }
 
+/** Validate one job answer and keep only its safe fields. */
+function readJob(job: Record<string, unknown>): MuseAsrJob {
+  const accountInflight = job.account_inflight
+  if (typeof job.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(job.id)
+    || !['preparing', 'processing', 'submitting', 'uncertain', 'complete', 'silent', 'failed'].includes(String(job.status))
+    || (job.purpose !== undefined && job.purpose !== 'subtitles' && job.purpose !== 'screenplay')
+    || (job.service_version !== undefined && !isMuseAsrService(job.service_version))
+    || (job.retentionExpired !== undefined && typeof job.retentionExpired !== 'boolean')
+    || (accountInflight !== undefined && (typeof accountInflight !== 'number' || !Number.isSafeInteger(accountInflight) || accountInflight < 0))) {
+    throw new MuseAsrError('response-invalid')
+  }
+  if (job.status === 'complete' && !validSegments(job.segments)) throw new MuseAsrError('response-invalid')
+  const cost = parseMuseAsrCost(job.cost)
+  return {
+    id: job.id, status: job.status as MuseAsrJob['status'],
+    ...(job.purpose === undefined ? {} : { purpose: job.purpose }),
+    ...parseMuseAsrMetadata(job),
+    ...(accountInflight === undefined ? {} : { account_inflight: accountInflight }),
+    ...(cost === undefined ? {} : { cost }),
+    ...(job.retentionExpired === undefined ? {} : { retentionExpired: job.retentionExpired }),
+    ...(job.status === 'complete' ? { segments: job.segments as readonly MuseAsrSegment[] } : {}),
+  }
+}
+
 /** Submit or query by one caller-persisted UUID; no provider credential reaches the Host. */
 export class MuseAsrClient {
   constructor(private readonly options: MuseAsrOptions) {}
 
   private async request(path: string, init: RequestInit, signal?: AbortSignal, idle?: AbortSignal): Promise<MuseAsrJob> {
+    return await this.send(path, init, readJob, signal, idle)
+  }
+
+  /** One gateway request whose JSON object answer `read` turns into the result; time limits and error classes are shared by every route. */
+  private async send<T>(path: string, init: RequestInit, read: (row: Record<string, unknown>) => T,
+    signal?: AbortSignal, idle?: AbortSignal): Promise<T> {
     signal?.throwIfAborted()
     const session = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
     signal?.throwIfAborted()
@@ -238,26 +344,9 @@ export class MuseAsrClient {
       let value: unknown
       try { value = await response.json() } catch { throw new MuseAsrError('response-invalid') }
       if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new MuseAsrError('response-invalid')
-      const job = value as Record<string, unknown>
-      const accountInflight = job.account_inflight
-      if (typeof job.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(job.id)
-        || !['preparing', 'processing', 'submitting', 'uncertain', 'complete', 'silent', 'failed'].includes(String(job.status))
-        || (job.purpose !== undefined && job.purpose !== 'subtitles' && job.purpose !== 'screenplay')
-        || (job.service_version !== undefined && job.service_version !== 'flash' && job.service_version !== 'standard-v1' && job.service_version !== 'standard-v2')
-        || (job.retentionExpired !== undefined && typeof job.retentionExpired !== 'boolean')
-        || (accountInflight !== undefined && (typeof accountInflight !== 'number' || !Number.isSafeInteger(accountInflight) || accountInflight < 0))) {
-        throw new MuseAsrError('response-invalid')
-      }
-      if (job.status === 'complete' && !validSegments(job.segments)) throw new MuseAsrError('response-invalid')
+      const result = read(value as Record<string, unknown>)
       requestSignal.throwIfAborted()
-      return {
-        id: job.id, status: job.status as MuseAsrJob['status'],
-        ...(job.purpose === undefined ? {} : { purpose: job.purpose }),
-        ...parseMuseAsrMetadata(job),
-        ...(accountInflight === undefined ? {} : { account_inflight: accountInflight }),
-        ...(job.retentionExpired === undefined ? {} : { retentionExpired: job.retentionExpired }),
-        ...(job.status === 'complete' ? { segments: job.segments as readonly MuseAsrSegment[] } : {}),
-      }
+      return result
     } catch (error) {
       signal?.throwIfAborted()
       if (ceiling.aborted || idle?.aborted === true) throw new MuseAsrError(query ? 'query-timeout' : 'upload-timeout')
@@ -278,15 +367,20 @@ export class MuseAsrClient {
    * @param language - Recognition language.
    * @param purpose - Persisted transcription use; omission retains legacy gateway routing.
    * @param signal - Caller cancellation; awaited transport/body settlement preserves its reason.
+   * @param service - Recognition service to run instead of the one the purpose routes to; a gateway before the service
+   *   header ignores it, so ask `services()` first. Resending the same ID with another service is refused.
    * @returns Account-scoped job status.
-   * @throws {MuseAsrError} An upload deadline leaves acceptance unknown; query the original ID.
+   * @throws {MuseAsrError} An upload deadline leaves acceptance unknown; query the original ID; `service_not_enabled`
+   *   when the gateway has no recognition resource for the service.
    */
-  async submit(file: string, id: string, sha256: string, language: 'zh' | 'auto', purpose?: MuseAsrPurpose, signal?: AbortSignal): Promise<MuseAsrJob> {
+  async submit(file: string, id: string, sha256: string, language: 'zh' | 'auto', purpose?: MuseAsrPurpose, signal?: AbortSignal,
+    service?: MuseAsrServiceVersion): Promise<MuseAsrJob> {
     signal?.throwIfAborted()
     const audio = await openAsBlob(file)
     const headers = { origin: this.options.baseUrl, 'content-type': file.toLowerCase().endsWith('.wav') ? 'audio/wav' : 'audio/mpeg',
       'content-length': String(audio.size), 'idempotency-key': id, 'x-audio-sha256': sha256, 'x-audio-language': language,
-      ...(purpose === undefined ? {} : { 'x-muse-asr-purpose': purpose }) }
+      ...(purpose === undefined ? {} : { 'x-muse-asr-purpose': purpose }),
+      ...(service === undefined ? {} : { 'x-muse-asr-service': service }) }
     const init: RequestInit & { duplex: 'half' } = { method: 'POST', headers, duplex: 'half' }
     if (this.options.uploadIdleTimeoutMs === undefined) {
       init.body = audio
@@ -306,5 +400,16 @@ export class MuseAsrClient {
    */
   async get(id: string, signal?: AbortSignal): Promise<MuseAsrJob> {
     return await this.request(`/api/asr/jobs/${encodeURIComponent(id)}`, { method: 'GET' }, signal)
+  }
+
+  /**
+   * List the recognition services the gateway can run with their list prices; nothing is uploaded or charged.
+   * @param signal - Caller cancellation.
+   * @returns The services, the default service and the service each purpose routes to.
+   * @throws {MuseAsrError} `server-not-configured` from a gateway that has no such route, which also ignores the
+   *   service header; `sign-in-required` without a Muse login.
+   */
+  async services(signal?: AbortSignal): Promise<MuseAsrServiceListing> {
+    return await this.send('/api/asr/services', { method: 'GET' }, parseMuseAsrServiceListing, signal)
   }
 }

@@ -364,7 +364,7 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 
 已认证的 `museAccount.feedback` Remote 接收经 Typert 验证的标识和评分，核对实际反馈目标，捕获绑定源地址的账号 revision，并在准备文字后重新核对。它携带捕获的 cookie 和 Origin 请求头，向同源 `/api/muse.feedback` 发送一次 JSON POST，不跟随重定向，不重试结果未知的写入。保存凭据必须匹配账号名及实际提交的标题、正文和分类。提交期间切换账号会报告账号变化结果，应查看原账号意见箱。Muse 桌面关闭上游会话日志发送插件。输入 Host 命令 `/feedback <text>` 仍只记录本地意见。
 
-仅 Host 使用的 `MuseAsrClient` 为 `audio_transcribe` 工具读取同一账号会话。提交携带收据可选的 `X-Muse-Asr-Purpose`（`subtitles` 或 `screenplay`）；查询使用按账号隔离的既有任务 ID。省略用途保留旧路由。客户端校验可选用途、实际服务版本、已受理排队状态、固定错误类别、受限提供方诊断和恢复指示。未知元数据保持缺失，不能由用途推断旧任务的版本。分句与字词时间戳保留秒数，拒绝无效时间范围。桌面不暴露提供方密钥、资源选择器或 TOS 凭据。未登录、网关不可用或服务器未配置 ASR 都明确报错。服务器部署与任务限额见 [`services/muse-accounts`](../../../services/muse-accounts/README.zh.md)。
+仅 Host 使用的 `MuseAsrClient` 为 `audio_transcribe` 工具读取同一账号会话。提交携带收据可选的 `X-Muse-Asr-Purpose`（`subtitles` 或 `screenplay`）；查询使用按账号隔离的既有任务 ID。省略用途保留旧路由。提交还可带 `X-Muse-Asr-Service`（`flash`、`standard-v1` 或 `standard-v2`），按它指定的服务识别，不走用途对应的服务；`services()` 读取 `GET /api/asr/services`，得到网关能跑的服务和每音频小时的标价，没有这个接口的网关回 `server-not-configured`，也会忽略这个请求头。网关没有这个服务的识别资源时，提交被拒绝为 `service_not_enabled`。客户端校验并保留任务回报里可选的 `cost`（`yuan_per_hour`、`fen`、`yuan`，以及取 `quoted`、`charged` 或 `not_charged` 的 `state`）。客户端校验可选用途、实际服务版本、已受理排队状态、固定错误类别、受限提供方诊断和恢复指示。未知元数据保持缺失，不能由用途推断旧任务的版本。分句与字词时间戳保留秒数，拒绝无效时间范围。桌面不暴露提供方密钥、资源选择器或 TOS 凭据。未登录、网关不可用或服务器未配置 ASR 都明确报错。服务器部署与任务限额见 [`services/muse-accounts`](../../../services/muse-accounts/README.zh.md)。
 
 Host 转写调用同时接受调用方取消信号与请求超时。取消会终止上传和响应读取，保留调用方的取消原因，并等待传输或未读取响应体清理完成后结束。取消不会撤销网关已受理的任务。
 
