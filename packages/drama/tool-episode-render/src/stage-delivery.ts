@@ -15,7 +15,7 @@ import { deliveryFrameTimeUs, deliveryPictureClockSchema, planDeliveryPictureClo
 import type { OfflineWordReceiptVerifier } from './offline-word-evidence.ts'
 import { parseShotManifest, verifyPreparedSubtitleClock } from './prepare.ts'
 import { readSourceRecord, sourceRecordPathFor, writeSourceRecord, type DeliveryRenderInputs, type DeliverySourceRecord } from './source-record.ts'
-import { episodeReviewDirectory, localTimingCorrection, recordEpisodeReview } from './episode-review-status.ts'
+import { recordEpisodeReview } from './episode-review-status.ts'
 import { reviewSpeechCoverage } from './speech-coverage.ts'
 import { subtitleClockPath } from './subtitle-clock.ts'
 import { activeSubtitleVisual } from './subtitle-visual.ts'
@@ -558,40 +558,12 @@ async function checkBoundSpeechCoverage(input: StageDeliveryInput, render: Deliv
   const pending = coverage.findings.filter(finding => finding.review?.decision !== 'keep' && finding.review?.decision !== 'asr_error')
   const describe = (finding: typeof pending[number]) =>
     `${finding.start_seconds.toFixed(3)}–${finding.end_seconds.toFixed(3)} 秒「${finding.text}」(${finding.kind})`
-  const hard = pending.filter(finding => finding.kind === 'timing_mismatch' || finding.review?.decision === 'adjust_subtitle')
-  if (input.settings.unattendedReview === true && hard.length > 0) {
-    const directory = await episodeReviewDirectory(input.project, input.episode)
-    const text = await readBoundText(input.subtitleSrt, render.subtitle_sha256)
-    const corrected = localTimingCorrection(parseSrtDocument(text, input.subtitleSrt), coverage, hard)
-    let repairSubtitle: string | undefined
-    if (corrected !== undefined) {
-      const scratch = await mkdtemp(resolve(directory, '.timing-'))
-      try {
-        const candidate = resolve(scratch, 'candidate.srt')
-        await writeFile(candidate, corrected, { flag: 'wx' })
-        const { decisionsPath: _decisions, ...sourcesOnly } = comparison
-        const after = await reviewSpeechCoverage({ ...sourcesOnly, subtitleSrt: candidate })
-        // Accept an edit only if the same words/sources were compared and the remaining differences form a strict subset.
-        const key = (item: typeof pending[number]) => JSON.stringify([
-          item.kind, item.text, item.start_seconds, item.end_seconds, item.cue_indexes, item.word_ids,
-        ])
-        const before = new Set(coverage.findings.map(key))
-        if (after.evidence_complete && isDeepStrictEqual(after.sources, coverage.sources) && isDeepStrictEqual(after.words, coverage.words)
-          && after.findings.length < coverage.findings.length && after.findings.every(item => before.has(key(item)))) {
-          repairSubtitle = resolve(directory, `${outputSha}-${coverage.evidence_sha256}.srt`)
-          await writeFileAtomic(repairSubtitle, corrected, { mode: 0o600 })
-        }
-      } finally {
-        await rm(resolve(scratch, 'candidate.srt'), { force: true })
-        await rmdir(scratch)
-      }
-    }
+  const confirmedRepairs = pending.filter(finding => finding.review?.decision === 'adjust_subtitle')
+  if (input.settings.unattendedReview === true && confirmedRepairs.length > 0) {
     await recordEpisodeReview(input.project, { episode: input.episode, sha256: outputSha,
-      status: 'repair_required', pending: hard.map(describe), working_output: input.output,
-      ...(repairSubtitle === undefined ? {} : { repair_subtitle: repairSubtitle }) })
-    throw Error(`EP${input.episode} 严格声文检查还有 ${hard.map(describe).join('；')}。`
-      + (repairSubtitle === undefined ? '请核对并局修上述时段字幕。' : `已自动局修并复验字幕候选 ${repairSubtitle}。`)
-      + '使用修订字幕重新生成同集草稿、渲染和 stage_delivery 复验，其他集继续制作。')
+      status: 'repair_required', pending: pending.map(describe), working_output: input.output })
+    throw Error(`EP${input.episode} 严格声文检查已记录需调整字幕：${confirmedRepairs.map(describe).join('；')}。`
+      + '按实听时码局修，重做同版成片和草稿后复验。保留本版报告，其他可独立制作的集继续。')
   }
   if (pending.length > 0 && input.settings.unattendedReview !== true) {
     throw new Error(`严格声文检查还有 ${String(pending.length)} 项字幕或发声待核：${pending.slice(0, 5).map(describe).join('；')}。`
