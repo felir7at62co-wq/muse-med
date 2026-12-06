@@ -16,7 +16,9 @@ it.each([undefined, '0', 'true', '1'])('registers the episode budget action only
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   vi.stubEnv('MUSE_EPISODE_VIDEO_BUDGET', value)
   vi.stubEnv('DSH_HOME', root)
-  onTestFinished(() => vi.unstubAllEnvs())
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
+  })
   const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No provider requests during registration'))
   onTestFinished(() => { fetch.mockRestore() })
   const enabled = value === '1'
