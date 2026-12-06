@@ -202,6 +202,8 @@ If text still disagrees within a cue, two or more complete words attributed only
 
 Optional `speech_decisions` binds caller-declared listening decisions to the complete evidence hash. A changed source, transcript, timeline, subtitle or mapping invalidates that binding. Listen before adding, adjusting or explicitly retaining an omission, and use the same final displayed SRT for MP4 and draft checks. Retained source-embedded text belongs in this full SRT even when the overlay-only SRT omits it. Findings remain advice; `listening_verified: false` never becomes a Host-issued human acceptance claim.
 
+Unattended staging retains ASR-only timing findings in the candidate receipt for review. A current evidence-bound `adjust_subtitle` decision still requires repair before staging that version. Ordinary staging requires every speech finding to be resolved.
+
 ### Marked delivery prerequisites: the two ending files
 
 Marked `render` requires both shipped ending assets and validates their bytes before media commands. Missing or substituted files block only that delivery mode; the diagnostic identifies an incomplete installation when the correctly hashed sibling proves the asset directory arrived.

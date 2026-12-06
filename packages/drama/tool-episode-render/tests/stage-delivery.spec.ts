@@ -12,7 +12,6 @@ import { PendingEpisodeSourceReview, verifySelectedSourceReviews } from '../src/
 import { LISTENING_PENDING } from '../src/content-review.ts'
 import { summarizeSourceQa } from '../src/source-qa.ts'
 import { reviewSpeechCoverage } from '../src/speech-coverage.ts'
-import * as speechComparison from '../src/speech-coverage.ts'
 import { requirePairedPictureShot, stageEpisodeDelivery } from '../src/stage-delivery.ts'
 import { stageDeliveryForSession } from '../src/stage-candidate-review.ts'
 import { writeSubtitleClock } from '../src/subtitle-clock.ts'
@@ -420,8 +419,13 @@ describe('same-version draft picture clock', () => {
     })
 })
 
-async function reviewedFixture(strict = false, separate = false) {
-  const f = await fixture(undefined, { explicitVisual: false, text: '现在做饭', requireSpeechCoverage: strict })
+async function reviewedFixture(strict = false, separate = false, cues?: Parameters<typeof srtDocument>[0]) {
+  const f = await fixture(undefined, {
+    explicitVisual: false,
+    text: '现在做饭',
+    requireSpeechCoverage: strict,
+    ...(cues === undefined ? {} : { cues }),
+  })
   const packagePath = join(f.project, 'episode_packages', '26', 'package.json')
   const reviewPath = join(f.project, 'reviews', 'ep26-p01.json')
   const frame = join(f.project, 'review.png'), download = join(f.project, 'download.json')
@@ -732,18 +736,53 @@ describe('stageEpisodeDelivery', () => {
     expect(JSON.parse(await readFile(report, 'utf8'))).toMatchObject({ status: 'verified', pending: [] })
   })
 
-  it('repairs and rechecks only an early cue, preserves the master and excludes the affected version from delivery', async () => {
+  it('keeps a single recognizer’s delayed word onset pending without rewriting the subtitle', async () => {
     const f = await reviewedFixture(true, true)
     const words = join(f.project, 'transcript/raw/reviewed-v1.json')
-    await writeFile(words, JSON.stringify([{ start: 1.575, end: 2.575, words: [{ start: 1.575, end: 2.575, text: '现在做饭' }] }]))
+    await writeFile(words, JSON.stringify([{ start: 1.89, end: 2.89, words: [{ start: 1.89, end: 2.89, text: '现在做饭' }] }]))
     const before = await readFile(f.input.subtitleSrt, 'utf8')
-    const input = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }
-    await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow('已自动局修并复验字幕候选')
-    const report = JSON.parse(await readFile(join(f.project, '_probe/delivery-config/episode-reviews/26', f.sha256 + '.json'), 'utf8')) as { status: string; repair_subtitle: string }
-    expect(report.status).toBe('repair_required')
-    expect(await readFile(report.repair_subtitle, 'utf8')).toContain('00:00:01,575 --> 00:00:02,575')
+    const pending = '1.000–2.890 秒「现在做饭」(timing_mismatch)'
+    await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('字幕或发声待核')
+    await expectNoDelivery(f)
+
+    const unattended = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }
+    const candidate = await stageEpisodeDelivery(unattended, f.draft)
+    expect(candidate.delivery_package).toMatchObject({ status: 'candidate', sha256: f.sha256 })
+    expect(JSON.parse(await readFile(f.receipt, 'utf8'))).toMatchObject({ speech_pending: [pending] })
+    const directory = join(f.project, '_probe/delivery-config/episode-reviews/26')
+    const report = join(directory, f.sha256 + '.json')
+    expect(JSON.parse(await readFile(report, 'utf8'))).toMatchObject({ status: 'needs_review', pending: [pending] })
+    expect(await readdir(directory)).toEqual([f.sha256 + '.json'])
     expect(await readFile(f.input.subtitleSrt, 'utf8')).toBe(before)
     expect(await fileSha256(f.input.output)).toBe(f.sha256)
+    expect(await fileSha256(f.video)).toBe(f.sha256)
+  })
+
+  it('holds an unattended candidate when a heard phrase was confirmed to need a subtitle adjustment', async () => {
+    const f = await reviewedFixture(true, true, [
+      { text: '现在做饭', start: '00:00:01,537', end: '00:00:02,257' },
+    ])
+    const words = join(f.project, 'transcript/raw/reviewed-v1.json')
+    await writeFile(words, JSON.stringify([{ start: 0.467, end: 2.257, words: [
+      { start: 0.467, end: 0.66, text: '现在' }, { start: 1.537, end: 2.257, text: '做饭' },
+    ] }]))
+    const coverage = await reviewSpeechCoverage({ project: f.project, timeline: await readTimeline(f.input.timelinePath),
+      sources: new Map([[1, f.audio]]), subtitleSrt: f.input.subtitleSrt, transcriptsPath: f.input.transcriptsPath })
+    const [heard] = coverage.findings.filter(item => item.kind === 'recognized_without_subtitle' && item.text === '现在')
+    expect(heard).toMatchObject({ start_seconds: 0.467, end_seconds: 0.66 })
+    const decisionsPath = join(f.project, 'decisions.json')
+    await writePlaceholder(decisionsPath, JSON.stringify({ schema_version: 1, evidence_sha256: coverage.evidence_sha256,
+      decisions: [{ item_id: heard!.id, decision: 'adjust_subtitle',
+        reason: '听见句首词比字幕早约一秒。', observed_text: '现在',
+        reviewed_start_seconds: 0.4, reviewed_end_seconds: 0.8 }] }))
+    const input = { ...f.input, decisionsPath, settings: { ...f.input.settings, unattendedReview: true } }
+    await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow('已记录需调整字幕')
+    const directory = join(f.project, '_probe/delivery-config/episode-reviews/26')
+    const report = join(directory, f.sha256 + '.json')
+    const saved: unknown = JSON.parse(await readFile(report, 'utf8'))
+    expect(saved).toHaveProperty('status', 'repair_required')
+    expect(saved).toHaveProperty('pending', expect.arrayContaining(['0.467–0.660 秒「现在」(recognized_without_subtitle)']))
+    expect(await readdir(directory)).toEqual([f.sha256 + '.json'])
     await expectNoDelivery(f)
   })
 
@@ -810,32 +849,6 @@ describe('stageEpisodeDelivery', () => {
     if (kind === 'subtitle') expect(JSON.parse(await readFile(report, 'utf8'))).toHaveProperty('status', 'repair_required')
     else await expect(readFile(report)).rejects.toMatchObject({ code: 'ENOENT' })
   })
-
-  it.each(['source changed', 'words changed', 'no improvement', 'new discrepancy', 'incomplete', 'strict subset', 'ambiguous cue'] as const)(
-    'retains a repair only when rechecking the same evidence removes findings: %s', async (kind) => {
-      const f = await reviewedFixture(true, true)
-      const raw = join(f.project, 'transcript/raw/reviewed-v1.json')
-      await writeFile(raw, JSON.stringify([{ start: 1.575, end: 2.575, words: [{ start: 1.575, end: 2.575, text: '现在做饭' }] }]))
-      const original = speechComparison.reviewSpeechCoverage
-      const baseline = await original({ project: f.project, timeline: await readTimeline(f.input.timelinePath),
-        sources: new Map([[1,f.audio]]), subtitleSrt: f.input.subtitleSrt, transcriptsPath: f.input.transcriptsPath })
-      const known = { ...baseline.findings[0]!, kind: 'recognized_without_subtitle' as const, text: '啊', id: 'extra' }
-      const stub = vi.spyOn(speechComparison,'reviewSpeechCoverage').mockImplementation(async (input) => {
-        const result = await original(input)
-        if (input.subtitleSrt === f.input.subtitleSrt) return { ...result, findings: kind === 'ambiguous cue'
-          ? [baseline.findings[0]!, baseline.findings[0]!] : [...result.findings, known] }
-        if (kind === 'source changed') return { ...result, sources: [] }
-        if (kind === 'words changed') return { ...result, words: [] }
-        if (kind === 'no improvement') return { ...result, findings: [...baseline.findings, known] }
-        if (kind === 'incomplete') return { ...result, evidence_complete: false }
-        return { ...result, findings: [kind === 'new discrepancy' ? { ...known, text:'新' } : known] }
-      })
-      try {
-        const input = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }
-        await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow(
-          kind === 'strict subset' ? '已自动局修并复验' : '请核对并局修')
-      } finally { stub.mockRestore() }
-    })
 
   it('rechecks content evidence after staging bytes and preserves the source when review changes', async () => {
     const f = await reviewedFixture(true, true)

@@ -1,0 +1,11 @@
+version: 1
+scenario: drama-speech-stage-pending
+profile: headless
+composition: drama-speech-stage-pending
+recording: authored
+writerOutput: true
+header:
+  class: drama-speech-stage-pending
+  pin: true
+workspace:
+  final: true

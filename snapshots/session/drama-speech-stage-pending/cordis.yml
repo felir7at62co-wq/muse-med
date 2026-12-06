@@ -1,0 +1,54 @@
+- id: llm-deepseek
+  name: '@deepseek-ai/dsh-llm-deepseek-api-key'
+  disabled: true
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: agent-instructions
+  disabled: true
+- id: skill
+  name: '@deepseek-ai/dsh-skill'
+  disabled: true
+- id: skill-filesystem
+  name: '@deepseek-ai/dsh-skill-filesystem'
+  disabled: true
+- id: tool-skill
+  name: '@deepseek-ai/dsh-tool-skill'
+  disabled: true
+- insert:
+    - id: connection
+      name: '@deepseek-ai/dsh-client-connection'
+    - id: file-upload
+      name: '@deepseek-ai/dsh-client-file-upload'
+    - id: workspace
+      name: '@deepseek-ai/dsh-workspace'
+    - id: session-controller
+      name: '@deepseek-ai/dsh-api-session-controller'
+    - id: workspace-controller
+      name: '@deepseek-ai/dsh-api-workspace-controller'
+      config:
+        documentsDirectory: !!js process.cwd()
+    - id: muse-session-coordinator
+      name: '@deepseek-ai/dsh-session-coordinator'
+      config:
+        unattended: true
+        taskRoot: !!js process.cwd() + '/tasks'
+    - id: tool-episode-render
+      name: '../drama-project-delivery/renderer-fixture.mjs'
+      config:
+        ffmpegPath: speech-stage-fixture-ffmpeg
+        ffprobePath: speech-stage-fixture-ffprobe
+        preferNvenc: false
+        fontsDir: ''
+    - id: speech-stage-media-fixture
+      name: './stage-replay-media.mjs'
+    - id: llm-replay
+      name: '@deepseek-ai/dsh-llm-replay'
+      config:
+        providers:
+          - id: deepseek-official
+            name: DeepSeek
+            models:
+              - id: deepseek-v4-flash
+              - id: deepseek-v4-pro

@@ -104,12 +104,17 @@ class DeliveryEpisodeTests(unittest.TestCase):
         return {path.name: path.read_bytes()
                 for path in (self.project / 'delivery/00成片').iterdir()}
 
-    def test_confirmed_mapping_does_not_promote_a_version_with_pending_review(self):
+    def test_confirmed_mapping_keeps_asr_timing_pending_and_assembles_an_independent_episode(self):
         digest = self.review_entry(14)["sha256"]
         path = f"_probe/delivery-config/episode-reviews/14/{digest}.json"
-        state = {"version": 1, "episode": "14", "sha256": digest, "status": "needs_review", "pending": ["00:01 做饭了／啦"]}
-        self.write(path, json.dumps(state).encode())
-        self.assertIn("做饭了／啦", self.assemble_failure(14))
+        pending = "1.000–2.890 秒「现在做饭」(timing_mismatch)"
+        state = {"version": 1, "episode": "14", "sha256": digest, "status": "needs_review",
+                 "working_output": str(self.masters[14]), "pending": [pending]}
+        receipt = self.write(path, json.dumps(state).encode())
+        candidate = self.delivery.candidate_from_receipt(self.project, 14, receipt)
+        self.assertEqual(candidate["pending"], [pending])
+        self.assertEqual(candidate["next"], "保留本集报告，继续可独立制作的集")
+        self.assertIn(pending, self.assemble_failure(14))
         self.assemble(1)
         self.assertEqual(set(self.films()), {"01.mp4"})
         self.write(path, json.dumps({**state, "status": "verified", "pending": []}).encode())
