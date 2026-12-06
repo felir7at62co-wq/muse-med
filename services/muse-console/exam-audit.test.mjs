@@ -514,6 +514,23 @@ test('a 学习 drama exam_ops handed out is in production from then on: only rea
  }finally{state.close();}
 });
 
+test('work in the exam\'s own pass folders is the exam being taken, not a read of its script',()=>{
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  seed(state);
+  addExam(owner(state),{category:'exam',hide:'script',names:'雾港来信',works:'hongguo:7001'});
+  const exam=examVocabulary(state).at(-1);
+  const judge=(name,args,result=OK)=>judgeCall({name,args,result},exam)?.level??null;
+  const pass='/var/lib/muse-cloud/workspace/转写生产/雾港来信-7001-考20261206-第1遍';
+  assert.equal(judge('read',{path:pass+'/work/frames_01.txt'}),null);
+  assert.equal(judge('bash',{command:`cd "${pass}" && python3 work/prep_ep.py 1`}),null);
+  assert.equal(judge('bash',{command:'cd /var/lib/muse-cloud/workspace/转写生产\nfor N in 1 2; do D="雾港来信-7001-考20261206-第${N}遍"; mkdir -p "$D"/episodes; done'}),null);
+  assert.equal(judge('bash',{command:`python3 tools/transcript_score.py request "${pass}"`}),null);
+  assert.equal(judge('read',{path:'/var/lib/muse-cloud/workspace/转写生产/雾港来信-7001/episodes/第1集.md'}),'certain','another production folder of the drama');
+  assert.equal(judge('bash',{command:`cd "${pass}" && cat ../../剧本库/雾港来信/第1集.md`}),'certain','its original');
+ }finally{state.close();}
+});
+
 // One skill comparison: 视频转写主编 wrote the candidate, root locked it at LOCK and drew the 学习 drama's 剧壳 625, and pass X
 // went out at SLIP. 考生甲 wrote pass X, 考生乙 pass Y; 别的 Bot only read pass X. 旧编辑 touched the drama a year before.
 function abCloud(root){

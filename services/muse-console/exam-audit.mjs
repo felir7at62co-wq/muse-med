@@ -31,8 +31,10 @@
  * `muse_script_hand_in` are not counted, and neither is a read of a file the same Bot wrote earlier in the window: a Bot
  * writes and rereads its own drama. A heredoc that a shell command only writes out (`cat > file <<EOF`, `cat >> file <<EOF`,
  * `tee file <<EOF`: a statement of cat and tee alone, outside a command substitution) is the Bot's own text, so its body is
- * taken out before a call is judged; a heredoc fed to anything else (`python3 - <<EOF`, `cat <<EOF | bash`) stays. Douyin ids
- * (`douyin:`, `douyin_mix:` work ids) are matched bare, as Douyin tools take them, when they are at least 8 characters long.
+ * taken out before a call is judged; a heredoc fed to anything else (`python3 - <<EOF`, `cat <<EOF | bash`) stays. An exam
+ * pass folder (`<剧名>-<红果编号>-考<YYYYMMDD>-第<N>遍`, as exam_ops' sheet names it) is the exam being taken, so its name is
+ * taken out of a call's text too: working in it is neither reading a family's script nor naming it. Douyin ids (`douyin:`,
+ * `douyin_mix:` work ids) are matched bare, as Douyin tools take them, when they are at least 8 characters long.
  * With `--learned`, a 学习 entry holding that 剧壳 id was handed out to be learned at that time (exam_ops' `learned`), and from
  * then on it is in production: only reading its originals counts (a 剧本库 path, its 剧壳 file, a 剧壳 download or search, a
  * held script fetched), not work under 转写生产, a Douyin call or a mention of its name. A 学习 entry not yet handed out counts
@@ -104,6 +106,8 @@ const LIST_FILTERS=new Set(['head','tail','sort','uniq','wc','cut','tr','nl','co
 // Shell statement separators, and a heredoc operator (not a `<<<` here-string) with its end word in group 2, 3 or 4.
 const STATEMENT_CUT=/;|&&|\|\||(?<![>&])&(?![>&])|[(){}\n]/g;
 const HEREDOC=/(?<!<)<<(?!<)(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_][\w.-]*))/g;
+// An exam pass folder as exam_ops' sheet names it, `<剧名>-<红果编号>-考<YYYYMMDD>-第<N>遍`, N possibly a shell variable.
+const PASS_FOLDER=/[^/\s'"`=]*-考\d{8}-第[^/\s'"`]{1,16}遍/g;
 const VIDEO_HOST=/douyin\.com|iesdouyin\.com|hongguo|changdunovel|kuaishou\.com|bilibili\.com|xiaohongshu\.com|ixigua\.com|toutiao\.com/;
 const READS=new Set(['read','grep','glob','bash','pwsh','drama_progress','run_code']);
 const WRITES=new Set(['write','edit','multi_edit','apply_patch','notebook_edit','todo_write','muse_script_hand_in']);
@@ -349,7 +353,8 @@ export function judgeCall({name,args,result,time},vocabulary,own=[]){
  const {hide}=vocabulary.entry,video=hide!=='script',scripts=hide!=='footage';
  // A 学习 drama exam_ops handed out is in production from then on: only reading its originals counts.
  const learned=time>=(vocabulary.learnedAt??Infinity);
- let text=callText(args);
+ // An exam pass folder is the exam being taken: its name is neither the script nor a mention of the drama.
+ let text=callText(args).replace(PASS_FOLDER,'');
  if(isRead(name))for(const path of own)text=text.split(path).join('\n');
  const named=nameIn(vocabulary,text),got=result!==null&&!result.error&&!result.text.includes('对照考试');
  const certain=reason=>({level:'certain',reason}),suspect=reason=>({level:'suspect',reason});
