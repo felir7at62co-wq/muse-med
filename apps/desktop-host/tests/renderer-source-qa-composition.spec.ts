@@ -9,6 +9,7 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
+import Group from '@deepseek-ai/cordis-plugin-group'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import AgentRegistry, { AgentModel, modelSelectionProjectionDefinition, type Agent } from '@deepseek-ai/dsh-agent'
 import { unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -19,8 +20,86 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
+import Storage from '@deepseek-ai/dsh-storage'
+import * as Json from '@deepseek-ai/dsh-storage-json'
+import * as Domain from '@deepseek-ai/dsh-storage-domain'
 import * as Renderer from '@deepseek-ai/dsh-tool-episode-render'
+import { openIssuedReceiptLedger } from '../../../packages/drama/tool-episode-render/src/issued-receipts.ts'
+import { z } from 'zod'
 import { sourceQaFixture } from '../../../packages/drama/tool-episode-render/tests/source-qa-fixture.ts'
+
+it('shares issued receipts between isolated renderer groups and retains the surviving owner', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'renderer-shared-source-qa-'))
+  const ctx = new Context()
+  const scopes = new Map<string, Context>()
+  try {
+    ctx.baseUrl = pathToFileURL(root).href + '/'
+    await ctx.plugin(Loader)
+    await ctx.plugin(SessionProjections)
+    await ctx.plugin(Storage)
+    await ctx.plugin(Json, { root: join(root, 'storage') })
+    await ctx.plugin(Domain, { backend: 'json', routes: {} })
+    await ctx.plugin(LocalFileSystem, { cwd: root })
+    await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: root })
+    ctx.loader.builtins.group = Group
+    ctx.loader.builtins.include = Include
+    ctx.loader.builtins['renderer-source-qa'] = Renderer
+    ctx.loader.builtins['source-tools'] = Tools
+    ctx.loader.builtins['source-prompt'] = SystemPrompt
+    ctx.loader.builtins['source-scope'] = {
+      inject: ['storageDomain', 'sandboxPolicy'],
+      apply(scope: Context, config: { id: string }) { scopes.set(config.id, scope) },
+    }
+    const open = vi.spyOn(ctx.storageDomain, 'open')
+    const group = (id: string) => `- id: ${id}\n  name: cordis:group\n  group: true\n  isolate:\n`
+      + '    tools: true\n    systemPrompt: true\n    episodeLocalSourceVerification: true\n  config:\n'
+      + '    - name: cordis:source-prompt\n    - name: cordis:source-tools\n    - name: cordis:renderer-source-qa\n'
+      + `    - name: cordis:source-scope\n      config:\n        id: ${id}\n`
+    const load = async (name: string, ids: string[]) => {
+      const file = join(root, name + '.yml')
+      await writeFile(file, ids.map(group).join(''))
+      await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(file).href } })
+      await ctx.loader.await()
+      await vi.waitFor(() => {
+        for (const id of ids) {
+          const failures = ctx.logger.buffer.filter(message => message.type === 'error').flatMap(message => message.args.map(String))
+          expect(typeof scopes.get(id)?.get('episodeLocalSourceVerification'), id + ': ' + failures.join('; ')).toBe('function')
+        }
+      })
+    }
+    await load('initial', ['creation', 'short-drama'])
+    const first = scopes.get('creation')!, second = scopes.get('short-drama')!
+    expect(first.get('storageDomain')).toBe(second.get('storageDomain'))
+    expect(first.get('tools')?.get('drama_render')).toBeDefined()
+    expect(second.get('tools')?.get('drama_render')).toBeDefined()
+    expect(open).toHaveBeenCalledTimes(1)
+    const [one, two] = await Promise.all([openIssuedReceiptLedger(first), openIssuedReceiptLedger(second)])
+    const id = SessionId('shared-source-review')
+    const session = Session.create(id, [], { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd: root, isSeeded: false })
+    const schema = z.object({ generation: z.number() })
+    one!.record(session, 'fixture', 'clip', { project: root, generation: 1 })
+    expect(two!.read(session, 'fixture', 'clip', schema)).toEqual({ generation: 1 })
+    const owner = (id: string) => [...ctx.loader.entries()].find(entry => entry.options.id === id)?.fiber
+    await owner('creation')!.dispose()
+    expect(typeof second.get('episodeLocalSourceVerification')).toBe('function')
+    expect(two!.read(session, 'fixture', 'clip', schema)).toEqual({ generation: 1 })
+    one!.record(session, 'fixture', 'clip', { project: root, generation: 9 })
+    two!.record(session, 'fixture', 'clip', { project: root, generation: 2 })
+    expect(one!.read(session, 'fixture', 'clip', schema)).toBeUndefined()
+    expect(two!.read(session, 'fixture', 'clip', schema)).toEqual({ generation: 2 })
+    await owner('short-drama')!.dispose()
+    expect(ctx.storageDomain.get('muse_issued_receipts')).toBeUndefined()
+    await load('replacement', ['reloaded'])
+    expect(open).toHaveBeenCalledTimes(2)
+    const replacement = (await openIssuedReceiptLedger(scopes.get('reloaded')!))!
+    expect(replacement.read(session, 'fixture', 'clip', schema)).toEqual({ generation: 2 })
+    expect(ctx.logger.buffer.some(message => message.args.some(value => value instanceof Domain.DomainError))).toBe(false)
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 it('uses late Host services for registered strict rendering and releases them without disabling legacy tools', async () => {
   const root = await mkdtemp(join(tmpdir(), 'renderer-source-qa-'))
