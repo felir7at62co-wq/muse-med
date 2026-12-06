@@ -2693,7 +2693,10 @@ describe('submit_video_batch', () => {
     const results = await Promise.allSettled(quoted.map((item, index) => submitVideoMethod(clientFor(provider), clients[index]!, item)))
     const winner = results.findIndex(result => result.status === 'fulfilled')
     expect(winner).toBeGreaterThanOrEqual(0)
-    expect(results).toContainEqual({ status: 'rejected', reason: expect.objectContaining({ code: 'BUDGET_EXCEEDED' }) })
+    const rejected = results.find(result => result.status === 'rejected')
+    const error: unknown = rejected?.reason
+    expect(error).toBeInstanceOf(JubianError)
+    expect(error).toMatchObject({ code: 'BUDGET_EXCEEDED' })
     expect(putCalls(provider)).toHaveLength(1)
     const records = await ledger.records()
     expect(records).toHaveLength(1)

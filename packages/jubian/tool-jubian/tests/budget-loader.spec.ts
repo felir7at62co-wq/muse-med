@@ -221,7 +221,10 @@ it('asks the human to approve resolved episode IDs and keeps the existing projec
   agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '请核对第11至12集的基础视频额度。' }] }))
   await agent.whenIdle()
 
-  expect(asked).toEqual(Array.from({ length: 2 }, () => expect.stringMatching(/项目 2708.*第11集（ID 401）.*第12集（ID 402）.*100.00 CNY/u)))
+  expect(asked).toHaveLength(2)
+  for (const question of asked) {
+    expect(question).toMatch(/项目 2708.*第11集（ID 401）.*第12集（ID 402）.*100\.00 CNY/u)
+  }
   expect(await readProjectBudget(ledger, 2708)).toMatchObject({
     limit_cents: 400000, source: 'default', settled_cents: 0, reserved_cents: 0,
     episode_video_limits_cents: { '401': 10000, '402': 10000 },

@@ -17,7 +17,7 @@ import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { authorizationPathFor, JubianError, readAuthorization, reconcileUpscaleBatchCharges } from '@deepseek-ai/dsh-jubian'
+import { JubianError, readEpisodeVideoLimits, reconcileUpscaleBatchCharges } from '@deepseek-ai/dsh-jubian'
 import { authenticationMethod } from './auth.ts'
 import {
   MODEL_TASK_TYPES as TASKS, FAILED_STATUSES, SUCCESS_STATUSES, buildImageRequest, buildSubtitleEraseRequest,
@@ -1559,7 +1559,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
         () => client.request({ method: 'POST', path: `/admin/aigc/video/task/retry/${taskId}` }), undefined, {
           async beforeReserve() {
             if (taskScriptId === null && !deps.episodeVideoBudget) return
-            const projects = (await readAuthorization(authorizationPathFor(ledger.root)))?.episode_video_limits
+            const projects = await readEpisodeVideoLimits(ledger)
             if (projects && taskScriptId === null && deps.episodeVideoBudget && Object.keys(projects).length) {
               throw new JubianError('BUDGET_EXCEEDED', '重试的原任务缺少已核实的剧变项目，未发送请求。')
             }

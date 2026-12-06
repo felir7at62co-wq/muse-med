@@ -461,6 +461,16 @@ export async function updateProjectBudget(ledger: JubianLedger, input: ProjectBu
 }
 
 /**
+ * Read the approved base-video ceilings from the current ledger.
+ * @param ledger - The operator's local Jubian ledger.
+ * @returns The stored project and episode ceilings in CNY cents, when configured.
+ */
+export async function readEpisodeVideoLimits(ledger: JubianLedger): Promise<BudgetAuthorization['episode_video_limits']> {
+  const authorization = await readAuthorization(authorizationPathFor(ledger.root))
+  return authorization?.episode_video_limits
+}
+
+/**
  * Total existing base video reservations for the selected provider episodes.
  * @param ledger - The current local reservation ledger.
  * @param scriptId - The verified project ID.
@@ -530,8 +540,9 @@ export async function updateEpisodeVideoBudget(ledger: JubianLedger, input: {
     document.episode_video_limits = all
     const history: unknown = document.episode_video_approval_history
     if (history !== undefined && !Array.isArray(history)) throw new Error('Invalid episode video budget approval history')
+    const priorApprovals: unknown[] = history ?? []
     document.episode_video_approval_history = [
-      ...(history ?? []),
+      ...priorApprovals,
       { ...input.authorization, script_id: input.script_id, episode_ids: input.episode_ids, limit_cents: input.limit_cents,
         at: new Date().toISOString() },
     ]

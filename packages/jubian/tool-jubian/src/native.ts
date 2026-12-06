@@ -29,7 +29,7 @@ import type { VideoSourceOptions } from './video-sources.ts'
 import { reviewCostumeSelection } from './costume-selection.ts'
 import { join, resolve, sep } from 'node:path'
 import type { JubianClient, JubianLedger, JubianLedgerRecord, JubianResponse } from '@deepseek-ai/dsh-jubian'
-import { authorizationPathFor, centsOf, checkBudget, JubianError, readAuthorization, readEpisodeVideoReservations } from '@deepseek-ai/dsh-jubian'
+import { centsOf, checkBudget, JubianError, readEpisodeVideoLimits, readEpisodeVideoReservations } from '@deepseek-ai/dsh-jubian'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import {
   assertImageReferenceConsistency, buildNativeVideoPreview, buildSubjectSelection, childrenOf, classifyExistingNativeMatches,
@@ -1101,7 +1101,7 @@ interface EpisodeVideoClaim {
 // Inside the shared ledger writer lock for both native submission paths.
 async function checkNativeEpisodeBudget(ledger: JubianLedger, scriptId: number, directory: string,
   claims: readonly EpisodeVideoClaim[], signal?: AbortSignal): Promise<ReadonlySet<number>> {
-  const limits = (await readAuthorization(authorizationPathFor(ledger.root)))?.episode_video_limits?.[String(scriptId)]
+  const limits = (await readEpisodeVideoLimits(ledger))?.[String(scriptId)]
   const newReservations = new Map<number, number>()
   if (!limits || !Object.keys(limits).length) return new Set()
 

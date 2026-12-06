@@ -154,7 +154,7 @@ export async function episodeVideoBudgetQuestion(client: JubianClient, scriptId:
     throw new Error('Episode video budgets require distinct positive provider episode IDs.')
   }
   const { data } = await client.request({
-    method: 'GET', path: '/aigc/episode/list?scriptId=' + scriptId + '&pageNum=1&pageSize=1000', signal,
+    method: 'GET', path: `/aigc/episode/list?scriptId=${String(scriptId)}&pageNum=1&pageSize=1000`, signal,
   })
   const catalogue = readEpisodes(data)
   if (record(data)?.total !== catalogue.rows.length
@@ -166,9 +166,8 @@ export async function episodeVideoBudgetQuestion(client: JubianClient, scriptId:
     || new Set(selected.map(row => row.episode_count)).size !== ids.length) {
     throw new Error('Selected episode IDs do not identify distinct episodes of the bound project.')
   }
-  const episodes = selected.map(row => '第' + row.episode_count + '集（ID ' + row.episode_id + '）').join('、')
-  const question = '批准项目 ' + scriptId + ' 的 ' + episodes + ' 各自使用基础视频额度 '
-    + (cents / 100).toFixed(2) + ' CNY 吗？'
+  const episodes = selected.map(row => `第${String(row.episode_count)}集（ID ${String(row.episode_id)}）`).join('、')
+  const question = `批准项目 ${String(scriptId)} 的 ${episodes} 各自使用基础视频额度 ${(cents / 100).toFixed(2)} CNY 吗？`
   return { id: 'jubian-episode-video-budget', question, options: [{ label: '同意' }, { label: '拒绝' }],
     detail: '额度只限制原生基础视频报价。原项目总额度仍生效，高清沿独立的原任务授权。',
     intent: { kind: 'approval', approve: '同意', reject: '拒绝' } }
