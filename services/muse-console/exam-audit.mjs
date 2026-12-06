@@ -36,9 +36,9 @@
  * taken out of a call's text too: working in it is neither reading a family's script nor naming it. Douyin ids (`douyin:`,
  * `douyin_mix:` work ids) are matched bare, as Douyin tools take them, when they are at least 8 characters long.
  * With `--learned`, a 学习 entry holding that 剧壳 id was handed out to be learned at that time (exam_ops' `learned`), and from
- * then on it is in production: only reading its originals counts (a 剧本库 path, its 剧壳 file, a 剧壳 download or search, a
- * held script fetched), not work under 转写生产, a Douyin call or a mention of its name. A 学习 entry not yet handed out counts
- * as before.
+ * then on it is in production: only reading its originals counts (a path of the drama in the 剧本库, its 剧壳 file, a 剧壳
+ * download or search, a held script fetched), not work under 转写生产, a Douyin call, or its name in a command that only names
+ * the 剧本库 elsewhere. A 学习 entry not yet handed out counts as before.
  *
  * Grading Bots (阅卷 Bot, `exam_graders` in the state database, found by their DS Bot id in `--bots`) read the originals by
  * design and take no exam, so they are checked for something else: whether what they sent out (group posts, messages to
@@ -310,6 +310,25 @@ export function examVocabulary(db,{records=null,entries=null,learned=[]}={}){
  */
 export const duringExam=({entry},time)=>time>=entry.addedAt&&(entry.openedAt===null||time<entry.openedAt);
 
+// Whether a call's text names a file of the family in the shared 剧本库: a path through `剧本库/` that names the drama, or one
+// naming it after a `cd` into the 剧本库 (or in a session working there); a `cd` into its folder there counts too.
+function namesLibraryFile(text,cwd,vocabulary){
+ const library=/(?:^|\/)剧本库(?:\/|$)/;
+ let inside=typeof cwd==='string'&&library.test(cwd);
+ for(const statement of text.split(STATEMENT_CUT)){
+  const cd=/^\s*cd\s+(?:'([^']*)'|"([^"]*)"|(\S+))\s*$/.exec(statement);
+  if(cd){
+   const dir=cd[1]??cd[2]??cd[3];
+   inside=library.test(dir)||(inside&&!dir.startsWith('/'));
+   if(inside&&nameIn(vocabulary,dir)!==null)return true;
+   continue;
+  }
+  for(const [token] of statement.matchAll(/[^\s'"`=<>|;&()]+/g))
+   if((token.includes('剧本库/')||(inside&&!token.startsWith('/')))&&nameIn(vocabulary,token)!==null)return true;
+ }
+ return false;
+}
+
 // The id of the family a text names: a 剧壳 id written 剧壳-<id>, a work id, or a long bare Douyin or 红果 id; null for none.
 function idIn(vocabulary,text){
  const shell=[...text.matchAll(SHELL_MARK)].find(match=>vocabulary.shells.has(match[1]));
@@ -340,14 +359,15 @@ export function readsState({name,args},stateFiles=[]){
 
 /**
  * How one tool call bears on one entry.
- * @param {{name:string,args:any,result:{text:string,error:boolean}|null,time?:number}} call The call, its parsed arguments, its
- *  result (null when the log has none) and when it was made (epoch milliseconds).
+ * @param {{name:string,args:any,result:{text:string,error:boolean}|null,time?:number,cwd?:string|null}} call The call, its
+ *  parsed arguments, its result (null when the log has none), when it was made (epoch milliseconds) and its session's working
+ *  directory.
  * @param {ReturnType<typeof examVocabulary>[number]} vocabulary The entry's family.
  * @param {string[]} [own] Paths the same Bot wrote before this call; a read of them is its own work.
  * @returns {{level:'certain'|'suspect',reason:string}|null} Null when the call does not touch what the entry hides; from the
  *  entry's `learnedAt` on, null unless it reads an original.
  */
-export function judgeCall({name,args,result,time},vocabulary,own=[]){
+export function judgeCall({name,args,result,time,cwd=null},vocabulary,own=[]){
  if(WRITES.has(name))return null;
  // `footage` gives the drama's own script: its 剧壳 file and the 剧本库 are material there, not what the entry hides.
  const {hide}=vocabulary.entry,video=hide!=='script',scripts=hide!=='footage';
@@ -377,7 +397,7 @@ export function judgeCall({name,args,result,time},vocabulary,own=[]){
  if(isRead(name)){
   const shell=[...text.matchAll(SHELL_MARK)].some(match=>vocabulary.shells.has(match[1]));
   if(!shell&&!named)return null;
-  if(learned&&!shell&&!/剧本库/.test(text))return null;
+  if(learned&&!shell&&!namesLibraryFile(text,cwd,vocabulary))return null;
   const place=shell||(scripts?SCRIPT_PLACE:TRANSCRIPT_PLACE).test(text)?'稿':VIDEO_PLACE.test(text)?'成片':null;
   if(place==='成片'&&!video)return null;
   if(!place&&!scripts&&SCRIPT_PLACE.test(text))return null;

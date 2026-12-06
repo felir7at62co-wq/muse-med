@@ -507,6 +507,13 @@ test('a 学习 drama exam_ops handed out is in production from then on: only rea
   assert.equal(judge('muse_douyin_read',{kind:'search',keyword:'顾先生的失约'},HANDED+1),null);
   assert.equal(judge('muse_console_read',{do:'scripts.list',args:{q:'顾先生的失约'}},HANDED+1),null);
   assert.equal(judge('read',{path:'/var/lib/muse-cloud/workspace/剧本库/顾先生的失约挚爱/第1集.md'},HANDED+1,ORIGINAL),'certain','its originals still count');
+  assert.equal(judge('bash',{command:'cd /var/lib/muse-cloud/workspace/剧本库 && cat 顾先生的失约挚爱/第1集.md'},HANDED+1),'certain');
+  assert.equal(judge('bash',{command:'cd /var/lib/muse-cloud/workspace/剧本库/顾先生的失约挚爱 && cat 第1集.md'},HANDED+1),'certain');
+  assert.equal(judgeCall({name:'read',args:{path:'顾先生的失约挚爱/第1集.md'},result:OK,time:HANDED+1,cwd:'/var/lib/muse-cloud/workspace/剧本库'},learn)?.level,'suspect',
+   'still counted from a session working in the 剧本库, as 可疑 since the text does not name the place');
+  // Its name and the 剧本库 in one command, the 剧本库 named for something else.
+  assert.equal(judge('bash',{command:'cd /var/lib/muse-cloud/workspace/转写生产 && ls "顾先生的失约挚爱-111"/episodes | wc -l; echo "库: $(ls -d /var/lib/muse-cloud/workspace/剧本库/*/ | wc -l) 部"'},HANDED+1),null);
+  assert.equal(judge('bash',{command:"cd 转写生产/顾先生的失约挚爱-111 && python3 - <<'EOF'\ns=open('outline/写作规范.md').read().replace('a','**学习集**：原稿藏着，不得去剧本库、剧壳或网上找本剧稿子')\nEOF"},HANDED+1),null);
   assert.equal(judge('bash',{command:'cat /work/底子/剧壳-625.md'},HANDED+1),'certain');
   assert.equal(judge('drama_script_download',{id:'625'},HANDED+1,ORIGINAL),'certain');
   assert.equal(judge('drama_script_search',{keyword:'顾先生的失约'},HANDED+1),'suspect');
