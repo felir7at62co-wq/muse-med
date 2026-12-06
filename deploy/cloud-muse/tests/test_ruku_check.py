@@ -58,9 +58,8 @@ class RukuCheck(unittest.TestCase):
         status, lines = self.m.step_body(str(self.root), [1], self.m.episodes_of(str(self.root)))
         text = '\n'.join(lines)
         self.assertEqual(status, 'review')
-        self.assertIn('正文有记录无：▲行提到「甲」', text)
+        self.assertIn('正文有记录无：▲行提到「甲」2 次', text)
         self.assertNotIn('记录有正文无：记录写了「乙」', text)
-        self.assertIn('动作「关门」', text)
 
     def test_qa_lists_quotes_missing_from_the_text_and_line_references_that_do_not_exist(self):
         status, lines = self.m.step_qa(str(self.root), [1], self.m.episodes_of(str(self.root)))

@@ -31,7 +31,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKSPACE = "/var/lib/muse-cloud/workspace"
 STEPS = ("frames", "library", "accept", "band", "must", "body", "qa")
-ACTIONS = ("巴掌", "耳光", "拥抱", "摔门", "敬酒", "关门", "开门", "打", "推", "抱", "吻", "跪", "哭", "摔", "拉", "抓", "递", "握", "喝", "倒", "扔", "撕", "按", "踢", "掐", "抢", "泼")
+ACTIONS = ("巴掌", "耳光", "拥抱", "摔门", "敬酒", "下跪", "泼酒", "泼水", "撕毁", "掐住", "亲吻")
 NAME_SPLIT = re.compile(r"[、，,；;\s]+")
 QUOTE = re.compile(r"[「“\"]([^」”\"]{5,80})[」”\"]")
 LINE_REF = re.compile(r"第\s*(\d+)\s*集[^\n。；;]{0,6}?第\s*(\d+)\s*行")
@@ -108,7 +108,20 @@ def cast_names(root, ep_text):
         for c in data.get("characters", []) if isinstance(data, dict) else []:
             if isinstance(c, dict) and c.get("name"):
                 table[c["name"]] = {c["name"], *[a for a in c.get("aliases", []) if isinstance(a, str) and a]}
-    return {n: table.get(n, {n}) for n in names}
+    if table:
+        names = [n for n in names if any(n in words for words in table.values())]
+    return {n: next((w for w in table.values() if n in w), {n}) for n in names}
+
+
+def table_names(root):
+    """Main characters of outline/人物表.json: name -> words that mean the person; {} when there is no table."""
+    path = os.path.join(root, "outline", "人物表.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    return {c["name"]: {c["name"], *[a for a in c.get("aliases", []) if isinstance(a, str) and a]}
+            for c in (data.get("characters", []) if isinstance(data, dict) else []) if isinstance(c, dict) and c.get("name")}
 
 
 def step_script(name, root, eps, args):
@@ -178,19 +191,20 @@ def step_body(root, eps, episodes):
         body = "\n".join(acts)
         cast = cast_names(root, episodes[ep])
         for name, words in cast.items():
-            in_body = any(w in body for w in words)
+            mentions = sum(body.count(w) for w in words)
             in_rec = any(w in descs for w in words)
-            if in_body and not in_rec:
+            if mentions >= 2 and not in_rec:
                 first = next(l for l in acts if any(w in l for w in words))
-                lines.append(f"第{ep}集 正文有记录无：▲行提到「{name}」，本集逐帧记录一次没写（{first[:40]}…）")
-            if in_rec and not in_body:
-                lines.append(f"第{ep}集 记录有正文无：记录写了「{name}」，▲行里一次没有")
+                lines.append(f"第{ep}集 正文有记录无：▲行提到「{name}」{mentions} 次，本集逐帧记录一次没写（{first[:40]}…）")
+        for name, words in table_names(root).items():
+            if any(w in descs for w in words) and not any(w in episodes[ep] for w in words):
+                lines.append(f"第{ep}集 记录有正文无：记录写了「{name}」，本集正文里一次没有")
         for word in ACTIONS:
             in_body, in_rec = word in body, word in descs
-            if in_body and not in_rec and len(word) >= 2:
+            if in_body and not in_rec:
                 first = next(l for l in acts if word in l)
                 lines.append(f"第{ep}集 正文有记录无：动作「{word}」（{first[:40]}…）")
-            if in_rec and not in_body and len(word) >= 2:
+            if in_rec and not in_body:
                 lines.append(f"第{ep}集 记录有正文无：动作「{word}」")
     return ("review" if lines else "ok"), lines
 
