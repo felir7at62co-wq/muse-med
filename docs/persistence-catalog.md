@@ -827,9 +827,9 @@ Source: [`packages/host/muse-account/src/types.ts:670`](../packages/host/muse-ac
 ```ts persistence-catalog
 /**
  * Hide the token of one `muse_connector_token` call in every message on the surface before this event: user text,
- * reasoning, assistant text and tool-call arguments, including that call's own. The named call is an assistant
- * tool call on the current surface whose arguments hold a `token` of at least eight characters after the gateway's
- * normalization. Later messages are not changed.
+ * reasoning, assistant text and tool-call arguments, including that call's own. The named call is an assistant tool call
+ * on the current surface or one a `run_code` program made, which an earlier `tool/ptc-dispatch-start` event records; its
+ * arguments hold a `token` of at least eight characters after the gateway's normalization. Later messages are not changed.
  * @messageProjection
  */
 'muse-account/connector-token-masked': {

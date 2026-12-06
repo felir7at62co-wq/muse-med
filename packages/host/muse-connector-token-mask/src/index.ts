@@ -9,7 +9,7 @@
 
 import type { ContentBlock, Message, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { deriveEventMessage, type SessionMessageProjection } from '@deepseek-ai/dsh-session/surface'
-import type { SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type { SessionEvent, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 
 /**
@@ -24,9 +24,9 @@ declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     /**
      * Hide the token of one `muse_connector_token` call in every message on the surface before this event: user text,
-     * reasoning, assistant text and tool-call arguments, including that call's own. The named call is an assistant
-     * tool call on the current surface whose arguments hold a `token` of at least eight characters after the gateway's
-     * normalization. Later messages are not changed.
+     * reasoning, assistant text and tool-call arguments, including that call's own. The named call is an assistant tool call
+     * on the current surface or one a `run_code` program made, which an earlier `tool/ptc-dispatch-start` event records; its
+     * arguments hold a `token` of at least eight characters after the gateway's normalization. Later messages are not changed.
      * @messageProjection
      */
     'muse-account/connector-token-masked': {
@@ -90,12 +90,18 @@ export function connectorTokenPlaceholder(connector: unknown, token: string): st
   return `[${isMuseConnectorId(connector) ? TOKEN_LABELS[connector] : '连接器 token'}${tail === undefined ? '' : `，尾号 ${tail}`}，已从对话中隐去]`
 }
 
+/** The connector a call named and the normalized token it carried. */
+export interface ConnectorTokenCall {
+  readonly connector: unknown
+  readonly token: string
+}
+
 /**
  * The token of one `muse_connector_token` call's raw arguments.
  * @param raw - The call's arguments as the model wrote them.
  * @returns The connector named and the normalized token, or undefined when the arguments hold no token to hide.
  */
-export function connectorTokenOfArguments(raw: string): { readonly connector: unknown; readonly token: string } | undefined {
+export function connectorTokenOfArguments(raw: string): ConnectorTokenCall | undefined {
   let args: unknown
   try { args = JSON.parse(raw) } catch (_error) { return undefined /* Unparsable arguments carry no token the tool used. */ }
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return undefined
@@ -113,6 +119,30 @@ export function connectorTokenOfArguments(raw: string): { readonly connector: un
  */
 export function holdsConnectorToken(text: string, token: string): boolean {
   return text.includes(token) || text.includes(JSON.stringify(token).slice(1, -1))
+}
+
+/** What stands in a Session title where a token was. */
+export const TITLE_TOKEN_PLACEHOLDER = '[token，已隐去]'
+
+/**
+ * A Session title with connector tokens hidden. A title cut from a message that starts with a token may end inside it, so
+ * the longest leading part of at least `MIN_CONNECTOR_TOKEN_LENGTH` characters that the title holds counts as the token.
+ * @param title - The accepted title text.
+ * @param tokens - Normalized tokens to hide.
+ * @returns The title with each token replaced by {@link TITLE_TOKEN_PLACEHOLDER}, or undefined when it holds none.
+ */
+export function hideTokensInTitle(title: string, tokens: Iterable<string>): string | undefined {
+  let hidden = title
+  for (const token of tokens) {
+    for (let length = Math.min(token.length, hidden.length); length >= MIN_CONNECTOR_TOKEN_LENGTH; length--) {
+      const part = token.slice(0, length)
+      if (hidden.includes(part)) {
+        hidden = hidden.split(part).join(TITLE_TOKEN_PLACEHOLDER)
+        break
+      }
+    }
+  }
+  return hidden === title ? undefined : hidden
 }
 
 // Replace both the plain token and its JSON-escaped form, which tool-call arguments carry.
@@ -140,6 +170,28 @@ function maskMessage(message: Message, token: string, placeholder: string): Mess
   return content.every((block, index) => block === message.content[index]) ? message : deepFreeze({ ...message, content })
 }
 
+/**
+ * The token of a `muse_connector_token` call that a `run_code` program made. Such a call is no assistant tool call on the
+ * surface; the log records it in a `tool/ptc-dispatch-start` event whose `subCallId` is the call's id.
+ * @param events - The Session's event window.
+ * @param before - Sequence of the masking event; later events are not inputs.
+ * @param callId - The nested call's id.
+ * @returns The connector named and the normalized token, or undefined when no such dispatch holds a token.
+ */
+function nestedCallToken(events: readonly SessionEvent[], before: SessionSeq, callId: string): ConnectorTokenCall | undefined {
+  for (const source of events) {
+    // The dispatch event belongs to the PTC package, which this one does not depend on, so its data is read as logged JSON.
+    const type: string = source.type
+    if (source.seq >= before || type !== 'tool/ptc-dispatch-start') continue
+    const data: unknown = source.data
+    if (typeof data !== 'object' || data === null) continue
+    const dispatch = data as { readonly subCallId?: unknown; readonly name?: unknown; readonly arguments?: unknown }
+    if (dispatch.subCallId !== callId || dispatch.name !== CONNECTOR_TOKEN_TOOL) continue
+    return connectorTokenOfArguments(JSON.stringify(dispatch.arguments))
+  }
+  return undefined
+}
+
 /** Atomic validation and reconstruction shared by live Sessions and detached replay. */
 export const connectorTokenMaskProjection: SessionMessageProjection<'muse-account/connector-token-masked'> = {
   type: 'muse-account/connector-token-masked',
@@ -157,14 +209,15 @@ export const connectorTokenMaskProjection: SessionMessageProjection<'muse-accoun
       const message = deriveEventMessage(source, context.messages)
       if (message !== null) current.set(seq, message)
     }
-    let call: { readonly connector: unknown; readonly token: string } | undefined
+    let call: ConnectorTokenCall | undefined
     for (const message of current.values()) {
       if (message.role !== 'assistant') continue
       for (const block of message.content) {
         if (block.type === 'tool-call' && block.id === callId && block.name === CONNECTOR_TOKEN_TOOL) call = connectorTokenOfArguments(block.arguments)
       }
     }
-    if (call === undefined) throw new Error(`muse-account/connector-token-masked: no ${CONNECTOR_TOKEN_TOOL} call ${callId} with a token is on the surface`)
+    call ??= nestedCallToken(context.events, event.seq, callId)
+    if (call === undefined) throw new Error(`muse-account/connector-token-masked: no ${CONNECTOR_TOKEN_TOOL} call ${callId} with a token is on the surface or in a run_code program`)
     const placeholder = connectorTokenPlaceholder(call.connector, call.token)
     const messages = new Map<SessionSeq, Message>()
     for (const [seq, message] of current) {

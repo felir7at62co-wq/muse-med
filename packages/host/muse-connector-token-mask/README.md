@@ -25,9 +25,9 @@ A person may send a 消耗, 剧壳 or 剧变 token in a Muse conversation so tha
 <a id="use-this-package"></a>
 ## Use this package
 
-[`dsh-muse-account`](../muse-account/README.md) registers `connectorTokenMaskProjection` through `ctx.sessions.registerMessageProjection()` and appends the event after a model's own `muse_connector_token` call: `session.append('muse-account/connector-token-masked', { callId })`. The installed Session format catalog lists the same projection for detached readers. Other code uses the exported helpers for the same text rules: `normalizeConnectorToken()` removes surrounding blanks, a leading `Bearer ` and trailing semicolons as the gateway does; `connectorTokenTail()` returns the last four characters of a token of at least 12; `connectorTokenPlaceholder()` builds the placeholder; `holdsConnectorToken()` finds a token as written or as a JSON string carries it. `MUSE_CONNECTORS` lists the connector ids and `CONNECTOR_NAMES` their Chinese names.
+[`dsh-muse-account`](../muse-account/README.md) registers `connectorTokenMaskProjection` through `ctx.sessions.registerMessageProjection()` and appends the event after a model's own `muse_connector_token` call: `session.append('muse-account/connector-token-masked', { callId })`. The installed Session format catalog lists the same projection for detached readers. Other code uses the exported helpers for the same text rules: `normalizeConnectorToken()` removes surrounding blanks, a leading `Bearer ` and trailing semicolons as the gateway does; `connectorTokenTail()` returns the last four characters of a token of at least 12; `connectorTokenPlaceholder()` builds the placeholder; `holdsConnectorToken()` finds a token as written or as a JSON string carries it; `hideTokensInTitle()` replaces a token, or the leading part of one that a title was cut inside, with `TITLE_TOKEN_PLACEHOLDER`. `MUSE_CONNECTORS` lists the connector ids and `CONNECTOR_NAMES` their Chinese names.
 
-The event is accepted only when its data is exactly a nonempty `callId` naming a `muse_connector_token` assistant tool call on the current surface whose arguments hold a `token` of at least eight characters after normalization. Any other event is rejected before commit.
+The event is accepted only when its data is exactly a nonempty `callId` naming a `muse_connector_token` assistant tool call on the current surface, or a call a `run_code` program made that an earlier `tool/ptc-dispatch-start` event records, whose arguments hold a `token` of at least eight characters after normalization. Any other event is rejected before commit.
 
 -----
 
@@ -86,7 +86,7 @@ The event changes earlier messages, so the next request reuses the provider cach
 <a id="known-limitations-and-deferred-work"></a>
 
 - **Short tokens are not hidden** — the event refuses a call whose token is shorter than eight characters after normalization, because replacing a short string would also change ordinary words; the tool rejects such a token without storing it.
-- **Only the named call's token** — the projection hides the token of one `muse_connector_token` call; a nested call has no assistant tool call on the surface, so no event can name it.
+- **Only the named call's token** — the projection hides the token of one `muse_connector_token` call. A call a `run_code` program made is found in its `tool/ptc-dispatch-start` event, read as logged JSON because this package does not depend on the PTC package; a message or result after the event is not changed.
 
 <a id="dev-note"></a>
 ### Dev Note

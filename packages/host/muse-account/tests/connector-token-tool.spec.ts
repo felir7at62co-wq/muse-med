@@ -32,6 +32,7 @@ async function setup({ who = 'owner', jubian = false }: Setup = {}) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SessionStore)
+  ctx.sessions.registerMessageProjection(connectorTokenMaskProjection)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
@@ -67,9 +68,14 @@ function step(target: Session, said: string, calls: ReadonlyArray<Call>, extra: 
   }) }, { surfaceOp: 'append' })
 }
 
-const run = (ctx: Context, name: string, args: Record<string, unknown>, agentSession?: Session, callId = 'save-1') =>
+/** `nested` makes the call one that a `run_code` program dispatched, which carries its program's execution as `parent`. */
+const run = (ctx: Context, name: string, args: Record<string, unknown>, agentSession?: Session, callId = 'save-1', nested = false) =>
   executeToolFixture(ctx, { name, callId: ToolCallId(callId), signal: new AbortController().signal, arguments: args,
+    ...nested ? { parent: Symbol('run_code') as never } : {},
     ...agentSession === undefined ? {} : { agent: { id: 'chat', session: agentSession } as never } })
+
+/** The newest `session/title` event data of a Session. */
+const titleOf = (target: Session) => target.snapshotEvents().findLast(event => event.type === 'session/title')?.data as { title: string; source: unknown } | undefined
 
 const valueOf = (result: Awaited<ReturnType<typeof run>>) => {
   if (result.isError) throw new Error(`tool failed: ${result.error.message}`)
@@ -237,12 +243,73 @@ describe('muse_connector_token', () => {
     step(chat, 'token: short', [{ id: 'save-1', name: 'muse_connector_token', args: { connector: 'nexus', token: 'short' } }])
     const count = chat.snapshotEvents().length
     await run(f.ctx, 'muse_connector_token', { action: 'save', connector: 'nexus', token: 'short' }, chat)
-    // A nested call, here one whose id is on no model call, is not hidden from the conversation, but its token is still refused.
+    // A call that is on no model call and has no program above it has nothing to hide, but its token is still refused elsewhere.
     await run(f.ctx, 'muse_connector_token', { action: 'save', connector: 'nexus', token: TOKEN }, chat, 'nested-1')
     expect(chat.snapshotEvents()).toHaveLength(count)
     expect(await run(f.ctx, 'write_file', { path: 'a.txt', text: TOKEN }, chat, 'write-1')).toMatchObject({ isError: true })
     // A call for no agent has no conversation to hide the token from.
     expect(valueOf(await run(f.ctx, 'muse_connector_token', { action: 'save', connector: 'nexus', token: TOKEN }))).toMatchObject({ state: 'saved' })
+  })
+
+  it('hides the token of a call a run_code program made, in the program\'s own call too, from the dispatch the log records', async () => {
+    const f = await setup()
+    const chat = session()
+    const code = `await muse_connector_token({ action: 'save', connector: 'nexus', token: '${TOKEN}' })`
+    step(chat, `存一下 ${TOKEN}`, [{ id: 'run-1', name: 'run_code', args: { code } }])
+    const dispatch = (subCallId: string, name: string, args: Record<string, unknown>) =>
+      chat.append([['tool/ptc-dispatch-start', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId, name, arguments: args }]] as never)
+    const save = { action: 'save', connector: 'nexus', token: TOKEN }
+    // A program call whose dispatch the log does not record cannot be hidden, and the save is refused rather than left visible.
+    expect(await run(f.ctx, 'muse_connector_token', save, chat, 'run-1:ptc:0', true)).toMatchObject({ isError: true })
+    expect(f.client.saveToken).not.toHaveBeenCalled()
+    dispatch('run-1:ptc:0', 'muse_connector_token', save)
+    const before = chat.snapshotEvents().length
+    expect(valueOf(await run(f.ctx, 'muse_connector_token', save, chat, 'run-1:ptc:0', true))).toMatchObject({ state: 'saved' })
+    expect(chat.snapshotEvents().slice(before)).toEqual([expect.objectContaining({ type: 'muse-account/connector-token-masked', data: { callId: 'run-1:ptc:0' } })])
+    const messages = chat.deriveMessages()
+    expect(JSON.stringify(messages)).not.toContain(TOKEN)
+    expect(messages[0]?.content).toEqual([{ type: 'text', text: `存一下 ${PLACEHOLDER}` }])
+    expect(messages[1]?.content).toEqual([{ type: 'tool-call', id: 'run-1', name: 'run_code', arguments: JSON.stringify({ code: code.replace(TOKEN, PLACEHOLDER) }) }])
+    // The dispatch must be this tool's and must hold a token.
+    dispatch('run-1:ptc:1', 'write_file', { path: 'a.txt', text: TOKEN })
+    dispatch('run-1:ptc:2', 'muse_connector_token', { action: 'card', connector: 'nexus' })
+    expect(await run(f.ctx, 'muse_connector_token', save, chat, 'run-1:ptc:1', true)).toMatchObject({ isError: true })
+    expect(await run(f.ctx, 'muse_connector_token', save, chat, 'run-1:ptc:2', true)).toMatchObject({ isError: true })
+  })
+
+  it('hides a token in the Session title, whether the title was accepted before the save or comes after it', async () => {
+    const f = await setup()
+    const chat = f.ctx.sessions.create(SessionId('titled'))
+    const flush = async () => { await new Promise<void>((resolve) => { setTimeout(resolve, 0) }) }
+    const title = (text: string, kind = 'fallback') => chat.append([['session/title', { title: text, messageSeqs: [], source: { kind } }]] as never)
+    step(chat, `${TOKEN} 存一下`, [{ id: 'save-1', name: 'muse_connector_token', args: { connector: 'nexus', token: TOKEN } }])
+    title(`${TOKEN} 存一下`)
+    await flush()
+    // A title without a token is left as it is, and a token the Host has not received is not a token to hide.
+    expect(titleOf(chat)?.title).toBe(`${TOKEN} 存一下`)
+    expect(valueOf(await run(f.ctx, 'muse_connector_token', { action: 'save', connector: 'nexus', token: TOKEN }, chat))).toMatchObject({ state: 'saved' })
+    expect(titleOf(chat)).toEqual({ title: '[token，已隐去] 存一下', messageSeqs: [], source: { kind: 'fallback' } })
+    // A title accepted later, here one cut inside the token, is replaced when it is logged.
+    title(`看一下 ${TOKEN.slice(0, 14)}`, 'user')
+    await flush()
+    expect(titleOf(chat)).toEqual({ title: '看一下 [token，已隐去]', messageSeqs: [], source: { kind: 'user' } })
+    title('剧变令牌')
+    await flush()
+    expect(titleOf(chat)?.title).toBe('剧变令牌')
+  })
+
+  it('keeps going when the Session cannot take the replacement title', async () => {
+    const f = await setup()
+    const chat = f.ctx.sessions.create(SessionId('titled'))
+    const warn = vi.spyOn(f.ctx.logger, 'warn').mockImplementation(() => {})
+    step(chat, `存 ${TOKEN}`, [{ id: 'save-1', name: 'muse_connector_token', args: { connector: 'nexus', token: TOKEN } }])
+    await run(f.ctx, 'muse_connector_token', { action: 'save', connector: 'nexus', token: TOKEN }, chat)
+    chat.append([['session/title', { title: TOKEN, messageSeqs: [], source: { kind: 'fallback' } }]] as never)
+    // The Session ends before the microtask that appends the replacement runs.
+    chat.append = () => { throw new Error('session closed') }
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('hiding a connector token in the title failed'))
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(TOKEN)
   })
 
   it('refuses another tool call that carries a stored token, also beside the save call before it ran', async () => {

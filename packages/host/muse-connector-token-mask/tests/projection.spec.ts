@@ -3,7 +3,7 @@ import { deriveEventMessage, foldSurface, Session, SessionId, SessionLogOffset }
 import { describe, expect, it } from 'vitest'
 import {
   CONNECTOR_NAMES, connectorTokenMaskProjection, connectorTokenOfArguments, connectorTokenPlaceholder, connectorTokenTail,
-  holdsConnectorToken, MUSE_CONNECTORS, normalizeConnectorToken,
+  hideTokensInTitle, holdsConnectorToken, MUSE_CONNECTORS, normalizeConnectorToken, TITLE_TOKEN_PLACEHOLDER,
 } from '../src/index.ts'
 
 // Fake values only: none of them is a real token.
@@ -91,9 +91,61 @@ describe('muse-account/connector-token-masked', () => {
     expect(connectorTokenOfArguments(JSON.stringify({ connector: 'jubian', token: `Bearer ${TOKEN};;` }))).toEqual({ connector: 'jubian', token: TOKEN })
   })
 
+  it('hides the token of a call a run_code program made, which the log records as a dispatch', () => {
+    const code = `await muse_connector_token({ connector: 'nexus', token: '${TOKEN}' })`
+    const chat = session()
+    step(chat, `存 ${TOKEN}`, [{ id: 'run-1', name: 'run_code', args: { code } }])
+    const dispatch = (subCallId: string, name: string, args: unknown) =>
+      chat.append([['tool/ptc-dispatch-start', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId, name, arguments: args }]] as never)
+    const append = (callId: string) => () => chat.append('muse-account/connector-token-masked', { callId: ToolCallId(callId) })
+    expect(append('run-1:ptc:0')).toThrow(/no muse_connector_token call run-1:ptc:0 with a token is on the surface or in a run_code program/)
+    dispatch('run-1:ptc:1', 'write_file', { path: 'a', text: TOKEN })
+    dispatch('run-1:ptc:2', 'muse_connector_token', { connector: 'nexus', token: 'short' })
+    dispatch('run-1:ptc:3', 'muse_connector_token', { connector: 'nexus', token: ` Bearer ${TOKEN};` })
+    dispatch('run-1:ptc:4', 'muse_connector_token', null)
+    expect(append('run-1:ptc:1')).toThrow(/no muse_connector_token call/)
+    expect(append('run-1:ptc:2')).toThrow(/no muse_connector_token call/)
+    expect(append('run-1:ptc:4')).toThrow(/no muse_connector_token call/)
+    append('run-1:ptc:3')()
+    const messages = chat.deriveMessages()
+    expect(JSON.stringify(messages)).not.toContain(TOKEN)
+    expect(messages[0]?.content).toEqual([{ type: 'text', text: `存 ${PLACEHOLDER}` }])
+    expect(messages[1]?.content).toEqual([{ type: 'tool-call', id: 'run-1', name: 'run_code', arguments: JSON.stringify({ code: code.replace(TOKEN, PLACEHOLDER) }) }])
+    const events = chat.snapshotEvents()
+    expect(Session.fromRestore(chat.id, events, chat.header, SessionLogOffset(0), 'shared-frozen', [connectorTokenMaskProjection]).deriveMessages()).toEqual(messages)
+  })
+
+  it('reads no dispatch the masking event does not follow', () => {
+    const dispatch = { type: 'tool/ptc-dispatch-start', seq: 4, time: 0, data: { subCallId: 'run-1:ptc:0', name: 'muse_connector_token', arguments: { connector: 'nexus', token: TOKEN } } }
+    const project = (events: readonly unknown[]) => () => connectorTokenMaskProjection.project(
+      { type: 'muse-account/connector-token-masked', seq: 3, time: 0, data: { callId: ToolCallId('run-1:ptc:0') } } as never,
+      { nodes: [], events: events as never, baseSeq: SessionLogOffset(0), messages: new Map() })
+    expect(project([dispatch])).toThrow(/no muse_connector_token call/)
+    expect(project([{ ...dispatch, seq: 2 }])()).toEqual(new Map())
+    // Logged events that carry no object data are skipped, not trusted.
+    expect(project([{ ...dispatch, seq: 1, data: null }, { ...dispatch, seq: 2, type: 'tool/call' }])).toThrow(/no muse_connector_token call/)
+  })
+
   it('refuses a surface node outside its event window', () => {
     expect(() => connectorTokenMaskProjection.project({ type: 'muse-account/connector-token-masked', seq: 3, time: 0, data: { callId: ToolCallId('save-1') } } as never,
       { nodes: [0 as never], events: [], baseSeq: SessionLogOffset(0), messages: new Map() })).toThrow(/outside the event window/)
+  })
+})
+
+describe('hideTokensInTitle', () => {
+  it('hides a token in a title, also one the title was cut inside of', () => {
+    expect(hideTokensInTitle(`Bearer ${TOKEN} 存一下`, [TOKEN])).toBe(`Bearer ${TITLE_TOKEN_PLACEHOLDER} 存一下`)
+    expect(hideTokensInTitle(`${TOKEN} ${TOKEN}`, [TOKEN])).toBe(`${TITLE_TOKEN_PLACEHOLDER} ${TITLE_TOKEN_PLACEHOLDER}`)
+    expect(hideTokensInTitle(TOKEN.slice(0, 14), [TOKEN])).toBe(TITLE_TOKEN_PLACEHOLDER)
+    expect(hideTokensInTitle(`看 ${TOKEN.slice(0, 8)}`, [TOKEN])).toBe(`看 ${TITLE_TOKEN_PLACEHOLDER}`)
+    expect(hideTokensInTitle(`${TOKEN} 和 other-token-9999`, [TOKEN, 'other-token-9999'])).toBe(`${TITLE_TOKEN_PLACEHOLDER} 和 ${TITLE_TOKEN_PLACEHOLDER}`)
+  })
+
+  it('leaves a title that holds no token, or only a part too short to be one, as it is', () => {
+    expect(hideTokensInTitle('剧变令牌', [TOKEN])).toBeUndefined()
+    expect(hideTokensInTitle(`看 ${TOKEN.slice(0, 7)}`, [TOKEN])).toBeUndefined()
+    expect(hideTokensInTitle(`看 ${TOKEN}`, [])).toBeUndefined()
+    expect(hideTokensInTitle(TITLE_TOKEN_PLACEHOLDER, [TOKEN])).toBeUndefined()
   })
 })
 

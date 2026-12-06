@@ -8,7 +8,8 @@
  *
  * After a `save` call carries a token, the token leaves the conversation: a `muse-account/connector-token-masked` event
  * hides it in every message already on the surface, so later model requests carry a placeholder instead, and this Host
- * refuses any other tool call whose arguments hold it.
+ * refuses any other tool call whose arguments hold it. A Session title that holds the token, which the first message can
+ * leave there, is logged again with the token hidden.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -16,9 +17,10 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import {
-  CONNECTOR_NAMES, CONNECTOR_TOKEN_TOOL, connectorTokenOfArguments, connectorTokenTail, holdsConnectorToken,
+  CONNECTOR_NAMES, CONNECTOR_TOKEN_TOOL, connectorTokenOfArguments, connectorTokenTail, hideTokensInTitle, holdsConnectorToken,
   MIN_CONNECTOR_TOKEN_LENGTH, MUSE_CONNECTORS, normalizeConnectorToken, type MuseConnectorId,
 } from '@deepseek-ai/dsh-muse-connector-token-mask'
+import type { SessionTitleEventData } from '@deepseek-ai/dsh-session-title'
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import {
   CONNECTOR_CARD_KIND, connectorCardSentence, connectorTokenRefusal, MAX_BILLING_USER, MAX_CONNECTOR_TOKEN_LENGTH,
@@ -159,6 +161,16 @@ export async function mountMuseConnectorTokenTool(ctx: Context, options: MuseCon
   // Tokens this Host received in each Session. After a restart the masking events have already hidden them from every
   // later request, so a model can carry one only when someone sends it again, which reaches this tool first.
   const received = new WeakMap<Session, Set<string>>()
+  // The newest title each Session accepted. A title cut from a first message that starts with a token holds the token, and
+  // no masking event reaches it: the title is log-only.
+  const titles = new WeakMap<Session, SessionTitleEventData>()
+
+  // Append the newest title again with the received tokens hidden, when it holds one.
+  const hideInTitle = (session: Session): void => {
+    const title = titles.get(session)
+    const hidden = title === undefined ? undefined : hideTokensInTitle(title.title, received.get(session) ?? [])
+    if (title !== undefined && hidden !== undefined) session.append('session/title', { ...title, title: hidden })
+  }
 
   const hide = (exec: ToolExecution, token: string): void => {
     const session = exec.agent?.session
@@ -166,9 +178,21 @@ export async function mountMuseConnectorTokenTool(ctx: Context, options: MuseCon
     const tokens = received.get(session) ?? new Set<string>()
     tokens.add(token)
     received.set(session, tokens)
-    // A nested call has no tool call of its own on the surface; only a model's own call is hidden from later requests.
-    if (ownCall(session, exec.callId)) session.append('muse-account/connector-token-masked', { callId: exec.callId })
+    // A call a `run_code` program made (it has a parent) is on the surface only inside that program's arguments; the log
+    // records it in a dispatch event that precedes the call. Any other call that is not the model's own has no record to hide.
+    if (exec.parent !== undefined || ownCall(session, exec.callId)) session.append('muse-account/connector-token-masked', { callId: exec.callId })
+    hideInTitle(session)
   }
+
+  ctx.on('session/event', (session, event) => {
+    if (event.type !== 'session/title') return
+    titles.set(session, event.data)
+    if (hideTokensInTitle(event.data.title, received.get(session) ?? []) === undefined) return
+    // An observer cannot append while the event is published, and the Session may be gone by then.
+    queueMicrotask(() => {
+      try { hideInTitle(session) } catch (error) { ctx.logger.warn(`session "${session.id}": hiding a connector token in the title failed: ${error instanceof Error ? error.name : 'error'}`) }
+    })
+  })
 
   ctx.on('tools/pre-execute', async (exec, next) => {
     const session = exec.agent?.session

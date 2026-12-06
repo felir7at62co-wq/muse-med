@@ -25,9 +25,9 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-[`dsh-muse-account`](../muse-account/README.zh.md) 通过 `ctx.sessions.registerMessageProjection()` 注册 `connectorTokenMaskProjection`，并在模型自己发起的 `muse_connector_token` 调用之后追加事件：`session.append('muse-account/connector-token-masked', { callId })`。已安装的会话格式目录给独立读取方列出同一个投影。其他代码用导出的辅助函数遵循同样的文字规则：`normalizeConnectorToken()` 像网关那样去掉首尾空白、开头的 `Bearer ` 和结尾的分号；`connectorTokenTail()` 返回长度至少 12 的 token 的末四位；`connectorTokenPlaceholder()` 生成占位文字；`holdsConnectorToken()` 查找原样的 token 和 JSON 字符串里转义后的 token。`MUSE_CONNECTORS` 列出连接器编号，`CONNECTOR_NAMES` 是它们的中文名。
+[`dsh-muse-account`](../muse-account/README.zh.md) 通过 `ctx.sessions.registerMessageProjection()` 注册 `connectorTokenMaskProjection`，并在模型自己发起的 `muse_connector_token` 调用之后追加事件：`session.append('muse-account/connector-token-masked', { callId })`。已安装的会话格式目录给独立读取方列出同一个投影。其他代码用导出的辅助函数遵循同样的文字规则：`normalizeConnectorToken()` 像网关那样去掉首尾空白、开头的 `Bearer ` 和结尾的分号；`connectorTokenTail()` 返回长度至少 12 的 token 的末四位；`connectorTokenPlaceholder()` 生成占位文字；`holdsConnectorToken()` 查找原样的 token 和 JSON 字符串里转义后的 token；`hideTokensInTitle()` 把标题里的 token，或标题截在 token 中间时它开头的一段，换成 `TITLE_TOKEN_PLACEHOLDER`。`MUSE_CONNECTORS` 列出连接器编号，`CONNECTOR_NAMES` 是它们的中文名。
 
-只有数据恰好是一个非空 `callId`、并且它指向当前界面上一次 `muse_connector_token` 助手工具调用、该调用参数里的 `token` 规范化后至少八个字符时，事件才会被接受。其他事件在提交前就被拒绝。
+只有数据恰好是一个非空 `callId`、并且它指向当前界面上一次 `muse_connector_token` 助手工具调用，或 `run_code` 程序发起、之前有 `tool/ptc-dispatch-start` 事件记着的调用，该调用参数里的 `token` 规范化后至少八个字符时，事件才会被接受。其他事件在提交前就被拒绝。
 
 -----
 
@@ -86,7 +86,7 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 
 - **短 token 不隐去**——规范化后不足八个字符的 token，事件不接受这样的调用，因为替换短字符串也会改到普通词语；工具会拒绝这样的 token，不存。
-- **只隐去指定调用的 token**——投影只隐去一次 `muse_connector_token` 调用的 token；嵌套调用在界面上没有助手工具调用，事件指不到它。
+- **只隐去指定调用的 token**——投影只隐去一次 `muse_connector_token` 调用的 token。`run_code` 程序发起的调用从它的 `tool/ptc-dispatch-start` 事件里找，按日志里的 JSON 读，因为本包不依赖 PTC 包；事件之后的消息和结果不改。
 
 <a id="dev-note"></a>
 ### 开发备注
