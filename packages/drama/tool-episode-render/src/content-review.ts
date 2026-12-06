@@ -7,6 +7,8 @@ import { hasReviewUncertainty, type VideoObservationVerifier } from '@deepseek-a
 import { createVideoObservationVerifier } from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
 import { fileSha256 } from './cache.ts'
 import { contentListeningQuestion, installContentListeningState, verifyProjectedContentListening } from './content-listening.ts'
+import { verifyIdenticalListeningAudio } from './identical-listening-audio.ts'
+import type { MediaToolkit } from './types.ts'
 export { contentListeningQuestion, verifyContentListeningAnswer } from './content-listening.ts'
 
 /** A current video observation issued by the Host, rather than a model-written pass flag. */
@@ -133,7 +135,11 @@ function coverage(ranges: readonly Row[], dimension: string, duration: number, c
  * @param input - Current independently verified output and selected pre-concatenation clips. With `unattended`,
  * the review must still exist and cover every frame and range, but open picture findings, recorded issues and the
  * missing human listening answer become `pending` items for the person who reviews the finished drama.
- * Subtitle and spec verdicts stay mandatory in both modes.
+ * Subtitle and spec verdicts stay mandatory in both modes. Without `audio.identical_to`, the answer binds to the
+ * current MP4. `audio.identical_to: {path, sha256}` may instead refer to an earlier MP4 in the same project and use
+ * its native answer from this Session. Its bytes must stay available through publication. The media toolkit checks
+ * identical durations, clocks, frame boundaries and every playable sample. Current picture and subtitle evidence is
+ * still required.
  * @returns Exact review files to bind to the delivery receipt; no semantic perfection is claimed.
  */
 export async function verifyEpisodeContentReview(input: {
@@ -146,6 +152,7 @@ export async function verifyEpisodeContentReview(input: {
   readonly cuts: readonly number[]
   readonly path?: string
   readonly verifier?: ContentReviewVerifier
+  readonly toolkit?: MediaToolkit
   readonly unattended?: boolean
 }): Promise<ContentReviewReceipt> {
   const unattended = input.unattended === true
@@ -258,10 +265,24 @@ export async function verifyEpisodeContentReview(input: {
   }
   let listened = false
   if (answered) {
-    const question = contentListeningQuestion(input.output, input.outputSha256, input.duration)
     try {
+      const reference = audio.identical_to
+      let prior: { path: string; sha256: string } | undefined
+      if (reference !== undefined) {
+        if (!object(reference) || !text(reference.path) || !hash(reference.sha256)) fail('试听复用需要已听原片路径和完整 SHA-256。')
+        const path = resolve(input.project, reference.path)
+        if (equalPath(path, input.output)) fail('当前成片直接使用本版的试听回答。')
+        prior = { path, sha256: reference.sha256 }
+      }
+      const question = contentListeningQuestion(prior?.path ?? input.output, prior?.sha256 ?? input.outputSha256, input.duration)
       await input.verifier({ kind: 'listening', sessionId: String(audio.session_id), callId: String(audio.question_call_id),
         questionId: question.id, question: question.question })
+      if (prior !== undefined) {
+        if (input.toolkit === undefined) fail('当前入口不能解码核对两版完整音轨。')
+        await verifyIdenticalListeningAudio(input.toolkit, input.project, prior,
+          { path: input.output, sha256: input.outputSha256 }, input.duration)
+        files.push(prior)
+      }
       listened = true
     } catch (error) {
       // Nobody can answer in an unattended run; a claimed answer that does not verify leaves listening to a person.

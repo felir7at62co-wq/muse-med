@@ -717,6 +717,41 @@ describe('stageEpisodeDelivery', () => {
     await expectNoDelivery(f)
   })
 
+  it.each([false, true])('pins the prior listened MP4 through archive publication (changed: %s)', async (changed) => {
+    const f = await reviewedFixture(true, true)
+    const path = join(f.project, 'heard.mp4')
+    await writeFile(path, 'previous rendered MP4')
+    const prior = { path, sha256: await fileSha256(path) }
+    await changeJson(join(f.project, '_probe/delivery-config/film-reviews.json'), (row) => {
+      const films = row.films as Record<string, { content_review: { audio: Record<string, unknown> } }>
+      films[f.input.episode]!.content_review.audio.identical_to = prior
+    })
+    const baseRun = f.input.toolkit.channel.run.bind(f.input.toolkit.channel)
+    vi.spyOn(f.input.toolkit.channel, 'run').mockImplementation(async (command, args) => {
+      if (args.includes('-enable_drefs') && command === 'ffprobe') {
+        return { code: 0, stderr: '', stdout: JSON.stringify({ format: { duration: '7' }, streams: [
+          { codec_name: 'aac', channels: 2, channel_layout: 'stereo', start_pts: 0,
+            time_base: '1/48000', sample_rate: '48000', duration_ts: 336_000 },
+        ] }) }
+      }
+      if (args.includes('framehash')) {
+        return { code: 0, stderr: '', stdout: '#hash: SHA256\n#tb 0: 1/48000\n#codec_id 0: pcm_f32le\n#channel_layout_name 0: stereo\n'
+          + '0, 0, 0, 336000, 2688000, ' + 'a'.repeat(64) + '\n' }
+      }
+      return await baseRun(command, args)
+    })
+    if (changed) {
+      storage.afterCopy = async (source) => { if (source === f.input.output) await writeFile(path, 'prior bytes changed') }
+      await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('归档期间内容审查证据已变化')
+      await expectNoDelivery(f)
+    } else {
+      await expect(stageEpisodeDelivery(f.input, f.draft)).resolves.toMatchObject({ ok: true })
+      const receipt = JSON.parse(await readFile(f.receipt, 'utf8')) as { content_review: { files: unknown } }
+      expect(receipt.content_review.files).toContainEqual(prior)
+      expect(await fileSha256(f.video)).toBe(f.sha256)
+    }
+  })
+
   it('stages a timestamped ASR discrepancy, then releases the exact same bytes after evidence is corrected', async () => {
     const f = await reviewedFixture(true, true)
     const words = join(f.project, 'transcript/raw/reviewed-v1.json')

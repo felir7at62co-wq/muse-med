@@ -734,7 +734,7 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
       } : undefined)
     const draftSha = draftProof.sha
     const clipDurations = new Map(timeline.clips.map(clip => [clip.shot, clip.durationUs]))
-    const contentReview = requireSourceReview ? await verifyEpisodeContentReview({ project, episode, output,
+    const contentReview = requireSourceReview ? await verifyEpisodeContentReview({ project, episode, output, toolkit: input.toolkit,
       outputSha256: sha256, duration: verified.media.duration_seconds,
       sources: render.videos.map(row => ({ ...row, duration: Number(clipDurations.get(row.shot)) / 1_000_000 })),
       cuts: timeline.clips.map(clip => clip.startUs / 1_000_000).slice(1),
