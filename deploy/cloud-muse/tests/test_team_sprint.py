@@ -220,3 +220,12 @@ def test_an_edit_whose_text_is_not_there_once_or_whose_file_is_missing_stops_the
             assert 'STOP' in str(stop)
         else:
             raise AssertionError(entry)
+
+
+def test_a_finished_step_is_named_whatever_it_changed(tmp_path):
+    team = load_module(tmp_path)
+    assert team.step_label({'op': 'write-file', 'path': '/w/a.py', 'content': 'x', 'old': '旧文件的全文'}) == '/w/a.py'
+    assert team.step_label({'op': 'write-file', 'path': '/w/b.py', 'content': 'x', 'old': None}) == '/w/b.py'
+    assert team.step_label({'op': 'capability-save', 'name': 'frame-truth-check', 'body': {'name': 'frame-truth-check'}}) == 'frame-truth-check'
+    assert team.step_label({'op': 'schedule-recreate', 'old': {'title': '晨报'}, 'new': {'title': '晨报'}}) == '晨报'
+    assert team.step_label({'op': 'update-bot', 'bot': '转写9'}) == '转写9'

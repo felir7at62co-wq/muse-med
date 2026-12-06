@@ -411,10 +411,23 @@ def apply(steps, payload_path):
                                          "active": op == "schedule-resume", "updatedAt": s["old"].get("updatedAt")})
         elif op == "schedule-delete":
             call("schedule-delete", {"sessionId": s["old"]["sessionId"], "id": s["old"]["id"]})
-        record["done"].append(op + " " + (s.get("bot") or s.get("name") or (s.get("body") or {}).get("name") or (s.get("new") or s.get("old") or {}).get("title", "")))
+        record["done"].append(op + " " + step_label(s))
         save()
         print("done:", record["done"][-1])
     readback(steps)
+
+
+def step_label(s):
+    """What a finished step is called in the record: its Bot, skill, file path or schedule title."""
+    for key in ("bot", "name", "path"):
+        if s.get(key):
+            return s[key]
+    if isinstance(s.get("body"), dict) and s["body"].get("name"):
+        return s["body"]["name"]
+    for key in ("new", "old"):
+        if isinstance(s.get(key), dict) and s[key].get("title"):
+            return s[key]["title"]
+    return ""
 
 
 def write_file(s, u):
