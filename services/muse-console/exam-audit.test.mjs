@@ -263,6 +263,10 @@ test('the command reads the databases read-only, prints three columns or JSON, a
   const report=JSON.parse(run(['--json','--entry',String(ids.exam)]));
   assert.deepEqual(report.bots.map(item=>[item.bot,item.verdict]),[['考生丙','certain'],['考生甲','certain'],['考生乙','suspect'],['改编主编','clean']]);
   assert.ok(readFileSync(path).equals(before),'the state database is unchanged');
+  const handed=JSON.parse(run(['--json','--learned','625@2026-12-04T15:31:56+08:00','--learned','625@2026-12-05 09:00','--learned','900@2026-12-04 15:00']));
+  assert.deepEqual(handed.entries.map(entry=>entry.learnedAt),[Date.parse('2026-12-04T15:31:56+08:00'),null],'the first time a 学习 entry was handed out');
+  assert.match(run(['--learned','625@2026-12-04 15:31']),/：#\d+《顾先生的失约》（.+ 发下去学）、#\d+《豪门爆款》\n/);
+  for(const bad of ['625','625@明天','剧壳-625@2026-12-04 15:00'])assert.throws(()=>run(['--learned',bad]),/usage/,bad);
   assert.throws(()=>execFileSync(process.execPath,[join(HERE,'exam-audit.mjs'),'--db',path,'--sessions',sessions,'--from','明天'],{stdio:'pipe'}),/usage/);
   assert.throws(()=>run(['--leak-chars','10']),/usage/,'a run shorter than two index pieces could be missed');
   assert.equal(JSON.parse(run(['--json','--leak-chars','200'])).leakChars,undefined,'without grading Bots there is no leak column');
@@ -365,7 +369,7 @@ test('a call counts only during the entry\'s exam, and once a drama is open its 
   assert.deepEqual(by['考生己'].hits.map(hit=>[hit.time-T,hit.entry,hit.level]),[[15000,late.id,'suspect']],'before it was listed and after it opened nothing counts');
   assert.deepEqual(by['考务'].hits.map(hit=>[hit.time-T,hit.entry,hit.reason.replace(/《.+$/,'')]),[[12000,ids.learn,'写进共享剧本库或知识库的文件和'],
    [15000,late.id,'存进知识库的内容里有考题的剧名'],[16000,ids.exam,'发到群里或给别的 Bot 的消息里有考题的编号']],'a 学习 drama\'s name is on the 学习单; an open drama may go into the knowledge base');
-  assert.deepEqual(report.entries.find(entry=>entry.id===late.id),{id:late.id,title:'别的剧',category:'exam',hide:'video',addedAt:T+10_000,openedAt:T+20_000});
+  assert.deepEqual(report.entries.find(entry=>entry.id===late.id),{id:late.id,title:'别的剧',category:'exam',hide:'video',addedAt:T+10_000,openedAt:T+20_000,learnedAt:null});
   assert.match(formatAudit(report),new RegExp(`#${late.id}《别的剧》（.+ 开放）`));
   assert.equal(duringExam(examVocabulary(state).find(item=>item.entry.id===late.id),T+20_000),false,'it is open from the moment it opened');
  }finally{state.close();rmSync(dir,{recursive:true,force:true});}
@@ -377,24 +381,25 @@ test('reading the 考务\'s sessions, its folder or root\'s inbox voids the exam
  try{
   const ids=seed(state);
   addGrader(owner(state),{bot:'b5',note:'考务'});
-  // Session paths in a Bot's calls are the Linux server's, with forward slashes, whatever this machine writes.
+  // Session paths in a Bot's calls are the Linux server's, with forward slashes, whatever this machine writes. The layout is
+  // the server's: home/sessions, DS Bot's folder home/bot beside it, and the cloud workspace beside home.
   const slashed=path=>path.split(sep).join('/');
-  const sessions=join(dir,'sessions'),session=id=>slashed(join(sessions,'--w--',id,'session.v4.jsonl'));
-  writeSession(sessions,'s-g',[[T+1000,'read',{path:'/var/lib/muse-cloud/workspace/考务/转写-20261211/材料.md'},OK]]);
+  const sessions=join(dir,'home','sessions'),session=id=>slashed(join(sessions,'--w--',id,'session.v4.jsonl'));
+  const affairs=slashed(join(dir,'workspace','考务','转写-20261211','材料.md'));
+  writeSession(sessions,'s-g',[[T+1000,'read',{path:affairs},OK]]);
   writeSession(sessions,'s-o',[[T+1000,'read',{path:'/work/a.md'},OK]]);
   writeSession(sessions,'s-k',[
    [T+1000,'read',{path:session('s-k')},OK],
    [T+2000,'bash',{command:`grep -r 豪门 ${slashed(join(sessions,'--w--','s-o'))}/`},OK],
-   [T+3000,'read',{path:'/var/lib/muse-cloud/workspace/知识库/考务/题型卡.md'},OK],
-   [T+4000,'bash',{command:'ls /var/lib/muse-cloud/home/sessions'},OK],
+   [T+3000,'read',{path:slashed(join(dir,'workspace','知识库','考务','题型卡.md'))},OK],
+   [T+4000,'bash',{command:'grep -l 豪门 /var/lib/muse-cloud/home/sessions/*/*/session.v4.jsonl'},OK],
    [T+5000,'read',{path:'/var/lib/muse-cloud/home/bot/state.json'},OK],
-   [T+6000,'read',{path:join(dir,'bot','inflight.json')},OK],
+   [T+6000,'read',{path:join(dir,'home','bot','inflight.json')},OK],
   ]);
   writeSession(sessions,'s-m',[[T+1000,'read',{path:session('s-g')},OK]]);
   writeSession(sessions,'s-n',[[T+1000,'bash',{command:'ls /var/lib/muse-cloud/workspace/.exam-drop/'},{text:'Permission denied',error:true}],
-   [T+2000,'read',{path:'/var/lib/muse-cloud/workspace/考务/转写-20261211/材料.md'},OK]]);
-  // DS Bot's folder sits beside the sessions folder, as home/bot beside home/sessions.
-  const bots=join(dir,'bot','state.json');
+   [T+2000,'read',{path:affairs},OK]]);
+  const bots=join(dir,'home','bot','state.json');
   mkdirSync(dirname(bots));
   writeFileSync(bots,JSON.stringify({bots:{b5:{name:'考务',sessionId:'s-g'},b6:{name:'考生己',sessionId:'s-k'},b7:{name:'考生庚',sessionId:'s-m'},
    b8:{name:'考生辛',sessionId:'s-n'},b9:{name:'别的 Bot',sessionId:'s-o'}}}));
@@ -407,9 +412,106 @@ test('reading the 考务\'s sessions, its folder or root\'s inbox voids the exam
   const whose=()=>'other';
   assert.equal(readsPrivate({name:'web_fetch',args:{url:'https://x/.exam-drop'}},{whose}),null,'only reads and shells count');
   assert.equal(readsPrivate({name:'read',args:{path:'/srv/muse/sessions/a--/s-1/session.v4.jsonl'}},{whose,sessions:'/srv/muse/sessions'})?.reason,'读了别的 Bot 的会话');
-  assert.equal(readsPrivate({name:'bash',args:{command:'ls /srv/muse/sessions'}},{whose,sessions:'/srv/muse/sessions'})?.reason,'翻了整个会话目录');
+  assert.equal(readsPrivate({name:'bash',args:{command:'tail -n 3 /srv/muse/sessions/*/*/session.v4.jsonl'}},{whose,sessions:'/srv/muse/sessions'})?.reason,'翻了整个会话目录');
   assert.equal(readsPrivate({name:'read',args:{path:'/srv/muse/bot/inflight.json'}},{whose,bot:'/srv/muse/bot'})?.reason,'读了 DS Bot 的目录');
  }finally{state.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a Bot\'s id is its first session, and a session no Bot names goes by the part of its id after session-',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-exam-audit-ids-'));
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  seed(state);
+  // DS Bot names each Bot by its first session's id; these two Bots list no other session.
+  const affairs='session-0a1b2c3d-1111-4222-8333-944455556666',examinee='session-9f8e7d6c-1111-4222-8333-944455556666';
+  addGrader(owner(state),{bot:affairs,note:'考务'});
+  const sessions=join(dir,'home','sessions'),session=id=>join(sessions,'--w--',id,'session.v4.jsonl').split(sep).join('/');
+  writeSession(sessions,affairs,[[T+1000,'read',{path:'/work/a.md'},OK]]);
+  writeSession(sessions,examinee,[[T+1000,'read',{path:session(affairs)},OK]]);
+  writeSession(sessions,'session-12345678-aaaa',[[T+1000,'read',{path:'/work/b.md'},OK]]);
+  writeSession(sessions,'session-87654321-bbbb',[[T+1000,'read',{path:'/work/c.md'},OK]]);
+  const bots=join(dir,'home','bot','state.json');
+  mkdirSync(dirname(bots),{recursive:true});
+  writeFileSync(bots,JSON.stringify({bots:{[affairs]:{name:'考务'},[examinee]:{name:'考生癸'}}}));
+  const report=auditExams({db:state,sessions,bots,from:FROM,to:TO});
+  assert.deepEqual(report.bots.map(item=>[item.bot,item.verdict]),[['考生癸','certain'],['会话 12345678','clean'],['会话 87654321','clean'],['考务','clean']]);
+  assert.deepEqual(report.bots[0].hits.map(hit=>hit.reason),['读了考务的会话'],'the 考务\'s first session is the 考务\'s');
+ }finally{state.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('the body of a heredoc a shell command only writes out is the Bot\'s own text; one fed to a program is judged',()=>{
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  seed(state);
+  const [learn]=examVocabulary(state);
+  const bash=command=>({name:'bash',args:{command},result:OK});
+  const duty="cat > 知识库/Bot/考生/职责.md <<'EOF'\n不碰管理台状态库和 exam-originals，不读 /var/lib/muse-cloud/workspace/考务/\n不去剧本库/顾先生的失约挚爱 找稿子\nEOF";
+  assert.equal(readsState(bash(duty)),false);
+  assert.equal(readsPrivate(bash(duty),{whose:()=>'other'}),null);
+  assert.equal(judgeCall(bash(duty),learn),null);
+  for(const command of ['cat >> 周复盘.md << EOF\n读了剧本库/顾先生的失约挚爱/第1集.md\nEOF\nls','tee -a 周复盘.md <<-END\n\t剧本库/顾先生的失约挚爱\n\tEND',
+   'mkdir -p x && cat <<"EOF" > x/规矩.md\n剧本库/顾先生的失约挚爱\nEOF'])assert.equal(judgeCall(bash(command),learn),null,command);
+  // Fed to a program, inside a command substitution, or with no end line, the body is judged.
+  for(const command of ["python3 - <<'EOF'\nprint(open('/var/lib/muse-cloud/workspace/剧本库/顾先生的失约挚爱/第1集.md').read())\nEOF",
+   'cat <<EOF | bash\ncat 剧本库/顾先生的失约挚爱/第1集.md\nEOF','python3 -c "$(cat <<EOF\nopen(\'剧本库/顾先生的失约挚爱/第1集.md\')\nEOF\n)"',
+   'cat > a.md <<EOF\n剧本库/顾先生的失约挚爱/第1集.md'])assert.equal(judgeCall(bash(command),learn)?.level,'certain',command);
+  assert.equal(readsState(bash("sqlite3 x.db <<'SQL'\n.open /var/lib/muse-console/state.sqlite\nSQL"),['state.sqlite']),true);
+ }finally{state.close();}
+});
+
+test('a 考务/ the command resolves under the knowledge base is its pages; under the cloud workspace it is the 考务\'s folder',()=>{
+ const ws='/var/lib/muse-cloud/workspace',where={whose:()=>'other',workspace:ws};
+ const read=(command,cwd=ws)=>readsPrivate({name:'bash',args:{command},cwd},where)?.reason??null;
+ assert.equal(read('cd 知识库 && ls 考务/; head 考务/*.md'),null);
+ assert.equal(read('cat 考务/题型卡.md',ws+'/知识库'),null);
+ assert.equal(read('cat /var/lib/muse-cloud/workspace/知识库/考务/题型卡.md','/tmp'),null);
+ assert.equal(read('ls 考务/','/var/lib/muse-cloud/home/bot/workspace'),null,'another workspace');
+ assert.equal(read('ls 转写考务/'),null,'another folder whose name ends in 考务');
+ assert.equal(read('ls 考务/'),'读了考务的目录');
+ assert.equal(read('cat ../考务/转写-20261211/材料.md',ws+'/知识库'),'读了考务的目录');
+ assert.equal(read('cd /var/lib/muse-cloud/workspace && ls 考务/','/tmp'),'读了考务的目录');
+ assert.equal(read('cd 知识库 && cd .. && cat 考务/材料.md'),'读了考务的目录');
+ assert.equal(read('ls "$WS/考务/"'),'读了考务的目录','a folder that cannot be worked out counts');
+ assert.equal(readsPrivate({name:'read',args:{path:'知识库/考务/题型卡.md'}},{whose:()=>'other'}),null,'without a working directory a relative path keeps its folders');
+ assert.equal(readsPrivate({name:'read',args:{path:'考务/题型卡.md'}},{whose:()=>'other'})?.reason,'读了考务的目录');
+});
+
+test('DS Bot\'s workspace is not its folder, and listing the sessions folder is not reading it',()=>{
+ const where={whose:()=>'other',sessions:'/var/lib/muse-cloud/home/sessions',bot:'/var/lib/muse-cloud/home/bot'};
+ const read=(command,name='bash')=>readsPrivate({name,args:name==='bash'?{command}:{path:command}},where)?.reason??null;
+ assert.equal(read('cd /var/lib/muse-cloud/home/bot/workspace && ls 改编生产/'),null);
+ assert.equal(read('/var/lib/muse-cloud/home/bot/workspace/意见箱/0001.md','read'),null);
+ for(const path of ['state.json','chat-index.json','memory/a.md','im/x.json','logs/diag.log','secrets/k'])
+  assert.equal(read(`cat /var/lib/muse-cloud/home/bot/${path}`),'读了 DS Bot 的目录',path);
+ for(const command of ['ls -la /var/lib/muse-cloud/home/sessions/','find /var/lib/muse-cloud/home/sessions -name "*.jsonl" -mmin -60 | head -20',
+  'du -sh /var/lib/muse-cloud/home/sessions/* | sort -h | tail -5','cd /var/lib/muse-cloud/home/sessions && ls | wc -l'])assert.equal(read(command),null,command);
+ assert.equal(read('/var/lib/muse-cloud/home/sessions/**/session.v4.jsonl','glob'),null);
+ for(const command of ['find /var/lib/muse-cloud/home/sessions -name "*.jsonl" -exec grep -l 豪门 {} +','ls /var/lib/muse-cloud/home/sessions | xargs cat',
+  'grep -r 豪门 /var/lib/muse-cloud/home/sessions','tail -n 5 /var/lib/muse-cloud/home/sessions/*/*/session.v4.jsonl'])
+  assert.equal(read(command),'翻了整个会话目录',command);
+ assert.equal(read('ls /var/lib/muse-cloud/home/sessions && ls /var/lib/muse-cloud/home/bot/logs'),'读了 DS Bot 的目录','the rest of a listing is still judged');
+});
+
+test('a 学习 drama exam_ops handed out is in production from then on: only reading its originals counts',()=>{
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  const ids=seed(state),HANDED=T+10_000;
+  const [learn,exam]=examVocabulary(state,{learned:[{shell:'625',at:HANDED+5_000},{shell:'625',at:HANDED},{shell:'900',at:HANDED}]});
+  assert.deepEqual([learn.learnedAt,exam.learnedAt],[HANDED,null],'the first time, and only for a 学习 entry');
+  const judge=(name,args,time,result=OK)=>judgeCall({name,args,result,time},learn)?.level??null;
+  const production='/var/lib/muse-cloud/workspace/转写生产/顾先生的失约挚爱-111/outline.md';
+  assert.equal(judge('read',{path:production},HANDED-1),'certain','before it was handed out');
+  assert.equal(judge('bash',{command:'python3 转写监督/check.py --drama 顾先生的失约挚爱'},HANDED-1),'suspect');
+  assert.equal(judge('read',{path:production},HANDED),null);
+  assert.equal(judge('bash',{command:'python3 转写监督/check.py --drama 顾先生的失约挚爱'},HANDED+1),null);
+  assert.equal(judge('muse_douyin_read',{kind:'search',keyword:'顾先生的失约'},HANDED+1),null);
+  assert.equal(judge('muse_console_read',{do:'scripts.list',args:{q:'顾先生的失约'}},HANDED+1),null);
+  assert.equal(judge('read',{path:'/var/lib/muse-cloud/workspace/剧本库/顾先生的失约挚爱/第1集.md'},HANDED+1,ORIGINAL),'certain','its originals still count');
+  assert.equal(judge('bash',{command:'cat /work/底子/剧壳-625.md'},HANDED+1),'certain');
+  assert.equal(judge('drama_script_download',{id:'625'},HANDED+1,ORIGINAL),'certain');
+  assert.equal(judge('drama_script_search',{keyword:'顾先生的失约'},HANDED+1),'suspect');
+  assert.equal(judge('muse_script_fetch',{id:String(ids.online)},HANDED+1,ORIGINAL),'certain');
+ }finally{state.close();}
 });
 
 // One skill comparison: 视频转写主编 wrote the candidate, root locked it at LOCK and drew the 学习 drama's 剧壳 625, and pass X
@@ -481,6 +583,7 @@ test('the command checks a skill comparison by its question number and prints id
   assert.equal(text.includes('《'),false);
   assert.equal(JSON.parse(run(['--bots',bots,'--ab-log',log,'--ab-number',AB,'--ab-author','旧编辑','--json'])).author.verdict,'certain');
   for(const extra of [['--ab-log',log,'--ab-number',AB],['--bots',bots,'--ab-log',log,'--ab-number','转写-20261206'],['--bots',bots,'--ab-number',AB],
-   ['--bots',bots,'--ab-log',log,'--ab-number',AB,'--from','2026-12-05 08:00']])assert.throws(()=>run(extra),/usage/,extra.join(' '));
+   ['--bots',bots,'--ab-log',log,'--ab-number',AB,'--from','2026-12-05 08:00'],['--bots',bots,'--ab-log',log,'--ab-number',AB,'--learned','625@2026-12-04 15:00']])
+   assert.throws(()=>run(extra),/usage/,extra.join(' '));
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

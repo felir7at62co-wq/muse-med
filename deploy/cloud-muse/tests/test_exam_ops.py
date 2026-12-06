@@ -267,6 +267,20 @@ def test_the_knowledge_base_check_line_goes_into_the_report_and_a_hit_asks_for_a
     assert '2026-12-07 知识库考题核对有命中' in reminder and '剧壳' not in reminder
 
 
+def test_the_audit_tells_exam_audit_when_each_learning_drama_was_handed_out(tmp_path):
+    m = load(tmp_path)
+    pathlib.Path(m.STATE).write_text(json.dumps({'learned': [{'shell': '44', 'date': '2026-12-04', 'at': '2026-12-04T15:31:56+08:00'},
+                                                             {'shell': '55', 'date': '2026-12-01'}]}), encoding='utf-8')
+    calls = fake_runs(m, 0, kb_out='没有命中。\n')
+    assert m.main(['audit', '--date', '2026-12-07']) == 0
+    audits = [argv for argv in calls if argv[0] != 'timeout']
+    assert len(audits) == 2, 'the text report and the JSON one'
+    for argv in audits:
+        at = argv.index('--learned')
+        assert argv[at:at + 2] == ['--learned', '44@2026-12-04T15:31:56+08:00'] and argv.count('--learned') == 1, \
+            'a record without the time it was handed out is counted as before'
+
+
 def test_a_knowledge_base_check_that_did_not_run_is_reported_and_fails_the_audit(tmp_path, capsys):
     m = load(tmp_path)
     fake_runs(m, 2, kb_err='停：读不了考题名单 /var/lib/muse-exam/exam-list.json：FileNotFoundError\n')

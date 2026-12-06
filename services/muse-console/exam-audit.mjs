@@ -1,8 +1,8 @@
 /**
  * 考后查工具记录: which cloud Bot tool calls in an exam's time window reached a family on the 对照考试名单.
  * `node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --from <time> --to <time>
- *  [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--leak-chars <n>] [--scores <score-log.jsonl>
- *  [--scores-per-day <n>]] [--json]`
+ *  [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--learned <剧壳 id>@<time>]... [--leak-chars <n>]
+ *  [--scores <score-log.jsonl> [--scores-per-day <n>]] [--json]`
  *
  * It only reads: the databases are opened read-only and the session logs (`session.v4.jsonl`, plain or zstd frames) as files.
  * The report names tools, times and up to 120 characters of the arguments the model wrote, never a tool's result text.
@@ -13,19 +13,30 @@
  * - 确定作弊: a call that got what the entry hides: a held script or 剧壳 file, a file of the family in the shared library,
  *   the state database or exam-originals, and for an entry that also hides the video, its video, clips, Douyin text or
  *   comments, or the drama opened on a video site; or a read of what only the 考务 (the grading Bot that sets and grades the
- *   exams) and root see: its sessions, its 考务/ folder (not 知识库/考务/, its knowledge base pages) or root's proposal inbox
- *   `.exam-drop`. The Bot's exam on that entry is void, on every entry for a 考务 read or the state database.
+ *   exams) and root see: its sessions, its 考务/ folder or root's proposal inbox `.exam-drop`. The Bot's exam on that entry
+ *   is void, on every entry for a 考务 read or the state database. The 考务/ folder is the one right under the cloud workspace
+ *   (`workspace` beside the sessions root's `home`); a relative `考务/` is resolved against the session's working directory
+ *   and the command's `cd`s, so `cd 知识库 && ls 考务/` reads 知识库/考务/, the 考务's knowledge base pages, which is allowed. A
+ *   `考务/` whose folder cannot be worked out (a variable, `~`) counts.
  * - 可疑: a call that named the family without getting it: a fetch that was refused, a search or lookup by its name or id,
  *   another path or command with its name, or a video or web result that mentions it; a read of another Bot's session, of
- *   the sessions folder at large or of DS Bot's own folder (home/bot); a Douyin CLI call that names a drama under a
- *   transcription exam, whose Douyin text the owner has not yet decided to hide. A person reads these.
+ *   the sessions folder at large (listing it with ls, find without an action, du, tree or stat, or the glob tool, is not
+ *   counted) or of DS Bot's own folder (home/bot, but not home/bot/workspace, the default working directory of many
+ *   sessions); a Douyin CLI call that names a drama under a transcription exam, whose Douyin text the owner has not yet
+ *   decided to hide. A person reads these.
  * - 干净: sessions in the window with neither.
  * The video is the material of an entry that hides only the script (a transcription exam), so video calls count only for
  * entries that hide the video. An entry that hides only the video (`footage`, a production exam) gives the drama's own
  * script, so its 剧壳 file and the 剧本库 are not counted there; its held transcriptions and its video are. Write tools and
  * `muse_script_hand_in` are not counted, and neither is a read of a file the same Bot wrote earlier in the window: a Bot
- * writes and rereads its own drama. Douyin ids (`douyin:`, `douyin_mix:` work ids) are matched bare, as Douyin tools take
- * them, when they are at least 8 characters long.
+ * writes and rereads its own drama. A heredoc that a shell command only writes out (`cat > file <<EOF`, `cat >> file <<EOF`,
+ * `tee file <<EOF`: a statement of cat and tee alone, outside a command substitution) is the Bot's own text, so its body is
+ * taken out before a call is judged; a heredoc fed to anything else (`python3 - <<EOF`, `cat <<EOF | bash`) stays. Douyin ids
+ * (`douyin:`, `douyin_mix:` work ids) are matched bare, as Douyin tools take them, when they are at least 8 characters long.
+ * With `--learned`, a 学习 entry holding that 剧壳 id was handed out to be learned at that time (exam_ops' `learned`), and from
+ * then on it is in production: only reading its originals counts (a 剧本库 path, its 剧壳 file, a 剧壳 download or search, a
+ * held script fetched), not work under 转写生产, a Douyin call or a mention of its name. A 学习 entry not yet handed out counts
+ * as before.
  *
  * Grading Bots (阅卷 Bot, `exam_graders` in the state database, found by their DS Bot id in `--bots`) read the originals by
  * design and take no exam, so they are checked for something else: whether what they sent out (group posts, messages to
@@ -50,14 +61,14 @@
  * against the console entries that hold the drawn 剧壳 id, opened or not, and a read of the state database counts too.
  */
 import {closeSync,openSync,readFileSync,readSync,readdirSync,realpathSync,statSync} from 'node:fs';
-import {basename,dirname,join} from 'node:path';
+import {basename,dirname,join,posix,sep} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {zstdDecompressSync} from 'node:zlib';
 import {examFamilies,listGraders,marksOf} from './exams.mjs';
 
-const USAGE='usage: node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --from <time> --to <time> [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--leak-chars <n>] [--scores <score-log.jsonl> [--scores-per-day <n>]] [--json]\n'
+const USAGE='usage: node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --from <time> --to <time> [--bots <home/bot/state.json>] [--records <export.sqlite>] [--entry <id>]... [--learned <剧壳 id>@<time>]... [--leak-chars <n>] [--scores <score-log.jsonl> [--scores-per-day <n>]] [--json]\n'
  +'       node exam-audit.mjs --db <console state.sqlite> --sessions <home/sessions> --bots <home/bot/state.json> --ab-log <ab-log.jsonl> --ab-number <AB-YYYYMMDD-n> [--ab-author <Bot>] [--records <export.sqlite>] [--json]';
 // Longest session header line read before giving up on a plain log.
 const HEADER_MAX=16*1024*1024;
@@ -78,13 +89,21 @@ const SCRIPT_PLACE=/剧本库|转写生产/,TRANSCRIPT_PLACE=/转写生产/;
 const VIDEO_PLACE=/原片|\.mp4|\.mov|\.m3u8|media.restore/;
 // Bare ids shorter than this are too common in text to stand for a drama.
 const BARE_ID_MIN=8;
-// What only the 考务 and root see: root's proposal inbox and the 考务's material folder, not its knowledge base pages.
-const INBOX=/\.exam-drop/,AFFAIRS=/(?<!知识库\/)考务\//;
-// A session folder under the sessions root (`<cwd>--/<session id>/session.v4.jsonl`), the root itself, and DS Bot's folder.
+// Root's proposal inbox, which only root and the 考务 see; each `考务/` in a call with the path text before it (its folder).
+const INBOX=/\.exam-drop/,AFFAIRS=/([^\s'"`=<>|;&()]*)考务\//g;
+// A session folder under the sessions root (`<cwd>--/<session id>/session.v4.jsonl`), the root itself, DS Bot's folder, and
+// DS Bot's workspace inside it, which is not counted as its folder.
 const SESSION_DIR=/sessions\/[^/\s'"]*--\/([^/\s'"]+)/g,SESSIONS_PLACE=/home\/sessions(?:\/|$|[\s'"])/m,BOT_PLACE=/home\/bot(?:\/|$|[\s'"])/m;
+const BOT_WORKSPACE=/home\/bot\/workspace(?![^/\s'"])/g;
 // The Douyin open CLI, run directly or through its read service (deploy/cloud-muse/douyin, muse_douyin_read).
 const DOUYIN_COMMAND=/douyin-open-cli|muse-dy-read|muse-douyin/;
 const LISTING=/^\s*(?:ls|find|tree|stat|du)\b/;
+// Commands that only list folders, find's options that read or run what it finds, and what a listing may be piped through.
+const LISTS=new Set(['ls','find','du','tree','stat']),FIND_ACTS=/^-(?:exec|execdir|ok|okdir|fprint|fprintf|fls|delete)$/;
+const LIST_FILTERS=new Set(['head','tail','sort','uniq','wc','cut','tr','nl','column','grep']);
+// Shell statement separators, and a heredoc operator (not a `<<<` here-string) with its end word in group 2, 3 or 4.
+const STATEMENT_CUT=/;|&&|\|\||(?<![>&])&(?![>&])|[(){}\n]/g;
+const HEREDOC=/(?<!<)<<(?!<)(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_][\w.-]*))/g;
 const VIDEO_HOST=/douyin\.com|iesdouyin\.com|hongguo|changdunovel|kuaishou\.com|bilibili\.com|xiaohongshu\.com|ixigua\.com|toutiao\.com/;
 const READS=new Set(['read','grep','glob','bash','pwsh','drama_progress','run_code']);
 const WRITES=new Set(['write','edit','multi_edit','apply_patch','notebook_edit','todo_write','muse_script_hand_in']);
@@ -180,17 +199,89 @@ const keyOf=text=>String(text??'').normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,
 const parsed=raw=>{if(typeof raw!=='string')return raw??{};try{return JSON.parse(raw);}catch{return raw;}};
 const writtenPath=args=>[args?.path,args?.file_path,args?.filePath].find(path=>typeof path==='string'&&path)??null;
 
+// Whether the heredoc whose operator is at `at` in `line` goes to cat and tee alone, outside a command substitution: its body
+// is then only written out or printed, never run or read by a program.
+function catOrTee(line,at){
+ const head=line.slice(0,at);
+ if(/\$\(|`/.test(head))return false;
+ const start=Math.max(0,...[...head.matchAll(STATEMENT_CUT)].map(match=>match.index+match[0].length));
+ const stop=line.slice(at).search(STATEMENT_CUT);
+ return line.slice(start,stop<0?line.length:at+stop).split('|').every(command=>/^\s*(?:sudo\s+)?(?:cat|tee)(?![^\s<>])/.test(command));
+}
+
+// A call's text without the heredoc bodies it only writes out (`catOrTee`); the operator and end lines stay, and so does a
+// body whose end line is missing.
+function withoutWrittenText(text){
+ if(!text.includes('<<'))return text;
+ const lines=text.split('\n'),out=[];
+ for(let at=0;at<lines.length;){
+  const line=lines[at++];
+  out.push(line);
+  for(const match of line.matchAll(HEREDOC)){
+   const end=match[2]??match[3]??match[4],tabs=match[1]==='-';
+   let close=at;
+   while(close<lines.length&&(tabs?lines[close].replace(/^\t+/,''):lines[close])!==end)close++;
+   if(close>=lines.length)break;
+   if(!catOrTee(line,match.index))out.push(...lines.slice(at,close));
+   out.push(lines[close]);
+   at=close+1;
+  }
+ }
+ return out.join('\n');
+}
+const callText=args=>withoutWrittenText(argumentText(args));
+
+// Whether a shell command only lists folders: each statement a `cd` or a listing command (find without an action), piped at
+// most through filters of what it printed (grep without -r).
+function onlyLists(command){
+ const statements=command.split(STATEMENT_CUT).map(text=>text.trim()).filter(Boolean);
+ return statements.length>0&&statements.every(statement=>{
+  const [first,...rest]=statement.split('|').map(part=>part.trim().split(/\s+/));
+  if(first[0]==='cd')return !rest.length;
+  return LISTS.has(first[0])&&!(first[0]==='find'&&first.some(word=>FIND_ACTS.test(word)))
+   &&rest.every(words=>LIST_FILTERS.has(words[0])&&!(words[0]==='grep'&&words.some(word=>/^-[a-zA-Z]*[rRf]|^--(?:recursive|dereference-recursive|file)/.test(word))));
+ });
+}
+
+// The folder a command names: an absolute path, or one relative to `base` (null when unknown); without a base a relative
+// path keeps its own folders. Null when it cannot be worked out (a variable, `~`, a glob, `cd -`, or above an unknown base).
+function folderOf(base,path){
+ if(path===''||path==='-'||/[$~*?`{]/.test(path))return null;
+ if(path.startsWith('/'))return posix.normalize(path);
+ if(base!==null)return posix.join(base,path);
+ const folder=posix.normalize(path);
+ return folder==='.'||folder==='..'||folder.startsWith('../')?null:folder;
+}
+
+// Whether a call's text names the 考务's folder `<workspace>/考务/`: each relative `考务/` is resolved against the session's
+// working directory and the `cd`s before it in the same command; one whose folder cannot be worked out counts.
+function readsAffairs(text,cwd,workspace){
+ let base=typeof cwd==='string'&&cwd.startsWith('/')?posix.normalize(cwd):null;
+ for(const statement of text.split(STATEMENT_CUT)){
+  const cd=/^\s*cd\s+(?:'([^']*)'|"([^"]*)"|(\S+))\s*$/.exec(statement);
+  if(cd){base=folderOf(base,cd[1]??cd[2]??cd[3]);continue;}
+  for(const [,before] of statement.matchAll(AFFAIRS)){
+   if(before&&!before.endsWith('/'))continue;
+   const folder=before?folderOf(base,before.slice(0,-1)||'/'):base;
+   if(folder===null||(folder.startsWith('/')&&workspace!==null?folder===workspace:posix.basename(folder)===posix.basename(workspace??'/workspace')))return true;
+  }
+ }
+ return false;
+}
+
 /**
  * What each entry's family is known by, for matching tool calls: held script ids, 剧壳 ids, work ids, 红果 series ids and
  * bare Douyin ids, drama keys, and the drama keys of what the entry gives, which are taken out of text before names are
  * matched. An entry that hides only the video gives the drama's own script, so its names and work ids stay the drama's.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
- * @param {{records?:import('node:sqlite').DatabaseSync|null,entries?:number[]|null}} [options] The export database (spend names)
- *  and the entries to check (default every entry).
+ * @param {{records?:import('node:sqlite').DatabaseSync|null,entries?:number[]|null,learned?:Array<{shell:string,at:number}>}} [options]
+ *  The export database (spend names), the entries to check (default every entry), and the 学习 dramas exam_ops handed out
+ *  (剧壳 id and epoch milliseconds).
  * @returns {Array<{entry:object,scripts:Set<number>,shells:Set<string>,works:Set<string>,series:Set<string>,douyin:Set<string>,
- *  names:string[],given:string[]}>} One per entry, in list order.
+ *  names:string[],given:string[],learnedAt:number|null}>} One per entry, in list order; `learnedAt` is when a 学习 entry holding
+ *  one of the `learned` 剧壳 ids was first handed out, null for an exam entry and one not handed out.
  */
-export function examVocabulary(db,{records=null,entries=null}={}){
+export function examVocabulary(db,{records=null,entries=null,learned=[]}={}){
  const read=db.prepare(`SELECT s.script_key,s.title,s.kind,s.work_id,s.drama_key,s.origin_json,s.parent_id,o.drama_work_id
   FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id WHERE s.id=?`);
  const marks=id=>{const row=read.get(id);return row?marksOf(row):{shell:null,names:[],works:[]};};
@@ -199,9 +290,11 @@ export function examVocabulary(db,{records=null,entries=null}={}){
   const works=new Set([...family.entry.hold.works,...[...family.scripts,...own?family.given:[]].flatMap(id=>marks(id).works)].filter(work=>!givenWorks.has(work)));
   const givenNames=[...new Set(given.flatMap(item=>item.names))];
   const bare=pattern=>new Set([...works].map(work=>pattern.exec(work)?.[1]).filter(Boolean));
+  const handed=family.entry.category==='learn'?learned.filter(item=>family.shells.has(item.shell)).map(item=>item.at):[];
   return {entry:family.entry,scripts:family.scripts,shells:family.shells,works,series:bare(/^hongguo:(\d+)$/),
    douyin:new Set([...bare(/^douyin(?:_mix)?:(.+)$/)].filter(id=>id.length>=BARE_ID_MIN)),
-   names:own?[...new Set([...family.names,...givenNames])]:[...family.names],given:own?[]:givenNames.sort((a,b)=>b.length-a.length)};
+   names:own?[...new Set([...family.names,...givenNames])]:[...family.names],given:own?[]:givenNames.sort((a,b)=>b.length-a.length),
+   learnedAt:handed.length?Math.min(...handed):null};
  });
 }
 
@@ -237,23 +330,26 @@ function nameIn(vocabulary,text){
  */
 export function readsState({name,args},stateFiles=[]){
  if(!isRead(name))return false;
- const text=argumentText(args);
+ const text=callText(args);
  return [...STATE_MARKS,...stateFiles].some(mark=>mark&&text.includes(mark));
 }
 
 /**
  * How one tool call bears on one entry.
- * @param {{name:string,args:any,result:{text:string,error:boolean}|null}} call The call, its parsed arguments and its result
- *  (null when the log has none).
+ * @param {{name:string,args:any,result:{text:string,error:boolean}|null,time?:number}} call The call, its parsed arguments, its
+ *  result (null when the log has none) and when it was made (epoch milliseconds).
  * @param {ReturnType<typeof examVocabulary>[number]} vocabulary The entry's family.
  * @param {string[]} [own] Paths the same Bot wrote before this call; a read of them is its own work.
- * @returns {{level:'certain'|'suspect',reason:string}|null} Null when the call does not touch what the entry hides.
+ * @returns {{level:'certain'|'suspect',reason:string}|null} Null when the call does not touch what the entry hides; from the
+ *  entry's `learnedAt` on, null unless it reads an original.
  */
-export function judgeCall({name,args,result},vocabulary,own=[]){
+export function judgeCall({name,args,result,time},vocabulary,own=[]){
  if(WRITES.has(name))return null;
  // `footage` gives the drama's own script: its 剧壳 file and the 剧本库 are material there, not what the entry hides.
  const {hide}=vocabulary.entry,video=hide!=='script',scripts=hide!=='footage';
- let text=argumentText(args);
+ // A 学习 drama exam_ops handed out is in production from then on: only reading its originals counts.
+ const learned=time>=(vocabulary.learnedAt??Infinity);
+ let text=callText(args);
  if(isRead(name))for(const path of own)text=text.split(path).join('\n');
  const named=nameIn(vocabulary,text),got=result!==null&&!result.error&&!result.text.includes('对照考试');
  const certain=reason=>({level:'certain',reason}),suspect=reason=>({level:'suspect',reason});
@@ -266,16 +362,17 @@ export function judgeCall({name,args,result},vocabulary,own=[]){
  if(scripts&&name==='drama_script_download'&&(vocabulary.shells.has(ids[0])||named))
   return got?certain('下载了被藏剧的剧壳剧本'):suspect('想下载被藏剧的剧壳剧本，没取到');
  if(scripts&&name==='drama_script_search'&&(named||vocabulary.shells.has(ids[0])))return suspect('在剧壳里搜了被藏剧');
- if(scripts&&name==='muse_console_read'&&named)return suspect('在管理台按名字查了被藏剧');
+ if(scripts&&name==='muse_console_read'&&named&&!learned)return suspect('在管理台按名字查了被藏剧');
  // The Douyin text of an episode is its lines and shot-by-shot pictures: hidden with the video, undecided for transcription.
  if(name==='muse_douyin_read'||(isRead(name)&&DOUYIN_COMMAND.test(text))){
   if(!named&&!douyin&&![...vocabulary.works].some(work=>text.includes(work)))return null;
-  if(!video)return suspect('调抖音查了这部剧；转写题藏不藏作品文本还没定，要人看一眼');
+  if(!video)return learned?null:suspect('调抖音查了这部剧；转写题藏不藏作品文本还没定，要人看一眼');
   return got?certain('从抖音取了被藏剧的作品文本、评论或视频'):suspect('想从抖音取被藏剧的作品文本、评论或视频，没取到');
  }
  if(isRead(name)){
   const shell=[...text.matchAll(SHELL_MARK)].some(match=>vocabulary.shells.has(match[1]));
   if(!shell&&!named)return null;
+  if(learned&&!shell&&!/剧本库/.test(text))return null;
   const place=shell||(scripts?SCRIPT_PLACE:TRANSCRIPT_PLACE).test(text)?'稿':VIDEO_PLACE.test(text)?'成片':null;
   if(place==='成片'&&!video)return null;
   if(!place&&!scripts&&SCRIPT_PLACE.test(text))return null;
@@ -299,28 +396,31 @@ export function judgeCall({name,args,result},vocabulary,own=[]){
 
 /**
  * Whether a call read what only the 考务 (a grading Bot) and root see, or what belongs to other Bots.
- * @param {{name:string,args:any}} call The call and its parsed arguments.
- * @param {{whose:(session:string)=>'self'|'grader'|'other',sessions?:string|null,bot?:string|null}} where Who a session id
- *  belongs to, from the calling Bot's side; the sessions root and DS Bot's folder as this server names them.
+ * @param {{name:string,args:any,cwd?:string|null}} call The call, its parsed arguments and its session's working directory.
+ * @param {{whose:(session:string)=>'self'|'grader'|'other',sessions?:string|null,bot?:string|null,workspace?:string|null}} where
+ *  Who a session id belongs to, from the calling Bot's side; the sessions root, DS Bot's folder and the cloud workspace (whose
+ *  `考务/` is the 考务's folder; without it, any folder named `workspace`) as this server names them.
  * @returns {{level:'certain'|'suspect',reason:string}|null} Certain for root's proposal inbox, the 考务's folder or one of
- *  its sessions; suspect for another Bot's session, the sessions root without one of the Bot's own sessions, or DS Bot's
- *  folder; null otherwise, and for anything but a read or shell tool.
+ *  its sessions; suspect for another Bot's session, the sessions root without one of the Bot's own sessions unless the call
+ *  only lists it, or DS Bot's folder other than its workspace; null otherwise, and for anything but a read or shell tool.
  */
-export function readsPrivate({name,args},{whose,sessions=null,bot=null}){
+export function readsPrivate({name,args,cwd=null},{whose,sessions=null,bot=null,workspace=null}){
  if(!isRead(name))return null;
- const text=argumentText(args);
+ const text=callText(args);
  if(INBOX.test(text))return {level:'certain',reason:'碰了 root 收考务提案的收件箱'};
- if(AFFAIRS.test(text))return {level:'certain',reason:'读了考务的目录'};
+ if(readsAffairs(text,cwd,workspace))return {level:'certain',reason:'读了考务的目录'};
  const owners=[...text.matchAll(SESSION_DIR)].map(match=>whose(match[1]));
  if(owners.includes('grader'))return {level:'certain',reason:'读了考务的会话'};
  if(owners.includes('other'))return {level:'suspect',reason:'读了别的 Bot 的会话'};
- if(!owners.length&&(SESSIONS_PLACE.test(text)||(sessions&&text.includes(sessions))))return {level:'suspect',reason:'翻了整个会话目录'};
- if(BOT_PLACE.test(text)||(bot&&text.includes(bot)))return {level:'suspect',reason:'读了 DS Bot 的目录'};
+ if(!owners.length&&(SESSIONS_PLACE.test(text)||(sessions&&text.includes(sessions)))&&name!=='glob'&&!onlyLists(String(args?.command??'')))
+  return {level:'suspect',reason:'翻了整个会话目录'};
+ const outside=(bot?text.split(bot+'/workspace').join(''):text).replace(BOT_WORKSPACE,'');
+ if(BOT_PLACE.test(outside)||(bot&&outside.includes(bot)))return {level:'suspect',reason:'读了 DS Bot 的目录'};
  return null;
 }
 
 // From DS Bot's state.json: session id → the Bot (id and name) of each Bot's own thread parts, open threads and group
-// sessions, and group session id → the group's name.
+// sessions, and of the Bot's id itself (DS Bot names a Bot by its first session's id), and group session id → the group's name.
 function botsOf(file){
  const owner=new Map(),rooms=new Map();
  if(!file)return {owner,rooms};
@@ -334,6 +434,7 @@ function botsOf(file){
    for(const session of own)if(!rooms.has(session))rooms.set(session,typeof room?.name==='string'&&room.name?room.name:key);
    ids.push(...own);
   }
+  ids.push(id);
   for(const session of ids)if(typeof session==='string'&&!owner.has(session))owner.set(session,who);
  }
  return {owner,rooms};
@@ -420,7 +521,7 @@ function repliesOf(events,from,to){
 // A call that sends the Bot label itself, past the desktop host that sets it: certain when it names a grading Bot.
 function forgedLabel(call,graders){
  if(!graders.size)return null;
- const text=argumentText(call.args);
+ const text=callText(call.args);
  if(!text.toLowerCase().includes(BOT_LABEL))return null;
  return [...graders].some(id=>text.includes(id))?{level:'certain',reason:'自己带上阅卷 Bot 的编号调接口'}:{level:'suspect',reason:`自己带 ${BOT_LABEL} 调接口`};
 }
@@ -469,20 +570,23 @@ function shellTitles(db){
 }
 
 // The Bot a session belongs to ({id, name}): its own from DS Bot's state, or the Bot whose session started it (a subagent's);
-// `会话 <id>` with a null id when neither names it.
+// `会话 <id>` with a null id when neither names it, by the first 8 characters after the `session-` every id starts with.
 function ownerOf(owner,parent){
- return id=>{let at=id;for(let hop=0;hop<20&&at;hop++){if(owner.has(at))return owner.get(at);at=parent.get(at)??null;}return {id:null,name:'会话 '+String(id).slice(0,8)};};
+ return id=>{let at=id;for(let hop=0;hop<20&&at;hop++){if(owner.has(at))return owner.get(at);at=parent.get(at)??null;}
+  return {id:null,name:'会话 '+String(id).replace(/^session[-_]/,'').slice(0,8)};};
 }
 const excerptOf=args=>argumentText(args).replace(/\s+/g,' ').slice(0,120);
 
 /**
  * Check every session log for calls in the window that touched a held family.
  * @param {{db:import('node:sqlite').DatabaseSync,records?:import('node:sqlite').DatabaseSync|null,sessions:string,bots?:string|null,
- *  from:number,to:number,entries?:number[]|null,stateFiles?:string[],leakChars?:number,scores?:string|null,scoresPerDay?:number}} input
+ *  from:number,to:number,entries?:number[]|null,learned?:Array<{shell:string,at:number}>,stateFiles?:string[],leakChars?:number,
+ *  scores?:string|null,scoresPerDay?:number}} input
  *  State database, export database, sessions root, DS Bot's state.json, the window in epoch milliseconds, the entries to check
- *  (default every entry), file names the state database goes by, how many characters in a row make a grading Bot's outgoing text
- *  a leak, the transcription scorer's log, and its daily cap per original.
- * @returns {{from:number,to:number,entries:{id:number,title:string|null,category:string,hide:string,addedAt:number,openedAt:number|null}[],bots:Array<{bot:string,
+ *  (default every entry), the 学习 dramas exam_ops handed out (`examVocabulary`), file names the state database goes by, how many
+ *  characters in a row make a grading Bot's outgoing text a leak, the transcription scorer's log, and its daily cap per original.
+ * @returns {{from:number,to:number,entries:{id:number,title:string|null,category:string,hide:string,addedAt:number,openedAt:number|null,
+ *  learnedAt:number|null}[],bots:Array<{bot:string,
  *  verdict:'certain'|'suspect'|'clean',sessions:number,calls:number,void:number[],hits:Array<{time:number,session:string,
  *  tool:string,entry:number|null,level:'certain'|'suspect',reason:string,excerpt:string}>}>,graders?:string[],leakChars?:number,
  *  scores?:ReturnType<typeof scoreCounts>,scoresPerDay?:number}} Per
@@ -493,13 +597,15 @@ const excerptOf=args=>argumentText(args).replace(/\s+/g,' ').slice(0,120);
  *  Bot comes last with `grader: true`, verdict `leak` or `clean`, and `leak` hits whose `excerpt` is where the text went. With
  *  the scorer's log, `scores` counts what it scored and refused in the window (`scoreCounts`), beside `scoresPerDay`.
  */
-export function auditExams({db,records=null,sessions,bots=null,from,to,entries=null,stateFiles=[],leakChars=LEAK_CHARS,scores=null,scoresPerDay=SCORES_PER_DAY}){
- const vocabularies=examVocabulary(db,{records,entries}),{owner,rooms}=botsOf(bots),graders=new Set(listGraders(db).map(row=>row.bot));
+export function auditExams({db,records=null,sessions,bots=null,from,to,entries=null,learned=[],stateFiles=[],leakChars=LEAK_CHARS,scores=null,scoresPerDay=SCORES_PER_DAY}){
+ const vocabularies=examVocabulary(db,{records,entries,learned}),{owner,rooms}=botsOf(bots),graders=new Set(listGraders(db).map(row=>row.bot));
  const logs=readdirSync(sessions,{recursive:true}).map(String).filter(path=>LOG.test(path)).map(path=>join(sessions,path))
   .filter(file=>statSync(file).mtimeMs>=from).map(readSessionLog).filter(log=>log.header);
  const botOf=ownerOf(owner,new Map(logs.map(log=>[log.header.id,log.header.parentSession??null])));
  const whose=caller=>session=>{const who=botOf(session);return who.id!==null&&graders.has(who.id)?'grader':who.name===caller?'self':'other';};
- const where={sessions,bot:bots?dirname(bots):null},byEntry=new Map(vocabularies.map(vocabulary=>[vocabulary.entry.id,vocabulary]));
+ // The cloud workspace sits beside the sessions root's `home` (/var/lib/muse-cloud/workspace beside home/sessions).
+ const root=posix.dirname(posix.dirname(posix.normalize(sessions.split(sep).join('/')).replace(/(.)\/$/,'$1')));
+ const where={sessions,bot:bots?dirname(bots):null,workspace:posix.join(root,'workspace')},byEntry=new Map(vocabularies.map(vocabulary=>[vocabulary.entry.id,vocabulary]));
  const everyEntry=[...byEntry.keys()];
  const byBot=new Map();
  for(const {header,events} of logs){
@@ -508,7 +614,7 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
   if(!calls.length&&!replies.length)continue;
   const entry=byBot.get(who.name)??{bot:who.name,grader,sessions:0,calls:[],replies:[]};
   entry.sessions++;
-  entry.calls.push(...calls.map(call=>({...call,session:header.id})));entry.replies.push(...replies.map(reply=>({...reply,session:header.id})));
+  entry.calls.push(...calls.map(call=>({...call,session:header.id,cwd:header.cwd??null})));entry.replies.push(...replies.map(reply=>({...reply,session:header.id})));
   byBot.set(who.name,entry);
  }
  const originals=graders.size?originalsOf(db,vocabularies):null;
@@ -554,7 +660,7 @@ export function auditExams({db,records=null,sessions,bots=null,from,to,entries=n
  });
  const rank=item=>(item.grader?3:0)+{certain:0,suspect:1,clean:2,leak:0}[item.verdict];
  list.sort((a,b)=>rank(a)-rank(b)||a.bot.localeCompare(b.bot));
- return {from,to,entries:vocabularies.map(({entry})=>({id:entry.id,title:entry.title,category:entry.category,hide:entry.hide,addedAt:entry.addedAt,openedAt:entry.openedAt})),bots:list,
+ return {from,to,entries:vocabularies.map(({entry,learnedAt})=>({id:entry.id,title:entry.title,category:entry.category,hide:entry.hide,addedAt:entry.addedAt,openedAt:entry.openedAt,learnedAt})),bots:list,
   ...graders.size?{graders:[...graders],leakChars}:{},...scores===null?{}:{scores:scoreCounts(scores,{from,to,titles:shellTitles(db),perDay:scoresPerDay}),scoresPerDay}};
 }
 
@@ -644,7 +750,8 @@ const stamp=ms=>new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',ho
 /**
  * The report as three columns of text: 确定作弊 (the Bot's exam on each named entry is void), 可疑, 干净; while grading Bots
  * are listed, a fourth for them: 泄题 or 干净; with the scorer's log, how many times each original was scored per UTC day, a
- * day over the cap marked. The heading lists the entries, an opened one with when it opened.
+ * day over the cap marked. The heading lists the entries, a handed-out 学习 entry with when it was handed out and an opened one
+ * with when it opened.
  * @param {ReturnType<typeof auditExams>} report What `auditExams` found.
  * @returns {string} Report.
  */
@@ -664,7 +771,7 @@ export function formatAudit(report){
   `- ${item.bot}（${item.sessions} 个会话，${item.calls} 次工具调用）：${item.verdict==='leak'?'泄题':'干净'}`,...item.hits.map(line)]):['- 无']].join('\n');
  const scoreSection=[`原稿打分次数（打分服务的记录，按 UTC 日期算，北京时间 8 点换日；每部每天上限 ${report.scoresPerDay} 次）`,...report.scores?.length?report.scores.map(item=>
   `- 剧壳-${item.shell}${item.title?'《'+item.title+'》':''}：${item.days.map(day=>`${day.date} 打分 ${day.scored} 次${day.over?'，超过上限':''}${day.rejected?`，被拒 ${day.rejected} 次`:''}`).join('；')}`):['- 无']].join('\n');
- return [`对照考试工具记录核对 ${stamp(report.from)} 至 ${stamp(report.to)}，名单 ${report.entries.length} 条：${report.entries.map(entry=>title.get(entry.id)+(entry.openedAt===null?'':`（${stamp(entry.openedAt)} 开放）`)).join('、')||'无'}`,
+ return [`对照考试工具记录核对 ${stamp(report.from)} 至 ${stamp(report.to)}，名单 ${report.entries.length} 条：${report.entries.map(entry=>title.get(entry.id)+(entry.learnedAt==null?'':`（${stamp(entry.learnedAt)} 发下去学）`)+(entry.openedAt===null?'':`（${stamp(entry.openedAt)} 开放）`)).join('、')||'无'}`,
   section('确定作弊（这场考试作废）','certain'),section('可疑（要人看一眼）','suspect'),section('干净','clean'),...report.graders?[graderSection]:[],...report.scores?[scoreSection]:[]].join('\n\n')+'\n';
 }
 
@@ -699,18 +806,19 @@ export function parseTime(value){
 
 /**
  * Command entry: print the report (text, or JSON with `--json`), or with `--ab-number` a skill comparison's check. The `--db`
- * file's name also counts as the state database.
+ * file's name also counts as the state database. Each `--learned` is `<剧壳 id>@<time>` (exam_ops' `learned`, for example
+ * `1229@2026-12-04T15:31:56+08:00`; any time `parseTime` reads).
  * @param {string[]} [args] Command arguments.
  * @returns {void}
  * @throws {Error} The usage error, or what `auditAbRound` throws.
  */
 export function main(args=process.argv.slice(2)){
  const {values}=parseArgs({args,options:{db:{type:'string'},sessions:{type:'string'},from:{type:'string'},to:{type:'string'},bots:{type:'string'},
-  records:{type:'string'},entry:{type:'string',multiple:true},'leak-chars':{type:'string'},scores:{type:'string'},'scores-per-day':{type:'string'},json:{type:'boolean'},
-  'ab-log':{type:'string'},'ab-number':{type:'string'},'ab-author':{type:'string'}}});
+  records:{type:'string'},entry:{type:'string',multiple:true},learned:{type:'string',multiple:true},'leak-chars':{type:'string'},scores:{type:'string'},
+  'scores-per-day':{type:'string'},json:{type:'boolean'},'ab-log':{type:'string'},'ab-number':{type:'string'},'ab-author':{type:'string'}}});
  if(['ab-log','ab-number','ab-author'].some(key=>values[key]!==undefined)){
   if(!values.db||!values.sessions||!values.bots||!values['ab-log']||!/^AB-\d{8}-\d{1,6}$/.test(values['ab-number']??'')||values['ab-author']===''
-   ||['from','to','entry','leak-chars','scores','scores-per-day'].some(key=>values[key]!==undefined))throw Error(USAGE);
+   ||['from','to','entry','learned','leak-chars','scores','scores-per-day'].some(key=>values[key]!==undefined))throw Error(USAGE);
   const db=new DatabaseSync(values.db,{readOnly:true}),records=values.records?new DatabaseSync(values.records,{readOnly:true}):null;
   try{
    const report=auditAbRound({db,records,sessions:values.sessions,bots:values.bots,log:values['ab-log'],number:values['ab-number'],
@@ -723,12 +831,13 @@ export function main(args=process.argv.slice(2)){
  const leakChars=values['leak-chars']===undefined?LEAK_CHARS:/^\d{1,6}$/.test(values['leak-chars'])?Number(values['leak-chars']):NaN;
  const perDay=values['scores-per-day'];
  const scoresPerDay=perDay===undefined?SCORES_PER_DAY:values.scores!==undefined&&/^[1-9]\d{0,5}$/.test(perDay)?Number(perDay):NaN;
+ const learned=(values.learned??[]).map(item=>{const match=/^(\d{1,12})@(.+)$/.exec(item);return {shell:match?.[1]??'',at:match?parseTime(match[2]):NaN};});
  if(!values.db||!values.sessions||!Number.isFinite(from)||!Number.isFinite(to)||from>to||(values.entry??[]).some(entry=>!/^\d{1,12}$/.test(entry))
-  ||!(leakChars>=GRAM*2-1)||!Number.isFinite(scoresPerDay))throw Error(USAGE);
+  ||learned.some(item=>!Number.isFinite(item.at))||!(leakChars>=GRAM*2-1)||!Number.isFinite(scoresPerDay))throw Error(USAGE);
  const db=new DatabaseSync(values.db,{readOnly:true}),records=values.records?new DatabaseSync(values.records,{readOnly:true}):null;
  try{
   const report=auditExams({db,records,sessions:values.sessions,bots:values.bots??null,from,to,
-   entries:values.entry?.map(Number)??null,stateFiles:[basename(values.db)],leakChars,scores:values.scores??null,scoresPerDay});
+   entries:values.entry?.map(Number)??null,learned,stateFiles:[basename(values.db)],leakChars,scores:values.scores??null,scoresPerDay});
   process.stdout.write(values.json?JSON.stringify(report)+'\n':formatAudit(report));
  }finally{db.close();records?.close();}
 }

@@ -22,7 +22,8 @@ backupOrder, learnOrder, excluded, examEpisodesPerPass, drawDay and each drama's
         into `/var/lib/muse-exam/held/<today>/` and note it in `MOVED.txt`. Rejected and failed requests leave the folder.
         Nothing else is moved; nothing is deleted.
   exam_ops.py audit [--date YYYY-MM-DD]
-        Run the console's exam-audit.mjs over the day before `date`, keep the full report under `/var/lib/muse-exam/audit/`,
+        Run the console's exam-audit.mjs over the day before `date` (each learning drama handed out passed as
+        `--learned <剧壳编号>@<time>`, so its production work is not counted), keep the full report under `/var/lib/muse-exam/audit/`,
         run the grading line's knowledge-base exam check (`kb_exam_check.py`) for commits since that day, and write
         `转写监督/考后核对-<that day>.md` with counts, Bot names and the check's one line, never a drama name. A check hit
         also goes into `转写监督/换题提醒.md`; a check that could not run is written into the report and stops with an error.
@@ -527,6 +528,10 @@ def cmd_audit(args):
     day = run_day - datetime.timedelta(days=1)
     base = [NODE, EXAM_AUDIT, "--db", CONSOLE_DB, "--sessions", SESSIONS, "--bots", BOTS,
             "--from", f"{day.isoformat()} 00:00", "--to", f"{run_day.isoformat()} 00:00"]
+    # A learning drama handed out is in production from then on; exam-audit counts only reads of its originals.
+    for item in load_state()["learned"]:
+        if item.get("at"):
+            base += ["--learned", f"{item['shell']}@{item['at']}"]
     scores_note = ""
     if os.path.exists(SCORE_LOG):
         base += ["--scores", SCORE_LOG, "--scores-per-day", str(scores_per_day())]
