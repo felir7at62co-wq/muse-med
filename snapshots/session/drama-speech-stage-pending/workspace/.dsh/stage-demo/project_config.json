@@ -1,0 +1,13 @@
+{
+  "project_bible": {
+    "visual_medium": "animation_3d",
+    "delivery": {
+      "width": 480,
+      "height": 854,
+      "fps": 24,
+      "subtitle": {
+        "require_speech_coverage": true
+      }
+    }
+  }
+}
