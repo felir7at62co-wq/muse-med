@@ -65,10 +65,10 @@ export async function currentEpisodeWarnings(project: string, episode: string, s
 }
 
 /**
- * Stage the current episode and carry unresolved editorial choices into its unattended preview.
+ * Stage the current episode and expose saved warnings separately from the results of this attempt.
  * @param input - Episode paths, verified inputs, and active review settings.
  * @param draft - Path of the draft being staged.
- * @returns Delivery or preview report with warnings tied to this episode and output.
+ * @returns Delivery or preview report with current checks and optional historical warnings for this episode and output.
  */
 export async function stageDeliveryForSession(
   input: Parameters<typeof stageEpisodeDelivery>[0], draft: string,
@@ -84,8 +84,7 @@ export async function stageDeliveryForSession(
       summary: { ...preview.summary, checks: checks.length, failed_checks: preview.summary.failed_checks + 1,
         warnings: preview.warnings.length + 1 } }
   })
-  const extra = await currentEpisodeWarnings(input.project, input.episode, report.delivery_package?.sha256)
-  if (!extra.length) return report
-  const warnings = [...new Set([...report.warnings, ...extra])]
-  return { ...report, warnings, summary: { ...report.summary, warnings: warnings.length } }
+  const persisted = await currentEpisodeWarnings(input.project, input.episode, report.delivery_package?.sha256)
+  const historicalWarnings = persisted.filter(warning => !report.warnings.includes(warning))
+  return historicalWarnings.length ? { ...report, historical_warnings: historicalWarnings } : report
 }

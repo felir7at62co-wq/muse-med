@@ -717,6 +717,41 @@ describe('stageEpisodeDelivery', () => {
     await expectNoDelivery(f)
   })
 
+  it('keeps stale diagnostics and license reminders in history after same-source strict staging', async () => {
+    const f = await reviewedFixture(true, true)
+    await writePlaceholder(join(f.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 5933 }))
+    const { captureWarningScope, recordEpisodeWarnings } = await import('../../../guard/drama-gate/src/episode-warnings.ts')
+    const scope = (await captureWarningScope({ episode: 26 }, f.project, f.project))!
+    const history = ['0 个识别词；39 项声文待核', '未提供 bgm_plan', 'BGM 曲目授权信息未知或不完整',
+      '已归档技术检查通过的候选，画面、对白与字幕同步仍待内容验收。']
+    await recordEpisodeWarnings(scope, { warnings: history })
+
+    const expectedHistory = history.toSorted()
+    const first = await stageDeliveryForSession(f.input, f.draft)
+    expect(first.historical_warnings?.toSorted()).toEqual(expectedHistory)
+    for (const warning of history) expect(first.warnings).not.toContain(warning)
+    expect(first.checks.find(check => check.id === 'speech_coverage')).toMatchObject({ ok: true, detail: '本次外加字幕与所选原声的同源词级证据已核对。无待核的声文决定。' })
+    expect(first.not_checked).toContain('speech_alignment')
+    expect(first.summary.warnings).toBe(first.warnings.length)
+    expect(first.summary.checks).toBe(first.checks.length)
+
+    // A successful tool result is recorded by the guard and staged again for the same output.
+    await recordEpisodeWarnings(scope, first)
+    const directory = join(f.project, 'video_tasks', 'episode-warnings', 'EP26')
+    for (const name of await readdir(directory)) {
+      const note = JSON.parse(await readFile(join(directory, name), 'utf8')) as { output_sha256?: string; warnings: string[] }
+      if (note.output_sha256 !== undefined) {
+        expect(note.output_sha256).toBe(f.sha256)
+        for (const warning of note.warnings) expect(history).not.toContain(warning)
+      }
+    }
+    const retry = await stageDeliveryForSession(f.input, f.draft)
+    expect(retry.delivery_package?.reused).toBe(true)
+    expect(retry.historical_warnings?.toSorted()).toEqual(expectedHistory)
+    expect(retry.warnings).toEqual(first.warnings)
+    expect(await fileSha256(f.video)).toBe(f.sha256)
+  })
+
   it('stages a timestamped ASR discrepancy, then releases the exact same bytes after evidence is corrected', async () => {
     const f = await reviewedFixture(true, true)
     const words = join(f.project, 'transcript/raw/reviewed-v1.json')
@@ -726,6 +761,7 @@ describe('stageEpisodeDelivery', () => {
     await writeFile(words, original.replace('现在做饭', '现在做饭啦'))
     const staged = await stageEpisodeDelivery(input, f.draft)
     expect(staged.warnings).toContainEqual(expect.stringContaining('1.000–2.000 秒「啦」'))
+    expect(staged.checks.find(check => check.id === 'speech_coverage')?.detail).toContain('1 项声文待核')
     expect(JSON.parse(await readFile(report, 'utf8'))).toMatchObject({ status: 'needs_review', sha256: f.sha256 })
     await writeFile(words, original)
     expect((await stageEpisodeDelivery(input, f.draft)).delivery_package?.reused).toBe(true)
@@ -924,7 +960,8 @@ describe('stageEpisodeDelivery', () => {
     const report = await stageDeliveryForSession({ ...f.input, settings: { ...f.input.settings, unattendedReview: true } }, f.draft)
     expect(report).toMatchObject({ method: 'stage_delivery', ok: false, output: f.paths.output })
     expect(report.warnings).toContainEqual(expect.stringContaining('缺少本集选源审核'))
-    expect(report.warnings.filter(item => item === '本集道具待看')).toHaveLength(1)
+    expect(report.historical_warnings).toEqual(['本集道具待看'])
+    expect(report.warnings).not.toContain('本集道具待看')
     expect(report.delivery_package).toBeUndefined()
     await expect(stageDeliveryForSession({ ...f.input, settings: { ...f.input.settings, unattendedReview: false } }, f.draft))
       .rejects.toThrow(/选源审核/u)
@@ -966,12 +1003,13 @@ describe('stageEpisodeDelivery', () => {
     await run('different-project', 26, 6943, '别的项目')
     const read = () => stageDeliveryForSession({ ...f.input, settings: { ...f.input.settings, unattendedReview: true } }, f.draft)
     const report = await read()
-    expect(report.warnings.filter(item => item === warning)).toEqual([warning])
-    expect(report.warnings).toContain(other)
-    expect(report.warnings).not.toContain('不能猜测集号')
-    expect(report.warnings).not.toContain('别的项目')
+    expect(report.historical_warnings).toHaveLength(2)
+    expect(report.historical_warnings).toContain(warning)
+    expect(report.historical_warnings).toContain(other)
+    expect(report.warnings).not.toContain(warning)
+    expect(report.warnings).not.toContain(other)
     await appendFile(manifest, '\n')
-    expect((await read()).warnings).not.toContain(warning)
+    expect((await read()).historical_warnings).toBeUndefined()
   })
 
   it('refuses an unreviewed episode when the project requires source review', async () => {
@@ -1045,10 +1083,19 @@ describe('stageEpisodeDelivery', () => {
       expect(entries).not.toContain('成片与草稿回执.json')
       expect(await fileSha256(f.input.output)).toBe(f.sha256)
     } else {
-      expect((await attempt).delivery_package?.status).toBe('candidate')
+      const report = await attempt
+      expect(report.delivery_package?.status).toBe('candidate')
       const receipt = JSON.parse(await readFile(f.receipt, 'utf8')) as { music_decision?: unknown }
-      if (decision === undefined) expect(receipt).not.toHaveProperty('music_decision')
-      else expect(receipt.music_decision).toMatchObject({ decision, plan_sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string })
+      const check = report.checks.find(item => item.id === 'bgm_plan')
+      if (decision === undefined) {
+        expect(receipt).not.toHaveProperty('music_decision')
+        expect(check).toBeUndefined()
+      } else {
+        expect(receipt.music_decision).toMatchObject({ decision, plan_sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string })
+        expect(check?.ok).toBe(true)
+        expect(report.not_checked).not.toContain('bgm_plan')
+        expect(report.not_checked).toContain('bgm_license_info')
+      }
       if (decision === 'music') expect(receipt.music_decision).toMatchObject({ mix_gain: 0.2,
         bed_sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,
         generation_sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,

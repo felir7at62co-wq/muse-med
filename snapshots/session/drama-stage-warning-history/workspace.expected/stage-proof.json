@@ -1,0 +1,9 @@
+{
+  "stage": "candidate",
+  "review": "verified",
+  "pending": [],
+  "speechEvidence": "speech_coverage",
+  "historicalWarnings": [
+    "先前的转写诊断只有 0 个词，字幕待复核。"
+  ]
+}

@@ -1094,7 +1094,9 @@ const RESULT_SCHEMA = {
     failures: { type: 'array', required: true, items: { type: 'string' },
       description: '每条 failure 级失败一行中文说明与修法。' },
     warnings: { type: 'array', required: true, items: { type: 'string' },
-      description: '每条不阻塞的提醒一行中文说明。' },
+      description: '本次操作每条不阻塞的提醒一行中文说明。' },
+    historical_warnings: { type: 'array', items: { type: 'string' },
+      description: '本集先前操作保存的提醒，可能包含仍未解决的事项。以本次 checks 和 warnings 判断当前归档核验。' },
     log_path: { type: 'string', required: true,
       description: '渲染日志绝对路径（含编码器回退原因与逐项检查结论）；没写日志时为空串。' },
     summary: {

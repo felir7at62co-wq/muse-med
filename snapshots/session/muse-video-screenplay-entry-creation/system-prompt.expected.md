@@ -1555,8 +1555,10 @@ interface ToolOutputMap {
     not_checked: string[];
     /** 每条 failure 级失败一行中文说明与修法。 */
     failures: string[];
-    /** 每条不阻塞的提醒一行中文说明。 */
+    /** 本次操作每条不阻塞的提醒一行中文说明。 */
     warnings: string[];
+    /** 本集先前操作保存的提醒，可能包含仍未解决的事项。以本次 checks 和 warnings 判断当前归档核验。 */
+    historical_warnings?: string[];
     /** 渲染日志绝对路径（含编码器回退原因与逐项检查结论）；没写日志时为空串。 */
     log_path: string;
     summary: {

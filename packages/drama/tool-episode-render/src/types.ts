@@ -600,6 +600,8 @@ export interface DramaRenderReport {
   readonly failures: string[]
   /** One Chinese line per warning-severity check that failed, plus every non-blocking observation. */
   readonly warnings: string[]
+  /** Saved notes from prior calls. They can contain unresolved issues and do not contribute to this call's check counts. */
+  readonly historical_warnings?: string[]
   /** Absolute path of the render log; empty when no log was written. */
   readonly log_path: string
   /** Counts a caller can read without walking the lists. */
