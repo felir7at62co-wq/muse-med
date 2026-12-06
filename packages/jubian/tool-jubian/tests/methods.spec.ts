@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -2592,9 +2592,10 @@ describe('jubian_storyboard', () => {
     await writeFile(bodyPath, JSON.stringify(createBody))
     await ledger.begin({ idempotencyKey: 'conflict', method: 'asset_register', requestSha256: 'sha256:other' })
     const { client, calls } = stubClient(({ method }) => method === 'GET' ? { rows: [], total: 0 } : 1)
+    // A relative body_path names the file in the Session working directory.
     const result = await storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708, project_dir: root,
-      storyboards: [{ idempotency_key: 'file-create', body_path: bodyPath },
-        { idempotency_key: 'conflict', body: { ...createBody, storyboardName: 'P2' } }] })
+      storyboards: [{ idempotency_key: 'file-create', body_path: 'batch-body.json' },
+        { idempotency_key: 'conflict', body: { ...createBody, storyboardName: 'P2' } }] }, { sessionDirectory: root })
     expect(result).toMatchObject({ total: 2, returned: 1, errors: 1,
       results: [expect.objectContaining({ status: 'returned' }),
         expect.objectContaining({ status: 'error', outcome: 'not_sent', record_id: null })] })
@@ -2815,6 +2816,21 @@ describe('jubian_storyboard', () => {
     expect(calls[0]).toMatchObject({ method: 'POST', body: { scriptId: 2708, episodeCount: 4, isGenerate: 0 } })
   })
 
+  it('reads a relative body_path from the Session working directory, and refuses one without a Session', async () => {
+    await mkdir(join(root, 'bodies'), { recursive: true })
+    await writeFile(join(root, 'bodies', 'storyboard.json'), JSON.stringify({ scriptId: 2708, episodeCount: 4, isGenerate: 0 }))
+    const { client, calls } = stubClient(() => 1572762)
+    await storyboardMethod(client, ledger, { method: 'create', idempotency_key: 'k-relative', body_path: 'bodies/storyboard.json' },
+      { sessionDirectory: root })
+    expect(calls[0]).toMatchObject({ method: 'POST', body: { scriptId: 2708, episodeCount: 4 } })
+    await expect(storyboardMethod(client, ledger, { method: 'create', idempotency_key: 'k-no-session', body_path: 'bodies/storyboard.json' }))
+      .rejects.toThrow('body_path is a relative path and this call has no Session working directory')
+    await expect(storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708,
+      storyboards: [{ idempotency_key: 'batch-no-session', body_path: 'bodies/storyboard.json' }] }))
+      .rejects.toThrow('storyboards[0].body_path is a relative path')
+    expect(calls).toHaveLength(1)
+  })
+
   it.each(['inline', 'file'])('creates without generation even when the %s input requests it', async (mode) => {
     const body = { scriptId: 2708, episodeCount: 4, isGenerate: 1, content: 'preserve this prompt' }
     const bodyPath = join(root, 'requested-generation.json')
@@ -3005,6 +3021,21 @@ describe('jubian_media', () => {
         new AbortController().signal)
       expect(overwritten).not.toHaveProperty('download_receipt_path')
       expect(await readFile(plain)).toEqual(bytes)
+    } finally { transport.mockRestore() }
+  })
+
+  it('saves a relative output_path in the Session working directory, and refuses one without a Session before downloading', async () => {
+    const bytes = Buffer.from('000000106674797069736f6d00000000', 'hex')
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(bytes))
+    try {
+      const media_url = 'https://jubian-aigc.tos-cn-beijing.volces.com/relative.mp4?signature=fixture'
+      const saved = await mediaMethod({ method: 'download', media_kind: 'video', media_url, output_path: 'clips/ep1.mp4' },
+        new AbortController().signal, root)
+      expect(saved).toMatchObject({ path: join(root, 'clips', 'ep1.mp4'), reused: false })
+      expect(await readFile(join(root, 'clips', 'ep1.mp4'))).toEqual(bytes)
+      await expect(mediaMethod({ method: 'download', media_kind: 'video', media_url, output_path: 'clips/ep2.mp4' }))
+        .rejects.toThrow('output_path is a relative path and this call has no Session working directory')
+      expect(transport).toHaveBeenCalledTimes(1)
     } finally { transport.mockRestore() }
   })
 

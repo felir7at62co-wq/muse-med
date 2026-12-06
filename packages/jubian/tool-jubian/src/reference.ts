@@ -224,22 +224,32 @@ export async function uploadReferenceMethod(client: Pick<JubianClient, 'assertHi
 }
 
 /**
- * Read a model-supplied local file. A relative path names a file in the calling Session's working directory, the
- * directory its shell commands run in, and is never read from the Host process directory. Failure details omit the
- * path and the filesystem's own message.
+ * Resolve a model-supplied local path. A relative path names a file in the calling Session's working directory, the
+ * directory its shell commands run in, and is never resolved against the Host process directory.
+ * @param field - The argument that named the path, quoted in the refusal.
+ * @param path - The path as the model gave it.
+ * @param sessionDirectory - The calling Session's working directory; absent for a call without a Session.
+ * @param nothing - What the refusal says did not happen, such as `no upload was attempted`.
+ * @returns The absolute path.
+ * @throws {JubianError} `INVALID_ARGUMENT` for a relative path when the call has no Session working directory.
+ */
+export function sessionLocalPath(field: string, path: string, sessionDirectory: string | undefined, nothing: string): string {
+  if (isAbsolute(path)) return resolve(path)
+  if (sessionDirectory === undefined) {
+    throw new JubianError('INVALID_ARGUMENT',
+      `${field} is a relative path and this call has no Session working directory; give an absolute path; ${nothing}`)
+  }
+  return resolve(sessionDirectory, path)
+}
+
+/**
+ * Read a model-supplied local file, resolved by {@link sessionLocalPath}. Failure details omit the path and the
+ * filesystem's own message.
  */
 async function readLocalFile(field: 'image_path' | 'audio_path', kind: 'image' | 'audio', path: string,
   sessionDirectory: string | undefined): Promise<Uint8Array> {
-  const relative = !isAbsolute(path)
-  let source = path
-  if (relative) {
-    if (sessionDirectory === undefined) {
-      throw new JubianError('INVALID_ARGUMENT',
-        `${field} is a relative path and this call has no Session working directory; give an absolute path; no upload was attempted`)
-    }
-    source = resolve(sessionDirectory, path)
-  }
-  const where = relative ? ' in the Session working directory' : ''
+  const source = sessionLocalPath(field, path, sessionDirectory, 'no upload was attempted')
+  const where = isAbsolute(path) ? '' : ' in the Session working directory'
   try {
     return await readFile(source)
   } catch (error) {

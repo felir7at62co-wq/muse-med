@@ -39,7 +39,7 @@ import { ASSET_CATEGORY_TYPES } from './naming.ts'
 import { requireAssetNameLength } from './naming.ts'
 import type { AssetNameLimit } from './naming.ts'
 import type { AssetCategory, Naming } from './naming.ts'
-import { uploadAudioReferenceMethod, uploadReferenceMethod } from './reference.ts'
+import { sessionLocalPath, uploadAudioReferenceMethod, uploadReferenceMethod } from './reference.ts'
 import type { ReferenceUploadDeps } from './reference.ts'
 import { bodyHash, estimatedCostReservation, need, recordedWriteBudget, requireKey, withProviderBilling,
   writeUnderLedger, type WriteBudgetReceipt } from './write.ts'
@@ -1895,7 +1895,8 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           throw new JubianError('INVALID_ARGUMENT', `storyboards[${index}] requires exactly one body or body_path`)
         }
         const raw: unknown = item.body_path === undefined ? structuredClone(item.body)
-          : JSON.parse(await readFile(resolve(item.body_path), 'utf8'))
+          : JSON.parse(await readFile(sessionLocalPath(`storyboards[${index}].body_path`, item.body_path, deps.sessionDirectory,
+            'nothing was created'), 'utf8'))
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new JubianError('INVALID_ARGUMENT', 'Invalid storyboard body')
         const body = raw as Record<string, unknown>
         assertNewStoryboard(body)
@@ -2010,8 +2011,9 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       if (args.body !== undefined && args.body_path !== undefined) throw new JubianError('INVALID_ARGUMENT')
       let body = args.body
       if (args.body_path !== undefined) {
+        const bodyFile = sessionLocalPath('body_path', args.body_path, deps.sessionDirectory, 'nothing was created')
         let parsed: unknown
-        try { parsed = JSON.parse(await readFile(resolve(args.body_path), 'utf8')) }
+        try { parsed = JSON.parse(await readFile(bodyFile, 'utf8')) }
         catch { throw new JubianError('INVALID_ARGUMENT') }
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new JubianError('INVALID_ARGUMENT')
         body = parsed as Record<string, unknown>
@@ -2205,12 +2207,14 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
  * credential, so this sends none.
  * @param args - `media_url`, `media_kind` and `output_path` are required.
  * @param signal - Caller cancellation for the transfer or local verification.
+ * @param sessionDirectory - The calling Session's working directory, which a relative output_path names a file in.
  * @returns The verified local file metadata and, for resumable downloads, its receipt path.
+ * @throws {JubianError} `INVALID_ARGUMENT` for a relative output_path when the call has no Session working directory.
  */
-export async function mediaMethod(args: MethodArgs, signal?: AbortSignal): Promise<Record<string, unknown>> {
+export async function mediaMethod(args: MethodArgs, signal?: AbortSignal, sessionDirectory?: string): Promise<Record<string, unknown>> {
   const kind = need(args.media_kind)
   const source = need(args.media_url)
-  const requested = resolve(need(args.output_path))
+  const requested = sessionLocalPath('output_path', need(args.output_path), sessionDirectory, 'nothing was downloaded')
   // Videos keep a tool-issued download receipt by default: formal source review accepts only that evidence,
   // and an agent cannot reconstruct it afterwards. Explicit resume:false keeps the plain overwrite path.
   if (args.resume ?? kind === 'video') return await resumeMediaDownload(source, kind, requested, signal)

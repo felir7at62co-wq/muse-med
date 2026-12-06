@@ -1475,12 +1475,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         : undefined
       return await guarded('jubian_storyboard', async (input) => {
         let dispatchSignal = exec.signal
-        const creationWorkspaceDir = input.method === 'create' || input.method === 'create_batch'
-          ? agent && ctx.get('workingDirectory')?.get(agent.session)
-          : undefined
+        const sessionDirectory = agent && ctx.get('workingDirectory')?.get(agent.session)
+        const creationWorkspaceDir = input.method === 'create' || input.method === 'create_batch' ? sessionDirectory : undefined
         const dispatch = async (beforeVideoSend?: (key: string) => Promise<void>) => {
           const result = await storyboardMethod(client, ledger, input, {
             naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir,
+            sessionDirectory,
             projectInventoryLimits: projectShare,
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
@@ -1762,6 +1762,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           sha256: value.sha256 ?? null, download_receipt_path: value.download_receipt_path ?? null,
           kind: value.kind ?? null, media_type: value.media_type ?? null, reused: value.reused }
         : undefined } : MEDIA_OUTPUT,
-    execute: (args, exec) => guarded('jubian_media', input => mediaMethod(input, exec.signal))(args),
+    execute: (args, exec) => guarded('jubian_media', input => mediaMethod(input, exec.signal,
+      exec.agent && ctx.get('workingDirectory')?.get(exec.agent.session)))(args),
   }))
 }
