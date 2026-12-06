@@ -8,7 +8,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MuseConnectorError, type MuseConnectorSaved } from '../src/connectors.ts'
-import { CONNECTOR_TOKEN_REFUSED, mountMuseConnectorTokenTool } from '../src/connector-token-tool.ts'
+import { CONNECTOR_TOKEN_REFUSED, mountMuseConnectorTokenTool, TOKEN_IN_CHAT } from '../src/connector-token-tool.ts'
 import type { MuseJubianConsoleSave } from '../src/types.ts'
 
 // Fake values only: none of them is a real token.
@@ -288,6 +288,20 @@ describe('muse_connector_token', () => {
     const nexus = valueOf(await run(f.ctx, 'muse_connector_token', { action: 'card', connector: 'nexus' }, chat, 'card-2'))
     expect(nexus).toMatchObject({ state: 'card', connector: 'nexus' })
     expect(String(nexus['message'])).not.toContain('Admin-Token')
+  })
+
+  it('tells the model to offer the card and to tell the person not to paste a token into the conversation', async () => {
+    const f = await setup()
+    const advice = '别把 token 贴在对话里'
+    const description = f.ctx.tools.get('muse_connector_token')?.description ?? ''
+    expect(description).toContain(advice)
+    expect(description).toContain('只在用户已经把 token 贴在对话里时用')
+    expect(description).toContain('这个 token 已经暴露过')
+    expect(TOKEN_IN_CHAT).toContain(advice)
+    expect(TOKEN_IN_CHAT).toContain('用户已经贴了，才用 save 存')
+    const chat = session()
+    step(chat, '换一个消耗令牌', [{ id: 'card-1', name: 'muse_connector_token', args: { action: 'card', connector: 'nexus' } }])
+    expect(String(valueOf(await run(f.ctx, 'muse_connector_token', { action: 'card', connector: 'nexus' }, chat, 'card-1'))['message'])).toContain(advice)
   })
 
   it('hides a token in the Session title, whether the title was accepted before the save or comes after it', async () => {
