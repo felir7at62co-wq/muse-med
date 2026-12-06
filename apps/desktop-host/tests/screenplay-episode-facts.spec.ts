@@ -1,6 +1,6 @@
 /** Literal per-episode structure facts and screenplay-format violations of video-sourced screenplays. */
 import { expect, it } from 'vitest'
-import { screenplayFacts } from '../src/screenplay-episode-facts.ts'
+import { screenplayFacts, timeNotationErrors, timeNotationProblems } from '../src/screenplay-episode-facts.ts'
 
 const limits = { formatDominantSpeakerMinLines: 4, formatDominantSpeakerShare: 0.9, formatRepeatedSceneEpisodes: 3, formatMaxMessages: 20 }
 const valid = [
@@ -95,4 +95,41 @@ it('caps message texts while keeping exact counts', () => {
   expect(facts.episodes[0]?.error_count).toBe(30)
   expect(facts.episodes[0]?.errors).toHaveLength(5)
   expect(facts.error_count).toBe(30)
+})
+
+it.each([
+  ['00:63.5', '秒数 63.5 不小于 60'],
+  ['01:60', '秒数 60 不小于 60'],
+  ['01:31.5–133', '范围后半写成了总秒数'],
+  ['01:31.5–5', '范围后面比前面小'],
+  ['01:20–01:10', '范围后面比前面小'],
+  ['１０：７０', '秒数 70 不小于 60'],
+])('finds the wrong time %s and says what to do', (written, problem) => {
+  const found = timeNotationProblems(`核对：${written} 处`)
+  expect(found.length).toBeGreaterThan(0)
+  expect(found.map(item => item.problem).join('')).toContain(problem)
+})
+
+it.each(['00:12.5', '01:03.5–01:09', '12:59', '01:31.5–33', '晚上 20:30 到家', '比例 16:9', '1:2:3', '共 3 分 20 秒', '第 12.5 秒'])('accepts %s', (written) => {
+  expect(timeNotationProblems(written)).toEqual([])
+})
+
+it('reports each wrong time once per line, in line order with one-based lines, and checks the source length only when given', () => {
+  expect(timeNotationProblems('00:63.5、00:63.5 和 00:64')).toEqual([
+    { text: '00:63.5', problem: '秒数 63.5 不小于 60，「分:秒」里的秒数要小于 60，满 60 秒进到分钟' },
+    { text: '00:64', problem: '秒数 64 不小于 60，「分:秒」里的秒数要小于 60，满 60 秒进到分钟' }])
+  expect(timeNotationErrors(['好', '00:63.5 坏', '', '01:20–01:10'])).toMatchObject([{ line: 2, text: '00:63.5' }, { line: 4, text: '01:20–01:10' }])
+  expect(timeNotationProblems('00:59 和 03:00', 100)).toEqual([{ text: '03:00', problem: '超过原片时长 100 秒，核对原片时间' }])
+  expect(timeNotationProblems('03:00')).toEqual([])
+  // Probe lengths are rounded, so a time within a second of the length is not beyond it.
+  expect(timeNotationProblems('01:40.9', 100)).toEqual([])
+})
+
+it('makes a wrong time in an episode, or before the first heading, a format error with its line', () => {
+  const text = ['核对：00:63.5', valid.split('\n')[0], '1-1 街头古玩摊 日 外', '人物：林墨', '▲林墨看着摊前，01:20–01:10。', '林墨：好。'].join('\n')
+  const facts = screenplayFacts(text, limits)
+  expect(facts.errors).toEqual(['第1行时间「00:63.5」：秒数 63.5 不小于 60，「分:秒」里的秒数要小于 60，满 60 秒进到分钟。'])
+  expect(facts.episodes[0]?.errors).toEqual(['第5行时间「01:20–01:10」：范围后面比前面小，范围要前小后大。'])
+  expect(facts.error_count).toBe(2)
+  expect(screenplayFacts(valid, limits).error_count).toBe(0)
 })

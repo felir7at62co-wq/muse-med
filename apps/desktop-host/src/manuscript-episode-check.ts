@@ -1,6 +1,7 @@
 /** Advisory per-episode length, dialogue time and source-overlap figures for written screenplays; nothing is judged or changed. */
 import { manuscriptEpisodeIndex } from './manuscript-materials.ts'
 import { classifyScreenplayLine } from './manuscript-transcript-match.ts'
+import { timeNotationErrors } from './screenplay-episode-facts.ts'
 
 /** Deployment figures for `episode_check`; the owner's per-episode targets arrive as tool arguments. */
 export interface EpisodeCheckLimits {
@@ -12,6 +13,8 @@ export interface EpisodeCheckLimits {
   overlapMinLineChars: number
   /** Maximum unchanged-line examples returned per episode; the count stays exact. */
   overlapMaxExamples: number
+  /** Maximum wrongly written times returned; the count stays exact. */
+  formatMaxMessages: number
 }
 
 /** One candidate file's text and identity, as read by the manuscript reader. */
@@ -26,6 +29,19 @@ export interface EpisodeCheckTargets {
   minChars?: number
   maxChars?: number
   minSeconds?: number
+  /** Length of the source video in seconds; a time written past it is an error. Absent: no length check. */
+  durationSeconds?: number
+}
+
+/** One wrongly written time in a checked file. */
+export interface EpisodeTimeError {
+  path: string
+  /** One-based line of the file. */
+  line: number
+  /** The time as written. */
+  text: string
+  /** What is wrong and how to write it. */
+  problem: string
 }
 
 /** Shared runs and unchanged lines of one episode measured against the whole supplied source. */
@@ -96,6 +112,13 @@ export interface EpisodeCheckResult {
   /** Version of the counting rules stated in `basis`; reports cite it so figures from different runs can be compared. */
   counting_version: number
   episodes: EpisodeCheck[]
+  /**
+   * Times written wrongly in the checked files and notes: seconds of 60 or more, a range running backwards, a range ending in
+   * total seconds, or a time past the source's length.
+   */
+  time_errors: EpisodeTimeError[]
+  /** Exact number of wrongly written times, also when `time_errors` is cut. */
+  time_error_count: number
   totals: {
     episodes: number
     han_chars: number
@@ -252,10 +275,12 @@ function measure(document: EpisodeCheckDocument, lines: readonly string[], range
  * @param sources - The base text for the same range, or empty when no overlap is wanted.
  * @param targets - Per-episode character range and minimum seconds from the stated standard, each optional.
  * @param limits - Speaking rate and overlap granularity from deployment configuration.
- * @returns Per-episode figures and totals; the result never changes or blocks a file.
+ * @param notes - Check sheets and notes written beside the screenplay; only their times are checked, they are not measured.
+ * @returns Per-episode figures and totals, and every wrongly written time of the candidates and notes with its line; the
+ * result never changes or blocks a file.
  */
 export function checkEpisodes(candidates: readonly EpisodeCheckDocument[], sources: readonly EpisodeCheckDocument[],
-  targets: EpisodeCheckTargets, limits: EpisodeCheckLimits): EpisodeCheckResult {
+  targets: EpisodeCheckTargets, limits: EpisodeCheckLimits, notes: readonly EpisodeCheckDocument[] = []): EpisodeCheckResult {
   const source = sources.length === 0 ? undefined : indexSource(sources, limits)
   const episodes: EpisodeCheck[] = []
   for (const document of candidates) {
@@ -265,10 +290,15 @@ export function checkEpisodes(candidates: readonly EpisodeCheckDocument[], sourc
       : index.episodes.map(({ episode, start, end }) => ({ episode, start, end }))
     for (const range of ranges) episodes.push(measure(document, lines, range, targets, limits, source))
   }
+  const timeErrors = [...candidates, ...notes].flatMap((document) => {
+    const lines = document.text.split(/\r\n|\r|\n/u)
+    return timeNotationErrors(lines, targets.durationSeconds).map(error => ({ path: document.path, ...error }))
+  })
   const count = (key: 'below' | 'within' | 'above') => episodes.filter(episode => episode.length === key).length
   const dialogueChars = episodes.reduce((sum, episode) => sum + episode.dialogue_chars, 0)
   const actionChars = episodes.reduce((sum, episode) => sum + episode.action_chars, 0)
   return { state: 'measured', advisory: true, counting_version: COUNTING_VERSION, episodes,
+    time_errors: timeErrors.slice(0, limits.formatMaxMessages), time_error_count: timeErrors.length,
     totals: { episodes: episodes.length, han_chars: episodes.reduce((sum, episode) => sum + episode.han_chars, 0),
       body_han_chars: episodes.reduce((sum, episode) => sum + episode.body_han_chars, 0),
       dialogue_chars: dialogueChars, action_chars: actionChars,
@@ -291,5 +321,8 @@ export function checkEpisodes(candidates: readonly EpisodeCheckDocument[], sourc
       + 'mismatched_scene_lines列出场次号第一段不是本集集号的行号。'
       + `dialogue_seconds按每秒${limits.episodeSpeechCharsPerSecond}字只算台词时长，无台词的动作和反应另加；needs_action_time表示台词本身不够最短时长，要读正文判断动作能否补足。`
       + (source === undefined ? '' : `重合按${limits.overlapShingleChars}字连续汉字串计，和所给底子全文比；unchanged_lines是汉字至少${limits.overlapMinLineChars}个、与底子某行汉字完全相同的台词或▲行；span_examples列出重合的连续汉字和所在行，百分比小也能找到是哪几个字。`)
-      + '只计量，不改稿、不拦交付。' }
+      + '时间写法：time_errors逐处列出写错的时间（路径、行号、原文、错在哪），time_error_count是总数；写法是「分:秒」，秒数小于60，范围前小后大且两头都写「分:秒」'
+      + (targets.durationSeconds === undefined ? '' : `，不超过原片时长${targets.durationSeconds}秒`)
+      + '；有错的逐处改掉再量一次，直到time_error_count为0。'
+      + '其余只计量，不改稿、不拦交付。' }
 }

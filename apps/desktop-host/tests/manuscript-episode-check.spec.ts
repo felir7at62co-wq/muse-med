@@ -2,7 +2,8 @@
 import { expect, it } from 'vitest'
 import { checkEpisodes, type EpisodeCheckLimits } from '../src/manuscript-episode-check.ts'
 
-const limits: EpisodeCheckLimits = { episodeSpeechCharsPerSecond: 7, overlapShingleChars: 8, overlapMinLineChars: 6, overlapMaxExamples: 1 }
+const limits: EpisodeCheckLimits = { episodeSpeechCharsPerSecond: 7, overlapShingleChars: 8, overlapMinLineChars: 6, overlapMaxExamples: 1,
+  formatMaxMessages: 3 }
 
 const merged = [
   '第1集',
@@ -93,4 +94,31 @@ it('reports shared runs separately for dialogue and action and lists lines kept 
   // An episode with no dialogue runs has no dialogue percentage rather than a zero.
   expect(result.episodes[1]?.overlap?.dialogue_percent).toBeNull()
   expect(result.basis).toContain('8字连续汉字串')
+})
+
+it('lists every time a screenplay or its check sheet writes wrongly, with the file and line, and checks the sheet without measuring it', () => {
+  const screenplay = ['第1集', '1-1 宴会厅 夜 内', '人物：沈玉兰', '▲沈玉兰抬头看门口。', '沈玉兰：对不住。'].join('\n')
+  const sheet = ['# 核对单', '- 00:12.5–00:15 沈玉兰说话', '- 00:63.5 插曲歌词', '- 01:31.5–133 集尾预告', '- 01:20–01:10 切场', '- 02:75 片尾'].join('\n')
+  const clean = checkEpisodes([{ path: 'new.md', sha256: 'a'.repeat(64), text: screenplay }], [], {}, limits,
+    [{ path: 'sheet.md', sha256: 'b'.repeat(64), text: '- 00:12.5–00:15 沈玉兰说话' }])
+  expect(clean).toMatchObject({ time_errors: [], time_error_count: 0 })
+  const result = checkEpisodes([{ path: 'new.md', sha256: 'a'.repeat(64), text: screenplay }], [], {}, limits, [{ path: 'sheet.md', sha256: 'b'.repeat(64), text: sheet }])
+  // The sheet is read for its times only: no section for it.
+  expect(result.episodes.map(episode => episode.path)).toEqual(['new.md'])
+  expect(result.time_error_count).toBe(4)
+  // The list is cut at the configured number; the count stays exact.
+  expect(result.time_errors).toHaveLength(3)
+  expect(result.time_errors.map(error => [error.path, error.line, error.text])).toEqual([['sheet.md', 3, '00:63.5'], ['sheet.md', 4, '01:31.5–133'], ['sheet.md', 5, '01:20–01:10']])
+  expect(result.time_errors[0]?.problem).toContain('秒数 63.5 不小于 60')
+  expect(result.basis).toContain('time_error_count为0')
+  expect(result.basis).not.toContain('不超过原片时长')
+})
+
+it('also finds a time past the source video\'s length when the length is given, in the screenplay itself too', () => {
+  const text = ['第1集', '1-1 宴会厅 夜 内', '人物：沈玉兰', '▲沈玉兰抬头看门口（01:30）。', '沈玉兰（02:05.5）：对不住。'].join('\n')
+  const none = checkEpisodes([{ path: 'new.md', sha256: 'a'.repeat(64), text }], [], {}, limits)
+  expect(none.time_error_count).toBe(0)
+  const bounded = checkEpisodes([{ path: 'new.md', sha256: 'a'.repeat(64), text }], [], { durationSeconds: 100 }, limits)
+  expect(bounded.time_errors).toEqual([{ path: 'new.md', line: 5, text: '02:05.5', problem: '超过原片时长 100 秒，核对原片时间' }])
+  expect(bounded.basis).toContain('不超过原片时长100秒')
 })

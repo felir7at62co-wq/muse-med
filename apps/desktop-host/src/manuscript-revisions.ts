@@ -254,6 +254,7 @@ const argumentsSchema = z.strictObject({
   max_growth_percent: z.number().min(0).optional(),
   target_min_chars: z.number().int().min(0).optional(), target_max_chars: z.number().int().min(1).optional(),
   min_seconds: z.number().min(0).optional(),
+  note_paths: z.array(z.string().min(1)).min(1).optional(), duration_seconds: z.number().positive().optional(),
   change_id: z.string().optional(), authorization_quote: z.string().optional(),
   /** Release baselines delivered by other Sessions too; this Session's own go by default. */
   all_sessions: z.boolean().optional(),
@@ -590,15 +591,17 @@ export class ManuscriptRevisions {
     if (args.action === 'episode_check') {
       if (!args.candidate_paths?.length) throw Error('episode_check 需要 candidate_paths：按集顺序给出要量的剧本文件。')
       const sources = args.source_paths ?? []
-      if (args.candidate_paths.length + sources.length > this.config.maxDocuments) {
+      const notePaths = args.note_paths ?? []
+      if (args.candidate_paths.length + sources.length + notePaths.length > this.config.maxDocuments) {
         throw Error('MANUSCRIPT_DOCUMENT_LIMIT: 本次逐集统计文件过多，请分批统计。')
       }
       const read = (paths: readonly string[]) => Promise.all(paths.map(path => readManuscript(path, cwd, this.config, signal)))
-      const [candidates, bases] = await Promise.all([read(args.candidate_paths), read(sources)])
+      const [candidates, bases, notes] = await Promise.all([read(args.candidate_paths), read(sources), read(notePaths)])
       const targets = { ...args.target_min_chars === undefined ? {} : { minChars: args.target_min_chars },
         ...args.target_max_chars === undefined ? {} : { maxChars: args.target_max_chars },
-        ...args.min_seconds === undefined ? {} : { minSeconds: args.min_seconds } }
-      return JSON.stringify(checkEpisodes(candidates, bases, targets, this.config))
+        ...args.min_seconds === undefined ? {} : { minSeconds: args.min_seconds },
+        ...args.duration_seconds === undefined ? {} : { durationSeconds: args.duration_seconds } }
+      return JSON.stringify(checkEpisodes(candidates, bases, targets, this.config, notes))
     }
     if (args.action === 'release') {
       if (!args.source_paths?.length) throw Error('release 需要 source_paths，明确指出要释放的交付基线。')
@@ -748,7 +751,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const shownRevisions = new WeakMap<Agent, { revised: ManuscriptDocument; text: string }>()
   ctx.tools.register(defineTool({
     name: 'manuscript_revision',
-    description: '支持Word/Markdown/文本。snapshot保留完整原件，history查历史；不自动选当前稿。notes用source_paths保留Word批注原文、旧稿定位及本轮完整真人要求，后续精修和独立审校可恢复；仅保留，不宣称批注已解决。materials读取显式current、reference和candidate正文。continuity使用当前模型在独立只读会话检查所选正文、所存要求和批注，返回原句及未知项，不自动改稿。cross_episode针对有可靠集标题的合并稿逐对核对完整相邻集的因果、人物知情、道具数值和尾钩承接，要求两边原句，明确未读边界；所选正文在材料上限内可一次提交：每个审校员核' + `${config.continuityMaxEpisodeChecks}对相邻集，更多接缝自动分给多个审校员，同时最多${config.continuityMaxConcurrentReviews}个、其余排队，合并为一个结果；` + '合并稿超出材料上限时才按集分批；分散单集须先明确合并，不按文件名猜顺序。repeat_scan只扫描实际当前稿或候选稿内部的字面重复候选，不比较原稿与候选的相同段落；coverage不完整时不能称零重复。transcript_coverage按transcript_sources逐集把稿件与该集ASR的output_json、可选video_ocr原始JSON逐字对齐，统计按序／错序／未写入的ASR段、无来源或仅画面文字的台词、新增措辞、与画面文字不同的字和最后有来源台词之后的行；ASR带speaker_id时按音色分组列出说话人与同组多数不一致的台词（speaker_voice_conflicts，回原片看帧确认），与画面文字不同处同列ASR原文；给characters或共享人物表文件characters_path时列出表外说话人和已知错写。只计量，查不出同音字，不拦截交付。repetitions独立阅读完整选区，逐条判断字面候选并查换词重演，区分回忆、短接续与新信息，不自动删稿。source_fidelity用video_sources明确原片时间、缓存帧和目标正文行，在独立图像会话逐图及逐ASR段核对对应、遗漏、错误归属和事件顺序；返回video_source_review，只限抽样原帧与保存ASR，不称听过原音、身份或同源已验证。delivery按实际核对范围或草稿登记，文字稿也可直接present：未登记的在present时按核对结果自动登记，卡片说明由程序按标签填写；视频来源交付设source_mode:video并给video_dir，程序逐集查剧本格式与看帧记录、按事实生成标签，格式问题和看帧缺口写在标签与video_check里，按所列逐条改正；标目标完成时会列出仍缺的整剧Word、看帧或transcript_coverage；声明和呈现前后复验已采用的来源、稿件和所存要求，源疑点不能用普通文字审校清除。文件或所存要求变化需重新核验。compare/status对照返稿，review检查候选是否保留返稿修改，measure只统计同范围文字量，这些动作不作语义审校。episode_check逐集量candidate_paths：每集汉字数（只数汉字）、台词和▲行各多少字、▲/台词比值、场次数（场次号不是本集集号的列出行号）、按每秒固定字数算的台词时长，结果带口径版本号；给target_min_chars、target_max_chars、min_seconds时标出不在口径内的集；给source_paths（底子的对应范围）时再报和底子的连续汉字串重合比例（台词、▲行分开）和一字不差的台词或▲行。只计量，不改稿、不拦交付。',
+    description: '支持Word/Markdown/文本。snapshot保留完整原件，history查历史；不自动选当前稿。notes用source_paths保留Word批注原文、旧稿定位及本轮完整真人要求，后续精修和独立审校可恢复；仅保留，不宣称批注已解决。materials读取显式current、reference和candidate正文。continuity使用当前模型在独立只读会话检查所选正文、所存要求和批注，返回原句及未知项，不自动改稿。cross_episode针对有可靠集标题的合并稿逐对核对完整相邻集的因果、人物知情、道具数值和尾钩承接，要求两边原句，明确未读边界；所选正文在材料上限内可一次提交：每个审校员核' + `${config.continuityMaxEpisodeChecks}对相邻集，更多接缝自动分给多个审校员，同时最多${config.continuityMaxConcurrentReviews}个、其余排队，合并为一个结果；` + '合并稿超出材料上限时才按集分批；分散单集须先明确合并，不按文件名猜顺序。repeat_scan只扫描实际当前稿或候选稿内部的字面重复候选，不比较原稿与候选的相同段落；coverage不完整时不能称零重复。transcript_coverage按transcript_sources逐集把稿件与该集ASR的output_json、可选video_ocr原始JSON逐字对齐，统计按序／错序／未写入的ASR段、无来源或仅画面文字的台词、新增措辞、与画面文字不同的字和最后有来源台词之后的行；ASR带speaker_id时按音色分组列出说话人与同组多数不一致的台词（speaker_voice_conflicts，回原片看帧确认），与画面文字不同处同列ASR原文；给characters或共享人物表文件characters_path时列出表外说话人和已知错写。只计量，查不出同音字，不拦截交付。repetitions独立阅读完整选区，逐条判断字面候选并查换词重演，区分回忆、短接续与新信息，不自动删稿。source_fidelity用video_sources明确原片时间、缓存帧和目标正文行，在独立图像会话逐图及逐ASR段核对对应、遗漏、错误归属和事件顺序；返回video_source_review，只限抽样原帧与保存ASR，不称听过原音、身份或同源已验证。delivery按实际核对范围或草稿登记，文字稿也可直接present：未登记的在present时按核对结果自动登记，卡片说明由程序按标签填写；视频来源交付设source_mode:video并给video_dir，程序逐集查剧本格式与看帧记录、按事实生成标签，格式问题和看帧缺口写在标签与video_check里，按所列逐条改正；标目标完成时会列出仍缺的整剧Word、看帧或transcript_coverage；声明和呈现前后复验已采用的来源、稿件和所存要求，源疑点不能用普通文字审校清除。文件或所存要求变化需重新核验。compare/status对照返稿，review检查候选是否保留返稿修改，measure只统计同范围文字量，这些动作不作语义审校。episode_check逐集量candidate_paths：每集汉字数（只数汉字）、台词和▲行各多少字、▲/台词比值、场次数（场次号不是本集集号的列出行号）、按每秒固定字数算的台词时长，结果带口径版本号，并逐处列出稿件和note_paths里写错的时间（time_errors）；给target_min_chars、target_max_chars、min_seconds时标出不在口径内的集；给source_paths（底子的对应范围）时再报和底子的连续汉字串重合比例（台词、▲行分开）和一字不差的台词或▲行。只计量，不改稿、不拦交付。',
     parameters: {
       action: { type: 'string', required: true, enum: ['compare', 'status', 'review', 'measure', 'episode_check', 'materials', 'continuity', 'cross_episode',
         'repeat_scan', 'transcript_coverage', 'repetitions', 'source_fidelity', 'delivery', 'snapshot', 'history', 'notes', 'release'] },
@@ -794,6 +797,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       target_min_chars: { type: 'integer', description: '仅episode_check：每集汉字下限，按本轮口径给（如番茄小说IP剧600、自制剧800）；不给就不判。' },
       target_max_chars: { type: 'integer', description: '仅episode_check：每集汉字上限（如番茄小说IP剧800、自制剧1000）；不给就不判。' },
       min_seconds: { type: 'number', description: '仅episode_check：每集最短秒数（如番茄小说IP剧45）；台词时长不够时标needs_action_time，动作能否补足由你读正文判断。' },
+      note_paths: { type: 'array', items: { type: 'string' }, description: '仅episode_check：和剧本放在一起写的核对单、说明文件；不量字数，只查里面的时间写法，错处进time_errors。' },
+      duration_seconds: { type: 'number', description: '仅episode_check：原片时长（秒），用video_inspect的metadata读；稿件和核对单里写的时间不能超过它。几集一起量时各集时长不同就不要给，按集分开量。' },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }],
       presentationMeta: (_args, value) => manuscriptDeliveryMetadata(value) },

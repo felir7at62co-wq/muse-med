@@ -46,6 +46,73 @@ export interface ScreenplayFacts {
   warnings: string[]
 }
 
+/** One time that a line writes wrongly, with the text as written and what is wrong. */
+export interface TimeNotationError {
+  /** One-based line of the supplied text. */
+  line: number
+  text: string
+  problem: string
+}
+
+const TIME = String.raw`(\d{1,2}):(\d{1,2}(?:\.\d+)?)`
+// A time does not start inside a longer clock like 01:02:03, but a colon after a word (核对：00:63.5) leaves it a time.
+const TIME_START = String.raw`(?<![\d.])(?<!\d:)`
+const TIME_TOKEN = new RegExp(String.raw`${TIME_START}${TIME}(?![\d:])`, 'gu')
+const TIME_DASH = String.raw`\s*[–—~～\-－至到]\s*`
+// A range ends in a second time, or in a bare number the writer meant as seconds.
+const TIME_RANGE = new RegExp(String.raw`${TIME_START}${TIME}${TIME_DASH}(?:${TIME}|(\d{1,4}(?:\.\d+)?))(?![\d:.])`, 'gu')
+/** Seconds a time may pass the source's length by before it counts as beyond it: probe lengths are rounded. */
+const DURATION_SLACK_SECONDS = 1
+
+const toSeconds = (minutes: string, seconds: string): number => Number(minutes) * 60 + Number(seconds)
+
+/**
+ * Find the times a line writes wrongly. A time is `分:秒`; its seconds are below 60, a range runs from the smaller to the
+ * larger and ends in `分:秒` too, and, when the source's length is known, no time passes it.
+ * @param raw - One line of text; full-width digits and colons are read as ASCII.
+ * @param durationSeconds - Length of the source video, when known.
+ * @returns Each wrong time once with what is wrong; empty for a line without one.
+ */
+export function timeNotationProblems(raw: string, durationSeconds?: number): { text: string; problem: string }[] {
+  const text = raw.normalize('NFKC'), found = new Map<string, string>()
+  const note = (written: string, problem: string): void => { if (!found.has(written)) found.set(written, problem) }
+  const limit = durationSeconds === undefined ? undefined : durationSeconds + DURATION_SLACK_SECONDS
+  const beyond = (written: string, seconds: number): void => {
+    if (limit !== undefined && seconds > limit) note(written, `超过原片时长 ${durationSeconds} 秒，核对原片时间`)
+  }
+  for (const range of text.matchAll(TIME_RANGE)) {
+    const [written, startMinutes = '', startSeconds = '', endMinutes, endSeconds, plain] = range
+    const start = toSeconds(startMinutes, startSeconds)
+    if (endMinutes !== undefined && endSeconds !== undefined) {
+      if (toSeconds(endMinutes, endSeconds) < start) note(written, '范围后面比前面小，范围要前小后大')
+    } else if (plain !== undefined) {
+      if (Number(plain) >= 60) note(written, '范围后半写成了总秒数，两头都写成「分:秒」，如 01:31.5–01:33')
+      else if (Number(startMinutes) * 60 + Number(plain) < start) note(written, '范围后面比前面小，范围要前小后大')
+    }
+  }
+  for (const token of text.matchAll(TIME_TOKEN)) {
+    const [written, minutes = '', seconds = ''] = token
+    if (Number(seconds) >= 60) note(written, `秒数 ${seconds} 不小于 60，「分:秒」里的秒数要小于 60，满 60 秒进到分钟`)
+    else beyond(written, toSeconds(minutes, seconds))
+  }
+  return [...found].map(([written, problem]) => ({ text: written, problem }))
+}
+
+/**
+ * Find the wrongly written times of every line.
+ * @param lines - The text's lines.
+ * @param durationSeconds - Length of the source video, when known.
+ * @returns The wrong times in line order, with their one-based lines.
+ */
+export function timeNotationErrors(lines: readonly string[], durationSeconds?: number): TimeNotationError[] {
+  return lines.flatMap((raw, index) => timeNotationProblems(raw, durationSeconds).map(item => ({ line: index + 1, ...item })))
+}
+
+/** The sentence that tells the writer where a time is wrong and what to do. */
+export function timeNotationMessage(error: TimeNotationError): string {
+  return `第${error.line}行时间「${error.text}」：${error.problem}。`
+}
+
 const CAST_LINE = /^(?:人物|出场人物)\s*[:：]\s*(.*)$/u
 const SCENE_TIME = /(?:(日夜待核)|(日|夜|晨|昏|白天|夜晚|清晨|早晨|傍晚|黄昏|凌晨|上午|中午|下午|午后))\s*[/／]?\s*(?:内|外)/u
 const PLACEHOLDER_SPEAKER = /^(?:某人|某男|某女|男主|女主|男主角|女主角|主角|未知|unknown|说话人\s*\d*|speaker\s*[_-]?\d*)$/iu
@@ -87,6 +154,7 @@ function assessEpisode(lines: readonly string[], range: { episode: number; start
   for (let number = range.start + 1; number <= range.end; number++) {
     const raw = lines[number - 1] ?? '', kind = classifyScreenplayLine(raw), scene = scenes.at(-1)
     if (kind.kind === 'blank') continue
+    for (const item of timeNotationProblems(raw)) errors.add(timeNotationMessage({ line: number, ...item }))
     const plain = plainLine(raw)
     if (kind.kind === 'scene_heading') {
       const description = plain.replace(/^\d+\s*[-—－]\s*\d+\s*[.、]?\s*/u, '').trim()
@@ -156,6 +224,9 @@ export function screenplayFacts(text: string, limits: ScreenplayFormatLimits): S
   const errors = new Messages(limits.formatMaxMessages), warnings = new Messages(limits.formatMaxMessages)
   if (index.state === 'unavailable') errors.add('没有可识别的「第N集」标题；每集要以独立一行「第N集」开头。')
   for (const issue of index.issues) errors.add(issue)
+  // Lines before the first episode heading belong to no episode, so their times are checked here.
+  const firstEpisode = index.episodes[0]?.start ?? lines.length + 1
+  for (const error of timeNotationErrors(lines.slice(0, firstEpisode - 1))) errors.add(timeNotationMessage(error))
   const assessed = index.episodes.map(range => assessEpisode(lines, range, limits))
   let run: { from: number; to: number; description: string; length: number } | undefined
   const flush = (): void => {
