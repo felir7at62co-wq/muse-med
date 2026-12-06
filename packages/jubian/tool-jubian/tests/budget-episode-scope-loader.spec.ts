@@ -29,7 +29,9 @@ it.each([
   const ledgerRoot = join(project, 'ledger')
   await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708 }))
   const noNetwork = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No network in budget authorization test'))
-  onTestFinished(() => noNetwork.mockRestore())
+  onTestFinished(() => {
+    noNetwork.mockRestore()
+  })
   const { ctx } = await configurationFixture({ hmr: false, rows: [
     { id: 'tool-executor-native', name: 'cordis:native-executor' },
     { id: 'config-editor', name: 'cordis:editor' }, { id: 'settings', name: 'cordis:settings' },
