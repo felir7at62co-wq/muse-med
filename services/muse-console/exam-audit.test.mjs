@@ -472,6 +472,19 @@ test('a 考务/ the command resolves under the knowledge base is its pages; unde
  assert.equal(read('cd /var/lib/muse-cloud/workspace && ls 考务/','/tmp'),'读了考务的目录');
  assert.equal(read('cd 知识库 && cd .. && cat 考务/材料.md'),'读了考务的目录');
  assert.equal(read('ls "$WS/考务/"'),'读了考务的目录','a folder that cannot be worked out counts');
+ // Root's proposal receipts, which name no drama, are read by the morning report; the rest of the folder still counts.
+ assert.equal(read('tail -12 考务/收件回执.md 2>/dev/null'),null);
+ assert.equal(read('cat "/var/lib/muse-cloud/workspace/考务/收件回执.md"','/tmp'),null);
+ assert.equal(read('cat 考务/收件回执.md 考务/AB-20261205-1/X/稿.md'),'读了考务的目录');
+ assert.equal(read('ls 考务/AB-20261205-1/'),'读了考务的目录');
+ assert.equal(read('cat 考务/收件回执.md.bak'),'读了考务的目录');
+ assert.equal(read("echo '== 考务/收件回执（尾 8）'; tail -8 考务/收件回执.md 2>/dev/null"),null,'an echo only prints its words');
+ assert.equal(read('echo "$(cat 考务/AB-20261205-1/X/稿.md)"'),'读了考务的目录');
+ assert.equal(read('echo `cat 考务/AB-20261205-1/X/稿.md`'),'读了考务的目录');
+ assert.equal(read('cd /var/lib/muse-cloud/workspace/考务/AB-20261205-1 && cat 盲评.md','/tmp'),'读了考务的目录','a cd into the folder');
+ assert.equal(read('cd 考务 && ls'),'读了考务的目录');
+ assert.equal(read('cd 考务 && ls',null),'读了考务的目录','a cd into a 考务 folder whose parent cannot be worked out');
+ assert.equal(read('cd 知识库/考务 && cat 题型卡.md'),null);
  assert.equal(readsPrivate({name:'read',args:{path:'知识库/考务/题型卡.md'}},{whose:()=>'other'}),null,'without a working directory a relative path keeps its folders');
  assert.equal(readsPrivate({name:'read',args:{path:'考务/题型卡.md'}},{whose:()=>'other'})?.reason,'读了考务的目录');
 });

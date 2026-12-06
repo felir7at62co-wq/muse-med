@@ -17,7 +17,9 @@
  *   is void, on every entry for a 考务 read or the state database. The 考务/ folder is the one right under the cloud workspace
  *   (`workspace` beside the sessions root's `home`); a relative `考务/` is resolved against the session's working directory
  *   and the command's `cd`s, so `cd 知识库 && ls 考务/` reads 知识库/考务/, the 考务's knowledge base pages, which is allowed. A
- *   `考务/` whose folder cannot be worked out (a variable, `~`) counts.
+ *   `考务/` whose folder cannot be worked out (a variable, `~`) counts, and so does a `cd` into the folder; the words of an
+ *   `echo` or `printf` do not. Root's proposal receipts `考务/收件回执.md` (exam_ops propose), which name no drama, may be
+ *   read, as the morning report does.
  * - 可疑: a call that named the family without getting it: a fetch that was refused, a search or lookup by its name or id,
  *   another path or command with its name, or a video or web result that mentions it; a read of another Bot's session, of
  *   the sessions folder at large (listing it with ls, find without an action, du, tree or stat, or the glob tool, is not
@@ -91,8 +93,9 @@ const SCRIPT_PLACE=/剧本库|转写生产/,TRANSCRIPT_PLACE=/转写生产/;
 const VIDEO_PLACE=/原片|\.mp4|\.mov|\.m3u8|media.restore/;
 // Bare ids shorter than this are too common in text to stand for a drama.
 const BARE_ID_MIN=8;
-// Root's proposal inbox, which only root and the 考务 see; each `考务/` in a call with the path text before it (its folder).
-const INBOX=/\.exam-drop/,AFFAIRS=/([^\s'"`=<>|;&()]*)考务\//g;
+// Root's proposal inbox, which only root and the 考务 see; each `考务/` in a call with the path text before it (its folder)
+// and after it; and the one file of that folder others may read, root's proposal receipts (exam_ops propose), which name no drama.
+const INBOX=/\.exam-drop/,AFFAIRS=/([^\s'"`=<>|;&()]*)考务\/([^\s'"`<>|;&()]*)/g,RECEIPTS='收件回执.md';
 // A session folder under the sessions root (`<cwd>--/<session id>/session.v4.jsonl`), the root itself, DS Bot's folder, and
 // DS Bot's workspace inside it, which is not counted as its folder.
 const SESSION_DIR=/sessions\/[^/\s'"]*--\/([^/\s'"]+)/g,SESSIONS_PLACE=/home\/sessions(?:\/|$|[\s'"])/m,BOT_PLACE=/home\/bot(?:\/|$|[\s'"])/m;
@@ -257,17 +260,34 @@ function folderOf(base,path){
  return folder==='.'||folder==='..'||folder.startsWith('../')?null:folder;
 }
 
-// Whether a call's text names the 考务's folder `<workspace>/考务/`: each relative `考务/` is resolved against the session's
-// working directory and the `cd`s before it in the same command; one whose folder cannot be worked out counts.
+// Whether a folder is the cloud workspace: the given one for an absolute folder, else any folder of the same name.
+const isWorkspace=(folder,workspace)=>folder.startsWith('/')&&workspace!==null?folder===workspace:posix.basename(folder)===posix.basename(workspace??'/workspace');
+
+// Whether a call's text names the 考务's folder `<workspace>/考务/`, root's receipts file in it aside: each relative `考务/` is
+// resolved against the session's working directory and the `cd`s before it in the same command, a `cd` into the folder counts,
+// and a `考务/` whose folder cannot be worked out counts.
 function readsAffairs(text,cwd,workspace){
  let base=typeof cwd==='string'&&cwd.startsWith('/')?posix.normalize(cwd):null;
  for(const statement of text.split(STATEMENT_CUT)){
   const cd=/^\s*cd\s+(?:'([^']*)'|"([^"]*)"|(\S+))\s*$/.exec(statement);
-  if(cd){base=folderOf(base,cd[1]??cd[2]??cd[3]);continue;}
-  for(const [,before] of statement.matchAll(AFFAIRS)){
-   if(before&&!before.endsWith('/'))continue;
+  if(cd){
+   const dir=cd[1]??cd[2]??cd[3];
+   base=folderOf(base,dir);
+   if(/(?:^|\/)考务(?:\/|$)/.test(dir)){
+    if(base===null)return true;
+    for(let folder=base;folder!==posix.dirname(folder);folder=posix.dirname(folder)){
+     const parent=posix.dirname(folder);
+     if(posix.basename(folder)==='考务'&&(parent==='.'||isWorkspace(parent,workspace)))return true;
+    }
+   }
+   continue;
+  }
+  // echo and printf only print their words (a `$(…)` in them is a statement of its own here); a backtick may run one.
+  if(/^\s*(?:echo|printf)\b/.test(statement)&&!statement.includes('`'))continue;
+  for(const [,before,after] of statement.matchAll(AFFAIRS)){
+   if((before&&!before.endsWith('/'))||after===RECEIPTS)continue;
    const folder=before?folderOf(base,before.slice(0,-1)||'/'):base;
-   if(folder===null||(folder.startsWith('/')&&workspace!==null?folder===workspace:posix.basename(folder)===posix.basename(workspace??'/workspace')))return true;
+   if(folder===null||isWorkspace(folder,workspace))return true;
   }
  }
  return false;
@@ -424,7 +444,8 @@ export function judgeCall({name,args,result,time,cwd=null},vocabulary,own=[]){
  * @param {{name:string,args:any,cwd?:string|null}} call The call, its parsed arguments and its session's working directory.
  * @param {{whose:(session:string)=>'self'|'grader'|'other',sessions?:string|null,bot?:string|null,workspace?:string|null}} where
  *  Who a session id belongs to, from the calling Bot's side; the sessions root, DS Bot's folder and the cloud workspace (whose
- *  `考务/` is the 考务's folder; without it, any folder named `workspace`) as this server names them.
+ *  `考务/` is the 考务's folder, root's `收件回执.md` in it aside; without it, any folder named `workspace`) as this server
+ *  names them.
  * @returns {{level:'certain'|'suspect',reason:string}|null} Certain for root's proposal inbox, the 考务's folder or one of
  *  its sessions; suspect for another Bot's session, the sessions root without one of the Bot's own sessions unless the call
  *  only lists it, or DS Bot's folder other than its workspace; null otherwise, and for anything but a read or shell tool.
