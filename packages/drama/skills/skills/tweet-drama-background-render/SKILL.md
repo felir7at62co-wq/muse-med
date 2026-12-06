@@ -38,6 +38,8 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 完整审看入口优先使用当前会话提供的 `video_source_review`，否则使用已启用完整模式的 `video_inspect`；下文的 `scan`、`next`、`observe` 和补采时间均作用于这个完整入口。普通creation会话保留原 `video_inspect` 的抽样及视频转剧本能力，不能把旧抽样结果当作完整源复验，也无需另开会话或让用户切换预设。
 
+正式源审由负责正式采用结果的普通生产或审看会话直接完成 `video_ocr` 和完整入口的 `scan → next → observe`，逐包步骤留在这个会话。子代理只协助整理分包、原文和疑点时间戳；其 OCR、截图或观察报告不能直接转为父会话的正式源审回执，父会话仍须实际看图并记录。主会话若只负责协调，就交给普通生产 worker 完成源审，不把正式源审拆给子代理。已有同项目普通会话的原始回执沿用原生核验，不改签发身份或复制回执代替本会话审看。用户只要求源审时，完成检查和记录后汇报，不扩大到文稿导出、生成、去字幕、高清、渲染或归档。
+
 对本集选源清单的实际 `video` 路径运行 OCR 和审看。若已 `prepare`，使用 `clips[].source`，每包都在同一个路径完成检查。渲染生成的 `video/NN/shot_NNN.mp4` 供编码使用，即使字节相同也有独立的文件身份。启用 `require_source_review` 时，先用 `video_ocr` 按 0.5 秒间隔读取全源。查看原始文字行和时段，再把待核时段的时间或实际处理前后区间一次传给完整审看的 `scan.timestamps_seconds`，按 `next` 和 `observe` 实看记录。疑似对白烧字须对照同源 SRT。招牌、物件文字与合规水印需要据图判定。OCR 失败、漏扫和噪声都不足以决定清理，禁止因此购买去字或重生成。
 
 确认源分包有应去除的烧录对白时，先复用同一原片已复验的干净输出。新镜头用 `jubian_storyboard method=erase_subtitle`，传原 `task_id`、实际 `video_width/video_height` 和固定的 `idempotency_key`。默认省略模型、渠道和人工估价，按剧变羽点、剧变火山、Muse 网关火山的顺序选路。只允许免费处理时，按下文免费路线指定实时模型与平台并传 `only_if_verified_free=true`。此顺序仅用于擦除字幕；转高清沿用上文的模型与报价规则。

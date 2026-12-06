@@ -224,6 +224,19 @@ async function finishReview(h: Awaited<ReturnType<typeof fixture>>, ptc = false)
   expect(pendingReview(h.review())).toBe(0)
 }
 
+it('keeps formal source review with an ordinary producer while retaining legacy sampling', async () => {
+  const h = await fixture({ loader: true, companion: true })
+  const complete = h.ctx.tools.get('video_source_review')
+  for (const instruction of ['负责正式采用结果的普通生产或审看会话', 'video_ocr', 'scan→next→observe',
+    '子代理的回执不能直接交给父会话正式采用', '同项目普通会话的原始回执沿用原生核验']) {
+    expect(complete?.description).toContain(instruction)
+  }
+  const legacy = h.ctx.tools.get('video_inspect')
+  expect(legacy).toMatchObject({ parameters: { properties: { method: { enum: ['metadata', 'sample'] } } } })
+  expect(legacy?.description).not.toContain('负责正式采用结果')
+  expect(h.ctx.tools.get('video_contact_sheet')).toBeDefined()
+})
+
 it('persists per-character findings for an actual viewed frame and updates only rechecked roles', async () => {
   const h = await fixture({ companion: true })
   await finishReview(h)
