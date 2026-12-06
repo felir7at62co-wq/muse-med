@@ -142,6 +142,9 @@ UNIT_DIR = "/etc/systemd/system"
 OWNER = "muse-cloud"
 PASS = re.compile(r"^[^/\0]+-考\d{8}-第\d+遍$")
 PASS_IN_TEXT = re.compile(r"-考\d{8}-第\d+遍")
+# Muse names a session folder after its working directory, each other UTF-16 code unit written `~XXXX` (projectKey in
+# packages/session/session-persistence-jsonl).
+SESSION_ESCAPE = re.compile(r"~([0-9A-F]{4})")
 TIMERS = {
     "slip": ("Sun *-*-* 17:30:00 Asia/Shanghai", "写本周的考试单"),
     "hold": ("*-*-* *:00/15:00", "把打完分的考试文件夹挪进暂存处"),
@@ -298,7 +301,8 @@ def touches(report, shell):
     """Why the touch check's report says `shell` was touched; empty when it was not.
 
     Not touches: the 剧壳 import task's own searches, a candidate only listed, and our own exam passes (folders and
-    releases named `-考<YYYYMMDD>-第<N>遍`). A report without the six sections stops, because its lines can no longer be read.
+    releases named `-考<YYYYMMDD>-第<N>遍`, and the session folders of Bots working in them, whose names write the pass
+    folder `~XXXX`-escaped). A report without the six sections stops, because its lines can no longer be read.
     """
     reasons, section, seen = [], None, set()
     for line in report.splitlines():
@@ -315,7 +319,8 @@ def touches(report, shell):
             continue
         if section == "候选被拿走" and " 被拿走 " not in line:
             continue
-        if section in ("转写放行", "工作区里有它的文件") and PASS_IN_TEXT.search(line):
+        if section in ("转写放行", "工作区里有它的文件") and PASS_IN_TEXT.search(
+                SESSION_ESCAPE.sub(lambda e: chr(int(e.group(1), 16)), line)):
             continue
         reasons.append(section)
     if seen != set(SECTIONS.values()):

@@ -129,6 +129,20 @@ def test_our_own_exam_passes_and_the_import_task_are_not_touches(tmp_path):
     assert m.touches(fetched, '11') == ['连接器调用'] and m.touches(fetched, '22') == ['连接器调用'] and m.touches(fetched, '33') == []
 
 
+def test_the_session_folder_of_a_bot_working_in_an_exam_pass_is_not_a_touch(tmp_path):
+    m = load(tmp_path)
+    # Muse's folder for sessions whose working directory is 转写生产/甲剧·红果-9011-考20261206-第1遍, and one for the
+    # drama's own production folder 转写生产/甲剧·红果-9011.
+    escaped = '-'.join(''.join(c if c.isascii() and (c.isalnum() or c in '._-') else '~%04X' % ord(c) for c in part)
+                       for part in 'var/lib/muse-cloud/workspace/转写生产/甲剧·红果-9011-考20261206-第1遍'.split('/'))
+    folder = f'[11·考题] /var/lib/muse-cloud/home/sessions/--{escaped}-- 改于 12-06 19:11'
+    production = folder.replace('-~8003' + '20261206-~7B2C1~904D', '')
+    assert '考' not in folder.split('] ', 1)[1] and '~8003' in folder
+    files = CLEAN.replace('看了 10 个目录项', folder + '\n看了 10 个目录项')
+    assert m.touches(files, '11') == []
+    assert m.touches(CLEAN.replace('看了 10 个目录项', production + '\n看了 10 个目录项'), '11') == ['工作区里有它的文件']
+
+
 def test_an_unreadable_check_report_stops_without_a_sheet(tmp_path, capsys):
     m = load(tmp_path)
     console(m, exams=['11'])
