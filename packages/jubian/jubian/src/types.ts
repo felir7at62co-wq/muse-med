@@ -18,6 +18,7 @@ export interface ProjectBudget {
   unit: string
   source: 'project' | 'default' | 'unconfigured'
   upscale_batches?: UpscaleBatchBudget[]
+  episode_video_limits_cents?: Record<string, number>
   settled_cents: number
   reserved_cents: number
   remaining_cents: number | null

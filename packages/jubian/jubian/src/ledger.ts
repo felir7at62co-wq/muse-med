@@ -64,6 +64,8 @@ export interface JubianLedgerRecord {
   before_task_ids?: string[]
   /** Absolute frozen preview retained for original-key recovery; absent on older intents. */
   video_preview_path?: string
+  /** Verified provider episode of a budgeted native video intent. */
+  video_episode_id?: number
   /** Verified speaking roles using this paid submission as their first sample. */
   voice_sample_slots?: string[]
   /** Accepted quote or operator estimate reserved before the request. */
@@ -96,6 +98,8 @@ export interface JubianLedgerBegin {
   beforeTaskIds?: string[]
   /** Absolute frozen preview retained for original-key recovery. */
   videoPreviewPath?: string
+  /** Verified provider episode of a budgeted native video intent. */
+  videoEpisodeId?: number
   /** Canonical role/period identifiers claimed atomically with this paid intent. */
   voiceSampleSlots?: string[]
   scriptId?: number
@@ -211,7 +215,13 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
       if (previewPath !== undefined && (typeof previewPath !== 'string' || !isAbsolute(previewPath))) {
         throw new Error('Jubian ledger: invalid video preview path')
       }
+      const episodeId = line.video_episode_id
+      if (episodeId !== undefined && (line.method !== 'storyboard_native_submit'
+        || typeof episodeId !== 'number' || !Number.isSafeInteger(episodeId) || episodeId <= 0)) {
+        throw new Error('Jubian ledger: invalid native video episode ID')
+      }
       record = {
+        ...(episodeId === undefined ? {} : { video_episode_id: episodeId }),
         ...(line.retained_video_reservation === true ? { retained_video_reservation: true } : {}),
         record_id: String(line.record_id), idempotency_key: String(line.idempotency_key),
         method: line.method as JubianLedgerMethod,
@@ -387,6 +397,7 @@ export class JubianLedger {
     const record_id = `jub_${now.getTime().toString(36)}_${recordCounter.toString(36)}`
     return { record_id, idempotency_key: input.idempotencyKey, method: input.method,
       script_id: input.scriptId ?? null, at: now.toISOString(), request_sha256: input.requestSha256,
+      ...(input.videoEpisodeId === undefined ? {} : { video_episode_id: input.videoEpisodeId }),
       ...(input.upscaleSourceTaskId === undefined ? {} : { upscale_source_task_id: input.upscaleSourceTaskId }),
       ...(input.upscaleBatchId === undefined ? {} : { upscale_batch_id: input.upscaleBatchId }),
       ...(input.beforeTaskIds === undefined ? {} : { before_task_ids: input.beforeTaskIds }),

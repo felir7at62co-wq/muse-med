@@ -128,6 +128,7 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `ledgerRoot` | `<DSH_HOME>/jubian/ledger` | 存放写账本的目录；每天一个 NDJSON 文件 |
+| `episodeVideoBudget` | `false` | 开放每集基础视频额度的授权动作 |
 | `characterReferenceQaAuthorizationDataRoot` | 无；路径关闭 | 仓库外的绝对、所有者私有受信根目录，用于容纳隔离 QA 授权库及 SQLite sidecar；必须与 `characterReferenceQaAuthorizationDatabasePath` 一起配置 |
 | `characterReferenceQaAuthorizationDatabasePath` | 无；路径关闭 | 必须严格解析到 `characterReferenceQaAuthorizationDataRoot` 之下的 SQLite 绝对路径；两项都配置才启用，两项都省略则关闭 |
 | `baseUrl` | 传输层自己的默认 origin | 覆盖所有请求的 origin |
@@ -529,6 +530,8 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 `budget.project_accounting` 用 `accepted_reservations_cents` 和 `pending_reservations_cents` 报告本次提交前项目已接受与待定的本地预留合计，并带 `scope: project_before_submission`、`basis: local_reservations` 和 `unit`。未检查项目额度或重放时，该字段为 null。新写入保留 `budget.status: authorized`；重放报告 `not_rechecked` 和原始预留，不重复授权，也不用当前项目累计替代原提交金额。原生视频提交／恢复与旧生成操作回放均使用这些分组；新批次每项分别报告自己的预留，并使用整批提交前共同的项目累计。
 
 实际费用报告单独采用提供方任务行 `real_cost` 观测。包括 ASR 在内的未返回费用保持未知，不当作零；已知任务行合计不代表整集官方总实扣。
+
+启用 `episodeVideoBudget: true` 后，绑定项目的原生会话可调用 `jubian_budget update_episode_video`。Host 从实时目录核实剧变分集 ID 和集号，向用户展示这些分集及拟定额度。用户确认后，项目额度旁会另存所选各集的人民币额度。所选分集的原生视频新单同时受项目和分集额度约束。身份明确且未设置分集额度的集数沿用普通项目额度。项目已设置分集额度而分镜的实时分集 ID 不明时，先核对原卡再提交。单笔和批量在同一账本锁内核对已受理和未结预留。旧报价尚未核实分集归属时，先查原单，再改分集额度或提交该集新视频。额度按本地人民币报价或估算计算，实际扣费以供应商账单为准。原键回读沿用原预留。已设分集额度的任务无法发起供应商未报价重试。新返工、高清专项及云转写各需对应的独立费用授权。
 
 `erase_subtitle` 未提供显式估算时，会从实时 taskType=10 目录读取所选模型价格。`quzimuToB` 按源片时长向上取整到整分钟，再按目录元/分钟单价计算，并将人民币金额向上取整到分；仅当实时目录唯一匹配 `ark-erase-video-subtitle-pro / AI_MEDIA_KIT / 67`、数值价格为 `0` 且单位为 `元/条` 时，允许不依赖项目额度按 `0.00 CNY` 提交去字幕。提交前记录零价、模型规格和观察时间，原幂等 key 仍防止重复请求。其他零价路线保留正额预留；缺价、身份不唯一或单位不受支持不能证明免费。这些是保守的预算预留，并非实际结算账单。已知模型若无权读取目录，仍可沿用现有可信授权文件中的估算；两者都没有时，没有报价的请求仍被拒绝。调用方也可同时提供 `estimated_cost_cny` 和 `estimate_basis`，据当前价格或可比实际费用作正额人民币预留。估算不发送给提供方、不提高项目预算上限；同一 key 回放不会发出新请求。
 
