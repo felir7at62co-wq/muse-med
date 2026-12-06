@@ -350,6 +350,35 @@ describe('renderEpisode', () => {
     expect(channel.calls).toEqual([])
   })
 
+  /**
+   * A render whose subtitle burn fails the way an FFmpeg without libass fails, on an FFmpeg that lists `ass` or not, or
+   * whose burn process cannot start at all.
+   */
+  function burnFails(prepared: Prepared, burn: 'ass listed' | 'ass missing' | 'start failed'): ReturnType<typeof stubChannel> {
+    const base = renderChannel(prepared)
+    return { ...base, channel: { run: async (command: string, args: readonly string[]) => {
+      if (args.includes('-filters')) {
+        return { code: 0, stderr: '', stdout: burn === 'ass listed' ? ' T. ass   V->V   Render ASS subtitles.\n' : ' .. scale   V->V   Scale.\n' }
+      }
+      if (args.some(argument => argument.includes(':fontsdir='))) {
+        if (burn === 'start failed') throw new Error('spawn ffmpeg EAGAIN')
+        return { code: 234, stdout: '', stderr: "No option name near 'display.ass'" }
+      }
+      return await base.channel.run(command, args)
+    } } }
+  }
+
+  it('names a missing libass when the subtitle burn fails on an FFmpeg without the ass filter', async () => {
+    const prepared = await preparedProject()
+    await expect(render(prepared, burnFails(prepared, 'ass missing'))).rejects.toThrow('ffmpeg 编译时没带 libass')
+  })
+
+  it.each([['ass listed', "No option name near 'display.ass'"], ['start failed', 'spawn ffmpeg EAGAIN']] as const)(
+    'keeps the burn\'s own failure when %s', async (burn, message) => {
+      const prepared = await preparedProject()
+      await expect(render(prepared, burnFails(prepared, burn))).rejects.toThrow(message)
+    })
+
   it('refuses an empty master before starting media work', async () => {
     const prepared = await preparedProject(), channel = renderChannel(prepared)
     await writePlaceholder(prepared.paths.masterAudio, '')

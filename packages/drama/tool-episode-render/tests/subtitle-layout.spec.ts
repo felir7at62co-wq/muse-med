@@ -163,6 +163,18 @@ it('retains complete decoder stderr and reports a failed probe instead of claimi
   expect(result.written).not.toContain(first.files.delivery_preview)
 })
 
+it('says the FFmpeg has no libass when the glyph probe failed for that reason', async () => {
+  const root = await directory()
+  const run = vi.fn(async (_command: string, args: readonly string[]) => args.includes('-filters')
+    ? { code: 0, stdout: ' .. scale   V->V   Scale.\n', stderr: '' }
+    : { code: 234, stdout: '', stderr: "No option name near 'text.ass'" })
+  const toolkit: MediaToolkit = { ffmpeg: '/opt/homebrew/bin/ffmpeg', ffprobe: 'ffprobe', channel: { run } }
+  const result = await measureSubtitleLayout({ toolkit, settings, delivery, cues: [cue('字幕')], directory: root })
+  expect(result.report.entries[0]).toMatchObject({ status: 'not_measured' })
+  expect(result.warnings.join('\n'))
+    .toContain('字幕字形探针失败（退出码 234）：烧字幕要用 FFmpeg 的 ass 滤镜，但 /opt/homebrew/bin/ffmpeg 编译时没带 libass')
+})
+
 it('reports empty white-pixel bounds and authored newlines without guessing a width', async () => {
   const root = await directory(), process = stub('[Parsed_bbox] x1:960 x2:0 y1:180 y2:0 w:0 h:0')
   const result = await measureSubtitleLayout({ toolkit: process.toolkit, settings, delivery, cues: [cue('两\n行')], directory: root })

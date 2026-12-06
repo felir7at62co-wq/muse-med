@@ -12,9 +12,10 @@ import { resolveSettings, runDramaRender } from '../src/index.ts'
 import { episodePaths } from '../src/paths.ts'
 import { readSourceRecord, writeSourceRecord, sourceRecordPathFor, SOURCE_RECORD_VERSION } from '../src/source-record.ts'
 import type { MediaToolkit } from '../src/types.ts'
-import { createMediaRunner, ffmpeg, ffprobe, hasFfmpeg } from './audio-ffmpeg-harness.ts'
+import { createMediaRunner, ffmpeg, ffprobe, hasAssFilter, hasFfmpeg } from './audio-ffmpeg-harness.ts'
 
-it.skipIf(!hasFfmpeg)('prepares and preflights a native render whose source record names the selected project alias', async () => {
+// The render burns subtitles, which needs an FFmpeg with libass.
+it.skipIf(!hasAssFilter)('prepares and preflights a native render whose source record names the selected project alias', async () => {
   const temp = await realpath(await mkdtemp(join(tmpdir(), 'dsh-listening-render-alias-')))
   const project = join(temp, 'project'), projectAlias = join(temp, 'alias')
   const runner = createMediaRunner()

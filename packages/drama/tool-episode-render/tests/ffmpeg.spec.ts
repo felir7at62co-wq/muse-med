@@ -20,6 +20,8 @@ import {
   MediaCommandError,
   probeMedia,
   runFfmpeg,
+  subtitleFilterMissing,
+  subtitleFilterMissingMessage,
 } from '../src/ffmpeg.ts'
 import type { ProcessChannel } from '../src/types.ts'
 import { probeHandler, probeJson, stubChannel, type StubHandler } from './harness.ts'
@@ -334,5 +336,36 @@ describe('probeHandler', () => {
     const channel = stubChannel([probeHandler({})])
     const outcome = await channel.channel.run('ffprobe', ['x.mp4'])
     expect(outcome.code).toBe(1)
+  })
+})
+
+describe('subtitleFilterMissing', () => {
+  const run = vi.fn<ProcessChannel['run']>()
+  const listing = (rows: string, code = 0) => {
+    run.mockReset().mockResolvedValue({ code, stdout: `Filters:\n  ------\n${rows}`, stderr: '' })
+    return createMediaToolkit({ ffmpeg: '/opt/homebrew/bin/ffmpeg', ffprobe: 'ffprobe', channel: { run } })
+  }
+  const parse = "[AVFilterGraph @ 0x1] No option name near '/w/display.ass:fontsdir=/w/fonts'"
+
+  it('reports a missing ass filter only when the burn failed that way and the filter list has no ass row', async () => {
+    expect(await subtitleFilterMissing(listing(' .. scale             V->V       Scale the input video size.\n'), parse)).toBe(true)
+    expect(run).toHaveBeenCalledWith('/opt/homebrew/bin/ffmpeg', ['-hide_banner', '-filters'])
+    expect(await subtitleFilterMissing(listing(' .. scale             V->V       Scale.\n'), "No such filter: 'ass'")).toBe(true)
+    expect(await subtitleFilterMissing(listing(' T. ass               V->V       Render ASS subtitles onto input video.\n'), parse)).toBe(false)
+    // A filter whose name only contains "ass" is not the ass filter.
+    expect(await subtitleFilterMissing(listing(' .. bass              A->A       Boost or cut lower frequencies.\n'), parse)).toBe(true)
+    expect(await subtitleFilterMissing(listing('', 1), parse)).toBe(false)
+    // Another failure is not checked against the filter list at all.
+    expect(await subtitleFilterMissing(listing(' .. scale   V->V   Scale.\n'), 'Invalid data found when processing input')).toBe(false)
+    expect(run).not.toHaveBeenCalled()
+    const thrown = createMediaToolkit({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe',
+      channel: { run: vi.fn(async () => { throw new Error('spawn ENOENT') }) } })
+    expect(await subtitleFilterMissing(thrown, parse)).toBe(false)
+  })
+
+  it('names the FFmpeg without libass and what to use instead', () => {
+    expect(subtitleFilterMissingMessage('/opt/homebrew/bin/ffmpeg'))
+      .toBe('烧字幕要用 FFmpeg 的 ass 滤镜，但 /opt/homebrew/bin/ffmpeg 编译时没带 libass，没有这个滤镜。'
+        + '请换一个带 libass 的 FFmpeg：用 Muse 桌面版自带的那份，或在 ffmpegPath 里指定一个带 libass 的。')
   })
 })
