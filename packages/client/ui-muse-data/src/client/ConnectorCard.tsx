@@ -38,6 +38,8 @@ const NAMES: { readonly [C in Connector]: Key } = {
 const STATUSES: { readonly [S in Exclude<MuseConnectorCard['status'], 'open'>]: Key } = {
   ready: 'connectorCardReady', expired: 'connectorCardExpired', failed: 'connectorCardFailed', 'saved-here': 'connectorCardSavedHere',
 }
+/** What tells the person how to get a token, for the connectors where it is not obvious. */
+const HOW_TO: { readonly [C in Connector]?: Key } = { jubian: 'connectorCardHowJubian' }
 const FAILURES: { readonly [F in MuseConnectorCardFailure | 'lost']: Key } = {
   'unknown-card': 'connectorCardUnknownCard', 'not-owner': 'connectorCardNotOwner', 'invalid-token': 'connectorCardInvalidToken', 'invalid-user': 'connectorCardInvalidUser',
   'owner-only': 'connectorCardOwnerOnly', 'local-store-failed': 'connectorCardLocalStoreFailed', 'sign-in-required': 'connectorCardSignIn',
@@ -79,12 +81,14 @@ export function ConnectorCard({ t, callId, connector, card, save }: ConnectorCar
   const [failure, setFailure] = useState<Failure>()
   const [saved, setSaved] = useState<MuseConnectorCard>()
   const name = t(NAMES[connector])
+  const howTo = HOW_TO[connector]
   const shown = card !== undefined && card.status !== 'open' ? card : saved
   if (shown !== undefined && shown.status !== 'open') {
     return <section className={css.card} aria-label={t('connectorCardSaved', { name })}>
       <p className={css.title}>{t('connectorCardSaved', { name })}</p>
       <p className={css.status}>{t(STATUSES[shown.status])}{shown.tail === undefined ? '' : ` ${t('connectorCardTail', { tail: shown.tail })}`}</p>
       {shown.reason !== undefined && <p className={drawer.quiet}>{t('connectorCardReason', { reason: shown.reason })}</p>}
+      {shown.status === 'expired' && howTo !== undefined && <p className={drawer.quiet}>{t(howTo)}</p>}
     </section>
   }
   const billing = connector === 'jubian-billing'
@@ -112,6 +116,7 @@ export function ConnectorCard({ t, callId, connector, card, save }: ConnectorCar
     {billing && <label className={css.field}>{t('connectorCardUser')}
       <Input inputMode="numeric" autoComplete="off" value={user} disabled={busy} onChange={(event) => { setUser(event.target.value) }} />
     </label>}
+    {howTo !== undefined && <p className={drawer.quiet}>{t(howTo)}</p>}
     <p className={drawer.quiet}>{t('connectorCardNote')}</p>
     {failure !== undefined && <p className={drawer.failure} role="alert">
       {t(FAILURES[failure.code])}{failure.reason === undefined ? '' : ` ${t('connectorCardReason', { reason: failure.reason })}`}

@@ -23,7 +23,7 @@ import {
 import type { SessionTitleEventData } from '@deepseek-ai/dsh-session-title'
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import {
-  CONNECTOR_CARD_KIND, connectorCardSentence, connectorTokenRefusal, MAX_BILLING_USER, MAX_CONNECTOR_TOKEN_LENGTH,
+  CONNECTOR_CARD_KIND, connectorCardSentence, connectorTokenHowTo, connectorTokenRefusal, MAX_BILLING_USER, MAX_CONNECTOR_TOKEN_LENGTH,
   mountMuseConnectorCards, type ConnectorTokenStore, type ConnectorTokenStored, type MuseConnectorCards,
 } from './connector-card.ts'
 import { MuseConnectorError, type MuseConnectorClient, type MuseConnectorFailure } from './connectors.ts'
@@ -213,7 +213,7 @@ export async function mountMuseConnectorTokenTool(ctx: Context, options: MuseCon
       return noCard('not-shown', '没出卡：只有你在对话里直接调用时，卡片才会出现在用户面前。')
     }
     return { state: 'card' as const, connector, card: { kind: CONNECTOR_CARD_KIND, connector },
-      message: `已经在对话里给用户出了一张${CONNECTOR_NAMES[connector]}填写卡。请用户在卡片里填；填的 token 不经过你，直接存进网关，存好后会告诉你结果。` }
+      message: `已经在对话里给用户出了一张${CONNECTOR_NAMES[connector]}填写卡。请用户在卡片里填；填的 token 不经过你，直接存进网关，存好后会告诉你结果。${connectorTokenHowTo(connector)}` }
   }
 
   ctx.tools.register(defineTool({

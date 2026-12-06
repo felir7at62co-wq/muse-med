@@ -277,6 +277,19 @@ describe('muse_connector_token', () => {
     expect(await run(f.ctx, 'muse_connector_token', save, chat, 'run-1:ptc:2', true)).toMatchObject({ isError: true })
   })
 
+  it('tells the model how to get a 剧变 account token with its card, and says nothing of the kind for another connector', async () => {
+    const f = await setup()
+    const chat = session()
+    step(chat, '换一个剧变令牌', [{ id: 'card-1', name: 'muse_connector_token', args: { action: 'card', connector: 'jubian' } },
+      { id: 'card-2', name: 'muse_connector_token', args: { action: 'card', connector: 'nexus' } }])
+    const jubian = valueOf(await run(f.ctx, 'muse_connector_token', { action: 'card', connector: 'jubian' }, chat, 'card-1'))
+    expect(jubian).toMatchObject({ state: 'card', connector: 'jubian' })
+    expect(String(jubian['message'])).toContain('Admin-Token')
+    const nexus = valueOf(await run(f.ctx, 'muse_connector_token', { action: 'card', connector: 'nexus' }, chat, 'card-2'))
+    expect(nexus).toMatchObject({ state: 'card', connector: 'nexus' })
+    expect(String(nexus['message'])).not.toContain('Admin-Token')
+  })
+
   it('hides a token in the Session title, whether the title was accepted before the save or comes after it', async () => {
     const f = await setup()
     const chat = f.ctx.sessions.create(SessionId('titled'))

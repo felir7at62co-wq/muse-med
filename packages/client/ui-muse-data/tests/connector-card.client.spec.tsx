@@ -48,6 +48,21 @@ it('takes the token in a password field, saves it for its call and then shows wh
   expect(view.container.textContent).not.toContain(FAKE)
 })
 
+it('tells how to get a 剧变 account token on its card, and again when the saved token is expired, and says nothing of the kind elsewhere', async () => {
+  const save = saver({ status: 'saved', card: { connector: 'jubian', status: 'expired', reason: 'expired' } })
+  const view = render(<ConnectorCard t={t} callId="call-1" connector="jubian" card={{ connector: 'jubian', status: 'open' }} save={save} />)
+  expect(view.getByText(en.connectorCardHowJubian).textContent).toContain('Admin-Token')
+  await fill(view, FAKE)
+  expect(view.getByText(en.connectorCardHowJubian)).toBeTruthy()
+  for (const connector of ['nexus', 'drama-shell', 'jubian-billing'] as const) {
+    const other = render(<ConnectorCard t={t} callId="call-9" connector={connector} card={{ connector, status: 'open' }} save={save} />)
+    expect(other.container.textContent).not.toContain('Admin-Token')
+    other.unmount()
+  }
+  const ready = render(<ConnectorCard t={t} callId="call-8" connector="jubian" card={{ connector: 'jubian', status: 'ready', tail: '1234' }} save={save} />)
+  expect(ready.container.textContent).not.toContain('Admin-Token')
+})
+
 it('asks the billing card for a user id and sends it as a number, or nothing when it is left empty', async () => {
   const save = saver({ status: 'not-saved', code: 'invalid-user' })
   const view = render(<ConnectorCard t={t} callId="call-2" connector="jubian-billing" card={undefined} save={save} />)
@@ -151,5 +166,5 @@ it('draws a running row, then the card or a row that opens to the result text, a
   view.rerender(tool({ phase: 'result', block: result(meta('jubian')) }))
   expect(view.getByRole('form', { name: 'Enter your Jubian account token' })).toBeTruthy()
   view.rerender(tool({ phase: 'result', block: result(meta('jubian')) }, { 'call-1': { connector: 'jubian', status: 'expired' } }))
-  expect(view.getByRole('region').textContent).toBe(`Jubian account token saved${en.connectorCardExpired}`)
+  expect(view.getByRole('region').textContent).toBe(`Jubian account token saved${en.connectorCardExpired}${en.connectorCardHowJubian}`)
 })

@@ -83,6 +83,18 @@ export function connectorCardOf(meta: unknown): MuseConnectorId | undefined {
   return MUSE_CONNECTORS.find(id => id === connector)
 }
 
+/** How the person gets a new 剧变 account token: it is the `Admin-Token` cookie of the browser's 剧变 sign-in. */
+const JUBIAN_TOKEN_HOW_TO = '取令牌的办法：在浏览器里登录剧变，按 F12 打开开发者工具，到「应用程序」→「Cookie」里找到 Admin-Token，复制它的值；令牌会过期，过期后照同样的办法重新取。'
+
+/**
+ * How the person gets a new token, for the connectors where it is not obvious.
+ * @param connector - The connector the token is for.
+ * @returns A sentence to tell the person, or an empty string for a connector with nothing to add.
+ */
+export function connectorTokenHowTo(connector: MuseConnectorId): string {
+  return connector === 'jubian' ? JUBIAN_TOKEN_HOW_TO : ''
+}
+
 /**
  * One sentence on a saved card, without the token.
  * @param card - The saved card.
@@ -94,7 +106,7 @@ export function connectorCardSentence(card: MuseConnectorCard): string {
   switch (card.status) {
     case 'open': return `${name}：还没填。`
     case 'ready': return `${name}：已连接${end}`
-    case 'expired': return `${name}：存上了，但${card.reason ?? '对方说 token 无效或已过期'}${end}请用户确认 token 对不对。`
+    case 'expired': return `${name}：存上了，但${card.reason ?? '对方说 token 无效或已过期'}${end}请用户确认 token 对不对。${connectorTokenHowTo(card.connector)}`
     case 'failed': return `${name}：存上了，但${card.reason ?? '测试时连不上对方服务，稍后会再试'}${end}`
     case 'saved-here': return `${name}：已存到这台电脑，还没存到服务器上${card.reason === undefined ? '' : `：${card.reason.replace(/。$/u, '')}`}${end}`
   }

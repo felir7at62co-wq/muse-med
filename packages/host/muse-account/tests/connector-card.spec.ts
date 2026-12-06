@@ -8,7 +8,7 @@ import { SessionId, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-sessi
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
-import { connectorCardOf, connectorCardProjection, connectorCardSentence, type MuseConnectorCards } from '../src/connector-card.ts'
+import { connectorCardOf, connectorCardProjection, connectorCardSentence, connectorTokenHowTo, type MuseConnectorCards } from '../src/connector-card.ts'
 import { mountMuseConnectorTokenTool } from '../src/connector-token-tool.ts'
 import { MuseConnectorError, type MuseConnectorSaved } from '../src/connectors.ts'
 import type { MuseConnectorCardView, MuseJubianConsoleSave } from '../src/types.ts'
@@ -230,6 +230,18 @@ describe('connector card projection', () => {
     expect(connectorCardSentence({ connector: 'nexus', status: 'failed', tail: '1234' })).toBe('消耗：存上了，但测试时连不上对方服务，稍后会再试，尾号 1234。')
     expect(connectorCardSentence({ connector: 'jubian', status: 'saved-here' })).toBe('剧变账号令牌：已存到这台电脑，还没存到服务器上。')
     expect(connectorCardSentence({ connector: 'jubian', status: 'saved-here', reason: '网关停了。', tail: '1234' })).toBe('剧变账号令牌：已存到这台电脑，还没存到服务器上：网关停了，尾号 1234。')
+  })
+
+  it('tells the model how to get a new 剧变 account token when the saved one is expired or the card is shown, and no other connector', () => {
+    const how = connectorTokenHowTo('jubian')
+    expect(how).toContain('Admin-Token')
+    expect(how).toContain('开发者工具')
+    expect(connectorCardSentence({ connector: 'jubian', status: 'expired', tail: '1234' })).toBe(`剧变账号令牌：存上了，但对方说 token 无效或已过期，尾号 1234。请用户确认 token 对不对。${how}`)
+    for (const connector of ['nexus', 'drama-shell', 'jubian-billing'] as const) {
+      expect(connectorTokenHowTo(connector)).toBe('')
+      expect(connectorCardSentence({ connector, status: 'expired' })).not.toContain('Admin-Token')
+    }
+    expect(connectorCardSentence({ connector: 'jubian', status: 'ready' })).not.toContain('Admin-Token')
   })
 })
 
