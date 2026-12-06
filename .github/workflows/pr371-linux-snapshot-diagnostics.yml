@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Use runner-owned temporary storage
@@ -51,8 +51,9 @@ jobs:
           import { createHash } from 'node:crypto'
           import { readFileSync, writeFileSync } from 'node:fs'
           const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
-          assert.equal(git('rev-parse', 'HEAD^'), '6954f3a73663dac2f942c3ee288d956df183da03')
-          assert.deepEqual(git('diff', '--name-only', 'HEAD^', 'HEAD').split('\n'), [
+          const sourceHead = '6954f3a73663dac2f942c3ee288d956df183da03'
+          assert.equal(git('merge-base', sourceHead, 'HEAD'), sourceHead)
+          assert.deepEqual(git('diff', '--name-only', sourceHead, 'HEAD').split('\n'), [
             '.github/workflows/pr371-linux-snapshot-diagnostics.yml',
           ])
           const files = git('ls-files', 'snapshots/session').split('\n').filter(file =>
@@ -63,7 +64,7 @@ jobs:
             sha256: createHash('sha256').update(readFileSync(path)).digest('hex') }))
           writeFileSync('.artifacts/pr371-linux/canonical-before.json', JSON.stringify(records, null, 2) + '\n')
           writeFileSync('.artifacts/pr371-linux/source.json', JSON.stringify({
-            head: git('rev-parse', 'HEAD'), sourceHead: git('rev-parse', 'HEAD^'), node: process.version,
+            head: git('rev-parse', 'HEAD'), sourceHead, node: process.version,
             pnpm: execFileSync('pnpm', ['--version'], { encoding: 'utf8' }).trim(),
           }, null, 2) + '\n')
           NODE
@@ -91,18 +92,19 @@ jobs:
           sudo apt-get install --yes ffmpeg
 
       - name: Build the exact source artifacts
+        id: build
         run: |
           set -euo pipefail
           pnpm run build:artifacts 2>&1 | tee .artifacts/pr371-linux/build.log
-          node scripts/prepare-visualize-snapshot.mjs 2>&1 | tee .artifacts/pr371-linux/visualize-prepare.log
 
       - name: Official keyless refresh of exactly four owners
+        id: refresh
         env:
           DSH_EXAMPLE_MODE: lib
           DSH_SNAPSHOT: refresh
         run: |
           set -euo pipefail
-          pnpm exec vitest run --config vitest.snapshot.config.ts --project headless snapshots/session/headless.snapshot.ts -t '(muse-frame-offload-compacted|muse-manuscript-user-revisions|muse-video-review-provider-path|muse-visualize) through dsh --profile headless$' --reporter=default --reporter=json --outputFile=.artifacts/pr371-linux/refresh.json 2>&1 | tee .artifacts/pr371-linux/refresh.log
+          pnpm run test:snapshot:built --project headless snapshots/session/headless.snapshot.ts -t '(muse-frame-offload-compacted|muse-manuscript-user-revisions|muse-video-review-provider-path|muse-visualize) through dsh --profile headless$' --reporter=default --reporter=json --outputFile=.artifacts/pr371-linux/refresh.json 2>&1 | tee .artifacts/pr371-linux/refresh.log
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict'
           import { readFileSync } from 'node:fs'
@@ -112,13 +114,45 @@ jobs:
           assert.equal(result.numFailedTests, 0)
           NODE
 
+      - name: Verify four complete generated schema artifacts before replay
+        id: inspect
+        if: always() && !cancelled() && steps.build.outcome == 'success' && steps.refresh.outcome != 'skipped'
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { createHash } from 'node:crypto'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const owners = ['muse-frame-offload-compacted', 'muse-manuscript-user-revisions',
+            'muse-video-review-provider-path', 'muse-visualize']
+          const inventory = []
+          for (const owner of owners) {
+            const path = `snapshots/session/${owner}/tool-schemas.expected.json`
+            const bytes = readFileSync(path), schemas = JSON.parse(bytes.toString('utf8'))
+            const tools = []
+            const visit = value => {
+              if (value === null || typeof value !== 'object') return
+              if (['video_inspect', 'video_source_review'].includes(value.name)) tools.push(value)
+              for (const item of Object.values(value)) visit(item)
+            }
+            visit(schemas)
+            assert.ok(tools.length > 0, `${owner}: no complete-review schema`)
+            for (const tool of tools) {
+              assert.deepEqual(tool.parameters.properties.context_policy.enum, ['explicit'], owner)
+              assert.ok(tool.parameters.properties.observations.items.properties.context_request, owner)
+            }
+            inventory.push({ path, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') })
+          }
+          writeFileSync('.artifacts/pr371-linux/generated-schemas-verified.json', JSON.stringify(inventory, null, 2) + '\n')
+          NODE
+
       - name: Strict keyless replay of the generated four owners
+        if: always() && !cancelled() && steps.inspect.outcome == 'success'
         env:
           DSH_EXAMPLE_MODE: lib
           DSH_SNAPSHOT: replay
         run: |
           set -euo pipefail
-          pnpm exec vitest run --config vitest.snapshot.config.ts --project headless snapshots/session/headless.snapshot.ts -t '(muse-frame-offload-compacted|muse-manuscript-user-revisions|muse-video-review-provider-path|muse-visualize) through dsh --profile headless$' --reporter=default --reporter=json --outputFile=.artifacts/pr371-linux/replay.json 2>&1 | tee .artifacts/pr371-linux/replay.log
+          pnpm run test:snapshot:built --project headless snapshots/session/headless.snapshot.ts -t '(muse-frame-offload-compacted|muse-manuscript-user-revisions|muse-video-review-provider-path|muse-visualize) through dsh --profile headless$' --reporter=default --reporter=json --outputFile=.artifacts/pr371-linux/replay.json 2>&1 | tee .artifacts/pr371-linux/replay.log
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict'
           import { readFileSync } from 'node:fs'
