@@ -81,7 +81,7 @@ export async function bindStageEvidence(cwd) {
 }
 
 /** Check observed state and the actual tools' output without substituting a fake verdict. */
-export async function assertWarningProvenance(cwd, report, bound) {
+export async function assertHistoricalWarnings(cwd, report, bound) {
   const candidate = report.delivery_package
   assert.equal(candidate.status, 'candidate')
   assert.equal(await hash(candidate.video), bound.outputSha)

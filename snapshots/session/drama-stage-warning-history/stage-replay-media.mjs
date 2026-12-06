@@ -5,7 +5,7 @@ import { writeFileSync, writeSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
 import { projectDeliveryPaths } from '../drama-project-delivery/artifact-fixture.mjs'
-import { assertWarningProvenance, bindStageEvidence } from './bind-stage-evidence.mjs'
+import { assertHistoricalWarnings, bindStageEvidence } from './bind-stage-evidence.mjs'
 
 const commands = new Set(['warning-stage-fixture-ffmpeg', 'warning-stage-fixture-ffprobe'])
 const knownVideo = new Set(['source.mp4', 'shot_001.mp4', 'subtitled.mp4', 'candidate.mp4', 'output.mp4'])
@@ -99,7 +99,7 @@ export function apply(ctx) {
     if (exec.callId === 'call_warning_stage_finalize') {
       assert.ok(bound, 'Real render never issued the evidence')
       assert.ok(report.ok && report.delivery_package, JSON.stringify(report.checks))
-      const proof = await assertWarningProvenance(project, report, bound)
+      const proof = await assertHistoricalWarnings(project, report, bound)
       writeFileSync(resolve(cwd, 'stage-proof.json'), JSON.stringify(proof, null, 2) + '\n', { flag: 'wx' })
       const sourceCheck = projected.checks.find(check => check.id === 'output_source_record')
       const actualPrefix = '清单记录 ' + bound.renderedAt + ' 渲染的'
