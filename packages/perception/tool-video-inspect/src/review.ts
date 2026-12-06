@@ -380,6 +380,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
       const session = exec.agent.session
       const batchFrames = batchLimits.get(session.id) ?? config.reviewBatchFrames
       sessions.set(session.id, session)
+      let observationNotice: string | undefined
       const result = await run(exec, async (signal): Promise<ReviewResult> => {
         const policy = ctx.sandboxPolicy.resolve({ session })
         const saved = reviewsOf(readReviews, session)
@@ -694,6 +695,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
             if (!frame?.exposed || frame.refused_request_seq !== undefined) throw Error(`VIDEO_FRAME_NOT_VIEWED: ${id}尚未进入成功的图像模型请求。`)
             if (/^(已查看|看完了|同上|已记录|无变化|same|viewed)[。.!\s]*$/iu.test(note.visible)) throw Error('请记录具体画面内容，不能只确认已查看。')
           }
+          const frameCountBefore = review.frames.length, pendingBefore = pendingReview(review)
           review = { ...review, frames: review.frames.map((frame) => {
             const note = notes.get(frame.id)
             if (note === undefined) return frame
@@ -717,6 +719,13 @@ export async function applyCompleteReview(ctx: Context, config: Config,
               reasons: ['uncertainty_context', `context_for:${frame.id}`], exposed: false })
           }
           review = { ...review, frames }
+          const added = frames.length - frameCountBefore, pendingAfter = pendingReview(review)
+          if (added > 0 && pendingAfter >= pendingBefore) {
+            observationNotice = `本批新增 ${String(added)} 张邻近补看帧，待核数未减少（${String(pendingBefore)}→${String(pendingAfter)}）。`
+              + 'uncertainty仅记录能由相邻画面澄清的具体视觉疑点。无法靠邻近画面核实的声音、画外说话者身份，'
+              + '以及与任务无关的小字、没有具体异常的正常遮挡，应在visible/change说明观察限制，不要逐帧重复申请补看。'
+              + '任务需要的声音或文字核验仍须使用相应证据，不能据此声称通过。已有真实视觉疑点仍需保留，不能为降低待核数清空。'
+          }
           saveReview(readReviews, session, review)
           if (readFrameImages !== undefined) {
             const reviewId = review.id
@@ -760,7 +769,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
         const result = await describe(review, true)
         return { ...result, frames: result.frames.filter(frame => updated.has(frame.id)) }
       })
-      return JSON.stringify(result)
+      return JSON.stringify(observationNotice === undefined ? result : { ...result, notice: result.notice + observationNotice })
     },
   }))
 }
