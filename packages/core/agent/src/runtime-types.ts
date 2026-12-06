@@ -307,7 +307,10 @@ declare module './types.ts' {
 declare module '@deepseek-ai/cordis' {
   interface Events {
     // ---- lifecycle ----
-    /** An Agent factory registered and can accept new lifecycle requests. */
+    /**
+     * An Agent factory registered and can accept new lifecycle requests.
+     * @mode emit
+     */
     'agents/factory-ready'(): void
     /**
      * An entered agent is ready for per-agent initialization after factory setup.
