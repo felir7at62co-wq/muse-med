@@ -1,7 +1,9 @@
 /** Live project budgets shared by model tools, project bibles and the Settings page. */
 import type { Context } from '@deepseek-ai/cordis'
 import { readProjectBudget, updateProjectBudget, JubianError } from '@deepseek-ai/dsh-jubian'
-import type { BudgetApproval, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import type { BudgetApproval, JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { readEpisodes } from '@deepseek-ai/dsh-jubian-api'
+import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
 import type { ProjectBudget } from '@deepseek-ai/dsh-jubian/types'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -136,6 +138,40 @@ export function budgetApproval(messages: readonly Message[], sessionId: string, 
       text: `${String(question.question)}\n${values[0]}` }
   }
   return refuse()
+}
+
+/** Build the Host-owned approval question from the live episode catalogue.
+ * @param client - Current project's authenticated Jubian transport.
+ * @param scriptId - Project already bound to the current Session.
+ * @param ids - Exact provider episode IDs to put to the user.
+ * @param cents - Proposed base-video limit for each episode.
+ * @param signal - Current tool lifetime.
+ * @returns One fixed approval question for the exact displayed scope.
+ */
+export async function episodeVideoBudgetQuestion(client: JubianClient, scriptId: number,
+  ids: readonly number[], cents: number, signal: AbortSignal): Promise<AskUserQuestionItem> {
+  if (ids.length === 0 || new Set(ids).size !== ids.length || ids.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+    throw new Error('Episode video budgets require distinct positive provider episode IDs.')
+  }
+  const { data } = await client.request({
+    method: 'GET', path: '/aigc/episode/list?scriptId=' + scriptId + '&pageNum=1&pageSize=1000', signal,
+  })
+  const catalogue = readEpisodes(data)
+  if (record(data)?.total !== catalogue.rows.length
+    || new Set(catalogue.rows.map(row => row.episode_id)).size !== catalogue.rows.length) {
+    throw new Error('The project episode catalogue is incomplete or ambiguous. No budget was approved.')
+  }
+  const selected = catalogue.rows.filter(row => ids.includes(row.episode_id))
+  if (selected.length !== ids.length || selected.some(row => row.episode_count === null)
+    || new Set(selected.map(row => row.episode_count)).size !== ids.length) {
+    throw new Error('Selected episode IDs do not identify distinct episodes of the bound project.')
+  }
+  const episodes = selected.map(row => '第' + row.episode_count + '集（ID ' + row.episode_id + '）').join('、')
+  const question = '批准项目 ' + scriptId + ' 的 ' + episodes + ' 各自使用基础视频额度 '
+    + (cents / 100).toFixed(2) + ' CNY 吗？'
+  return { id: 'jubian-episode-video-budget', question, options: [{ label: '同意' }, { label: '拒绝' }],
+    detail: '额度只限制原生基础视频报价。原项目总额度仍生效，高清沿独立的原任务授权。',
+    intent: { kind: 'approval', approve: '同意', reject: '拒绝' } }
 }
 
 /** Shared project-authorization service; Remote writes represent a user's explicit Settings submission. */

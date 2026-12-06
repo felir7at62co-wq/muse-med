@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { storyboardEditMethod } from '../src/storyboard-edit.ts'
-import { JubianClient, JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { JubianClient, JubianError, JubianLedger, readProjectBudget, updateEpisodeVideoBudget } from '@deepseek-ai/dsh-jubian'
+import { storyboardMethod } from '../src/methods.ts'
 import { stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import { bodyHash } from '../src/write.ts'
@@ -2317,12 +2318,14 @@ describe('submit_video_batch', () => {
     expect(resolveVideoBatchOptions()).toEqual({ concurrency: 3, maxItems: 100 })
   })
 
-  async function batch(count = 2, speeches: string[] = []): Promise<{ provider: FakeProvider
+  async function batch(count = 2, speeches: string[] = [], episodeIds: number[] = []): Promise<{ provider: FakeProvider
     items: { preview_path: string
       idempotency_key: string }[] }> {
     const ids = Array.from({ length: count }, (_, index) => 916953 + index)
     const storyboards = Object.fromEntries(ids.map(id => [String(id),
-      { ...STORYBOARD, id, storyboardName: `第1集-分镜${id - 916952}`, modelConfig: JSON.stringify({ ...MODEL_CONFIG,
+      { ...STORYBOARD, id, ...(episodeIds[id - 916953] === undefined ? {} : {
+        episodeId: episodeIds[id - 916953], episodeCount: episodeIds.indexOf(episodeIds[id - 916953]!) + 1,
+      }), storyboardName: `第1集-分镜${id - 916952}`, modelConfig: JSON.stringify({ ...MODEL_CONFIG,
         prompt: [PROMPT, speeches[id - 916953]].filter(Boolean).join('\n') }) }]))
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD,
       storyboards, tasks: [], subtasks: {} }
@@ -2628,6 +2631,100 @@ describe('submit_video_batch', () => {
       .rejects.toThrow()
     expect(putCalls(provider)).toHaveLength(0)
     expect(await ledger.records()).toEqual([])
+  })
+
+  function episodeLimits(limits: Record<string, number>) {
+    return writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
+      projects: { '2708': { limit: '1000', unit: 'CNY' } }, episode_video_limits: { '2708': limits } }))
+  }
+
+  it('rejects all new reservations when a batch exceeds one episode ceiling', async () => {
+    const { provider, items } = await batch(3, [], [401, 401, 402])
+    await episodeLimits({ '401': 10000, '402': 10000 })
+    const quoted = items.map((item, index) => ({ ...item,
+      estimated_cost_cny: index === 1 ? '40.01' : '60.00', estimate_basis: 'Current fixture rate' }))
+    await expect(submitVideoBatchMethod(clientFor(provider), ledger, { items: quoted }))
+      .rejects.toThrow('超出基础视频额度')
+    expect(putCalls(provider)).toHaveLength(0)
+    expect(await ledger.records()).toEqual([])
+    quoted[1]!.estimated_cost_cny = '40.00'
+    await submitVideoBatchMethod(clientFor(provider), ledger, { items: quoted })
+    expect(putCalls(provider)).toHaveLength(3)
+    expect((await ledger.records()).map(record => [record.video_episode_id, record.quoted_amount])).toEqual([
+      [401, '60.00'], [401, '40.00'], [402, '60.00'],
+    ])
+  })
+
+  it('keeps positively identified unlisted episodes on the ordinary project budget in the same batch', async () => {
+    const { provider, items } = await batch(2, [], [401, 402])
+    await episodeLimits({ '401': 10000 })
+    await submitVideoBatchMethod(clientFor(provider), ledger, { items: items.map((item, index) => ({
+      ...item, estimated_cost_cny: index === 0 ? '100.00' : '120.00', estimate_basis: 'Current fixture rate',
+    })) })
+    expect(putCalls(provider)).toHaveLength(2)
+    expect((await ledger.records()).map(record => [record.video_episode_id, record.quoted_amount])).toEqual([
+      [401, '100.00'], [undefined, '120.00'],
+    ])
+  })
+
+  it('requires live episode identity and applies the episode ceiling to legacy generate with a frozen preview', async () => {
+    const missing = await batch(1)
+    await episodeLimits({ '401': 0 })
+    const priced = { estimated_cost_cny: '5.00', estimate_basis: 'Current fixture rate' }
+    await expect(submitVideoBatchMethod(clientFor(missing.provider), ledger,
+      { items: [{ ...missing.items[0]!, ...priced }] })).rejects.toThrow('剧变分集归属未核实')
+    expect(putCalls(missing.provider)).toHaveLength(0)
+    const { provider, items } = await batch(1, [], [401])
+    await expect(storyboardMethod(clientFor(provider), ledger, { method: 'generate', ...items[0]!, ...priced }))
+      .rejects.toThrow('超出基础视频额度')
+    provider.storyboards!['916953'] = { ...provider.storyboards!['916953'], episodeId: 402 }
+    await expect(submitVideoBatchMethod(clientFor(provider), ledger,
+      { items: [{ ...items[0]!, ...priced }] })).rejects.toThrow('preview is stale')
+    expect(putCalls(provider)).toHaveLength(0)
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it('permits only one competing reservation, refuses a late reduction and replays the original key', async () => {
+    const { provider, items } = await batch(2, [], [401, 401])
+    await episodeLimits({ '401': 10000 })
+    const reviewed = await readProjectBudget(ledger, 2708)
+    const clients = [ledger, new JubianLedger({ root: ledger.root })]
+    const quoted = items.map(item => ({ ...item, estimated_cost_cny: '60.00', estimate_basis: 'Current fixture rate' }))
+    const results = await Promise.allSettled(quoted.map((item, index) => submitVideoMethod(clientFor(provider), clients[index]!, item)))
+    const winner = results.findIndex(result => result.status === 'fulfilled')
+    expect(winner).toBeGreaterThanOrEqual(0)
+    expect(results).toContainEqual({ status: 'rejected', reason: expect.objectContaining({ code: 'BUDGET_EXCEEDED' }) })
+    expect(putCalls(provider)).toHaveLength(1)
+    const records = await ledger.records()
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({ video_episode_id: 401, quoted_amount: '60.00' })
+    const afterRestart = new JubianLedger({ root: ledger.root })
+    const change = { script_id: 2708, episode_ids: [401], expected_revision: reviewed.revision,
+      authorization: { kind: 'user-answer' as const, reference: 'scope/session/call', text: 'Approve this fixture budget.' } }
+    await expect(updateEpisodeVideoBudget(afterRestart, { ...change, limit_cents: 5999 }))
+      .rejects.toThrow('不能低于当前已受理和未结')
+    await expect(updateEpisodeVideoBudget(afterRestart, { ...change, limit_cents: 6000 }))
+      .resolves.toMatchObject({ episode_video_limits_cents: { '401': 6000 }, limit_cents: 100000 })
+    const replayed = await submitVideoMethod(clientFor(provider), afterRestart, quoted[winner]!)
+    expect(replayed).toMatchObject({ replayed: true })
+    expect(putCalls(provider)).toHaveLength(1)
+  })
+
+  it('counts the original untagged preview reservation and refuses to guess when its identity is unavailable', async () => {
+    const { provider, items } = await batch(2, [], [401, 401])
+    const original = items[0]!
+    const preview = JSON.parse(await readFile(original.preview_path, 'utf8')) as { payload: Record<string, unknown> }
+    await ledger.begin({ idempotencyKey: original.idempotency_key, method: 'storyboard_native_submit', scriptId: 2708,
+      requestSha256: bodyHash(preview.payload), quotedAmount: '70.00', quoteUnit: 'CNY',
+      beforeTaskIds: [], videoPreviewPath: original.preview_path })
+    await episodeLimits({ '401': 10000 })
+    const fresh = { ...items[1]!, estimated_cost_cny: '30.01', estimate_basis: 'Current fixture rate' }
+    await expect(submitVideoMethod(clientFor(provider), ledger, fresh)).rejects.toThrow('超出基础视频额度')
+    expect(putCalls(provider)).toHaveLength(0)
+    expect((await ledger.records()).map(row => row.idempotency_key)).toEqual([original.idempotency_key])
+    await writeFile(original.preview_path, '{}')
+    await expect(submitVideoMethod(clientFor(provider), ledger, fresh)).rejects.toThrow('未核实分集归属')
+    expect(putCalls(provider)).toHaveLength(0)
   })
 
   it('reserves different agent estimates and rejects an over-budget batch before any PUT', async () => {

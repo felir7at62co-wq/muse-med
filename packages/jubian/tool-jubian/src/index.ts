@@ -34,11 +34,11 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianLedger,
-  readProjectBudget, reconcileUpscaleBatchCharges, updateProjectBudget, updateUpscaleBatchBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
+  readProjectBudget, reconcileUpscaleBatchCharges, updateEpisodeVideoBudget, updateProjectBudget, updateUpscaleBatchBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
-import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
+import { budgetApproval, budgetCents, episodeVideoBudgetQuestion, JubianBudgets } from './budget.ts'
 import { readUpscaleCharges } from './upscale-orders.ts'
-import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileMixedVideoBatch, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
+import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileMixedVideoBatch, reconcileRecordedVideo, recordedBudgetEpisode, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
 import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
@@ -134,6 +134,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   }
   /** Directory holding the write ledger; defaults to `<DSH_HOME>/jubian/ledger`. */
   ledgerRoot?: string
+  /** Expose per-episode base-video budget authorization in this Host. */
+  episodeVideoBudget?: boolean
   /** Repository-external append-only authorization database for explicitly scoped isolated QA reference use. */
   characterReferenceQaAuthorizationDatabasePath?: string
   /** Owner-private root that must contain the isolated QA authorization database and SQLite sidecars. */
@@ -803,13 +805,18 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     name: 'jubian_budget',
     description: 'Read the production ceiling, separately authorized upscale batches, spend, reservations and revision. An update requires explicit user authorization for that exact ceiling and scope. refresh_upscale_batch reads provider orders for an existing batch without changing its allowance. No paid submissions.',
     parameters: {
-      action: { type: 'string', required: true, enum: ['read', 'update', 'update_upscale_batch', 'refresh_upscale_batch'] },
+      action: { type: 'string', required: true, enum: ['read', 'update', 'update_upscale_batch', 'refresh_upscale_batch',
+        ...(config.episodeVideoBudget === true ? ['update_episode_video' as const] : [])] },
       script_id: { type: 'integer', required: true, description: 'Exact Jubian project ID.' },
       project_dir: { type: 'string', description: 'Update requires the existing absolute project directory bound to this script_id.' },
-      limit_cny: { type: 'string', description: 'Update only: user-approved total budget in yuan, at most two decimal places; this is not an increment.' },
+      limit_cny: { type: 'string', description: config.episodeVideoBudget === true
+        ? 'For update_episode_video, the CNY ceiling for each selected episode. For update, the CNY ceiling for the whole project. For update_upscale_batch, the CNY ceiling for that batch. Use up to two decimals.'
+        : 'Update only: user-approved total budget in yuan, at most two decimal places; this is not an increment.' },
       expected_revision: { type: 'string', description: 'Update only: exact revision returned by read. Stale writes do not change the authorization.' },
       batch_id: { type: 'string', description: 'Stable project-local identifier for update_upscale_batch.' },
       source_task_ids: { type: 'array', items: { type: 'integer' }, description: 'Original video task IDs covered by the separate upscale allowance. Show the operator the scope as 来源任务 [id1,id2] and the total CNY ceiling.' },
+      ...(config.episodeVideoBudget === true ? { episode_ids: { type: 'array' as const, items: { type: 'integer' as const },
+        description: 'update_episode_video only: Exact Jubian episode IDs. The stated CNY ceiling applies separately to each episode. The Host asks the user to confirm.' } } : {}),
     },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -830,6 +837,29 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       const cwd = exec.agent.session.header.cwd
       const sessionProject = cwd !== undefined && (process.platform === 'win32'
         ? resolve(cwd).toLowerCase() === binding.project_root.toLowerCase() : resolve(cwd) === binding.project_root)
+      if (args.action === 'update_episode_video') {
+        const episodeIds = args.episode_ids
+        const questions = ctx.get('userQuestions')
+        if (config.episodeVideoBudget !== true || !sessionProject || !episodeIds || !questions
+          || ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) {
+          throw new Error('Episode video budgeting needs the original bound Muse session and a live human approval.')
+        }
+        const question = await episodeVideoBudgetQuestion(client, args.script_id, episodeIds, cents, exec.signal)
+        const before = await readProjectBudget(ledger, args.script_id)
+        if (episodeIds.every(id => before.episode_video_limits_cents?.[String(id)] === cents)) return { ...before }
+        if (before.revision !== args.expected_revision) throw new Error('Budget revision changed; read it again before requesting approval.')
+        const answer = await questions.ask({ questions: [question], agent: exec.agent, signal: exec.signal, callId: exec.callId })
+        if (answer.answers.length !== 1 || answer.answers[0]?.id !== question.id
+          || answer.answers[0].selected.length !== 1 || answer.answers[0].selected[0] !== '同意' || answer.answers[0].custom !== undefined) {
+          throw new Error('Episode video budget was not approved.')
+        }
+        exec.signal.throwIfAborted()
+        await validateProjectBinding(args.project_dir, args.script_id)
+        return { ...await updateEpisodeVideoBudget(ledger, { script_id: args.script_id, episode_ids: episodeIds,
+          limit_cents: cents, expected_revision: args.expected_revision, authorization: {
+            kind: 'user-answer', reference: exec.agent.session.id + '/' + exec.callId, text: question.question,
+          } }, recordedBudgetEpisode(binding.project_root, exec.signal), exec.signal) }
+      }
       const messages = exec.agent.session.deriveMessages()
       if (args.action === 'update_upscale_batch') {
         if (!args.batch_id || !args.source_task_ids?.length) throw new Error('An upscale allowance requires a batch_id and original source_task_ids.')
@@ -1718,6 +1748,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         })()
       return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources,
         signal: exec.signal, naming, postprocess: mediaKit(), readJubianCredential,
+        ...(config.episodeVideoBudget === true ? { episodeVideoBudget: true } : {}),
         ...(historicalVideoSourceVerification && input.method === 'sources'
           ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
         ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })
