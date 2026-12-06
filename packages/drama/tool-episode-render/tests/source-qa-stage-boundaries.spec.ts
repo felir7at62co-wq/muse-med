@@ -45,7 +45,9 @@ it('resolves captured aliases and returns detached directory snapshots', async (
     [{ originalPath: f.project, entries: ['original.data'] }])
   expect(access.stagedPath(alias)).toBe(f.file.stagedPath)
   expect(access.logical(alias)).toBe(f.file.originalPath)
+  const metadata = vi.spyOn(Fs, 'lstat')
   expect(await access.hash(alias)).toBe(f.file.sha256)
+  expect(metadata.mock.calls).toEqual([[f.file.stagedPath, { bigint: true }], [f.file.stagedPath, { bigint: true }]])
   const names = access.list(f.project)
   expect(names).toEqual(['original.data'])
   expect(access.list(f.project)).not.toBe(names)
@@ -83,10 +85,10 @@ it.each(['replace before open', 'grow during read', 'change after read'] as cons
     } else if (fault === 'change after read') {
       const stat = handle.stat.bind(handle)
       let inspected = false
-      Object.defineProperty(handle, 'stat', { value: async () => {
+      Object.defineProperty(handle, 'stat', { value: async (...args: Parameters<typeof stat>) => {
         if (inspected) await Fs.appendFile(f.file.stagedPath, '!')
         inspected = true
-        return await stat()
+        return await stat(...args)
       } })
     }
     return handle

@@ -172,12 +172,12 @@ export function createSourceQaStagedAccess(project: string, stage: string, files
     if (await realpath(stage) !== stage || await realpath(file.stagedPath) !== file.stagedPath) {
       throw new Error('Source QA stage file is not canonical')
     }
-    const before = await lstat(file.stagedPath)
-    if (!before.isFile() || before.isSymbolicLink() || before.size !== file.bytes) throw new Error('Source QA stage file changed')
+    const before = await lstat(file.stagedPath, { bigint: true })
+    if (!before.isFile() || before.isSymbolicLink() || before.size !== BigInt(file.bytes)) throw new Error('Source QA stage file changed')
     if (collect && file.bytes > 64 * 1024 * 1024) throw new Error('Source QA evidence exceeds its read limit')
     const handle = await open(file.stagedPath, constants.O_RDONLY | constants.O_NOFOLLOW)
     try {
-      const start = await handle.stat()
+      const start = await handle.stat({ bigint: true })
       /* v8 ignore if -- the swap must land in the single lstat-to-open gap of this probe; the
       continuous-rename regression does trigger it on some runs (proven on a Linux lane) but the
       window is one microtask wide, so the gate counts the arm as not deterministically reachable. */
@@ -193,14 +193,14 @@ export function createSourceQaStagedAccess(project: string, stage: string, files
         if (size > file.bytes) throw new Error('Source QA stage file changed')
         if (collect) chunks.push(Buffer.from(chunk))
       }
-      const end = await handle.stat(), current = await lstat(file.stagedPath)
+      const end = await handle.stat({ bigint: true }), current = await lstat(file.stagedPath, { bigint: true })
       const digest = sha.digest('hex')
       signal.throwIfAborted()
       if (size !== file.bytes || digest !== file.sha256 || end.size !== start.size
-        || end.mtimeMs !== start.mtimeMs || end.ctimeMs !== start.ctimeMs
+        || end.mtimeNs !== start.mtimeNs || end.ctimeNs !== start.ctimeNs
         || !current.isFile() || current.isSymbolicLink() || current.ino !== start.ino || current.dev !== start.dev
         || current.size !== start.size
-        || current.mtimeMs !== start.mtimeMs || current.ctimeMs !== start.ctimeMs
+        || current.mtimeNs !== start.mtimeNs || current.ctimeNs !== start.ctimeNs
         || await realpath(stage) !== stage || await realpath(file.stagedPath) !== file.stagedPath) {
         throw new Error('Source QA stage file changed')
       }
