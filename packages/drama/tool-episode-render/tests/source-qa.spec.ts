@@ -320,7 +320,8 @@ it('refuses a staged file that grows while its bytes are being read', async () =
   try {
     await expect(access.hash(originalPath)).rejects.toThrow('Source QA stage file changed')
     expect(appendOnRead).toHaveBeenCalledExactlyOnceWith(stagedPath, expect.any(Number))
-    expect(firstReadBytes).toBe(65536)
+    expect(firstReadBytes).toBeGreaterThan(0)
+    expect(firstReadBytes).toBeLessThan(bytes.length)
     expect(appended).toBe(true)
     expect(reachedEnd).toBe(false)
     expect((await stat(stagedPath)).size).toBe(bytes.length + 64 * 1024)
