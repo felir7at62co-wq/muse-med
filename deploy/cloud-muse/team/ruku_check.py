@@ -297,7 +297,7 @@ def main():
                 print("\n".join("- " + l for l in r["lines"][:30]))
                 if len(r["lines"]) > 30:
                     print(f"- （还有 {len(r['lines']) - 30} 条，用 --json 看全部）")
-        print("\n「待人核」是清单，对不对要人看图、看正文；脚本没改任何文件。")
+        print("\n「待人核」只列不挡，对不对要人看图、看正文；脚本没改任何文件。能对着原片或逐帧记录确认的才改，确认不了的原样留给人核，不要为了消掉清单去改正文。")
     return 1 if failed else 0
 
 
