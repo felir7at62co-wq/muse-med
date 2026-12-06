@@ -6,6 +6,7 @@ import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from '
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-tool-present'
 import type {} from '@deepseek-ai/dsh-session-coordinator'
+import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import { createContentReviewVerifier, findShortDramaProject, parseSrtDocument,
@@ -15,6 +16,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
 import { missingEpisodeDeliveries, pathKey } from './rejected-episode-presentations.ts'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { GuardianMediaChannel } from './episode-guardian-media.ts'
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u)
 const absolute = z.string().refine(isAbsolute)
@@ -193,6 +195,36 @@ function stagedUploadSource(file: string, project: string): string | undefined {
   }
 }
 
+type DeliveryToolkit = NonNullable<Parameters<typeof verifyEpisodeContentReview>[0]['toolkit']>
+type DeliveryMedia = (project: string, signal: AbortSignal) => DeliveryToolkit | undefined
+
+function playbackToolkit(subprocess: SubprocessRuntime, project: string, signal: AbortSignal): DeliveryToolkit {
+  const ffmpeg = 'ffmpeg', ffprobe = 'ffprobe'
+  let operation: AbortSignal | undefined
+  return { ffmpeg, ffprobe, channel: {
+    async run(command, args) {
+      const configured = command === ffmpeg ? process.env.DSH_FFMPEG_PATH ?? ffmpeg
+        : command === ffprobe ? process.env.DSH_FFPROBE_PATH ?? ffprobe : undefined
+      if (configured === undefined) throw Error('Unexpected episode playback executable.')
+      const bounded = operation ??= AbortSignal.any([signal, AbortSignal.timeout(120_000)])
+      try {
+        bounded.throwIfAborted()
+        const executable = await subprocess.resolveExecutable(configured, undefined, bounded)
+        const channel = new GuardianMediaChannel({ subprocess, cwd: project, ffmpeg: executable, ffprobe: executable,
+          signal: bounded, graceMs: 1000, stdoutBytes: 8 * 1024 * 1024, stderrBytes: 64 * 1024 })
+        try {
+          return await channel.run(executable, args)
+        } finally {
+          if ((await channel.stopAndJoin()).kind !== 'empty') throw Error('Episode playback process exit was not confirmed.')
+        }
+      } catch (error) {
+        signal.throwIfAborted()
+        throw Error('CONTENT_REVIEW_PENDING: 无法完整核验用于交付的两版播放音轨。请检查本机媒体工具或实际试听当前版本。', { cause: error })
+      }
+    },
+  } }
+}
+
 /**
  * Recheck the candidate receipt and every retained input at the final file operation.
  * A successful result retains candidate status; this does not approve content or editor appearance.
@@ -202,11 +234,13 @@ function stagedUploadSource(file: string, project: string): string | undefined {
  * @param contentVerifier - Actual current-Session observations and user listening answers.
  * @param fontsDir - Managed font bundle used to verify the original draft independently of OS fonts.
  * @param unattended - Host runs without a person: the receipt's pending review items are re-derived and must match.
+ * @param media - Host playback access, used only when an earlier real listening answer is reused.
  * @returns Modified draft statuses without revoking unchanged, verified MP4s; undefined when none changed.
  */
 export async function validateShortDramaDelivery(files: readonly string[], signal: AbortSignal,
   registered: ReadonlyMap<string, string> = new Map(), contentVerifier?: ContentReviewVerifier,
-  fontsDir = process.env.MUSE_FONTS_DIR, unattended = false): Promise<readonly { episode: string; draft: string; status: 'modified_unverified' }[] | undefined> {
+  fontsDir = process.env.MUSE_FONTS_DIR, unattended = false, media?: DeliveryMedia):
+Promise<readonly { episode: string; draft: string; status: 'modified_unverified' }[] | undefined> {
   const modifiedDrafts: { episode: string; draft: string; status: 'modified_unverified' }[] = []
   for (const file of files) {
     if (!VIDEO.has(extname(file).toLowerCase())) continue
@@ -223,7 +257,7 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
         throw new ShortDramaUploadError('上传副本不在本集项目或同级视频目录内，请使用已归档原件。', 'SHORT_DRAMA_UPLOAD_SCOPE')
       }
       const before = await digest(selected, signal)
-      const draftChanges = await validateShortDramaDelivery([staged], signal, registered, contentVerifier, fontsDir, unattended)
+      const draftChanges = await validateShortDramaDelivery([staged], signal, registered, contentVerifier, fontsDir, unattended, media)
       if (before !== await digest(staged, signal) || before !== await digest(selected, signal)) {
         throw new ShortDramaUploadError('short_drama_delivery_changed: 上传目录视频与当前已归档成片不一致，请重新归档并使用相同内容。', 'SHORT_DRAMA_UPLOAD_CHANGED')
       }
@@ -255,12 +289,13 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
     const clipDurations = new Map(timeline.clips.map(clip => [clip.shot, clip.duration_us]))
     if (!inside(project, receipt.content_review.path)) throw Error('short_drama_delivery_content: 内容审查越出当前项目。')
     await boundJson(receipt.content_review.path, receipt.content_review.sha256, signal)
+    const toolkit = media?.(project, signal)
     const content = await verifyEpisodeContentReview({ project, episode: receipt.episode, output: receipt.working_output,
       outputSha256: receipt.sha256, duration: source.output.duration_seconds,
       sources: render.videos.map(row => ({ ...row, duration: Number(clipDurations.get(row.shot)) / 1_000_000 })),
       cuts: timeline.clips.slice(1).map(clip => clip.start_us / 1_000_000),
       path: receipt.content_review.path, ...(unattended ? { unattended: true } : {}),
-      ...(contentVerifier === undefined ? {} : { verifier: contentVerifier }) })
+      ...(contentVerifier === undefined ? {} : { verifier: contentVerifier }), ...(toolkit === undefined ? {} : { toolkit }) })
     if (content.sha256 !== receipt.content_review.sha256
       || JSON.stringify(content.files) !== JSON.stringify(receipt.content_review.files)
       || JSON.stringify(content.pending ?? null) !== JSON.stringify(receipt.content_review.pending ?? null)) {
@@ -359,9 +394,14 @@ export function installShortDramaDelivery(ctx: Context): void {
     await scope.factory(session, operationSignal)(binding)
     operationSignal.throwIfAborted()
   }
+  const media: DeliveryMedia = (project, signal) => {
+    const subprocess = ctx.get('subprocess'), owner = contentScope
+    if (subprocess === undefined || owner === undefined) return undefined
+    return playbackToolkit(subprocess, project, AbortSignal.any([signal, owner.signal]))
+  }
   ctx.effect(() => () => { registered.clear() })
   ctx.on('deliverables/validate', async (files, signal) => {
-    await validateShortDramaDelivery(files, signal, registered, verifier(signal), undefined, unattendedReviewMode(ctx))
+    await validateShortDramaDelivery(files, signal, registered, verifier(signal), undefined, unattendedReviewMode(ctx), media)
   })
   ctx.on('deliverables/validate-completion', async (events: readonly SessionEvent[], briefSeq: number, cwd: string) => {
     const missing = await missingEpisodeDeliveries(events, briefSeq, cwd,
@@ -375,7 +415,7 @@ export function installShortDramaDelivery(ctx: Context): void {
       if (args.success) {
         const path = resolve(exec.agent?.session.header.cwd ?? process.cwd(), args.data.path)
         await validateShortDramaDelivery([path], exec.signal, registered, verifier(exec.signal, exec.agent?.session),
-          undefined, unattendedReviewMode(ctx))
+          undefined, unattendedReviewMode(ctx), media)
       }
     }
     const result = await next()
