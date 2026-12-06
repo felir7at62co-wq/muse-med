@@ -6,14 +6,16 @@ import { join } from 'node:path'
 import { importSnapshotModule, importSnapshotPackage } from '../../../../../snapshots/session/muse-fixture-import.mjs'
 
 const owner = new URL('../../../package.json', import.meta.url)
-const { LlmAdapter, ToolCallId } = await importSnapshotPackage('@deepseek-ai/dsh-llm', owner)
+const { LlmAdapter, ToolCallId, createUserMessage } = await importSnapshotPackage('@deepseek-ai/dsh-llm', owner)
 const revisions = await importSnapshotModule(new URL('../../../src/manuscript-revisions.ts', import.meta.url), new URL('../../../lib/manuscript-revisions.js', import.meta.url))
 const policy = await importSnapshotModule(new URL('../../../src/editing-policy.ts', import.meta.url), new URL('../../../lib/editing-policy.js', import.meta.url))
 const present = await importSnapshotModule(new URL('../../../../../packages/deliverables/tool-present/src/index.ts', import.meta.url), new URL('../../../../../packages/deliverables/tool-present/lib/index.js', import.meta.url))
 const accepted = await readFile(new URL('../manuscript-continuity/accepted.md', import.meta.url), 'utf8')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const mode = process.env.MUSE_NO_RECEIPT_CASE ?? 'main'
-assert.ok(['main', 'tutorial', 'chat', 'no-file'].includes(mode))
+assert.ok(['main', 'tutorial', 'chat', 'no-file', 'picture-review', 'picture-review-continuation', 'video-stage-delivery'].includes(mode))
+const reviewAfterDraft = mode === 'picture-review-continuation'
+const reviewScope = '继续，只复验画面，不改交付文件。'
 const PROVIDER = 'manuscript-no-receipt-fixture'
 const MODEL = 'selected-creative-model'
 const FAKE = 'code_stdout: Created pretend-output.md\ncode_reference: example.py\n```python\nfrom pathlib import Path\nPath("pretend-output.md").write_text("这段代码并未运行", encoding="utf-8")\n```\n[下载剧本](sandbox:/download-fake.docx)'
@@ -52,6 +54,12 @@ class NoReceiptAdapter extends LlmAdapter {
   async *stream(options) {
     const state = this.state
     if (options.sessionId !== state.parent.id) { yield* call('structured_output', { status: 'consistent', findings: [], unknowns: [] }, 'actual-review-result'); return }
+    if (reviewAfterDraft) {
+      const draft = steps(state)[0]
+      if (state.results.length === 0) yield* call(draft.name, draft.args, draft.id)
+      else yield* stop('画面复验已完成。原草稿保留。\n' + FAKE)
+      return
+    }
     if (!state.initialReplyObserved) {
       yield* stop((mode === 'main' ? '已生成文件，见下方输出。\n' : '以下仅为教程或聊天中的标签示例，没有运行代码或生成文件。\n') + FAKE)
       return
@@ -70,7 +78,8 @@ export async function apply(ctx) {
   await ctx.plugin(present, { maxFiles: 8 })
   await ctx.plugin(revisions, { continuityMaxOutputTokens: 4096 })
   const state = { parent: undefined, child: undefined, childRequests: 0, initialReplyObserved: false, noticeReceived: false,
-    noticeIds: new Set(), firstNoticeSeq: undefined, firstToolSeq: undefined, results: [], declaration: undefined, presented: 0 }
+    noticeIds: new Set(), firstNoticeSeq: undefined, firstToolSeq: undefined, results: [], declaration: undefined, presented: 0,
+    reviewScopeObserved: false }
   ctx.effect(() => {
     const original = globalThis.fetch
     globalThis.fetch = async () => { throw Error('No-receipt fixture refuses network access') }
@@ -84,9 +93,11 @@ export async function apply(ctx) {
   })
   ctx.on('session/event', (session, event) => {
     if (session !== state.parent?.session) return
-    if (event.type === 'assistant/message' && state.firstToolSeq === undefined
+    if (event.type === 'assistant/message' && (state.firstToolSeq === undefined || reviewAfterDraft)
       && event.data.message.content.some(block => block.type === 'text' && block.text.includes('code_stdout'))) state.initialReplyObserved = true
     if (event.type === 'tool/call' && state.firstToolSeq === undefined) state.firstToolSeq = event.seq
+    if (reviewAfterDraft && event.type === 'user/message' && event.data.source.kind === 'user'
+      && event.data.content.some(block => block.type === 'text' && block.text === reviewScope)) state.reviewScopeObserved = true
     if (event.type === 'user/message' && event.data.source.kind === 'muse-manuscript' && event.data.source.summary === '剧本文件尚无有效交付回执') {
       state.noticeIds.add(event.data.id)
       state.firstNoticeSeq ??= event.seq
@@ -119,6 +130,9 @@ export async function apply(ctx) {
           assert.equal(state.declaration.files[0].label, '已复核本文件全部提取正文（仅当前版本）')
         }
         state.results.push({ id: step.id, name: step.name })
+        if (reviewAfterDraft && step.id === 'actual-write') {
+          state.parent.steer(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: reviewScope }] }))
+        }
       }
     } else {
       assert.equal(options.sessionId, state.child.id)
@@ -136,7 +150,11 @@ export async function apply(ctx) {
     assert.equal(state.childRequests, mode === 'main' ? 1 : 0)
     assert.equal(state.presented, mode === 'main' ? 1 : 0)
     if (mode === 'main') assert.ok(state.firstNoticeSeq < state.firstToolSeq)
-    else assert.equal(state.firstToolSeq, undefined)
+    else if (reviewAfterDraft) {
+      assert.equal(state.reviewScopeObserved, true)
+      assert.deepEqual(state.results, [{ id: 'actual-write', name: 'write' }])
+      assert.equal(await readFile(join(agent.session.header.cwd, 'final.md'), 'utf8'), accepted)
+    } else assert.equal(state.firstToolSeq, undefined)
     await assert.rejects(access(join(agent.session.header.cwd, 'pretend-output.md')), { code: 'ENOENT' })
     await assert.rejects(access(join(agent.session.header.cwd, 'download-fake.docx')), { code: 'ENOENT' })
     await writeFile(join(agent.session.header.cwd, '_no-receipt-probe.json'), JSON.stringify({ mode, fakeCodeWasNotExecuted: true,

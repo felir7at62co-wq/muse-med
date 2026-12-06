@@ -257,6 +257,16 @@ it.each([['main-session', 0], ['short-drama', 1]] as const)(
     expect(f.injected).toHaveLength(notices)
   })
 
+it('does not carry a missing manuscript receipt into an explicit video-only stage continuation', async () => {
+  const f = await runtime()
+  human(f.session, '继续，只用 drama_render stage_delivery 归档第10集 MP4 文件。已写入本版观察。归档后给实际回执。保持原文件。')
+  await f.service.remind(f.agent, signal)
+  expect(f.injected).toHaveLength(0)
+  human(f.session, '请改写第10集对白，另把 Word 文件发给我，并用 drama_render stage_delivery 归档 MP4。')
+  await f.service.remind(f.agent, signal)
+  expect(f.injected).toHaveLength(1)
+})
+
 it('keeps the current writing task when a later continuation explicitly asks for its file', async () => {
   const f = await runtime()
   human(f.session, '重写剧本，不要文件，只给聊天正文。')

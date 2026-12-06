@@ -59,6 +59,24 @@ it('recognizes an explicit revision added while continuing a new screenplay task
     continuations: [{ text: '继续，修改第3集剧情' }] })
 })
 
+it('starts an independent picture review when the continuation wording explicitly protects delivery files', () => {
+  const text = '继续，只复验画面，不改交付文件。'
+  const request = human(originalRequirement), followup = human(text)
+  expect(manuscriptDeliveryIntent(text)).toEqual({ writing: false, continuation: false, file: false })
+  expect(manuscriptTaskRequest([request, followup], 1000)).toEqual({
+    request: { message_id: followup.id, text: '继续，只复验画面，不改交付文件。' }, continuations: [], revision: false,
+  })
+})
+
+it.each([
+  ['继续，第三集不要动。', false],
+  ['继续，只复验画面。', false],
+  ['继续，只复验画面，不改交付文件，再把 Word 文件发给我。', true],
+  ['继续，只复验画面，不改交付文件。再改写第三集对白。', false],
+])('retains writing continuations that lack a delivery protection or still request writing or a file: %s', (text, file) => {
+  expect(manuscriptDeliveryIntent(text)).toMatchObject({ continuation: true, file })
+})
+
 it.each(['我的文件呢', '你给我文件', '把文件给我啊，混蛋', '给我文件', '现在把修改好的本子给我', '精修完把本子给我', '文件在哪？', '本子呢',
   '把Word发给我', '稿子怎么还没给我'])('keeps a bare request for the deliverable on the current task and requires a file: %s', (text) => {
   expect(manuscriptDeliveryIntent(text)).toMatchObject({ continuation: true, file: true })
@@ -171,8 +189,37 @@ it.each([
   ['别改剧本，只导出Word。', false, true],
   ['Write a new screenplay and give me a Word file.', true, true],
   ['Update the procurement report and give me a Word file.', false, true],
+  ['继续第10集画面核验，不改视频、时间轴或交付文件。15.50 秒无对白字幕。不填写任何语音听校或发起生成。', false, false],
+  ['第10集只复验画面，不填写语音听校，记录画面是否还有对白字幕。', false, false],
+  ['请改写第10集的对白，不改视频、时间轴或交付文件。', true, false],
+  ['请修改第10集的对白，不改视频、时间轴或原有交付文件，再导出一份新 Word。', true, true],
+  ['请填写缺失对白并交付 Word 文档，不填写语音听校。', true, true],
 ])('retains explicit writing and file requirements: %s', (text, writing, file) => {
   expect(manuscriptDeliveryIntent(text)).toMatchObject({ writing, file })
+})
+
+it.each([
+  '继续本会话第10集正式归档。已为 films["10"] 写入本版观察和 audio.identical_to。'
+    + '请原生调用 drama_render stage_delivery，project D:/QA/EP10-low-write-formal-stage，output exports/current.mp4。'
+    + '成功后用 present 检查正式归档 MP4，并给实际回执。只做这两个本地步骤。保持原文件、视频订单、SRT 和草稿。',
+  '第10集已写入本版观察，请归档成片。',
+  '第10集从 D:/QA/low-write-formal-stage 回读成片。',
+  '第10集只回读 write.ts 的工具说明。',
+  '第10集归档后给实际回执。保持原文件。',
+  '第10集归档后给实际回执. 保持原文件。',
+])('keeps technical writes, paths and receipts outside screenplay delivery: %s', (text) => {
+  expect(manuscriptDeliveryIntent(text)).toEqual({ writing: false, continuation: false, file: false })
+  expect(manuscriptRevisionIntent(text)).toBe(false)
+})
+
+it.each([
+  ['继续，只用 drama_render stage_delivery 归档第10集 MP4 文件，给实际回执。保持原文件。', false, false, false],
+  ['继续，只调用原生 drama_render stage_delivery 归档第10集 MP4。再把 Word 文件发给我。', false, true, true],
+  ['继续，只用 drama_render stage_delivery 归档第10集。另写一段对白并交付 Word。', true, true, true],
+  ['请写入缺失台词并生成 Word。再用 drama_render stage_delivery 归档 MP4。', true, false, true],
+  ['请创作新剧本。导出 final.docx。', true, false, true],
+] as const)('distinguishes explicit video-only continuation from mixed delivery: %s', (text, writing, continuation, file) => {
+  expect(manuscriptDeliveryIntent(text)).toEqual({ writing, continuation, file })
 })
 
 it('recognizes repair as writing without relying on a negated code example', () => {
