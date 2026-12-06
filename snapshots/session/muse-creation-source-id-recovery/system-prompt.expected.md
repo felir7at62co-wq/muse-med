@@ -1737,6 +1737,8 @@ interface ToolArgsMap {
     episode?: string;
     /** 仅在scan时使用；显式新建审看并重新扫描，旧观察留在会话历史中，新帧须重新查看和记录。 */
     fresh_scan?: boolean;
+    /** 新建或fresh_scan时可选explicit：保存疑点并继续观察，仅context_request明确需要时补邻帧。省略保留原自动补帧行为；已有记录保持原模式。 */
+    context_policy?: "explicit";
     /** 默认scan；next查看下一批，revisit重显已记录原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。 */
     method?: "scan" | "next" | "revisit" | "observe" | "events" | "status" | "metadata" | "timeline" | "compare" | "close" | "reopen";
     /** timeline可选的来源开始秒数；仅选择核对材料，不改变全片扫描和观察进度。 */
@@ -1769,8 +1771,13 @@ interface ToolArgsMap {
       visible: string;
       /** 与邻近画面的变化；无变化也需据实说明。 */
       change: string;
-      /** 需要补看前后画面才能澄清的具体疑点；没有时可省略。填写具体疑点会安排前后补帧。 */
+      /** 具体未决疑点；没有时可省略。默认安排前后补帧；explicit模式仅context_request明确需要时补帧，不补帧不代表疑点解决。 */
       uncertainty?: string;
+      /** 本帧是否需要相邻画面及原因；不补帧不代表疑点已解决。explicit模式下省略只保存疑点，不自动补帧。 */
+      context_request?: {
+        needed: boolean;
+        reason: string;
+      };
       /** 短剧源片角色核对。实际并排看正式参考和本帧，记录角色、正式参考资产ID、结果和可见理由。证据不足填needs_review，缺参考时可省略其ID。同一帧角色用同一标识；复看后更新该角色，其余旧记录保留。mismatch与needs_review会停住该源片的正式选源。 */
       character_checks?: ({
         character: string;
