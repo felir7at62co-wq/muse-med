@@ -3206,7 +3206,10 @@ export interface Config {
   readonly mediaNodePath: string
   /** FFmpeg executable used for complete local media decoding and for putting sound back into a saved generated video. */
   readonly mediaFfmpegPath: string
-  /** FFprobe executable used to verify local media dimensions and duration and to find a sound source's audio stream. */
+  /**
+   * FFprobe executable used to verify local media dimensions and duration, to read the length and frame rate of an upscale or
+   * subtitle-erase source file, and to find a sound source's audio stream.
+   */
   readonly mediaFfprobePath: string
   /** Grace period for termination of the import helper, FFprobe, FFmpeg and their descendants. */
   readonly mediaCommandGraceMs: number

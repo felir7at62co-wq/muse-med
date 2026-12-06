@@ -225,6 +225,14 @@ it('keeps the gateway\'s sentence for a model it does not run, and the reason on
     resolutions: ['720p'], audio: true, unavailable: { reason: '视频生成暂不提供，请用剧变连接器' } })
 })
 
+it('keeps the gateway\'s sentence when neither side could read a source video\'s length, on the quote and the submission', async () => {
+  const unknown = await fixture(() => Response.json({ code: 'source_length_unknown', reason: '量不出这段视频的时长，换个文件试试' }, { status: 422 }))
+  const body = { source: ref('gu_1') }
+  await expect(unknown.client.quote('upscale', body)).rejects.toMatchObject({ code: 'source-length-unknown',
+    reason: '量不出这段视频的时长，换个文件试试' })
+  await expect(unknown.client.submit('erase', key, body, false)).rejects.toMatchObject({ code: 'source-length-unknown' })
+})
+
 it('keeps health readings, closes a model with any other status in a sentence, and reads the rest of the list', async () => {
   const listed = await fixture(() => Response.json({ upscale: null, erase: null, video: { models: [] }, image: { models: [
     { id: 'a', status: 'available' }, { id: 'f', status: 'failing', last_error_kind: 'timeout' }, { id: 'u', status: 'unknown' },

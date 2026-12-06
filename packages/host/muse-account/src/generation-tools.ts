@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { z } from 'zod'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
 import { callBotOf } from './call-labels.ts'
 import { jobNotes, modelNotes, quotaNote } from './generation-notes.ts'
@@ -72,7 +73,10 @@ export interface MuseGenerationToolOptions {
   readonly downloadTimeoutMs: number
   /** FFmpeg executable that puts sound back into a saved video, resolved by the subprocess service. */
   readonly ffmpegPath: string
-  /** FFprobe executable that checks the sound source for an audio stream, resolved by the subprocess service. */
+  /**
+   * FFprobe executable that reads the length and frame rate of an upscale or erase source file and checks a sound source for an
+   * audio stream, resolved by the subprocess service.
+   */
   readonly ffprobePath: string
   /** Deadline for one FFprobe or FFmpeg run. */
   readonly commandTimeoutMs: number
@@ -121,6 +125,7 @@ const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string
   'not-ready': 'Only a done job can be saved. A queued or running job can be saved after get reports it done.',
   'read-only': 'The conversation\'s file policy is read-only, so nothing was saved. Saving needs permission to change files in the working folder.',
   'sandbox-unavailable': 'Putting sound back needs the file sandbox, which is unavailable here. Nothing was saved; save without audio_from keeps the video silent.',
+  'source-length-unknown': 'Neither this computer nor the gateway could read how long the source video is, so nothing was quoted, submitted or charged. Tell the person to use another video file; do not retry with the same one.',
 }
 
 /** One image channel a call could use, with the aspect ratios and per-item counts it takes. */
@@ -250,19 +255,29 @@ function workspacePath(cwd: string, path: string, refusal: string): string {
   return full
 }
 
-/** Resolve a workspace file the person or agent named; files outside the Session's working directory are refused. */
-async function workspaceFile(cwd: string | undefined, path: string, expected: MuseGenerationMediaType) {
+/**
+ * Resolve a workspace file the person or agent named to its real path, with the real working directory and its media type;
+ * files outside the Session's working directory are refused.
+ */
+async function workspaceReal(cwd: string | undefined, path: string, expected: MuseGenerationMediaType) {
   if (cwd === undefined) throw new MuseGenerationError('invalid-input', '需要在一个有工作目录的对话里使用本机文件。')
   const named = workspacePath(cwd, path, '只能使用当前工作目录里的文件。')
   // A symbolic link inside the working folder must not upload a file outside it.
   let full: string
   try { full = await realpath(named) }
   catch (_error) { throw new MuseGenerationError('invalid-input', `找不到文件 ${basename(named)}。`) }
-  if (!within(await realpath(cwd), full)) throw new MuseGenerationError('invalid-input', '只能使用当前工作目录里的文件。')
+  const root = await realpath(cwd)
+  if (!within(root, full)) throw new MuseGenerationError('invalid-input', '只能使用当前工作目录里的文件。')
   const type = MIME[extname(full).toLowerCase()]
   if (type === undefined || type.kind !== expected) throw new MuseGenerationError('invalid-input', `${basename(full)} 不是支持的${expected === 'image' ? '图片' : '视频'}格式。`)
   const info = await stat(full).catch(() => undefined)
   if (info === undefined || !info.isFile()) throw new MuseGenerationError('invalid-input', `找不到文件 ${basename(full)}。`)
+  return { full, root, type }
+}
+
+/** Read a workspace file the person or agent named for upload; files outside the Session's working directory are refused. */
+async function workspaceFile(cwd: string | undefined, path: string, expected: MuseGenerationMediaType) {
+  const { full, type } = await workspaceReal(cwd, path, expected)
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(full)) hash.update(chunk as Buffer)
   return { ...type, sha256: hash.digest('hex'), body: await openAsBlob(full, { type: type.mime }) }
@@ -488,6 +503,44 @@ async function dropSound(place: CommandPlace, ffmpeg: string, video: string, out
   return done !== undefined
 }
 
+/** The fields of FFprobe's JSON report on a video's container duration and its first video stream's frame rates. */
+const probeReport = z.object({ format: z.object({ duration: z.union([z.string(), z.number()]).optional() }).optional(),
+  streams: z.array(z.object({ avg_frame_rate: z.string().optional(), r_frame_rate: z.string().optional() })).optional() })
+
+/** Highest frame rate the gateway accepts in `source_fps`. */
+const MAX_SOURCE_FPS = 1000
+
+/** A number above 0 and at most `most`, rounded to 3 decimals; undefined when it is none, or rounds to 0. */
+function threeDecimals(value: number | undefined, most: number): number | undefined {
+  if (value === undefined || !Number.isFinite(value) || value <= 0 || value > most) return undefined
+  const rounded = Math.round(value * 1000) / 1000
+  return rounded > 0 ? rounded : undefined
+}
+
+/** A frame rate FFprobe writes as a fraction, such as 30000/1001; undefined for 0/0 or other text. */
+function frameRate(text: string | undefined): number | undefined {
+  const match = /^(\d+)\/(\d+)$/u.exec(text ?? '')
+  return match === null || Number(match[2]) === 0 ? undefined : Number(match[1]) / Number(match[2])
+}
+
+/**
+ * The source fields of an upscale or erase request from one FFprobe report: the container duration and, when asked for, the
+ * first video stream's average frame rate, or its base frame rate when the average gives none (0/0).
+ * @param report - FFprobe's JSON output.
+ * @param fps - Whether `source_fps` is wanted.
+ * @returns The values FFprobe gave, rounded to 3 decimals; a value it did not give is left out.
+ */
+function sourceFields(report: string, fps: boolean): { source_seconds?: number; source_fps?: number } {
+  let parsed: z.infer<typeof probeReport>
+  try { parsed = probeReport.parse(JSON.parse(report)) }
+  catch (_error) { return {} } // A report that is not FFprobe's JSON measures nothing; the gateway measures the upload itself.
+  const seconds = threeDecimals(parsed.format?.duration === undefined ? undefined : Number(parsed.format.duration), Infinity)
+  const stream = parsed.streams?.[0]
+  const rate = fps ? threeDecimals(frameRate(stream?.avg_frame_rate), MAX_SOURCE_FPS)
+    ?? threeDecimals(frameRate(stream?.r_frame_rate), MAX_SOURCE_FPS) : undefined
+  return { ...(seconds === undefined ? {} : { source_seconds: seconds }), ...(rate === undefined ? {} : { source_fps: rate }) }
+}
+
 /** A job image_generate saw finish while it waited, the result row it reports for that item, and that row's notes. */
 interface Settled {
   readonly job: MuseGenerationJob
@@ -539,19 +592,22 @@ function mostOf(quotes: readonly MuseGenerationQuote[]): number | null {
 }
 
 /**
- * The money card's sentence for one call: the price, or the most it can be charged while the price waits for the actual
- * usage, and how the gateway works it out when every item shares one basis.
+ * The money card's sentence for one call: the source length the gateway quoted by when every item has one, the price, or
+ * the most it can be charged while the price waits for the actual usage, and how the gateway works it out when every item
+ * shares one basis.
  * @param label - What the call makes, such as 画质提升.
  * @param quotes - Each item's quote.
  * @param total - The call's price; null when any item has none.
  * @param most - The most the call can be charged; null when an unpriced item has no cap.
- * @returns For example 「画质提升（mediakit-upscale），共 1 条，报价未定，最多 ¥0.38。计价：……」.
+ * @returns For example 「画质提升（mediakit-upscale），共 1 条，按 12.48 秒计，报价 ¥0.26。计价：……」.
  */
 function cardText(label: string, quotes: readonly MuseGenerationQuote[], total: number | null, most: number | null): string {
   const models = [...new Set(quotes.flatMap(item => item.model === undefined ? [] : [item.model]))]
   const [basis, ...otherBases] = new Set(quotes.map(item => item.basis))
+  const seconds = quotes.flatMap(item => item.source_seconds === undefined ? [] : [item.source_seconds])
+  const length = seconds.length === 0 || seconds.length !== quotes.length ? '' : `，按 ${seconds.join('、')} 秒计`
   const price = total !== null ? `报价 ${yuan(total)}` : most !== null ? `报价未定，最多 ${yuan(most)}` : '报价 未定价'
-  return `${label}${models.length === 0 ? '' : `（${models.join('、')}）`}，共 ${quotes.length} 条，${price}。`
+  return `${label}${models.length === 0 ? '' : `（${models.join('、')}）`}，共 ${quotes.length} 条${length}，${price}。`
     + (basis !== undefined && otherBases.length === 0 ? `计价：${basis}。` : '')
 }
 
@@ -1285,9 +1341,40 @@ export function mountMuseGenerationTools(ctx: Context,
   // Fills the type of a body whose source is a workspace file; run() replaces it with the uploaded reference before any quote.
   const placeholder = brandString<MuseGenerationRef>('pending-upload')
 
+  /**
+   * Read the length of a working-folder video, and for an upscale its frame rate, with FFprobe confined by the Session's file
+   * policy, for the gateway to price the upload by. A file FFprobe cannot read in time, or a Host without FFprobe or a sandbox
+   * for it, sends neither field and the gateway measures the upload itself.
+   * @param exec - The calling tool run; its agent's working folder holds the file.
+   * @param path - The file as the agent named it.
+   * @param fps - Whether to read the frame rate too.
+   * @returns The source fields to send with the quote and the submission.
+   * @throws {MuseGenerationError} `invalid-input` for a file the upload would refuse: outside the working folder, missing or
+   *   not a supported video.
+   */
+  async function sourceLength(exec: ToolRunContext, path: string, fps: boolean): Promise<{ source_seconds?: number; source_fps?: number }> {
+    const agent = exec.agent
+    const { full, root } = await workspaceReal(agent?.session.header.cwd, path, 'video')
+    const subprocess = ctx.get('subprocess'), sandboxPolicy = ctx.get('sandboxPolicy')
+    if (agent === undefined || subprocess === undefined || sandboxPolicy === undefined) return {}
+    const place: CommandPlace = { services: { subprocess, sandbox: ctx.get('sandbox') },
+      policy: sandboxPolicy.resolve({ session: agent.session }), cwd: root, options }
+    const probe = async () => await mediaCommand(place, [await subprocess.resolveExecutable(options.ffprobePath, undefined, exec.signal),
+      '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0',
+      '-show_entries', 'format=duration:stream=avg_frame_rate,r_frame_rate', '-of', 'json', full], exec.signal)
+    let report: string | undefined
+    try { report = await probe() }
+    catch (_error) {
+      // FFprobe missing, or no sandbox to confine it: the gateway measures the upload itself.
+      exec.signal.throwIfAborted()
+      return {}
+    }
+    return report === undefined ? {} : sourceFields(report, fps)
+  }
+
   ctx.tools.register(defineTool({
     name: 'video_upscale', deferLoading: true,
-    description: 'Upscale one video through the company gateway with the Muse login, charged to the signed-in person; it needs no 剧变 connection or token. The source is a result ref or a video file in the working folder. The upscaled video normally keeps the source\'s sound: check the saved file before saying it has none, and if it has none, generation_job save with audio_from puts the original sound back. quote:true prices it without spending.',
+    description: 'Upscale one video through the company gateway with the Muse login, charged to the signed-in person; it needs no 剧变 connection or token. The source is a result ref or a video file in the working folder. The quote follows the source\'s length, which Muse measures on this computer first for a working-folder file, and source_seconds on the quote is the length it used; the charge follows the supplier\'s actual output, usually the same length. The upscaled video normally keeps the source\'s sound: check the saved file before saying it has none, and if it has none, generation_job save with audio_from puts the original sound back. quote:true prices it without spending.',
     parameters: { request_id: requestId, quote, project, ...videoSource,
       resolution: { type: 'string', description: 'Target resolution, for example 1080p.' }, ...videoJobTags },
     output: outputSpec,
@@ -1295,15 +1382,16 @@ export function mountMuseGenerationTools(ctx: Context,
     async execute(args, exec) {
       return submitOrFail(exec.signal, async () => {
         const input = source(args)
+        const length = args.file === undefined ? {} : await sourceLength(exec, args.file, true)
         return run(exec, 'upscale', '画质提升', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
-          ...(args.resolution === undefined ? {} : { resolution: args.resolution }), ...jobTags(args) } }], args.quote === true)
+          ...(args.resolution === undefined ? {} : { resolution: args.resolution }), ...length, ...jobTags(args) } }], args.quote === true)
       })
     },
   }))
 
   ctx.tools.register(defineTool({
     name: 'subtitle_erase', deferLoading: true,
-    description: 'Remove burned-in subtitles from one video through the company gateway with the Muse login, charged to the signed-in person; it needs no 剧变 connection or token. The source is a result ref or a video file in the working folder. region (x, y, w, h from 0 to 1, top-left origin) limits erasing to the subtitle area; without it the supplier finds the text. quote:true prices it without spending.',
+    description: 'Remove burned-in subtitles from one video through the company gateway with the Muse login, charged to the signed-in person; it needs no 剧变 connection or token. The source is a result ref or a video file in the working folder. The quote follows the source\'s length, which Muse measures on this computer first for a working-folder file, and source_seconds on the quote is the length it used; the charge follows the supplier\'s actual output, usually the same length. region (x, y, w, h from 0 to 1, top-left origin) limits erasing to the subtitle area; without it the supplier finds the text. quote:true prices it without spending.',
     parameters: { request_id: requestId, quote, project, ...videoSource,
       region: { type: 'object', additionalProperties: false, properties: {
         x: { type: 'number', required: true }, y: { type: 'number', required: true }, w: { type: 'number', required: true }, h: { type: 'number', required: true },
@@ -1318,8 +1406,9 @@ export function mountMuseGenerationTools(ctx: Context,
           || region !== undefined && (region.w === 0 || region.h === 0 || region.x + region.w > 1 || region.y + region.h > 1)) {
           throw new MuseGenerationError('invalid-input', 'region 要在画面以内，数值 0–1。')
         }
+        const length = args.file === undefined ? {} : await sourceLength(exec, args.file, false)
         return run(exec, 'erase', '字幕擦除', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
-          ...(region === undefined ? {} : { region }), ...jobTags(args) } }], args.quote === true)
+          ...(region === undefined ? {} : { region }), ...length, ...jobTags(args) } }], args.quote === true)
       })
     },
   }))

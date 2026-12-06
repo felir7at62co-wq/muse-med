@@ -98,7 +98,7 @@ export interface MuseGenerationQuote {
   readonly cap_fen?: number | null | undefined
   /** `cap_fen` in yuan with two decimals, as text. */
   readonly cap_yuan?: string | null | undefined
-  /** The source video's length in seconds as the gateway measured it for an upscale or erase; absent when it could not. */
+  /** The source video's length in seconds that the gateway quoted an upscale or erase by; the charge follows the supplier's output. */
   readonly source_seconds?: number | undefined
 }
 
@@ -161,12 +161,18 @@ export interface MuseVideoRequest extends MuseGenerationCommon {
 export interface MuseUpscaleRequest extends MuseGenerationCommon {
   readonly source: MuseGenerationRef
   readonly resolution?: string
+  /** Length in seconds of the uploaded source file as read on this computer, at most 3 decimals; absent when not read. */
+  readonly source_seconds?: number
+  /** Frame rate of the uploaded source file's first video stream as read on this computer, at most 3 decimals; absent when not read. */
+  readonly source_fps?: number
 }
 
 /** Burned-in subtitle removal from one stored source; omission of `region` asks the supplier to find the text. */
 export interface MuseEraseRequest extends MuseGenerationCommon {
   readonly source: MuseGenerationRef
   readonly region?: MuseGenerationRegion
+  /** Length in seconds of the uploaded source file as read on this computer, at most 3 decimals; absent when not read. */
+  readonly source_seconds?: number
 }
 
 /** Request body by operation. */
@@ -463,7 +469,7 @@ export interface MuseGenerationModels {
 export type MuseGenerationFailure =
   | 'sign-in-required' | 'quota-exhausted' | 'upstream-unavailable' | 'request-conflict' | 'rate-limited' | 'invalid-input'
   | 'forbidden' | 'not-found' | 'not-ready' | 'gone' | 'uncertain' | 'server-not-configured' | 'invalid-response'
-  | 'unavailable' | 'upload-failed' | 'file-too-large' | 'portrait-fallback-unconfirmed'
+  | 'unavailable' | 'upload-failed' | 'file-too-large' | 'portrait-fallback-unconfirmed' | 'source-length-unknown'
 
 /** Origin-bound private session and explicit transport limits supplied by the product. */
 export interface MuseGenerationOptions {

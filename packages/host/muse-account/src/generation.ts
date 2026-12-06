@@ -143,6 +143,7 @@ const REFUSALS: Readonly<Record<string, MuseGenerationFailure>> = {
   forbidden: 'forbidden', not_found: 'not-found', not_ready: 'not-ready', gone: 'gone', invalid_request: 'invalid-input',
   gen_not_configured: 'server-not-configured', gateway_restarting: 'unavailable', cursor_mismatch: 'invalid-input',
   model_unavailable: 'invalid-input', portrait_fallback_unconfirmed: 'portrait-fallback-unconfirmed',
+  source_length_unknown: 'source-length-unknown',
 }
 
 /** Fixed generation failure; the gateway's short reason is kept only for codes it owns. */
