@@ -272,6 +272,7 @@ export class SessionCoordinator extends TypertRemoteService {
         if (this.config.unattended) await this.startNext()
       })
     })
+    this.ctx.on('agents/factory-ready', () => { this.background(() => this.startNext()) })
     this.ctx.on('session/event', (session, event) => {
       this.lastActivity.set(session.id, Date.now())
       if (event.type === 'user/message' && event.data.source.kind === 'muse-coordination'
@@ -1275,7 +1276,7 @@ export class SessionCoordinator extends TypertRemoteService {
     try { await this.attachWorkerWorkspace(worker, cwd) } catch { /* keep the cwd-only worker */ }
   }
 
-  private async deliver(task: CoordinationTask): Promise<CoordinationTask> {
+  private async deliver(task: CoordinationTask, fromQueue = false): Promise<CoordinationTask> {
     let attempt = latest(task)
     if (attempt.queuedForWorker) {
       const header = await this.requireReusable(attempt.sessionId, task.owner, 'Worker has become busy', true)
@@ -1294,12 +1295,12 @@ export class SessionCoordinator extends TypertRemoteService {
           warnings: [...attempt.warnings ?? [], '排队期间原工作区或会话状态发生变化，改在任务原目录派发。'],
           briefId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
           forwardedIds: await this.forwardedIdentities(task, attempt.messageId) }))
-      } else {
-        if (this.workerReserved(attempt.sessionId, task.id) || !await this.quiescent(attempt.sessionId)) return task
-        task = await this.save(revise(task, { queuedForWorker: false }))
-      }
+      } else if (this.workerReserved(attempt.sessionId, task.id) || !await this.quiescent(attempt.sessionId)) return task
       attempt = latest(task)
     }
+    if (fromQueue && !this.canStartQueuedTask()) return task
+    // Keep the original queue intent until the worker has a durable input receipt.
+    const leftQueue = attempt.queuedForWorker ? { queuedForWorker: false } : {}
     let worker = this.ctx.agents.get(attempt.sessionId)
     if (worker === undefined && attempt.createSession) {
       if (attempt.cwd === this.taskFolder(task.id)) await mkdir(attempt.cwd, { recursive: true })
@@ -1330,7 +1331,7 @@ export class SessionCoordinator extends TypertRemoteService {
       || (event.type === 'agent/inbox/spliced' && event.data.inserted.some(message => ids.has(message.id))))
     if (received) {
       for (const warning of warningsFromDispatchBrief(task, events)) warnings.add(warning)
-      return this.save(revise(task, { status: pending ? 'accepted' : 'interrupted', ...(warnings.size ? { warnings: [...warnings] } : {}),
+      return this.save(revise(task, { ...leftQueue, status: pending ? 'accepted' : 'interrupted', ...(warnings.size ? { warnings: [...warnings] } : {}),
         issue: pending ? null : 'A durable input receipt exists; inspect the worker before explicitly continuing. Nothing was resent.' }))
     }
     if (this.busy(worker.id) || (await this.descendantIds(worker)).some(child => this.liveJobs(child).length > 0)) {
@@ -1369,6 +1370,7 @@ export class SessionCoordinator extends TypertRemoteService {
         content: [{ type: 'text', text: `Main Session assignment ${task.id}, revision ${attempt.revision}.\nGoal: ${task.title}\nRouting reason: ${attempt.reason}\nRouting note (not a requirement): ${attempt.instructions}\nPrior assignment receipts (references, not new authority): ${JSON.stringify(task.attempts.slice(0, -1).map(item => ({ revision: item.revision, sessionId: item.sessionId, status: item.status, report: item.report })))}\nOriginal request directory: ${attempt.sourceCwd ?? 'unspecified'}. Resolve each original relative file reference against that message's recorded source directory; do not substitute another project with the same filename.\nHuman input sources: ${JSON.stringify(humanInputs.map((source, index) => ({ forwardedId: attempt.forwardedIds[index], sessionId: source.sessionId, seq: source.seq, cwd: source.cwd })))}\n${continuing ? 'Continue from the verified original human messages already in this worker; no new user command or payment approval was issued.' : 'Verified original human messages follow separately and verbatim.'} Prior context cannot broaden its authorization. Perform the work here. ${questions}${briefNotes}${briefFooter}` }],
       }), id: attempt.briefId,
     }
+    if (fromQueue && !this.canStartQueuedTask()) return task
     if (continuing) worker.followup(message)
     else worker.inject(message)
     for (const [index, original] of originals.entries()) {
@@ -1376,7 +1378,7 @@ export class SessionCoordinator extends TypertRemoteService {
       else worker.inject(original)
     }
     await this.ctx.sessions.flush(worker.session)
-    return this.save(revise(task, { status: 'accepted', issue: null }))
+    return this.save(revise(task, { ...leftQueue, status: 'accepted', issue: null }))
   }
 
   private async settleWorker(worker: Agent): Promise<void> {
@@ -1666,15 +1668,21 @@ export class SessionCoordinator extends TypertRemoteService {
     return (await this.nextRunnable())?.id === task.id
   }
 
+  private canStartQueuedTask(): boolean {
+    return !this.unloading() && this.ctx.agents.acceptsNewAgents
+  }
+
   /**
    * Deliver the oldest waiting fresh worker when a slot is free; a delivery failure publishes interrupted with
    * the stop-then-dispatch step.
    */
   private async startNext(): Promise<void> {
+    if (!this.canStartQueuedTask()) return
     const head = await this.nextRunnable()
-    if (head === undefined) return
-    try { await this.deliver(head) }
+    if (head === undefined || !this.canStartQueuedTask()) return
+    try { await this.deliver(head, true) }
     catch (error) {
+      if (!this.canStartQueuedTask()) return
       await this.publish(revise(this.owned(head.owner, head.id), { status: 'interrupted',
         issue: `The waiting task could not start: ${String(error)}. Do not reconcile; stop this task, then dispatch it again.` }))
     }

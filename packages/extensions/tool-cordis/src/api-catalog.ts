@@ -6069,6 +6069,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.signal - the current turn\'s explicit abort signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
+    name: 'agents/factory-ready',
+    mode: 'emit',
+    signature: '\'agents/factory-ready\'(): void',
+    summary: 'An Agent factory registered and can accept new lifecycle requests.',
+    description: 'An Agent factory registered and can accept new lifecycle requests.',
+    parameters: [],
+  },
+  {
     name: 'api-session/activity',
     mode: 'emit',
     signature: '\'api-session/activity\'(sessionId: SessionId, updatedAt: number): void',

@@ -272,6 +272,7 @@ export const EVENT_SCOPE_PAGE: Record<string, string> = {
   'plugin-manager': 'boot.md',
   'plugin-market': 'boot.md',
   'agent': 'core.md',
+  'agents': 'core.md',
   'agent-loop': 'core.md',
   'agent-preset': 'core.md',
   'api-session': 'session.md',

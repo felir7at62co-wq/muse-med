@@ -382,6 +382,7 @@ export class AgentRegistry extends Service {
       // actual owner context below.
       const target = (factory as AgentFactory & { [symbols.original]?: AgentFactory })[symbols.original] ?? factory
       this.factory = { target }
+      this.ctx.emit('agents/factory-ready')
       return () => { this.factory = undefined }
     }, 'agents.setFactory()')
     // The exact cordis effect disposer (the agents.register() convention): a
@@ -390,6 +391,11 @@ export class AgentRegistry extends Service {
     // registration under that effect.
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; direct return preserves disposer identity
     return dispose
+  }
+
+  /** Whether the runtime currently admits new Agent lifecycles. */
+  get acceptsNewAgents(): boolean {
+    return this.factory !== undefined
   }
 
   /** Return the active creation factory. */
