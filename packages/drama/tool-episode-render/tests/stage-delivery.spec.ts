@@ -779,8 +779,9 @@ describe('stageEpisodeDelivery', () => {
     await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow('已记录需调整字幕')
     const directory = join(f.project, '_probe/delivery-config/episode-reviews/26')
     const report = join(directory, f.sha256 + '.json')
-    expect(JSON.parse(await readFile(report, 'utf8'))).toMatchObject({ status: 'repair_required',
-      pending: expect.arrayContaining(['0.467–0.660 秒「现在」(recognized_without_subtitle)']) })
+    const saved: unknown = JSON.parse(await readFile(report, 'utf8'))
+    expect(saved).toHaveProperty('status', 'repair_required')
+    expect(saved).toHaveProperty('pending', expect.arrayContaining(['0.467–0.660 秒「现在」(recognized_without_subtitle)']))
     expect(await readdir(directory)).toEqual([f.sha256 + '.json'])
     await expectNoDelivery(f)
   })
