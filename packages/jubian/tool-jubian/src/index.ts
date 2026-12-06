@@ -848,7 +848,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const before = await readProjectBudget(ledger, args.script_id)
         if (episodeIds.every(id => before.episode_video_limits_cents?.[String(id)] === cents)) return { ...before }
         if (before.revision !== args.expected_revision) throw new Error('Budget revision changed; read it again before requesting approval.')
-        const answer = await questions.ask({ questions: [question], agent: exec.agent, signal: exec.signal, callId: exec.callId })
+        const answer = await questions.ask({ questions: [question], agent: exec.agent, signal: exec.signal })
         if (answer.answers.length !== 1 || answer.answers[0]?.id !== question.id
           || answer.answers[0].selected.length !== 1 || answer.answers[0].selected[0] !== '同意' || answer.answers[0].custom !== undefined) {
           throw new Error('Episode video budget was not approved.')

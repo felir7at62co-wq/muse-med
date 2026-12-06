@@ -10,7 +10,7 @@
  */
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -199,6 +199,8 @@ it('asks the human to approve resolved episode IDs and keeps the existing projec
   ctx.on('user-questions/request', async (request) => {
     const question = request.questions[0]!
     expect(request.agent?.session.id).toBe(SessionId('episode-budget-operator'))
+    expect(request.agent?.session.header.cwd).toBe(project)
+    expect(request.wait).toBeUndefined()
     asked.push(question.question)
     return { answers: [{ id: question.id, selected: [asked.length === 1 ? '拒绝' : '同意'] }] }
   })
@@ -226,6 +228,11 @@ it('asks the human to approve resolved episode IDs and keeps the existing projec
   })
   const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
   expect(results.map(result => result.data.message.isError ?? false)).toEqual([true, true, false, false])
+  const saved: unknown = JSON.parse(await readFile(join(ledgerRoot, 'authorization.json'), 'utf8'))
+  expect(saved).toMatchObject({ episode_video_approval_history: [{
+    kind: 'user-answer', reference: 'episode-budget-operator/approved-episode-budget',
+    script_id: 2708, episode_ids: [401, 402], limit_cents: 10000,
+  }] })
   expect(await ledger.records()).toEqual([])
 })
 
