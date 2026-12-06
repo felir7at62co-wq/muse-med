@@ -1,0 +1,165 @@
+name: PR371 temporary Linux snapshot diagnostics
+
+# Diagnostic output only. This branch does not replace or modify product CI.
+on:
+  push:
+    branches: [diag/pr371-linux-snapshot-20261206]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr371-linux-snapshot-diagnostics-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DSH_TELEMETRY_DISABLED: '1'
+  DSH_GATE_CONCURRENCY: '1'
+  DSH_SNAPSHOT_MAX_CONCURRENCY: '1'
+  DSH_SNAPSHOT_MAX_WORKERS: '1'
+
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/diag/pr371-linux-snapshot-20261206'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Use runner-owned temporary storage
+        run: |
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "NODE_COMPILE_CACHE=$RUNNER_TEMP/node-compile-cache" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24'
+
+      - name: Verify exact source and freeze historical inputs
+        run: |
+          mkdir -p .artifacts/pr371-linux
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { execFileSync } from 'node:child_process'
+          import { createHash } from 'node:crypto'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
+          assert.equal(git('rev-parse', 'HEAD^'), '6954f3a73663dac2f942c3ee288d956df183da03')
+          assert.deepEqual(git('diff', '--name-only', 'HEAD^', 'HEAD').split('\n'), [
+            '.github/workflows/pr371-linux-snapshot-diagnostics.yml',
+          ])
+          const files = git('ls-files', 'snapshots/session').split('\n').filter(file =>
+            /\/session(?:\.\d+)?(?:\.v\d+)?\.jsonl(?:\.(?:zstd|gz))?$/u.test(file)
+            || /\/replay(?:\.[^/]+)?\.json$/u.test(file))
+          assert.ok(files.length > 100)
+          const records = files.map(path => ({ path,
+            sha256: createHash('sha256').update(readFileSync(path)).digest('hex') }))
+          writeFileSync('.artifacts/pr371-linux/canonical-before.json', JSON.stringify(records, null, 2) + '\n')
+          writeFileSync('.artifacts/pr371-linux/source.json', JSON.stringify({
+            head: git('rev-parse', 'HEAD'), sourceHead: git('rev-parse', 'HEAD^'), node: process.version,
+            pnpm: execFileSync('pnpm', ['--version'], { encoding: 'utf8' }).trim(),
+          }, null, 2) + '\n')
+          NODE
+
+      - name: Configure pnpm store path
+        id: pnpm-store
+        run: |
+          store_root="$HOME/.local/share/pnpm/store"
+          echo "PNPM_CONFIG_STORE_DIR=$store_root" >> "$GITHUB_ENV"
+          store_path=$(PNPM_CONFIG_STORE_DIR="$store_root" pnpm store path --silent)
+          echo "path=$store_path" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: Linux-node-24-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            Linux-node-24-pnpm-
+
+      - name: Install locked dependencies and prepare the normal Linux sandbox
+        run: |
+          pnpm install --frozen-lockfile
+          bash scripts/prepare-ci-bubblewrap.sh
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
+
+      - name: Build the exact source artifacts
+        run: |
+          set -euo pipefail
+          pnpm run build:artifacts 2>&1 | tee .artifacts/pr371-linux/build.log
+          node scripts/prepare-visualize-snapshot.mjs 2>&1 | tee .artifacts/pr371-linux/visualize-prepare.log
+
+      - name: Official keyless refresh of exactly four owners
+        env:
+          DSH_EXAMPLE_MODE: lib
+          DSH_SNAPSHOT: refresh
+        run: |
+          set -euo pipefail
+          pnpm exec vitest run --config vitest.snapshot.config.ts --project headless snapshots/session/headless.snapshot.ts -t '(muse-frame-offload-compacted|muse-manuscript-user-revisions|muse-video-review-provider-path|muse-visualize) through dsh --profile headless$' --reporter=default --reporter=json --outputFile=.artifacts/pr371-linux/refresh.json 2>&1 | tee .artifacts/pr371-linux/refresh.log
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { readFileSync } from 'node:fs'
+          const result = JSON.parse(readFileSync('.artifacts/pr371-linux/refresh.json', 'utf8'))
+          assert.equal(result.success, true)
+          assert.equal(result.numPassedTests, 4)
+          assert.equal(result.numFailedTests, 0)
+          NODE
+
+      - name: Strict keyless replay of the generated four owners
+        env:
+          DSH_EXAMPLE_MODE: lib
+          DSH_SNAPSHOT: replay
+        run: |
+          set -euo pipefail
+          pnpm exec vitest run --config vitest.snapshot.config.ts --project headless snapshots/session/headless.snapshot.ts -t '(muse-frame-offload-compacted|muse-manuscript-user-revisions|muse-video-review-provider-path|muse-visualize) through dsh --profile headless$' --reporter=default --reporter=json --outputFile=.artifacts/pr371-linux/replay.json 2>&1 | tee .artifacts/pr371-linux/replay.log
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { readFileSync } from 'node:fs'
+          const result = JSON.parse(readFileSync('.artifacts/pr371-linux/replay.json', 'utf8'))
+          assert.equal(result.success, true)
+          assert.equal(result.numPassedTests, 4)
+          assert.equal(result.numFailedTests, 0)
+          NODE
+
+      - name: Verify every historical input is byte-identical
+        if: always()
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { createHash } from 'node:crypto'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const records = JSON.parse(readFileSync('.artifacts/pr371-linux/canonical-before.json', 'utf8'))
+          for (const record of records) assert.equal(
+            createHash('sha256').update(readFileSync(record.path)).digest('hex'), record.sha256, record.path)
+          writeFileSync('.artifacts/pr371-linux/canonical-verified.json', JSON.stringify({ count: records.length, unchanged: true }) + '\n')
+          NODE
+          git diff --stat > .artifacts/pr371-linux/generated-diff-stat.txt
+
+      - name: Upload generated expectations and diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: pr371-linux-four-owner-generated
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            .artifacts/pr371-linux/
+            snapshots/session/muse-frame-offload-compacted/*.expected.jsonl
+            snapshots/session/muse-frame-offload-compacted/tool-schemas*.expected.json
+            snapshots/session/muse-frame-offload-compacted/system-prompt*.expected.md
+            snapshots/session/muse-manuscript-user-revisions/*.expected.jsonl
+            snapshots/session/muse-manuscript-user-revisions/tool-schemas*.expected.json
+            snapshots/session/muse-manuscript-user-revisions/system-prompt*.expected.md
+            snapshots/session/muse-video-review-provider-path/*.expected.jsonl
+            snapshots/session/muse-video-review-provider-path/tool-schemas*.expected.json
+            snapshots/session/muse-video-review-provider-path/system-prompt*.expected.md
+            snapshots/session/muse-visualize/*.expected.jsonl
+            snapshots/session/muse-visualize/tool-schemas*.expected.json
+            snapshots/session/muse-visualize/system-prompt*.expected.md
