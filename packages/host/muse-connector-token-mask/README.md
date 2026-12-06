@@ -87,6 +87,8 @@ The event changes earlier messages, so the next request reuses the provider cach
 
 - **Short tokens are not hidden** — the event refuses a call whose token is shorter than eight characters after normalization, because replacing a short string would also change ordinary words; the tool rejects such a token without storing it.
 - **Only the named call's token** — the projection hides the token of one `muse_connector_token` call. A call a `run_code` program made is found in its `tool/ptc-dispatch-start` event, read as logged JSON because this package does not depend on the PTC package; a message or result after the event is not changed.
+- **A token a program prints** — a `run_code` program that prints the token puts it in a result that follows the masking event, so the result keeps it.
+- **What was sent before the event** — the person's message and the call reached the model provider, including the copy the title model read, and the log keeps them; hiding changes only later requests.
 
 <a id="dev-note"></a>
 ### Dev Note

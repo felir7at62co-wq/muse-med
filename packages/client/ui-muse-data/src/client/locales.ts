@@ -133,7 +133,7 @@ export const en = {
   connectorCardSignIn: 'This computer is not signed in to Muse, or the sign-in expired. Sign in from Settings first.',
   connectorCardRateLimited: 'Too many saves in one minute. Try again in a minute.',
   connectorCardNotConfigured: 'The server does not offer this connector yet. Ask an administrator.',
-  connectorCardUncertain: 'The server did not answer in time, so the save is unconfirmed. Check Settings → Connectors.',
+  connectorCardUncertain: 'The server did not answer in time, so the save is unconfirmed. Check Settings → Connections → Connectors.',
   connectorCardUnavailable: 'The server is unavailable. Try again later.',
   connectorCardLost: 'No reply arrived for this save. Try again.',
 }
@@ -272,7 +272,7 @@ export const zh = {
   connectorCardSignIn: '这台电脑还没登录 Muse，或登录已失效。请先在设置里登录。',
   connectorCardRateLimited: '一分钟内存得太多了，等一分钟再试。',
   connectorCardNotConfigured: '服务器上还没开这个连接器，请找管理员。',
-  connectorCardUncertain: '服务器没有及时回答，不能确认存上了没有。请到 设置 → 连接器 看一眼。',
+  connectorCardUncertain: '服务器没有及时回答，不能确认存上了没有。请到 设置 → 连接 → 连接器 看一眼。',
   connectorCardUnavailable: '暂时连不上服务器，稍后再试。',
   connectorCardLost: '没收到保存结果，请重试。',
 }
@@ -411,7 +411,7 @@ export const ja = {
   connectorCardSignIn: 'このコンピューターは Muse にサインインしていないか、サインインの有効期限が切れています。先に設定からサインインしてください。',
   connectorCardRateLimited: '1 分間の保存回数が多すぎます。1 分後にもう一度試してください。',
   connectorCardNotConfigured: 'サーバーではこのコネクタがまだ有効になっていません。管理者に連絡してください。',
-  connectorCardUncertain: 'サーバーが時間内に応答しなかったため、保存されたか確認できません。設定 → コネクタ を確認してください。',
+  connectorCardUncertain: 'サーバーが時間内に応答しなかったため、保存されたか確認できません。設定 → 接続 → コネクタ を確認してください。',
   connectorCardUnavailable: 'サーバーに接続できません。後でもう一度試してください。',
   connectorCardLost: '保存の結果が届きませんでした。もう一度試してください。',
 }
@@ -550,7 +550,7 @@ export const es = {
   connectorCardSignIn: 'Este equipo no ha iniciado sesión en Muse o la sesión caducó. Inicia sesión primero desde Ajustes.',
   connectorCardRateLimited: 'Demasiados guardados en un minuto. Inténtalo de nuevo dentro de un minuto.',
   connectorCardNotConfigured: 'El servidor aún no ofrece este conector. Consulta a un administrador.',
-  connectorCardUncertain: 'El servidor no respondió a tiempo, así que no se puede confirmar el guardado. Revisa Ajustes → Conectores.',
+  connectorCardUncertain: 'El servidor no respondió a tiempo, así que no se puede confirmar el guardado. Revisa Ajustes → Conexiones → Conectores.',
   connectorCardUnavailable: 'El servidor no está disponible. Inténtalo más tarde.',
   connectorCardLost: 'No llegó respuesta para este guardado. Inténtalo de nuevo.',
 }
@@ -689,7 +689,7 @@ export const fr = {
   connectorCardSignIn: 'Cet ordinateur n’est pas connecté à Muse ou la connexion a expiré. Connectez-vous d’abord depuis les réglages.',
   connectorCardRateLimited: 'Trop d’enregistrements en une minute. Réessayez dans une minute.',
   connectorCardNotConfigured: 'Le serveur ne propose pas encore ce connecteur. Contactez un administrateur.',
-  connectorCardUncertain: 'Le serveur n’a pas répondu à temps ; l’enregistrement n’est pas confirmé. Vérifiez Réglages → Connecteurs.',
+  connectorCardUncertain: 'Le serveur n’a pas répondu à temps ; l’enregistrement n’est pas confirmé. Vérifiez Réglages → Connexions → Connecteurs.',
   connectorCardUnavailable: 'Le serveur est indisponible. Réessayez plus tard.',
   connectorCardLost: 'Aucune réponse n’est arrivée pour cet enregistrement. Réessayez.',
 }
@@ -828,7 +828,7 @@ export const de = {
   connectorCardSignIn: 'Dieser Computer ist nicht bei Muse angemeldet oder die Anmeldung ist abgelaufen. Melden Sie sich zuerst in den Einstellungen an.',
   connectorCardRateLimited: 'Zu viele Speichervorgänge in einer Minute. Versuchen Sie es in einer Minute erneut.',
   connectorCardNotConfigured: 'Der Server bietet diesen Connector noch nicht an. Wenden Sie sich an einen Administrator.',
-  connectorCardUncertain: 'Der Server hat nicht rechtzeitig geantwortet; das Speichern ist unbestätigt. Prüfen Sie Einstellungen → Connectors.',
+  connectorCardUncertain: 'Der Server hat nicht rechtzeitig geantwortet; das Speichern ist unbestätigt. Prüfen Sie Einstellungen → Verbindungen → Connectors.',
   connectorCardUnavailable: 'Der Server ist nicht erreichbar. Versuchen Sie es später erneut.',
   connectorCardLost: 'Für diesen Speichervorgang kam keine Antwort. Versuchen Sie es erneut.',
 }
@@ -967,7 +967,7 @@ export const ru = {
   connectorCardSignIn: 'Этот компьютер не вошёл в Muse или вход истёк. Сначала войдите в настройках.',
   connectorCardRateLimited: 'Слишком много сохранений за минуту. Повторите через минуту.',
   connectorCardNotConfigured: 'Сервер пока не предоставляет этот коннектор. Обратитесь к администратору.',
-  connectorCardUncertain: 'Сервер не ответил вовремя, сохранение не подтверждено. Проверьте Настройки → Коннекторы.',
+  connectorCardUncertain: 'Сервер не ответил вовремя, сохранение не подтверждено. Проверьте Настройки → Подключения → Коннекторы.',
   connectorCardUnavailable: 'Сервер недоступен. Повторите позже.',
   connectorCardLost: 'Ответ на это сохранение не пришёл. Повторите попытку.',
 }
@@ -1106,7 +1106,7 @@ export const pt = {
   connectorCardSignIn: 'Este computador não está conectado ao Muse ou a sessão expirou. Entre primeiro pelas Configurações.',
   connectorCardRateLimited: 'Muitos salvamentos em um minuto. Tente novamente em um minuto.',
   connectorCardNotConfigured: 'O servidor ainda não oferece este conector. Fale com um administrador.',
-  connectorCardUncertain: 'O servidor não respondeu a tempo, então o salvamento não foi confirmado. Verifique Configurações → Conectores.',
+  connectorCardUncertain: 'O servidor não respondeu a tempo, então o salvamento não foi confirmado. Verifique Configurações → Conexões → Conectores.',
   connectorCardUnavailable: 'O servidor está indisponível. Tente mais tarde.',
   connectorCardLost: 'Nenhuma resposta chegou para este salvamento. Tente novamente.',
 }

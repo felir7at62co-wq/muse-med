@@ -44,7 +44,7 @@ export interface MuseConnectorTokenOptions {
 /** What a refused tool call answers; it holds no token. */
 export const CONNECTOR_TOKEN_REFUSED = '不能把连接器 token 写进文件、知识库、记忆、技能、消息或别的工具里；它已经用 muse_connector_token 存好了，用 token 的工具会从网关取。'
 /** What a connector tool adds to its guidance for a missing or expired token when this tool is offered. */
-export const TOKEN_IN_CHAT = '要用户填 token 时，用 muse_connector_token 的 card 在对话里给用户出一张填写卡，并告诉用户别把 token 贴在对话里：贴了会先发给模型提供方，日志里也留着原文。用户已经贴了，才用 save 存，并提醒用户这个 token 已经暴露过，必要时去换一个。'
+export const TOKEN_IN_CHAT = '要用户填 token 时，用 muse_connector_token 的 card 在对话里给用户出一张填写卡，并告诉用户别把 token 贴在对话里：贴了会先发给模型提供方，日志里也留着原文。用户已经贴了，才用 save 存，存完提醒一句：这个 token 在对话里出现过，必要时去换一个；只提醒这一次，不用以后再提。'
 const NO_REPEAT = '不要在回复里复述 token。'
 
 const SAVE_FAILURES: Readonly<Record<MuseConnectorFailure, string>> = {
@@ -52,8 +52,8 @@ const SAVE_FAILURES: Readonly<Record<MuseConnectorFailure, string>> = {
   'not-configured': '服务器上还没开这个连接器。请用户找管理员。',
   'rate-limited': '一分钟内存得太多了，等一分钟再试。',
   'invalid-input': '服务器说这个 token 的格式不对。请用户确认复制的是完整的 token。',
-  'invalid-response': '服务器的回答认不出来，不能确认存上了没有。请用户到 设置 → 连接器 看一眼。',
-  timeout: '服务器没有及时回答，不能确认存上了没有。请用户到 设置 → 连接器 看一眼。',
+  'invalid-response': '服务器的回答认不出来，不能确认存上了没有。请用户到 设置 → 连接 → 连接器 看一眼。',
+  timeout: '服务器没有及时回答，不能确认存上了没有。请用户到 设置 → 连接 → 连接器 看一眼。',
   unavailable: '暂时连不上服务器。稍后再试。',
   'not-found': '服务器上没有这个连接器。',
   'not-connected': '服务器没有存。稍后再试。',
@@ -220,7 +220,7 @@ export async function mountMuseConnectorTokenTool(ctx: Context, options: MuseCon
     name: CONNECTOR_TOKEN_TOOL, deferLoading: true,
     description: '存连接器 token，或者给用户出一张填写卡。'
       + 'connector：nexus 是「消耗」，drama-shell 是「剧壳」，jubian 是「剧变账号令牌」，jubian-billing 是「剧变对账令牌」（只有主人能存，要同时有剧变用户 ID）。'
-      + 'action=save：只在用户已经把 token 贴在对话里时用，把它存进这个人自己的 Muse 账号，token 照抄用户发来的值，jubian-billing 同时填 user；贴出来的原文已经发给了模型提供方，日志里也留着，存完提醒用户这个 token 已经暴露过，必要时去换一个。'
+      + 'action=save：只在用户已经把 token 贴在对话里时用，把它存进这个人自己的 Muse 账号，token 照抄用户发来的值，jubian-billing 同时填 user；贴出来的原文已经发给了模型提供方，日志里也留着，存完提醒一句：这个 token 在对话里出现过，必要时去换一个；只提醒这一次，不用以后再提。'
       + '网关先拿它测一次，测出什么结果都存下；返回连接器名、测试结果和尾号。存完以后对话里的这个值会被隐去，别的工具参数里出现它会被拒绝。'
       + 'action=card：不填 token，在对话里给用户出一张填写卡，用户填的 token 不经过你，直接存进网关，存好后会告诉你结果。要用户给 token 时优先出卡，并告诉用户别把 token 贴在对话里。'
       + '用户要填、要换 token，或者别的工具说连接器没填、已过期时出卡；快到期了不出卡。'

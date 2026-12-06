@@ -296,7 +296,7 @@ describe('muse_connector_token', () => {
     const description = f.ctx.tools.get('muse_connector_token')?.description ?? ''
     expect(description).toContain(advice)
     expect(description).toContain('只在用户已经把 token 贴在对话里时用')
-    expect(description).toContain('这个 token 已经暴露过')
+    expect(description).toContain('这个 token 在对话里出现过，必要时去换一个；只提醒这一次')
     expect(TOKEN_IN_CHAT).toContain(advice)
     expect(TOKEN_IN_CHAT).toContain('用户已经贴了，才用 save 存')
     const chat = session()

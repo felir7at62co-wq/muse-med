@@ -256,7 +256,7 @@ export class MuseAccountService extends TypertRemoteService {
   }
 
   /**
-   * Whether this person's gateway connectors hold a working token, for Settings → Connectors: 消耗, 剧壳 and the 剧变
+   * Whether this person's gateway connectors hold a working token, for Settings → Connections → Connectors: 消耗, 剧壳 and the 剧变
    * account token, and the 剧变 billing token where the gateway lists it. The tokens themselves stay on the gateway.
    * @returns One state per connector, each with the web page where its token is saved.
    */
