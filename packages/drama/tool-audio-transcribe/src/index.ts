@@ -5,8 +5,11 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import Schema from '@deepseek-ai/schemastery'
 import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { releaseOnUserMessage } from '@deepseek-ai/dsh-tools/user-message-release'
-import { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
-import { finishAudioTranscription, pendingTranscriptionSources, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount } from './runner.ts'
+import { MUSE_ASR_SERVICES, MuseAccountService, MuseAsrError, type MuseAsrServiceVersion } from '@deepseek-ai/dsh-muse-account'
+import {
+  finishAudioTranscription, pendingTranscriptionSources, probeMediaDuration, quoteAudioTranscriptions, refreshAudioTranscriptions,
+  startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount, type AudioCost, type AudioQuoteResult,
+} from './runner.ts'
 
 /**
  * A release check's answer: the release id per input (inputs without one go ahead unstamped) and, when the Host lets
@@ -78,7 +81,16 @@ export const Config: Schema<Config> = Schema.object({
   maxBatchInputs: Schema.number().step(1).min(1).max(100).default(10),
 })
 
+const costSchema = { type: 'object', additionalProperties: false,
+  description: '这张收据按网关标价算的花费，分段的各段相加。state：quoted=任务还在跑，按已核实的音频时长预估；charged=已完成并已计费；not_charged=失败、没收费；partly_charged=有的段计了费、有的段没有。没有这个字段表示网关没报价（旧网关，或还没开计费）。',
+  properties: {
+    fen: { type: 'number', required: true }, yuan: { type: 'string', required: true, description: '同一个金额，单位元，两位小数。' },
+    state: { type: 'string', required: true, enum: ['quoted', 'charged', 'not_charged', 'partly_charged'] },
+    yuan_per_hour: { type: 'number', description: '每音频小时的标价，单位元；各段用了不同档位时没有。' },
+  } } as const
+
 const resultProperties = {
+  cost: costSchema,
   status: { type: 'string', required: true }, receipt: { type: 'string', required: true },
   job_id: { type: 'string', required: true }, diagnostic_job_id: { type: 'string', description: '长音轨结果中的诊断对应此原始分段 ID；所有分段的服务版本和诊断保留在原收据，不代表其他分段同样失败。' }, output_txt: { type: 'string' }, output_json: { type: 'string' }, output_srt: { type: 'string' },
   purpose: { type: 'string', enum: ['subtitles', 'screenplay'] },
@@ -138,12 +150,34 @@ const refreshResult = { type: 'object', additionalProperties: false, properties:
       receipt: { type: 'string', required: true }, job_id: { type: 'string' },
       status: { type: 'string' },
       output_txt: { type: 'string' }, output_json: { type: 'string' }, output_srt: { type: 'string' },
-      error_code: { type: 'string' }, error: { type: 'string' },
+      error_code: { type: 'string' }, error: { type: 'string' }, cost: costSchema,
     },
   } },
 } } as const
 
-const outputSchema = { oneOf: [{ type: 'object', additionalProperties: false, properties: resultProperties }, batchResult, refreshResult] } as const
+const serviceVersion = { type: 'string', enum: MUSE_ASR_SERVICES } as const
+const servicesSchema = { type: 'object', additionalProperties: false, properties: {
+  services: { type: 'array', required: true, description: '这个网关能跑的转写档位；没有 yuan_per_hour 的档位没有标价（还没开计费）。', items: {
+    type: 'object', additionalProperties: false, properties: {
+      service_version: { ...serviceVersion, required: true }, name: { type: 'string', required: true, description: '档位的中文名。' },
+      yuan_per_hour: { type: 'number', description: '每音频小时的标价，单位元。' },
+    },
+  } },
+  default: { ...serviceVersion, required: true, description: '没指定用途时用的档位。' },
+  routes: { type: 'object', additionalProperties: false, required: true, description: '不指定 service 时，各用途走的档位。', properties: {
+    subtitles: { ...serviceVersion, required: true }, screenplay: { ...serviceVersion, required: true },
+  } },
+  items: { type: 'array', description: '带 inputs 时，与 inputs 同序：每个文件的本地时长和各档位的估价。估价按本地量到的时长，网关按核实后的音频时长计费，超过分段长度的音频每段分别进位到分。', items: {
+    type: 'object', additionalProperties: false, properties: {
+      input: { type: 'string', required: true }, audio_seconds: { type: 'number', required: true }, segment_count: { type: 'number', required: true },
+      by_service: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
+        service_version: { ...serviceVersion, required: true }, fen: { type: 'number', required: true }, yuan: { type: 'string', required: true },
+      } } },
+    },
+  } },
+} } as const
+
+const outputSchema = { oneOf: [{ type: 'object', additionalProperties: false, properties: resultProperties }, batchResult, refreshResult, servicesSchema] } as const
 
 /** Prepended to a screenplay-purpose result the service reported as silent; the gateway's recovery fields stay unchanged. */
 const SILENT_SCREENPLAY_NOTE = '剧本用途音轨被云端判为无语音（silent），不等于本集没有对白。先用 video_ocr 读硬字幕、用 video_inspect 核对口型和画面，不要只凭少量抽帧补写台词。确有对白时可用单个 input 并带 purpose: screenplay 再 start 重转一次（新版本，会计费；批量 inputs 只返回原 silent 收据）；重转仍为 silent 就以字幕和画面为准，不再重转。'
@@ -151,16 +185,72 @@ const SILENT_SCREENPLAY_NOTE = '剧本用途音轨被云端判为无语音（sil
 /** Most receipts one refresh call accepts; they are queried one after another in this call. */
 const MAX_REFRESH_RECEIPTS = 100
 
+/** Each service's name in Chinese, as the person knows it. */
+const SERVICE_NAMES: Readonly<Record<MuseAsrServiceVersion, string>> = { flash: '极速版', 'standard-v1': '标准 1.0', 'standard-v2': '标准 2.0' }
+
+const COST_STATES: Readonly<Record<AudioCost['state'], string>> = {
+  quoted: '预估，转写结束时按核实的时长结算', charged: '已计费', not_charged: '没收费', partly_charged: '部分已计费',
+}
+
+/** The cost of one receipt as a sentence the model passes on to the person. */
+function costSentence(cost: AudioCost): string {
+  return `转写花费 ¥${cost.yuan}（${COST_STATES[cost.state]}${cost.yuan_per_hour === undefined ? '' : `；标价每小时 ¥${cost.yuan_per_hour}`}）。`
+}
+
+/** What a gateway without the services route answers a start that names a service. */
+const NO_SERVICES_ROUTE = '这个网关还不能指定转写档位（没有档位和标价的接口）。不带 service 重试，会按用途由网关自己选档位。'
+
+/**
+ * Check that the gateway offers a service before anything is uploaded; a gateway before the service header would ignore the
+ * choice and charge another service.
+ * @param account - Current Host account operations.
+ * @param service - The service the caller named.
+ * @param signal - Cancellation.
+ * @throws When the gateway has no services route or does not offer the service.
+ */
+async function assertServiceOffered(account: AudioAccount, service: MuseAsrServiceVersion, signal?: AbortSignal): Promise<void> {
+  const listing = await account.audioServices(signal).catch((error: unknown) => {
+    if (error instanceof MuseAsrError && error.code === 'server-not-configured') throw new Error(NO_SERVICES_ROUTE)
+    throw error
+  })
+  if (!listing.services.some(row => row.service_version === service)) {
+    throw new Error(`这台服务器没开 ${service}；能用的档位：${listing.services.map(row => row.service_version).join('、')}。`)
+  }
+}
+
+/** The services result: names, drop an unpriced price, and the estimates of the inputs. */
+function servicesResult(quote: AudioQuoteResult) {
+  return {
+    services: quote.services.map(({ service_version, yuan_per_hour }) => ({ service_version, name: SERVICE_NAMES[service_version],
+      ...(yuan_per_hour === null ? {} : { yuan_per_hour }) })),
+    default: quote.default, routes: { subtitles: quote.routes.subtitles, screenplay: quote.routes.screenplay },
+    ...(quote.items === undefined ? {} : { items: quote.items.map(item => ({ ...item, by_service: [...item.by_service] })) }),
+  }
+}
+
+/** One paragraph for the person: the services with their prices, where each purpose goes, and the estimates. */
+function servicesSummary(value: Pick<ReturnType<typeof servicesResult>, 'services' | 'routes' | 'items'>): string {
+  const prices = value.services.map(row => `${row.name}${row.yuan_per_hour === undefined ? '' : ` ¥${row.yuan_per_hour}/小时`}`).join('、')
+  const lines = [`转写档位和标价：${prices}。不指定 service 时，字幕用${SERVICE_NAMES[value.routes.subtitles]}、剧本用${SERVICE_NAMES[value.routes.screenplay]}。`]
+  for (const [index, item] of (value.items ?? []).entries()) {
+    const minutes = Math.floor(item.audio_seconds / 60), seconds = Math.round(item.audio_seconds % 60)
+    lines.push(`第${index + 1}项 ${minutes} 分 ${seconds} 秒${item.segment_count > 1 ? `，分 ${item.segment_count} 段` : ''}，估价：`
+      + item.by_service.map(row => `${SERVICE_NAMES[row.service_version]} ¥${row.yuan}`).join('、') + '。')
+  }
+  return lines.join('')
+}
+
 interface BatchStage {
   readonly status?: string
   readonly error?: string
   readonly error_code?: string
   readonly queued?: boolean
+  readonly cost?: { readonly yuan: string }
 }
 
 /** Display the known status for each input in its original batch order. */
 function batchProgress(batch: { readonly items: readonly BatchStage[]; readonly not_started?: readonly string[] }): string {
-  const stages = batch.items.map((item, index) => `第${index + 1}项${batchItemStage(item)}`)
+  const stages = batch.items.map((item, index) => `第${index + 1}项${batchItemStage(item)}${item.cost === undefined ? '' : ` ¥${item.cost.yuan}`}`)
   if (batch.not_started?.length) stages.push(`另有 ${batch.not_started.length} 项本次未开始`)
   return `转写进度：${stages.join('、')}。`
 }
@@ -215,28 +305,32 @@ export function apply(ctx: Context, config: Config): void {
     status: () => museAccount.readLocalStatus(),
     submitAudio: (...args) => museAccount.submitAudio(...args),
     audioStatus: (...args) => museAccount.audioStatus(...args),
+    audioServices: (...args) => museAccount.audioServices(...args),
   }
   ctx.tools.register(defineTool({
     name: 'audio_transcribe',
-    description: '使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张收据，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。收据只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect；不要删除收据，删了就丢了原任务 ID，再 start 会重新计费。说转写准不准、错几处，只能拿用户给的台词原文逐字比，并写明拿什么比的；剧本不是台词原文，没有原文时只说听到了什么、说明没法逐字核对。需要先登录 Muse。',
+    description: '使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张收据，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。收据只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect；不要删除收据，删了就丢了原任务 ID，再 start 会重新计费。说转写准不准、错几处，只能拿用户给的台词原文逐字比，并写明拿什么比的；剧本不是台词原文，没有原文时只说听到了什么、说明没法逐字核对。需要先登录 Muse。档位和价钱：services 列出这个网关的档位（flash 极速版、standard-v1 标准 1.0、standard-v2 标准 2.0）和每小时标价，带 inputs 还会按本地时长估各档位的价钱，不上传、不计费；start 用 service 指定档位，不指定就按用途走。结果里的 cost 是这张收据按标价算的花费，要告诉用户。用户问价、想比较档位，或明确要某个档位时才用 services 和 service，平时不用先查。',
     parameters: {
-      method: { type: 'string', required: true, enum: ['start', 'inspect', 'status', 'refresh'], description: 'start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张收据，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。' },
-      project: { type: 'string', required: true, description: '项目根目录，保存 transcript/jobs 收据及 transcript/raw 版本结果。' },
+      method: { type: 'string', required: true, enum: ['start', 'inspect', 'status', 'refresh', 'services'], description: 'services=只读，列出档位和标价，带 inputs 时按本地时长估价，不上传、不计费；start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张收据，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。' },
+      project: { type: 'string', description: '除 services 外必填：项目根目录，保存 transcript/jobs 收据及 transcript/raw 版本结果。services 带 inputs 时，相对路径以它为基准。' },
       input: { type: 'string', description: 'start 单个输入（与 inputs 二选一）：获授权的本地音频或视频文件路径；相对路径以 project 为基准。' },
-      inputs: { type: 'array', items: { type: 'string' }, description: `start 多集输入（与 input 二选一，1–${config.maxBatchInputs} 个）：获授权的本地音频或视频路径，相对路径以 project 为基准。按顺序逐集提交，每集一张收据；已有同用途且源文件字节未变的收据沿用原收据，不重新计费；请求语种变化时停止并提示核对原收据；源文件字节变化按新输入提交；已完成或已失败的集需要重转时单独用 input。某集被拒或出错时停止，其余列入 not_started。` },
+      inputs: { type: 'array', items: { type: 'string' }, description: `services 的估价输入：本地音频或视频路径；start 多集输入（与 input 二选一，1–${config.maxBatchInputs} 个）：获授权的本地音频或视频路径，相对路径以 project 为基准。按顺序逐集提交，每集一张收据；已有同用途且源文件字节未变的收据沿用原收据，不重新计费；请求语种变化时停止并提示核对原收据；源文件字节变化按新输入提交；已完成或已失败的集需要重转时单独用 input。某集被拒或出错时停止，其余列入 not_started。` },
       wait_seconds: { type: 'number', description: '只读查询总等待（0–30 秒）；默认 0，仅查一轮。超时后沿原收据查询；status 经确认补传的时间另计。' },
       receipt: { type: 'string', description: 'inspect/status 必填：start 返回的 transcript/jobs 收据路径；相对路径以 project 为基准。' },
       receipts: { type: 'array', items: { type: 'string' }, description: `refresh 必填（1–${MAX_REFRESH_RECEIPTS} 张）：要一次刷新的收据路径，相对路径以 project 为基准；逐张实时查询，任何一张出错不影响其余。` },
       language: { type: 'string', enum: ['zh', 'auto'], description: 'start 识别语种；默认 zh。' },
+      service: { type: 'string', enum: MUSE_ASR_SERVICES, description: 'start 档位：flash 极速版、standard-v1 标准 1.0、standard-v2 标准 2.0；不填就按用途走。网关没开这个档位会拒绝，不会偷偷换。同一个源文件换档位会重新转写、重新计费；inspect/status 沿用收据的档位。' },
       purpose: { type: 'string', enum: ['subtitles', 'screenplay'], description: 'start 用途：字幕校时用 subtitles（默认，极速）；音视频转小说或剧本用 screenplay（标准）。inspect/status 沿用收据用途，不可更改同一任务用途。' },
     },
     output: { schema: outputSchema, render: (_args, value): ContentBlock[] => {
+      if ('services' in value) return [{ type: 'text', text: servicesSummary(value) }, { type: 'text', text: JSON.stringify(value) }]
       const results: readonly { status?: string; purpose?: string; error_code?: string }[] = 'items' in value ? value.items : [value]
       const releaseNotice = 'release_notice' in value && typeof value.release_notice === 'string' ? value.release_notice : undefined
       return [
         ...(releaseNotice === undefined ? [] : [{ type: 'text' as const, text: releaseNotice }]),
         ...(results.some(item => item.error_code === 'queue_full') ? [{ type: 'text' as const, text: 'Muse 转写队列已满，请稍后重试' }] : []),
         ...(results.some(item => item.status === 'silent' && item.purpose === 'screenplay') ? [{ type: 'text' as const, text: SILENT_SCREENPLAY_NOTE }] : []),
+        ...('cost' in value ? [{ type: 'text' as const, text: costSentence(value.cost) }] : []),
         ...('refreshed' in value ? [{ type: 'text' as const, text: refreshSummary(value) }]
           : 'items' in value ? [{ type: 'text' as const, text: batchProgress(value) }] : []),
         ...(results.some(item => item.error_code === 'upload-timeout' || item.error_code === 'query-timeout')
@@ -245,12 +339,24 @@ export function apply(ctx: Context, config: Config): void {
       ]
     } },
     execute: async (args, exec) => {
-      const project = projectRoot(args.project, exec.agent?.session.header.cwd)
+      const workspace = exec.agent?.session.header.cwd
+      if (args.method === 'services') {
+        if (args.inputs !== undefined && args.project === undefined) throw new ToolArgsError(['services with inputs requires project'])
+        const quote = await quoteAudioTranscriptions(args.project === undefined ? '' : projectRoot(args.project, workspace), args.inputs ?? [], account, config, exec.signal)
+          .catch((error: unknown) => {
+            if (error instanceof MuseAsrError && error.code === 'server-not-configured') throw new Error(NO_SERVICES_ROUTE)
+            throw error
+          })
+        return servicesResult(quote)
+      }
+      if (args.project === undefined) throw new ToolArgsError([`${args.method} requires project`])
+      const project = projectRoot(args.project, workspace)
       const pacing = { retryBudgetMs: config.uploadRetryBudgetMs }
       if (args.method === 'start') {
         if (args.input !== undefined && args.inputs !== undefined) throw new ToolArgsError(['start accepts input or inputs, not both'])
         if (args.inputs !== undefined && (args.inputs.length === 0 || args.inputs.length > config.maxBatchInputs)) throw new ToolArgsError([`inputs must list 1 to ${config.maxBatchInputs} files`])
         if (args.inputs === undefined && !args.input) throw new ToolArgsError(['start requires input or inputs'])
+        if (args.service !== undefined) await assertServiceOffered(account, args.service, exec.signal)
         const single = args.input ?? ''
         const inputs = args.inputs ?? [single]
         const gate = ctx.get('museTranscribeRelease') as TranscribeReleaseGate | undefined
@@ -264,10 +370,10 @@ export function apply(ctx: Context, config: Config): void {
         try {
           if (args.inputs !== undefined) {
             return { ...await startAudioTranscriptionBatch(project, args.inputs, args.language ?? 'zh', account, config, undefined, args.purpose,
-              exec.signal, pacing, release), ...notice }
+              exec.signal, pacing, release, args.service), ...notice }
           }
           return { ...await startAudioTranscription(project, single, args.language ?? 'zh', account, config, undefined, args.purpose,
-            exec.signal, pacing, release), ...notice }
+            exec.signal, pacing, release, args.service), ...notice }
         } finally {
           verdict?.releaseReservation?.()
         }

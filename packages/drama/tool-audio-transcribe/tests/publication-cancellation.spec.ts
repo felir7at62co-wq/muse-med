@@ -43,6 +43,7 @@ it.each([5, 25].flatMap(duration => ['mkdir', 'output-write', 'receipt-write', '
       status: async () => ({ state: 'signed-in', username: 'alice', verified: false }),
       submitAudio: async (_file, id) => ({ id, status: 'processing' }),
       audioStatus: async id => ({ id, status: 'complete', segments: [{ start: 0, end: 1, text: 'speech' }] }),
+      audioServices: async () => { throw new Error('unexpected services query') },
     }
     const config = { ffmpegPath: 'unused', ffprobePath: 'unused', commandTimeoutMs: 1000,
       maxDurationSeconds: 100, maxAudioBytes: 1024, chunkSeconds: 10 }

@@ -32,7 +32,7 @@ async function fixture(duration = 25) {
   const status = vi.fn<AudioAccount['status']>(async () => ({ state: 'signed-in', username: 'alice', verified: false }))
   const submitAudio = vi.fn<AudioAccount['submitAudio']>(async (_file, id) => ({ id, status: 'processing' }))
   const audioStatus = vi.fn<AudioAccount['audioStatus']>(async id => ({ id, status: 'processing' }))
-  const account: AudioAccount = { status, submitAudio, audioStatus }
+  const account: AudioAccount = { status, submitAudio, audioStatus, audioServices: async () => { throw new Error('unexpected services query') } }
   const media = { probe: async () => duration, encode: async (_source: string, target: string) => { await writeFile(target, 'audio') } }
   return { project, input, account, media, status, submitAudio, audioStatus, jobs: join(project, 'transcript', 'jobs') }
 }

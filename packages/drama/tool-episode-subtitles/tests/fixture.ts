@@ -71,6 +71,7 @@ export function gateway(project: string, script: Script) {
       return job.status === 'complete' ? { id, status: job.segments.length === 0 ? 'silent' : 'complete', ...(job.segments.length === 0 ? {} : { segments: job.segments }) }
         : { id, status: job.status }
     },
+    audioServices: async () => { throw new Error('unexpected services query') },
   }
   return { account, submits, complete: () => { for (const job of jobs.values()) job.status = 'complete' } }
 }

@@ -15,8 +15,8 @@
   en: cbfb676bb9a7a2de
   zh: eaf311136c6f889d
 /deepseek-ai-dsh-tool-audio-transcribe/use-this-package:
-  en: b014d7a5f43bc166
-  zh: b266b82ae7a09a58
+  en: 603228305902fda8
+  zh: ab9ee572fb995372
 /deepseek-ai-dsh-tool-audio-transcribe/understand-the-implementation:
   en: e1e74950d56b0689
   zh: 966b27ad1d9a13c9
@@ -27,14 +27,14 @@
   en: d7b8735d207d112f
   zh: 6bd43630fb9e8a9f
 /deepseek-ai-dsh-tool-audio-transcribe/model-experience/the-audio-transcribe-tool/what-the-model-sees:
-  en: 6b62b67fc6d8d116
-  zh: f05f7530193ac6a1
+  en: f3ffbbd8c0611bc8
+  zh: b66638702e8ce60c
 /deepseek-ai-dsh-tool-audio-transcribe/model-experience/the-audio-transcribe-tool/token-effect:
-  en: de1acc04bfad48e9
-  zh: f541c8dec337f102
+  en: 8ddbe9998d44d5a4
+  zh: 775d89d56dd5dc05
 /deepseek-ai-dsh-tool-audio-transcribe/model-experience/the-audio-transcribe-tool/kv-cache-effect:
-  en: cfd6f3321a392a0b
-  zh: f0795c2166abc902
+  en: b722ef85edd9d650
+  zh: 5647143dcee9c591
 /deepseek-ai-dsh-tool-audio-transcribe/known-limitations-and-deferred-work:
   en: dbd9dba9bded289c
   zh: 60263cc060341338

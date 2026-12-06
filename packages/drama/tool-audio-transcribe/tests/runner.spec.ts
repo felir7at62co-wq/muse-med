@@ -25,6 +25,7 @@ async function setup() {
     status: async () => ({ state: 'signed-in', username: 'alice', verified: false }),
     submitAudio: async (_file, id) => { submits++; expect(await stat(join(project, 'transcript', 'jobs', 'clip-v1.json'))).toBeDefined(); job = { id, status: 'processing' }; return job },
     audioStatus: async (id) => { queries++; return { ...job, id } },
+    audioServices: async () => { throw new Error('unexpected services query') },
   }
   return { project, input, account, setJob: (next: MuseAsrJob) => { job = next }, counts: () => ({ submits, queries }) }
 }
@@ -1406,6 +1407,7 @@ async function episodes(count: number) {
       if (job === undefined) throw new MuseAsrError('job-not-found')
       return job
     },
+    audioServices: async () => { throw new Error('unexpected services query') },
   }
   const jobs = join(project, 'transcript', 'jobs')
   return { project, inputs, media, account, calls, accepted, jobs,

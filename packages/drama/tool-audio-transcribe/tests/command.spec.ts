@@ -62,6 +62,7 @@ async function fixture() {
     status: async () => ({ state: 'signed-in', username: 'fixture', verified: false }),
     submitAudio: async (_file, id) => { submissions.push(id); return { id, status: 'processing' } },
     audioStatus: async () => { throw new Error('unexpected status query') },
+    audioServices: async () => { throw new Error('unexpected services query') },
   }
   const config = { ffprobePath: 'fixture-probe', ffmpegPath: 'fixture-encode', commandTimeoutMs: 2_000,
     maxDurationSeconds: 100, maxAudioBytes: 1_024 }

@@ -33,6 +33,7 @@ async function fixture() {
     status: async () => ({ state: 'signed-in', username: 'alice', verified: false }),
     submitAudio: async (_file, id) => ({ id, status: 'processing' }),
     audioStatus: async id => ({ id, status: 'complete', segments: [{ start: 0, end: 1, text: 'speech' }] }),
+    audioServices: async () => { throw new Error('unexpected services query') },
   }
   const config = { ffmpegPath: 'fixture', ffprobePath: 'fixture', commandTimeoutMs: 1_000, maxDurationSeconds: 60, maxAudioBytes: 1_024 }
   const media = { probe: async () => 30, encode: async (_source: string, target: string) => { await writeFile(target, 'audio') } }

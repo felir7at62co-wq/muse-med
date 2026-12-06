@@ -3,13 +3,13 @@ import { resolve } from 'node:path'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { Context } from '@deepseek-ai/cordis'
-import { MuseAccountService, type MuseAccountStatus } from '@deepseek-ai/dsh-muse-account'
+import { MuseAccountService, MuseAsrError, type MuseAccountStatus } from '@deepseek-ai/dsh-muse-account'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { createUserMessage, ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apply, Config, type TranscribeReleaseGate } from '../src/index.ts'
-import { finishAudioTranscription, pendingTranscriptionSources, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioBatchResult, type AudioRunResult, type AudioRefreshResult } from '../src/runner.ts'
+import { finishAudioTranscription, pendingTranscriptionSources, probeMediaDuration, quoteAudioTranscriptions, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioBatchResult, type AudioRunResult, type AudioRefreshResult } from '../src/runner.ts'
 
 vi.mock('../src/runner.ts', () => ({
   startAudioTranscription: vi.fn(async () => ({ status: 'processing', receipt: 'project/transcript/jobs/source-v1.json', job_id: 'job' })),
@@ -18,6 +18,7 @@ vi.mock('../src/runner.ts', () => ({
   probeMediaDuration: vi.fn(async () => 30),
   finishAudioTranscription: vi.fn(async () => ({ status: 'complete', receipt: 'project/transcript/jobs/source-v1.json', job_id: 'job' })),
   refreshAudioTranscriptions: vi.fn(async () => ({ items: [] })),
+  quoteAudioTranscriptions: vi.fn(async () => ({ services: [], default: 'flash', routes: { subtitles: 'flash', screenplay: 'standard-v2' } })),
 }))
 
 type Agent = NonNullable<Parameters<typeof executeModelToolFixture>[1]['agent']>
@@ -315,4 +316,80 @@ it('passes a release notice on in the start result and shows it first', async ()
   expect(JSON.stringify(single.content?.[0] ?? '')).toContain('现在是提醒档')
   const batch = await call({ method: 'start', project: 'project', inputs: ['原片/0001.mp4'] })
   expect(batch.value).toMatchObject({ release_notice: notice })
+})
+
+const OFFERED = { services: [{ service_version: 'flash', yuan_per_hour: 4.5 }, { service_version: 'standard-v2', yuan_per_hour: 0.8 }], default: 'flash',
+  routes: { subtitles: 'flash', screenplay: 'standard-v2' } } as const
+
+it('names the chosen service to the runner once the gateway offers it, and refuses one it does not offer', async () => {
+  const { call, account } = await fixture()
+  const offered = vi.spyOn(account, 'audioServices').mockResolvedValue(OFFERED)
+  expect((await call({ method: 'start', project: 'project', input: 'source.mp4', service: 'standard-v2' })).isError).toBe(false)
+  expect(vi.mocked(startAudioTranscription).mock.calls.at(-1)?.[10]).toBe('standard-v2')
+  expect((await call({ method: 'start', project: 'project', inputs: ['ep1.mp4'], service: 'flash' })).isError).toBe(false)
+  expect(vi.mocked(startAudioTranscriptionBatch).mock.calls.at(-1)?.[10]).toBe('flash')
+  const refused = await call({ method: 'start', project: 'project', input: 'source.mp4', service: 'standard-v1' })
+  expect(refused).toMatchObject({ isError: true, error: { message: '这台服务器没开 standard-v1；能用的档位：flash、standard-v2。' } })
+  expect(startAudioTranscription).toHaveBeenCalledOnce()
+  offered.mockRejectedValue(new MuseAsrError('server-not-configured'))
+  const old = await call({ method: 'start', project: 'project', input: 'source.mp4', service: 'flash' })
+  expect(old.isError).toBe(true)
+  expect(old.error?.message).toMatch(/还不能指定转写档位/u)
+  offered.mockClear()
+  expect((await call({ method: 'start', project: 'project', input: 'source.mp4' })).isError).toBe(false)
+  expect(offered).not.toHaveBeenCalled()
+  expect(vi.mocked(startAudioTranscription).mock.calls.at(-1)?.[10]).toBeUndefined()
+})
+
+it('lists the services and prices without a project, estimates the inputs with one, and says when the gateway cannot list', async () => {
+  const { call, config } = await fixture()
+  vi.mocked(quoteAudioTranscriptions).mockResolvedValueOnce({ ...OFFERED, services: [...OFFERED.services, { service_version: 'standard-v1', yuan_per_hour: null }] })
+  const listed = await call({ method: 'services' })
+  expect(listed.isError).toBe(false)
+  expect(listed.value).toEqual({ services: [{ service_version: 'flash', name: '极速版', yuan_per_hour: 4.5 }, { service_version: 'standard-v2', name: '标准 2.0', yuan_per_hour: 0.8 },
+    { service_version: 'standard-v1', name: '标准 1.0' }], default: 'flash', routes: { subtitles: 'flash', screenplay: 'standard-v2' } })
+  expect(listed.content).toEqual([{ type: 'text', text: '转写档位和标价：极速版 ¥4.5/小时、标准 2.0 ¥0.8/小时、标准 1.0。不指定 service 时，字幕用极速版、剧本用标准 2.0。' },
+    { type: 'text', text: JSON.stringify(listed.value) }])
+  expect(vi.mocked(quoteAudioTranscriptions).mock.calls[0]?.[0]).toBe('')
+  expect(vi.mocked(quoteAudioTranscriptions).mock.calls[0]?.[1]).toEqual([])
+  expect(vi.mocked(quoteAudioTranscriptions).mock.calls[0]?.[3]).toBe(config)
+  expect(await call({ method: 'services', inputs: ['ep1.mp4'] })).toMatchObject({ isError: true, error: { message: 'invalid arguments: services with inputs requires project' } })
+  vi.mocked(quoteAudioTranscriptions).mockResolvedValueOnce({ ...OFFERED, items: [{ input: 'ep1.mp4', audio_seconds: 750, segment_count: 2,
+    by_service: [{ service_version: 'flash', fen: 94, yuan: '0.94' }, { service_version: 'standard-v2', fen: 17, yuan: '0.17' }] }] })
+  const estimated = await call({ method: 'services', project: 'project', inputs: ['ep1.mp4'] })
+  expect(estimated.isError).toBe(false)
+  expect(vi.mocked(quoteAudioTranscriptions).mock.calls[1]?.[0]).toBe(resolve(workspace, 'project'))
+  expect(estimated.content?.[0]).toEqual({ type: 'text', text: '转写档位和标价：极速版 ¥4.5/小时、标准 2.0 ¥0.8/小时。不指定 service 时，字幕用极速版、剧本用标准 2.0。'
+    + '第1项 12 分 30 秒，分 2 段，估价：极速版 ¥0.94、标准 2.0 ¥0.17。' })
+  vi.mocked(quoteAudioTranscriptions).mockRejectedValueOnce(new MuseAsrError('server-not-configured'))
+  const noRoute = await call({ method: 'services' })
+  expect(noRoute.isError).toBe(true)
+  expect(noRoute.error?.message).toMatch(/还不能指定转写档位/u)
+  vi.mocked(quoteAudioTranscriptions).mockRejectedValueOnce(new MuseAsrError('sign-in-required'))
+  const signedOut = await call({ method: 'services' })
+  expect(signedOut.isError).toBe(true)
+  expect(signedOut.error?.message).toMatch(/sign-in-required/u)
+  expect(await call({ method: 'inspect', receipt: 'original.json' })).toMatchObject({ isError: true, error: { message: 'invalid arguments: inspect requires project' } })
+  expect(finishAudioTranscription).not.toHaveBeenCalled()
+})
+
+it('tells the person what a transcription cost, for one receipt and for each file of a batch', async () => {
+  const { call } = await fixture()
+  const cost = { fen: 12, yuan: '0.12', state: 'charged', yuan_per_hour: 0.8 } as const
+  vi.mocked(finishAudioTranscription).mockResolvedValueOnce({ status: 'complete', receipt: 'project/transcript/jobs/source-v1.json', job_id: 'job', cost })
+  const single = await call({ method: 'inspect', project: 'project', receipt: 'source-v1.json' })
+  expect(single.content).toEqual([{ type: 'text', text: '转写花费 ¥0.12（已计费；标价每小时 ¥0.8）。' }, { type: 'text', text: JSON.stringify(single.value) }])
+  vi.mocked(finishAudioTranscription).mockResolvedValueOnce({ status: 'processing', receipt: 'project/transcript/jobs/source-v1.json', job_id: 'job',
+    cost: { fen: 3, yuan: '0.03', state: 'partly_charged' } })
+  expect((await call({ method: 'inspect', project: 'project', receipt: 'source-v1.json' })).content?.[0]).toEqual({ type: 'text', text: '转写花费 ¥0.03（部分已计费）。' })
+  vi.mocked(startAudioTranscriptionBatch).mockResolvedValueOnce({ items: [
+    { input: 'ep1.mp4', status: 'complete', receipt: 'project/transcript/jobs/ep1-v1.json', job_id: 'job-1', cost },
+    { input: 'ep2.mp4', status: 'processing', receipt: 'project/transcript/jobs/ep2-v1.json', job_id: 'job-2', cost: { fen: 1, yuan: '0.01', state: 'quoted' } },
+    { input: 'ep3.mp4', status: 'processing', receipt: 'project/transcript/jobs/ep3-v1.json', job_id: 'job-3' }] })
+  const batch = await call({ method: 'start', project: 'project', inputs: ['ep1.mp4', 'ep2.mp4', 'ep3.mp4'] })
+  expect(batch.content?.[0]).toEqual({ type: 'text', text: '转写进度：第1项已完成 ¥0.12、第2项处理中 ¥0.01、第3项处理中。' })
+  vi.mocked(refreshAudioTranscriptions).mockResolvedValueOnce({ items: [{ receipt: 'project/transcript/jobs/ep1-v1.json', status: 'complete', cost }] })
+  const refreshed = await call({ method: 'refresh', project: 'project', receipts: ['ep1-v1.json'] })
+  expect(refreshed.isError).toBe(false)
+  expect(refreshed.value).toMatchObject({ items: [{ cost }] })
 })
