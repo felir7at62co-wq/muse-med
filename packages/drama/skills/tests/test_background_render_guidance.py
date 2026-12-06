@@ -4,6 +4,16 @@ import unittest
 
 
 class BackgroundRenderGuidance(unittest.TestCase):
+    def test_formal_source_review_stays_with_its_ordinary_producer(self):
+        text = (Path(__file__).resolve().parents[1] / "skills" /
+                "tweet-drama-background-render" / "SKILL.md").read_text(encoding="utf-8")
+        section = text.split("## 源画面文字与字幕叠加", 1)[1]
+        for required in ("负责正式采用结果的普通生产或审看会话", "`video_ocr`",
+                         "`scan → next → observe`", "子代理只协助整理分包、原文和疑点时间戳",
+                         "不能直接转为父会话的正式源审回执", "普通生产 worker",
+                         "原生核验", "用户只要求源审时", "不扩大到文稿导出、生成、去字幕、高清、渲染或归档"):
+            self.assertIn(required, section)
+
     def test_resumed_projects_use_current_renderer_without_new_gate(self):
         text = (Path(__file__).resolve().parents[1] / "skills" /
                 "tweet-drama-background-render" / "SKILL.md").read_text(encoding="utf-8")

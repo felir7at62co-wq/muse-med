@@ -315,6 +315,8 @@ export async function applyCompleteReview(ctx: Context, config: Config,
 
   ctx.tools.register(defineTool({ name: toolName,
     description: '查看视频并完成逐集画面观察。scan自动扫描整集的切镜和镜头内显著画面变化，不能选择帧数或跳过区间；默认scan。'
+      + '用于正式源审时，由负责正式采用结果的普通生产或审看会话直接完成video_ocr和scan→next→observe。'
+      + '子代理的回执不能直接交给父会话正式采用；子任务只协助整理疑点，同项目普通会话的原始回执沿用原生核验。'
       + 'next逐批返回全部关键帧的真实图片；observe按frame_id逐张记录具体画面、变化和疑点。status读取全部进度与记录。'
       + '完成当前用途后可自主close结束后续跟进，不改真实完成度；reopen校验原视频版本后恢复跟进。review_id可选择已保存记录，status和close无需读取原视频。'
       + 'events可把已记录帧归为动作事件；transcript_path读取已保存ASR并保留原段，列出连续发言候选。'
