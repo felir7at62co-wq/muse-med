@@ -26,7 +26,9 @@ function assertSafeError(error,expected){
  assert.equal(error.providerCode,expected.providerCode);
  assert.equal(error.quotaType,expected.quotaType);
  if(expected.operation!=='query')assert.equal(error.retryAfterSeconds,undefined);
- assert.deepEqual(Object.getOwnPropertyNames(error).sort(),['message','code','operation','reason',...expected.httpStatus===undefined?[]:['httpStatus'],...expected.providerCode===undefined?[]:['providerCode'],...expected.quotaType===undefined?[]:['quotaType']].sort());
+ assert.equal(error.providerMessage,expected.providerMessage);assert.equal(error.providerRequestId,expected.providerRequestId);
+ assert.deepEqual(Object.getOwnPropertyNames(error).sort(),['message','code','operation','reason',...expected.httpStatus===undefined?[]:['httpStatus'],...expected.providerCode===undefined?[]:['providerCode'],...expected.quotaType===undefined?[]:['quotaType'],
+  ...expected.providerMessage===undefined?[]:['providerMessage'],...expected.providerRequestId===undefined?[]:['providerRequestId']].sort());
  assert.equal(error.stack,undefined);
  assert.equal(error.cause,undefined);
  for(const representation of [String(error),JSON.stringify(error),inspect(error)]){
@@ -40,8 +42,8 @@ function assertSafeError(error,expected){
 for(const [operation,invoke] of Object.entries(operations)){
  test(`${operation} retains safe supplier rejection codes without retrying a paid request`,async()=>{
   let calls=0;
-  const error=await rejected(invoke(async()=>{calls++;return new Response('secret-response fixture-secret-token',{status:429,headers:{'X-Api-Status-Code':'45000001','X-Api-Message':'secret-response'}});}));
-  assertSafeError(error,{operation,code:'provider_rejected',httpStatus:429,providerCode:'45000001'});
+  const error=await rejected(invoke(async()=>{calls++;return new Response('secret-response fixture-secret-token',{status:429,headers:{'X-Api-Status-Code':'45000001','X-Api-Message':'requested grant not found','X-Tt-Logid':'20261207023121001805'}});}));
+  assertSafeError(error,{operation,code:'provider_rejected',httpStatus:429,providerCode:'45000001',providerMessage:'requested grant not found',providerRequestId:'20261207023121001805'});
   assert.equal(calls,1);
  });
 
@@ -89,7 +91,7 @@ for(const operation of ['submit','flash']){
    calls++;
    return new Response('secret-response',{status:429,headers:{'X-Api-Status-Code':'45000292','X-Api-Message':'quota exceeded for types: concurrency','Retry-After':'10'}});
   }));
-  assertSafeError(error,{operation,code:'provider_rejected',httpStatus:429,providerCode:'45000292',quotaType:'concurrency'});
+  assertSafeError(error,{operation,code:'provider_rejected',httpStatus:429,providerCode:'45000292',quotaType:'concurrency',providerMessage:'quota exceeded for types: concurrency'});
   assert.equal(calls,1);
  });
 
@@ -100,7 +102,7 @@ for(const operation of ['submit','flash']){
    [503,'quota exceeded for types: concurrency'],
   ]){
    const error=await rejected(operations[operation](async()=>new Response('secret-response',{status,headers:{'X-Api-Message':message}})));
-   assertSafeError(error,{operation,code:status===429?'provider_rejected':'provider_unavailable',httpStatus:status});
+   assertSafeError(error,{operation,code:status===429?'provider_rejected':'provider_unavailable',httpStatus:status,providerMessage:message});
   }
  });
 }
@@ -136,7 +138,24 @@ test('flash local audio failures omit the local path and do not invoke the suppl
 
 for(const code of ['45000006','45000092','55001010','55001011']){
  test(`query records explicit terminal supplier ${code} as a failed task without a new submission`,async()=>{
-  let calls=0;const result=await provider.queryAsr(config,input.id,async()=>{calls++;return new Response('{}',{headers:{'X-Api-Status-Code':code,'X-Api-Message':'secret-response'}});});
-  assert.deepEqual(result,{status:'failed',providerCode:code});assert.equal(calls,1);
+  let calls=0;const result=await provider.queryAsr(config,input.id,async()=>{calls++;return new Response('{}',{headers:{'X-Api-Status-Code':code,'X-Api-Message':'task not found'}});});
+  assert.deepEqual(result,{status:'failed',providerCode:code,providerMessage:'task not found'});assert.equal(calls,1);
  });
 }
+
+test('a rejection keeps the provider message and trace id redacted, and the start of the body only for the journal',async()=>{
+ const token='AbCdEfGh'.repeat(4),words='ab '.repeat(120);
+ const headers={'X-Api-Status-Code':'45000030','X-Api-Message':`denied for ${token} at https://signed.invalid/fixture-secret-url?sig=1\nretry later ${words}`,'X-Tt-Logid':'20261207abcDEF-123'};
+ const body=`{"error":"${token}","url":"https://signed.invalid/fixture-secret-url"} ${'y'.repeat(900)}`;
+ // A Map carries a header with a line break, which a real Headers object refuses.
+ const error=await rejected(provider.queryAsr(config,input.id,async()=>({status:403,ok:false,headers:new Map(Object.entries(headers)),body:new Response(body).body})));
+ assert.ok(error.providerMessage.startsWith('denied for <redacted> at <url> retry later ab ab'));
+ assert.equal(Array.from(error.providerMessage).length,200);assert.ok(error.providerMessage.endsWith('…'));
+ assert.equal(error.providerRequestId,'20261207abcDEF-123');
+ assert.equal(error[provider.PROVIDER_BODY],'{"error":"<redacted>","url":"<url> <redacted>');
+ assert.equal(Object.getOwnPropertyDescriptor(error,provider.PROVIDER_BODY).enumerable,false);
+ for(const representation of [String(error),JSON.stringify(error),inspect(error),Object.getOwnPropertyNames(error).join()])assert.doesNotMatch(representation,/fixture-secret|AbCdEfGh|yyyy|"error"/);
+ for(const logid of ['short','has space 1234','x'.repeat(65),'20261207/abc'])
+  assert.equal((await rejected(provider.queryAsr(config,input.id,async()=>new Response('',{status:403,headers:{'X-Tt-Logid':logid}})))).providerRequestId,undefined,logid);
+ assert.equal(provider.redactProviderText(' \n ',200),undefined);assert.equal(provider.redactProviderText(42,200),undefined);
+});

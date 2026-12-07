@@ -126,7 +126,7 @@ for(const [reason,fetcher] of Object.entries({timeout:async()=>{throw Object.ass
 
 test('running Flash waits for its original response and old missing diagnostic reasons remain unknown',async t=>{
  const entered=deferred(),release=deferred();const env=await fixture(t,[resource('first',async()=>{entered.resolve();await release.promise;throw Error('private upstream');})],[{id:'first',maxConcurrentJobs:1}]);
- try{const job=await env.submit('alice');await entered.promise;assert.equal((await env.service.get('alice',job.id)).recovery.next_action,'wait');release.resolve();await env.service.idle();const result=await env.service.get('alice',job.id);assert.equal(result.provider_diagnostic,undefined);assert.equal(result.recovery.next_action,'inspect_receipt');}
+ try{const job=await env.submit('alice');await entered.promise;assert.equal((await env.service.get('alice',job.id)).recovery.next_action,'wait');release.resolve();await env.service.idle();const result=await env.service.get('alice',job.id);assert.deepEqual(Object.keys(result.provider_diagnostic).sort(),['attempts','first_failed_at','last_failed_at'],'an unknown error names no reason, code or kind');assert.equal(result.provider_diagnostic.attempts,1);assert.equal(result.recovery.next_action,'inspect_receipt');}
  finally{release.resolve();}
 });
 

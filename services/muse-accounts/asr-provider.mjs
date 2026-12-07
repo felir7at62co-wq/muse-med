@@ -10,9 +10,48 @@ const failureMessages={
  flash:{response:'ASR flash outcome unknown; automatic resubmission is disabled',json:'ASR flash response is invalid; automatic resubmission is disabled',result:'ASR flash response is invalid; automatic resubmission is disabled'},
 };
 
+const MESSAGE_CHARS=200,BODY_BYTES=500,REQUEST_ID=/^[A-Za-z0-9-]{8,64}$/;
+/**
+ * Provider text a receipt or the journal may keep: links become `<url>`, runs of 24 or more key-like characters `<redacted>`,
+ * control characters spaces; longer text is cut to `max` characters ending in `…`.
+ * @param {unknown} value Provider text, such as the `X-Api-Message` header.
+ * @param {number} max Most characters kept.
+ * @returns {string|undefined} The redacted text, or undefined when nothing is left.
+ */
+export function redactProviderText(value,max){
+ if(typeof value!=='string')return undefined;
+ const text=value.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi,'<url>').replace(/[A-Za-z0-9+/=_-]{24,}/g,'<redacted>').replace(/[\x00-\x1f\x7f]+/g,' ').replace(/\s+/g,' ').trim();
+ if(!text)return undefined;
+ const chars=Array.from(text);
+ return chars.length>max?chars.slice(0,max-1).join('')+'…':text;
+}
+// The provider's own message (`X-Api-Message`, redacted) and Volcengine's trace id (`X-Tt-Logid`), which a support ticket names.
+function providerFields(response){
+ const message=redactProviderText(response?.headers.get('X-Api-Message'),MESSAGE_CHARS),requestId=response?.headers.get('X-Tt-Logid');
+ return {...message?{providerMessage:message}:{},...typeof requestId==='string'&&REQUEST_ID.test(requestId)?{providerRequestId:requestId}:{}};
+}
+/** Key of the redacted start (at most 500 bytes) of a rejected response's body on an AsrProviderError. It is not enumerable, so
+ * receipts, JSON and inspection never show it; only the gateway journal line of a new failure prints it. */
+export const PROVIDER_BODY=Symbol('ASR provider response body');
+// The body is read only after a rejection, and at most 500 bytes of it; an unreadable body counts as absent.
+async function bodyStart(response){
+ const reader=response?.body?.getReader?.();if(!reader)return undefined;
+ const chunks=[];let size=0;
+ try{while(size<BODY_BYTES){const {done,value}=await reader.read();if(done)break;chunks.push(Buffer.from(value));size+=value.length;}}
+ catch(error){void error;/* A body that fails mid-read adds nothing to the diagnosis. */return undefined;}
+ finally{reader.cancel().catch(error=>{void error;/* The rest of the body is not needed. */});}
+ return redactProviderText(Buffer.concat(chunks).subarray(0,BODY_BYTES).toString('utf8'),BODY_BYTES);
+}
+async function rejection(operation,reason,response){
+ const error=new AsrProviderError(operation,reason,response),body=await bodyStart(response);
+ if(body)Object.defineProperty(error,PROVIDER_BODY,{value:body});
+ return error;
+}
+
 /**
  * Safe provider diagnostics. A rejection records a response, never a known charge outcome.
- * Only fixed messages, validated status fields and allowlisted quota diagnostics are retained.
+ * Only fixed messages, validated status fields, the provider's redacted message and trace id, and allowlisted quota diagnostics
+ * are retained; the response body never is (see PROVIDER_BODY).
  */
 export class AsrProviderError extends Error{
  /**
@@ -28,6 +67,7 @@ export class AsrProviderError extends Error{
   if(Number.isInteger(response?.status)&&response.status>=100&&response.status<=599)this.httpStatus=response.status;
   const providerCode=response?.headers.get('X-Api-Status-Code');
   if(typeof providerCode==='string'&&/^\d{5,10}$/.test(providerCode))this.providerCode=providerCode;
+  Object.assign(this,providerFields(response));
   if(operation==='query'||this.httpStatus===429){
    const message=response?.headers.get('X-Api-Message')??'';
    const match=/^quota exceeded for types: ([a-z_]+)$/i.exec(message);
@@ -52,23 +92,24 @@ export async function submitAsr(config,{id,url,language,format='mp3',purpose,dur
  catch(error){throw new AsrProviderError('submit',error?.name==='TimeoutError'?'timeout':'transport');}
  const code=response.headers.get('X-Api-Status-Code');
  if(response.ok&&['20000000','20000001','20000002'].includes(code))return;
- throw new AsrProviderError('submit','response',response);
+ throw await rejection('submit','response',response);
 }
 
 /** Classify an explicit terminal status from a standard transcription query. */
 export function isTerminalAsrQueryCode(code){return terminalQueryCodes.has(code);}
 
-/** Query an existing task, including after an uncertain submit. */
+/** Query an existing task, including after an uncertain submit. An explicit terminal code answers `{status:'failed', providerCode}`
+ * with the provider's redacted `providerMessage` and `providerRequestId` when it sent them. */
 export async function queryAsr(config,id,fetcher=fetch){
  let response;
  try{response=await fetcher(endpoint+'/query',{method:'POST',headers:headers(config,id),body:'{}',signal:AbortSignal.timeout(config.timeoutMs)});}
  catch(error){throw new AsrProviderError('query',error?.name==='TimeoutError'?'timeout':'transport');}
  const code=response.headers.get('X-Api-Status-Code');
- if(!response.ok)throw new AsrProviderError('query','http',response);
+ if(!response.ok)throw await rejection('query','http',response);
  if(['20000001','20000002'].includes(code))return {status:'processing',queued:code==='20000002'};
  if(code==='20000003')return {status:'silent'};
- if(isTerminalAsrQueryCode(code))return {status:'failed',providerCode:code};
- if(code!=='20000000')throw new AsrProviderError('query','response',response);
+ if(isTerminalAsrQueryCode(code))return {status:'failed',providerCode:code,...providerFields(response)};
+ if(code!=='20000000')throw await rejection('query','response',response);
  let body;try{body=await response.json();}catch(error){throw new AsrProviderError('query','json',response);}
  try{return normalizeResult(body);}catch(error){throw new AsrProviderError('query','result',response);}
 }
@@ -113,9 +154,9 @@ export async function recognizeFlashAsr(config,{id,url,file},fetcher=fetch){
  try{response=await fetcher(endpoint+'/recognize/flash',{method:'POST',headers:{...headers(config,id),'X-Api-Resource-Id':'volc.bigasr.auc_turbo','X-Api-Sequence':'-1'},body:JSON.stringify({user:{uid:'muse-audio-transcribe'},audio,request:{model_name:'bigmodel',enable_itn:true,enable_punc:true,enable_ddc:false,show_utterances:true}}),signal:AbortSignal.timeout(config.timeoutMs)});}
  catch(error){throw new AsrProviderError('flash',error?.name==='TimeoutError'?'timeout':'transport');}
  const code=response.headers.get('X-Api-Status-Code');
- if(!response.ok)throw new AsrProviderError('flash','http',response);
+ if(!response.ok)throw await rejection('flash','http',response);
  if(code==='20000003')return {status:'silent'};
- if(code!=='20000000')throw new AsrProviderError('flash','response',response);
+ if(code!=='20000000')throw await rejection('flash','response',response);
  let body;try{body=await response.json();}catch(error){throw new AsrProviderError('flash','json',response);}
  try{return normalizeResult(body);}catch(error){throw new AsrProviderError('flash','result',response);}
 }
