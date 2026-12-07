@@ -42,7 +42,6 @@ import { processJob, processOutcome, processSources, ringDelta } from './backgro
 import type { ProcessJobHooks } from './background.ts'
 import { renderPwshJobRead, renderPwshPromoted, renderPwshResult } from './render.ts'
 import type { RenderablePwshResult } from './render.ts'
-import { protectPowerShellRemovals } from './protected-removal.ts'
 
 declare module '@deepseek-ai/dsh-jobs' {
   interface JobKindMap {
@@ -536,11 +535,8 @@ export function apply(ctx: Context, config: Config = {}): void {
           : { ...(standingPolicy as SandboxExecutionPolicy), mode: approvedMode }
         const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
         const workdir = resolveWorkdir(args.workdir, cwd)
-        const command = process.platform === 'win32' && policy?.mode !== 'read-only'
-          ? protectPowerShellRemovals(args.command, ctx.get('sandboxPolicy')?.getProtectedWriteRoots() ?? [])
-          : args.command
         const request: ShellExecRequest = {
-          command,
+          command: args.command,
           ...workdir !== undefined ? { workdir } : {},
           ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {},
           dshEnv: ctx.shellEnv.collect(exec),
