@@ -164,15 +164,6 @@ class FrameExtract(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('可能不是这一集的', out)
 
-    def test_verify_lists_a_frame_that_lost_the_subtitle_band_of_the_source(self):
-        self.cut_frames([0.0, 0.5, 1.0])
-        ppm(self.work / 'plain.ppm', 20 + 28 * 1, stripes=False)
-        subprocess.run([FFMPEG, '-v', 'error', '-y', '-i', str(self.work / 'plain.ppm'), '-vf', 'scale=240:-2', str(self.root / 'frames' / '0001' / 'f0002.jpg')], check=True)
-        self.record(['| 0001 | 00:00.000 | 画面 | — |', '| 0002 | 00:00.500 | 画面 | — |', '| 0003 | 00:01.000 | 画面 | — |'])
-        code, out = self.run_verify()
-        self.assertEqual(code, 1)
-        self.assertIn('原片这一刻字幕带里有字，帧图里没有', out)
-
     def test_verify_picks_the_same_pictures_each_run_and_never_changes_a_file(self):
         self.cut_frames([0.0, 0.5, 1.0, 1.5, 2.0, 2.5])
         self.record([f'| {n:04d} | 00:{int(t):02d}.{int(t % 1 * 1000):03d} | 画面 | — |' for n, t in enumerate((0, 0.5, 1, 1.5, 2, 2.5), 1)])
@@ -198,6 +189,50 @@ class FrameExtract(unittest.TestCase):
         self.assertEqual(self.m.jpeg_size(str(self.root / 'frames' / '0001' / 'f0001.jpg')), (240, 426))
         (self.root / 'x.jpg').write_bytes(b'not a jpeg')
         self.assertIsNone(self.m.jpeg_size(str(self.root / 'x.jpg')))
+
+    def test_refine_finds_the_moment_whose_frame_looks_most_like_the_picture(self):
+        picture = bytes([48] * 20)
+        grab = lambda t: bytes([max(0, min(255, round(t * 100)))] * 20)
+        self.assertAlmostEqual(self.m.refine(picture, None, 0.88, grab=grab), 0.48, places=2)
+
+    def test_band_differs_only_when_every_nearby_source_frame_disagrees_with_the_picture(self):
+        self.assertTrue(self.m.band_differs(10, [500, 480]))
+        self.assertFalse(self.m.band_differs(10, [500, 12]))
+        self.assertTrue(self.m.band_differs(400, [9, 10]))
+        self.assertFalse(self.m.band_differs(400, [9, 420]))
+        self.assertFalse(self.m.band_differs(80, [9, 10]))
+        self.assertFalse(self.m.band_differs(None, [9]))
+        self.assertFalse(self.m.band_differs(10, [None]))
+
+    def subtitle_video(self):
+        """25 fps, 60 frames, the picture changes every frame, subtitle-like stripes on frames 10-40 (0.4 to 1.6 s) only."""
+        mp4 = self.root / '原片' / '0001.mp4'
+        for n in range(60):
+            ppm(self.work / f'g{n:02d}.ppm', 20 + 3 * n, stripes=10 <= n <= 40)
+        subprocess.run([FFMPEG, '-v', 'error', '-y', '-framerate', '25', '-i', str(self.work / 'g%02d.ppm'), '-c:v', 'mpeg4', '-q:v', '2',
+                        '-pix_fmt', 'yuv420p', str(mp4)], check=True)
+        (self.root / 'frames' / '0001').mkdir(exist_ok=True)
+        return mp4
+
+    def test_verify_does_not_flag_a_picture_on_the_frame_just_after_a_subtitle_goes(self):
+        mp4 = self.subtitle_video()
+        picture = self.root / 'frames' / '0001' / 'f0001.jpg'
+        self.assertTrue(self.m.cut(str(mp4), 1.68, str(picture), 240))
+        self.assertGreaterEqual(self.m.band_score(str(mp4), 1.5), 100)
+        self.assertLess(self.m.band_score(str(picture)), 60)
+        self.record(['| 0001 | 00:01.680 | 画面 | — |'])
+        code, out = self.run_verify(as_json=True)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(out)['problems'], 0)
+
+    def test_verify_lists_a_frame_that_lost_the_subtitle_band_in_the_middle_of_a_subtitle(self):
+        mp4 = self.subtitle_video()
+        ppm(self.work / 'plain.ppm', 20 + 3 * 30, stripes=False)
+        subprocess.run([FFMPEG, '-v', 'error', '-y', '-i', str(self.work / 'plain.ppm'), '-vf', 'scale=240:-2', str(self.root / 'frames' / '0001' / 'f0001.jpg')], check=True)
+        self.record(['| 0001 | 00:01.200 | 画面 | — |'])
+        code, out = self.run_verify()
+        self.assertEqual(code, 1, out)
+        self.assertIn('原片这一刻字幕带里有字，帧图里没有', out)
 
     def test_verify_without_a_video_or_a_record_cannot_check(self):
         (self.root / '原片' / '0001.mp4').unlink()

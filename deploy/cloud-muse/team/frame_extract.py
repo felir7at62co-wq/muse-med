@@ -23,7 +23,7 @@ then looks in the record for a row whose time is within --tolerance seconds of t
 close by is listed with the nearest recorded time; whether the record or the picture is wrong is for a person to see. A picture that
 is not found in the video at all (a dissolve between two shots, a crop) is counted but is not a problem by itself; when most of the
 sampled pictures are not found the report says the pictures may not be this episode's. It also lists pictures whose subtitle
-band holds text in the source at that moment while the picture's does not (or the other way round). It only reads: no frame and no
+band holds text in the source at that moment while the picture's does not (or the other way round); when the two disagree it looks frame by frame (0.04 s) around the moment first, because a picture on the first or last frame of a subtitle sits one frame off the 0.5 s step and is not an error. It only reads: no frame and no
 record is changed, and it never proposes a time to write into a record.
 
 Exit code: 0 every checked frame matches, 1 something does not match, 2 nothing could be checked (no video, no record, no frame).
@@ -134,6 +134,30 @@ def band_score(source, at=None):
 
 def flag(score):
     return "有" if score >= 100 else "弱" if score >= 60 else "无"
+
+
+def refine(a, mp4, moment, grab=None, span=0.5, step=0.04):
+    """The moment within `span` seconds of `moment` (frame by frame at `step`) whose video frame looks most like the picture `a`."""
+    grab = grab or (lambda t: thumb(mp4, t))
+    best = (None, moment)
+    for k in range(-round(span / step), round(span / step) + 1):
+        t = max(moment + k * step, 0)
+        m = mad(a, grab(t))
+        if m is not None and (best[0] is None or m < best[0]):
+            best = (m, t)
+    return best[1]
+
+
+def band_differs(frame_score, scores):
+    """True when the picture's subtitle band holds text and none of the source frames in `scores` does, or the other way round."""
+    scores = [x for x in scores if x is not None]
+    if frame_score is None or not scores:
+        return False
+    if frame_score >= 100:
+        return all(x < 60 for x in scores)
+    if frame_score < 60:
+        return all(x >= 100 for x in scores)
+    return False
 
 
 def cut(mp4, at, dest, width):
@@ -249,12 +273,15 @@ def verify(root, ep, sample, found_limit, tolerance, as_json):
         item = {"frame": os.path.basename(path), "moment": moment, "diff": round(best[0], 1), "nearest_row_time": nearest, "problem": []}
         if abs(nearest - moment) > tolerance:
             item["problem"].append(f"记录里没有 {moment:.1f} 秒附近的行，最近的记录时刻是 {nearest:.2f} 秒")
-        sf, sv = band_score(path), band_score(mp4, moment)
-        if sf is not None and sv is not None:
-            if sv >= 100 and sf < 60:
-                item["problem"].append("原片这一刻字幕带里有字，帧图里没有")
-            elif sf >= 100 and sv < 60:
-                item["problem"].append("帧图字幕带里有字，原片这一刻没有")
+        sf = band_score(path)
+        sv = band_score(mp4, moment)
+        if band_differs(sf, [sv]):
+            # the 0.5 s steps can land a few frames from the picture, and a subtitle appears or goes within that gap: look frame by frame
+            moment = refine(a, mp4, moment)
+            item["moment"] = moment
+            near = [band_score(mp4, max(moment + d, 0)) for d in (-0.04, 0.0, 0.04)]
+            if band_differs(sf, near):
+                item["problem"].append("原片这一刻字幕带里有字，帧图里没有" if sf < 60 else "帧图字幕带里有字，原片这一刻没有")
         results.append(item)
     bad = [x for x in results if x["problem"]]
     mostly_lost = lost * 2 > len(chosen)

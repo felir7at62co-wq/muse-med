@@ -1,0 +1,22 @@
+{
+ "batch": 17,
+ "title": "drama-transcribing 里 verify 那一条先改成只给人核、不改记录（主脑 12-07 先批，不等 17c）",
+ "requires": {
+  "bots": [],
+  "schedules": []
+ },
+ "skill_edits": [
+  {
+   "name": "drama-transcribing",
+   "replace": [
+    [
+     "「时刻不对」就只按它给的真实时刻改记录里的时刻，正文跟着改的，先看过那一帧再改；「对不上」「字幕带」的原样留给人核，不要猜。",
+     "verify 列出来的只给人核，不改记录，不要猜。"
+    ]
+   ]
+  }
+ ],
+ "manual": [
+  "装后读一遍 drama-transcribing 里这一条；脚本还是第二版（17c 装后才换），所以这条先只管 Bot 不要按 verify 的「应为 X 秒」改记录。"
+ ]
+}
