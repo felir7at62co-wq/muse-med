@@ -14,6 +14,7 @@
  */
 
 import { readFile } from 'node:fs/promises'
+import { isDeepStrictEqual } from 'node:util'
 import { assCanvas, buildAssHeader, escapeAssText, formatAssTime, WATERMARK_TEXT } from './delivery.ts'
 import { deliveryPolicyFor } from './delivery-policy.ts'
 import { activeSubtitleVisual } from './subtitle-visual.ts'
@@ -21,6 +22,15 @@ import type { DeliveryPolicy, RenderSettings, SubtitleCue } from './types.ts'
 
 /** The watermark event runs the whole programme; ASS has no "until the end" timestamp. */
 const WATERMARK_END = '9:59:59.00'
+
+/** Compare the complete ordered cue values before deriving a display-only SRT.
+ * @param left - Effective display cues.
+ * @param right - Parsed cues from the current source SRT.
+ * @returns Whether the cue identities, timestamps and text agree.
+ */
+export function subtitleCuesMatch(left: readonly SubtitleCue[], right: readonly SubtitleCue[]): boolean {
+  return isDeepStrictEqual(left, right)
+}
 
 /** Normalize ordinary dialogue punctuation without changing the input cues or their measured times.
  * Number separators and word-internal apostrophes/hyphens are retained when removing them changes meaning.

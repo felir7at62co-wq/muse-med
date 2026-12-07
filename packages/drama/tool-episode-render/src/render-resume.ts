@@ -111,6 +111,7 @@ export async function findRenderResumeCandidate(input: RenderResumeVerification,
   const prefix = `${outputPath.name}.resume-${request.sha256.slice(0, 12)}`
   const paths = [input.output, ...Array.from({ length: 16 }, (_, index) => resolve(outputPath.dir,
     `${prefix}${index === 0 ? '' : `-${String(index + 1)}`}${outputPath.ext}`))]
+  const subtitleSha256 = request.files.find(file => file.path === input.subtitleSrt)?.sha256
   let free: string | undefined
   for (const output of paths) {
     const receipt = sourceRecordPathFor(output)
@@ -129,6 +130,7 @@ export async function findRenderResumeCandidate(input: RenderResumeVerification,
       const record = await readSourceRecord(receipt)
       if (record?.request_sha256 !== request.sha256 || record.episode !== input.episode) continue
       if (record.delivery_inputs == null || !Array.isArray(record.input_files)) continue
+      if (typeof subtitleSha256 !== 'string' || record.delivery_inputs.subtitle_sha256 !== subtitleSha256) continue
       const visual: unknown = record.delivery_inputs.subtitle_visual_verification?.visual
       if (input.requireSubtitleVisualVerification && (record.delivery_inputs.subtitle_visual_verification?.delivery === undefined
         || visual === undefined)) continue

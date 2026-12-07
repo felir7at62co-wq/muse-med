@@ -103,6 +103,32 @@ describe('render resume verification', () => {
     expect(c.channel.calls.some(call => call.args.includes('-xerror'))).toBe(true)
   })
 
+  it.each([true, false])('retains a legacy candidate with a rewritten SRT (current subtitle captured: %s)',
+    async (captured) => {
+      const c = await candidate()
+      const legacySubtitle = join(c.input.project, 'editing', 'legacy-display.srt')
+      const legacyText = await readFile(c.input.subtitleSrt, 'utf8')
+      await writePlaceholder(legacySubtitle, legacyText)
+      await writePlaceholder(c.input.subtitleSrt, legacyText.replaceAll('\n', '\r\n'))
+      const current = await readRenderResumeFile(c.input.subtitleSrt)
+      const legacy = await readRenderResumeFile(legacySubtitle)
+      const otherInputs = c.request.files.filter(file => file.path !== current.path)
+      const request = renderResumeRequest(captured ? [...otherInputs, current] : otherInputs, [])
+      if (c.record.delivery_inputs === undefined || legacy.sha256 === null) throw Error('Missing subtitle fixture evidence')
+      await writeSourceRecord(c.receipt, { ...c.record, request_sha256: request.sha256,
+        input_files: [...request.files, legacy],
+        delivery_inputs: { ...c.record.delivery_inputs, subtitle_sha256: legacy.sha256 } })
+      const receiptBefore = await readFile(c.receipt)
+
+      const result = await findRenderResumeCandidate(c.input, request, false)
+
+      expect(result.output).not.toBe(c.input.output)
+      expect(result.verified).toBeUndefined()
+      expect(await readFile(c.receipt)).toEqual(receiptBefore)
+      expect(await readFile(c.input.output, 'utf8')).toBe('current delivered media')
+      expect(c.channel.calls).toEqual([])
+    })
+
   it.each(['missing receipt clock', 'wrong resident PTS', 'exact picture clock'] as const)(
     'uses a new path or reuses the resident output according to its %s', async (scenario) => {
       const c = await candidate()
