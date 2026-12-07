@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -8,6 +8,12 @@ import { contentReviewFixture } from './content-review-fixture.ts'
 
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
+
+async function readObservation(path: string): Promise<object> {
+  const value: unknown = JSON.parse(await readFile(path, 'utf8'))
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw Error('Expected an observation report object')
+  return value
+}
 
 async function fixture() {
   const project = await mkdtemp(join(tmpdir(), 'content-review-')); roots.push(project)
@@ -81,6 +87,51 @@ it('rejects stale P3 or output versions instead of reusing old review', async ()
   await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).rejects.toThrow('媒体字节已变化')
   await writeFile(f.source, 'source'); await writeFile(f.output, 'new cut')
   await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).rejects.toThrow('媒体字节已变化')
+})
+
+it('identifies the signed source path when a shot registers a byte-identical render copy', async () => {
+  const f = await fixture(), target = f.saved.entry.content_review.sources[0]!
+  const copy = join(f.project, 'render-copy.mp4')
+  await copyFile(f.source, copy)
+  const observations = await readObservation(target.inspection.path)
+  target.inspection.sha256 = await f.saved.json(target.inspection.path, { ...observations, path: f.source })
+  target.source = 'render-copy.mp4'
+  await f.save()
+  f.verifier.mockImplementation(async (binding) => {
+    if (binding.kind === 'video' && binding.mediaPath === copy) throw Error('SOURCE_QA_REVIEW: registered copy has no observations')
+  })
+
+  await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier }))
+    .rejects.toThrow(`第1镜登记的分包路径 "render-copy.mp4" 与审片报告签发的媒体路径 ${JSON.stringify(f.source)} 不同`)
+  expect(f.verifier).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'video', mediaPath: await realpath(f.source) }))
+
+  f.verifier.mockRejectedValueOnce(Error('SOURCE_QA_REVIEW: no matching issuance'))
+  await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).rejects.toThrow('no matching issuance')
+
+  await writeFile(f.source, 'different bytes')
+  await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).rejects.toThrow('registered copy has no observations')
+  expect(f.verifier).toHaveBeenNthCalledWith(3, expect.objectContaining({ kind: 'video', mediaPath: copy }))
+
+  await copyFile(copy, f.source)
+  target.source = 'source.mp4'
+  await f.save()
+  await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).resolves.toHaveProperty('files')
+})
+
+it.each(['outside', 'missing'] as const)('does not recommend a reported source when it is %s', async (kind) => {
+  const f = await fixture(), target = f.saved.entry.content_review.sources[0]!
+  let candidate = join(f.project, 'missing.mp4')
+  if (kind === 'outside') {
+    const outside = await mkdtemp(join(tmpdir(), 'outside-content-review-')); roots.push(outside)
+    candidate = join(outside, 'foreign.mp4')
+    await copyFile(f.source, candidate)
+  }
+  const observations = await readObservation(target.inspection.path)
+  target.inspection.sha256 = await f.saved.json(target.inspection.path, { ...observations, path: candidate })
+  await f.save()
+  f.verifier.mockRejectedValueOnce(Error('SOURCE_QA_REVIEW: no matching issuance'))
+  await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).rejects.toThrow('no matching issuance')
+  expect(f.verifier).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'video', mediaPath: f.source }))
 })
 
 it.each(['source', 'output'] as const)('rechecks %s bytes after the final listening verification', async (target) => {
