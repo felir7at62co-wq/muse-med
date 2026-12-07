@@ -15,7 +15,7 @@ import { prepareCharacterObservationWorkspace } from './muse-source-character-ob
 import { chmod, cp, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep, win32 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -128,6 +128,7 @@ interface SessionLog {
 }
 
 const botPeerFixtureScenarios = new Set([
+  'muse-browser-handoff-flush-recovery',
   'muse-bot-company-status',
   'muse-bot-learning-privacy',
   'muse-generative-cards',
@@ -467,6 +468,14 @@ function turnReasonFromSession(log: string): JsonObject | undefined {
       : []
   })
   return endings.at(-1)
+}
+
+function normalizeBudgetStopDiagnostics(log: string): string {
+  return log.replace(/working context is about (\d+) tokens; the model's safe input budget is (\d+)\./gu,
+    (_diagnostic, estimate: string, budget: string) => {
+      expect(Number(estimate)).toBeGreaterThan(Number(budget))
+      return "working context exceeds the model's safe input budget of " + budget + ' tokens.'
+    }).replace(/(seq \d+ ~)\d+( tokens \(protected\))/gu, '$1<estimate>$2')
 }
 
 function stderrFromSession(log: string): string {
@@ -1836,7 +1845,7 @@ async function verifyHeaders(scenario: HeadlessScenario, actualLogs: readonly Se
   const schemaSets = [schemas.initial, ...schemas.changes].map(set => scenario.name === 'muse-visualize'
     ? set.map(tool => transformVisualizationSchema(tool, description => visualizationAssetDescription(description,
       normalizedVisualizationAssets(visualizationAssets!, ctx.cwd), '/')))
-    : set)
+    : scenario.name === 'muse-generative-cards' ? set.map(tool => transformVisualizationSchema(tool, visualizationStyleDescription)) : set)
   expect(schemaSets, `${scenario.name}: pin tool-schema count`).toHaveLength(pinned.length)
   const reconstructed = pinned.map((header, index) => restorePinnedToolSchemas(
     header,
@@ -3914,6 +3923,12 @@ describe('headless recorded-session snapshots', () => {
       }
 
       const actualContext = contextOf(actualLogs.map(log => log.content))
+      if (scenario.name === 'muse-generative-cards') {
+        const homeRelativeCwd = relative(homedir(), actualContext.cwd)
+        if (homeRelativeCwd && homeRelativeCwd !== '..' && !homeRelativeCwd.startsWith('..' + sep) && !isAbsolute(homeRelativeCwd)) {
+          actualContext.cwdAliases = [...actualContext.cwdAliases ?? [], '~/' + homeRelativeCwd.split(sep).join('/')]
+        }
+      }
       if (scenario.name === 'muse-visualize') {
         if (generatedCwd === undefined || allocatedCwd === undefined) throw new Error('Visualization replay has no allocated workspace')
         actualContext.cwd = generatedCwd
@@ -3959,9 +3974,17 @@ describe('headless recorded-session snapshots', () => {
       const outputLog = expected[0]
       if (outputLog === undefined) throw new Error(`${scenario.name}: CLI projection has no primary session`)
       expect(result.stdout).toBe(`${finalTextFromSession(outputLog)}\n`)
-      expect(result.stderr).toBe(stderrFromSession(outputLog))
+      const budgetStop = scenario.name === 'muse-working-budget-stop'
+      if (budgetStop) {
+        // Check the emitted diagnostic and independently price the request inventory below.
+        expect(result.stderr).toBe(stderrFromSession(actualLogs[0]!.content))
+        expect(normalizeBudgetStopDiagnostics(result.stderr)).toBe(normalizeBudgetStopDiagnostics(stderrFromSession(outputLog)))
+      } else {
+        expect(result.stderr).toBe(stderrFromSession(outputLog))
+      }
       const normalizeOutput = (logs: string[]) => scenario.name === 'muse-production-delivery' ? normalizeProductionDeliveryPaths(logs)
-        : videoObservationOwners.has(scenario.name) ? normalizeVideoObservationReportHashes(logs) : logs
+        : videoObservationOwners.has(scenario.name) ? normalizeVideoObservationReportHashes(logs)
+        : budgetStop ? logs.map(normalizeBudgetStopDiagnostics) : logs
       const actualSnapshots = normalizeOutput(normalizeSessionSnapshots(actualLogs.map(log => log.content), actualContext, { nativeWriterOutput: true }))
       const expectedSnapshots = normalizeOutput(normalizeSessionSnapshots(expected, contextOf(expected), { nativeWriterOutput: true }))
       for (const [index, actual] of actualSnapshots.entries()) {
