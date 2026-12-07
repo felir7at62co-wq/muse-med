@@ -11,7 +11,7 @@ import { buildSourceRecord, readSourceRecord, sourceRecordPathFor, writeSourceRe
 import { PendingEpisodeSourceReview, verifySelectedSourceReviews } from '../src/approved-sources.ts'
 import { LISTENING_PENDING } from '../src/content-review.ts'
 import { summarizeSourceQa } from '../src/source-qa.ts'
-import { reviewSpeechCoverage } from '../src/speech-coverage.ts'
+import * as speechCoverage from '../src/speech-coverage.ts'
 import { requirePairedPictureShot, stageEpisodeDelivery } from '../src/stage-delivery.ts'
 import { stageDeliveryForSession } from '../src/stage-candidate-review.ts'
 import { writeSubtitleClock } from '../src/subtitle-clock.ts'
@@ -758,6 +758,120 @@ describe('stageEpisodeDelivery', () => {
     expect(await fileSha256(f.video)).toBe(f.sha256)
   })
 
+  it.each([
+    { kind: 'early', start: 1.392, boundary: 1.650, end: 2.050, second: '做饭', repaired: true },
+    { kind: 'late', start: 0.610, boundary: 0.900, end: 1.610, second: '做饭', repaired: true },
+    { kind: 'threshold', start: 1.350, boundary: 1.650, end: 2.050, second: '做饭', repaired: true },
+    { kind: 'minor', start: 1.349, boundary: 1.650, end: 2.050, second: '做饭', repaired: false },
+    { kind: 'text disagreement', start: 1.392, boundary: 1.650, end: 2.050, second: '做菜', repaired: false },
+    { kind: 'repeated phrase', start: 1.392, boundary: 1.650, end: 2.050, second: '做饭', repaired: false },
+  ])('repairs only unique whole-word timing with a material onset offset: $kind', async ({ kind, start, boundary, end, second, repaired }) => {
+    const f = await reviewedFixture(true, true)
+    const raw = join(f.project, 'transcript/raw/reviewed-v1.json')
+    const segments = [{ start, end, words: [{ start, end: boundary, text: '现在' }, { start: boundary, end, text: second }] }]
+    if (kind === 'repeated phrase') segments.push({ start: 3, end: 4, words: [{ start: 3, end: 4, text: '现在做饭' }] })
+    await writeFile(raw, JSON.stringify(segments))
+    const before = await readFile(f.input.subtitleSrt, 'utf8')
+    const input = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }
+    const directory = join(f.project, '_probe/delivery-config/episode-reviews/26')
+    const reportPath = join(directory, f.sha256 + '.json')
+    if (repaired) {
+      await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow('已生成并复验字幕时码局修候选')
+      const review: unknown = JSON.parse(await readFile(reportPath, 'utf8'))
+      const files = await readdir(directory)
+      expect(files).toHaveLength(2)
+      const subtitleFile = files.find(name => name.endsWith('.srt'))
+      if (subtitleFile === undefined) throw Error('Expected a separate subtitle revision.')
+      const subtitlePath = join(directory, subtitleFile)
+      expect(review).toMatchObject({ status: 'repair_required', repair_subtitle: subtitlePath })
+      const changed = srtDocument([{
+        start: `00:00:0${start.toFixed(3).replace('.', ',')}`,
+        end: `00:00:0${end.toFixed(3).replace('.', ',')}`,
+        text: '现在做饭',
+      }])
+      expect((await readFile(subtitlePath, 'utf8')).trim()).toBe(changed.trim())
+      await expectNoDelivery(f)
+    } else {
+      await expect(stageEpisodeDelivery(input, f.draft)).resolves.toHaveProperty('delivery_package.status', 'candidate')
+      expect(JSON.parse(await readFile(reportPath, 'utf8'))).toMatchObject({ status: 'needs_review' })
+      expect(await readdir(directory)).toEqual([f.sha256 + '.json'])
+    }
+    expect(await readFile(f.input.subtitleSrt, 'utf8')).toBe(before)
+    expect(await fileSha256(f.input.output)).toBe(f.sha256)
+  })
+
+  it.each([
+    { bound: true, reversed: true, repair: true },
+    { bound: true, reversed: false, repair: false },
+    { bound: false, reversed: true, repair: false },
+  ])('checks authored dialogue only on the version that bound the plan: %j', async ({ bound, reversed, repair }) => {
+    const question = '这是什么', answer = '这是新的电子钥匙'
+    const [first, second] = reversed ? [answer, question] : [question, answer]
+    const f = await reviewedFixture(true, true, [
+      { start: '00:00:01,000', end: '00:00:02,000', text: first },
+      { start: '00:00:03,000', end: '00:00:04,000', text: second },
+    ])
+    const raw = join(f.project, 'transcript/raw/reviewed-v1.json')
+    await writeFile(raw, JSON.stringify([first, second].map((text, index) => {
+      const start = 1 + index * 2, end = start + 1
+      return { start, end, words: [{ start, end, text }] }
+    })))
+    await writeFile(f.paths.linePlan, JSON.stringify({ shots: [{ shot: 1, lines: [question, answer] }] }))
+    if (bound) {
+      const sha256 = await fileSha256(f.paths.linePlan)
+      await changeRender(f, (record) => {
+        const files = record.input_files as { path: string; sha256: string }[]
+        files.push({ path: f.paths.linePlan, sha256 })
+      })
+    }
+    const input = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }
+    if (repair) {
+      await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow('第1镜对白顺序不符')
+      const report = join(f.project, '_probe/delivery-config/episode-reviews/26', f.sha256 + '.json')
+      const review: unknown = JSON.parse(await readFile(report, 'utf8'))
+      expect(review).toMatchObject({ status: 'repair_required',
+        pending: ['第1镜对白顺序不符。原稿第1句「这是什么」实测在 3.000 秒，第2句「这是新的电子钥匙」却先出现在 1.000 秒。'] })
+      await expectNoDelivery(f)
+    } else {
+      await expect(stageEpisodeDelivery(input, f.draft)).resolves.toHaveProperty('delivery_package.status', 'candidate')
+    }
+    expect(await fileSha256(f.input.output)).toBe(f.sha256)
+  })
+
+
+  it.each(['changed words', 'new discrepancy'] as const)(
+    'discards the time-only revision when revalidation finds %s', async (kind) => {
+      const f = await reviewedFixture(true, true)
+      const raw = join(f.project, 'transcript/raw/reviewed-v1.json')
+      const segments = [{ start: 1.392, end: 2.050, words: [
+        { start: 1.392, end: 1.650, text: '现在' }, { start: 1.650, end: 2.050, text: '做饭' },
+      ] }]
+      await writeFile(raw, JSON.stringify(segments))
+      const original = speechCoverage.reviewSpeechCoverage
+      const review = vi.spyOn(speechCoverage, 'reviewSpeechCoverage').mockImplementation(async (input) => {
+        const actual = await original(input)
+        if (input.subtitleSrt === f.input.subtitleSrt) return actual
+        return kind === 'changed words'
+          ? { ...actual, words: [] }
+          : { ...actual, findings: [{ id: 'new-finding', kind: 'subtitle_without_recognition', text: '嗯',
+            start_seconds: 0, end_seconds: 0.5, cue_indexes: [1], word_ids: [] }] }
+      })
+      const input = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }
+      const directory = join(f.project, '_probe/delivery-config/episode-reviews/26')
+      try {
+        if (kind === 'changed words') {
+          await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow('字幕局修复验期间原声、词级证据或字幕已变化')
+          await expectNoDelivery(f)
+          expect(await readdir(directory)).toEqual([])
+        } else {
+          await expect(stageEpisodeDelivery(input, f.draft)).resolves.toHaveProperty('delivery_package.status', 'candidate')
+          expect(await readdir(directory)).toEqual([f.sha256 + '.json'])
+          expect(JSON.parse(await readFile(join(directory, f.sha256 + '.json'), 'utf8'))).toHaveProperty('status', 'needs_review')
+        }
+      } finally { review.mockRestore() }
+    },
+  )
+
   it('holds an unattended candidate when a heard phrase was confirmed to need a subtitle adjustment', async () => {
     const f = await reviewedFixture(true, true, [
       { text: '现在做饭', start: '00:00:01,537', end: '00:00:02,257' },
@@ -766,7 +880,7 @@ describe('stageEpisodeDelivery', () => {
     await writeFile(words, JSON.stringify([{ start: 0.467, end: 2.257, words: [
       { start: 0.467, end: 0.66, text: '现在' }, { start: 1.537, end: 2.257, text: '做饭' },
     ] }]))
-    const coverage = await reviewSpeechCoverage({ project: f.project, timeline: await readTimeline(f.input.timelinePath),
+    const coverage = await speechCoverage.reviewSpeechCoverage({ project: f.project, timeline: await readTimeline(f.input.timelinePath),
       sources: new Map([[1, f.audio]]), subtitleSrt: f.input.subtitleSrt, transcriptsPath: f.input.transcriptsPath })
     const [heard] = coverage.findings.filter(item => item.kind === 'recognized_without_subtitle' && item.text === '现在')
     expect(heard).toMatchObject({ start_seconds: 0.467, end_seconds: 0.66 })
@@ -1256,7 +1370,7 @@ describe('stageEpisodeDelivery', () => {
     expect(call).toHaveProperty('transcriptsPath', transcriptsPath)
     let decisionsPath: string | undefined
     if (kind.startsWith('recorded') || kind === 'stale keep') {
-      const coverage = await reviewSpeechCoverage({ project: f.project, timeline: await readTimeline(f.input.timelinePath),
+      const coverage = await speechCoverage.reviewSpeechCoverage({ project: f.project, timeline: await readTimeline(f.input.timelinePath),
         sources: new Map([[1, f.shot]]), subtitleSrt: f.input.subtitleSrt, transcriptsPath })
       decisionsPath = join(f.project, 'decisions.json')
       await writePlaceholder(decisionsPath, JSON.stringify({ schema_version: 1, evidence_sha256: coverage.evidence_sha256,
@@ -1304,7 +1418,7 @@ describe('stageEpisodeDelivery', () => {
     }))
     await writePlaceholder(transcriptsPath, JSON.stringify({ shots, display: { embedded: false,
       subtitle_sha256: f.source.subtitle_sha256, video_sha256: f.source.videos.map(video => video.sha256) } }))
-    const coverage = await reviewSpeechCoverage({ project: f.project, timeline: await readTimeline(f.input.timelinePath),
+    const coverage = await speechCoverage.reviewSpeechCoverage({ project: f.project, timeline: await readTimeline(f.input.timelinePath),
       sources, subtitleSrt: f.input.subtitleSrt, transcriptsPath })
     expect(coverage.evidence_complete).toBe(true)
     expect(coverage.findings).toEqual([])
