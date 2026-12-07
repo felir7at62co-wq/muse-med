@@ -61,7 +61,7 @@ function testAgent(id, mounts, skillsBySession, { awaitMount = async () => {} } 
   return { id, session: { id }, ctx: agentCtx }
 }
 
-async function setup({ state = team(), secret, beforeLoad } = {}) {
+async function setup({ state = team(), secret, beforeLoad, config = {} } = {}) {
   const home = makeHome(state)
   if (secret) writeFileSync(join(home, 'secrets.json'), JSON.stringify({ secrets: [secret] }))
   const mounts = []
@@ -69,7 +69,7 @@ async function setup({ state = team(), secret, beforeLoad } = {}) {
   const mcpPlugin = { name: 'mcp-client', apply() {} }
   const loader = { import: async () => ({ default: mcpPlugin }), unwrapExports: exports => exports.default }
   const ctx = fakeContext({ services: { loader } })
-  rt = createRuntime(ctx, { home, github: false, diagnosticsFile: false })
+  rt = createRuntime(ctx, { home, github: false, diagnosticsFile: false, ...config })
   ctx.sessionTitle = { rename: async () => {} }
   rt.resolveAgent = async sessionId => ({ session: { id: sessionId } })
   beforeLoad?.({ ctx, rt, mounts, skills, mcpPlugin })
@@ -524,4 +524,74 @@ test('a failed HTTP MCP mount does not show the encoded secret from its URL', as
   const status = env.rt.capabilityStatusesView().chief['exa-cap']
   assert.equal(status.state, 'error')
   assert.equal(status.error, 'Connection failed: fetch https://mcp.exa.test/mcp?apiKey=[secret:EXA_API_KEY]')
+})
+
+const tool = (env, name) => env.rt.teamTools.find(d => d.name === name)
+const as = (id, args) => [args, { agent: { id } }]
+const skill = (name, content = 'Do the work.') => ({ name, kind: 'skill', description: `${name} guide`, content })
+
+test('by default a Bot changes skills with the four capability tools, as before', async t => {
+  const env = await setup()
+  t.after(() => env.dispose())
+  assert.match(await tool(env, 'save_capability').execute(...as('worker', skill('guide'))), /^Saved guide\./)
+  assert.match(await tool(env, 'attach_capability').execute(...as('worker', { name: 'guide' })), /^Attached guide to yourself/)
+  assert.match(await tool(env, 'detach_capability').execute(...as('worker', { name: 'guide' })), /^Detached guide/)
+  assert.match(await tool(env, 'delete_capability').execute(...as('worker', { name: 'guide' })), /^Deleted guide/)
+})
+
+test('with capabilitySkillWrites owner a Bot cannot create, change, delete, attach or detach a skill, and is told to use the inbox', async t => {
+  const env = await setup({ config: { capabilitySkillWrites: 'owner' } })
+  t.after(() => env.dispose())
+  await env.rt.capabilitySave(skill('guide'), { ui: true })
+  env.rt.state.bots.chief.capabilities = ['guide']
+  const refused = /^Skills are changed by the administrators, not by Bots\. 改技能请走意见箱：用 muse_feedback_submit.*【技能改法】<技能名>/
+  // A new skill, from an ordinary Bot and from a Main Bot.
+  for (const id of ['worker', 'chief']) assert.match(await tool(env, 'save_capability').execute(...as(id, skill('plan'))), refused)
+  assert.equal(env.rt.state.capabilities.items.plan, undefined)
+  // An existing skill: change, delete, attach, detach — the Main Bot too, and the Bot that listed it.
+  for (const id of ['worker', 'chief']) {
+    assert.match(await tool(env, 'save_capability').execute(...as(id, skill('guide', 'Do other work.'))), refused)
+    assert.match(await tool(env, 'delete_capability').execute(...as(id, { name: 'guide' })), refused)
+    assert.match(await tool(env, 'attach_capability').execute(...as(id, { name: 'guide' })), refused)
+    assert.match(await tool(env, 'detach_capability').execute(...as(id, { name: 'guide' })), refused)
+  }
+  assert.equal(env.rt.state.capabilities.items.guide.content, 'Do the work.')
+  assert.deepEqual(env.rt.state.bots.chief.capabilities, ['guide'])
+  assert.deepEqual(env.rt.state.bots.worker.capabilities, [])
+})
+
+test('with capabilitySkillWrites owner a pack that lists a skill is protected too, and MCP servers and plain packs are not', async t => {
+  const env = await setup({ config: { capabilitySkillWrites: 'owner' } })
+  t.after(() => env.dispose())
+  await env.rt.capabilitySave(skill('guide'), { ui: true })
+  await env.rt.capabilitySave({ name: 'bundle', kind: 'pack', description: 'Pack', items: ['guide'] }, { ui: true })
+  const refused = /^Skills are changed by the administrators/
+  // Adding a skill to a new pack, rewriting or deleting a pack that lists one, attaching it.
+  assert.match(await tool(env, 'save_capability').execute(...as('chief', { name: 'mine', kind: 'pack', description: 'Mine', items: ['guide'] })), refused)
+  assert.match(await tool(env, 'save_capability').execute(...as('chief', { name: 'bundle', kind: 'pack', description: 'Pack', items: [] })), refused)
+  assert.match(await tool(env, 'delete_capability').execute(...as('chief', { name: 'bundle' })), refused)
+  assert.match(await tool(env, 'attach_capability').execute(...as('chief', { name: 'bundle' })), refused)
+  assert.deepEqual(env.rt.state.capabilities.items.bundle.items, ['guide'])
+  // MCP servers and a pack of MCP servers still work for a Bot.
+  assert.match(await tool(env, 'save_capability').execute(...as('worker', mcp('echo'))), /^Saved echo\./)
+  assert.match(await tool(env, 'save_capability').execute(...as('worker', { name: 'tools', kind: 'pack', description: 'Tools', items: ['echo'] })), /^Saved tools\./)
+  assert.match(await tool(env, 'attach_capability').execute(...as('worker', { name: 'tools' })), /^Attached tools to yourself/)
+  assert.match(await tool(env, 'delete_capability').execute(...as('worker', { name: 'tools' })), /^Deleted tools/)
+})
+
+test('with capabilitySkillWrites owner the owner pages and the Bot learning card still save skills', async t => {
+  const env = await setup({ config: { capabilitySkillWrites: 'owner' } })
+  t.after(() => env.dispose())
+  await env.rt.capabilityEndpoint('capability-save', skill('guide'))
+  await env.rt.capabilityEndpoint('capability-save', skill('guide', 'Do other work.'))
+  assert.equal(env.rt.state.capabilities.items.guide.content, 'Do other work.')
+  // host/learning.js saves an approved card with the Bot's id and no ui flag; it is not one of the four tools.
+  await env.rt.capabilitySave(skill('learned-one'), { botId: 'worker', ui: false })
+  assert.equal(env.rt.state.capabilities.items['learned-one'].createdBy, 'worker')
+  await env.rt.capabilityEndpoint('capability-delete', { name: 'guide' })
+  assert.equal(env.rt.state.capabilities.items.guide, undefined)
+})
+
+test('capabilitySkillWrites must be bots or owner', async () => {
+  await assert.rejects(setup({ config: { capabilitySkillWrites: 'nobody' } }), /capabilitySkillWrites must be one of bots, owner, not nobody/)
 })
