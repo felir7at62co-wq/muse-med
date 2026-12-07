@@ -127,6 +127,41 @@ it('declares a consistent review as reviewed even when it lists waived look diff
   expect((await f.present(declaration.files[0]!.label)).isError).toBe(false)
 })
 
+it('answers per file whether its current bytes carry a consistent review, and declares nothing', async () => {
+  const f = await runtime()
+  const ask = (paths = ['final.md']) => f.service.reviewedFiles(paths, f.agent, signal)
+  expect(await ask()).toEqual([{ path: 'final.md', reviewed: false, gap: 'missing' }])
+  await f.review('issues')
+  expect(await ask()).toEqual([{ path: 'final.md', reviewed: false, gap: 'issues' }])
+  await f.review('unknown')
+  expect(await ask()).toEqual([{ path: 'final.md', reviewed: false, gap: 'issues' }])
+  await f.review('consistent')
+  expect(await ask(['final.md', 'gone.md', 'final.bin'])).toEqual([{ path: 'final.md', reviewed: true, whole: true },
+    { path: 'gone.md', reviewed: false, gap: 'missing' }, { path: 'final.bin', reviewed: false, gap: 'missing' }])
+  // What the review stood on changed: its original, then the reviewed file itself.
+  await writeFile(join(f.root, 'adopted.md'), body + '\n甲：另一句。')
+  expect(await ask()).toEqual([{ path: 'final.md', reviewed: false, gap: 'stale' }])
+  await writeFile(join(f.root, 'adopted.md'), body)
+  expect(await ask()).toEqual([{ path: 'final.md', reviewed: true, whole: true }])
+  await writeFile(join(f.root, 'final.md'), body + '\n甲：稍等。')
+  expect(await ask()).toEqual([{ path: 'final.md', reviewed: false, gap: 'missing' }])
+  // Asking recorded no declaration: a reviewed delivery still has to be declared on its own.
+  await expect(f.declare('reviewed')).rejects.toThrow('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED')
+})
+
+it('says whether a review read the whole file, not only episode seams or repeated plot', async () => {
+  const f = await runtime()
+  const ask = () => f.service.reviewedFiles(['final.md'], f.agent, signal)
+  await f.review('consistent', undefined, undefined, false, 'cross_episode')
+  expect(await ask()).toEqual([{ path: 'final.md', reviewed: true, whole: false }])
+  await f.review('consistent', undefined, undefined, false, 'repetitions')
+  expect(await ask()).toEqual([{ path: 'final.md', reviewed: true, whole: false }])
+  await f.review('consistent')
+  expect(await ask()).toEqual([{ path: 'final.md', reviewed: true, whole: true }])
+  await f.review('consistent', { start: 1, end: 3 })
+  expect(await ask()).toEqual([{ path: 'final.md', reviewed: true, whole: false }])
+})
+
 it('labels a cross-episode review by its actual pairs instead of declaring the complete file reviewed', async () => {
   const f = await runtime()
   await f.review('consistent', undefined, undefined, false, 'cross_episode')

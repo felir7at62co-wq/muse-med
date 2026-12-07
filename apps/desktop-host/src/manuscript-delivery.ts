@@ -18,7 +18,7 @@ import { z } from 'zod'
 import { continuityFilesUnchanged, manuscriptReviewNotesUnchanged, CONTINUITY_REVIEW_PRESET } from './manuscript-continuity.ts'
 import { declareNext, mappingNext, redeclareNext, reviewNext, sourceNext, sourceRecheckNext, type ReviewGap, type SourceGap }
   from './manuscript-delivery-hints.ts'
-import { isManuscript, readManuscript, type DocumentLimits, type ManuscriptDocument } from './manuscript-document.ts'
+import { isManuscript, ManuscriptReadError, readManuscript, type DocumentLimits, type ManuscriptDocument } from './manuscript-document.ts'
 import { manuscriptDeliveryIntent, manuscriptTaskRequest, ManuscriptTaskContextLimitError,
   type ManuscriptTaskRequest } from './manuscript-task-intent.ts'
 import type {} from './manuscript-revisions.ts'
@@ -648,6 +648,15 @@ interface DelegatedOutputs { task_id: string; children: Map<SessionId, string[]>
 interface PendingOutput { path: string; sha256: string }
 
 /** Owns asynchronous file checks while all recoverable facts remain in the private Session projection. */
+/** One file's review as {@link ManuscriptDelivery.reviewedFiles} answers it. */
+export interface ReviewedFile {
+  readonly path: string
+  readonly reviewed: boolean
+  /** Whether the review read the whole file, not only episode seams or repeated plot; absent when not reviewed. */
+  readonly whole?: boolean
+  readonly gap?: ReviewGap['kind']
+}
+
 export class ManuscriptDelivery {
   private accepting = true
   private active = new Set<ActiveOperation>()
@@ -859,6 +868,43 @@ export class ManuscriptDelivery {
       if (state.task_id !== this.handle.stateOf(agent.session).task_id) throw failure('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED', '用户任务已变化，请在当前任务中重新声明。')
       return { state: 'delivery', advisory: true, mode, task_id: state.task_id, files,
         ...sourceRequired ? { source_mode: 'video' as const } : {}, ...(note === undefined ? {} : { note }) }
+    })
+  }
+
+  /**
+   * Whether each file's current bytes carry a valid consistent review in this Session, by the same test a `reviewed`
+   * declaration applies; nothing is declared or recorded. A hand-in that no person answers a card for rests on it.
+   * @param paths - Files inside the Session workspace.
+   * @param agent - Owning Session.
+   * @param signal - Cancellation of the lookup.
+   * @returns One entry per path, in order; a file that cannot be read as a manuscript has no review.
+   */
+  reviewedFiles(paths: readonly string[], agent: Agent, signal: AbortSignal): Promise<ReviewedFile[]> {
+    return this.operate(signal, async (checkSignal) => {
+      await this.awaitCommitted(agent, checkSignal)
+      const cwd = agent.session.header.cwd
+      const state = this.handle.stateOf(agent.session)
+      const out: ReviewedFile[] = []
+      for (const path of paths) {
+        let current: ManuscriptDocument | undefined
+        if (cwd !== undefined) {
+          try { current = await readManuscript(path, cwd, this.config, checkSignal) }
+          catch (error) {
+            // An unreadable or vanished file has no review; any other failure, including cancellation, stands.
+            if (!(error instanceof ManuscriptReadError || error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+          }
+        }
+        if (current === undefined) { out.push({ path, reviewed: false, gap: 'missing' }); continue }
+        const row = state.rows.find(item => item.path === current.path)
+        const review = row?.sha === current.sha256 ? row.review : null
+        const gap = await this.reviewGap(row, review, agent, checkSignal)
+        const reviewed = gap === undefined && row !== undefined && review !== null
+        const target = reviewed ? review.documents.find(document => sameIdentity(document, review.target)) : undefined
+        const whole = reviewed && review.episode_plan === undefined && review.repetition_review !== true
+          && target?.coverage.full_document === true
+        out.push({ path, reviewed, ...reviewed ? { whole } : {}, ...gap === undefined ? {} : { gap: gap.kind } })
+      }
+      return out
     })
   }
 

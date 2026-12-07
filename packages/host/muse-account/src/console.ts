@@ -113,6 +113,10 @@ export interface MuseScriptHandIn {
   readonly status?: 'checking' | 'final'
   readonly scope?: 'whole' | 'episodes'
   readonly tags?: { readonly genre?: readonly string[]; readonly audience?: readonly string[]; readonly custom?: readonly string[] }
+  /** What the reviews of the episode files said when it was handed in, kept with the version; absent when nothing was said. */
+  readonly reminders?: readonly string[]
+  /** Who in the conversation said it could go in with those reminders. */
+  readonly allowedBy?: string
 }
 
 /** What the library stored. */
