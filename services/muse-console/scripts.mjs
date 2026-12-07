@@ -1007,6 +1007,9 @@ export function handIn(db,{body,account,accountName,group,holdGroup=null,canEdit
  const stored=addVersion(db,{scriptKey,meta:{title,kind:target?.kind??kind,status,workId:drama?.workId},episodes:list,submittedBy:accountName,account,bot:bot??null,submittedAt:now,source:'muse',sourceRef:bot??null});
  // A new draft from Muse is not final any more, even when a person had marked the script final on the web.
  if(stored.created&&status!=='final')db.prepare('UPDATE scripts SET final_by=NULL,final_at=NULL WHERE id=?').run(stored.id);
+ // A final hand-in is a 定稿 like the web's (owner 12-07, the Agent hands final scripts in): it records who and when, so the library
+ // shows who finalized it and a later folder sync keeps the status, as it keeps a person's 定稿.
+ if(status==='final')db.prepare('UPDATE scripts SET final_by=?,final_at=? WHERE id=?').run(account,now,stored.id);
  if(from)db.prepare('UPDATE scripts SET parent_id=?,parent_version=?,parent_inferred=? WHERE id=?').run(from.scriptId,from.version,from.inferred?1:0,stored.id);
  // Who made a script and their group are set when it is created; a version someone else adds does not take them over.
  const platform=drama?.platform??WORK_SOURCES[source]??(drama?.workId?.includes(':')?drama.workId.split(':')[0]:undefined);

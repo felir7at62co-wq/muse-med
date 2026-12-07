@@ -293,6 +293,21 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   const done=await (await post('tok-c',{title:'定稿的剧',kind:'original',status:'final',episodes})).json();
   const locked=await post('tok-c',{scriptId:done.script.id,title:'定稿的剧',kind:'original',episodes:[{order:1,content:'再改'}]});
   assert.equal(locked.status,409);assert.deepEqual(await locked.json(),{error:'final_locked'});
+  // A final hand-in records who and when like the web's 定稿 (owner 12-07), and one line in the change log; a draft records neither.
+  const finalRow=app.state.prepare('SELECT status,final_by,final_at FROM scripts WHERE id=?').get(done.script.id);
+  assert.equal(finalRow.status,'final');
+  assert.equal(finalRow.final_by,app.state.prepare('SELECT made_by_account a FROM script_origin WHERE script_id=?').get(done.script.id).a);
+  assert.ok(Number.isSafeInteger(finalRow.final_at)&&finalRow.final_at>0);
+  const logOf=id=>app.state.prepare("SELECT json_extract(before,'$.status') b,json_extract(after,'$.status') a,json_extract(after,'$.via') via,json_extract(after,'$.bot') bot FROM changes WHERE kind='script' AND subject=? AND json_extract(after,'$.status')='final'").all(String(id)).map(row=>({...row}));
+  assert.deepEqual(logOf(done.script.id),[{b:null,a:'final',via:'muse',bot:null}]);
+  assert.deepEqual({...app.state.prepare('SELECT final_by,final_at FROM scripts WHERE id=?').get(original.script.id)},{final_by:null,final_at:null},'a draft is nobody\'s 定稿');
+  assert.deepEqual(logOf(original.script.id),[]);
+  // A version handed in as final over a draft is logged with the status it replaced and the Bot that made it.
+  const fresh=await (await post('tok-c',{title:'待定稿的剧',kind:'original',episodes})).json();
+  const sealed=await post('tok-c',{scriptId:fresh.script.id,title:'待定稿的剧',kind:'original',status:'final',bot:'主编',episodes:[{order:1,content:'定稿的本'}]});
+  assert.equal(sealed.status,201);
+  assert.deepEqual(logOf(fresh.script.id),[{b:'checking',a:'final',via:'muse',bot:'主编'}]);
+  assert.notEqual(app.state.prepare('SELECT final_by FROM scripts WHERE id=?').get(fresh.script.id).final_by,null);
   assignClaim(app.state,{id:original.script.id,to:'u4',now:1});
   const taken=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'我也改'}]});
   assert.equal(taken.status,409);
