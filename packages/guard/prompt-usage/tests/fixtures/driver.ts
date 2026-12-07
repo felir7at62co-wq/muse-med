@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Real app/Loader test of the shipped Desktop prompt-usage-guard row: only model
- * responses are synthetic, emulating the Yunying lane that drops tool definitions.
+ * Real app/Loader test of the prompt-usage-guard row under the shipped Desktop retry policy: only model
+ * responses are synthetic, emulating the Yunying lane that drops tool definitions. The shipped Desktop
+ * profile no longer mounts the guard (the Yunying route left the catalog in r40), so the test supplies the row.
  */
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
@@ -62,10 +63,12 @@ try {
     '../../../../../apps/desktop-host/config/desktop.cordis.patch.yml', import.meta.url,
   )))
   const rows = desktop.flatMap(patch => patch.insert ?? [])
-  const guardRows = rows.filter(row => row.id === 'prompt-usage-guard')
-  assert.equal(guardRows.length, 1)
-  assert.equal(guardRows[0]?.name, '@deepseek-ai/dsh-prompt-usage')
-  assert.deepEqual(guardRows[0]?.config, { routes: [{ provider: PROVIDER, model: MODEL, minToolSchemaRatio: 1, minEstimateRatio: 0.5 }] })
+  // The row the Desktop profile carried while it shipped the guard, mounted here beside the shipped retry policy.
+  const guardRows = [{
+    id: 'prompt-usage-guard',
+    name: '@deepseek-ai/dsh-prompt-usage',
+    config: { routes: [{ provider: PROVIDER, model: MODEL, minToolSchemaRatio: 1, minEstimateRatio: 0.5 }] },
+  }]
   // The shipped policy; only the backoff is shortened below.
   const shippedPolicy: NormalRetryPolicyConfig = {
     mode: 'normal', maxRetries: 8,
@@ -127,7 +130,7 @@ try {
     final_text_recovered: JSON.stringify(messages.at(-1)?.data.message.content ?? []).includes('Recovered answer.'),
     rejected_text_in_later_requests: laterRequests.some(text => text.includes(DROPPED)),
     turn_end: turnEnd?.data.reason.kind === 'error' ? turnEnd.data.reason.error.code : turnEnd?.data.reason.kind,
-    actual_desktop_rows_loaded: true,
+    shipped_retry_policy_loaded: true,
     plugin_disposal_completed: true,
   }
   await writeFile(join(process.cwd(), 'result.json'), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' })
