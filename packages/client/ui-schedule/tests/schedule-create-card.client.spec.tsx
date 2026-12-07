@@ -314,9 +314,11 @@ describe('ScheduleCreateCard', () => {
   })
 
   it('states a paused or ended task without a next run, and an active one with it', () => {
-    const { rerender } = render(<ScheduleCreateCard {...props(settled(dailyTask))} currentTask={{ ...changedTask, status: 'paused' }} />)
+    const paused: ScheduleCatalogEntry = { ...changedTask, status: 'paused' }
+    const ended: ScheduleCatalogEntry = { ...changedTask, status: 'ended' }
+    const { rerender } = render(<ScheduleCreateCard {...props(settled(dailyTask))} currentTask={paused} />)
     expect(screen.queryByText(/^Next: /)).toBeNull()
-    rerender(<ScheduleCreateCard {...props(settled(dailyTask))} currentTask={{ ...changedTask, status: 'ended' }} />)
+    rerender(<ScheduleCreateCard {...props(settled(dailyTask))} currentTask={ended} />)
     expect(screen.queryByText(/^Next: /)).toBeNull()
     rerender(<ScheduleCreateCard {...props(settled(dailyTask))} currentTask={changedTask} />)
     expect(screen.getByText(nextText(changedTask.scheduledAt))).toBeDefined()

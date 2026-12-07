@@ -146,10 +146,11 @@ describe('TaskRow', () => {
     expect(screen.getByRole('status')).toBeDefined()
   })
 
-  it.each([
+  const running: ScheduleCatalogEntry = { ...active, executionActive: true }
+  it.each<[string, Partial<TaskRowProps>, ScheduleCatalogEntry]>([
     ['the catalog has not loaded', { ready: false }, active],
     ['a deletion is in flight', { deleting: true }, active],
-    ['the task is running or just delivered', {}, { ...active, executionActive: true }],
+    ['the task is running or just delivered', {}, running],
   ])('ignores both buttons while %s', async (_name, overrides, record) => {
     const { onToggle, onDelete } = mount(record, overrides)
     expect(pause().getAttribute('aria-disabled')).toBe('true')
