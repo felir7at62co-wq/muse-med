@@ -115,9 +115,11 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
     await denied('drama_repair_clip', { ...cutArgs, input: unrelated }, '授权工作区')
     await denied('drama_conform_clip', { ...conformArgs, processed: unrelated }, '必须是项目内的文件')
     await denied('drama_conform_clip', { ...conformArgs, project: 'outside-project.mp4' }, '授权工作区')
+    await denied('drama_repair_clip', { ...cutArgs, expected_input_sha256: 'abc' }, '64 位十六进制')
+    await denied('drama_repair_clip', { ...cutArgs, expected_input_sha256: processedId.sha256 }, '已审看的版本')
     await expect(readdir(join(project, 'editing'))).rejects.toHaveProperty('code', 'ENOENT')
 
-    const trimmed = await call('drama_repair_clip', cutArgs)
+    const trimmed = await call('drama_repair_clip', { ...cutArgs, expected_input_sha256: originalId.sha256 })
     expect(trimmed.isError, JSON.stringify(trimmed.content)).toBe(false)
     const trim = localClipRepairBindingSchema.parse(trimmed.value)
     expect(trim).toMatchObject({ project, episode: '21', original: originalId, startMs: 500, endMs: 1500 })

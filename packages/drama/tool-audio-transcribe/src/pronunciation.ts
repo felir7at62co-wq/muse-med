@@ -34,12 +34,20 @@ const frameSeconds = .06
 const pilotMinimumMargin = 8
 const tokenPattern = /^[a-z]{1,8}[1-5]$/u
 const statuses = ['uncertain', 'matching_in_windows', 'suspected_mismatch'] as const
+const diagnosticReasons = ['unanchored_phrase', 'ambiguous_phrase', 'no_signal', 'unscored_phrase'] as const
 type Status = typeof statuses[number]
+/** Advisory observations from an unanchored or unscored window; never pronunciation approval. */
+type WindowDiagnostic = {
+  readonly reason: typeof diagnosticReasons[number]
+  readonly observed_tokens: { readonly token: string; readonly seconds: number }[]
+  readonly truncated: boolean
+}
 type WindowResult = Window & {
   readonly pcm: { readonly sha256: string; readonly sampleRate: 16000; readonly samples: number }
   readonly observed?: string
   readonly target_seconds?: number
   readonly alternative_minus_expected?: number
+  readonly diagnostic?: WindowDiagnostic
 }
 
 const authorizationNote = '仅供定位可疑读音，人工听校与交付验收需要单独记录。'
@@ -70,7 +78,7 @@ const windowProperties = { start: number, end: number } as const
 export const pronunciationParameter = { type: 'object', additionalProperties: false,
   description: '仅供 pronunciation。给出完整普通话短句拼音、目标字位置和同一句的 2–3 个重叠时间窗。',
   properties: {
-    tokens: { type: 'array', required: true, items: { type: 'string' }, description: '完整短句的带调拼音，例如 gu1 nai3 dai4 ding4。用数字 5 表示轻声。' },
+    tokens: { type: 'array', required: true, items: { type: 'string' }, description: '完整短句的带调拼音，例如 gu1 nai3 dai4 ding4。用数字 5 表示轻声。目标音按原稿，邻音按实际观测核对；未锚定不代表读音正确。' },
     target_index: { ...number, description: '目标音节的下标，从 0 开始，两侧各有至少一个相邻音节。' },
     alternative: { ...string, description: '需排查的另一种带调读音，例如 zai4。' },
     windows: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: windowProperties },
@@ -88,6 +96,11 @@ export const pronunciationResult = { type: 'object', additionalProperties: false
     listening_verified: { type: 'boolean', enum: [false], required: true },
     windows: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
       ...windowProperties, observed: { type: 'string' }, target_seconds: { type: 'number' }, alternative_minus_expected: { type: 'number' },
+      diagnostic: { type: 'object', additionalProperties: false, description: '未形成可靠读音比较的原因和最多 48 个原声观测音节；seconds 使用原文件时钟，不是核听或修音授权。', properties: {
+        reason: { ...string, enum: diagnosticReasons }, truncated: { type: 'boolean', required: true },
+        observed_tokens: { type: 'array', required: true, items: { type: 'object', additionalProperties: false,
+          properties: { token: string, seconds: number } } },
+      } },
       pcm: { type: 'object', required: true, additionalProperties: false, properties: { sha256: string, sampleRate: number, samples: number } },
     } } },
   } },
@@ -118,13 +131,35 @@ export function validatePronunciationRequest(request: PronunciationRequest, maxS
 }
 
 type EngineResult = { readonly anchor: string; readonly frame: number; readonly margin: number }
+type EngineDiagnostic = { readonly diagnostic: Omit<WindowDiagnostic, 'observed_tokens'> & {
+  readonly observed_tokens: readonly { readonly token: string; readonly frame: number }[]
+} }
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function parseEngine(data: unknown, duration: number, expected: string, alternative: string): EngineResult | undefined {
+function parseEngine(data: unknown, duration: number, expected: string, alternative: string): EngineResult | EngineDiagnostic | undefined {
   if (data === null) return undefined
+  if (object(data) && 'diagnostic' in data) {
+    const detail = data.diagnostic
+    const reason = object(detail) ? diagnosticReasons.find(reason => reason === detail.reason) : undefined
+    if ('anchor' in data || 'frame' in data || 'margin' in data || !object(detail)
+      || reason === undefined || typeof detail.truncated !== 'boolean'
+      || !Array.isArray(detail.observed_tokens) || detail.observed_tokens.length > 48) {
+      throw new Error('OFFLINE_PRONUNCIATION_INFERENCE: Invalid diagnostic result.')
+    }
+    const observed: { token: string; frame: number }[] = []
+    for (const token of detail.observed_tokens) {
+      if (!object(token) || typeof token.token !== 'string' || (!tokenPattern.test(token.token) && token.token !== '<unk>')
+        || typeof token.frame !== 'number' || !Number.isSafeInteger(token.frame) || token.frame < 0
+        || token.frame * frameSeconds + .0125 > duration || token.frame <= (observed.at(-1)?.frame ?? -1)) {
+        throw new Error('OFFLINE_PRONUNCIATION_INFERENCE: Invalid diagnostic token.')
+      }
+      observed.push({ token: token.token, frame: token.frame })
+    }
+    return { diagnostic: { reason, observed_tokens: observed, truncated: detail.truncated } }
+  }
   if (!object(data) || typeof data.anchor !== 'string' || (data.anchor !== expected && data.anchor !== alternative)
     || typeof data.frame !== 'number' || !Number.isSafeInteger(data.frame) || data.frame < 0
     || data.frame * frameSeconds + .0125 > duration || typeof data.margin !== 'number' || !Number.isFinite(data.margin)) {
@@ -220,6 +255,10 @@ export async function inspectPronunciation(workspace: string, projectPath: strin
     if (!Array.isArray(outputs) || outputs.length !== captures.length) throw new Error('OFFLINE_PRONUNCIATION_INFERENCE: Invalid engine result.')
     const windows = captures.map(({ window, pcm }, i): WindowResult => {
       const result = parseEngine(outputs[i], pcm.samples / sampleRate, expected, request.alternative)
+      if (result !== undefined && 'diagnostic' in result) return { ...window, pcm, diagnostic: {
+        ...result.diagnostic, observed_tokens: result.diagnostic.observed_tokens.map(({ token, frame }) => ({ token,
+          seconds: Math.round((window.start + frame * frameSeconds + .0125) * 1000) / 1000 })),
+      } }
       return { ...window, pcm, ...(result === undefined ? {} : { observed: result.anchor,
         target_seconds: Math.round((window.start + result.frame * frameSeconds + .0125) * 1000) / 1000,
         alternative_minus_expected: result.margin }) }
@@ -240,7 +279,9 @@ export async function inspectPronunciation(workspace: string, projectPath: strin
     signal.throwIfAborted()
     return { offline_pronunciation: { version: 1, status: pronunciationStatus(windows, expected, request.alternative, minimumMargin),
       project, source: { path: source, sha256: sourceSha }, expected, alternative: request.alternative, target_index: request.target_index,
-      model, windows, minimum_margin: minimumMargin, listening_verified: false, note: authorizationNote } }
+      model, windows, minimum_margin: minimumMargin, listening_verified: false,
+      note: authorizationNote + (windows.some(window => window.diagnostic !== undefined)
+        ? ' 未锚定或未评分的窗口保留实际观测音节及时间。先核对取样范围与邻音，保持原稿目标读音，按实际观测有针对性地复核，并保留各次分歧；仍不确定时保留疑点，不反复更换上下文凑通过。' : '') } }
   } finally {
     for (const { path } of requested) await rm(path, { force: true })
     await rmdir(directory)

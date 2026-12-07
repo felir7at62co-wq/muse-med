@@ -50,6 +50,73 @@ it('rejects a known issue even when top-level dimensions say ok', async () => {
   await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).rejects.toThrow('issues或unverified')
 })
 
+it.each([false, true])('requires repair for an issued P3 role mismatch (unattended %s)', async (unattended) => {
+  const f = await fixture(), source = f.saved.entry.content_review.sources[0]!
+  source.shot = 3
+  const firstFrame = { id: 'first', decoded_time: 0.1 }
+  const speakerFrame = { id: 'last', decoded_time: 4.125 }
+  const check = { character: '蒋驰', reference_asset_id: '364138', status: 'mismatch', reason: '应为灰西装银圆框，开口人是黑衬衫金框' }
+  const inspection = { duration: 5, frames: [firstFrame, { ...speakerFrame, observation: { character_checks: [check] } }] }
+  source.inspection.sha256 = await f.saved.json(source.inspection.path, inspection)
+  await f.save()
+  const input = { ...f.input, sources: [{ ...f.input.sources[0]!, shot: 3 }], verifier: f.verifier, unattended }
+  // The registered overall result and all continuity checks are still ok.
+  await expect(verifyEpisodeContentReview(input)).rejects.toThrow('CONTENT_REVIEW_REPAIR_REQUIRED: 第3镜分包 4.125秒 蒋驰 与参考资产 364138 不一致')
+  expect(f.verifier).toHaveBeenCalledWith(expect.objectContaining({ kind: 'video', mediaSha256: source.sha256,
+    inspectionSha256: source.inspection.sha256, sessionId: source.inspection.session_id, reviewId: source.inspection.review_id }))
+  // A replacement needs its own version and observation before the defect can clear.
+  await writeFile(f.source, 'replacement P3')
+  await expect(verifyEpisodeContentReview(input)).rejects.toThrow('审查后媒体字节已变化')
+  source.sha256 = await fileSha256(f.source)
+  source.inspection.review_id = 'source-3-replacement'
+  source.inspection.sha256 = await f.saved.json(source.inspection.path, { ...inspection,
+    frames: [firstFrame, { ...speakerFrame, observation: { character_checks: [{ ...check, status: 'match', reason: '同一角色服装和特征与参考一致' }] } }] })
+  await f.save()
+  const replacement = { ...input, sources: [{ ...input.sources[0]!, sha256: source.sha256 }] }
+  await expect(verifyEpisodeContentReview(replacement)).resolves.not.toHaveProperty('pending')
+})
+
+it.each(['identity', 'wardrobe', 'speaker'])('routes a time-bound confirmed %s issue to repair', async (dimension) => {
+  const f = await fixture(), target = f.saved.entry.content_review.output
+  const finding = { ...target.checks[0]!, dimension, status: 'issue', expected: '剧本由蒋驰开口，延续灰西装',
+    reason: '两张实拍画面可见另一角色开口，服装和参考图也不符' }
+  target.checks.push(finding)
+  await f.save()
+  const input = { ...f.input, verifier: f.verifier, unattended: true }
+  await expect(verifyEpisodeContentReview(input)).rejects.toThrow('CONTENT_REVIEW_REPAIR_REQUIRED: 成片 0–5秒')
+  finding.end_seconds = 0.5
+  await f.save()
+  await expect(verifyEpisodeContentReview(input)).rejects.toThrow('内容判断的帧与所述时段不符')
+  finding.end_seconds = 0
+  await f.save()
+  await expect(verifyEpisodeContentReview(input)).rejects.toThrow('专项判断的时段、依据或结论无效')
+})
+
+it('requires a reference asset for a native character-mismatch observation', async () => {
+  const f = await fixture(), target = f.saved.entry.content_review.sources[0]!
+  target.inspection.sha256 = await f.saved.json(target.inspection.path, { duration: 5, frames: [
+    { id: 'first', decoded_time: 0.1, observation: { character_checks: [
+      { character: '蒋驰', status: 'mismatch', reason: '画面角色与记录不一致' },
+    ] } },
+    { id: 'last', decoded_time: 4.9 },
+  ] })
+  await f.save()
+  await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).rejects.toThrow('角色参考对照缺少角色、参考资产或依据')
+})
+
+it('keeps intentional wardrobe and non-authoritative wording usable for manual delivery', async () => {
+  const f = await fixture(), target = f.saved.entry.content_review.output
+  const pending = { ...target.checks[0]!, dimension: 'speaker', status: 'unverified', reason: '擦肩时疑似有人开口，证据不足' }
+  target.checks.push({ ...target.checks[0]!, dimension: 'wardrobe', status: 'ok', expected: '进书房时按剧本换黑衣',
+    reason: '画面确实换黑衣，符合已确认的剧情，不构成服装造型错误' }, pending)
+  await f.save()
+  const input = { ...f.input, verifier: f.verifier }
+  await expect(verifyEpisodeContentReview(input)).resolves.not.toHaveProperty('pending')
+  await expect(verifyEpisodeContentReview({ ...input, unattended: true })).resolves.toMatchObject({
+    pending: [expect.stringContaining(pending.reason)],
+  })
+})
+
 it('rejects incomplete ranges and duplicate frames masquerading as before/after evidence', async () => {
   const f = await fixture(); const checks = f.saved.entry.content_review.output.checks
   checks[0]!.end_seconds = 4; await f.save()

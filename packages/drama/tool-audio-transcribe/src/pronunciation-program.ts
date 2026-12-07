@@ -28,6 +28,7 @@ import onnxruntime as ort
 
 model = Path(model_dir)
 vocab = json.loads((model / "vocab_pinyin.json").read_text(encoding="utf-8"))
+syllables = {value: key for key, value in vocab.items()}
 tokens, target_index, alternative = json.loads(request)
 expected = [vocab[token] for token in tokens]
 contrast = expected.copy()
@@ -90,10 +91,28 @@ options.inter_op_num_threads = 1
 engine = ort.InferenceSession(str(model / "sensevoice_dual_int8.onnx"), sess_options=options,
                               providers=["CPUExecutionProvider"])
 
+def diagnostic(reason, greedy, frames):
+    return {"diagnostic": {"reason": reason,
+            "observed_tokens": [{"token": syllables[value], "frame": frame}
+                                for value, frame in zip(greedy[:48], frames[:48])],
+            "truncated": len(greedy) > 48}}
+
+def locate_phrase(greedy, frames):
+    matches = []
+    for i in range(len(greedy) - len(expected) + 1):
+        phrase = greedy[i:i+len(expected)]
+        if phrase == expected:
+            matches.append((tokens[target_index], frames[i+target_index]))
+        elif phrase == contrast:
+            matches.append((alternative, frames[i+target_index]))
+    if len(matches) != 1:
+        return diagnostic("unanchored_phrase" if not matches else "ambiguous_phrase", greedy, frames)
+    return matches[0]
+
 def observe(filename):
     wav = np.fromfile(filename, dtype="<i2").astype(np.float32) / 32768.0
     if not np.any(wav):
-        return None
+        return diagnostic("no_signal", [], [])
     acoustic = features(wav)
     output, lengths = engine.run(["pinyin_log_probs", "encoder_lens"],
                                  {"feats": acoustic[None, :, :],
@@ -111,19 +130,13 @@ def observe(filename):
             greedy.append(value)
             frames.append(frame)
         previous = value
-    matches = []
-    for i in range(len(greedy) - len(expected) + 1):
-        phrase = greedy[i:i+len(expected)]
-        if phrase == expected:
-            matches.append((tokens[target_index], frames[i+target_index]))
-        elif phrase == contrast:
-            matches.append((alternative, frames[i+target_index]))
-    if len(matches) != 1:
-        return None
-    anchor, frame = matches[0]
+    located = locate_phrase(greedy, frames)
+    if isinstance(located, dict):
+        return located
+    anchor, frame = located
     margin = log_ctc(log_probs, contrast) - log_ctc(log_probs, expected)
     if not np.isfinite(margin):
-        return None
+        return diagnostic("unscored_phrase", greedy, frames)
     return {"anchor": anchor, "frame": frame, "margin": round(float(margin), 5)}
 
 print(json.dumps([observe(file) for file in pcm_files], allow_nan=False))

@@ -697,6 +697,21 @@ describe('renderEpisode', () => {
     expect(channel.calls.slice(checkpoint).some(call => call.args.includes('-c:v'))).toBe(false)
   })
 
+  it('binds the authored dialogue for a strict unattended resume and stops reusing it after a plan revision', async () => {
+    const prepared = await reviewedProject(), channel = renderChannel(prepared, { resume: true })
+    const input = { resume: true, sourceQaVerifier: prepared.verifier, settings: { ...settings, unattendedReview: true } }
+    const plan = prepared.paths.linePlan
+    await writePlaceholder(plan, JSON.stringify({ shots: [{ shot: 1, lines: ['我来拿钥匙', '现在就去'] }] }))
+    const first = await render(prepared, channel, false, undefined, input)
+    const firstRecord = await readSourceRecord(sourceRecordPathFor(first.output))
+    expect(firstRecord?.input_files).toContainEqual({ path: await realpath(plan), sha256: await fileSha256(plan) })
+    await writePlaceholder(plan, JSON.stringify({ shots: [{ shot: 1, lines: ['现在就去', '我来拿钥匙'] }] }))
+    const second = await render(prepared, channel, false, undefined, input)
+    const secondRecord = await readSourceRecord(sourceRecordPathFor(second.output))
+    expect(second.output).not.toBe(first.output)
+    expect(secondRecord?.input_files).toContainEqual({ path: await realpath(plan), sha256: await fileSha256(plan) })
+  })
+
   it.each(['count', 'video', 'review', 'audio', 'timeline'] as const)('rejects a changed %s identity in the prepared strict manifest', async (kind) => {
     const prepared = await reviewedProject(), channel = renderChannel(prepared)
     const first = prepared.manifest.shots[0]

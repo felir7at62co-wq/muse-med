@@ -35,6 +35,8 @@ PTC 每轮返回一个小批抽帧结果，创作模式默认四帧；读到该�
 3. **字幕**：`drama_render verify` 的字幕越界检查 + `subtitle_layout` 实测字形；核字幕校时与画面烧字是否一致。
 4. **规格**：`drama_render verify` 实测分辨率、帧率、码率、时长与音视频流是否与项目交付规格一致。
 
+短剧正式归档还要把已确认的角色身份、服装造型和对白开口人问题写进 `content_review.sources[].checks` 或 `content_review.output.checks`。分别用 `dimension: "identity"`、`"wardrobe"` 或 `"speaker"`，填写问题的实际 `start_seconds`、`end_seconds`、`status: "issue"`、剧本或已确认角色素材的预期 `expected`、观察到的 `reason` 和至少两张落在该时段内的实际 `frame_ids`。看到脸且能拿正式角色图对照时，在对应帧的 `observe.character_checks` 同时保存参考资产 ID 与 `mismatch`。单独核对实际开口人，画外对白与声线不可凭单帧推定。有疑点但证据不足时专项填 `unverified`，按剧本有意换装时填 `ok` 并说明剧情依据。收到 `CONTENT_REVIEW_REPAIR_REQUIRED` 就保留同版工作候选，只返修涉及的包；有新源时重新核对实际回片、选源摘要及对应帧，其他集继续。
+
 然后登记 `<项目>\_probe\delivery-config\film-reviews.json`（按集，`01`/`02` 两位集号）：
 
 ```json
