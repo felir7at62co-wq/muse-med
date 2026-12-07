@@ -54,11 +54,14 @@ export function registerLocalClipTool(scope: Context, settings: RenderSettings, 
     name: 'drama_repair_clip',
     description: '用同一时钟局部裁切原片画面及原声，或同时修正错误构图。返回全新的候选文件和来源回执。'
       + '先实看原片并核定帧边界，处理后重新审看实际输出，并用当前选片重做字幕对齐。'
+      + '同一分镜有多个回片时，按当前选片或下载回执填写源片摘要，避免裁到同名旧片。'
       + '这项工具只做本地裁切，不生成视频、不会修改原片，也不能代替审核。',
     parameters: {
       project: { type: 'string', required: true, description: '当前工作区内的项目根目录。' },
       episode: { type: 'integer', required: true, description: '本集正整数集号。' },
       input: { type: 'string', required: true, description: '项目内的原始下载视频。相对路径基于项目。' },
+      expected_input_sha256: { type: 'string',
+        description: '当前选片或原始下载回执中的 SHA-256，64 位十六进制。提供时与实际输入不符就不输出候选。' },
       start_ms: { type: 'integer', required: true, description: '起点，取实际视频帧边界，毫秒。' },
       end_ms: { type: 'integer', required: true, description: '不包含此时间点，取实际视频帧边界，毫秒。' },
       crop: { type: 'object', additionalProperties: false, description: '可选源画面裁切框，单位为像素。', properties: {
@@ -68,7 +71,7 @@ export function registerLocalClipTool(scope: Context, settings: RenderSettings, 
       ...verifyVisualRepair === undefined ? {} : { visual_evidence: regionalEvidence },
     },
     output: jsonEvidenceOutput,
-    execute: async ({ project, episode, input, start_ms, end_ms, crop, visual_evidence }, exec) => {
+    execute: async ({ project, episode, input, expected_input_sha256, start_ms, end_ms, crop, visual_evidence }, exec) => {
       const session = exec.agent?.session
       if (session === undefined || session.header.origin === 'subagent') throw new Error('请在普通 Muse 会话内制作局部裁切候选。')
       const policy = scope.sandboxPolicy.resolve({ session })
@@ -84,10 +87,13 @@ export function registerLocalClipTool(scope: Context, settings: RenderSettings, 
         || sourceInfo?.type !== 'file') {
         throw new Error('项目和原片必须位于当前授权工作区内。')
       }
-      let expectedInputSha256: string | undefined
+      let expectedInputSha256 = expected_input_sha256?.toLowerCase()
+      if (expectedInputSha256 !== undefined && !/^[a-f0-9]{64}$/.test(expectedInputSha256)) {
+        throw new Error('源片 SHA-256 必须为 64 位十六进制。')
+      }
       if (verifyVisualRepair !== undefined) {
         await verifyVisualRepair(session, inputPath, visual_evidence, exec.signal)
-        expectedInputSha256 = await fileSha256(inputPath, exec.signal)
+        expectedInputSha256 ??= await fileSha256(inputPath, exec.signal)
         if ((await scope.fs.stat(source, exec.signal))?.version !== sourceInfo.version) {
           throw new Error('VISUAL_REPAIR_EVIDENCE: 源片在复验期间变化，请重新审看。')
         }
