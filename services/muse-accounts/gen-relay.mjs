@@ -84,6 +84,9 @@ const subset=(list,allowed)=>Array.isArray(list)&&list.length>0&&list.every(item
 const UNAVAILABLE_REASON=/^[^,=\x00-\x1f\x7f]+$/u;
 const validText=text=>typeof text==='string'&&text.trim()===text&&UNAVAILABLE_REASON.test(text)&&[...text].length<=100;
 const validUnavailable=value=>plain(value)&&Object.keys(value).every(key=>key==='reason')&&validText(value.reason);
+/** A model's `quality`: one sentence on how its output compares with the other models (owner 12-07: the agent chooses with it), 1–200
+ * characters without control characters or surrounding spaces. */
+const validQuality=text=>typeof text==='string'&&text.trim()===text&&text.length>0&&!/[\x00-\x1f\x7f]/.test(text)&&[...text].length<=200;
 
 /** Parse `MUSE_GEN_UNAVAILABLE`: comma-separated `<model id>=<reason>` entries that mark table models unavailable.
  * @param {string|undefined} value Environment value; absent or empty marks nothing.
@@ -134,7 +137,8 @@ function applyByModel(table,values,name,apply){
 }
 
 /** Validate a model table (the default or `MUSE_GEN_MODELS_FILE`).
- * @param {object} value Table with `image {chain, cooldownMinutes, moveOn, models}`, `video {models}`, `upscale {resolutions}` and optional `quotaPerYuan`.
+ * @param {object} value Table with `image {chain, cooldownMinutes, moveOn, models}`, `video {models}`, `upscale {resolutions}` and optional `quotaPerYuan`;
+ *   an image or video model may carry `quality`, a sentence on how its output compares with the others.
  * @returns {object} Frozen copy with id maps.
  * @throws {Error} Any malformed or inconsistent entry.
  */
@@ -153,6 +157,7 @@ export function validateGenModels(value){
   if(m.quoteTokens!==undefined&&(!plain(m.quoteTokens)||!['input','output','perRef'].every(k=>m.quoteTokens[k]===undefined||Number.isSafeInteger(m.quoteTokens[k])&&m.quoteTokens[k]>=0)))bad('quoteTokens');
   if(m.unavailable!==undefined&&!validUnavailable(m.unavailable))bad('unavailable');
   if(m.note!==undefined&&!validText(m.note))bad('note');
+  if(m.quality!==undefined&&!validQuality(m.quality))bad('quality');
   image.set(m.id,Object.freeze(structuredClone(m)));
  }
  const chain=value.image.chain;
@@ -164,6 +169,7 @@ export function validateGenModels(value){
   if(!plain(m)||!MODEL_ID.test(m.id)||m.id===VIDEO_LOGICAL||video.has(m.id)||!subset(m.ratios,RATIOS)||!ints(m.durations,1,60)||!subset(m.resolutions,VIDEO_RESOLUTIONS)||typeof m.audio!=='boolean'||!Number.isSafeInteger(m.maxImages)||m.maxImages<0||m.maxImages>9)bad('video model');
   if(m.unavailable!==undefined&&!validUnavailable(m.unavailable))bad('unavailable');
   if(m.note!==undefined&&!validText(m.note))bad('note');
+  if(m.quality!==undefined&&!validQuality(m.quality))bad('quality');
   video.set(m.id,Object.freeze(structuredClone(m)));
  }
  if(!subset(value.upscale.resolutions,UPSCALE_RESOLUTIONS))bad('upscale resolutions');
@@ -646,7 +652,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  const healthView=id=>{const h=health.get(id);return h?{status:h.status,...h.last_error_kind?{last_error_kind:h.last_error_kind}:{},last_at:iso(h.last_at)}:{status:'unknown'};};
  function alternatives(model){
   const ids=catalog.ids,out=[];
-  for(const id of models.video.models.keys()){if(id===model||ids&&!ids.has(id)||models.video.models.get(id).unavailable||health.get(id)?.status==='failing')continue;out.push({id,price:videoPrice(id),status:healthView(id).status});}
+  for(const [id,entry] of models.video.models){if(id===model||ids&&!ids.has(id)||entry.unavailable||health.get(id)?.status==='failing')continue;out.push({id,price:videoPrice(id),status:healthView(id).status,...entry.quality?{quality:entry.quality}:{}});}
   return out;
  }
  function jobView(row,{list}){
@@ -1183,8 +1189,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const inChain=chain.map(id=>models.image.models.get(id));
   answer(200,{
    image:{logical:{id:IMAGE_LOGICAL,default:true,chain,current,cooldown_min:models.image.cooldownMs/60000,ratios:RATIOS.filter(r=>union(inChain,'ratios').includes(r)),counts:union(inChain,'counts').sort((a,b)=>a-b)},
-    models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...statusView(entry),...entry.note?{note:entry.note}:{},ratios:entry.ratios,counts:entry.counts}))},
-   video:{models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...statusView(entry),...entry.note?{note:entry.note}:{},ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
+    models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...statusView(entry),...entry.note?{note:entry.note}:{},...entry.quality?{quality:entry.quality}:{},ratios:entry.ratios,counts:entry.counts}))},
+   video:{models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...statusView(entry),...entry.note?{note:entry.note}:{},...entry.quality?{quality:entry.quality}:{},ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
    upscale:mediakit?{resolutions:models.upscale.resolutions,max_seconds:limits.mediakitMaxSeconds,price:upscalePrice(),
     prices:models.upscale.resolutions.map(resolution=>({resolution,yuan_per_unit:upscalePerSecond(resolution)}))}:null,
    erase:mediakit?{max_seconds:limits.mediakitMaxSeconds,price:{unit:'second',yuan_per_unit:MEDIAKIT_PRICES.erasePerMinute/60,basis:`精细化版每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}，${SETTLED_BY_OUTPUT}`}}:null,

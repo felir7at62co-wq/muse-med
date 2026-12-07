@@ -364,6 +364,26 @@ test('a model note is listed with the model and nowhere else',async t=>{
  assert.equal(list.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').status==='unavailable',false);
 });
 
+test('a model\'s quality sentence comes from the table, is listed with the model and travels with a failed video\'s alternatives',async t=>{
+ const BEST='现在效果最好的模型',WEAKER='效果没有 2.5 好';
+ const withQuality=(video,image={})=>({...DEFAULT_GEN_MODELS,
+  video:{models:DEFAULT_GEN_MODELS.video.models.map(m=>video[m.id]===undefined?m:{...m,quality:video[m.id]})},
+  image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>image[m.id]===undefined?m:{...m,quality:image[m.id]})}});
+ const models=validateGenModels(withQuality({'doubao-seedance-2-5-260628':BEST,'doubao-seedance-2-0-260128':WEAKER},{'gpt-image-2-high':'细节多，慢'}));
+ for(const bad of ['',' 好',`好${'\n'}`,'x'.repeat(201),7])assert.throws(()=>validateGenModels(withQuality({'doubao-seedance-2-5-260628':bad})),/quality/,JSON.stringify(bad));
+ assert.equal(validateGenModels(withQuality({'doubao-seedance-2-5-260628':'一，二=三'})).video.models.get('doubao-seedance-2-5-260628').quality,'一，二=三','commas and = are fine in the table');
+ const jubian=fakeJubian({images:success(),submit:async()=>{throw new JubianGenError('upstream_quota',{status:402});},status:async()=>({state:'running'})});
+ const s=await setup(t,{jubian,models});
+ const list=(await s.call('GET','/api/muse/gen/models')).body;
+ assert.equal(list.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').quality,BEST);
+ assert.equal(list.video.models.find(m=>m.id==='doubao-seedance-2-5-flash-261115').quality,undefined,'a model without one lists none');
+ assert.equal(list.image.models.find(m=>m.id==='gpt-image-2-high').quality,'细节多，慢');
+ const failed=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'q1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(failed.error.kind,'upstream_unavailable');
+ assert.equal(failed.error.alternatives.find(item=>item.id==='doubao-seedance-2-5-260628').quality,BEST);
+ assert.equal(failed.error.alternatives.some(item=>item.id==='doubao-seedance-2-0-260128'),false);
+});
+
 test('a video supplier failure offers alternatives and never resubmits; unanswered submits and lost tasks stay uncertain',async t=>{
  let mode;
  const jubian=fakeJubian({submit:async()=>{if(mode==='quota')throw new JubianGenError('upstream_quota',{status:402});if(mode==='timeout')throw new JubianGenError('timeout');return {taskId:'cgt-9'};},
