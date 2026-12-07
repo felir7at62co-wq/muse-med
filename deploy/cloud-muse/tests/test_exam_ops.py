@@ -36,6 +36,8 @@ def load(tmp):
     m.CONSOLE_DB = str(tmp / 'state.sqlite')
     m.SCORE_LOG = str(tmp / 'score-log.jsonl')
     m.OWNER = None
+    m.muse_cloud_property = lambda name: ''  # no systemd here: the launch token lookup finds nothing
+    m.journal_launch_token = lambda since: None
     m.checks = []
     m.reports = {}
     m.listings = []
@@ -809,3 +811,55 @@ def test_the_tool_hands_in_a_skill_candidate_against_the_published_copy(tmp_path
     (tmp_path / 'old.md').write_text('没有这句\n', encoding='utf-8')
     assert tool.main(args) == 2 and '出现 0 次' in capsys.readouterr().err
     assert len(list(inbox.iterdir())) == 1
+
+
+def launch_world(m, tmp, run='run-A', journal=None, reads=None):
+    m.LAUNCH_TOKEN = str(tmp / 'exam' / 'launch-token')
+    m.muse_cloud_property = lambda name: run if name == 'InvocationID' else 'Sat 2026-12-05 14:15:17 CST'
+
+    def read(since):
+        if reads is not None:
+            reads.append(since)
+        return journal
+
+    m.journal_launch_token = read
+    return m
+
+
+def test_the_launch_token_kept_for_this_run_is_used_without_the_journal(tmp_path):
+    m = launch_world(load(tmp_path), tmp_path, run='run-A', journal=None)
+    pathlib.Path(m.LAUNCH_TOKEN).write_text('run-A kept-token\n', encoding='utf-8')
+    assert m.launch_token() == 'kept-token'
+
+
+def test_the_journals_launch_token_is_kept_for_the_run_and_an_earlier_runs_is_not_used(tmp_path):
+    reads = []
+    m = launch_world(load(tmp_path), tmp_path, run='run-A', journal='from-journal', reads=reads)
+    assert m.launch_token() == 'from-journal' and reads == ['2026-12-05 14:15:17']
+    cache = pathlib.Path(m.LAUNCH_TOKEN)
+    assert cache.read_text(encoding='utf-8') == 'run-A from-journal\n' and oct(cache.stat().st_mode & 0o777) == '0o600'
+    assert [p.name for p in cache.parent.glob('launch-token*')] == ['launch-token']
+    reads.clear()
+    assert m.launch_token() == 'from-journal' and reads == []
+    m.muse_cloud_property = lambda name: 'run-B' if name == 'InvocationID' else 'Mon 2026-12-07 20:00:00 CST'
+    m.journal_launch_token = lambda since: None
+    try:
+        m.launch_token()
+    except m.Stop as stop:
+        assert '也没有留下这次启动的' in str(stop)
+    else:
+        raise AssertionError("run-A's token was used for run-B")
+
+
+def test_the_ab_job_keeps_the_launch_token_and_a_missing_one_is_only_reported(tmp_path, capsys):
+    m = launch_world(load(tmp_path), tmp_path, run='run-A', journal=None)
+    kept = []
+    m.keep_launch_token = lambda: kept.append(1)
+    ran = []
+    m.cmd_ab = lambda args: ran.append('ab')
+    m.cmd_hold = lambda args: ran.append('hold')
+    assert m.main(['ab']) == 0 and m.main(['hold']) == 0
+    assert kept == [1] and ran == ['ab', 'hold']
+    m2 = launch_world(load(tmp_path / 'other'), tmp_path / 'other', run='run-A', journal=None)
+    m2.keep_launch_token()
+    assert '没有留下云上 Muse 的登录令牌' in capsys.readouterr().err

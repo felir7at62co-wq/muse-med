@@ -4,7 +4,9 @@
 Runs as root on the cloud server; Bots never run it and never read what it keeps under `/var/lib/muse-exam` (root 0700).
 The grading line keeps three files there: `exam-list.json` (its exam list, version 2), `schedule.json` (examOrder,
 backupOrder, learnOrder, excluded, examEpisodesPerPass, drawDay and each drama's 红果 main version) and `开考前核查.py`
-(its read-only touch check). This script keeps its own record in `state.json` and never edits those three.
+(its read-only touch check). This script keeps its own record in `state.json` and never edits those three. It also keeps `launch-token`, muse-cloud's
+launch token for its current run (root 0600, with that run's InvocationID), which `ab` renews after each restart and
+team_sprint.py reads, because the journal drops the line that prints it.
 
   exam_ops.py slip [--date YYYY-MM-DD]
         Write `转写监督/考试单-<date>.md` naming one exam drama and nothing else. Candidates come from 考务's taken 转写
@@ -162,6 +164,8 @@ AB_TEXTS = f"{HOME}/ab"
 VERSIONS = f"{HOME}/skill-versions"
 SCORE_TOOL = "/opt/muse/learning-score/transcript_score.py"
 MUSE_API = ("100.123.97.104", 19490)
+# muse-cloud's launch token for its current run, with the run's InvocationID (see launch_token); team_sprint.py shares it.
+LAUNCH_TOKEN = f"{HOME}/launch-token"
 DONE = ".exam-drop-done"
 MIRROR = "ab-skills"
 CANDIDATE_PREFIX = "skill-"
@@ -1462,21 +1466,70 @@ def read_review(number):
     return fields if fields.get("better") in ("X", "Y", "平") else None
 
 
-def muse_call(endpoint, payload):
-    """One call to cloud Muse's Bot API as its owner, the way team_sprint.py calls it: the latest launch token in the
-    muse-cloud journal is exchanged for the session cookie, and neither is printed."""
-    import http.client
+def muse_cloud_property(name):
+    """One systemd property of muse-cloud.service, such as `InvocationID`, which is new at every start."""
+    return subprocess.run(["systemctl", "show", "muse-cloud", "-p", name, "--value"],
+                          capture_output=True, text=True).stdout.strip()
+
+
+def journal_launch_token(since):
+    """The newest launch token muse-cloud printed since `since`, or None when the journal no longer holds one."""
     host, port = MUSE_API
-    stamp = subprocess.run(["systemctl", "show", "muse-cloud", "-p", "ActiveEnterTimestamp", "--value"],
-                           capture_output=True, text=True).stdout.strip()
-    since = re.sub(r"^\w{3} ", "", stamp).rsplit(" ", 1)[0]
     log = subprocess.run(["journalctl", "-u", "muse-cloud", "--since", since, "--no-pager", "-o", "cat"],
                          capture_output=True, text=True).stdout
     found = re.findall(r"http://%s:%d/\?token=[^\s]+" % (re.escape(host), port), log)
-    if not found:
-        raise Stop("journal 里没有云上 Muse 这次启动的 token")
+    return found[-1].split("token=", 1)[1] if found else None
+
+
+def launch_token():
+    """The launch token of the current muse-cloud run. The service prints it once at start and the journal drops old
+    lines (the 12-05 start's line was gone two days later), so the cached copy for this run is used when there is one;
+    otherwise the journal is read and the token is kept in LAUNCH_TOKEN (root 0600, with the run's InvocationID) for the
+    rest of the run. team_sprint.py keeps and reads the same file."""
+    run = muse_cloud_property("InvocationID")
+    try:
+        with open(LAUNCH_TOKEN, encoding="utf-8") as f:
+            cached_run, _, cached = f.read().strip().partition(" ")
+    except OSError:  # no cache yet: read the journal
+        cached_run = cached = ""
+    if run and cached_run == run and cached:
+        return cached
+    stamp = muse_cloud_property("ActiveEnterTimestamp")
+    since = re.sub(r"^\w{3} ", "", stamp).rsplit(" ", 1)[0]
+    found = journal_launch_token(since)
+    if found is None:
+        raise Stop("journal 里没有云上 Muse 这次启动的 token，也没有留下这次启动的")
+    if run:
+        tmp = f"{LAUNCH_TOKEN}.{os.getpid()}"
+        try:
+            os.makedirs(os.path.dirname(LAUNCH_TOKEN), mode=0o700, exist_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(f"{run} {found}\n")
+            os.replace(tmp, LAUNCH_TOKEN)
+        except OSError:  # a cache that cannot be written only costs the next run a journal read
+            try:
+                os.unlink(tmp)
+            except OSError:  # the partial file was never created
+                pass
+    return found
+
+
+def keep_launch_token():
+    """Keep this run's launch token while the journal still has its line; a missing one is reported, never fatal."""
+    try:
+        launch_token()
+    except Stop as e:
+        print(f"没有留下云上 Muse 的登录令牌：{e}", file=sys.stderr)
+
+
+def muse_call(endpoint, payload):
+    """One call to cloud Muse's Bot API as its owner, the way team_sprint.py calls it: the launch token of muse-cloud's
+    current run is exchanged for the session cookie, and neither is printed."""
+    import http.client
+    host, port = MUSE_API
     conn = http.client.HTTPConnection(host, port, timeout=30)
-    conn.request("GET", "/?token=" + found[-1].split("token=", 1)[1])
+    conn.request("GET", "/?token=" + launch_token())
     r = conn.getresponse()
     r.read()
     jar = "; ".join(h.split(";", 1)[0] for k, h in r.getheaders() if k.lower() == "set-cookie")
@@ -1867,6 +1920,8 @@ def main(argv=None):
         i.add_argument(f"--{group}", action="store_true")
     sub.add_parser("remove")
     args = ap.parse_args(argv)
+    if args.cmd == "ab":  # the job that runs every 10 minutes keeps the launch token of each muse-cloud start
+        keep_launch_token()
     try:
         {"slip": cmd_slip, "learn": cmd_learn, "hold": cmd_hold, "audit": cmd_audit, "propose": cmd_propose, "seal": cmd_seal,
          "snapshot": cmd_snapshot, "ab": cmd_ab, "ab-skills": cmd_ab_skills, "ab-revert": cmd_ab_revert,

@@ -2,8 +2,10 @@
 """Change cloud Muse's Bot team (instructions, new Bots, skills, schedules) through Muse's own API, as its owner.
 
 Runs as root on the cloud server. It calls DS Bot's `POST /api/bot` on the tailnet address the way the earlier team
-changes did (`/root/remix-create3.py`, `/root/muse-schedule-edit.py`): the latest launch token in the muse-cloud journal
-is exchanged for the session cookie, and neither is printed. No restart is needed, and nothing changes without `apply`.
+changes did (`/root/remix-create3.py`, `/root/muse-schedule-edit.py`): the launch token of muse-cloud's current run is
+exchanged for the session cookie, and neither is printed. The token comes from the file `/var/lib/muse-exam/launch-token`
+when it holds one for this run (exam_ops.py `ab` keeps it, since the journal drops the line that prints it), else from the
+muse-cloud journal, and is then kept there. No restart is needed, and nothing changes without `apply`.
 
   team_sprint.py plan    <payload.json> [--after plan-<earlier>.json ...]
                                                    show every change and write the full texts beside the payload;
@@ -48,16 +50,55 @@ TZ = datetime.timezone(datetime.timedelta(hours=8))
 JAR = None
 
 
-def token():
-    stamp = subprocess.run(["systemctl", "show", "muse-cloud", "-p", "ActiveEnterTimestamp", "--value"],
-                           capture_output=True, text=True).stdout.strip()
-    since = re.sub(r"^\w{3} ", "", stamp).rsplit(" ", 1)[0]
+# The launch token of muse-cloud's current run, kept for that run only. The service prints it once at start, and the
+# journal drops old lines (12-07: the line of the 12-05 start was gone after two days), so the first run that sees it
+# keeps a copy here, in the exam jobs' root-only folder, next to the id of the run it belongs to (same file as exam_ops.py).
+TOKEN_CACHE = "/var/lib/muse-exam/launch-token"
+
+
+def muse_cloud_property(name):
+    """One systemd property of muse-cloud.service, such as `InvocationID`, which is new at every start."""
+    return subprocess.run(["systemctl", "show", "muse-cloud", "-p", name, "--value"],
+                          capture_output=True, text=True).stdout.strip()
+
+
+def journal_launch_token(since):
+    """The newest launch token muse-cloud printed since `since`, or None when the journal no longer holds one."""
     log = subprocess.run(["journalctl", "-u", "muse-cloud", "--since", since, "--no-pager", "-o", "cat"],
                          capture_output=True, text=True).stdout
     found = re.findall(r"http://100\.123\.97\.104:19490/\?token=[^\s]+", log)
-    if not found:
-        sys.exit("no launch token in the journal since the last restart")
-    return found[-1].split("token=", 1)[1]
+    return found[-1].split("token=", 1)[1] if found else None
+
+
+def token():
+    """The launch token of the current muse-cloud run: the cached one when it belongs to this run, else the journal's."""
+    run = muse_cloud_property("InvocationID")
+    try:
+        with open(TOKEN_CACHE, encoding="utf-8") as f:
+            cached_run, _, cached = f.read().strip().partition(" ")
+    except OSError:  # no cache yet: read the journal
+        cached_run = cached = ""
+    if run and cached_run == run and cached:
+        return cached
+    stamp = muse_cloud_property("ActiveEnterTimestamp")
+    since = re.sub(r"^\w{3} ", "", stamp).rsplit(" ", 1)[0]
+    found = journal_launch_token(since)
+    if found is None:
+        sys.exit("no launch token in the journal since the last restart, and none kept for this run")
+    if run:
+        tmp = f"{TOKEN_CACHE}.{os.getpid()}"
+        try:
+            os.makedirs(os.path.dirname(TOKEN_CACHE), mode=0o700, exist_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(f"{run} {found}\n")
+            os.replace(tmp, TOKEN_CACHE)
+        except OSError:  # a cache that cannot be written only costs the next run a journal read
+            try:
+                os.unlink(tmp)
+            except OSError:  # the partial file was never created
+                pass
+    return found
 
 
 def call(endpoint, payload):
