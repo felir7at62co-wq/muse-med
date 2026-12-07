@@ -71,6 +71,7 @@
       "@deepseek-ai/dsh-desktop-host/editing-policy": ["./apps/desktop-host/src/editing-policy.ts"],
       "@deepseek-ai/dsh-desktop-host/machine-context": ["./apps/desktop-host/src/machine-context.ts"],
       "@deepseek-ai/dsh-desktop-host/file-history": ["./apps/desktop-host/src/file-history.ts"],
+      "@deepseek-ai/dsh-desktop-host/bot-trash": ["./apps/desktop-host/src/bot-trash.ts"],
       "@deepseek-ai/dsh-desktop-host/journal-log": ["./apps/desktop-host/src/journal-log.ts"],
       "@deepseek-ai/dsh-desktop-host/short-drama-guidance": ["./apps/desktop-host/src/short-drama-guidance.ts"],
       "@deepseek-ai/dsh-desktop-host/craft": ["./apps/desktop-host/src/craft.ts"],

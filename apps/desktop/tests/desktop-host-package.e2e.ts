@@ -17,7 +17,7 @@ const runtimeEntries = ['index', 'cli', 'retired-bot', 'delegation-policy', 'nat
   'manuscript-continuity-preset', 'manuscript-source-review', 'source-recovery', 'jianying-draft', 'office', 'product-drama-settings', 'computer-use',
   'computer-input-worker', 'workspace-owned-storage', 'workspace-owner-lease', 'workspace-storage-composition',
   'workspace-handoff', 'workspace-process-snapshot', 'generation-loop-composition', 'episode-source-authority',
-  'approved-episode-render', 'episode-render-worker']
+  'approved-episode-render', 'episode-render-worker', 'bot-trash', 'bot-trash-cli']
 
 // The mandatory built-bin gate selects lib; the real-API lane runs from source.
 it.skipIf(process.env.DSH_EXAMPLE_MODE !== 'lib')('packs Workspace storage and the default preset runtime, and refuses a tarball missing either', async () => {

@@ -1,0 +1,45 @@
+#!/bin/sh
+# Muse: where the recycle bin's commands start (see apps/desktop-host/src/bot-trash.ts). The commands next to
+# this file (`rm`, `trash`, `回收站`) call it with `rm` or `bin` and their own arguments.
+#
+# `rm` acts only for a shell call of a Session, which carries DSH_SESSION_ID and DSH_TRASH_ROOT; anywhere
+# else, or when Node or the compiled commands are missing, it is the real `rm`, unchanged.
+mode=$1
+shift
+here=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd -P) || here=
+real_rm=
+if [ "$mode" = rm ]; then
+  oldifs=$IFS
+  IFS=:
+  for directory in $PATH; do
+    [ -n "$directory" ] || continue
+    # The directory of this recycle bin holds an `rm` of its own, which is not the real one.
+    if [ -x "$directory/rm" ] && [ ! -d "$directory/rm" ] && ! [ "$directory/rm" -ef "$here/rm" ]; then
+      real_rm=$directory/rm
+      break
+    fi
+  done
+  IFS=$oldifs
+  if [ -z "$real_rm" ]; then
+    for candidate in /bin/rm /usr/bin/rm; do
+      if [ -x "$candidate" ]; then
+        real_rm=$candidate
+        break
+      fi
+    done
+  fi
+  if [ -z "${DSH_SESSION_ID:-}" ] || [ -z "${DSH_TRASH_ROOT:-}" ]; then
+    exec "$real_rm" "$@"
+  fi
+fi
+cli=${MUSE_BOT_TRASH_CLI:-$here/../lib/bot-trash-cli.js}
+node=${DSH_NODE_EXECUTABLE:-node}
+if [ ! -f "$cli" ] || ! command -v "$node" >/dev/null 2>&1; then
+  if [ "$mode" = rm ]; then
+    exec "$real_rm" "$@"
+  fi
+  echo "回收站现在用不了。" >&2
+  exit 1
+fi
+# The desktop app runs its host as Electron in Node mode, so DSH_NODE_EXECUTABLE may be Electron: ask for Node mode.
+ELECTRON_RUN_AS_NODE=1 MUSE_BOT_TRASH_REAL_RM=$real_rm MUSE_BOT_TRASH_BIN=$here exec "$node" "$cli" "$mode" "$@"
