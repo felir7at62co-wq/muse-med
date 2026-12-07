@@ -678,6 +678,10 @@ it('requires matching pending review for unattended presentation and attachments
   const receipt = await readFixture<Record<string, unknown>>(f.receipt)
   const { path, sha256, files } = contentReview
   const reviewWithoutPending = { path, sha256, files }
+  const archive = { project: f.project, draft: f.draft, receipt: f.receipt, sha256: sha('candidate-video') }
+  const verifyArchive = () => h.ctx.serial('jubian/verify-serial-video-delivery', {
+    session: h.owner.session, projectDir: f.project, scriptId: 5933, episode: 41, file: f.video, signal, archive,
+  })
   const upload = join(f.episode, '00-交付上传', '41.mp4')
   await mkdir(dirname(upload), { recursive: true })
   await writeFile(upload, await readFile(f.video))
@@ -690,6 +694,7 @@ it('requires matching pending review for unattended presentation and attachments
 
   for (const wrongReview of [reviewWithoutPending, { ...contentReview, pending: ['已完成听校'] }]) {
     await f.json(f.receipt, { ...receipt, content_review: wrongReview })
+    await expect(verifyArchive()).resolves.toBeUndefined()
     for (const { name, path } of operations) {
       const result = await h.execute(name, path)
       expect(result.isError).toBe(true)
@@ -700,6 +705,7 @@ it('requires matching pending review for unattended presentation and attachments
   expect(h.sent).toEqual([])
 
   await f.json(f.receipt, { ...receipt, content_review: contentReview })
+  await expect(verifyArchive()).resolves.toBe(true)
   for (const { name, path } of operations) {
     const result = await h.execute(name, path)
     expect(result.isError, JSON.stringify(result.error)).toBe(false)
@@ -708,6 +714,7 @@ it('requires matching pending review for unattended presentation and attachments
   expect(h.sent).toEqual([relative(f.root, f.video), relative(f.root, upload)])
 
   mode.unattended = false
+  await expect(verifyArchive()).resolves.toBe(true)
   for (const { name, path } of operations) {
     const result = await h.execute(name, path)
     expect(result.isError).toBe(true)
@@ -743,11 +750,25 @@ it('verifies a formally staged serial delivery only with the matching project, e
   await expect(verify({ episode: 40 })).resolves.toBeUndefined()
   await expect(verify({ projectDir: f.root })).resolves.toBeUndefined()
   await expect(verify({ file: f.working })).resolves.toBeUndefined()
+  const archive = { project: f.project, draft: f.draft, receipt: f.receipt, sha256: sha('candidate-video') }
+  await expect(verify({ archive })).resolves.toBe(true)
+  const projectAlias = join(f.root, 'same-project-alias')
+  await symlink(f.project, projectAlias, 'junction')
+  await expect(verify({ projectDir: projectAlias, archive })).resolves.toBe(true)
+  for (const patch of [{ project: f.root }, { receipt: f.working }, { draft: f.working }, { sha256: sha('other-video') }]) {
+    await expect(verify({ archive: { ...archive, ...patch } })).resolves.toBeUndefined()
+  }
   await f.json(f.receipt, { ...staged, speech_pending: ['本集尚未核对的对白'] })
   await expect(verify()).resolves.toBeUndefined()
+  await expect(verify({ archive })).resolves.toBe(true)
+  const draftMetadata = join(f.draft, 'draft_meta_info.json'), originalMetadata = await readFile(draftMetadata)
+  await writeFile(draftMetadata, 'corrupted draft')
+  await expect(verify({ archive })).resolves.toBeUndefined()
+  await writeFile(draftMetadata, originalMetadata)
   await f.json(f.receipt, staged)
   await writeFile(f.subtitle, 'changed subtitle')
   await expect(verify()).resolves.toBeUndefined()
+  await expect(verify({ archive })).resolves.toBeUndefined()
 })
 
 it('uses the real Loader policy to reject unobserved content before presentation and both attachment executors', async () => {
