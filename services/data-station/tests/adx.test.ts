@@ -203,6 +203,23 @@ describe('ADX ranking receiver', () => {
     expect(await credentials.forCollector()).toMatchObject({ cookies: concurrentCookies, vpnUsername: 'concurrent-user', vpnPassword: 'concurrent-password', vpnProfile: { config: newProfile.vpnConfig } });
   });
 
+  it('says when the login Cookies end, keeps that date while only the VPN part changes, and does not know it for session Cookies', async () => {
+    const cookies = (session?: number, global?: number) => JSON.stringify([
+      { name: 'SESSION', domain: 'adxray-app.dataeye.com', value: 'synthetic-session', ...session === undefined ? {} : { expirationDate: session } },
+      { name: 'tokenglobal', domain: '.dataeye.com', value: 'synthetic-global', ...global === undefined ? {} : { expirationDate: global } }]);
+    const save = (value: object) => call('/api/admin/adx/credentials', { method: 'POST', json: { ...noVpnFiles, cookieJson: '', vpnUsername: '', vpnPassword: '', ...value }, headers: { 'test-user': 'admin', origin } });
+    const ends = async () => (await credentials.status()).cookieExpiresAt;
+    expect(await ends()).toBeNull();
+    expect((await save({ cookieJson: cookies(1_796_000_000, 1_795_000_000), vpnUsername: 'u', vpnPassword: 'p', ...vpnFiles })).status).toBe(200);
+    expect(await ends()).toBe(new Date(1_795_000_000 * 1000).toISOString());
+    expect((await save({ vpnUsername: 'new-user', vpnPassword: 'new-password' })).status).toBe(200);
+    expect(await ends()).toBe(new Date(1_795_000_000 * 1000).toISOString());
+    expect((await save({ cookieJson: cookies(1_796_000_000) })).status).toBe(200);
+    expect(await ends()).toBeNull();
+    const status = await (await call('/api/admin/adx/credentials', { headers: { 'test-user': 'admin' } })).json();
+    expect(status).toEqual({ manageable: true, saved: true, updatedAt: expect.any(String), cookieExpiresAt: null });
+  });
+
   it('refuses a VPN profile with hooks, other transports or text that is not PEM, and never echoes it', async () => {
     const cookieJson = JSON.stringify([{ name: 'SESSION', domain: 'adxray-app.dataeye.com', value: 'synthetic-session' }, { name: 'tokenglobal', domain: '.dataeye.com', value: 'synthetic-global' }]);
     const save = (change: Partial<typeof vpnFiles>) => call('/api/admin/adx/credentials', { method: 'POST', json: { cookieJson, vpnUsername: 'u', vpnPassword: 'p', ...vpnFiles, ...change }, headers: { 'test-user': 'admin', origin } });

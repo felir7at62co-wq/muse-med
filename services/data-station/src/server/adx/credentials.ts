@@ -23,6 +23,18 @@ export const adxCredentialsInput = z.object({ cookieJson: z.string().max(16_384)
   vpnConfig: z.string().max(32_768).default(''), vpnCa: z.string().max(16_384).default(''), vpnCert: z.string().max(16_384).default(''), vpnKey: z.string().max(16_384).default('') }).strict();
 const storedCredentials = z.object({ cookies, vpnUsername: vpnText, vpnPassword: vpnText, vpnProfile: vpnProfileValue }).strict();
 export type AdxCredentialsValue = z.infer<typeof storedCredentials>;
+const cookieDates = z.array(z.object({ name: z.string(), expirationDate: z.number().positive().max(4_102_444_800).optional() }));
+
+/**
+ * When the login Cookies end, from the Cookie-Editor export (`expirationDate`, in seconds): the earlier of SESSION and tokenglobal.
+ * @param cookieJson - The Cookie JSON of a validated update.
+ * @returns The end, or null when either has none (a browser-session Cookie), so the date is unknown.
+ */
+export function cookieExpiry(cookieJson: string): Date | null {
+  const items = cookieDates.parse(JSON.parse(cookieJson));
+  const dates = ['SESSION', 'tokenglobal'].map(name => items.find(item => item.name === name)?.expirationDate);
+  return dates.every((date): date is number => date !== undefined) ? new Date(Math.min(...dates) * 1000) : null;
+}
 
 /** Normalize an update, retaining blank fields from an existing credential. */
 export function parseAdxCredentials(input: z.infer<typeof adxCredentialsInput>, existing?: AdxCredentialsValue): AdxCredentialsValue {
@@ -70,13 +82,14 @@ export class AdxCredentials {
   async initialize(): Promise<void> {
     await this.database.exec(`CREATE TABLE IF NOT EXISTS adx_credentials (
       id integer PRIMARY KEY CHECK (id=1), iv bytea NOT NULL, tag bytea NOT NULL, sealed bytea NOT NULL, updated_at timestamptz NOT NULL
-    );`);
+    ); ALTER TABLE adx_credentials ADD COLUMN IF NOT EXISTS cookie_expires_at timestamptz;`);
   }
 
-  /** Return secret-free configuration and save state. */
-  async status(): Promise<{ manageable: boolean; saved: boolean; updatedAt: string | null }> {
-    const row = (await this.database.query<{ updated_at: Date }>('SELECT updated_at FROM adx_credentials WHERE id=1')).rows[0];
-    return { manageable: Boolean(this.key) && this.collectorConfigured, saved: Boolean(row), updatedAt: row?.updated_at.toISOString() ?? null };
+  /** Return secret-free configuration and save state, with when the login Cookies end when the last Cookie export said so. */
+  async status(): Promise<{ manageable: boolean; saved: boolean; updatedAt: string | null; cookieExpiresAt: string | null }> {
+    const row = (await this.database.query<{ updated_at: Date; cookie_expires_at: Date | null }>('SELECT updated_at,cookie_expires_at FROM adx_credentials WHERE id=1')).rows[0];
+    return { manageable: Boolean(this.key) && this.collectorConfigured, saved: Boolean(row), updatedAt: row?.updated_at.toISOString() ?? null,
+      cookieExpiresAt: row?.cookie_expires_at?.toISOString() ?? null };
   }
 
   private decrypt(row: CredentialRow): AdxCredentialsValue {
@@ -90,14 +103,16 @@ export class AdxCredentials {
     if (!this.key || !this.collectorConfigured) throw new Error('ADX credential storage is not configured');
     const key = this.key;
     await this.database.transaction(async transaction => {
-      const old = (await transaction.query<CredentialRow>('SELECT iv,tag,sealed FROM adx_credentials WHERE id=1 FOR UPDATE')).rows[0];
+      const old = (await transaction.query<CredentialRow & { cookie_expires_at: Date | null }>('SELECT iv,tag,sealed,cookie_expires_at FROM adx_credentials WHERE id=1 FOR UPDATE')).rows[0];
       const value = parseAdxCredentials(input, old ? this.decrypt(old) : undefined);
+      // New Cookies bring their own end date; an update of the VPN part keeps the date of the Cookies it leaves alone.
+      const expires = input.cookieJson.trim().length > 0 ? cookieExpiry(input.cookieJson) : old?.cookie_expires_at ?? null;
       const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv);
       cipher.setAAD(AAD);
       const sealed = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
-      await transaction.query(`INSERT INTO adx_credentials (id,iv,tag,sealed,updated_at) VALUES (1,$1,$2,$3,now())
-        ON CONFLICT (id) DO UPDATE SET iv=excluded.iv,tag=excluded.tag,sealed=excluded.sealed,updated_at=excluded.updated_at`,
-      [iv, cipher.getAuthTag(), sealed]);
+      await transaction.query(`INSERT INTO adx_credentials (id,iv,tag,sealed,updated_at,cookie_expires_at) VALUES (1,$1,$2,$3,now(),$4)
+        ON CONFLICT (id) DO UPDATE SET iv=excluded.iv,tag=excluded.tag,sealed=excluded.sealed,updated_at=excluded.updated_at,cookie_expires_at=excluded.cookie_expires_at`,
+      [iv, cipher.getAuthTag(), sealed, expires]);
     });
   }
 
