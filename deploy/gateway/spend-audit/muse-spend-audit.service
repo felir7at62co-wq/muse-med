@@ -13,9 +13,9 @@ ExecStart=/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node --disable-warning=E
 UMask=0077
 Nice=19
 IOSchedulingClass=idle
-# Page cache from the copies and the session logs fills what the limit allows and is reclaimed at it: the 12-05 trial ran at 2 GB
-# and finished normally.
-MemoryMax=2G
+# Memory is mostly the page cache of the ledger copy, which grows with the ledger (650 MB on 12-07): the run over 12-06 peaked
+# at 739 MB. Session logs are opened only when a checked charge names them.
+MemoryMax=1536M
 TimeoutStartSec=30min
 ProtectSystem=strict
 ProtectHome=yes
