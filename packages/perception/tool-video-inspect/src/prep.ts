@@ -304,6 +304,13 @@ export class VideoPrep {
   state(key: PrepKey): PrepState | undefined { return this.scheduler.state(key) }
 
   /**
+   * Count the queued preparations that run before one key.
+   * @param key - Content key of a queued source.
+   * @returns Queued preparations ahead of it; zero when it is next or not queued.
+   */
+  ahead(key: PrepKey): number { return this.scheduler.ahead(key) }
+
+  /**
    * Wait up to `prepWaitMs` for one request's prepared result, returning as soon as it is stored.
    * @param key - Content key of the source.
    * @param read - Reads the request's result from the store.

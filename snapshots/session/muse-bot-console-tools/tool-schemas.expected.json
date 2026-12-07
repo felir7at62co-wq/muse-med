@@ -285,13 +285,17 @@
     },
     {
       "name": "muse_script_hand_in",
-      "description": "把写好的剧本交进网页管理台的剧本库（新剧本，或已有剧本的新一版），用这台电脑上登录的 Muse 账号。正文从当前工作目录里按集的 Markdown 文件读，不要把正文写进参数。每本都要写清从哪来：新剧本没有做法的写 source（原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走导入，不用交稿），转写和小说转剧本再写 work（原剧或原著在数据站的编号和名字，小说用 data_station_novel 回来的 workId 和书名）；在剧本库某份剧本上做的写 method（换梗 swap、改编 adapt、精修 refine，别的做法直接写做法名）和 parent（那份的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找），这时不用写 source；给已有剧本加一版（scriptId）来源和做法都沿用那本的。用户拖进来的剧本看不出来的，先问用户：原创还是转写？原剧是哪部？在哪份上改的？我们自己的 Bot 知道就直接填。受众直接写受众（常用：熟龄女性·家庭婚姻、熟龄女性·长辈归来、熟龄男性·年代致富、全年龄·甜宠豪门、女频·古装宅斗，别的照实写），题材标签可以新建。新剧本的初稿（不写 final、不写 scriptId）直接交进去，不弹卡，定时任务里半夜、这个账号自己的 Bot 群聊里也能交；定稿和新一版群里弹不了卡，要到 Bot 自己的私聊里交；定稿（final:true）或给已有剧本加一版（scriptId）要本人在卡片上看一次，点了才交。只有用户说了定稿才写 final:true。剧本库里不能删，交错了只能再交一版。聊天软件里发来的、借这台 Muse 的别人、没人能点卡的地方：一律不交。",
+      "description": "把写好的剧本交进网页管理台的剧本库（新剧本，或已有剧本的新一版，或定稿），用这台电脑上登录的 Muse 账号。正文从当前工作目录里按集的 Markdown 文件读，不要把正文写进参数。每本都要写清从哪来：新剧本没有做法的写 source（原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走导入，不用交稿），转写和小说转剧本再写 work（原剧或原著在数据站的编号和名字，小说用 data_station_novel 回来的 workId 和书名）；在剧本库某份剧本上做的写 method（换梗 swap、改编 adapt、精修 refine，别的做法直接写做法名）和 parent（那份的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找）；给已有剧本加一版（scriptId）来源和做法都沿用那本的。用户拖进来的剧本看不出来的，先问用户：原创还是转写？原剧是哪部？在哪份上改的？我们自己的 Bot 知道就直接填。受众直接写受众（常用：熟龄女性·家庭婚姻、熟龄女性·长辈归来、熟龄男性·年代致富、全年龄·甜宠豪门、女频·古装宅斗，别的照实写），题材标签可以新建。规矩：交稿前每一集都要先用 continuity 复核过，复核后别再改。定稿（final:true）要整部一起交，集号从 1 起连续，每一集都对整个文件复核过。定稿以后这本剧本被锁住，不能再加版本，定错了要组长、管理员或主人撤回；剧本库里不能删，交错了只能再交一版。这个工具不拦你，什么轮次都能交；它会在结果里列出哪几集是隔离评审（continuity）核过的、哪几集没有、定稿还缺什么（reminders），你自己判断：先补核再交。有提醒没消掉还要交的，交之前要请主编（或派活的人）看过提醒、在对话里明说可以交，写稿的自己不能替主编点头；主编自己交，也要先过一遍隔离复核。带着提醒交的，用 allowedBy 写是谁在对话里说可以交，提醒和这个名字会留在管理台那一版上，主编和人事后都看得到。同一轮里同样的新剧本（剧名、状态、每集内容都一样）再交一次，会直接回上一次的回执，不会多出一本。写长稿（几十集）之前可以先用 check:true 看一眼复核情况（只问，不交稿，title 可以不写；写了 episodes 或 episode_files 会连文件的复核一起查）。几十集的整部按 第1集.md、第2集.md 这样命名时，用 episode_files 写一次目录和集号范围，比逐集写 episodes 省事，也不容易写错路径。",
       "parameters": {
         "type": "object",
         "properties": {
+          "check": {
+            "type": "boolean",
+            "description": "true：只问复核情况，不交稿；title 可以不写；写了 episodes 就查每集的复核，没有有效复核的集、定稿还缺什么都列在 reminders 里。写长稿之前先问一次。"
+          },
           "title": {
             "type": "string",
-            "description": "剧名，1–200 字，和交付的文件一致。"
+            "description": "剧名，1–200 字，和交付的文件一致；交稿时必写，check 时不用。"
           },
           "source": {
             "type": "string",
@@ -344,7 +348,7 @@
           },
           "episodes": {
             "type": "array",
-            "description": "按集的 Markdown 源稿，路径相对当前工作目录。",
+            "description": "按集的 Markdown 源稿，路径相对当前工作目录；交稿时必写（整部按集号命名的，可以用 episode_files 代替），check 时不用。",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -368,9 +372,38 @@
               ]
             }
           },
+          "episode_files": {
+            "type": "object",
+            "description": "整部是按集号命名的文件时，不用逐集写 episodes（二选一）：{dir, pattern, from, to}。dir 是目录（相对当前工作目录），pattern 是文件名，{n} 换成集号（{nn}、{nnn} 补零成两位、三位），from 到 to 是集号范围，如 {dir:\"稿\", pattern:\"第{n}集.md\", from:1, to:50}。集名都是「第 N 集」；要写集名就用 episodes。目录只写这一次，写对。",
+            "additionalProperties": false,
+            "properties": {
+              "dir": {
+                "type": "string"
+              },
+              "pattern": {
+                "type": "string"
+              },
+              "from": {
+                "type": "integer"
+              },
+              "to": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "dir",
+              "pattern",
+              "from",
+              "to"
+            ]
+          },
           "bot": {
             "type": "string",
             "description": "做这份的 Bot 名字，如「换梗1」。"
+          },
+          "allowedBy": {
+            "type": "string",
+            "description": "带着提醒交时写：在对话里明说可以交的人（主编、派活的人或用户的名字）；没有提醒不用写。写稿的自己不能替主编点头。"
           },
           "scriptId": {
             "type": "integer",
@@ -378,7 +411,7 @@
           },
           "final": {
             "type": "boolean",
-            "description": "用户明确说定稿时才写 true；默认待查。"
+            "description": "定稿：整部写完、每一集都整文件复核过，或用户说了定稿才写 true；定稿以后剧本被锁住，不能再加版本；默认待查。"
           },
           "scope": {
             "type": "string",
@@ -413,11 +446,7 @@
               }
             }
           }
-        },
-        "required": [
-          "title",
-          "episodes"
-        ]
+        }
       },
       "deferLoading": true
     },

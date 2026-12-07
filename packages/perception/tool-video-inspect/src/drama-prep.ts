@@ -25,6 +25,12 @@ export interface DramaEpisodeStatus {
   status: 'waiting' | 'queued' | 'running' | 'ready' | 'paused' | 'failed'
   /** Why the episode is paused or could not be prepared. */
   reason?: string
+  /** Queued episodes only: how many queued preparations run before this one. */
+  ahead?: number
+  /** Queued or running episodes: seconds until the whole episode is expected to be ready, from this run's progress or recent run times. */
+  estimated_wait_seconds?: number
+  /** Queued or running episodes that are partly prepared: the source intervals already prepared, in time order. */
+  ready_ranges?: { start_seconds: number; end_seconds: number }[]
 }
 
 /** One video-named file of the registered directory that `drama_prep` will not prepare. */
@@ -47,6 +53,12 @@ export interface DramaStatus {
   paused_for_disk: boolean
   /** Whether read-ahead stopped because the store reached `prepMaxBytes`. */
   paused_for_capacity: boolean
+  /** Episodes being prepared now. */
+  running: number
+  /** Episodes waiting for a run. */
+  queued: number
+  /** Said when episodes wait while nothing runs and the read-ahead is not paused. */
+  note?: string
   /** Every episode's status, in episode order. */
   episodes: DramaEpisodeStatus[]
   /** Video-named files this directory holds that are not prepared, with the reason for each. */
@@ -58,6 +70,8 @@ interface Episode {
   readonly name: string
   readonly target: FsTarget
   key?: PrepKey
+  /** Probed duration, known once the episode is queued. */
+  durationSeconds?: number
   reason?: string
 }
 
@@ -119,7 +133,7 @@ export class DramaReadAhead {
       for (const episode of drama.episodes) this.episodes.set(episode.target.targetKey, { drama, index: episode.index })
     }
     await this.extend(drama, signal)
-    return this.status(drama)
+    return await this.status(drama)
   }
 
   /**
@@ -153,6 +167,7 @@ export class DramaReadAhead {
       drama.queuedThrough = index
       try {
         const source = await this.inspect(episode.target, drama.policy, signal)
+        episode.durationSeconds = source.metadata.duration_seconds
         episode.key = await this.prep.key(source, signal)
         this.prep.request(episode.key, source, index)
       } catch (error) {
@@ -177,18 +192,39 @@ export class DramaReadAhead {
     return { target, info, metadata, policy }
   }
 
-  private status(drama: Drama): DramaStatus {
-    const episodes = drama.episodes.map((episode): DramaEpisodeStatus => {
+  private async status(drama: Drama): Promise<DramaStatus> {
+    const episodes = await Promise.all(drama.episodes.map(async (episode): Promise<DramaEpisodeStatus> => {
       const state = episode.key === undefined ? undefined : this.prep.state(episode.key)
       const status: DramaEpisodeStatus['status'] = episode.reason !== undefined ? 'failed' : state?.status ?? 'waiting'
       const reason = status === 'paused' ? PAUSED_FOR_CAPACITY : episode.reason ?? state?.error
-      return { episode: episode.index, name: episode.name, status,
+      const base = { episode: episode.index, name: episode.name, status,
         ...(status === 'failed' || status === 'paused') && reason !== undefined ? { reason } : {} }
-    })
+      if ((status !== 'queued' && status !== 'running') || episode.key === undefined || episode.durationSeconds === undefined) return base
+      const progress = await this.prep.progress(episode.key, episode.durationSeconds)
+      return { ...base, ...status === 'queued' ? { ahead: this.prep.ahead(episode.key) } : {},
+        estimated_wait_seconds: progress.estimated_wait_seconds,
+        ...progress.ready_ranges.length > 0 ? { ready_ranges: progress.ready_ranges } : {} }
+    }))
+    const running = episodes.filter(episode => episode.status === 'running').length
+    const queued = episodes.filter(episode => episode.status === 'queued').length
+    const note = readAheadNote(running, queued, drama.pausedForDisk || drama.pausedForCapacity)
     return { directory: drama.display, episode_count: drama.episodes.length, read_ahead_through: drama.queuedThrough,
-      paused_for_disk: drama.pausedForDisk, paused_for_capacity: drama.pausedForCapacity, episodes,
-      skipped: [...drama.skipped] }
+      paused_for_disk: drama.pausedForDisk, paused_for_capacity: drama.pausedForCapacity, running, queued,
+      ...note === undefined ? {} : { note }, episodes, skipped: [...drama.skipped] }
   }
+}
+
+/**
+ * Tell a caller what a read-ahead that has episodes waiting and none running means: it is either starting or stuck, and
+ * either way the preparation is no reason to wait for an episode that `video_ocr` can read now.
+ * @param running - Episodes being prepared now.
+ * @param queued - Episodes waiting for a run.
+ * @param paused - Whether the read-ahead is paused for disk or capacity, which says so itself.
+ * @returns The note, or undefined when nothing needs saying.
+ */
+export function readAheadNote(running: number, queued: number, paused: boolean): string | undefined {
+  if (queued === 0 || running > 0 || paused) return undefined
+  return `有 ${queued} 集在排队，但现在没有任何一集在处理：预处理正在启动，或者卡住了。过一会儿再查；仍然没有变化就不要等它，需要哪一集就用 video_ocr 当场识别。`
 }
 
 const statusSchema = { type: 'object', additionalProperties: false, properties: {
@@ -197,10 +233,18 @@ const statusSchema = { type: 'object', additionalProperties: false, properties: 
   read_ahead_through: { type: 'integer', required: true },
   paused_for_disk: { type: 'boolean', required: true },
   paused_for_capacity: { type: 'boolean', required: true },
+  running: { type: 'integer', required: true },
+  queued: { type: 'integer', required: true },
+  note: { type: 'string' },
   episodes: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
     episode: { type: 'integer', required: true }, name: { type: 'string', required: true },
     status: { type: 'string', enum: ['waiting', 'queued', 'running', 'ready', 'paused', 'failed'], required: true },
     reason: { type: 'string' },
+    ahead: { type: 'integer' },
+    estimated_wait_seconds: { type: 'number' },
+    ready_ranges: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
+      start_seconds: { type: 'number', required: true }, end_seconds: { type: 'number', required: true },
+    } } },
   } } },
   skipped: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
     name: { type: 'string', required: true }, reason: { type: 'string', required: true },
@@ -226,7 +270,9 @@ export function applyDramaPrep(ctx: Context, config: Config, runtime: DramaPrepR
     description: '把一部剧的原片目录交给后台预先处理字幕识别，供转写 Bot 的 video_ocr 直接取用；不调用模型、不花钱。'
       + `只列这一层目录里的视频文件（不进子目录），按文件名里的集号排序：第 1 集先做，其余按集号排在 Bot 前面，最多比 Bot 正在看的集多 ${config.prepLookaheadEpisodes} 集。`
       + '派剧给转写 Bot 时调用一次；再次调用同一目录只返回每集的处理进度。'
-      + 'paused_for_disk 或 paused_for_capacity 为 true 表示预取已暂停，已准备好的字幕照常可用，其余部分由 video_ocr 当场识别。',
+      + 'paused_for_disk 或 paused_for_capacity 为 true 表示预取已暂停，已准备好的字幕照常可用，其余部分由 video_ocr 当场识别。'
+      + 'running 和 queued 是正在处理和排队的集数；排队的集写出前面还有几个（ahead）和预计要等多久（estimated_wait_seconds），处理到一半的集写出已处理的时间段（ready_ranges）；'
+      + 'queued 有数而 running 为 0 时 note 会说明，这时不要干等预处理。',
     parameters: {
       directory: { type: 'string', required: true,
         description: '这部剧的原片目录（不限工作区）；只列这一层，不递归，只认普通文件，不跟软链接。' },

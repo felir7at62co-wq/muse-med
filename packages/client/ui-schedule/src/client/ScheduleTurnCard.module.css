@@ -1,9 +1,8 @@
-/* The Turn tail's created-task stack: adjacent cards sit 10px apart, and the
-   stack keeps the 4px vertical offset the cards' own margins used to state
-   against the closing prose around them. */
+/* The Turn tail's created-task stack: adjacent lines sit 4px apart, and the
+   stack keeps a 4px vertical offset against the closing prose around it. */
 .list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 4px;
   margin: 4px 0;
 }

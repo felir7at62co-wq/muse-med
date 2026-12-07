@@ -584,7 +584,7 @@ describe('mode-aware wire contribution', () => {
         signal: testToolSignal, callId: ToolCallId('argument-order'), name: RUN_CODE_NAME, arguments: {},
       })
       expect(rejected).toHaveProperty('error.message',
-        'invalid arguments: missing required property "code"; missing required property "description"')
+        'invalid arguments: missing required property "code"; missing required property "description"; received no properties')
     } finally {
       await ctx.fiber.dispose()
     }

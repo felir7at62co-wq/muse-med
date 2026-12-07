@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
+import { readAheadNote } from '../src/drama-prep.ts'
 import { VideoPrep } from '../src/prep.ts'
 import * as Media from '../src/media.ts'
 import { cleanupPrepFixtures, contentBridge, encodeClip, extractedSources, policy, setup, type PrepFixture } from './prep-fixture.ts'
@@ -41,12 +42,25 @@ async function drama(h: PrepFixture, names: readonly string[]): Promise<string[]
   return paths
 }
 
+interface Item {
+  episode: number
+  name: string
+  status: string
+  reason?: string
+  ahead?: number
+  estimated_wait_seconds?: number
+  ready_ranges?: { start_seconds: number; end_seconds: number }[]
+}
+
 type Status = {
   directory: string
   episode_count: number
   read_ahead_through: number
   paused_for_disk: boolean
-  episodes: { episode: number; name: string; status: string; reason?: string }[]
+  running: number
+  queued: number
+  note?: string
+  episodes: Item[]
   skipped: { name: string; reason: string }[]
 }
 
@@ -100,6 +114,51 @@ it('prepares episode 1 first, then later episodes in episode order, and moves th
   expect((await h.ocr({ file_path: 'drama/第2集.mp4' })).value).toMatchObject({ scan_status: 'complete' })
   expect((await status(h)).read_ahead_through).toBe(5)
 }, 120_000)
+
+it('counts the episodes running and queued, and says how far ahead each queued episode waits', async () => {
+  const h = await setup(REVIEW)
+  await drama(h, ['第1集.mp4', '第2集.mp4', '第3集.mp4'])
+  const bridge = contentBridge()
+  const inner = bridge.run.getMockImplementation() as typeof Media.runMedia
+  let release!: () => void
+  const held = new Promise<void>((resolve) => { release = resolve })
+  // The recognition of the first episode is held, so one episode runs and the other two wait behind it in order.
+  bridge.run.mockImplementation(async (...args) => {
+    if (args[1].some(value => value.endsWith('ocr_bridge.ps1'))) await held
+    return await inner(...args)
+  })
+  await h.load({ prepDirectory: h.prepDirectory })
+  try {
+    let waiting: Status | undefined
+    await vi.waitFor(async () => {
+      waiting = await status(h)
+      expect(waiting.running).toBe(1)
+    }, { timeout: 30_000 })
+    expect(waiting).toMatchObject({ running: 1, queued: 2 })
+    expect(waiting?.note).toBeUndefined()
+    const [first, second, third] = waiting?.episodes ?? []
+    expect(first).toMatchObject({ status: 'running' })
+    expect(first?.ahead).toBeUndefined()
+    expect(typeof first?.estimated_wait_seconds).toBe('number')
+    expect([second?.status, second?.ahead, third?.status, third?.ahead]).toEqual(['queued', 0, 'queued', 1])
+    expect(typeof second?.estimated_wait_seconds).toBe('number')
+  } finally {
+    release()
+  }
+  await vi.waitFor(async () => {
+    const done = await status(h)
+    expect(done).toMatchObject({ running: 0, queued: 0 })
+    expect(done.episodes.map(item => item.status)).toEqual(['ready', 'ready', 'ready'])
+    expect(done.episodes.every(item => item.ahead === undefined && item.estimated_wait_seconds === undefined)).toBe(true)
+  }, { timeout: 30_000 })
+}, 120_000)
+
+it('says nothing about waiting episodes unless some wait while none runs and the read-ahead is not paused', () => {
+  expect(readAheadNote(0, 0, false)).toBeUndefined()
+  expect(readAheadNote(1, 2, false)).toBeUndefined()
+  expect(readAheadNote(0, 2, true)).toBeUndefined()
+  expect(readAheadNote(0, 2, false)).toMatch(/^有 2 集在排队，但现在没有任何一集在处理.*video_ocr 当场识别。$/u)
+})
 
 it('keeps an unchanged directory\'s registration and lists a changed directory again', async () => {
   const h = await setup(REVIEW)

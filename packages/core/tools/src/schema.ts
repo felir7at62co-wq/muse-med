@@ -458,13 +458,42 @@ export function parameterSchemaSpecToJsonSchema(spec: ParameterSchemaSpec): Para
   return schema
 }
 
+/** A violation for a required property of the argument object itself; nested paths contain `.` or `[`. */
+const TOP_LEVEL_MISSING = /^missing required property "[^".[\]]+"$/u
+
+/** Properties of rejected arguments a {@link ToolArgsError} message names; the rest are counted. */
+const RECEIVED_PROPERTIES_LISTED = 12
+
+/**
+ * Describe the properties a caller sent without their values: each name with its JSON type, and the length
+ * of a string. A caller that put the content under another name, or sent nothing, can see which.
+ * @param args - rejected arguments.
+ * @returns A clause for the error message; `undefined` when the arguments are not an object.
+ */
+function receivedSummary(args: unknown): string | undefined {
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) return undefined
+  const entries = Object.entries(args)
+  if (entries.length === 0) return 'received no properties'
+  const kind = (value: unknown): string => typeof value === 'string' ? `string, length ${value.length}`
+    : Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value
+  const listed = entries.slice(0, RECEIVED_PROPERTIES_LISTED).map(([name, value]) => `"${name.slice(0, 40)}" (${kind(value)})`)
+  const more = entries.length - listed.length
+  return `received properties: ${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+}
+
 /** Invalid model-generated arguments for a typed tool. */
 export class ToolArgsError extends HarnessError {
   /** Individual violations in schema-walk order. */
   readonly violations: string[]
 
-  constructor(violations: string[]) {
-    super(`invalid arguments: ${violations.join('; ')}`, 'INVALID_ARGS')
+  /**
+   * @param violations - path-qualified violations, never empty.
+   * @param received - the rejected arguments; when a required top-level property is missing, the message also
+   * names the properties that were sent (names, types, string lengths; no values).
+   */
+  constructor(violations: string[], received?: unknown) {
+    const summary = violations.some(violation => TOP_LEVEL_MISSING.test(violation)) ? receivedSummary(received) : undefined
+    super(`invalid arguments: ${[...violations, ...summary === undefined ? [] : [summary]].join('; ')}`, 'INVALID_ARGS')
     this.name = 'ToolArgsError'
     this.violations = violations
   }
@@ -600,7 +629,7 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     async execute(args: unknown, exec: ToolRunContext): Promise<JsonValue> {
       const violations = validate(args)
-      if (violations.length > 0) throw new ToolArgsError(violations)
+      if (violations.length > 0) throw new ToolArgsError(violations, args)
       return userExecute(args as InferArgs<S>, exec) as Promise<JsonValue>
     },
   }
