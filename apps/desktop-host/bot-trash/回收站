@@ -1,0 +1,3 @@
+#!/bin/sh
+# Muse: list what a Bot deleted and put it back (see muse-bot-trash).
+exec "$(dirname -- "$0")/muse-bot-trash" bin "$@"
