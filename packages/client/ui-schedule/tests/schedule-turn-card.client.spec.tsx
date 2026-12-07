@@ -383,12 +383,13 @@ describe('ScheduleTurnCard', () => {
     expect(onRetry).toHaveBeenCalledOnce()
   })
 
-  it('renders the created task beneath the turn with its frequency and open action', () => {
+  it('renders the created task beneath the turn as one line with its frequency, and the title as the open action', () => {
     const openTaskDetail = vi.fn()
     render(<ScheduleTurnCard {...cardProps([settledBlock(dailyTask)], openTaskDetail)} />)
     expect(screen.getByText('Check the deployment')).toBeDefined()
     expect(screen.getByText(`Daily at 23:00 (${zoneLabel('Asia/Shanghai', makeTranslate(en))})`)).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Open' })).toBeDefined()
+    expect(screen.getByText(/^Next: /)).toBeDefined()
+    expect(screen.getAllByRole('button')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Open task details: Check the deployment' }))
     expect(openTaskDetail).toHaveBeenCalledExactlyOnceWith('task-daily' as ScheduleId)
   })

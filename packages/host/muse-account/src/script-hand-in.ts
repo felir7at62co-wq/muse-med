@@ -27,7 +27,7 @@
  */
 import { createHash } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -225,6 +225,36 @@ function within(root: string, path: string): boolean {
 class HandInRefusal extends Error {}
 
 /**
+ * The episodes a call names: the written-out `episodes`, or the numbered files `episode_files` names (a folder, a file name
+ * with the number in it, and a range of numbers), never both.
+ * @param args - The call's arguments.
+ * @returns The episodes to read; none when the call names none.
+ */
+function episodesOf(args: Record<string, unknown>): EpisodeArg[] {
+  const written = Array.isArray(args.episodes) ? args.episodes as EpisodeArg[] : []
+  if (args.episode_files === undefined) return written
+  if (written.length > 0) throw new HandInRefusal('episodes 和 episode_files 写一个就够，不要两个都写。')
+  const named: unknown = args.episode_files
+  const field = (name: string): unknown => typeof named === 'object' && named !== null ? Reflect.get(named, name) : undefined
+  const dir = field('dir'), pattern = field('pattern'), from = field('from'), to = field('to')
+  if (typeof dir !== 'string' || dir.trim() === '' || typeof pattern !== 'string') {
+    throw new HandInRefusal('episode_files 要写 dir（目录）、pattern（文件名，里面写 {n} 代表集号）、from 和 to（集号范围）。')
+  }
+  if (!/\{n{1,3}\}/u.test(pattern) || /[/\\]/u.test(pattern)) {
+    throw new HandInRefusal('episode_files.pattern 是文件名（不带目录），里面要有 {n} 代表集号，如 "第{n}集.md"；{nn}、{nnn} 补零成两位、三位。')
+  }
+  if (typeof from !== 'number' || typeof to !== 'number' || !Number.isSafeInteger(from) || !Number.isSafeInteger(to)
+    || from < 1 || to < from || to - from + 1 > HAND_IN_MAX_EPISODES) {
+    throw new HandInRefusal(`episode_files 的 from、to 要是整数，从 1 起、from 不大于 to，最多 ${HAND_IN_MAX_EPISODES} 集。`)
+  }
+  return Array.from({ length: to - from + 1 }, (_unused, at) => {
+    const order = from + at
+    const file = pattern.replace(/\{(n{1,3})\}/gu, (_match, digits: string) => String(order).padStart(digits.length, '0'))
+    return { order, file: join(dir, file) }
+  })
+}
+
+/**
  * Read the episodes: each a regular file inside the working folder or one of `roots` (a symbolic link may not lead out of
  * them), in the order given, at most {@link HAND_IN_MAX_BYTES} in all.
  * @param cwd - The Session's working folder; relative file names resolve against it.
@@ -252,7 +282,10 @@ async function readEpisodes(cwd: string, roots: readonly string[], episodes: rea
     seen.add(episode.order)
     const named = isAbsolute(episode.file) ? resolve(episode.file) : resolve(cwd, episode.file)
     let full: string
-    try { full = await realpath(named) } catch (_error) { throw new HandInRefusal(`找不到第 ${episode.order} 集的文件 ${episode.file}。`) }
+    try { full = await realpath(named) } catch (_error) {
+      const folderThere = await stat(dirname(named)).then(info => info.isDirectory(), () => false)
+      throw new HandInRefusal(`找不到第 ${episode.order} 集的文件 ${episode.file}${folderThere ? '' : `：目录 ${dirname(episode.file)} 不存在，检查目录名`}。`)
+    }
     const folder = folders.find(root => full !== root && within(root, full))
     if (folder === undefined) throw new HandInRefusal(where)
     const info = await stat(full).catch(() => undefined)
@@ -377,7 +410,8 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       + '有提醒没消掉还要交的，交之前要请主编（或派活的人）看过提醒、在对话里明说可以交，写稿的自己不能替主编点头；主编自己交，也要先过一遍隔离复核。'
       + '带着提醒交的，用 allowedBy 写是谁在对话里说可以交，提醒和这个名字会留在管理台那一版上，主编和人事后都看得到。'
       + '同一轮里同样的新剧本（剧名、状态、每集内容都一样）再交一次，会直接回上一次的回执，不会多出一本。'
-      + '写长稿（几十集）之前可以先用 check:true 看一眼复核情况（只问，不交稿，title 可以不写；写了 episodes 会连文件的复核一起查）。',
+      + '写长稿（几十集）之前可以先用 check:true 看一眼复核情况（只问，不交稿，title 可以不写；写了 episodes 或 episode_files 会连文件的复核一起查）。'
+      + '几十集的整部按 第1集.md、第2集.md 这样命名时，用 episode_files 写一次目录和集号范围，比逐集写 episodes 省事，也不容易写错路径。',
     parameters: {
       check: { type: 'boolean', description: 'true：只问复核情况，不交稿；title 可以不写；写了 episodes 就查每集的复核，没有有效复核的集、定稿还缺什么都列在 reminders 里。写长稿之前先问一次。' },
       title: { type: 'string', description: '剧名，1–200 字，和交付的文件一致；交稿时必写，check 时不用。' },
@@ -390,13 +424,21 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       parent: { type: 'object', additionalProperties: false, description: '写了 method 时必写：在剧本库哪份的哪一版上做的，{scriptId, version}。', properties: {
         scriptId: { type: 'integer', required: true }, version: { type: 'integer', required: true },
       } },
-      episodes: { type: 'array', description: '按集的 Markdown 源稿，路径相对当前工作目录；交稿时必写，check 时不用。', items: {
+      episodes: { type: 'array', description: '按集的 Markdown 源稿，路径相对当前工作目录；交稿时必写（整部按集号命名的，可以用 episode_files 代替），check 时不用。', items: {
         type: 'object', additionalProperties: false, properties: {
           order: { type: 'integer', required: true, description: '第几集，从 1 起。' },
           file: { type: 'string', required: true, description: '这一集的 Markdown 文件。' },
           title: { type: 'string', description: '这一集的集名；不写就是「第 N 集」。' },
         },
       } },
+      episode_files: { type: 'object', additionalProperties: false,
+        description: '整部是按集号命名的文件时，不用逐集写 episodes（二选一）：{dir, pattern, from, to}。dir 是目录（相对当前工作目录），'
+          + 'pattern 是文件名，{n} 换成集号（{nn}、{nnn} 补零成两位、三位），from 到 to 是集号范围，'
+          + '如 {dir:"稿", pattern:"第{n}集.md", from:1, to:50}。集名都是「第 N 集」；要写集名就用 episodes。目录只写这一次，写对。',
+        properties: {
+          dir: { type: 'string', required: true }, pattern: { type: 'string', required: true },
+          from: { type: 'integer', required: true }, to: { type: 'integer', required: true },
+        } },
       bot: { type: 'string', description: '做这份的 Bot 名字，如「换梗1」。' },
       allowedBy: { type: 'string', description: '带着提醒交时写：在对话里明说可以交的人（主编、派活的人或用户的名字）；没有提醒不用写。写稿的自己不能替主编点头。' },
       scriptId: { type: 'integer', description: '给剧本库里已有的这本加一版时写它的编号；新剧本不写。' },
@@ -425,9 +467,13 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       }
       if (args.check === true) {
         if (cwd === undefined) return { state: 'checked', code: 'workspace-required', guidance: '需要在一个有工作目录的对话里交稿。' + CHECKED }
-        const named = Array.isArray(args.episodes) ? args.episodes as EpisodeArg[] : []
+        let named: EpisodeArg[]
+        try { named = episodesOf(args) } catch (error) {
+          if (!(error instanceof HandInRefusal)) throw error
+          return { state: 'checked', problem: error.message, guidance: error.message + CHECKED }
+        }
         if (named.length === 0) {
-          return { state: 'checked', reminders: [], guidance: '写了 episodes 才能查每集的复核；规矩：交稿前每一集都要用 continuity 复核过，定稿要整部、集号连续、每集整文件核完。' + CHECKED }
+          return { state: 'checked', reminders: [], guidance: '写了 episodes（或 episode_files）才能查每集的复核；规矩：交稿前每一集都要用 continuity 复核过，定稿要整部、集号连续、每集整文件核完。' + CHECKED }
         }
         try {
           const report = await remind((await readEpisodes(cwd, options.roots, named)).files)
@@ -448,7 +494,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
         const origin = originOf(args)
         const title = (args.title ?? '').trim()
         if (title === '' || lengthOf(title) > 200) throw new HandInRefusal('剧名要 1–200 字。')
-        const episodes = Array.isArray(args.episodes) ? args.episodes as EpisodeArg[] : []
+        const episodes = episodesOf(args)
         if (episodes.length === 0 || episodes.length > HAND_IN_MAX_EPISODES) throw new HandInRefusal(`一次交 1–${HAND_IN_MAX_EPISODES} 集。`)
         const tags = args.tags === undefined ? undefined : Object.fromEntries(Object.keys(TAG_KINDS).flatMap((tagKind) => {
           const values = tagValues(tagKind as keyof typeof TAG_KINDS, (args.tags as Record<string, unknown>)[tagKind])

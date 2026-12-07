@@ -188,6 +188,47 @@ export function manuscriptEpisodeIndex(lines: readonly string[]): ManuscriptMate
     episodes: headings.map((heading, index) => ({ ...heading, end: (headings[index + 1]?.start ?? lines.length + 1) - 1 })), issues }
 }
 
+/** Most batches the refusal lists one by one. */
+const BATCHES_LISTED = 12
+
+/**
+ * A sentence that cuts the selected whole episodes into batches that each fit `room`. A batch is written as `episodes`, and
+ * a `current` or `candidate` file also returns the episode before and the one after it, so those neighbours are counted
+ * and two neighbouring batches both reach the seam between them.
+ * @param lines - Extracted manuscript lines in file order.
+ * @param index - The file's episode index.
+ * @param returned - Line numbers the selection returns.
+ * @param room - Characters this file may still return within the aggregate budget.
+ * @param neighbours - Whether the file's role also returns the neighbouring episodes of a selected one.
+ * @returns The sentence, or an empty string when the episodes cannot be told apart or fewer than two are selected whole.
+ */
+function episodeBatches(lines: readonly string[], index: ManuscriptMaterialEpisodeIndex, returned: ReadonlySet<number>,
+  room: number, neighbours: boolean): string {
+  if (index.state !== 'indexed') return ''
+  const sizes = index.episodes
+    .filter(({ start, end }) => Array.from({ length: end - start + 1 }, (_unused, at) => start + at).every(line => returned.has(line)))
+    .map(({ episode, start, end }) => ({ episode, chars: lines.slice(start - 1, end).join('\n').length + 1 }))
+  if (sizes.length < 2) return ''
+  const reach = neighbours ? 1 : 0
+  const cost = (first: number, last: number): number =>
+    sizes.slice(Math.max(first - reach, 0), last + reach + 1).reduce((sum, size) => sum + size.chars, 0)
+  const batches: string[] = []
+  for (let first = 0; first < sizes.length;) {
+    const head = sizes[first]
+    if (head === undefined) break
+    if (cost(first, first) > room) {
+      return `第${head.episode}集${neighbours ? '连前后各一集' : ''}就有${cost(first, first)}字符，超过还能用的${Math.max(room, 0)}字符，要用明确行范围分段。`
+    }
+    let last = first
+    while (last + 1 < sizes.length && cost(first, last + 1) <= room) last++
+    batches.push(`第${head.episode}–${sizes[last]?.episode ?? head.episode}集`)
+    first = last + 1
+  }
+  const listed = batches.length > BATCHES_LISTED ? `${batches.slice(0, BATCHES_LISTED).join('、')}……` : batches.join('、')
+  return `可以按集分成 ${batches.length} 批：${listed}；每批各调用一次，用 episodes 选这几集${neighbours
+    ? '（会自动再带上前后各一集作衔接，所以相邻两批交界的接缝也查得到）' : ''}，再自己合并结论。`
+}
+
 function rangesFor(numbers: readonly number[]): ManuscriptMaterialRange[] {
   const ranges: ManuscriptMaterialRange[] = []
   for (const number of numbers) {
@@ -246,11 +287,12 @@ export async function readManuscriptMaterials(raw: unknown, cwd: string, limits:
     const returned = lines.flatMap((text, position) => selected.ranges.some(range =>
       position + 1 >= range.start && position + 1 <= range.end)
       ? [{ number: position + 1, text }] : [])
+    const room = limits.maxMaterialChars - characters
     characters += returned.map(line => line.text).join('\n').length
-    if (characters > limits.maxMaterialChars) {
-      throw Error(`MANUSCRIPT_MATERIALS_BUDGET: 所选完整材料共${characters}字符，超过${limits.maxMaterialChars}字符限制；请缩小集数或明确行范围，不截断为首尾摘录。`)
-    }
     const read = new Set(returned.map(line => line.number))
+    if (characters > limits.maxMaterialChars) {
+      throw Error(`MANUSCRIPT_MATERIALS_BUDGET: 所选完整材料共${characters}字符，超过${limits.maxMaterialChars}字符限制；请缩小集数或明确行范围，不截断为首尾摘录。${episodeBatches(lines, index, read, room, input.role !== 'reference')}`)
+    }
     documents.push({ role: input.role, path: document.path, file_sha256: document.sha256,
       text_sha256: createHash('sha256').update(document.text).digest('hex'), line_count: lines.length,
       lines: returned, selection: selected.selection,
