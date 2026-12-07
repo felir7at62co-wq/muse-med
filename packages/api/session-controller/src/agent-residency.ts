@@ -1,5 +1,6 @@
 /** Idle eviction of the Web Agents one Session Agent controller created or resumed. */
 
+import { setImmediate as yieldTurn } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { errorChain } from '@deepseek-ai/dsh-llm'
@@ -26,7 +27,7 @@ interface ResidentAgent {
 
 /**
  * Holds the handles of the Agents one controller created or resumed and
- * disposes idle ones on a periodic sweep. Nothing is evicted without a
+ * disposes idle ones on a periodic sweep, giving the event loop a turn after each disposal. Nothing is evicted without a
  * mounted `sessionPersistence`. An Agent is evicted only while its Session has
  * at least one event (a backend may store a Session only on its first append),
  * it is the live registry entry, its status is `idle`, no turn is open, both inbox
@@ -120,7 +121,11 @@ export class AgentResidency {
     for (const entry of candidates) {
       const expired = idleTtlMs > 0 && now - entry.lastUsed >= idleTtlMs
       if (this.stopped || (!expired && excess <= 0)) return
-      if (await this.evict(entry)) excess -= 1
+      if (await this.evict(entry)) {
+        excess -= 1
+        // The timers and network reads of the Host wait for the main thread, and a disposal can run long.
+        await yieldTurn()
+      }
     }
   }
 

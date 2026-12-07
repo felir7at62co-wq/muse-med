@@ -26,6 +26,7 @@ const contexts: Context[] = []
 const roots: string[] = []
 
 afterEach(async () => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
@@ -312,6 +313,46 @@ describe('AgentResidency lifecycle', () => {
     await sleep(30)
     expect(dispose).toHaveBeenCalledTimes(1)
     expect(otherDispose).not.toHaveBeenCalled()
+  })
+})
+
+/** An idle Agent stub the residency can evict: a live Session with one event, an idle status, nothing pending. */
+async function stubAgent(ctx: Context, id: string): Promise<Agent> {
+  const meta = { version: SESSION_FORMAT_VERSION, id: SessionId(id), createdAt: 1, isSeeded: false, cwd: '/workspace' }
+  const session = ctx.sessions.create(meta.id, { meta })
+  session.append('session/title', { title: id, messageSeqs: [], source: { kind: 'user' } })
+  const fields: Partial<Agent> = {
+    id: meta.id, session, status: 'idle', ctx, inbox: createInboxStub(), runMaintenance: task => task(new AbortController().signal),
+  }
+  const stub = fields as Agent
+  await ctx.agents.register(stub)
+  return stub
+}
+
+describe('a sweep that evicts several Agents', () => {
+  it('gives the event loop a turn after each disposal and evicts the least recently used first', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { ctx } = await host()
+    const residency = new AgentResidency(ctx, { idleTtlMs: 1, sweepIntervalMs: 50 }, () => false)
+    residency.install()
+    const turns = { count: 0, stop: false }
+    const spin = (): void => { if (turns.stop) return; turns.count++; setImmediate(spin) }
+    spin()
+    const disposed: { id: string; turn: number }[] = []
+    const clock = vi.spyOn(Date, 'now')
+    for (const [index, id] of ['oldest', 'middle', 'newest', 'latest'].entries()) {
+      const agent = await stubAgent(ctx, id)
+      clock.mockReturnValue(1_000 + index)
+      residency.adopt({ agent, dispose: () => { disposed.push({ id, turn: turns.count }); return Promise.resolve() } })
+    }
+    clock.mockReturnValue(2_000)
+
+    vi.advanceTimersByTime(50)
+    await vi.waitFor(() => { expect(disposed).toHaveLength(4) })
+    turns.stop = true
+    expect(disposed.map(entry => entry.id)).toEqual(['oldest', 'middle', 'newest', 'latest'])
+    // The event loop ran between every two disposals, not only after the last.
+    for (let index = 1; index < disposed.length; index++) expect(disposed[index]!.turn).toBeGreaterThan(disposed[index - 1]!.turn)
   })
 })
 
