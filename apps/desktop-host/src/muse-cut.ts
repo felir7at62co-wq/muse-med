@@ -742,7 +742,8 @@ export function registerCard(scope: CardScope, config: Config): void {
     name: 'muse_cut_card',
     description: '在聊天里显示剪辑卡片：左边是已做好的集数（新做好的集会自动加进来），右边是选中那一集的剪辑：裁剪、调序、删除片段，改字幕文字和时间，加转场，选一段重新生成，导出成片。'
       + '短剧项目里第一集做好后调用一次即可，后面的集会自己出现在列表里；已经显示过的卡片不必重复调用。project 默认是当前工作区；episode 指定先显示哪一集。'
-      + '用户说「导出剪映草稿」时，调用 jianying_draft，传 cut_file=项目里的 exports/cut/epNN/cut.json（用户在卡片里剪过才有这个文件）。',
+      + '用户说「导出剪映草稿」时，调用 jianying_draft，传 cut_file=项目里的 exports/cut/epNN/cut.json（用户在卡片里剪过才有这个文件）。'
+      + '字幕、特效、水印和音效都在最后剪辑时统一加，不在单个镜头上加；Seedance 2.5 直出的片子自带声音，直接用，音效是剪辑时加的，不是重新配音。',
     parameters: {
       project: { type: 'string', description: '短剧项目文件夹（含 editing/、exports/）；默认当前工作区。' },
       episode: { type: 'integer', description: '先显示的集号；默认第一集已做好的。' },
