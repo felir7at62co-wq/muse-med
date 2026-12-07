@@ -26,6 +26,7 @@ import * as Present from '@deepseek-ai/dsh-tool-present'
 import * as EditingPolicy from '../src/editing-policy.ts'
 import { validateShortDramaDelivery } from '../src/short-drama-delivery.ts'
 import { LISTENING_PENDING, verifyEpisodeContentReview, type ContentReviewVerifier } from '@deepseek-ai/dsh-tool-episode-render/delivery'
+import { contentListeningQuestion } from '../../../packages/drama/tool-episode-render/src/content-listening.ts'
 import { contentReviewFixture } from '../../../packages/drama/tool-episode-render/tests/content-review-fixture.ts'
 import { draftFontFixture } from '../../../packages/drama/tool-episode-render/tests/draft-font-fixture.ts'
 import { installReviewState, reviewEvidenceJson, saveReview, VideoReviewId, type VideoReview } from '../../../packages/perception/tool-video-inspect/src/review-state.ts'
@@ -714,6 +715,39 @@ it('requires matching pending review for unattended presentation and attachments
   }
   expect(presented()).toHaveLength(1)
   expect(h.sent).toHaveLength(2)
+})
+
+it('verifies a formally staged serial delivery only with the matching project, episode and complete review', async () => {
+  const f = await fixture(), h = await formalHost(f)
+  const session = h.owner.session, callId = ToolCallId(`listening-${++serial}`)
+  const question = contentListeningQuestion(f.working, sha('candidate-video'), 2)
+  f.review.entry.content_review.audio.session_id = session.id
+  f.review.entry.content_review.audio.question_call_id = callId
+  session.append('tool/call', { turn: 1, step: 1, callId, name: 'ask_user_question', arguments: JSON.stringify({ questions: [question] }) })
+  session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId, isError: false,
+    content: [{ type: 'text', text: JSON.stringify({ answers: [{ id: question.id, selected: [question.options[0]!.label] }] }) }] }) },
+  { surfaceOp: 'append' })
+  await recordContentObservations(f, h)
+  const contentReview = await verifyEpisodeContentReview({ project: f.project, episode: '41', output: f.working,
+    outputSha256: sha('candidate-video'), duration: 2, sources: [{ shot: 1, sha256: sha('current-source'), duration: 2 }],
+    cuts: [], verifier: verifiedContent })
+  const staged = { ...await readFixture<Record<string, unknown>>(f.receipt), content_review: contentReview }
+  await f.json(f.receipt, staged)
+  const verify = (changes = {}) => h.ctx.serial('jubian/verify-serial-video-delivery', {
+    session: h.owner.session, projectDir: f.project, scriptId: 5933, episode: 41, file: f.video, signal, ...changes,
+  })
+  const presentation = await h.execute('present', relative(f.root, f.video))
+  expect(presentation.isError, JSON.stringify(presentation.error)).toBe(false)
+  await expect(verify()).resolves.toBe(true)
+  await expect(verify({ scriptId: 5934 })).resolves.toBeUndefined()
+  await expect(verify({ episode: 40 })).resolves.toBeUndefined()
+  await expect(verify({ projectDir: f.root })).resolves.toBeUndefined()
+  await expect(verify({ file: f.working })).resolves.toBeUndefined()
+  await f.json(f.receipt, { ...staged, speech_pending: ['本集尚未核对的对白'] })
+  await expect(verify()).resolves.toBeUndefined()
+  await f.json(f.receipt, staged)
+  await writeFile(f.subtitle, 'changed subtitle')
+  await expect(verify()).resolves.toBeUndefined()
 })
 
 it('uses the real Loader policy to reject unobserved content before presentation and both attachment executors', async () => {

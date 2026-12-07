@@ -32,6 +32,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { assertPaidVideoIntent, captureEpisodeContext, confirmImplicitVideoTargets, paidVideoIntent,
   preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
+export type { SerialDeliveryEvidence } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -681,8 +682,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       return () => { intentHandles.delete(handle) }
     })
   })
-  const videoIntentFor = (agent?: Agent, confirmed?: ConfirmedVideoPreviews) => config.requireVideoIntent
-    ? (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed) : undefined
+  const videoIntentFor = (signal: AbortSignal, agent?: Agent, confirmed?: ConfirmedVideoPreviews) => config.requireVideoIntent
+    ? (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed, true, signal)
+    : undefined
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
   ctx.provide('jubianGenerationSessionBindings', generationSessionBindings)
@@ -1457,7 +1459,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             if (!intent || !agent) return { ...identity, status: 'unavailable',
               reason: '当前宿主或调用方没有可核对的会话制作授权。' }
             try {
-              await assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, undefined, false)
+              await assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, undefined, false, exec.signal)
               return { ...identity, status: 'covered' }
             } catch (error) {
               if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
@@ -1490,7 +1492,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             confirmed = await confirmImplicitVideoTargets(ctx, intent, agent, targets, exec.signal)
           }
         }
-        const assertVideoIntent = videoIntentFor(agent, confirmed)
+        const assertVideoIntent = videoIntentFor(exec.signal, agent, confirmed)
         const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
         const assertVideoModel = !config.sessionVideoSelection || !agent ? undefined : (model: Record<string, unknown>) => {
           if (service) service.assertCurrent(agent, model, warnings)
@@ -1802,7 +1804,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           return await bridge.prepareGeneration(exec.agent.session,
             characterReferenceGenerationRequest(input), exec.signal)
         })()
-      const assertVideoIntent = videoIntentFor(exec.agent)
+      const assertVideoIntent = videoIntentFor(exec.signal, exec.agent)
       return await videoMethod(client, ledger, input, { ...(assertVideoIntent ? { assertVideoIntent,
         retryProjectDir: exec.agent && ctx.get('workingDirectory')?.get(exec.agent.session) } : {}), image: image(), imageBatch, imageReferenceScan, videoSources,
       signal: exec.signal, naming, postprocess: mediaKit(), readJubianCredential,
