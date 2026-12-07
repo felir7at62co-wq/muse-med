@@ -4,7 +4,7 @@ import { closeSync, mkdirSync, openSync, readSync, realpathSync, statSync, write
 import { mkdir, readFile } from 'node:fs/promises'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type {} from '@deepseek-ai/dsh-user-questions'
-import { dirname, isAbsolute, join, relative, win32 } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, win32 } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
@@ -16,22 +16,49 @@ import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts
 const grant = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('project'), first: z.number().optional(), last: z.number().optional() }),
   z.object({ kind: z.literal('prepared'), round: z.string() }),
-  z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(), pack: z.number().nullable(), directory: z.string().optional() }),
+  z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(), pack: z.number().nullable(),
+    directory: z.string().optional(), serialDelivery: z.literal(true).optional() }),
   z.object({ kind: z.literal('storyboard'), id: z.number() }),
   z.object({ kind: z.literal('retry'), id: z.number() }),
 ])
 const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number(), human: z.boolean(), grant: grant.nullable(),
   projectId: z.number().nullable(), excluded: z.array(z.number()), messageId: z.string().nullable(),
   grantId: z.string().nullable(), clarify: z.boolean(), startEpisode: z.number().nullable(),
-  episodeCount: z.number().nullable(), scopeSourceId: z.string().nullable() })
+  episodeCount: z.number().nullable(), scopeSourceId: z.string().nullable(),
+  serialPresentations: z.record(z.string(), z.object({ file: z.string(), seq: z.number() })) })
 type State = z.infer<typeof stateSchema>
 type Grant = z.infer<typeof grant>
 type IntentReader = Pick<ProjectionHandle<State>, 'stateOf'>
 
 const projectConfig = z.object({ jubian_script_id: z.union([z.number(), z.string().regex(/^\d+$/u)]) })
+const presentedEvent = z.object({
+  type: z.literal('deliverables/presented'),
+  data: z.object({ files: z.array(z.object({ path: z.string() })) }),
+})
 const contextDirectory = (root: string) => join(root, 'video-episode-contexts')
 const contextPath = (root: string, sessionId: string, messageId: string) =>
   join(contextDirectory(root), createHash('sha256').update(JSON.stringify([sessionId, messageId])).digest('hex') + '.json')
+
+/** Native presentation the Host must independently verify before advancing a paid series. */
+export interface SerialDeliveryEvidence {
+  readonly session: Agent['session']
+  readonly projectDir: string
+  readonly scriptId: number
+  readonly episode: number
+  readonly file: string
+  readonly signal: AbortSignal
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Verify the current formal MP4, draft and review behind an actual presentation.
+     * @mode serial
+     * @param evidence - Host-observed presentation in the session and project that own the serial run.
+     */
+    'jubian/verify-serial-video-delivery'(evidence: SerialDeliveryEvidence): Promise<true | undefined>
+  }
+}
 
 /** Capture the original project when a human specifies production or one half of a bounded plan.
  * @param root - Host-owned ledger root.
@@ -151,7 +178,14 @@ function productionBrief(text: string): { projectId: number; grant: Grant } | un
   if (starts.size > 1 || !Number.isSafeInteger(start) || start < first || start > last ||
     !limits.every(size => Number.isSafeInteger(size) && size > 0)) return
   const length = Math.min(last - start + 1, ...limits)
-  return { projectId, grant: { kind: 'episodes', first: start, last: start + (length - 1), pack: null } }
+  const unquoted = t.replace(/"[^"]*"|'[^']*'|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|《[^》]*》|〈[^〉]*〉|\x60[^\x60]*\x60/gu, ' ')
+  const serialClause = /(?:^|[。,;\n])\s*(?:按\s*((?:\d+\s*[、,]\s*)+\d+)\s*)?逐集交付\s*(?=$|[。,;\n])/u.exec(unquoted)
+  const serialHandoff = /(?:^|[。,;\n])\s*(?:每集正式交付后[, \t]*再做下[一1]集|逐集验收通过后[, \t]*再继续)\s*(?=$|[。,;\n])/u
+    .test(unquoted)
+  const sequence = serialClause?.[1]?.split(/[、,]/u).map(Number)
+  if (sequence && (sequence.length !== last - first + 1 || sequence.some((n, index) => n !== first + index))) return
+  return { projectId, grant: { kind: 'episodes', first: start, last: start + (length - 1), pack: null,
+    ...(serialClause || serialHandoff ? { serialDelivery: true as const } : {}) } }
 }
 
 // A direct request to produce a named episode from the final script can include project metadata,
@@ -194,14 +228,29 @@ function episodeDelivery(text: string): { projectId: number; grant: Grant } | un
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 4,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 5,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
-    excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null }),
+    excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
+    serialPresentations: {} }),
   apply(state, event) {
-    if (event.seq < state.inherited) return state
+    const seq = event.seq
+    if (seq < state.inherited) return state
     if (event.type === 'working-directory/change') return { ...state, cwd: event.data.cwd, human: false, grant: null,
       projectId: null, excluded: [], messageId: null, grantId: null, clarify: false,
-      startEpisode: null, episodeCount: null, scopeSourceId: null }
+      startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {} }
+    if (state.grant?.kind === 'episodes' && state.grant.serialDelivery) {
+      const presented = presentedEvent.safeParse(event)
+      if (presented.success) {
+        const { first, last } = state.grant
+        const records = presented.data.data.files.flatMap(({ path: file }) => {
+          const episode = Number(/^第(\d+)集\.mp4$/iu.exec(basename(file))?.[1])
+          return episode >= first && episode <= last && basename(dirname(file)) === '01_可交付视频'
+            ? [[String(episode), { file, seq }] as const] : []
+        })
+        return records.length === 0 ? state
+          : { ...state, serialPresentations: { ...state.serialPresentations, ...Object.fromEntries(records) } }
+      }
+    }
     if (event.type !== 'user/message' || event.data.source.kind !== 'user') return state
     const blocks = event.data.content
     const [part, extra] = blocks.filter(block => block.type === 'text')
@@ -213,7 +262,7 @@ export const paidVideoIntent = {
       human: true, messageId: event.data.id, clarify: false, startEpisode: null, episodeCount: null }
     const count = countInstruction(text, state)
     if (count) return { ...state, ...count, human: true, messageId: event.data.id,
-      grantId: event.data.id, clarify: false }
+      grantId: event.data.id, clarify: false, serialPresentations: {} }
     const brief = productionBrief(text) ?? (!extra && part ? episodeDelivery(part.text) : undefined)
     const clauses = text.split(/[,，。.!！\n]/u).map(s => s.trim()).filter(Boolean)
     const readyClause = /^(?:已经?|先前)?(?:pre|预览|准备)(?:好|完成)了?的(?:分镜卡?|卡片?)?(?:可以|现在|直接)?提交(?:开始跑|生成|开跑)?了?$/iu
@@ -222,7 +271,7 @@ export const paidVideoIntent = {
       readyClause.test(s) || /^不改\d+[pP]?就用\d+[pP]?$/u.test(s) || (outputClause.test(s) && !/提交|下单|付款|付费|[?？]/u.test(s)))
       ? { kind: 'prepared' as const, round: state.messageId } : undefined
     return { ...state, human: true, grant: ready ?? brief?.grant ?? command(text), projectId: brief?.projectId ?? null, excluded: [],
-      startEpisode: null, episodeCount: null, scopeSourceId: null,
+      startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {},
       messageId: event.data.id, grantId: event.data.id, clarify: /^(?:请|现在|帮我|麻烦你|直接|把|将|开始|生成|提交|制作|重试)/u.test(text)
         && /生成|做成成片|提交视频|重试/u.test(text) && !/[?？]|不|只看|只绑|预览|手动|自己|假设|比如|如果|举例|“|"|[\d零〇一二两三四五六七八九十百千]+集/u.test(text) }
   },
@@ -244,6 +293,50 @@ export interface VideoPaymentTarget {
 
 const pendingOperator = (agent: Agent) =>
   [...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(input => input.source.kind === 'user')
+
+// Reuse successful native verification within one live session. On restart the recorded
+// presentations are verified again against the actual project files before advancing.
+type VerifiedPresentation = { file: string; seq: number; orderSeq: number }
+const serialVerification = new WeakMap<Agent['session'], {
+  grantId: string
+  project: string
+  episodes: Map<number, VerifiedPresentation>
+}>()
+
+async function assertSerialEpisode(ctx: Context, actor: Agent, state: State, target: VideoPaymentTarget,
+  signal: AbortSignal): Promise<void> {
+  const grant = state.grant
+  if (grant?.kind !== 'episodes' || !grant.serialDelivery || !state.grantId) return
+  const project = realpathSync.native(target.projectDir)
+  let known = serialVerification.get(actor.session)
+  if (known?.grantId !== state.grantId || known.project !== project) {
+    known = { grantId: state.grantId, project, episodes: new Map() }
+    serialVerification.set(actor.session, known)
+  }
+  let previousSeq = -1
+  let episode = grant.first
+  for (; episode <= grant.last; episode++) {
+    const item = state.serialPresentations[String(episode)]
+    if (!item) break
+    const verifiedPresentation = known.episodes.get(episode)
+    // Re-presenting the same path must not move its earlier verified slot behind already delivered episodes.
+    const orderSeq = verifiedPresentation?.file === item.file ? verifiedPresentation.orderSeq : item.seq
+    if (orderSeq <= previousSeq) break
+    signal.throwIfAborted()
+    if (verifiedPresentation?.seq !== item.seq) {
+      const verified = await ctx.serial('jubian/verify-serial-video-delivery', {
+        session: actor.session, projectDir: target.projectDir, scriptId: target.scriptId, episode, file: item.file, signal,
+      })
+      if (verified !== true) break
+      known.episodes.set(episode, { ...item, orderSeq })
+    }
+    previousSeq = orderSeq
+  }
+  if (target.episode === episode && episode <= grant.last) return
+  throw new JubianError('INVALID_ARGUMENT', episode > grant.last
+    ? '本次逐集制作已经正式交付完毕，原有订单仍可继续查询。'
+    : `当前逐集制作只可付费生成第${episode}集。请继续完成本集的正式成片、草稿验证和呈现；其他集可准备和回查原单。`)
+}
 
 function operatorScopes(ctx: Context, agent: Agent): Agent[] {
   if (agent.session.header.origin !== 'subagent') return [agent]
@@ -302,9 +395,11 @@ export function preparedVideoRecorder(ctx: Context, projection: IntentReader | u
  * @param ledgerRoot - Host-owned ledger storing the project pinned to each operator grant.
  * @param confirmed - Optional exact previews confirmed in a Host-owned question for this request.
  * @param persist - Write a first-use project binding only when checking a real submission.
+ * @param signal - Cancel any formal delivery verification with the initiating tool call.
  */
 export async function assertPaidVideoIntent(ctx: Context, projection: IntentReader | undefined, agent: Agent | undefined,
-  target: VideoPaymentTarget, ledgerRoot: string, confirmed?: ConfirmedVideoPreviews, persist = true): Promise<void> {
+  target: VideoPaymentTarget, ledgerRoot: string, confirmed?: ConfirmedVideoPreviews, persist = true,
+  signal = new AbortController().signal): Promise<void> {
   const permits = (state: State) => {
     if (!state.cwd || !sameVideoProjectDirectory(state.cwd, target.projectDir)
       || (state.projectId !== null && state.projectId !== target.scriptId)
@@ -373,10 +468,18 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     }
     const approved = scopes()
     if (approved.length) {
-      for (const { actor, state } of approved) await pin(actor.id, state)
+      for (const { actor, state } of approved) {
+        if (state.grant?.kind === 'episodes' && state.grant.serialDelivery && actor !== agent) {
+          throw new JubianError('INVALID_ARGUMENT', '逐集制作由收到授权的原会话提交。子任务仍可准备分镜或查原单。')
+        }
+        await assertSerialEpisode(ctx, actor, state, target, signal)
+        await pin(actor.id, state)
+      }
       const current = scopes()
       if (approved.length === current.length && approved.every(({ actor, state }, index) =>
-        actor === current[index]?.actor && state.messageId === current[index].state.messageId)) return
+        actor === current[index]?.actor && state.messageId === current[index].state.messageId
+        && (state.grant?.kind !== 'episodes' || !state.grant.serialDelivery
+          || state.serialPresentations === current[index].state.serialPresentations))) return
     }
   }
   const missingStart = agent && projection?.stateOf(agent.session).episodeCount

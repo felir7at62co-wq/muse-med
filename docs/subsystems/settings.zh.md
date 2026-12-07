@@ -528,6 +528,27 @@ Parse authored dialogue from the exact script bytes supplied by the Host caller.
 
 Source: [`packages/drama/tool-shot-script/src/index.ts`](../../packages/drama/tool-shot-script/src/index.ts)
 
+<a id="jubian-events"></a>
+
+### `jubian/*` events
+
+<a id="jubianverify-serial-video-delivery--serial"></a>
+
+#### `jubian/verify-serial-video-delivery` — serial
+
+Verify the current formal MP4, draft and review behind an actual presentation.
+
+```ts cordis-catalog
+/**
+ * Verify the current formal MP4, draft and review behind an actual presentation.
+ * @mode serial
+ * @param evidence - Host-observed presentation in the session and project that own the serial run.
+ */
+'jubian/verify-serial-video-delivery'(evidence: SerialDeliveryEvidence): Promise<true | undefined>
+```
+
+Source: [`packages/jubian/tool-jubian/src/video-intent.ts`](../../packages/jubian/tool-jubian/src/video-intent.ts)
+
 <a id="settings-events"></a>
 
 ### `settings/*` events
