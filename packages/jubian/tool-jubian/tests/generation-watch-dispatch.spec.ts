@@ -401,3 +401,34 @@ it('releases the workspace reservation when the original working directory no lo
   workspace.assertCurrent()
   workspace.release()
 })
+
+it('explains a compound single-shot repair against its frozen preview without granting payment or requesting confirmation', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const preview = f.plan
+  const request = { preview_path: preview.preview_path, idempotency_key: preview.idempotencyKey }
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text:
+    '生成第9集第1镜。用已冻结的修音预览，仅提交分镜卡1这一笔约¥13的返工，核对第9集总额在¥100内。'
+    + '受理后根据原单等回片，复验「指定对白」原声、去旧字幕、同版成片和剪映草稿。其他镜头和第11–15集只读，复用原单。' }] }))
+  await f.agent.whenIdle()
+  const before = f.requests.length, files = await readdir(f.ledger.root, { recursive: true })
+  const check = await f.invoke({ method: 'check_video_scope', ...request })
+  expect(check.value).toMatchObject({ put_sent: false, items: [{ status: 'not_covered', scope_feedback: {
+    kind: 'compound_repair_needs_review', grants_approval: false,
+    requested: { episode: 9, pack: 1, storyboard_id: 1, approximate_cost_cny: '13', episode_total_limit_cny: '100' },
+    supplied_preview: { idempotency_key: request.idempotency_key, matches_requested_target: true },
+    required_evidence: ['original_preview_and_compound_scope_approval', 'episode_total_cost_basis'],
+    confirmation: { kind: 'native_exact_preview_question', status: 'not_requested' },
+  } }] })
+  const submitted = await f.invoke({ method: 'submit_video', ...request })
+  expect(submitted.isError).toBe(true)
+  expect(JSON.stringify(submitted.content)).toContain('第9集第1镜')
+  expect(JSON.stringify(submitted.content)).toContain('分镜卡1')
+  expect(JSON.stringify(submitted.content)).toContain('100')
+  expect(f.requests.length).toBe(before)
+  expect(await readdir(f.ledger.root, { recursive: true })).toEqual(files)
+  expect(await f.ledger.records()).toHaveLength(0)
+  expect(await f.store.listAll()).toHaveLength(0)
+  expect(ask).not.toHaveBeenCalled()
+})

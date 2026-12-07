@@ -6594,6 +6594,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'reloads', description: 'Replaced plugins and their module locations.' }],
   },
   {
+    name: 'jubian/verify-serial-video-delivery',
+    mode: 'serial',
+    signature: '\'jubian/verify-serial-video-delivery\'(evidence: SerialDeliveryEvidence): Promise<true | undefined>',
+    summary: 'Verify the staged video, draft and review behind the native archive or formal presentation.',
+    description: 'Verify the staged video, draft and review behind the native archive or formal presentation.',
+    parameters: [{ name: 'evidence', description: 'Native evidence in the session and project that own the serial run.' }],
+  },
+  {
     name: 'llm-pi-ai/request-headers',
     mode: 'waterfall',
     signature: '\'llm-pi-ai/request-headers\'(request: PiAiRequestHeaderContext, headers: Headers, next: () => Headers): Headers',
@@ -10928,6 +10936,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SearchResultView',
     declaration: 'export type SearchResultView = SearchMatchesResultView | SearchPathsResultView;',
+  },
+  {
+    name: 'SerialDeliveryEvidence',
+    declaration: 'export interface SerialDeliveryEvidence {\n    readonly session: Agent[\'session\'];\n    readonly projectDir: string;\n    readonly scriptId: number;\n    readonly episode: number;\n    readonly file: string;\n    readonly archive?: z.infer<typeof archiveProof>;\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'SerializedElement',

@@ -266,6 +266,7 @@ export const EVENT_SCOPE_PAGE: Record<string, string> = {
   'session-skills': 'skills.md',
   'task-skill': 'skills.md',
   deliverables: 'deliverables.md',
+  jubian: 'settings.md',
   'app-boot': 'boot.md',
   hmr: 'boot.md',
   'plugin-manager': 'boot.md',
@@ -1072,6 +1073,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
+  SerialDeliveryEvidence: 'verified episode presentations are documented in packages/jubian/tool-jubian/README.md and defined in src/video-intent.ts',
   GenerationWorkspaceIdentity: 'original generation membership fields are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',
   GenerationWorkspaceLease: 'generation owner lease lifetimes are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',
   GenerationWorkspaceHolder: 'generation lease holder owners and names are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',

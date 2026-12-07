@@ -1430,6 +1430,7 @@ async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
  * Recorded requests retain their existing read-only reconciliation path.
  * @param ledger - Current project's write ledger.
  * @param packs - Preview file paths and original idempotency keys from the tool call.
+ * @param assertIntent - Validate the current operator authorization for a new request.
  * @returns Once every fresh pack is clear of an operator hold.
  */
 export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,

@@ -867,3 +867,35 @@ it('reproduces direct export bypass without the policy and removes its listeners
   expect((await h.execute('dsh_im_return_file', f.working)).isError).toBe(false)
   expect(h.sent).toEqual([f.working])
 })
+
+it('accepts complete serial evidence and rejects a changed native draft or a pending review', async () => {
+  const f = await fixture()
+  const verify = () => validateShortDramaDelivery([f.video], signal, undefined, verifiedContent, undefined, true)
+  await expect(verify()).resolves.toBeUndefined()
+  const archive = { project: f.project, draft: f.draft, receipt: f.receipt, sha256: sha('candidate-video') }
+  await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent, undefined, true, archive))
+    .resolves.toBeUndefined()
+  await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent, undefined, true,
+    { ...archive, sha256: sha('different candidate') })).rejects.toThrow('本会话归档结果不同')
+
+  const native = join(f.draft, 'draft_meta_info.json')
+  const original = await readFile(native)
+  await writeFile(native, '{}')
+  await expect(verify()).rejects.toThrow('成片或输入已变化')
+  await writeFile(native, original)
+
+  const staged = await readFixture<Record<string, unknown>>(f.receipt)
+  await f.json(f.receipt, { ...staged, speech_pending: ['本集尚未核对的对白'] })
+  await expect(verify()).rejects.toThrow('待完成的内容或对白复核')
+})
+
+it('requires independent content evidence from the serial project and episode before advancing', async () => {
+  const f = await fixture(), h = await formalHost(f)
+  const verify = (file: string, episode: number, projectDir = f.project) => h.ctx.serial('jubian/verify-serial-video-delivery', {
+    session: h.owner.session, projectDir, scriptId: 5933, episode, file, signal,
+  })
+  await expect(verify(f.video, 41)).resolves.toBeUndefined()
+  await expect(verify(f.video, 42)).resolves.toBeUndefined()
+  await expect(verify(f.working, 41)).resolves.toBeUndefined()
+  await expect(verify(f.video, 41, f.root)).resolves.toBeUndefined()
+})

@@ -5,12 +5,17 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { storyboardEditMethod } from '../src/storyboard-edit.ts'
 import { CardReads } from '../src/card-reads.ts'
 import { storyboardMethod } from '../src/methods.ts'
 import { JubianClient, JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
+import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { assertPaidVideoIntent, paidVideoIntent, type VideoPaymentTarget } from '../src/video-intent.ts'
 import { bodyHash } from '../src/write.ts'
 import { assertNewNativeDispatchAllowed, paymentTarget, positiveInteger, prepareVideoMethod, reconcileRecordedVideo, recoverVideoSubmission,
   resolveVideoBatchOptions, selectAssetsMethod,
@@ -236,6 +241,94 @@ async function project(scriptId = 2708, name = 'project'): Promise<string> {
 
 const putCalls = (provider: FakeProvider): typeof provider.calls =>
   provider.calls.filter(call => call.method === 'PUT')
+
+it.each(['formal', 'candidate'] as const)('sends only the current %s serial episode and reconciles an already paid later episode by its original key', async (mode) => {
+  const canonicalDirectory = await realpath(await project()), ctx = new Context()
+  const directory = join(root, 'serial-project-alias')
+  await symlink(canonicalDirectory, directory, 'junction')
+  const id = SessionId('serial-video-owner')
+  const header = { ...Session.create(id).header, cwd: directory }
+  let session = Session.create(id, [], header)
+  let intent: ReturnType<typeof paidVideoIntent.stateSchema.parse> = paidVideoIntent.init(header, SessionLogOffset(0))
+  const operator: Agent = { id, ctx, get session() { return session }, options: {}, status: 'idle',
+    get model(): never { throw new Error('unused model') },
+    inbox: { nextStep: [], nextTurn: [], clear: vi.fn(), append: vi.fn(), prepend: vi.fn(), replace: vi.fn(),
+      remove: vi.fn(), splice: vi.fn() },
+    send: vi.fn(), followup: vi.fn(), steer: vi.fn(), inject: vi.fn(), cancel: vi.fn(), whenIdle: async () => {},
+    runMaintenance: task => task(new AbortController().signal) }
+  const projection = { stateOf: () => intent }
+  const assertIntent = (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, projection, operator, target, ledger.root)
+  const instruct = (text: string) => {
+    const event = session.append('user/message', createUserMessage({
+      source: { kind: 'user' }, content: [{ type: 'text', text }],
+    }), { surfaceOp: 'append' })
+    intent = paidVideoIntent.apply(intent, event)
+  }
+  const cards = [[11, 1], [12, 1], [12, 2], [13, 1]].map(([episode, pack], index) => ({
+    ...STORYBOARD, id: 916953 + index, storyboardName: `第${episode}集-分镜${pack}`,
+  }))
+  const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {},
+    storyboards: Object.fromEntries(cards.map(card => [String(card.id), card])) }
+  const client = clientFor(provider)
+  const previews = await Promise.all(cards.map(async (card) => {
+    const preview = await prepareVideoMethod(client, ledger, { storyboard_id: card.id, project_dir: directory })
+    return { preview_path: String(preview.preview_path), idempotency_key: String(preview.idempotencyKey) }
+  }))
+  const [first, oldLater, next, later] = previews
+  if (!first || !oldLater || !next || !later) throw new Error('Missing episode test previews')
+  const submit = (args: typeof first) => submitVideoMethod(client, ledger, args,
+    undefined, false, undefined, undefined, assertIntent)
+  const submitBatch = (items: typeof previews) => submitVideoBatchMethod(client, ledger, { items },
+    undefined, undefined, undefined, assertIntent)
+
+  instruct('生成第11至15集')
+  await expect(submit(oldLater)).resolves.toMatchObject({ put_sent: true })
+
+  const handoff = mode === 'candidate' ? '每集候选完成归档后做下一集' : '按11、12、13、14、15逐集交付'
+  instruct('按顺序完成《裴总，你女儿长了乌鸦嘴》第11至15集，使用剧变项目2708。实际付费生成已经授权。'
+    + `走当前隔离工作区的原生制作工具，${handoff}。现在开始。`)
+  await expect(submit(next)).rejects.toThrow('第11集')
+  await expect(submitBatch([first, later])).rejects.toThrow('第11集')
+  expect(await ledger.find(first.idempotency_key)).toBeUndefined()
+  expect(await ledger.find(later.idempotency_key)).toBeUndefined()
+  await expect(submit(oldLater)).resolves.toMatchObject({ replayed: true })
+  expect(putCalls(provider)).toHaveLength(1)
+  await expect(submit(first)).resolves.toMatchObject({ put_sent: true })
+
+  const file = join(directory, '视频', '第11集', '01_可交付视频', '第11集.mp4')
+  const presentation = session.append('deliverables/presented', { turn: 1, callId: ToolCallId('present-11'), files: [{ path: file }] })
+  intent = paidVideoIntent.apply(intent, presentation)
+  const draft = join(directory, '视频', '第11集', '02_剪映草稿', '同版草稿')
+  const receipt = join(directory, '视频', '第11集', '成片与草稿回执.json')
+  const sha256 = 'a'.repeat(64)
+  if (mode === 'candidate') {
+    const callId = ToolCallId('stage-11')
+    const args = { method: 'stage_delivery', project: directory, episode: 11 }
+    const call = session.append('tool/call', { callId, name: 'drama_render', arguments: JSON.stringify(args), turn: 1, step: 1 })
+    intent = paidVideoIntent.apply(intent, call)
+    const content = [{ type: 'text' as const, text: JSON.stringify({ ...args, episode: '11', ok: true,
+      delivery_package: { status: 'candidate', video: file, draft, receipt, sha256 } }) }]
+    const result = session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId, isError: false, content }) },
+      { surfaceOp: 'append' })
+    intent = paidVideoIntent.apply(intent, result)
+  }
+  await expect(submit(next)).rejects.toThrow('第11集')
+  expect(await ledger.find(next.idempotency_key)).toBeUndefined()
+  expect(putCalls(provider)).toHaveLength(2)
+
+  session = Session.create(id, session.snapshotEvents(), header)
+  intent = session.snapshotEvents().reduce<typeof intent>((current, event) => paidVideoIntent.apply(current, event),
+    paidVideoIntent.init(header, SessionLogOffset(0)))
+  ctx.on('jubian/verify-serial-video-delivery', async (request) => {
+    const accepted = mode === 'candidate' ? request.archive?.project === directory && request.archive?.sha256 === sha256
+      && request.archive.draft === draft && request.archive.receipt === receipt : request.archive === undefined
+    return accepted && request.session === session && request.projectDir === canonicalDirectory && request.scriptId === 2708
+      && request.episode === 11 && request.file === file ? true : undefined
+  })
+  await expect(submit(next)).resolves.toMatchObject({ put_sent: true })
+  await expect(submit(later)).rejects.toThrow('第12集')
+  expect(putCalls(provider).map(call => call.body?.id)).toEqual([916954, 916953, 916955])
+})
 
 describe('selection-only save', () => {
   const selections = [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'guest', asset_id: 83670 }]

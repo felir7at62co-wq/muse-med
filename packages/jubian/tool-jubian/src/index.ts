@@ -31,8 +31,9 @@ import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-characte
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { assertPaidVideoIntent, captureEpisodeContext, confirmImplicitVideoTargets, paidVideoIntent,
+import { assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets, paidVideoIntent,
   preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
+export type { SerialDeliveryEvidence } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -760,8 +761,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       return () => { intentHandles.delete(handle) }
     })
   })
-  const videoIntentFor = (agent?: Agent, confirmed?: ConfirmedVideoPreviews) => config.requireVideoIntent
-    ? (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed) : undefined
+  const videoIntentFor = (signal: AbortSignal, agent?: Agent, confirmed?: ConfirmedVideoPreviews) => config.requireVideoIntent
+    ? (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed, true, signal)
+    : undefined
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
   const episodeUi = EpisodeUiConfig.parse({ episodePollIntervalMs: config.episodePollIntervalMs })
@@ -1534,11 +1536,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             if (!intent || !agent) return { ...identity, status: 'unavailable',
               reason: '当前宿主或调用方没有可核对的会话制作授权。' }
             try {
-              await assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, undefined, false)
+              await assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, undefined, false, exec.signal)
               return { ...identity, status: 'covered' }
             } catch (error) {
               if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
-                return { ...identity, status: 'not_covered', reason: error.detail }
+                const feedback = compoundRepairScopeFeedback(ctx, intent, agent, target)
+                return { ...identity, status: 'not_covered', reason: error.detail,
+                  ...(feedback === undefined ? {} : { scope_feedback: feedback }) }
               }
               return { ...identity, status: 'unavailable', reason: '读取本地制作授权证据失败。请保留原预览并重查。' }
             }
@@ -1567,8 +1571,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             confirmed = await confirmImplicitVideoTargets(ctx, intent, agent, targets, exec.signal)
           }
         }
-        const assertVideoIntent = videoIntentFor(agent, confirmed)
         let dispatchSignal = exec.signal
+        const assertVideoIntent = config.requireVideoIntent
+          ? (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, confirmed, true, dispatchSignal)
+          : undefined
         const sessionDirectory = agent && ctx.get('workingDirectory')?.get(agent.session)
         const creationWorkspaceDir = input.method === 'create' || input.method === 'create_batch' ? sessionDirectory : undefined
         const dispatch = async (beforeVideoSend?: (key: string) => Promise<void>) => {
@@ -1811,7 +1817,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         })()
       // A user message ends only the image readback wait; the accepted paid request keeps generating.
       using release = releaseOnUserMessage(ctx, exec.agent)
-      const assertVideoIntent = videoIntentFor(exec.agent)
+      const assertVideoIntent = videoIntentFor(exec.signal, exec.agent)
       return await videoMethod(client, ledger, input, { ...(assertVideoIntent ? { assertVideoIntent,
         retryProjectDir: exec.agent && ctx.get('workingDirectory')?.get(exec.agent.session) } : {}), image: image(), imageBatch, imageReferenceScan, videoSources, episodeDownloads,
       signal: exec.signal, release: release.signal, naming,

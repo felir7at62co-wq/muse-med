@@ -496,6 +496,27 @@ Host service backing the generated `ctx.remote.settings` namespace. Every remote
 
 Source: [`packages/api/settings-controller/src/index.ts`](../../packages/api/settings-controller/src/index.ts)
 
+<a id="jubian-events"></a>
+
+### `jubian/*` events
+
+<a id="jubianverify-serial-video-delivery--serial"></a>
+
+#### `jubian/verify-serial-video-delivery` — serial
+
+Verify the staged video, draft and review behind the native archive or formal presentation.
+
+```ts cordis-catalog
+/**
+ * Verify the staged video, draft and review behind the native archive or formal presentation.
+ * @mode serial
+ * @param evidence - Native evidence in the session and project that own the serial run.
+ */
+'jubian/verify-serial-video-delivery'(evidence: SerialDeliveryEvidence): Promise<true | undefined>
+```
+
+Source: [`packages/jubian/tool-jubian/src/video-intent.ts`](../../packages/jubian/tool-jubian/src/video-intent.ts)
+
 <a id="settings-events"></a>
 
 ### `settings/*` events
