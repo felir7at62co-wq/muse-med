@@ -66,7 +66,6 @@ import {renderModelUsage} from './model-usage-pages.mjs';
 import {resolveModelKeyPoolPolicy,createModelKeyPool} from './model-key-pool.mjs';
 import {createDesktopRelay} from './desktop-relay.mjs';
 import {createWorkbench} from './workbench.mjs';
-import {renderWorkbench} from './workbench-pages.mjs';
 import {createBotCoordination} from './bot-coordination.mjs';
 import {desktopRoute,desktopPrefix} from './desktop-route.mjs';
 import {openUsageLedger} from './usage-ledger.mjs';
@@ -349,13 +348,14 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
     reply(res,405,'',{allow:path.endsWith('/script')||path==='/api/production'?'GET':'POST'});return;
    }catch(error){const status=[400,401,403,404,409,413,415,429,502,503].includes(error.status)?error.status:503;answer(status,{ok:false,error:status===409?'制作表或审批已更新，请刷新后核对':status===403?'当前账号没有操作权限':'制作服务暂不可用，请核对原记录后重试'});return;}
   }
-  if(!mount&&workspaceMode==='desktop'&&['/workbench','/api/workbench','/workbench.js','/workbench.css'].includes(path)){
+  // The organization overview page (/workbench) is retired (owner 12-07): its address leads to the console home. The JSON
+  // /api/workbench stays, the console and the Muse host read accounts, departments and usage from it.
+  if(!mount&&workspaceMode==='desktop'&&['/workbench','/api/workbench'].includes(path)){
    if(req.method!=='GET'){reply(res,405,'',{allow:'GET'});return;}
-   if(path==='/workbench.js'||path==='/workbench.css'){reply(res,200,await readFile(new URL('.'+path,import.meta.url)),{'content-type':path.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8'});return;}
+   if(path==='/workbench'){reply(res,303,'',{location:'/console/'});return;}
    let model;try{model=workbench.read(s,Object.fromEntries(new URL(req.url,publicOrigin).searchParams));}
    catch(error){reply(res,error.status??500,JSON.stringify({error:error.status===403?'Administrator access required':error.status===400?'Invalid workbench filters':'Workbench temporarily unavailable'}),{'content-type':'application/json; charset=utf-8'});return;}
-   if(path==='/api/workbench')reply(res,200,JSON.stringify(model),{'content-type':'application/json; charset=utf-8'});
-   else reply(res,200,renderWorkbench(model),{'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"});
+   reply(res,200,JSON.stringify(model),{'content-type':'application/json; charset=utf-8'});
    return;
   }
   if(path==='/api/admin/model-usage'||path==='/admin/usage'){
@@ -570,7 +570,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    reply(res,404);return;
   }
   if(workspaceMode==='desktop'&&!context){
-   if(!mount&&path==='/'&&req.method==='GET'){reply(res,303,'',{location:'/workbench'});return;}
+   if(!mount&&path==='/'&&req.method==='GET'){reply(res,303,'',{location:'/console/'});return;}
    if(await maintenance()){reply(res,503,'Muse 正在维护，请稍后重试。',{'retry-after':'30'});return;}
    const devices=desktopRelay.devices(s),available=devices.filter(device=>device.state==='online'),mobile=new URL(req.url,publicOrigin).searchParams.get('mobile')==='1';
    if(!mount&&path==='/computers'&&req.method==='GET'){

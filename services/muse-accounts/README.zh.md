@@ -23,7 +23,7 @@ kind: "package-reference"
 
 登录后，`/account` 展示当前账号的 Muse 分组、已同步的飞书部门路径和 Token 用量。管理员通过 `/admin` 中的**编辑分组**入口分配最多 20 个含说明的分组，清空名称可移除该分组。Muse 分组仅用于信息展示，不授予管理员或飞书权限。分组变更保留账号 ID、登录 revision、密码与会话。
 
-`GET /api/muse/profile` 返回版本 1 的当前账号安全资料、已分配分组和账号级部门路径，独立于 Token 存储。接口不接受查询参数，不能选择其他账号。提供的组织快照必须包含当前账号的完整成员关系路径；同步不可用或不完整时返回 `organization.status: "unavailable"`。未提供快照时，每个已绑定身份都必须具有可用且已验证的组织记录。响应不暴露凭据或其他用户，也不根据 Muse 分组或角色推断部门。使用已同步的组织快照时，`organization` 在已知时还包含 `jobTitle`、`managerName`、`managerOpenId`（上级在同一飞书应用中的 open_id）和 `managerAccountId`（在该应用和企业中绑定这个 open_id 的唯一 Muse 账号）。管理员的 `GET /api/workbench?scope=organization` 为每个成员给出同样四个字段，未知时为 `null`。
+`GET /api/muse/profile` 返回版本 1 的当前账号安全资料、已分配分组和账号级部门路径，独立于 Token 存储。接口不接受查询参数，不能选择其他账号。提供的组织快照必须包含当前账号的完整成员关系路径；同步不可用或不完整时返回 `organization.status: "unavailable"`。未提供快照时，每个已绑定身份都必须具有可用且已验证的组织记录。响应不暴露凭据或其他用户，也不根据 Muse 分组或角色推断部门。使用已同步的组织快照时，`organization` 在已知时还包含 `jobTitle`、`managerName`、`managerOpenId`（上级在同一飞书应用中的 open_id）和 `managerAccountId`（在该应用和企业中绑定这个 open_id 的唯一 Muse 账号）。管理员的 `GET /api/workbench?scope=organization` 为每个成员给出同样四个字段，未知时为 `null`。原先打开在 `/workbench` 的组织总览页已下线（主人 12-07）：`/` 和 `/workbench` 返回 303 跳到 `/console/`，`/workbench.js` 和 `/workbench.css` 不再提供，`/api/workbench` 的 JSON 仍保留给管理台和 Muse 宿主读取。
 
 `GET /api/muse/usage` 只返回当前登录账号经中转的请求及供应商回报的 token 数，按 UTC 日期分页（游标）；管理员通过 `GET /api/admin/usage` 读取选定账号或全部账号。缺失的计数保持为空，合计只计入已回报的值。Muse 客户端会先请求 `GET /api/muse.account/details`，本网关不提供该接口，返回 404 后客户端改读 `/api/muse/profile` 和 `/api/muse/usage`。
 

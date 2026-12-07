@@ -58,7 +58,7 @@ function Website() {
     setOutcome(previous => ({ key, failed: isFailure, sequence: (previous?.sequence ?? 0) + 1 }))
   }
   return <div className="market-web-shell">
-    <div className="market-web-tools"><a href="/workbench">{webZh.workbench}</a>
+    <div className="market-web-tools"><a href="/console/">{webZh.console}</a>
       <Button size="sm" variant="ghost" onClick={() => { setDark(value => !value) }}>{dark ? webZh.light : webZh.dark}</Button></div>
     {client ? <MarketBrowserPage actions={client.actions} view={view} onNavigate={navigate} t={t} reportOutcome={reportOutcome} />
       : <div className="market-web-error">{failed ? <><p role="alert">{webZh.unavailable}</p>

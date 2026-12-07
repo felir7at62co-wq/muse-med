@@ -129,7 +129,7 @@ test('two tabs route mutations and streams to their selected computer and reject
  const devices=await(await fetch(f.base+'/api/desktop/devices',{headers:{cookie:f.alice}})).json();
  assert.deepEqual(devices.devices.map(d=>[d.name,d.platform,d.state]),[['剪辑电脑','win32','online'],['外出 Mac','darwin','online']]);
  assert.doesNotMatch(JSON.stringify(devices),new RegExp(other.deviceId+'|local-private|__Host-muse'));
- const picker=await(await fetch(f.base+'/',{headers:{cookie:f.alice}})).text();
+ const picker=await(await fetch(f.base+'/computers',{headers:{cookie:f.alice}})).text();
  assert.match(picker,/剪辑电脑/);assert.match(picker,/外出 Mac/);assert.doesNotMatch(picker,new RegExp(other.deviceId));
  const controllers=[new AbortController(),new AbortController()];t.after(()=>controllers.forEach(c=>c.abort()));
  const mounts=[one,two].map(d=>`${f.base}/desktop/${d.deviceId}/`);

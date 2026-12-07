@@ -101,7 +101,6 @@ export function createWorkbench({store,desktopRelay,orgSnapshot=()=>undefined,bo
   const production=productionSnapshot(session)??null;
   return {serverTime:new Date(now()).toISOString(),scope,view,administrator,
    me:{id:session.id,name:displayName(session.account)},filters:{scope,view,q,department,from:filters.from,to:filters.to},
-   links:{workbench:'/workbench',computers:'/computers',account:'/account',...administrator?{users:'/admin',usage:'/admin/usage'}:{}},
    organization:{status:org.available?snapshot.status:'unavailable',updatedAt:org.available?snapshot.updatedAt:null,departments:visibleDepartments},
    counts:{accounts:members.length,connectedAccounts:members.filter(member=>member.devices.length>0).length,onlineDevices:members.reduce((sum,member)=>sum+member.devices.length,0)},
    usage:{available:!!summary,recordingSince:summary?.recordingSince??null,coverage:summary?.coverage??null,limited:summary?.limited??false,

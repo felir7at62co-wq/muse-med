@@ -81,7 +81,7 @@ for(const launch of ['factory','executable'])test(`desktop ${launch} preserves e
  };
  const ac=await login('alice'),bc=await login('bob'),administrator=await login('ylk');
  const request=(path,cookie,{method='GET',body}={})=>fetch(base+path,{method,headers:{origin,cookie},body:body&&new URLSearchParams(body),redirect:'manual'});
- assert.equal((await request('/',ac)).headers.get('location'),'/workbench');
+ assert.equal((await request('/',ac)).headers.get('location'),'/console/');
  assert.match(await(await request('/computers',ac)).text(),/您的电脑上的 Muse 未启动/);
  assert.deepEqual(starts,[]);assert.deepEqual(touches,[]);
  assert.equal((await request('/admin/control/open',administrator,{method:'POST',body:{target:alice.id}})).status,403);
