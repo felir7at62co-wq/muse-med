@@ -60,17 +60,21 @@ const SEEDANCE=Object.freeze({ratios:['9:16','16:9','4:3','3:4','1:1','21:9'],du
 /** Default model table (owner decisions 11-27): image chain and optional ids, named video models, MediaKit resolutions. `fenPerImage` is what 剧变
  * charged per image, for models missing from 剧变's price list or charged other than by it: on 12-05 剧变 charged gpt-image-2.5-flare ¥0.20 per
  * image whatever its tokens (four images with 229–515 output tokens), gemini-3.1-flash-lite-image ¥0.3999 (four images) and gemini-3.1-flash-image
- * ¥0.0807–0.0811 (two images). */
+ * ¥0.0807–0.0811 (two images). The `quality` sentences are the owner's (12-07); the vertical 2:3-then-crop for 9:16 is done by the client. */
+const QUALITY=Object.freeze({gptImage:'首选，平时就用它；不支持 9:16，竖屏出 2:3 再裁',otherImage:'gpt-image 做不了时再用',
+ seedance25:'现在效果最好，不管什么画风基本都用它',seedance20:'老模型，已被 2.5 淘汰；只在用户特别要省预算，或者要 2.0 的画风时用；有观众反映 2.0 的 3D 画风更好',
+ fast:'不稳定',resolutions:'480p 便宜，是常用的'});
 export const DEFAULT_GEN_MODELS=Object.freeze({
  quotaPerYuan:500000,
  image:{chain:['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gemini-3.1-flash-image'],cooldownMinutes:15,moveOn:MOVE_KINDS,
-  models:[{id:'gpt-image-2.6-sunburst',...GPT,quoteTokens:GPT_QUOTE},{id:'gpt-image-2.5-sunburst',...GPT,quoteTokens:GPT_QUOTE},
-   {id:'gpt-image-2.5-flare',...GPT,fenPerImage:20},{id:'gpt-image-2-high',...GPT,priceAs:'gpt-image-2',quoteTokens:GPT_QUOTE},
-   {id:'gpt-image-2.6-flare',...GPT,quoteTokens:GPT_QUOTE},
-   {id:'gemini-3.1-flash-image',...GEMINI,imageSize:'1K',fenPerImage:9},{id:'gemini-3-pro-image',...GEMINI,imageSize:'1K',fenPerImage:18},
-   {id:'gemini-2.5-flash-image',...GEMINI,fenPerImage:12},{id:'gemini-3.1-flash-lite-image',...GEMINI,imageSize:'1K',fenPerImage:40}]},
- video:{models:[{id:'doubao-seedance-2-0-260128',...SEEDANCE,resolutions:['480p','720p','1080p']},{id:'doubao-seedance-2-5-260628',...SEEDANCE,resolutions:['480p','720p','1080p']},
-  {id:'doubao-seedance-2-0-fast-260128',...SEEDANCE,resolutions:['480p','720p']},{id:'doubao-seedance-2-5-flash-261115',...SEEDANCE,resolutions:['480p','720p']}]},
+  models:[{id:'gpt-image-2.6-sunburst',...GPT,quoteTokens:GPT_QUOTE,quality:QUALITY.gptImage},{id:'gpt-image-2.5-sunburst',...GPT,quoteTokens:GPT_QUOTE,quality:QUALITY.gptImage},
+   {id:'gpt-image-2.5-flare',...GPT,fenPerImage:20,quality:QUALITY.gptImage},{id:'gpt-image-2-high',...GPT,priceAs:'gpt-image-2',quoteTokens:GPT_QUOTE,quality:QUALITY.gptImage},
+   {id:'gpt-image-2.6-flare',...GPT,quoteTokens:GPT_QUOTE,quality:QUALITY.gptImage},
+   {id:'gemini-3.1-flash-image',...GEMINI,imageSize:'1K',fenPerImage:9,quality:QUALITY.otherImage},{id:'gemini-3-pro-image',...GEMINI,imageSize:'1K',fenPerImage:18,quality:QUALITY.otherImage},
+   {id:'gemini-2.5-flash-image',...GEMINI,fenPerImage:12,quality:QUALITY.otherImage},{id:'gemini-3.1-flash-lite-image',...GEMINI,imageSize:'1K',fenPerImage:40,quality:QUALITY.otherImage}]},
+ video:{resolutionNote:QUALITY.resolutions,
+  models:[{id:'doubao-seedance-2-0-260128',...SEEDANCE,resolutions:['480p','720p','1080p'],quality:QUALITY.seedance20},{id:'doubao-seedance-2-5-260628',...SEEDANCE,resolutions:['480p','720p','1080p'],quality:QUALITY.seedance25},
+  {id:'doubao-seedance-2-0-fast-260128',...SEEDANCE,resolutions:['480p','720p'],quality:QUALITY.fast},{id:'doubao-seedance-2-5-flash-261115',...SEEDANCE,resolutions:['480p','720p']}]},
  upscale:{resolutions:['720p','1080p','2k','4k']},
 });
 
@@ -138,7 +142,8 @@ function applyByModel(table,values,name,apply){
 
 /** Validate a model table (the default or `MUSE_GEN_MODELS_FILE`).
  * @param {object} value Table with `image {chain, cooldownMinutes, moveOn, models}`, `video {models}`, `upscale {resolutions}` and optional `quotaPerYuan`;
- *   an image or video model may carry `quality`, a sentence on how its output compares with the others.
+ *   an image or video model may carry `quality`, a sentence on how its output compares with the others, and `video` may carry
+ *   `resolutionNote`, a sentence on choosing a video resolution.
  * @returns {object} Frozen copy with id maps.
  * @throws {Error} Any malformed or inconsistent entry.
  */
@@ -172,8 +177,9 @@ export function validateGenModels(value){
   if(m.quality!==undefined&&!validQuality(m.quality))bad('quality');
   video.set(m.id,Object.freeze(structuredClone(m)));
  }
+ const resolutionNote=value.video.resolutionNote;if(resolutionNote!==undefined&&!validQuality(resolutionNote))bad('video resolutionNote');
  if(!subset(value.upscale.resolutions,UPSCALE_RESOLUTIONS))bad('upscale resolutions');
- return Object.freeze({quotaPerYuan,image:Object.freeze({chain:Object.freeze([...chain]),cooldownMs:cooldownMinutes*60000,moveOn:Object.freeze([...moveOn]),models:image}),video:Object.freeze({models:video}),upscale:Object.freeze({resolutions:Object.freeze([...value.upscale.resolutions])})});
+ return Object.freeze({quotaPerYuan,image:Object.freeze({chain:Object.freeze([...chain]),cooldownMs:cooldownMinutes*60000,moveOn:Object.freeze([...moveOn]),models:image}),video:Object.freeze({models:video,...resolutionNote===undefined?{}:{resolutionNote}}),upscale:Object.freeze({resolutions:Object.freeze([...value.upscale.resolutions])})});
 }
 
 /** Length, frame rate and frame size from ffprobe's JSON (`format.duration`, the first video stream's `avg_frame_rate` or `r_frame_rate`,
@@ -1190,7 +1196,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   answer(200,{
    image:{logical:{id:IMAGE_LOGICAL,default:true,chain,current,cooldown_min:models.image.cooldownMs/60000,ratios:RATIOS.filter(r=>union(inChain,'ratios').includes(r)),counts:union(inChain,'counts').sort((a,b)=>a-b)},
     models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...statusView(entry),...entry.note?{note:entry.note}:{},...entry.quality?{quality:entry.quality}:{},ratios:entry.ratios,counts:entry.counts}))},
-   video:{models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...statusView(entry),...entry.note?{note:entry.note}:{},...entry.quality?{quality:entry.quality}:{},ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
+   video:{...models.video.resolutionNote?{resolution_note:models.video.resolutionNote}:{},models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...statusView(entry),...entry.note?{note:entry.note}:{},...entry.quality?{quality:entry.quality}:{},ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
    upscale:mediakit?{resolutions:models.upscale.resolutions,max_seconds:limits.mediakitMaxSeconds,price:upscalePrice(),
     prices:models.upscale.resolutions.map(resolution=>({resolution,yuan_per_unit:upscalePerSecond(resolution)}))}:null,
    erase:mediakit?{max_seconds:limits.mediakitMaxSeconds,price:{unit:'second',yuan_per_unit:MEDIAKIT_PRICES.erasePerMinute/60,basis:`精细化版每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}，${SETTLED_BY_OUTPUT}`}}:null,

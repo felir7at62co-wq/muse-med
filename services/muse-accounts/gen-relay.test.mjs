@@ -367,7 +367,7 @@ test('a model note is listed with the model and nowhere else',async t=>{
 test('a model\'s quality sentence comes from the table, is listed with the model and travels with a failed video\'s alternatives',async t=>{
  const BEST='现在效果最好的模型',WEAKER='效果没有 2.5 好';
  const withQuality=(video,image={})=>({...DEFAULT_GEN_MODELS,
-  video:{models:DEFAULT_GEN_MODELS.video.models.map(m=>video[m.id]===undefined?m:{...m,quality:video[m.id]})},
+  video:{...DEFAULT_GEN_MODELS.video,models:DEFAULT_GEN_MODELS.video.models.map(m=>video[m.id]===undefined?m:{...m,quality:video[m.id]})},
   image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>image[m.id]===undefined?m:{...m,quality:image[m.id]})}});
  const models=validateGenModels(withQuality({'doubao-seedance-2-5-260628':BEST,'doubao-seedance-2-0-260128':WEAKER},{'gpt-image-2-high':'细节多，慢'}));
  for(const bad of ['',' 好',`好${'\n'}`,'x'.repeat(201),7])assert.throws(()=>validateGenModels(withQuality({'doubao-seedance-2-5-260628':bad})),/quality/,JSON.stringify(bad));
@@ -382,6 +382,18 @@ test('a model\'s quality sentence comes from the table, is listed with the model
  assert.equal(failed.error.kind,'upstream_unavailable');
  assert.equal(failed.error.alternatives.find(item=>item.id==='doubao-seedance-2-5-260628').quality,BEST);
  assert.equal(failed.error.alternatives.some(item=>item.id==='doubao-seedance-2-0-260128'),false);
+ assert.equal(list.video.resolution_note,'480p 便宜，是常用的');
+ assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,video:{...DEFAULT_GEN_MODELS.video,resolutionNote:' '}}),/resolutionNote/);
+});
+
+test('the built-in table carries the owner\'s quality sentences: Seedance 2.5 first, 2.0 retired, fast unstable, gpt-image preferred',()=>{
+ const table=validateGenModels(DEFAULT_GEN_MODELS),video=id=>table.video.models.get(id).quality,image=id=>table.image.models.get(id).quality;
+ assert.equal(video('doubao-seedance-2-5-260628'),'现在效果最好，不管什么画风基本都用它');
+ assert.equal(video('doubao-seedance-2-0-260128'),'老模型，已被 2.5 淘汰；只在用户特别要省预算，或者要 2.0 的画风时用；有观众反映 2.0 的 3D 画风更好');
+ assert.equal(video('doubao-seedance-2-0-fast-260128'),'不稳定');
+ assert.equal(video('doubao-seedance-2-5-flash-261115'),undefined,'which model the owner calls mini is not settled yet');
+ assert.equal(table.video.resolutionNote,'480p 便宜，是常用的');
+ for(const id of table.image.models.keys())assert.equal(image(id),id.startsWith('gpt-image')?'首选，平时就用它；不支持 9:16，竖屏出 2:3 再裁':'gpt-image 做不了时再用',id);
 });
 
 test('a video supplier failure offers alternatives and never resubmits; unanswered submits and lost tasks stay uncertain',async t=>{
