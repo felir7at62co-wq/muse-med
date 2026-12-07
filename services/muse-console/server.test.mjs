@@ -1268,7 +1268,7 @@ test('the task table: a lead adds and assigns rows of their group, members see t
   assert.ok(!member.includes('丁的剧'),'and not a row of no group they are on');
   assert.ok(!member.includes(`href="/console/tasks?view=table&amp;open=${id}#t${id}"`),'a member opens no assign window');
   assert.ok((await html('own','/console/tasks?view=table')).includes('丁的剧'));
-  // The lead opens the window: it floats right after the row.
+  // The lead opens the task in the viewport editor.
   const open=await html('lead',`/console/tasks?view=table&open=${id}`);
   assert.match(open,new RegExp(`id="t${id}"[^]*?<dialog open class="pop"`));
   assert.match(open,/name="version" value="1"/);
@@ -1294,7 +1294,7 @@ test('the task table: a lead adds and assigns rows of their group, members see t
   assert.ok(batches.length>=2);
   assert.equal((await app.post('c','/console/tasks/undo',{batches:batches[0],back:'/console/tasks'})).status,403,'members only read the record');
   assert.equal((await app.post('lead','/console/tasks/undo',{batches:batches[0],back:`/console/tasks?rail=log&rf=${id}`})).status,303);
-  assert.doesNotMatch(await html('lead','/console/tasks?view=table'),/水墨<\/span><\/span><span class="note"/,'the style save is undone');
+  assert.doesNotMatch(await html('lead','/console/tasks?view=table'),/<span class="tg c-teal">水墨<\/span>/,'the style save is undone');
   assert.match(await html('lead',`/console/tasks?rail=log&rf=${id}`),/已撤回/);
   // Tags: rename and delete with the rows moved, as the lead.
   const tags=await html('lead','/console/tasks?rail=tags&set=style');
@@ -1323,16 +1323,46 @@ test('the task table: a lead adds and assigns rows of their group, members see t
  }finally{await app.close();}
 });
 
-test('the phone timeline scrolls in its own region, starting at this week, and only the timeline loads the script',async()=>{
+test('a quick date edit uses the task version, preserves other assignments and supports undo',async()=>{
+ const app=await serve();
+ try{
+  const {id}=createTask(app.state,{actor:'u2',fields:{title:'行内排期测试',group:'u2',editor:'u3',gens:['u3'],start:'2026-12-06',due:'2026-12-10',delivered:true},now:1});
+  const path='/console/tasks/'+id,back='/console/tasks?view=table&grouping=sheet';
+  assert.equal((await app.get('lead',back)).status,200);
+  const before=getTask(app.state,id),changes={version:String(before.version),editDate:'due',dateValue:'2026-12-11',back};
+  assert.equal((await app.post('c',path,changes)).status,403);
+  assert.equal((await app.post('lead',path,{...changes,editDate:'title'})).status,400);
+  assert.equal((await app.post('lead',path,{version:changes.version,editDate:'due',back})).status,400);
+  assert.equal((await app.post('lead',path,{...changes,dateValue:'2026-12-01'})).status,400);
+  assert.deepEqual(getTask(app.state,id),before);
+  const saved=await app.post('lead',path,{...changes,gens:'u4',new_style:'忽略无关字段'});
+  assert.equal(saved.status,303);
+  assert.equal(saved.headers.get('location'),back+'#t'+id);
+  const after=getTask(app.state,id);
+  assert.equal(after.due,'2026-12-11');
+  assert.deepEqual([after.editor,after.gens,after.delivered,after.style],[before.editor,before.gens,before.delivered,before.style]);
+  assert.equal((await app.post('lead',path,changes)).status,409);
+  const history=await (await app.get('lead','/console/tasks?rail=log&rf='+id)).text();
+  const batch=history.match(/name="batches" value="([\d,]+)"/)?.[1];
+  assert.ok(batch);
+  assert.equal((await app.post('lead','/console/tasks/undo',{batches:batch,back})).status,303);
+  const undone=getTask(app.state,id);
+  assert.equal(undone.due,before.due);
+  assert.equal((await app.post('lead',path,{...changes,version:String(undone.version),dateValue:''})).status,303);
+  assert.equal(getTask(app.state,id).due,null);
+ }finally{await app.close();}
+});
+
+test('the phone timeline has one horizontal control and keeps its current-week positioning',async()=>{
  const app=await serve();
  try{
   createTask(app.state,{actor:'u2',fields:{title:'时间线测试',group:'u2'},now:1});
   const page=await (await app.get('lead','/console/tasks')).text();
-  const region=/<div class="tw tlsw" data-timeline-scroll="(\d+)" role="region" aria-label="时间线" tabindex="0">/.exec(page);
+  const region=/<div class="tw tlsw" data-task-scroll data-timeline-scroll="(\d+)" role="region" aria-label="时间线" tabindex="0">/.exec(page);
   assert.ok(region,'the timeline is a named, focusable scroll region');
   assert.ok(Number(region[1])>0,'it starts past the first week');
-  assert.match(page,/<p class="swipehint" aria-hidden="true">[^]*?左右滑动看四周排期<\/p>/,'the phone says how to see the rest');
-  assert.match(page,/\.swipehint\{display:none\}[^]*@media \(max-width:760px\)\{\.swipehint\{display:flex/,'the hint shows on phones only');
+  assert.equal(page.match(/aria-label="左右滚动"/g)?.length,1);
+  assert.match(page,/<nav class="task-dates" aria-label="排期日期">.*前四周.*今天.*后四周/);
   assert.match(page,/\.tlsw\{[^}]*overflow-x:auto[^}]*overscroll-behavior-x:contain/);
   assert.match(page,/\.tlsw\{[^}]*mask-image:linear-gradient\(to right,#000 0,#000 calc\(100% - 26px\),transparent\)/,'the right edge fades while more days follow');
   assert.match(page,/<script src="\/console\/assets\/timeline\.js\?v=[0-9a-f]+" defer><\/script>/,'the timeline script is the console\'s own');

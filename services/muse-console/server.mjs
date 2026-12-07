@@ -78,6 +78,7 @@ import {scriptsBody,scriptBody,lineageBody,scriptRow,rowError,SCRIPTS_CSS} from 
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages,weekName} from './tasks.mjs';
 import {projectOpener,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,walletsForPeople,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
 import {tasksBody} from './pages/tasks.mjs';
+import {TASK_GROUPINGS} from './task-presentation.mjs';
 import {createDownloadSource} from './download.mjs';
 import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOPICS} from './live.mjs';
 import {releasesSchema} from './releases.mjs';
@@ -116,6 +117,7 @@ const NAV=readFileSync(new URL('./assets/nav.js',import.meta.url)),NAV_VERSION=c
 const TIMELINE=readFileSync(new URL('./assets/timeline.js',import.meta.url)),TIMELINE_VERSION=createHash('sha256').update(TIMELINE).digest('hex').slice(0,10);
 const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
+const TASK_TABLE=readFileSync(new URL('./assets/task-table.js',import.meta.url)),TASK_TABLE_VERSION=createHash('sha256').update(TASK_TABLE).digest('hex').slice(0,10);
 const FEISHU_TASK_PATH='/tasks/feishu';
 const JUBIAN_PROJECT_ID=/^\d{1,15}$/;
 const SCRIPT_PAGE=50,FEEDBACK_PAGE=60;
@@ -1010,14 +1012,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  function taskState(ctx,params,{tags}){
   const number=key=>/^\d{1,9}$/.test(params.get(key)??'')?Number(params.get(key)):null;
   const view=['table','board','people','candidates'].includes(params.get('view'))?params.get('view'):'timeline';
+  const grouping=Object.hasOwn(TASK_GROUPINGS,params.get('grouping'))?params.get('grouping'):null;
+  const week=params.get('timelineWeek')??'',date=new Date(week+'T00:00:00Z');
+  const timelineWeek=/^20\d{2}-\d{2}-\d{2}$/.test(week)&&Number.isFinite(date.getTime())&&date.getUTCDay()===1&&date.toISOString().slice(0,10)===week?week:null;
   const sheet=tags.sets.sheet.some(tag=>tag.id===number('sheet'))?number('sheet'):null;
   const q=(params.get('q')??'').trim().slice(0,50),stage=/^[0-4]$/.test(params.get('stage')??'')?Number(params.get('stage')):null;
   const alert=['late','soon'].includes(params.get('alert'))?params.get('alert'):null,rail=['log','tags'].includes(params.get('rail'))?params.get('rail'):null;
   const rf=params.get('rf')==='tags'?'tags':number('rf')??'',set=Object.hasOwn(TAG_SETS,params.get('set'))?params.get('set'):'sheet';
   // 部门, 组 and 人 are the shared filter's (filters.mjs); links carry them like the page's own values.
   const filter=filterOf(ctx,params);
-  return {view,sheet,filter,q,stage,alert,rail,rf,set,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
-   link:{view:view==='timeline'?null:view,sheet,...filter.query(),q,stage,alert,rail,rf:rail?rf:null,set:rail==='tags'?set:null}};
+  return {view,sheet,filter,q,stage,alert,rail,rf,set,grouping,timelineWeek,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
+   link:{view:view==='timeline'?null:view,sheet,...filter.query(),q,stage,alert,grouping,timelineWeek,rail,rf:rail?rf:null,set:rail==='tags'?set:null}};
  }
  // 选题数据包: built once a day by main()'s timer, or now by an administrator; one build at a time.
  let candidateBuild=null;
@@ -1043,7 +1048,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    quota:st.view==='people'?walletsForPeople(ctx,await walletsOf(ctx)):null,candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined}):null,
    mayBuild:manages(ctx.scope),building:candidateBuild!==null,segments,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
-  send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,...st.view==='timeline'?{script:timelineScript}:{}}));
+  const taskTableScript=base+'/assets/task-table.js?v='+TASK_TABLE_VERSION;
+  send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,script:st.view==='timeline'?[timelineScript,taskTableScript]:taskTableScript}));
  }
  // Where a task form goes back to: a task table address of this console, else the table itself.
  const tasksBack=value=>{const text=String(value??'');return (text===base+'/tasks'||text.startsWith(base+'/tasks?')||text.startsWith(base+'/tasks#'))&&!/[\s\\]/.test(text)?text:base+'/tasks';};
@@ -1108,8 +1114,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(!row)throw status('not_found',404);
   if(row[2]==='delete'){deleteTaskRow(ctx,{id:Number(row[1])});done();return;}
   if(row[2]==='again'){const made=againTaskRow(ctx,{id:Number(row[1]),style:form.get('style')??''});done('#t'+made.id);return;}
-  const fields=taskFields(form),id=Number(row[1]);
-  const newTags=Object.fromEntries(Object.keys(TAG_SETS).map(set=>[set,{name:form.get('new_'+set)??'',color:form.get('new_'+set+'_color')??''}]));
+  const editDate=form.get('editDate');
+  if(editDate!==null&&(!['start','due'].includes(editDate)||!form.has('dateValue')))throw status('invalid',400);
+  const fields=editDate?{[editDate]:form.get('dateValue')}:taskFields(form),id=Number(row[1]);
+  const newTags=editDate?{}:Object.fromEntries(Object.keys(TAG_SETS).map(set=>[set,{name:form.get('new_'+set)??'',color:form.get('new_'+set+'_color')??''}]));
   try{saveTaskRow(ctx,{id,version:Number(form.get('version')),fields,newTags});done('#t'+id);}
   catch(error){
    if(rejectDisabled(error))return;
@@ -1117,7 +1125,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const last=state.prepare('SELECT actor FROM task_log WHERE task_id=? AND actor IS NOT NULL ORDER BY seq DESC LIMIT 1').get(id)?.actor;
     await tasksPage(res,ctx,backParams(back),{form:{id,values:getTask(state,id)},notice:`刚被${last?ctx.names.nameOf(last):'别人'}改过，下面是现在的样子，你这次改的没有存，请再改一次。`,code:409});return;
    }
-   if([400,409].includes(error?.status)){await tasksPage(res,ctx,backParams(back),{form:{id,values:{...getTask(state,id),...formValues(fields)}},notice:error.message==='tag_exists'?'新标签跟已有的重名了。':'有一项填得不对：交付日不能早于开工，集数 0–10000，名字最多 200 字。',code:error.status});return;}
+   if([400,409].includes(error?.status)){await tasksPage(res,ctx,backParams(back),{form:{id,values:{...getTask(state,id),...(editDate?{[editDate]:fields[editDate]||null}:formValues(fields))}},notice:error.message==='tag_exists'?'新标签跟已有的重名了。':'有一项填得不对：交付日不能早于开工，集数 0–10000，名字最多 200 字。',code:error.status});return;}
    throw error;
   }
  }
@@ -1433,6 +1441,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
    if(url.pathname===base+'/assets/nav.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===NAV_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(NAV);return;}
    if(url.pathname===base+'/assets/timeline.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===TIMELINE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(TIMELINE);return;}
+   if(url.pathname===base+'/assets/task-table.js'&&req.method==='GET'){send(res,200,TASK_TABLE,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===TASK_TABLE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}

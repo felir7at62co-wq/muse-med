@@ -1,12 +1,13 @@
 /**
- * The task table page (mockup 第九版 tasks.html): 时间线, 表格, 看板 and 人手, the stage strip, the assign window and
- * the record and tag column. No script: every view and filter is a link; the assign window is a `dialog` rendered
- * open right after the row it belongs to, so it floats over the rows below without moving them; changes are forms.
+ * The task workspace renders five views on the server. Authorized editors open the task form in a
+ * viewport overlay. View selection, records and form actions work without client-side script.
  */
 import {escape,number,tint,initial,seg,icon,ICONS,chip} from '../html.mjs';
 import {TAG_SETS,TAG_COLORS,STAGES,FIELDS,doneShare,todayOf,daysBetween,addDays,mondayOf,weekName} from '../tasks.mjs';
 import {filterBar,FILTER_KEYS} from '../filters.mjs';
 import {walletWords} from '../quota-people.mjs';
+import {DEFAULT_TASK_GROUPING,TASK_GROUPINGS,groupTaskRows,taskDueState} from '../task-presentation.mjs';
+import {highlightTaskText,taskSearchMatch} from '../task-search.mjs';
 
 /** Extra classes for this page. */
 export const TASKS_CSS=`.cdl{display:flex;flex-direction:column;padding:4px 0 6px}.cdh{display:flex;align-items:center;gap:8px;padding:10px 16px 6px}.cdh b{font-weight:600}
@@ -18,12 +19,30 @@ export const TASKS_CSS=`.cdl{display:flex;flex-direction:column;padding:4px 0 6p
 .cdf{display:flex;flex-direction:column;gap:1px;min-width:0;font-variant-numeric:tabular-nums}.cdf small{font-size:11px;color:var(--ink2)}.cdf b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cdf small.up{color:var(--green)}.cdf small.dn{color:var(--danger)}
 .cda{display:flex;justify-content:flex-end}.cda form{display:inline-flex}
 .cdg{display:flex;align-items:center;gap:8px;padding:8px 16px 4px;border-top:.5px solid var(--line);font-size:12px}.cdg b{font-weight:600}
-:root{--st1:#9db0ff;--st2:#7790f8;--st3:#5570e8;--st4:#3349b8}@media (prefers-color-scheme:dark){:root{--st1:#3b4fa8;--st2:#5169d6;--st3:#6e8bff;--st4:#a5b6ff}}
-.s0{--c:var(--line2)}.s1{--c:var(--st1)}.s2{--c:var(--st3)}.s3{--c:var(--st4)}.s4{--c:var(--green)}
+:root{--task-stage-queued:var(--line2);--task-stage-script:#9db0ff;--task-stage-assets:#5570e8;--task-stage-video:#3349b8;--task-stage-delivered:var(--green)}
+@media (prefers-color-scheme:dark){:root{--task-stage-script:#8398ee;--task-stage-assets:#6e8bff;--task-stage-video:#a5b6ff}}
+.s0{--c:var(--task-stage-queued)}.s1{--c:var(--task-stage-script)}.s2{--c:var(--task-stage-assets)}.s3{--c:var(--task-stage-video)}.s4{--c:var(--task-stage-delivered)}
 .stg{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.stg i{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none}.stg small{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
 .chipd{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums;background:var(--tag);color:var(--ink2)}
 .chipd.bad{background:color-mix(in srgb,var(--danger) 13%,transparent);color:var(--danger)}.chipd.warn{background:color-mix(in srgb,var(--amber) 16%,transparent);color:var(--amber)}
-.ppl1{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;min-width:0}.ppl1 span{overflow:hidden;text-overflow:ellipsis}
+.ppl1{display:inline-flex;align-items:center;gap:4px;width:fit-content;max-width:100%;min-width:0;min-height:24px;padding:2px 7px 2px 3px;border-radius:999px;background:var(--hover);line-height:1.3}.ppl1 span:not(.av){overflow-wrap:anywhere}.ppl1 .av{flex:none}
+.task-crew{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}.hitrow:target{box-shadow:inset 3px 0 var(--accent)}.task-title{text-decoration:none}.task-title:hover{text-decoration:underline;text-underline-offset:2px}
+[data-task-workspace] mark{border-radius:2px;background:color-mix(in srgb,var(--accent) 18%,var(--card));color:inherit}
+.task-scroll-wrap{min-width:0;position:relative}.task-scroll-wrap .tw{scroll-padding-inline-start:var(--task-pinned,0px)}
+@supports selector(::-webkit-scrollbar){[data-task-scroll-ready]::-webkit-scrollbar:horizontal{height:0}}
+@supports not selector(::-webkit-scrollbar){[data-task-scroll-ready]{scrollbar-width:none}}
+.task-scrollbar{position:sticky;bottom:0;z-index:3;background:var(--card);border-top:1px solid var(--line);padding:4px 12px;border-radius:0 0 12px 12px}
+.task-scrollbar input{display:block;appearance:none;width:100%;height:14px;margin:0;background:transparent;cursor:ew-resize}
+.task-scrollbar input::-webkit-slider-runnable-track{height:6px;border-radius:99px;background:var(--line)}
+.task-scrollbar input::-webkit-slider-thumb{appearance:none;width:42px;height:8px;margin-top:-1px;border:0;border-radius:99px;background:var(--line2)}
+.task-scrollbar input::-moz-range-track{height:6px;border-radius:99px;background:var(--line)}
+.task-scrollbar input::-moz-range-thumb{width:42px;height:8px;border:0;border-radius:99px;background:var(--line2)}
+.task-grouping{height:32px;border:1px solid var(--line2);background:var(--card);color:var(--ink);border-radius:10px;padding:0 8px;font:inherit}
+.task-date-cell{padding:0;border:0;background:none;color:inherit;text-align:left;font:inherit;cursor:default}
+.task-date-cell:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:3px}
+.task-menu{position:fixed;inset:auto;margin:0;padding:6px;border:1px solid var(--line2);border-radius:10px;background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
+.task-menu form,.task-menu nav{display:flex;gap:6px;align-items:center;padding:3px}
+.task-menu [hidden]{display:none}
 .stack{display:flex}.stack .av{width:22px;height:22px;font-size:10px;box-shadow:0 0 0 2px var(--card)}.stack .av+.av{margin-left:-6px}.av.mini{width:18px;height:18px;font-size:10px}
 .btn.go{background:#3f5ff0;color:#fff}.btn.go:hover{background:#3553d8}.btn.sm{height:28px;padding:0 12px;font-size:12px}.btn.ghost{background:none;color:var(--ink2);padding:0 10px}.btn.ghost.danger{color:var(--danger)}.btn.dark{background:var(--ink);color:var(--main)}.btn.bad{background:var(--danger);color:#fff}.btn.add{background:var(--soft);color:var(--accent)}
 .ib{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;border:0;background:var(--hover);color:var(--ink);cursor:pointer;font:inherit;text-decoration:none}.ib.sm{width:28px;height:28px;background:none;color:var(--ink2)}.ib.sm:hover{background:var(--active);color:var(--ink)}.ib:disabled{opacity:.35;cursor:default}
@@ -35,8 +54,8 @@ export const TASKS_CSS=`.cdl{display:flex;flex-direction:column;padding:4px 0 6p
 .fc .sl{display:flex;align-items:center;gap:6px;white-space:nowrap}.fc .sl i{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none}.fc .sv.zero{color:var(--line2)}.sv.warn{color:var(--amber)}
 .hitrow{position:relative}.hit{position:absolute;inset:0;z-index:0}.hitrow a:not(.hit),.hitrow .sib{position:relative;z-index:1}
 .cq{container-type:inline-size}
-.tlw{min-width:calc(var(--lw) + var(--days) * var(--cell));background:linear-gradient(color-mix(in srgb,var(--accent) 60%,transparent),color-mix(in srgb,var(--accent) 60%,transparent)) no-repeat;background-size:1.5px calc(100% - 52px);background-position:var(--now) 52px}
-.tlr{display:grid;grid-template-columns:var(--lw) calc(var(--days) * var(--cell));border-top:.5px solid var(--line)}
+.tlw{min-width:calc(var(--lw) + var(--days) * var(--cell) + 240px);background:linear-gradient(color-mix(in srgb,var(--accent) 60%,transparent),color-mix(in srgb,var(--accent) 60%,transparent)) no-repeat;background-size:var(--today-line,1.5px) calc(100% - 52px);background-position:var(--now) 52px}
+.tlr{display:grid;grid-template-columns:var(--lw) minmax(calc(var(--days) * var(--cell) + 240px),1fr);border-top:.5px solid var(--line)}
 .tll{position:sticky;left:0;z-index:2;background:var(--card);padding:0 12px 0 16px;display:flex;flex-direction:column;justify-content:center;gap:3px;min-width:0;box-shadow:1px 0 0 var(--line)}
 .tll b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tll .sub{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden}
 .tlr.pick:hover .tll,.tlr.on .tll{background:color-mix(in srgb,var(--card) 91%,#777)}
@@ -45,7 +64,10 @@ export const TASKS_CSS=`.cdl{display:flex;flex-direction:column;padding:4px 0 6p
 .gb{position:absolute;top:15px;height:26px;border-radius:8px;background:color-mix(in srgb,var(--ink) 6%,var(--card));box-shadow:inset 0 0 0 1px var(--line2);overflow:hidden}.gb i{display:block;height:100%;background:var(--c)}.gb.late{box-shadow:inset 0 0 0 1.5px var(--danger)}
 .gp{position:absolute;top:15px;height:26px;border-radius:8px;border:1px dashed var(--line2);display:flex;align-items:center;gap:6px;padding:0 10px;font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden}
 .gt{position:absolute;top:27px;height:0;border-top:2px dashed var(--danger)}
-.ga{position:absolute;top:15px;height:26px;display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}.ga b{font-weight:500;color:var(--ink)}
+.task-milestone{position:absolute;top:24px;width:9px;height:9px;border-radius:50%;background:var(--accent);pointer-events:none}
+.tlt:has(.ga){min-height:56px;height:auto;display:grid;align-items:center}
+.ga{position:relative;display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;margin-inline-start:var(--tail-edge);padding:6px 8px;max-width:460px;font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums;pointer-events:none}.ga b{font-weight:500;color:var(--ink)}.ga>.task-crew{flex-basis:100%}
+.task-dates{display:flex;justify-content:flex-end;gap:6px;margin-bottom:6px}.task-dates a{font-size:12px}
 .tlh .tlt{height:auto}.tlh .tll{justify-content:flex-end;padding-bottom:8px}
 .wkl{display:flex}.wkl span{flex:none;width:calc(var(--cell) * 7);padding:10px 0 4px 8px;font-size:12px;font-weight:500;border-left:.5px solid var(--line);white-space:nowrap;overflow:hidden}.wkl small{font-size:11px;font-weight:400;color:var(--ink2);margin-left:6px;font-variant-numeric:tabular-nums}
 .dys{display:flex;padding-bottom:6px}.dys span{flex:none;width:var(--cell);display:flex;justify-content:center;font-size:11px;color:var(--ink2);font-variant-numeric:tabular-nums}.dys span.off{opacity:.5}
@@ -53,25 +75,28 @@ export const TASKS_CSS=`.cdl{display:flex;flex-direction:column;padding:4px 0 6p
 .gh .tll{flex-direction:row;align-items:center;justify-content:flex-start;gap:8px}.gh .tll b{flex:none}.gh .tll small{font-size:12px;color:var(--ink2);white-space:nowrap}
 .gh .tlt{height:40px}.gh .ld{position:absolute;bottom:7px;width:calc(var(--cell) - 14px);border-radius:2px;background:color-mix(in srgb,var(--ink) 20%,transparent)}.gh .ld.hot{background:var(--amber)}
 .tray{position:sticky;left:0;width:100cqw;display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:10px 16px 12px;border-top:.5px solid var(--line)}
-.tchip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:999px;border:.5px solid var(--line2);background:var(--card);font-size:12px;color:var(--ink);white-space:nowrap;text-decoration:none}a.tchip:hover{background:var(--hover)}.tchip small{font-size:12px;color:var(--ink2)}
-.tk{grid-template-columns:minmax(210px,1.4fr) 136px 72px minmax(130px,1fr) 92px 96px 104px minmax(140px,.9fr) 52px 60px 80px 104px 104px 88px 64px 88px;min-width:1790px;gap:12px;min-height:54px}
+.tchip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:999px;border:.5px solid var(--line2);background:var(--card);font-size:12px;color:var(--ink);white-space:nowrap;text-decoration:none}.tchip b{font-weight:500;white-space:normal;overflow-wrap:anywhere}.tchip:has(b){height:auto;min-height:28px;padding-block:3px;max-width:100%;border-radius:9px;flex-wrap:wrap}.tchip .stg{color:var(--ink2)}a.tchip:hover{background:var(--hover)}.tchip small{font-size:12px;color:var(--ink2)}
+.tk{grid-template-columns:minmax(215px,1.4fr) 126px 88px 106px 100px minmax(175px,1fr) 72px minmax(140px,1fr) 96px 96px 52px 104px 88px 64px 88px;min-width:1810px;gap:12px;min-height:54px}
 .sib{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;border:.5px solid var(--line2);font-size:11px;color:var(--ink2);white-space:nowrap;flex:none;text-decoration:none}.sib:hover{background:var(--hover);color:var(--ink)}
 .tk>.t0{position:sticky;left:0;z-index:1;background:var(--card);align-self:stretch;margin:-8px 0 -8px -16px;padding:8px 8px 8px 16px;display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0;box-shadow:1px 0 0 var(--line)}
 .tk.pick:hover>.t0,.tk.on>.t0{background:color-mix(in srgb,var(--card) 91%,#777)}.tk.pick:hover,.tk.on{background:var(--hover)}
 .tk .t0 b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tk .t0>span{font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px}
+.task-table-scroll{max-height:max(280px,calc(100dvh - 216px));overflow:auto}.task-table-scroll>.th{position:sticky;top:0;background:var(--main);z-index:2}
 .pip{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}.pip i{width:10px;height:4px;border-radius:2px;background:var(--hover)}.pip i.d{background:color-mix(in srgb,var(--c) 45%,transparent)}.pip i.c{background:var(--c)}
 .pip b{font-weight:500;font-size:12px;margin-left:5px}.pip small{font-size:12px;color:var(--ink2);margin-left:2px;font-variant-numeric:tabular-nums}
 .wkh{display:flex;align-items:center;gap:8px;padding:14px 16px 6px;border-top:.5px solid var(--line);position:sticky;left:0;width:100cqw}.wkh b{font-weight:500;font-size:14px}.wkh span{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
-.main{position:relative}
-dialog.pop{position:absolute;z-index:20;margin:4px auto 0;inset-inline:0;width:min(640px,calc(100% - 16px));max-height:min(720px,calc(100vh - 24px));overflow:auto;padding:12px 16px 16px;display:flex;flex-direction:column;gap:10px;border-radius:14px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);box-shadow:0 14px 36px rgba(20,20,20,.16),0 2px 6px rgba(20,20,20,.06)}
+body:has(.task-overlay){overflow:hidden}
+.task-overlay{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:12px}
+.shut{position:absolute;inset:0;background:rgba(18,23,39,.28);cursor:default}
+dialog.pop{position:relative;margin:0;width:min(640px,100%);min-width:0;max-height:min(720px,calc(100dvh - 24px));overflow:auto;overscroll-behavior:contain;padding:12px 16px 16px;display:flex;flex-direction:column;gap:10px;border-radius:14px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);box-shadow:0 14px 36px rgba(20,20,20,.16),0 2px 6px rgba(20,20,20,.06)}
+dialog.pop:modal{position:fixed;margin:auto}dialog.pop::backdrop{background:transparent}
+.task-script{display:flex;flex-basis:100%;align-items:center;flex-wrap:wrap;gap:6px 12px}.task-script a{overflow-wrap:anywhere}.task-script a:first-child{color:var(--accent)}
 @media (prefers-color-scheme:dark){dialog.pop{box-shadow:0 14px 36px rgba(0,0,0,.5),0 2px 6px rgba(0,0,0,.3)}}
-dialog.pop.top{position:relative;margin:0 auto}
-.shut{position:fixed;inset:0;z-index:19;cursor:default}
-.ph{display:flex;align-items:center;gap:8px;min-height:30px;position:sticky;top:-12px;margin:-12px -16px 0;padding:12px 12px 8px 16px;background:var(--card);z-index:1}.ph b{font-weight:500;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ph{display:flex;align-items:center;gap:8px;position:sticky;top:-12px;margin:-12px -16px 0;padding:12px 12px 8px 16px;background:var(--card);border-bottom:1px solid var(--line);z-index:1}.ph b{font-size:15px;line-height:1.4;overflow-wrap:anywhere}.ph>a{flex:none}
 .pop form{display:flex;flex-direction:column;gap:10px;margin:0}
 .ar{display:grid;grid-template-columns:56px minmax(0,1fr);gap:10px;align-items:start}.ar>span:first-child{font-size:12px;line-height:32px;color:var(--ink2)}
 .ar input[type=text],.ar input[type=date],.ar input[type=number],.ar select{height:32px;padding:0 10px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;min-width:0}
-.ins{display:flex;gap:8px;flex-wrap:wrap}.ins input[type=text]{flex:1 1 160px}
+.ins{display:flex;gap:8px;flex-wrap:wrap}.ins input[type=text]{flex:1 1 160px}.ins label{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2)}
 .picks{display:flex;gap:6px;flex-wrap:wrap}.picks label{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px 0 4px;border-radius:999px;background:var(--hover);color:var(--ink2);font-size:12px;cursor:pointer;white-space:nowrap}
 .picks label.np{padding-left:12px}.picks input{position:absolute;opacity:0;pointer-events:none}.picks label:has(input:checked){background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
 .picks label:has(input:focus-visible){outline:2px solid var(--accent)}.picks .av{width:22px;height:22px;font-size:10px}.picks .tg{margin-left:4px}
@@ -86,6 +111,7 @@ dialog.pop.top{position:relative;margin:0 auto}
 .kc .m{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--ink2)}
 .pg{display:flex;align-items:center;gap:8px}.pg .track{flex:1}.pg .track i{background:var(--c)}.pg span{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
 .kf{display:flex;align-items:center;gap:8px;min-height:22px}.lane.s4 .kc{opacity:.72}
+.kf{flex-wrap:wrap}.task-board-section{font-size:12px;color:var(--ink2);font-weight:500;padding:2px 4px}.chipd.ok{background:color-mix(in srgb,var(--green) 13%,transparent);color:var(--green)}
 .pr{display:grid;grid-template-columns:minmax(160px,210px) minmax(420px,1fr) 56px 150px;gap:16px;align-items:center;padding:8px 16px;min-height:56px;border-top:.5px solid var(--line);min-width:860px}
 .pr.th{min-height:36px;border-top:0;font-size:12px;color:var(--ink2)}
 .pr>:first-child{position:sticky;left:0;z-index:1;background:var(--card);align-self:stretch;margin:-8px 0 -8px -16px;padding:8px 8px 8px 16px;display:flex;align-items:center;gap:10px;min-width:0}
@@ -124,7 +150,7 @@ dialog.pop.top{position:relative;margin:0 auto}
 .rfoot{padding:6px 8px 10px;border-top:.5px solid var(--line)}
 .sf input{height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
 @media (max-width:1100px){.wr{grid-template-columns:minmax(0,1fr) 320px}}
-@media (max-width:760px){.wr{grid-template-columns:1fr}.rail{position:static;max-height:none;order:-1}.shut{background:rgba(0,0,0,.34)}dialog.pop{position:fixed;left:0;right:0;top:auto;bottom:0;width:auto;max-height:84vh;margin:0;border-radius:16px 16px 0 0;border-width:.5px 0 0}
+@media (max-width:760px){.wr{grid-template-columns:1fr}.rail{position:static;max-height:none;order:-1}.task-overlay{place-items:end center;padding:0}dialog.pop{width:100%;max-height:calc(100dvh - 16px);border-radius:16px 16px 0 0;border-width:.5px 0 0;padding-bottom:max(16px,env(safe-area-inset-bottom))}
 .fcells{grid-template-columns:repeat(4,minmax(0,1fr))}.fc{padding:10px 12px 12px}.fc:nth-child(n+5){border-top:1px solid var(--line)}.fc:nth-child(5){border-left:0}.fc.al:last-child{grid-column:span 2}
 .tlw{--lw:128px !important}.tll{padding-left:12px}.pr{grid-template-columns:150px 420px 44px 140px}.ar{grid-template-columns:1fr}.kb{grid-auto-columns:78%}}
 @media (max-width:760px){.tlsw{overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 26px),transparent);-webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 26px),transparent)}.tlsw[data-at-end]{mask-image:none;-webkit-mask-image:none}}`;
@@ -150,21 +176,32 @@ const pips=stage=>`<span class="pip s${stage.i}" role="img" aria-label="${escape
 export function tasksBody(data){
  const {base,state,rows,tags,can,today}=data;
  const link=changes=>{const params=new URLSearchParams();for(const [key,value] of Object.entries({...state.link,...changes}))if(value!==null&&value!==undefined&&value!=='')params.set(key,String(value));const text=params.toString();return base+'/tasks'+(text?'?'+text:'');};
- const scoped=rows.filter(row=>(!state.sheet||row.task.sheet===state.sheet)&&(!state.q||[row.task.title,row.task.rename,row.task.novel].some(text=>text&&text.includes(state.q))));
- const late=row=>row.task.due&&row.task.due<today&&row.stage.i<4,soon=row=>row.task.due&&(row.task.due===today||row.task.due===addDays(today,1))&&row.stage.i<4;
+ const scoped=rows.filter(row=>state.q?taskSearchMatch(row,state.q,data):!state.sheet||row.task.sheet===state.sheet);
+ const dueStates=new Map(scoped.map(row=>[row.task.id,taskDueState(row,today)]));
+ const dueState=row=>dueStates.get(row.task.id);
+ const late=row=>dueState(row).kind==='overdue',soon=row=>['today','tomorrow'].includes(dueState(row).kind);
  const shown=scoped.filter(row=>(state.stage===null||row.stage.i===state.stage)&&(state.alert!=='late'||late(row))&&(state.alert!=='soon'||soon(row)));
- const ctx={...data,link,late,soon};
+ const grouping=state.grouping??DEFAULT_TASK_GROUPING;
+ const ctx={...data,link,late,soon,dueState,grouping};
  const view=state.view==='candidates'?candidatesView(ctx):state.view==='table'?tableView(shown,ctx):state.view==='board'?boardView(shown,ctx):state.view==='people'?peopleView(shown,ctx):timelineView(shown,ctx);
  const views=[['timeline','时间线'],['table','表格'],['board','看板'],['people','人手'],['candidates','候选']];
  const head=`<div class="head"><h1>任务表</h1><span class="sp"></span>${seg(views.map(([id,label])=>({label,on:state.view===id,href:link({view:id==='timeline'?null:id,open:null,new:null})})),'看法')}
 <a class="btn" href="${escape(link({rail:state.rail?null:'log',rf:null,peek:null,set:null,paint:null,drop:null}))}"${state.rail?' aria-current="page"':''}>${icon(GLYPH.clock)}记录</a>${can.create?`<a class="btn" href="${escape(base+'/scripts?upload=tasks#upload')}">上传剧本并建任务</a><a class="btn go" href="${escape(link({new:'1',open:null}))}">${icon(GLYPH.plus)}新建</a>`:''}</div>`;
- const filters=`<div class="bar">${seg([{label:'全部',on:!state.sheet,href:link({sheet:null})},...tags.sets.sheet.map(tag=>({label:escape(tag.name),on:state.sheet===tag.id,href:link({sheet:tag.id})}))],'分表')}
+ const filters=`<div class="bar">${seg([{label:'全部',on:!state.sheet||!!state.q,href:link({sheet:null})},...tags.sets.sheet.map(tag=>({label:escape(tag.name),on:!state.q&&state.sheet===tag.id,href:link({sheet:tag.id,q:null})}))],'分表')}
 ${can.tags?`<a class="ib" href="${escape(link({rail:'tags',set:'sheet'}))}" aria-label="管理分表" title="管理分表">${icon(GLYPH.pen)}</a>`:''}
 ${state.filter?filterBar(state.filter,{action:base+'/tasks',href:link,keep:Object.entries(state.link).filter(([key])=>!FILTER_KEYS.includes(key))}):''}
-<form class="sf" method="get" action="${escape(base+'/tasks')}">${Object.entries(state.link).filter(([key,value])=>key!=='q'&&value!==null&&value!==undefined&&value!=='').map(([key,value])=>hidden(key,value)).join('')}<input type="search" name="q" value="${escape(state.q)}" placeholder="搜索" aria-label="搜索"></form></div>`;
- const creating=state.new&&can.create?newDialog(ctx):'';
- const body=state.view==='candidates'?`${creating}${view}`:`${creating}${flowStrip(scoped,ctx)}${filters}${view}`;
- return `<style>${TASKS_CSS}</style>${head}${data.notice&&!state.open?`<p class="notice" role="status">${escape(data.notice)}</p>`:''}${state.rail?`<div class="wr"><div class="wm">${body}</div>${rail(ctx)}</div>`:body}`;
+<form method="get" action="${escape(base+'/tasks')}">${Object.entries(state.link).filter(([key,value])=>key!=='grouping'&&value!==null&&value!==undefined&&value!=='').map(([key,value])=>hidden(key,value)).join('')}<select class="task-grouping" name="grouping" aria-label="分组方式">${Object.entries(TASK_GROUPINGS).map(([key,label])=>`<option value="${key}"${key===grouping?' selected':''}>${label}</option>`).join('')}</select><noscript><button type="submit" class="btn sm">切换</button></noscript></form>
+<form class="sf" method="get" action="${escape(base+'/tasks')}">${Object.entries(state.link).filter(([key,value])=>key!=='q'&&value!==null&&value!==undefined&&value!=='').map(([key,value])=>hidden(key,value)).join('')}<input type="search" name="q" value="${escape(state.q)}" placeholder="搜索" aria-label="搜索所有项目"></form></div>`;
+ let form='';
+ if(state.new&&can.create)form=newDialog(ctx);
+ else if(state.open&&['timeline','table','board'].includes(state.view)){
+  const opened=shown.find(row=>row.task.id===state.open);
+  if(opened)form=assignDialog(opened,ctx);
+ }
+ const overlay=form?`<div class="task-overlay">${form}</div>`:'';
+ const body=state.view==='candidates'?view:`${flowStrip(scoped,ctx)}${filters}${state.q?`<p class="note" role="status">共找到 ${number(shown.length)} 部</p>`:''}${view}`;
+ const workspace=`<div class="wm" data-task-workspace>${body}</div>`;
+ return `<style>${TASKS_CSS}</style>${head}${data.notice&&!state.open?`<p class="notice" role="status">${escape(data.notice)}</p>`:''}${state.rail?`<div class="wr">${workspace}${rail(ctx)}</div>`:workspace}${overlay}`;
 }
 
 // ---- 候选 (选题数据包, candidates.mjs) ----
@@ -231,71 +268,94 @@ function flowStrip(list,{state,link,late,soon}){
 
 // ---- cells ----
 const tagChip=(tags,id)=>{const tag=id?tags.byId.get(id):null;return tag?`<span class="tg c-${tag.color}">${escape(tag.name)}</span>`:'<span class="note">—</span>';};
-function dueChip(row,{today},always){
- const due=row.task.due;if(!due)return always?'<span class="note">—</span>':'';
- if(row.stage.i===4)return always?`<span class="chipd">${md(due)}</span>`:'';
- if(due<today)return `<span class="chipd bad">拖 ${number(daysBetween(due,today))} 天</span>`;
- if(due===today)return '<span class="chipd warn">今天交</span>';
- if(due===addDays(today,1))return '<span class="chipd warn">明天交</span>';
- return always?`<span class="chipd">${md(due)}</span>`:'';
+function dueChip(row,{dueState},always){
+ const {kind,date,daysLate}=dueState(row);
+ if(kind==='delivered')return always?'<span class="chipd ok">已交付</span>':'';
+ if(kind==='overdue')return `<span class="chipd bad" title="${date}">拖 ${number(daysLate)} 天</span>`;
+ if(kind==='today'||kind==='tomorrow')return `<span class="chipd warn" title="${date}">${kind==='today'?'今天交':'明天交'}</span>`;
+ return always?(date?`<time class="chipd" datetime="${date}">${date.replaceAll('-','/')}</time>`:'<span class="note">—</span>'):'';
 }
 const crew=task=>[...new Set([task.editor,...task.gens,task.asset].filter(Boolean))];
-const person=(id,nameOf)=>id?`<span class="ppl1">${av(id,nameOf,'mini')}<span>${escape(nameOf(id))}</span></span>`:'<span class="note">—</span>';
-const titleOf=(row,{base})=>row.facts.projectSeen?`<a class="t" href="${escape(base+'/project?p='+encodeURIComponent(row.facts.projectName))}">${escape(row.task.title)}</a>`:escape(row.task.title);
+const person=(id,nameOf,q)=>id?`<span class="ppl1">${av(id,nameOf,'mini')}<span>${highlightTaskText(nameOf(id),q)}</span></span>`:'<span class="note">—</span>';
+const peopleChips=(ids,nameOf,q)=>ids.length?`<span class="task-crew">${ids.map(id=>person(id,nameOf,q)).join('')}</span>`:'<span class="note">—</span>';
+const titleOf=(row,ctx)=>{
+ const title=highlightTaskText(row.task.title,ctx.state.q);
+ if(row.canAssign)return `<a class="task-title" data-task-title title="单击打开详情" href="${escape(openHref(row,ctx))}">${title}</a>`;
+ return row.facts.projectSeen?`<a class="t" href="${escape(ctx.base+'/project?p='+encodeURIComponent(row.facts.projectName))}">${title}</a>`:title;
+};
 const sibChip=(row,{link})=>row.siblings>0?`<a class="sib" href="${escape(link({q:row.task.title}))}">${number(row.siblings+1)} 个风格</a>`:'';
 const noDouyin=(row,{tags})=>{const tag=row.task.rights?tags.byId.get(row.task.rights):null;return tag&&tag.name==='不上抖端'?tagChip(tags,tag.id):'';};
 const openHref=(row,{link})=>link({open:row.task.id,new:null})+'#t'+row.task.id;
+const scrollBar=()=>'<div class="task-scrollbar" data-task-scrollbar hidden><input type="range" min="0" step="1" aria-label="左右滚动"></div>';
+const dateCell=(row,field,value,content)=>row.canAssign?`<button type="button" class="task-date-cell" data-task-date="${field}" data-value="${escape(value??'')}" title="双击或按 F2 编辑" aria-label="${field==='start'?'开工':'交付'} ${escape(value??'未填')}">${content}</button>`:content;
+function taskTableMenu({base,link,csrf}){
+ return `<div class="task-menu" data-task-menu popover hidden><nav aria-label="记录操作"><a class="btn sm" data-task-menu-detail>详情</a><a class="btn sm" data-task-menu-history>记录</a></nav>
+<form method="post" hidden action="${escape(base+'/tasks')}" data-task-date-form>${hidden('csrf',csrf)}${hidden('back',link({open:null}))}${hidden('version','')}${hidden('editDate','')}<input type="date" name="dateValue" aria-label="排期日期"><button class="btn sm go" type="submit">保存</button></form></div>`;
+}
 
 // ---- 时间线 ----
 function timelineView(list,ctx){
- const {groups,nameOf,today,tags}=ctx,cell=30,origin=addDays(mondayOf(today),-7),days=28,todayAt=daysBetween(origin,today);
+ const {nameOf,today,tags,link,state}=ctx,cell=30,defaultWeek=addDays(mondayOf(today),-7),origin=state.timelineWeek??defaultWeek,days=28,todayAt=daysBetween(origin,today);
  const weeks=[0,1,2,3].map(index=>addDays(origin,index*7));
  const at=date=>date?daysBetween(origin,date):null;
  const marks=weeks.map((_,week)=>`<span class="we" style="left:${(week*7+5)*cell}px"></span>`).join('')+[1,2,3].map(week=>`<span class="wl" style="left:${week*7*cell}px"></span>`).join('');
  const lane=row=>{
-  const task=row.task,stage=row.stage,start=at(task.start),due=at(task.due),people=crew(task);
-  const tail=`<b>${STAGES[stage.i]}</b>${stage.total?`<span>${number(stage.done??0)}/${number(stage.total)}</span>`:''}${people.length?`<span class="stack">${people.slice(0,4).map(id=>av(id,nameOf)).join('')}</span>`:''}${dueChip(row,ctx)}`;
+  const task=row.task,stage=row.stage,start=at(task.start),due=at(ctx.dueState(row).date),people=crew(task);
+  const tail=`<b>${STAGES[stage.i]}</b>${stage.total?`<span>${number(stage.done??0)}/${number(stage.total)}</span>`:''}${dueChip(row,ctx,stage.i===4)}${people.length?peopleChips(people,nameOf,state.q):''}`;
   let track=marks;
-  if(start!==null&&due!==null){
-   const isLate=ctx.late(row),end=(Math.min(due,days)+1)*cell,from=Math.max(start,-1);
-   if(due>=0&&start<days)track+=`<span class="gb s${stage.i}${isLate?' late':''}" style="left:${from*cell+2}px;width:${Math.max(1,Math.min(due,days-1)-from+1)*cell-4}px"><i style="width:${(100*doneShare(stage)).toFixed(1)}%"></i></span>`;
-   if(isLate&&due<todayAt)track+=`<span class="gt" style="left:${Math.max(0,end)}px;width:${Math.max(0,(todayAt-Math.max(due,-1)-.5)*cell)}px"></span>`;
-   track+=`<span class="ga s${stage.i}" style="left:${(isLate?(todayAt+.5)*cell:Math.max(0,end))+8}px">${tail}</span>`;
+  if(start!==null&&due!==null&&start<=due){
+   const isLate=ctx.late(row),end=Math.min(due+1,days),from=Math.max(start,0);
+   const todayPosition=Math.max(0,Math.min(todayAt+.5,days));
+   if(due>=0&&start<days)track+=`<span class="gb s${stage.i}${isLate?' late':''}" title="${escape(task.start+' 至 '+task.due)}" style="left:${from*cell+2}px;width:${(Math.min(due,days-1)-from+1)*cell-4}px"><i style="width:${(100*doneShare(stage)).toFixed(1)}%"></i></span>`;
+   if(isLate&&end<todayPosition)track+=`<span class="gt" style="left:${Math.max(0,end)*cell}px;width:${(todayPosition-Math.max(0,end))*cell}px"></span>`;
+   track+=`<span class="ga s${stage.i}" style="--tail-edge:${(isLate?todayPosition:Math.max(0,end))*cell}px">${tail}</span>`;
+  }else if(start!==null||due!==null){
+   const eventDay=start??due;
+   if(eventDay>=0&&eventDay<days)track+=`<span class="task-milestone" style="left:${(eventDay+.5)*cell-4}px"></span>`;
+   const label=start!==null?'开工':'交付';
+   track+=`<span class="ga s${stage.i}" style="--tail-edge:${Math.max(0,Math.min(days,eventDay+1))*cell}px"><time datetime="${escape(task.start??task.due)}">${label} ${escape((task.start??task.due).replaceAll('-','/'))}</time>${tail}</span>`;
   }else if(task.week){const week=at(task.week);if(week!==null&&week>-7&&week<days)track+=`<span class="gp" style="left:${Math.max(0,week)*cell+2}px;width:${7*cell-4}px">${stagePill(stage)}</span>`;}
-  return `<div class="tlr hitrow${row.canAssign?' pick':''}${ctx.state.open===task.id?' on':''}" id="t${task.id}">${row.canAssign?`<a class="hit" href="${escape(openHref(row,ctx))}" aria-label="分派 ${escape(task.title)}"></a>`:''}<span class="tll"><b>${titleOf(row,ctx)}</b><span class="sub">${task.episodes?number(task.episodes)+' 集':''}${tagChip(tags,task.style)}${sibChip(row,ctx)}${noDouyin(row,ctx)}</span></span><span class="tlt">${track}</span></div>${ctx.state.open===task.id?assignDialog(row,ctx):''}`;
+  return `<div class="tlr hitrow${ctx.state.open===task.id?' on':''}" id="t${task.id}"><span class="tll"><b>${titleOf(row,ctx)}</b><span class="sub">${task.episodes?number(task.episodes)+' 集':''}${tagChip(tags,task.style)}${sibChip(row,ctx)}${noDouyin(row,ctx)}</span></span><span class="tlt">${track}</span></div>`;
  };
- const placed=row=>row.task.start&&row.task.due||row.task.week;
+ const placed=row=>Boolean(row.task.start||ctx.dueState(row).date||row.task.week);
  const order=row=>at(row.task.start)??at(row.task.week)??99;
- const keys=[...groups.keys(),''].filter(key=>list.some(row=>(row.task.group??'')===key));
- const sections=keys.map(key=>{
-  const all=list.filter(row=>(row.task.group??'')===key),lanes=all.filter(placed).sort((a,b)=>order(a)-order(b)),waiting=all.filter(row=>!placed(row));
+ const sections=groupTaskRows(list,ctx.grouping,ctx).map(({key,label,rows:all})=>{
+  const lanes=all.filter(placed).sort((a,b)=>order(a)-order(b)),waiting=all.filter(row=>!placed(row));
   const load=Array.from({length:days},(_,day)=>{const count=lanes.filter(row=>row.task.start&&row.task.due&&at(row.task.start)<=day&&day<=at(row.task.due)&&row.stage.i<4).length;return count?`<span class="ld${count>=4?' hot':''}" title="${count} 部" style="left:${day*cell+7}px;height:${Math.min(26,count*6)}px"></span>`:'';}).join('');
-  const opened=waiting.find(row=>ctx.state.open===row.task.id);
-  const tray=waiting.length?`<div class="tray"><span class="stg s0"><i></i>待排</span>${waiting.map(row=>row.canAssign?`<a class="tchip" href="${escape(openHref(row,ctx))}" id="t${row.task.id}">${escape(row.task.title)}${row.task.episodes?`<small>${number(row.task.episodes)} 集</small>`:''}</a>`:`<span class="tchip">${escape(row.task.title)}${row.task.episodes?`<small>${number(row.task.episodes)} 集</small>`:''}</span>`).join('')}</div>${opened?assignDialog(opened,ctx):''}`:'';
-  return `<div class="tlr gh"><span class="tll">${key?av(key,nameOf,'mini'):''}<b>${escape(key?groups.get(key)??nameOf(key)+'组':'未分组')}</b><small>${number(all.length)} 部</small></span><span class="tlt">${load}</span></div>${lanes.map(lane).join('')}${tray}`;
+  const chips=waiting.map(row=>{
+   const {task}=row,content=`${stagePill(row.stage)}<b>${highlightTaskText(task.title,state.q)}</b>${task.episodes?`<small>${number(task.episodes)} 集</small>`:''}${dueChip(row,ctx,row.stage.i===4)}`;
+   return row.canAssign?`<a class="tchip" data-task-title id="t${task.id}" href="${escape(openHref(row,ctx))}">${content}</a>`:`<span class="tchip" id="t${task.id}">${content}</span>`;
+  });
+  const tray=chips.length?`<div class="tray"><span class="note">排期未定</span>${chips.join('')}</div>`:'';
+  return `<div class="tlr gh"><span class="tll">${key&&ctx.grouping==='group'?av(key,nameOf,'mini'):''}<b>${escape(label)}</b><small>${number(all.length)} 部</small></span><span class="tlt">${load}</span></div>${lanes.map(lane).join('')}${tray}`;
  }).join('');
  const header=`<div class="tlr tlh" style="border-top:0"><span class="tll"></span><span class="tlt"><span class="wkl">${weeks.map(monday=>`<span>${escape(weekName(monday))}<small>${md(monday).replace('-','/')}–${Number(addDays(monday,6).slice(8,10))}</small></span>`).join('')}</span><span class="dys">${Array.from({length:days},(_,day)=>{const date=addDays(origin,day);return `<span class="${day===todayAt?'td':day%7>4?'off':''}"><i>${Number(date.slice(8,10))}</i></span>`;}).join('')}</span></span></div>`;
  if(!list.length)return '<div class="card"><div class="row" style="grid-template-columns:1fr"><span class="note">没有剧</span></div></div>';
- const weekStart=Math.floor(todayAt/7)*7;
- return `<p class="swipehint" aria-hidden="true">${icon(ICONS.right)}左右滑动看四周排期</p><div class="card cq"><div class="tw tlsw" data-timeline-scroll="${weekStart*cell}" role="region" aria-label="时间线" tabindex="0"><div class="tlw" style="--lw:232px;--days:${days};--cell:${cell}px;--now:calc(var(--lw) + ${(todayAt+.5)*cell-1}px)">${header}${sections}</div></div></div>`;
+ const dates=[['前四周',addDays(origin,-28)],['今天',null],['后四周',addDays(origin,28)]];
+ const dateNav=`<nav class="task-dates" aria-label="排期日期">${dates.map(([label,timelineWeek])=>`<a class="btn sm" href="${escape(link({timelineWeek}))}">${label}</a>`).join('')}</nav>`;
+ const todayLine=todayAt>=0&&todayAt<days?1.5:0;
+ const weekStart=todayLine?Math.floor(todayAt/7)*7:0;
+ return `<div>${dateNav}<div class="card cq task-scroll-wrap"><div class="tw tlsw" data-task-scroll data-timeline-scroll="${weekStart*cell}" role="region" aria-label="时间线" tabindex="0"><div class="tlw" style="--lw:232px;--days:${days};--cell:${cell}px;--now:calc(var(--lw) + ${(todayAt+.5)*cell-1}px);--today-line:${todayLine}px">${header}${sections}</div></div>${scrollBar()}</div></div>`;
 }
 
 // ---- 表格 ----
 function tableView(list,ctx){
- const {tags,nameOf,today,base,costWord}=ctx,thisWeek=mondayOf(today);
- const head=`<div class="row tk th"><span class="t0">剧名</span><span>阶段</span><span>风格</span><span>原小说</span><span>小说版权</span><span>制作周</span><span>编辑</span><span>剧本</span><span style="text-align:right">剧集</span><span>开工</span><span>交付</span><span>生成</span><span>资产师</span><span>组别</span><span>资产</span><span style="text-align:right">${escape(costWord)}</span></div>`;
+ const {tags,nameOf,base,costWord,state}=ctx;
+ const head=`<div class="row tk th">${['剧名','阶段','开工','交付','编辑','生成','风格','原小说','小说版权','制作周','剧集','资产师','组别','资产',costWord].map((label,index)=>`<span${index===0?' class="t0"':''}>${escape(label)}</span>`).join('')}</div>`;
  const row=item=>{const task=item.task,facts=item.facts;
-  return `<div class="row tk hitrow${item.canAssign?' pick':''}${ctx.state.open===task.id?' on':''}" id="t${task.id}">${item.canAssign?`<a class="hit" href="${escape(openHref(item,ctx))}" aria-label="分派 ${escape(task.title)}"></a>`:''}<span class="t0"><b>${titleOf(item,ctx)}</b>${task.rename||task.note||item.siblings?`<span>${sibChip(item,ctx)}${escape([task.rename,task.note].filter(Boolean).join(' · '))}</span>`:''}</span>
-${pips(item.stage)}<span>${tagChip(tags,task.style)}</span><span class="note" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)">${escape(task.novel||'—')}</span>${tagChip(tags,task.rights)}<span class="tm">${task.week?escape(weekName(task.week)):'—'}</span>${person(task.editor,nameOf)}
-${facts.script?`<a class="t" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" href="${escape(base+'/scripts/'+facts.script.id)}">${escape(facts.script.title)}</a>`:'<span class="note">—</span>'}<span class="num">${task.episodes?number(task.episodes):'—'}</span><span class="tm">${task.start?md(task.start):'—'}</span><span>${dueChip(item,ctx,true)}</span>
-<span class="stack">${task.gens.map(id=>av(id,nameOf)).join('')||'<span class="note">—</span>'}</span>${person(task.asset,nameOf)}<span class="note">${escape(task.group?ctx.groups.get(task.group)??'—':'—')}</span>
+  const start=task.start?`<time class="tm" datetime="${escape(task.start)}">${escape(task.start.replaceAll('-','/'))}</time>`:'<span class="tm">—</span>';
+  const matches=state.q?[tags.byId.get(task.sheet)?.name,facts.script?.title].filter(Boolean):[];
+  const editable=item.canAssign?` data-task-post="${escape(base+'/tasks/'+task.id)}" data-task-version="${task.version}" data-task-history="${escape(ctx.link({rail:'log',rf:task.id})+'#t'+task.id)}"`:'';
+  return `<div class="row tk hitrow${ctx.state.open===task.id?' on':''}" id="t${task.id}"${editable}><span class="t0"><b>${titleOf(item,ctx)}</b>${task.rename||task.note||item.siblings||matches.length?`<span>${sibChip(item,ctx)}<span>${highlightTaskText([...matches,task.rename,task.note].filter(Boolean).join(' · '),state.q)}</span></span>`:''}</span>
+${pips(item.stage)}${dateCell(item,'start',task.start,start)}${dateCell(item,'due',task.due,`<span>${dueChip(item,ctx,true)}</span>`)}${person(task.editor,nameOf,state.q)}${peopleChips(task.gens,nameOf,state.q)}<span>${tagChip(tags,task.style)}</span><span class="note" title="${escape(task.novel??'')}" style="overflow-wrap:anywhere;color:var(--ink)">${highlightTaskText(task.novel||'—',state.q)}</span>${tagChip(tags,task.rights)}<span class="tm">${task.week?escape(weekName(task.week)):'—'}</span><span class="num">${task.episodes?number(task.episodes):'—'}</span>
+${person(task.asset,nameOf,state.q)}<span class="note">${escape(task.group?ctx.groups.get(task.group)??'—':'—')}</span>
 ${facts.assets&&facts.projectSeen?`<a class="t" href="${escape(base+'/assets?p='+encodeURIComponent(facts.projectName))}">${number(facts.assets)} 张</a>`:'<span class="note">—</span>'}
-<span class="num${facts.fen===null?' off':''}">${facts.fen===null?'—':'¥'+(facts.fen/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</span></div>${ctx.state.open===task.id?assignDialog(item,ctx):''}`;};
- const weekOf=item=>item.task.week??(item.task.start?mondayOf(item.task.start):'');
- const keys=[...new Set(list.map(weekOf))].sort((a,b)=>(a===''?1:0)-(b===''?1:0)||(a<thisWeek)-(b<thisWeek)||a.localeCompare(b));
- const sections=keys.map(key=>{const items=list.filter(item=>weekOf(item)===key).sort((a,b)=>(a.task.due??'9').localeCompare(b.task.due??'9'));
-  return `<div class="wkh"><b>${key?escape(weekName(key)):'制作周未定'}</b><span>${key?md(key).replace('-','/')+'–'+Number(addDays(key,6).slice(8,10))+' · ':''}${number(items.length)} 部</span></div>${items.map(row).join('')}`;}).join('');
- return `<div class="card cq"><div class="tw">${head}${sections||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有剧</span></div>'}</div></div>`;
+<span class="num${facts.fen===null?' off':''}">${facts.fen===null?'—':'¥'+(facts.fen/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</span></div>`;};
+ const sections=groupTaskRows(list,ctx.grouping,ctx).map(({key,label,rows})=>{
+  const items=[...rows].sort((a,b)=>(a.task.due??'9').localeCompare(b.task.due??'9'));
+  const dates=key&&ctx.grouping==='week'?`${key.replaceAll('-','/')}–${addDays(key,6).replaceAll('-','/')} · `:'';
+  return `<div class="wkh"><b>${escape(label)}</b><span>${dates}${number(items.length)} 部</span></div>${items.map(row).join('')}`;}).join('');
+ return `<div class="card cq task-scroll-wrap"><div class="tw task-table-scroll" data-task-scroll role="region" aria-label="项目表格" tabindex="0">${head}${sections||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有剧</span></div>'}</div>${scrollBar()}</div>${taskTableMenu(ctx)}`;
 }
 
 // ---- 看板 ----
@@ -303,16 +363,21 @@ function boardView(list,ctx){
  const {tags,nameOf}=ctx;
  const lanes=STAGES.map((name,index)=>{
   const cards=list.filter(row=>row.stage.i===index).sort((a,b)=>(a.task.due??'9').localeCompare(b.task.due??'9'));
-  const items=cards.map(row=>{const task=row.task,people=crew(task);
-   return `<div class="kc hitrow s${index}" id="t${task.id}">${row.canAssign?`<a class="hit" href="${escape(openHref(row,ctx))}" aria-label="分派 ${escape(task.title)}"></a>`:''}<b>${titleOf(row,ctx)}</b><span class="m">${task.episodes?number(task.episodes)+' 集':''}${task.group?' · '+escape(ctx.groups.get(task.group)??''):''}${tagChip(tags,task.style)}${noDouyin(row,ctx)}</span>${row.stage.total?`<span class="pg"><span class="track"><i style="width:${(100*Math.min(1,(row.stage.done??0)/row.stage.total)).toFixed(1)}%"></i></span><span>${number(row.stage.done??0)}/${number(row.stage.total)}</span></span>`:''}${people.length||task.due?`<span class="kf"><span class="stack">${people.map(id=>av(id,nameOf)).join('')}</span><span class="sp"></span>${dueChip(row,ctx,!!task.due)}</span>`:''}</div>`;}).join('');
+  const card=row=>{const task=row.task,people=crew(task);
+   return `<div class="kc hitrow s${index}" id="t${task.id}"><b>${titleOf(row,ctx)}</b><span class="m">${task.episodes?number(task.episodes)+' 集':''}${task.group?' · '+escape(ctx.groups.get(task.group)??''):''}${tagChip(tags,task.style)}${noDouyin(row,ctx)}</span>${row.stage.total?`<span class="pg"><span class="track"><i style="width:${(100*Math.min(1,(row.stage.done??0)/row.stage.total)).toFixed(1)}%"></i></span><span>${number(row.stage.done??0)}/${number(row.stage.total)}</span></span>`:''}${people.length||task.due||index===4?`<span class="kf">${people.length?peopleChips(people,nameOf):''}${dueChip(row,ctx,true)}</span>`:''}</div>`;};
+  const items=groupTaskRows(cards,ctx.grouping,ctx).map(({label,rows})=>`<div class="task-board-section">${escape(label)}</div>${rows.map(card).join('')}`).join('');
   return `<div class="lane s${index}"><div class="lh"><span class="stg s${index}"><i></i><b>${name}</b></span><small>${number(cards.length)}</small></div>${items}</div>`;
  }).join('');
- const opened=list.find(row=>ctx.state.open===row.task.id);
- return `${opened?assignDialog(opened,ctx):''}<div class="kb">${lanes}</div>`;
+ return `<div class="kb">${lanes}</div>`;
 }
 
 // ---- 人手 ----
 function peopleView(list,ctx){
+ const sections=groupTaskRows(list,ctx.grouping,ctx);
+ if(!sections.length)return peopleSection(list,ctx);
+ return sections.map(({label,rows})=>`<section aria-label="${escape(label)}"><div class="task-board-section">${escape(label)} · ${number(rows.length)} 部</div>${peopleSection(rows,ctx)}</section>`).join('');
+}
+function peopleSection(list,ctx){
  const {groups,nameOf,today,members,quota=null}=ctx,origin=addDays(mondayOf(today),-7),days=28,todayAt=daysBetween(origin,today);
  const ids=[...new Set(list.flatMap(row=>crew(row.task)))];
  const groupOf=id=>[...members].find(([,set])=>set.has(id))?.[0]??'';
@@ -361,8 +426,10 @@ function assignDialog(row,ctx){
  };
  const close=escape(link({open:null})+'#t'+task.id);
  const groupChoices=[...groups].filter(([lead])=>can.allGroups||lead===task.group);
+ const script=row.facts.script,scriptHref=script?base+'/scripts/'+script.id:'';
+ const scriptLinks=can.scripts&&script?`<div class="task-script"><a href="${escape(scriptHref)}" target="_blank" rel="noopener">${escape(script.title)}</a><a href="${escape(scriptHref+'/download')}">下载</a></div>`:'';
  return `<a class="shut" href="${close}" aria-label="关掉" tabindex="-1"></a><dialog open class="pop" aria-label="分派 ${escape(task.title)}">
-<div class="ph"><b>${escape(task.title)}</b>${tagChip(tags,task.style)}<span class="sp"></span><a class="btn ghost sm" href="${escape(link({rail:'log',rf:task.id,open:null})+'#t'+task.id)}">${icon(GLYPH.clock)}记录</a><a class="ib" href="${close}" aria-label="关掉">${icon(GLYPH.close)}</a></div>
+<div class="ph"><b>${escape(task.title)}</b>${stagePill(row.stage)}<span class="sp"></span><a class="btn ghost sm" href="${escape(link({rail:'log',rf:task.id,open:null})+'#t'+task.id)}">${icon(GLYPH.clock)}记录</a><a class="ib" data-task-close href="${close}" aria-label="关闭分派">${icon(GLYPH.close)}</a></div>
 ${ctx.notice&&ctx.form?.id===task.id?`<p class="notice" role="alert">${escape(ctx.notice)}</p>`:''}
 <form method="post" action="${escape(base+'/tasks/'+task.id)}">${hidden('csrf',csrf)}${hidden('version',task.version)}${hidden('back',link({open:null}))}
 <div class="ar"><span>剧名</span><div class="ins"><input type="text" name="title" value="${escape(form.title)}" maxlength="200" required aria-label="剧名"><input type="text" name="rename" value="${escape(form.rename)}" maxlength="200" placeholder="改名" aria-label="改名"><input type="text" name="note" value="${escape(form.note)}" maxlength="500" placeholder="备注" aria-label="备注"></div></div>
@@ -371,14 +438,14 @@ ${ctx.notice&&ctx.form?.id===task.id?`<p class="notice" role="alert">${escape(ct
 <div class="ar"><span>资产师</span>${choices('asset')}</div>
 <div class="ar"><span>组别</span><div class="picks">${groupChoices.map(([lead,name])=>`<label class="np"><input type="radio" name="group" value="${escape(lead)}"${form.group===lead?' checked':''}>${escape(name)}</label>`).join('')}${can.allGroups?`<label class="np"><input type="radio" name="group" value=""${form.group?'':' checked'}>不分组</label>`:''}</div></div>
 <div class="ar"><span>制作周</span>${weekPicks(form.week,today)}</div>
-<div class="ar"><span>日子</span><div class="ins"><input type="date" name="start" value="${escape(form.start??'')}" aria-label="开工"><input type="date" name="due" value="${escape(form.due??'')}" aria-label="交付"></div></div>
-${can.scripts?`<div class="ar"><span>剧本</span><div class="ins"><select name="script" aria-label="剧本"><option value="">没选</option>${scripts.map(item=>`<option value="${item.id}"${form.script===item.id?' selected':''}>${escape(item.title)}</option>`).join('')}</select><input type="number" name="episodes" value="${escape(form.episodes??'')}" min="0" max="10000" placeholder="集数" aria-label="集数" style="width:84px"></div></div>`:''}
+<div class="ar"><span>排期</span><div class="ins"><label>开工 <input type="date" name="start" value="${escape(form.start??'')}"></label><label>交付 <input type="date" name="due" value="${escape(form.due??'')}"></label></div></div>
+${can.scripts?`<div class="ar"><span>剧本</span><div class="ins"><select name="script" aria-label="剧本"><option value="">没选</option>${scripts.map(item=>`<option value="${item.id}"${form.script===item.id?' selected':''}>${escape(item.title)}</option>`).join('')}</select><input type="number" name="episodes" value="${escape(form.episodes??'')}" min="0" max="10000" placeholder="集数" aria-label="集数" style="width:84px">${scriptLinks}</div></div>`:''}
 <div class="ar"><span>原小说</span><div class="ins"><input type="text" name="novel" value="${escape(form.novel)}" maxlength="200" placeholder="原小说" aria-label="原小说"><input type="text" name="project" value="${escape(form.project)}" maxlength="100" placeholder="项目名（默认用剧名）" aria-label="项目名"></div></div>
 <div class="ar"><span>风格</span>${tagPicks('style',form.style,{tags,canTags:can.tags})}</div>
 <div class="ar"><span>小说版权</span>${tagPicks('rights',form.rights,{tags,canTags:can.tags})}</div>
 <div class="ar"><span>分表</span>${tagPicks('sheet',form.sheet,{tags,canTags:can.tags})}</div>
 <div class="ar"><span>交付</span><div class="picks"><label class="np"><input type="checkbox" name="delivered" value="1"${form.delivered?' checked':''}>交付了</label></div></div>
-<div class="pf"><span></span><button class="btn dark" type="submit">保存</button></div></form>
+<div class="pf">${row.facts.projectSeen?`<a class="btn sm" href="${escape(base+'/project?p='+encodeURIComponent(row.facts.projectName))}">打开项目</a>`:'<span></span>'}<button class="btn dark" type="submit">保存</button></div></form>
 <div class="pf"><form method="post" action="${escape(base+'/tasks/'+task.id+'/delete')}">${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<button class="btn ghost sm danger" type="submit">${icon(GLYPH.trash)}删掉这一行</button></form>
 ${task.script?`<form method="post" action="${escape(base+'/tasks/'+task.id+'/again')}">${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<select name="style" aria-label="新的风格">${tags.sets.style.filter(tag=>tag.id!==task.style).map(tag=>`<option value="${tag.id}">${escape(tag.name)}</option>`).join('')}</select><button class="btn sm add" type="submit">${icon(GLYPH.plus)}同一份剧本再做一个风格</button></form>`:''}</div>
 </dialog>`;
@@ -386,8 +453,8 @@ ${task.script?`<form method="post" action="${escape(base+'/tasks/'+task.id+'/aga
 function newDialog(ctx){
  const {base,csrf,groups,scripts,tags,link,can,me}=ctx,form=ctx.form?.id==='new'?ctx.form.values:{};
  const choices=[...groups].filter(([lead])=>can.allGroups||lead===me);
- return `<a class="shut" href="${escape(link({new:null}))}" aria-label="关掉" tabindex="-1"></a><dialog open class="pop top" aria-label="新建">
-<div class="ph"><b>新建一行</b><span class="sp"></span><a class="ib" href="${escape(link({new:null}))}" aria-label="关掉">${icon(GLYPH.close)}</a></div>
+ return `<a class="shut" href="${escape(link({new:null}))}" aria-label="关掉" tabindex="-1"></a><dialog open class="pop" aria-label="新建">
+<div class="ph"><b>新建一行</b><span class="sp"></span><a class="ib" data-task-close href="${escape(link({new:null}))}" aria-label="关掉">${icon(GLYPH.close)}</a></div>
 ${ctx.notice&&ctx.form?.id==='new'?`<p class="notice" role="alert">${escape(ctx.notice)}</p>`:''}
 <form method="post" action="${escape(base+'/tasks/new')}">${hidden('csrf',csrf)}${hidden('back',link({new:null}))}
 <div class="ar"><span>剧名</span><div class="ins"><input type="text" name="title" value="${escape(form.title??'')}" maxlength="200" required autofocus aria-label="剧名"></div></div>
