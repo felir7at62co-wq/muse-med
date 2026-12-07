@@ -178,7 +178,12 @@ def service_token(path):
 
 
 def upload(run, station_url, token_file):
-    """Send one saved run to the configured station; redirects are refused."""
+    """Send one saved run to the configured station; returns whether it had been received before."""
+    return upload_result(run, station_url, token_file)['duplicate']
+
+
+def upload_result(run, station_url, token_file):
+    """Send one saved run to the configured station and return its receipt: duplicate, and how it was stored (`complete`, `suspect`, `failed`)."""
     parts = urlsplit(station_url)
     loopback = parts.scheme == 'http' and parts.hostname in ('127.0.0.1', '::1')
     if (parts.scheme != 'https' and not loopback) or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
@@ -199,7 +204,7 @@ def upload(run, station_url, token_file):
             result = json.load(response)
             if response.status != 200 or not isinstance(result, dict) or result.get('accepted') is not True or not isinstance(result.get('duplicate'), bool):
                 raise CaptureError('数据站没有确认接收')
-            return result['duplicate']
+            return {'duplicate': result['duplicate'], 'stored': result.get('stored') if result.get('stored') in ('complete', 'suspect', 'failed') else None}
     except HTTPError as error:
         error.close()
         raise CaptureError('数据站接收失败，可用同一记录重发') from None

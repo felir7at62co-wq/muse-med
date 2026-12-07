@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import runner
 from extract import CaptureError
+from profile import parse_profile
 
 
 def command(*args, **kwargs):
@@ -132,13 +133,14 @@ compress lz4-v2
 auth-user-pass
 ''')
             (root / 'client.ovpn').chmod(0o600)
-            runner.read_profile(root, 'client.ovpn')
-            config = SimpleNamespace(vpn_timeout=40, browser_timeout=30, vpn_dns='10.240.0.1', seccomp=args.seccomp,
-                                     vpn_directory=root, vpn_profile='client.ovpn', image=args.image, memory_mib=1536,
-                                     cpus=1, pids_limit=256, station_url='http://127.0.0.1:1', service_token_file=root / 'unused')
+            profile = {'config': (root / 'client.ovpn').read_text(), 'ca': (root / 'ca.crt').read_text(),
+                       'cert': (root / 'client.crt').read_text(), 'key': (root / 'client.key').read_text()}
+            _address, _port, profile_files = parse_profile(**profile)
+            config = SimpleNamespace(vpn_timeout=40, browser_timeout=30, vpn_dns='10.240.0.1', seccomp=args.seccomp, image=args.image,
+                                     memory_mib=1536, cpus=1, pids_limit=256)
             credentials = {'cookies': [{'name': 'SESSION', 'domain': 'adxray-app.dataeye.com', 'value': 'synthetic-session'},
                                        {'name': 'tokenglobal', 'domain': '.dataeye.com', 'value': 'synthetic-token'}],
-                           'vpnUsername': 'synthetic-user', 'vpnPassword': 'synthetic-password'}
+                           'vpnUsername': 'synthetic-user', 'vpnPassword': 'synthetic-password', 'vpnProfile': profile}
             original_run = subprocess.run
             mode = 'connected'
             dropped = {'triggered': False}
@@ -156,11 +158,9 @@ auth-user-pass
                         time.sleep(4)
                     return subprocess.CompletedProcess(argv, 0, json.dumps(observation()), '')
                 return original_run(argv, *rest, **options)
-            with patch.object(runner, 'station_credentials', return_value=credentials), \
-                 patch.object(runner, 'credential_revision', return_value='a' * 64), \
-                 patch.object(runner.subprocess, 'run', side_effect=invoke):
+            with patch.object(runner.subprocess, 'run', side_effect=invoke):
                 try:
-                    result = runner.capture(config, address, 37327)
+                    result = runner.capture(config, address, 37327, credentials, 'a' * 64, profile_files)
                 except CaptureError:
                     auth = root / 'synthetic-auth'; auth.write_text('synthetic-user\nsynthetic-password\n'); auth.chmod(0o600)
                     diagnostic = original_run(['docker', 'run', '--rm', '--network', 'bridge', '--cap-drop=ALL', '--cap-add=NET_ADMIN',
@@ -176,7 +176,7 @@ auth-user-pass
                 print('synthetic VPN, tunnel DNS, isolated capture and cleanup: passed', flush=True)
                 mode = 'dropped'
                 try:
-                    runner.capture(config, address, 37327)
+                    runner.capture(config, address, 37327, credentials, 'a' * 64, profile_files)
                 except CaptureError as error:
                     if not dropped['triggered'] or error.reason != 'vpn-down':
                         raise

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from collect import parse_cookies, save, save_failure, save_run, saved_run, service_token, upload
+from collect import parse_cookies, save, save_failure, save_run, saved_run, service_token, upload, upload_result
 from extract import CaptureError, extract
 
 
@@ -143,6 +143,28 @@ class AdxCaptureTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             unknown_path, unknown = save_failure('untrusted-content', output)
             self.assertEqual(saved_run(unknown_path, output)['reason'], 'unknown')
+
+    def test_the_station_receipt_says_how_the_run_was_stored(self):
+        answers = iter([{'accepted': True, 'duplicate': False, 'stored': 'suspect'}, {'accepted': True, 'duplicate': True},
+                        {'accepted': True, 'duplicate': False, 'stored': 'unexpected'}])
+        class Receiver(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
+                self.wfile.write(json.dumps(next(answers)).encode())
+            def log_message(self, *_args):
+                pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Receiver)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                token = Path(tmp).resolve() / 'token'; token.write_text('t' * 43); token.chmod(0o600)
+                target = f'http://127.0.0.1:{server.server_port}'
+                self.assertEqual(upload_result({'status': 'failed'}, target, token), {'duplicate': False, 'stored': 'suspect'})
+                self.assertEqual(upload_result({'status': 'failed'}, target, token), {'duplicate': True, 'stored': None})
+                self.assertEqual(upload_result({'status': 'failed'}, target, token), {'duplicate': False, 'stored': None})
+        finally:
+            server.shutdown(); server.server_close(); thread.join(timeout=3)
 
     def test_upload_refuses_redirect_without_forwarding_the_token(self):
         paths = []

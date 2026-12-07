@@ -20,9 +20,10 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from collect import FAILURES, ensure_directory, parse_cookies, save, save_failure, save_run, saved_run, service_token, upload
+from collect import FAILURES, ensure_directory, parse_cookies, save, save_failure, save_run, saved_run, service_token, upload_result
 from extract import CaptureError, extract
-from profile import ProfileError, read_profile
+from profile import ProfileError, parse_profile
+from status import write_status
 from prepare_seccomp import OUTPUT_SHA256 as SECCOMP_SHA256
 
 PAUSE_REASONS = {'login-expired', 'access-denied', 'risk-control', 'rate-limited', 'vpn-auth'}
@@ -62,13 +63,16 @@ def station_credentials(station_url, token_file):
             return None
     try:
         with build_opener(ProxyHandler({}), NoRedirect).open(request, timeout=10) as response:
-            data = json.loads(response.read(32_769))
-        if not isinstance(data, dict) or set(data) != {'cookies', 'vpnUsername', 'vpnPassword'}:
+            data = json.loads(response.read(131_073))
+        if not isinstance(data, dict) or set(data) != {'cookies', 'vpnUsername', 'vpnPassword', 'vpnProfile'}:
             raise ValueError()
         data['cookies'] = parse_cookies(json.dumps(data['cookies']))
         for name in ('vpnUsername', 'vpnPassword'):
             if not isinstance(data[name], str) or not 1 <= len(data[name]) <= 512 or any(c in data[name] for c in '\x00\r\n'):
                 raise ValueError()
+        profile = data['vpnProfile']
+        if not isinstance(profile, dict) or set(profile) != {'config', 'ca', 'cert', 'key'} or any(not isinstance(v, str) for v in profile.values()):
+            raise ValueError()
         return data
     except HTTPError as error:
         status = error.code
@@ -93,8 +97,12 @@ def verify_container(identifier):
     pid = item.get('State', {}).get('Pid')
     added = host.get('CapAdd') or []
     dropped = host.get('CapDrop') or []
+    options = host.get('SecurityOpt') or []
     if (host.get('NetworkMode') != 'bridge' or host.get('Privileged') is not False
             or added not in (['NET_ADMIN'], ['CAP_NET_ADMIN']) or 'ALL' not in dropped
+            or not any(option in ('no-new-privileges', 'no-new-privileges:true', 'no-new-privileges=true') for option in options)
+            or not any(option.startswith('seccomp=') and option != 'seccomp=unconfined' for option in options)
+            or host.get('ReadonlyRootfs') is not True
             or not isinstance(pid, int) or pid <= 0):
         raise CaptureError('隔离容器配置无效')
     host_net = os.stat('/proc/self/ns/net').st_ino
@@ -124,8 +132,8 @@ def check_tunnel(identifier, dns):
     for address in addresses:
         require_tunnel(address)
     status = docker('exec', '--user', '10001:10001', identifier, 'sh', '-c',
-                    "awk '/^CapEff:/ {print $2}' /proc/self/status")
-    if status != '0000000000000000':
+                    "awk '/^(CapEff|NoNewPrivs|Seccomp):/ {print $1 $2}' /proc/self/status")
+    if sorted(status.split()) != ['CapEff:0000000000000000', 'NoNewPrivs:1', 'Seccomp:2']:
         raise CaptureError('浏览器运行身份不安全')
 
 
@@ -141,11 +149,11 @@ def wait_for_vpn(process, timeout):
     return 'failed'
 
 
-def capture(args, address, port):
+def capture(args, address, port, credentials, revision, profile_files):
+    """One disposable-container read. The profile text and the PEM files it names come from the credentials and never touch the host disk."""
     identifier = None
     vpn = None
     captured = None
-    revision = None
     try:
         lifetime = args.vpn_timeout + args.browser_timeout + 60
         identifier = docker('create', '--rm', '--init', '--network', 'bridge', '--dns', args.vpn_dns, '--env', 'HOME=/tmp',
@@ -155,7 +163,6 @@ def capture(args, address, port):
                             '--shm-size', '256m', '--log-driver', 'none',
                             '--tmpfs', '/tmp:rw,nosuid,nodev,mode=1777,size=512m',
                             '--tmpfs', '/run/adx-private:rw,nosuid,nodev,noexec,mode=0700,size=1m',
-                            '--mount', f'type=bind,src={args.vpn_directory},dst=/vpn,readonly',
                             args.image, 'sleep', str(lifetime))
         if not re.fullmatch(r'[0-9a-f]{64}', identifier):
             raise CaptureError('隔离容器未创建')
@@ -163,13 +170,11 @@ def capture(args, address, port):
         namespace = verify_container(identifier)
         if docker('exec', identifier, 'python3', '/opt/adx/server/firewall.py', namespace, address, port) != 'ready':
             raise CaptureError('隔离网络不可用', 'vpn-down')
-        credentials = station_credentials(args.station_url, args.service_token_file)
-        revision = credential_revision(credentials, args.service_token_file)
         vpn = subprocess.Popen(['docker', 'exec', '-i', identifier, 'python3', '/opt/adx/server/vpn.py'],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         assert vpn.stdin is not None and vpn.stdout is not None
         vpn.stdin.write(json.dumps({'username': credentials['vpnUsername'], 'password': credentials['vpnPassword'],
-                                    'profile': args.vpn_profile}))
+                                    'config': credentials['vpnProfile']['config'], 'files': profile_files}))
         vpn.stdin.close()
         state = wait_for_vpn(vpn, args.vpn_timeout)
         if state != 'ready':
@@ -215,14 +220,34 @@ def capture(args, address, port):
 
 
 def replay_pending(args):
+    """Send every saved run the station has not acknowledged; returns the station's receipt by file name."""
+    receipts = {}
     for path in sorted(args.output_dir.glob('run-*.json')):
         receipt = path.with_suffix('.sent')
         if receipt.exists():
             continue
         run = saved_run(path, args.output_dir)
-        upload(run, args.station_url, args.service_token_file)
+        receipts[path.name] = upload_result(run, args.station_url, args.service_token_file)
         fd = os.open(receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.close(fd)
+    return receipts
+
+
+def pending_count(output_dir):
+    """How many saved runs have not been acknowledged by the station."""
+    return sum(1 for path in output_dir.glob('run-*.json') if not path.with_suffix('.sent').exists())
+
+
+def record(output_dir, outcome, **fields):
+    """Write the status file; a status that cannot be written must not hide the run's own result."""
+    try:
+        write_status(output_dir, outcome, pending=pending_count(output_dir), **fields)
+    except OSError:
+        pass
+
+
+class PausedRun(CaptureError):
+    """The collector is paused and the stored credentials are the ones that were refused: nothing is read and nothing is recorded as a failure."""
 
 
 def main():
@@ -233,8 +258,6 @@ def main():
     parser = argparse.ArgumentParser(description='服务器一次 ADX 采集；应由受控计时器调用。')
     parser.add_argument('--station-url', required=True)
     parser.add_argument('--service-token-file', required=True, type=Path)
-    parser.add_argument('--vpn-directory', required=True, type=Path)
-    parser.add_argument('--vpn-profile', required=True)
     parser.add_argument('--vpn-dns', required=True)
     parser.add_argument('--image', required=True)
     parser.add_argument('--seccomp', required=True, type=Path)
@@ -248,12 +271,11 @@ def main():
     args = parser.parse_args()
     try:
         args.vpn_dns = str(ipaddress.IPv4Address(args.vpn_dns))
-        if (not re.fullmatch(r'sha256:[0-9a-f]{64}', args.image) or ',' in str(args.vpn_directory)
+        if (not re.fullmatch(r'sha256:[0-9a-f]{64}', args.image)
                 or not 1 <= args.vpn_timeout <= 300 or not 1 <= args.browser_timeout <= 300
                 or not 512 <= args.memory_mib <= 8192 or not 1 <= args.cpus <= 4 or not 64 <= args.pids_limit <= 1024):
             raise CaptureError('采集配置无效')
         private_settings_file(args.seccomp)
-        address, port = read_profile(args.vpn_directory, args.vpn_profile)
         ensure_directory(args.output_dir)
         lock = os.open(args.output_dir / 'worker.lock', os.O_WRONLY | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
         with os.fdopen(lock, 'w') as held:
@@ -265,6 +287,7 @@ def main():
             if args.resume:
                 pause.unlink(missing_ok=True)
             replay_pending(args)
+            marker = None
             if pause.exists():
                 try:
                     marker = json.loads(pause.read_text(encoding='utf-8'))
@@ -272,29 +295,51 @@ def main():
                             or marker['reason'] not in PAUSE_REASONS
                             or marker['revision'] is not None and not re.fullmatch(r'[0-9a-f]{64}', marker['revision'])):
                         raise ValueError()
-                    current = credential_revision(station_credentials(args.station_url, args.service_token_file), args.service_token_file)
-                    if hmac.compare_digest(current, marker['revision'] or ''):
-                        raise CaptureError('采集已暂停，请管理员更新凭证')
-                    pause.unlink()
                 except (ValueError, TypeError, UnicodeError):
                     raise CaptureError('采集暂停状态无效，请管理员检查') from None
             try:
-                result = capture(args, address, port)
+                credentials = station_credentials(args.station_url, args.service_token_file)
+                revision = credential_revision(credentials, args.service_token_file)
+                if marker is not None:
+                    if hmac.compare_digest(revision, marker['revision'] or ''):
+                        raise PausedRun('采集已暂停，请管理员更新凭证')
+                    pause.unlink()
+                try:
+                    address, port, profile_files = parse_profile(**credentials['vpnProfile'])
+                except ProfileError as error:
+                    raise CaptureError(str(error), 'vpn-auth') from None
+                result = capture(args, address, port, credentials, revision, profile_files)
+            except PausedRun:
+                record(args.output_dir, 'paused', reason=marker['reason'])
+                raise
             except CaptureError as error:
-                if error.reason in PAUSE_REASONS:
-                    fd = os.open(pause, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                    with os.fdopen(fd, 'w') as marker:
-                        json.dump({'reason': error.reason, 'revision': getattr(error, 'credential_revision', None)}, marker)
+                paused = error.reason in PAUSE_REASONS
+                if paused:
+                    fd = os.open(pause, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd, 'w') as written:
+                        json.dump({'reason': error.reason, 'revision': getattr(error, 'credential_revision', None)}, written)
                 save_failure(error.reason, args.output_dir)
                 try:
                     replay_pending(args)
                 except (CaptureError, OSError, subprocess.SubprocessError):
                     pass
+                record(args.output_dir, 'paused' if paused else 'failed', reason=error.reason)
                 raise
             save(result, args.output_dir)
-            save_run(result, args.output_dir)
-            replay_pending(args)
-            print(f"ADX 榜单已更新：{result['boardDate']}，{result['coverage']['total']} 条")
+            path, _run = save_run(result, args.output_dir)
+            board = {'boardDate': result['boardDate'], 'total': result['coverage']['total']}
+            try:
+                receipts = replay_pending(args)
+            except (CaptureError, OSError, subprocess.SubprocessError):
+                record(args.output_dir, 'failed', reason='network', board=board)
+                raise
+            stored = (receipts.get(path.name) or {}).get('stored')
+            if stored == 'suspect':
+                record(args.output_dir, 'suspect', reason='shrunk', board=board, stored=stored)
+                print(f"ADX 榜单疑似不全：{board['boardDate']}，{board['total']} 条，数据站没有采用；上次完整榜单保留。", file=sys.stderr)
+                return 1
+            record(args.output_dir, 'updated', board=board, stored=stored)
+            print(f"ADX 榜单已更新：{board['boardDate']}，{board['total']} 条")
     except (CaptureError, ProfileError, OSError, ValueError, subprocess.SubprocessError) as error:
         message = str(error) if isinstance(error, (CaptureError, ProfileError)) else '采集环境不可用'
         print(f'采集未完成：{message}；上次完整结果保留。', file=sys.stderr)
