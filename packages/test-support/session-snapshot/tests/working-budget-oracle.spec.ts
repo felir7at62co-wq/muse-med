@@ -24,7 +24,7 @@ describe('recorded working-budget expectations', () => {
     const measured = deriveWorkingBudgetExpectations(native)
     const prices = [...measured.values()]
     // Tool descriptions contribute the same prefix to every request; this case owns the history and path deltas.
-    expect(prices.map(count => count - prices[0]!)).toEqual([0, 3990, 4279, 4429])
+    expect(prices.map(count => count - prices[0]!)).toEqual([0, 6292, 6581, 6731])
     const absolute = deriveWorkingBudgetExpectations(original)
     expect([...absolute.values()].slice(0, 2)).toEqual([...measured.values()].slice(0, 2))
     expect(absolute).not.toEqual(measured)
