@@ -251,7 +251,27 @@ export interface VideoPaymentTarget {
  * @returns Observed request/preview fields and conditions still requiring evidence, or no specialized explanation.
  */
 export function compoundRepairScopeFeedback(ctx: Context, projection: IntentReader | undefined,
-  agent: Agent | undefined, target: VideoPaymentTarget) {
+  agent: Agent | undefined, target: VideoPaymentTarget): {
+    kind: 'compound_repair_needs_review'
+    grants_approval: boolean
+    requested: {
+      episode: number
+      pack: number
+      storyboard_id: number
+      approximate_cost_cny?: string
+      episode_total_limit_cny?: string
+    }
+    supplied_preview: {
+      script_id: number
+      episode: number | null
+      pack: number | null
+      storyboard_id: number
+      idempotency_key: string
+      matches_requested_target: boolean
+    }
+    required_evidence: string[]
+    confirmation: { kind: 'native_exact_preview_question'; status: 'not_requested' }
+  } | undefined {
   if (!agent || !projection || !target.key || !target.storyboardId) return
   for (const actor of operatorScopes(ctx, agent)) {
     const state = projection.stateOf(actor.session)

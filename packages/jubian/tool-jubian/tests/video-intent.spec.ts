@@ -62,8 +62,9 @@ it('explains observed repair fields while keeping compound payment and all confi
   const withoutPack = { ...board }
   delete withoutPack.pack
   for (const target of [{ ...board, storyboardId: 124 }, { ...board, episode: 9 }, { ...board, pack: 3 }, withoutPack]) {
-    expect(read(target)).toMatchObject({ supplied_preview: { matches_requested_target: false },
-      required_evidence: expect.arrayContaining(['requested_target_match']) })
+    const feedback = read(target)
+    expect(feedback).toMatchObject({ supplied_preview: { matches_requested_target: false } })
+    expect(feedback?.required_evidence).toContain('requested_target_match')
   }
   const root = await ledger()
   await expect(assertPaidVideoIntent(ctx, projection(current), owner, board, root)).rejects.toThrow('第8集第2镜')
