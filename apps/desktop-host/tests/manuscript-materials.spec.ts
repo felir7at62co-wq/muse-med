@@ -192,6 +192,47 @@ it('rejects full selections over the aggregate body budget without returning a h
   expect(exact.documents[0]?.coverage.full_document).toBe(true)
 })
 
+const episode = (number: number, filler = '乙乙乙乙乙乙乙乙乙乙') =>
+  [`第${number}集`, `${number}-1 堂屋 日 内`, `甲：${filler}。`].join('\n')
+
+it('tells how to cut a too long merged manuscript into episode batches, counting the neighbours a selection also returns', async () => {
+  const root = await workspace({ 'current.md': ['题名', ...Array.from({ length: 6 }, (_unused, at) => episode(at + 1))].join('\n') })
+  const each = episode(1).length + 1
+  const tight = { ...limits, maxMaterialChars: each * 4 + 1 }
+  const refusal = await materials(root, [{ role: 'current', path: 'current.md' }], tight)
+    .then(() => '', (error: unknown) => error instanceof Error ? error.message : String(error))
+  expect(refusal).toContain('MANUSCRIPT_MATERIALS_BUDGET')
+  expect(refusal).toContain('请缩小集数或明确行范围')
+  expect(refusal).toContain('可以按集分成 2 批：第1–3集、第4–6集')
+  expect(refusal).toContain('前后各一集')
+  // Each batch the refusal names is itself accepted, with its neighbours, and one episode more is not.
+  for (const episodes of [[1, 2, 3], [4, 5, 6]]) {
+    const batch = await materials(root, [{ role: 'current', path: 'current.md', episodes }], tight)
+    expect(batch.documents[0]?.coverage.full_document).toBe(false)
+  }
+  await expect(materials(root, [{ role: 'current', path: 'current.md', episodes: [1, 2, 3, 4] }], tight))
+    .rejects.toThrow('MANUSCRIPT_MATERIALS_BUDGET')
+  // A reference file returns no neighbours, so its batches are the plain ones.
+  await writeFile(join(root, 'tiny.md'), '甲')
+  const reference = await materials(root, [{ role: 'current', path: 'tiny.md' }, { role: 'reference', path: 'current.md' }],
+    { ...limits, maxMaterialChars: each * 2 + 2 })
+    .then(() => '', (error: unknown) => error instanceof Error ? error.message : String(error))
+  expect(reference).toContain('可以按集分成 3 批：第1–2集、第3–4集、第5–6集')
+  expect(reference).not.toContain('前后各一集')
+})
+
+it('names an episode that alone is over the limit, and gives no batches for a file whose episodes cannot be told apart', async () => {
+  const root = await workspace({ 'big.md': [episode(1), episode(2, '乙'.repeat(200))].join('\n'), 'flat.md': '甲乙丙丁戊己庚辛' })
+  const big = await materials(root, [{ role: 'current', path: 'big.md' }], { ...limits, maxMaterialChars: 60 })
+    .then(() => '', (error: unknown) => error instanceof Error ? error.message : String(error))
+  expect(big).toContain('连前后各一集就有')
+  expect(big).toContain('要用明确行范围分段')
+  const flat = await materials(root, [{ role: 'current', path: 'flat.md' }], { ...limits, maxMaterialChars: 3 })
+    .then(() => '', (error: unknown) => error instanceof Error ? error.message : String(error))
+  expect(flat).toContain('MANUSCRIPT_MATERIALS_BUDGET')
+  expect(flat).not.toContain('分成')
+})
+
 it('checks document and extraction budgets without silently returning a prefix', async () => {
   const root = await workspace()
   await expect(materials(root, [{ role: 'current', path: 'missing.md' }, { role: 'candidate', path: 'also-missing.md' }],
