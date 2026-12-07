@@ -1,7 +1,7 @@
 import { createElement as h, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isMainOf } from './sources.js'
 import { currentPart, runStatsOf, usageOf } from './text.js'
-import { AlertIcon, PlusIcon, CloseIcon, ChevronLeftIcon, GearIcon, ShareIcon, SideIcon, TerminalIcon, FolderIcon, MonitorIcon } from './icons.js'
+import { PlusIcon, CloseIcon, ChevronLeftIcon, GearIcon, ShareIcon, SideIcon, TerminalIcon, FolderIcon, MonitorIcon } from './icons.js'
 import { BotMark } from './mark.js'
 import { DetailsAvatar } from './details-avatar.js'
 import { GlobeIcon, Favicon } from './browser-pane.js'
@@ -231,58 +231,6 @@ function GroupOverview({ room, roster, actions, usage, useWork, openSettings }) 
   ]
 }
 
-function BotSessions({ bot, part, roster, run, useSessions, actions, running, readOnly, openCurrent }) {
-  const runningOf = id => running?.[id] === true
-  const assignment = entry => roster.autoModels === true && entry.taskModel ? { model: entry.taskModel, effort: entry.taskEffort } : undefined
-  const open = (bot.openParts ?? []).map(entry => ({ id: entry.sessionId, open: true, running: runningOf(entry.sessionId), task: assignment(entry) }))
-  const backgroundRunning = open.some(entry => entry.running)
-  const entries = [
-    { id: part, current: true, running: runningOf(part), task: assignment(bot) },
-    ...open,
-    ...(bot.parts ?? []).filter(id => id !== part && !open.some(entry => entry.id === id)).reverse().map(id => ({ id })),
-  ]
-  const rows = useSessions(list => entries.map(entry => list.byId?.[entry.id]), rowsEqual)
-  const total = entries.length
-  const openPart = (entry) => {
-    if (entry.current) return openCurrent
-    return () => run(actions.openPart(bot.id, entry.id, entry.running))
-  }
-  return h('div', { className: 'bt-drawer-model' },
-    h('div', { className: 'bt-agent-sessions-head' },
-      h('div', { className: 'bt-section-title' }, t('Sessions')),
-      h('button', { type: 'button', className: 'bt-agent-sessions-new', disabled: readOnly, onClick: () => run(actions.newPart(bot.id)) }, h(PlusIcon), t('New session'))),
-    backgroundRunning
-      ? h('div', { className: 'bt-agent-sessions-warn', role: 'status' },
-          h(AlertIcon),
-          h('span', null, t('A running session keeps using model calls in the background.')))
-      : null,
-    h('div', { className: 'bt-agent-sessions' }, entries.map((entry, index) => {
-      const row = rows[index]
-      const when = row?.updatedAt ?? row?.createdAt
-      const label = row?.title && row.title.trim() !== '' ? row.title : t('Session {number}', { number: total - index })
-      const title = entry.current ? t('Current session') : entry.open && entry.running ? t('Open this running session') : entry.open ? t('Open this session') : t('Open this earlier session')
-      const model = entry.task === undefined ? undefined : modelOf(entry.task, roster)
-      const effort = entry.task?.effort
-      const thinking = model && (roster.models ?? []).find(candidate => candidate.ref === model.ref)?.reasoning?.efforts
-      const selection = model ? `${model.name} · ${effort === undefined ? t('Default') : thinking?.find(level => level.id === effort)?.name ?? effort}` : undefined
-      return h('button', {
-        key: entry.id, type: 'button', 'aria-current': entry.current || undefined,
-        disabled: readOnly && !entry.current,
-        className: `bt-agent-session${entry.current ? ' is-current' : ''}${entry.running ? ' is-running' : ''}`,
-        title, onClick: openPart(entry),
-      },
-        selection === undefined ? h('span', { className: 'bt-agent-session-name' }, label)
-          : h('span', { className: 'bt-agent-session-copy' },
-              h('span', { className: 'bt-agent-session-name' }, label),
-              h('span', { className: 'bt-agent-session-name bt-agent-session-model', title: selection }, selection)),
-        h('span', { className: 'bt-agent-session-meta' },
-          entry.running ? h('span', { className: 'bt-agent-session-run', role: 'status' }, t('Running'))
-            : entry.current ? t('Current')
-              : when ? new Date(when).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''))
-    })))
-}
-const rowsEqual = (a, b) => a.length === b.length && a.every((row, index) => row?.title === b[index]?.title && row?.updatedAt === b[index]?.updatedAt && row?.createdAt === b[index]?.createdAt)
-
 // Muse: a box of the details page that names itself in its first row; the boxes line up
 // with the memory row above them.
 const DetailsCard = ({ children }) => h('div', { className: 'bt-set-card bt-dsec' }, children)
@@ -443,11 +391,6 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
           h('div', { className: 'bt-section-title' }, t('Waiting for')),
           h('ul', { className: 'bt-bot-waits' }, waitRows.map(row =>
             h('li', { key: row.key }, row.label, Number.isFinite(row.since) ? h(Elapsed, { at: row.since }) : null)))),
-        h(BotSessions, {
-          key: 'sessions', bot, part, roster, run, useSessions, actions,
-          running: roster.partsRunning, readOnly: roster.readOnly,
-          openCurrent: () => { close(); actions.openSession(part ?? sessionId) },
-        }),
         h(RunStats, { key: 'stats', bot, part, running, actions }),
         h('div', { key: 'model', className: 'bt-drawer-model' },
           h('div', { className: 'bt-section-title' }, t('Model')),

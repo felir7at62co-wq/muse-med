@@ -15,7 +15,7 @@ const ok=value=>({code:200,...value});
 function fake(){
  const state={projects:{7:[9,10],8:[9]},tasks:{9:[{id:501,taskName:'镜1',taskStatus:'succeeded',realCost:'2.5',createTime:'2026-11-28 10:00:00'}],10:[]},
   boards:{9:[{id:601,scriptId:9,episodeId:31,storyboardName:'EP1-P1'}],10:[]},manuscripts:{7:[{id:12,scriptName:'误入婚房',episodeCount:2,updateTime:'2026-11-20 08:00:00'}],8:[]},
-  file:Buffer.from('第1集\n台词一\n第2集\n台词二'),balanceRefused:new Set(),expired:new Set(),busy:false,sent:[]};
+  file:Buffer.from('第1集\n台词一\n第2集\n台词二'),assets:{},assetTotalExtra:0,balanceRefused:new Set(),expired:new Set(),busy:false,sent:[]};
  const users={'tok-a':7,'tok-b':8};
  const fetch=async(url,init)=>{
   const text=String(url);state.sent.push({url:text,method:init.method,authorization:init.headers?.authorization??null});
@@ -34,6 +34,7 @@ function fake(){
   if(path.startsWith('/aigc/storyboard/list'))return json(pageOf(state.boards[script]));
   if(path.startsWith('/aigc/episode/list'))return json(pageOf([{id:31,episodeCount:1,episodeName:'第1集'}]));
   if(path.startsWith('/admin/aigc/video/task/list'))return json(pageOf(state.tasks[script]));
+  if(path.startsWith('/aigc/asset/list')){const page=pageOf(state.assets[script]?.[query.get('assetType')]??[]);return json({...page,total:page.total+state.assetTotalExtra});}
   if(path.startsWith('/script/center/pool/list'))return json(pageOf(state.manuscripts[user]));
   if(path==='/script/center/pool/manuscriptFile/12')return json(ok({data:{manuscriptFileName:'误入婚房.txt',manuscriptFileUrl:'https://tos.example/12.txt?sig=1'}}));
   return new Response('{}',{status:404});
@@ -202,22 +203,74 @@ test('manuscripts are written once as final scripts with source jubian, and not 
  assert.ok(db.prepare('SELECT sha256 FROM jubian_manuscripts WHERE manuscript_id=12').get().sha256);
 });
 
-test('a refresh runs one person now, at most once per interval, and reads an asked-for project in full', async t=>{
- const {db,sync,upstream,tick}=await setup(t);
- const first=sync.refresh(A,{project:9});
+test('a refresh without a project runs that person\'s round now, at most once per interval', async t=>{
+ const {sync,upstream,tick}=await setup(t);
+ const first=sync.refresh(A);
  assert.equal(first.started,true);
  assert.equal((await first.done).result,'ok');
  assert.ok(upstream.state.sent.every(request=>request.authorization==='Bearer tok-a'));
- assert.ok(db.prepare('SELECT detail_at FROM jubian_projects WHERE script_id=9').get().detail_at);
- assert.deepEqual(sync.refresh(A,{project:9}),{started:false,reason:'recent'});
+ assert.ok(upstream.state.sent.some(request=>request.url.includes('/quota/account/listUser')),'the round reads the balance');
+ assert.deepEqual(sync.refresh(A),{started:false,reason:'recent'});
  tick(2*60000);
- assert.equal(sync.refresh(A,{project:9}).started,true);
- // A project this person does not see is not read in full.
- tick(2*60000);
- const other=sync.refresh(B,{project:10});
- await other.done;
- assert.equal(db.prepare('SELECT detail_at FROM jubian_projects WHERE script_id=10').get()?.detail_at??null,null);
+ assert.equal(sync.refresh(A).started,true);
  assert.deepEqual(sync.refresh('cccccccccccccccc'),{started:false,reason:'not-ready'});
+});
+
+test('a refresh with a project reads only that project; an unseen one is looked up first and one the person does not see is not read', async t=>{
+ const {db,sync,upstream,tick}=await setup(t);
+ const paths=from=>upstream.state.sent.slice(from).map(request=>new URL(request.url).pathname.slice('/prod-api'.length));
+ // A has never been seen with project 9: the project list is read first, then only project 9.
+ assert.equal((await sync.refresh(A,{project:9}).done).result,'ok');
+ assert.deepEqual([...new Set(paths(0))].sort(),['/admin/aigc/video/task/list','/aigc/asset/list','/aigc/episode/list','/aigc/script/list','/aigc/storyboard/list']);
+ assert.ok(upstream.state.sent.every(request=>!/scriptId=10\b/.test(request.url)),'no other project is read');
+ assert.ok(db.prepare('SELECT detail_at FROM jubian_projects WHERE script_id=9').get().detail_at);
+ assert.deepEqual(db.prepare('SELECT asset_type,complete FROM jubian_asset_reads WHERE script_id=9 ORDER BY asset_type').all().map(row=>[row.asset_type,row.complete]),[[1,1],[2,1],[3,1],[4,1]]);
+ // Now A is known to see project 9: no project list this time.
+ tick(2*60000);const before=upstream.state.sent.length;
+ assert.equal((await sync.refresh(A,{project:9}).done).result,'ok');
+ assert.equal(paths(before).includes('/aigc/script/list'),false);
+ // B does not see project 10: B's list is read, and project 10 is not.
+ const sent=upstream.state.sent.length;
+ assert.equal((await sync.refresh(B,{project:10}).done).result,'not-visible');
+ assert.deepEqual(paths(sent),['/aigc/script/list']);
+ assert.equal(db.prepare('SELECT count(*) n FROM jubian_runs WHERE kind=?').get('project').n,3);
+});
+
+test('refreshes of one project inside the interval become one read when it ends', async t=>{
+ const timers=[];
+ const {sync,upstream,tick}=await setup(t,{setTimer:(work,ms)=>{timers.push({work,ms});return timers.length;},clearTimer:()=>{}});
+ await sync.refresh(A,{project:9}).done;
+ for(let n=0;n<3;n++)assert.deepEqual(sync.refresh(A,{project:9}),{started:false,queued:true});
+ assert.equal(timers.length,1);assert.equal(timers[0].ms,2*60000);
+ // Another project and the person's own round are separate.
+ assert.equal(sync.refresh(A).started,true);
+ tick(2*60000);const before=upstream.state.sent.length;
+ timers[0].work();
+ await sync.close();
+ assert.ok(upstream.state.sent.slice(before).some(request=>request.url.includes('/aigc/storyboard/list?scriptId=9')),'the queued read ran');
+});
+
+test('assets: status as the desktop reads it, no preview address or failure text, and only a complete read removes', async t=>{
+ const {db,sync,upstream,tick}=await setup(t,{maxListPages:1});
+ upstream.state.assets[9]={1:[{id:701,scriptId:9,assetType:1,assetName:'林晚',hsAssetStatus:'Active',assetUrl:'https://tos.example/p.png',isLocal:1,createTime:'2026-11-28 09:00:00'},
+  {id:702,scriptId:9,assetName:'阿明',hsAssetId:'hs-702'},{id:703,scriptId:9,assetName:'房间',failReason:'违规'},{id:704,scriptId:9,assetName:'杯子'}]};
+ assert.equal((await sync.refresh(A,{project:9}).done).result,'ok');
+ const rows=()=>db.prepare('SELECT asset_id,asset_type,name,status,failed,is_local FROM jubian_assets WHERE script_id=9 ORDER BY asset_id').all().map(row=>({...row}));
+ assert.deepEqual(rows(),[{asset_id:701,asset_type:1,name:'林晚',status:'Active',failed:0,is_local:1},{asset_id:702,asset_type:1,name:'阿明',status:'Processing',failed:0,is_local:0},
+  {asset_id:703,asset_type:1,name:'房间',status:'Failed',failed:1,is_local:0},{asset_id:704,asset_type:1,name:'杯子',status:null,failed:0,is_local:0}]);
+ const columns=db.prepare("SELECT name FROM pragma_table_info('jubian_assets')").all().map(row=>row.name);
+ assert.deepEqual(columns,['asset_id','script_id','asset_type','name','status','failed','is_local','created_at','first_seen_at','seen_at']);
+ const firstSeen=db.prepare('SELECT first_seen_at FROM jubian_assets WHERE asset_id=701').get().first_seen_at;
+ // 剧变 reports more than one page holds: 702 is missing from the page read, but the read is incomplete, so nothing is removed.
+ upstream.state.assets[9][1]=upstream.state.assets[9][1].filter(row=>row.id!==702);upstream.state.assetTotalExtra=2;
+ tick(2*60000);await sync.refresh(A,{project:9}).done;
+ assert.deepEqual(rows().map(row=>row.asset_id),[701,702,703,704]);
+ assert.deepEqual({...db.prepare('SELECT total,complete FROM jubian_asset_reads WHERE script_id=9 AND asset_type=1').get()},{total:5,complete:0});
+ // A complete read removes what 剧变 no longer lists and keeps the first time each asset was seen.
+ upstream.state.assetTotalExtra=0;tick(2*60000);await sync.refresh(A,{project:9}).done;
+ assert.deepEqual(rows().map(row=>row.asset_id),[701,703,704]);
+ assert.equal(db.prepare('SELECT first_seen_at FROM jubian_assets WHERE asset_id=701').get().first_seen_at,firstSeen);
+ assert.equal(db.prepare('SELECT seen_at FROM jubian_assets WHERE asset_id=701').get().seen_at>firstSeen,true);
 });
 
 test('no token is sent when the 剧变 base may not carry one', async t=>{

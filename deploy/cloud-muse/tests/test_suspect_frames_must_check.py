@@ -1,7 +1,10 @@
 """suspect_frames --must-check: the frames whose person and clothes must be checked against the picture before an episode is handed back."""
 from __future__ import annotations
 
+import argparse
+import contextlib
 import importlib.util
+import io
 import json
 import pathlib
 import sys
@@ -82,6 +85,58 @@ class MustCheck(unittest.TestCase):
         lines = '\n'.join(f"| {x['frame']} | 对 |" for x in result[0]['frames'])
         (self.root / 'qa' / '第1集-回帧核对.md').write_text(lines, encoding='utf-8')
         self.assertEqual(self.m.verify_review(str(self.root), result), {})
+
+
+    def test_names_the_qa_note_declares_as_extras_are_listed_apart_and_not_counted(self):
+        (self.root / 'episodes' / '第1集.md').write_text('1-1 客厅 日 内\n人物：周子彻、程嘉穗、竞标者若干（多人）、评委若干、路人甲\n▲周子彻站着。\n', encoding='utf-8')
+        (self.root / 'qa' / '第1集-待核.md').write_text('# 待核\n- 群演类不进表：本集人物行里的「竞标者若干／评委若干／女评委」这类群演不进人物表。\n', encoding='utf-8')
+        e = self.result()
+        self.assertEqual(e['not_in_table'], ['路人甲'])
+        self.assertEqual(e['exempt'], ['竞标者若干', '评委若干'])
+        text = '\n'.join(self.m.must_check_lines(str(self.root), [e], {}, None))
+        self.assertIn('已声明豁免（群演，不算表外）：竞标者若干、评委若干', text)
+        self.assertIn('人物行表外 1 个名字', text)
+        self.assertIn('已声明豁免 2 个名字（不计）', text)
+
+    def test_a_name_the_note_does_not_declare_stays_out_of_the_table_even_when_a_similar_one_is(self):
+        (self.root / 'episodes' / '第1集.md').write_text('1-1 客厅 日 内\n人物：周子彻、评委若干、评委乙\n▲周子彻站着。\n', encoding='utf-8')
+        (self.root / 'qa' / '第1集-待核.md').write_text('- 群演类不进表：本集人物行里的「评委若干」。\n', encoding='utf-8')
+        e = self.result()
+        self.assertEqual((e['not_in_table'], e['exempt']), (['评委乙'], ['评委若干']))
+
+    def run_main(self, **options):
+        args = argparse.Namespace(drama=str(self.root), ep=[], verify=True, json=False, no_save=False, **options)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = self.m.main_must_check(args)
+        return code, out.getvalue()
+
+    def test_the_first_line_says_how_many_are_listed_of_how_many_and_the_whole_list_is_saved_with_exact_totals(self):
+        code, out = self.run_main()
+        first, last = out.splitlines()[0], out.rstrip().splitlines()[-1]
+        saved = next(self.root.glob('work/证据-suspect_frames-*.txt'))
+        self.assertIn(f'完整清单见 {saved}', first)
+        self.assertRegex(first, r'^本次列出 \d+ 帧，完整 \d+ 帧，')
+        self.assertTrue(last.startswith('合计：共 1 集，要打开 '))
+        self.assertIn('回帧核对.md 缺', last)
+        self.assertEqual(code, 1)
+        self.assertEqual(saved.read_text(encoding='utf-8').splitlines()[1:], out.splitlines()[1:])
+
+    def test_no_save_says_so_and_writes_nothing_and_json_carries_the_totals(self):
+        args = argparse.Namespace(drama=str(self.root), ep=[], verify=True, json=False, no_save=True)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.m.main_must_check(args)
+        self.assertIn('这次没落盘', buf.getvalue().splitlines()[0])
+        self.assertFalse((self.root / 'work').exists())
+        args.json = True
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.m.main_must_check(args)
+        data = json.loads(buf.getvalue())
+        self.assertEqual(data['totals']['episodes'], 1)
+        self.assertEqual(data['totals']['frames'], sum(len(e['frames']) for e in data['episodes']))
+        self.assertFalse((self.root / 'work').exists())
 
 
 if __name__ == '__main__':

@@ -132,10 +132,10 @@
 | 方法与路径 | 内容 |
 |---|---|
 | `GET /api/douyin-topic/board?from=&to=&category=` | 抖音日增榜（`DouyinGainBoard`）。`from`、`to` 规则同榜单的起止日期，都不给时取有读数的最近一天；从没读过话题时返回 404。 |
-| `GET /api/douyin-collection?from=&to=&category=&q=&sort=&page=&limit=` | 抖音全部收录的一页（`DouyinCollectionPage`）。`from`、`to` 按收录日期筛，可以只给一头；`q` 搜剧名、话题名和合集名；`sort` 为 `heat`（最新话题播放量，默认）、`recent`（收录早晚，新的在前）或 `gain`（最新一天的涨幅）；`limit` 为 1–100。 |
+| `GET /api/douyin-collection?from=&to=&category=&q=&sort=&page=&limit=` | 抖音全部收录的一页（`DouyinCollectionPage`）。`from`、`to` 按收录日期筛，可以只给一头；`q` 搜剧名、话题名和合集名；`sort` 为 `heat`（最新话题播放量，默认）、`recent`（收录早晚，新的在前）或 `gain`（最新一天的涨幅）；`limit` 为 1–100。`latestReadingDay` 是所有话题读数里最新的那天（还没读过为 null）；话题每天轮着读，每行 `topic.day` 可能比它早，两个一比就知道这行的播放量是几天前的。 |
 | `GET /api/douyin-collection/:id/days?days=` | 一部剧最近 `days` 天（1–365，默认 30）每天的记录，从早到晚：话题读数 `views`、`gain`，搜索看到的 `posts`、`likes`、`episodes`；那天哪个来源都没有就不出这一行。全部收录里没有这部剧时返回 404。 |
 
-- **日增**：某天的涨幅是当天读数减前一天读数，两天都要有读数、而且是同一个话题；缺一天就没有涨幅，也不补。日增榜按所选日子的涨幅合计从大到小排，一样的同名次；所选日子里一天涨幅都算不出的剧不上榜。只看一天时，`previous` 是前一天（那天有读数时），`rankChange` 是前一天的名次减今天的名次。`rising` 表示最近 `MUSE_DATA_DOUYIN_TOPIC_RISING_DAYS` 天每天都在涨。
+- **日增**：某天的涨幅是当天读数减前一天读数，两天都要有读数、而且是同一个话题；缺一天就没有涨幅，也不补。日增榜按所选日子的涨幅合计从大到小排，一样的同名次；所选日子里一天涨幅都算不出的剧不上榜。只看一天时，`previous` 是前一天（那天有读数时），`rankChange` 是前一天的名次减今天的名次。`rising` 表示最近 `MUSE_DATA_DOUYIN_TOPIC_RISING_DAYS` 天每天都在涨。话题每天轮着读（见 [hit-transcription.md](hit-transcription.md) 「每天读一次话题播放量」），只有每天都读的剧（默认涨得最快的 60 部）和刚好连着两天轮到的剧算得出日增，所以日增榜每天约 60 多部，不是全部收录的剧。
 - **收录**：有话题读数的红果剧都收进来；成员搜索每读到一页新的（缓存里读出的页不算），帖子对得上红果剧的记在那部剧下，带合集但对不上红果剧的记在合集下（`douyin-mix:<合集编号>`）。合集后来对上了红果剧，就并到那部剧下，收录时间取早的那次。数据站启动时把搜索缓存里还在的页按它们当初读到的时间补记一遍。
 - **留存**：话题读数每天一行；搜索看到的也每天一行（`douyin_seen_days`），同一天再看到就合进那一行，最多记 500 条帖子。之前的日子不改。
 - **收录日期**：`firstCollectedAt` 是两个来源里最早的一次，`lastSeenDate` 是最近一次读到的北京日期。大类取对上的红果剧的大类；对不上红果剧的合集没有大类，选了大类时不显示。

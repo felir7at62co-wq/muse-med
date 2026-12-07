@@ -74,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 009751d321d24c4942b1951906b8c17502a6fec1
+          ref: e6de02ddccf62ae6194ce7289c36fa4c506dfb02
 
       - name: Resolve repository version
         id: version
@@ -134,7 +134,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 009751d321d24c4942b1951906b8c17502a6fec1
+          ref: e6de02ddccf62ae6194ce7289c36fa4c506dfb02
 
       - uses: actions/setup-python@v7
         with:
@@ -178,7 +178,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 009751d321d24c4942b1951906b8c17502a6fec1
+          ref: e6de02ddccf62ae6194ce7289c36fa4c506dfb02
           persist-credentials: false
 
       - uses: pnpm/action-setup@v5.0.0

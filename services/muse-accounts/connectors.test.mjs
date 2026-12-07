@@ -54,10 +54,11 @@ async function upstream(t){
 }
 
 async function gateway(t,{keyMode=0o600,configured=true,readsPerMinute=60,now=Date.now,plaintextAllowed=['nexus','drama-shell'],exams,billing,bases={}}={}){
- const dir=await mkdtemp(join(tmpdir(),'muse-connectors-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const dir=await mkdtemp(join(tmpdir(),'muse-connectors-'));let store;
+ t.after(async()=>{await store?.close();await rm(dir,{recursive:true,force:true});});
  const keyFile=join(dir,'connector.key');await writeFile(keyFile,Buffer.alloc(32,7).toString('hex'));await chmod(keyFile,keyMode);
  const up=await upstream(t);
- const store=await openConnectorStore({dir:join(dir,'connectors'),keyFile:configured?keyFile:undefined,now});t.after(()=>store.close());
+ store=await openConnectorStore({dir:join(dir,'connectors'),keyFile:configured?keyFile:undefined,now});
  // The fake upstreams are plain http on loopback, so the tests name both connectors as allowed unless a test says otherwise.
  const connectors=createConnectors({store,upstreams:createConnectorUpstreams({nexusBase:up.base+'/nexus',shellBase:up.base+'/shell',timeoutMs:5000,pageSize:2}),
   bases:{nexus:up.base+'/nexus','drama-shell':up.base+'/shell',...bases},plaintextAllowed,readsPerMinute,now,exams,billing});
@@ -73,7 +74,8 @@ async function gateway(t,{keyMode=0o600,configured=true,readsPerMinute=60,now=Da
 }
 
 test('connectors answer 503 when no usable key file is set',async t=>{
- for(const options of [{configured:false},{keyMode:0o644}]){
+ const cases=[{configured:false}];if(process.platform!=='win32')cases.push({keyMode:0o644});
+ for(const options of cases){
   const f=await gateway(t,options);
   const reply=await f.call('/api/muse/connectors');assert.equal(reply.status,503);assert.equal(reply.body.code,'connector_not_configured');
  }
@@ -87,7 +89,10 @@ test('a key file holds 32 bytes as raw, hex or base64',async t=>{
   const file=join(dir,name);await writeFile(file,content,{mode:0o600});assert.equal((await readConnectorKey(file)).length,32);
  }
  const short=join(dir,'short');await writeFile(short,'abc',{mode:0o600});await assert.rejects(readConnectorKey(short),/32 bytes/);
- // systemd credentials arrive as 0440 (the ACL mask shows as group read); only inside the credentials directory is that accepted.
+});
+
+test('a systemd credential key may have group read inside its credentials directory',{skip:process.platform==='win32'},async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'muse-systemd-connector-key-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const credentials=join(dir,'credentials');await mkdir(credentials);const handed=join(credentials,'connector-key');
  await writeFile(handed,Buffer.alloc(32,4));await chmod(handed,0o440);
  assert.equal((await readConnectorKey(handed,{CREDENTIALS_DIRECTORY:credentials})).length,32);

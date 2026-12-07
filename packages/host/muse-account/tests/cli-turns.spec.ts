@@ -123,7 +123,7 @@ it.each(['owner', 'chat'] as const)('reads with the account\'s rights in a %s tu
   expect(client.ability).toHaveBeenCalledTimes(1)
 })
 
-it('answers a turn this account did not ask only the selection reads, through their outside views, and never who is signed in', async () => {
+it('answers a turn this account did not ask only the outside reads, through their outside views, and never who is signed in', async () => {
   const { call, client } = await setup('elsewhere')
   const runs: Record<string, Awaited<ReturnType<typeof muse>>> = {}
   await call(async (env) => {

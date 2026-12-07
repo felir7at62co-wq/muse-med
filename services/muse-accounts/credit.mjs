@@ -24,6 +24,12 @@ export const CREDIT_MODES=Object.freeze(['off','record','enforce']);
 export const OPENING_YUAN=5000;
 /** Prices that do not come from 剧变's list: Volcengine speech recognition per audio hour by service (volc.bigasr.auc_turbo 极速版, volc.bigasr.auc 1.0, volc.seedasr.auc 2.0; public list prices read 11-25), web search per successful search by source (null = unpriced, recorded at 0), and `chatPerMillion`: per-model chat prices in 元 per million tokens `{input, cached, output, estimate?}` that replace 剧变's list for that model (for a model the list prices only with a placeholder ratio); `estimate: true` marks a provisional price, recorded with basis `estimate` (shown 「估」). */
 export const DEFAULT_CREDIT_PRICES=Object.freeze({asrPerHour:{flash:4.5,'standard-v1':2.3,'standard-v2':0.8},searchPerCall:{deepseek:0.005,gpt:null,claude:null},chatPerMillion:{}});
+/** What a transcription costs at its list price, in micros, as the ledger charges it.
+ * @param {number} duration Verified audio seconds.
+ * @param {number} yuanPerHour List price per audio hour.
+ * @returns {number} Micros, rounded up.
+ */
+export function asrMicros(duration,yuanPerHour){return Math.ceil(duration/3600*yuanPerHour*MICROS_PER_YUAN);}
 const RUNWAY_CHECK_MS=600000,STEPS=[80,95,100],OWNER_STEPS=[50,80,95,100],RUNWAY_STEP=1,RUNWAY_DAYS=3;
 const FEN=MICROS_PER_YUAN/100;
 const yuanText=micros=>'¥'+(Math.max(0,micros)/MICROS_PER_YUAN).toFixed(2);
@@ -66,18 +72,22 @@ export function parseMoneyTree(value){
 
 /**
  * Money rules.
- * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, openingBefore?, supplierUnmatchedMs?, onSupplierSettled?, now?}`: `mode` and `tree` are
+ * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, openingBefore?, supplierUnmatchedMs?, supplierImageWaitMs?, onSupplierSettled?, onSupplierQuoted?, now?}`: `mode` and `tree` are
  * getters (see `watchedJson`); `organization` has `getSnapshot()` (the gateway's Feishu sync); `accounts` has `get(id)`, `list()` and `ownerId`;
  * `notify({accounts, text})` delivers a reminder; `link(account)` is the page a reminder points to; `openingBefore` (ms) gives an account created
  * before it the opening grant on its first paid call if the batch (`opening`) has not reached it yet. `supplierUnmatchedMs`, when set, makes
  * every chat and image charge that names 剧变's request id wait for 剧变's own charge (`supplierCharges`): it stays `estimated` (pending
  * reconciliation) until 剧变's amount settles it, and one that 剧变's call log has not named within `supplierUnmatchedMs` is reported, not settled.
+ * An image charge waits up to `supplierImageWaitMs` instead (default one hour; owner, 12-07): 剧变 logs some image calls at ¥0 and fills in
+ * the amount on the same entry minutes later, so a ¥0 entry does not settle an image; the first amount above ¥0 settles it at 剧变's charge,
+ * and one still without such an amount when the wait ends settles `exact` at the amount it was held at (its quote), with one journal line.
  * `onSupplierSettled({key, micros})` runs synchronously after the ledger write each time a charge's amount becomes 剧变's: when 剧变's amount
- * settles it and when a reconciliation by 剧变 corrects it (`micros` is then the corrected total). A throw is logged once and never undoes the write.
- * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrSettle`, `searchCharge`), 剧变's own charges
- * (`supplierResume`, `supplierCharges`, `supplierSweep`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
+ * settles it and when a reconciliation by 剧变 corrects it (`micros` is then the corrected total). `onSupplierQuoted({key, micros})` runs when an
+ * image settles at its quote that way. A throw from either is logged once and never undoes the write.
+ * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrRate`, `asrSettle`, `searchCharge`), 剧变's own charges
+ * (`supplierResume`, `supplierReachMs`, `supplierCharges`, `supplierSweep`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
  */
-export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,onSupplierSettled=()=>{},now=Date.now}){
+export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,supplierImageWaitMs=3600000,onSupplierSettled=()=>{},onSupplierQuoted=()=>{},now=Date.now}){
  const mode=()=>CREDIT_MODES.includes(modeOf())?modeOf():'off';
  const tree=()=>{const value=treeOf();return value&&now()-value.generatedAt<=3600000?value:undefined;};
  const account=id=>accounts.get(id);
@@ -242,10 +252,11 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   const priced=Number.isSafeInteger(fields.cost_fen),micros=priced?fields.cost_fen*FEN:0,model=fields.model??row.model,basis=!priced?'unpriced':fields.cost_state==='exact'?'list':'quote';
   // An image made through 剧变 names its request id in `units`: its charge waits for 剧变's amount like a chat call's.
   const requestId=typeof units?.upstream_request_id==='string'&&UPSTREAM_ID.test(units.upstream_request_id)?units.upstream_request_id:undefined;
-  store.settle({key,micros,state:'estimated',units,labels:{model_answered:model,basis,...requestId?{upstream_request_id:requestId}:{}}});
+  // A cost priced again names its price's version; when the quote stood (`price_version` null) the hold's version stays.
+  store.settle({key,micros,state:'estimated',units,labels:{model_answered:model,basis,price_version:fields.price_version,...requestId?{upstream_request_id:requestId}:{}}});
   // A video keeps 剧变's submit request id for reconciliation but does not wait for 剧变's log entry: how 剧变 logs a
   // video task (at submit, at completion, or both) is not yet known, so its charge stays at the provider-token price.
-  if(charge.kind!=='video')awaitSupplier(key,requestId,model,basis,micros);
+  if(charge.kind!=='video')awaitSupplier(key,requestId,model,basis,micros,now(),charge.kind==='image');
   remind(row.account_id);
  }
  const chatKey=id=>'chat:'+id;
@@ -254,20 +265,42 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
  // reconciliation by 剧变 moves only the difference. All three are bounded and kept in memory; the ledger keeps every waiting
  // charge `estimated` with its request id, so `supplierResume` rebuilds `awaiting` after a restart.
  const awaiting=new Map(),early=new Map(),settled=new Map(),SUPPLIER_LIMIT=50000;
+ // Image charges wait apart, for `supplierImageWaitMs`; `zero` marks one whose entry 剧变 has logged at ¥0 so far.
+ const images=new Map();
  const bounded=(map,id,value)=>{map.delete(id);map.set(id,value);while(map.size>SUPPLIER_LIMIT)map.delete(map.keys().next().value);};
- let settledHookFailed=false;
+ let settledHookFailed=false,quotedHookFailed=false;
  function supplierBooked(key,micros){
   try{onSupplierSettled({key,micros});}
   catch(error){void error;if(!settledHookFailed){settledHookFailed=true;console.error("[muse-credit] a call record did not take 剧变's amount; the ledger keeps it");}}
+ }
+ // An image still without an amount above ¥0 when its wait ends: its estimated charge settles at the amount it holds, its quote.
+ function imageQuoted(requestId,item){
+  images.delete(requestId);
+  const result=store.settle({key:item.key,micros:item.micros,state:'exact',labels:{basis:'quote'}});
+  console.error(`[muse-credit] 剧变 ${item.zero?'logged image call '+requestId+' at ¥0':'did not log image call '+requestId} for ${Math.round(supplierImageWaitMs/60000)} minutes; charged its quote of ${item.micros} micro-yuan (${item.model??'?'})`);
+  if(!result)return;
+  try{onSupplierQuoted({key:item.key,micros:item.micros});}
+  catch(error){void error;if(!quotedHookFailed){quotedHookFailed=true;console.error('[muse-credit] a call record did not take its quote; the ledger keeps it');}}
+ }
+ // An image entry: an amount above ¥0 settles the image; ¥0 keeps it waiting, and the first ¥0 is logged once.
+ function imageEntry(requestId,item,micros){
+  if(micros>0){images.delete(requestId);supplierSettle(item.key,micros,requestId);return true;}
+  if(!item.zero){item.zero=true;console.log(`[muse-credit] 剧变 logged image call ${requestId} at ¥0; waiting up to ${Math.round(supplierImageWaitMs/60000)} minutes for its amount`);}
+  return false;
  }
  function supplierSettle(key,micros,requestId){
   const result=store.settle({key,micros,state:'exact',labels:{basis:'supplier'}});
   if(result)bounded(settled,requestId,{key,micros,corrections:0});
   if(result?.micros===micros)supplierBooked(key,micros);
  }
- function awaitSupplier(key,requestId,model,basis,micros,at=now()){
+ function awaitSupplier(key,requestId,model,basis,micros,at=now(),image=false){
   if(supplierUnmatchedMs===null||typeof requestId!=='string'||!requestId)return;
   const entry=early.get(requestId);
+  if(image){
+   const item={key,at,model,basis,micros,zero:false};bounded(images,requestId,item);
+   if(entry){early.delete(requestId);imageEntry(requestId,item,entry.micros);}
+   return;
+  }
   if(entry){early.delete(requestId);supplierSettle(key,entry.micros,requestId);return;}
   bounded(awaiting,requestId,{key,at,model,basis,micros});
  }
@@ -336,14 +369,25 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   },
   /**
    * After a restart, wait again for 剧变's amount for every charge the ledger still holds `estimated` with 剧变's request id and
-   * settled within the last `supplierUnmatchedMs`; older ones were reported before the restart. Call before the call log is read.
+   * settled within the last `supplierUnmatchedMs`, or `supplierImageWaitMs` for an image; older ones were reported before the restart.
+   * Call before the call log is read.
    * @returns {number} Charges waiting again (0 without the call log).
    */
   supplierResume(){
    if(supplierUnmatchedMs===null)return 0;
-   const rows=store.supplierPending(now()-supplierUnmatchedMs).filter(row=>row.kind!=='video');
-   for(const row of rows)awaitSupplier(row.key,row.upstream_request_id,row.model_answered,row.basis,row.micros??0,row.settledAt);
+   const rows=store.supplierPending(now()-Math.max(supplierUnmatchedMs,supplierImageWaitMs))
+    .filter(row=>row.kind!=='video'&&(row.kind==='image'||!(row.settledAt<now()-supplierUnmatchedMs)));
+   for(const row of rows)awaitSupplier(row.key,row.upstream_request_id,row.model_answered,row.basis,row.micros??0,row.settledAt,row.kind==='image');
    return rows.length;
+  },
+  /**
+   * How far back the personal log must be read so that a waiting image's late amount is seen: from five minutes before the oldest
+   * waiting image was charged, at most `supplierImageWaitMs` and five minutes back; 0 while no image waits.
+   * @returns {number} Milliseconds.
+   */
+  supplierReachMs(){
+   let oldest=Infinity;for(const item of images.values())oldest=Math.min(oldest,item.at);
+   return oldest===Infinity?0:Math.min(now()-oldest,supplierImageWaitMs)+300000;
   },
   /**
    * Charge chat and image calls what 剧变 charged (entries of `createSupplierCharges`, a settled task's under its pre-charge's request id): a waiting charge is settled `exact` at 剧变's amount with
@@ -357,6 +401,8 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    for(const {requestId,micros} of entries){
     const waiting=awaiting.get(requestId);
     if(waiting){awaiting.delete(requestId);supplierSettle(waiting.key,micros,requestId);changed++;continue;}
+    const image=images.get(requestId);
+    if(image){if(imageEntry(requestId,image,micros))changed++;continue;}
     const done=settled.get(requestId);
     if(done){
      if(done.micros!==micros){
@@ -375,10 +421,13 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    * Stop waiting for 剧变's charge after `supplierUnmatchedMs`: such charges stay `estimated` at the amount they were settled
    * at, pending reconciliation, and one journal line counts them and their amount by model and basis. 剧变's call log keeps
    * only its newest 1000 entries, so the gateway cannot read their entries again. Unmatched entries are dropped after the same time.
+   * An image whose `supplierImageWaitMs` has passed without an amount above ¥0 settles at its quote instead (one line each).
    * @returns {number} Charges reported as unmatched.
    */
   supplierSweep(){
    if(supplierUnmatchedMs===null)return 0;
+   const imageCutoff=now()-supplierImageWaitMs;
+   for(const [id,item] of [...images])if(item.at<=imageCutoff)imageQuoted(id,item);
    const cutoff=now()-supplierUnmatchedMs,counts={};let unmatched=0,micros=0;
    for(const [id,item] of awaiting){
     if(item.at>cutoff)break;
@@ -391,7 +440,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   },
   /**
    * Hold a generation job's quote (all of it must be left) right before the job is created; same request, same hold.
-   * @param {object} input `{account, requestId, kind, model, quoteFen, labels}`.
+   * @param {object} input `{account, requestId, kind, model, quoteFen, labels}`; `labels.price_version` names the quote's price.
    * @returns {object|null} Refusal or null.
    */
   genHold({account:id,requestId,kind,model,quoteFen,labels={}}){
@@ -405,7 +454,8 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    * Settle a generation job when it ends: its cost in fen (unpriced counts 0 with basis `unpriced`); a job with cost 0 or
    * cancelled releases its hold; an uncertain job keeps it.
    * @param {object} row Job row (`account_id`, `request_id`, `kind`, `model`, `units_json`).
-   * @param {object} fields Final fields (`status`, `cost_fen`, `cost_state`).
+   * @param {object} fields Final fields (`status`, `cost_fen`, `cost_state`, and `price_version` naming the price the cost used, or null
+   *  when the quote stood and the hold's `price_version` stays).
    * @returns {void}
    */
   genSettle:settleGeneration,
@@ -471,11 +521,17 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    const wallet=store.wallet('p:'+id),result={available:wallet?.available??0,refusal:!wallet||wallet.received===0?'unallocated':wallet.available<=0?'used_up':undefined};
    return result.refusal?refusal(id,result):null;
   },
+  /** The list price per audio hour `asrSettle` charges for a transcription service. @param {string} serviceVersion `flash`, `standard-v1` or `standard-v2`.
+   * @returns {number|null} Yuan per hour, or null while the ledger is off or the service has no list price. */
+  asrRate(serviceVersion){
+   const rate=prices.asrPerHour?.[serviceVersion];
+   return mode()!=='off'&&typeof rate==='number'?rate:null;
+  },
   /** Charge a finished transcription by its verified audio length and service. @param {string} id Account. @param {object} job `{id, duration, serviceVersion}`. @returns {void} */
   asrSettle(id,job){
    if(mode()==='off'||!Number.isFinite(job?.duration))return;
    const rate=prices.asrPerHour?.[job.serviceVersion];
-   store.settle({key:'asr:'+job.id,account:id,kind:'asr',micros:typeof rate==='number'?Math.ceil(job.duration/3600*rate*MICROS_PER_YUAN):0,state:'estimated',
+   store.settle({key:'asr:'+job.id,account:id,kind:'asr',micros:typeof rate==='number'?asrMicros(job.duration,rate):0,state:'estimated',
     units:{seconds:Math.round(job.duration*10)/10},labels:{...placeLabels(id),model_requested:job.serviceVersion,basis:typeof rate==='number'?'list':'unpriced'}});
    remind(id);
   },

@@ -1,0 +1,132 @@
+{
+ "about": "Made-up 考题 fingerprint vectors: services/muse-console/test/exam-guard-vectors.mjs builds the state, exam-guard.test.mjs checks that the console writes this document from it, and every checker must find exactly the hit kinds of each case (entry 3).",
+ "entry": 3,
+ "cases": [
+  {
+   "about": "a copied passage of the original",
+   "text": "复盘笔记：清晨的码头起了雾，林小满背着旧帆布包站在栈桥尽头，等那艘每月只来一次的渡轮。她手里攥着父亲留下的铜怀表，表盖内侧刻着一行小字：潮水退去的时候，回到灯塔下面。三年前父亲出海再没回来，镇上的人都说他早就沉",
+   "hits": [
+    "text"
+   ]
+  },
+  {
+   "about": "the same passage with spaces between every character",
+   "text": "清 晨 的 码 头 起 了 雾 ， 林 小 满 背 着 旧 帆 布 包 站 在 栈 桥 尽 头 ， 等 那 艘 每 月 只 来 一 次 的 渡 轮 。 她 手 里 攥 着 父 亲 留 下 的 铜 怀 表 ， 表 盖 内 侧 刻 着 一 行 小 字 ： 潮 水 退 去 的 时 候 ， 回 到 灯 塔 下 面 。 三 年 前 父 亲 出 海 再 没 回 来 ， 镇 上 的 人 都 说 他 早 就 沉",
+   "hits": [
+    "text"
+   ]
+  },
+  {
+   "about": "a copied passage across the two episodes",
+   "text": "里攥着父亲留下的铜怀表，表盖内侧刻着一行小字：潮水退去的时候，回到灯塔下面。三年前父亲出海再没回来，镇上的人都说他早就沉在了暗礁里，只有她不信。渡轮的汽笛响了两声，雾里慢慢显出一个高大的影子，船头站着一个穿灰色风衣的男人",
+   "hits": [
+    "text"
+   ]
+  },
+  {
+   "about": "a short quotation, under 60 folded characters",
+   "text": "引用一句：小满背着旧帆布包站在栈桥尽头，等那艘每月只来一次的渡轮。她手里攥着父亲留下的铜怀表，表盖内",
+   "hits": []
+  },
+  {
+   "about": "the drama name in a sentence",
+   "text": "这部《星河尽头的约定》节奏很快",
+   "hits": [
+    "name"
+   ]
+  },
+  {
+   "about": "the drama name broken by spaces and a dot",
+   "text": "星河 · 尽头的 约定",
+   "hits": [
+    "name"
+   ]
+  },
+  {
+   "about": "a name shorter than three folded characters",
+   "text": "我们有个约定",
+   "hits": []
+  },
+  {
+   "about": "the 剧壳 id after 剧壳, with its zero",
+   "text": "剧壳-0625 的第二集",
+   "hits": [
+    "id"
+   ]
+  },
+  {
+   "about": "the 剧壳 id after 剧壳, without the zero",
+   "text": "剧壳 625 转写好了",
+   "hits": [
+    "id"
+   ]
+  },
+  {
+   "about": "a longer number after 剧壳",
+   "text": "剧壳6250",
+   "hits": []
+  },
+  {
+   "about": "the 剧壳 id on a shells line",
+   "text": "shells: [625, 7]",
+   "hits": [
+    "id"
+   ]
+  },
+  {
+   "about": "the 剧壳 id as a bare number",
+   "text": "一共 625 元",
+   "hits": []
+  },
+  {
+   "about": "the 红果 id as a word",
+   "text": "红果 7400000000000000001 上线了",
+   "hits": [
+    "id"
+   ]
+  },
+  {
+   "about": "the 红果 id with its platform",
+   "text": "hongguo:7400000000000000001",
+   "hits": [
+    "id"
+   ]
+  },
+  {
+   "about": "the 红果 id inside a longer number",
+   "text": "编号17400000000000000001",
+   "hits": []
+  },
+  {
+   "about": "ordinary notes",
+   "text": "今天复盘了转写的节奏，下一部剧开头要更快。",
+   "hits": []
+  }
+ ],
+ "document": {
+  "version": 1,
+  "generated_at": 1,
+  "salt": "bXVzZS1leGFtLWd1YXJkIQ==",
+  "gram": 12,
+  "run": 5,
+  "entries": [
+   {
+    "id": 3,
+    "texts": [
+     "myj6KgRCKFMASrW+H0u6FpkNIVaAu1SgtS0YcCYBwNtMOypbBPCIdebIhtFqbJhumt3q5q1o3hCEfFGXRXYXNrYYPmQ01gt3aJQVGaCyVeqvFCslhJxm2W1W0+/Zd2aD",
+     ""
+    ],
+    "names": {
+     "7": [
+      "TAKEmxzsH60="
+     ]
+    },
+    "ids": [
+     "d8SE8NKtlcc=",
+     "wLkUdl8Xd0E=",
+     "fCwa2cm5U9M="
+    ]
+   }
+  ]
+ }
+}

@@ -98,14 +98,40 @@ const PENDING_REASONS: Record<VoiceCoordinationUnavailableCode | 'busy' | 'uncon
   busy: '其他成员正在登记该角色、该人生时期的声线；回读已有音频，等待其结果，不竞争登记。',
   unconfirmed: '共享登记尚未给出可提交许可；保留原操作与候选。',
 }
+/** A gateway time in milliseconds since the epoch as Beijing time, such as `2026-12-07 21:30`. */
+function beijingTime(ms: number): string {
+  return new Date(ms + 8 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ')
+}
+
+/**
+ * Where a shared slot is held by a submitted registration that has not finished, whose it is and since when as far as the
+ * gateway says, and that only waiting or the gateway's own check can clear it.
+ */
+function submittedBlock(state: VoiceCoordinationState): { reason: string; fields: Record<string, unknown> } {
+  const whose = state.same_account === true ? '，是你这个账号之前那次没登记完的' : state.same_account === false ? '，是同项目其他成员的' : ''
+  const since = state.blocked_since === undefined ? '' : `，从 ${beijingTime(state.blocked_since)}（北京时间）起`
+  const retry = state.reconcile_after === undefined
+    ? '过一段时间再回读；一直卡着就把人物、时期和卡住的时间告诉用户，请管理员处理。'
+    : `${beijingTime(state.reconcile_after)}（北京时间）以后再试一次，网关会核对剧变上有没有这条声线，核销或释放这个槽位；一直不行再告诉用户、请管理员处理。`
+  return {
+    reason: `角色 ${state.character_id}、时期 ${state.voice_period_id} 的声线槽位被一次已经提交、还没登记完的登记占着${whose}${since}。`
+      + `换 key、换样本重试都只会继续卡住，不要重试；${retry}`,
+    fields: { character_id: state.character_id, voice_period_id: state.voice_period_id,
+      ...(state.blocked_since === undefined ? {} : { blocked_since: `${beijingTime(state.blocked_since)}（北京时间）` }),
+      ...(state.reconcile_after === undefined ? {} : { reconcile_after: `${beijingTime(state.reconcile_after)}（北京时间）` }),
+      ...(state.same_account === undefined ? {} : { same_account: state.same_account }) },
+  }
+}
+
 function coordinationPending(status: 'coordination_unavailable' | 'coordination_busy' | 'coordination_pending', key: string,
   reason: keyof typeof PENDING_REASONS, state?: VoiceCoordinationState): Record<string, unknown> {
+  const block = state?.state === 'busy' && state.blocking_state === 'submitted' ? submittedBlock(state) : undefined
   return { replayed: false, outcome: 'not_submitted', status, verified_readback: false,
     created_asset_id: null, new_asset_ids: [], matching_assets: [], paid_requests: 0,
     coordination_state: state?.state ?? 'unavailable', reason_code: reason, original_idempotency_key: key,
     work_can_continue: true, failure_scope: 'voice_registration', submission_attempted: false, retry_registration: false,
-    blocking_state: state?.blocking_state ?? null, exclusive_registration: false,
-    next: PENDING_REASONS[reason] + '仅本次声线登记待处理。停止重复登记、不换 key，保留本地候选和原 idempotency_key；'
+    blocking_state: state?.blocking_state ?? null, exclusive_registration: false, ...block?.fields,
+    next: (block?.reason ?? PENDING_REASONS[reason]) + '仅本次声线登记待处理。停止重复登记、不换 key，保留本地候选和原 idempotency_key；'
       + '继续无此参考音频的已授权初始视频或其他独立工作，不把此等待当成整集制作门禁。' }
 }
 

@@ -55,6 +55,7 @@ import {feedbackPeople,withPeople} from './feedback-people.mjs';
 import {buildGraph} from './graph.mjs';
 import {knowledgeSchema} from './knowledge.mjs';
 import {examsSchema,addExam,openExam,removeExam,addGrader,removeGrader,listGraders,writeExamFile,examFamilies,heldFor} from './exams.mjs';
+import {writeExamGuardFile} from './exam-guard.mjs';
 import {examsBody} from './pages/exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {createKnowledgePages} from './knowledge-pages.mjs';
@@ -785,8 +786,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(!answer)return {...page,empty:'数据站还没接上抖音话题读数'};
    const rows=answer.items.map(item=>({id:item.id,title:item.title,topicName:item.topic?.name??null,mixes:(item.mixes??[]).map(mix=>mix.name).filter(Boolean).join('、'),
     meta:[item.topic?.name?'#'+item.topic.name:null,...(item.mixes??[]).slice(0,1).map(mix=>'合集 '+mix.name),(item.sources??[]).map(source=>({topic:'话题',search:'搜索'})[source]).filter(Boolean).join('、')].filter(Boolean).join(' · '),
-    matched:!!item.work,script:item.work?scriptOf(item.work):null,views:item.topic?.views??null,gain:item.topic?.gain??null,rising:!!item.topic?.rising,firstCollectedAt:item.firstCollectedAt}));
-   return {...page,total:answer.total,rows,detail:await douyinDetail(rows)};
+    matched:!!item.work,script:item.work?scriptOf(item.work):null,views:item.topic?.views??null,readingDay:item.topic?.day??null,gain:item.topic?.gain??null,rising:!!item.topic?.rising,firstCollectedAt:item.firstCollectedAt}));
+   // Topics are read by turns (P-A20), so a row's play count may be days older than the newest reading; the table says which day.
+   const latestReadingDay=typeof answer.latestReadingDay==='string'?answer.latestReadingDay:null;
+   return {...page,total:answer.total,rows,latestReadingDay,detail:await douyinDetail(rows)};
   }
   if(list.kind==='douyin-gain'){
    const board=await sources.data.douyinGain(viewer,{...range??{},category});
@@ -1391,6 +1394,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    let late=false;
    try{writeExamFile({config,state,records,now:ctx.now});}
    catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));late=true;}
+   try{writeExamGuardFile({config,state,records,now:ctx.now});}
+   catch(error){console.error(JSON.stringify({level:'error',code:'exam_guard_write_failed',reason:String(error?.message??'').slice(0,60)}));late=true;}
    const anchor=done.startsWith('grader_')?'#graders':Number.isSafeInteger(id)&&id>0&&done!=='removed'?'#e'+id:'';
    redirect(res,base+'/exams?'+new URLSearchParams({done,...Number.isSafeInteger(id)&&id>0?{id:String(id)}:{},...held===null?{}:{held:String(held)},...late?{late:'1'}:{}})+anchor);return;
   }

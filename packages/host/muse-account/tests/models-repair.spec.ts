@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { MuseModels } from '../src/models.ts'
@@ -15,7 +16,7 @@ function gate() {
   return Promise.withResolvers<undefined>()
 }
 
-async function fixture(beforeOwner?: (ctx: Context) => void) {
+async function fixture(beforeOwner?: (ctx: Context) => void, fetcher?: () => Promise<Response>) {
   const root = await mkdtemp(join(tmpdir(), 'muse-model-repair-'))
   const f = await oldSessionFixture(false, root)
   const baseUrl = 'https://muse.test', sessionFile = join(root, 'session.json')
@@ -27,7 +28,7 @@ async function fixture(beforeOwner?: (ctx: Context) => void) {
   }] }] }
   beforeOwner?.(f.ctx)
   const models = new MuseModels(f.ctx, { baseUrl, sessionFile, requestTimeoutMs: 1000,
-    fetcher: async () => Response.json(catalog) })
+    fetcher: fetcher ?? (async () => Response.json(catalog)) })
   const release: (() => void)[] = []
   onTestFinished(async () => {
     for (const unblock of release) unblock()
@@ -193,3 +194,69 @@ it.each(['dispose', 'catalog', 'agent'] as const)(
     if (change === 'agent') expect(f.ctx.agents.get(handle.agent.id)).toBeUndefined()
   },
 )
+
+it('repairs a direct route onto its Muse route when the only key comes from the environment', async () => {
+  const f = await fixture()
+  await f.ctx.credentials.set(credentialRef('OWN_DEEPSEEK_KEY'), 'environment-test-value')
+  vi.spyOn(f.ctx.credentials, 'describe').mockResolvedValue({ configured: true, source: 'env', writable: true })
+  await f.models.refresh()
+  expect(f.agent.model.current()).toEqual({ ...f.initialSelection, provider: 'muse-cloud-deepseek-official' })
+})
+
+it('keeps a direct route whose key the person saved themself', async () => {
+  const f = await fixture()
+  await f.ctx.credentials.set(credentialRef('OWN_DEEPSEEK_KEY'), 'saved-test-value')
+  vi.spyOn(f.ctx.credentials, 'describe').mockResolvedValue({ configured: true, source: 'file', writable: true })
+  await f.models.refresh()
+  expect(f.agent.model.current()).toEqual(f.initialSelection)
+})
+
+it('lets a new Agent wait for the account catalog and start on the Muse route', async () => {
+  const hold = gate()
+  const f = await fixture(undefined, async () => { await hold.promise; return Response.json(f.catalog) })
+  f.release.push(() => { hold.resolve(undefined) })
+  const refreshing = f.models.refresh()
+  const creation = f.driver.create(SessionId('first-message-before-catalog'), {
+    provider: 'deepseek-official', model: 'deepseek-flash',
+  }, { cwd: f.root })
+  let created = false
+  void creation.then(() => { created = true })
+  await new Promise(resolve => setTimeout(resolve, 100))
+  expect(created).toBe(false)
+  hold.resolve(undefined)
+  await refreshing
+  const agent = await creation
+  expect(agent.model.current()).toMatchObject({ provider: 'muse-cloud-deepseek-official', model: 'deepseek-flash' })
+})
+
+async function finishOf(f: Awaited<ReturnType<typeof fixture>>) {
+  const chunks = []
+  for await (const chunk of f.ctx.llm.stream({ provider: 'deepseek-official', model: 'deepseek-flash', messages: [] })) chunks.push(chunk)
+  return chunks.at(-1)
+}
+
+it('answers a request on the built-in default route with a sign-in prompt when nobody is signed in', async () => {
+  const f = await fixture()
+  await rm(join(f.root, 'session.json'))
+  await f.ctx.credentials.set(credentialRef('OWN_DEEPSEEK_KEY'), 'environment-test-value')
+  vi.spyOn(f.ctx.credentials, 'describe').mockResolvedValue({ configured: true, source: 'env', writable: true })
+  const finish = await finishOf(f)
+  expect(finish).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'MISSING_CREDENTIAL' } } })
+  expect(JSON.stringify(finish)).toContain('请先登录 Muse')
+})
+
+it('says the catalog is not loaded when the signed-in account has no Muse route yet', async () => {
+  const f = await fixture()
+  const finish = await finishOf(f)
+  expect(finish).toMatchObject({ reason: { kind: 'error', failure: { code: 'MISSING_CREDENTIAL' } } })
+  expect(JSON.stringify(finish)).toContain('模型列表')
+})
+
+it('lets a request through when the person saved a key of their own', async () => {
+  const f = await fixture()
+  await rm(join(f.root, 'session.json'))
+  await f.ctx.credentials.set(credentialRef('OWN_DEEPSEEK_KEY'), 'saved-test-value')
+  vi.spyOn(f.ctx.credentials, 'describe').mockResolvedValue({ configured: true, source: 'file', writable: true })
+  f.ctx.on('llm/stream', async function* () { yield { type: 'finish', reason: { kind: 'stop' } } })
+  expect(await finishOf(f)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+})

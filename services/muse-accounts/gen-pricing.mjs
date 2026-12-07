@@ -2,8 +2,6 @@
 
 const TOKEN_VARIABLES=new Set(['p','c','cr','cc','cc1h','img','img_cr','img_c','audio','audio_c']);
 const MAX_EXPRESSION=4000,MAX_DEPTH=64;
-/** MediaKit standard upscale at 720P and ≤30 fps, per output second, in fen (0.75 元/分钟, Volcengine's list price the owner gave on 12-01). */
-export const MEDIAKIT_UPSCALE_FEN_PER_SECOND=1.25;
 /** Volcengine AI MediaKit list prices (owner, 12-01): standard upscale 元/分钟 before the resolution × fps coefficient, and the pro subtitle-erase tool (精细化版) 元/分钟 of erased length. */
 export const MEDIAKIT_PRICES=Object.freeze({upscaleStandardPerMinute:0.75,erasePerMinute:1});
 const UPSCALE_ROWS={'240p':1,'360p':1,'480p':1,'540p':1,'720p':1,'1080p':2,'2k':4,'4k':8,'6k':16,'8k':32};
@@ -15,6 +13,19 @@ const UPSCALE_ROWS={'240p':1,'360p':1,'480p':1,'540p':1,'720p':1,'1080p':2,'2k':
 export function mediakitUpscaleCoefficient(resolution,fps=null){
  const row=UPSCALE_ROWS[String(resolution).toLowerCase()];if(!row)return null;
  return row*(Number.isFinite(fps)&&fps>60?4:Number.isFinite(fps)&&fps>30?2:1);
+}
+// Volcengine's resolution rows end at these short edges ("720P 及以下" … "8K 及以下"); 2K, 4K, 6K and 8K are taken at 16:9 (2560×1440,
+// 3840×2160, 6144×3456, 7680×4320), since the price list names the rows without pixel sizes.
+const SHORT_EDGE_ROWS=[[720,'720p'],[1080,'1080p'],[1440,'2k'],[2160,'4k'],[3456,'6k'],[4320,'8k']];
+/** The MediaKit price row of an output frame by its short edge, as Volcengine charges it (a 1920×800 frame is in the 1080p row).
+ * @param {number} width Output width in pixels.
+ * @param {number} height Output height in pixels.
+ * @returns {string|null} Row such as `1080p`, or null for an unusable size or one past 8K.
+ */
+export function mediakitResolutionOf(width,height){
+ const edge=Math.min(width,height);
+ if(!Number.isFinite(edge)||edge<=0)return null;
+ return SHORT_EDGE_ROWS.find(([limit])=>edge<=limit)?.[1]??null;
 }
 // Seedance billing tokens = frames × width × height / 1024 (Volcengine formula), with seconds × 24 + 1 frames (a 5-second clip is 121).
 // Output sizes per resolution and aspect ratio follow Volcengine's create-task API table (ModelArk, read 12-05); Seedance 2.0 and 2.5 differ only
@@ -32,6 +43,10 @@ const seedanceFamily=model=>/seedance-2-5/.test(String(model))?'2.5':/seedance-2
 const MEASURED_VIDEO=new Set(['doubao-seedance-2-0-260128 480p','doubao-seedance-2-5-260628 480p','doubao-seedance-2-5-flash-261115 480p']);
 const fenOf=yuan=>Number.isFinite(yuan)&&yuan>=0?Math.ceil(yuan*100-1e-9):null;
 const money=fen=>'¥'+(fen/100).toFixed(2);
+// The ledger's `price_version` for prices that are not from 剧变's list: the price itself, so a changed price reads as a new version.
+const measuredVersion=fenPerImage=>`measured ${fenPerImage} fen/image`;
+const upscaleVersion=()=>`volc-mediakit upscale ${MEDIAKIT_PRICES.upscaleStandardPerMinute} yuan/min`;
+const eraseVersion=()=>`volc-mediakit erase ${MEDIAKIT_PRICES.erasePerMinute} yuan/min`;
 
 /** Estimated Seedance billing tokens for one clip.
  * @param {string} resolution Output resolution such as `720p`.
@@ -220,43 +235,47 @@ export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetc
   refresh,
   /** Quote images: per-image token estimate from the model table, or its measured `fenPerImage`.
    * @param {object} input `{model, priceAs?, fenPerImage?, quoteTokens?:{input,output,perRef}, count, refs}`.
-   * @returns {{fen:number|null, basis:string, state:string}} Quote in fen.
+   * @returns {{fen:number|null, basis:string, state:string, version:string|null}} Quote in fen and the version of the price it used
+   *  (剧变's `pricing_version`, or `measured <fen> fen/image`); null when unpriced or 剧变's list names no version.
    */
   image({model,priceAs,fenPerImage,quoteTokens,count,refs=0}){
-   if(Number.isSafeInteger(fenPerImage))return {fen:fenPerImage*count,state:'estimated',basis:`按实测估算：每张约 ${money(fenPerImage)}（剧变价目表没有这个模型的价格）`};
-   if(!quoteTokens)return {fen:null,state:'unpriced',basis:'这个模型还没有估价用量'};
+   if(Number.isSafeInteger(fenPerImage))return {fen:fenPerImage*count,state:'estimated',version:measuredVersion(fenPerImage),basis:`按剧变实际扣费估算：每张约 ${money(fenPerImage)}`};
+   if(!quoteTokens)return {fen:null,state:'unpriced',version:null,basis:'这个模型还没有估价用量'};
    const one=tokenPrice(priceAs??model,{input:quoteTokens.input+refs*(quoteTokens.perRef??0),image:refs*(quoteTokens.perRef??0),output:quoteTokens.output});
-   if(one.fen===null)return {fen:null,state:'unpriced',basis:one.why};
-   return {fen:one.fen*count,state:'estimated',basis:`按剧变价目估算：每张约 ${money(one.fen)}，出图后按实际用量结算`};
+   if(one.fen===null)return {fen:null,state:'unpriced',version:null,basis:one.why};
+   return {fen:one.fen*count,state:'estimated',version:list?.version??null,basis:`按剧变价目估算：每张约 ${money(one.fen)}，出图后按实际用量结算`};
   },
   /** Settle images from the provider's `usage`; without usage the quote stands as an estimate.
    * @param {object} input `{model, priceAs?, fenPerImage?, usage?, images, quoteFen}`.
-   * @returns {{fen:number|null, state:string}} Cost in fen.
+   * @returns {{fen:number|null, state:string, version:string|null}} Cost in fen and the version of the price it used; null when the
+   *  quote stands (the quote's version applies) or when unpriced.
    */
   imageCost({model,priceAs,fenPerImage,usage,images,quoteFen}){
-   if(Number.isSafeInteger(fenPerImage))return {fen:fenPerImage*images,state:'estimated'};
-   if(usage){const price=tokenPrice(priceAs??model,usage);if(price.fen!==null)return {fen:price.fen,state:price.state};}
-   return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced'}:{fen:quoteFen,state:'estimated'};
+   if(Number.isSafeInteger(fenPerImage))return {fen:fenPerImage*images,state:'estimated',version:measuredVersion(fenPerImage)};
+   if(usage){const price=tokenPrice(priceAs??model,usage);if(price.fen!==null)return {fen:price.fen,state:price.state,version:list?.version??null};}
+   return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced',version:null}:{fen:quoteFen,state:'estimated',version:null};
   },
   /** Quote one Seedance clip from the formula tokens.
    * @param {object} input `{model, seconds, resolution, ratio?}`; the ratio picks the output size, and without it the largest size at that resolution counts.
-   * @returns {{fen:number|null, capFen:number|null, basis:string, state:string}} Quote in fen, and the most the clip can be
-   *  charged: the quote for a measured model and resolution, the quote plus `videoCapMarginPercent` otherwise.
+   * @returns {{fen:number|null, capFen:number|null, basis:string, state:string, version:string|null}} Quote in fen, the most the clip
+   *  can be charged (the quote for a measured model and resolution, the quote plus `videoCapMarginPercent` otherwise), and 剧变's
+   *  `pricing_version` (null when unpriced or the list names none).
    */
   video({model,seconds,resolution,ratio}){
-   const tokens=videoTokenEstimate(resolution,seconds,{model,ratio});if(tokens===null)return {fen:null,capFen:null,state:'unpriced',basis:'这个分辨率没有估价公式'};
+   const tokens=videoTokenEstimate(resolution,seconds,{model,ratio});if(tokens===null)return {fen:null,capFen:null,state:'unpriced',version:null,basis:'这个分辨率没有估价公式'};
    const price=factsPrice(model,{tokens,resolution:String(resolution).toLowerCase(),video_input:'none'});
-   if(price.fen===null)return {fen:null,capFen:null,state:'unpriced',basis:price.why};
+   if(price.fen===null)return {fen:null,capFen:null,state:'unpriced',version:null,basis:price.why};
    const capFen=MEASURED_VIDEO.has(`${model} ${String(resolution).toLowerCase()}`)?price.fen:Math.ceil(price.fen*(100+videoCapMarginPercent)/100);
-   return {fen:price.fen,capFen,state:'estimated',basis:`按剧变价目估算：${resolution} ${seconds} 秒约 ${money(price.fen)}，出片后按实际用量结算`};
+   return {fen:price.fen,capFen,state:'estimated',version:list?.version??null,basis:`按剧变价目估算：${resolution} ${seconds} 秒约 ${money(price.fen)}，出片后按实际用量结算`};
   },
   /** Settle a clip from the provider's reported tokens.
    * @param {object} input `{model, tokens?, resolution, quoteFen}`.
-   * @returns {{fen:number|null, state:string}} Cost in fen.
+   * @returns {{fen:number|null, state:string, version:string|null}} Cost in fen and 剧变's `pricing_version`; null when the quote
+   *  stands (the quote's version applies) or when unpriced.
    */
   videoCost({model,tokens,resolution,quoteFen}){
-   if(Number.isSafeInteger(tokens)&&tokens>=0){const price=factsPrice(model,{tokens,resolution:String(resolution).toLowerCase(),video_input:'none'});if(price.fen!==null)return price;}
-   return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced'}:{fen:quoteFen,state:'estimated'};
+   if(Number.isSafeInteger(tokens)&&tokens>=0){const price=factsPrice(model,{tokens,resolution:String(resolution).toLowerCase(),video_input:'none'});if(price.fen!==null)return {fen:price.fen,state:price.state,version:list?.version??null};}
+   return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced',version:null}:{fen:quoteFen,state:'estimated',version:null};
   },
   /** Price chat token usage in 元 without rounding, for the money ledger.
    * @param {string} model 剧变 model id.
@@ -264,45 +283,51 @@ export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetc
    * @returns {{yuan:number|null, state:string, why?:string, version:string|null}} Price; `exact` from a price expression, `estimated` from a ratio only.
    */
   tokenYuan(model,usage){return {...tokenYuan(model,usage),version:list?.version??null};},
-  /** Quote a MediaKit standard upscale by output length, resolution and frame rate; the length may be unknown before MediaKit reports it.
-   * @param {number|null} seconds Source (= output) length.
+  /** Quote a MediaKit standard upscale by source length, resolution and frame rate.
+   * @param {number|null} seconds Source (= output) length; unknown stays unpriced.
    * @param {string} [resolution] Output resolution (default 720p).
-   * @returns {{fen:number|null, basis:string, state:string}} Quote in fen.
+   * @param {{fps?:number|null}} [source] Source frame rate (unknown counts as ≤30).
+   * @returns {{fen:number|null, basis:string, state:string, version:string|null}} Quote in fen and the version of the MediaKit price
+   *  (`volc-mediakit upscale <元> yuan/min`); null when unpriced.
    */
-  upscale(seconds,resolution='720p'){
-   const coefficient=mediakitUpscaleCoefficient(resolution);
-   if(coefficient===null)return {fen:null,state:'unpriced',basis:'这个分辨率没有画质提升的价'};
-   if(!Number.isFinite(seconds)||seconds<=0)return {fen:null,state:'unpriced',basis:`标准版每分钟 ¥${MEDIAKIT_PRICES.upscaleStandardPerMinute} × 系数 ${coefficient}；源视频时长未知，出片后按火山回报的时长结算`};
-   return {fen:fenOf(seconds/60*coefficient*MEDIAKIT_PRICES.upscaleStandardPerMinute),state:'estimated',basis:`标准版 ${Math.round(seconds*10)/10} 秒 × 每分钟 ¥${MEDIAKIT_PRICES.upscaleStandardPerMinute} × 系数 ${coefficient}（${resolution}）`};
+  upscale(seconds,resolution='720p',{fps=null}={}){
+   const coefficient=mediakitUpscaleCoefficient(resolution,fps);
+   if(coefficient===null)return {fen:null,state:'unpriced',version:null,basis:'这个分辨率没有画质提升的价'};
+   const rate=`每分钟 ¥${MEDIAKIT_PRICES.upscaleStandardPerMinute} × 系数 ${coefficient}（${resolution}${Number.isFinite(fps)&&fps>30?` ${Math.round(fps)}fps`:''}）`;
+   if(!Number.isFinite(seconds)||seconds<=0)return {fen:null,state:'unpriced',version:null,basis:`标准版${rate}；源视频时长未知`};
+   return {fen:fenOf(seconds/60*coefficient*MEDIAKIT_PRICES.upscaleStandardPerMinute),state:'estimated',version:upscaleVersion(),basis:`标准版 ${Math.round(seconds*10)/10} 秒 × ${rate}`};
   },
-  /** Settle an upscale from MediaKit's reported output length and frame rate.
-   * @param {number|undefined} seconds Reported length.
+  /** Settle an upscale at the output length, resolution row and frame rate it is charged for; without a length the quote stands.
+   * @param {number|undefined} seconds Output length to charge.
    * @param {number|null} quoteFen Reserved quote.
-   * @param {string} [resolution] Output resolution (default 720p).
-   * @param {number|null} [fps] Reported frame rate.
-   * @returns {{fen:number|null, state:string}} Cost in fen.
+   * @param {string} [resolution] Output resolution row (default 720p).
+   * @param {number|null} [fps] Output frame rate to charge.
+   * @returns {{fen:number|null, state:string, version:string|null}} Cost in fen and the version of the MediaKit price; null when the
+   *  quote stands (the quote's version applies) or when unpriced.
    */
   upscaleCost(seconds,quoteFen,resolution='720p',fps=null){
    const coefficient=mediakitUpscaleCoefficient(resolution,fps);
-   if(coefficient!==null&&Number.isFinite(seconds)&&seconds>=0)return {fen:fenOf(seconds/60*coefficient*MEDIAKIT_PRICES.upscaleStandardPerMinute),state:'exact'};
-   return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced'}:{fen:quoteFen,state:'estimated'};
+   if(coefficient!==null&&Number.isFinite(seconds)&&seconds>=0)return {fen:fenOf(seconds/60*coefficient*MEDIAKIT_PRICES.upscaleStandardPerMinute),state:'exact',version:upscaleVersion()};
+   return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced',version:null}:{fen:quoteFen,state:'estimated',version:null};
   },
   /** Quote a subtitle erase (pro tool, 精细化版) by the video length, since our calls give no time ranges.
-   * @param {number|null} [seconds] Source length.
-   * @returns {{fen:number|null, basis:string, state:string}} Quote in fen.
+   * @param {number|null} [seconds] Source length; unknown stays unpriced.
+   * @returns {{fen:number|null, basis:string, state:string, version:string|null}} Quote in fen and the version of the MediaKit price
+   *  (`volc-mediakit erase <元> yuan/min`); null when unpriced.
    */
   erase(seconds=null){
-   if(!Number.isFinite(seconds)||seconds<=0)return {fen:null,state:'unpriced',basis:`精细化版每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}；源视频时长未知，出片后按火山回报的时长结算`};
-   return {fen:fenOf(seconds/60*MEDIAKIT_PRICES.erasePerMinute),state:'estimated',basis:`精细化版 ${Math.round(seconds*10)/10} 秒 × 每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}`};
+   if(!Number.isFinite(seconds)||seconds<=0)return {fen:null,state:'unpriced',version:null,basis:`精细化版每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}；源视频时长未知`};
+   return {fen:fenOf(seconds/60*MEDIAKIT_PRICES.erasePerMinute),state:'estimated',version:eraseVersion(),basis:`精细化版 ${Math.round(seconds*10)/10} 秒 × 每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}`};
   },
-  /** Settle an erase from MediaKit's reported length.
-   * @param {number|undefined} seconds Reported length.
+  /** Settle an erase at the output length it is charged for; without a length the quote stands.
+   * @param {number|undefined} seconds Output length to charge.
    * @param {number|null} quoteFen Reserved quote.
-   * @returns {{fen:number|null, state:string}} Cost in fen.
+   * @returns {{fen:number|null, state:string, version:string|null}} Cost in fen and the version of the MediaKit price; null when the
+   *  quote stands (the quote's version applies) or when unpriced.
    */
   eraseCost(seconds,quoteFen){
-   if(Number.isFinite(seconds)&&seconds>=0)return {fen:fenOf(seconds/60*MEDIAKIT_PRICES.erasePerMinute),state:'exact'};
-   return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced'}:{fen:quoteFen,state:'estimated'};
+   if(Number.isFinite(seconds)&&seconds>=0)return {fen:fenOf(seconds/60*MEDIAKIT_PRICES.erasePerMinute),state:'exact',version:eraseVersion()};
+   return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced',version:null}:{fen:quoteFen,state:'estimated',version:null};
   },
   /** Health view without prices. @returns {object} Load state. */
   status(){return {loaded:!!list,loadedAt:Number.isFinite(loadedAt)?loadedAt:null,version:list?.version??null,models:list?.rows.size??0};},

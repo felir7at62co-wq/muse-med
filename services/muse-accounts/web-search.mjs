@@ -109,6 +109,23 @@ async function readResponse(response,limit,signal){
  try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw failure(502,'web_search_invalid_response');}
 }
 
+// A provider error body is read for the log for at most this long, so a stalled body never delays the next source.
+const ERROR_BODY_MS=250;
+// A provider error body's code, for the server log only; small, and limited to identifier characters so no message text or credential is logged.
+async function upstreamCode(response,signal){
+ let value;
+ try{value=await readResponse(response,4096,AbortSignal.any([signal,AbortSignal.timeout(ERROR_BODY_MS)]));}
+ catch(error){void error;/* An unreadable, slow or oversized error body leaves only the HTTP status in the log. */return null;}
+ const code=plain(value?.error)?value.error.code||value.error.type:undefined;
+ return typeof code==='string'&&/^[A-Za-z0-9_.:-]{1,64}$/.test(code)?code:null;
+}
+/** Describe one source's failure for the server log: the provider's HTTP status when it answered (402 named 余额不足), otherwise the failure code. */
+function failureText(kind,error){
+ if(!(error instanceof WebSearchError))return kind+' error';
+ if(!Number.isSafeInteger(error.upstreamStatus))return kind+' '+error.code;
+ return `${kind} HTTP ${error.upstreamStatus}${error.upstreamStatus===402?' 余额不足':''}${error.upstreamCode?' '+error.upstreamCode:''}`;
+}
+
 const clean=(text,max,key)=>typeof text==='string'&&!text.includes(key)&&!text.includes(encodeURIComponent(key))?text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,'').slice(0,max):undefined;
 function publicUrl(address,key){
  const text=clean(address,4096,key);let url;
@@ -208,7 +225,10 @@ export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fe
   parent.addEventListener('abort',forward,{once:true});
   try{
    const response=await fetchResponse(fetcher(spec.url,{method:'POST',redirect:'error',credentials:'omit',headers:{'content-type':'application/json',...spec.headers(key)},body:JSON.stringify(spec.body(query,expected,count)),signal:child.signal}),child.signal);
-   if(response.status!==200){cancelBody(response.body);throw failure(response.status===429?429:502,response.status===429?'web_search_rate_limited':'web_search_upstream_failed');}
+   if(response.status!==200){
+    const code=await upstreamCode(response,child.signal);
+    throw Object.assign(failure(response.status===429?429:502,response.status===429?'web_search_rate_limited':'web_search_upstream_failed'),{upstreamStatus:response.status,upstreamCode:code});
+   }
    if(!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??'')){cancelBody(response.body);throw failure(502,'web_search_invalid_response');}
    return spec.parse(await readResponse(response,expected.maxResponseBytes,child.signal),count,key);
   }catch(error){
@@ -255,9 +275,9 @@ export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fe
    }
    // A route that answered without citations, even only once, makes the outcome an empty valid result; only all-error attempts fail.
    // Then the first source's failure (DeepSeek's: timed out, busy, failed) is the one reported, not a fallback that has no
-   // channel; the server log names every source's error code.
+   // channel; the server log names every source's HTTP status, or its failure code when the source gave no HTTP answer.
    if(!result&&failures.length){
-    console.error('[muse-web-search] every source failed: '+failures.map(({kind,error})=>kind+' '+(error instanceof WebSearchError?error.code:'error')).join(', '));
+    console.error('[muse-web-search] every source failed: '+failures.map(({kind,error})=>failureText(kind,error)).join(', '));
     throw failures[0].error;
    }
    result??={results:[]};

@@ -33,6 +33,8 @@ export const JUBIAN_READ_PATHS=Object.freeze([
  new RegExp(`^/aigc/episode/list\\?scriptId=${ID}&${PAGE}$`),
  new RegExp(`^/aigc/storyboard/list\\?scriptId=${ID}&${PAGE}$`),
  new RegExp(`^/admin/aigc/video/task/list\\?scriptId=${ID}&${PAGE}$`),
+ // A project's assets of one kind (1 character, 2 scene, 3 prop, 4 audio), parent assets only.
+ new RegExp(`^/aigc/asset/list\\?scriptId=${ID}&assetType=[1-4]&isParent=1&${PAGE}$`),
  // The script center: manuscripts, one manuscript, and its file address.
  new RegExp(`^/script/center/pool/list\\?${PAGE}$`),
  new RegExp(`^/script/center/pool/detail/${ID}$`),
@@ -68,7 +70,7 @@ const dataOf=value=>value&&typeof value==='object'&&!Array.isArray(value)&&'data
 /** Create the reader.
  * @param {object} [options] `base` (no trailing slash), `timeoutMs`, `maxBytes` per API reply, `maxFileBytes` per manuscript file,
  *  `minIntervalMs` between request starts across the whole gateway, optional `fetch`, `now` and `sleep`.
- * @returns {object} `me`, `balance`, `projects`, `episodes`, `storyboards`, `tasks`, `manuscripts`, `manuscript`, `manuscriptFile`,
+ * @returns {object} `me`, `balance`, `projects`, `episodes`, `storyboards`, `tasks`, `assets`, `manuscripts`, `manuscript`, `manuscriptFile`,
  *  `download` and `test`; each resolves with `{value, bytes}`.
  */
 export function createJubianReads({base=JUBIAN_DEFAULT_BASE,timeoutMs=30000,maxBytes=8*1024*1024,maxFileBytes=20*1024*1024,minIntervalMs=1000,
@@ -172,6 +174,29 @@ export function createJubianReads({base=JUBIAN_DEFAULT_BASE,timeoutMs=30000,maxB
    return {value:{total,rows:rows.map(row=>({task_id:id(row.id??row.taskId),name:text(row.taskName,200),status:text(row.taskStatus,40),task_type:count(row.taskType),
     model:text(row.modelId,100),real_cost:money(row.realCost),episode_id:id(row.episodeId),storyboard_id:id(row.storyboardId),created_at:time(row.createTime),updated_at:time(row.updateTime)}))
     .filter(row=>row.task_id!==null)},bytes:result.bytes};
+  },
+  /** One page of a project's parent assets of one kind. `status` follows the desktop's reading: 剧变's `hsAssetStatus`, else
+   * `Processing` while a hosting id exists, else `Failed` when a failure reason exists; the preview address, the failure text
+   * and the hosting id are not kept.
+   * @param {string} token The person's 剧变 token.
+   * @param {number} scriptId 剧变 project id.
+   * @param {1|2|3|4} assetType 1 character, 2 scene, 3 prop, 4 audio.
+   * @param {number} number Page number from 1.
+   * @param {number} size Rows per page, at most 100.
+   * @param {object} [options] `signal`.
+   * @returns {Promise<{value:{total:number|null,rows:object[]},bytes:number}>} Rows with `asset_id`, `asset_type`, `name`, `status`,
+   *  `failed`, `is_local` and `created_at`; rows of another project are dropped.
+   */
+  async assets(token,scriptId,assetType,number,size,options){
+   if(![1,2,3,4].includes(assetType))throw Error('bad 剧变 asset type');
+   const result=await get(token,`/aigc/asset/list?scriptId=${need(scriptId)}&assetType=${assetType}&isParent=1&${page(number,size)}`,options),{rows,total}=rowsOf(result.value);
+   return {value:{total,rows:rows.filter(row=>row.scriptId===undefined||row.scriptId===null||id(row.scriptId)===scriptId).map(row=>{
+    const status=typeof row.hsAssetStatus==='string'?row.hsAssetStatus:row.hsAssetId?'Processing':typeof row.failReason==='string'?'Failed':null;
+    return {asset_id:id(row.id??row.assetId),asset_type:typeof row.assetType==='number'?row.assetType:assetType,
+     name:typeof (row.assetName??row.name)==='string'?String(row.assetName??row.name).replace(/[\u0000-\u001f\u007f]+/g,' ').trim().slice(0,200):null,
+     status:status===null?null:status.replace(/[\u0000-\u001f\u007f]+/g,' ').slice(0,40),failed:status?.toLowerCase()==='failed',is_local:row.isLocal===1||row.isLocal===true,
+     created_at:time(row.createTime)};
+   }).filter(row=>row.asset_id!==null)},bytes:result.bytes};
   },
   /** One page of the script center. */
   async manuscripts(token,number,size,options){

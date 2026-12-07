@@ -619,16 +619,33 @@ const QA_READ_METHODS = {
   jubian_video: new Set(['task', 'tasks', 'subtasks', 'sources', 'episode_downloads', 'unresolved']),
 } as const
 
+/** The identities a Host-managed character reference carries into image_generate. */
+const MANAGED_REFERENCE_FIELDS = ['authorization_id', 'character_id', 'catalog_asset_id', 'image_sha256', 'managed_reference_id'] as const
+
+/**
+ * Whether a character reference names no library image: the schema's object with every identity empty, version 0 or 1,
+ * and no managed upload. A model that chose no library image fills the object this way.
+ */
+function blankCharacterReference(reference: object): boolean {
+  const fields = reference as Record<string, unknown>
+  return (fields['authorization_version'] === 0 || fields['authorization_version'] === 1)
+    && MANAGED_REFERENCE_FIELDS.every(field => fields[field] === '' || (field === 'managed_reference_id' && fields[field] === undefined))
+}
+
 function videoOperationArguments(input: MethodArgs): MethodArgs {
   const { character_reference: reference, ...readArgs } = input
-  if (reference === undefined || input.method === 'image_generate') return input
-  if (!QA_READ_METHODS.jubian_video.has(input.method)
-    || (reference.authorization_version !== 0 && reference.authorization_version !== 1)
-    || reference.authorization_id !== '' || reference.character_id !== ''
-    || reference.catalog_asset_id !== '' || reference.image_sha256 !== '' || reference.managed_reference_id !== '') {
-    throw new Error('Managed character references are supported only by image_generate.')
+  if (reference === undefined) return input
+  // A blank reference chose no library image: image_generate takes the ordinary path, and a read ignores it.
+  if (blankCharacterReference(reference)
+    && (input.method === 'image_generate' || QA_READ_METHODS.jubian_video.has(input.method))) return readArgs
+  if (input.method !== 'image_generate') throw new Error('Managed character references are supported only by image_generate.')
+  const missing = MANAGED_REFERENCE_FIELDS.filter(field => reference[field] === undefined || reference[field] === '')
+  if (missing.length > 0) {
+    throw new JubianError('INVALID_ARGUMENT', `character_reference is missing ${missing.join(', ')}. It is only for a `
+      + 'Host-managed character-library image: without one, send image_generate without character_reference; with one, take '
+      + 'these values from jubian_character_reference_authorize and jubian_asset upload_character_reference. Nothing was checked or sent.')
   }
-  return readArgs
+  return input
 }
 
 function methodArgument(args: Record<string, unknown>): string | undefined {
@@ -636,9 +653,10 @@ function methodArgument(args: Record<string, unknown>): string | undefined {
   return typeof method === 'string' ? method : undefined
 }
 
+/** Whether the arguments carry a character reference that names a library image, not the blank placeholder. */
 function hasManagedCharacterReference(args: Record<string, unknown>): boolean {
   const reference = args['character_reference']
-  return reference !== null && typeof reference === 'object' && !Array.isArray(reference)
+  return reference !== null && typeof reference === 'object' && !Array.isArray(reference) && !blankCharacterReference(reference)
 }
 
 /**

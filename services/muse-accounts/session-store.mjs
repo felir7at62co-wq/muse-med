@@ -10,6 +10,7 @@ export const SESSION_COOKIE_MAX_AGE_S=400*24*60*60;
 const MAX_CONFIGURED_SESSION_TTL_MS=90*24*60*60*1000;
 const MIN_CONFIGURED_SESSION_TTL_MS=60*1000;
 const MAX_SESSIONS=10000;
+const EXPIRED='session_expired';
 const tokenHash=token=>createHash('sha256').update(token).digest('hex');
 
 function validRecord(record){
@@ -23,6 +24,9 @@ function validRecord(record){
 function createSessionStore({records=[],save=async()=>{},now=Date.now,maxSessions=MAX_SESSIONS}={}){
  if(!Number.isSafeInteger(maxSessions)||maxSessions<1)throw Error('Invalid session capacity');
  let current=new Map(records.map(record=>[record.tokenHash,record])),queue=Promise.resolve(),latest=queue;const revoked=new Set();
+ // Why recently ended tokens stopped working, by token digest: in memory only, the newest maxSessions since this process started.
+ const endings=new Map();
+ function remember(hash,reason){if(reason===undefined)return;endings.delete(hash);endings.set(hash,reason);if(endings.size>maxSessions)endings.delete(endings.keys().next().value);}
  function transaction(mutate){
   const run=queue.then(async()=>{const next=new Map(current),change=mutate(next);if(!change.changed)return change.value;await save([...next.values()]);current=next;return change.value;});
   latest=run;
@@ -32,12 +36,17 @@ function createSessionStore({records=[],save=async()=>{},now=Date.now,maxSession
  return {
   get(token){if(typeof token!=='string')return;const hash=tokenHash(token);if(revoked.has(hash))return;const record=current.get(hash);return record?.expiry>now()?{id:record.id,revision:record.revision,expiry:record.expiry}:undefined;},
   issue(session){if(!validId(session?.id)||!Number.isSafeInteger(session.revision)||session.revision<1||!Number.isSafeInteger(session.expiry)||session.expiry<=now())throw Error('Invalid session');return transaction(records=>{
-   for(const [hash,record] of records)if(record.expiry<=now())records.delete(hash);
+   for(const [hash,record] of records)if(record.expiry<=now()){records.delete(hash);remember(hash,EXPIRED);}
    // At capacity the session used longest ago (earliest expiry, since every use renews it) makes room.
    while(records.size>=maxSessions){let oldest;for(const [hash,record] of records)if(oldest===undefined||record.expiry<records.get(oldest).expiry)oldest=hash;records.delete(oldest);}
    const token=randomBytes(32).toString('base64url'),hash=tokenHash(token);records.set(hash,{tokenHash:hash,id:session.id,revision:session.revision,expiry:session.expiry});return {changed:true,value:token};
   });},
-  revoke(token){if(typeof token!=='string')return Promise.resolve(false);const hash=tokenHash(token);if(!current.has(hash))return Promise.resolve(false);revoked.add(hash);const pending=transaction(records=>{const changed=records.delete(hash);return {changed,value:changed};});pending.then(()=>revoked.delete(hash),error=>{void error;});return pending;},
+  /** End one login at once; `ended` reports `reason` for its token afterwards.
+   * @param {string} token Session token.
+   * @param {string|undefined} reason Lowercase reason code, such as `session_signed_out`; undefined records none.
+   * @returns {Promise<boolean>} Whether a record was removed.
+   */
+  revoke(token,reason){if(typeof token!=='string')return Promise.resolve(false);const hash=tokenHash(token);if(!current.has(hash))return Promise.resolve(false);remember(hash,reason);revoked.add(hash);const pending=transaction(records=>{const changed=records.delete(hash);return {changed,value:changed};});pending.then(()=>revoked.delete(hash),error=>{void error;});return pending;},
   /** Move a live session's expiry later; a revoked, expired or unknown token, or an earlier expiry, changes nothing.
    * @returns {Promise<boolean>} Whether the expiry moved.
    */
@@ -45,7 +54,17 @@ function createSessionStore({records=[],save=async()=>{},now=Date.now,maxSession
    const record=records.get(hash);if(revoked.has(hash)||!record||record.expiry<=now()||expiry<=record.expiry)return {changed:false,value:false};
    records.set(hash,{...record,expiry});return {changed:true,value:true};
   });},
-  revokeAccount(id){return transaction(records=>{let removed=0;for(const [hash,record] of records)if(record.id===id){records.delete(hash);removed++;}return {changed:removed>0,value:removed};});},
+  /** End every login of one account; `ended` reports `reason` for each of their tokens afterwards.
+   * @param {string} id Account id.
+   * @param {string|undefined} reason Lowercase reason code, such as `account_disabled`; undefined records none.
+   * @returns {Promise<number>} How many records were removed.
+   */
+  revokeAccount(id,reason){return transaction(records=>{let removed=0;for(const [hash,record] of records)if(record.id===id){records.delete(hash);remember(hash,reason);removed++;}return {changed:removed>0,value:removed};});},
+  /** Say why a token that `get` refuses stopped working. Reasons stay in memory for as many recently ended tokens as the session capacity (10,000 by default); a gateway restart forgets them.
+   * @param {string} token Session token.
+   * @returns {string|undefined} The reason its revocation gave, `session_expired` for a login past its expiry, or undefined for a token this process cannot place.
+   */
+  ended(token){if(typeof token!=='string')return;const hash=tokenHash(token);return endings.get(hash)??(current.get(hash)?.expiry<=now()?EXPIRED:undefined);},
   flush(){return latest;},
   size(){return current.size;},
  };

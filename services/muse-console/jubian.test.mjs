@@ -56,6 +56,32 @@ test('a gateway table missing a column stops the copy', async t=>{
  assert.throws(()=>exportJubian(source,target,{now:NOW}),/jubian_columns_missing:jubian_people:available/);
 });
 
+test('project assets and their reads are copied, and a changed asset copies again', async t=>{
+ const {source,target}=await fixture(t);
+ const asset=source.prepare(`INSERT INTO jubian_assets(asset_id,script_id,asset_type,name,status,failed,is_local,created_at,first_seen_at,seen_at) VALUES(?,?,?,?,?,?,?,?,?,?)
+  ON CONFLICT(asset_id) DO UPDATE SET status=excluded.status,failed=excluded.failed,seen_at=excluded.seen_at`);
+ asset.run(71,9,1,'林夏','Active',0,0,NOW-DAY,NOW-DAY,NOW-DAY);
+ source.prepare('INSERT INTO jubian_asset_reads(script_id,asset_type,read_at,total,complete) VALUES(?,?,?,?,?)').run(9,1,NOW-DAY,1,1);
+ exportJubian(source,target,{now:NOW});
+ assert.deepEqual({...target.prepare('SELECT asset_id,script_id,asset_type,name,status,failed FROM jubian_assets').get()},
+  {asset_id:71,script_id:9,asset_type:1,name:'林夏',status:'Active',failed:0});
+ assert.deepEqual({...target.prepare('SELECT total,complete FROM jubian_asset_reads WHERE script_id=9 AND asset_type=1').get()},{total:1,complete:1});
+ asset.run(71,9,1,'林夏','Failed',1,0,NOW-DAY,NOW-DAY,NOW);
+ assert.ok(exportJubian(source,target,{now:NOW}).copied>0);
+ assert.equal(target.prepare('SELECT status FROM jubian_assets WHERE asset_id=71').get().status,'Failed');
+});
+
+test('a gateway without the asset tables still copies the rest; an asset table missing a column stops the copy', async t=>{
+ const {source,target}=await fixture(t);
+ source.exec('DROP TABLE jubian_assets;DROP TABLE jubian_asset_reads');
+ assert.ok(exportJubian(source,target,{now:NOW}).copied>0);
+ assert.equal(target.prepare('SELECT count(*) n FROM jubian_assets').get().n,0);
+ assert.equal(target.prepare('SELECT count(*) n FROM jubian_people').get().n,3);
+ assert.deepEqual(exportJubian(source,target,{now:NOW}),{skipped:'unchanged'});
+ source.exec('CREATE TABLE jubian_asset_reads(script_id INTEGER,asset_type INTEGER,read_at INTEGER,total INTEGER)');
+ assert.throws(()=>exportJubian(source,target,{now:NOW}),/jubian_columns_missing:jubian_asset_reads:complete/);
+});
+
 test('balances and projects follow the scope: all, a lead with members, a person alone', async t=>{
  const {source,target}=await fixture(t);
  exportJubian(source,target,{now:NOW});

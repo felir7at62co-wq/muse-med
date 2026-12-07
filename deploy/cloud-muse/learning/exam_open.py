@@ -19,9 +19,10 @@ from schedule.json, or the `number` (转写-<YYYYMMDD>-<n>) of a 考务 proposal
    exam-audit over the exam's window, and exam_ops's touch check since the draw day (for a proposal, the day root took it). A
    hit voids the result (neither a win nor a loss), and the drama opens anyway. The reports stay under
    /var/lib/muse-exam/open/ and kb-check/.
-3. Open. The console's exam-open.mjs marks the entry opened and rewrites the gateway's exam file, run as the console
-   database's owner with actor root:exam_ops. Until the console has that command the exam waits at this step; an entry an
-   administrator removed counts as opened.
+3. Open. The console's exam-open.mjs marks the entry opened and rewrites the gateway's exam file and, when it exists, the
+   exam guard's fingerprint file, so the knowledge base takes step 4's folder. It runs as the console database's owner with
+   actor root:exam_ops. Until the console has that command the exam waits at this step; an entry an administrator removed
+   counts as opened.
 4. Into the knowledge base, the one place post-exam material lives (主脑 12-04, layout by the knowledge-base line):
    知识库/考后/<question id>-<剧名>/ gets 索引.md, the whole original in pages of ten episodes (原稿/第001-010集.md, ...; the
    剧壳 import, the same text the scorer used), and for each held pass 第N遍/稿.md and 第N遍/对照.md (transcript_score diff with
@@ -62,6 +63,8 @@ CONSOLE_DB = "/var/lib/muse-console/state/state.sqlite"
 # The console's MUSE_CONSOLE_EXPORT_DB (the spend table's other drama names) and MUSE_CONSOLE_EXAM_FILE (the gateway's copy).
 EXPORT_DB = "/var/lib/muse-console/export/export.sqlite"
 EXAM_FILE = "/var/lib/muse-console/access/exams.json"
+# The console's MUSE_CONSOLE_EXAM_GUARD_FILE: the knowledge base's hooks refuse what it holds, so opening rewrites it.
+GUARD_FILE = "/var/lib/muse-console/exam-guard/fingerprints.json"
 ORIGINALS = "/var/lib/muse-shell-import"
 WORKSPACE_PARENT, WORKSPACE_NAME = "/var/lib/muse-cloud", "workspace"
 NODE = "/opt/muse/runtime/node/bin/node"
@@ -308,7 +311,8 @@ def open_entry(rec):
     found = console_entry(rec["shell"])
     if found is None or found[1]:
         return True
-    res = run_exam_open("--exam-file", EXAM_FILE, "--entry", str(found[0]), "--actor", ACTOR)
+    guard = ["--guard-file", GUARD_FILE] if os.path.exists(GUARD_FILE) else []
+    res = run_exam_open("--exam-file", EXAM_FILE, *guard, "--entry", str(found[0]), "--actor", ACTOR)
     if res is None:
         rec["waiting"] = "等管理台能开放考题（还没有 %s）" % os.path.join(CONSOLE, "exam-open.mjs")
         print("%s：%s" % (rec["key"], rec["waiting"]))

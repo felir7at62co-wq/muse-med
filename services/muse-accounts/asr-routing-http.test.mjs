@@ -24,7 +24,7 @@ async function fixture(t){
  const cookies=new Map();for(const username of ['alice','bob']){
   const response=await fetch(base+'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username,password:'synthetic-password'}),redirect:'manual'});cookies.set(username,response.headers.get('set-cookie').split(';')[0]);
  }
- return {root,base,service,submits,queries,cookies,post:(id,purpose)=>fetch(base+'/api/asr/jobs',{method:'POST',headers:{origin,cookie:cookies.get('alice'),'content-type':'audio/mpeg','idempotency-key':id,'x-audio-sha256':hash,'x-audio-language':'zh',...purpose===undefined?{}:{'X-Muse-Asr-Purpose':purpose}},body:bytes})};
+ return {root,base,service,submits,queries,cookies,post:(id,purpose,service)=>fetch(base+'/api/asr/jobs',{method:'POST',headers:{origin,cookie:cookies.get('alice'),'content-type':'audio/mpeg','idempotency-key':id,'x-audio-sha256':hash,'x-audio-language':'zh',...purpose===undefined?{}:{'X-Muse-Asr-Purpose':purpose},...service===undefined?{}:{'X-Muse-Asr-Service':service}},body:bytes})};
 }
 
 test('signed standard audio is fetched through the real unauthenticated gateway route and removed after completion',async t=>{
@@ -42,4 +42,15 @@ test('HTTP purpose conflicts and unsupported purposes are explicit without expos
  for(const purpose of ['screenplay',undefined]){const response=await env.post(id,purpose);assert.equal(response.status,409);assert.equal((await response.json()).error_code,'idempotency_conflict');}
  const invalid=await env.post(randomUUID(),'other');assert.equal(invalid.status,400);assert.equal((await invalid.json()).error_code,'invalid_request');
  assert.equal(env.submits.length,0);assert.equal((await env.post(id,'subtitles')).status,202);
+});
+
+test('the services a client may pick are listed to signed-in people, and the pick reaches the job',async t=>{
+ const env=await fixture(t);
+ assert.equal((await fetch(env.base+'/api/asr/services',{redirect:'manual'})).status,303,'without a sign-in it goes to the login page like the job routes');
+ const listed=await fetch(env.base+'/api/asr/services',{headers:{cookie:env.cookies.get('alice')}});
+ assert.equal(listed.headers.get('cache-control'),'no-store');
+ assert.deepEqual(await listed.json(),{services:['flash','standard-v1','standard-v2'].map(service_version=>({service_version,yuan_per_hour:null})),default:'flash',routes:{subtitles:'flash',screenplay:'standard-v2'}});
+ const picked=await (await env.post(randomUUID(),'subtitles','standard-v1')).json();assert.equal(picked.service_version,'standard-v1');
+ const refused=await env.post(randomUUID(),'subtitles','standard-v9');assert.equal(refused.status,400);assert.equal((await refused.json()).error_code,'invalid_request');
+ await env.service.idle();
 });

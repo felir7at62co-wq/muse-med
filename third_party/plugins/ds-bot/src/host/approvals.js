@@ -141,5 +141,26 @@ export function install(rt) {
     }
   }
 
-  Object.assign(rt, { approvalsView, waitsForApproval, answerApproval, cancelApprovals, onApproval, moneyCosts })
+  /**
+   * Muse: ask for one DS Bot action that needs the user's go-ahead: a browser post, upload, download or deletion, what a
+   * private Bot sends out, a folder grant, an action a local agent wants to take. Under the full-permission policy
+   * (`never`) DSH rejects every ask without showing it, which stopped work the owner had opened up (12-07: everything
+   * except a browser deletion). Under `never` such an ask is allowed once here. A browser deletion is asked through
+   * `approval.requestAsk` instead, so the user sees a card even there (browser-plugins.js names the browser tools to
+   * `approval.allowAsks`). Under any other policy the ask goes to `approval.request`.
+   * @param request - what `approval.request` takes.
+   * @param meta - what is asked: `{ kind: 'browser', action }` for the browser, where `action.kind` names the click.
+   * @returns the outcome, `'allowed-once'` being the only grant.
+   */
+  const requestActionApproval = async (request, meta) => {
+    const approval = ctx.get?.('approval')
+    const session = request.agent?.session
+    const policy = session === undefined ? undefined : approval?.overrideOf?.(session) ?? approval?.config?.policy
+    if (policy !== 'never') return approval.request(request)
+    const deletion = meta?.kind === 'browser' && meta.action?.kind === 'delete'
+    if (!deletion) return 'allowed-once'
+    return typeof approval.requestAsk === 'function' ? approval.requestAsk(request) : approval.request(request)
+  }
+
+  Object.assign(rt, { approvalsView, waitsForApproval, answerApproval, cancelApprovals, onApproval, moneyCosts, requestActionApproval })
 }

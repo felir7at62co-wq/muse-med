@@ -542,6 +542,20 @@ it('reports linked outputs and requires explicit authorization for their removal
   const authorized = await preview({ include_generated_media: true })
   expect(await apply(authorized)).toMatchObject({ status: 'deleted' })
 })
+it('names the cards that already have a finished video before deletion', async () => {
+  linked = [{ id: 77, status: 'failed' }]
+  const failed = await preview()
+  expect(failed).toMatchObject({ finished_video_storyboard_ids: [], requires_generated_authorization: true })
+  expect(failed.next).toMatch(/^这些卡都没有成功出片的记录。检查身份/)
+  linked = [{ id: 78, status: 'completed', videoUrl: 'https://media.example/78.mp4' }]
+  const finished = await preview()
+  expect(finished.finished_video_storyboard_ids).toEqual([1, 2])
+  expect(finished.next).toMatch(/^卡 1、2 已经出过成片（finished_video_storyboard_ids）；删除前向用户点名这些卡，确认成片也不要了。/)
+  linked = []
+  boards[1]!.resultVideoUrl = 'https://media.example/2.mp4'
+  expect(await preview()).toMatchObject({ finished_video_storyboard_ids: [2], requires_generated_authorization: true })
+  expect(deletes).toEqual([])
+})
 it('refuses active generation even when completed media removal is authorized', async () => {
   linked = [{ id: 77, status: 'running' }]
   const plan = await preview({ include_generated_media: true })

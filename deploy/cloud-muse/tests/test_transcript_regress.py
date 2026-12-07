@@ -228,6 +228,22 @@ def test_r2_checks_quotes_the_notes_say_the_body_uses_and_claims_that_a_speaker_
     assert all(f['at'].startswith('第1集.md 第') for f in found)
 
 
+@pytest.mark.parametrize('note, flagged', [
+    ('3. 林夏一句台词都没有。', True),
+    ('3. 66–70 秒林夏看着信封，一句话也没说；70 秒她转身。', False),
+    ('3. 1:05–1:10 林夏一句话也没说。', False),
+    ('3. 1-1 里林夏一句话也没说。', False),
+    ('3. 第1场林夏一句台词都没有。', False),
+    ('3. 林夏全集都没有台词，1:05 那句是老陈的。', True),
+    ('3. 2026-12-06 复看：林夏一句台词都没有。', True),
+])
+def test_r2_takes_a_no_line_claim_with_seconds_a_time_or_a_scene_to_speak_of_that_moment_only(tmp_path, note, flagged):
+    p = tmp_path / '第1集.md'
+    p.write_text('第1集\n\n1-1 码头 日 外\n人物：林夏、老陈\n林夏：杂总。\n老陈：骂人的吧？\n\n## 说明\n%s\n' % note,
+                 encoding='utf-8')
+    assert [f['what'] for f in tr.rule_r2(tr.Draft(str(p)))] == (['说林夏没有台词，正文里有'] if flagged else [])
+
+
 def test_notes_include_a_separate_checklist_named_after_the_draft(tmp_path):
     p = tmp_path / '第1集.md'
     p.write_text('第1集\n\n1-1 码头 日 外\n人物：林夏\n林夏：杂总。\n', encoding='utf-8')
@@ -235,6 +251,18 @@ def test_notes_include_a_separate_checklist_named_after_the_draft(tmp_path):
     draft = tr.Draft(str(p))
     assert [f['at'] for f in tr.rule_r2(draft)] == ['第1集-核对单.md 第1行']
     assert [f['at'] for f in tr.rule_r1(draft)] == ['第1集-核对单.md 第2行']
+
+
+def test_a_rerun_beside_its_baseline_and_the_rerun_s_checklist_are_not_the_baseline_s_notes(tmp_path):
+    p = tmp_path / '第1集.md'
+    p.write_text('第1集\n\n1-1 码头 日 外\n人物：林夏\n林夏：杂总。\n', encoding='utf-8')
+    (tmp_path / '第1集-核对单2.md').write_text('| 01:66 | 帧 |\n', encoding='utf-8')
+    (tmp_path / '第1集-回归1-abc.md').write_text('第1集\n\n## 说明\n| 01:77 | 帧 |\n', encoding='utf-8')
+    (tmp_path / '第1集-回归1-abc-核对单.md').write_text('| 01:88 | 正文写「杂种」 |\n', encoding='utf-8')
+    draft = tr.Draft(str(p))
+    assert sorted({ln.label for ln in draft.notes}) == ['第1集-核对单2.md']
+    assert [f['at'] for f in tr.rule_r1(draft)] == ['第1集-核对单2.md 第1行']
+    assert tr.rule_r2(draft) == []
 
 
 def test_r3_lists_speakers_off_their_scene_cast_line_and_r4_names_no_earlier_episode_uses(world):
