@@ -65,7 +65,7 @@ jobs:
       # Fetch complete history so the archive gate can read the trusted PR base from a reused shallow checkout.
       - uses: actions/checkout@v7.0.1
         with:
-          ref: e6de02ddccf62ae6194ce7289c36fa4c506dfb02
+          ref: f444b53078289969b7e807884d1f78c6bc157654
           fetch-depth: 0
           persist-credentials: false
 
@@ -144,7 +144,7 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
-          ref: e6de02ddccf62ae6194ce7289c36fa4c506dfb02
+          ref: f444b53078289969b7e807884d1f78c6bc157654
           persist-credentials: false
 
       - name: Restore coverage duration history
@@ -256,7 +256,7 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
-          ref: e6de02ddccf62ae6194ce7289c36fa4c506dfb02
+          ref: f444b53078289969b7e807884d1f78c6bc157654
           persist-credentials: false
 
       - name: Redirect Node compile cache to runner temp
@@ -311,7 +311,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: e6de02ddccf62ae6194ce7289c36fa4c506dfb02
+          ref: f444b53078289969b7e807884d1f78c6bc157654
           persist-credentials: false
 
       - uses: pnpm/action-setup@v5.0.0
@@ -393,7 +393,7 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
-          ref: e6de02ddccf62ae6194ce7289c36fa4c506dfb02
+          ref: f444b53078289969b7e807884d1f78c6bc157654
           persist-credentials: false
 
       # Redirect the Node compile cache (enabled by pnpm and TypeScript) off
@@ -606,7 +606,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: e6de02ddccf62ae6194ce7289c36fa4c506dfb02
+          ref: f444b53078289969b7e807884d1f78c6bc157654
           persist-credentials: false
 
       # Shared hosts keep version installs and generated caches inside runner temp.

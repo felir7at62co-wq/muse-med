@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: e6de02ddccf62ae6194ce7289c36fa4c506dfb02
+          ref: f444b53078289969b7e807884d1f78c6bc157654
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v6
@@ -190,7 +190,7 @@ jobs:
         if: "!(inputs.export_candidate_to_tos && matrix.target == 'win-x64')"
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: muse-${{ matrix.target }}-${{ 'e6de02ddccf62ae6194ce7289c36fa4c506dfb02' }}
+          name: muse-${{ matrix.target }}-${{ 'f444b53078289969b7e807884d1f78c6bc157654' }}
           path: |
             apps/desktop/.desktop-build/targets/${{ matrix.target }}/unsigned-artifacts/*.exe
             apps/desktop/.desktop-build/targets/${{ matrix.target }}/unsigned-artifacts/*.dmg
@@ -206,7 +206,7 @@ jobs:
         if: always() && github.event_name == 'workflow_dispatch' && !(inputs.export_candidate_to_tos && matrix.target == 'win-x64')
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: muse-${{ matrix.target }}-installed-acceptance-${{ 'e6de02ddccf62ae6194ce7289c36fa4c506dfb02' }}
+          name: muse-${{ matrix.target }}-installed-acceptance-${{ 'f444b53078289969b7e807884d1f78c6bc157654' }}
           path: |
             ${{ runner.temp }}/muse-installer-acceptance-*/acceptance.json
             ${{ runner.temp }}/muse-installer-acceptance-*/processes/
@@ -221,7 +221,7 @@ jobs:
         if: always() && !(inputs.export_candidate_to_tos && matrix.target == 'win-x64')
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: muse-${{ matrix.target }}-diagnostics-${{ 'e6de02ddccf62ae6194ce7289c36fa4c506dfb02' }}
+          name: muse-${{ matrix.target }}-diagnostics-${{ 'f444b53078289969b7e807884d1f78c6bc157654' }}
           path: apps/desktop/.desktop-build/packaging-runs/
           if-no-files-found: ignore
           retention-days: 14
@@ -229,7 +229,7 @@ jobs:
         if: always() && matrix.target == 'win-x64' && !inputs.export_candidate_to_tos
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: muse-win-x64-installer-ui-${{ 'e6de02ddccf62ae6194ce7289c36fa4c506dfb02' }}
+          name: muse-win-x64-installer-ui-${{ 'f444b53078289969b7e807884d1f78c6bc157654' }}
           path: apps/desktop/.desktop-build/installer-tests/
           if-no-files-found: warn
           # Contains installer copies (~150 MB per run) and serves only diagnosis of this run.
