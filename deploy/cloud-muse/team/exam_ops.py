@@ -1153,6 +1153,11 @@ def take_candidate(c, state, listing, live, marks):
     old, new = c["old"], c["new"]
     if old == new:
         raise Reject("new 和 old 一样")
+    shrink = c.get("shrink", False)
+    if not isinstance(shrink, bool):
+        raise Reject("shrink 要是 true 或 false")
+    if shrink and len(new) >= len(old):
+        raise Reject("瘦身候选的 new 要比 old 短")
     if c.get("base_sha256") != sha(current):
         raise Reject("技能已经更新，按新版重出")
     if current.count(old) != 1:
@@ -1179,7 +1184,7 @@ def take_candidate(c, state, listing, live, marks):
     cands.append({"id": cid, "sha256": full, "skill": entry["name"], "exam": entry.get("exam"), "base": c["base_sha256"],
                   "old": old, "new": new, "why": why, "expect": expect, "evidence": evidence, "by": by,
                   "review": c.get("review"), "locked_at": now(), "status": "locked", "wins": [], "losses": 0, "ties": 0,
-                  "rounds": []})
+                  "rounds": [], **({"shrink": True} if shrink else {})})
     ab_log("locked", candidate=cid, skill=entry["name"], base_sha256=c["base_sha256"], by=by)
     return cid
 
@@ -1654,17 +1659,20 @@ def advance(rnd, cand, state, sched, listing, ws, rows):
         return
     better = review["better"]
     result = "tie" if better == "平" else "win" if rnd["map"][better] == "B" else "loss"
+    if result == "tie" and cand.get("shrink"):
+        result = "win"  # a shorter text that the blind review does not rank lower is kept
     rnd["stage"], rnd["better"] = "done", better
     ab_log("verdict", candidate=rnd["candidate"], number=rnd["number"], better=better,
            fewer=review.get("fewer"), more=review.get("more"), scores_agree=review.get("scores_agree"))
     ab_log("revealed", candidate=rnd["candidate"], number=rnd["number"], map=rnd["map"])
-    settle(cand, state, result, rnd["family"], rnd["number"], listing, ws, map=rnd["map"], score=rnd["scores"], better=better)
+    settle(cand, state, result, rnd["family"], rnd["number"], listing, ws, map=rnd["map"], score=rnd["scores"], better=better,
+           **({"shrink": True} if cand.get("shrink") else {}))
     new_side = next(k for k, v in rnd["map"].items() if v == "B")
     desk = workspace_dir(DESK, rnd["number"])
     try:
         write_into(desk, "结果.md", (
             f"# 结果 · {rnd['number']}\n\n- 新技能是 {new_side} 遍；分数 X {rnd['scores'].get('X')}，Y {rnd['scores'].get('Y')}；"
-            f"考务判 {better}，这一部算{RESULT_WORDS[result]}。\n"
+            f"考务判 {better}，这一部算{RESULT_WORDS[result]}{'（瘦身候选：不输就算赢）' if cand.get('shrink') and better == '平' else ''}。\n"
             f"- 候选 {cand['id']}（{cand['skill']}）：赢过 {len(cand['wins'])} 部、输 {cand['losses']} 次，现在{STATUS_WORDS[cand['status']]}。\n"
             f"- 照这份写 知识库/考务/技能对照/{cand['skill']}.md 的这一轮（考试期间只写题号）。\n"))
     finally:
@@ -1673,7 +1681,7 @@ def advance(rnd, cand, state, sched, listing, ws, rows):
 
 def sunday_results(state, listing, ws, rows):
     """Settle the Sunday exam for the candidate its sheet carried: passes 1 and 2 use the live skill (A), 3 and 4 the
-    candidate (B); 3>1 and 4>2 is a win, 3<1 and 4<2 a loss, anything else a tie. A pass still unscored three days after
+    candidate (B); 3>1 and 4>2 is a win, 3<1 and 4<2 a loss, anything else a tie (a shrink candidate wins on 3>=1 and 4>=2). A pass still unscored three days after
     the exam ends it without a result."""
     totals = {}
     for r in rows:
@@ -1694,8 +1702,11 @@ def sunday_results(state, listing, ws, rows):
             continue
         t1, t2, t3, t4 = got
         result = "win" if t3 > t1 and t4 > t2 else "loss" if t3 < t1 and t4 < t2 else "tie"
+        if cand.get("shrink") and t3 >= t1 and t4 >= t2:
+            result = "win"  # a shorter text that scores no lower on either pass is kept
         slip["ab_done"] = now()
-        settle(cand, state, result, slip["shell"], slip.get("number") or f"转写-{slip['date']}", listing, ws, score=got)
+        settle(cand, state, result, slip["shell"], slip.get("number") or f"转写-{slip['date']}", listing, ws, score=got,
+               **({"shrink": True} if cand.get("shrink") else {}))
 
 
 def status_files(state, listing, ws):
@@ -1712,7 +1723,7 @@ def status_files(state, listing, ws):
     settled = {s: "、".join(c["id"] for c in cands if c["status"] == s and c.get("settled", "") >= week) or "没有"
                for s in ("adopted", "retired")}
     report = ("# 技能对照\n\nroot 每 10 分钟更新，只写编号。\n\n"
-              f"- 在考：{len(active)} 条" + "".join(f"；{c['id']}（{c['skill']}，赢过 {len(c['wins'])} 部、输 {c['losses']} 次，"
+              f"- 在考：{len(active)} 条" + "".join(f"；{c['id']}（{c['skill']}{'，瘦身' if c.get('shrink') else ''}，赢过 {len(c['wins'])} 部、输 {c['losses']} 次，"
                                                    f"{STATUS_WORDS[c['status']]}）" for c in active) + "\n"
               f"- 本周（周一起）：AB {len(rounds)} 轮，转写 {episodes} 集\n"
               f"- 本周上线：{settled['adopted']}；本周退回：{settled['retired']}\n")
