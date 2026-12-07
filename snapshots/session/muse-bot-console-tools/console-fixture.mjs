@@ -1,8 +1,21 @@
 /** Record the shipped console tools against one deterministic console answer. */
 import assert from 'node:assert/strict'
-import { mountMuseConsoleTools } from '../../../packages/host/muse-account/src/console-tools.ts'
-import { mountMuseScriptFetch } from '../../../packages/host/muse-account/src/script-fetch.ts'
-import { mountMuseScriptHandIn } from '../../../packages/host/muse-account/src/script-hand-in.ts'
+import { importSnapshotModule } from '../muse-fixture-import.mjs'
+
+const [{ mountMuseConsoleTools }, { mountMuseScriptFetch }, { mountMuseScriptHandIn }] = await Promise.all([
+  importSnapshotModule(
+    new URL('../../../packages/host/muse-account/src/console-tools.ts', import.meta.url),
+    new URL('../../../packages/host/muse-account/lib/types/console-tools.js', import.meta.url),
+  ),
+  importSnapshotModule(
+    new URL('../../../packages/host/muse-account/src/script-fetch.ts', import.meta.url),
+    new URL('../../../packages/host/muse-account/lib/types/script-fetch.js', import.meta.url),
+  ),
+  importSnapshotModule(
+    new URL('../../../packages/host/muse-account/src/script-hand-in.ts', import.meta.url),
+    new URL('../../../packages/host/muse-account/lib/types/script-hand-in.js', import.meta.url),
+  ),
+])
 
 /** Loader name for the console-tools recording fixture. */
 export const name = 'snapshot-bot-console-tools'

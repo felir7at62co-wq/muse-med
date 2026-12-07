@@ -1,5 +1,10 @@
 /** Record `data_station_rank` against one deterministic station: the model's result without the card, and the card in the result metadata. */
-import { mountMuseDataTools } from '../../../packages/host/muse-account/src/data-tools.ts'
+import { importSnapshotModule } from '../muse-fixture-import.mjs'
+
+const { mountMuseDataTools } = await importSnapshotModule(
+  new URL('../../../packages/host/muse-account/src/data-tools.ts', import.meta.url),
+  new URL('../../../packages/host/muse-account/lib/types/data-tools.js', import.meta.url),
+)
 
 /** Loader name for the rank card recording fixture. */
 export const name = 'snapshot-data-rank-card'
