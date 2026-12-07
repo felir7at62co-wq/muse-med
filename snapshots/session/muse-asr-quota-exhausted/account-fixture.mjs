@@ -6,8 +6,13 @@ import { join } from 'node:path'
 import { createAsrService } from '../../../services/muse-accounts/asr-service.mjs'
 import { importSnapshotPackage } from '../muse-fixture-import.mjs'
 
-const { Service } = await importSnapshotPackage('@deepseek-ai/cordis',
-  new URL('../../../apps/desktop-host/package.json', import.meta.url))
+const owner = new URL('../../../apps/desktop-host/package.json', import.meta.url)
+const { Service } = await importSnapshotPackage('@deepseek-ai/cordis', owner)
+const { parseMuseAsrMetadata } = await importSnapshotPackage('@deepseek-ai/dsh-muse-account', owner)
+
+// The job as MuseAsrClient returns it for an unfinished task: the tool never sees gateway fields the client does not know.
+const clientJob = job => ({ id: job.id, status: job.status, ...job.purpose === undefined ? {} : { purpose: job.purpose },
+  ...parseMuseAsrMetadata(job), ...job.account_inflight === undefined ? {} : { account_inflight: job.account_inflight } })
 
 export const name = 'snapshot-asr-quota-exhausted-account'
 export const inject = ['llm']
@@ -49,7 +54,7 @@ export async function apply(ctx) {
     constructor(context) { super(context, 'museAccount') }
     async readLocalStatus() { return { state: 'signed-in', username: 'fixture', verified: false } }
     async submitAudio() { accountSubmissions++; throw Error('Inspect must not submit another transcription') }
-    async audioStatus(requestId) { statusReads++; assert.equal(requestId, id); cached = await service.get(account, requestId); return cached }
+    async audioStatus(requestId) { statusReads++; assert.equal(requestId, id); cached = clientJob(await service.get(account, requestId)); return cached }
   }
   await ctx.plugin(ReceiptAccount)
   ctx.on('llm/stream', async function* (options, next) {
