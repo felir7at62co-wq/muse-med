@@ -817,6 +817,12 @@ def main() -> None:
             result["source_sha256"] = source_sha256
         if correction_evidence is not None:
             result["correction_evidence"] = correction_evidence
+            for item in correction_evidence["corrections"]:
+                if item["original"] != item["replacement"]:
+                    print(f"    待核听 镜头 {shot} 原转写第 {item['word_index'] + 1} 词 "
+                          f"（原始时码 {item['start']}–{item['end']} 秒）"
+                          f"「{item['original']}」改为「{item['replacement']}」。"
+                          "对齐保留原时码，字词修改尚未核实原声。")
         placed.append(result)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
