@@ -574,6 +574,62 @@ test('queued turns run newest first once their own Bot is idle', async t => {
   assert.deepEqual(f.modelCalls.map(call => JSON.parse(call.input.content[0].text).source.turn), [3, 2, 1])
 })
 
+test('queueOrder oldest reviews the turn that has waited longest first', async t => {
+  const f = fixture({ queueOrder: 'oldest' }); t.after(() => f.runtime.dispose())
+  await f.runtime.start()
+  f.rootAgent.status = 'running'
+  f.completed(1); f.completed(2); f.completed(3); await f.settle()
+  assert.equal(f.modelCalls.length, 0)
+  f.rootAgent.status = 'idle'
+  f.emit('agent/status', { agent: f.rootAgent })
+  await f.settle()
+  assert.deepEqual(f.modelCalls.map(call => JSON.parse(call.input.content[0].text).source.turn), [1, 2, 3])
+})
+
+test('rejects an unknown queueOrder and a negative maxIdleWaitMs', () => {
+  assert.throws(() => Config({ queueOrder: 'random' }))
+  assert.throws(() => Config({ maxIdleWaitMs: -1 }))
+  assert.equal(Config({}).queueOrder, 'newest')
+  assert.equal(Config({}).maxIdleWaitMs, 0)
+})
+
+function queuedRun(turn, queuedAt) {
+  return { id: String(turn).repeat(64).slice(0, 64), state: 'queued', source: { sessionId: 'source', turn, fromSeq: 0, throughSeq: 4 }, lines: ['User: a request'],
+    route: { provider: 'fixture', model: 'source-model' }, writeAllowed: true, queuedAt }
+}
+
+test('a turn that waited maxIdleWaitMs is reviewed while its Bot still works; a younger one keeps waiting', async t => {
+  const f = fixture({ maxIdleWaitMs: 3_600_000 }); t.after(() => f.runtime.dispose())
+  await f.store.recordRun(queuedRun(1, Date.now() - 2 * 3_600_000)); await f.store.recordRun(queuedRun(2, Date.now() - 60_000))
+  f.rootAgent.status = 'running'
+  await f.runtime.start(); await f.settle()
+  assert.deepEqual(f.modelCalls.map(call => JSON.parse(call.input.content[0].text).source.turn), [1])
+  assert.equal(f.records.get(queuedRun(2, 0).id).state, 'queued')
+})
+
+test('without maxIdleWaitMs a turn waits for its Bot however long it has been queued', async t => {
+  const f = fixture(); t.after(() => f.runtime.dispose())
+  await f.store.recordRun(queuedRun(1, Date.now() - 2 * 3_600_000))
+  f.rootAgent.status = 'running'
+  await f.runtime.start(); await f.settle()
+  assert.equal(f.modelCalls.length, 0)
+})
+
+test('a review of a turn that waited maxIdleWaitMs is not cancelled when its Bot changes status', async t => {
+  const f = fixture({ maxIdleWaitMs: 3_600_000, holdReview: true }); t.after(() => f.runtime.dispose())
+  const run = queuedRun(1, Date.now() - 2 * 3_600_000)
+  await f.store.recordRun(run)
+  f.rootAgent.status = 'running'
+  await f.runtime.start()
+  f.runtime.timer.ref()
+  await f.started
+  f.emit('agent/status', { agent: f.rootAgent })
+  assert.equal(f.modelCalls[0].cancelled, undefined)
+  f.modelCalls[0].release()
+  await f.runtime.whenIdle()
+  assert.equal(f.records.get(run.id).state, 'applied')
+})
+
 test('turns queued longer than maxQueueAgeDays are recorded as expired without a model request', async t => {
   const f = fixture({ maxQueueAgeDays: 7 }); t.after(() => f.runtime.dispose())
   const old = { id: 'a'.repeat(64), state: 'queued', source: { sessionId: 'source', turn: 1, fromSeq: 0, throughSeq: 4 }, lines: ['User: an old request'],
