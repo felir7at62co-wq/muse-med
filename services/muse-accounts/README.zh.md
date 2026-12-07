@@ -23,7 +23,7 @@ kind: "package-reference"
 
 登录后，`/account` 展示当前账号的 Muse 分组、已同步的飞书部门路径和 Token 用量。管理员通过 `/admin` 中的**编辑分组**入口分配最多 20 个含说明的分组，清空名称可移除该分组。Muse 分组仅用于信息展示，不授予管理员或飞书权限。分组变更保留账号 ID、登录 revision、密码与会话。
 
-`GET /api/muse/profile` 返回版本 1 的当前账号安全资料、已分配分组和账号级部门路径，独立于 Token 存储。接口不接受查询参数，不能选择其他账号。提供的组织快照必须包含当前账号的完整成员关系路径；同步不可用或不完整时返回 `organization.status: "unavailable"`。未提供快照时，每个已绑定身份都必须具有可用且已验证的组织记录。响应不暴露凭据或其他用户，也不根据 Muse 分组或角色推断部门。使用已同步的组织快照时，`organization` 在已知时还包含 `jobTitle`、`managerName`、`managerOpenId`（上级在同一飞书应用中的 open_id）和 `managerAccountId`（在该应用和企业中绑定这个 open_id 的唯一 Muse 账号）。管理员的 `GET /api/workbench?scope=organization` 为每个成员给出同样四个字段，未知时为 `null`。原先打开在 `/workbench` 的组织总览页已下线（主人 12-07）：`/` 和 `/workbench` 返回 303 跳到 `/console/`，`/workbench.js` 和 `/workbench.css` 不再提供，`/api/workbench` 的 JSON 仍保留给管理台和 Muse 宿主读取。
+`GET /api/muse/profile` 返回版本 1 的当前账号安全资料、已分配分组和账号级部门路径，独立于 Token 存储。接口不接受查询参数，不能选择其他账号。提供的组织快照必须包含当前账号的完整成员关系路径；同步不可用或不完整时返回 `organization.status: "unavailable"`。未提供快照时，每个已绑定身份都必须具有可用且已验证的组织记录。响应不暴露凭据或其他用户，也不根据 Muse 分组或角色推断部门。使用已同步的组织快照时，`organization` 在已知时还包含 `jobTitle`、`managerName`、`managerOpenId`（上级在同一飞书应用中的 open_id）和 `managerAccountId`（在该应用和企业中绑定这个 open_id 的唯一 Muse 账号）。管理员的 `GET /api/workbench?scope=organization` 为每个成员给出同样四个字段，未知时为 `null`。原先打开在 `/workbench` 的组织总览页已下线（主人 12-07）：`/` 和 `/workbench` 返回 303 跳到 `/console/`，`/workbench.js` 和 `/workbench.css` 不再提供，`/api/workbench` 的 JSON 仍保留给管理台和 Muse 宿主读取。Bot 任务提案（`/api/bot-team/*`）和制作表（`/api/production*`，飞书制作表加管理员审批）也一并下线（主人 12-07）：它们回 410，网关不再读取 `MUSE_BOT_TEAM_DB`、`MUSE_BOT_STATUS_TTL_MS`、`MUSE_PRODUCTION_BOARD_CONFIG` 和 `MUSE_PRODUCTION_BOARD_DB`，已有的 `bot-team.sqlite` 和制作表数据库留在磁盘上，不再读写，也不改动。
 
 `GET /api/muse/usage` 只返回当前登录账号经中转的请求及供应商回报的 token 数，按 UTC 日期分页（游标）；管理员通过 `GET /api/admin/usage` 读取选定账号或全部账号。缺失的计数保持为空，合计只计入已回报的值。Muse 客户端会先请求 `GET /api/muse.account/details`，本网关不提供该接口，返回 404 后客户端改读 `/api/muse/profile` 和 `/api/muse/usage`。
 
@@ -36,7 +36,7 @@ kind: "package-reference"
 <a id="production-source"></a>
 ## 生产源码
 
-本目录与 `../../integrations/localminidrama` 以正式网关发布版 `20261123-r35-jubian-models` 的源码为起点，统一为 LF 换行。`bot-cloud-ledger.js` 是正式环境从共享 `third_party` 目录加载的 Bot 云端账本，`bot-coordination.mjs` 改为从本目录导入它。这里的账号组织协调器、仅飞书登录策略、工作台、账号数据、用量账本、公司 CLI、制作费用和剧变原生准入均为正式实现。后续网关发布使用 `deploy/gateway` 下的发布脚本从此源码构建。
+本目录与 `../../integrations/localminidrama` 以正式网关发布版 `20261123-r35-jubian-models` 的源码为起点，统一为 LF 换行。这里的账号组织协调器、仅飞书登录策略、工作台、账号数据、用量账本、公司 CLI、制作费用和剧变原生准入均为正式实现。后续网关发布使用 `deploy/gateway` 下的发布脚本从此源码构建。
 
 自助注册：`MUSE_SELF_REGISTRATION=closed` 时 `/register` 的页面和表单都回 403，没人能自己建密码账号（正式环境自 2026-12-01 起）。登录页会隐藏注册入口。飞书登录（成员第一次登录时建账号）和已有账号的密码登录不变。不设或设为 `open` 时保留注册。
 
@@ -49,7 +49,6 @@ kind: "package-reference"
 | `MUSE_WORKBENCH_LOGIN_CONFIG` | 关闭：`/workbench-login` 和 `/api/workbench-login/*` 返回 404 | 需要各工作台的服务端密钥；见[工作台登录](#workbench-sign-in) |
 | 飞书登录 `organizationSync` | 开启：登录时申请三项通讯录权限并保存用户所在部门 | 设为 `false` 关闭；见[飞书登录](#feishu-login) |
 | `MUSE_VOICE_SLOTS_DIR` | 开启：使用账号文件旁的 `voice-slots` | 改为其他绝对私密目录，或设为空以关闭[共享声线登记](#shared-voice-registration) |
-| `MUSE_BOT_TEAM_DB` | 开启：使用账号文件旁的 `bot-team.sqlite` | 改为其他私密 SQLite 文件，或设为空以关闭 Bot 团队账本 |
 | `MUSE_WEB_SEARCH_ORDER` | `deepseek,gpt`：`/api/web/search` 先用 DeepSeek 自己的搜索接口，再通过剧变搜索（`gpt`，用 `jubian` 路由的钥匙；默认不用 `claude`，因为剧变只给标准 Claude Code 客户端用 Claude）；没有钥匙的来源跳过，所以没有 DeepSeek 钥匙时仍走剧变，一把能用的钥匙都没有时回 503 `web_search_unavailable`；所有来源都失败时，回第一个来源的失败（比如 DeepSeek 的 429 或 504，而不是备用来源没有通道），服务器日志列出每个来源的错误代码。`gpt` 向剧变要 `MUSE_WEB_SEARCH_GPT_MODEL`（默认 `gpt-5.2`），`claude` 要 `MUSE_WEB_SEARCH_CLAUDE_MODEL`（默认 `claude-haiku-5-5`）；启动时，顺序里哪个来源的模型不在 `jubian` 路由的模型表里，网关就为它记一行 `[muse-web-search]` 告警，因为剧变对这样的模型回 503 `model_not_found` | 逗号分隔，最多三个，从 `deepseek`、`gpt`、`claude` 里选，按顺序试 |
 | `MUSE_WEB_SEARCH_DEEPSEEK_CREDENTIAL` | `MUSE_DEEPSEEK_RECOVERY_API_KEY`：DeepSeek 搜索用模型目录里网关最早直连 DeepSeek 官方时的钥匙；目录里没有这把时，用指向 `api.deepseek.com` 的 `deepseek-native` 或 `deepseek-official` 路由的钥匙 | 模型目录里一个凭据的名字，比如没有路由在用的那一个；它只发给 `api.deepseek.com`，有别的地址的路由也用这把钥匙时不用 |
 | `MUSE_FEISHU_ORGANIZATION_SYNC` | 由飞书登录配置里的 `organizationSync` 决定 | `off`：登录时不申请通讯录权限，和以前的正式环境一样；`on`：强制申请；其他值会阻止启动。后台组织同步不受影响 |
@@ -317,7 +316,7 @@ HTTP 拒绝保留 `error` 并增加 `error_code`：`queue_full`、`upload_busy`�
 
 启用知识库的网关启动前，须把 `MUSE_KB_USER_ROOT` 指向共享 vault 外已存在、仅所有者可访问的绝对目录。目录缺失、权限过宽或与共享 vault 重叠会阻止启动。已登录账号每次可用 `ingest_script` 提交 1–12 段复核后的 Markdown 剧本；请求上限为 2 MiB，单段上限为 400,000 字符。每段的标题、项目相对来源标识与不可变正文按稳定账号 ID 分开保存；结果逐项报告已写入、已存在或失败。账号可通过 `search`、`read` 和 `read_opening` 阅读自己的 `private/SRC-...` ID；其他账号和机器令牌不能读取这些私有 ID。Muse 召回使用目录、全文关键词和页面链接；MCP 端点不调用语义向量。此工具不上传视频二进制。桌面端使用前，服务器须完成部署和配置；只发布源码不会启用此功能。
 
-桌面模型调用复用网页版的账号会话和全局模型目录。`GET /api/desktop-models/providers` 返回公开元数据；`POST /api/desktop-models/:provider/chat/completions` 接受会话令牌作为 Bearer 凭据，并要求已配置的公开 Origin。上游密钥始终保留在服务器。私有目录中的 `zhipu-official` 凭据数组在桌面和云端工作间路由上都使用[共享模型 Key 资源池](#model-key-pools)。单个凭据及其他供应商对已认证请求不设置 Muse 自有的每账号或共享并发上限；Desktop 路由没有 Muse 模型请求频率限制。上游供应商限流与模型输出上限仍然有效。退出登录、账号撤销、会话过期与客户端取消会中止所属请求。由凭据检查造成的拒绝会带 `x-muse-auth`：`upstream` 表示供应商拒绝了网关自己的凭据，`session` 表示本人的 Muse 登录已结束，`missing` 表示这条路由还没配凭据。这个头说明哪一项检查失败，让桌面端照实报告：登录结束和未配凭据都不算供应商故障，因此也不按供应商故障重试；供应商以余额不足拒绝时仍是普通的供应商回答，不带这个头。其他回答都不带它。桌面模型请求或 Bot 协同请求（`/api/bot-team/*`）因为 Muse 登录被拒时，每个客户端每小时记一行 `[muse-accounts] refused …`，每小时最多记 1000 个客户端：写明原因（没登录、登录不认识或已过期、账号不存在或已停用、账号变动结束了登录）、令牌 SHA-256 的前 10 位十六进制（从不写令牌本身）、`x-real-ip` 地址和 user agent。Bot 协同请求只认 cookie 登录，只带 Bearer 令牌的请求记作没登录。启动网关前删除已移除的环境设置 `MUSE_DESKTOP_MODEL_MAX_ACTIVE` 和 `MUSE_DESKTOP_MODEL_MAX_TOTAL`；存在这些设置会拒绝启动并给出迁移提示。
+桌面模型调用复用网页版的账号会话和全局模型目录。`GET /api/desktop-models/providers` 返回公开元数据；`POST /api/desktop-models/:provider/chat/completions` 接受会话令牌作为 Bearer 凭据，并要求已配置的公开 Origin。上游密钥始终保留在服务器。私有目录中的 `zhipu-official` 凭据数组在桌面和云端工作间路由上都使用[共享模型 Key 资源池](#model-key-pools)。单个凭据及其他供应商对已认证请求不设置 Muse 自有的每账号或共享并发上限；Desktop 路由没有 Muse 模型请求频率限制。上游供应商限流与模型输出上限仍然有效。退出登录、账号撤销、会话过期与客户端取消会中止所属请求。由凭据检查造成的拒绝会带 `x-muse-auth`：`upstream` 表示供应商拒绝了网关自己的凭据，`session` 表示本人的 Muse 登录已结束，`missing` 表示这条路由还没配凭据。这个头说明哪一项检查失败，让桌面端照实报告：登录结束和未配凭据都不算供应商故障，因此也不按供应商故障重试；供应商以余额不足拒绝时仍是普通的供应商回答，不带这个头。其他回答都不带它。桌面模型请求因为 Muse 登录被拒时，每个客户端每小时记一行 `[muse-accounts] refused …`，每小时最多记 1000 个客户端：写明原因（没登录、登录不认识或已过期、账号不存在或已停用、账号变动结束了登录）、令牌 SHA-256 的前 10 位十六进制（从不写令牌本身）、`x-real-ip` 地址和 user agent。启动网关前删除已移除的环境设置 `MUSE_DESKTOP_MODEL_MAX_ACTIVE` 和 `MUSE_DESKTOP_MODEL_MAX_TOTAL`；存在这些设置会拒绝启动并给出迁移提示。
 
 全局目录中的各模型可将 `defaultReasoningEffort` 声明为其 `reasoningEfforts` 映射中已启用的键。两条转发路径只在请求未提供 `reasoning_effort` 时将默认档位映射成上游值；请求显式选择的受支持档位优先。未配置默认档位时保留提供方默认行为。GLM-5.3 请求通过 `clear_thinking: false` 在工具续接时保留思考，关闭该模型思考的请求会被拒绝。Gemini 模型（上游模型 ID 按 `/` 分段后最后一段以 `gemini-` 开头）遇到工具参数定义里有非字符串的 `enum` 值时，会以 HTTP 400 拒绝整个请求，报错指向 `enum[0]` 和 `TYPE_STRING`；因此两个中转在转发给它之前删掉每个这样的 `enum`，并在该定义的说明末尾追加 `Allowed values: <JSON 数组>.`。工具收到参数后仍会自行检查，发给其他模型的请求逐字节原样转发。配置中的 `maxTokens` 为省略输出上限的请求提供默认值并限制更大的请求，显式更小的上限保持原值。直接编辑私有目录文件后须重启网关；管理员设置更新实时生效。
 

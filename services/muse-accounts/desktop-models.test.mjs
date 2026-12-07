@@ -32,20 +32,20 @@ test('refused desktop model reads log one line per client per hour, with the rea
  assert.equal(refused().length,3);
 });
 
-test('refused Bot team requests log like refused desktop model reads; a bearer token does not sign them in',async t=>{
- const dir=await mkdtemp(join(tmpdir(),'muse-bot-team-refused-'));let server;
+test('a retired Bot team or production board request answers 410 with or without a sign-in and logs no refused sign-in',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'muse-bot-team-retired-'));let server;
  t.after(async()=>{if(server){server.closeAllConnections();await new Promise(r=>server.close(r));}await rm(dir,{recursive:true,force:true});});
  const store=await openStore(join(dir,'accounts.json'));await store.create('editor','pw');
  const logged=[];t.mock.method(console,'error',message=>{logged.push(String(message));});
  server=createAccountServer({store,runtime:{ensure:()=>{throw Error('No workspace backend needed');}},globalModels:{metadata:()=>({providers:{}}),resolve:()=>null},modelCatalog:'all',publicOrigin:'https://muse.test'});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
- const call=headers=>fetch('http://127.0.0.1:'+server.address().port+'/api/bot-team/register',{method:'POST',headers:{'user-agent':'node','content-type':'application/json',...headers},body:'{}'});
- const refused=()=>logged.filter(line=>line.startsWith('[muse-accounts] refused')),dead={cookie:'__Host-muse=dead-token'},bearer={authorization:'Bearer dead-token'};
- for(const headers of [dead,dead,bearer,bearer]){const answer=await call(headers);assert.equal(answer.status,401);assert.deepEqual(await answer.json(),{error:'Please sign in to Muse',error_code:'account_session_expired'});}
- assert.equal(refused().length,2);
- assert.match(refused()[0],/^\[muse-accounts\] refused \/api\/bot-team\/register \(unknown or expired sign-in\) for client [0-9a-f]{10} from 127\.0\.0\.1, agent "node"; /);
- assert.match(refused()[1],/ \(no sign-in\) for a client without a sign-in from 127\.0\.0\.1, agent "node"; /);
- assert.ok(refused().every(line=>!line.includes('dead-token')));
+ const base='http://127.0.0.1:'+server.address().port,login=await fetch(base+'/login',{method:'POST',headers:{origin:'https://muse.test'},body:'username=editor&password=pw',redirect:'manual'});
+ const cookie=login.headers.get('set-cookie').split(';')[0],dead={cookie:'__Host-muse=dead-token'},bearer={authorization:'Bearer dead-token'};
+ const call=(path,headers,method='POST')=>fetch(base+path,{method,headers:{'user-agent':'node','content-type':'application/json',...headers},...method==='POST'?{body:'{}'}:{}});
+ for(const [path,headers,method] of [['/api/bot-team/register',{},'POST'],['/api/bot-team/register',dead,'POST'],['/api/bot-team/register',bearer,'POST'],['/api/bot-team/inbox',{cookie},'GET'],['/api/bot-team/proposals',{cookie},'POST'],['/api/production',{cookie},'GET'],['/api/production/sync',{cookie},'POST'],['/api/production/script?key=a',{cookie},'GET']]){
+  const answer=await call(path,headers,method);assert.equal(answer.status,410,path);assert.match((await answer.json()).error,/retired/);
+ }
+ assert.deepEqual(logged.filter(line=>line.startsWith('[muse-accounts] refused')),[]);
 });
 
 test('Muse login exposes website models, streams through account auth and revokes on logout',async()=>{
