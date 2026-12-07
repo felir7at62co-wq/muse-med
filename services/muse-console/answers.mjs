@@ -199,7 +199,7 @@ export const answers={
   const people=new Set([...rows.flatMap(({task})=>[task.editor,...(task.gens??[]),task.asset,task.group]),...groups.flatMap(group=>[group.lead,...group.members])]);
   const names=Object.fromEntries([...people].filter(id=>typeof id==='string'&&id!==''&&canSee(ctx.scope,id)).sort().map(id=>[id,ctx.names.nameOf(id)]));
   return {filter:filter.state,groups,names,tags:Object.fromEntries(Object.entries(tags.sets).map(([set,list])=>[set,list.map(({id,name,color})=>({id,name,color}))])),
-   rows:rows.map(({task,stage,facts})=>({id:task.id,title:task.title,rename:task.rename,note:task.note,novel:task.novel,episodes:task.episodes,editor:task.editor,gens:task.gens,asset:task.asset,group:task.group,week:task.week,start:task.start,due:task.due,
+   rows:rows.map(({task,stage,facts,canAssign})=>({id:task.id,title:task.title,rename:task.rename,note:task.note,novel:task.novel,episodes:task.episodes,editor:task.editor,gens:task.gens,asset:task.asset,group:task.group,week:task.week,start:task.start,due:task.due,canEdit:canAssign,
     style:tagName(task.style),rights:tagName(task.rights),sheet:tagName(task.sheet),script:task.script,project:facts.projectName,delivered:task.delivered,stage:{name:STAGES[stage.i],...stage.total?{done:stage.done??0,total:stage.total}:{}},version:task.version}))};
  },
  'tasks/history'(ctx){

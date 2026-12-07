@@ -10,7 +10,8 @@ import {openExport} from './export.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
 import {createConsole,STATE_SCHEMAS} from './server.mjs';
-import {createTask,saveTask} from './tasks.mjs';
+import {createTask,getTask,saveTask,tagsOf} from './tasks.mjs';
+import {formToken} from './forms.mjs';
 import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
@@ -45,13 +46,21 @@ async function serve({scriptsDepartments=null,connectors=false}={}){
  const records=openRecords(exportPath),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
- const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');const id=tokens[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
+ let revokedToken;
+ const gateway={viewer:async(cookie,{fresh=false}={})=>{
+  const value=cookie.split('=').slice(1).join('='),id=tokens[value];
+  return id&&(!fresh||value!==revokedToken)?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous',reason:'session_rejected'};
+ }};
  const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state),sources:connectors?{connectors:{}}:{}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
- const api=(token,path,headers={})=>fetch(origin+'/console/api/'+path,{headers:{...token?{'x-muse-account-token':token}:{},...headers}});
- return {api,origin,records,state,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+ const api=(token,path,headers={},body)=>fetch(origin+'/console/api/'+path,{
+  headers:{...token?{'x-muse-account-token':token}:{},...body===undefined?{}:{'content-type':'application/json'},...headers},
+  ...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),
+ });
+ const revokeFresh=token=>{revokedToken=token;};
+ return {api,origin,records,state,revokeFresh,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
 test('the interface needs an account token, refuses browser origins and applies the page roles',async()=>{
@@ -343,18 +352,91 @@ test('Muse reads the task table and its record under the page\'s rules',async()=
   const read=async(token,path)=>(await app.api(token,path)).json();
   const member=await read('tok-c','tasks');
   assert.equal(member.version,2);assert.deepEqual(member.rows.map(row=>row.title),['一组的剧'],'a member sees their group\'s rows');
+  assert.equal(member.rows[0].canEdit,false);
   assert.deepEqual(member.rows[0].stage,{name:'待排'});assert.equal(member.rows[0].editor,'u3');
   assert.ok(member.groups.some(group=>group.lead==='u2'&&group.members.includes('u3')));
-  assert.equal((await read('tok-own','tasks')).rows.length,2);
+  const lead=await read('tok-lead','tasks');
+  assert.deepEqual(lead.rows.map(row=>[row.id,row.canEdit]),[[own,true]]);
   assert.deepEqual((await read('tok-d','tasks')).rows,[],'someone on no row and in no group sees none');
   // Names of the people this account may already see, and no one else's (the Muse app's 组里 page groups by them).
   assert.deepEqual(Object.keys(member.names),['u3'],'a member is named only themself, not their lead');
   assert.deepEqual(Object.keys((await read('tok-lead','tasks')).names),['u2','u3'],'a lead names their group');
   const owner=await read('tok-own','tasks');
+  assert.deepEqual(owner.rows.map(row=>row.canEdit),[true,true]);
   assert.ok(['u2','u3'].every(id=>typeof owner.names[id]==='string'&&owner.names[id]!==''),'an administrator names everyone on the rows: '+JSON.stringify(owner.names));
   assert.deepEqual((await read('tok-d','tasks')).names,{},'someone who sees no row and no group is named nothing');
   const history=await read('tok-c',`tasks/history?task=${own}`);
   assert.deepEqual(history.entries.map(entry=>entry.changes.map(change=>change.kind+(change.field?':'+change.field:'')).join()),['set:editor,set:due','new']);
   assert.equal((await app.api('tok-c','tasks',{origin:'https://evil.test'})).status,403,'a web page cannot read it');
+ }finally{await app.close();}
+});
+
+async function taskCardAnswer(response,status){
+ const body=await response.json();
+ assert.equal(response.status,status,JSON.stringify(body));
+ return body;
+}
+
+test('task card edits use page permissions and appear on the task page and in its history',async()=>{
+ const app=await serve();
+ try{
+  const own=createTask(app.state,{actor:'u0',fields:{title:'一组的剧',group:'u2',editor:'u3',note:'原文'},now:1}).id;
+  const assigned=createTask(app.state,{actor:'u0',fields:{title:'分给组长的剧',editor:'u2'},now:2}).id;
+  const hidden=createTask(app.state,{actor:'u0',fields:{title:'不可见的剧'},now:3}).id;
+  const {result:{rows}}=await taskCardAnswer(await app.api('tok-lead','muse/abilities/tasks.list'),200);
+  assert.deepEqual(rows.map(row=>[row.id,row.canEdit]),[[own,true],[assigned,false]]);
+  const prepare=(token,id,version,fields)=>app.api(token,'muse/prepare',{}, {ability:'tasks.edit',id,version,fields});
+  const commit=(token,plan)=>app.api(token,'muse/commit',{}, {token:plan});
+  const denied=await taskCardAnswer(await prepare('tok-c',own,1,{note:'不可写'}),403);
+  assert.deepEqual(denied,{error:'forbidden'});
+  assert.deepEqual(await taskCardAnswer(await prepare('tok-lead',assigned,1,{note:'不可写'}),403),denied);
+  const missing=await taskCardAnswer(await prepare('tok-lead',hidden,1,{note:'不可写'}),404);
+  assert.deepEqual(missing,{error:'not_found'});
+  assert.deepEqual(await taskCardAnswer(await prepare('tok-lead',hidden+1,1,{note:'不可写'}),404),missing);
+  const changes={note:'卡片已保存的备注',due:'2026-12-18'};
+  const plan=await taskCardAnswer(await prepare('tok-lead',own,1,changes),200);
+  assert.equal(getTask(app.state,own).note,'原文');
+  assert.deepEqual(await taskCardAnswer(await commit('tok-own',plan.token),403),{error:'forbidden'});
+  const {result}=await taskCardAnswer(await commit('tok-lead',plan.token),200);
+  assert.equal(result.version,2);
+  assert.deepEqual(await taskCardAnswer(await commit('tok-lead',plan.token),400),{error:'invalid'});
+  const web=await fetch(app.origin+`/console/tasks?open=${own}`,{headers:{cookie:'__Host-muse=tok-lead'}});
+  assert.equal(web.status,200);
+  assert.match(await web.text(),new RegExp(changes.note,'u'));
+  const {result:{entries}}=await taskCardAnswer(await app.api('tok-lead',`muse/abilities/tasks.history?task=${own}`),200);
+  assert.equal(entries.find(entry=>entry.via==='muse')?.who,'u2');
+  const clear=await taskCardAnswer(await prepare('tok-lead',own,2,{due:null}),200);
+  await taskCardAnswer(await commit('tok-lead',clear.token),200);
+  const saved=getTask(app.state,own);
+  assert.equal(saved.due,null);
+  assert.equal(saved.note,changes.note);
+ }finally{await app.close();}
+});
+
+test('a prepared task edit rechecks version, login and permission before committing',async()=>{
+ const app=await serve();
+ try{
+  const own=createTask(app.state,{actor:'u0',fields:{title:'一组的剧',group:'u2',editor:'u2',start:'2026-12-07',note:'原文'},now:1}).id;
+  const prepare=(version,fields,extra={})=>app.api('tok-lead','muse/prepare',{}, {ability:'tasks.edit',id:own,version,fields,...extra});
+  const commit=token=>app.api('tok-lead','muse/commit',{}, {token});
+  const stale=await taskCardAnswer(await prepare(1,{note:'卡片仍在编辑'},
+   {newTags:{style:{name:'尚未保存的标签',color:'blue'}}}),200);
+  const form=new URLSearchParams({version:'1',note:'网页先保存的备注',csrf:formToken(formSecret(app.state),'tok-own')});
+  const web=await fetch(app.origin+`/console/tasks/${own}`,{method:'POST',headers:{cookie:'__Host-muse=tok-own',origin:'https://muse.test'},
+   body:form,redirect:'manual'});
+  assert.equal(web.status,303);
+  assert.deepEqual(await taskCardAnswer(await commit(stale.token),409),{error:'conflict'});
+  assert.equal(tagsOf(app.state).sets.style.some(tag=>tag.name==='尚未保存的标签'),false);
+  const invalid=await taskCardAnswer(await prepare(2,{due:'2026-12-06'}),200);
+  assert.deepEqual(await taskCardAnswer(await commit(invalid.token),400),{error:'invalid'});
+  const pending=await taskCardAnswer(await prepare(2,{note:'权限待确认'}),200);
+  app.revokeFresh('tok-lead');
+  assert.deepEqual(await taskCardAnswer(await commit(pending.token),401),{error:'sign_in_required'});
+  app.revokeFresh(undefined);
+  setLeadDepartment(app.state,{lead:'u2',department:'d1',assign:false,actor:'u0',now:3});
+  assert.deepEqual(await taskCardAnswer(await commit(pending.token),403),{error:'forbidden'});
+  const saved=getTask(app.state,own);
+  assert.equal(saved.note,'网页先保存的备注');
+  assert.equal(saved.version,2);
  }finally{await app.close();}
 });
