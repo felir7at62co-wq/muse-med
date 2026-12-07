@@ -1,0 +1,151 @@
+"""frame_extract: cut frames from the source video at their own time, and check frames against the source video."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TEAM = pathlib.Path(__file__).resolve().parents[1] / 'team'
+FFMPEG = shutil.which('ffmpeg')
+W, H = 270, 480
+
+
+def load():
+    sys.path.insert(0, str(TEAM))
+    spec = importlib.util.spec_from_file_location('frame_extract_under_test', TEAM / 'frame_extract.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def ppm(path: pathlib.Path, grey: int, stripes: bool) -> None:
+    rows = []
+    for y in range(H):
+        if stripes and 336 <= y < 352:
+            row = bytes(v for x in range(W) for v in ((255,) * 3 if (x // 4) % 2 == 0 else (10,) * 3))
+        else:
+            row = bytes((grey, grey, grey) * W)
+        rows.append(row)
+    path.write_bytes(b'P6\n%d %d\n255\n' % (W, H) + b''.join(rows))
+
+
+def make_video(folder: pathlib.Path, target: pathlib.Path) -> None:
+    """Eight pictures at two a second: each its own grey level, the odd ones with subtitle-like stripes."""
+    for i in range(8):
+        ppm(folder / f'{i:02d}.ppm', 20 + 28 * i, stripes=i % 2 == 1)
+    subprocess.run([FFMPEG, '-v', 'error', '-y', '-framerate', '2', '-i', str(folder / '%02d.ppm'), '-c:v', 'mpeg4', '-q:v', '2',
+                    '-pix_fmt', 'yuv420p', str(target)], check=True)
+
+
+@unittest.skipUnless(FFMPEG, 'ffmpeg is needed to make the test video')
+class FrameExtract(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name) / 'drama-1'
+        for d in ('原片', 'frames'):
+            (self.root / d).mkdir(parents=True)
+        self.work = pathlib.Path(self.tmp.name) / 'ppm'
+        self.work.mkdir()
+        make_video(self.work, self.root / '原片' / '0001.mp4')
+        self.m = load()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        sys.path.remove(str(TEAM))
+
+    def cut_frames(self, times):
+        folder = self.root / 'frames' / '0001'
+        folder.mkdir(exist_ok=True)
+        names = []
+        for n, t in enumerate(times, 1):
+            name = f'f{n:04d}.jpg'
+            self.assertTrue(self.m.cut(str(self.root / '原片' / '0001.mp4'), t, str(folder / name), 240))
+            names.append(name)
+        return names
+
+    def record(self, rows):
+        lines = '| 帧号 | 时间码 | 画面 | 字幕 |\n| --- | --- | --- | --- |\n' + '\n'.join(rows) + '\n'
+        (self.root / 'frames' / '第1集-逐帧记录.md').write_text('# 逐帧记录\n\n' + lines, encoding='utf-8')
+
+    def run_verify(self, **kw):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = self.m.verify(str(self.root), 1, kw.get('sample', 12), 5.0, 14.0, kw.get('as_json', False))
+        return code, out.getvalue()
+
+    def test_extract_every_n_seconds_names_each_frame_by_its_time(self):
+        code = self.m.extract(str(self.root), 1, None, 1.0, 240, False)
+        self.assertEqual(code, 0)
+        names = sorted(p.name for p in (self.root / 'frames' / '第1集').iterdir())
+        self.assertEqual(names, ['f0000.50.jpg', 'f0001.50.jpg', 'f0002.50.jpg', 'f0003.50.jpg'])
+
+    def test_extract_logs_whether_the_subtitle_band_holds_text(self):
+        code = self.m.extract(str(self.root), 1, [0.0, 0.5], None, 240, False)
+        self.assertEqual(code, 0)
+        log = (self.root / 'frames' / '第1集-抽帧日志.tsv').read_text(encoding='utf-8').splitlines()
+        self.assertEqual(log[0], '时刻（秒）\t文件\t字幕带得分\t含字幕带')
+        flags = {line.split('\t')[1]: line.split('\t')[3] for line in log[1:]}
+        self.assertEqual(flags, {'f0000.00.jpg': '无', 'f0000.50.jpg': '有'})
+
+    def test_extract_never_touches_an_episode_that_already_has_frames_unless_it_is_a_repair(self):
+        self.m.extract(str(self.root), 1, None, 2.0, 240, False)
+        before = {p.name: p.read_bytes() for p in (self.root / 'frames' / '第1集').iterdir()}
+        self.assertEqual(self.m.extract(str(self.root), 1, None, 1.0, 240, False), 2)
+        self.assertEqual({p.name: p.read_bytes() for p in (self.root / 'frames' / '第1集').iterdir()}, before)
+        self.assertEqual(self.m.extract(str(self.root), 1, [1.5], None, 240, True), 0)
+        self.assertEqual({p.name: p.read_bytes() for p in (self.root / 'frames' / '第1集').iterdir()}, before)
+        self.assertTrue((self.root / 'frames' / '第1集-返修抽帧' / 'f0001.50.jpg').exists())
+        self.assertTrue((self.root / 'frames' / '第1集-抽帧日志-返修.tsv').exists())
+
+    def test_extract_without_the_source_video_says_where_to_get_it(self):
+        (self.root / '原片' / '0001.mp4').unlink()
+        self.assertEqual(self.m.extract(str(self.root), 1, None, 1.0, 240, False), 2)
+
+    def test_verify_passes_frames_that_are_the_video_at_the_recorded_time(self):
+        self.cut_frames([0.0, 1.0, 2.0, 3.0])
+        self.record([f'| {n:04d} | 00:0{t}.000 | 画面 | — |' for n, t in enumerate((0, 1, 2, 3), 1)])
+        code, out = self.run_verify()
+        self.assertEqual(code, 0, out)
+        self.assertIn('有问题 0 帧', out)
+
+    def test_verify_gives_the_real_time_of_a_frame_whose_recorded_time_is_off(self):
+        self.cut_frames([0.0, 1.0, 2.0, 3.0])
+        self.record(['| 0001 | 00:00.000 | 画面 | — |', '| 0002 | 00:01.000 | 画面 | — |', '| 0003 | 00:03.000 | 画面 | — |', '| 0004 | 00:03.000 | 画面 | — |'])
+        code, out = self.run_verify()
+        self.assertEqual(code, 1)
+        self.assertIn('f0003.jpg', out)
+        self.assertIn('应为 2.00 秒', out)
+
+    def test_verify_says_a_frame_does_not_match_when_no_moment_of_the_video_looks_like_it(self):
+        self.cut_frames([0.0, 1.0])
+        ppm(self.work / 'other.ppm', 250, stripes=False)
+        subprocess.run([FFMPEG, '-v', 'error', '-y', '-i', str(self.work / 'other.ppm'), str(self.root / 'frames' / '0001' / 'f0002.jpg')], check=True)
+        self.record(['| 0001 | 00:00.000 | 画面 | — |', '| 0002 | 00:01.000 | 画面 | — |'])
+        code, out = self.run_verify()
+        self.assertEqual(code, 1)
+        self.assertIn('对不上', out)
+
+    def test_verify_lists_a_frame_that_lost_the_subtitle_band_of_the_source(self):
+        self.cut_frames([0.0, 0.5, 1.0])
+        ppm(self.work / 'plain.ppm', 20 + 28 * 1, stripes=False)
+        subprocess.run([FFMPEG, '-v', 'error', '-y', '-i', str(self.work / 'plain.ppm'), '-vf', 'scale=240:-2', str(self.root / 'frames' / '0001' / 'f0002.jpg')], check=True)
+        self.record(['| 0001 | 00:00.000 | 画面 | — |', '| 0002 | 00:00.500 | 画面 | — |', '| 0003 | 00:01.000 | 画面 | — |'])
+        code, out = self.run_verify()
+        self.assertEqual(code, 1)
+        self.assertIn('原片这一刻字幕带里有字，帧图里没有', out)
+
+    def test_verify_without_a_video_or_a_record_cannot_check(self):
+        (self.root / '原片' / '0001.mp4').unlink()
+        code, _ = self.run_verify()
+        self.assertEqual(code, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()
