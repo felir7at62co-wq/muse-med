@@ -65,6 +65,7 @@ import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './upd
 import { desktopUpdateErrorSummary, presentDesktopUpdate } from './update-presentation.ts'
 import { desktopErrorState } from './startup-error.ts'
 import { productHomeFor } from './product-home.ts'
+import { museCommandFile, museCommandLauncher, withMuseCommandPath, writeMuseCommand } from './muse-command.ts'
 import { DesktopMandatoryUpdatePolicy, resolveDesktopPolicyConfig, type DesktopPolicyState } from './mandatory-update-policy.ts'
 import { desktopClientCommitHash, desktopClientMetadata, desktopClientVersion, desktopCoreVersion } from './client-metadata.ts'
 import { readDesktopLoginShellEnvironment, resolveDesktopLoginShellConfig } from './login-shell-environment.ts'
@@ -77,10 +78,13 @@ import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
 import { DesktopUpdateOverlays } from './update-overlay.ts'
+import { DesktopBootScene } from './boot-scene.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { DesktopCompletionNotice } from './completion-notice.ts'
+import { DesktopNotificationHelp, notificationSettingsPage } from './notification-help.ts'
+import { DesktopSessionNotices, SESSION_NOTICE_SETTLE_MS, parseSessionNoticeRequest } from './session-notices.ts'
 import { prepareDesktopFanqieEnvironment } from './fanqie-runtime.ts'
 import { applyDesktopProductIdentity, DESKTOP_PRIMARY_ACCOUNT, desktopProductVersion } from './product-identity.ts'
 import { resolveDevelopmentProtocolRegistration } from './development-protocol.ts'
@@ -496,12 +500,32 @@ async function main(): Promise<void> {
     for (const failure of result.failures) console.warn(`desktop login shell: ${failure.shell} failed (${failure.reason})`)
     return result.environment
   })
+  /**
+   * Write this installation's `muse` launcher and put its folder first on PATH, so the Host's shells and terminal tabs
+   * find the command. Muse runs without it when the launcher cannot be written.
+   * @param environment - The Host's environment so far.
+   * @param museHome - The product home.
+   * @returns The environment with the launcher's folder on PATH, or unchanged.
+   */
+  const withMuseCommand = async (environment: NodeJS.ProcessEnv, museHome: string): Promise<NodeJS.ProcessEnv> => {
+    const launcher = museCommandLauncher({ productHome: museHome, executable: process.execPath, runtimeDir: resources.dsh,
+      version: desktopClientVersion(), platform: process.platform })
+    try {
+      await writeMuseCommand(launcher)
+    } catch (error) {
+      console.warn('desktop: the muse command could not be written; Muse shells run without it:', error)
+      return environment
+    }
+    return withMuseCommandPath(environment, launcher.directory, process.platform)
+  }
   let hostEnvironment: NodeJS.ProcessEnv = process.env
   const prepareHostEnvironment = async (): Promise<void> => {
     hostEnvironment = await loginShell
+    bootScene.complete('environment')
     const hongguo = await timed('hongguo-prepare', () => prepareDesktopFanqieEnvironment({
       primaryRuntime,
     }))
+    bootScene.complete('tools')
     const bytevc2Runtime = app.isPackaged ? join(process.resourcesPath, 'runtime', 'bytevc2')
       : resolve(process.env.DSH_DESKTOP_BYTEVC2_RUNTIME_DIR ?? resolve(primaryRuntime, '..', 'bytevc2'))
     // The account's computer list names this installation; a name set in the environment wins.
@@ -513,6 +537,9 @@ async function main(): Promise<void> {
       MUSE_HONGGUO_BYTEVC2_PATH: join(bytevc2Runtime, process.platform === 'win32' ? 'librempeg.exe' : 'librempeg'),
       ...(deviceName === undefined ? {} : { MUSE_DESKTOP_DEVICE_NAME: deviceName }),
     }
+    // A packaged start sets MUSE_HOME to the product home; its `muse` launcher puts the command on the Host's PATH.
+    const museHome = process.env.MUSE_HOME
+    if (app.isPackaged && museHome !== undefined) hostEnvironment = await withMuseCommand(hostEnvironment, museHome)
   }
   let quitting = false
   let startup: Promise<void> | undefined
@@ -552,20 +579,22 @@ async function main(): Promise<void> {
     ...(channelState?.error === undefined ? {} : { configurationError: channelState.error }) })
   const systemLanguages = app.getPreferredSystemLanguages()
   let locale = windowsLanguage === undefined ? resolveDesktopStartupLocale(null, systemLanguages) : resolveDesktopLocale(windowsLanguage)
+  const museInForeground = (): boolean => {
+    const focused = BrowserWindow.getFocusedWindow()
+    return focused !== null && !focused.isDestroyed() && focused.isVisible() && !focused.isMinimized()
+  }
+  const onMuseFocus = (listener: () => void): (() => void) => {
+    app.on('browser-window-focus', listener)
+    return () => { app.off('browser-window-focus', listener) }
+  }
   const completionNotice = new DesktopCompletionNotice(() => locale, () => {
     if (!quitting && !shuttingDown && !sessionEnding && !shellInstallerOwnsQuit) focusPrimaryWindow()
   }, {
     isSupported: () => Notification.isSupported(),
-    isForeground: () => {
-      const focused = BrowserWindow.getFocusedWindow()
-      return focused !== null && !focused.isDestroyed() && focused.isVisible() && !focused.isMinimized()
-    },
+    isForeground: museInForeground,
     create: options => new Notification(options),
-    onFocus: (listener) => {
-      app.on('browser-window-focus', listener)
-      return () => { app.off('browser-window-focus', listener) }
-    },
-  })
+    onFocus: onMuseFocus,
+  }, () => { notificationHelp.failed() })
   app.on('will-quit', () => { completionNotice.dispose() })
   windowsLanguage = locale.id
   let mandatoryPolicy: DesktopMandatoryUpdatePolicy | undefined
@@ -584,6 +613,14 @@ async function main(): Promise<void> {
   const currentDialogWindow = (): BrowserWindow | undefined => welcomeWindow ?? mainWindow
   const updateOverlays = new DesktopUpdateOverlays()
   const updateDialog = new DesktopUpdateDialog(fileURLToPath(new URL('./preload-update-dialog.cjs', import.meta.url)), () => locale, updateOverlays)
+  const bootScene = new DesktopBootScene(fileURLToPath(new URL('./preload-boot.cjs', import.meta.url)), () => locale, updateOverlays)
+  // Set when the boot scene, not the workspace, made the main window visible; a failed start hides it again.
+  let bootRevealed = false
+  const closeBootScene = (): void => {
+    bootScene.close()
+    if (bootRevealed && !enteredWorkspace && mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
+    bootRevealed = false
+  }
   const isMandatory = (): boolean => mandatoryPolicy?.state.blocking === true
   const ordinaryMessageBox = async (options: UpdateDialogOptions,
     parent = currentDialogWindow()): Promise<Electron.MessageBoxReturnValue> => {
@@ -595,6 +632,10 @@ async function main(): Promise<void> {
     }
     finally { ordinaryDialogs.delete(controller) }
   }
+  const notificationHelp = new DesktopNotificationHelp({ markerPath: join(app.getPath('userData'), 'notification-help-shown'),
+    locale: () => locale, show: ordinaryMessageBox, isForeground: museInForeground, onFocus: onMuseFocus,
+    settingsPage: notificationSettingsPage(process.platform), openExternal: page => shell.openExternal(page) })
+  app.on('will-quit', () => { notificationHelp.dispose() })
   // Copy comes from the same locale as the update prompts so the dialog
   // chrome and its content never mix languages.
   const showAbout = async (): Promise<void> => {
@@ -603,8 +644,10 @@ async function main(): Promise<void> {
         commitHash: desktopClientCommitHash() }),
       buttons: [locale.messages.updateAcknowledge], cancelId: 0 })
   }
+  const museCommandHome = process.env.MUSE_HOME
   const commandManager = new DesktopCommandManager({
     resources: process.resourcesPath,
+    museLauncher: app.isPackaged && museCommandHome !== undefined ? museCommandFile(museCommandHome, process.platform) : undefined,
     isPackaged: app.isPackaged,
     isInstalledLocation: () => process.platform !== 'darwin' || app.isInApplicationsFolder(),
     isInstalling: () => updateState.phase === 'installing',
@@ -614,6 +657,22 @@ async function main(): Promise<void> {
   })
   const appPreload = fileURLToPath(new URL('./preload-app.cjs', import.meta.url))
   const applicationUrl = `${SCHEME}://app/`
+  // DS Bot's per-session notices; a click focuses Muse and tells the application document which session to open.
+  const sessionNotices = new DesktopSessionNotices({
+    native: { isSupported: () => Notification.isSupported(), isForeground: museInForeground, create: options => new Notification(options),
+      onFocus: onMuseFocus },
+    open: (sessionId) => {
+      if (quitting || shuttingDown || sessionEnding || shellInstallerOwnsQuit) return
+      focusPrimaryWindow()
+      const window = mainWindow
+      if (window === undefined || window.isDestroyed() || window.webContents.isDestroyed()
+        || !window.webContents.getURL().startsWith(applicationUrl)) return
+      window.webContents.send(DESKTOP_IPC.notificationsOpenSession, sessionId)
+    },
+    refused: () => { notificationHelp.failed() },
+    settleMs: SESSION_NOTICE_SETTLE_MS,
+  })
+  app.on('will-quit', () => { sessionNotices.dispose() })
   let hostUrl: string | undefined
   let hostCookie: string | undefined
   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
@@ -709,6 +768,7 @@ async function main(): Promise<void> {
     return {
       start: async () => {
         const ready = await timed('desktop-host-start', () => host.start(), value => ({ hostPid: value.pid }))
+        bootScene.complete('host')
         const cookie = await authenticateWebHost(ready.url)
         hostCookie = cookie
         hostUrl = ready.url
@@ -716,6 +776,7 @@ async function main(): Promise<void> {
         injections = ready.injections
         welcomeBackend = await connectDesktopWelcome(new URL('/', ready.url).href,
           authenticatedWebHostRequest(ready.url, cookie), () => Promise.resolve(cookie))
+        bootScene.complete('connect')
         analyticsEnabled = await welcomeBackend.analyticsEnabled().catch(() => false)
         if (!reportedLaunch) { reportedLaunch = true; void track('desktop_app_launch', {}) }
         stopAccount?.()
@@ -850,7 +911,7 @@ async function main(): Promise<void> {
       await navigateMain(applicationUrl)
       await backend.start(async () => {
         await Promise.all([
-          timed('profile-apply', () => manager.applyRelease()),
+          timed('profile-apply', () => manager.applyRelease()).then(() => { bootScene.complete('profile') }),
           prepareHostEnvironment(),
         ])
       })
@@ -858,6 +919,7 @@ async function main(): Promise<void> {
       if (backend.host !== undefined) updateJournal?.action('workspace-ready')
       // The existing Web document resumes through the boot IPC response.
     })().catch((error: unknown) => {
+      closeBootScene()
       updateJournal?.action('workspace-failed')
       reportFatal(error, 'main')
       throw error
@@ -1188,6 +1250,12 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return readDeviceInfo()
   })
+  ipcMain.handle(DESKTOP_IPC.notificationsNotify, (event, request: unknown) => {
+    assertProductSender(event)
+    const notice = parseSessionNoticeRequest(request)
+    if (notice === undefined) throw new TypeError('session notice needs a session id of 1 to 256 characters and a string title and body')
+    return sessionNotices.notify(notice)
+  })
   ipcMain.handle(DESKTOP_IPC.systemDnsStatus, (event) => {
     assertProductSender(event)
     return readDesktopSystemDns(app.getPath('userData')).then(saved => ({ saved, active: desktopSettings.network.useSystemResolver }))
@@ -1463,7 +1531,11 @@ async function main(): Promise<void> {
     { type: 'separator' },
     { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
     ...process.platform === 'darwin' || process.platform === 'win32'
-      ? [{ label: currentDesktopLocale().messages.cliCommandMenu, click: () => { void commandManager.show() } }] : [],
+      ? (['dsh', 'muse'] as const).map(command => ({
+        label: formatDesktopMessage(currentDesktopLocale().messages.cliCommandMenu, { command }),
+        click: () => { void commandManager.show(command) },
+      }))
+      : [],
     { type: 'separator' },
     ...development ? [
       { label: currentDesktopLocale().messages.reloadPageMenu, role: 'reload' as const },
@@ -1652,6 +1724,8 @@ async function main(): Promise<void> {
     if (activate) window.show()
     else window.showInactive()
     enteredWorkspace = true
+    // The Web document finishes booting only after this startup step returns, so the landing must not be awaited.
+    if (bootScene.isOpen) void bootScene.land(window)
     if (welcomeWindow !== undefined) {
       welcomeWindow.close()
       window.webContents.send(DESKTOP_IPC.enterWorkspace)
@@ -1670,6 +1744,7 @@ async function main(): Promise<void> {
   let openingWelcome: Promise<void> | undefined
   const showWelcome = (): Promise<void> => {
     if (quitting) return Promise.resolve()
+    closeBootScene()
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) {
       if (!welcomeWindow.isVisible()) void track('auth_page_view', {})
       welcomeWindow.show()
@@ -1735,6 +1810,7 @@ async function main(): Promise<void> {
   const openInitialWindow = async (): Promise<void> => {
     if (quitting || recovery.active) return
     const state = await readWelcomeState()
+    bootScene.complete('settings')
     if (isQuitting() || backend.state.phase !== 'ready') return
     nativeTheme.themeSource = state.themePreference
     locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages)
@@ -1791,6 +1867,7 @@ async function main(): Promise<void> {
     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
     updateSchedule.dispose()
     updateDialog.dispose()
+    bootScene.dispose()
     mandatoryUI?.dispose()
     void Promise.all([stopOperationReports(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
       backend.close().then(async () => { await operationJournal?.drain(500) }, async (error: unknown) => {
@@ -1811,6 +1888,7 @@ async function main(): Promise<void> {
       updateJournal?.action('quit-requested')
       tray?.dispose()
       updateDialog.dispose()
+      bootScene.dispose()
       mandatoryUI?.dispose()
       // Installation preparation already awaited Platform storage cleanup.
       void platformView.dispose().catch((error: unknown) => { console.error(error) })
@@ -1828,6 +1906,13 @@ async function main(): Promise<void> {
   })
 
   mainWindow = createMainWindow()
+  // Cold start: the boot scene shows the main window as soon as its own document has loaded, while the Host starts.
+  const bootWindow = mainWindow
+  void bootScene.show(bootWindow).then((loaded) => {
+    if (!loaded || quitting || enteredWorkspace || recovery.active || bootWindow.isDestroyed() || bootWindow.isVisible()) return
+    bootRevealed = true
+    bootWindow.show()
+  })
   if (typeof manifest !== 'object' || manifest === null) throw new Error('desktop policy: invalid application manifest')
   if (process.platform === 'win32' && app.isPackaged && 'dshDesktopAppId' in manifest
     && typeof manifest.dshDesktopAppId === 'string' && manifest.dshDesktopAppId.trim() !== '') {

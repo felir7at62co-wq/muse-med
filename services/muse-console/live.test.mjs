@@ -127,7 +127,7 @@ async function serve({stream={}}={}){
  const records=openRecords(path),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},quotaEnforced:false,scriptsDepartments:null,
+ const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},scriptsDepartments:null,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse'};
  const gateway={credit:createFakeLedger().credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
  const live=createLiveBus({coalesceMs:50});

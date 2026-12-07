@@ -19,7 +19,7 @@ import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { JubianError, type JubianClient } from '@deepseek-ai/dsh-jubian'
 import {
   alignedReferenceSize, buildReferenceObjectKey, extractAppScriptUrl, extractTosUploadConfig,
@@ -207,31 +207,59 @@ function alignmentRefusal(image: ReferenceImage, size: { width: number; height: 
  * @param client - Existing Jubian client whose history policy controls object uploads.
  * @param args - `image_path`, the local file to upload.
  * @param deps - Optional transport, re-encode, clock and `ffmpeg` path overrides.
+ * @param sessionDirectory - The calling Session's working directory, which a relative image_path names a file in.
  * @returns The uploaded URL and its material item, or an `alignment_required` refusal.
- * @throws {JubianError} `INVALID_ARGUMENT` when image_path is missing or the local file cannot be read,
- *   `CONTRACT_CHANGED` when its format or the bundle layout cannot be used, or `NETWORK_ERROR`
+ * @throws {JubianError} `INVALID_ARGUMENT` when image_path is missing, relative without a Session directory, or the local file
+ *   cannot be read, `CONTRACT_CHANGED` when its format or the bundle layout cannot be used, or `NETWORK_ERROR`
  *   when the frontend or the bucket could not be reached.
  */
 export async function uploadReferenceMethod(client: Pick<JubianClient, 'assertHistoryWritable'>,
   args: { image_path?: string | undefined },
-  deps: ReferenceUploadDeps = {}): Promise<Record<string, unknown>> {
+  deps: ReferenceUploadDeps = {}, sessionDirectory?: string): Promise<Record<string, unknown>> {
   const path = args.image_path
   if (path === undefined || !path.trim()) {
     throw new JubianError('INVALID_ARGUMENT', 'upload_reference requires image_path')
   }
-  const source = resolve(path)
-  let bytes: Uint8Array
+  return await uploadReferenceBytes(client, await readLocalFile('image_path', 'image', path, sessionDirectory), deps)
+}
+
+/**
+ * Resolve a model-supplied local path. A relative path names a file in the calling Session's working directory, the
+ * directory its shell commands run in, and is never resolved against the Host process directory.
+ * @param field - The argument that named the path, quoted in the refusal.
+ * @param path - The path as the model gave it.
+ * @param sessionDirectory - The calling Session's working directory; absent for a call without a Session.
+ * @param nothing - What the refusal says did not happen, such as `no upload was attempted`.
+ * @returns The absolute path.
+ * @throws {JubianError} `INVALID_ARGUMENT` for a relative path when the call has no Session working directory.
+ */
+export function sessionLocalPath(field: string, path: string, sessionDirectory: string | undefined, nothing: string): string {
+  if (isAbsolute(path)) return resolve(path)
+  if (sessionDirectory === undefined) {
+    throw new JubianError('INVALID_ARGUMENT',
+      `${field} is a relative path and this call has no Session working directory; give an absolute path; ${nothing}`)
+  }
+  return resolve(sessionDirectory, path)
+}
+
+/**
+ * Read a model-supplied local file, resolved by {@link sessionLocalPath}. Failure details omit the path and the
+ * filesystem's own message.
+ */
+async function readLocalFile(field: 'image_path' | 'audio_path', kind: 'image' | 'audio', path: string,
+  sessionDirectory: string | undefined): Promise<Uint8Array> {
+  const source = sessionLocalPath(field, path, sessionDirectory, 'no upload was attempted')
+  const where = isAbsolute(path) ? '' : ' in the Session working directory'
   try {
-    bytes = await readFile(source)
+    return await readFile(source)
   } catch (error) {
     if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
       throw new JubianError('INVALID_ARGUMENT',
-        'image_path points to a missing local file; verify the previous step created the image at that path; no upload was attempted')
+        `${field} points to a missing local file${where}; verify the previous step created the ${kind} at that path; no upload was attempted`)
     }
     throw new JubianError('INVALID_ARGUMENT',
-      'image_path could not be read as a local file; check the path and file permissions; no upload was attempted')
+      `${field} could not be read as a local file${where}; check the path and file permissions; no upload was attempted`)
   }
-  return await uploadReferenceBytes(client, bytes, deps)
 }
 
 /**
@@ -280,13 +308,15 @@ export async function uploadReferenceBytes(client: Pick<JubianClient, 'assertHis
  * @param client - Existing Jubian client whose history policy controls object uploads.
  * @param args - Local audio_path of a complete PCM WAV no longer than 15 seconds.
  * @param deps - Optional workbench/object transport and clock.
+ * @param sessionDirectory - The calling Session's working directory, which a relative audio_path names a file in.
  * @returns The HTTPS audio item, measured duration and digest; no character asset or task is created.
  */
 export async function uploadAudioReferenceMethod(client: Pick<JubianClient, 'assertHistoryWritable'>,
   args: { audio_path?: string | undefined },
-  deps: ReferenceUploadDeps = {}): Promise<Record<string, unknown>> {
-  if (!args.audio_path?.trim()) throw new JubianError('INVALID_ARGUMENT', 'upload_audio requires audio_path')
-  const bytes = await readFile(resolve(args.audio_path))
+  deps: ReferenceUploadDeps = {}, sessionDirectory?: string): Promise<Record<string, unknown>> {
+  const path = args.audio_path
+  if (path === undefined || !path.trim()) throw new JubianError('INVALID_ARGUMENT', 'upload_audio requires audio_path')
+  const bytes = await readLocalFile('audio_path', 'audio', path, sessionDirectory)
   const audio = readReferenceAudio(bytes)
   const transport = deps.fetch ?? fetch
   const now = deps.now?.() ?? new Date()

@@ -15,8 +15,8 @@
   en: d152484eb41ac6b4
   zh: ffab54373e9e61f0
 /deepseek-ai-dsh-muse-account/use-this-package:
-  en: 26e7b29fc1e143c2
-  zh: 890d0674cc07d885
+  en: 498c8f71a29f75f9
+  zh: c522f74de15ed43a
 /deepseek-ai-dsh-muse-account/use-this-package/account-authorized-web-search:
   en: 1a5880c9feda63ac
   zh: 632a5f96859f8a8c
@@ -24,17 +24,17 @@
   en: c15e45a0015348d6
   zh: ad1b22ea68fb34bf
 /deepseek-ai-dsh-muse-account/use-this-package/paid-generation:
-  en: d1fcafbd46fff7ad
-  zh: 2b2f8917ce87e141
+  en: 98735347d57a321c
+  zh: 80ae3076b80f90de
 /deepseek-ai-dsh-muse-account/use-this-package/asset-card:
-  en: 4563f3d638fb98ca
-  zh: 5bb3678d7a8da2e8
+  en: 5c4afc80552abc0f
+  zh: 3cfc66be8f965ece
 /deepseek-ai-dsh-muse-account/use-this-package/video-batches:
-  en: d6466c7f9f540ca5
-  zh: a9de70bdaae5a7d8
+  en: cccbd96863e04d99
+  zh: f55a89b4bfc704f5
 /deepseek-ai-dsh-muse-account/use-this-package/data-station-douyin-downloads:
-  en: feb1248daf8b5c1a
-  zh: e06f298e6806a400
+  en: b352a08732ab5adb
+  zh: 392b96a1d2b06ebd
 /deepseek-ai-dsh-muse-account/use-this-package/shared-voice-registration:
   en: 89d768ad5d812024
   zh: 84f6e12f149a4c00
@@ -42,17 +42,20 @@
   en: 503046ea6d7e3d95
   zh: ac95467cc09f5831
 /deepseek-ai-dsh-muse-account/use-this-package/money-ledger:
-  en: aaff6ee0b663cc89
-  zh: b2e4f2b1e5836afd
+  en: 41bf27129055a906
+  zh: 51b03ba31a5fb777
 /deepseek-ai-dsh-muse-account/use-this-package/cloud-transcription:
   en: 2567d4ad68fe8d36
   zh: 81a2a512a2e9e44b
 /deepseek-ai-dsh-muse-account/use-this-package/failure-traces:
-  en: 4003e8d2d003bbd3
-  zh: 507ed0ebb38bc0b1
+  en: b151ba57d46881be
+  zh: 44aa60a6beb42673
+/deepseek-ai-dsh-muse-account/use-this-package/the-muse-command:
+  en: 6c0a625b659817bc
+  zh: 0fe0182cce071463
 /deepseek-ai-dsh-muse-account/use-this-package/minimal-configuration:
-  en: a984d3763d60eb69
-  zh: ac0ae8ca80d57e36
+  en: a04ab1921d67290d
+  zh: 1d02497b2d616d35
 /deepseek-ai-dsh-muse-account/use-this-package/desktop-access-from-the-website:
   en: b71274ee0cbd136b
   zh: 4243b2771dc0b6a4
@@ -69,17 +72,17 @@
   en: cd8530c72534ee6b
   zh: cd8530c72534ee6b
 /deepseek-ai-dsh-muse-account/model-experience/request-context-and-condition/what-the-model-sees:
-  en: 61c86b976317ac0f
-  zh: beaf36c05ed35dc4
+  en: d1d29b18c2e2ad48
+  zh: 4c9c023246f2d610
 /deepseek-ai-dsh-muse-account/model-experience/request-context-and-condition/token-effect:
-  en: ffa867c9c1a5b77c
-  zh: 311dd8be1f150c33
+  en: 1721302505c590e0
+  zh: 5a32d89f35ea3362
 /deepseek-ai-dsh-muse-account/model-experience/request-context-and-condition/kv-cache-effect:
   en: af02d51bc55cf4af
   zh: 619bb504dff069e6
 /deepseek-ai-dsh-muse-account/known-limitations-and-deferred-work:
-  en: e7e09fd773617250
-  zh: 3081a32ea6d3578a
+  en: 33be675bc42822e3
+  zh: 565a5bdbe71214d7
 /deepseek-ai-dsh-muse-account/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6

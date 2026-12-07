@@ -1007,7 +1007,7 @@ describe('submit_video', () => {
       expect(requests[1]).toMatchObject({ method: 'GET', path: '/admin/aigc/video/task/335343' })
       expect(requests[2]).toMatchObject({ method: 'POST', body: { aigcVideoTaskId: '335343' } })
       expect(putCalls(provider)).toEqual([])
-      expect(await ledger.records()).toEqual(original)
+      expect(await ledger.records()).toEqual([{ ...original[0], task_ids: [335343] }])
     } finally { request.mockRestore() }
   })
 
@@ -2290,9 +2290,12 @@ describe('submit_video_batch', () => {
     expect(await ledger.records()).toEqual([])
   })
 
-  it('reserves different agent estimates and rejects an over-budget batch before any PUT', async () => {
+  it('reserves different agent estimates and rejects a batch over the saved project budget before any PUT', async () => {
     const { provider, items } = await batch()
-    const auto = new JubianLedger({ root: join(root, 'automatic-batch'), defaultLimitCents: () => 400000 })
+    const auto = new JubianLedger({ root: join(root, 'automatic-batch'), unbudgetedProjects: () => 'uncapped' })
+    await mkdir(auto.root, { recursive: true })
+    await writeFile(join(auto.root, 'authorization.json'), JSON.stringify({ version: 1, projects: {
+      '2708': { limit: '4000.00', unit: 'CNY', note: 'The user saved this project budget' } } }))
     const estimates = items.map((item, index) => ({ ...item,
       estimated_cost_cny: index === 0 ? '2000.00' : '2000.01', estimate_basis: 'Catalogue rate and package usage' }))
     await expect(submitVideoBatchMethod(clientFor(provider), auto, { items: estimates })).rejects.toThrow()
@@ -2736,8 +2739,8 @@ describe('select_assets', () => {
 })
 
 
-it('submits with an agent estimate under the default project budget without an authorization file', async () => {
-  const auto = new JubianLedger({ root: join(root, 'automatic-ledger'), defaultLimitCents: () => 400000 })
+it('submits an uncapped project with an agent estimate and records it without an authorization file', async () => {
+  const auto = new JubianLedger({ root: join(root, 'automatic-ledger'), unbudgetedProjects: () => 'uncapped' })
   const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
   const preview = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: await project() })
   const previewPath = String(preview.preview_path)
@@ -2748,8 +2751,10 @@ it('submits with an agent estimate under the default project budget without an a
   }
   const args = { preview_path: previewPath, idempotency_key: idempotencyKey,
     estimated_cost_cny: '8.00', estimate_basis: 'Current catalogue rate and this package duration' }
-  expect(await submitVideoMethod(clientFor(provider), auto, args)).toMatchObject({ status: 'submitted' })
-  expect((await auto.find(idempotencyKey))?.quoted_amount).toBe('8.00')
+  expect(await submitVideoMethod(clientFor(provider), auto, args)).toMatchObject({ status: 'submitted',
+    budget: { status: 'authorized', project_accounting: null,
+      this_submission: { reservation: { status: 'recorded', amount: '8.00', unit: 'CNY' }, estimated: true } } })
+  expect(await auto.find(idempotencyKey)).toMatchObject({ script_id: 2708, quoted_amount: '8.00', quote_unit: 'CNY' })
   expect(provider.calls.filter(call => call.method === 'PUT')).toHaveLength(1)
 })
 

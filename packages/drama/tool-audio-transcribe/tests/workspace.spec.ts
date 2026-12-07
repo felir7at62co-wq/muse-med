@@ -32,7 +32,7 @@ async function fixture(options: { identity?: MuseAccountStatus; refreshModels?: 
   contexts.push(ctx)
   const status = async (): Promise<MuseAccountStatus> => options.identity ?? { state: 'signed-out' }
   await ctx.plugin(MuseAccountService, { controller: {
-    details: async () => { throw new Error('Unused fixture details') },
+    details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status, logout: status, login: async () => { throw new Error('login is not part of a model tool call') },
   }, ...(options.refreshModels === undefined ? {} : { models: { refresh: options.refreshModels } }),
   ...(options.asr === undefined ? {} : { asr: options.asr }) })

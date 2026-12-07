@@ -178,7 +178,6 @@ describe('DramaSettingsSection — read states', () => {
   ])('shows only independently mounted paid controls: %o', async (controls) => {
     const bench = mount({}, { controls })
     await bench.settle()
-    expect(Boolean(screen.queryByLabelText(en.seriesBudgetTitle))).toBe(controls.budget)
     expect(Boolean(screen.queryByText(en.projectBudgetTitle))).toBe(controls.budget)
     expect(Boolean(screen.queryByLabelText(en.imageRouteTitle))).toBe(controls.image)
     expect(bench.imageRoutes).toHaveBeenCalledTimes(Number(controls.image))
@@ -186,8 +185,8 @@ describe('DramaSettingsSection — read states', () => {
       expect(screen.getByLabelText(name)).toBeDefined()
     }
     fireEvent.change(box(en.specWidth), { target: { value: '' } })
-    expect(screen.getByText(en.invalidValues)).toBeDefined()
-    expect(screen.queryByText(en.invalidNumber)).toBeNull()
+    expect(screen.getByText(controls.image ? en.invalidNumber : en.invalidValues)).toBeDefined()
+    expect(screen.queryByText(controls.image ? en.invalidValues : en.invalidNumber)).toBeNull()
   })
 
   it('shows the resolved section in every group', () => {
@@ -204,8 +203,8 @@ describe('DramaSettingsSection — read states', () => {
     expect(box(en.bgmDirTitle).value).toBe(DEFAULT_BGM_DIR)
     expect(box(en.bgmDirTitle).placeholder).toBe(DEFAULT_BGM_DIR)
     expect(routeSelect().value).toBe('')
-    expect(box(en.seriesBudgetTitle).value).toBe('4000')
-    expect(screen.getByText(en.seriesBudgetDescription.replace('{amount}', '4000'))).toBeDefined()
+    expect(screen.getByText(en.projectBudgetDescription)).toBeDefined()
+    expect(screen.queryByText(/4000/)).toBeNull()
   })
 
   it('adopts a commit made elsewhere', () => {
@@ -255,27 +254,6 @@ describe('DramaSettingsSection — writes', () => {
       fps: '30',
       minBitrateMbps: '3.25',
     }, allControls)
-  })
-
-  it('edits a yuan budget and preserves it in the draft sent for saving', async () => {
-    const bench = mount()
-    fireEvent.change(box(en.seriesBudgetTitle), { target: { value: '12.30' } })
-    fireEvent.click(screen.getByRole('button', { name: en.save }))
-    await screen.findByText(en.saved)
-    expect(bench.write).toHaveBeenCalledWith({ ...draftOf(DRAMA_SETTINGS_DEFAULTS), seriesBudgetYuan: '12.30' }, allControls)
-    bench.commit({ value: { ...DRAMA_SETTINGS_DEFAULTS, seriesBudgetCents: 1230 } })
-    expect(box(en.seriesBudgetTitle).value).toBe('12.3')
-    expect(screen.getByText(en.seriesBudgetDescription.replace('{amount}', '12.3'))).toBeDefined()
-  })
-
-  it('refuses blank and invalid budgets without sending a write', () => {
-    const bench = mount()
-    for (const value of ['', '-1', '1.234', '90071992547409.92']) {
-      fireEvent.change(box(en.seriesBudgetTitle), { target: { value } })
-      expect(screen.getByRole('button', { name: en.save }).hasAttribute('disabled')).toBe(true)
-      expect(screen.getByText(en.invalidNumber)).toBeDefined()
-    }
-    expect(bench.write).not.toHaveBeenCalled()
   })
 
   it('shows the busy label while a write is in flight', async () => {
@@ -436,11 +414,12 @@ describe('DramaSettingsSection — the component list', () => {
 
   it('shows each distinct status the inventory can report', async () => {
     const statuses: DramaComponentState['status'][] = ['loaded', 'starting', 'failed', 'conditional', 'inactive']
+    // One row per status: the list has fewer packages than the inventory has statuses.
     const bench = mount({}, {
-      components: DRAMA_COMPONENTS.map((component, index) => ({
-        component,
-        status: statuses[index] ?? 'absent',
-        ...index === 3 ? { condition: 'win32' } : {},
+      components: statuses.map((status, index) => ({
+        component: { pkg: `@deepseek-ai/example-${index}`, role: DRAMA_COMPONENTS[0]!.role },
+        status,
+        ...status === 'conditional' ? { condition: 'win32' } : {},
       })),
     })
     await bench.settle()

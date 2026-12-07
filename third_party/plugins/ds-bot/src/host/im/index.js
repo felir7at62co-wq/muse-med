@@ -11,7 +11,7 @@ import { viewCardText } from '../parts.js'
 import { openSessions } from '../threads.js'
 import { cleanIdleDays, IDLE_BOT_PASS_LIMIT, idleDaysOf, judge } from './idle-bots.js'
 import { imPlatform, IM_PLATFORMS } from '../../shared/im-platforms.js'
-import { REPLY_KIND, SOURCE_KIND } from '../constants.js'
+import { isSilentTurnText, REPLY_KIND, SOURCE_KIND } from '../constants.js'
 import { adapters } from './platforms/index.js'
 import { connectDshImFeishu, feishuDshImConfig } from './platforms/feishu-dsh-im.js'
 import { connectDshIm, consumable, dshImConfig, isDshImBotId } from './platforms/dsh-im.js'
@@ -564,19 +564,38 @@ export function install(rt) {
   // is unpaired. A request lives until the message it names is admitted, however long
   // that message waits in the queue behind a busy Bot.
   const paired = (conn, senderId) => (conn.paired ?? []).some(entry => entry.id === senderId)
-  // Who may talk to the bot and who may use its commands, set apart for private chats
-  // and groups. "paired" admits only people approved under Accounts; "everyone" admits
-  // anyone who writes (in a group, anyone who mentions it). Commands are /stop, /new and
-  // answering an approval, which lets the agent run the action it asked for: "all"
-  // allows everyone who may talk, "owner" only the connection owner. A person's own
-  // setting under Accounts overrides the scene's; the owner may always.
+  // Who may talk to the bot and who may use its commands. In a private chat, "paired"
+  // admits only people approved under Accounts (the allowlist) and "everyone" admits anyone
+  // who writes. In a group anyone may talk: each message tells the Bot who wrote it and
+  // whether that person is on the allowlist (groupLabel), and the Bot weighs that itself.
+  // Commands are /stop, /new and answering an approval or a card button, which act without
+  // the Bot: "all" allows everyone approved to talk, "owner" only the connection owner, and
+  // in a group only people on the allowlist. A person's own setting under Accounts
+  // overrides the scene's; the owner may always.
   const ACCESS_SCENE = { who: 'paired', commands: 'all' }
   const sceneOf = (conn, kind) => ({ ...ACCESS_SCENE, ...(conn.access?.[kind === 'group' ? 'group' : 'direct'] ?? {}) })
-  const mayTalk = (conn, kind, senderId) => paired(conn, senderId) || sceneOf(conn, kind).who === 'everyone'
+  const approved = (conn, kind, senderId) => paired(conn, senderId) || (kind !== 'group' && sceneOf(conn, kind).who === 'everyone')
+  const mayTalk = (conn, kind, senderId) => kind === 'group' || approved(conn, kind, senderId)
   const canCommand = (conn, kind, senderId) => {
     if (senderId !== undefined && senderId === conn.paired?.[0]?.id) return true
+    if (!approved(conn, kind, senderId)) return false
     const own = (conn.paired ?? []).find(entry => entry.id === senderId)?.commands
     return own === undefined ? sceneOf(conn, kind).commands === 'all' : own === true
+  }
+  // A group either hands its Bot only the messages that @ it ("mention", the default) or
+  // every message ("all"); a group with no setting of its own follows the dsh-im account's
+  // group mode (`allowKnownGroup`). Only a chat already on record can read every message.
+  const GROUP_RESPONSE_MODES = new Set(['mention', 'all'])
+  const readsEveryMessage = (chat, msg) => chat !== undefined
+    && (chat.responseMode === 'all' || (chat.responseMode === undefined && msg.allowKnownGroup === true))
+  // The line that opens a group message for the Bot: the chat, who wrote, whether that person is on
+  // the allowlist, and whether the message @-mentions the Bot. Names lose line breaks so the line ends at its newline.
+  const oneLine = value => String(value ?? '').replace(/[\r\n]+/g, ' ').trim()
+  const groupLabel = (conn, chat, msg) => {
+    const who = msg.sender.id !== undefined && msg.sender.id === conn.paired?.[0]?.id ? 'the owner'
+      : paired(conn, msg.sender.id) ? 'on the allowlist' : 'not on the allowlist'
+    const name = oneLine(msg.sender.name) || oneLine(msg.sender.id) || 'someone'
+    return `[Chat app group "${oneLine(chat.title || msg.chat.title)}" · ${name} · ${who}${msg.mentioned === true ? '' : ' · did not @ you'}]`
   }
   // Session id → the chat its running turn came from.
   const origins = new Map()
@@ -1296,7 +1315,6 @@ export function install(rt) {
   const handleMessage = (conn, working) => async (msg) => {
     msg.signal?.throwIfAborted()
     if (!mayTalk(conn, msg.chat.kind, msg.sender.id)) {
-      if (msg.chat.kind === 'group' && !msg.mentioned) return
       // Someone tried to use the chat's Bot: its chat is not idle (see idle-bots.js).
       if (conn.chats?.[msg.chat.key] !== undefined) conn.chats[msg.chat.key].seenAt = Date.now()
       if (!requested(conn, msg)) return
@@ -1305,8 +1323,16 @@ export function install(rt) {
       return
     }
     conn.chats ??= {}
-    if (msg.chat.kind === 'group' && !msg.mentioned
-      && !(msg.allowKnownGroup && conn.chats[msg.chat.key] !== undefined)) return
+    const group = msg.chat.kind === 'group'
+    // A message in a group that did not @ the Bot reaches it only where the group reads every
+    // message; the Bot may then stay silent, so nothing is said back on the Bot's behalf.
+    const addressed = !group || msg.mentioned === true
+    if (!addressed && !readsEveryMessage(conn.chats[msg.chat.key], msg)) return
+    // Someone off the allowlist who @-mentions the Bot in a group is answered by the Bot and,
+    // unless groups are open to everyone, listed under Waiting for approval, so the owner can
+    // add them to the allowlist.
+    if (group && msg.mentioned === true && !paired(conn, msg.sender.id) && sceneOf(conn, 'group').who !== 'everyone'
+      && requested(conn, msg)) await rt.save()
     if (conn.chats[msg.chat.key] === undefined) {
       conn.chats[msg.chat.key] = newChat(conn, { kind: msg.chat.kind, title: msg.chat.title })
       await rt.save()
@@ -1370,7 +1396,9 @@ export function install(rt) {
       await sendText(conn, msg.chat, text(started ? 'newChat' : 'newBusy'))
       return
     }
-    if (NUMBERS.test(body)) {
+    // A bare number answers a card directly, without the Bot; from someone a group's
+    // allowlist does not name it is an ordinary message the Bot weighs like any other.
+    if (NUMBERS.test(body) && approved(conn, msg.chat.kind, msg.sender.id)) {
       const picked = body.trim().split(/\s+/).map(Number)
       const held = newestOpenCard(conn, msg.chat.key)
       // Anything that does not clearly answer the newest open card — a stale
@@ -1399,13 +1427,17 @@ export function install(rt) {
         if (answered !== false) return
       }
     }
+    // What the connection itself says back (unbound, unreadable) goes only to a message that
+    // @-mentioned the Bot or came in a private chat.
+    const notify = addressed ? key => sendText(conn, msg.chat, text(key)) : async () => {}
     if (target === undefined) {
-      await sendText(conn, msg.chat, text(msg.chat.kind === 'group' ? 'unboundGroup' : 'unbound'))
+      await notify(group ? 'unboundGroup' : 'unbound')
       return
     }
     // From here the message is for the Bot, a group's relay turn excepted (it ends while the
     // members keep working): the reaction shows while a voice message or file is read too.
-    if (target.botId !== undefined) working.mark = markWorking(conn, msg)
+    // A group message that did not @ the Bot gets none, since the Bot may pass on it.
+    if (target.botId !== undefined && addressed) working.mark = markWorking(conn, msg)
     if (msg.voice !== undefined) {
       try {
         body = (await msg.voice?.transcribe())?.trim() ?? ''
@@ -1414,7 +1446,7 @@ export function install(rt) {
       }
       msg.signal?.throwIfAborted()
       if (body === '') {
-        await sendText(conn, msg.chat, text('feishuVoiceUnavailable'))
+        await notify('feishuVoiceUnavailable')
         return
       }
       // A slow speech service must not admit a message against a stale binding.
@@ -1438,7 +1470,7 @@ export function install(rt) {
       msg.signal?.throwIfAborted()
       images = [...images, ...loaded.images]
       files = [...files, ...loaded.files]
-      if (loaded.skipped.length > 0) await sendText(conn, msg.chat, text('noFile'))
+      if (loaded.skipped.length > 0) await notify('noFile')
     }
     const content = []
     if (body !== '') content.push({ type: 'text', text: body })
@@ -1449,7 +1481,7 @@ export function install(rt) {
         const receiptId = await env.uploadFile(uploadTo, file)
         content.push({ type: 'file', receiptId })
       } catch {
-        await sendText(conn, msg.chat, text('noFile'))
+        await notify('noFile')
       }
     }
     if (content.length === 0) {
@@ -1457,15 +1489,21 @@ export function install(rt) {
       // once instead of getting no answer; a failed download or upload was answered above.
       if (msg.unsupported !== undefined) {
         rt.warn('ds-bot: im %s %s message not read: %s', conn.platform, msg.chat.kind, msg.unsupported)
-        await sendText(conn, msg.chat, text('unreadable'))
+        await notify('unreadable')
       }
       return
+    }
+    if (group) {
+      const label = groupLabel(conn, chat, msg)
+      if (content[0].type === 'text') content[0] = { type: 'text', text: `${label}\n${content[0].text}` }
+      else content.unshift({ type: 'text', text: label })
     }
     const requestId = msg.requestId ?? `im:${conn.platform}:${randomUUID()}`
     // The turn this starts belongs to this chat: its replies go back here and nowhere else.
     msg.signal?.throwIfAborted()
+    // Progress cards and spoken replies only for a message that @-mentioned the Bot or came privately.
     rememberRequest(requestId, conn, msg.chat.key, msg.sender.id, msg.chat.reply,
-      target.botId !== undefined && (msg.stepPushMode || msg.voice) ? { mode: msg.stepPushMode, voice: msg.voice } : undefined,
+      addressed && target.botId !== undefined && (msg.stepPushMode || msg.voice) ? { mode: msg.stepPushMode, voice: msg.voice } : undefined,
       working.mark)
     working.handedOver = true
     try {
@@ -1490,7 +1528,8 @@ export function install(rt) {
   const onAction = (conn) => async (action) => {
     // A platform may not say what kind of chat a button was pressed in; the recorded chat does.
     const kind = conn.chats?.[action.chat.key]?.kind ?? action.chat.kind
-    if (!mayTalk(conn, kind, action.sender.id)) return
+    // A button answers its card without the Bot, so in a group only the allowlist may press one.
+    if (!approved(conn, kind, action.sender.id)) return
     const data = String(action.data ?? '')
     const chat = { key: action.chat.key, kind: action.chat.kind, title: action.chat.title }
     // Button data is `<kind>:<id>:<choice>`; the id is everything between the
@@ -2154,6 +2193,10 @@ export function install(rt) {
       if (chat === undefined) throw new Error('No such chat')
       if (body.remove === true) {
         delete conn.chats[String(body.chatKey ?? '')]
+      } else if (body.responseMode !== undefined) {
+        if (chat.kind !== 'group') throw new Error('Only a group has a reply mode')
+        if (!GROUP_RESPONSE_MODES.has(body.responseMode)) throw new Error('Choose every message or only @ mentions')
+        chat.responseMode = body.responseMode
       } else if (body.target === null || body.follow === true) {
         // No target, chosen by hand: chat Bots leave the chat alone (see `wantsOwnBot`), and
         // `botName` belongs to an automatic Bot the chat no longer has. `follow` sets a group
@@ -2368,6 +2411,8 @@ export function install(rt) {
     feishu?.observe(event)
     for (const item of rt.displayItems(session.id, [event])) {
       if (item.kind !== 'bot' && item.kind !== 'view') continue
+      // "[PASS]" and the like is how a Bot stays out of a chat: nothing goes out.
+      if (item.kind === 'bot' && isSilentTurnText(item.text)) continue
       const body = item.kind === 'bot' ? item.text : viewCardText({ title: item.title, view: item.view }) || (item.title ?? '')
       const after = item.kind === 'bot' ? feishu?.reply(body) : undefined
       sendTo(origin.conn, origin.chatKey, { ...origin.chat, key: origin.chatKey }, body, undefined, after)

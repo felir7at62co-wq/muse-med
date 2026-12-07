@@ -109,7 +109,7 @@ provider 首先读取 `<Muse home>/lvpaopao/connection.json`。已存在的有�
 
 私有外层账本位于 `<Muse home>/lvpaopao/tasks/v1/registry.json`，与所选输出目录内格式不变的 schema-version-1 分集清单分开。它保存所有者、来源和目标元数据，不保存签名播放地址或 cookie。ID 使用 Session、来源及规范化工作区相对目标（外部目标使用绝对路径），每次控制仍核验实际规范化绝对工作区和输出。曾使用或采用的内层清单丢失或损坏时，恢复停止并报告原 key 无法恢复，不创建替代 key。迁移或备份时应保留两份账本和回执。逐集交付已验证但外层状态发布失败时，结果保留内层清单路径并报告中断；下一步操作前先检查该清单。
 
-`status`、`search`、`detail` 和 `episodes` 仍可用于检查。`download_episode` 与 `download_status` 接收实际集号及原始 64 位小写十六进制 key。本机 `download_first_episode` 兼容入口使用同一分集下载和状态查询路径以及稳定首集 key，不使用 SCP。下载剧目 ID 使用 64 字符的字母/数字/下划线/连字符形式，`detail` 和 `episodes` 保留更宽的不透明 ID 校验。返回文件路径不会自动展示视频或发送聊天附件。
+`status`、`search`、`detail` 和 `episodes` 仍可用于检查。`search` 调用可以和别的工具调用同时跑，比如同一步里别的平台的搜索；helper 仍一次处理一个请求。`download_episode` 与 `download_status` 接收实际集号及原始 64 位小写十六进制 key。本机 `download_first_episode` 兼容入口使用同一分集下载和状态查询路径以及稳定首集 key，不使用 SCP。下载剧目 ID 使用 64 字符的字母/数字/下划线/连字符形式，`detail` 和 `episodes` 保留更宽的不透明 ID 校验。返回文件路径不会自动展示视频或发送聊天附件。
 
 -----
 

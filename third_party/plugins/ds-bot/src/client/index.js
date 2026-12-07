@@ -50,6 +50,7 @@ const CREDIT_READ_MS = 60_000
 import { SaveFileAction } from './file-save.js'
 import { fileMentionSource } from './mention-source.js'
 import { FailureCell, TURN_ERROR_CSS } from './turn-error.js'
+import { watchCredit } from './account-credit.js'
 import { Overlays } from './overlays.js'
 import { createBotBrowsers, serveBrowserReads } from './bot-browsers.js'
 import { BROWSER_CSS } from './browser-pane.js'
@@ -600,13 +601,13 @@ export function apply(ctx) {
     learningAnswer: (id, approve) => after(call('learning-answer', { id, approve })),
     // The full-pane overlays sit above the conversation, so opening one must dismiss them
     // or the click appears to do nothing.
-    openSession: (id) => {
+    openSession: (id, { exact = false } = {}) => {
       // The Inbox closes on a pick from it, and remembers the pick so the page reopens on it (inbox.js).
       const fromInbox = ui.getSnapshot().inbox === true
       ui.set(state => (state.newChat || state.exchange || state.menu || state.palette || state.groupSearch || state.inbox || state.inboxTarget
         ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, inbox: false, inboxTarget: fromInbox ? id : null }
         : state))
-      const target = partFor(id)
+      const target = exact ? id : partFor(id)
       show(target)
     },
     // `last` is the Bot conversation the view held before it cleared: when that part
@@ -750,6 +751,10 @@ export function apply(ctx) {
   actions.museUserName = () => ui.getSnapshot().museUser ?? ''
   actions.canOpenAccount = () => (ctx.slots.entries?.('settings.section') ?? []).some(entry => entry.options.id === 'muse-account')
   actions.museAccountDetails = () => (museAccount ? museAccount.details({ period: 'today', limit: 1 }) : Promise.resolve(null))
+  // Muse: the account's money over a range (ms), chat included, for the usage page; null whenever the ledger does not answer.
+  actions.museAccountSpent = range => (typeof museAccount?.creditSpent === 'function'
+    ? museAccount.creditSpent(range).then(result => (result?.ok ? result.value : null), () => null)
+    : Promise.resolve(null))
   // Muse: a failed start sends its log to the administrator through the account plugin's feedback
   // inbox, which needs no Bot API; it attaches the signed-in account and redacts on the way.
   // The hint reads the account plugin's failure code, not its message, and shows its own line.
@@ -772,10 +777,12 @@ export function apply(ctx) {
     let live = true
     museAccount = scope.remote.museAccount
     let expiryAnnounced = false
+    let userRead = 0
     const read = () => {
+      const revision = ++userRead
       void scope.remote.museAccount.status({}).then(
         (result) => {
-          if (!live) return
+          if (!live || revision !== userRead) return
           const name = result.ok && result.value.state === 'signed-in' ? result.value.username : ''
           const expiry = signInExpiry(result, expiryAnnounced)
           expiryAnnounced = expiry.announced
@@ -789,26 +796,19 @@ export function apply(ctx) {
       )
     }
     read()
-    const off = scope.remote.$on('muse-account/session-changed', read)
+    const off = scope.remote.$on('muse-account/session-changed', () => {
+      ui.set(state => (state.museUser ? { ...state, museUser: '' } : state))
+      read()
+    })
     scope.effect(() => () => { live = false; museAccount = null; off() }, 'ds-bot: muse account name')
-    // Muse: the person's money for the usage bar beside the account capsule, read every minute, on an account change
-    // and after a turn the money ledger refused. A failed read (signed out, no ledger) hides the bar.
-    const readCredit = () => {
-      if (typeof scope.remote.museAccount.credit !== 'function') return
-      void scope.remote.museAccount.credit().then(
-        (result) => { if (live) ui.set(state => ({ ...state, museCredit: result.ok ? result.value : null })) },
-        quietly('muse money'),
-      )
-    }
-    readCredit()
-    const creditTimer = setInterval(readCredit, CREDIT_READ_MS)
-    const offCredit = scope.remote.$on('muse-account/session-changed', readCredit)
-    actions.refreshCredit = readCredit
-    scope.effect(() => () => {
-      clearInterval(creditTimer)
-      offCredit()
-      if (actions.refreshCredit === readCredit) actions.refreshCredit = undefined
-      ui.set(state => ({ ...state, museCredit: null }))
+    scope.effect(() => {
+      const watch = watchCredit(scope.remote, CREDIT_READ_MS,
+        museCredit => ui.set(state => ({ ...state, museCredit })), quietly('muse money'))
+      actions.refreshCredit = watch.refresh
+      return () => {
+        if (actions.refreshCredit === watch.refresh) actions.refreshCredit = undefined
+        watch.dispose()
+      }
     }, 'ds-bot: muse money')
   })
   // Muse: the approval a Session waits for, and how it ended in this window.

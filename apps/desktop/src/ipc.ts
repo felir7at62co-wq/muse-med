@@ -45,6 +45,8 @@ export const DESKTOP_IPC = {
   onboardingActive: 'dsh-desktop:onboarding-active',
   onboardingApiKey: 'dsh-desktop:onboarding-api-key',
   bootFailed: 'dsh-desktop:boot-failed',
+  mainTileRequest: 'dsh-desktop:main-tile-request',
+  mainTile: 'dsh-desktop:main-tile',
   browserAcquire: 'dsh-desktop:browser-acquire',
   browserRelease: 'dsh-desktop:browser-release',
   browserOpenRequested: 'dsh-desktop:browser-open-requested',
@@ -57,6 +59,8 @@ export const DESKTOP_IPC = {
   fileDragStart: 'dsh-desktop:file-drag-start',
   fileDragRelease: 'dsh-desktop:file-drag-release',
   deviceInfo: 'dsh-desktop:device-info',
+  notificationsNotify: 'dsh-desktop:notifications-notify',
+  notificationsOpenSession: 'dsh-desktop:notifications-open-session',
   systemDnsStatus: 'dsh-desktop:system-dns-status',
   systemDnsSet: 'dsh-desktop:system-dns-set',
   localeBootstrap: 'dsh-desktop:locale-bootstrap',
@@ -122,6 +126,35 @@ export interface DesktopSystemDnsPreference { readonly saved: boolean; readonly 
 /** A failed write can be verified against disk or remain unknown. */
 export type DesktopSystemDnsSetResult = DesktopSystemDnsPreference & { readonly saveFailed?: true } | { readonly unknown: true }
 
+/** One notice the product document asks Desktop to show for a session; the document localizes the title and body. */
+export interface DesktopSessionNoticeRequest {
+  readonly sessionId: string
+  readonly title: string
+  readonly body: string
+}
+
+/**
+ * `shown`: handed to the operating system; `refused`: the system rejected it, and Desktop shows its own help to turn notices on;
+ * `unsupported`: this system or this moment cannot show notices.
+ */
+export type DesktopSessionNoticeResult = 'shown' | 'refused' | 'unsupported'
+
+/** Silent native notices for the product document's sessions. */
+export interface DesktopSessionNotifications {
+  /**
+   * Show one silent notice; a newer notice for the same session replaces the older one.
+   * @param request - Session id of 1 to 256 characters and the localized title and body; Desktop cuts them to 120 and 400 characters.
+   * @returns What became of the notice. Never rejects: a failed request answers `unsupported`.
+   */
+  notify(request: DesktopSessionNoticeRequest): Promise<DesktopSessionNoticeResult>
+  /**
+   * Observe clicks on these notices. A click brings Muse forward first.
+   * @param listener - Receives the session id of the clicked notice.
+   * @returns The subscription's disposer.
+   */
+  onOpenSession(listener: (sessionId: string) => void): () => void
+}
+
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */
 export interface DshDesktopProductApi {
   readonly fileActions: DesktopFileActions
@@ -134,6 +167,7 @@ export interface DshDesktopProductApi {
   readonly fileDrag: DesktopFileDrag
   readonly keyboard: DesktopKeyboardApi
   readonly shortcuts: DesktopShortcutsApi
+  readonly notifications: DesktopSessionNotifications
   /** Device-local DNS preference; saved changes take effect after restarting Desktop. */
   readonly systemDns: {
     status(): Promise<DesktopSystemDnsPreference>

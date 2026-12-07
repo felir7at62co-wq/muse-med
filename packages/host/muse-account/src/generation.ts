@@ -10,7 +10,8 @@ import type {
   MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
   MuseGenerationAlternative, MuseGenerationMediaLink, MuseGenerationMediaRefusal, MuseGenerationMediaType, MuseGenerationModels,
   MuseGenerationOptions, MuseGenerationPage, MuseGenerationQuota, MuseGenerationQuote,
-  MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests, MuseVideoEstimate, MuseVideoEstimateItem,
+  MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests, MusePortrait, MusePortraitId,
+  MuseVideoEstimate, MuseVideoEstimateItem,
 } from './generation-types.ts'
 
 /** Gateway job IDs and storage references are short opaque tokens. */
@@ -18,6 +19,10 @@ const token = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 const jobId = z.string().regex(token).transform(value => brandString<MuseGenerationJobId>(value))
 const requestId = z.string().regex(token).transform(value => brandString<MuseGenerationRequestId>(value))
 const ref = z.string().regex(token).transform(value => brandString<MuseGenerationRef>(value))
+/** The gateway's portrait ID; a video names it as `portrait:<id>`. */
+export const PORTRAIT_ID = /^c_[A-Za-z0-9_-]{1,80}$/u
+/** A portrait ID in the gateway's format, branded. */
+export const portraitId = z.string().regex(PORTRAIT_ID).transform(value => brandString<MusePortraitId>(value))
 const state = z.enum(['queued', 'running', 'done', 'failed', 'canceled', 'uncertain'])
 const kind = z.enum(['image', 'video', 'upscale', 'erase'])
 const mediaType = z.enum(['image', 'video'])
@@ -32,7 +37,29 @@ const output = z.object({ ref, kind: mediaType, w: positive.optional(), h: posit
 const yuan = z.string().regex(/^\d{1,12}\.\d{2}$/u)
 const price = z.object({ unit: z.enum(['image', 'second', 'token']).optional(), yuan_per_unit: z.number().nonnegative().nullable().optional(),
   basis: text(500).optional() })
-const alternative = z.object({ id: text(200), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional() })
+type Health = 'available' | 'failing' | 'unknown'
+/** The gateway's health readings of a model it runs. */
+const isHealth = (value: string): value is Health => value === 'available' || value === 'failing' || value === 'unknown'
+/** A status Muse repeats in a sentence: one short lowercase word. */
+const STATUS_WORD = /^[a-z][a-z0-9_-]{0,31}$/u
+
+/**
+ * Why a model the gateway lists with a status other than a health reading cannot be used.
+ * @param status - The gateway's status, such as `unavailable`.
+ * @param reason - The gateway's sentence sent with that status.
+ * @returns The gateway's own sentence for `unavailable`; for any other status, a sentence that names it when it is one short
+ *   word and adds the gateway's sentence when there is one.
+ */
+function unusable(status: string, reason: string | undefined): string {
+  const given = reason?.trim().slice(0, 200) ?? ''
+  if (status === 'unavailable') return given === '' ? '网关把这个模型标为暂不可用，没有说原因。' : given
+  const named = STATUS_WORD.test(status) ? `「${status}」` : ''
+  return `网关给这个模型的状态${named}是 Muse 不认识的，先不用它；Muse 可能需要更新。${given === '' ? '' : `网关说：${given}`}`
+}
+
+// An alternative's status other than a health reading is read as unknown health, so the refusal keeps its other models.
+const alternative = z.object({ id: text(200), price: price.optional(), status: text(64).optional() })
+  .transform(({ status, ...rest }) => ({ ...rest, ...(status === undefined ? {} : { status: isHealth(status) ? status : 'unknown' as const }) }))
 // The gateway sends null for a value it does not have, such as a running job's finish time or a job without a project.
 // Text limits are twice the gateway's, which cuts by code point while these count UTF-16 units.
 const job = z.object({
@@ -52,22 +79,40 @@ const job = z.object({
   return { ...rest, ...(shown === undefined || shown === null ? {} : { prompt: shown }) }
 })
 const receipt = z.object({ job_id: jobId, request_id: requestId, state })
-const quote = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500), model: text(200).optional() })
+const quote = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500), model: text(200).optional(),
+  cap_fen: fen.optional(), cap_yuan: yuan.nullable().optional(), source_seconds: z.number().positive().optional() })
 const page = z.object({ items: z.array(job).max(50), next: z.string().max(4096).nullable(),
   window: z.object({ from: text(64), to: text(64) }).optional() })
 const choices = z.array(z.string().max(64)).max(64)
-const model = z.object({ id: text(200), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional(),
+// The gateway lists a model it does not run with `status: "unavailable"` and its `reason`. That model, and one with any other
+// status that is not a health reading, stays listed with `unavailable` instead of making the whole list unreadable. A `note`
+// longer than NOTE_MAX characters is cut there rather than refused, and a blank one is dropped.
+const NOTE_MAX = 200
+const model = z.object({ id: text(200), price: price.optional(), status: text(64).optional(), reason: text(400).optional(),
   last_error_kind: text(64).optional(), last_at: text(64).optional(), ratios: choices.optional(),
   counts: z.array(z.number().int().positive()).max(16).optional(), durations: z.array(positive).max(32).optional(),
-  resolutions: choices.optional(), audio: z.boolean().optional(), unavailable: z.object({ reason: text(200) }).optional() })
+  resolutions: choices.optional(), audio: z.boolean().optional(), unavailable: z.object({ reason: text(200) }).optional(),
+  note: z.string().max(4096).transform(value => Array.from(value.trim()).slice(0, NOTE_MAX).join('')).optional() })
+  .transform(({ status, reason, unavailable, note, ...rest }) => {
+    const noted = note === undefined || note === '' ? {} : { note }
+    if (status === undefined || isHealth(status)) {
+      return { ...rest, ...noted, ...(status === undefined ? {} : { status }), ...(unavailable === undefined ? {} : { unavailable }) }
+    }
+    return { ...rest, ...noted, unavailable: unavailable ?? { reason: unusable(status, reason) } }
+  })
 // Images have a logical model that walks a channel chain; videos list exact models only.
 const family = z.object({
   logical: z.object({ id: text(200), chain: z.array(text(200)).max(32), current: text(200).nullable().optional(),
     cooldown_min: z.number().nonnegative().optional() }).optional(),
   models: z.array(model).max(64),
 })
-const estimate = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500),
-  items: z.array(z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500) })).max(200) })
+// A gateway without spending caps sends no cap_fen; null is a cap it could not work out.
+const estimate = z.object({ fen, yuan: yuan.nullable().optional(), cap_fen: fen.optional(), basis: text(500),
+  items: z.array(z.object({ fen, yuan: yuan.nullable().optional(), cap_fen: fen.optional(), basis: text(500) })).max(200),
+  portrait_fallback: z.array(z.object({ char_id: portraitId, fail_reason: text(1000).optional(), text: text(1000) })).max(100).optional() })
+const portrait = z.object({ char_id: portraitId, status: z.enum(['pending', 'active', 'failed']), fail_reason: text(1000).optional(),
+  checked_at: text(64).nullable() }).transform(({ char_id, status, fail_reason, checked_at }) => ({ char_id, status, checked_at,
+  ...(fail_reason === undefined ? {} : { fail_reason }) }))
 // upscale and erase are null while the gateway has no subtitle and upscale supplier configured.
 const models = z.object({ image: family, video: family,
   upscale: z.object({ resolutions: choices.optional(), price: price.optional() }).nullable(),
@@ -97,7 +142,7 @@ const REFUSALS: Readonly<Record<string, MuseGenerationFailure>> = {
   quota_exhausted: 'quota-exhausted', upstream_unavailable: 'upstream-unavailable', request_conflict: 'request-conflict',
   forbidden: 'forbidden', not_found: 'not-found', not_ready: 'not-ready', gone: 'gone', invalid_request: 'invalid-input',
   gen_not_configured: 'server-not-configured', gateway_restarting: 'unavailable', cursor_mismatch: 'invalid-input',
-  model_unavailable: 'invalid-input',
+  model_unavailable: 'invalid-input', portrait_fallback_unconfirmed: 'portrait-fallback-unconfirmed',
 }
 
 /** Fixed generation failure; the gateway's short reason is kept only for codes it owns. */
@@ -190,12 +235,13 @@ export class MuseGenerationClient {
    * that cannot be read leave acceptance unknown.
    */
   private async request<T>(method: 'GET' | 'POST', path: string, body: object | undefined, schema: z.ZodType<T>,
-    signal: AbortSignal | undefined, paid = false, labels: Readonly<Record<string, string>> = {}): Promise<T> {
+    signal: AbortSignal | undefined, paid = false, labels: Readonly<Record<string, string>> = {},
+    timeoutMs = this.options.requestTimeoutMs): Promise<T> {
     signal?.throwIfAborted()
     const session = await readMuseSession(this.options.sessionFile, this.origin)
     signal?.throwIfAborted()
     if (session === null) throw new MuseGenerationError('sign-in-required')
-    const ceiling = AbortSignal.timeout(this.options.requestTimeoutMs)
+    const ceiling = AbortSignal.timeout(timeoutMs)
     const requestSignal = AbortSignal.any([ceiling, ...(signal === undefined ? [] : [signal])])
     let response: Response | undefined
     try {
@@ -283,7 +329,8 @@ export class MuseGenerationClient {
    */
   async quote<K extends MuseGenerationKind>(operation: K, body: MuseGenerationRequests[K],
     signal?: AbortSignal): Promise<MuseGenerationQuote> {
-    return await this.request('POST', `/api/muse/gen/${operation}/quote`, body, quote, signal)
+    const quotedBody = operation === 'video' ? { ...body, expected_quote_fen: undefined } : body
+    return await this.request('POST', `/api/muse/gen/${operation}/quote`, quotedBody, quote, signal)
   }
 
   /**
@@ -296,11 +343,16 @@ export class MuseGenerationClient {
    * @param labels - The Session, Bot and batch the money ledger reports the charge under; they never change the receipt.
    * @returns The gateway receipt.
    * @throws {MuseGenerationError} `uncertain` when acceptance cannot be confirmed; resend the same key and content to read it.
+   *   `portrait-fallback-unconfirmed` when a clip names a portrait whose enrolment failed without `confirm_portrait_fallback`.
    */
   async submit<K extends MuseGenerationKind>(operation: K, key: MuseGenerationRequestId, body: MuseGenerationRequests[K], carded: boolean,
     signal?: AbortSignal, labels: MuseCallLabels = {}): Promise<MuseGenerationReceipt> {
+    // 剧变 enrols a portrait during the first video that names it, so the gateway may take longer to answer that submission.
+    const video = operation === 'video' ? body as MuseGenerationRequests['video'] : undefined
+    const named = [...(video?.refs ?? []), ...(video?.first_frame === undefined ? [] : [video.first_frame])]
+    const portrait = named.some(each => each.startsWith('portrait:'))
     return await this.request('POST', `/api/muse/gen/${operation}`, { request_id: key, ...body, carded }, receipt, signal, true,
-      museCallLabelHeaders(labels))
+      museCallLabelHeaders(labels), portrait ? this.options.portraitSubmitTimeoutMs : this.options.requestTimeoutMs)
   }
 
   /**
@@ -358,6 +410,26 @@ export class MuseGenerationClient {
   async videoEstimate(items: readonly MuseVideoEstimateItem[], signal?: AbortSignal): Promise<MuseVideoEstimate> {
     if (items.length === 0 || items.length > 200) throw new MuseGenerationError('invalid-input')
     return await this.request('POST', '/api/muse/gen/video/estimate', { items }, estimate, signal)
+  }
+
+  /**
+   * Register one stored face image as a portrait with 剧变 through the gateway. It is free, and the same image returns the same ID.
+   * @param image - An uploaded or generated png, jpeg or webp image the caller may reference.
+   * @param signal - Caller cancellation.
+   * @returns The portrait, `pending` until a video first names it.
+   */
+  async enrolPortrait(image: MuseGenerationRef, signal?: AbortSignal): Promise<MusePortrait> {
+    return await this.request('POST', '/api/muse/gen/portraits', { ref: image }, portrait, signal)
+  }
+
+  /**
+   * Read where a portrait's enrolment stands; the gateway reads 剧变 again when its stored state is old.
+   * @param id - A portrait of the caller or of a video project the caller is a member of.
+   * @param signal - Caller cancellation.
+   * @returns The portrait.
+   */
+  async portrait(id: MusePortraitId, signal?: AbortSignal): Promise<MusePortrait> {
+    return await this.request('GET', `/api/muse/gen/portraits/${encodeURIComponent(id)}`, undefined, portrait, signal)
   }
 
   /**

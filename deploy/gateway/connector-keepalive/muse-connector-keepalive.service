@@ -1,0 +1,28 @@
+# Connector keepalive: one pass of services/muse-accounts/connector-keepalive.mjs over the saved 消耗 and 剧壳 tokens.
+# The file runs from the WorkingDirectory of muse-minimal-accounts.service, read at every start, so it always comes from the
+# live gateway release and moves with every switch and rollback. Install only while that release contains the file; the steps
+# are in deploy/gateway/README.md (Connector keepalive). The connector settings repeat the gateway's r41.1 drop-in.
+[Unit]
+Description=Muse connector keepalive (消耗 and 剧壳)
+After=network-online.target muse-minimal-accounts.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=muse-gateway
+ExecStart=/bin/sh -c 'dir=$$(systemctl show -p WorkingDirectory --value muse-minimal-accounts.service); case "$$dir" in /*/gateway/services/muse-accounts) cd "$$dir" && exec /opt/muse/runtime/node-v22.22.0-linux-x64/bin/node --max-old-space-size=128 connector-keepalive.mjs;; esac; echo "connector-keepalive: the gateway unit runs in an unexpected directory: $$dir" >&2; exit 2'
+LoadCredential=connector-key:/etc/muse/connector.key
+Environment=MUSE_CONNECTOR_KEY_FILE=/run/credentials/muse-connector-keepalive.service/connector-key
+Environment=MUSE_CONNECTORS_DIR=/var/lib/muse/accounts/connectors
+Environment=MUSE_NEXUS_BASE=http://nexus.tjhaozew.top/prod-api
+Environment=MUSE_DRAMA_SHELL_BASE=http://drama-web.jubianai.net/api/v1
+Environment=MUSE_CONNECTOR_PLAINTEXT_ALLOWED=nexus,drama-shell
+UMask=0077
+Nice=10
+MemoryMax=256M
+TimeoutStartSec=2min
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/var/lib/muse/accounts/connectors

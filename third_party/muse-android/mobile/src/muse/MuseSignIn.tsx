@@ -7,19 +7,27 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { cancelSignIn, checkSignIn, SignInError, startSignIn, type SignInAttempt } from './login.ts'
 import { DevicesError, listMuseComputers, savedComputerOf, type MuseComputer } from './devices.ts'
 import { clearSession, hasSession, signOut } from './session.ts'
+import { openSignInPage, type SignInPageOpener } from './signin-page.ts'
 import type { SavedComputer } from '../store.ts'
 import { radius, type as typeScale, useTheme } from '../ui/tokens.ts'
 
 const LOGO = require('../../assets/muse/splash-logo.png')
 
+/** What to do on the sign-in page, by where it opened. */
+const WAITING_HINT: Record<SignInPageOpener, string> = {
+  feishu: '在飞书里核对这个码并确认，再回到 Muse',
+  browser: '在浏览器里核对这个码并确认，再回到 Muse',
+  none: '登录页没有打开，请点「再打开一次」',
+}
+
 type Phase =
   | { kind: 'checking' }
   | { kind: 'signin'; error?: string }
-  | { kind: 'waiting'; attempt: SignInAttempt }
+  | { kind: 'waiting'; attempt: SignInAttempt; opener: SignInPageOpener }
   | { kind: 'computers'; computers: MuseComputer[]; error?: string }
 
 export function MuseSignIn({ autoPick, onPicked, onCancel }: { autoPick: boolean; onPicked: (computer: SavedComputer) => void; onCancel?: () => void }) {
-  const { p } = useTheme()
+  const { p, dark } = useTheme()
   const insets = useSafeAreaInsets()
   const [phase, setPhase] = useState<Phase>({ kind: 'checking' })
   const [busy, setBusy] = useState(false)
@@ -58,10 +66,10 @@ export function MuseSignIn({ autoPick, onPicked, onCancel }: { autoPick: boolean
     try {
       const attempt = await startSignIn()
       if (!alive.current) return
-      setPhase({ kind: 'waiting', attempt })
-      // A phone with no browser to open the page still keeps the attempt: the code stays up and
-      // 「再打开一次」 tries again.
-      await Linking.openURL(attempt.authorizeUrl).catch(() => undefined)
+      // A phone that can open neither Feishu nor a browser still keeps the attempt: the code stays
+      // up and 「再打开一次」 tries again.
+      const opener = await openSignInPage(attempt.authorizeUrl, url => Linking.openURL(url))
+      if (alive.current) setPhase({ kind: 'waiting', attempt, opener })
     } catch (failure) {
       if (alive.current) setPhase({ kind: 'signin', error: failure instanceof SignInError && failure.code === 'unreachable' ? '连不上 Muse，请检查网络。' : '登录没有开始，请再试一次。' })
     } finally {
@@ -95,6 +103,11 @@ export function MuseSignIn({ autoPick, onPicked, onCancel }: { autoPick: boolean
     return () => { stopped = true; clearInterval(timer); sub.remove() }
   }, [attempt, loadComputers])
 
+  const reopen = useCallback(async (shown: SignInAttempt) => {
+    const opener = await openSignInPage(shown.authorizeUrl, url => Linking.openURL(url))
+    if (alive.current) setPhase(previous => previous.kind === 'waiting' && previous.attempt === shown ? { ...previous, opener } : previous)
+  }, [])
+
   const giveUp = useCallback(() => {
     if (attempt !== null) void cancelSignIn(attempt)
     setPhase({ kind: 'signin' })
@@ -126,23 +139,28 @@ export function MuseSignIn({ autoPick, onPicked, onCancel }: { autoPick: boolean
     body = <ActivityIndicator color={p.accent} />
   } else if (phase.kind === 'signin') {
     body = (
-      <>
-        <Image source={LOGO} style={styles.logo} accessibilityIgnoresInvertColors />
+      <View style={styles.signIn}>
+        {/* The logo's tile is near-black, so a dark page outlines it. */}
+        <View style={[styles.logoFrame, dark ? { borderColor: p.line2 } : null]}>
+          <Image source={LOGO} style={styles.logo} accessibilityIgnoresInvertColors />
+        </View>
         <Text style={[typeScale.largeTitle, { color: p.ink, marginTop: 16 }]}>Muse</Text>
+        <Text style={[typeScale.settingsRow, styles.note, { color: p.ink2 }]}>用公司的飞书账号登录，手机就能连上你电脑上的 Muse，看进度、给 Bot 发消息。</Text>
         <View style={styles.actions}>{button('用飞书登录', () => void begin())}</View>
+        <Text style={[typeScale.small, styles.note, { color: p.ink3 }]}>还没有飞书账号，请找团队管理员开通。</Text>
         {phase.error ? <Text style={[typeScale.settingsRow, { color: p.danger, marginTop: 12, textAlign: 'center' }]} accessibilityRole="alert">{phase.error}</Text> : null}
         {busy ? <ActivityIndicator style={{ marginTop: 16 }} color={p.accent} /> : null}
-      </>
+      </View>
     )
   } else if (phase.kind === 'waiting') {
     body = (
       <>
         <Image source={LOGO} style={styles.logoSmall} accessibilityIgnoresInvertColors />
         <Text style={[styles.code, { color: p.ink }]} accessibilityLabel={`核对码 ${phase.attempt.code.split('').join(' ')}`}>{phase.attempt.code}</Text>
-        <Text style={[typeScale.settingsRow, { color: p.ink2, marginTop: 8, textAlign: 'center' }]}>在浏览器里核对这个码并确认</Text>
+        <Text style={[typeScale.settingsRow, { color: p.ink2, marginTop: 8, textAlign: 'center' }]}>{WAITING_HINT[phase.opener]}</Text>
         <ActivityIndicator style={{ marginTop: 20 }} color={p.accent} />
         <View style={styles.actions}>
-          {button('再打开一次', () => { void Linking.openURL(phase.attempt.authorizeUrl).catch(() => undefined) }, false)}
+          {button('再打开一次', () => { void reopen(phase.attempt) }, false)}
         </View>
         <Pressable accessibilityRole="button" onPress={giveUp} hitSlop={8} style={styles.link}>
           <Text style={[typeScale.settingsRow, { color: p.ink2 }]}>取消</Text>
@@ -188,7 +206,10 @@ export function MuseSignIn({ autoPick, onPicked, onCancel }: { autoPick: boolean
 
 const styles = StyleSheet.create({
   center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  signIn: { alignSelf: 'stretch', alignItems: 'center', paddingBottom: 48 },
+  logoFrame: { borderRadius: 16, borderWidth: 1, borderColor: 'transparent' },
   logo: { width: 64, height: 64 },
+  note: { marginTop: 12, maxWidth: 320, textAlign: 'center' },
   logoSmall: { width: 40, height: 40, marginBottom: 20 },
   code: { fontSize: 34, lineHeight: 42, fontWeight: '600', letterSpacing: 6, fontVariant: ['tabular-nums'] },
   actions: { alignSelf: 'stretch', marginTop: 28, gap: 10 },

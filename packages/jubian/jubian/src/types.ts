@@ -5,7 +5,12 @@ export interface ProjectBudget {
   script_id: number
   limit_cents: number | null
   unit: string
-  source: 'project' | 'default' | 'unconfigured'
+  /**
+   * `project`: a saved ceiling applies. `uncapped`: no saved ceiling and the ledger sends paid calls
+   * without one. `unconfigured`: no saved ceiling and paid calls are refused until one is saved.
+   */
+  source: 'project' | 'uncapped' | 'unconfigured'
+  /** Accepted spend: each request at its tasks' `real_cost` once read, otherwise at its quote or estimate. */
   settled_cents: number
   reserved_cents: number
   remaining_cents: number | null

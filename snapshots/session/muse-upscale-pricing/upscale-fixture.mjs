@@ -1,4 +1,4 @@
-/** Offline live pricing, default budget, duplicate-key replay and missing-price refusal. */
+/** Offline live pricing, an uncapped project without a saved budget, duplicate-key replay and missing-price refusal. */
 import assert from 'node:assert/strict'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -26,11 +26,7 @@ const catalogue = [
 /** @param {import('@deepseek-ai/cordis').Context} ctx - Shipped Headless composition with real drama defaults. */
 export async function apply(ctx) {
   const ledgerRoot = join(process.env.DSH_HOME, 'jubian', 'ledger')
-  const ledger = new JubianLedger({ root: ledgerRoot, defaultLimitCents: () => {
-    const value = ctx.settings.describe().find(row => row.ns === 'drama-settings')?.value.seriesBudgetCents
-    assert.equal(value, 400000)
-    return value
-  } })
+  const ledger = new JubianLedger({ root: ledgerRoot, unbudgetedProjects: () => 'uncapped' })
   const calls = [], modelResults = new Set()
   let paidPosts = 0, reservationBeforePaid = false
   let replayStart = null, replayHttpRequests = null
@@ -120,19 +116,18 @@ export async function apply(ctx) {
       status: 'authorized', reason: '',
       this_submission: { reservation: { status: 'recorded', amount: '1.50', unit: 'CNY', basis: 'quote_or_estimate' },
         provider_billing: 'not_observed' },
-      project_accounting: { scope: 'project_before_submission', basis: 'local_reservations', unit: 'CNY',
-        accepted_reservations_cents: 0, pending_reservations_cents: 0 },
+      project_accounting: null,
     })
     assert.equal(replayed.replayed, true); assert.equal(replayed.outcome, 'accepted')
     assert.deepEqual(replayed.budget, { status: 'not_rechecked', reason: '', project_accounting: null,
       this_submission: { reservation: { status: 'recorded', amount: '1.50', unit: 'CNY', basis: 'quote_or_estimate' },
         provider_billing: 'not_observed' } })
     assert.match(refused, /没有报价/)
-    assert.equal(budget.source, 'default'); assert.equal(budget.limit_cents, 400000)
+    assert.equal(budget.source, 'uncapped'); assert.equal(budget.limit_cents, null); assert.equal(budget.remaining_cents, null)
     assert.equal(budget.settled_cents, 150); assert.equal(budget.reserved_cents, 0)
     assert.equal(budget.accounting_complete, true)
     const section = ctx.settings.describe().find(row => row.ns === 'drama-settings')
-    assert.equal(section?.value.seriesBudgetCents, 400000)
+    assert.ok(section); assert.equal(Object.hasOwn(section.value, 'seriesBudgetCents'), false)
     await assert.rejects(access(join(ledgerRoot, 'authorization.json')), { code: 'ENOENT' })
     const records = await ledger.records()
     assert.equal(records.length, 1)

@@ -114,6 +114,8 @@ export interface InboxItem {
   proposal?: 'skill' | 'agents'
   /** Muse: an approval that spends money; `text` is its cost line. */
   money?: true
+  /** Muse: what that spend costs, in fen; null when unpriced. */
+  amount?: { fen: number | null }
 }
 
 export interface Approval {
@@ -130,6 +132,8 @@ export interface Approval {
   answerable?: boolean
   /** Muse: the request spends money (approval.requestMoney); only the owner's own Muse answers it. */
   money?: true
+  /** Muse: what that spend costs, in fen; null when the studio did not price it. Absent from a computer that does not say. */
+  amount?: { fen: number | null }
 }
 
 export interface SecretRequest {
@@ -195,6 +199,7 @@ export interface TeamState {
     approvals?: Approval[]
     waiting?: Record<string, { bots?: string[]; rooms?: string[] }>
     turns?: Record<string, number>
+    completed?: Record<string, number>
   }
   // One word per Bot from turns.js activityView (thinking, searching, working, sending, orbit, waiting, alert).
   activity?: Record<string, string>

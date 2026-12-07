@@ -36,7 +36,8 @@ function noticeText(run: GenerationWatchRun): string {
   const packs = run.packs.map(pack => ({ idempotency_key: pack.key, task_id: pack.taskId,
     status: pack.outcome?.status, detail: pack.outcome?.detail,
     subtask_ids: pack.outcome?.outputs?.map(output => output.subtask_id) }))
-  return '剧变分包后台查询已结束。请沿本集已有制作范围继续处理，无需等待用户再发继续。'
+  return '剧变分包后台查询已结束。沿用户说的范围继续；范围内都提交完就停下汇报，不要开始范围外的集。'
+    + '用户叫停过或说过不要提交的，只核对和汇报，不提交新的付费生成；这条通知不是用户的提交指示。'
     + ' succeeded 仅证明远端任务及子结果已核实。用 jubian_video subtasks 核对，再用 jubian_media download resume=true 下载实际产物并审片。'
     + ' failed/unverified 只做原 key 对账，不重提付费。仅在本集所有应有分包核实后才进入整集合成。'
     + `\n${JSON.stringify(packs)}`

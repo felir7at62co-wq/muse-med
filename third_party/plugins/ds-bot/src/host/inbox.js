@@ -76,11 +76,11 @@ export function install(rt) {
       if (approval.answerable === false || approval.review?.status === 'reviewing') continue
       // Muse: a money card's reason says what it costs and why it is asked (spend.js); that is its line here.
       const money = approval.money === true
-      const code = clip(money ? approval.reason : approval.detail?.code)
+      const code = money ? approval.reason : clip(approval.detail?.code)
       const note = money ? '' : clip(approval.detail?.text)
       add('approval', approval.id, approval.at, approval, {
         tool: String(approval.tool ?? ''),
-        ...(money ? { money: true } : {}),
+        ...(money ? { money: true, ...(approval.amount ? { amount: approval.amount } : {}) } : {}),
         ...(code ? { text: code } : {}),
         ...(note ? { note } : {}),
         ...(approval.taskId !== undefined ? { taskId: approval.taskId } : {}),

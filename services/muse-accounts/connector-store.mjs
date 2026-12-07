@@ -8,8 +8,8 @@ import {createCipheriv,createDecipheriv,randomBytes,randomUUID} from 'node:crypt
 import {chmod,lstat,mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-/** Connectors whose tokens the gateway keeps. */
-export const CONNECTORS=['nexus','drama-shell','jubian'];
+/** Connectors whose tokens the gateway keeps; `jubian-billing` is the owner's 剧变 access token (supplier-charges.mjs). */
+export const CONNECTORS=['nexus','drama-shell','jubian','jubian-billing'];
 /** Endpoints a call record may name. */
 export const CONNECTOR_ENDPOINTS=['token-test','nexus/day','drama-shell/search','drama-shell/scripts','drama-shell/file-url',
  // 剧壳 upload control calls (connectors-shell-write.mjs).
@@ -18,8 +18,23 @@ export const CONNECTOR_ENDPOINTS=['token-test','nexus/day','drama-shell/search',
  // The 剧壳 import job (shell-import.mjs), run as its own command with the owner's tokens.
  'import/nexus-cumulative','import/shell-search','import/shell-scripts','import/shell-file-url',
  // 剧变 reads (jubian-reads.mjs), made by the 剧变 sync (jubian-sync.mjs) with each person's own token.
- 'jubian/me','jubian/balance','jubian/projects','jubian/project-probe','jubian/project-detail','jubian/manuscripts','jubian/manuscript-file'];
+ 'jubian/me','jubian/balance','jubian/projects','jubian/project-probe','jubian/project-detail','jubian/manuscripts','jubian/manuscript-file',
+ // 剧变 personal-log reads with the owner's access token (supplier-charges.mjs), one record per complete read.
+ 'jubian-billing/log'];
 const STATES=new Set(['ready','expired','failed']),RESULTS=new Set(['ok','unauthorized','failed']);
+
+/** The expiry a token states for itself: the `exp` claim (seconds) of a JWT such as a 剧壳 sign-in, read without checking its
+ * signature, because it only dates a warning.
+ * @param {string} token Plaintext token.
+ * @returns {number|null} Epoch milliseconds, or null for a token that is not a JWT or names no expiry.
+ */
+export function tokenExpiry(token){
+ const parts=typeof token==='string'?token.split('.'):[];
+ if(parts.length!==3||!/^[A-Za-z0-9_-]+$/.test(parts[1]))return null;
+ let claims;
+ try{claims=JSON.parse(Buffer.from(parts[1],'base64url').toString('utf8'));}catch(error){void error;/* A middle part that is not JSON states no expiry. */return null;}
+ return Number.isSafeInteger(claims?.exp)&&claims.exp>0?claims.exp*1000:null;
+}
 
 /** Read a 32-byte key from a private regular file: raw bytes, 64 hex characters or base64.
  * Group and others may not have any access, except that a file inside systemd's credentials directory (`$CREDENTIALS_DIRECTORY`)
@@ -65,7 +80,12 @@ export async function openConnectorStore({dir,keyFile,now=Date.now}){
  const aad=(account,connector)=>Buffer.from(account+'\n'+connector,'utf8');
  const known=connector=>{if(!CONNECTORS.includes(connector))throw Error('unknown connector '+connector);};
  const row=(account,connector)=>tokens.prepare('SELECT *,hex(iv) AS revision FROM connector_tokens WHERE account_id=? AND connector=?').get(account,connector);
- const view=(connector,item)=>item?{id:connector,state:item.state,checked_at:item.checked_at??null,reason:item.reason??null}:{id:connector,state:'none',checked_at:null,reason:null};
+ // `expires_at` comes from the sealed token itself (tokenExpiry), so it stays right whichever process saved the token.
+ const expiry=(account,connector,item)=>{
+  try{const decipher=createDecipheriv('aes-256-gcm',key,item.iv);decipher.setAAD(aad(account,connector));decipher.setAuthTag(item.tag);return tokenExpiry(Buffer.concat([decipher.update(item.sealed),decipher.final()]).toString('utf8'));}
+  catch(error){void error;/* A token sealed under another key states no expiry here; using it reports the failure. */return null;}
+ };
+ const view=(connector,item,account)=>item?{id:connector,state:item.state,checked_at:item.checked_at??null,reason:item.reason??null,expires_at:expiry(account,connector,item)}:{id:connector,state:'none',checked_at:null,reason:null,expires_at:null};
  /** Read the token, revision and status from one SQLite row for an in-flight operation.
   * @param {string} account Muse account id.
   * @param {string} connector Connector id.
@@ -77,10 +97,10 @@ export async function openConnectorStore({dir,keyFile,now=Date.now}){
   return {token:Buffer.concat([decipher.update(item.sealed),decipher.final()]).toString('utf8'),revision:item.revision,state:item.state};
  }
  return {configured:true,
-  /** @returns {object[]} One state per connector for this account. */
-  states(account){return CONNECTORS.map(connector=>view(connector,row(account,connector)));},
+  /** @returns {object[]} One state per connector for this account, with `expires_at` when the token states its expiry. */
+  states(account){return CONNECTORS.map(connector=>view(connector,row(account,connector),account));},
   /** @returns {object} This connector's state for the account. */
-  state(account,connector){known(connector);return view(connector,row(account,connector));},
+  state(account,connector){known(connector);return view(connector,row(account,connector),account);},
   /** @returns {string|null} Internal revision of the saved token, changed by save or removal and preserved by state updates. */
   revision(account,connector){known(connector);return tokens.prepare('SELECT hex(iv) AS revision FROM connector_tokens WHERE account_id=? AND connector=?').get(account,connector)?.revision??null;},
   credential,
@@ -94,7 +114,7 @@ export async function openConnectorStore({dir,keyFile,now=Date.now}){
    tokens.prepare(`INSERT INTO connector_tokens(account_id,connector,iv,tag,sealed,state,checked_at,reason,updated_at) VALUES(?,?,?,?,?,?,?,?,?)
     ON CONFLICT(account_id,connector) DO UPDATE SET iv=excluded.iv,tag=excluded.tag,sealed=excluded.sealed,state=excluded.state,checked_at=excluded.checked_at,reason=excluded.reason,updated_at=excluded.updated_at`)
     .run(account,connector,iv,cipher.getAuthTag(),sealed,state,time,reason,time);
-   return view(connector,row(account,connector));
+   return view(connector,row(account,connector),account);
   },
   /** Record the latest result of using a saved token; a missing row stays missing. */
   setState(account,connector,state,reason=null){

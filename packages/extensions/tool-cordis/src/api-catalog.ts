@@ -2815,6 +2815,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'One page of matching works, newest observation first, and how many match.',
       },
       {
+        signature: '@Remote(\'dataRankOptions\') async dataRankOptions(): Promise<MuseRankOptions>',
+        description: 'The data station\'s rank filter choices (数据榜), which the data drawer and the rank card draw their filters from.',
+        parameters: [],
+        returns: 'Categories, platforms in order with their lists, defaults and the longest range.',
+      },
+      {
+        signature: '@Remote(\'dataRank\') async dataRank(filter: MuseRankFilter): Promise<MuseRankView>',
+        description: 'One data-station rank list (数据榜) as the signed-in member, as the data drawer and the rank card show it.',
+        parameters: [{ name: 'filter', description: 'Platform, list and category IDs, optional Beijing dates, words and page.' }],
+        returns: 'One page of the list with what it covers.',
+      },
+      {
         signature: '@Remote(\'dataCollector\') async dataCollector(): Promise<MuseDataCollector>',
         description: 'The 绿泡泡 collector\'s connection to the data station.',
         parameters: [],
@@ -2825,6 +2837,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Whether this person\'s gateway connectors hold a working token, for Settings → Connectors. The tokens themselves stay on the gateway.',
         parameters: [],
         returns: 'One state per connector, each with the web page where its token is saved.',
+      },
+      {
+        signature: '@Remote(\'jubianConsoleSave\') async jubianConsoleSave(): Promise<MuseJubianConsoleSave>',
+        description: 'The latest copy of the desktop 剧变 token to this person\'s 剧变 connector on the gateway, after every copy already started has finished. The token itself is never returned.',
+        parameters: [],
+        returns: '`idle`, `signed-out`, `saved` with what the gateway\'s test found, or `failed` with the reason.',
       },
       {
         signature: '@Remote(\'adminSystems\') async adminSystems(): Promise<MuseAdminSystems>',
@@ -2893,6 +2911,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The models, by id.',
       },
       {
+        signature: 'async videoModelSettings(saved: unknown, model: string): Promise<MuseVideoSettings>',
+        description: 'The video settings a Bot keeps after the person picks a video model in the Bot\'s settings; nothing is saved here. This Host-only method is absent from the renderer\'s Remote interface; the caller saves the answer as the Bot\'s `video` setting.',
+        parameters: [{ name: 'saved', description: 'The Bot\'s saved video settings, as stored.' }, { name: 'model', description: 'The model picked.' }],
+        returns: 'The model with each saved choice it also takes.',
+      },
+      {
         signature: '@Remote(\'videoEstimate\') async videoEstimate(batchId: string, edits: MuseVideoEstimateEdits): Promise<MuseVideoBatchReading>',
         description: 'A new estimate for a video batch that awaits confirmation, with scalar edits; nothing is saved or asked.',
         parameters: [{ name: 'batchId', description: 'The awaiting batch, as `video_generate` with `quote` returned it.' }, { name: 'edits', description: 'Model, resolution, ratio, sound and an episode range.' }],
@@ -2903,6 +2927,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'One video batch of this Host: progress by episode, estimate and spending, and why it stopped; with an episode, that episode\'s shots and their output references.',
         parameters: [{ name: 'batchId', description: 'The batch.' }, { name: 'episode', description: 'An episode label, for its shots.' }],
         returns: 'The batch, identifiers and references only.',
+      },
+      {
+        signature: '@Remote(\'videoBatchActivity\') async videoBatchActivity(sessionIds: readonly SessionId[]): Promise<MuseVideoBatchActivities>',
+        description: 'The video batches the given conversations confirmed, as a Bot or group page\'s background bubble shows them: running and interrupted batches, and a batch that stopped early other than by the person until `videoBatchStoppedShownMs` after it ended.',
+        parameters: [{ name: 'sessionIds', description: 'The page\'s conversations.' }],
+        returns: 'At most 20 batches, newest first, and how many more match.',
+      },
+      {
+        signature: '@Remote(\'videoBatchStop\') async videoBatchStop(batchId: string): Promise<void>',
+        description: 'Stop a video batch for the person, as `video_batch` stop does: a running batch submits nothing new and follows its in-flight shots to their end, an interrupted one follows its in-flight shots, and an awaiting one is dropped. The confirming conversation is told when the batch ends.',
+        parameters: [{ name: 'batchId', description: 'The batch.' }],
+        returns: 'Completion after the stop is saved.',
       },
       {
         signature: '@Remote(\'feedback\') async feedback(request: MuseFeedbackRequest): Promise<MuseFeedbackReceipt>',
@@ -2935,6 +2971,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Total, used and left in fen, the lead who adds money, spending by kind and the last week\'s pace.',
       },
       {
+        signature: '@Remote(\'creditSpent\') async creditSpent(range: MuseCreditSpentRequest): Promise<MuseCreditSpent>',
+        description: 'What the signed-in account spent over a range on every device, chat included, for the settings usage page.',
+        parameters: [{ name: 'range', description: 'Start and end in ms.' }],
+        returns: 'Total and chat fen and the range the ledger counted.',
+      },
+      {
         signature: 'async creditSummary(query: { readonly by: MuseCreditSummary[\'by\']; readonly who?: MuseCreditWho; readonly from?: number; readonly to?: number }, signal?: AbortSignal): Promise<MuseCreditSummary>',
         description: 'Spending totals within the signed-in person\'s reach. Host only; failures keep their `MuseCreditError` code and sentence.',
         parameters: [{ name: 'query', description: 'Grouping, whom it covers (`me`, an account, `group:<lead>`, `dept:<id>`, `all`) and an optional range in ms.' }, { name: 'signal', description: 'Caller cancellation.' }],
@@ -2947,15 +2989,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The ledger mode and the wallets.',
       },
       {
-        signature: 'async creditTransfers(wallet: string | undefined, signal?: AbortSignal): Promise<MuseCreditTransfers>',
+        signature: 'async creditTransfers(wallet: string | undefined, signal?: AbortSignal, expectedLogin?: string): Promise<MuseCreditTransfers>',
         description: 'The newest transfers into or out of one wallet the signed-in person may read. Host only.',
-        parameters: [{ name: 'wallet', description: 'Wallet id; omission reads the person\'s own.' }, { name: 'signal', description: 'Caller cancellation.' }],
+        parameters: [{ name: 'wallet', description: 'Wallet id; omission reads the person\'s own.' }, { name: 'signal', description: 'Caller cancellation.' }, { name: 'expectedLogin', description: 'Original login identifier when recovering a transfer receipt.' }],
         returns: 'Up to 50 transfers, newest first.',
       },
       {
         signature: 'async creditTransfer(request: MuseCreditTransferRequest, signal?: AbortSignal): Promise<MuseCreditTransferResult>',
         description: 'Move money within the signed-in person\'s reach, booked as done through Muse. Host only and never a Remote method: only Host code that has checked who asked may call it. Sent once; a lost answer is `uncertain`.',
-        parameters: [{ name: 'request', description: 'Request id, wallets, whole fen and an optional reason.' }, { name: 'signal', description: 'Caller cancellation.' }],
+        parameters: [{ name: 'request', description: 'Request id, original login, wallets, whole fen and an optional reason.' }, { name: 'signal', description: 'Caller cancellation.' }],
         returns: 'The legs booked and both wallets afterwards.',
       },
       {
@@ -2966,9 +3008,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'details\') async details(request: MuseAccountDetailsRequest): Promise<MuseAccountDetails>',
-        description: 'Read profile, assigned groups, and token usage for the saved Muse login.',
-        parameters: [{ name: 'request', description: 'Usage period and page; omission of fields selects gateway defaults.' }],
+        description: 'Read profile and assigned groups for the saved Muse login; legacy gateways also return token usage.',
+        parameters: [{ name: 'request', description: 'Usage period and page for legacy gateways; omission of fields selects gateway defaults.' }],
         returns: 'Validated current-account data without credentials or model content.',
+      },
+      {
+        signature: '@Remote(\'usage\') async usage(request: MuseAccountDetailsRequest): Promise<MuseAccountRelayUsage>',
+        description: 'Read one account-data-v1 usage page for the saved Muse login, apart from details.',
+        parameters: [{ name: 'request', description: 'Usage period, range and cursor; omission of fields selects gateway defaults.' }],
+        returns: 'Validated relay usage without credentials or model content.',
       },
       {
         signature: '@Remote(\'login\') async login(request: MuseAccountLoginRequest): Promise<MuseAccountLoginResult>',
@@ -4396,9 +4444,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'async listCandidates( agent: Agent, query: string = \'\', limit: number = this.config.candidateLimit, signal?: AbortSignal, ): Promise<SessionReferenceCandidate[]>',
-        description: 'List reference candidates, ranked by working-directory affinity.\n\nDiscovery runs at keystroke rate, so titles and subagent labels only ever come from projection reads; sessions without either fall back to their id.',
+        description: 'List reference candidates, ranked by working-directory affinity.\n\nDiscovery runs at keystroke rate, so titles and subagent labels only ever come from projection reads; sessions without either fall back to their id. With `sessionCandidates` off it lists none and reads no session.',
         parameters: [{ name: 'agent', description: 'target agent; self is excluded and its cwd drives ranking.' }, { name: 'query', description: 'optional case-insensitive session-id/cwd/title/display-title substring.' }, { name: 'limit', description: 'optional positive result cap.' }, { name: 'signal', description: 'optional cancellation boundary for host autocomplete teardown.' }],
-        returns: 'candidates with canonical mention labels and presentation titles.',
+        returns: 'candidates with canonical mention labels and presentation titles; none when `sessionCandidates` is off.',
       },
       {
         signature: '@Remote(\'candidates\') async remoteExportCandidates( agent: Agent, query: string, signal: AbortSignal, ): Promise<SessionReferenceMentionCandidate[]>',
@@ -9174,7 +9222,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MarketLocalConfig',
-    declaration: 'export interface MarketLocalConfig {\n    readonly root: string;\n    readonly limits: MarketLimits;\n    readonly beforeRemove?: (id: MarketReleaseId) => Promise<void>;\n}',
+    declaration: 'export interface MarketLocalConfig {\n    readonly root: string;\n    readonly limits: MarketLimits;\n    readonly beforeRemove?: (id: MarketReleaseId) => Promise<void>;\n    readonly ledgerLockWaitMs?: number;\n}',
   },
   {
     name: 'MarketManifest',
@@ -9510,7 +9558,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseAccountRelayDetails',
-    declaration: 'export interface MuseAccountRelayDetails {\n    readonly protocol: \'account-data-v1\';\n    readonly account: {\n        readonly id: MuseAccountId;\n        readonly username: string;\n    };\n    readonly profile?: MuseAccountProfile;\n    readonly organization?: MuseAccountProfile[\'organization\'];\n    readonly history?: MuseAccountRelayHistory;\n    readonly availability: {\n        readonly profile: \'available\' | \'unavailable\';\n        readonly groups: \'available\' | \'unavailable\';\n        readonly feishuOrganization: \'available\' | \'unavailable\';\n    };\n    readonly usage: MuseAccountRelayUsage;\n}',
+    declaration: 'export interface MuseAccountRelayDetails {\n    readonly protocol: \'account-data-v1\';\n    readonly account: {\n        readonly id: MuseAccountId;\n        readonly username: string;\n    };\n    readonly profile?: MuseAccountProfile;\n    readonly organization?: MuseAccountProfile[\'organization\'];\n    readonly history?: MuseAccountRelayHistory;\n    readonly availability: {\n        readonly profile: \'available\' | \'unavailable\';\n        readonly groups: \'available\' | \'unavailable\';\n        readonly feishuOrganization: \'available\' | \'unavailable\';\n    };\n}',
   },
   {
     name: 'MuseAccountRelayHistory',
@@ -9594,7 +9642,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseAdminUsage',
-    declaration: 'export interface MuseAdminUsage extends MuseAdminUsageRequest {\n    readonly at: number;\n    readonly exportedAt: number | null;\n    readonly scope: {\n        readonly role: \'owner\' | \'admin\' | \'lead\';\n        readonly everyone: boolean;\n    };\n    readonly totals: {\n        readonly tokens: {\n            readonly input: number;\n            readonly output: number;\n            readonly cacheRead: number;\n        };\n        readonly chatCalls: number;\n        readonly imageFen: number;\n        readonly videoFen: number;\n        readonly images: number;\n        readonly videos: number;\n        readonly unpriced: number;\n        readonly totalFen: number;\n    };\n    readonly series: readonly {\n        readonly dayStart: number;\n        readonly tokens: number;\n        readonly image: number;\n        readonly video: number;\n    }[];\n    readonly people: readonly MuseAdminUsagePerson[];\n    readonly models: readonly MuseAdminUsageModel[];\n    readonly mediaConnected: boolean;\n}',
+    declaration: 'export interface MuseAdminUsage extends MuseAdminUsageRequest {\n    readonly at: number;\n    readonly exportedAt: number | null;\n    readonly scope: {\n        readonly role: \'owner\' | \'admin\' | \'lead\';\n        readonly everyone: boolean;\n    };\n    readonly totals: {\n        readonly tokens: {\n            readonly input: number;\n            readonly output: number;\n            readonly cacheRead: number;\n        };\n        readonly chatCalls: number;\n        readonly imageFen: number;\n        readonly videoFen: number;\n        readonly images: number;\n        readonly videos: number;\n        readonly unpriced: number;\n        readonly totalFen: number;\n    };\n    readonly series: readonly {\n        readonly dayStart: number;\n        readonly tokens: number;\n        readonly image: number;\n        readonly video: number;\n    }[];\n    readonly people: readonly MuseAdminUsagePerson[];\n    readonly models: readonly MuseAdminUsageModel[];\n    readonly mediaConnected: boolean;\n    readonly ledger?: {\n        readonly error: string | null;\n        readonly services: readonly {\n            readonly key: string;\n            readonly fen: number;\n        }[];\n    } | undefined;\n}',
   },
   {
     name: 'MuseAdminUsageModel',
@@ -9645,12 +9693,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MuseCreditMe {\n    readonly mode: \'off\' | \'record\' | \'enforce\';\n    readonly total_fen: number;\n    readonly used_fen: number;\n    readonly left_fen: number;\n    readonly lead_name: string | null;\n    readonly admin: boolean;\n    readonly group: string | null;\n    readonly dept: string | null;\n    readonly dept_name: string | null;\n    readonly by_kind: readonly {\n        readonly kind: string;\n        readonly calls: number;\n        readonly fen: number;\n    }[];\n    readonly week_fen: number;\n    readonly days_left: number | null;\n}',
   },
   {
+    name: 'MuseCreditSpent',
+    declaration: 'export interface MuseCreditSpent {\n    readonly fen: number;\n    readonly chatFen: number;\n    readonly from: number;\n    readonly to: number;\n}',
+  },
+  {
+    name: 'MuseCreditSpentRequest',
+    declaration: 'export interface MuseCreditSpentRequest {\n    readonly from: number;\n    readonly to: number;\n}',
+  },
+  {
     name: 'MuseCreditSummary',
     declaration: 'export interface MuseCreditSummary {\n    readonly by: \'kind\' | \'model\' | \'bot\' | \'day\' | \'account\';\n    readonly from: number;\n    readonly to: number;\n    readonly rows: readonly {\n        readonly key: string | number | null;\n        readonly name?: string | undefined;\n        readonly calls: number;\n        readonly fen: number;\n        readonly held_fen?: number | undefined;\n        readonly estimated?: boolean | number | undefined;\n    }[];\n}',
   },
   {
     name: 'MuseCreditTransferRequest',
-    declaration: 'export interface MuseCreditTransferRequest {\n    readonly requestId: string;\n    readonly from: string;\n    readonly to: string;\n    readonly fen: number;\n    readonly reason?: string;\n}',
+    declaration: 'export interface MuseCreditTransferRequest {\n    readonly requestId: string;\n    readonly from: string;\n    readonly to: string;\n    readonly fen: number;\n    readonly reason?: string;\n    readonly expectedLogin: string;\n}',
   },
   {
     name: 'MuseCreditTransferResult',
@@ -9777,6 +9833,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MuseGenerationMediaSize = \'thumb\' | \'full\';',
   },
   {
+    name: 'MuseGenerationRatio',
+    declaration: 'export type MuseGenerationRatio = \'1:1\' | \'2:3\' | \'3:2\' | \'3:4\' | \'4:3\' | \'9:16\' | \'16:9\' | \'21:9\';',
+  },
+  {
     name: 'MuseGenerationRecord',
     declaration: 'export interface MuseGenerationRecord {\n    readonly id: string;\n    readonly kind: string;\n    readonly status: MuseGenerationRecordState;\n    readonly who?: {\n        readonly account: string;\n        readonly name: string;\n    } | null | undefined;\n    readonly project?: string | null | undefined;\n    readonly purpose?: string | null | undefined;\n    readonly episode?: number | null | undefined;\n    readonly model?: string | null | undefined;\n    readonly prompt_preview?: string | null | undefined;\n    readonly startedAt?: string | number | null | undefined;\n    readonly finishedAt?: string | number | null | undefined;\n    readonly cost?: {\n        readonly fen: number | null;\n        readonly state: \'exact\' | \'estimated\' | \'unpriced\';\n        readonly records?: number | null | undefined;\n    } | null | undefined;\n    readonly outputs: readonly MuseGenerationRecordOutput[];\n    readonly moreOutputs?: number | null | undefined;\n    readonly error?: {\n        readonly kind: string;\n        readonly text: string;\n    } | null | undefined;\n}',
   },
@@ -9795,6 +9855,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseGenerationRecordState',
     declaration: 'export type MuseGenerationRecordState = \'queued\' | \'running\' | \'done\' | \'failed\' | \'canceled\' | \'uncertain\';',
+  },
+  {
+    name: 'MuseJubianConsoleSave',
+    declaration: 'export type MuseJubianConsoleSave = {\n    readonly state: \'idle\';\n} | {\n    readonly state: \'signed-out\';\n} | {\n    readonly state: \'saved\';\n    readonly connector: \'ready\' | \'expired\' | \'failed\';\n    readonly reason?: string;\n} | {\n    readonly state: \'failed\';\n    readonly code: string;\n    readonly reason?: string;\n};',
   },
   {
     name: 'MuseMarketBindingEntry',
@@ -9821,6 +9885,42 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MuseMarketInstallation {\n    readonly release: MarketRelease;\n    readonly enabled: false;\n}',
   },
   {
+    name: 'MuseRankCategory',
+    declaration: 'export type MuseRankCategory = \'manju\' | \'ai\' | \'real\';',
+  },
+  {
+    name: 'MuseRankColumn',
+    declaration: 'export interface MuseRankColumn {\n    readonly key: string;\n    readonly label: string;\n}',
+  },
+  {
+    name: 'MuseRankFilter',
+    declaration: 'export interface MuseRankFilter {\n    readonly platform: MuseDataPlatform;\n    readonly list: string;\n    readonly category: MuseRankCategory | null;\n    readonly from: string | null;\n    readonly to: string | null;\n    readonly q: string;\n    readonly page: number;\n    readonly limit: number;\n}',
+  },
+  {
+    name: 'MuseRankItem',
+    declaration: 'export interface MuseRankItem {\n    readonly position: number | null;\n    readonly id: string;\n    readonly title: string;\n    readonly category: MuseRankCategory | null;\n    readonly tags: readonly string[];\n    readonly values: readonly (number | null)[];\n    readonly change: number | null;\n    readonly daysOnBoard: number | null;\n    readonly averageRank: number | null;\n    readonly firstCollectedAt: string | null;\n    readonly rising: boolean | null;\n}',
+  },
+  {
+    name: 'MuseRankListKind',
+    declaration: 'export type MuseRankListKind = \'collected\' | \'board\' | \'douyin-gain\' | \'douyin-collected\';',
+  },
+  {
+    name: 'MuseRankOptions',
+    declaration: 'export interface MuseRankOptions {\n    readonly categories: readonly {\n        readonly id: MuseRankCategory;\n        readonly label: string;\n        readonly hint: string | null;\n    }[];\n    readonly platforms: readonly {\n        readonly id: MuseDataPlatform;\n        readonly label: string;\n        readonly categories: boolean;\n        readonly lists: readonly {\n            readonly id: string;\n            readonly label: string;\n            readonly kind: MuseRankListKind;\n            readonly category: MuseRankCategory | null;\n        }[];\n        readonly defaultList: string;\n    }[];\n    readonly defaults: {\n        readonly platform: MuseDataPlatform;\n        readonly list: string;\n    };\n    readonly maxRangeDays: number;\n}',
+  },
+  {
+    name: 'MuseRankView',
+    declaration: 'export interface MuseRankView {\n    readonly filter: MuseRankFilter;\n    readonly kind: MuseRankListKind;\n    readonly labels: {\n        readonly platform: string;\n        readonly list: string;\n        readonly category: string | null;\n    };\n    readonly command: string;\n    readonly period: \'day\' | \'range\' | \'all\';\n    readonly from: string | null;\n    readonly to: string | null;\n    readonly days: number | null;\n    readonly covered: number | null;\n    readonly columns: readonly MuseRankColumn[];\n    readonly total: number;\n    readonly items: readonly MuseRankItem[];\n}',
+  },
+  {
+    name: 'MuseVideoBatchActivities',
+    declaration: 'export interface MuseVideoBatchActivities {\n    readonly batches: readonly MuseVideoBatchActivity[];\n    readonly more: number;\n}',
+  },
+  {
+    name: 'MuseVideoBatchActivity',
+    declaration: 'export interface MuseVideoBatchActivity {\n    readonly batch_id: string;\n    readonly state: \'running\' | \'interrupted\' | \'stopped\';\n    readonly project: string | null;\n    readonly episodes: {\n        readonly count: number;\n        readonly first: string;\n        readonly last: string;\n    };\n    readonly totals: MuseVideoCountsView;\n    readonly stop?: {\n        readonly reason: \'failed\' | \'uncertain\' | \'over-estimate\' | \'stopped-by-person\' | \'interrupted\';\n        readonly text?: string | undefined;\n    } | undefined;\n    readonly bot_id?: string | undefined;\n}',
+  },
+  {
     name: 'MuseVideoBatchReading',
     declaration: 'export interface MuseVideoBatchReading {\n    readonly batch_id: string;\n    readonly state: \'awaiting\' | \'running\' | \'stopped\' | \'done\' | \'interrupted\';\n    readonly project: string | null;\n    readonly params: {\n        readonly model: string;\n        readonly resolution: string | null;\n        readonly ratio: string | null;\n        readonly audio: boolean | null;\n    };\n    readonly episodes: readonly (MuseVideoCountsView & {\n        readonly episode: string;\n        readonly estimate_fen: number | null;\n        readonly spent_fen: number;\n    })[];\n    readonly totals: MuseVideoCountsView & {\n        readonly episodes: number;\n    };\n    readonly estimate: {\n        readonly fen: number | null;\n        readonly yuan: string | null;\n        readonly state: \'estimated\' | \'unpriced\';\n    };\n    readonly spent: {\n        readonly fen: number;\n        readonly yuan: string;\n        readonly state: \'final\' | \'running\' | \'partly-unpriced\';\n    };\n    readonly stop?: {\n        readonly reason: \'failed\' | \'uncertain\' | \'over-estimate\' | \'stopped-by-person\' | \'interrupted\';\n        readonly episode?: string | undefined;\n        readonly shot?: string | undefined;\n        readonly job_id?: string | undefined;\n        readonly text?: string | undefined;\n        readonly hint?: string | undefined;\n        readonly alternatives?: readonly {\n            readonly id: string;\n            readonly price?: MuseVideoPriceView | undefined;\n            readonly status?: \'available\' | \'failing\'  /* …truncated — full shape in source */',
   },
@@ -9834,11 +9934,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseVideoModelView',
-    declaration: 'export interface MuseVideoModelView {\n    readonly id: string;\n    readonly price?: MuseVideoPriceView | undefined;\n    readonly status?: \'available\' | \'failing\' | \'unknown\' | undefined;\n    readonly last_error_kind?: string | undefined;\n    readonly last_at?: string | undefined;\n    readonly ratios?: readonly string[] | undefined;\n    readonly counts?: readonly number[] | undefined;\n    readonly durations?: readonly number[] | undefined;\n    readonly resolutions?: readonly string[] | undefined;\n    readonly audio?: boolean | undefined;\n}',
+    declaration: 'export interface MuseVideoModelView {\n    readonly id: string;\n    readonly price?: MuseVideoPriceView | undefined;\n    readonly status?: \'available\' | \'failing\' | \'unknown\' | undefined;\n    readonly last_error_kind?: string | undefined;\n    readonly last_at?: string | undefined;\n    readonly ratios?: readonly string[] | undefined;\n    readonly counts?: readonly number[] | undefined;\n    readonly durations?: readonly number[] | undefined;\n    readonly resolutions?: readonly string[] | undefined;\n    readonly audio?: boolean | undefined;\n    readonly note?: string | undefined;\n    readonly unavailable?: {\n        readonly reason: string;\n    } | undefined;\n}',
   },
   {
     name: 'MuseVideoPriceView',
     declaration: 'export interface MuseVideoPriceView {\n    readonly unit?: \'image\' | \'second\' | \'token\' | undefined;\n    readonly yuan_per_unit?: number | null | undefined;\n    readonly basis?: string | undefined;\n}',
+  },
+  {
+    name: 'MuseVideoSettings',
+    declaration: 'export interface MuseVideoSettings {\n    readonly model: string;\n    readonly resolution?: string | undefined;\n    readonly ratio?: MuseGenerationRatio | undefined;\n    readonly seconds: \'script\' | number;\n    readonly audio?: boolean | undefined;\n    readonly saved_at: string;\n}',
   },
   {
     name: 'MuseVoiceLeaseId',

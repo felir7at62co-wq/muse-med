@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/drama-default-budget-removed/guide.md
+/:
+  en: 87c302003b46d201
+  zh: 52c9dffdb0465e81
+/drama-default-budget-removed:
+  en: dca117b00ca88532
+  zh: 131c2e6dc644ea21
+/drama-default-budget-removed/change:
+  en: 7b79a9ccbbd20cfb
+  zh: 1863169bba5096d3
+/drama-default-budget-removed/migration:
+  en: 40dc9ca925356bc5
+  zh: 641b77ed90fc84cd

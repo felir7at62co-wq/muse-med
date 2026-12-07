@@ -6,8 +6,8 @@ import type {} from '@deepseek-ai/dsh-agent-loop'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { HarnessError, MessageId } from '@deepseek-ai/dsh-llm'
-import type { GenerationSessionBindings } from './generation-binding.ts'
-import type { GenerationExecutionLease, GenerationSessionBinding } from './generation-binding.ts'
+import { generationExecutionIdentity, type GenerationSessionBindings, type GenerationExecutionLease,
+  type GenerationSessionBinding } from './generation-binding.ts'
 import { recordedSubmissionBinding } from './generation-watch-attestor.ts'
 import { deliverGenerationWatchNotice } from './generation-watch-delivery.ts'
 import type { GenerationNoticeDelivery, GenerationWatchDeliveryProjection } from './generation-watch-delivery.ts'
@@ -15,7 +15,7 @@ import type { GenerationWatchGroupOrigin, GenerationWatchNotice, GenerationWatch
 
 interface HeldContinuation {
   agent: Agent
-  binding: GenerationSessionBinding
+  identity: Omit<GenerationSessionBinding, 'model'>
   lease: GenerationExecutionLease
   release(): void
 }
@@ -26,7 +26,6 @@ export type NativeGenerationDelivery = (sessionId: SessionId, notice: Generation
 
 const sourceKind = 'jubian-generation-watch'
 const continuationBusyCode = 'GENERATION_WATCH_CONTINUATION_BUSY'
-const isConversation = (request: { purpose?: string }): boolean => request.purpose === undefined
 
 /** Name a continuation for a refused workspace holder: its provider tasks, or its watch when none is known. */
 function continuationHolder(run: GenerationWatchRun): string {
@@ -86,7 +85,7 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
   let teardownError: AggregateError | undefined
   ctx.effect(function* () {
     yield () => { if (teardownError !== undefined) throw teardownError }
-    yield ctx.on('agent/pre-step', async ({ agent, messages, modelSelection }, next) => {
+    yield ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
       let current = held.get(agent.session.id)
       if (current?.agent === agent && !isClosing() && !enqueuing(agent)
         && !messages.some(message => message.source.kind === sourceKind)) {
@@ -102,9 +101,6 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
       }
       assertOpen()
       current.lease.assertCurrent()
-      /* v8 ignore if -- AgentModel.current() runs the same field-for-field guard comparison before it
-      answers, so a differing selection aborts at the lease assertion above. */
-      if (!isDeepStrictEqual(modelSelection, current.binding.model)) throw new Error('GENERATION_WATCH_BINDING_CHANGED: original model changed')
       const result = await next()
       assertOpen()
       current.lease.assertCurrent()
@@ -122,11 +118,6 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
       if (current === undefined) { yield* next(); return }
       assertOpen()
       current.lease.assertCurrent()
-      if (isConversation(options) && (options.provider !== current.binding.model.provider
-        || options.model !== current.binding.model.model
-        || current.binding.model.reasoningEffort !== undefined && options.reasoningEffort !== current.binding.model.reasoningEffort)) {
-        throw new Error('GENERATION_WATCH_BINDING_CHANGED: original model request changed')
-      }
       for await (const chunk of next()) {
         assertOpen()
         current.lease.assertCurrent()
@@ -210,9 +201,10 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
     } finally { await handle.close() }
     signal.throwIfAborted()
     assertOpen()
+    const identity = generationExecutionIdentity(binding)
     let current = held.get(sessionId)
     if (current?.lease.signal.aborted) current = undefined
-    if (current !== undefined && (current.agent !== agent || !isDeepStrictEqual(current.binding, binding))) return 'pending'
+    if (current !== undefined && (current.agent !== agent || !isDeepStrictEqual(current.identity, identity))) return 'pending'
     if (current === undefined) {
       const acquiring = pending.get(sessionId)
       if (acquiring !== undefined && !acquiring.signal.aborted) {
@@ -243,7 +235,7 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
           lease.signal.removeEventListener('abort', cancel)
           lease.release()
         }
-        current = { agent, binding, lease, release }
+        current = { agent, identity, lease, release }
         held.set(sessionId, current)
         lease.signal.addEventListener('abort', cancel, { once: true })
         /* v8 ignore if -- no await runs between the held.set above and this check, so the lease signal

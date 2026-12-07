@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { fixtureHistoryClient } from './fixtures/history-write-client.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,10 +7,13 @@ import type { JubianLedgerBegin } from '@deepseek-ai/dsh-jubian'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { bodyHash, writeUnderLedger } from '../src/write.ts'
 
-async function fixture(limitCents = 400_000) {
+/** One uncapped ledger; a given limit is saved as project 6611's budget. */
+async function fixture(limitCents?: number) {
   const root = await mkdtemp(join(tmpdir(), 'jubian-budget-receipt-'))
   onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
-  const ledger = new JubianLedger({ root, defaultLimitCents: () => limitCents })
+  const ledger = new JubianLedger({ root, unbudgetedProjects: () => 'uncapped' })
+  if (limitCents !== undefined) await writeFile(join(root, 'authorization.json'), JSON.stringify({ version: 1,
+    projects: { '6611': { limit: (limitCents / 100).toFixed(2), unit: 'CNY' } } }))
   const send = vi.fn(async () => ({ transport: { http_status: 200, application_code: 200 },
     response_sha256: null, data: { code: 200 } }))
   return { ledger, send }
@@ -27,7 +30,7 @@ async function record(ledger: JubianLedger, input: JubianLedgerBegin,
 
 it.each(['accepted', 'unknown'] as const)
 ('separates this submission reservation from earlier project estimates after an %s response', async (outcome) => {
-  const { ledger, send } = await fixture()
+  const { ledger, send } = await fixture(400_000)
   await record(ledger, { idempotencyKey: 'earlier', method: 'storyboard_native_submit',
     scriptId: 6611, requestSha256: 'earlier', quotedAmount: '97.69', quoteUnit: 'CNY' }, 'accepted')
   await record(ledger, { idempotencyKey: 'pending', method: 'storyboard_native_submit',
@@ -120,8 +123,22 @@ it('retains a verified zero reservation without reporting a provider bill or an 
   expect(send).toHaveBeenCalledOnce()
 })
 
+it('records an uncapped submission reservation without project accounting', async () => {
+  const { ledger, send } = await fixture()
+  await record(ledger, { idempotencyKey: 'earlier', method: 'storyboard_native_submit',
+    scriptId: 6611, requestSha256: 'earlier', quotedAmount: '97.69', quoteUnit: 'CNY' }, 'accepted')
+  const result = await writeUnderLedger(fixtureHistoryClient(), ledger, 'current', 'storyboard_native_submit',
+    () => ({ isGenerate: 1 }), send, () => ({ scriptId: 6611, amount: '13.36', unit: 'CNY' }))
+  expect(result.budget).toEqual({ status: 'authorized', reason: '', project_accounting: null,
+    this_submission: { reservation: { status: 'recorded', amount: '13.36', unit: 'CNY', basis: 'quote_or_estimate' },
+      provider_billing: 'not_observed' } })
+  expect(await ledger.find('current')).toMatchObject({ script_id: 6611, quoted_amount: '13.36', quote_unit: 'CNY',
+    outcome: 'accepted' })
+  expect(send).toHaveBeenCalledOnce()
+})
+
 it.each([{ limitCents: 100, quote: { amount: '13.36', unit: 'CNY' } },
-  { limitCents: 400_000, quote: undefined }])
+  { limitCents: undefined, quote: undefined }, { limitCents: undefined, quote: { amount: '0.00', unit: 'CNY' } }])
 ('preserves budget refusal before writing or sending with %j', async ({ limitCents, quote }) => {
   const { ledger, send } = await fixture(limitCents)
   await expect(writeUnderLedger(fixtureHistoryClient(), ledger, 'refused', 'storyboard_native_submit', () => ({ isGenerate: 1 }), send,

@@ -1,17 +1,17 @@
 import { expect, test } from '@playwright/test';
 import type { Work } from '../../src/shared/types';
+import type { RankOptions } from '../../src/shared/rank';
 
-test('exposes only the three active data sources and refuses retired Douyin controls', async ({ page, request }) => {
+test('lists the 数据榜 platforms in order while the retired Douyin collector stays off', async ({ page, request, baseURL }) => {
   await page.goto('/');
-  await expect(page.getByRole('button', { name: '红果短剧', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '番茄小说', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '七猫小说', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '抖音', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('group', { name: '平台筛选' }).getByRole('button')).toHaveText(['红果', '抖音', '绿泡泡', '番茄', '七猫', '抖音搜索']);
+  await page.getByRole('group', { name: '平台筛选' }).getByRole('button', { name: '抖音', exact: true }).click();
+  await expect(page.getByRole('group', { name: '榜单筛选' }).getByRole('button')).toHaveText(['全部收录', '抖音日增榜']);
   await page.getByTestId('view-navigation').getByRole('button', { name: '采集管理', exact: true }).click();
   await expect(page.getByTestId('collector-douyin')).toHaveCount(0);
   await expect(page.getByTestId('douyin-source-manager')).toHaveCount(0);
   expect((await request.get('/api/admin/douyin/sources')).status()).toBe(410);
-  expect((await request.post('/api/collectors/douyin/run', { headers: { origin: 'http://127.0.0.1:4318' }, data: {} })).status()).toBe(410);
+  expect((await request.post('/api/collectors/douyin/run', { headers: { origin: new URL(baseURL!).origin }, data: {} })).status()).toBe(410);
 });
 
 const missing: Work = { id: 'fanqie:7682593135821589528', sourceId: '7682593135821589528', platform: 'fanqie', kind: 'novel',
@@ -21,9 +21,14 @@ const missing: Work = { id: 'fanqie:7682593135821589528', sourceId: '76825931358
   metadataStatus: 'unavailable', metadataNote: '官网查无此书，详情暂不可用；保留官方名次与指标。' };
 
 test('shows unavailable source metadata without losing the official position or inventing a title', async ({ page }) => {
-  await page.route('**/api/boards?*', async route => {
-    if (new URL(route.request().url()).searchParams.get('platform') !== 'fanqie') return route.continue();
-    return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ boards: [missing.board], defaultBoard: missing.board }) });
+  // The station's own options, with the test board opened first on 番茄.
+  await page.route('**/api/rank/options', async route => {
+    const response = await route.fetch();
+    const options = await response.json() as RankOptions;
+    const fanqie = options.platforms.find(platform => platform.id === 'fanqie')!;
+    fanqie.lists.push({ id: missing.board, label: missing.board, kind: 'board', category: null });
+    fanqie.defaultList = missing.board;
+    return route.fulfill({ response, json: options });
   });
   await page.route('**/api/works?*', async route => {
     if (new URL(route.request().url()).searchParams.get('platform') !== 'fanqie') return route.continue();
@@ -32,12 +37,12 @@ test('shows unavailable source metadata without losing the official position or 
   await page.route('**/api/boards/period?*', async route => {
     if (new URL(route.request().url()).searchParams.get('platform') !== 'fanqie') return route.continue();
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ platform: 'fanqie', board: missing.board, origin: 'live', period: 'day', date: '2026-11-13',
-      start: '2026-11-13', end: '2026-11-13', daysInPeriod: 1, days: [{ date: '2026-11-13', observedAt: missing.observedAt }], previous: null,
+      start: '2026-11-13', end: '2026-11-13', daysInPeriod: 1, days: [{ date: '2026-11-13', observedAt: missing.observedAt }], previous: null, category: null,
       items: [{ position: 99, daysOnBoard: 1, averageRank: 99, bestRank: 99, lastDate: '2026-11-13', work: missing }] }) });
   });
   await page.route(`**/api/works/${encodeURIComponent(missing.id)}*`, route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ work: missing, observations: [], selection: null }) }));
   await page.goto('/');
-  await page.getByRole('button', { name: '番茄小说', exact: true }).click();
+  await page.getByRole('group', { name: '平台筛选' }).getByRole('button', { name: '番茄', exact: true }).click();
   const row = page.getByTestId('work-row');
   await expect(row).toContainText('作品资料暂不可用');
   await expect(row).toContainText(missing.sourceId);

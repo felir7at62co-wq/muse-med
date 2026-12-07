@@ -109,14 +109,21 @@ export function requestSnapshot(body){
  * @param {import('node:http').ServerResponse} options.res Client response.
  * @param {AbortSignal} [options.signal] Request cancellation.
  * @param {(candidate:object,outcome:object)=>void} [options.onMove] Called for each candidate passed over.
+ * @param {(line:string)=>void} [options.log] Receives one `[muse-model-chain]` line per candidate passed over, naming it, the
+ *   status and the gateway's code for why, and the candidate tried next.
  * @returns {Promise<object|undefined>} The answering attempt's result.
  */
-export async function forwardAlongChain({candidates,attempt,res,signal,onMove}){
+export async function forwardAlongChain({candidates,attempt,res,signal,onMove,log=line=>console.error(line)}){
+ const passed=(index,outcome)=>{
+  onMove?.(candidates[index],outcome);
+  const code=typeof outcome.code==='string'&&/^[a-z_]{1,40}$/.test(outcome.code)?outcome.code:'unknown';
+  log(`[muse-model-chain] passed over ${candidates[index].id} (${outcome.status??'no status'}, ${code}); trying ${candidates[index+1].id}`);
+ };
  for(let index=0;index<candidates.length;index++){
   const last=index===candidates.length-1;let result;
   try{result=await attempt(candidates[index],{index,last});}
-  catch(error){if(last||res.headersSent||signal?.aborted)throw error;onMove?.(candidates[index],{code:'transport',status:null});continue;}
-  if(result?.movedOn&&!last&&!res.headersSent){onMove?.(candidates[index],result);continue;}
+  catch(error){if(last||res.headersSent||signal?.aborted)throw error;passed(index,{code:'transport',status:null});continue;}
+  if(result?.movedOn&&!last&&!res.headersSent){passed(index,result);continue;}
   return result;
  }
 }

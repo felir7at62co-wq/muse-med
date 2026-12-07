@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/studio-libtv-retirement/guide.md
+/:
+  en: 27b61ff0181588db
+  zh: bb508144fca8e32e
+/studio-libtv-retirement:
+  en: 6db18413396b3e71
+  zh: e2a5ce9055caea5f
+/studio-libtv-retirement/change:
+  en: 757735bcf0931f19
+  zh: b3993822d59d7666
+/studio-libtv-retirement/migration:
+  en: 5c63727cab8d73b1
+  zh: 1e133745c8ff31b6

@@ -90,7 +90,7 @@ async function fixture(t){
  }};
  const data=makeFeishu(journal);
  const segments={version:'test',undecided:'Unassigned',segments:[{id:'test',name:'Fixture',main:true,gender:null,words:[]}]};
- const consoleApp=createConsole({config:{basePath:base,publicOrigin,loginPath:'/account',roles},prices:{cost:()=>null},
+ const consoleApp=createConsole({config:{basePath:base,publicOrigin,loginPath:'/account',signIn:'feishu',roles},prices:{cost:()=>null},
   gateway,records:()=>records,state,org,secret,now:()=>now,segments,feishuSchedule:data.schedule});
  server=createServer(consoleApp).listen(0,'127.0.0.1');
  await once(server,'listening');
@@ -130,6 +130,8 @@ test('V2 navigation preserves native tasks and isolates the Feishu view',async t
  assert.doesNotMatch(grid,/Hidden Feishu Value|Existing Native V2 Task/u);
  assert.match(grid,/剧名[\s\S]*开工时间[\s\S]*交付时间[\s\S]*交付状态/u);
  assert.match(grid,/data-feishu-task-path="\/console\/tasks\/feishu"/u);
+ assert.match(grid,/<p class="swipehint" aria-hidden="true">[^]*?左右滑动看其余列<\/p><div class="card task-grid-card" data-feishu-task-content>/u,
+  'the phone says the grid scrolls sideways, outside the part a refresh replaces');
  const moduleReply=await app.request(base+'/assets/feishu-task-refresh.mjs',{role:null});
  assert.match(moduleReply.headers.get('content-type'),/^text\/javascript\b/u);
  assert.match(await text(moduleReply,200,'Feishu refresh module'),/data-feishu-task-content/u);
@@ -173,7 +175,7 @@ test('V2 finalized script draft, date save, exact project linkage and delivery r
  assert.match(edit,/name="kickoff" type="date" value="2026-12-01"/u);
  const editFields={csrf:hidden(edit,'csrf'),id:recordId,revision:hidden(edit,'revision'),project:scriptTitle,style:'2D',projectUrl:projectHref,...editDates};
  app.auth.denyFresh=true;
- await text(await app.request(feishuPath,{fields:editFields}),403,'revoked manager write');
+ await text(await app.request(feishuPath,{fields:editFields}),401,'write after the gateway dropped the manager session');
  app.auth.denyFresh=false;
  assert.equal(app.seen.updates.length,0);
  await text(await app.request(feishuPath,{fields:editFields}),303,'edit task dates');

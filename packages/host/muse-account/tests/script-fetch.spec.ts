@@ -29,17 +29,21 @@ function library(count: number, version = 3) {
   })
 }
 
-async function fixture(ability: ReturnType<typeof library>) {
+async function fixture(ability: ReturnType<typeof library>, bot?: { id: string; name: string }) {
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountMuseScriptFetch(scope, { ability }) } })
+  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
+    // A stand-in for DS Bot's Bot team, which names the Bot of session `s-1`.
+    if (bot !== undefined) scope.provide('museCallLabels', { bot: (session: string) => session === 's-1' ? bot : undefined } as never)
+    mountMuseScriptFetch(scope, { ability })
+  } })
   await fiber.await()
   const cwd = await mkdtemp(join(tmpdir(), 'muse-script-fetch-'))
   directories.push(cwd)
   let next = 0
   const call = async (args: object, where: string | null = cwd) => (await executeToolFixture(ctx, {
     name: 'muse_script_fetch', arguments: args, callId: ToolCallId(`fetch-${++next}`), signal: new AbortController().signal,
-    ...where === null ? {} : { agent: { session: { header: { cwd: where } } } } as never })).value as Record<string, unknown>
+    ...where === null ? {} : { agent: { id: 's-1', session: { header: { cwd: where } } } } as never })).value as Record<string, unknown>
   return { ctx, fiber, cwd, call }
 }
 
@@ -72,6 +76,27 @@ it('pages through every episode of one version and writes one Markdown file per 
   // The same version again is the same folder; nothing is rewritten or numbered.
   expect(await f.call({ id: 42, version: 3 })).toMatchObject({ state: 'saved', path: folder, alreadyThere: true })
   expect(await readdir(join(f.cwd, '底子'))).toEqual(['真千金驾到_统统闪开（剧本42·第3版）'])
+})
+
+it('asks for each page as the Bot the Bot team names for the session, so a grading Bot reads a script under exam', async () => {
+  const grader = { id: 'bot-grader', name: '阅卷' }
+  const ability = library(1)
+  const f = await fixture(ability, grader)
+  expect(await f.call({ id: 42 })).toMatchObject({ state: 'saved', episodes: 1 })
+  expect(ability.mock.calls.map(([, , labels]) => labels)).toEqual([{ bot: grader }])
+  const unlabelled = library(1)
+  await (await fixture(unlabelled)).call({ id: 42 })
+  expect(unlabelled.mock.calls.map(([, , labels]) => labels)).toEqual([{ bot: undefined }])
+})
+
+it('returns the console\'s sentence for a script under exam and writes nothing', async () => {
+  const EXAM = '这部剧在做对照考试，考完再开放。现在请只根据成片来写。'
+  const ability = vi.fn<MuseConsoleClient['ability']>(async () => ({ version: 2, at: 1, do: 'scripts.read', result: {
+    script: { id: 42, title: '顾先生的失约挚爱', kind: 'shell', status: 'final', platform: null, work_id: null }, exam: EXAM, episodes: null } }))
+  const f = await fixture(ability)
+  expect(await f.call({ id: 42 })).toEqual({ state: 'exam', id: 42, title: '顾先生的失约挚爱', guidance: EXAM })
+  expect(ability).toHaveBeenCalledTimes(1)
+  expect(await readdir(f.cwd)).toEqual([])
 })
 
 it('turns console refusals and bad arguments into fixed codes and writes nothing', async () => {

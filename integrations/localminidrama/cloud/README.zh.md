@@ -41,7 +41,7 @@ Muse 账号网关使用已核验的账号 ID 选择私有制作平台。每个�
 }
 ```
 
-运行时从已安装的后端包解析 `express`、`js-yaml`、`better-sqlite3`、`undici` 与 `ipaddr.js`。固定后端锁文件提供这些依赖。移除独立助手依赖时，须保留云工作进程使用的网络依赖。服务不初始化 Mastra 助手；拒绝 `/api/v1/agent/*`、其他 API helper，以及路径或账号选择覆盖。已安装的音频、包、准入、修订、后期、预算、LibTV、编辑与迁移扩展使用明确允许的 `/api/v1/muse/` 命名空间。
+运行时从已安装的后端包解析 `express`、`js-yaml`、`better-sqlite3`、`undici` 与 `ipaddr.js`。固定后端锁文件提供这些依赖。移除独立助手依赖时，须保留云工作进程使用的网络依赖。服务不初始化 Mastra 助手；拒绝 `/api/v1/agent/*`、其他 API helper，以及路径或账号选择覆盖。已安装的音频、包、准入、修订、后期、预算、编辑与迁移扩展使用明确允许的 `/api/v1/muse/` 命名空间。
 
 为此网关暂存发布文件前，使用 `node integrations/localminidrama/build-web.mjs <checkout> --base /studio/` 构建已打补丁的检出目录。构建器包含 Muse 图标，拒绝缺失资源、错误 URL 前缀及缺失原生内嵌桥接的产物。独立部署使用 `--base /`。运行 `node --test integrations/localminidrama/tests/web-build.test.mjs` 验证离线拒绝用例；两条命令均要求 Python 和已安装的前端 Vite 依赖。
 
@@ -72,7 +72,7 @@ GET `/studio` 跳转至 `/studio/`。普通写请求要求配置的 Origin。兼
 
 `studio-usage.mjs` 的 `createStudioUsageReader(config)` 创建惰性读取器。其 `await query(accountId, {from, to, limit, cursor})` 只以只读方式打开已核验账号的既有数据库，完成一次快照后关闭，不启动或租用 Worker。已鉴权网关选择 `accountId`；本人路由不能接受其他账号 ID，管理员须明确选择一个既有账号。日期包含首尾 UTC 日，默认最近 30 天，最多跨 366 天；每页默认 50 条、最多 100 条，游标绑定账号与日期。
 
-结果使用 `version: 2` 和 `scope: studio-all`，汇总原生提交准入、独立 TTS、Fal、LibTV API 与 LibTV CLI 记录。独立任务与其预算预占只计一次，原生子调用预占归入原操作。没有保存任务的预算记录仍可见，缺失的原生操作标记为未知。关联图片／视频／音频／任务数表示关联记录，不代表成功成片或额外付费提交。免费导入、本地合成及此前未埋点历史不会被虚构为付费请求。读取器支持声明的既有 schema 版本，包括 CLI 版本 1–3，不执行迁移。解除未知 CLI 操作的生成锁后，其公开结果仍为未知，预算预占保持不变。
+结果使用 `version: 2` 和 `scope: studio-all`，汇总原生提交准入、独立 TTS、Fal 与历史 LibTV 记录。独立任务与其预算预占只计一次，原生子调用预占归入原操作。没有保存任务的预算记录仍可见，缺失的原生操作标记为未知。关联图片／视频／音频／任务数表示关联记录，不代表成功成片或额外付费提交。免费导入、本地合成及此前未埋点历史不会被虚构为付费请求。读取器支持声明的既有 schema 版本，包括 CLI 版本 1–3，不执行迁移。解除未知 CLI 操作的生成锁后，其公开结果仍为未知，预算预占保持不变。
 
 输入／输出别名只计一次，不用其他字段推算总数。缺失回报保持 `null`，真实零值仍为零，覆盖计数描述已保存的供应商快照。重复轮询更新同一条资源回报。回报格式损坏、持久化错误或整数溢出使健康状态降级；溢出的指标独立保持未知，不影响其他指标。`budgetTotals` 按币种分别汇总：`reservedMinor` 记录原预占金额，`heldMinor` 表示仍待核销的金额，`settledMinor` 在用户确认账单前保持 null。这些是预算观测值，不是核验后的供应商收费。聊天中继用量仍属于独立范围。
 

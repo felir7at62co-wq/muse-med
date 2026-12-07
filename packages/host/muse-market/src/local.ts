@@ -60,6 +60,29 @@ type LocalState = LocalStateV1 | LocalStateV2
 // Captures tried while the defaults keep changing under them; each attempt sees a newer revision.
 const CAPTURE_ATTEMPTS = 3
 
+/** Default wait for another process's hold on the ledger lock, in milliseconds. */
+export const DEFAULT_LEDGER_LOCK_WAIT_MS = 10_000
+
+// Writers of one ledger in this process, in arrival order. Each takes the file lock only once the one before it has
+// released, so Sessions that start together never poll the lock against each other (feedback 9365e2d1: ten Sessions
+// starting at once timed out on the 2 s file-lock wait although every hold was short). The file lock still excludes
+// other processes. Keyed by ledger path because several stores in one process share a ledger.
+const ledgerTurns = new Map<string, Promise<void>>()
+
+async function withLedgerLock<T>(ledger: string, waitMs: number, operation: () => Promise<T>): Promise<T> {
+  const previous = ledgerTurns.get(ledger) ?? Promise.resolve()
+  const turn = Promise.withResolvers<undefined>()
+  const queued = previous.then(() => turn.promise)
+  ledgerTurns.set(ledger, queued)
+  try {
+    await previous
+    return await withFileLock(ledger, operation, { waitMs })
+  } finally {
+    turn.resolve(undefined)
+    if (ledgerTurns.get(ledger) === queued) ledgerTurns.delete(ledger)
+  }
+}
+
 function defaultInstallation(installations: readonly MuseMarketInstallation[], id: unknown): MuseMarketInstallation {
   const item = installations.find(row => row.release.id === id)
   if (item === undefined) throw new MarketError('invalid-ledger')
@@ -72,6 +95,8 @@ export interface MarketLocalConfig {
   readonly limits: MarketLimits
   /** Optional same-package policy, invoked under the publication writer lock. */
   readonly beforeRemove?: (id: MarketReleaseId) => Promise<void>
+  /** Milliseconds to wait while another process holds the ledger lock; {@link DEFAULT_LEDGER_LOCK_WAIT_MS} when absent. */
+  readonly ledgerLockWaitMs?: number
 }
 
 /** Retains verified packages independently of any execution or Skill activation. */
@@ -126,8 +151,13 @@ export class MuseMarketLocal {
     return { version: 2, installations, defaults: Object.fromEntries(defaults), activationRevision: value.activationRevision }
   }
 
+  // Every ledger writer queues here first, then holds the cross-process file lock.
+  private locked<T>(operation: () => Promise<T>): Promise<T> {
+    return withLedgerLock(this.ledger, this.config.ledgerLockWaitMs ?? DEFAULT_LEDGER_LOCK_WAIT_MS, operation)
+  }
+
   private async update<T>(operation: (state: LocalState) => T | Promise<T>): Promise<T> {
-    return await withFileLock(this.ledger, async () => {
+    return await this.locked(async () => {
       const state = await this.state(), result = await operation(state)
       const bytes = Buffer.from(JSON.stringify(state) + '\n')
       if (bytes.byteLength > this.config.limits.recordBytes) throw new MarketError('record-too-large')
@@ -145,7 +175,7 @@ export class MuseMarketLocal {
    * @returns Completion after a version-2 ledger is committed; existing version-2 records remain unchanged.
    */
   async initializeActivation(): Promise<void> {
-    await withFileLock(this.ledger, async () => {
+    await this.locked(async () => {
       const state = await this.state()
       if (state.version === 2) return
       const next = Buffer.from(JSON.stringify({ version: 2, installations: state.installations,
@@ -210,7 +240,8 @@ export class MuseMarketLocal {
    * then covers only re-reading the ledger and the commit, which happens only while the defaults are still the ones
    * verified (feedback c14d4fcd: Sessions started together waited on each other's verification past the lock wait).
    * A default cannot be removed, and changing one advances the activation revision, so an unchanged revision means
-   * the verified releases are still the committed defaults.
+   * the verified releases are still the committed defaults. A capture without a commit has nothing to make atomic,
+   * so it re-reads the revision without the lock.
    * @param commit - Owner's synchronous Session append over the captured complete set.
    * @returns The captured immutable release facts.
    */
@@ -226,11 +257,18 @@ export class MuseMarketLocal {
         if (attempt === CAPTURE_ATTEMPTS) throw new MarketError('defaults-changing')
         continue
       }
-      const captured = await withFileLock(this.ledger, async () => {
-        if (this.activation(await this.state()).activationRevision !== observed.activationRevision) return undefined
-        commit?.(entries)
-        return entries
-      })
+      const unchanged = async (): Promise<boolean> =>
+        this.activation(await this.state()).activationRevision === observed.activationRevision
+      let captured: MuseMarketBindingEntry[] | undefined
+      if (commit === undefined) {
+        captured = await unchanged() ? entries : undefined
+      } else {
+        captured = await this.locked(async () => {
+          if (!await unchanged()) return undefined
+          commit(entries)
+          return entries
+        })
+      }
       if (captured !== undefined) return captured
       if (attempt === CAPTURE_ATTEMPTS) throw new MarketError('defaults-changing')
     }

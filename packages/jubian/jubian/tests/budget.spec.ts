@@ -126,20 +126,19 @@ describe('checkBudget', () => {
       .rejects.toThrow('positive safe integer')
   })
 
-  it.each([-1, 1.5, Number.NaN])('refuses a malformed automatic limit of %s', async (limit) => {
-    const { ledger } = await fixture()
-    const automatic = new JubianLedger({ root: ledger.root, defaultLimitCents: () => limit })
-    await expect(checkBudget({ ledger: automatic, method: 'image_generate', scriptId: 2708,
-      quote: { amount: '1', unit: 'CNY' } })).rejects.toThrow('automatic series limit')
-  })
-
-  it('refuses a non-CNY historical authorization under an automatic CNY limit', async () => {
+  it('refuses a non-CNY historical authorization under the uncapped policy', async () => {
     const { ledger } = await fixture({ version: 1, projects: { '2708': { limit: '10.00', unit: 'USD' } } })
-    const automatic = new JubianLedger({ root: ledger.root, defaultLimitCents: () => 1000 })
-    const decision = await checkBudget({ ledger: automatic, method: 'image_generate', scriptId: 2708,
+    const uncapped = new JubianLedger({ root: ledger.root, unbudgetedProjects: () => 'uncapped' })
+    const decision = await checkBudget({ ledger: uncapped, method: 'image_generate', scriptId: 2708,
       quote: { amount: '1', unit: 'USD' } })
     expect(decision.status).toBe('refused')
-    expect(decision.reason).toContain('历史授权单位')
+    expect(decision.reason).toContain('历史授权单位 USD')
+  })
+
+  it('keeps a non-CNY historical authorization usable under manual authorization', async () => {
+    const { ledger } = await fixture({ version: 1, projects: { '2708': { limit: '10.00', unit: 'USD' } } })
+    expect(await checkBudget({ ledger, method: 'image_generate', scriptId: 2708, quote: { amount: '1', unit: 'USD' } }))
+      .toMatchObject({ status: 'authorized', limitCents: 1000, chargedUnit: 'USD' })
   })
 
   it.each(['one foreign currency', 'mixed currencies'])('refuses incompatible historical accounting: %s', async (scenario) => {
@@ -169,35 +168,66 @@ describe('checkBudget', () => {
     expect(decision.reason).toContain('不会提交')
   })
 
-  it('uses an automatic CNY cap for each project when the local policy supplies one', async () => {
+  it('sends a project without a saved budget uncapped, charging its positive quote', async () => {
     const { ledger, authorizationPath } = await fixture()
-    const auto = new JubianLedger({ root: ledger.root, defaultLimitCents: () => 400_000 })
-    const decision = await checkBudget({ ledger: auto, method: 'image_generate', scriptId: 2708,
+    const uncapped = new JubianLedger({ root: ledger.root, unbudgetedProjects: () => 'uncapped' })
+    const decision = await checkBudget({ ledger: uncapped, method: 'storyboard_native_submit', scriptId: 2708,
       quote: { amount: '0.50', unit: 'CNY' }, authorizationPath })
-    expect(decision).toMatchObject({ status: 'authorized', limitCents: 400_000,
+    expect(decision).toEqual({ status: 'authorized', reason: '', settledCents: 0, reservedCents: 0,
       chargedAmount: '0.50', chargedUnit: 'CNY' })
   })
 
-  it('accounts the automatic cap separately for each drama script ID', async () => {
+  it('reports but never compares an uncapped project\'s spend, unquoted or unattributed records', async () => {
     const { ledger, authorizationPath } = await fixture()
-    const auto = new JubianLedger({ root: ledger.root, defaultLimitCents: () => 400_000 })
-    await record(auto, { key: 'first-drama', scriptId: 2708, amount: '4000.00', unit: 'CNY', settle: 'accepted' })
-    const a = await checkBudget({ ledger: auto, method: 'image_generate', scriptId: 2708,
-      quote: { amount: '0.01', unit: 'CNY' }, authorizationPath })
-    const b = await checkBudget({ ledger: auto, method: 'image_generate', scriptId: 2709,
-      quote: { amount: '0.01', unit: 'CNY' }, authorizationPath })
-    expect(a.status).toBe('refused')
-    expect(b).toMatchObject({ status: 'authorized', limitCents: 400_000, settledCents: 0 })
+    const uncapped = new JubianLedger({ root: ledger.root, unbudgetedProjects: () => 'uncapped' })
+    await record(uncapped, { key: 'spent', scriptId: 2708, amount: '400000.00', unit: 'CNY', settle: 'accepted' })
+    await record(uncapped, { key: 'pending', scriptId: 2708, amount: '3.00', unit: 'CNY' })
+    await record(uncapped, { key: 'unquoted', scriptId: 2708, settle: 'accepted' })
+    await record(uncapped, { key: 'unattributed', amount: '1.00', unit: 'CNY', settle: 'accepted' })
+    await record(uncapped, { key: 'foreign', scriptId: 2708, amount: '1.00', unit: 'USD', settle: 'accepted' })
+    await record(uncapped, { key: 'free', scriptId: 2708, method: 'storyboard_save', settle: 'accepted' })
+    expect(await checkBudget({ ledger: uncapped, method: 'image_generate', scriptId: 2708,
+      quote: { amount: '99999.00', unit: 'CNY' }, authorizationPath }))
+      .toMatchObject({ status: 'authorized', settledCents: 40_000_100, reservedCents: 300, chargedAmount: '99999.00' })
   })
 
-  it('uses an explicitly authorized project ceiling instead of the automatic default', async () => {
+  it.each([
+    ['no amount', undefined, '没有报价或估算'],
+    ['a zero amount', '0.00', '至少为 0.01 CNY'],
+    ['an amount below one hundredth', '0.001', '至少为 0.01 CNY'],
+  ])('still refuses an uncapped paid call with %s', async (_label, amount, text) => {
+    const { ledger, authorizationPath } = await fixture()
+    const uncapped = new JubianLedger({ root: ledger.root, unbudgetedProjects: () => 'uncapped' })
+    const decision = await checkBudget({ ledger: uncapped, method: 'storyboard_native_submit', scriptId: 2708,
+      quote: { ...(amount === undefined ? { reason: 'price_missing' } : { amount }), unit: 'CNY' }, authorizationPath })
+    expect(decision).toMatchObject({ status: 'refused', settledCents: 0, reservedCents: 0 })
+    expect(decision).not.toHaveProperty('limitCents')
+    expect(decision.reason).toContain(text)
+    if (amount === undefined) expect(decision.reason).toContain('price_missing')
+    expect(await uncapped.records()).toEqual([])
+  })
+
+  it('refuses an uncapped call without a project or with a non-CNY quote', async () => {
+    const { ledger, authorizationPath } = await fixture()
+    const uncapped = new JubianLedger({ root: ledger.root, unbudgetedProjects: () => 'uncapped' })
+    expect((await checkBudget({ ledger: uncapped, method: 'image_generate',
+      quote: { amount: '1.00', unit: 'CNY' }, authorizationPath })).reason).toContain('没有带项目 ID')
+    expect((await checkBudget({ ledger: uncapped, method: 'image_generate', scriptId: 2708,
+      quote: { amount: '1.00', unit: 'USD' }, authorizationPath })).reason).toContain('报价单位 USD')
+  })
+
+  it('enforces a saved project ceiling under the uncapped policy', async () => {
     const { ledger, authorizationPath } = await fixture({ version: 1, projects: {
       '2708': { limit: '10000.00', unit: 'CNY' },
     } })
-    const auto = new JubianLedger({ root: ledger.root, defaultLimitCents: () => 400_000 })
-    const decision = await checkBudget({ ledger: auto, method: 'image_generate', scriptId: 2708,
-      quote: { amount: '5000.00', unit: 'CNY' }, authorizationPath })
-    expect(decision).toMatchObject({ status: 'authorized', limitCents: 1_000_000 })
+    const uncapped = new JubianLedger({ root: ledger.root, unbudgetedProjects: () => 'uncapped' })
+    expect(await checkBudget({ ledger: uncapped, method: 'image_generate', scriptId: 2708,
+      quote: { amount: '5000.00', unit: 'CNY' }, authorizationPath }))
+      .toMatchObject({ status: 'authorized', limitCents: 1_000_000 })
+    const over = await checkBudget({ ledger: uncapped, method: 'image_generate', scriptId: 2708,
+      quote: { amount: '10000.01', unit: 'CNY' }, authorizationPath })
+    expect(over).toMatchObject({ status: 'refused', limitCents: 1_000_000 })
+    expect(over.reason).toContain('已超过上限')
   })
 
   it('never asks for an authorization on a call that cannot spend', async () => {
@@ -459,11 +489,13 @@ describe('operator estimates', () => {
 })
 
 
-it('uses the deployment budget for a project absent from an existing authorization file', async () => {
+it('sends a project absent from an existing authorization file uncapped while saved projects keep their ceiling', async () => {
   const { authorizationPath } = await fixture(AUTHORIZED)
-  const ledger = new JubianLedger({ root: join(authorizationPath, '..'), defaultLimitCents: () => 400000 })
-  expect(await checkBudget({ ledger, method: 'storyboard_native_submit', scriptId: 9999,
-    quote: { amount: '8.00', unit: 'CNY' }, authorizationPath })).toMatchObject({ status: 'authorized', limitCents: 400000 })
+  const ledger = new JubianLedger({ root: join(authorizationPath, '..'), unbudgetedProjects: () => 'uncapped' })
+  const absent = await checkBudget({ ledger, method: 'storyboard_native_submit', scriptId: 9999,
+    quote: { amount: '8.00', unit: 'CNY' }, authorizationPath })
+  expect(absent).toMatchObject({ status: 'authorized', chargedAmount: '8.00' })
+  expect(absent).not.toHaveProperty('limitCents')
   expect(await checkBudget({ ledger, method: 'storyboard_native_submit', scriptId: 2708,
     quote: { amount: '11.00', unit: 'CNY' }, authorizationPath })).toMatchObject({ status: 'refused', limitCents: 1000 })
 })

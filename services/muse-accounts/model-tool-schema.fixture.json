@@ -1,0 +1,867 @@
+{
+ "source": "Copied verbatim from snapshots/session/drama-prepared-plan-review and snapshots/session/drama-draft-settings tool-schemas.expected.json (model-visible tool schemas recorded through the shipped profiles).",
+ "tools": [
+  {
+   "name": "jubian_asset",
+   "description": "剧变（Jubian）主体设定与资产的查询、确认出演与删除。get/list/materials/generated_image 只读。只读结果字段：get=asset；list=assets.rows；materials=materials.rows；generated_image=image.url/material_id；多条结果无已知 task_id 时返回候选待核。生成任务未就绪或失败时 image=null，generation.status 区分 pending/failed/unknown，并保留原 task_id/result_id；error_code=reference_limit 时先减少参考图，content_refused 时不要原样重复提交，insufficient_credits 时请用户处理剧变生图通道额度；未知或等待中只续读原任务。**confirm_casting 有副作用**：它用 GET 动词改变了远端状态，会使该材质被本次制作采用。它同样需要 idempotency_key，且不要重试。**remove 会不可恢复地删除一个父资产**（`DELETE /aigc/asset/removeAsset/{id}`，带 scriptId 与 isParent=1）：资产与其媒体版本会被移除，引用它的镜头匹配与已生成视频不会因此重建。**如果只是想取消\"正式选用\"，不要用 remove** —— 那是一个不同的动作。**create_folder / move / rename 会改变控制台里的组织方式**（都在 `/aigc/*` 上真实写入）：create_folder 建一个类别库里的文件夹，同名同级已存在时直接报告、不发请求；move 把材质行移进文件夹，目标文件夹不在该库里时同样只报告；rename 改资产的显示名称。三者都需要 idempotency_key，都不改图片、不改 id、不换类别。**批量改名或搬家前必须先取得用户明确同意**：这些是用户已经在控制台里看到的名字和位置。**upload_character_reference 是受控人物库上传**：普通 Muse 用户先调用 jubian_character_reference_authorize，在界面确认本人上传与本项目生图权利；Host 再重读当前项目角色与 Catalog 原图，核对一次性授权和 SHA 后上传；它不接受 Agent 路径、TOS key 或 URL，返回的 managed_reference_id 只可用于同一授权的一次 image_generate；pending_review 图及其衍生结果不得自动 confirm_casting、正式绑定、发布或跨项目复用。**upload_reference 免费**：把本地参考图（jpg/jpeg/png/webp）按剧变前端自身的上传配置送到它的对象存储，返回 HTTPS material_url —— gpt-image-2 的参考图只接受 URL。两条边必须是 16 的倍数：已合规的文件原样上传，不合规时调用本机 ffmpeg 重编码（可用 DSH_JUBIAN_FFMPEG/FFMPEG_PATH 指定二进制）；本机找不到 ffmpeg 时返回 alignment_required 并给出应有的尺寸，绝不上传不合规的图片。upload_audio 上传已裁好的 PCM WAV 声音参考，按真实样本验证不超过15秒；通常保留同角色2秒清晰独白。返回 audio materialUrl 和实测时长，不创建父资产或生成任务。register 支持 asset_type=4，把已上传音频登记到当前剧本音频类别；audio_list/audio_get 核对真实身份和地址，缺失时长不冒充实测。音频删除用 audio_delete_preview 核对身份和全部当前角色/分镜引用；audio_delete_apply 需要 checked_audio_asset_id 和 fingerprint，仍被引用时拒绝。删除音频不可恢复，不取消生成任务或退费。加载 tweet-drama-voice-continuity 技能制作和复用声线样本。写方法必须提供 idempotency_key（批量方法在每个项目里提供）：同一请求的同一个 key 不会重复发送，重复调用会返回既有记录（replayed=true）；不同请求不能复用 key。超时或结果未知时不要换 key 重试——先用同一个 key 再调一次。",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "method": {
+      "type": "string",
+      "description": "get=单个资产（含 is_local/status）；list=项目资产分页；materials=主体设定材质；generated_image=该资产的生成图 URL；confirm_casting=确认出演（有副作用）；register=按指定类别登记已有图片或音频（有副作用、不生成）；publish/publish_batch=把 upload_reference 传好的图片发布成分镜卡和出视频能直接用的资产版本：新建资产，或给 parent_asset_id 加一个版本，等剧变素材库审核通过后确认出演（有副作用、不生成、免费）；remove=删除已检查的图片父资产，拒绝音频（不可恢复）；upload_reference=上传本地参考图并取回 material_url（免费）；upload_character_reference=按 Host 授权上传精确人物库原图，不回传 URL；upload_audio=上传短 PCM WAV 声音参考（免费）；create_folder=在某个类别库里建文件夹；move=把资产移动进文件夹；rename=给资产改名；audio_list/audio_get=只读当前剧本音频资产；audio_delete_preview=检查音频删除目标与引用；audio_delete_apply=删除已检查且无当前引用的音频资产（不可恢复）。",
+      "enum": [
+       "get",
+       "list",
+       "materials",
+       "generated_image",
+       "confirm_casting",
+       "register",
+       "publish",
+       "publish_batch",
+       "remove",
+       "upload_reference",
+       "upload_character_reference",
+       "upload_audio",
+       "create_folder",
+       "move",
+       "rename",
+       "audio_list",
+       "audio_get",
+       "audio_delete_preview",
+       "audio_delete_apply"
+      ]
+     },
+     "script_id": {
+      "type": "number",
+      "description": "剧变项目 ID（scriptId）。erase_subtitle 与 upscale 从任务行读取它，不必单独提供；其余方法按上面的必填说明传入。"
+     },
+     "asset_id": {
+      "type": "number",
+      "description": "get / generated_image 必填：主体资产 ID。"
+     },
+     "material_id": {
+      "type": "number",
+      "description": "confirm_casting 必填：生成材质 ID（不是父资产、不是任务 ID）。"
+     },
+     "task_id": {
+      "type": "number",
+      "description": "generated_image 可选：已知的原生图任务 ID；只匹配该任务，不能根据 ID 大小推断最新。"
+     },
+     "page_num": {
+      "type": "number",
+      "description": "页码，默认 1。"
+     },
+     "page_size": {
+      "type": "number",
+      "description": "每页条数，默认 20，上限 1000。"
+     },
+     "idempotency_key": {
+      "type": "string",
+      "description": "写方法必填；读方法忽略。写方法必须提供 idempotency_key（批量方法在每个项目里提供）：同一请求的同一个 key 不会重复发送，重复调用会返回既有记录（replayed=true）；不同请求不能复用 key。超时或结果未知时不要换 key 重试——先用同一个 key 再调一次。"
+     },
+     "image_path": {
+      "type": "string",
+      "description": "upload_reference 必填：本地参考图路径（jpg/jpeg/png/webp）。"
+     },
+     "character_reference": {
+      "type": "object",
+      "description": "仅用于 Host 托管的人物库参考图：提供授权、项目角色、Catalog 与 SHA 身份；不接受路径、TOS key 或 URL。上传成功后，image_generate 还须带回 managed_reference_id。",
+      "additionalProperties": false,
+      "properties": {
+       "authorization_id": {
+        "type": "string"
+       },
+       "authorization_version": {
+        "type": "integer"
+       },
+       "character_id": {
+        "type": "string"
+       },
+       "catalog_asset_id": {
+        "type": "string"
+       },
+       "image_sha256": {
+        "type": "string"
+       },
+       "managed_reference_id": {
+        "type": "string",
+        "description": "upload_character_reference 返回的 Host 私有上传关联；image_generate 必填。"
+       }
+      },
+      "required": [
+       "authorization_id",
+       "authorization_version",
+       "character_id",
+       "catalog_asset_id",
+       "image_sha256"
+      ]
+     },
+     "audio_path": {
+      "type": "string",
+      "description": "upload_audio 必填：已裁剪的 PCM WAV 文件，最长15秒；默认用角色首次清晰独白的2秒样本。"
+     },
+     "folder_name": {
+      "type": "string",
+      "description": "create_folder 必填：文件夹名，例如 `EP05`。"
+     },
+     "parent_id": {
+      "type": "number",
+      "description": "create_folder 可选：父文件夹 ID；省略则建在该类别库的根下（根自己的 ID 就是 root_category_type 的数字）。"
+     },
+     "asset_scope_type": {
+      "type": "number",
+      "description": "create_folder / move 必填：1=团队资产，2=个人资产。资产在哪个库就在哪个库建夹与移动。",
+      "enum": [
+       1,
+       2
+      ]
+     },
+     "root_category_type": {
+      "type": "number",
+      "description": "create_folder / move 必填：1=角色库，2=场景库，3=道具库。move 只用它在本地读文件夹树做前置校验，请求体仍与前端一致（不发这个字段）。",
+      "enum": [
+       1,
+       2,
+       3
+      ]
+     },
+     "material_ids": {
+      "type": "array",
+      "description": "move 必填：要移动的材质行 ID（素材列表里每行的 id，不是父 asset_id）。",
+      "items": {
+       "type": "number"
+      }
+     },
+     "target_folder_id": {
+      "type": "number",
+      "description": "move 必填：目标文件夹 ID；要放回库根目录就传该库的 root_category_type 数字。"
+     },
+     "asset_name": {
+      "type": "string",
+      "description": "普通 image_generate 与 rename 必填：资产名；Host 托管人物库参考生图可省略，以已核验角色名为准。给了 episode 时这里只写资产自己的名字（如 `红包`），插件按规范补齐前缀与类别段；不给 episode 时原样发送。rename 发送的就是最终的完整名称。"
+     },
+     "episode": {
+      "type": "string",
+      "description": "可选：集号（`5` 与 `05` 都规范成 `EP05`）或配置的跨集母版标记（默认「全剧」）。给了它，资产名会按规范组合成 `EP05｜角色｜陆沉舟`，处理任务名会加上 `EP05-P3-` 这样的可排序前缀；不给就完全按调用方原样使用 asset_name / task_name。"
+     },
+     "asset_category": {
+      "type": "string",
+      "description": "资产类别。与 episode 同时给出时决定资产名里的类别段，并决定 image_generate 的 assetType（角色=1、场景=2、道具=3）——场景与道具必须传对应类别，否则资产会落进控制台的角色库。",
+      "enum": [
+       "角色",
+       "场景",
+       "道具"
+      ]
+     },
+     "asset_type": {
+      "type": "number",
+      "description": "register 必填：1=角色，2=场景，3=道具，4=音频；音频使用 upload_audio 返回的地址。",
+      "enum": [
+       1,
+       2,
+       3,
+       4
+      ]
+     },
+     "asset_url": {
+      "type": "string",
+      "description": "register、publish 必填：已有图片或音频 HTTPS 地址；只登记，不生成新媒体。"
+     },
+     "parent_asset_id": {
+      "type": "integer",
+      "description": "publish 可选：同项目同类别的已有图片资产；给了就把这张图加为它的新版本（如重做人物脸），不给就新建资产。"
+     },
+     "publications": {
+      "type": "array",
+      "description": "publish_batch 必填：最多 20 张已上传的图片，各自一个 idempotency_key。",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "asset_type": {
+         "type": "integer",
+         "enum": [
+          1,
+          2,
+          3
+         ]
+        },
+        "asset_name": {
+         "type": "string"
+        },
+        "asset_url": {
+         "type": "string"
+        },
+        "parent_asset_id": {
+         "type": "integer"
+        },
+        "idempotency_key": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "asset_type",
+        "asset_name",
+        "asset_url",
+        "idempotency_key"
+       ]
+      }
+     },
+     "character_id": {
+      "type": "string",
+      "description": "register 新分期角色音频必须提供稳定角色 ID，并同时提供 voice_period_id；仅未分期旧音频可省略两者。完整音频库已有同角色/时期条目时复用，不重复登记。"
+     },
+     "voice_period_id": {
+      "type": "string",
+      "description": "register 新分期角色音频必须提供明确人生时期 ID，如 child/adult；与 character_id 组成共享声线位置。仅未分期旧音频可省略两者，自动登记标签不能手写进 asset_name。"
+     },
+     "project_dir": {
+      "type": "string",
+      "description": "prepare_video / generate 准备阶段必填、submit_video 可选：项目目录，必须含 project_config.json，且其 jubian_script_id 必须等于实时 scriptId。"
+     },
+     "preview_path": {
+      "type": "string",
+      "description": "submit_video / generate 提交阶段：准备结果返回的 preview_path，不要猜测或手写文件名；新 generate 不带此项时仅准备预览。"
+     },
+     "checked_audio_asset_id": {
+      "type": "integer",
+      "description": "audio_delete_apply 必填：已核对预览名称、URL、引用和用户删除范围的精确音频资产 ID。"
+     },
+     "delete_reason": {
+      "type": "string",
+      "description": "audio_delete_preview 必填：删除该音频的具体原因。"
+     },
+     "authorization_basis": {
+      "type": "string",
+      "description": "audio_delete_preview 必填：用户对该音频删除范围的授权。"
+     }
+    },
+    "required": [
+     "method"
+    ]
+   }
+  },
+  {
+   "name": "jubian_project",
+   "description": "创建、查询与分享剧变项目。create 创建手动项目；get 读取项目身份及稿件绑定；operation 用原 key 查询原业务回执。share_targets 查询真实用户/部门，shares 查询提供方可见分享，share_preview 冻结具体接收人与保留对象，share_apply 在用户确认后提交原预览并回读。分享不创建公开链接；目标类型不是读写权限；复杂/不完整既有分享停止提交。内容项目绑定真实 manuscript_id；start_produce 本身创建绑定项目，不重复 create。所有写入保留原 key，未知不换 key 重发；创建不自动解析或生成。",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "method": {
+      "type": "string",
+      "enum": [
+       "operation",
+       "get",
+       "create",
+       "share_targets",
+       "shares",
+       "share_preview",
+       "share_apply"
+      ]
+     },
+     "script_id": {
+      "type": "number",
+      "description": "剧变项目 ID（scriptId）。erase_subtitle 与 upscale 从任务行读取它，不必单独提供；其余方法按上面的必填说明传入。"
+     },
+     "manuscript_id": {
+      "type": "integer",
+      "description": "内容项目绑定的剧变稿件 ID；与项目 script_id 不同。"
+     },
+     "script_name": {
+      "type": "string",
+      "description": "create 使用的项目名称。"
+     },
+     "production_type": {
+      "type": "integer",
+      "description": "create 必填：0=分镜工作台，1=画布工作台。",
+      "enum": [
+       0,
+       1
+      ]
+     },
+     "produce_type": {
+      "type": "integer",
+      "description": "create 必填：1=剧本内容（必填 manuscript_id），2=前贴素材；按用户实际用途选择。",
+      "enum": [
+       1,
+       2
+      ]
+     },
+     "script_style": {
+      "type": "integer",
+      "description": "分镜工作台 create 必填：使用剧变的风格代码。"
+     },
+     "episode_count": {
+      "type": "integer",
+      "description": "分镜工作台 create 必填：项目集数。"
+     },
+     "storyboard_count_per_episode": {
+      "type": "integer",
+      "description": "分镜工作台 create 必填：每集初始分镜数。"
+     },
+     "global_config": {
+      "type": "object",
+      "description": "已选择的项目设置；保留真实目录中的模型参数，不自动发起生成。",
+      "additionalProperties": true
+     },
+     "share_type": {
+      "type": "integer",
+      "description": "分享接收人类型：1=部门，2=用户；每次预览只选一类。",
+      "enum": [
+       1,
+       2
+      ]
+     },
+     "share_target_type": {
+      "type": "integer",
+      "description": "分享项目目标：1=漫剧视频，2=无限画布；不是只读或编辑权限。",
+      "enum": [
+       1,
+       2
+      ]
+     },
+     "user_ids": {
+      "type": "array",
+      "description": "从 share_targets 取得并由用户选定的接收人 ID，不按姓名猜测。",
+      "items": {
+       "type": "integer"
+      }
+     },
+     "department_id": {
+      "type": "integer",
+      "description": "从 share_targets 取得的单个明确部门 ID；不得猜全员部门。"
+     },
+     "query": {
+      "type": "string",
+      "description": "share_targets 的用户或部门名称筛选；同名保留各自 ID。"
+     },
+     "preview_id": {
+      "type": "string",
+      "description": "share_preview 返回的原预览 ID。"
+     },
+     "preview_fingerprint": {
+      "type": "string",
+      "description": "share_preview 返回的原预览指纹，不自行构造。"
+     },
+     "confirm": {
+      "type": "boolean",
+      "description": "share_apply 必须在用户确认具体项目、接收人与分享范围后设为 true。"
+     },
+     "idempotency_key": {
+      "type": "string",
+      "description": "写方法必填；读方法忽略。写方法必须提供 idempotency_key（批量方法在每个项目里提供）：同一请求的同一个 key 不会重复发送，重复调用会返回既有记录（replayed=true）；不同请求不能复用 key。超时或结果未知时不要换 key 重试——先用同一个 key 再调一次。"
+     }
+    },
+    "required": [
+     "method"
+    ]
+   }
+  },
+  {
+   "name": "drama_project",
+   "description": "Read a project bible, preview confirmed changes, save the reviewed revision or create a minimal Jubian binding. Verify the project ID, model and video settings through Jubian before production.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "description": "For bind_only, verify that the directory belongs to the target project and has no project_config.json. Pass only changes.jubian_script_id.",
+      "enum": [
+       "read",
+       "preview",
+       "update",
+       "bind_only"
+      ]
+     },
+     "project_dir": {
+      "type": "string",
+      "description": "Existing absolute project directory."
+     },
+     "changes": {
+      "type": "object",
+      "description": "Fields to merge for preview/update; omit for read.",
+      "additionalProperties": false,
+      "properties": {
+       "title": {
+        "type": "string",
+        "description": "Project title."
+       },
+       "style": {
+        "type": "string",
+        "description": "Confirmed visual style as free text, including the user's custom answer and creative guidance."
+       },
+       "visual_medium": {
+        "type": "string",
+        "description": "Confirmed delivery medium: animation_3d adds no ending or watermark; photorealistic retains both. Independent of the full style text and aspect ratio; omitted legacy values keep marked delivery with a warning.",
+        "enum": [
+         "animation_3d",
+         "photorealistic"
+        ]
+       },
+       "aspect_ratio": {
+        "type": "string",
+        "description": "Confirmed generation aspect ratio, checked against the live catalogue."
+       },
+       "jubian_script_id": {
+        "type": "integer",
+        "description": "Actual remote project ID. An existing binding cannot be replaced."
+       },
+       "video": {
+        "type": "object",
+        "description": "Exact catalogue selection; model, platform and resolution are required together.",
+        "additionalProperties": false,
+        "properties": {
+         "model_id": {
+          "type": "string"
+         },
+         "platform_id": {
+          "type": "string",
+          "description": "Exact catalogue platformId value."
+         },
+         "resolution": {
+          "type": "string",
+          "description": "Generation resolution, separate from delivery pixels."
+         },
+         "generation_type": {
+          "type": "integer",
+          "description": "Optional actual catalogue genType."
+         }
+        },
+        "required": [
+         "model_id",
+         "platform_id",
+         "resolution"
+        ]
+       },
+       "delivery": {
+        "type": "object",
+        "description": "Delivery target; omitted numeric fields inherit the current project or Settings.",
+        "additionalProperties": false,
+        "properties": {
+         "width": {
+          "type": "integer"
+         },
+         "height": {
+          "type": "integer"
+         },
+         "fps": {
+          "type": "integer"
+         },
+         "min_bitrate_mbps": {
+          "type": "number"
+         },
+         "max_effective_chars_per_shot": {
+          "type": "integer"
+         },
+         "require_source_review": {
+          "type": "boolean",
+          "description": "Require approved content review of all current package sources before staging."
+         },
+         "audio": {
+          "type": "object",
+          "description": "Optional music archive requirement. Existing mix gains are preserved.",
+          "additionalProperties": false,
+          "properties": {
+           "require_music_decision": {
+            "type": "boolean",
+            "description": "Require a recorded music decision and verify the actual composer bed before staging."
+           }
+          }
+         },
+         "subtitle": {
+          "type": "object",
+          "description": "Optional archive requirements. Updates preserve omitted rules and the existing subtitle typography.",
+          "additionalProperties": false,
+          "properties": {
+           "require_no_punctuation": {
+            "type": "boolean",
+            "description": "Refuse punctuation in the bound burned SRT before staging delivery."
+           },
+           "require_speech_coverage": {
+            "type": "boolean",
+            "description": "Require complete same-source word timing and resolve speech/subtitle findings before staging delivery."
+           }
+          }
+         },
+         "subtitle_visual": {
+          "type": "object",
+          "description": "Optional shared reference-raster subtitle intent. Replaces this whole section; {} restores legacy per-engine styling. Approve real MP4/editor previews, not these nominal numbers.",
+          "additionalProperties": false,
+          "properties": {
+           "schema_version": {
+            "type": "integer",
+            "enum": [
+             1
+            ]
+           },
+           "reference_width": {
+            "type": "number",
+            "description": "Reference picture width, positive and at most 16384."
+           },
+           "reference_height": {
+            "type": "number",
+            "description": "Reference height; typography scales by actual height / reference height."
+           },
+           "font_size_px": {
+            "type": "number",
+            "description": "Nominal reference-pixel size, not measured glyph height or editor UI size."
+           },
+           "outline_px": {
+            "type": "number",
+            "description": "Black outline in reference pixels, from 0 through 100."
+           },
+           "center_y_ratio": {
+            "type": "number",
+            "description": "Text-box centre from the top, from 0 through 1; calibrate with real previews."
+           },
+           "max_width_ratio": {
+            "type": "number",
+            "description": "Actual picture width available for a single line, greater than 0 and at most 1; measure glyph width."
+           },
+           "font_family": {
+            "type": "string",
+            "description": "Optional requested local family, no comma or controls. A request does not prove both engines resolve the same font; never download missing fonts."
+           }
+          }
+         },
+         "draft_style": {
+          "type": "object",
+          "description": "Editable Jianying typography in editor UI units, not formal-render pixels. Replaces the whole draft-style section; {} restores draft defaults after prepare.",
+          "additionalProperties": false,
+          "properties": {
+           "watermark": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "font_size_ui": {
+              "type": "number",
+              "description": "Editor font size, greater than 0 and at most 100. Animation omits the watermark."
+             }
+            }
+           },
+           "subtitle": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "font_family": {
+              "type": "string",
+              "description": "Requested trimmed font name, 1–128 characters, no controls. Missing or unsupported editor resources require a warning and system-font fallback; no font download or license approval."
+             },
+             "font_size_ui": {
+              "type": "number",
+              "description": "Editor font size, greater than 0 and at most 100."
+             },
+             "border_width_ui": {
+              "type": "number",
+              "description": "Black border from 0 through 100 editor units, not the raw serialized width."
+             },
+             "transform_y": {
+              "type": "number",
+              "description": "Editor-relative vertical position from -1 through 1."
+             }
+            }
+           }
+          }
+         }
+        }
+       },
+       "episode_plan": {
+        "type": "object",
+        "description": "Flexible outline and episode length; fixed counts are optional.",
+        "additionalProperties": false,
+        "properties": {
+         "mode": {
+          "type": "string",
+          "enum": [
+           "flexible",
+           "fixed"
+          ]
+         },
+         "outline": {
+          "type": "string"
+         },
+         "episode_count": {
+          "type": "integer"
+         },
+         "target_seconds": {
+          "type": "number"
+         }
+        }
+       },
+       "package_bindings": {
+        "type": "array",
+        "description": "Append stable package IDs mapped to remote storyboards. Keep the same package ID through content edits.",
+        "items": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "package_id": {
+           "type": "string"
+          },
+          "storyboard_id": {
+           "type": "integer"
+          },
+          "episode_id": {
+           "type": "integer"
+          }
+         },
+         "required": [
+          "package_id",
+          "storyboard_id"
+         ]
+        }
+       },
+       "characters": {
+        "type": "array",
+        "description": "Stable character identities, role importance and approved voice guidance. Character-library use is decided by Host tools; catalog metadata never decides lead/support policy.",
+        "items": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "character_id": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "aliases": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "asset_id": {
+           "type": "integer"
+          },
+          "role_class": {
+           "type": "string",
+           "description": "Project-owned role importance. The public character library is searched for lead characters by default; another role requires a recorded story-specific reason.",
+           "enum": [
+            "lead",
+            "important_support",
+            "support",
+            "extra"
+           ]
+          },
+          "voice_profile": {
+           "type": "object",
+           "description": "Legacy default voice. Partial updates preserve approved guidance. Supply description when first creating a voice profile.",
+           "additionalProperties": false,
+           "properties": {
+            "speaker_id": {
+             "type": "string"
+            },
+            "description": {
+             "type": "string",
+             "description": "Approved gender/age, timbre, speaking style and accent to reuse in each package."
+            },
+            "reference_audio": {
+             "oneOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "description": "Approved reference path, ID or URL. Set null to remove the current reference and its asset ID, hash and duration; voice guidance remains."
+            },
+            "reference_audio_asset_id": {
+             "type": "integer",
+             "description": "Actual approved audio-category asset ID. Set together with its HTTPS reference_audio URL, measured SHA-256 and duration."
+            },
+            "reference_audio_sha256": {
+             "type": "string",
+             "description": "64 hexadecimal SHA-256 characters of the approved audio bytes."
+            },
+            "reference_audio_duration_seconds": {
+             "type": "number",
+             "description": "Measured reference duration in seconds, greater than zero and at most 15; the usual sample is 2 seconds."
+            }
+           }
+          },
+          "voice_profiles": {
+           "type": "array",
+           "description": "Voice periods of the same stable character, such as child and adult. Merge by voice_period_id; omissions and [] preserve existing periods. Costume changes preserve their period voice. Each new period requires description.",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "voice_period_id": {
+              "type": "string",
+              "description": "Stable explicit life-period ID, independent of costume and emotion."
+             },
+             "label": {
+              "type": "string",
+              "description": "Optional readable period label."
+             },
+             "speaker_id": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string",
+              "description": "Approved gender/age, timbre, speaking style and accent to reuse in each package."
+             },
+             "reference_audio": {
+              "oneOf": [
+               {
+                "type": "string"
+               },
+               {
+                "type": "null"
+               }
+              ],
+              "description": "Approved reference path, ID or URL. Set null to remove the current reference and its asset ID, hash and duration; voice guidance remains."
+             },
+             "reference_audio_asset_id": {
+              "type": "integer",
+              "description": "Actual approved audio-category asset ID. Set together with its HTTPS reference_audio URL, measured SHA-256 and duration."
+             },
+             "reference_audio_sha256": {
+              "type": "string",
+              "description": "64 hexadecimal SHA-256 characters of the approved audio bytes."
+             },
+             "reference_audio_duration_seconds": {
+              "type": "number",
+              "description": "Measured reference duration in seconds, greater than zero and at most 15; the usual sample is 2 seconds."
+             }
+            },
+            "required": [
+             "voice_period_id"
+            ]
+           }
+          }
+         },
+         "required": [
+          "character_id"
+         ]
+        }
+       },
+       "completed_tasks": {
+        "type": "array",
+        "description": "Append completed task references. Existing records are preserved.",
+        "items": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "task_id": {
+           "type": "string"
+          },
+          "kind": {
+           "type": "string"
+          },
+          "package_id": {
+           "type": "string"
+          },
+          "result_ref": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "task_id",
+          "kind"
+         ]
+        }
+       },
+       "bgm_feedback": {
+        "type": "array",
+        "description": "Append explicit user feedback for this project and similar context_tags only, not a global track blacklist. Preserve prior records; a later explicit change of mind needs a new feedback_id. Never record the Agent's own preference as user feedback.",
+        "items": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "feedback_id": {
+           "type": "string",
+           "description": "Unique immutable feedback ID; replaying the identical record is idempotent."
+          },
+          "track_id": {
+           "type": "string",
+           "description": "Actual catalogue track ID. Supply this or source_sha256, or both."
+          },
+          "source_sha256": {
+           "type": "string",
+           "description": "Actual source SHA-256: 64 hexadecimal characters, optionally prefixed sha256:."
+          },
+          "decision": {
+           "type": "string",
+           "enum": [
+            "accept",
+            "reject"
+           ]
+          },
+          "context_tags": {
+           "type": "array",
+           "description": "Nonempty scene/emotion/instrumentation context tags; scope the feedback to similar use, never all projects or all scenes.",
+           "items": {
+            "type": "string"
+           }
+          },
+          "reason": {
+           "type": "string",
+           "description": "Reason grounded in the explicit user feedback, not inferred Agent taste."
+          },
+          "recorded_at": {
+           "type": "string",
+           "description": "Known time of the explicit user feedback as an ISO timestamp with Z or numeric timezone offset; do not invent a time."
+          },
+          "episode": {
+           "type": "integer",
+           "description": "Optional positive episode number associated with the feedback."
+          },
+          "user_quote": {
+           "type": "string",
+           "description": "Optional exact nonempty user words supporting the decision."
+          }
+         },
+         "required": [
+          "feedback_id",
+          "decision",
+          "context_tags",
+          "reason",
+          "recorded_at"
+         ]
+        }
+       }
+      }
+     },
+     "migration_from": {
+      "type": "object",
+      "description": "Preview/update to a different empty directory. Copy creative settings and local character identities while retaining the original project.",
+      "additionalProperties": false,
+      "properties": {
+       "project_dir": {
+        "type": "string",
+        "description": "Existing absolute source project directory."
+       },
+       "script_id": {
+        "type": "integer",
+        "description": "Verified source Jubian script ID, different from the target in changes."
+       }
+      },
+      "required": [
+       "project_dir",
+       "script_id"
+      ]
+     },
+     "reason": {
+      "type": "string",
+      "description": "Preview/update reason recorded in version history."
+     },
+     "expected_revision": {
+      "type": "string",
+      "description": "Update only: exact current-file revision from preview, including missing for first creation."
+     },
+     "preview_fingerprint": {
+      "type": "string",
+      "description": "Update only: fingerprint from the same reviewed preview."
+     }
+    },
+    "required": [
+     "action",
+     "project_dir"
+    ]
+   }
+  }
+ ]
+}

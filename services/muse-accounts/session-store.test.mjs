@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {scheduleSessionExpiry} from './session-expiry.mjs';
-import {createMemorySessionStore,DEFAULT_SESSION_TTL_MS,openSessionStore,resolveSessionFile,resolveSessionTtlMs} from './session-store.mjs';
+import {createMemorySessionStore,DEFAULT_SESSION_TTL_MS,openSessionStore,resolveSessionFile,resolveSessionTtlMs,SESSION_COOKIE_MAX_AGE_S} from './session-store.mjs';
 
 async function fixture(t){const root=await mkdtemp(join(tmpdir(),'muse-sessions-'));t.after(()=>rm(root,{recursive:true,force:true}));return {root,file:join(root,'sessions.json')};}
 
@@ -36,7 +36,8 @@ test('logout blocks in-memory lookup before its durable mutation completes',asyn
 });
 
 test('session deployment defaults stay bounded and old gateway configuration remains valid',async()=>{
- assert.equal(resolveSessionTtlMs({}),DEFAULT_SESSION_TTL_MS);assert.equal(DEFAULT_SESSION_TTL_MS,30*24*60*60*1000);
+ assert.equal(resolveSessionTtlMs({}),DEFAULT_SESSION_TTL_MS);assert.equal(DEFAULT_SESSION_TTL_MS,90*24*60*60*1000);
+ assert.equal(SESSION_COOKIE_MAX_AGE_S,400*24*60*60);
  assert.equal(resolveSessionTtlMs({MUSE_SESSION_TTL_MS:'86400000'}),86400000);
  for(const value of ['', '0','59999','7776000001','forever'])assert.throws(()=>resolveSessionTtlMs({MUSE_SESSION_TTL_MS:value}),/MUSE_SESSION_TTL_MS/);
  const accountFile=join(tmpdir(),'muse-private','accounts.json');assert.equal(resolveSessionFile(accountFile,undefined),join(tmpdir(),'muse-private','sessions.json'));
@@ -49,4 +50,39 @@ test('long session expiry is scheduled in bounded timeout segments',()=>{
  const cancel=scheduleSessionExpiry(3000000000,()=>{expired++;},{now:()=>clock,setTimer,clearTimer:timer=>{cleared=timer;}});
  assert.equal(scheduled[0].delay,2147483647);clock=2147483647;scheduled[0].callback();assert.equal(scheduled[1].delay,852516353);assert.equal(expired,0);
  clock=3000000000;scheduled[1].callback();assert.equal(expired,1);cancel();assert.equal(cleared,scheduled[1]);
+});
+
+test('a renewed login moves its expiry later, and the move survives reopening',async t=>{
+ const {file}=await fixture(t);let clock=1000;const first=await openSessionStore(file,{now:()=>clock});
+ const token=await first.issue({id:'0123456789abcdef',revision:2,expiry:5000});
+ assert.equal(await first.extend(token,9000),true);assert.deepEqual(first.get(token),{id:'0123456789abcdef',revision:2,expiry:9000});
+ assert.equal(await first.extend(token,8000),false,'an earlier expiry changes nothing');assert.equal(first.get(token).expiry,9000);
+ assert.equal(await first.extend('unknown-token',20000),false);assert.equal(await first.extend(token,Number.NaN),false);
+ clock=6000;const reopened=await openSessionStore(file,{now:()=>clock});assert.deepEqual(reopened.get(token),{id:'0123456789abcdef',revision:2,expiry:9000});
+});
+
+test('a revoked or expired login cannot be renewed back',async()=>{
+ let clock=1000;const sessions=createMemorySessionStore({now:()=>clock});
+ const revoked=await sessions.issue({id:'0123456789abcdef',revision:1,expiry:5000}),expired=await sessions.issue({id:'0123456789abcdef',revision:1,expiry:2000});
+ const pending=sessions.revoke(revoked);assert.equal(await sessions.extend(revoked,9000),false);await pending;assert.equal(sessions.get(revoked),undefined);
+ clock=2000;assert.equal(await sessions.extend(expired,9000),false);assert.equal(sessions.get(expired),undefined);
+ const signedOut=await sessions.issue({id:'0123456789abcdef',revision:1,expiry:5000});await sessions.revokeAccount('0123456789abcdef');assert.equal(await sessions.extend(signedOut,9000),false);
+});
+
+test('at capacity the login used longest ago makes room',async()=>{
+ const sessions=createMemorySessionStore({now:()=>1000,maxSessions:2});
+ const kept=await sessions.issue({id:'0123456789abcdef',revision:1,expiry:5000}),idle=await sessions.issue({id:'fedcba9876543210',revision:1,expiry:6000});
+ await sessions.extend(kept,9000);
+ const fresh=await sessions.issue({id:'0123456789abcdef',revision:1,expiry:8000});
+ assert.equal(sessions.size(),2);assert.equal(sessions.get(idle),undefined);assert.equal(sessions.get(kept).expiry,9000);assert.equal(sessions.get(fresh).expiry,8000);
+});
+
+test('session expiry waits for a renewed login and expires once renewal stops',()=>{
+ let clock=0,expired=0,latest=1000;const scheduled=[];
+ const setTimer=(callback,delay)=>{const timer={callback,delay,unref(){}};scheduled.push(timer);return timer;};
+ scheduleSessionExpiry(1000,()=>{expired++;},{now:()=>clock,setTimer,clearTimer(){},current:()=>latest});
+ latest=4000;clock=1000;scheduled[0].callback();assert.equal(expired,0);assert.equal(scheduled[1].delay,3000);
+ clock=4000;scheduled[1].callback();assert.equal(expired,1);
+ clock=0;let gone=0;scheduleSessionExpiry(1000,()=>{gone++;},{now:()=>clock,setTimer,clearTimer(){},current:()=>undefined});
+ clock=1000;scheduled.at(-1).callback();assert.equal(gone,1,'a revoked login (no current expiry) expires at its old time');
 });

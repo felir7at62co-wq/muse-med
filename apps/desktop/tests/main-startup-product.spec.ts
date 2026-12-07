@@ -319,6 +319,12 @@ vi.mock('../src/login-shell-environment.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/login-shell-environment.ts')>(),
   readDesktopLoginShellEnvironment: async (environment: NodeJS.ProcessEnv) => ({ environment, failures: [] }),
 }))
+// A packaged start writes the muse launcher into the product home, which in these tests is the real user home or a
+// relative folder.
+vi.mock('../src/muse-command.ts', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/muse-command.ts')>(),
+  writeMuseCommand: vi.fn(async () => true),
+}))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs/promises')>()
   return { ...original, readFile: vi.fn((path: Parameters<typeof original.readFile>[0], encoding?: 'utf8') => {
@@ -361,6 +367,15 @@ vi.mock('../src/web-document.ts', async importOriginal => ({
   authenticateWebHost: vi.fn(async () => 'session=test'),
   forwardWebRequest: vi.fn(async () => new Response('', { status: 200 })),
 }))
+// The boot scene has its own spec; product startup runs without it.
+vi.mock('../src/boot-scene.ts', () => ({ DesktopBootScene: class {
+  readonly isOpen = false
+  show() { return Promise.resolve(false) }
+  complete() {}
+  land() { return Promise.resolve() }
+  close() {}
+  dispose() {}
+} }))
 vi.mock('../src/update-coordinator.ts', () => ({
   DesktopUpdateCoordinator: class {
     state: { phase: string; version?: string } = { phase: 'idle' }

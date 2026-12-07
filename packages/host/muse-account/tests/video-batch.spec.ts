@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationError } from '../src/generation.ts'
-import type { MuseGenerationRef, MuseVideoBatchId, MuseVideoBatchParams } from '../src/generation-types.ts'
+import type { MuseGenerationJobId, MuseGenerationRef, MusePortraitId, MuseVideoBatchId, MuseVideoBatchParams } from '../src/generation-types.ts'
 import {
   MuseVideoBatches, videoBatchId, type MuseVideoBatchOptions, type MuseVideoBatchRecord, type MuseVideoEpisodePlan,
 } from '../src/video-batch.ts'
@@ -23,8 +23,8 @@ async function setup(client: MuseVideoBatchOptions['client'], options: Partial<M
   const upload = vi.fn<MuseVideoBatchOptions['upload']>(async (_cwd, path) => brandString<MuseGenerationRef>(`up-${basename(path)}`))
   const warn = vi.fn<MuseVideoBatchOptions['warn']>()
   const make = async () => {
-    const batches = new MuseVideoBatches({ client, folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2, overrun: 0.2,
-      upload, notify, detach: async (operation) => { await operation() }, warn, ...options })
+    const batches = new MuseVideoBatches({ client, folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2,
+      capFallbackPercent: 6, stoppedShownMs: 60_000, upload, notify, detach: async (operation) => { await operation() }, warn, ...options })
     open.push(batches)
     await batches.load()
     return batches
@@ -45,10 +45,17 @@ const settled = async (batches: MuseVideoBatches, id: MuseVideoBatchId) => {
   return batches.view(id)
 }
 const keys = (submitted: ReadonlyArray<{ key: string }>, id: string) => submitted.map(item => item.key.slice(id.length))
+/** Each submitted shot's key suffix with its `confirm_portrait_fallback`. */
+const confirmations = (submitted: ReadonlyArray<{ key: string; body: object }>, id: string) =>
+  submitted.map(item => [item.key.slice(id.length), (item.body as { confirm_portrait_fallback?: true }).confirm_portrait_fallback])
 type ShotsOnDisk = MuseVideoBatchRecord['episodes'][number]['shots']
 /** Every shot of a batch as its file holds it now. */
 const onDisk = async (folder: string, id: string): Promise<ShotsOnDisk> =>
   (JSON.parse(await readFile(join(folder, `${id}.json`), 'utf8')) as MuseVideoBatchRecord).episodes.flatMap(entry => entry.shots)
+/** Each money card a batch's file keeps, as what was spent before it, its estimate and its cap. */
+const cardsOnDisk = async (folder: string, id: string) =>
+  (JSON.parse(await readFile(join(folder, `${id}.json`), 'utf8')) as MuseVideoBatchRecord).cards?.map(card =>
+    [card.before_fen, card.estimate_fen, card.cap_fen])
 
 it('prices shots per episode grouped by length, splits estimates of more than 200 entries, and keeps an unknown price unknown', async () => {
   const { client } = gateway()
@@ -71,8 +78,30 @@ it('prices shots per episode grouped by length, splits estimates of more than 20
   client.videoEstimate.mockResolvedValueOnce({ fen: null, basis: '缺价', items: [{ fen: 500, basis: 'x' }, { fen: null, basis: '缺价' }] })
   const unknown = await batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
     episodes: [episode('1', [5]), episode('2', [5])] })
-  expect(unknown.view.estimate).toEqual({ fen: null, yuan: null, state: 'unpriced', stop_at_fen: null, guard: 'off-unpriced' })
+  expect(unknown.view.estimate).toEqual({ fen: null, yuan: null, state: 'unpriced', cap_fen: null, stop_at_fen: null, guard: 'off-unpriced' })
   expect(unknown.view.episodes.map(row => row.estimate_fen)).toEqual([500, null])
+})
+
+it('takes the spending cap from the gateway, or adds the fallback share to the estimate when the gateway gives none', async () => {
+  const { client } = gateway()
+  const { batches } = await setup(client)
+  const pending = async () => (await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: PARAMS, seconds: 'script',
+    episodes: [episode('1', [5, 4])] })).pending
+  client.videoEstimate.mockResolvedValueOnce({ fen: 1100, basis: '按秒', items: [{ fen: 550, cap_fen: 605, basis: '按秒' }, { fen: 550, cap_fen: 605, basis: '按秒' }] })
+  expect(await pending()).toMatchObject({ estimate_fen: 1100, cap_fen: 1210 })
+  // One item for two shots of the same length is shared in whole fen, the odd fen going to the first shot.
+  const pair = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: PARAMS, seconds: 'script', episodes: [episode('1', [5, 5])] })
+  client.videoEstimate.mockResolvedValueOnce({ fen: 1101, cap_fen: 1211, basis: '按秒', items: [{ fen: 1101, cap_fen: 1211, basis: '按秒' }] })
+  const shared = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: PARAMS, seconds: 'script', episodes: [episode('1', [5, 5])] })
+  expect([pair.pending.cap_fen, shared.pending.estimate_fen, shared.pending.cap_fen]).toEqual([1060, 1101, 1211])
+  expect(shared.record.episodes[0]?.shots.map(shot => [shot.estimate_fen, shot.cap_fen])).toEqual([[551, 606], [550, 605]])
+  // A cap the gateway could not work out, or a gateway that sends none: the estimate plus 6%, rounded up to the fen.
+  client.videoEstimate.mockResolvedValueOnce({ fen: 1103, basis: '按秒', items: [{ fen: 550, cap_fen: null, basis: '按秒' }, { fen: 553, cap_fen: 605, basis: '按秒' }] })
+  expect(await pending()).toMatchObject({ estimate_fen: 1103, cap_fen: 1170 })
+  client.videoEstimate.mockResolvedValueOnce({ fen: 1103, basis: '按秒', items: [{ fen: 550, basis: '按秒' }, { fen: 553, basis: '按秒' }] })
+  expect(await pending()).toMatchObject({ estimate_fen: 1103, cap_fen: 1170 })
+  client.videoEstimate.mockResolvedValueOnce({ fen: null, basis: '未定价', items: [{ fen: null, basis: '未定价' }, { fen: 553, cap_fen: 600, basis: '按秒' }] })
+  expect(await pending()).toMatchObject({ estimate_fen: null, cap_fen: null })
 })
 
 it('refuses plans outside the limits, the model\'s choices or the shot script, before pricing', async () => {
@@ -106,18 +135,22 @@ it('submits in plan order within the concurrency, follows every job to its end, 
   expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2', '-3', '-4', '-5'])
   expect(Math.max(...submitted.map(item => item.inFlight))).toBe(2)
   expect(submitted[0]!.body).toEqual({ prompt: '第1集第1镜', duration_sec: 5, model: 'seedance-2.0', resolution: '720p', ratio: '9:16',
-    audio: true, project: '雨夜', purpose: 'shot', episode: 1 })
+    audio: true, project: '雨夜', purpose: 'shot', episode: 1, expected_quote_fen: 500 })
   expect(client.submit.mock.calls.every(call => call[0] === 'video' && call[3])).toBe(true)
   expect(view).toMatchObject({ state: 'done', totals: { done: 5, running: 0, queued: 0 }, spent: { fen: 2300, yuan: '23.00', state: 'final' },
-    estimate: { fen: 2300, stop_at_fen: 2760, guard: 'on' } })
+    estimate: { fen: 2300, cap_fen: 2438, stop_at_fen: 2438, guard: 'on' } })
   expect(view.stop).toBeUndefined()
+  const time = expect.any(String) as string
+  const ended = { sent_at: time, accepted_at: time, ended_at: time }
   expect(batches.view(start.batch_id, '2').shots).toEqual([
-    { shot: '1', seq: 4, state: 'done', job_id: `job-${start.batch_id}-4`, seconds: 4, outputs: [{ ref: `out-${start.batch_id}-4`, sec: 4 }], cost_fen: 400 },
-    { shot: '2', seq: 5, state: 'done', job_id: `job-${start.batch_id}-5`, seconds: 4, outputs: [{ ref: `out-${start.batch_id}-5`, sec: 4 }], cost_fen: 400 }])
+    { shot: '1', seq: 4, state: 'done', job_id: `job-${start.batch_id}-4`, seconds: 4, outputs: [{ ref: `out-${start.batch_id}-4`, sec: 4 }], cost_fen: 400,
+      timing: ended },
+    { shot: '2', seq: 5, state: 'done', job_id: `job-${start.batch_id}-5`, seconds: 4, outputs: [{ ref: `out-${start.batch_id}-5`, sec: 4 }], cost_fen: 400,
+      timing: ended }])
   await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
   expect(notify.mock.calls[0]![0]).toBe('session-1')
   expect(notify.mock.calls[0]![1].split('\n')).toEqual([`视频批次 ${start.batch_id}（雨夜）出完了：5 镜全部完成。`, '已花 ¥23.00（报价 ¥23.00）。',
-    expect.stringMatching(/^下一步：video_batch get 加 episode .*generation_job save 存到本机/u) as string])
+    '下一步：现在就把视频交给对方，不等对方来问：video_batch get 加 episode 拿每镜的 job_id，generation_job save 存到本机，回复里给出存好的视频；需要时用 video_upscale 提升画质、subtitle_erase 擦字幕。'])
   expect(notify.mock.calls[0]![2]).toBe(`视频批次 ${start.batch_id}（雨夜）出完了`)
   await batches.dispose()
   const saved = JSON.parse(await readFile(join(folder, `${start.batch_id}.json`), 'utf8')) as { state: string; notified: boolean }
@@ -126,6 +159,38 @@ it('submits in plan order within the concurrency, follows every job to its end, 
   const again = await make()
   expect(again.view(start.batch_id).state).toBe('done')
   expect(notify).toHaveBeenCalledTimes(1)
+})
+
+it('keeps when each shot was sent, accepted and ended, the gateway\'s own times, and the supplier\'s progress while it runs', async () => {
+  let release = false
+  const { client } = gateway(() => release
+    ? { state: 'done', started_at: '2026-12-04T01:36:47.000Z', finished_at: '2026-12-04T01:39:20.000Z' } : { progress: 0.4 })
+  const { batches } = await setup(client)
+  const start = await started(batches, [episode('1', [5])])
+  await vi.waitFor(() => { expect(batches.view(start.batch_id, '1').shots?.[0]?.progress).toBe(0.4) })
+  expect(Object.keys(batches.view(start.batch_id, '1').shots?.[0]?.timing ?? {}).sort()).toEqual(['accepted_at', 'sent_at'])
+  release = true
+  const view = await settled(batches, start.batch_id)
+  expect(view.run_started_at).toBe(view.started_at)
+  const shot = batches.view(start.batch_id, '1').shots?.[0]
+  expect(shot).not.toHaveProperty('progress')
+  expect(shot?.timing).toMatchObject({ job_started_at: '2026-12-04T01:36:47.000Z', job_finished_at: '2026-12-04T01:39:20.000Z' })
+  const { sent_at: sent = '', accepted_at: accepted = '', ended_at: ended = '' } = shot?.timing ?? {}
+  expect([view.run_started_at <= sent, sent <= accepted, accepted <= ended, ended !== '']).toEqual([true, true, true, true])
+})
+
+it('names the jobs of shots whose request asked for no sound', async () => {
+  const { client } = gateway((_key, reads) => reads >= 1 ? { state: 'done' } : undefined)
+  const { batches } = await setup(client)
+  const loud = await started(batches, [episode('1', [5])])
+  const draft = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: { ...PARAMS, audio: false }, seconds: 'script',
+    episodes: [episode('1', [5])] })
+  const quiet = await batches.start(draft, { sessionId: 'session-1', cwd: '/work' })
+  await settled(batches, loud.batch_id)
+  await settled(batches, quiet.batch_id)
+  const jobOf = (id: MuseVideoBatchId) => batches.view(id, '1').shots?.[0]?.job_id ?? brandString<MuseGenerationJobId>('none')
+  expect([batches.silent(jobOf(quiet.batch_id)), batches.silent(jobOf(loud.batch_id)), batches.silent(brandString<MuseGenerationJobId>('job-elsewhere'))])
+    .toEqual([true, false, false])
 })
 
 it('stops the whole batch at a failed shot, follows the shots already submitted, and keeps the gateway\'s sentence and other models', async () => {
@@ -140,13 +205,68 @@ it('stops the whole batch at a failed shot, follows the shots already submitted,
   expect(view).toMatchObject({ state: 'stopped', totals: { done: 1, failed: 1, queued: 2 },
     stop: { reason: 'failed', episode: '1', shot: '1', job_id: `job-${start.batch_id}-1`, text: 'seedance-2.0 的供应商额度不足 …', alternatives } })
   expect(JSON.stringify(view)).not.toMatch(/https?:/u)
-  await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
-  const told = notify.mock.calls[0]![1]
+  await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(2) })
+  // The failure is told while shot 2 is still being made; the end notice follows once it has ended.
+  expect(notify.mock.calls[0]![1].split('\n')).toEqual([
+    `视频批次 ${start.batch_id}（雨夜）停止提交新镜头：出完 0/4 镜，还有 1 镜已提交、在出，出完会再发一条通知。原因：有镜头失败，第 1 集「1」：seedance-2.0 的供应商额度不足 …。这一镜扣没扣费还不知道。`,
+    '下一步：现在就把原因和可换的模型告诉对方，不用等在出的镜头。下一条通知说这一批停了以后，接着出用 video_batch resume，会在卡片上再问一次；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。要换模型，先用 ask_user_question 把这些模型和价格列给对方选，再把选中的 model 给 resume；不出了就停在这里。'])
+  expect(notify.mock.calls[0]![2]).toBe(`视频批次 ${start.batch_id}（雨夜）停止提交`)
+  const told = notify.mock.calls[1]![1]
   expect(told).toContain(`视频批次 ${start.batch_id}（雨夜）停了：出完 1/4 镜。原因：有镜头失败，第 1 集「1」：seedance-2.0 的供应商额度不足 …。`)
   expect(told).toContain('这一镜扣没扣费还不知道。')
   expect(view.stop?.cost_fen).toBeNull()
   expect(told).toContain('已花 ¥')
-  expect(told).toContain('接着出用 video_batch resume，会在卡片上再问一次；要换模型就在 resume 里给 model，网关提到的其他模型有 seedance-2.5')
+  expect(told).toContain('接着出用 video_batch resume，会在卡片上再问一次；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。要换模型，先用 ask_user_question')
+})
+
+it('offers a rewritten prompt in a new batch or another model on resume, both on the card again, when content review refused a shot', async () => {
+  const { client } = gateway((key, reads) => key.endsWith('-1')
+    ? { state: 'failed', cost: { fen: 0, state: 'exact' }, error: { kind: 'content_rejected', text: '内容没有通过供应商审核，请修改提示词或参考图' } }
+    : reads >= 3 ? { state: 'done' } : undefined)
+  const { batches, notify } = await setup(client)
+  const start = await started(batches, [episode('1', [5, 5, 5])])
+  expect((await settled(batches, start.batch_id)).stop).toMatchObject({ reason: 'failed', kind: 'content_rejected', cost_fen: 0 })
+  await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(2) })
+  expect(notify.mock.calls[0]![1].split('\n')).toEqual([
+    `视频批次 ${start.batch_id}（雨夜）停止提交新镜头：出完 0/3 镜，还有 1 镜已提交、在出，出完会再发一条通知。原因：有镜头失败，第 1 集「1」：内容没有通过供应商审核，请修改提示词或参考图。这一镜没有扣费。`,
+    '下一步：现在就把原因告诉对方，不用等在出的镜头，并用 ask_user_question 让对方选「改提示词」还是「换模型」，同一句话在不同模型上审核松紧不同。'
+      + '改提示词：和对方改好这一镜的提示词或参考图，下一条通知说这一批停了以后，用 video_generate 把它和还没出的镜头另出一批，原来这一批不再 resume。'
+      + '换模型：用 video_settings get 把这一批以外能用的模型、价格和说明列给对方选，说明写着审核较严的放后面；下一条通知说这一批停了以后，把选中的 model 给 video_batch resume。'
+      + '两样都会在卡片上再确认一次；不出了就停在这里。'])
+  const told = notify.mock.calls[1]![1].split('\n')
+  expect(told[0]).toBe(`视频批次 ${start.batch_id}（雨夜）停了：出完 1/3 镜。原因：有镜头失败，第 1 集「1」：内容没有通过供应商审核，请修改提示词或参考图。这一镜没有扣费。`)
+  expect(told.at(-1)).toBe('下一步：先用 video_batch get 看清楚，再把原因告诉对方，并用 ask_user_question 让对方选「改提示词」还是「换模型」，同一句话在不同模型上审核松紧不同。'
+    + '改提示词：和对方改好这一镜的提示词或参考图，用 video_generate 把它和还没出的镜头另出一批，原来这一批不再 resume。'
+    + '换模型：用 video_settings get 把这一批以外能用的模型、价格和说明列给对方选，说明写着审核较严的放后面；把选中的 model 给 video_batch resume。'
+    + '两样都会在卡片上再确认一次；不出了就停在这里。')
+})
+
+it('keeps no failure kind for a job that ended without the gateway\'s error, and says that it failed or was canceled', async () => {
+  for (const [state, text] of [['failed', '任务失败了。'], ['canceled', '任务被取消了。']] as const) {
+    const { client } = gateway(key => key.endsWith('-1') ? { state } : undefined)
+    const { batches } = await setup(client)
+    const start = await started(batches, [episode('1', [5])])
+    const { stop } = await settled(batches, start.batch_id)
+    expect(stop).toMatchObject({ reason: 'failed', text })
+    expect(stop?.kind).toBeUndefined()
+  }
+})
+
+it('tells a failure at once only to a confirming conversation that can still be reached, and keeps running when that fails', async () => {
+  const decide: Parameters<typeof gateway>[0] = (key, reads) => key.endsWith('-1')
+    ? { state: 'failed', error: { kind: 'upstream', text: '额度不足' } } : reads >= 3 ? { state: 'done' } : undefined
+  const outside = await setup(gateway(decide).client)
+  const draft = await outside.batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script', episodes: [episode('1', [5, 5])] })
+  const lone = await outside.batches.start(draft, { sessionId: undefined, cwd: undefined })
+  expect(await settled(outside.batches, lone.batch_id)).toMatchObject({ state: 'stopped', totals: { done: 1, failed: 1 } })
+  expect(outside.notify).not.toHaveBeenCalled()
+  const closed = await setup(gateway(decide).client)
+  closed.notify.mockRejectedValueOnce(new Error('conversation closed'))
+  const start = await started(closed.batches, [episode('1', [5, 5])])
+  expect(await settled(closed.batches, start.batch_id)).toMatchObject({ state: 'stopped', totals: { done: 1, failed: 1 } })
+  expect(closed.warn).toHaveBeenCalledWith(`muse-account: the stop of video batch ${start.batch_id} could not be told to its conversation`, expect.any(Error))
+  await vi.waitFor(() => { expect(closed.notify).toHaveBeenCalledTimes(2) })
+  expect(closed.notify.mock.calls[1]![1]).toContain('停了：出完 1/2 镜')
 })
 
 it('marks a submission without a clear answer uncertain and stops, and stops at a refused submission with its reason', async () => {
@@ -175,30 +295,106 @@ it('waits as asked after a rate limit and submits the same shot again under the 
   expect(submitted).toHaveLength(1)
 })
 
-it('stops when spending passes the estimate by more than the allowed share', async () => {
+it('stops when spending passes the spending cap on the money card', async () => {
   const { client, submitted } = gateway(key => key.endsWith('-1') ? { state: 'done', cost: { fen: 1400, state: 'exact' } } : undefined)
-  const { batches } = await setup(client)
+  const { batches, notify } = await setup(client)
   const start = await started(batches, [episode('1', [5, 5, 5])])
-  // 1,400 spent and 500 in flight pass 1,500 × 1.2.
+  // 1,400 spent and 500 in flight pass the card's cap: 1,500 and 6%.
   await vi.waitFor(() => { expect(batches.view(start.batch_id).stop?.reason).toBe('over-estimate') })
-  expect(batches.view(start.batch_id).estimate).toMatchObject({ fen: 1500, stop_at_fen: 1800, guard: 'on' })
+  // The stop is told while shot 2 is still in flight; no other model is offered, so only the reason is to be passed on.
+  await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
+  expect(notify.mock.calls[0]![1]).toMatch(/^视频批次 \S+（雨夜）停止提交新镜头：出完 1\/3 镜，还有 1 镜已提交、在出.*原因：花费超过了卡上的花费上限：这次确认后已花 ¥14\.00/u)
+  expect(notify.mock.calls[0]![1]).toContain('下一步：现在就把原因告诉对方，不用等在出的镜头。')
+  expect(batches.view(start.batch_id).estimate).toMatchObject({ fen: 1500, cap_fen: 1590, stop_at_fen: 1590, guard: 'on' })
   // The done shot cost 1,400 against its 500 estimate, so the whole batch would come to about 1,500 × 1,400 / 500.
   expect(batches.view(start.batch_id).stop?.text)
-    .toBe('已花 ¥14.00，加上在出镜头冻结中的 ¥5.00，超过了保护线 ¥18.00（报价 ¥15.00 多 20%）。按已出镜头的实际价推算，整批约 ¥42.00。还有 1 镜没提交。')
+    .toBe('这次确认后已花 ¥14.00，加上在出镜头冻结中的 ¥5.00，超过了 ¥15.90。按已出镜头的实际价推算，整批约 ¥42.00。还有 1 镜没提交。')
   expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2'])
 })
 
+it('stops a new batch only past the spending cap its money card showed, from the gateway or the fallback share', async () => {
+  // The first shot's cost with the second in flight; at 590 or 550 the whole batch ends exactly at the cap.
+  for (const [capped, first, stops] of [[false, 590, false], [false, 1091, true], [true, 550, false], [true, 1051, true]] as const) {
+    const { client, submitted } = gateway((key, reads) => key.endsWith('-1') ? { state: 'done', cost: { fen: first, state: 'exact' } }
+      : reads >= 3 ? { state: 'done' } : undefined)
+    if (capped) client.videoEstimate.mockResolvedValueOnce({ fen: 1500, cap_fen: 1550, basis: '按秒', items: [{ fen: 1500, cap_fen: 1550, basis: '按秒' }] })
+    const { batches } = await setup(client)
+    const draft = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: PARAMS, seconds: 'script', episodes: [episode('1', [5, 5, 5])] })
+    const cap = capped ? 1550 : 1590
+    expect([draft.pending.cap_fen, draft.view.estimate.cap_fen]).toEqual([cap, cap])
+    const start = await batches.start(draft, { sessionId: 'session-1', cwd: undefined })
+    expect(start.estimate).toMatchObject({ fen: 1500, cap_fen: cap, stop_at_fen: cap, guard: 'on' })
+    const view = await settled(batches, start.batch_id)
+    expect([view.stop?.reason, view.spent.fen, keys(submitted, start.batch_id)])
+      .toEqual(stops ? ['over-estimate', first + 500, ['-1', '-2']] : [undefined, cap, ['-1', '-2', '-3']])
+  }
+})
+
+it('stops a resumed batch past the cap on its resume card, on top of what was spent before it', async () => {
+  // The retried shot's cost; at 398 the resumed shots end exactly at the cap.
+  for (const [retry, stops] of [[398, false], [736, true]] as const) {
+    const { client, submitted } = gateway(key => key.endsWith('-2') ? { state: 'failed', cost: { fen: 200, state: 'exact' }, error: { kind: 'upstream', text: '额度不足' } }
+      : key.endsWith('-2-r1') ? { state: 'done', cost: { fen: retry, state: 'exact' } }
+        : key.endsWith('-3') || key.endsWith('-4') ? { state: 'done', cost: { fen: 337, state: 'exact' } } : { state: 'done' })
+    const { batches, folder } = await setup(client, { concurrency: 1 })
+    const start = await started(batches, [episode('1', [5, 5, 5, 5])])
+    expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', spent: { fen: 700 }, totals: { done: 1, failed: 1, queued: 2 } })
+    // The gateway gives no cap for what is left, so the resume card adds 6% to 1,011 and rounds up.
+    client.videoEstimate.mockResolvedValueOnce({ fen: 1011, basis: '按秒', items: [{ fen: 1011, basis: '按秒' }] })
+    const draft = await batches.replan(start.batch_id, {})
+    expect(draft.pending).toMatchObject({ shots: 3, retried: 1, estimate_fen: 1011, cap_fen: 1072 })
+    const resumed = await batches.start(draft, { sessionId: 'session-1', cwd: undefined })
+    // 700 was spent before the resume, so the batch stops past 700 + 1,072.
+    expect(resumed.estimate).toMatchObject({ cap_fen: 1072, stop_at_fen: 1772, guard: 'on' })
+    expect(await cardsOnDisk(folder, start.batch_id)).toEqual([[0, start.estimate.fen, start.estimate.cap_fen], [700, 1011, 1072]])
+    const view = await settled(batches, start.batch_id)
+    if (!stops) {
+      expect(view).toMatchObject({ state: 'done', spent: { fen: 1772 } })
+      expect(view.stop).toBeUndefined()
+    } else {
+      expect(view).toMatchObject({ state: 'stopped', spent: { fen: 1773 }, totals: { queued: 1 }, stop: { reason: 'over-estimate' } })
+      expect(view.stop?.text).toBe('这次确认后已花 ¥10.73，超过了 ¥10.72。按已出镜头的实际价推算，整批约 ¥20.25。还有 1 镜没提交。')
+      expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2', '-2-r1', '-3'])
+    }
+  }
+})
+
+it('guards a priced resume of a batch whose first run was unpriced, without carrying prices to the whole batch', async () => {
+  const { client } = gateway(key => key.endsWith('-2') ? { state: 'failed', error: { kind: 'upstream', text: '额度不足' } }
+    : key.endsWith('-2-r1') ? { state: 'done', cost: { fen: 531, state: 'exact' } } : { state: 'done', cost: { fen: null, state: 'unpriced' } })
+  const { batches, folder } = await setup(client, { concurrency: 1 })
+  client.videoEstimate.mockResolvedValueOnce({ fen: null, basis: '未定价', items: [{ fen: null, basis: '未定价' }] })
+  const start = await started(batches, [episode('1', [5, 5])])
+  expect(start.estimate).toMatchObject({ fen: null, cap_fen: null, stop_at_fen: null, guard: 'off-unpriced' })
+  expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', spent: { fen: 0 }, totals: { done: 1, failed: 1 } })
+  // The done shot has neither a price nor an estimate, so the line starts at 0.
+  const resumed = await batches.start(await batches.replan(start.batch_id, {}), { sessionId: 'session-1', cwd: undefined })
+  expect(resumed.estimate).toMatchObject({ fen: null, cap_fen: 530, stop_at_fen: 530, guard: 'on' })
+  expect(await cardsOnDisk(folder, start.batch_id)).toEqual([[0, null, null], [0, 500, 530]])
+  // The retried shot was the last one, so the batch is done with the stop it passed recorded.
+  const view = await settled(batches, start.batch_id)
+  expect(view).toMatchObject({ state: 'done', spent: { fen: 531 }, stop: { reason: 'over-estimate', text: '这次确认后已花 ¥5.31，超过了 ¥5.30。' } })
+})
+
 it('stops submitting when the person stops, follows what is in flight, and drops an awaiting batch with its file', async () => {
-  let release = false
-  const { client, submitted } = gateway(() => release ? { state: 'done' } : undefined)
-  const { batches, folder } = await setup(client)
+  let release = false, stopped = false, readsAfterStop = 0
+  const { client, submitted } = gateway(() => {
+    if (stopped) readsAfterStop += 1
+    return release ? { state: 'done' } : undefined
+  })
+  const { batches, folder, notify } = await setup(client)
   const start = await started(batches, [episode('1', [5, 5, 5, 5])])
   await vi.waitFor(() => { expect(submitted).toHaveLength(2) })
   const stopping = await batches.stop(start.batch_id)
+  stopped = true
   expect(stopping).toMatchObject({ state: 'running', stop: { reason: 'stopped-by-person' }, totals: { running: 2, queued: 2 } })
+  // A stop the conversation asked for is not told while its shots are in flight, only at the end: two polls passed it by.
+  await vi.waitFor(() => { expect(readsAfterStop).toBeGreaterThanOrEqual(4) })
+  expect(notify).not.toHaveBeenCalled()
   release = true
   expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', totals: { done: 2, queued: 2 },
     stop: { reason: 'stopped-by-person' } })
+  await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
   expect(submitted).toHaveLength(2)
   const awaiting = await batches.quote(await batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 5,
     episodes: [episode('1', [5])] }))
@@ -227,6 +423,9 @@ it('resumes with new keys for failed shots only and prices what is left with the
   expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2', '-2-r1', '-3', '-4'])
   expect(client.submit.mock.calls.map(call => call[1].slice(start.batch_id.length))).toEqual(['-1', '-2', '-2-r1', '-3', '-4'])
   expect(view).toMatchObject({ state: 'done', params: { model: 'seedance-2.5' }, totals: { done: 4 } })
+  // The resume is the latest run, and the failed shot's times are those of its new request.
+  expect(view.run_started_at >= view.started_at).toBe(true)
+  expect((batches.view(start.batch_id, '1').shots?.[1]?.timing?.sent_at ?? '') >= view.run_started_at).toBe(true)
   await vi.waitFor(() => { expect(notify.mock.calls.map(call => call[0])).toEqual(['session-1', 'session-2']) })
 })
 
@@ -266,14 +465,17 @@ it('reads back an uncertain submission on resume with its exact request and key 
   const start = await started(batches, [episode('1', [5, 5])])
   expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', stop: { reason: 'uncertain', shot: '1' },
     totals: { uncertain: 1, queued: 1, possibly_charged: 1 } })
-  expect(batches.view(start.batch_id, '1').shots).toEqual([{ shot: '1', seq: 1, state: 'uncertain', seconds: 5, possibly_charged: true },
-    { shot: '2', seq: 2, state: 'queued', seconds: 5 }])
+  // An uncertain submission has only the time it was sent.
+  expect(batches.view(start.batch_id, '1').shots).toEqual([{ shot: '1', seq: 1, state: 'uncertain', seconds: 5, possibly_charged: true,
+    timing: { sent_at: expect.any(String) as string } }, { shot: '2', seq: 2, state: 'queued', seconds: 5 }])
   // A later Host takes the request from the file; the person changed the model, which applies to the remaining shots only.
   await batches.dispose()
   const later = await make()
   const draft = await later.replan(start.batch_id, { model: 'seedance-2.5' })
   expect(draft.pending).toMatchObject({ shots: 1, retried: 0, read_back: 1 })
   expect(draft.pending.read_back_fen).not.toBeUndefined()
+  // The card's cap covers the shot read back as well as the shot submitted.
+  expect(draft.pending.cap_fen).toBe(Math.ceil(((draft.pending.estimate_fen ?? 0) + (draft.pending.read_back_fen ?? 0)) * 106 / 100))
   await later.start(draft, { sessionId: 'session-1', cwd: undefined })
   expect(await settled(later, start.batch_id)).toMatchObject({ state: 'done', totals: { done: 2, uncertain: 0, possibly_charged: 0 } })
   const [first, again, next] = client.submit.mock.calls.map(call => call.slice(0, 4))
@@ -281,6 +483,139 @@ it('reads back an uncertain submission on resume with its exact request and key 
   expect(first).toMatchObject(['video', `${start.batch_id}-1`, { model: 'seedance-2.0' }, true])
   expect(next).toMatchObject(['video', `${start.batch_id}-2`, { model: 'seedance-2.5' }, true])
   expect(later.view(start.batch_id, '1').shots?.[0]).toMatchObject({ state: 'done', job_id: `job-${start.batch_id}-1` })
+})
+
+it.each([500, null])('keeps the confirmed video quote %s in the persisted request and its restart read-back', async (confirmedFen) => {
+  const { client } = gateway()
+  client.videoEstimate.mockResolvedValue({ fen: confirmedFen, basis: 'fixture price', items: [{ fen: confirmedFen, basis: 'fixture price' }] })
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
+  const { batches, make, folder } = await setup(client)
+  const start = await started(batches, [episode('1', [5])])
+  await settled(batches, start.batch_id)
+  expect((await onDisk(folder, start.batch_id))[0]!.sent?.body).toHaveProperty('expected_quote_fen', confirmedFen)
+  await batches.dispose()
+  client.videoEstimate.mockResolvedValue({ fen: 700, basis: 'changed', items: [{ fen: 700, basis: 'changed' }] })
+  const later = await make()
+  await later.start(await later.replan(start.batch_id, {}), { sessionId: 'session-1', cwd: undefined })
+  await settled(later, start.batch_id)
+  const [first, repeated] = client.submit.mock.calls
+  expect(repeated?.slice(0, 4)).toEqual(first?.slice(0, 4))
+  expect(repeated?.[2]).toHaveProperty('expected_quote_fen', confirmedFen)
+  expect(client.videoEstimate).toHaveBeenCalledTimes(1)
+})
+
+it('adds the original quote to an older uncertain request while retaining its key and generation inputs', async () => {
+  const { client } = gateway()
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
+  const { batches, make, folder } = await setup(client)
+  const start = await started(batches, [episode('1', [5])])
+  await settled(batches, start.batch_id)
+  await batches.dispose()
+  const file = join(folder, `${start.batch_id}.json`)
+  const record = JSON.parse(await readFile(file, 'utf8')) as MuseVideoBatchRecord
+  const sent = record.episodes[0]!.shots[0]!.sent
+  if (sent === undefined) throw new Error('fixture has no sent request')
+  delete sent.body.expected_quote_fen
+  // A file written before run and shot times were kept.
+  delete record.run_started_at
+  delete record.episodes[0]!.shots[0]!.timing
+  const original = structuredClone(sent)
+  await writeFile(file, JSON.stringify(record))
+  const later = await make()
+  expect(later.view(start.batch_id).run_started_at).toBe(record.started_at)
+  await later.start(await later.replan(start.batch_id, {}), { sessionId: 'session-1', cwd: undefined })
+  await settled(later, start.batch_id)
+  expect(Object.keys(later.view(start.batch_id, '1').shots?.[0]?.timing ?? {}).sort()).toEqual(['accepted_at', 'ended_at'])
+  const repeated = client.submit.mock.calls[1]
+  expect(repeated?.slice(0, 4)).toEqual(['video', original.key, { ...original.body, expected_quote_fen: 500 }, original.carded])
+})
+
+it.each([500, 0, null].flatMap(confirmedFen => [false, true].map(accepted => ({ confirmedFen, accepted }))))(
+  'protects a legacy request with quote $confirmedFen after approval when already accepted is $accepted', async ({ confirmedFen, accepted }) => {
+    const { client, submitted } = gateway(() => ({ state: 'done', cost: { fen: confirmedFen, state: confirmedFen === null ? 'unpriced' : 'exact' } }))
+    const { batches, make, folder } = await setup(client)
+    const accept = client.submit.getMockImplementation()
+    if (accept === undefined) throw new Error('fixture has no submit implementation')
+    let originalReceipt: Awaited<ReturnType<typeof accept>> | undefined
+    const savedAtReadBack: Array<ShotsOnDisk[number]['sent']> = []
+    let first = true, currentFen: number | null = confirmedFen
+    client.videoEstimate.mockResolvedValue({ fen: confirmedFen, basis: 'original', items: [{ fen: confirmedFen, basis: 'original' }] })
+    client.submit.mockImplementation(async (...args) => {
+      if (first) {
+        first = false
+        if (accepted) originalReceipt = await accept(...args)
+        throw new MuseGenerationError('uncertain')
+      }
+      savedAtReadBack.push((await onDisk(folder, batchId))[0]!.sent)
+      if (originalReceipt !== undefined) return originalReceipt
+      const body = args[2]
+      const expected = 'expected_quote_fen' in body ? body.expected_quote_fen : undefined
+      if (expected !== undefined && expected !== currentFen) throw new MuseGenerationError('request-conflict', '价格变了，请重新确认')
+      return await accept(...args)
+    })
+    const startedBatch = await started(batches, [episode('1', [5])]), batchId = startedBatch.batch_id
+    await settled(batches, batchId)
+    await batches.dispose()
+    const file = join(folder, `${batchId}.json`), record = JSON.parse(await readFile(file, 'utf8')) as MuseVideoBatchRecord
+    const sent = record.episodes[0]!.shots[0]!.sent
+    if (sent === undefined) throw new Error('fixture has no sent request')
+    delete sent.body.expected_quote_fen
+    const legacy = structuredClone(sent)
+    await writeFile(file, JSON.stringify(record))
+    const later = await make(), draft = await later.replan(batchId, {})
+    currentFen = 700
+    await later.start(draft, { sessionId: 'session-1', cwd: undefined })
+    const view = await settled(later, batchId)
+    expect(submitted).toHaveLength(accepted ? 1 : 0)
+    expect(view).toMatchObject(accepted ? { state: 'done', totals: { done: 1 } } : { state: 'stopped', totals: { uncertain: 1 } })
+    expect(client.submit.mock.calls[1]?.slice(0, 4)).toEqual(['video', legacy.key,
+      { ...legacy.body, expected_quote_fen: confirmedFen }, legacy.carded])
+    expect(savedAtReadBack[0]?.body).toHaveProperty('expected_quote_fen', confirmedFen)
+    if (accepted) expect(later.view(batchId, '1').shots?.[0]?.job_id).toBe(originalReceipt?.job_id)
+    expect(client.videoEstimate).toHaveBeenCalledTimes(1)
+  },
+)
+
+it('leaves a legacy request with no reliable original quote for inspection without submitting', async () => {
+  const { client } = gateway()
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
+  const { batches, make, folder, warn } = await setup(client)
+  const start = await started(batches, [episode('1', [5])])
+  await settled(batches, start.batch_id)
+  await batches.dispose()
+  const file = join(folder, `${start.batch_id}.json`), record = JSON.parse(await readFile(file, 'utf8')) as MuseVideoBatchRecord
+  const shot = record.episodes[0]!.shots[0]!
+  if (shot.sent === undefined) throw new Error('fixture has no sent request')
+  delete shot.sent.body.expected_quote_fen
+  const { estimate_fen: _unavailable, ...withoutQuote } = shot
+  const missing = JSON.stringify({ ...record, episodes: [{ ...record.episodes[0], shots: [withoutQuote] }] })
+  await writeFile(file, missing)
+  const later = await make()
+  expect(() => later.view(start.batch_id)).toThrow(MuseGenerationError)
+  expect(warn).toHaveBeenCalled()
+  expect(await readFile(file, 'utf8')).toBe(missing)
+  expect(client.submit).toHaveBeenCalledTimes(1)
+})
+
+it('rejects a negative confirmed quote in a saved request while retaining the file for inspection', async () => {
+  const { client } = gateway()
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
+  const { batches, make, folder, warn } = await setup(client)
+  const start = await started(batches, [episode('1', [5])])
+  await settled(batches, start.batch_id)
+  await batches.dispose()
+  const file = join(folder, `${start.batch_id}.json`)
+  const record = JSON.parse(await readFile(file, 'utf8')) as MuseVideoBatchRecord
+  const sent = record.episodes[0]!.shots[0]!.sent
+  if (sent === undefined) throw new Error('fixture has no sent request')
+  sent.body.expected_quote_fen = -1
+  const invalid = JSON.stringify(record)
+  await writeFile(file, invalid)
+  const later = await make()
+  expect(() => later.view(start.batch_id)).toThrow(MuseGenerationError)
+  expect(warn).toHaveBeenCalled()
+  expect(await readFile(file, 'utf8')).toBe(invalid)
+  expect(client.submit).toHaveBeenCalledTimes(1)
 })
 
 it('keeps a shot uncertain when its read-back is refused, never sends it under another key, and retries only failed shots', async () => {
@@ -361,6 +696,47 @@ it('leaves a running batch interrupted at unload and at a restart, and follows i
   expect(await later.stop(start.batch_id)).toMatchObject({ state: 'running', stop: { reason: 'stopped-by-person' } })
   expect(await settled(later, start.batch_id)).toMatchObject({ state: 'stopped', totals: { done: 2, queued: 1 } })
   expect(submitted).toHaveLength(2)
+})
+
+it('lists the batches a page\'s conversations confirmed for its background bubble, newest first, and an early stop only for a while', async () => {
+  const { client, submitted } = gateway(() => undefined)
+  const { batches, make, folder } = await setup(client, { botOf: id => id === 'session-1' ? { id: 'bot-1', name: '编剧' } : undefined })
+  const live = await started(batches, [episode('1', [5]), episode('2', [5, 5])])
+  await vi.waitFor(() => { expect(batches.view(live.batch_id).totals.running).toBe(2) })
+  expect(submitted).toHaveLength(2)
+  expect(batches.activity(new Set(['session-1']))).toEqual({ more: 0, batches: [{ batch_id: live.batch_id, state: 'running', project: '雨夜',
+    episodes: { count: 2, first: '1', last: '2' }, totals: { shots: 3, seconds: 15, done: 0, running: 2, queued: 1, failed: 0, uncertain: 0 },
+    bot_id: 'bot-1' }] })
+  await batches.dispose()
+  const record = JSON.parse(await readFile(join(folder, `${live.batch_id}.json`), 'utf8')) as MuseVideoBatchRecord
+  const now = Date.now(), at = (ago: number) => new Date(now - ago).toISOString()
+  const copy = async (id: string, change: Partial<MuseVideoBatchRecord>) => {
+    await writeFile(join(folder, `${id}.json`), JSON.stringify({ ...record, batch_id: id, ...change }))
+  }
+  await copy('vb00000000a1', { state: 'stopped', stop: { reason: 'failed', text: '额度不足' }, finished_at: at(1000), created_at: at(5000) })
+  await copy('vb00000000a2', { state: 'stopped', stop: { reason: 'over-estimate' }, finished_at: at(120_000), created_at: at(6000) })
+  await copy('vb00000000a3', { state: 'stopped', stop: { reason: 'stopped-by-person' }, finished_at: at(1000) })
+  await copy('vb00000000a4', { state: 'done', finished_at: at(1000) })
+  await copy('vb00000000a5', { state: 'awaiting' })
+  await copy('vb00000000a6', { session_id: 'session-2', created_at: at(3000) })
+  await copy('vb00000000a7', { session_id: 'session-3' })
+  await copy('vb00000000a8', { session_id: null })
+  for (let index = 0; index < 21; index += 1) await copy(`vb00000001${index.toString(16).padStart(2, '0')}`, { session_id: 'session-4' })
+  const later = await make()
+  const waiting = { state: 'interrupted', project: '雨夜', episodes: { count: 2, first: '1', last: '2' },
+    totals: { shots: 3, seconds: 15, done: 0, running: 2, queued: 1, failed: 0, uncertain: 0 }, stop: { reason: 'interrupted' } }
+  expect(later.activity(new Set(['session-1', 'session-2']))).toEqual({ more: 0, batches: [
+    { ...waiting, batch_id: live.batch_id, bot_id: 'bot-1' },
+    { ...waiting, batch_id: 'vb00000000a6' },
+    { ...waiting, batch_id: 'vb00000000a1', state: 'stopped', stop: { reason: 'failed', text: '额度不足' }, bot_id: 'bot-1' },
+  ] })
+  const many = later.activity(new Set(['session-4']))
+  expect([many.batches.length, many.more, many.batches[0]?.batch_id]).toEqual([20, 1, 'vb0000000114'])
+  // The early stop leaves the bubble once it ended longer ago than the configured time.
+  vi.useFakeTimers({ toFake: ['Date'], now: now + 60_000 })
+  try {
+    expect(later.activity(new Set(['session-1'])).batches.map(entry => entry.batch_id)).toEqual([live.batch_id])
+  } finally { vi.useRealTimers() }
 })
 
 it('uploads working-folder files once when the batch starts, and stops before submitting when an upload fails', async () => {
@@ -450,4 +826,58 @@ it('says what a failed shot cost, and what a resume pays again for it', async ()
   await batches.start(draft, { sessionId: 'session-1', cwd: '/work' })
   expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'done', spent: { fen: 1200 } })
   expect(batches.view(start.batch_id, '1').shots?.[0]).toMatchObject({ state: 'done', cost_fen: 500, earlier_fen: 200 })
+})
+
+it('names each shot\'s portraits in the estimate, shows a failed one on the card and confirms it on the shots that name it', async () => {
+  const { client, submitted } = gateway()
+  const priced = client.videoEstimate.getMockImplementation()
+  const fallback = { char_id: brandString<MusePortraitId>('c_1'), fail_reason: '不是人脸', text: '这个人像入库没通过（原因：不是人脸），会改用原图生成，可能被审核拦下；被拦下不扣钱' }
+  // c_9 was not asked for, so no shot of this start names it and the card does not show it.
+  client.videoEstimate.mockImplementationOnce(async (items, signal) => ({ ...await priced!(items, signal),
+    portrait_fallback: [fallback, { char_id: brandString<MusePortraitId>('c_9'), text: '另一个' }] }))
+  const { batches } = await setup(client, { concurrency: 1 })
+  const draft = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: PARAMS, seconds: 'script', episodes: [{ episode: '1', shots: [
+    { shot: '1', prompt: '陈山回头', refs: ['portrait:c_1', 'ref-x'], duration_sec: 5 },
+    { shot: '2', prompt: '林月看陈山', refs: ['portrait:c_2'], first_frame: 'portrait:c_1', duration_sec: 5 },
+    { shot: '3', prompt: '空镜', duration_sec: 5 },
+    { shot: '4', prompt: '陈山走远', refs: ['portrait:c_1', 'portrait:c_1'], duration_sec: 5 },
+  ] }] })
+  expect(client.videoEstimate.mock.calls[0]![0]).toEqual([
+    { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', duration_sec: 5, shots: 2, portraits: ['c_1'] },
+    { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', duration_sec: 5, shots: 1, portraits: ['c_1', 'c_2'] },
+    { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', duration_sec: 5, shots: 1 }])
+  expect(draft.pending.portrait_fallback).toEqual([{ ...fallback, episode: '1', shot: '1', shots: 3 }])
+  const view = await batches.start(draft, { sessionId: 'session-1', cwd: undefined })
+  await settled(batches, view.batch_id)
+  expect(confirmations(submitted, view.batch_id)).toEqual([['-1', true], ['-2', true], ['-3', undefined], ['-4', true]])
+  expect((submitted[1]!.body as { refs: string[]; first_frame: string })).toMatchObject({ refs: ['portrait:c_2'], first_frame: 'portrait:c_1' })
+
+  await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
+    episodes: [{ episode: '1', shots: [{ shot: '1', prompt: 'p', refs: ['portrait:陈山'], duration_sec: 5 }] }] }))
+    .rejects.toMatchObject({ code: 'invalid-input' })
+  await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
+    episodes: [{ episode: '1', shots: [{ shot: '1', prompt: 'p', first_frame: 'portrait:x_1', duration_sec: 5 }] }] }))
+    .rejects.toMatchObject({ code: 'invalid-input', reason: '「1」的「1」的人像要写成 portrait:c_…，编号来自 muse_asset_card。' })
+})
+
+it('stops on a shot refused for a failed portrait nobody confirmed, then names it on the resume card and confirms it', async () => {
+  const { client, submitted } = gateway()
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('portrait-fallback-unconfirmed', '有人像入库没通过，确认后带上 confirm_portrait_fallback 再提交'))
+  const { batches } = await setup(client, { concurrency: 1 })
+  const params = { ...PARAMS, ratio: null }
+  const draft = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params, seconds: 'script', episodes: [{ episode: '1', shots: [
+    { shot: '1', prompt: '陈山回头', refs: ['portrait:c_1'], duration_sec: 5 }, { shot: '2', prompt: '陈山走远', refs: ['portrait:c_1'], duration_sec: 5 },
+  ] }] })
+  expect(draft.pending.portrait_fallback).toEqual([])
+  const view = await batches.start(draft, { sessionId: 'session-1', cwd: undefined })
+  expect(await settled(batches, view.batch_id)).toMatchObject({ state: 'stopped', totals: { failed: 1, queued: 1 }, stop: { reason: 'failed', episode: '1', shot: '1',
+    text: '这个镜头用到的人像入库没通过，网关没有收下这个镜头，也没扣钱；接着出时付款卡会写明这个人像改用原图生成，请对方确认。' } })
+  const fallback = { char_id: brandString<MusePortraitId>('c_1'), text: '这个人像入库没通过，会改用原图生成，可能被审核拦下；被拦下不扣钱' }
+  client.videoEstimate.mockResolvedValueOnce({ fen: 1000, basis: '按秒', items: [{ fen: 1000, basis: '按秒' }], portrait_fallback: [fallback] })
+  const again = await batches.replan(view.batch_id, {})
+  expect(again.pending.portrait_fallback).toEqual([{ ...fallback, episode: '1', shot: '1', shots: 2 }])
+  expect(client.videoEstimate.mock.calls.at(-1)![0]).toEqual([{ model: 'seedance-2.0', resolution: '720p', duration_sec: 5, shots: 2, portraits: ['c_1'] }])
+  await batches.start(again, { sessionId: 'session-1', cwd: undefined })
+  expect(await settled(batches, view.batch_id)).toMatchObject({ state: 'done' })
+  expect(confirmations(submitted, view.batch_id)).toEqual([['-1-r1', true], ['-2', true]])
 })

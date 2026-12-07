@@ -37,12 +37,15 @@ import { HitSelector } from './hits/selector.ts';
 import { loadServiceIdentity } from './hits/service-auth.ts';
 import { checkDouyinTopic } from './hits/douyin-topic.ts';
 import { DouyinSearchCache, DouyinSearchService, DtkReader, dtkKey } from './douyin-search.ts';
+import type { DouyinPost } from '../shared/douyin-search.ts';
 import { managedDouyinSearch, DouyinIdentityStore, DtkAdminClient, legacyRotationPause } from './douyin-identities.ts';
 import { readDtkAdminCredentials } from './douyin-identities-credentials.ts';
 import { createTosObjectStore, DouyinDownloadManager, readTosCredentials } from './douyin-downloads.ts';
 import { LvpaopaoStore } from './lvpaopao/store.ts';
 import { DouyinSourceStore } from './douyin-source-store.ts';
 import { feishuSender, loadFeishuWebhook, LvpaopaoWatchdog } from './lvpaopao/watchdog.ts';
+import { loadRankSettings } from './rank-settings.ts';
+import { DouyinCollection } from './douyin-collection.ts';
 
 const config = resolveConfig();
 // Console mode: people reach the station only through the Muse console's socket; the TCP port keeps the machine routes
@@ -50,6 +53,7 @@ const config = resolveConfig();
 const museSignIn = config.mode === 'server' && config.authentication !== 'trusted-proxy';
 const service = config.serviceTokenFile ? await loadServiceIdentity(config.serviceTokenFile) : undefined;
 const hitRules = await loadHitRules(config.hitRulesFile);
+const rank = await loadRankSettings(config.rankFile);
 const lvpaopaoService = config.lvpaopaoTokenFile ? await loadServiceIdentity(config.lvpaopaoTokenFile, 'lvpaopao-collector', 'MUSE_DATA_LVPAOPAO_TOKEN_FILE') : undefined;
 const lvpaopaoWebhook = config.lvpaopaoAlertWebhookFile ? await loadFeishuWebhook(config.lvpaopaoAlertWebhookFile) : undefined;
 // Feishu departments admit members beyond the private list and label everyone's department; the last good sync is kept on disk.
@@ -155,6 +159,10 @@ try {
   // Once a Beijing day, every known Douyin topic is read through the same accounts, pauses and topic budget as the searches.
   const topicDaily = dtk ? new DouyinTopicDaily(database, () => hitStore.topics(), dtk, config.douyinTopicDaily) : undefined;
   await topicDaily?.initialize();
+  // The 抖音全部收录 and 抖音日增榜 read the topic readings and record pages members' searches fetch from Douyin.
+  const douyinCollection = topicDaily ? new DouyinCollection(database, { topics: () => hitStore.topics(), latest: () => topicDaily.latest(),
+    works: ids => repository.worksByIds(ids) }) : undefined;
+  await douyinCollection?.initialize();
   // Clips and hot comments of the same dramas, through the same accounts and search budget, after the morning topic
   // reading; readings are archived to TOS as private objects and kept for good.
   let clipArchive: ClipArchive | undefined;
@@ -187,7 +195,11 @@ try {
   const douyinSearch = managed ? new DouyinSearchService(managed.search, (keys, key) => repository.worksByTitle('hongguo', keys, key), {
     cache: new DouyinSearchCache(database, { ttlMs: config.douyinSearchCacheMs }),
     refuseSearch: managed.refuse,
+    ...(douyinCollection ? { collect: (posts: DouyinPost[], observedAt: string) => douyinCollection.record(posts, observedAt) } : {}),
   }) : undefined;
+  // Pages already in the search cache are recorded at the time Douyin answered them; a failure leaves them out and is logged.
+  try { await douyinSearch?.collectCached(); }
+  catch (error) { console.error('[muse-data-web] douyin collection skipped cached search pages:', error instanceof Error ? error.message.slice(0, 200) : 'Error'); }
   // Downloads need both the read-only DTK key and the TOS key file; the key values are never logged.
   // A missing or unreadable key file leaves downloads off with 「TOS 未配置」 instead of stopping the station.
   let douyinDownloads: DouyinDownloadManager | undefined;
@@ -208,7 +220,8 @@ try {
     douyinIdentity: { store: identityStore, ...(dtkAdmin ? { admin: dtkAdmin } : {}), pauseMs: config.douyinIdentityPauseMs },
     douyinSources: new DouyinSourceStore(database), douyinDownloads, douyinDownloadsUnavailable, directory, mode: config.mode,
     authentication: config.authentication, publicOrigin: config.publicOrigin, novels: { library: novelLibrary, manager: novels },
-    hits: { store: hitStore, selector: hitSelector }, ...(topicDaily ? { douyinTopicDaily: topicDaily } : {}),
+    hits: { store: hitStore, selector: hitSelector }, ...(topicDaily ? { douyinTopicDaily: topicDaily } : {}), rank,
+    ...(douyinCollection ? { douyinCollection } : {}),
     ...(clipCollector ? { douyinClips: clipCollector } : {}), enabledPlatforms: DATA_PLATFORMS, port: config.port };
   const consoleMode = config.authentication === 'console';
   const { app } = createApp({ ...shared, accountIdentity, identity, service, lvpaopao: { store: lvpaopao, ...(lvpaopaoService ? { service: lvpaopaoService } : {}) },

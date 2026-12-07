@@ -1,6 +1,6 @@
 /** Browser-approved Desktop login. Redemption secrets stay in the Host until completion or cancellation. */
 import { museAccountAllowed } from './account-pin.ts'
-import { MuseGatewayError, createMuseAccountGateway, museGatewayOrigin } from './gateway.ts'
+import { MuseGatewayError, createMuseAccountGateway, museGatewayOrigin, museGatewayStatusFailure } from './gateway.ts'
 import { writeMuseSession } from './session.ts'
 import type { MuseBrowserLoginAttempt, MuseBrowserLoginId, MuseBrowserLoginResult } from './types.ts'
 
@@ -50,7 +50,7 @@ export class MuseBrowserLogin {
       throw new MuseGatewayError('gateway-unavailable')
     }
     if (response.status === 429) throw new MuseGatewayError('rate-limited')
-    if (response.status !== 410 && !response.ok) throw new MuseGatewayError('gateway-rejected')
+    if (response.status !== 410 && !response.ok) throw museGatewayStatusFailure(response.status)
     return response
   }
 

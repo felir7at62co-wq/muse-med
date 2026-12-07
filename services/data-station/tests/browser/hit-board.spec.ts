@@ -28,7 +28,7 @@ function item(n: number, job: Partial<TranscriptionJob> | null, extra: Partial<H
   };
 }
 
-test('renders pipeline stages, episode progress, IP labels, video links and 立即转写', async ({ page }) => {
+test('renders pipeline stages, episode progress, IP labels and video links without 立即转写', async ({ page }) => {
   const directory = 'download-video-date/hongguo/20261115/7600000000000000003/';
   const items = [
     item(1, { state: 'transcribing', lane: 'new', progress: { episode: 12, totalEpisodes: 65, message: null, updatedAt: '2026-11-15T02:00:00.000Z' } }),
@@ -71,7 +71,7 @@ test('renders pipeline stages, episode progress, IP labels, video links and 立�
   await expect(rows.nth(3)).toContainText('程序检查两次未通过');
   await expect(rows.nth(4)).toContainText('复核淘汰');
   await expect(rows.nth(4).getByTestId('hit-review')).toHaveText('复核理由：校园青春恋爱为主，整体受众偏年轻');
-  await expect(page.getByTestId('hit-board').getByRole('button', { name: /转写/ })).toHaveCount(0);
+  await expect(page.getByTestId('hit-board').getByRole('button', { name: /立即转写/ })).toHaveCount(0);
   await expect(page.getByTestId('hit-summary')).toContainText('复核淘汰 1');
   await expect(rows.nth(0).getByTestId('hit-topic')).toContainText('1.32亿 播放');
   await expect(rows.nth(3).getByTestId('hit-topic')).toContainText('没有同名话题');

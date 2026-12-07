@@ -6,14 +6,14 @@ import Schema from '@deepseek-ai/schemastery'
 import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { releaseOnUserMessage } from '@deepseek-ai/dsh-tools/user-message-release'
 import { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
-import { finishAudioTranscription, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount } from './runner.ts'
+import { finishAudioTranscription, pendingTranscriptionSources, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount } from './runner.ts'
 
 /**
  * A release check's answer: the release id per input (inputs without one go ahead unstamped) and, when the Host lets
- * unreleased inputs go ahead, a sentence the caller must see; or the refusal.
+ * unreleased inputs go ahead, a sentence the caller must see. A granted reservation is released when start settles.
  */
 export type TranscribeReleaseVerdict =
-  | { go: true; releases: Readonly<Record<string, string>>; notice?: string }
+  | { go: true; releases: Readonly<Record<string, string>>; notice?: string; releaseReservation?: () => void }
   | { go: false; reason: string }
 
 /**
@@ -23,10 +23,15 @@ export type TranscribeReleaseVerdict =
 export interface TranscribeReleaseGate {
   /**
    * Decide one start.
-   * @param request - The running call, its absolute project root and the absolute media files it would submit.
-   * @returns The release id per input, or the refusal.
+   * @param request - The running call, its absolute project and media paths, and a reader of existing pending receipts.
+   * @returns Release IDs and any reservation for the start, or the refusal.
    */
-  check(request: { exec: ToolRunContext; project: string; inputs: readonly string[] }): Promise<TranscribeReleaseVerdict>
+  check(request: {
+    exec: ToolRunContext
+    project: string
+    inputs: readonly string[]
+    pendingSources(project: string): Promise<readonly string[]>
+  }): Promise<TranscribeReleaseVerdict>
 }
 
 /** Cordis row name for model-visible speech transcription. */
@@ -213,7 +218,7 @@ export function apply(ctx: Context, config: Config): void {
   }
   ctx.tools.register(defineTool({
     name: 'audio_transcribe',
-    description: '使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张收据，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。收据只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect；不要删除收据，删了就丢了原任务 ID，再 start 会重新计费。需要先登录 Muse。',
+    description: '使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张收据，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。收据只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect；不要删除收据，删了就丢了原任务 ID，再 start 会重新计费。说转写准不准、错几处，只能拿用户给的台词原文逐字比，并写明拿什么比的；剧本不是台词原文，没有原文时只说听到了什么、说明没法逐字核对。需要先登录 Muse。',
     parameters: {
       method: { type: 'string', required: true, enum: ['start', 'inspect', 'status', 'refresh'], description: 'start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张收据，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。' },
       project: { type: 'string', required: true, description: '项目根目录，保存 transcript/jobs 收据及 transcript/raw 版本结果。' },
@@ -250,16 +255,22 @@ export function apply(ctx: Context, config: Config): void {
         const inputs = args.inputs ?? [single]
         const gate = ctx.get('museTranscribeRelease') as TranscribeReleaseGate | undefined
         const sources = inputs.map(input => resolve(project, input))
-        const verdict = gate === undefined ? undefined : await gate.check({ exec, project: resolve(project), inputs: sources })
+        const verdict = gate === undefined ? undefined : await gate.check({
+          exec, project: resolve(project), inputs: sources, pendingSources: pendingTranscriptionSources,
+        })
         if (verdict !== undefined && !verdict.go) throw new Error(verdict.reason)
         const release = verdict === undefined ? undefined : (source: string) => verdict.releases[source]
         const notice = verdict?.notice === undefined ? {} : { release_notice: verdict.notice }
-        if (args.inputs !== undefined) {
-          return { ...await startAudioTranscriptionBatch(project, args.inputs, args.language ?? 'zh', account, config, undefined, args.purpose,
+        try {
+          if (args.inputs !== undefined) {
+            return { ...await startAudioTranscriptionBatch(project, args.inputs, args.language ?? 'zh', account, config, undefined, args.purpose,
+              exec.signal, pacing, release), ...notice }
+          }
+          return { ...await startAudioTranscription(project, single, args.language ?? 'zh', account, config, undefined, args.purpose,
             exec.signal, pacing, release), ...notice }
+        } finally {
+          verdict?.releaseReservation?.()
         }
-        return { ...await startAudioTranscription(project, single, args.language ?? 'zh', account, config, undefined, args.purpose,
-          exec.signal, pacing, release), ...notice }
       }
       if (args.method === 'refresh') {
         if (args.receipts === undefined || args.receipts.length === 0) throw new ToolArgsError(['refresh requires receipts'])

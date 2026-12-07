@@ -7,6 +7,7 @@ import {openExport} from './export.mjs';
 import {exportJubian,jubianConnected,jubianCopiedAt,jubianPeople,jubianProject,jubianProjects} from './jubian.mjs';
 // The gateway's own schema, so a column the gateway renames fails here.
 import {openJubianDb} from '../muse-accounts/jubian-sync.mjs';
+import {jubianProjectsBody} from './pages/jubian.mjs';
 
 const DAY=86_400_000,NOW=Date.UTC(2026,10,30,4,0,0);
 const A='aaaaaaaaaaaaaaaa',B='bbbbbbbbbbbbbbbb',C='cccccccccccccccc';
@@ -91,4 +92,10 @@ test('before the first copy everything is empty', async t=>{
  assert.deepEqual(jubianPeople(target,{all:true}),[]);
  assert.deepEqual(jubianProjects(target,{all:true}),[]);
  assert.equal(jubianCopiedAt(target),null);
+});
+
+test('with 剧变 copied but nobody in scope, the page sends people to fill their own account token',()=>{
+ const body=connected=>jubianProjectsBody({base:'/console',people:[],projects:[],connected,copiedAt:connected?NOW:null,now:NOW,nameOf:()=>null});
+ assert.match(body(true),/还没有人在连接器里填自己的剧变账号令牌/);assert.match(body(true),/href="\/console\/connectors#jubian"/);
+ assert.match(body(false),/剧变还没接上/);assert.doesNotMatch(body(false),/connectors#jubian/);
 });

@@ -39,7 +39,7 @@ For a truncated reference, an optional spill backend saves the full captured tex
 
 ### Finding sessions to reference
 
-`listCandidates(agent, query?, limit?)` lists sessions other than the agent's own, filters case-insensitively by id, working directory, projected title, or display title, and ranks same-directory sessions first. Each candidate carries its latest title as `label`, falling back to the session id when the title is absent or unreadable. Its display title prefers a subagent's durable creation label over that title. The candidate also reports whether its working directory is the requesting agent's so a host can surface a location only when it distinguishes the row. Browser consumers call the same discovery as `ctx.remote.sessionReferenceResolver.candidates`, which labels the canonical mention with `displayTitle` when present.
+`listCandidates(agent, query?, limit?)` lists sessions other than the agent's own, filters case-insensitively by id, working directory, projected title, or display title, and ranks same-directory sessions first. Each candidate carries its latest title as `label`, falling back to the session id when the title is absent or unreadable. Its display title prefers a subagent's durable creation label over that title. The candidate also reports whether its working directory is the requesting agent's so a host can surface a location only when it distinguishes the row. Browser consumers call the same discovery as `ctx.remote.sessionReferenceResolver.candidates`, which labels the canonical mention with `displayTitle` when present. A deployment whose Session list is not something its users recognize sets `sessionCandidates: false`: discovery then lists nothing and reads no Session, and references are inserted through the host's own chooser.
 
 ### Configuration
 
@@ -47,6 +47,7 @@ For a truncated reference, an optional spill backend saves the full captured tex
 |---|---|---|
 | `maxReferences` | `3` | Maximum distinct source sessions in one prepared message; must not exceed `3` |
 | `candidateLimit` | `50` | Default candidate count returned to a host |
+| `sessionCandidates` | `true` | Whether discovery lists Sessions at all; `false` returns no candidates, so a host's `@` menu keeps its other sources, while a mention the host inserts another way still resolves |
 | `maxReferenceBytes` | automatic | Explicit maximum serialized JSON bytes per source; overrides the automatic budget exactly |
 | `referenceContextFraction` | `0.2` | Context-window fraction per source, from `0` to `1` |
 

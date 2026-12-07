@@ -1,0 +1,8 @@
+{
+ "version": 1,
+ "sources": [
+  {"id": "company", "title": "公司", "path": "/var/lib/muse-console/knowledge/company", "default": "company"},
+  {"id": "cloud", "title": "云上笔记", "path": "/var/lib/muse-console/knowledge/cloud", "default": "company", "skip": ["待合并"], "pages": 20000},
+  {"id": "owner", "title": "主人", "path": "/var/lib/muse-console/knowledge/owner", "default": null}
+ ]
+}

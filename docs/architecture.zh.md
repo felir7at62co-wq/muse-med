@@ -42,7 +42,7 @@ dsh --profile web --dump-config
 
 Node 应用通过 `dsh --profile <name>` 或 `dsh <name>` 启动随附 profile。由于 `plugin` 表示管理命令，同名 profile 必须用 `--profile plugin` 选择。TypeScript SDK 从其同版本 `dsh` 依赖选择 `sdk`。自定义组合使用 profile 与有序 patch，而不是另一个可执行文件或内联应用树。同一 launcher 运行仓库自有的 `sdk-minimal` 组合包，不接受调用方提供的 Cordis 配置树。
 
-Vendored CLI、仅用于构建和测试的可执行文件、进程内直接挂载插件以及私有浏览器 WebWorker 预览都不属于 Harness 应用启动器。[`verify-application-entrypoints`](../scripts/verify-application-entrypoints.ts)将每个包 bin、可执行源码、根 demo 以及根脚本 `start:web` 与 `dev:web` 归入显式类别，并拒绝任何绕过 `dsh` 的 Node 应用路径。
+Vendored CLI、仅用于构建和测试的可执行文件、管理台客户端命令 `muse`、进程内直接挂载插件以及私有浏览器 WebWorker 预览都不属于 Harness 应用启动器。[`verify-application-entrypoints`](../scripts/verify-application-entrypoints.ts)将每个包 bin、可执行源码、根 demo 以及根脚本 `start:web` 与 `dev:web` 归入显式类别，并拒绝任何绕过 `dsh` 的 Node 应用路径。
 
 Python 运行时 wheel 将 `dsh` 打包为 `deepseek-harness-sdk-runtime-<platform>-<arch>`。客户端默认以显式 Harness home 启动 `dsh --profile sdk`，极简示例选择 `sdk-minimal`。Python 暴露 profile 与有序 patch，而不是完整 Cordis 树；`dsh plugin` 安装持久外部插件。已删除的私有直读配置载体没有兼容 bin 或回退 parser。
 

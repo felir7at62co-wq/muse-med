@@ -9,11 +9,12 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { createUserMessage, ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apply, Config, type TranscribeReleaseGate } from '../src/index.ts'
-import { finishAudioTranscription, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioBatchResult, type AudioRunResult, type AudioRefreshResult } from '../src/runner.ts'
+import { finishAudioTranscription, pendingTranscriptionSources, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioBatchResult, type AudioRunResult, type AudioRefreshResult } from '../src/runner.ts'
 
 vi.mock('../src/runner.ts', () => ({
   startAudioTranscription: vi.fn(async () => ({ status: 'processing', receipt: 'project/transcript/jobs/source-v1.json', job_id: 'job' })),
   startAudioTranscriptionBatch: vi.fn(async () => ({ items: [{ input: 'ep1.mp4', status: 'processing', receipt: 'project/transcript/jobs/ep1-v1.json', job_id: 'job' }] })),
+  pendingTranscriptionSources: vi.fn(async () => []),
   probeMediaDuration: vi.fn(async () => 30),
   finishAudioTranscription: vi.fn(async () => ({ status: 'complete', receipt: 'project/transcript/jobs/source-v1.json', job_id: 'job' })),
   refreshAudioTranscriptions: vi.fn(async () => ({ items: [] })),
@@ -33,7 +34,7 @@ async function fixture(gate?: TranscribeReleaseGate, nextStep: readonly UserMess
   if (gate !== undefined) ctx.provide('museTranscribeRelease', gate)
   const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
   await ctx.plugin(MuseAccountService, { controller: {
-    details: async () => { throw new Error('Unused fixture details') },
+    details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status, logout: status, login: async () => { throw new Error('login is not part of a model tool call') },
   } })
   await ctx.plugin(SystemPrompt).await()
@@ -268,12 +269,22 @@ it('asks the transcription releases before start, refuses without starting, and 
   expect(JSON.stringify(refused)).toContain('第 2 集没有转写放行')
   expect(startAudioTranscriptionBatch).not.toHaveBeenCalled()
   expect(check.mock.calls[0]?.[0]).toMatchObject({ project: resolve(workspace, 'project'),
-    inputs: [resolve(workspace, 'project', '原片/0001.mp4'), resolve(workspace, 'project', '原片/0002.mp4')] })
+    inputs: [resolve(workspace, 'project', '原片/0001.mp4'), resolve(workspace, 'project', '原片/0002.mp4')], pendingSources: pendingTranscriptionSources })
   expect((await call({ method: 'start', project: 'project', input: '原片/0001.mp4' })).isError).toBe(false)
   const release = vi.mocked(startAudioTranscription).mock.calls.at(-1)?.[9]
   expect(release?.(resolve(workspace, 'project', '原片/0001.mp4'))).toBe('r-1a2b3c4d')
   await call({ method: 'inspect', project: 'project', receipt: 'transcript/jobs/source-v1.json' })
   expect(check).toHaveBeenCalledTimes(2)
+})
+
+it('releases the reserved backlog slot after a refused batch or a successful single start', async () => {
+  const releaseReservation = vi.fn()
+  const { call } = await fixture({ check: async () => ({ go: true, releases: {}, releaseReservation }) })
+  vi.mocked(startAudioTranscriptionBatch).mockRejectedValueOnce(new Error('fixture upload failed'))
+  expect((await call({ method: 'start', project: 'project', inputs: ['ep1.mp4'] })).isError).toBe(true)
+  expect(releaseReservation).toHaveBeenCalledTimes(1)
+  expect((await call({ method: 'start', project: 'project', input: 'ep1.mp4' })).isError).toBe(false)
+  expect(releaseReservation).toHaveBeenCalledTimes(2)
 })
 
 it('starts without a release check where the Host has none', async () => {

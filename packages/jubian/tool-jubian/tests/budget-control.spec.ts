@@ -76,11 +76,12 @@ it('accepts an actual answer only for the matching project budget question and r
 
 it('shares Settings read/update with the exact authorization used by tools without restart', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jubian-budget-remote-')); roots.push(root)
-  const ledger = new JubianLedger({ root, defaultLimitCents: () => 400000 })
+  const ledger = new JubianLedger({ root, unbudgetedProjects: () => 'uncapped' })
   const ctx = new Context()
   const fiber = ctx.plugin(JubianBudgets, { ledger })
   await fiber
   const before = await ctx.jubianBudget.read(2708)
+  expect(before).toMatchObject({ limit_cents: null, source: 'uncapped' })
   const after = await ctx.jubianBudget.update(2708, 500000, before.revision)
   expect(after).toMatchObject({ limit_cents: 500000, source: 'project' })
   expect(await ctx.jubianBudget.read(2708)).toEqual(after)
@@ -156,7 +157,7 @@ it('accepts exact custom CNY consent without requiring suggested options', () =>
 it('projects real storage and deployment reader failures into the remote budget error', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jubian-budget-failures-')); roots.push(root)
   let failure: Error | string = new Error('budget reader unavailable')
-  const ledger = new JubianLedger({ root, defaultLimitCents: () => { throw failure } })
+  const ledger = new JubianLedger({ root, unbudgetedProjects: () => { throw failure } })
   const ctx = new Context()
   try {
     await ctx.plugin(JubianBudgets, { ledger })

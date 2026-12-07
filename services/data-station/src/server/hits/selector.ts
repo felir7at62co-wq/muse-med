@@ -157,7 +157,18 @@ export class HitSelector {
     return result;
   }
 
-  private evaluate(work: Work, sink: SinkEvaluation, reading: HongguoDetail | null, ip: IpMatch, douyin: DouyinTopicCheck | null = null, gate = false): HitEvaluation {
+  /**
+   * A read topic judged by its saved views against the current line, so a changed `douyin.minPlays` applies without reading
+   * Douyin again; topic views only grow, so views over the line when read are over it now.
+   */
+  private againstLine(check: DouyinTopicCheck): DouyinTopicCheck {
+    if (check.state !== 'pass' && check.state !== 'below') return check;
+    const state = (check.viewCount ?? 0) > this.rules.douyin.minPlays ? 'pass' : 'below';
+    return state === check.state ? check : { ...check, state };
+  }
+
+  private evaluate(work: Work, sink: SinkEvaluation, reading: HongguoDetail | null, ip: IpMatch, read: DouyinTopicCheck | null = null, gate = false): HitEvaluation {
+    const douyin = read && this.againstLine(read);
     const collection = collectionOf(work, reading);
     const completion = completionOf(reading, this.rules);
     const unmet: string[] = [];
@@ -259,10 +270,10 @@ export class HitSelector {
     }
   }
 
-  /** Whether a drama's Douyin topic should be (re)checked: never checked, below or not found after the recheck time, or an error after the retry time. */
+  /** Whether a drama's Douyin topic should be (re)checked: never checked, below the current line or not found after the recheck time, or an error after the retry time. */
   private needsTopic(check: DouyinTopicCheck | undefined): boolean {
     if (!check) return true;
-    if (check.state === 'pass') return false;
+    if (this.againstLine(check).state === 'pass') return false;
     const hours = check.state === 'error' ? this.rules.douyin.errorRetryHours : this.rules.douyin.recheckHours;
     return this.now() - Date.parse(check.checkedAt) >= hours * HOUR;
   }

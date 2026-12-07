@@ -39,9 +39,12 @@ async function start(home, logs, inspect) {
   const agentOf = (sessionId) => {
     if (!agents.has(sessionId)) {
       const calls = []
+      // The ids of inbox messages a wake was asked for, as DSH's Agent.wakePending takes them.
+      const wakes = []
       const inbox = { nextStep: [], nextTurn: [], remove: () => false }
       const keep = (message) => { calls.push(message) }
-      agents.set(sessionId, { session: { id: sessionId }, calls, inbox, followup: keep, steer: keep, cancel() {} })
+      const wakePending = (id) => { wakes.push(id); return [...inbox.nextStep, ...inbox.nextTurn].some(message => message.id === id) }
+      agents.set(sessionId, { session: { id: sessionId }, calls, wakes, inbox, followup: keep, steer: keep, wakePending, cancel() {} })
     }
     return agents.get(sessionId)
   }
@@ -591,12 +594,14 @@ test('a message a shutdown cancelled is sent again once; one still waiting, take
 
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const second = await start(home)
-  // A hard stop keeps the inbox: that message runs when the Session wakes.
+  // A hard stop keeps the inbox: that message is not sent again, the Session is woken for it.
   second.agentOf('b').inbox.nextTurn.push(numbers)
   t.mock.timers.tick(3000)
   await settle(() => second.agentOf('b').calls.length === 1)
   const [again] = second.agentOf('b').calls
   assert.deepEqual([again.source.exchangeId, again.source.role], [plan.source.exchangeId, 'request'])
+  await settle(() => second.agentOf('b').wakes.length === 1)
+  assert.deepEqual(second.agentOf('b').wakes, [numbers.id])
   assert.match(text(again), /^\[Message from Chief · DeepSeek Harness restarted before it could reach you\]\nDraft the plan$/)
   // The resend is the same exchange, not a new one.
   const exchanges = (await second.call('exchange', { a: 'a', b: 'b' })).value
@@ -609,6 +614,27 @@ test('a message a shutdown cancelled is sent again once; one still waiting, take
   t.mock.timers.tick(3000)
   await settle(() => third.agentOf('b').calls.length === 2)
   assert.deepEqual(third.agentOf('b').calls.map(message => message.source.exchangeId), [plan, numbers].map(message => message.source.exchangeId))
+})
+
+test('a message a hard stop kept in the inbox wakes the idle Session after a restart, without being sent again', async (t) => {
+  // 2026-12-04 feedback: a Bot's unread messages stayed queued through two restarts while its Session sat idle.
+  const home = freshHome(t)
+  const first = await start(home)
+  await first.tool('message_bot', { to: 'Writer', message: 'Go on from episode 72', when: 'queue' }, 'a')
+  await settle(() => (notes(home).queued.b ?? []).length === 1)
+  const [kept] = first.agentOf('b').calls
+  assert.ok(kept.id)
+  await first.stop()
+
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const second = await start(home)
+  second.agentOf('b').inbox.nextTurn.push(kept)
+  t.mock.timers.tick(3000)
+  await settle(() => second.agentOf('b').wakes.length === 1)
+  assert.deepEqual(second.agentOf('b').wakes, [kept.id])
+  assert.equal(second.agentOf('b').calls.length, 0)
+  // The note stays until a turn takes the message up.
+  assert.equal((notes(home).queued.b ?? []).length, 1)
 })
 
 test('a queued request kept over a restart is sent again however old, and the asker is told it was late', async (t) => {

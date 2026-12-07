@@ -142,7 +142,7 @@
     "commit": "4c8bc4afae5296547ee4f243b82fa2e9258443d1",
     "license": "Apache-2.0",
     "localModifications": {
-      "description": "Use native root-session ownership, atomic pending records and stable answer delivery; retain input and show recoverable client failures; build client.js independent of an enclosing tsconfig.",
+      "description": "Use native root-session ownership, atomic pending records and stable answer delivery; retain input and show recoverable client failures; build client.js independent of an enclosing tsconfig; the show_view description says a view keeps no state and is never a to-do card.",
       "files": {
         "client.js": {
           "upstreamSha256": "2e81d2d8e678dd969164fb347daff6cc60a0c3936d02e1d37a4a997aa12d1fce",
@@ -167,6 +167,10 @@
         "src/client/tail.js": {
           "upstreamSha256": "e2ba722a02050bb3f6ef1f13c771757a5a1ecc23e75c5a969dd8f64e62e582b3",
           "sha256": "d25222fcbc2e98d6fada2683813df56ab329241318dcdb7ea4e9e46b773cae12"
+        },
+        "src/core/tool-schema.js": {
+          "upstreamSha256": "c9a15d84c46d95ddd2d7d24255e86046288a67f37b19945a5ee75cff7fcd9435",
+          "sha256": "5ebf10bf43a9847af3b901f9ffec755e1437d841e64e4ae52dfd8119cdec921a"
         },
         "src/host/install.js": {
           "upstreamSha256": "f93932cf8a8ff5108c2dc2c8df1f85417cd68bec5b6919747fad1670b3ff19fa",

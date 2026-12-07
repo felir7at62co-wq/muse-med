@@ -1,0 +1,5 @@
+{
+  "productionOrigin": "https://muse.aigc-pipeline.cn",
+  "androidManifestKey": "cn.aigcpipeline.muse.GATEWAY_ORIGIN",
+  "androidUpdateFeed": "https://muse.tos-cn-beijing.volces.com/releases/feeds/android/download.json"
+}

@@ -6,6 +6,7 @@
 import {escape,number,tint,initial,seg,icon,ICONS,chip} from '../html.mjs';
 import {TAG_SETS,TAG_COLORS,STAGES,FIELDS,doneShare,todayOf,daysBetween,addDays,mondayOf,weekName} from '../tasks.mjs';
 import {filterBar,FILTER_KEYS} from '../filters.mjs';
+import {walletWords} from '../quota-people.mjs';
 
 /** Extra classes for this page. */
 export const TASKS_CSS=`.cdl{display:flex;flex-direction:column;padding:4px 0 6px}.cdh{display:flex;align-items:center;gap:8px;padding:10px 16px 6px}.cdh b{font-weight:600}
@@ -125,7 +126,8 @@ dialog.pop.top{position:relative;margin:0 auto}
 @media (max-width:1100px){.wr{grid-template-columns:minmax(0,1fr) 320px}}
 @media (max-width:760px){.wr{grid-template-columns:1fr}.rail{position:static;max-height:none;order:-1}.shut{background:rgba(0,0,0,.34)}dialog.pop{position:fixed;left:0;right:0;top:auto;bottom:0;width:auto;max-height:84vh;margin:0;border-radius:16px 16px 0 0;border-width:.5px 0 0}
 .fcells{grid-template-columns:repeat(4,minmax(0,1fr))}.fc{padding:10px 12px 12px}.fc:nth-child(n+5){border-top:1px solid var(--line)}.fc:nth-child(5){border-left:0}.fc.al:last-child{grid-column:span 2}
-.tlw{--lw:128px !important}.tll{padding-left:12px}.pr{grid-template-columns:150px 420px 44px 140px}.ar{grid-template-columns:1fr}.kb{grid-auto-columns:78%}}`;
+.tlw{--lw:128px !important}.tll{padding-left:12px}.pr{grid-template-columns:150px 420px 44px 140px}.ar{grid-template-columns:1fr}.kb{grid-auto-columns:78%}}
+@media (max-width:760px){.tlsw{overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 26px),transparent);-webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 26px),transparent)}.tlsw[data-at-end]{mask-image:none;-webkit-mask-image:none}}`;
 
 const GLYPH={clock:'<circle cx="8" cy="8" r="5.8"></circle><path d="M8 4.8V8l2.2 1.6"></path>',plus:'<path d="M8 3v10M3 8h10"></path>',pen:'<path d="M10.5 3.2l2.3 2.3L6 12.3l-3 .7.7-3z"></path>',
  close:'<path d="M4 4l8 8M12 4l-8 8"></path>',trash:'<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 9h5.8l.6-9"></path>',up:'<path d="M4 9.5 8 5.5 12 9.5"></path>',down:'<path d="M4 6.5 8 10.5 12 6.5"></path>',
@@ -141,7 +143,8 @@ const pips=stage=>`<span class="pip s${stage.i}" role="img" aria-label="${escape
  * The task table page.
  * @param {object} data Everything the page shows: `base`, `csrf`, `state` (view and filters, see server.mjs; `state.filter` is
  *   the shared people filter, filters.mjs), `rows` (visible tasks with `stage`, `facts` and permissions, already narrowed to the filter's people), `tags`, `groups` (lead → name), `people` (pickers),
- *   `nameOf`, `today`, `can` (create, tags), `log` (the record column), `quota` (per person, for 人手), `notice`, `form` (values to show again).
+ *   `nameOf`, `disabledOf`, `today`, `can` (create, tags), `log` (the record column), `quota` (taskdata `walletsForPeople`, for 人手; null when unknown),
+ *   `notice`, `form` (values to show again).
  * @returns {string} Page body.
  */
 export function tasksBody(data){
@@ -154,7 +157,7 @@ export function tasksBody(data){
  const view=state.view==='candidates'?candidatesView(ctx):state.view==='table'?tableView(shown,ctx):state.view==='board'?boardView(shown,ctx):state.view==='people'?peopleView(shown,ctx):timelineView(shown,ctx);
  const views=[['timeline','时间线'],['table','表格'],['board','看板'],['people','人手'],['candidates','候选']];
  const head=`<div class="head"><h1>任务表</h1><span class="sp"></span>${seg(views.map(([id,label])=>({label,on:state.view===id,href:link({view:id==='timeline'?null:id,open:null,new:null})})),'看法')}
-<a class="btn" href="${escape(link({rail:state.rail?null:'log',rf:null,peek:null,set:null,paint:null,drop:null}))}"${state.rail?' aria-current="page"':''}>${icon(GLYPH.clock)}记录</a>${can.create?`<a class="btn go" href="${escape(link({new:'1',open:null}))}">${icon(GLYPH.plus)}新建</a>`:''}</div>`;
+<a class="btn" href="${escape(link({rail:state.rail?null:'log',rf:null,peek:null,set:null,paint:null,drop:null}))}"${state.rail?' aria-current="page"':''}>${icon(GLYPH.clock)}记录</a>${can.create?`<a class="btn" href="${escape(base+'/scripts?upload=tasks#upload')}">上传剧本并建任务</a><a class="btn go" href="${escape(link({new:'1',open:null}))}">${icon(GLYPH.plus)}新建</a>`:''}</div>`;
  const filters=`<div class="bar">${seg([{label:'全部',on:!state.sheet,href:link({sheet:null})},...tags.sets.sheet.map(tag=>({label:escape(tag.name),on:state.sheet===tag.id,href:link({sheet:tag.id})}))],'分表')}
 ${can.tags?`<a class="ib" href="${escape(link({rail:'tags',set:'sheet'}))}" aria-label="管理分表" title="管理分表">${icon(GLYPH.pen)}</a>`:''}
 ${state.filter?filterBar(state.filter,{action:base+'/tasks',href:link,keep:Object.entries(state.link).filter(([key])=>!FILTER_KEYS.includes(key))}):''}
@@ -273,7 +276,8 @@ function timelineView(list,ctx){
  }).join('');
  const header=`<div class="tlr tlh" style="border-top:0"><span class="tll"></span><span class="tlt"><span class="wkl">${weeks.map(monday=>`<span>${escape(weekName(monday))}<small>${md(monday).replace('-','/')}–${Number(addDays(monday,6).slice(8,10))}</small></span>`).join('')}</span><span class="dys">${Array.from({length:days},(_,day)=>{const date=addDays(origin,day);return `<span class="${day===todayAt?'td':day%7>4?'off':''}"><i>${Number(date.slice(8,10))}</i></span>`;}).join('')}</span></span></div>`;
  if(!list.length)return '<div class="card"><div class="row" style="grid-template-columns:1fr"><span class="note">没有剧</span></div></div>';
- return `<div class="card cq"><div class="tw"><div class="tlw" style="--lw:232px;--days:${days};--cell:${cell}px;--now:calc(var(--lw) + ${(todayAt+.5)*cell-1}px)">${header}${sections}</div></div></div>`;
+ const weekStart=Math.floor(todayAt/7)*7;
+ return `<p class="swipehint" aria-hidden="true">${icon(ICONS.right)}左右滑动看四周排期</p><div class="card cq"><div class="tw tlsw" data-timeline-scroll="${weekStart*cell}" role="region" aria-label="时间线" tabindex="0"><div class="tlw" style="--lw:232px;--days:${days};--cell:${cell}px;--now:calc(var(--lw) + ${(todayAt+.5)*cell-1}px)">${header}${sections}</div></div></div>`;
 }
 
 // ---- 表格 ----
@@ -309,7 +313,7 @@ function boardView(list,ctx){
 
 // ---- 人手 ----
 function peopleView(list,ctx){
- const {groups,nameOf,today,members,quota}=ctx,origin=addDays(mondayOf(today),-7),days=28,todayAt=daysBetween(origin,today);
+ const {groups,nameOf,today,members,quota=null}=ctx,origin=addDays(mondayOf(today),-7),days=28,todayAt=daysBetween(origin,today);
  const ids=[...new Set(list.flatMap(row=>crew(row.task)))];
  const groupOf=id=>[...members].find(([,set])=>set.has(id))?.[0]??'';
  const weeks=[0,1,2,3].map(index=>addDays(origin,index*7));
@@ -319,8 +323,9 @@ function peopleView(list,ctx){
   const peak=Math.max(0,...perDay.map(items=>items.length));
   const cells=perDay.map((items,day)=>`<i class="${items.length?'h'+Math.min(4,items.length):''}${day===todayAt?' td':''}"${items.length?` title="${escape(items.map(row=>row.task.title).join('、'))}"`:''}>${items.length>1?items.length:''}</i>`).join('');
   const roles=[['编辑',mine.filter(row=>row.task.editor===id).length],['生成',mine.filter(row=>row.task.gens.includes(id)).length],['资产',mine.filter(row=>row.task.asset===id).length]].filter(([,count])=>count).map(([label,count])=>label+' '+count).join(' · ');
-  const q=quota.get(id),stopped=q&&(q.quotaFen===0||q.step===100),share=q?.quotaFen?Math.min(1,q.usedFen/q.quotaFen):0;
-  const quotaCell=q?`<span class="qbar"><span class="track"><i class="${stopped?'bad':q.step>=80?'warn':''}" style="width:${(100*share).toFixed(1)}%"></i></span><span${stopped?' class="bad"':''}>${q.quotaFen===null?'不限':'¥'+(q.usedFen/100).toFixed(2)+' / ¥'+(q.quotaFen/100).toFixed(0)}${stopped?' · 已停':''}</span></span>`:'<span></span>';
+  // 额度 is the money the person's wallet received (owner 12-04): what is left, or the state when it is spent or never came.
+  const w=quota?.people.get(id),[tone,label]=w?walletWords(w.state,quota.mode):['',''],share=w?.received>0?Math.min(1,Math.max(0,(w.received-w.left)/w.received)):0;
+  const quotaCell=w?`<span class="qbar" title="${escape(label)}"><span class="track"><i class="${tone==='bad'||tone==='warn'?tone:''}" style="width:${(100*share).toFixed(1)}%"></i></span><span${tone==='bad'?' class="bad"':''}>${w.state==='ok'||w.state==='low'?'剩 '+yuan(w.left):escape(label)}</span></span>`:'<span></span>';
   return {active:active.length,html:`<div class="pr"><span class="who">${av(id,nameOf)}<span class="two"><b>${escape(nameOf(id))}</b><span>${escape(roles)}</span></span></span><span class="heat">${cells}</span><span class="load${peak>=3?' warn':active.length?'':' zero'}">${number(active.length)}</span>${quotaCell}</div>`};
  };
  const keys=[...new Set(ids.map(groupOf))].sort((a,b)=>(a===''?1:0)-(b===''?1:0)||(groups.get(a)??'').localeCompare(groups.get(b)??'','zh-CN'));
@@ -333,9 +338,9 @@ function peopleView(list,ctx){
 }
 
 // ---- 分派悬浮窗 ----
-function personPicks(name,ids,selected,{nameOf,multi=false,none=true}){
- const chosen=new Set([selected].flat().filter(Boolean));
- return `<div class="picks">${ids.map(id=>`<label><input type="${multi?'checkbox':'radio'}" name="${name}" value="${escape(id)}"${chosen.has(id)?' checked':''}>${av(id,nameOf)}${escape(nameOf(id))}</label>`).join('')}${!multi&&none?`<label class="np"><input type="radio" name="${name}" value=""${chosen.size?'':' checked'}>没人</label>`:''}</div>`;
+function personPicks(name,ids,selected,{nameOf,disabledOf,multi=false}){
+ const chosen=new Set([selected].flat().filter(id=>ids.includes(id)));
+ return `<div class="picks">${ids.map(id=>`<label><input type="${multi?'checkbox':'radio'}" name="${name}" value="${escape(id)}"${chosen.has(id)?' checked':''}>${av(id,nameOf)}${escape(nameOf(id))}${disabledOf(id)?'（已停用）':''}</label>`).join('')}${!multi?`<label class="np"><input type="radio" name="${name}" value=""${chosen.size?'':' checked'}>没人</label>`:''}</div>`;
 }
 function tagPicks(set,selected,{tags,canTags}){
  return `<div><div class="picks">${tags.sets[set].map(tag=>`<label class="tagp"><input type="radio" name="${set}" value="${tag.id}"${selected===tag.id?' checked':''}><span class="tg c-${tag.color}">${escape(tag.name)}</span></label>`).join('')}<label class="np"><input type="radio" name="${set}" value=""${selected?'':' checked'}>不选</label></div>
@@ -348,8 +353,12 @@ function weekPicks(value,today){
 }
 function assignDialog(row,ctx){
  if(!row.canAssign)return '';
- const {base,csrf,nameOf,groups,scripts,today,link,tags,can}=ctx,task=row.task,form=ctx.form?.id===task.id?ctx.form.values:task;
- const staff=[...new Set([...(ctx.members.get(task.group)??[]),task.group,task.editor,task.asset,...task.gens].filter(Boolean))];
+ const {base,csrf,nameOf,disabledOf,groups,scripts,today,link,tags,can}=ctx,task=row.task,form=ctx.form?.id===task.id?ctx.form.values:task;
+ const staff=[...(ctx.members.get(task.group)??[]),task.group,task.editor,task.asset,...task.gens].filter(id=>id&&!disabledOf(id));
+ const choices=(field,multi=false)=>{
+  const ids=[...new Set([...staff,...[task[field]].flat().filter(Boolean)])];
+  return ids.length?personPicks(field,ids,form[field],{nameOf,disabledOf,multi}):'<span class="note" style="line-height:32px">先选组别</span>';
+ };
  const close=escape(link({open:null})+'#t'+task.id);
  const groupChoices=[...groups].filter(([lead])=>can.allGroups||lead===task.group);
  return `<a class="shut" href="${close}" aria-label="关掉" tabindex="-1"></a><dialog open class="pop" aria-label="分派 ${escape(task.title)}">
@@ -357,9 +366,9 @@ function assignDialog(row,ctx){
 ${ctx.notice&&ctx.form?.id===task.id?`<p class="notice" role="alert">${escape(ctx.notice)}</p>`:''}
 <form method="post" action="${escape(base+'/tasks/'+task.id)}">${hidden('csrf',csrf)}${hidden('version',task.version)}${hidden('back',link({open:null}))}
 <div class="ar"><span>剧名</span><div class="ins"><input type="text" name="title" value="${escape(form.title)}" maxlength="200" required aria-label="剧名"><input type="text" name="rename" value="${escape(form.rename)}" maxlength="200" placeholder="改名" aria-label="改名"><input type="text" name="note" value="${escape(form.note)}" maxlength="500" placeholder="备注" aria-label="备注"></div></div>
-<div class="ar"><span>编辑</span>${staff.length?personPicks('editor',staff,form.editor,{nameOf}):'<span class="note" style="line-height:32px">先选组别</span>'}</div>
-<div class="ar"><span>生成</span>${staff.length?personPicks('gens',staff,form.gens,{nameOf,multi:true}):'<span class="note" style="line-height:32px">先选组别</span>'}</div>
-<div class="ar"><span>资产师</span>${staff.length?personPicks('asset',staff,form.asset,{nameOf}):'<span class="note" style="line-height:32px">先选组别</span>'}</div>
+<div class="ar"><span>编辑</span>${choices('editor')}</div>
+<div class="ar"><span>生成</span>${choices('gens',true)}</div>
+<div class="ar"><span>资产师</span>${choices('asset')}</div>
 <div class="ar"><span>组别</span><div class="picks">${groupChoices.map(([lead,name])=>`<label class="np"><input type="radio" name="group" value="${escape(lead)}"${form.group===lead?' checked':''}>${escape(name)}</label>`).join('')}${can.allGroups?`<label class="np"><input type="radio" name="group" value=""${form.group?'':' checked'}>不分组</label>`:''}</div></div>
 <div class="ar"><span>制作周</span>${weekPicks(form.week,today)}</div>
 <div class="ar"><span>日子</span><div class="ins"><input type="date" name="start" value="${escape(form.start??'')}" aria-label="开工"><input type="date" name="due" value="${escape(form.due??'')}" aria-label="交付"></div></div>
@@ -429,7 +438,7 @@ const dayText=(ms,today)=>{const date=new Date(ms+8*3_600_000).toISOString().sli
 function entryHtml(entry,index,ctx){
  const {base,csrf,link,state,log,nameOf,tags}=ctx,task=entry.task?log.tasksById.get(entry.task):null;
  const who=entry.via==='system'?`<span class="av mini sys" aria-hidden="true">${icon(ICONS.tasks)}</span><b>系统</b>`:`${av(entry.actor,nameOf,'mini')}<b>${escape(nameOf(entry.actor))}</b>`;
- const label=entry.note==='undo'?'<span class="tag">撤回</span>':entry.note==='back'?'<span class="tag">恢复</span>':entry.via==='muse'?'<span class="tag">Muse</span>':'';
+ const label=entry.note==='undo'?'撤回':entry.note==='back'?'恢复':entry.via==='system'?entry.note:entry.via==='muse'?'Muse':null;
  const target=state.rf===''?`<div class="hx">${task?`<a class="tgt${task.deletedAt?' gone':''}" href="${escape(link({rf:task.id,peek:null}))}">${escape(task.title)}</a>${task.style?tagChip(tags,task.style):''}`:entry.set?`<a class="tgt" href="${escape(link({rf:'tags',peek:null}))}">${escape(TAG_SETS[entry.set])}</a>`:''}</div>`:'';
  const acts=[];
  if(entry.undone)acts.push('<span class="note" style="padding-left:10px">已撤回</span>');
@@ -443,7 +452,7 @@ function entryHtml(entry,index,ctx){
    peek=`<div class="pk">${same?'<span class="note">现在就是这样</span>':`${cline(TAG_SETS[entry.set],result.after.tags.filter(tag=>!tag.deleted).sort((a,b)=>a.position-b.position).map(chipOf).join(' '))}${moved?cline('剧',`${number(moved)} 部跟着变`):''}`}<div class="rowb">${same?'':`<form method="post" action="${escape(base+'/tasks/restore')}">${hidden('csrf',csrf)}${hidden('set',entry.set)}${hidden('batch',entry.batches[0])}${hidden('back',link({peek:null}))}<button class="btn sm dark" type="submit">恢复</button></form>`}<a class="btn ghost sm" href="${escape(link({peek:null}))}">算了</a></div></div>`;
   }else peek=`<div class="pk">${entry.plan.map(change=>changeLine({kind:'set',...change},ctx)).join('')}<div class="rowb"><form method="post" action="${escape(base+'/tasks/restore')}">${hidden('csrf',csrf)}${hidden('task',entry.task)}${hidden('batch',entry.batches[0])}${hidden('back',link({peek:null}))}<button class="btn sm dark" type="submit">恢复</button></form><a class="btn ghost sm" href="${escape(link({peek:null}))}">算了</a></div></div>`;
  }
- return `<div class="he${entry.undone?' un':''}"><div class="hh">${who}${label}<span class="tm">${clock(entry.at)}</span></div>${target}<div class="hc">${entry.changes.map(change=>changeLine(change,ctx)).join('')}</div>${acts.length?`<div class="ha">${acts.join('')}</div>`:''}${peek}</div>`;
+ return `<div class="he${entry.undone?' un':''}"><div class="hh">${who}${label?`<span class="tag">${escape(label)}</span>`:''}<span class="tm">${clock(entry.at)}</span></div>${target}<div class="hc">${entry.changes.map(change=>changeLine(change,ctx)).join('')}</div>${acts.length?`<div class="ha">${acts.join('')}</div>`:''}${peek}</div>`;
 }
 function logBody(ctx){
  const {state,link,log,today}=ctx,task=typeof state.rf==='number'?log.tasksById.get(state.rf):null;

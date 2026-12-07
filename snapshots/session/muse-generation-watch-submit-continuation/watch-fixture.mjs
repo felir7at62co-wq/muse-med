@@ -7,6 +7,8 @@ const { JubianLedger } = await importSnapshotPackage('@deepseek-ai/dsh-jubian',
   new URL('../../../packages/jubian/tool-jubian/package.json', import.meta.url))
 export const name = 'generation-watch-submit-fixture'
 export const inject = ['tools', 'llm', 'agents', 'workspaceRegistry', 'sessionController', 'generationWorkspaceAuthority']
+const selection = { provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'high' }
+const originalChatModel = 'deepseek-v4-flash'
 const image = 'https://jubian-aigc.tos-cn-beijing.volces.com/fixture/existing.png'
 const video = 'https://jubian-aigc.tos-cn-beijing.volces.com/fixture/completed.mp4'
 const material = { assetId: 'asset-existing', materialAssetId: 11, fileName: 'Existing CG actor', materialKey: 'lead',
@@ -71,6 +73,17 @@ export async function apply(ctx) {
       assert.equal(submitted.isError, false, JSON.stringify(submitted.content))
       finished = true
       await queued.promise
+      const sessionId = options.sessionId
+      assert.ok(sessionId)
+      const route = { provider: selection.provider, model: selection.model }
+      assert.deepEqual((await ctx.sessionController.selectModel({ sessionId, ...route, saveDefault: false })).selected, route)
+      assert.deepEqual((await ctx.sessionController.selectModel({ sessionId, ...selection, saveDefault: false })).selected, selection)
+      assert.equal(options.model, originalChatModel)
+    }
+    if (options.messages.some(message => message.role === 'user' && message.source.kind === 'jubian-generation-watch')) {
+      assert.equal(options.provider, selection.provider)
+      assert.equal(options.model, selection.model)
+      assert.equal(options.reasoningEffort, selection.reasoningEffort)
     }
     const prepared = options.messages.find(message => message.role === 'tool' && message.toolCallId === 'call_prepare_watch')
     const previewPath = prepared === undefined ? undefined
@@ -119,7 +132,11 @@ export async function apply(ctx) {
     assert.equal(readback.task_id, '335343')
     assert.equal(paidPuts, 1); assert.equal(replayedUnderGuard, true)
     assert.equal((await ledger.records()).length, 1)
-    const proof = { completionNoticeQueuedDuringOriginalTurn: noticeQueued, reconciledWhileNativeGuardHeld: replayedUnderGuard,
+    assert.deepEqual(agent.model.current(), selection)
+    const submission = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'call_submit_watch')
+    assert.equal(submission?.data.meta?.__dsh_tool_body_meta_v1?.binding?.model?.model, originalChatModel)
+    const proof = { originalChatModel, continuationChatModel: selection.model, continuationEffort: selection.reasoningEffort,
+      completionNoticeQueuedDuringOriginalTurn: noticeQueued, reconciledWhileNativeGuardHeld: replayedUnderGuard,
       confirmedOriginalTask: readback.task_id, paidMockPuts: paidPuts, nativeLedgerRecords: 1, realProviderRequests: 0 }
     await writeFile(join(agent.session.header.cwd, 'watch-proof.json'), `${JSON.stringify(proof, null, 2)}\n`)
   })

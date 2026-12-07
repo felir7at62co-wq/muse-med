@@ -9,8 +9,8 @@
   en: 8578d3ecd3382486
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: 1da385f48fb45674
-  zh: 7062e3ff61ac6c45
+  en: 20693f8675dcbcc6
+  zh: f6abb1fc55b4af0d
 /tool-schema-catalog/deepseek-ai-dsh-muse-account:
   en: 08c09d3279885ad6
   zh: 08c09d3279885ad6
@@ -23,6 +23,9 @@
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/data-station-novel:
   en: d66c66b87e53bdea
   zh: cff724249d999642
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/data-station-rank:
+  en: 7c2d65c02bbda915
+  zh: 4b05af23b7116f37
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/data-station-requeue:
   en: b69b0c9ced05bcf7
   zh: fceeb6bb9ac70b9a
@@ -33,8 +36,8 @@
   en: 373a0cefd3aa6c45
   zh: 44e6833440d808a9
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/drama-script-download:
-  en: e07ead7608331342
-  zh: 1068d6f6f2d38a9b
+  en: d5a2e33839fb7586
+  zh: a745fe29188aff7e
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/drama-script-search:
   en: 25609e3d06090d67
   zh: 54af167cbd611a58
@@ -51,8 +54,8 @@
   en: 65cb53ead3d79365
   zh: 6364366516248ae2
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-feedback-submit:
-  en: 13e2d26e9837c6f9
-  zh: 6c5c4583cc2e3d58
+  en: 6425efe6feb3036e
+  zh: 0e2824558b152d99
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762
@@ -120,8 +123,8 @@
   en: efdcf8538d0b69ac
   zh: efdcf8538d0b69ac
 /tool-schema-catalog/deepseek-ai-dsh-tool-audio-transcribe/audio-transcribe:
-  en: 06c1f87a7297e3b8
-  zh: 06c1f87a7297e3b8
+  en: d7f7365cd7dd6c4e
+  zh: d7f7365cd7dd6c4e
 /tool-schema-catalog/deepseek-ai-dsh-tool-episode-subtitles:
   en: d4b8c18dc4a271b2
   zh: d4b8c18dc4a271b2
@@ -462,8 +465,8 @@
   en: f792c031e1a1294b
   zh: f792c031e1a1294b
 /tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-budget:
-  en: f1e464cfb7108258
-  zh: 15875a2041f74ab2
+  en: fe582d777de819c9
+  zh: d2466adec05001c2
 /tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-catalog:
   en: 87112fcecfe0b78d
   zh: 87112fcecfe0b78d
@@ -477,8 +480,8 @@
   en: 6e586b3decf6be79
   zh: 6e586b3decf6be79
 /tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-manuscript:
-  en: 6e8b9b1aa7793685
-  zh: 6e8b9b1aa7793685
+  en: 109ef2558153c362
+  zh: 109ef2558153c362
 /tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-media:
   en: c44600d0c58ddc4a
   zh: c44600d0c58ddc4a
@@ -495,11 +498,11 @@
   en: ef79792a93ef7942
   zh: ef79792a93ef7942
 /tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-storyboard:
-  en: 64e8b702207099cb
-  zh: 64e8b702207099cb
+  en: dab083dfa21d87b8
+  zh: dab083dfa21d87b8
 /tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-video:
-  en: e95c4799d5d0c9aa
-  zh: e95c4799d5d0c9aa
+  en: e104c4c8556ed5c5
+  zh: e104c4c8556ed5c5
 /tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-video-model:
   en: b697278a40736e8b
   zh: b697278a40736e8b

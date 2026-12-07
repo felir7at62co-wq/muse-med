@@ -46,7 +46,10 @@ import {
   requireEndingEffectFits,
   requireShippedEndingAsset,
 } from './ending.ts'
-import { concatLineOf, firstStreamOfType, mediaFactsOf, probeMedia, runFfmpeg } from './ffmpeg.ts'
+import {
+  concatLineOf, firstStreamOfType, MediaCommandError, mediaFactsOf, probeMedia, runFfmpeg, subtitleFilterMissing,
+  subtitleFilterMissingMessage,
+} from './ffmpeg.ts'
 import { episodePaths, pathExists, shotFileName } from './paths.ts'
 import { deliveryFrameCut, planDeliveryPictureClock, requirePictureFrameGrid, requireRenderedPicturePts } from './picture-clock.ts'
 import { parseShotManifest, readJsonDocument, pictureClockFrames, verifyPreparedSubtitleClock } from './prepare.ts'
@@ -526,7 +529,10 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     ...(expectedPictureClock === undefined ? ['-t', totalSeconds.toFixed(6)] : ['-frames:v', String(expectedPictureClock.total_frames)]),
     '-vf', subtitleBurnFilter(ass, settings.fontsDir, policy.delivery),
     '-an', '-r', String(policy.delivery.fps), '-c:v', choice.encoder, ...choice.args, subtitled,
-  ])
+  ]).catch(async (error: unknown) => {
+    const missing = error instanceof MediaCommandError && await subtitleFilterMissing(toolkit, error.stderr)
+    throw missing ? new Error(subtitleFilterMissingMessage(toolkit.ffmpeg), { cause: error }) : error
+  })
 
   const silentPicture = await probeMedia(toolkit, subtitled)
   const pictureTrack = firstStreamOfType(silentPicture, 'video')

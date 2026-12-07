@@ -11,6 +11,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { JubianTokenSection } from '../src/client/JubianTokenSection.tsx'
 import type {
+  JubianConsoleSave,
   JubianTokenOutcome,
   JubianTokenSectionProps,
   JubianTokenStatus,
@@ -45,6 +46,7 @@ function props(overrides: Partial<JubianTokenSectionProps> = {}): JubianTokenSec
     describe: async () => ok(ABSENT),
     set: async () => ok(CONFIGURED),
     unset: async () => ok(ABSENT),
+    consoleSave: async () => undefined,
     useRecoveryState: bindSnapshotSelector(recovery.state),
     useEpisodeState: bindSnapshotSelector(recovery.episodes.state),
     useResource: () => ({ status: 'none', value: undefined, failure: undefined }),
@@ -200,5 +202,84 @@ describe('JubianTokenSection — writes', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: en.save }).hasAttribute('disabled')).toBe(false)
     })
+  })
+})
+
+describe('JubianTokenSection — company console copy', () => {
+  const fill = (text: string, reason: string): string => text.replace('{reason}', reason)
+
+  it('says nothing about the console where this Muse does not copy the token', async () => {
+    const consoleSave = vi.fn(async () => undefined)
+    render(<JubianTokenSection {...props({ consoleSave })} />)
+    await screen.findByText(`${en.statusLabel}: ${en.statusMissing}`)
+    expect(screen.queryByText(en.consoleNote)).toBeNull()
+
+    typeToken('a-token')
+    fireEvent.click(screen.getByRole('button', { name: en.save }))
+    await screen.findByText(en.saved)
+    fireEvent.click(screen.getByRole('button', { name: en.clear }))
+    await screen.findByText(en.cleared)
+    expect(screen.queryByText(en.consoleKept)).toBeNull()
+    expect(consoleSave).toHaveBeenCalledOnce()
+  })
+
+  it('says the token is also stored on the server and, after a save, how the copy went', async () => {
+    const consoleSave = vi.fn(async (): Promise<JubianConsoleSave> => ({ state: 'idle' }))
+    render(<JubianTokenSection {...props({ consoleSave })} />)
+    await screen.findByText(en.consoleNote)
+    expect(screen.queryByText(en.consoleSaved)).toBeNull()
+
+    consoleSave.mockResolvedValueOnce({ state: 'saved', connector: 'ready' })
+    typeToken('a-token')
+    fireEvent.click(screen.getByRole('button', { name: en.save }))
+    await screen.findByText(en.consoleSaved)
+    expect(consoleSave).toHaveBeenCalledTimes(2)
+  })
+
+  it.each<[JubianConsoleSave, string]>([
+    [{ state: 'signed-out' }, en.consoleSignedOut],
+    [{ state: 'saved', connector: 'expired', reason: '对方说 token 无效或已过期' }, fill(en.consoleUnchecked, '对方说 token 无效或已过期')],
+    [{ state: 'saved', connector: 'failed' }, fill(en.consoleUnchecked, 'failed')],
+    [{ state: 'failed', code: 'invalid-input', reason: '令牌格式不对' }, fill(en.consoleFailed, '令牌格式不对')],
+    [{ state: 'failed', code: 'unavailable' }, fill(en.consoleFailed, 'unavailable')],
+  ])('shows the latest copy %j as it stands when the page opens', async (save, line) => {
+    render(<JubianTokenSection {...props({ consoleSave: async () => save })} />)
+    await screen.findByText(line)
+    expect(screen.getByText(en.consoleNote)).toBeDefined()
+  })
+
+  it('drops the line while a new copy runs and shows nothing when its answer is unreadable', async () => {
+    const consoleSave = vi.fn(async (): Promise<JubianConsoleSave | undefined> => ({ state: 'signed-out' }))
+    render(<JubianTokenSection {...props({ consoleSave })} />)
+    await screen.findByText(en.consoleSignedOut)
+
+    consoleSave.mockResolvedValueOnce(undefined)
+    typeToken('a-token')
+    fireEvent.click(screen.getByRole('button', { name: en.save }))
+    await screen.findByText(en.saved)
+    await waitFor(() => { expect(consoleSave).toHaveBeenCalledTimes(2) })
+    expect(screen.queryByText(en.consoleSignedOut)).toBeNull()
+  })
+
+  it('says a clear leaves the console\'s copy, and where to disconnect it', async () => {
+    render(<JubianTokenSection {...props({ describe: async () => ok(CONFIGURED),
+      consoleSave: async () => ({ state: 'saved', connector: 'ready' }) })} />)
+    await screen.findByText(en.consoleSaved)
+
+    fireEvent.click(screen.getByRole('button', { name: en.clear }))
+    await screen.findByText(en.consoleKept)
+    expect(screen.queryByText(en.consoleSaved)).toBeNull()
+  })
+
+  it('ignores a copy status that arrives after the page is gone', async () => {
+    let answer: (save: JubianConsoleSave) => void = () => {}
+    const view = render(<JubianTokenSection {...props({
+      consoleSave: () => new Promise<JubianConsoleSave>((resolve) => { answer = resolve }),
+    })} />)
+
+    view.unmount()
+    answer({ state: 'idle' })
+    await Promise.resolve()
+    expect(view.container.innerHTML).toBe('')
   })
 })

@@ -112,7 +112,7 @@ function unavailableModel(failure: LlmFailure): string | undefined {
   return undefined
 }
 
-/** Adapter-built refusal endings (`providerRefusal` in `@deepseek-ai/dsh-llm`); they hold no supplier text. */
+/** Adapter-built refusal endings (`providerRefusal` in `@deepseek-ai/dsh-llm/provider-refusal`); they hold no supplier text. */
 const REFUSED_IMAGE = / \(image (\d{1,4})\)$/u
 const REFUSED_TEXT = / \(text\)$/u
 const SIZE_STATED = / \((limit|request) (\d{1,15}) bytes\)$/u

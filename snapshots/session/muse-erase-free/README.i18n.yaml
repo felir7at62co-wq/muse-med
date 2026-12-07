@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write snapshots/session/muse-erase-free/README.md
 /verified-free-subtitle-erasure-snapshot:
-  en: de0dd8e1fcfa0a9e
-  zh: 307edca5420bc009
+  en: 52a781d5660fabe6
+  zh: 5a1b0ad3e0a87a0c

@@ -66,7 +66,7 @@ kind: "package-reference"
 
 ### 存储与配置
 
-`root` 指定私有绝对路径目录，默认使用解析后的 Harness 主目录下的 `muse-market`。`archiveBytes`、`expandedBytes`、`fileCount` 和 `recordBytes` 分别限制压缩归档、展开文件、条目数量以及完整清单和账本记录。插件加载时会校验配置。
+`root` 指定私有绝对路径目录，默认使用解析后的 Harness 主目录下的 `muse-market`。`archiveBytes`、`expandedBytes`、`fileCount` 和 `recordBytes` 分别限制压缩归档、展开文件、条目数量以及完整清单和账本记录。同一进程里的账本写入方先依次排队，再去拿账本文件锁，因此同时开局的会话不会互相争锁；`ledgerLockWaitMs` 限制另一个进程持有该锁时的等待时间，默认 10 秒。插件加载时会校验配置。
 
 存储可读取私有 version-1 和 version-2 `installations.json` 记录。加载激活组件时，会以空默认集合将 version 1 迁移到 version 2，并通过独占创建的 `installations.v1.backup.json` 保留原始字节。备份冲突或后继记录超限时，会在替换账本前拒绝。成功的有界原子替换才提交变更；失败时保留此前账本。移除未使用的安装记录会保留不可变缓存字节。导出会先校验归档和完整展开目录，再返回原始 ZIP。
 

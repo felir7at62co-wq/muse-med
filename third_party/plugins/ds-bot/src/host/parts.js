@@ -19,6 +19,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { openTurnAt } from './btw.js'
 import { HANDOFF_ACK, HISTORY_TIMEOUT_MS, REPLY_KIND, SOURCE_KIND } from './constants.js'
 import { assembleLlmStream } from './models.js'
+import { consolePageOf } from '../shared/console-page.js'
 import { parseReplies, relayRange, stackReplies } from '../shared/group-replies.js'
 import { CHECKPOINT_PROMPT, STEWARD_SYSTEM, checkpointCount, checkpointTail, checkpointTailNote, checkpointText, linesFor, parseDecision, stewardRequest } from './steward.js'
 import { RESUME_DELAY_MS } from './resume.js'
@@ -1218,7 +1219,7 @@ export function install(rt) {
       timer.unref?.()
       engineWakes.set(agent.id, timer)
     }
-    return takeOverStep(agent, payload)
+    return takeOverStep(agent, payload, 'it waits for a part on its run mode')
   }
   ctx.effect(() => () => {
     for (const timer of engineWakes.values()) clearTimeout(timer)
@@ -1397,9 +1398,12 @@ export function install(rt) {
   // turn as completed, where a reject ends it as blocked, which other listeners read as
   // a failure. Later in a turn an empty batch would run another model step, and a turn
   // carried through a steer cut keeps its reject, since a completed turn reads as answered.
-  const takeOverStep = (agent, payload) => (payload.step === 1 && rt.live.get(agent.id)?.carried !== true
-    ? { kind: 'enter', messages: [] }
-    : { kind: 'reject' })
+  // A blocked turn records no reason, so each reject is logged with the path that took the step.
+  const takeOverStep = (agent, payload, path) => {
+    if (payload.step === 1 && rt.live.get(agent.id)?.carried !== true) return { kind: 'enter', messages: [] }
+    rt.warn('ds-bot: step %s of %s was turned away: %s', payload.step, agent.id, path)
+    return { kind: 'reject' }
+  }
 
   // Runs first: an earlier part hands its input on, a part past the hard line makes
   // room before the step (condensed in place, or it stops and goes on in a fresh
@@ -1410,7 +1414,7 @@ export function install(rt) {
     const past = rt.pastOwners.get(agent.id)
     if (past !== undefined && !rt.isBotSession(agent.id)) {
       await forward(past, payload.messages, threadTargetOf(agent.id, past)).catch(error => rt.warn('ds-bot: input for %s was not handed on: %s', agent.id, error))
-      return takeOverStep(agent, payload)
+      return takeOverStep(agent, payload, 'an earlier part handed its input on')
     }
     const place = placeOf(agent.id)
     if (place === undefined) return next()
@@ -1418,7 +1422,7 @@ export function install(rt) {
     const job = switches.get(agent.id)
     if (job !== undefined) {
       job.carry.push(...payload.messages)
-      return takeOverStep(agent, payload)
+      return takeOverStep(agent, payload, 'its part is already moving on')
     }
     const fresh = freshParts.get(agent.id)
     if (fresh !== undefined) {
@@ -1448,7 +1452,7 @@ export function install(rt) {
     const running = switches.get(agent.id)
     if (running !== undefined) {
       running.carry.push(...payload.messages)
-      return takeOverStep(agent, payload)
+      return takeOverStep(agent, payload, 'its part is already moving on')
     }
     const entry = rt.liveOf(agent.id)
     // A turn carried through a steer cut keeps its trigger and joined work, so
@@ -1456,7 +1460,7 @@ export function install(rt) {
     const midTurn = payload.step > 1 || entry.carried === true
     entry.switched = true
     startSwitch(agent, { resume: midTurn, carry: payload.messages, info: midTurn ? entry.info : undefined, joined: midTurn ? [...(entry.joined ?? [])] : undefined, ...options })
-    return takeOverStep(agent, payload)
+    return takeOverStep(agent, payload, `its part moves on for its ${options.folder ? 'folder' : options.engine ? 'run mode' : 'context size'}`)
   }
 
   // The folder a part should move to, when it is not the one the part was made in. A
@@ -1790,10 +1794,19 @@ export function install(rt) {
         continue
       }
       if (event.type === 'tool/result') {
+        const message = event.data?.message
+        const page = consolePageOf(event.data?.meta)
+        if (page !== undefined) {
+          if (!message?.isError && !hidden.has(event.data?.turn ?? turn)) {
+            const title = page.title.replace(/[\r\n]+/g, ' ').replace(/[\\[\]]/g, '\\$&').trim()
+            const text = title === '' ? `<${page.url}>` : `[${title}](<${page.url}>)`
+            stamp(event, { kind: 'bot', text, time: event.time })
+          }
+          continue
+        }
         // A group's own Session runs no model; its turns are synthesized group_relay
         // calls whose results hold the round's replies — the group's conversation,
         // read the way the live chat reads a settled call (shared/group-replies.js).
-        const message = event.data?.message
         if (!relayCalls.has(message?.toolCallId)) continue
         const text = textOf(message?.content)
         const range = relayRange(text)

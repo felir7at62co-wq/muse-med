@@ -1,9 +1,9 @@
-/** Reads the first-screen data the server embeds in the page, so the default board renders without waiting for requests. */
+/** Reads the first-screen data the server embeds in the page, so the filter bar and its default list render without waiting for requests. */
 import { z } from 'zod';
 import { platformSchema } from '../shared/work-schema';
 import { PAGE_BOOTSTRAP_ELEMENT, type PageBootstrap } from '../shared/types';
 import type { CatalogDisplayCache } from './catalog-display-cache';
-import { boardDaysQuery, periodQuery } from './board-queries';
+import { boardDaysQuery, collectedQuery, periodQuery } from './board-queries';
 
 /** A confirmed account as `/api/session` and the embedded page data report it. */
 export const sessionSchema = z.object({
@@ -26,7 +26,8 @@ export function parsePageBootstrap(text: string | null | undefined): PageBootstr
     const platform = platformSchema.safeParse(raw.platform);
     if (!session.success || !platform.success) return null;
     const value = raw as PageBootstrap;
-    return { session: session.data, platform: platform.data, directory: value.directory ?? null, period: value.period ?? null, days: value.days ?? null };
+    if (!value.rank) return null;
+    return { session: session.data, rank: value.rank, platform: platform.data, catalog: value.catalog ?? null, period: value.period ?? null, days: value.days ?? null };
   } catch (_error) {
     // Malformed embedded data leaves the page to read everything over the API.
     return null;
@@ -42,17 +43,18 @@ export function readPageBootstrap(): PageBootstrap | null {
 }
 
 /**
- * Holds the embedded default board in a display cache as data read at `version`, so its first render needs no request.
- * Nothing is held unless the directory, the latest day of its default board and that board's day list are all present.
+ * Holds the embedded options and default list in a display cache as data read at `version`, so the first render needs no request.
+ * A board is held only with its latest day and day list; a 全部收录 page under the query the page first asks for.
  * @param cache Cache of the embedded account.
  * @param bootstrap Embedded first-screen data.
  * @param version Data version the page starts at.
  */
 export function seedDisplayCache(cache: CatalogDisplayCache, bootstrap: PageBootstrap, version: number): void {
-  const { platform, directory, period, days } = bootstrap;
-  if (!directory?.defaultBoard || !period || !days || period.board !== directory.defaultBoard || period.platform !== platform || period.period !== 'day') return;
-  cache.saveDirectory(platform, directory);
-  cache.savePeriod(periodQuery(platform, period.board, 'day', ''), period, version);
-  cache.savePeriod(periodQuery(platform, period.board, 'day', period.date), period, version);
+  const { rank, platform, catalog, period, days } = bootstrap;
+  cache.saveOptions(rank);
+  if (catalog) cache.saveCatalog(collectedQuery({ platform, sort: 'heat', page: 1, category: null, range: null, q: '', tag: '' }), catalog, version);
+  if (!period || !days || period.board !== rank.defaults.list || period.platform !== platform || period.period !== 'day') return;
+  cache.savePeriod(periodQuery(platform, period.board, null, null), period, version);
+  cache.savePeriod(periodQuery(platform, period.board, { from: period.date, to: period.date }, null), period, version);
   cache.saveBoardDays(boardDaysQuery(platform, period.board), days, version);
 }

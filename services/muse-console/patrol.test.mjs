@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import net from 'node:net';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -35,9 +36,16 @@ test('client returns results and types failures',async()=>{
   assert.deepEqual(await client.overview(),{host:{}});
   await assert.rejects(client.logCounts('kernel',2),error=>error.code==='door_refused:RATE_LIMITED'&&!error.message.includes('secret'));
   assert.deepEqual(fake.seen[1],{operation:'log_counts',args:{unit:'kernel',hours:2}});
-  await assert.rejects(createDoorClient({socketPath:fake.path+'x'}).overview(),{code:'door_unavailable'});
-  assert.deepEqual(await safeOverview(createDoorClient({socketPath:fake.path+'x'})),{error:'door_unavailable'});
+  await assert.rejects(createDoorClient({socketPath:fake.path+'x'}).overview(),{code:'door_missing'});
+  assert.deepEqual(await safeOverview(createDoorClient({socketPath:fake.path+'x'})),{error:'door_missing'});
  }finally{fake.close();}
+});
+
+test('a socket that refuses the console\'s user is told apart from a missing one',async()=>{
+ const refusing=code=>()=>{const socket=Object.assign(new EventEmitter(),{write(){},destroy(){}});setImmediate(()=>socket.emit('error',Object.assign(new Error('x'),{code})));return socket;};
+ assert.deepEqual(await safeOverview(createDoorClient({socketPath:'/run/x.sock',connect:refusing('EACCES')})),{error:'door_forbidden'});
+ assert.deepEqual(await safeOverview(createDoorClient({socketPath:'/run/x.sock',connect:refusing('ECONNREFUSED')})),{error:'door_missing'});
+ assert.deepEqual(await safeOverview(createDoorClient({socketPath:'/run/x.sock',connect:refusing('EPIPE')})),{error:'door_unavailable'});
 });
 
 test('client times out and caps replies',async()=>{
@@ -129,11 +137,45 @@ test('the data station backend: red when the console cannot reach it, no tile wi
  assert.equal(tileOf(down,'data-station').state,'bad');assert.ok(ids(down).includes('p-data-station'));
 });
 
-test('restart within 24 hours warns, also through the collector counter',()=>{
- const recent=goodOverview();recent.services[1]=service('muse-cloud',{since:'11-26 09:00'});
- assert.equal(tileOf(evaluate(inputs({overview:recent})),'services').state,'warn');
+test('only an automatic restart within 24 hours warns, also through the collector counter; a deploy start is only noted',()=>{
+ const deployed=goodOverview();deployed.services[1]=service('muse-cloud',{since:'11-26 09:00'});
+ const quiet=evaluate(inputs({overview:deployed}));
+ assert.equal(tileOf(quiet,'services').state,'ok');assert.deepEqual(quiet.problems,[]);
+ assert.deepEqual([quiet.services[1].restarted,quiet.services[1].level,quiet.services[1].note],[false,'ok','24 小时内启动过（发版或手动）']);
+ const crashed=goodOverview();crashed.services[1]=service('muse-cloud',{since:'11-26 09:00',restarts:1});
+ const loud=evaluate(inputs({overview:crashed}));
+ assert.equal(tileOf(loud,'services').state,'warn');assert.equal(tileOf(loud,'services').sub,'要看 1');
+ assert.ok(loud.problems.some(p=>p.text==='服务 muse-cloud 24 小时内退出过、被自动拉起'));
  const delta=evaluate(inputs({restarts:[{unit:'muse-cloud',hourStart:Math.floor(NOW/H)*H-2*H,restarts:1}]}));
  assert.equal(delta.services[1].restarted,true);
+});
+
+test('a one-shot unit that ran to its end is not a stopped service; one that failed still is',()=>{
+ const systemd=[{unit:'muse-cloud',state:'running',sinceAt:NOW-3*24*H,restarts:0},
+  {unit:'muse-console-export',state:'inactive',sinceAt:null,endedAt:NOW-H,restarts:0,oneshot:true,result:'success'},
+  {unit:'muse-exam-open',state:'inactive',sinceAt:null,endedAt:null,restarts:0,oneshot:true,result:'success'},
+  {unit:'muse-raw-to-tos',state:'failed',sinceAt:null,endedAt:NOW-H,restarts:0,oneshot:true,result:'exit-code'}];
+ const result=evaluate(inputs({overview:{error:'door_forbidden'},systemd}));
+ assert.deepEqual(result.services.map(s=>[s.unit,s.level,s.note]),[
+  ['muse-cloud','ok',''],['muse-console-export','ok','一次性任务，11-26 13:05 正常跑完'],['muse-exam-open','ok','一次性任务，正常跑完'],['muse-raw-to-tos','bad','没在跑（failed）']]);
+ assert.deepEqual([tileOf(result,'services').state,tileOf(result,'services').value],['bad','1/2 在跑']);
+ assert.deepEqual(result.problems.filter(p=>p.anchor==='#services').map(p=>p.text),['服务 muse-raw-to-tos 没在跑']);
+ const done=evaluate(inputs({overview:{error:'door_forbidden'},systemd:systemd.slice(0,3)}));
+ assert.deepEqual([tileOf(done,'services').state,tileOf(done,'services').value,tileOf(done,'services').sub],['ok','1/1 在跑','另有 2 个一次性任务跑完了']);
+});
+
+test('without the door, systemd still shows the services and a restart, and the page says why the door is out',()=>{
+ const systemd=[{unit:'muse-cloud',state:'running',sinceAt:NOW-2*H,restarts:2},{unit:'muse-data-web',state:'running',sinceAt:NOW-3*24*H,restarts:0},
+  {unit:'muse-transcription-desk',state:'failed',sinceAt:null,restarts:null}];
+ const result=evaluate(inputs({overview:{error:'door_forbidden'},systemd}));
+ assert.equal(tileOf(result,'services').state,'bad');assert.equal(tileOf(result,'services').value,'2/3 在跑');
+ assert.deepEqual(result.services.map(s=>[s.unit,s.restarted,s.restarts,s.since,s.note]),[
+  ['muse-cloud',true,2,'11-26 12:05','24 小时内退出过、被自动拉起'],['muse-data-web',false,0,'11-23 14:05',''],['muse-transcription-desk',false,null,null,'没在跑（failed）']]);
+ assert.equal(tileOf(result,'disk').value,'读不到','the rest still needs the door');
+ assert.ok(result.problems.some(p=>p.text==='巡查窗不让管理台连：它的 socket 不对管理台的组开放'));
+ assert.ok(evaluate(inputs({overview:{error:'door_not_configured'}})).problems.some(p=>p.text==='巡查窗没配：管理台没设 MUSE_CONSOLE_PATROL_SOCKET'));
+ assert.ok(evaluate(inputs({overview:{error:'door_refused:BUSY'}})).problems.some(p=>p.text==='巡查窗拒绝了请求：BUSY'));
+ assert.equal(evaluate(inputs({systemd})).services[0].unit,'muse-minimal-accounts','the door\'s own list wins');
 });
 
 test('upstream 402, 429 and route error rate',()=>{
@@ -145,6 +187,9 @@ test('upstream 402, 429 and route error rate',()=>{
  assert.equal(tileOf(result,'errors').state,'bad');
  assert.deepEqual(result.upstream.filter(u=>u.kind==='provider').map(u=>u.state),['warn','bad','ok']);
  assert.equal(result.upstream.find(u=>u.kind==='route').s402,1);
+ // The jubian route is the gateway's own 剧变 key; its name keeps it apart from the 剧变 connector tokens.
+ result=evaluate({...base,routes:[{provider:'jubian',requests:10,failed:0}]});
+ assert.deepEqual(result.upstream.filter(u=>u.kind==='provider').map(u=>u.name),['剧变（网关服务密钥）']);
 });
 
 test('health alerts: stuck warns, gave-up bad, restarted informational, unknown shown as text',()=>{
@@ -188,9 +233,9 @@ test('failed units: old ones are listed without a problem',()=>{
 });
 
 test('door failure turns tiles off with one problem and never throws',()=>{
- for(const overview of [null,{error:'door_timeout'}]){
+ for(const [overview,why] of [[null,'巡查窗读不到'],[{error:'door_timeout'},'巡查窗没回话']]){
   const result=evaluate(inputs({overview,counts:null,breakdowns:null}));
-  assert.deepEqual(result.problems.map(p=>p.text),['巡查窗读不到']);
+  assert.deepEqual(result.problems.map(p=>p.text),[why]);
   assert.equal(tileOf(result,'disk').state,'off');assert.equal(tileOf(result,'disk').value,'读不到');
   assert.equal(tileOf(result,'errors').state,'ok');
  }

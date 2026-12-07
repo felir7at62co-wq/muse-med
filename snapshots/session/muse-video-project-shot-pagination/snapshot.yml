@@ -1,0 +1,9 @@
+version: 1
+scenario: muse-video-project-shot-pagination
+profile: headless
+composition: muse-video-project-shot-pagination
+recording: authored
+header:
+  class: muse-video-project-shot-pagination
+  pin: true
+  systemPromptSource: muse-bot-console-tools

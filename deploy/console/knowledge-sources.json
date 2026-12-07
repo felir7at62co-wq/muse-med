@@ -1,0 +1,6 @@
+{
+ "version": 1,
+ "sources": [
+  {"id": "company", "title": "公司", "path": "/var/lib/muse-console/knowledge/company", "default": "company"}
+ ]
+}

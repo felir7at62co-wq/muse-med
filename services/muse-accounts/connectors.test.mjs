@@ -4,9 +4,13 @@ import http from 'node:http';
 import {mkdir,mkdtemp,readFile,rm,writeFile,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {openConnectorStore,readConnectorKey} from './connector-store.mjs';
-import {createConnectorUpstreams,probeHttpsBase} from './connector-upstreams.mjs';
+import {openConnectorStore,readConnectorKey,tokenExpiry} from './connector-store.mjs';
+import {ConnectorUpstreamError,createConnectorUpstreams,probeHttpsBase} from './connector-upstreams.mjs';
 import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions,upgradeConnectorBases} from './connectors-http.mjs';
+import {examFor,parseExamList} from './exam-list.mjs';
+import {readSupplierAccess} from './supplier-charges.mjs';
+import {examNote} from '../muse-console/exams.mjs';
+import {dramaKey} from '../muse-console/scripts.mjs';
 
 const ACCOUNT='0123456789abcdef',DAY_MS=86400000;
 const beijing=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
@@ -37,6 +41,7 @@ async function upstream(t){
   if(url.pathname.startsWith('/shell/')){
    if(auth!=='Bearer '+state.shellToken)return json(401,{detail:'Not authenticated'});
    if(url.pathname==='/shell/dramas')return json(200,{items:[{id:2014,title:'总裁老爹',episode_count:60,status:'done',market:'cn',profile:'简介',owner_group:{name:'王组'}}],total:3,page:1});
+   if(url.pathname==='/shell/dramas/2014')return json(200,{id:2014,title:'总裁老爹',episode_count:60,status:'done',owner_group:{name:'王组'}});
    if(url.pathname==='/shell/dramas/2014/files')return json(200,[{id:11,file_name:'剧本.docx',resource_type:'script',file_size:1200,episode_no:null,file_md5:'0cc175b9c0f1b6a831c399e269772661'},{id:12,file_name:'1.mp4',resource_type:'final',file_size:9e8,episode_no:1}]);
    if(url.pathname==='/shell/files/11/url')return json(200,{url:'https://tos.example/script?X-Tos-Signature=s'});
    if(url.pathname==='/shell/files/12/url')return json(200,{url:'https://tos.example/final?X-Tos-Signature=s'});
@@ -48,14 +53,14 @@ async function upstream(t){
  return {state,base};
 }
 
-async function gateway(t,{keyMode=0o600,configured=true,readsPerMinute=60,now=Date.now,plaintextAllowed=['nexus','drama-shell']}={}){
+async function gateway(t,{keyMode=0o600,configured=true,readsPerMinute=60,now=Date.now,plaintextAllowed=['nexus','drama-shell'],exams,billing,bases={}}={}){
  const dir=await mkdtemp(join(tmpdir(),'muse-connectors-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const keyFile=join(dir,'connector.key');await writeFile(keyFile,Buffer.alloc(32,7).toString('hex'));await chmod(keyFile,keyMode);
  const up=await upstream(t);
  const store=await openConnectorStore({dir:join(dir,'connectors'),keyFile:configured?keyFile:undefined,now});t.after(()=>store.close());
  // The fake upstreams are plain http on loopback, so the tests name both connectors as allowed unless a test says otherwise.
  const connectors=createConnectors({store,upstreams:createConnectorUpstreams({nexusBase:up.base+'/nexus',shellBase:up.base+'/shell',timeoutMs:5000,pageSize:2}),
-  bases:{nexus:up.base+'/nexus','drama-shell':up.base+'/shell'},plaintextAllowed,readsPerMinute,now});
+  bases:{nexus:up.base+'/nexus','drama-shell':up.base+'/shell',...bases},plaintextAllowed,readsPerMinute,now,exams,billing});
  const session={id:ACCOUNT,token:'session-token'},bodies=[];
  const server=http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://x').pathname;
@@ -188,6 +193,116 @@ test('剧壳 search and script lists map fixed fields, and links are given only 
  assert.equal((await f.call('/api/muse/connectors/drama-shell/files/12/url')).status,403);
  assert.equal((await f.call('/api/muse/connectors/drama-shell/dramas/999/scripts')).status,404);
  assert.deepEqual(f.store.recent().map(row=>row.endpoint).sort(),['drama-shell/file-url','drama-shell/scripts','drama-shell/scripts','drama-shell/search','token-test']);
+});
+
+test('a 剧壳 drama on the exam list stays in search with its entry\'s sentence, and its script files are neither listed nor linked',async t=>{
+ const LEARN=examNote('learn','script'),EXAM=examNote('exam','video'),logged=[];
+ t.mock.method(console,'error',line=>{logged.push(String(line));});
+ const list=(...holds)=>parseExamList({version:1,generated_at:1,holds:holds.map(hold=>({shells:[],names:[],...hold}))});
+ let current=list({note:LEARN,names:[dramaKey('别的剧')]});
+ const f=await gateway(t,{exams:bot=>examFor(current,bot)});await f.put('drama-shell','tok-shell');
+ const search=()=>f.call('/api/muse/connectors/drama-shell/search?keyword='+encodeURIComponent('总裁')+'&page=1');
+ const scripts=()=>f.call('/api/muse/connectors/drama-shell/dramas/2014/scripts'),link=()=>f.call('/api/muse/connectors/drama-shell/files/11/url');
+ const asked=path=>f.up.state.hits.get('/shell'+path)??0,held=note=>({status:403,body:{code:'exam_held',reason:note}});
+ // Another drama on the list: this one answers as usual, its title asked of 剧壳 before its files.
+ assert.equal((await search()).body.items[0].summary,'简介');
+ assert.equal((await scripts()).status,200);
+ // Put on the list by name, as the console keys it, after its files were listed: 剧壳 is asked for the title, never for the files or the link.
+ current=list({note:LEARN,names:[dramaKey('别的剧')]},{note:EXAM,names:[dramaKey('总裁 老爹！')]});
+ assert.deepEqual(await link(),held(EXAM));
+ assert.deepEqual(await scripts(),held(EXAM));
+ assert.deepEqual((await search()).body.items,[{id:2014,name:'总裁老爹',episodes:60,status:'done',market:'cn',summary:null,group:'王组',exam:EXAM}]);
+ assert.deepEqual([asked('/dramas/2014'),asked('/dramas/2014/files'),asked('/files/11/url')],[3,1,0]);
+ // By 剧壳 id: refused before 剧壳 is asked at all, with that entry's sentence.
+ current=list({note:LEARN,shells:['2014']});
+ assert.deepEqual(await scripts(),held(LEARN));
+ assert.deepEqual(await link(),held(LEARN));
+ assert.equal((await search()).body.items[0].exam,LEARN);
+ assert.deepEqual([asked('/dramas/2014'),asked('/dramas/2014/files'),asked('/files/11/url')],[3,1,0]);
+ // Each hold logs its kind and count, and nothing that names the drama.
+ const holds=logged.filter(line=>line.startsWith('[muse-connectors] exam list held'));
+ assert.deepEqual(holds,['a 剧壳 file link (1','a 剧壳 script listing (2','a 剧壳 script listing (3','a 剧壳 file link (4'].map(part=>`[muse-connectors] exam list held ${part} since the gateway started)`));
+ assert.ok(holds.every(line=>!/2014|总裁|11\b/.test(line)&&!line.includes(EXAM)&&!line.includes(LEARN)));
+ // A grading Bot the list names, by the Bot label the desktop host sends, reads it; any other Bot, or a call without one, does not.
+ current={...list({note:LEARN,shells:['2014']}),graders:new Set(['bot-grader'])};
+ const as=bot=>({headers:{'x-muse-bot-id':bot}});
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/dramas/2014/scripts',as('bot-grader'))).status,200);
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/files/11/url',as('bot-grader'))).status,200);
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/search?keyword='+encodeURIComponent('总裁')+'&page=1',as('bot-grader'))).body.items[0].summary,'简介');
+ assert.deepEqual(await f.call('/api/muse/connectors/drama-shell/dramas/2014/scripts',as('bot-writer')),held(LEARN));
+ assert.deepEqual(await f.call('/api/muse/connectors/drama-shell/files/11/url',as('bot grader')),held(LEARN));
+ assert.deepEqual(await scripts(),held(LEARN));
+ // Once the console leaves it out (an open 学习 entry, or a script an entry gives), it reads as usual again.
+ current=list();
+ assert.equal((await search()).body.items[0].summary,'简介');
+ assert.equal((await scripts()).status,200);
+ assert.equal((await link()).status,200);
+});
+
+test('the exam file is checked whole, and an empty list holds nothing',()=>{
+ const note=examNote('learn','script');
+ for(const value of [null,{version:2,generated_at:1,holds:[]},{version:1,holds:[]},{version:1,generated_at:1},{version:1,generated_at:1,holds:[{shells:['1'],names:[]}]},
+  {version:1,generated_at:1,holds:[{note:'',shells:[],names:[]}]},{version:1,generated_at:1,holds:[{note:'x'.repeat(201),shells:[],names:[]}]},
+  {version:1,generated_at:1,holds:[{note:'a\nb',shells:[],names:[]}]},{version:1,generated_at:1,holds:[{note,shells:['a/b'],names:[]}]},
+  {version:1,generated_at:1,holds:[{note,shells:[2014],names:[]}]},{version:1,generated_at:1,holds:[{note,shells:[],names:['']}]},
+  {version:1,generated_at:1,holds:[{note,shells:[],names:['x'.repeat(101)]}]},{version:1,generated_at:1,holds:[{note,shells:[]}]},
+  {version:1,generated_at:1,holds:Array.from({length:101},()=>({note,shells:[],names:[]}))},
+  {version:1,generated_at:1,holds:[{note,shells:Array.from({length:20001},(_,i)=>String(i)),names:[]}]},
+  {version:1,generated_at:1,holds:[],grader_bots:'bot-grader'},{version:1,generated_at:1,holds:[],grader_bots:['bot/grader']},
+  {version:1,generated_at:1,holds:[],grader_bots:[7]},{version:1,generated_at:1,holds:[],grader_bots:Array.from({length:51},(_,i)=>'g'+i)}])
+  assert.throws(()=>parseExamList(value),/invalid exam list/,JSON.stringify(value).slice(0,200));
+ assert.equal(examFor(undefined),null);
+ assert.equal(examFor(parseExamList({version:1,generated_at:1,holds:[]})),null);
+ const other=examNote('exam','script');
+ const exam=examFor(parseExamList({version:1,generated_at:1,holds:[{note,shells:['2014'],names:[dramaKey('顾先生的失约挚爱')]},{note:other,shells:['2014','2016'],names:[]}]}));
+ assert.deepEqual([exam.shell(2014),exam.shell('2016'),exam.shell('2015'),exam.name('顾先生的「失约」挚爱'),exam.name('顾先生'),exam.name(null)],[note,other,null,note,null,null]);
+ // Grading Bots: nothing is held for one of them; without the field, a Bot id changes nothing.
+ const graded=parseExamList({version:1,generated_at:1,holds:[{note,shells:['2014'],names:[]}],grader_bots:['9f1c-2a.b:c']});
+ assert.deepEqual([...graded.graders],['9f1c-2a.b:c']);
+ assert.equal(examFor(graded,'9f1c-2a.b:c'),null);
+ assert.equal(examFor(graded,'other').shell(2014),note);assert.equal(examFor(graded).shell(2014),note);
+ assert.equal(examFor(parseExamList({version:1,generated_at:1,holds:[{note,shells:['2014'],names:[]}]}),'9f1c-2a.b:c').shell(2014),note);
+});
+
+test("the owner alone sees and saves the 剧变 access token, sealed with the user id typed with it; for anyone else it does not exist",async t=>{
+ const tested=[];
+ const billing=owner=>({owner,test:async({user,token})=>{tested.push(user);if(token!=='tok-access')throw new ConnectorUpstreamError('unauthorized',401);return {bytes:33};}});
+ const access=body=>({method:'PUT',body:JSON.stringify(body),headers:{'content-type':'application/json'}});
+ const f=await gateway(t,{billing:billing(ACCOUNT),bases:{'jubian-billing':'https://gw.example'}});
+ assert.deepEqual((await f.call('/api/muse/connectors')).body.connectors.map(item=>item.id),['nexus','drama-shell','jubian','jubian-billing']);
+ for(const body of [{token:'tok-access'},{token:'tok-access',user:'42'},{token:'tok-access',user:0},{token:'tok-access',user:2147483648},{token:'',user:42}])
+  assert.equal((await f.call('/api/muse/connectors/jubian-billing/token',access(body))).status,400,JSON.stringify(body));
+ assert.deepEqual(tested,[]);
+ const saved=await f.call('/api/muse/connectors/jubian-billing/token',access({token:'Bearer tok-access',user:42}));
+ assert.equal(saved.status,200);assert.equal(saved.body.state,'ready');assert.deepEqual(tested,[42]);
+ assert.deepEqual(readSupplierAccess(f.store,ACCOUNT),{user:42,token:'tok-access',revision:f.store.revision(ACCOUNT,'jubian-billing'),state:'ready'});
+ for(const file of ['tokens.sqlite','tokens.sqlite-wal','calls.sqlite','calls.sqlite-wal']){const bytes=await readFile(join(f.dir,'connectors',file)).catch(()=>Buffer.alloc(0));assert.equal(bytes.includes(Buffer.from('tok-access')),false);}
+ const refused=await f.call('/api/muse/connectors/jubian-billing/token',access({token:'tok-other',user:42}));
+ assert.deepEqual([refused.body.state,refused.body.reason],['expired','剧变说访问令牌或用户 ID 不对']);
+ assert.equal(readSupplierAccess(f.store,ACCOUNT),null);
+ assert.deepEqual(f.store.recent().map(row=>[row.connector,row.endpoint,row.result]).sort(),[['jubian-billing','token-test','ok'],['jubian-billing','token-test','unauthorized']]);
+ assert.equal((await f.call('/api/muse/connectors/jubian-billing/day')).status,404);
+ assert.equal((await f.call('/api/muse/connectors/jubian-billing/token',{method:'DELETE'})).body.state,'none');
+ assert.ok(f.bodies.every(text=>!text.includes('tok-access')));
+ for(const options of [{billing:billing('fedcba9876543210')},{}]){
+  const other=await gateway(t,{...options,bases:{'jubian-billing':'https://gw.example'}});
+  assert.deepEqual((await other.call('/api/muse/connectors')).body.connectors.map(item=>item.id),['nexus','drama-shell','jubian']);
+  assert.equal((await other.call('/api/muse/connectors/jubian-billing/token',access({token:'tok-access',user:42}))).status,404);
+  assert.equal((await other.call('/api/muse/connectors/jubian-billing/token',{method:'DELETE'})).status,404);
+ }
+ assert.deepEqual(tested,[42,42]);
+});
+
+test('a token that is a JWT reports the expiry it states, and any other token reports none',async t=>{
+ const jwt=exp=>['eyJhbGciOiJIUzI1NiJ9',Buffer.from(JSON.stringify({sub:'1',exp})).toString('base64url'),'signature'].join('.');
+ assert.equal(tokenExpiry(jwt(1_800_000_000)),1_800_000_000_000);
+ for(const token of ['tok-plain','a.b.c','x.'+Buffer.from('{"exp":"soon"}').toString('base64url')+'.y',jwt(0),jwt(1.5),'x.!!.y'])assert.equal(tokenExpiry(token),null,token);
+ const f=await gateway(t),exp=Math.floor(Date.now()/1000)+86400;f.up.state.shellToken=jwt(exp);
+ const saved=await f.put('drama-shell',jwt(exp));assert.equal(saved.body.state,'ready');assert.equal(saved.body.expires_at,exp*1000);
+ await f.put('nexus','tok-nexus');
+ const listed=(await f.call('/api/muse/connectors')).body.connectors;
+ assert.deepEqual(listed.map(item=>[item.id,item.expires_at]),[['nexus',null],['drama-shell',exp*1000],['jubian',null]]);
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/token',{method:'DELETE'})).body.expires_at,null);
 });
 
 test('reads are bounded per person, and malformed input is refused before any upstream call',async t=>{

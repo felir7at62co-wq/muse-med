@@ -386,7 +386,8 @@ test('the spending rule on Usage shows the saved limit and saves a new one', () 
   const tree = SpendLimit({ roster: { prefs: { spend: { limitYuan: 300 } } }, actions, run: promise => promise })
   const input = walk(tree, node => node.type === 'input')[0]
   assert.equal(input.props.value, '300')
-  assert.equal(textOf(tree), 'Ask me before spending more than (CNY)')
+  // The limit binds this computer only; the note says the account's total quota lives on the gateway.
+  assert.equal(textOf(tree), "Ask me before spending more than (CNY)Only on this computer; the account's total quota is on the gateway")
   input.props.onBlur()
   assert.deepEqual(saved, [], 'an unchanged value saves nothing')
 })

@@ -25,7 +25,7 @@ import { MuseMediaImporter } from './media-import.ts'
 import { mountMuseMediaTools } from './media-tools.ts'
 import { MuseGenerationClient } from './generation.ts'
 import { mountMuseGenerationTools, MuseGenerationUploads } from './generation-tools.ts'
-import { mountMuseAssetCard } from './asset-card.ts'
+import { gatewayPortraits, mountMuseAssetCard } from './asset-card.ts'
 import { MuseVideoBatches } from './video-batch.ts'
 import { mountMuseVideoProjectTools, videoProjectReader } from './video-project-tools.ts'
 import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from './video-tools.ts'
@@ -34,6 +34,8 @@ import { MuseDataStationClient } from './data-station.ts'
 import { MuseAdminConsoleClient } from './admin-console.ts'
 import { MuseConsoleClient } from './console.ts'
 import { mountMuseConsoleTools } from './console-tools.ts'
+import { mountMuseKnowledgeTool } from './knowledge-tool.ts'
+import { mountMuseCliTurns } from './cli-turns.ts'
 import { mountMuseReleaseStore } from './release-store.ts'
 import { mountMuseConsoleCard } from './console-card.ts'
 import { mountMuseScriptFetch } from './script-fetch.ts'
@@ -49,6 +51,7 @@ import { mountMuseNovelTool, NOVEL_WAIT } from './novel-tools.ts'
 import { MuseNexusSpend } from './nexus.ts'
 import { readMuseSession } from './session.ts'
 import { MuseConnectorClient } from './connectors.ts'
+import { MuseJubianConsoleSync } from './jubian-console-sync.ts'
 import { mountMuseConnectorTools } from './connector-tools.ts'
 import { mountMuseShellUploadTool } from './shell-upload.ts'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -153,18 +156,25 @@ export interface Config {
   readonly generationRequestTimeoutMs: number
   /** Deadline for one direct upload of a reference image or source video to company storage. */
   readonly generationUploadTimeoutMs: number
+  /** Deadline for one video submission that names a portrait, which 剧变 may enrol while the gateway waits; above the gateway's own wait. */
+  readonly generationPortraitSubmitTimeoutMs: number
   /** Maximum complete JSON reply accepted from the generation endpoints. */
   readonly generationMaxReplyBytes: number
   /** Largest reference image uploaded for generation; the gateway enforces its own limit too. */
   readonly generationMaxImageBytes: number
   /** Largest source video uploaded for upscale or subtitle erase; the gateway enforces its own limit too. */
   readonly generationMaxVideoBytes: number
-  /** Image model used when a call names none; `muse-image` is the gateway's logical model that walks its channel chain. */
-  readonly generationImageModel: string
+  /**
+   * Model family of the image model a call without a named model uses: the first model whose ID is this value or starts with
+   * it and `-`, available now, in the gateway's image channel order. A model outside the family needs the person's choice.
+   */
+  readonly generationImageFamily: string
   /** How long `image_generate` waits for its jobs to finish before returning the ones still running; 0 returns at once. */
   readonly generationImageWaitMs: number
-  /** Interval between job reads while `image_generate` waits. */
+  /** Interval between job reads while `image_generate` or `generation_job` get waits. */
   readonly generationPollMs: number
+  /** The longest `generation_job` get waits with `wait_seconds` for its jobs to end; 0 turns waiting off. */
+  readonly generationJobWaitMs: number
   /** Most items one image call may submit. */
   readonly generationMaxItems: number
   /** Uploads, quotes, submissions and saved downloads in flight at once for one call. */
@@ -181,6 +191,12 @@ export interface Config {
   readonly assetCard: boolean
   /** How long the asset card follows a submitted image before it shows the image as not made. */
   readonly assetCardFollowMs: number
+  /** With `videoGeneration`, register each character image of the asset card as a 剧变 portrait through the gateway (free). */
+  readonly assetCardPortraits: boolean
+  /** Character images registered as portraits, or read again, at once. */
+  readonly assetCardPortraitConcurrency: number
+  /** How old a pending portrait's saved state may be before reading the asset card asks the gateway again, in milliseconds. */
+  readonly assetCardPortraitCheckMs: number
   /** Largest generated output one save downloads. */
   readonly generationMaxDownloadBytes: number
   /** Deadline for downloading one generated output. */
@@ -193,8 +209,10 @@ export interface Config {
   readonly videoBatchConcurrency: number
   /** Pause between two reads of a video batch's in-flight jobs, in milliseconds. */
   readonly videoBatchPollMs: number
-  /** Fraction by which a video batch's spending may pass its estimate before the batch stops, such as 0.2 for 20%. */
-  readonly videoBatchOverrun: number
+  /** Whole percent added to a video estimate for the money card's spending cap, where the batch stops, when the gateway gives no cap. */
+  readonly videoCapFallbackPercent: number
+  /** How long a page's background bubble still shows a video batch that stopped early, other than by the person, in milliseconds. */
+  readonly videoBatchStoppedShownMs: number
   /** Deadline for a company media metadata or receipt request. */
   readonly mediaRequestTimeoutMs: number
   /** Deadline for one account-owned media stream and its consumer. */
@@ -255,7 +273,10 @@ export interface Config {
   readonly adminConsole: boolean
   /** Company-console JSON route prefix joined to the `baseUrl` origin. */
   readonly adminConsolePath: string
-  /** Path of the web console's pages on the gateway origin, which `muse_console_card` shows; with `consoleTools`. */
+  /**
+   * Path of the web console's pages on the gateway origin, which `muse_console_card` shows with `consoleTools`; the rank card opens
+   * its `/data` page.
+   */
   readonly consolePagesPath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
@@ -266,6 +287,11 @@ export interface Config {
    * saves one version of a library script into the workspace. They carry the console's role rule, not a wider one.
    */
   readonly consoleTools: boolean
+  /**
+   * Offer `muse_kb` to every Bot without loading it first: the console's knowledge reads with this Muse's sign-in, the
+   * account's rights for its own turns and only company-wide pages for every other turn.
+   */
+  readonly knowledgeTool: boolean
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
   /**
@@ -275,6 +301,14 @@ export interface Config {
   readonly connectors: boolean
   /** Deadline for one connector read and its complete reply. */
   readonly connectorRequestTimeoutMs: number
+  /**
+   * Credential reference of the desktop 剧变 token. When set, each new value of it is also stored in this person's 剧变
+   * connector on the gateway, where the company console reads their 剧变 projects with it; clearing it leaves that copy.
+   * Successful 剧变 asset and storyboard writes then ask the gateway to read that project again. Requires `connectors`.
+   */
+  readonly jubianConsoleTokenRef?: string
+  /** Shortest time between two requests that the gateway read the same 剧变 project again. */
+  readonly jubianConsoleRefreshMs: number
   /** Largest complete JSON reply accepted for one connector read, such as one day of drama spend. */
   readonly connectorMaxReplyBytes: number
   /** How long a cached settled day of drama spend is used before the gateway is asked again. */
@@ -357,24 +391,30 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   videoGeneration: Schema.boolean().default(false),
   generationRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
   generationUploadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
+  generationPortraitSubmitTimeoutMs: Schema.number().step(1).min(60_000).max(660_000).default(240_000),
   generationMaxReplyBytes: Schema.number().step(1).min(1024).max(16_777_216).default(1_048_576),
   generationMaxImageBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(20_971_520),
   generationMaxVideoBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
   generationImageWaitMs: Schema.number().step(1).min(0).max(600_000).default(60_000),
   generationPollMs: Schema.number().step(1).min(500).max(60_000).default(2_000),
-  generationImageModel: Schema.string().pattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u).default('muse-image'),
+  generationJobWaitMs: Schema.number().step(1).min(0).max(600_000).default(120_000),
+  generationImageFamily: Schema.string().pattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u).default('gpt-image'),
   generationMaxItems: Schema.number().step(1).min(1).max(100).default(24),
   generationConcurrency: Schema.number().step(1).min(1).max(8).default(3),
   generationDirectory: Schema.string().pattern(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u).default('source/media/generated'),
   assetCard: Schema.boolean().default(true),
   assetCardFollowMs: Schema.number().step(1).min(60_000).max(86_400_000).default(1_800_000),
+  assetCardPortraits: Schema.boolean().default(true),
+  assetCardPortraitConcurrency: Schema.number().step(1).min(1).max(8).default(2),
+  assetCardPortraitCheckMs: Schema.number().step(1).min(1_000).max(86_400_000).default(60_000),
   generationMaxDownloadBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
   generationDownloadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
   videoBatchMaxEpisodes: Schema.number().step(1).min(1).max(1_000).default(100),
   videoBatchMaxShots: Schema.number().step(1).min(1).max(5_000).default(500),
   videoBatchConcurrency: Schema.number().step(1).min(1).max(32).default(4),
   videoBatchPollMs: Schema.number().step(1).min(1_000).max(600_000).default(15_000),
-  videoBatchOverrun: Schema.number().min(0).max(10).default(0.2),
+  videoCapFallbackPercent: Schema.number().step(1).min(0).max(100).default(6),
+  videoBatchStoppedShownMs: Schema.number().step(1).min(0).max(604_800_000).default(86_400_000),
   mediaRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(60_000),
   mediaFileTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
   mediaVerifyTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
@@ -406,9 +446,12 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   consolePagesPath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console'),
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
   consoleTools: Schema.boolean().default(false),
+  knowledgeTool: Schema.boolean().default(false),
   generationRecords: Schema.boolean().default(true),
   connectors: Schema.boolean().default(false),
   connectorRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
+  jubianConsoleTokenRef: Schema.string().pattern(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/u),
+  jubianConsoleRefreshMs: Schema.number().step(1).min(1_000).max(3_600_000).default(30_000),
   connectorMaxReplyBytes: Schema.number().step(1).min(1024).max(67_108_864).default(16_777_216),
   nexusSettledTtlMs: Schema.number().step(1).min(0).max(2_592_000_000).default(86_400_000),
   nexusFetchDaysPerQuery: Schema.number().step(1).min(1).max(92).default(31),
@@ -442,6 +485,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const accountHome = config.accountHome ?? dshHomePath('muse-account')
   if (!isAbsolute(accountHome)) throw new Error('muse-account: accountHome must be absolute')
   if (config.accountPinFile !== undefined && !isAbsolute(config.accountPinFile)) throw new Error('muse-account: accountPinFile must be absolute')
+  if (config.jubianConsoleTokenRef !== undefined && !config.connectors) throw new Error('muse-account: jubianConsoleTokenRef requires connectors')
   let secrets: (() => Promise<readonly string[]>) | undefined
   if (config.maskSignInToken) {
     secrets = mountMuseSecretRedaction(ctx, {
@@ -502,14 +546,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     const client = new MuseGenerationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
       requestTimeoutMs: config.generationRequestTimeoutMs, uploadTimeoutMs: config.generationUploadTimeoutMs,
-      maxReplyBytes: config.generationMaxReplyBytes, maxImageBytes: config.generationMaxImageBytes,
-      maxVideoBytes: config.generationMaxVideoBytes })
+      portraitSubmitTimeoutMs: config.generationPortraitSubmitTimeoutMs, maxReplyBytes: config.generationMaxReplyBytes,
+      maxImageBytes: config.generationMaxImageBytes, maxVideoBytes: config.generationMaxVideoBytes })
     generation = client
     const uploads = new MuseGenerationUploads(client)
     // Batches run in the background of this plugin scope; a batch still running when it unloads becomes interrupted.
     const batches = config.videoGeneration ? new MuseVideoBatches({ client, folder: join(accountHome, 'generation', 'batches'),
       maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots, concurrency: config.videoBatchConcurrency,
-      pollMs: config.videoBatchPollMs, overrun: config.videoBatchOverrun,
+      pollMs: config.videoBatchPollMs, capFallbackPercent: config.videoCapFallbackPercent,
+      stoppedShownMs: config.videoBatchStoppedShownMs,
       upload: async (cwd, path, signal) => await uploads.upload(cwd, path, 'image', signal),
       notify: videoBatchNotifier(ctx),
       botOf: sessionId => callBotOf(ctx, sessionId),
@@ -528,13 +573,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (ctx.get('sandbox') !== undefined) generationDependencies.push('sandbox')
     try {
       await ctx.inject(generationDependencies, (scope) => {
-        const generated = mountMuseGenerationTools(scope, client, uploads, { imageModel: config.generationImageModel,
-          imageWaitMs: config.generationImageWaitMs, pollMs: config.generationPollMs,
+        const generated = mountMuseGenerationTools(scope, client, uploads, { imageFamily: config.generationImageFamily,
+          imageWaitMs: config.generationImageWaitMs, pollMs: config.generationPollMs, jobWaitMs: config.generationJobWaitMs,
           maxItems: config.generationMaxItems, concurrency: config.generationConcurrency,
           directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
           downloadTimeoutMs: config.generationDownloadTimeoutMs, ffmpegPath: config.mediaFfmpegPath, ffprobePath: config.mediaFfprobePath,
           commandTimeoutMs: config.mediaVerifyTimeoutMs, graceMs: config.mediaCommandGraceMs,
-          maxOutputBytes: config.mediaCommandMaxOutputBytes, videoGeneration: batches !== undefined })
+          maxOutputBytes: config.mediaCommandMaxOutputBytes, videoGeneration: batches !== undefined, silentJobs: batches })
         if (batches !== undefined) {
           mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots },
             generated.save)
@@ -550,6 +595,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               consolePath: config.adminConsolePath, requestTimeoutMs: config.adminRequestTimeoutMs }) : undefined
             if (web !== undefined) cards.effect(() => () => { web.dispose() }, 'muse-account: stop asset card posts')
             mountMuseAssetCard(cards, generated.images, { pollMs: config.generationPollMs, followMs: config.assetCardFollowMs,
+              ...(config.assetCardPortraits && batches !== undefined ? { portraits: { service: gatewayPortraits(client, uploads),
+                concurrency: config.assetCardPortraitConcurrency, checkMs: config.assetCardPortraitCheckMs } } : {}),
               ...(web === undefined ? {} : { publish: async (card) => { await web.putAssetCard(card) } }) })
           })
         }
@@ -638,7 +685,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const station = new MuseDataStationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.dataStationPath,
       requestTimeoutMs: config.dataRequestTimeoutMs, maxReplyBytes: config.dataMaxReplyBytes })
     ctx.effect(() => () => { station.dispose() }, 'muse-account: stop data-station reads')
-    mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize })
+    mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize, now: () => new Date(), consoleDataPage: `${baseUrl}${config.consolePagesPath}/data` })
     mountMuseNovelTool(ctx, station, NOVEL_WAIT)
     data = station
   }
@@ -649,16 +696,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { company.dispose() }, 'muse-account: stop company-console reads')
     admin = company
   }
-  if (config.consoleTools) {
+  if (config.consoleTools || config.knowledgeTool) {
     const console_ = new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), consolePath: config.adminConsolePath,
       requestTimeoutMs: config.adminRequestTimeoutMs })
     ctx.effect(() => () => { console_.dispose() }, 'muse-account: stop console ability calls')
-    mountMuseConsoleTools(ctx, console_)
-    mountMuseScriptHandIn(ctx, console_)
-    mountMuseScriptFetch(ctx, console_)
-    mountMuseReleaseStore(ctx, console_)
-    mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json'),
-      read: async (ability, args) => await console_.ability(ability, args) })
+    if (config.consoleTools) {
+      mountMuseConsoleTools(ctx, console_)
+      mountMuseCliTurns(ctx, console_, { directory: join(accountHome, 'cli') })
+      mountMuseScriptHandIn(ctx, console_)
+      mountMuseScriptFetch(ctx, console_)
+      mountMuseReleaseStore(ctx, console_)
+      mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json'),
+        read: async (ability, args) => await console_.ability(ability, args) })
+    }
+    if (config.knowledgeTool) mountMuseKnowledgeTool(ctx, console_)
   }
   let generationRecords: MuseGenerationRecordsClient | undefined
   if (config.generationRecords) {
@@ -668,6 +719,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     generationRecords = reads
   }
   let connectors: MuseConnectorClient | undefined
+  let jubianConsole: MuseJubianConsoleSync | undefined
   if (config.connectors) {
     const client = new MuseConnectorClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
       requestTimeoutMs: config.connectorRequestTimeoutMs, maxReplyBytes: config.connectorMaxReplyBytes })
@@ -684,6 +736,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     mountMuseShellUploadTool(ctx, client,
       { partConcurrency: config.connectorUploadPartConcurrency, putTimeoutMs: config.connectorUploadPutTimeoutMs })
     connectors = client
+    if (config.jubianConsoleTokenRef !== undefined) {
+      jubianConsole = new MuseJubianConsoleSync(ctx, client,
+        { tokenRef: config.jubianConsoleTokenRef, refreshIntervalMs: config.jubianConsoleRefreshMs, now: () => performance.now() })
+    }
   }
   let administrators: MuseAdministratorsClient | undefined
   if (config.administrators) {
@@ -698,6 +754,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }),
     ...(administrators === undefined ? {} : { administrators }), ...(generationRecords === undefined ? {} : { generationRecords }),
     ...(generation === undefined ? {} : { generation }), ...(videoBatches === undefined ? {} : { videoBatches }),
-    ...(connectors === undefined ? {} : { connectors }) })
+    ...(connectors === undefined ? {} : { connectors }), ...(jubianConsole === undefined ? {} : { jubianConsole }) })
   await service.await()
 }

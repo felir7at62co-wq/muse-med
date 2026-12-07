@@ -15,8 +15,12 @@ function props(overrides: Partial<MuseAccountInjected> = {}, copy: typeof en = e
   return {
     t: (key: MuseAccountLocaleKey, parameters?: Record<string, unknown>) =>
       Object.entries(parameters ?? {}).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), copy[key]),
+    gatewayRetryMs: 60_000,
+    detailsTimeoutMs: 60_000,
+    usageTimeoutMs: 60_000,
     status: async () => ({ ok: true, value: signedIn }),
     details: async () => ({ ok: true, value: ACCOUNT_DETAILS }),
+    usage: async () => ({ ok: false, code: 'muse-account/gateway-unavailable' }),
     login: async () => ({ ok: true, value: { outcome: 'signed-in', status: signedIn } }),
     logout: async () => ({ ok: true, value: { state: 'signed-out' } }),
     startBrowserLogin: async () => ({ ok: false, code: 'muse-account/gateway-unavailable' }),
@@ -33,8 +37,9 @@ it('shows own Feishu hierarchy and MUSE groups with reported token coverage and 
   expect(screen.getByText('星河工作室 / 内容部 / 编剧组')).toBeDefined()
   expect(screen.getByText('组织标识：tenant-studio')).toBeDefined()
   const summary = document.querySelector('[data-muse-usage-summary]')!
-  expect(summary.textContent).toContain('输入 Token1,200')
-  expect(summary.textContent).toContain('总 Token1,500')
+  expect(summary.textContent).toContain('输入 Token1200')
+  expect(summary.textContent).toContain('总 Token1500')
+  expect(screen.getByText(zh.accountScope)).toBeDefined()
   expect(summary.textContent).toContain('已报告用量请求数1')
   const rows = within(screen.getByRole('table', { name: '请求明细' })).getAllByRole('row')
   expect(rows).toHaveLength(3)
@@ -94,13 +99,41 @@ it('recovers an initial details failure and shows an empty account without inven
     .mockResolvedValueOnce({ ok: false, code: 'muse-account/gateway-unavailable' })
     .mockResolvedValueOnce({ ok: true, value: empty })
   render(<MuseAccountSection {...props({ details })} />)
-  await screen.findByText(en.detailsUnavailable)
-  fireEvent.click(screen.getByRole('button', { name: en.retry }))
+  fireEvent.click(await screen.findByRole('button', { name: en.detailsRetry }))
   await screen.findByText(en.noFeishuIdentity)
   expect(screen.getByText(en.noGroups)).toBeDefined()
   expect(screen.getAllByText(en.noUsage)).toHaveLength(3)
   expect(screen.getByText('0–0 of 0')).toBeDefined()
   expect(screen.queryByRole('table')).toBeNull()
+})
+
+it('offers a retry when a details read outlasts its wait and discards the late answer', async () => {
+  const late = Promise.withResolvers<Awaited<ReturnType<MuseAccountInjected['details']>>>()
+  const details = vi.fn<MuseAccountInjected['details']>()
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce({ ok: true, value: ACCOUNT_DETAILS })
+  render(<MuseAccountSection {...props({ details, detailsTimeoutMs: 5 }, zh)} />)
+  const retry = await screen.findByRole('button', { name: zh.detailsRetry })
+  expect(document.querySelector('[data-muse-account-details]')?.getAttribute('aria-busy')).toBe('false')
+  await act(async () => { late.resolve({ ok: true, value: { ...ACCOUNT_DETAILS, groups: [] } }) })
+  expect(screen.queryByText(zh.noGroups)).toBeNull()
+  expect(screen.getByRole('button', { name: zh.detailsRetry })).toBe(retry)
+  fireEvent.click(retry)
+  expect(await screen.findByText('编剧团队')).toBeDefined()
+  expect(details).toHaveBeenCalledTimes(2)
+})
+
+it('ends a slow page read like a failed one and keeps the displayed page', async () => {
+  const details = vi.fn<MuseAccountInjected['details']>()
+    .mockResolvedValueOnce({ ok: true, value: { ...ACCOUNT_DETAILS, usage: { ...ACCOUNT_DETAILS.usage,
+      pagination: { offset: 0, limit: 50, total: 51, hasMore: true } } } })
+    .mockReturnValueOnce(new Promise(() => undefined))
+  render(<MuseAccountSection {...props({ details, detailsTimeoutMs: 5 })} />)
+  await screen.findByText('编剧团队')
+  fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
+  await screen.findByText(en.detailsUnavailable)
+  expect(screen.getByText('编剧团队')).toBeDefined()
+  expect(screen.getByRole('button', { name: en.refreshUsage }).hasAttribute('disabled')).toBe(false)
 })
 
 it('shows department names when Feishu omits its formatted path and accepts groups without descriptions', async () => {

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {scriptsSchema} from './scripts.mjs';
+import {stepOf} from './taskdata.mjs';
 import {tasksSchema,tagsOf,createTask,saveTask,deleteTask,getTask,allTasks,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,logEntries,canUndo,
  planTaskRestore,restoreTask,previewSetRestore,restoreSet,refreshStages,stageOf,doneShare,weekName,mondayOf,cleanValue} from './tasks.mjs';
 
@@ -194,4 +195,21 @@ test('replaying the log from empty gives the current tables',()=>{
  const shape=d=>allTasks(d,{deleted:true}).map(({version,stage,...task})=>({...task,deletedAt:!!task.deletedAt}));
  assert.deepEqual(shape(replay),shape(db));
  assert.deepEqual(tagsOf(replay).sets,tagsOf(db).sets);
+});
+
+test('a held drama\'s next step and episode progress are read from its task row, project and script, and nothing else',()=>{
+ const script=(kind,state,total=null)=>({kind,state,episodes:10,episodes_total:total});
+ const of=(task,project,found)=>stepOf({delivered:false,start:null,episodes:null,...task},{project,script:found});
+ const key=(...input)=>of(...input).nextStep?.key??null;
+ assert.deepEqual(of({},null,script('transcribe','transcribing',60)),{nextStep:{key:'transcribe',label:'接着转写'},progress:null},'a script\'s own episodes are not progress');
+ assert.equal(key({},null,script('transcribe','checking')),'check');
+ assert.equal(key({},null,script('swap','adapting')),'adapt');
+ assert.equal(key({},null,script('transcribe','missing')),null,'missing says nothing about what comes next');
+ assert.deepEqual(['transcribe','shell','jubian','swap','original'].map(kind=>key({},null,script(kind,'final'))),['rework','rework','rework','assets','assets'],'a final base is reworked or made; a final made script goes to assets');
+ assert.equal(key({start:'2026-12-01'},{videoEpisodes:0,assets:3},script('swap','final')),'video');
+ assert.deepEqual(of({episodes:42},{videoEpisodes:12,assets:3},script('swap','final')),{nextStep:{key:'more',label:'接着出片'},progress:{done:12,total:42}});
+ assert.equal(key({episodes:42},{videoEpisodes:42,assets:3},script('swap','final')),'deliver');
+ assert.deepEqual(of({},{videoEpisodes:3,assets:1},null).progress,{done:3,total:null},'progress without a known total keeps the count');
+ assert.deepEqual(of({delivered:true},{videoEpisodes:42,assets:3},script('swap','final')),{nextStep:null,progress:null});
+ assert.equal(key({},null,null),null,'a row without a script has no step to read');
 });

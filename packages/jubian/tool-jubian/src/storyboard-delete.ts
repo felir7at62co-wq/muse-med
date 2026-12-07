@@ -1,13 +1,14 @@
 /** Inspected, project-bound deletion of exact storyboard identities. */
 import { join } from 'node:path'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
-import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import type { JubianClient, JubianLedger, JubianResponse } from '@deepseek-ai/dsh-jubian'
 import { FAILED_STATUSES, SUCCESS_STATUSES, stableJson, stableSha256, taskStatusOf } from '@deepseek-ai/dsh-jubian-api'
 import { atomicWriteJson, positiveInteger, validateProjectBinding } from './native.ts'
 import type { ImageBatchOptions, MethodArgs } from './methods.ts'
 import { bodyHash, need, requireKey, writeUnderLedger } from './write.ts'
 import { readPreparedJson } from './prepared-file.ts'
 import { deletionTasks } from './storyboard-delete-tasks.ts'
+import { productionRows } from './project-inventory.ts'
 import type { DeletionTaskScanOptions } from './storyboard-delete-tasks.ts'
 
 type Row = Record<string, unknown>
@@ -169,12 +170,46 @@ function parseUnverifiedTask(value: unknown): UnverifiedTask {
   if (typeof task.status !== 'string') fail('Invalid inspected task status')
   return { id: parseIdentity(task.id, 'id'), status: task.status }
 }
+/** A missing card arrives as `data: null`, or as a success envelope with no `data`, which the transport passes on holding only `code`. */
+function absentCard(response: JubianResponse): boolean {
+  const { data } = response
+  return data === null || response.envelope_layout === 'object-flat' && typeof data === 'object'
+    && Object.keys(data).every(key => key === 'code')
+}
+function readIdentity(value: unknown): number | null {
+  try { return positiveInteger(value) }
+  catch (_error) { return null } // The caller names the field that could not be read.
+}
 async function readBoard(client: JubianClient, scriptId: number, id: number): Promise<Row | null> {
-  const data = (await client.request({ method: 'GET', path: `/aigc/storyboard/${id}` })).data
-  if (data === null) return null
-  const board = row(data)
-  if (positiveInteger(board.id) !== id || positiveInteger(board.scriptId) !== scriptId) fail('Storyboard identity or project mismatch')
+  const response = await client.request({ method: 'GET', path: `/aigc/storyboard/${id}` })
+  if (absentCard(response)) return null
+  const board = row(response.data)
+  const unreadable = ([['id', id], ['scriptId', scriptId]] as const)
+    .filter(([field, expected]) => readIdentity(board[field]) !== expected).map(([field]) => field)
+  if (unreadable.length > 0) {
+    fail(`Storyboard ${id} readback: ${unreadable.join(', ')} missing or not matching; fields present: ${Object.keys(board).sort().join(', ') || 'none'}`)
+  }
   return board
+}
+/** Inventory paging bounds for confirming a deletion when the card itself cannot be read. */
+export interface DeletionInventoryLimits { pageSize: number; pageLimit: number }
+/**
+ * Read a card back after its deletion was sent. When the card read fails, a complete project inventory decides:
+ * a card it no longer lists is deleted, a card it lists is still present; the card read's failure stays in the item.
+ */
+async function deletionReadback(client: JubianClient, scriptId: number, id: number, inventory: DeletionInventoryLimits): Promise<Row> {
+  try {
+    return { status: await readBoard(client, scriptId, id) === null ? 'deleted' : 'still_present' }
+  } catch (error) {
+    const code = error instanceof JubianError ? error.code : 'READBACK_FAILED'
+    let rows: Row[]
+    try { rows = await productionRows(client, scriptId, 'storyboard', inventory.pageSize, inventory.pageLimit) }
+    catch (inventoryError) {
+      return { status: 'unknown', error: code, error_detail: errorDetail(error), inventory_error_detail: errorDetail(inventoryError) }
+    }
+    return { status: rows.some(card => Number(card.id) === id) ? 'still_present' : 'deleted', readback: 'project_inventory',
+      card_read_error: { code, detail: errorDetail(error) } }
+  }
 }
 async function inspect(client: JubianClient, scriptId: number, id: number, taskScan: DeletionTaskScanOptions): Promise<Target> {
   const board = await readBoard(client, scriptId, id)
@@ -242,11 +277,26 @@ export function deletionInspectionReason(value: unknown): string | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const args = value as Row
   if (args.method !== 'delete_apply') return undefined
-  if (typeof args.preview_path !== 'string' || !Array.isArray(args.checked_storyboard_ids) || !args.checked_storyboard_ids.length) {
-    return '删除检查：先调用 delete_preview，核对每张卡的项目、分集、内容、素材和关联生成记录。'
-      + '确认它们都在用户授权范围后，把完整 ID 列表传入 checked_storyboard_ids，再 delete_apply。'
-  }
-  return undefined
+  const missing = [
+    typeof args.preview_path === 'string' && args.preview_path.trim() ? undefined : 'preview_path',
+    Array.isArray(args.checked_storyboard_ids) && args.checked_storyboard_ids.length ? undefined : 'checked_storyboard_ids',
+    typeof args.idempotency_key === 'string' && args.idempotency_key.trim() ? undefined : 'idempotency_key',
+  ].filter((name): name is string => name !== undefined)
+  if (!missing.length) return undefined
+  return `删除检查：delete_apply 缺少 ${missing.join('、')}。先调用 delete_preview，核对每张卡的项目、分集、内容、素材和关联生成记录；`
+    + '确认它们都在用户授权范围后，把 delete_preview 返回的 preview_path、全部目标 ID（checked_storyboard_ids）'
+    + '和 fingerprint（作 idempotency_key）一起传给 delete_apply。'
+}
+
+/** What a preview shows for review; a deletion earlier in the same batch can change other fields of the remaining cards. */
+function reviewed(target: Target): Omit<Target, 'snapshot_hash'> {
+  const { snapshot_hash: _hash, ...shown } = target
+  return shown
+}
+
+/** The provider's own words for an error, kept with its code so a skipped card says why. */
+function errorDetail(error: unknown): string {
+  return error instanceof JubianError ? error.detail ?? error.message : error instanceof Error ? error.message : String(error)
 }
 
 /**
@@ -258,10 +308,11 @@ export function deletionInspectionReason(value: unknown): string | undefined {
  * @param args - Project, exact target IDs, authorization and reviewed preview location.
  * @param limits - Deployment bounds shared with storyboard batches.
  * @param taskScan - Resolved bounds for complete fallback task inspections.
+ * @param inventory - Paging bounds for the project inventory that settles a deletion readback when the card read fails.
  * @returns Per-card inspection or removal results, including ambiguous response diagnostics.
  */
 export async function storyboardDeleteMethod(client: JubianClient, ledger: JubianLedger, args: MethodArgs,
-  limits: ImageBatchOptions, taskScan: DeletionTaskScanOptions): Promise<Row> {
+  limits: ImageBatchOptions, taskScan: DeletionTaskScanOptions, inventory: DeletionInventoryLimits): Promise<Row> {
   const reason = deletionInspectionReason(args)
   if (reason) invalid(reason)
   const scriptId = positiveInteger(need(args.script_id, 'script_id'))
@@ -296,13 +347,9 @@ export async function storyboardDeleteMethod(client: JubianClient, ledger: Jubia
       const recorded = await ledger.find(`${key}:${target.storyboard_id}`)
       if (recorded === undefined) { items.push({ storyboard_id: target.storyboard_id, status: 'not_attempted', verified_readback: false }); continue }
       verifyClaim(recorded, scriptId, bodyHash(removalRequest(scriptId, target)))
-      let status = 'unknown'
-      try { status = await readBoard(client, scriptId, target.storyboard_id) === null ? 'deleted' : 'still_present' }
-      catch (error) { status = 'unknown'; items.push({ storyboard_id: target.storyboard_id, status,
-        response_status: recorded.outcome ?? 'unknown', verified_readback: false,
-        error: error instanceof JubianError ? error.code : 'READBACK_FAILED' }); continue }
+      const { status, ...evidence } = await deletionReadback(client, scriptId, target.storyboard_id, inventory)
       items.push({ storyboard_id: target.storyboard_id, status, response_status: recorded.outcome ?? 'unknown',
-        verified_readback: status === 'deleted' })
+        verified_readback: status === 'deleted', ...evidence })
     }
     return { status: 'replayed', replayed: true, paid_requests: 0, items, next: '只做回读，没有再次删除。未尝试的卡需重新预览剩余精确范围。' }
   }
@@ -318,7 +365,10 @@ export async function storyboardDeleteMethod(client: JubianClient, ledger: Jubia
     if (live.has_generated_media && !plan.include_generated_media) invalid('关联生成媒体未获得删除授权：preview 必须明确 include_generated_media 后重新检查')
   }
   const claim = await ledger.begin({ idempotencyKey: key, method: 'storyboard_remove', scriptId, requestSha256: `sha256:${key}` })
-  if (claim.replayed) return storyboardDeleteMethod(client, ledger, args, limits, taskScan)
+  if (claim.replayed) return storyboardDeleteMethod(client, ledger, args, limits, taskScan, inventory)
+  // Every target matched its full snapshot above, before the first deletion. A card that changed since, or cannot be
+  // inspected again, is skipped without a request and the batch goes on; only a sent deletion whose result is not
+  // verified stops the cards after it.
   let stopped = false
   for (const target of plan.targets) {
     if (stopped) { items.push({ storyboard_id: target.storyboard_id, status: 'not_attempted', verified_readback: false }); continue }
@@ -326,38 +376,40 @@ export async function storyboardDeleteMethod(client: JubianClient, ledger: Jubia
     const dispatch = { started: false }
     let recordedAttempt = false
     try {
-      if (stableSha256(await inspect(client, scriptId, target.storyboard_id, taskScan)) !== stableSha256(target)) {
-        item.status = 'stale'; stopped = true
-      } else {
-        const result = await writeUnderLedger(client, ledger, `${key}:${target.storyboard_id}`, 'storyboard_remove',
-          () => removalRequest(scriptId, target),
-          () => { dispatch.started = true; return client.request({ method: 'DELETE', path: `/aigc/storyboard/${target.storyboard_id}` }) }, undefined,
-          { scriptId, verifyReplayBody: true })
-        item.response_status = result.outcome
-        recordedAttempt = !result.replayed
-        if (result.outcome !== 'accepted' || result.replayed) stopped = true
+      if (stableSha256(reviewed(await inspect(client, scriptId, target.storyboard_id, taskScan))) !== stableSha256(reviewed(target))) {
+        items.push({ ...item, status: 'stale' })
+        continue
       }
+      const result = await writeUnderLedger(client, ledger, `${key}:${target.storyboard_id}`, 'storyboard_remove',
+        () => removalRequest(scriptId, target),
+        () => { dispatch.started = true; return client.request({ method: 'DELETE', path: `/aigc/storyboard/${target.storyboard_id}` }) }, undefined,
+        { scriptId, verifyReplayBody: true })
+      item.response_status = result.outcome
+      recordedAttempt = !result.replayed
+      if (result.outcome !== 'accepted' || result.replayed) stopped = true
     } catch (error) {
-      item.response_status = 'unknown'; item.error = error instanceof JubianError ? error.code : 'REQUEST_OR_READBACK_FAILED'; stopped = true
-      if (dispatch.started) {
-        try {
-          const record = await ledger.find(`${key}:${target.storyboard_id}`)
-          if (record !== undefined) {
-            verifyClaim(record, scriptId, bodyHash(removalRequest(scriptId, target)))
-            recordedAttempt = record.outcome === 'unknown'
-          }
-        } catch (_error) { /* An unreadable claim cannot authorize continuing the reviewed batch. */ }
+      const code = error instanceof JubianError ? error.code : 'REQUEST_OR_READBACK_FAILED'
+      if (!dispatch.started) {
+        items.push({ ...item, status: 'not_deleted', error: code, error_detail: errorDetail(error) })
+        continue
       }
+      item.response_status = 'unknown'; item.error = code; stopped = true
+      try {
+        const record = await ledger.find(`${key}:${target.storyboard_id}`)
+        if (record !== undefined) {
+          verifyClaim(record, scriptId, bodyHash(removalRequest(scriptId, target)))
+          recordedAttempt = record.outcome === 'unknown'
+        }
+      } catch (_error) { /* An unreadable claim cannot authorize continuing the reviewed batch. */ }
     }
-    if (item.status !== 'stale') {
-      try { item.status = await readBoard(client, scriptId, target.storyboard_id) === null ? 'deleted' : 'still_present' }
-      catch (error) { item.status = 'unknown'; item.error = error instanceof JubianError ? error.code : 'READBACK_FAILED' }
-      item.verified_readback = item.status === 'deleted'
-      if (item.status !== 'deleted') stopped = true
-      else if (recordedAttempt) stopped = false
-    }
+    Object.assign(item, await deletionReadback(client, scriptId, target.storyboard_id, inventory))
+    item.verified_readback = item.status === 'deleted'
+    if (item.status !== 'deleted') stopped = true
+    else if (recordedAttempt) stopped = false
     items.push(item)
   }
   return { status: items.every(item => item.status === 'deleted') ? 'deleted' : 'partial',
-    replayed: false, paid_requests: 0, items, next: '删除以回读为准。unknown 保留原 key 回读对账，不能换 key 重删；未尝试的卡重新检查后另建计划。' }
+    replayed: false, paid_requests: 0, items, next: '删除以回读为准。unknown 保留原 key 回读对账，不能换 key 重删；'
+      + 'stale（预览后内容变了）和 not_deleted（没能再次核对，见 error_detail）没有发删除请求；'
+      + '这些卡和 not_attempted 的卡，只对它们重新 delete_preview，核对后用新计划删除。' }
 }

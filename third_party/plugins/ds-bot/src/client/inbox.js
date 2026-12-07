@@ -118,7 +118,9 @@ function openItem(item, actions) {
     else if (item.kind === 'approval' || item.kind === 'computer') actions.openApproval?.(item.roomId)
     else if (item.kind === 'goal') actions.openGoal?.(item.roomId)
   } else if (item.botId !== undefined) {
-    actions.openSession(item.botId)
+    const questionSession = item.kind === 'question' && item.taskId === undefined ? item.sessionId : undefined
+    if (questionSession === undefined) actions.openSession(item.botId)
+    else actions.openSession(questionSession, { exact: true })
     actions.closeInbox?.()
     if (item.taskId !== undefined) actions.openTaskDeck?.(item.botId, item.taskId)
     else if (item.kind === 'question') jumpToQuestion(item.ref)

@@ -1,7 +1,8 @@
 // Muse console live updates (see live.mjs). One push stream per page names what changed; the regions that show it
 // (`data-live-part` with `data-live="<topics>"`) are read again with the viewer's own sign-in and changed in place:
 // rows with a new `data-key` slide in, rows that left fade out, numbers roll to their new value and colours ease.
-// With `prefers-reduced-motion: reduce` everything changes at once. Without this script, or while the stream cannot
+// With `prefers-reduced-motion: reduce` everything changes at once. A row carrying `data-live-keep` (a row the page just
+// changed itself, playing what it did) is left as it is until the attribute goes. Without this script, or while the stream cannot
 // connect (then it asks once a minute instead), the page stays as the server rendered it.
 (()=>{
  'use strict';
@@ -101,7 +102,7 @@
    const key=keyOf(node);
    if(key!==null){
     const match=byKey.get(key);
-    if(match&&same(match,node)){if(morph(match,node)){mark(match);changed=true;}kept.add(match);order.push(match);}
+    if(match&&same(match,node)){if(!match.hasAttribute('data-live-keep')&&morph(match,node)){mark(match);changed=true;}kept.add(match);order.push(match);}
     else{order.push(node);fresh.push(node);changed=true;}
     continue;
    }
@@ -133,7 +134,7 @@
    const key=keyOf(row);if(key===null)continue;
    came.add(key);
    const match=shown.get(key);
-   if(match){if(morph(match,row))mark(match);continue;}
+   if(match){if(!match.hasAttribute('data-live-keep')&&morph(match,row))mark(match);continue;}
    if(first&&!newer(row.dataset.cursor??'',first.dataset.cursor??''))continue;
    fresh.push(row);
   }

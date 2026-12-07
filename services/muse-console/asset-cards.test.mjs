@@ -27,7 +27,7 @@ async function serve({media}={}){
  const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,Date.now());
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:Date.now()});
  const gateway={viewer:async cookie=>{const value=String(cookie??'').split('=').slice(1).join('=');const id=tokens[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:['u1']},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null};
+ const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:['u1']},cookieName:'__Host-muse',stopListFile:null,viewersFile:null};
  const sources=media?{media}:{};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state),sources}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));

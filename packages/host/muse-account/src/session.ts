@@ -1,7 +1,7 @@
 /** Product-home session storage shared by the Host and its read-only MCP child. */
 
 import { mkdir, readFile, rm } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type { MuseAccountIdentity } from './gateway.ts'
@@ -11,6 +11,15 @@ export interface MuseStoredSession extends Pick<MuseAccountIdentity, 'username' 
   readonly baseUrl: string
   readonly cookie: string
   readonly revision: string
+}
+
+/**
+ * Identify a saved login for a Host operation that must use those credentials.
+ * @param session - The session whose credentials the operation uses.
+ * @returns A private identifier that changes whenever the login is replaced.
+ */
+export function museSessionIdentity(session: MuseStoredSession): string {
+  return createHash('sha256').update(JSON.stringify([session.baseUrl, session.cookie, session.revision])).digest('hex')
 }
 
 /**

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { ExecFileOptions } from 'node:child_process'
 import type { MessageBoxOptions, MessageBoxReturnValue } from 'electron'
-import { DesktopCommandManager } from '../src/command-management.ts'
+import { commandMessages, DesktopCommandManager, type DesktopCommandName } from '../src/command-management.ts'
 import { en, zh, type DesktopMessages } from '../src/locale.ts'
 
 const external = vi.hoisted(() => ({ shell: null as string | null, cancelAuthorization: false, elevations: 0 }))
@@ -38,6 +38,8 @@ async function fixture(options: {
   shadowed?: boolean
   elevate?: boolean
   messages?: DesktopMessages
+  command?: DesktopCommandName
+  museLauncher?: string
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-command-dialog-'))
   onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
@@ -70,7 +72,7 @@ async function fixture(options: {
     'const operation = process.argv[2]',
     "const calls = join(import.meta.dirname, 'calls.jsonl')",
     "const attempted = existsSync(calls) && readFileSync(calls, 'utf8').includes('install')",
-    "appendFileSync(join(import.meta.dirname, 'calls.jsonl'), JSON.stringify({operation, expected:process.argv[3]})+'\\n')",
+    "appendFileSync(join(import.meta.dirname, 'calls.jsonl'), JSON.stringify({operation, expected:process.argv[3], command:process.argv[4], launcher:process.argv[5]})+'\\n')",
     "if (operation === 'install' && elevate && !attempted) {",
     "  process.stdout.write(JSON.stringify({ok:false,code:'EACCES',message:'authorization required'}))",
     "} else if (operation === 'install' && failure) {",
@@ -82,12 +84,15 @@ async function fixture(options: {
   ].join('\n'))
   const show = vi.fn<(options: MessageBoxOptions) => Promise<MessageBoxReturnValue>>()
   const manager = new DesktopCommandManager({
+    museLauncher: options.museLauncher,
     resources, isPackaged: true, isInstalledLocation: () => true, isInstalling: () => false, isQuitting: () => false,
     messages: () => options.messages ?? en, show,
   })
-  const calls = async (): Promise<Array<{ operation: string; expected?: string }>> =>
-    (await readFile(join(worker, 'calls.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line) as { operation: string; expected?: string })
-  return { manager, show, calls }
+  type Call = { operation: string; expected?: string; command?: string; launcher?: string }
+  const calls = async (): Promise<Call[]> =>
+    (await readFile(join(worker, 'calls.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line) as Call)
+  const menuEntry = { show: () => manager.show(options.command ?? 'dsh'), idle: () => manager.idle() }
+  return { raw: manager, manager: menuEntry, show, calls }
 }
 
 it('requires confirmation before replacing an existing command', async () => {
@@ -104,7 +109,7 @@ it('passes the displayed fingerprint and reports a stale worker refusal', async 
   f.show.mockResolvedValue({ response: 0, checkboxChecked: false })
   await f.manager.show()
   expect(await f.calls()).toEqual([{ operation: 'inspect' }, { operation: 'install', expected: 'a'.repeat(64) }])
-  expect(f.show.mock.lastCall![0].message).toBe(en.cliCommandChanged)
+  expect(f.show.mock.lastCall![0].message).toBe(commandMessages(en, 'dsh').cliCommandChanged)
 })
 
 it.each([['en-US', en], ['zh-CN', zh]] as const)('repairs its own selected command without a switch confirmation in %s', async (locale, messages) => {
@@ -130,7 +135,7 @@ it.skipIf(process.platform !== 'darwin')('keeps a declined worker response throu
   await f.manager.show()
   expect(external.elevations).toBe(1)
   expect(await f.calls()).toEqual([{ operation: 'inspect' }, { operation: 'install', expected: 'a'.repeat(64) }, { operation: 'install', expected: 'a'.repeat(64) }])
-  expect(f.show.mock.lastCall![0]).toMatchObject({ message: en.cliCommandChanged, technicalDetails: 'worker declined' })
+  expect(f.show.mock.lastCall![0]).toMatchObject({ message: commandMessages(en, 'dsh').cliCommandChanged, technicalDetails: 'worker declined' })
 })
 
 it.skipIf(process.platform !== 'darwin')('returns without an error dialog when administrator authorization is cancelled', async () => {
@@ -158,5 +163,48 @@ it('coalesces repeated menu clicks and keeps update preparation waiting for the 
   choice.resolve({ response: 1, checkboxChecked: false })
   await Promise.all([first, waiting])
   expect(idle).toBe(true)
+  expect(await f.calls()).toEqual([{ operation: 'inspect' }])
+})
+
+it('names the muse launcher to the worker and in every dialog', async () => {
+  const launcher = "/Users/o'neil/My Home/.muse/bin/muse"
+  const f = await fixture({ command: 'muse', museLauncher: launcher })
+  f.show.mockResolvedValue({ response: 0, checkboxChecked: false })
+  await f.manager.show()
+  const target = { command: 'muse', launcher }
+  expect(await f.calls()).toEqual([{ operation: 'inspect', expected: '', ...target },
+    { operation: 'install', expected: 'a'.repeat(64), ...target }, { operation: 'inspect', expected: '', ...target }])
+  expect(f.show.mock.calls.map(([options]) => options.title)).toEqual(Array(3).fill('Manage muse Command'))
+  expect(f.show.mock.lastCall![0].detail).toContain('Open a new terminal and run muse --version.')
+})
+
+it('refuses to manage the muse command when this run has no product home', async () => {
+  const f = await fixture({ command: 'muse' })
+  f.show.mockResolvedValue({ response: 0, checkboxChecked: false })
+  await f.manager.show()
+  expect(f.show).toHaveBeenCalledOnce()
+  expect(f.show.mock.calls[0]![0].message).toBe(commandMessages(en, 'muse').cliCommandInstallApp)
+})
+
+it.skipIf(process.platform !== 'darwin')('passes the muse launcher through the AppleScript transport unchanged', async () => {
+  const launcher = "/Users/o'neil/My Home/.muse/bin/muse"
+  const f = await fixture({ command: 'muse', museLauncher: launcher, elevate: true })
+  f.show.mockResolvedValue({ response: 0, checkboxChecked: false })
+  await f.manager.show()
+  expect(external.elevations).toBe(1)
+  expect((await f.calls()).filter(call => call.operation === 'install'))
+    .toEqual(Array(2).fill({ operation: 'install', expected: 'a'.repeat(64), command: 'muse', launcher }))
+})
+
+it('keeps one command dialog open at a time across the dsh and muse entries', async () => {
+  const f = await fixture({ museLauncher: '/Users/owner/.muse/bin/muse' })
+  const shown = Promise.withResolvers<undefined>()
+  const choice = Promise.withResolvers<MessageBoxReturnValue>()
+  f.show.mockImplementation(() => { shown.resolve(undefined); return choice.promise })
+  const first = f.raw.show('dsh')
+  expect(f.raw.show('muse')).toBe(first)
+  await shown.promise
+  choice.resolve({ response: 1, checkboxChecked: false })
+  await first
   expect(await f.calls()).toEqual([{ operation: 'inspect' }])
 })

@@ -138,7 +138,7 @@ it('preserves a full-details service failure after a missing personal capability
     return path === '/api/muse/identity' ? new Response(null, { status: 404 }) : new Response('PRIVATE_FULL_FAILURE', { status: 503 })
   })
   await expect(gateway.details('__Host-muse=writer', {}))
-    .rejects.toMatchObject({ code: 'gateway-rejected', message: 'MUSE account gateway: gateway-rejected' })
+    .rejects.toMatchObject({ code: 'gateway-unavailable', message: 'MUSE account gateway: gateway-unavailable' })
   expect(calls).toEqual(['/api/muse/identity', '/api/muse.account/details'])
 })
 
@@ -174,16 +174,34 @@ it.each([401, 429, 503])('contains details HTTP %i and preserves storage except 
   const { account, file } = await controller(async () => new Response('PRIVATE_BODY', { status }))
   await writeMuseSession(file, { baseUrl, cookie: '__Host-muse=writer', username: 'writer' })
   await expect(account.details({})).rejects.toMatchObject({ code: status === 401 ? 'invalid-credentials'
-    : status === 429 ? 'rate-limited' : 'gateway-rejected' })
+    : status === 429 ? 'rate-limited' : 'gateway-unavailable' })
   expect(await readMuseSession(file, baseUrl)).toEqual(status === 401 ? null : expect.objectContaining({ username: 'writer' }))
 })
 
-it('uses a bounded service failure when private details transport fails', async () => {
+it('uses a bounded service failure when private details or usage transport fails', async () => {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(MuseAccountService, { controller: {
     status: async () => ({ state: 'signed-out' }), login: async () => { throw new Error('unused') }, logout: async () => ({ state: 'signed-out' }),
     details: async () => { throw new MuseGatewayError('gateway-unavailable') },
+    usage: async () => { throw new MuseGatewayError('rate-limited') },
   } })
   await expect(ctx.museAccount.details({})).rejects.toMatchObject({ code: 'muse-account/gateway-unavailable' })
+  await expect(ctx.museAccount.usage({})).rejects.toMatchObject({ code: 'muse-account/rate-limited' })
+})
+
+it('returns the controller usage page through the Remote account service', async () => {
+  const page = { version: 1 as const, coverage: { transport: 'relay-only' as const, direct: 'unobserved' as const }, from: '2026-11-11',
+    to: '2026-11-17', summary: { requests: 0, completedRequests: 0, failedRequests: 0, pendingRequests: 0, unknownRequests: 0,
+      reportedUsageRequests: 0, partialUsageRequests: 0, unreportedUsageRequests: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+    items: [], nextCursor: null, health: { state: 'ok' as const } }
+  const usage = vi.fn(async () => page)
+  const ctx = new Context()
+  contexts.push(ctx)
+  await ctx.plugin(MuseAccountService, { controller: {
+    status: async () => ({ state: 'signed-out' }), login: async () => { throw new Error('unused') }, logout: async () => ({ state: 'signed-out' }),
+    details: async () => { throw new Error('unused') }, usage,
+  } })
+  expect(await ctx.museAccount.usage({ period: '7d' })).toBe(page)
+  expect(usage).toHaveBeenCalledExactlyOnceWith({ period: '7d' })
 })

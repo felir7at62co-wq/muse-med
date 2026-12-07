@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGatewayError } from '../src/gateway.ts'
 import { MuseAccountController, MuseAccountInputError } from '../src/account.ts'
@@ -14,10 +15,11 @@ import { MuseDataError } from '../src/data-station.ts'
 import { MuseGenerationError } from '../src/generation.ts'
 import { MuseGenerationRecordsError } from '../src/generation-records.ts'
 import { MuseConnectorError } from '../src/connectors.ts'
+import { MuseCreditError } from '../src/credit.ts'
 import { MuseAccountService, type MuseAccountServiceOptions } from '../src/service.ts'
 import { MuseAsrClient } from '../src/asr.ts'
 import { readMuseSession, writeMuseSession } from '../src/session.ts'
-import type { MuseAccountStatus } from '../src/types.ts'
+import type { MuseAccountStatus, MuseRankFilter, MuseRankOptions } from '../src/types.ts'
 
 const contexts: Context[] = []
 const homes: string[] = []
@@ -29,6 +31,7 @@ it('reports an unsupported usage period without classifying it as a storage fail
   await context.plugin(MuseAccountService, { controller: {
     status, logout: status, login: async () => { throw new Error('Unused fixture login') },
     details: async () => { throw new MuseGatewayError('unsupported-period') },
+    usage: async () => { throw new Error('Unused fixture usage') },
   } })
   const service = context.get('museAccount') as MuseAccountService
   await expect(service.details({ period: 'all' })).rejects.toMatchObject({
@@ -36,10 +39,34 @@ it('reports an unsupported usage period without classifying it as a storage fail
   })
 })
 
+it('sums what the account spent on every device from the ledger, and reads failures as fixed codes', async () => {
+  const signedOut = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
+  const controller = { status: signedOut, logout: signedOut, login: async () => { throw new Error('Unused fixture login') },
+    details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') } }
+  const without = new Context(); contexts.push(without)
+  await without.plugin(MuseAccountService, { controller })
+  await expect((without.get('museAccount') as MuseAccountService).creditSpent({ from: 1, to: 2 })).rejects.toMatchObject({ code: 'muse-credit/not-configured' })
+
+  const unused = async (): Promise<never> => { throw new Error('Unused fixture ledger call') }
+  const summary = vi.fn(async (query: { readonly from?: number; readonly to?: number }) => ({ by: 'kind' as const, from: query.from ?? 0, to: query.to ?? 0,
+    rows: [{ key: 'chat', calls: 9, fen: 2345 }, { key: 'image', calls: 1, fen: 60 }, { key: null, calls: 1, fen: 5 }] }))
+  const me = vi.fn(async () => { throw new MuseCreditError('rate-limited') })
+  const context = new Context(); contexts.push(context)
+  await context.plugin(MuseAccountService, { controller, credit: { me, summary, wallets: unused, transfers: unused, transfer: unused } })
+  const service = context.get('museAccount') as MuseAccountService
+  expect(await service.creditSpent({ from: 1000, to: 5000 })).toEqual({ fen: 2410, chatFen: 2345, from: 1000, to: 5000 })
+  expect(summary).toHaveBeenCalledWith({ by: 'kind', who: 'me', from: 1000, to: 5000 })
+  await expect(service.credit()).rejects.toMatchObject({ code: 'muse-credit/rate-limited', details: {} })
+  summary.mockRejectedValueOnce(new MuseCreditError('sign-in-required'))
+  await expect(service.creditSpent({ from: 1, to: 2 })).rejects.toMatchObject({ code: 'muse-credit/sign-in-required', message: 'Muse money ledger: sign-in-required' })
+  summary.mockRejectedValueOnce(new Error('socket closed'))
+  await expect(service.creditSpent({ from: 1, to: 2 })).rejects.toMatchObject({ code: 'muse-credit/unavailable', details: {} })
+})
+
 it('serves the 数据 tab through the data-station client, with fixed failure codes', async () => {
   const signedOut = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
   const controller = { status: signedOut, logout: signedOut, login: async () => { throw new Error('Unused fixture login') },
-    details: async () => { throw new Error('Unused fixture details') } }
+    details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') } }
   const without = new Context(); contexts.push(without)
   await without.plugin(MuseAccountService, { controller })
   await expect((without.get('museAccount') as MuseAccountService).dataCollector()).rejects.toMatchObject({ code: 'muse-data/unavailable', details: {} })
@@ -49,10 +76,15 @@ it('serves the 数据 tab through the data-station client, with fixed failure co
   const summary = { stock: 0, queued: 1, active: 0, failures: 0, rejected: 0, candidates: 1 }
   const stock = { summary, items: [], total: 0, page: 1, limit: 50 }
   const works = { items: [], total: 0, page: 1, limit: 20 }
+  const rankOptions: MuseRankOptions = { categories: [], defaults: { platform: 'hongguo', list: 'all' }, maxRangeDays: 92, platforms: [{ id: 'hongguo', label: '红果',
+    categories: true, defaultList: 'all', lists: [{ id: 'all', label: '全部收录', kind: 'collected', category: null }, { id: '综合收藏榜', label: '综合收藏', kind: 'board', category: null }] }] }
+  const filter: MuseRankFilter = { platform: 'hongguo', list: 'all', category: null, from: null, to: null, q: '', page: 1, limit: 20 }
   const data = {
     boards: vi.fn(async () => boards), period: vi.fn(async () => period), stock: vi.fn(async () => stock),
     rush: vi.fn(async () => { throw new MuseDataError('sign-in-required') }), collector: vi.fn(async () => { throw new Error('socket closed') }),
     work: vi.fn(async () => { throw new MuseDataError('invalid-input') }), works: vi.fn(async () => works),
+    rankOptions: vi.fn(async () => rankOptions), rankBoard: vi.fn(async () => { throw new MuseDataError('not-found') }),
+    catalog: vi.fn(async () => ({ ...works, items: [] })), douyinGain: vi.fn(), douyinCollection: vi.fn(),
   }
   const context = new Context(); contexts.push(context)
   await context.plugin(MuseAccountService, { controller, data })
@@ -66,6 +98,11 @@ it('serves the 数据 tab through the data-station client, with fixed failure co
   await expect(service.dataWork('fanqie:1')).rejects.toMatchObject({ code: 'muse-data/invalid-input', details: {} })
   await expect(service.dataRush('hongguo:1')).rejects.toMatchObject({ code: 'muse-data/sign-in-required', message: 'MUSE data station: sign-in-required', details: {} })
   await expect(service.dataCollector()).rejects.toMatchObject({ code: 'muse-data/unavailable', details: {} })
+  expect(await service.dataRankOptions()).toBe(rankOptions)
+  expect(await service.dataRank(filter)).toMatchObject({ kind: 'collected', period: 'all', labels: { platform: '红果', list: '全部收录', category: null }, total: 0, items: [] })
+  expect(data.catalog).toHaveBeenCalledWith({ platform: 'hongguo', q: '', page: 1, limit: 20 })
+  await expect(service.dataRank({ ...filter, list: '综合收藏榜' })).rejects.toMatchObject({ code: 'muse-data/not-found', details: {} })
+  await expect(service.dataRank({ ...filter, limit: 51 })).rejects.toMatchObject({ code: 'muse-data/invalid-input', details: {} })
 })
 
 it('reports local identity read failures without refreshing Desktop consumers or exposing storage details', async () => {
@@ -74,7 +111,7 @@ it('reports local identity read failures without refreshing Desktop consumers or
   const refresh = vi.fn(async () => {})
   const status = vi.fn(async (): Promise<MuseAccountStatus> => { throw new Error('Private fixture path') })
   await context.plugin(MuseAccountService, { controller: { status, logout: status,
-    login: async () => { throw new Error('Unused fixture login') }, details: async () => { throw new Error('Unused fixture details') },
+    login: async () => { throw new Error('Unused fixture login') }, details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
   }, models: { refresh } })
   await expect(context.museAccount.readLocalStatus()).rejects.toMatchObject({
     code: 'muse-account/storage-failed', message: 'MUSE account session could not be read or updated', details: {},
@@ -86,7 +123,7 @@ it('reports local identity read failures without refreshing Desktop consumers or
 it('keeps account status authoritative when a notification observer throws', async () => {
   const context = new Context(); contexts.push(context)
   const status = { state: 'signed-out' } as const
-  await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') },
+  await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status: async () => status, logout: async () => status, login: async () => { throw Error('Unused login') },
   } })
   const service = context.get('museAccount') as MuseAccountService
@@ -110,7 +147,7 @@ it('keeps browser redemption private, refreshes consumers after commit and cance
   const status = { state: 'signed-in', username: 'writer', verified: true } as const
   const check = vi.fn<NonNullable<import('../src/service.ts').MuseAccountServiceOptions['browserLogin']>['check']>()
     .mockResolvedValueOnce({ state: 'pending' }).mockResolvedValueOnce({ state: 'signed-in', status })
-  const controller = { details: async () => { throw new Error('Unused fixture details') }, status: async () => status, login: async () => { operations.push('login'); return { outcome: 'signed-in' as const, status } },
+  const controller = { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') }, status: async () => status, login: async () => { operations.push('login'); return { outcome: 'signed-in' as const, status } },
     logout: async () => { operations.push('logout'); return { state: 'signed-out' as const } } }
   await context.plugin(MuseAccountService, { controller, browserLogin: {
     start: async () => attempt, check, cancel: async () => { operations.push('cancel') },
@@ -135,7 +172,7 @@ it('notifies credential-free account changes after real local session persistenc
   const context = new Context(), home = await mkdtemp(join(tmpdir(), 'muse-account-notifications-'))
   contexts.push(context); homes.push(home)
   const baseUrl = 'https://muse.example', sessionFile = join(home, 'session.json')
-  const controller = new MuseAccountController({ baseUrl, sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') },
+  const controller = new MuseAccountController({ baseUrl, sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     signIn: async () => '__Host-muse=notification-fixture', register: async () => '__Host-muse=notification-fixture',
     signOut: async () => {}, identity: async () => ({ username: 'writer' }),
   } })
@@ -162,7 +199,7 @@ it('notifies credential-free account changes after real local session persistenc
 it('bounds browser login failures and reports unavailable Hosts without exposing errors', async () => {
   const context = new Context()
   contexts.push(context)
-  const controller = { details: async () => { throw new Error('Unused fixture details') }, status: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }),
+  const controller = { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') }, status: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }),
     login: async () => { throw new Error('unused') }, logout: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }) }
   const id = 'attempt' as import('../src/types.ts').MuseBrowserLoginId
   const empty = await context.plugin(MuseAccountService, { controller })
@@ -192,7 +229,7 @@ it('returns live administrator navigation through status but omits it after unve
   contexts.push(context); homes.push(home)
   const baseUrl = 'https://muse.example', sessionFile = join(home, 'session.json')
   await writeMuseSession(sessionFile, { baseUrl, cookie: '__Host-muse=owner', username: 'owner' })
-  const controller = new MuseAccountController({ baseUrl, sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') },
+  const controller = new MuseAccountController({ baseUrl, sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     signIn: async () => '', register: async () => '', signOut: async () => {},
     identity: async () => ({ username: 'owner', admin: true, adminUrl: baseUrl + '/admin' }),
   } })
@@ -204,7 +241,7 @@ it('returns live administrator navigation through status but omits it after unve
 })
 
 it('serves administrator reads and keeps refused ones to fixed codes', async () => {
-  const controller = { details: async () => { throw new Error('Unused fixture details') },
+  const controller = { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }),
     login: async () => { throw new Error('unused') }, logout: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }) }
   const serve = async (admin?: MuseAccountServiceOptions['admin']) => {
@@ -226,7 +263,7 @@ it('serves administrator reads and keeps refused ones to fixed codes', async () 
 })
 
 it('refuses company reads by anyone but the owner of this Muse', async () => {
-  const controller = { details: async () => { throw new Error('Unused fixture details') },
+  const controller = { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }),
     login: async () => { throw new Error('unused') }, logout: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }) }
   const systems = vi.fn(async () => ({ at: 1, services: [], routes: [] }))
@@ -242,7 +279,7 @@ it('refuses company reads by anyone but the owner of this Muse', async () => {
 })
 
 it('changes administrators only for the owner of this Muse and keeps refusals to fixed codes', async () => {
-  const controller = { details: async () => { throw new Error('Unused fixture details') },
+  const controller = { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }),
     login: async () => { throw new Error('unused') }, logout: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }) }
   const listed = { self: 'a'.repeat(16), ownerId: 'a'.repeat(16), available: true, administrators: [] }
@@ -270,7 +307,7 @@ it('changes administrators only for the owner of this Muse and keeps refusals to
 it('publishes account setup and explicit inbox submission over the authenticated Remote namespace', async () => {
   const context = new Context()
   contexts.push(context)
-  const controller = { details: async () => { throw new Error('Unused fixture details') },
+  const controller = { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }),
     login: async () => { throw new MuseGatewayError('invalid-credentials') },
     logout: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }),
@@ -278,7 +315,7 @@ it('publishes account setup and explicit inbox submission over the authenticated
   await context.plugin(MuseAccountService, { controller })
   const service = context.get('museAccount') as MuseAccountService
 
-  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'credit', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'jubianConsoleSave', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'creditSpent', 'status', 'details', 'usage', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
   await expect(service.feedback({ sessionId: 'session' as never, target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/unavailable', details: {} })
   await expect(service.login({ username: 'writer', password: 'secret-value', registerIfMissing: false }))
@@ -288,7 +325,7 @@ it('publishes account setup and explicit inbox submission over the authenticated
 it('never forwards an unexpected storage error message across Remote', async () => {
   const context = new Context()
   contexts.push(context)
-  const controller = { details: async () => { throw new Error('Unused fixture details') },
+  const controller = { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status: async () => { throw new Error('secret-value from a damaged session') },
     login: async () => { throw new Error('unexpected') },
     logout: async () => { throw new Error('unexpected') },
@@ -313,12 +350,12 @@ it('forwards the receipt purpose through the Host service without adding transcr
     const asr = new MuseAsrClient({ baseUrl: 'https://muse.test', sessionFile, requestTimeoutMs: 1000,
       fetcher: async (_url, init) => { headers.push(new Headers(init?.headers)); return new Response(JSON.stringify({ id, status: 'processing', purpose: 'screenplay', service_version: 'standard-v2', app_key: 'private-provider-value' })) },
     })
-    await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') }, status, login: async () => { throw new Error('Unused fixture login') }, logout: status }, asr })
+    await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') }, status, login: async () => { throw new Error('Unused fixture login') }, logout: status }, asr })
     const service = context.get('museAccount') as MuseAccountService
     expect(await service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay')).toEqual({ id, status: 'processing', purpose: 'screenplay', service_version: 'standard-v2' })
     await service.audioStatus(id)
     expect(headers.map(row => row.get('x-muse-asr-purpose'))).toEqual(['screenplay', null])
-    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'credit', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'jubianConsoleSave', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'creditSpent', 'status', 'details', 'usage', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
     const controller = new AbortController(), reason = new Error('cancelled service call')
     controller.abort(reason)
     await expect(service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay', controller.signal)).rejects.toBe(reason)
@@ -334,7 +371,7 @@ it('orders account refresh and disconnect operations and returns an explicit fee
   const context = new Context(), operations: string[] = []
   contexts.push(context)
   const signedOut = { state: 'signed-out' } as const
-  await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') },
+  await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status: async () => { operations.push('status'); return signedOut },
     login: async () => { operations.push('login'); return { outcome: 'signed-in', status: { state: 'signed-in', username: 'writer', verified: true } } },
     logout: async () => { operations.push('logout'); return signedOut },
@@ -358,7 +395,7 @@ it('returns login success and keeps the saved session when the model catalog ref
   const sessionFile = join(dir, 'session.json')
   const controller = new MuseAccountController({
     baseUrl: 'https://muse.test', sessionFile,
-    gateway: { details: async () => { throw new Error('Unused fixture details') },
+    gateway: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
       signIn: async () => '__Host-muse=saved-session',
       register: async () => { throw new Error('unexpected registration') },
       identity: async () => ({ username: 'writer' }),
@@ -389,7 +426,7 @@ it('continues to model refresh and returns login success when desktop refresh fa
   const context = new Context(), operations: string[] = []
   contexts.push(context)
   const warn = vi.spyOn(context.logger, 'warn').mockImplementation(() => undefined)
-  await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') },
+  await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status: async () => ({ state: 'signed-out' }),
     login: async () => { operations.push('login'); return { outcome: 'signed-in', status: { state: 'signed-in', username: 'writer', verified: true } } },
     logout: async () => ({ state: 'signed-out' }),
@@ -415,7 +452,7 @@ it('returns the saved account after restart when desktop and model refreshes fai
   const warn = vi.spyOn(context.logger, 'warn').mockImplementation(() => undefined)
   const sessionFile = join(dir, 'session.json')
   await writeMuseSession(sessionFile, { baseUrl: 'https://muse.test', cookie: '__Host-muse=saved-session', username: 'writer' })
-  const controller = new MuseAccountController({ baseUrl: 'https://muse.test', sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') },
+  const controller = new MuseAccountController({ baseUrl: 'https://muse.test', sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     signIn: async () => { throw new Error('unused') }, register: async () => { throw new Error('unused') },
     identity: async () => { throw new Error('local status must not verify') }, signOut: async () => {},
   } })
@@ -449,7 +486,7 @@ it('clears a session rejected by explicit identity verification even when follow
   vi.spyOn(context.logger, 'warn').mockImplementation(() => undefined)
   const sessionFile = join(dir, 'session.json')
   await writeMuseSession(sessionFile, { baseUrl: 'https://muse.test', cookie: '__Host-muse=expired-session', username: 'writer' })
-  const controller = new MuseAccountController({ baseUrl: 'https://muse.test', sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') },
+  const controller = new MuseAccountController({ baseUrl: 'https://muse.test', sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     signIn: async () => { throw new Error('unused') }, register: async () => { throw new Error('unused') },
     identity: async () => { throw new MuseGatewayError('invalid-credentials') }, signOut: async () => {},
   } })
@@ -472,7 +509,7 @@ it('keeps the saved session and skips refreshes when explicit identity verificat
   contexts.push(context)
   const sessionFile = join(dir, 'session.json')
   await writeMuseSession(sessionFile, { baseUrl: 'https://muse.test', cookie: '__Host-muse=saved-session', username: 'writer' })
-  const controller = new MuseAccountController({ baseUrl: 'https://muse.test', sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') },
+  const controller = new MuseAccountController({ baseUrl: 'https://muse.test', sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     signIn: async () => { throw new Error('unused') }, register: async () => { throw new Error('unused') },
     identity: async () => { throw new MuseGatewayError('gateway-unavailable') }, signOut: async () => {},
   } })
@@ -494,7 +531,7 @@ it('keeps the saved session and skips refreshes when explicit identity verificat
 it.each(['username-taken', 'rate-limited', 'registration-disabled', 'gateway-unavailable', 'gateway-rejected', 'input'] as const)(
   'bounds login failure text for %s', async (failure) => {
     const context = new Context(); contexts.push(context)
-    await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') },
+    await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
       status: async () => ({ state: 'signed-out' }), logout: async () => ({ state: 'signed-out' }),
       login: async () => { throw failure === 'input' ? new MuseAccountInputError() : new MuseGatewayError(failure) },
     } })
@@ -506,7 +543,7 @@ it.each(['username-taken', 'rate-limited', 'registration-disabled', 'gateway-una
 
 it('keeps logout and feedback failures fixed and reports missing cloud transcription explicitly', async () => {
   const context = new Context(); contexts.push(context)
-  await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') },
+  await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status: async () => ({ state: 'signed-out' }), login: async () => { throw new Error('unused') },
     logout: async () => { throw new Error('PRIVATE_STORAGE') },
   }, feedback: { submit: async () => { throw new Error('PRIVATE_RECEIPT') } } })
@@ -520,7 +557,7 @@ it('keeps logout and feedback failures fixed and reports missing cloud transcrip
 
 it('preserves a recognized feedback refusal without forwarding its local detail', async () => {
   const context = new Context(); contexts.push(context)
-  await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') },
+  await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     status: async () => ({ state: 'signed-out' }), login: async () => { throw new Error('unused') }, logout: async () => ({ state: 'signed-out' }),
   }, feedback: { submit: async () => { throw new MuseFeedbackError('account-changed') } } })
   const service = context.get('museAccount') as MuseAccountService
@@ -530,7 +567,7 @@ it('preserves a recognized feedback refusal without forwarding its local detail'
 
 it('keeps voice coordination Host-only and explicitly reports a missing provider', async () => {
   const context = new Context(); contexts.push(context)
-  const controller = { details: async () => { throw new Error('Unused fixture details') }, status: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }),
+  const controller = { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') }, status: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }),
     login: async () => { throw new Error('Unused') }, logout: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }) }
   await context.plugin(MuseAccountService, { controller })
   const service = context.get('museAccount') as MuseAccountService
@@ -548,7 +585,8 @@ it('keeps voice coordination Host-only and explicitly reports a missing provider
 
 it('reads the saved login identity only where the product supplies one', async () => {
   const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
-  const controller = { status, logout: status, login: async () => { throw Error('Unused login') }, details: async () => { throw Error('Unused details') } }
+  const controller = { status, logout: status, login: async () => { throw Error('Unused login') }, details: async () => { throw Error('Unused details') },
+    usage: async () => { throw Error('Unused usage') } }
   const context = new Context()
   contexts.push(context)
   await context.plugin(MuseAccountService, { controller, loginIdentity: async () => 'host-private' })
@@ -564,7 +602,7 @@ it('reads generations through the clients it was given, and says what failed as 
   const context = new Context()
   contexts.push(context)
   const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
-  const controller = { status, logout: status, login: async () => { throw new Error('Unused fixture login') }, details: async () => { throw new Error('Unused fixture details') } }
+  const controller = { status, logout: status, login: async () => { throw new Error('Unused fixture login') }, details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') } }
   const page = { items: [], next: null }
   const media = vi.fn(async () => [])
   const job = vi.fn(async () => { throw new MuseGenerationError('forbidden', '你没有权限看这条生成记录') })
@@ -587,10 +625,13 @@ it('reads video batches, their estimates and the video models through the batche
   const context = new Context()
   contexts.push(context)
   const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
-  const controller = { status, logout: status, login: async () => { throw new Error('Unused fixture login') }, details: async () => { throw new Error('Unused fixture details') } }
+  const controller = { status, logout: status, login: async () => { throw new Error('Unused fixture login') }, details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') } }
   const view = { batch_id: 'vb0123456789', state: 'awaiting' }
+  const activities = { batches: [], more: 0 }
   const batches = {
     view: vi.fn(() => view),
+    activity: vi.fn(() => activities),
+    stop: vi.fn(async () => 'dropped' as const),
     estimate: vi.fn(async () => view),
     models: vi.fn(async () => [{ id: 'seedance-2', status: 'available' }]),
   }
@@ -603,10 +644,21 @@ it('reads video batches, their estimates and the video models through the batche
   expect(batches.estimate).toHaveBeenCalledWith('vb0123456789', { ratio: '9:16', from_episode: '1', to_episode: '10' })
   await expect(service.videoEstimate('vb0123456789', { ratio: '5:4' })).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
   await expect(service.videoBatch('not-a-batch')).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
+  expect(await service.videoBatchActivity([SessionId('chat-1'), SessionId('part-1')])).toBe(activities)
+  expect(batches.activity).toHaveBeenCalledWith(new Set(['chat-1', 'part-1']))
+  await service.videoBatchStop('vb0123456789')
+  expect(batches.stop).toHaveBeenCalledWith('vb0123456789')
+  await expect(service.videoBatchStop('not-a-batch')).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
+  expect(await service.videoModelSettings({ model: 'old', ratio: '9:16', seconds: 'script', saved_at: 'x' }, 'seedance-2'))
+    .toEqual({ model: 'seedance-2', ratio: '9:16', seconds: 'script', saved_at: expect.any(String) as string })
+  await expect(service.videoModelSettings(undefined, 'kling-9')).rejects.toMatchObject({ code: 'muse-gen/invalid-input',
+    details: { reason: '网关现在没有视频模型 kling-9。能用的：seedance-2。' } })
   const without = new Context()
   contexts.push(without)
   await without.plugin(MuseAccountService, { controller })
   await expect((without.get('museAccount') as MuseAccountService).videoModels()).rejects.toMatchObject({ code: 'muse-gen/not-offered' })
+  await expect((without.get('museAccount') as MuseAccountService).videoModelSettings(undefined, 'seedance-2'))
+    .rejects.toMatchObject({ code: 'muse-gen/not-offered' })
 })
 
 it.each([
@@ -617,7 +669,7 @@ it.each([
   const context = new Context(), home = await mkdtemp(join(tmpdir(), 'muse-account-refusal-'))
   contexts.push(context); homes.push(home)
   const baseUrl = 'https://muse.example', sessionFile = join(home, 'session.json')
-  const controller = new MuseAccountController({ baseUrl, sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') },
+  const controller = new MuseAccountController({ baseUrl, sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
     signIn: async () => { throw new Error('Unused fixture sign-in') }, register: async () => { throw new Error('Unused fixture registration') },
     signOut: async () => {}, identity: async () => { if (failure !== undefined) throw failure; return { username: 'writer' } },
   } })
@@ -651,7 +703,7 @@ it.each([
 it('reports the gateway connectors with their web pages, and maps refusals to fixed codes', async () => {
   const signedOut = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
   const controller = { status: signedOut, logout: signedOut, login: async () => { throw new Error('Unused fixture login') },
-    details: async () => { throw new Error('Unused fixture details') } }
+    details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') } }
   const states = vi.fn(async () => [{ id: 'drama-shell', state: 'expired' as const, checked_at: 1 }, { id: 'jubian', state: 'ready' as const }])
   const connectors = { states, pageUrl: (id?: string) => `https://muse.test/console/connectors?c=${id}` }
   const context = new Context(); contexts.push(context)
@@ -666,4 +718,17 @@ it('reports the gateway connectors with their web pages, and maps refusals to fi
   const without = new Context(); contexts.push(without)
   await without.plugin(MuseAccountService, { controller })
   await expect((without.get('museAccount') as MuseAccountService).connectorStates()).rejects.toMatchObject({ code: 'muse-connector/unavailable' })
+})
+
+it('reports the latest copy of the desktop 剧变 token to the console, and is unavailable where no copy is made', async () => {
+  const signedOut = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
+  const controller = { status: signedOut, logout: signedOut, login: async () => { throw new Error('Unused fixture login') },
+    details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') } }
+  const latest = vi.fn(async () => ({ state: 'saved' as const, connector: 'ready' as const }))
+  const context = new Context(); contexts.push(context)
+  await context.plugin(MuseAccountService, { controller, jubianConsole: { latest } })
+  expect(await (context.get('museAccount') as MuseAccountService).jubianConsoleSave()).toEqual({ state: 'saved', connector: 'ready' })
+  const without = new Context(); contexts.push(without)
+  await without.plugin(MuseAccountService, { controller })
+  await expect((without.get('museAccount') as MuseAccountService).jubianConsoleSave()).rejects.toMatchObject({ code: 'muse-connector/unavailable' })
 })

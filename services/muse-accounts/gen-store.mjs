@@ -1,4 +1,5 @@
-/** Generation records: one private SQLite file (`generations` jobs, `generation_inputs` uploads) the console copies read-only by `updated_at`. */
+/** Generation records: one private SQLite file (`generations` jobs, `generation_inputs` uploads, `portraits` with their `portrait_grants`) the console copies read-only by `updated_at`.
+ * A job's `cost_micros` is null until 剧变's own charge settles its ledger charge; it then holds that amount and `cost_fen` its whole-fen ceiling. */
 import {mkdir,lstat,open} from 'node:fs/promises';
 import {dirname,isAbsolute} from 'node:path';
 
@@ -8,9 +9,9 @@ export const GEN_STATES=Object.freeze(['queued','running','done','failed','cance
 /** Job kinds. */
 export const GEN_KINDS=Object.freeze(['image','video','upscale','erase']);
 const COLUMNS=['id','account_id','request_id','params_hash','kind','provider','model','status','progress','project','purpose','episode','prompt_preview','prompt_head','units_json',
- 'quote_fen','cost_fen','cost_state','cost_basis','carded','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','created_at','started_at','finished_at','updated_at'];
-const UPDATABLE=new Set(['model','provider','status','progress','units_json','cost_fen','cost_state','cost_basis','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','started_at','finished_at']);
-const LIST_COLUMNS='id,account_id,request_id,kind,provider,model,status,progress,project,purpose,episode,prompt_preview,prompt_head,units_json,cost_fen,cost_state,cost_basis,outputs_json,attempts_json,error_kind,error_text,created_at,started_at,finished_at';
+ 'quote_fen','cost_fen','cost_micros','cost_state','cost_basis','carded','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','created_at','started_at','finished_at','updated_at'];
+const UPDATABLE=new Set(['model','provider','status','progress','units_json','cost_fen','cost_micros','cost_state','cost_basis','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','started_at','finished_at']);
+const LIST_COLUMNS='id,account_id,request_id,kind,provider,model,status,progress,project,purpose,episode,prompt_preview,prompt_head,units_json,cost_fen,cost_micros,cost_state,cost_basis,outputs_json,attempts_json,error_kind,error_text,created_at,started_at,finished_at';
 
 /** First code points of a text, never cutting a surrogate pair.
  * @param {string} text Source text.
@@ -44,7 +45,7 @@ export async function openGenStore(file,{now=Date.now}={}){
    db.exec(`BEGIN IMMEDIATE;
     CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,request_id TEXT NOT NULL,params_hash TEXT NOT NULL,
      kind TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,progress REAL,project TEXT,purpose TEXT,episode INTEGER,
-     prompt_preview TEXT,prompt_head TEXT,units_json TEXT NOT NULL DEFAULT '{}',quote_fen INTEGER,cost_fen INTEGER,cost_state TEXT NOT NULL,cost_basis TEXT,
+     prompt_preview TEXT,prompt_head TEXT,units_json TEXT NOT NULL DEFAULT '{}',quote_fen INTEGER,cost_fen INTEGER,cost_micros INTEGER,cost_state TEXT NOT NULL,cost_basis TEXT,
      carded INTEGER NOT NULL DEFAULT 0,upstream_task_id TEXT,outputs_json TEXT NOT NULL DEFAULT '[]',attempts_json TEXT NOT NULL DEFAULT '[]',error_kind TEXT,error_text TEXT,params_json TEXT NOT NULL DEFAULT '{}',
      created_at INTEGER NOT NULL,started_at INTEGER,finished_at INTEGER,updated_at INTEGER NOT NULL);
     CREATE UNIQUE INDEX generations_request ON generations(account_id,request_id);
@@ -59,6 +60,19 @@ export async function openGenStore(file,{now=Date.now}={}){
    db.exec('BEGIN IMMEDIATE;');
    try{db.exec(`ALTER TABLE generations ADD COLUMN purpose TEXT;ALTER TABLE generations ADD COLUMN episode INTEGER;PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);}catch(error){db.exec('ROLLBACK');throw error;}
   }
+  // Tables added after schema version 2 are created in place, so an older gateway still opens the file and ignores them.
+  db.exec(`CREATE TABLE IF NOT EXISTS portraits(char_id TEXT PRIMARY KEY,sha256 TEXT NOT NULL,key TEXT NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL,status TEXT NOT NULL,fail_reason TEXT,
+    created_by TEXT NOT NULL,created_at INTEGER NOT NULL,checked_at INTEGER,updated_at INTEGER NOT NULL);
+   CREATE TABLE IF NOT EXISTS portrait_grants(char_id TEXT NOT NULL,account_id TEXT NOT NULL,project_id TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL,PRIMARY KEY(char_id,account_id,project_id));
+   CREATE INDEX IF NOT EXISTS portrait_grants_account ON portrait_grants(account_id,created_at);
+   CREATE INDEX IF NOT EXISTS portrait_grants_project ON portrait_grants(project_id,created_at);`);
+  // A nullable column added in place keeps `user_version`, so a gateway that knows only this version still opens the file;
+  // such a gateway names its columns in every insert, update and list and ignores extra fields of `SELECT *` rows.
+  const lacksMicros=()=>!db.prepare("SELECT 1 FROM pragma_table_info('generations') WHERE name='cost_micros'").get();
+  if(lacksMicros()){
+   db.exec('BEGIN IMMEDIATE;');
+   try{if(lacksMicros())db.exec('ALTER TABLE generations ADD COLUMN cost_micros INTEGER;');db.exec('COMMIT;');}catch(error){db.exec('ROLLBACK');throw error;}
+  }
   db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
  }catch(error){db.close();throw error;}
 
@@ -71,6 +85,13 @@ export async function openGenStore(file,{now=Date.now}={}){
  const queued=db.prepare("SELECT * FROM generations WHERE status='queued' ORDER BY created_at LIMIT ?");
  const insertInput=db.prepare('INSERT INTO generation_inputs(ref,account_id,key,kind,mime,bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?)');
  const inputByRef=db.prepare('SELECT * FROM generation_inputs WHERE ref=?');
+ const insertPortrait=db.prepare('INSERT INTO portraits(char_id,sha256,key,mime,bytes,status,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(char_id) DO NOTHING');
+ const insertGrant=db.prepare('INSERT INTO portrait_grants(char_id,account_id,project_id,created_at) VALUES(?,?,?,?) ON CONFLICT DO NOTHING');
+ const portraitById=db.prepare('SELECT * FROM portraits WHERE char_id=?');
+ const grantsOf=db.prepare('SELECT account_id,project_id FROM portrait_grants WHERE char_id=?');
+ const portraitState=db.prepare('UPDATE portraits SET status=?,fail_reason=?,checked_at=?,updated_at=? WHERE char_id=?');
+ const portraitsOfAccount=db.prepare('SELECT p.*,max(g.created_at) AS granted_at FROM portraits p JOIN portrait_grants g ON g.char_id=p.char_id WHERE g.account_id=? GROUP BY p.char_id ORDER BY granted_at DESC,p.char_id LIMIT ?');
+ const portraitsOfProject=db.prepare("SELECT p.*,max(g.created_at) AS granted_at FROM portraits p JOIN portrait_grants g ON g.char_id=p.char_id WHERE g.project_id=? AND g.project_id<>'' GROUP BY p.char_id ORDER BY granted_at DESC,p.char_id LIMIT ?");
  const updates=new Map();
  let closed=false;
  const live=()=>{if(closed)throw Error('Generation database closed');};
@@ -90,16 +111,16 @@ export async function openGenStore(file,{now=Date.now}={}){
    return insert.run(...COLUMNS.map(column=>row[column])).changes===1;
   },
   /**
-   * Discard a staged video job after the ledger refused its hold.
+   * Discard a staged generation job after the ledger refused its hold.
    * @param {string} id Generation job id.
    * @returns {boolean} Whether the staged job was removed.
    */
-  discardClipAdmission(id){
-   live();return db.prepare("DELETE FROM generations WHERE id=? AND kind='video' AND status='failed' AND json_extract(params_json,'$.clip_admission_pending')=1").run(id).changes===1;
+  discardAdmission(id){
+   live();return db.prepare("DELETE FROM generations WHERE id=? AND status='failed' AND CASE WHEN json_valid(params_json) THEN json_extract(params_json,'$.admission_pending')=1 OR (kind='video' AND json_extract(params_json,'$.clip_admission_pending')=1) ELSE 0 END").run(id).changes===1;
   },
-  /** @returns {object[]} Staged video jobs whose holds may need to be released on startup. */
-  pendingClipAdmissions(){
-   live();return db.prepare("SELECT * FROM generations WHERE kind='video' AND status='failed' AND CASE WHEN json_valid(params_json) THEN json_extract(params_json,'$.clip_admission_pending')=1 ELSE 0 END").all();
+  /** @returns {object[]} Staged generation jobs, including older video admissions, whose holds may need release on startup. */
+  pendingAdmissions(){
+   live();return db.prepare("SELECT * FROM generations WHERE status='failed' AND CASE WHEN json_valid(params_json) THEN json_extract(params_json,'$.admission_pending')=1 OR (kind='video' AND json_extract(params_json,'$.clip_admission_pending')=1) ELSE 0 END").all();
   },
   /** @param {string} id Job id. @returns {object|undefined} Row. */
   get(id){live();return byId.get(id);},
@@ -164,6 +185,31 @@ export async function openGenStore(file,{now=Date.now}={}){
   addInput({ref,account_id,key,kind,mime,bytes,sha256}){live();insertInput.run(ref,account_id,key,kind,mime,bytes,sha256,now());},
   /** @param {string} ref Upload ref. @returns {object|undefined} Upload row. */
   input(ref){live();return inputByRef.get(ref);},
+  /** Record a portrait 剧变 returned and grant it to an account and, when given, a video project. A known portrait keeps its first record and only gains the grant.
+   * @param {object} input `{char_id, sha256, key, mime, bytes, status, account_id, project_id?}`; `key` is the stored image the portrait came from.
+   * @returns {void}
+   */
+  addPortrait({char_id,sha256,key,mime,bytes,status,account_id,project_id}){
+   live();const at=now();
+   db.exec('BEGIN IMMEDIATE;');
+   try{insertPortrait.run(char_id,sha256,key,mime,bytes,status,account_id,at,at);insertGrant.run(char_id,account_id,project_id??'',at);db.exec('COMMIT;');}
+   catch(error){db.exec('ROLLBACK;');throw error;}
+  },
+  /** @param {string} charId Portrait id. @returns {object|undefined} Portrait row. */
+  portrait(charId){live();return portraitById.get(charId);},
+  /** @param {string} charId Portrait id. @returns {{account_id:string, project_id:string}[]} Its grants; `project_id` is empty for a grant to the account alone. */
+  portraitGrants(charId){live();return grantsOf.all(charId);},
+  /** Store a portrait's enrolment as last read from 剧变.
+   * @param {string} charId Portrait id.
+   * @param {{status:string, fail_reason:string|null}} state Enrolment state and refusal text.
+   * @returns {boolean} Whether a row changed.
+   */
+  setPortraitState(charId,{status,fail_reason}){live();const at=now();return portraitState.run(status,fail_reason??null,at,at,charId).changes===1;},
+  /** Portraits granted to an account (all its grants) or to a video project, most recently granted first.
+   * @param {{account_id?:string, project_id?:string, limit:number}} query Exactly one of `account_id` and `project_id`, and the page size.
+   * @returns {object[]} Portrait rows with `granted_at`.
+   */
+  listPortraits({account_id,project_id,limit}){live();return project_id===undefined?portraitsOfAccount.all(account_id,limit):portraitsOfProject.all(project_id,limit);},
   /** Close the database; later calls throw. @returns {void} */
   close(){if(!closed){closed=true;db.close();}},
  };

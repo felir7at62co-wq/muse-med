@@ -20,7 +20,7 @@ async function runWorker(root: string, mode: string, payload: string): Promise<v
       const run = JSON.parse(payload) as GenerationWatchRun
       const key = run.packs[0]?.key
       if (key === undefined) throw new Error('Missing original key')
-      const ledger = new JubianLedger({ root: join(root, 'ledger'), defaultLimitCents: () => 10000 })
+      const ledger = new JubianLedger({ root: join(root, 'ledger'), unbudgetedProjects: () => 'uncapped' })
       const intent = { idempotencyKey: key, method: 'storyboard_native_submit' as const,
         requestSha256: bodyHash({ original: key }), scriptId: 42, quotedAmount: '1.00', quoteUnit: 'CNY' }
       if (mode === 'ledger-reserved') {

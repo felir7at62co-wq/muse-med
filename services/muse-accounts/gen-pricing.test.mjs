@@ -11,6 +11,7 @@ const PRICE_LIST={success:true,pricing_version:'test',group_ratio:{default:1},da
  {model_name:'gpt-image-2.5-sunburst',quota_type:0,model_ratio:37.5,completion_ratio:2,billing_mode:'tiered_expr',billing_expr:GPT},
  {model_name:'gpt-image-2.6-sunburst',quota_type:0,model_ratio:37.5,completion_ratio:2},
  {model_name:'doubao-seedance-2-0-260128',quota_type:0,model_ratio:37.5,completion_ratio:1,billing_mode:'tiered_expr',billing_expr:SEEDANCE},
+ {model_name:'doubao-seedance-2-5-260628',quota_type:0,model_ratio:37.5,completion_ratio:1,billing_mode:'tiered_expr',billing_expr:SEEDANCE},
  {model_name:'broken',quota_type:0,model_ratio:0,billing_expr:'constructor("x")'},
 ]};
 const respond=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
@@ -34,15 +35,20 @@ test('billing expressions refuse anything outside the small grammar',()=>{
 });
 
 test('Seedance token estimate follows the provider formula',()=>{
- assert.equal(videoTokenEstimate('480p',5),48038);
- assert.equal(videoTokenEstimate('720p',5),108000);
+ assert.equal(videoTokenEstimate('480p',5),50639);
+ assert.equal(videoTokenEstimate('720p',5),109587,'without a model or ratio the largest 720p size counts (4:3, 1112×834)');
+ assert.equal(videoTokenEstimate('720p',5,{model:'doubao-seedance-2-0-260128',ratio:'9:16'}),108900);
+ assert.equal(videoTokenEstimate('480p',5,{model:'doubao-seedance-2-0-260128',ratio:'9:16'}),50639,'Seedance 2.0 480p 9:16 is 496×864');
+ assert.equal(videoTokenEstimate('480p',5,{model:'doubao-seedance-2-5-260628',ratio:'9:16'}),48438,'Seedance 2.5 480p 9:16 is 480×854');
+ assert.equal(videoTokenEstimate('480p',5,{model:'doubao-seedance-2-5-flash-261115',ratio:'21:9'}),50639,'21:9 is 992×432 in both series');
+ assert.equal(videoTokenEstimate('4k',5,{model:'doubao-seedance-2-5-260628'}),Math.ceil(121*3326*2494/1024),'a resolution missing from a series takes the largest documented size');
  assert.equal(videoTokenEstimate('8k',5),null);
 });
 
 test('quotes and costs come from the cached list; unknown prices stay null and never 0',async()=>{
  let fetches=0;
  const pricing=createGenPricing({fetchImpl:async(url,init)=>{fetches++;assert.equal(url,'https://gw.jubianai.net/api/pricing');assert.equal(init.headers.authorization,undefined);return respond(PRICE_LIST);},onWarn:()=>{}});
- await pricing.ready();assert.equal(fetches,1);assert.equal(pricing.status().models,5);
+ await pricing.ready();assert.equal(fetches,1);assert.equal(pricing.status().models,6);
  const expr=pricing.image({model:'gpt-image-2.5-sunburst',quoteTokens:{input:300,output:6300,perRef:1100},count:2,refs:1});
  assert.equal(expr.state,'estimated');assert.equal(expr.fen,40,'(300×5 + 1100×8 + 6300×30)/1e6 = ¥0.1993 → 20 fen per image');
  assert.match(expr.basis,/按剧变价目估算/);
@@ -54,8 +60,13 @@ test('quotes and costs come from the cached list; unknown prices stay null and n
  assert.equal(pricing.image({model:'gemini-3.1-flash-image',fenPerImage:9,count:1}).fen,9);
  assert.equal(pricing.image({model:'nobody',quoteTokens:{input:1,output:1},count:1}).fen,null);
  assert.equal(pricing.image({model:'broken',quoteTokens:{input:1,output:1},count:1}).fen,null);
- const video=pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'720p'});
- assert.equal(video.fen,497);assert.match(video.basis,/720p 5 秒/);
+ const video=pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'720p',ratio:'9:16'});
+ assert.equal(video.fen,501);assert.match(video.basis,/720p 5 秒/);assert.equal(video.capFen,552,'720p is not measured: the quote plus 10%');
+ assert.deepEqual([pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'480p'}).fen,pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'480p'}).capFen],[233,233],'480p is measured: the quote is the most');
+ const later=pricing.video({model:'doubao-seedance-2-5-260628',seconds:5,resolution:'480p',ratio:'9:16'});
+ assert.deepEqual([later.fen,later.capFen],[223,223],'2.5 at 480p 9:16 (480×854) is measured: the quote is the most');
+ const wide=pricing.video({model:'doubao-seedance-2-5-260628',seconds:5,resolution:'480p',ratio:'21:9'});
+ assert.deepEqual([wide.fen,wide.capFen],[233,233],'21:9 is the larger 992×432');
  assert.deepEqual(pricing.videoCost({model:'doubao-seedance-2-0-260128',tokens:48038,resolution:'480p',quoteFen:497}),{fen:221,state:'exact'});
  assert.deepEqual(pricing.videoCost({model:'doubao-seedance-2-0-260128',resolution:'480p',quoteFen:497}),{fen:497,state:'estimated'});
  assert.deepEqual(pricing.videoCost({model:'nobody',tokens:1,resolution:'480p',quoteFen:null}),{fen:null,state:'unpriced'});
@@ -68,11 +79,11 @@ test('a failed refresh keeps the last good list; no list means unpriced',async()
  let clock=0,ok=true,warned=0;
  const pricing=createGenPricing({now:()=>clock,ttlMs:1000,fetchImpl:async()=>ok?respond(PRICE_LIST):respond({},500),onWarn:()=>{warned++;}});
  const empty=createGenPricing({fetchImpl:async()=>{throw Error('offline');},onWarn:()=>{}});await empty.ready();
- assert.equal(empty.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'720p'}).fen,null);
+ assert.equal(empty.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'720p',ratio:'9:16'}).fen,null);
  await pricing.ready();ok=false;clock=70000;
  pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'720p'});await pricing.ready();
  assert.equal(warned,1);
- assert.equal(pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'720p'}).fen,497);
+ assert.equal(pricing.video({model:'doubao-seedance-2-0-260128',seconds:5,resolution:'720p',ratio:'9:16'}).fen,501);
  const huge=createGenPricing({maxBytes:10,fetchImpl:async()=>respond(PRICE_LIST),onWarn:()=>{}});await huge.ready();
  assert.equal(huge.status().loaded,false);
 });

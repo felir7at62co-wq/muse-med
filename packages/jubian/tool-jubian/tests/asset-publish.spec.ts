@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { assetMethod } from '../src/methods.ts'
-import { publishAssetMethod, publishImageAsset, resolveAssetPublishSettings, type AssetPublishItem, type AssetPublishOptions,
-  type AssetPublishRequest } from '../src/asset-publish.ts'
+import { publishAssetMethod, publishImageAsset, resolveAssetPublishSettings, selectImageAssetVersion,
+  type AssetPublishItem, type AssetPublishOptions, type AssetPublishRequest } from '../src/asset-publish.ts'
 
 type Row = Record<string, unknown>
 const roots: string[] = []
@@ -18,6 +18,7 @@ function provider(options: {
   review?: 'active' | 'slow' | 'failed'
   castMovesAsset?: boolean
   listAsObject?: boolean
+  beforeVersion?: (id: number) => Promise<void>
   afterCast?: (versions: Row[]) => void
 } = {}) {
   const assets = new Map<number, Row>([[41, { id: 41, scriptId: 2708, assetType: 1, delFlag: '0', groupId: 'group-41', url: 'https://cdn.example/old.png' }]])
@@ -36,7 +37,9 @@ function provider(options: {
     calls.push({ method, path: `${path}${url.search}`, ...(body === undefined ? {} : { body }) })
     let data: unknown = null
     if (method === 'POST' && path === '/aigc/material') {
-      versions.push({ id: nextVersion++, assetId: body?.assetId, scriptId: body?.scriptId, assetUrl: body?.assetUrl, isUsed: 0,
+      const id = nextVersion++
+      if (options.beforeVersion !== undefined) await options.beforeVersion(id)
+      versions.push({ id, assetId: body?.assetId, scriptId: body?.scriptId, assetUrl: body?.assetUrl, isUsed: 0,
         hsAssetStatus: options.review === 'slow' ? null : 'Processing', hsAssetId: null })
     } else if (path === '/aigc/material/getGeneratedImageByAssetId') {
       const rows = versions.filter(row => row.assetId === Number(url.searchParams.get('assetId')))
@@ -80,6 +83,80 @@ it('adds an image as a new version of an asset, waits for the review, confirms i
   expect(await publishImageAsset(p.client, book, version, options())).toMatchObject({ state: 'matchable', materialId: 900 })
   expect(p.calls.filter(call => call.method === 'POST')).toHaveLength(1)
   expect(p.calls.filter(call => call.path.startsWith('/aigc/material/confirm/'))).toHaveLength(1)
+})
+
+it('selects an old version again and reads it back with the original casting key after a lost reply', async () => {
+  let loseReply = false
+  const p = provider({ afterCast: () => { if (loseReply) throw new Error('lost casting reply') } })
+  const book = await ledger()
+  expect(await publishImageAsset(p.client, book, version, options())).toMatchObject({ state: 'matchable', materialId: 900 })
+  expect(p.assets.get(41)?.url).toBe(version.url)
+  const select = { scriptId: 2708, assetType: 1 as const, assetId: 41, materialId: 700, url: 'https://cdn.example/old.png',
+    castingKey: 'card-pick-old-700' }
+  loseReply = true
+  await expect(selectImageAssetVersion(p.client, book, select, options())).rejects.toThrow()
+  expect((await book.find(select.castingKey))?.outcome).toBe('unknown')
+  expect(p.assets.get(41)?.url).toBe(select.url)
+  expect(p.versions.filter(row => row.isUsed === 1).map(row => row.id)).toEqual([700])
+  loseReply = false
+  const reopened = new JubianLedger({ root: book.root })
+  expect(await selectImageAssetVersion(p.client, reopened, select, options())).toMatchObject({
+    state: 'matchable', materialId: 700, hsAssetId: 'hs-700',
+  })
+  expect(p.calls.filter(call => call.method === 'POST')).toHaveLength(1)
+  expect(p.calls.filter(call => call.path.startsWith('/aigc/material/confirm/')).map(call => call.path)).toEqual([
+    '/aigc/material/confirm/900', '/aigc/material/confirm/700',
+  ])
+  await expect(selectImageAssetVersion(p.client, reopened, { ...select, url: version.url }, options()))
+    .rejects.toThrow('已指向另一张图')
+  expect(p.assets.get(41)?.url).toBe(select.url)
+})
+
+it('keeps a second key from adding the same image while its first version is still being created', async () => {
+  const sent = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+  const p = provider({ beforeVersion: async (id) => {
+    if (id !== 900) return
+    sent.resolve(undefined)
+    await release.promise
+  } })
+  const book = await ledger()
+  const first = publishImageAsset(p.client, book, version, options())
+  try {
+    await Promise.race([sent.promise, first])
+    const otherBook = new JubianLedger({ root: book.root })
+    await expect(publishImageAsset(p.client, otherBook, { ...version, key: 'different-key' }, options()))
+      .rejects.toThrow('已有发布记录')
+  } finally {
+    release.resolve(undefined)
+    await first
+  }
+  expect(await publishImageAsset(p.client, book, version, options())).toMatchObject({ state: 'matchable', materialId: 900 })
+  expect(p.calls.filter(call => call.method === 'POST')).toHaveLength(1)
+})
+
+it('waits when the cast material and its parent state conflicting channel IDs', async () => {
+  const p = provider({ afterCast: (versions) => {
+      const current = versions.find(row => row.id === 900)
+      if (current !== undefined) current.extGroupId = 'other-channel'
+    } }), book = await ledger()
+  const parent = p.assets.get(41) ?? {}
+  parent.extGroupId = 'channel-group'
+  expect(await publishImageAsset(p.client, book, version, options())).toMatchObject({
+    state: 'hosting', materialId: 900, reason: containing('素材渠道编号'),
+  })
+  const current = p.versions.find(row => row.id === 900)
+  expect(current?.isUsed).toBe(1)
+  Object.assign(current ?? {}, { extAssetId: 'channel-asset', extGroupId: 'channel-group' })
+  expect(await publishImageAsset(p.client, book, version, options())).toMatchObject({ state: 'matchable', materialId: 900 })
+  expect(p.calls.filter(call => call.method === 'POST')).toHaveLength(1)
+  expect(p.calls.filter(call => call.path.startsWith('/aigc/material/confirm/'))).toHaveLength(1)
+})
+
+it('accepts a publication when the parent supplies only one channel ID', async () => {
+  const p = provider()
+  const parent = p.assets.get(41) ?? {}
+  parent.extGroupId = 'channel-group'
+  expect(await publishImageAsset(p.client, await ledger(), version, options())).toMatchObject({ state: 'matchable', materialId: 900 })
 })
 
 it('makes a new asset through registration and does not confirm a version that is already cast', async () => {
@@ -205,15 +282,15 @@ it.each([
   expect(await publishImageAsset(p.client, await ledger(), version, options())).toMatchObject({ state: 'hosting', materialId: 900 })
 })
 
-it('passes cancellation to every read, sends no hosting group the asset lacks, and treats an unexpected list as unlisted', async () => {
+it('passes cancellation to every read, sends no hosting group the asset lacks, and accepts a version list envelope', async () => {
   const p = provider(), controller = new AbortController()
   p.assets.set(46, { id: 46, scriptId: 2708, assetType: 1, delFlag: '0', url: 'https://cdn.example/x.png' })
   expect(await publishImageAsset(p.client, await ledger(), { ...version, parentAssetId: 46, key: 'k46' }, options({ signal: controller.signal })))
     .toMatchObject({ state: 'matchable', assetId: 46 })
   expect(p.calls.find(call => call.method === 'POST')?.body).toMatchObject({ assetId: 46, hsGroupId: null })
   const odd = provider({ listAsObject: true })
-  expect(await publishImageAsset(odd.client, await ledger(), version, options({ waitMs: 0 }))).toMatchObject({ state: 'hosting',
-    materialId: null, reason: containing('还没有列出') })
+  expect(await publishImageAsset(odd.client, await ledger(), version, options({ waitMs: 0 }))).toMatchObject({ state: 'matchable',
+    materialId: 900 })
   const waiting = provider({ review: 'slow' }), slowSignal = new AbortController()
   const pending = publishImageAsset(waiting.client, await ledger(), version, options({ waitMs: 5_000, signal: slowSignal.signal }))
   await vi.waitFor(() => { expect(waiting.versions.some(row => row.id === 900)).toBe(true) })

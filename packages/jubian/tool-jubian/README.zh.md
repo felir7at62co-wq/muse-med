@@ -33,7 +33,7 @@ Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary
 
 ### 上传剧本与创建项目
 
-`jubian_manuscript` 读取当前登记选项和稿件身份，原样上传本地 DOC/DOCX/UTF-8 TXT 对象，登记 Word 剧本与原文文件，并通过 `start_produce` 创建绑定稿件的手动项目。`jubian_project` 创建或读取手动项目，并查询原操作回执。版权、原文文件、团队和项目设置须明确提供。上传、登记和项目创建分别报告；项目回读须核对精确 ID 和稿件绑定。`start_produce` 本身已经创建项目，同一请求不要再调用 `create`。这些操作不会启动 AI 解析或视频生成。
+`jubian_manuscript` 读取当前登记选项和稿件身份，原样上传本地 DOC/DOCX/UTF-8 TXT 对象，登记 Word 剧本与原文文件，并通过 `start_produce` 创建绑定稿件的手动项目。登记要两份 Word：剧本稿和单独的原文；原创稿也要用户另交一份原文 Word，剧本稿不能顶替原文。`jubian_project` 创建或读取手动项目，并查询原操作回执。版权、原文文件、团队和项目设置须明确提供；迭代、重写、剧本重做类登记还要写明来源剧本名和来源平台，采买改编只能在剧变工作台登记。上传、登记和项目创建分别报告；项目回读须核对精确 ID 和稿件绑定。本次调用发出的登记会被回读：在同名的可绑定稿件中按两份 Word 的 objectKey 找到新稿件（查找范围受 `projectSharePageSize` 和 `projectSharePageLimit` 限制），逐项比对发送的字段，剧变存成空值的（`lost_fields`）或存成别的值的（`changed_fields`）都在结果和提示里点名；原 key 回放不发请求。`start_produce` 本身已经创建项目，同一请求不要再调用 `create`。这些操作不会启动 AI 解析或视频生成。
 
 内容项目创建前检查平台是否已有同稿件、同工作台的关联。在同一账本内，两个创建入口共用持久关联锁：已有提交会阻止不同 key 再建，即使原结果未知。此保护不协调不同账本目录或电脑。
 
@@ -48,7 +48,7 @@ Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary
 
 提供方可见清单不是全局访问权限审计。本地锁不协调其他电脑，提供方未提供条件写入保证。离线夹具验证已观察到的官方前端请求；真实账号分享、不可见授权的保留与接收人访问仍须在目标账号实际验证。工具不删除已有分享，不自动重试提交。
 
-`projectSharePageSize`（100，范围 1–1000）和 `projectSharePageLimit`（20，范围 1–100）限制单次项目或分享清单扫描。`projectShareMaxDirectoryItems`（10000，范围 1–100000）限制接收人解析，`projectShareMaxPreviewBytes`（2097152，范围 1024–33554432）限制冻结预览，`projectShareMaxResultChars`（24000，范围 2048–1000000）限制查询结果。达到限制不能形成可安全提交的基线。
+`projectSharePageSize`（100，范围 1–1000）和 `projectSharePageLimit`（20，范围 1–100）限制单次项目、分享或同名稿件清单扫描。`projectShareMaxDirectoryItems`（10000，范围 1–100000）限制接收人解析，`projectShareMaxPreviewBytes`（2097152，范围 1024–33554432）限制冻结预览，`projectShareMaxResultChars`（24000，范围 2048–1000000）限制查询结果。达到限制不能形成可安全提交的基线。
 
 在需要读取或改变剧变制作的任意 preset 里挂载这一行，然后把任务交给模型；工具会在描述中说明各自的副作用。
 
@@ -69,7 +69,7 @@ Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary
 
 来源查询使用 `videoSourcePageSize`（100）、`videoSourcePageLimit`（20）、`videoSourceTaskLimit`（50）、`videoSourceResultLimit`（20），四项范围均为 1–100；`videoSourceMaxResultChars` 默认将完整结果限制为 12000 个 JSON 字符，范围 2048–1000000。达到限制时保留能容纳的已核实记录，删除整行而不截断 URL，并明确覆盖不完整。来源查询或缺少声线样本不会发起付费请求。新用户消息不再自动追加提取或复用提示；历史提示仍作为已保存的普通上下文保留。
 
-`jubian_video episode_downloads` 只读地把一集和本地下载对账：读完项目全部分镜卡分页，按给定的远端 `episode_id` 选出本集卡，逐卡按上文查询来源，再扫描绝对路径 `download_dir`（含子文件夹，不跟随链接）里 `jubian_media download resume=true` 留下的回执。只有回执的 `source_sha256` 等于该卡某个已核实来源 URL 的 SHA-256，文件才归这张卡；文件名不参与归属和计数。每张卡标为 `downloaded`、`changed`（只有文件已丢失或被改过的回执）、`not_downloaded`、`no_source`（完整查询未找到来源）或 `unknown`（来源或回执覆盖不全，无法确认是否缺下载）；结果还列出本集没有卡认领的回执，以及名字和所属卡对不上、但仍按回执归属的文件。`episodeDownloadCardLimit`（100，1–500）、`episodeDownloadScanEntryLimit`（5000，1–100000）和 `episodeDownloadScanDepth`（4，0–16）限制工作量；达到限制或来源查询不完整时 `complete: false`，不能据此判定缺片。
+`jubian_video episode_downloads` 只读地把一集和本地下载对账：读完项目全部分镜卡分页，按给定的远端 `episode_id` 选出本集卡，逐卡按上文查询来源，再扫描绝对路径 `download_dir`（含子文件夹，不跟随链接）里 `jubian_media download resume=true` 留下的回执。只有回执的 `source_sha256` 等于该卡某个已核实来源 URL 的 SHA-256，文件才归这张卡；文件名不参与归属和计数。每张卡标为 `downloaded`、`changed`（只有文件已丢失或被改过的回执）、`not_downloaded`、`no_source`（完整查询未找到来源）或 `unknown`（来源或回执覆盖不全，无法确认是否缺下载）。每个文件写出回执对上的已核实结果（`task_id`、`subtask_id`，以及原始生成结果 `first_result_id`）和 `version`：回执的 URL 是这条结果现在的文件时为 `current`，是后来转高清或去字幕替换掉的旧文件时为 `earlier`。每张卡和每个来源用 `current_downloaded` 说明有没有已核实的现在的文件，汇总里的 `earlier_only` 列出只下到旧文件的卡；`version` 不说明卡上选用了哪一条结果。结果还列出本集没有卡认领的回执，以及名字和所属卡对不上、但仍按回执归属的文件。`episodeDownloadCardLimit`（100，1–500）、`episodeDownloadScanEntryLimit`（5000，1–100000）和 `episodeDownloadScanDepth`（4，0–16）限制工作量；达到限制或来源查询不完整时 `complete: false`，不能据此判定缺片。
 
 部署可以启用 `historicalVideoSourceVerification`，为制作会话记录剧变原片来源凭据。在同一个普通会话中，用原生 `jubian_video sources` 完整查询制作卡片，再用原生 `jubian_media download`（`resume: true`）把核实的原片下载到项目。Host 核对实际原始结果、原生下载回执和当前文件字节。原会话复用本地文件时可以沿用已核实的下载凭据。新会话需要建立自己的凭据。内容仍需审核。
 
@@ -224,7 +224,7 @@ inherited process environment (read-only, highest)
 
 ### 令牌设置页
 
-同一个凭据在**设置 → 剧变**里有一页。这一页属于本包，而不属于通用的配置面：通用面能写页面点名的任意引用，这一页只写 `JUBIANAI_ADMIN_TOKEN`。
+同一个凭据在**设置 → 连接 → 连接器 → 剧变**里有一页。这一页属于本包，而不属于通用的配置面：通用面能写页面点名的任意引用，这一页只写 `JUBIANAI_ADMIN_TOKEN`。
 
 它会报告是否已配置、当前由哪一层来源提供、以及当前部署能否写入。只读来源（例如继承的进程环境变量）会禁用两个按钮并说明原因。保存通过宿主凭据服务写入粘贴进来的值，清除把它删掉，两者都不会回传该值：写入成功后输入框是空的，状态行是「该令牌已存」的唯一证据。
 
@@ -240,13 +240,15 @@ inherited process environment (read-only, highest)
 
 普通 Muse 会话还会显示 `jubian_character_reference_authorize`：它只读核对当前项目、角色及待审核图，并请已登录用户直接确认本人委托生成、亲自上传及本项目一次衍生生图权利；此步不等于公共库审核或付费请求。
 
-`jubian_budget` 和 `jubianBudget` 设置命名空间共享 `<账本目录>/authorization.json` 及计费调用账务读取方。未单独授权的项目沿用当前短剧默认值，初始为 ¥4000；单独授权金额覆盖默认值。聊天更新要求真实用户预算文字明确对应项目或 Session 的绑定项目，或真实 `ask_user_question` 回答明确询问该项目总预算。Assistant 自述、无关答案、已撤回授权或金额不符均不能授权更新。读取返回精确修订；更新保留已花、预留及估算，立即返回实际保存数据，无需重启。[项目圣经技能](../../drama/skills/skills/tweet-drama-project-bible/SKILL.md) 描述缺少授权时的询问。设置写入方将用户提交项目总额度视为授权；这一本地流程不对拥有直接文件访问权限的用户隔离文件。
+`jubian_budget` 和 `jubianBudget` 设置命名空间共享 `<账本目录>/authorization.json` 及计费调用账务读取方。组合短剧设置段时，未保存预算的项目读取为 `source: uncapped`，`limit_cents` 与 `remaining_cents` 为 null；其收费调用带有正数报价或估算即可不设上限发送；已保存的项目预算就是该项目的上限。没有该设置段时，未保存预算的项目在保存预算前被拒绝。聊天更新要求真实用户预算文字明确对应项目或 Session 的绑定项目，或真实 `ask_user_question` 回答明确询问该项目总预算。Assistant 自述、无关答案、已撤回授权或金额不符均不能授权更新。读取返回精确修订；更新保留已花、预留及估算，立即返回实际保存数据，无需重启。[项目圣经技能](../../drama/skills/skills/tweet-drama-project-bible/SKILL.md) 描述缺少授权时的询问。设置写入方将用户提交项目总额度视为授权；这一本地流程不对拥有直接文件访问权限的用户隔离文件。
+
+`jubian_budget` 的 `funds` 读取已保存的剧变登录属于哪个账号（`jubian_account`：来自 `/getInfo` 的 `user_id`、登录名 `user_name` 和昵称 `nick_name`，从不含令牌）、该账号余额（`available_cny` 是剩余金额减去运行中任务的预扣）和已登录用户的 Muse 额度。各部分分别读取，读不到的部分返回固定代码和原因；带 `script_id` 时结果还包含该项目预算。这些数值只供 Agent 和用户参考，从不拒绝、预留或扣费。剧变视频提交前没有报价，Agent 的 `estimated_cost_cny` 可能远低于实际扣费；任务生成后，实际费用见任务行的 `real_cost`；读到后，本地已结算按该实扣计入。
 
 已注册工具就是全部面向模型的表面。本包不发布系统提示词区段，因此模型需要的每条操作事实都写在工具描述或 schema 描述里。
 
 | 工具 | 方法 | 计费与副作用 |
 |---|---|---|
-| `jubian_budget` | `read`、`update` | 免费；读取真实账务，或核实用户授权后保存项目总额度 |
+| `jubian_budget` | `read`、`update`、`funds` | 免费；读取真实账务、剧变账号及其余额与 Muse 额度，或核实用户授权后保存项目总额度 |
 | `jubian_catalog` | `auth`、`models`、`rate`、`script`、`episodes` | 只读，不产生费用 |
 | `jubian_find` | `scope`（`mine`、`pool`）、`mine` 的 `production_type`／`share_target_type` 过滤 | 只读，不产生费用 |
 | `jubian_claim` | `inspect`、`claim` | inspect 只读；claim 需要用户明确授权、`canClaim=1` 与幂等键 |
@@ -290,7 +292,7 @@ inherited process environment (read-only, highest)
 - `jubian_organize` 为一个项目建立一份只读视图：每一集用到哪些角色、场景与道具，各自远端的标识与状态；命名审计；类别审计；以及个人资产库每个类别的文件夹树。它不改动任何远端，只写一个本地索引文件。详见下文「组织视图」。
 - `jubian_storyboard` 无需模型设置或本地项目文件即可列出项目分镜身份、读取单个分镜、用调用方给出的完整请求体新建分镜、保存而不生成、提交生成，或擦除烧录字幕。`generate` 使用下文的分镜原生预览与提交流程，不再有独立的直接生成路径。`erase_subtitle` 需要任务 ID、视频画面尺寸和一个明确的 `model_id`：`quzimuToB`（区域性——擦除矩形按提供方对画面的默认比例推导，所以 `subtitle_box` 可选且通常省略）或 `ark-erase-video-subtitle-pro`（自动，不接受 `subtitle_box`）。它没有默认模型，所以省略 `model_id` 的调用方会被告知缺哪个参数，而不是被替它挑一个。项目、分集与源身份从任务及其子结果读取，因此不需要 `script_id`。三个分镜原生方法见下文「主体视频的分镜原生通道」一节。
 
-`delete_preview` 要求精确的 `storyboard_ids`、用户的 `authorization_basis` 与具体 `delete_reason`。它读取卡片内容和关联任务，冻结项目绑定的预览。执行前 Hook 要求 Agent 检查这些目标，并在 `delete_apply` 中给出全部 `checked_storyboard_ids`。应用拒绝任何已变化的卡片或任务、运行中的生成任务、无法核实的生成状态，以及预览没有明确包含授权删除的关联生成媒体。预览把每个任务记为 id、状态与当前结果身份，读不出可分类状态的任务记入 `unverified_generation`，不当作运行中。提供方公开分镜页（`chunk-7652bf40.2c84d891.js`，模块 `917c`，2026 年 9 月 30 日）确认了 `DELETE /aigc/storyboard/{id}` 端点。每次写入记录为 `storyboard_remove`；响应丢失或不可读时回读。只有原 unknown 操作记录仍有效，且确认该卡已不存在时，才继续处理批次；删除每个剩余目标前仍会重新检查。状态未核实、目标变化或操作记录不可读时，停止后续删除。重放同一计划只读取，尚未尝试的目标需要重新检查。每项结果将已存的提供方响应 `response_status` 与当前删除回读核验 `verified_readback` 分开；重放核验逐卡账本的方法、项目与请求哈希。关联任务读取必须覆盖所报告的完整总数，部分分页结果不能用于删除。Apply 只读取当前项目内指纹对应的预览文件，在读取前拒绝符号链接。远端删除不可恢复。
+`delete_preview` 要求精确的 `storyboard_ids`、用户的 `authorization_basis` 与具体 `delete_reason`。它读取卡片内容和关联任务，冻结项目绑定的预览。执行前 Hook 要求 Agent 检查这些目标，并在 `delete_apply` 中给出预览的 `preview_path`、全部 `checked_storyboard_ids`，以及作为 `idempotency_key` 的指纹；拒绝时逐个写明缺了哪一项。第一次删除之前，应用把每个目标与预览的完整快照比对，拒绝任何已变化的卡片或任务、运行中的生成任务、无法核实的生成状态，以及预览没有明确包含授权删除的关联生成媒体。预览把每个任务记为 id、状态与当前结果身份，读不出可分类状态的任务记入 `unverified_generation`，不当作运行中。提供方公开分镜页（`chunk-7652bf40.2c84d891.js`，模块 `917c`，2026 年 9 月 30 日）确认了 `DELETE /aigc/storyboard/{id}` 端点。每次写入记录为 `storyboard_remove`；响应丢失或不可读时回读。删除每个剩余目标前都会再检查一次，比对预览展示的字段（名称、分集、时长、提示词、素材数、任务和生成状态），因为删掉同一批里前面的卡可能改写其余卡的其他字段。这时内容变了的卡记为 `stale` 跳过，没能再次检查的卡记为 `not_deleted` 并带 `error` 与 `error_detail`；两者都不发请求，批次继续。已发出删除后，只有确认该卡已不存在、且响应丢失时原 unknown 操作记录仍有效，才继续处理批次；结果未核实或操作记录不可读时，停止后续删除。单卡回读没有返回卡片（包括不带 `data` 的成功信封）即确认已不存在。单卡回读失败时，改由完整的项目分镜清单判断：该项报告 `readback: project_inventory`，单卡回读的失败保留在 `card_read_error`；清单也读不全时，该卡保持 `unknown`，并带 `error_detail` 与 `inventory_error_detail`。重放同一计划只读取，尚未尝试的目标需要重新检查。每项结果将已存的提供方响应 `response_status` 与当前删除回读核验 `verified_readback` 分开；重放核验逐卡账本的方法、项目与请求哈希。关联任务读取必须覆盖所报告的完整总数，部分分页结果不能用于删除。Apply 只读取当前项目内指纹对应的预览文件，在读取前拒绝符号链接。远端删除不可恢复。
 
 生成历史仅返回一条记录时仍按列表读取。历史响应为空或无法解析，并不证明没有任务：删除检查会读取完整项目任务清单和候选详情，并要求第二次完整清单保持一致。父记录没有明确分镜 ID 时，还须独立读取完整且不变的子结果清单，核验子结果、父任务、项目和分镜身份。完整批次的子结果可以属于多张卡；关联任务的全部子结果均保留在冻结证据中。父任务已完成不能覆盖子结果仍活动或状态未知的事实。仅排除明确的生图任务；归属缺失、分页不完整、总数或快照变化、扫描超限均拒绝预览，并指出卡号和核验失败原因。`storyboardDeleteTaskPageSize` 默认 100，`storyboardDeleteTaskPageLimit` 默认 20，均为 1–100 的整数，约束每次项目或子结果清单读取。子结果通过只读 POST 查询；这条补充核验路径不提交或删除任何内容。
 
@@ -304,9 +306,9 @@ inherited process environment (read-only, highest)
 
 `jubian_storyboard list` 接收 `script_id` 和可选的 `page_num`/`page_size`，返回 `storyboards.rows`、`total`（未提供时为 null）和请求页号。空项目返回空列表。未绑定的分集表示为 `episode_id: null`；来自其他项目的行会被拒绝。按总数分页读取；没有总数时继续到空页。详情用 `get`。模型 `preview` 需要已存设置或明确的 `changes`；缺字段或缺分集归属时会点名受影响分镜。它不是查询入口。
 
-`create` 使用 `scriptId`、从 `jubian_catalog episodes` 获取的真实 `episodeId`、显示集号 `episodeCount`、`scriptName`、`storyboardName`、从零开始的 `sortOrder` 和 `isGenerate: 0`。`modelConfig` 编码为 JSON 字符串，包含完整包提示词和当前目录选择器（`modelId`、`platformId`、`standardId`、`genType`、`modelGenerationTypeId`、`videoStandardId`、`ratio`、`resolution`、`genNum`），以及含收束的整数秒 `duration`。不要复制旧记录 ID、账号字段或任务列表。创建时 `storyboardMaterialList` 和 `modelConfig.materialList` 必须省略、为 null 或空数组；JSON 编码的值也会检查。非空或格式错误的绑定在任何 POST 前拒绝，包括批内后续项。创建后读取返回 ID，用 `select_assets` 核验绑定项目正式图片；音频通过 `audio_preview`/`audio_apply` 绑定后再准备视频。每份请求体可冻结在项目 `video_tasks/`，通过 `body_path` 提交。
+`create` 使用 `scriptId`、从 `jubian_catalog episodes` 获取的真实 `episodeId`、显示集号 `episodeCount`、`scriptName`、`storyboardName`、从零开始的 `sortOrder` 和 `isGenerate: 0`。`modelConfig` 编码为 JSON 字符串，包含完整包提示词和当前目录选择器（`modelId`、`platformId`、`standardId`、`genType`、`modelGenerationTypeId`、`videoStandardId`、`ratio`、`resolution`、`genNum`），以及含收束的整数秒 `duration`。不要复制旧记录 ID、账号字段或任务列表。创建时 `storyboardMaterialList` 和 `modelConfig.materialList` 必须省略、为 null 或空数组；JSON 编码的值也会检查。非空或格式错误的绑定在任何 POST 前拒绝，包括批内后续项。创建后读取返回 ID，用 `select_assets` 核验绑定项目正式图片；音频通过 `audio_preview`/`audio_apply` 绑定后再准备视频。每份请求体可冻结在项目 `video_tasks/`，通过 `body_path` 提交。剧变对每张卡都存 `isGenerate=1`，所以以 0 创建的卡读回是 1，`is_generate` 不表示生成状态。`jubian_storyboard` 的说明以及 `create`、`create_batch` 的 `next` 写明这一点，并让 Agent 在用户要去剧变网页批量生成前提醒先核对勾选范围。
 - `jubian_video` 读取单个任务（含观测到的费用）、项目视频任务分页，或某个任务的子结果——子结果带成片 `video_url`、字幕像素框、阶段历史、每个结果的分辨率与 `needs_upscale` 判定。`subtasks` 用 `POST` 请求体承载查询，但仍然只读。`image_generate` 生成一张计费的资产图：必填 `asset_name`、资产类别、`prompt`，可选有序的 `references`；给出 `parent_asset_id` 时用 `PUT` 重生成该资产，否则用 `POST` 新建。写入是异步的：新建父资产时核实本次生成材质后才返回 `material_id` 和 `image_url`；重生现有父资产时先保持未核实，须读回本次新任务和新材质，不能把旧 Active 图片当新图；见下文「计费生图路径」。`upscale` 按实时模型、规格与价格提交一次计费转换，只需 `task_id` 与 `idempotency_key`；其他身份都从父任务与其首个子结果读取。`retry` 重新执行一次已终止且未计费的失败；它先读父任务与子结果，只有在父任务已终止失败、没有任何子结果持有文件或处于活动/成功状态、且任务没有真实费用时才发送请求。
-- `jubian_media` 下载一个提供方媒体，返回路径、探测出的媒体类型、字节数与 SHA-256。`output_path` 缺少扩展名或与实际格式冲突时，按探测出的格式修正。使用返回的 `path`。设置 `resume: true` 时，只有回执对应同一 URL 和媒体种类，且本地文件字节数和 SHA-256 与回执一致，才复用本地文件。否则保留已有候选文件，并下载到未占用的路径。首次下载与复用都返回 `download_receipt_path` 和 `source_sha256`。后者是完整来源 URL 的 SHA-256，以 64 位十六进制表示。回执记录此摘要与保存文件的身份。
+- `jubian_media` 下载一个提供方媒体，返回路径、探测出的媒体类型、字节数与 SHA-256。保存的文件后缀按探测出的类型定，因为提供方的图片链接可能以 `.jpg` 结尾、内容却是 PNG；`image_generate` 出好图时会提示智能体这样保存 `image_url`，并以返回的路径为准。`output_path` 缺少扩展名或与实际格式冲突时，按探测出的格式修正。使用返回的 `path`。设置 `resume: true` 时，只有回执对应同一 URL 和媒体种类，且本地文件字节数和 SHA-256 与回执一致，才复用本地文件。否则保留已有候选文件，并下载到未占用的路径。首次下载与复用都返回 `download_receipt_path` 和 `source_sha256`。后者是完整来源 URL 的 SHA-256，以 64 位十六进制表示。回执记录此摘要与保存文件的身份。
 
 ### 账号剧本池认领
 
@@ -314,13 +316,17 @@ inherited process environment (read-only, highest)
 
 `jubian_snatch` 在明确的 UTC 开止窗口中启动当前进程内的作业。`scope=ids` 要求已授权的 ID 列表；`scope=new_claimable` 启动时先取得完整池子基线，只考虑后来新出现且 `canClaim=1` 的行。每本的 key 由调用方给出的 `idempotency_prefix` 与 ID 构成；作业到窗口或数量上限即停止，逐本结果由 `job_output` 返回。工具不会把列表结果当成授权。随包的 [jubian-snatch skill](../../../packages/drama/skills/skills/jubian-snatch/SKILL.md) 要求 agent 在认领前核对用户原话；工具调用里的授权摘要可供审计，但不是独立的同意证明。Host 重启会结束作业，不会自动恢复。
 
+### 付费提交跟用户的话走
+
+工具不读对话来决定付费提交能不能发：工具层不按集数拦，也没有真人暂停。`jubian_storyboard` 说明和 `tweet-drama-core` 技能要求 Agent 只在用户说了生成、重生、重跑、提交或出片后才提交那张卡。只要求修改时，`edit_apply` 并回读后就停；一次授权只管一次提交；用户说过不要提交、要先检查或叫停后，之后每次改完都停下，等用户说提交。`edit_apply` 的返回会重复这条提示。提交前的 `reconcile_conflict` 不发请求、不扣费；返回内容要求 Agent 把候选任务告诉用户并等待，不新建卡、不换 key、不改用批量提交。
+
 ### 后台观察操作
 
 生成通知在生产者缺席时仍保留正文、来源元数据与消息身份。本插件不激活已归档的 DS Bot。带旧群组分配的记录保留待核实；来源元数据不能决定其他通知接收者。
 
 启用 `generationWatch` 后，原生 `submit_video`、`submit_video_batch` 及 `generate` 的原生提交阶段在派发前登记原预览 key。可信工具体结果记录原 Session、模型与推理级别、工作目录和带版本的工作区成员关系；工具返回 `generation_watch_id`。Host 观察已有提供方任务，缺少回执时按原 key 只读对账。新视频 PUT 共用账本写锁，并在派发前持久记录发送栅栏。只有已结束的初次派发提供可信未发送证据，才允许显式更正的同 key 后继记录；旧回执保持原样。同一 Session 的新分组（例如跨集批量）在所有 key 都没有账本意图时，接收当前所属记录带有该证据的 key；旧记录保留其余 key 与回执，任何记录已设发送栅栏的 key 仍归该记录。结果不明不授权重发。
 
-全部视频包取得核实的终态或达到观察期限后，自动续聊解析原普通 Session，并要求原模型、目录及未归档工作区成员关系。Desktop 提供独占的后继工作区存储，保留原 JSON、全部 Session 与 Workspace ID。历史绑定缺失、成员被替换、其他活动所有者或模型变化时，通知保留待复核；不新建替代会话，也不覆盖用户后来选择的模型。作用域租约保护实际模型请求与工具执行；所有者撤销会取消续聊。 同一活动 Agent 且绑定完全一致的提交与后台通知共享执行保护。每个操作独立取消，所有者撤销会取消使用该绑定的全部操作。成员关系完全一致的工作区租约在同一 Session 的不同 Agent 对象之间按引用计数共享；同一 Agent 的第二个持有方（例如提交时并行的分集源审核）会以 `GenerationWorkspaceBusy` 被拒，错误信息写明每个仍在持有的占用方，例如生成观察续聊及其提供方任务。续聊在 Agent 空闲时，或在其通知都不再待处理后、不再领取其通知的后续步骤开始时释放绑定，因此由子代理结果唤醒的轮次按普通轮次运行，不会拦住付费提交。
+所有分包取得已核实的终态或观察到期后，自动续聊解析原普通 Session，并重新核查它的目录和未归档工作区归属。续聊消息要求 Agent 沿用户说的范围继续，范围内都提交完就停下汇报，不开始范围外的集；用户叫停过或说过不要提交的，只核对和汇报，这条消息也不算用户的提交指示。桌面端提供独占的后继工作区存储，保留原始 JSON 和 ID。已付费的生成沿用原预览、模型配置和幂等键。绑定中记录的会话模型和推理强度用来核验提交请求。新对话步骤在准备时读取会话当时的选择。缺少历史绑定、归属已被替换或已有其他占用方时，通知留待核查。租约保护模型请求和工具执行，归属撤销会取消续聊。同一在线 Agent 的提交和通知在工作区归属和目录相同时共享租约，各项操作可分别取消。同一 Agent 上的其他占用方（例如片源审核）收到 `GenerationWorkspaceBusy`，其中列出当前占用方。同一 Session 的不同 Agent 对象在归属相同时按引用计数共享工作区租约。Agent 空闲时，或后续步骤未领取任何通知且已没有待处理通知时，续聊释放租约。
 
 原通知 ID 与持久 inbox claim 在重启后区分排队、已领取与已完成的输入。尚未送入模型请求的输入，在重新核实原绑定后可以恢复；已经送入请求但结果不明的输入保留，不自动重放。用户取消和续聊失败需要复核。生产者卸载前先暂停自己排队的自动输入，再释放守卫；重载须重新核实原绑定才能恢复。提供方成功只证明任务与子结果身份，不代表画面、语音内容或交付验收。下载、审查和组装继续沿用原 key。
 
@@ -393,7 +399,7 @@ GET /aigc/assetFolder/tree?assetScopeType=2&rootCategoryType=1|2|3
 
 这里没有任何自动动作。想把任一张表变成行动，用 `rename`、`create_folder` 与 `move`——并且先问用户，因为这些是人正在读的名字与位置。
 
-这个工具唯一自己写的是索引文件。文件系统拒绝写入时——项目目录只读、磁盘写满、路径其实不是目录——调用会以 `CONTRACT_CHANGED` 失败，说明里点名索引路径、errno 错误码和两条恢复办法：把项目目录改成可写，或用 `assetIndexPath` 在项目内换一个可写位置。走到这一步时远端资产已经读完，不会重新读取，远端也没有任何改动。
+返回值和索引文件都带 `generated_at`——读取远端资产的时刻——并写明索引只是那一刻的快照：之后上传的资产不在里面，找不到某个资产的调用方应重新运行索引，不要把旧索引里的「没有」读成「不存在」。这个工具唯一自己写的是索引文件。文件系统拒绝写入时——项目目录只读、磁盘写满、路径其实不是目录——调用会以 `CONTRACT_CHANGED` 失败，说明里点名索引路径、errno 错误码和两条恢复办法：把项目目录改成可写，或用 `assetIndexPath` 在项目内换一个可写位置。走到这一步时远端资产已经读完，不会重新读取，远端也没有任何改动。
 
 ### 按范围配置模型
 
@@ -419,7 +425,7 @@ GET /aigc/assetFolder/tree?assetScopeType=2&rootCategoryType=1|2|3
 
 图片 `register`（`asset_type=1|2|3`）将发送前的完整库存与原请求哈希保存到 `<ledgerRoot>/asset-registration-receipts/` 下的私有版本化回执。只有唯一新增资产的项目、类别、名称及上传 URL 全部匹配才确认；父记录缺少字段时，须由对应项目库存或材料记录补足证据。`created_asset_id` 在同 key 恢复时保留，重放的 `new_asset_ids` 为空。`verified_readback` 只核验登记，不代表已采用为制作参考图。歧义、缺失或身份变化保持未确认，不能据此再发 POST。回执目录须与账本一起保留；没有回执的旧 key 返回 `receipt_missing`。`assetRegistrationPageSize`（默认 1000，范围 1–1000）与 `assetRegistrationPageLimit`（默认 100，范围 1–100）限制完整扫描；扫描不完整时不认领资产身份。
 
-图片 `publish` 与 `publish_batch` 把上传好的图片（`upload_reference` 返回的地址）变成分镜卡和出视频能直接用的版本，和剧变自己生成的图一样可用：绑图和提交视频都要求资产在用的版本带 `isUsed=1`、`Active` 的托管状态和托管编号，并且图片地址与资产一致。不给 `parent_asset_id` 时按 `register` 的方式新建资产；给了就把这张图加为同项目同类别那个资产的新版本（`POST /aigc/material`，带该资产的托管组），重做人物脸参考图就是这样回到原角色下。之后读取该资产的版本列表，直到剧变素材库审核把这一版标为 `Active` 或 `Failed`，再确认出演，并回读项目的版本列表和资产。每张图回答 `matchable`、`hosting`（审核或在用标记还没到；原样再发一次会接着查，不会重复写入）或带本包所写原因的 `refused`，并带上资产 ID、这一版的素材编号和托管编号。`publish_batch` 一次最多 `assetPublishBatchMaxItems`（默认 20）张，每张各自一个 key，同时处理 `assetPublishBatchConcurrency`（默认 3）张；每张一次最多等 `assetPublishWaitMs`（默认 120000）毫秒，每 `assetPublishPollMs`（默认 3000）毫秒读一次。不生成内容、不收费。
+图片 `publish` 与 `publish_batch` 把上传好的图片（`upload_reference` 返回的地址）变成分镜卡和出视频能直接用的版本，和剧变自己生成的图一样可用：绑图和提交视频都要求资产在用的版本带 `isUsed=1`、`Active` 的托管状态和托管编号，且图片地址与资产一致。素材或父资产带渠道编号时还需核对编号。不给 `parent_asset_id` 时按 `register` 的方式新建资产；给了就把这张图加为同项目同类别那个资产的新版本（`POST /aigc/material`，带该资产的托管组），重做人物脸参考图就是这样回到原角色下。同一个本地账本里，每个父资产和图片地址只接受一个发布 key。写入待确认时保留原 key。之后读取该资产的版本列表，直到剧变素材库审核把这一版标为 `Active` 或 `Failed`，再确认出演，并回读项目的版本列表和资产。每张图回答 `matchable`、`hosting`（审核、出演状态或渠道编号仍待核对，用原 key 继续查询）或带本包所写原因的 `refused`，并带上资产 ID、这一版的素材编号和托管编号。`publish_batch` 一次最多 `assetPublishBatchMaxItems`（默认 20）张，每张各自一个 key，同时处理 `assetPublishBatchConcurrency`（默认 3）张；每张一次最多等 `assetPublishWaitMs`（默认 120000）毫秒，每 `assetPublishPollMs`（默认 3000）毫秒读一次。不生成内容、不收费。
 
 `jubian_asset register asset_type=4` 登记已上传声线。`audio_list`、`audio_get` 读取真实项目音频身份与 URL，不猜时长。登记通过完整列表对照项目、名称、URL；结果不唯一时不猜 ID。同 key 对账不再次登记。`jubian_storyboard audio_preview` 接受原卡 ID、项目绑定、完整提示词与最终有序 `audio_references`；`[]` 移除全部音频。可选 `audio_asset_id` 核对项目、类别与 URL，不编造提供方材质 ID。`audio_apply` 要求同一原卡 ID、已检查指纹与 key；发送一次 `isGenerate=0` PUT，保留图片、模型、时长、集数，再核对真实回读。分镜音频行缺失 `materialName` 或 `audioDuration` 时，仅当 `modelConfig.materialList` 中同 key、同 URL 的唯一音频行保留完全一致的请求值才接受；有值但矛盾、两处都缺少证据以及图片变化仍判不一致。制作方案发布的最终音频回读也遵循同一规则。未知写入只沿用原 key 对账。改动后重新 `prepare_video`。
 
@@ -526,7 +532,7 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 ### 资产卡的素材同步服务
 
-插件加载后，Host 服务 `jubianAssetSync`（`src/asset-sync.ts`）让别的 Host 插件把本地短剧项目里的一张图片放进这部剧的剧变素材库；`@deepseek-ai/dsh-muse-account` 里 Muse 的资产卡用它存用户选定的版本。`upload` 从项目的 `project_config.json` 读 `jubian_script_id`，没有时回答 `no-project`，拒绝项目外的文件，并按 `jubian_asset` `upload_reference` 完全相同的方式把图片作为参考图上传（免费；尺寸对齐被拒时以 `refused` 带回提示）。`register` 把上传地址按资产类型 1（角色）、2（场景）或 3（道具）登记，走与 `jubian_asset` `register` 相同的账本、幂等 key、回执和回读，并执行 `assetNameMaxChars`。`publish` 对一张上传的图片做 `jubian_asset` `publish` 所做的事（见下），可选 `parentAssetId`。各步都不生成内容、不花钱，所以都不询问；剧变没有海报类型，海报不提供。
+插件加载后，Host 服务 `jubianAssetSync`（`src/asset-sync.ts`）让别的 Host 插件把本地短剧项目里的一张图片放进这部剧的剧变素材库；`@deepseek-ai/dsh-muse-account` 里 Muse 的资产卡用它存用户选定的版本。`upload` 从项目的 `project_config.json` 读 `jubian_script_id`，没有时回答 `no-project`，拒绝项目外的文件，并按 `jubian_asset` `upload_reference` 完全相同的方式把图片作为参考图上传（免费；尺寸对齐被拒时以 `refused` 带回提示）。`register` 把上传地址按资产类型 1（角色）、2（场景）或 3（道具）登记，走与 `jubian_asset` `register` 相同的账本、幂等 key、回执和回读，并执行 `assetNameMaxChars`。`publish` 对一张上传的图片执行 `jubian_asset` 的 `publish`，可选 `parentAssetId`。`selectVersion` 会核对既有版本的项目、类别、资产、素材和图片地址。需要时以本次选版的 key 确认该素材出演，回读确认它正在使用后才报告可用。各步都不生成内容、不花钱，所以都不询问；剧变没有海报类型，海报不提供。
 
 ### 剪辑卡的生成状态服务
 
@@ -545,11 +551,11 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 只有 intent 没有 settle 的那条，就是超时留下的"未知态"，也是回答那次调用到底扣没扣费的唯一依据。只有 HTTP 为 2xx 且信封 `code` 为 `0` 或 `200` 时 `outcome` 才是 `accepted`；其余一律 `unknown`。
 
-受账本保护的写入回执将本次预留与项目累计分开。`budget.this_submission.reservation` 的 `recorded` 状态包含 `amount`、`unit` 和 `quote_or_estimate` 依据；`not_required` 表示非付费方法，`unavailable` 则保留付费历史记录缺少金额或货币的未知状态。`provider_billing: not_observed` 表明本回执不能证明提供方实扣，即使预留为已核实的零价也如此。`this_submission.estimated: true` 标明该金额来自估价；由调用方估价时，`this_submission.estimate_basis` 保留其声明的依据。
+受账本保护的写入回执将本次预留与项目累计分开。`budget.this_submission.reservation` 的 `recorded` 状态包含 `amount`、`unit` 和 `quote_or_estimate` 依据；`not_required` 表示非付费方法，`unavailable` 则保留付费历史记录缺少金额或货币的未知状态。`provider_billing: not_observed` 表明本回执不能证明提供方实扣，即使预留为已核实的零价也如此。账本记下与该请求关联的每个任务的 `real_cost` 后，`provider_billing` 为 `{status: observed, amount, unit: CNY, task_ids}`。`this_submission.estimated: true` 标明该金额来自估价；由调用方估价时，`this_submission.estimate_basis` 保留其声明的依据。
 
-`budget.project_accounting` 用 `accepted_reservations_cents` 和 `pending_reservations_cents` 报告本次提交前项目已接受与待定的本地预留合计，并带 `scope: project_before_submission`、`basis: local_reservations` 和 `unit`。未检查项目额度或重放时，该字段为 null。新写入保留 `budget.status: authorized`；重放报告 `not_rechecked` 和原始预留，不重复授权，也不用当前项目累计替代原提交金额。原生视频提交／恢复与旧生成操作回放均使用这些分组；新批次每项分别报告自己的预留，并使用整批提交前共同的项目累计。
+`budget.project_accounting` 用 `accepted_reservations_cents` 和 `pending_reservations_cents` 报告本次提交前项目已接受与待定的本地预留合计，并带 `scope: project_before_submission`、`basis: local_reservations` 和 `unit`。未检查项目额度（包括不设上限的项目）或重放时，该字段为 null。新写入保留 `budget.status: authorized`；重放报告 `not_rechecked` 和原始预留，不重复授权，也不用当前项目累计替代原提交金额。原生视频提交／恢复与旧生成操作回放均使用这些分组；新批次每项分别报告自己的预留，并使用整批提交前共同的项目累计。
 
-实际费用报告单独采用提供方任务行 `real_cost` 观测。包括 ASR 在内的未返回费用保持未知，不当作零；已知任务行合计不代表整集官方总实扣。
+实际费用报告单独采用提供方任务行 `real_cost` 观测。工具得知任务 ID 时把请求与任务关联：原生视频提交或对账认领到自己的任务、超分或去字幕被接受，以及生图请求的生成图行指向同项目的生图任务时。通过 `jubian_video` 的 `task` 或 `tasks` 读到已结束的任务行，或在生图回读中读到任务行时，其 `real_cost` 记入关联的那一次请求；`budget_settled` 列出本次新记入的实扣，项目已结算随后按实扣计入该请求。同时关联多次请求的任务不记给任何一方。包括 ASR 在内的未返回费用保持未知，不当作零；已知任务行合计不代表整集官方总实扣。
 
 `erase_subtitle` 未提供显式估算时，会从实时 taskType=10 目录读取所选模型价格。`quzimuToB` 按源片时长向上取整到整分钟，再按目录元/分钟单价计算，并将人民币金额向上取整到分；仅当实时目录唯一匹配 `ark-erase-video-subtitle-pro / AI_MEDIA_KIT / 67`、数值价格为 `0` 且单位为 `元/条` 时，允许不依赖项目额度按 `0.00 CNY` 提交去字幕。提交前记录零价、模型规格和观察时间，原幂等 key 仍防止重复请求。其他零价路线保留正额预留；缺价、身份不唯一或单位不受支持不能证明免费。这些是保守的预算预留，并非实际结算账单。已知模型若无权读取目录，仍可沿用现有可信授权文件中的估算；两者都没有时，没有报价的请求仍被拒绝。调用方也可同时提供 `estimated_cost_cny` 和 `estimate_basis`，据当前价格或可比实际费用作正额人民币预留。估算不发送给提供方、不提高项目预算上限；同一 key 回放不会发出新请求。
 
@@ -571,7 +577,7 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 | `INVALID_ARGUMENT` | 缺少必填参数，或本地参考图片不可读；报错信息会点名参数并说明如何修正 |
 | `NETWORK_ERROR` | 连接失败、超时、重定向被拒，或其他非 2xx 状态 |
 
-`upload_reference` 在读取前端或发起上传请求前拒绝缺失或不可读的本地文件。文件缺失时，报错会要求确认上一步已在 `image_path` 创建图片；其他读取失败则要求检查路径和文件权限。两种报错都明确说明没有尝试上传。结果只包含包内编写的指引，不附本地路径或文件系统原始异常。
+`upload_reference` 与 `upload_audio` 把相对的 `image_path` 或 `audio_path` 按调用会话当前的工作目录（即它的 shell 命令运行的目录）解析，从不按 Host 进程目录解析；没有会话的调用会拒绝相对路径。`jubian_storyboard` 的 `create`、`create_batch` 读相对的 `body_path`，`jubian_media` 的 `download` 把相对的 `output_path` 存到同一个会话工作目录；没有会话时，在创建或下载之前就拒绝相对路径。`upload_reference` 与 `upload_audio` 都在读取前端或发起上传请求前拒绝缺失或不可读的本地文件。文件缺失时，报错会要求确认上一步已在该路径创建文件；其他读取失败则要求检查路径和文件权限。相对路径的报错会说明是在会话工作目录里查找的，所有报错都明确说明没有尝试上传。结果只包含包内编写的指引，不附本地路径或文件系统原始异常。
 
 ### 提交异步阶段
 
@@ -820,7 +826,7 @@ Host 对 `dsh-tools`、`dsh-credentials`、`dsh-jubian` 和 `dsh-jubian-api` 的
 - **提供方的 `taskExecute` 与 `terminate` 没有实现** —— 流水线自己的客户端从不调用它们，在这里加上就只是没有证据的转写。如果哪天需要中止一个失控任务，`terminate` 就是最明显的缺口。
 - **不注册系统提示词区段** —— 部署方无法在不改包的情况下调整这些工具的模型指引，提供方一旦重命名某个方法，描述会一直过时到包被改动为止。
 
-视频提交接受每个 preview 的 Agent 估算 `estimated_cost_cny` 与 `estimate_basis`，依据项目模型的当前目录价格和用量或同规格已结算费用。估算用于预留额度，不等于实际账单。批量提交在任何 PUT 前预留总额。时长上限未知不会阻止正整数秒，也不授权更换当前会话选定的模型。
+视频提交接受每个 preview 的 Agent 估算 `estimated_cost_cny` 与 `estimate_basis`，依据项目模型的当前目录价格和用量或同规格已结算费用。剧变视频提交前没有报价，估算可能明显低于实际扣费；任务生成后，实际费用见提供方任务行的 `real_cost`。估算用于预留额度，直到读到任务行的 `real_cost`，此后该请求按实扣结算。批量提交在任何 PUT 前预留总额。时长上限未知不会阻止正整数秒，也不授权更换当前会话选定的模型。
 
 <a id="dev-note"></a>
 ### 开发备注

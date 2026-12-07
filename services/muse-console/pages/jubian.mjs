@@ -50,7 +50,7 @@ export function jubianProjectsBody({base,people,projects,connected,copiedAt,now,
  }).join('');
  return `<style>${PROJECTS_CSS}${JUBIAN_CSS}</style><div class="head"><h1>项目</h1>${projectTabs(base,'jubian')}<span class="sp"></span><span class="note" data-live-part="at" data-live="jubian" data-live-every="10">${connected?escape(ago(copiedAt,now)):''}</span></div>
 <div class="stats" data-live-part="stats" data-live="jubian" data-live-every="10"><div class="stat"><span class="sl">项目</span><span class="sv big">${number(projects.length)}</span></div><div class="stat"><span class="sl">在动</span><span class="sv">${number(active.length)}</span></div><div class="stat"><span class="sl">3 天新任务</span><span class="sv">${number(recent.tasks)}</span></div><div class="stat"><span class="sl">3 天扣费</span><span class="sv">${escape(yuan(recent.cost))}</span></div></div>
-<div class="lvc" data-live-part="people" data-live="jubian" data-live-every="10">${sections||`<div class="card"><div class="row" style="grid-template-columns:1fr"><span class="note">${connected?'还没有人接剧变':'剧变还没接上'}</span></div></div>`}</div>`;
+<div class="lvc" data-live-part="people" data-live="jubian" data-live-every="10">${sections||`<div class="card"><div class="row" style="grid-template-columns:1fr"><span class="note">${connected?`还没有人在连接器里填自己的剧变账号令牌 · <a href="${escape(base+'/connectors#jubian')}">去填</a>`:'剧变还没接上'}</span></div></div>`}</div>`;
 }
 
 /**

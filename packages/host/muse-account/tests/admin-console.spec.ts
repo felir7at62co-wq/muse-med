@@ -74,6 +74,19 @@ it('reads every view with the account token, without an Origin, and drops fields
   expect([headers.get('x-muse-account-token'), headers.get('origin'), headers.get('cookie')]).toEqual([token, null, null])
 })
 
+it('keeps the money ledger\'s spend by service and reads an unusable ledger as none', async () => {
+  const ledger = { range: '7d', from: 0, to: 1, error: null, rows: [], focus: null,
+    services: [{ key: 'chat', calls: 4, fen: 2345, held: 0, label: '语言模型' }, { key: 'image', calls: 3, fen: 120, held: 0, label: '生图' }] }
+  const answers = [{ ...usage, ledger }, { ...usage, ledger: { error: '额度服务连不上，请稍后再试', services: [] } },
+    { ...usage, ledger: { error: null, services: 'odd' } }]
+  const { client } = await fixture(() => Response.json(answers.shift()))
+  expect((await client.usage({ range: '7d' })).ledger).toEqual({ error: null, services: [{ key: 'chat', fen: 2345 }, { key: 'image', fen: 120 }] })
+  expect((await client.usage({ range: '7d' })).ledger).toEqual({ error: '额度服务连不上，请稍后再试', services: [] })
+  const odd = await client.usage({ range: '7d' })
+  expect(odd.ledger).toBeUndefined()
+  expect(odd.totals.totalFen).toBe(420)
+})
+
 it.each([[401, 'sign-in-required'], [403, 'administrator-required'], [404, 'console-unavailable'], [502, 'console-unavailable'], [500, 'unavailable']])(
   'maps HTTP %i to %s', async (status, expected) => {
     const { client } = await fixture(() => new Response('{}', { status, headers: { 'content-type': 'application/json' } }))

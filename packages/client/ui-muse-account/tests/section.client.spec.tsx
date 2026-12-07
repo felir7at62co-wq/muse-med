@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { MuseAccountSection, type MuseAccountInjected, type MuseAccountSectionProps } from '../src/client/MuseAccountSection.tsx'
 import { MuseAccountOnboarding } from '../src/client/MuseAccountOnboarding.tsx'
 import type { MuseAccountStatus, MuseAccountStatusRequest, MuseBrowserLoginAttempt, MuseBrowserLoginId } from '@deepseek-ai/dsh-muse-account/types'
+import buttonCss from '@deepseek-ai/dsh-client-ui-primitives/src/Button.module.css'
 
 afterEach(() => {
   cleanup()
@@ -21,8 +22,12 @@ const ATTEMPT: MuseBrowserLoginAttempt = {
 
 function props(overrides: Partial<MuseAccountInjected> = {}): MuseAccountSectionProps {
   const injected: MuseAccountInjected = {
+    gatewayRetryMs: 60_000,
+    detailsTimeoutMs: 60_000,
+    usageTimeoutMs: 60_000,
     status: vi.fn(async () => ({ ok: true as const, value: SIGNED_OUT })),
     details: vi.fn(async () => ({ ok: false as const, code: 'muse-account/gateway-unavailable' })),
+    usage: vi.fn(async () => ({ ok: false as const, code: 'muse-account/gateway-unavailable' })),
     login: vi.fn(async () => ({ ok: true as const, value: { outcome: 'signed-in' as const, status: SIGNED_IN } })),
     logout: vi.fn(async () => ({ ok: true as const, value: SIGNED_OUT })),
     startBrowserLogin: vi.fn(async () => ({ ok: false as const, code: 'muse-account/gateway-unavailable' })),
@@ -225,7 +230,7 @@ describe('MuseAccountSection', () => {
     page.unmount()
     render(<MuseAccountSection {...account} />)
 
-    expect(await screen.findByText('error.gatewayUnavailable')).toBeDefined()
+    expect(await screen.findByText('error.gatewayRetrying')).toBeDefined()
     expect(screen.queryByText('verified')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'retry' }))
     expect(await screen.findByText('verified')).toBeDefined()
@@ -442,6 +447,15 @@ it('opens only the supplied management URL for a verified administrator', async 
   fireEvent.click(await screen.findByRole('button', { name: 'adminManagement' }))
   expect(screen.getByRole('heading', { name: 'title', level: 3 })).toBeDefined()
   expect(open).toHaveBeenCalledExactlyOnceWith(adminUrl, '_blank', 'noopener,noreferrer')
+  expect(screen.getByRole('status').textContent).toBe('openedInBrowser')
+})
+
+it('draws an outline on each signed-in account action, so it reads as a button before hover', async () => {
+  const account: MuseAccountStatus = { ...SIGNED_IN, admin: true, adminUrl: 'https://muse.test/admin', computersUrl: 'https://muse.test/computers' }
+  render(<MuseAccountSection {...props({ status: async () => ({ ok: true, value: account }) })} />)
+  for (const name of ['verify', 'computers', 'adminManagement', 'signOut']) {
+    expect((await screen.findByRole('button', { name })).classList.contains(buttonCss.outline!), name).toBe(true)
+  }
 })
 
 it.each([
@@ -461,13 +475,14 @@ it.each([
   },
 )
 
-it('opens the supplied computer list for a signed-in account and offers no link without one', async () => {
+it('opens the supplied computer list in the browser, says so, and offers no link without one', async () => {
   const computersUrl = 'https://muse.test/computers'
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
   const account: MuseAccountStatus = { ...SIGNED_IN, verified: false, computersUrl }
   const { unmount } = render(<MuseAccountSection {...props({ status: async () => ({ ok: true, value: account }) })} />)
   fireEvent.click(await screen.findByRole('button', { name: 'computers' }))
   expect(open).toHaveBeenCalledExactlyOnceWith(computersUrl, '_blank', 'noopener,noreferrer')
+  expect(screen.getByRole('status').textContent).toBe('openedInBrowser')
   unmount()
   render(<MuseAccountSection {...props({ status: async () => ({ ok: true, value: SIGNED_IN }) })} />)
   await screen.findByText('accountNamed')
@@ -500,10 +515,82 @@ it.each(['refused', 'rejected'] as const)('hides prior administrator access whil
     if (outcome === 'rejected') pending.reject(new Error('private verification transport detail'))
     else pending.resolve({ ok: false, code: 'muse-account/gateway-unavailable' })
   })
-  expect(screen.getByText(outcome === 'rejected' ? 'error.generic' : 'error.gatewayUnavailable')).toBeDefined()
+  expect(screen.getByText(outcome === 'rejected' ? 'error.generic' : 'error.gatewayRetrying')).toBeDefined()
   expect(screen.queryByText('private verification transport detail')).toBeNull()
   expect(screen.queryByRole('button', { name: 'adminManagement' })).toBeNull()
   expect(screen.getByText('verificationPending')).toBeDefined()
   expect(screen.getByText('accountNamed')).toBeDefined()
   expect(open).not.toHaveBeenCalled()
+})
+
+describe('MuseAccountSection while the gateway cannot be reached', () => {
+  const UNREACHABLE = { ok: false as const, code: 'muse-account/gateway-unavailable' }
+  const settle = async (ms: number) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) }) }
+
+  it('says it is retrying, checks again on its own and shows the account once the gateway answers', async () => {
+    const status = vi.fn<MuseAccountInjected['status']>()
+      .mockResolvedValueOnce(UNREACHABLE).mockResolvedValueOnce(UNREACHABLE).mockResolvedValueOnce({ ok: true, value: SIGNED_IN })
+    render(<MuseAccountSection {...props({ status, gatewayRetryMs: 5 })} />)
+
+    expect(await screen.findByText('error.gatewayRetrying')).toBeDefined()
+    expect(screen.queryByText('error.gatewayRejected')).toBeNull()
+    expect(await screen.findByText('verified')).toBeDefined()
+    expect(screen.queryByText('error.gatewayRetrying')).toBeNull()
+    expect(status).toHaveBeenCalledTimes(3)
+    expect(status.mock.calls.every(([request]) => request.verify === true)).toBe(true)
+  })
+
+  it('does not retry a refusal', async () => {
+    const status = vi.fn<MuseAccountInjected['status']>().mockResolvedValue({ ok: false, code: 'muse-account/gateway-rejected' })
+    render(<MuseAccountSection {...props({ status, gatewayRetryMs: 5 })} />)
+
+    expect(await screen.findByText('error.gatewayRejected')).toBeDefined()
+    await settle(40)
+    expect(status).toHaveBeenCalledOnce()
+  })
+
+  it('reports a Host transport failure during a scheduled retry and stops', async () => {
+    const status = vi.fn<MuseAccountInjected['status']>()
+      .mockResolvedValueOnce(UNREACHABLE).mockRejectedValueOnce(new Error('private transport detail'))
+    render(<MuseAccountSection {...props({ status, gatewayRetryMs: 5 })} />)
+
+    expect(await screen.findByText('error.generic')).toBeDefined()
+    expect(screen.queryByText('private transport detail')).toBeNull()
+    await settle(40)
+    expect(status).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops checking when the page closes or the person signs in', async () => {
+    const status = vi.fn<MuseAccountInjected['status']>().mockResolvedValue(UNREACHABLE)
+    const page = render(<MuseAccountSection {...props({ status, gatewayRetryMs: 5 })} />)
+    await screen.findByText('error.gatewayRetrying')
+    page.unmount()
+    const closed = status.mock.calls.length
+    await settle(40)
+    expect(status).toHaveBeenCalledTimes(closed)
+
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const signedOut = vi.fn<MuseAccountInjected['status']>().mockResolvedValue({ ok: true, value: SIGNED_OUT })
+    const startBrowserLogin = vi.fn<MuseAccountInjected['startBrowserLogin']>().mockResolvedValue({ ok: true, value: ATTEMPT })
+    render(<MuseAccountSection {...props({ status: signedOut, startBrowserLogin, gatewayRetryMs: 5 })} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'browserSignIn' }))
+    expect(await screen.findByText('browserWaiting')).toBeDefined()
+    await settle(40)
+    expect(signedOut).toHaveBeenCalledOnce()
+  })
+
+  it('keeps polling browser approval through a gateway restart and finishes the sign-in', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const checkBrowserLogin = vi.fn<MuseAccountInjected['checkBrowserLogin']>()
+      .mockResolvedValueOnce(UNREACHABLE).mockResolvedValueOnce({ ok: true, value: { state: 'pending' } })
+      .mockResolvedValueOnce({ ok: true, value: { state: 'signed-in', status: SIGNED_IN } })
+    render(<MuseAccountSection {...props({ checkBrowserLogin,
+      startBrowserLogin: async () => ({ ok: true, value: { ...ATTEMPT, pollIntervalMs: 5 } }) })} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'browserSignIn' }))
+
+    expect(await screen.findByText('error.gatewayRetrying')).toBeDefined()
+    expect(await screen.findByText('signedIn')).toBeDefined()
+    expect(screen.queryByText('error.gatewayRetrying')).toBeNull()
+    expect(checkBrowserLogin).toHaveBeenCalledTimes(3)
+  })
 })

@@ -564,6 +564,8 @@ export function registerCard(scope: CardScope, config: Config): void {
       cut: filterCut(episode.cut), versions: episode.versions, ...episode.problem === undefined ? {} : { problem: episode.problem },
       ...episode.stale === undefined ? {} : { stale: episode.stale },
       ...episode.packages === undefined ? {} : { packages: episode.packages },
+      ...episode.byShot === undefined ? {} : { byShot: episode.byShot },
+      ...episode.place === undefined ? {} : { place: episode.place },
     }))
     const can = {
       desktop: { open: desktop.open, fileManager: desktop.fileManager }, draft: scope.makeDraft !== undefined, library: library.kinds(),
@@ -753,13 +755,19 @@ export function registerCard(scope: CardScope, config: Config): void {
     },
     execute: (args, exec) => owned((async () => {
       const project = await resolveProject(scope.toolWorkspace(exec), args.project)
-      if (args.video_project !== undefined) {
-        await linkVideoProject(project, args.video_project).catch((error: unknown) => { throw new ToolArgsError([messageOf(error)]) })
-      }
-      const linked = await linkedVideoProject(project), reader = scope.videoProjects?.()
+      const signal = AbortSignal.any([exec.signal, stopped.signal])
+      const requested = args.video_project
+      const linked = requested ?? await linkedVideoProject(project), reader = scope.videoProjects?.()
+      if (requested !== undefined && reader === undefined) throw new ToolArgsError(['要先启用 Muse 视频项目才能绑定剪辑卡。'])
       const episodes = linked !== undefined && reader !== undefined
-        ? await linkedEpisodes(project, linked, { reader, signal: stopped.signal })
-        : await listEpisodes(project, undefined, stopped.signal)
+        ? await linkedEpisodes(project, linked, { reader, signal })
+        : await listEpisodes(project, undefined, signal)
+      if (requested !== undefined) {
+        signal.throwIfAborted()
+        const failed = episodes.find(episode => episode.problem !== undefined)
+        if (failed?.problem !== undefined) throw new ToolArgsError([`第 ${String(failed.number)} 集读取失败：${failed.problem}`])
+        await linkVideoProject(project, requested).catch((error: unknown) => { throw new ToolArgsError([messageOf(error)]) })
+      }
       const numbers = (state: EpisodeView['state']): number[] => episodes.filter(episode => episode.state === state).map(episode => episode.number)
       return { project, ...args.episode === undefined ? {} : { episode: args.episode }, ready: numbers('done'), making: numbers('make') }
     })()),

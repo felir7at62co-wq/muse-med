@@ -9,20 +9,29 @@
   en: 0b3f452a462e7733
   zh: 902fa9d68e538605
 /cloud-muse-release-from-one-main-commit/prepare-switch-and-verify:
-  en: 41c99fd4d700b354
-  zh: 4ee70bf9c678d550
+  en: 2db12c28f75abbd9
+  zh: e5b17d8e2d0ae51d
 /cloud-muse-release-from-one-main-commit/hongguo-downloads-on-the-cloud:
-  en: 16f43bc7d6ace74f
-  zh: befddf65d9346636
+  en: 0ef79cefa97aa1ad
+  zh: 686e609d8b434ffa
 /cloud-muse-release-from-one-main-commit/standing-settings:
-  en: d979def1cc59010c
-  zh: bc1d071740eaa2ca
+  en: 6b6de98f5fda8c79
+  zh: efcd0f22cedf8ad9
+/cloud-muse-release-from-one-main-commit/the-muse-command-for-the-bots:
+  en: 4b368b1630051d2d
+  zh: adb37f7cf1c4dbe8
 /cloud-muse-release-from-one-main-commit/keep-the-service-up-between-releases:
-  en: 960d7251398fd1be
-  zh: 4949c9dcf379bfe1
+  en: da12a87a970e3f7d
+  zh: 1e1a285c9786bb04
 /cloud-muse-release-from-one-main-commit/raw-videos-in-tos:
-  en: 1ba10596b2a824ce
-  zh: 45b00d6610dfcfb4
+  en: a1d57b4c16dded47
+  zh: 6f70511a158a3696
+/cloud-muse-release-from-one-main-commit/transcription-scoring-for-the-learning-loop:
+  en: 2fbff16194bb2c50
+  zh: b9a3c889b7b4026b
+/cloud-muse-release-from-one-main-commit/regression-cases-for-transcription-accuracy:
+  en: 8113d0637bcb84eb
+  zh: b0f4d5bd6e318386
 /cloud-muse-release-from-one-main-commit/roll-back-and-clean-up:
-  en: ff3208c262903b0a
-  zh: 1ec7037774252249
+  en: c9093a7ac5840708
+  zh: 6e77256cb11e8c88

@@ -27,7 +27,7 @@ import { reconcileOutbox } from '../muse/outbox-match.ts'
 import { Actions, Item, keysOf, PhotoViewer, PhotoViewerCtx, type ChatItem, type FileRef, type ImageRef } from './chat/items.tsx'
 import { bumpMarkdownImageCache } from './chat/markdown.tsx'
 import { isComputerHandoff } from '../../../ds-bot/src/client/mark-states.js'
-import { ownWorkOf, workMarkState } from '../team/mark-state.ts'
+import { currentPartFailure, ownWorkOf, workMarkState } from '../team/mark-state.ts'
 
 // Feed events refresh the chat as things happen; the poll only catches what a
 // dropped event missed, so it runs rarely.
@@ -304,6 +304,10 @@ export function ChatView({ bot, room, focus, focusToken, header, onMissing }: { 
   const btw = ((team as { btwCards?: Record<string, { id: string; partId?: string; question?: string; answer?: string; failure?: string }[]> } | null)?.btwCards?.[bot?.id ?? ''] ?? []).filter(card => card.partId === undefined || card.partId === sessionId)
   const roomWork = room !== undefined ? (team?.work?.rooms?.[room.id] ?? []) : []
   const running = doing !== undefined || roomWork.length > 0
+  const failure = !running && bot !== undefined ? currentPartFailure(team, bot, sessionId) : undefined
+  const quotaRefusal = failure?.code === 'MUSE_QUOTA_EXHAUSTED'
+    ? failure.message || t('Your Muse quota is too low. Ask your group lead or an admin.')
+    : undefined
   const doingBot = bot ?? (roomWork[0] !== undefined ? team?.bots?.find(b => b.id === roomWork[0].botId) : undefined)
   const doingText = doing !== undefined ? workPhrase(doing) : roomWork[0] !== undefined ? `${doingBot?.name ?? ''} · ${workPhrase(roomWork[0])}` : ''
   const flat = team?.prefs?.layout === 'flat'
@@ -632,7 +636,11 @@ export function ChatView({ bot, room, focus, focusToken, header, onMissing }: { 
           </Pressable>
         ) : null}
       </View>
-      {bot?.blocked !== undefined ? <BlockedCard bot={bot} p={p} /> : null}
+      {quotaRefusal !== undefined ? (
+        <View style={[styles.blocked, { backgroundColor: p.card, borderColor: p.line }]} accessibilityRole="alert">
+          <Text style={[type.settingsRow, { color: p.ink }]}>{quotaRefusal}</Text>
+        </View>
+      ) : bot?.blocked !== undefined ? <BlockedCard bot={bot} p={p} /> : null}
       {bot !== undefined || room !== undefined ? <ComputerCards bot={bot} room={room} p={p} /> : null}
       {running && doingBot ? <ActionRow bot={doingBot} doing={doingText} state={workMarkState(doing ?? roomWork[0])} p={p} dark={dark} /> : null}
       <ViewJumpStrip

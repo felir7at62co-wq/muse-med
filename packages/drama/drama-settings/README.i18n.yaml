@@ -3,35 +3,35 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/drama/drama-settings/README.md
 /:
-  en: 42477ec177c5d806
-  zh: 665d2e3aaaedb210
+  en: c80a6981e1c61f34
+  zh: 16db7594b62c9d41
 /deepseek-ai-dsh-drama-settings:
   en: 00c38fd157cb173e
   zh: bedf86b125ca1453
 /deepseek-ai-dsh-drama-settings/summary:
-  en: ad821be15b65f639
-  zh: 772c69f6f9f267a9
+  en: 757168b7086e1bf2
+  zh: 63e848a104f5bf4f
 /deepseek-ai-dsh-drama-settings/table-of-contents:
   en: 3d8ec0a52fe1eec4
   zh: 73cbf8832a281024
 /deepseek-ai-dsh-drama-settings/use-this-package:
-  en: cad14ba7e2e01ae8
-  zh: d5ea656d7c22ad77
+  en: f38e90bd6cbce5e8
+  zh: 92438a32de1dfe16
 /deepseek-ai-dsh-drama-settings/use-this-package/the-project-bible:
-  en: 76c8ebd31f04f734
-  zh: d09411ec05b66b48
+  en: 87ec86bebe934376
+  zh: c1a72e339fd10bbf
 /deepseek-ai-dsh-drama-settings/use-this-package/move-production-to-another-project:
   en: 28cc2280c29e53a7
   zh: 7d9f10ec97877e15
 /deepseek-ai-dsh-drama-settings/use-this-package/the-settings-page:
-  en: b3965e21d1dba907
-  zh: 807a343eda8042dd
+  en: 5e227d18f087fc66
+  zh: d49f30ed7089947c
 /deepseek-ai-dsh-drama-settings/use-this-package/the-asset-image-route:
   en: 2771a32bca03daa9
   zh: b580a9d8446c0669
 /deepseek-ai-dsh-drama-settings/use-this-package/the-component-list:
-  en: 9fcb515752ea6e26
-  zh: 1fe1a9ec7d845bf9
+  en: b181666765606948
+  zh: 7b4b8f6b0d30d08c
 /deepseek-ai-dsh-drama-settings/understand-the-implementation:
   en: 3a9c1d3f3cf0bda4
   zh: f77e2c1a547fbfac

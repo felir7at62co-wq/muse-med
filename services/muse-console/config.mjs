@@ -1,6 +1,7 @@
 /** Validated console configuration read once at startup; any invalid value stops the process. */
 import {isAbsolute} from 'node:path';
 import {readFileSync} from 'node:fs';
+import {loadKnowledgeSources} from './knowledge-pages.mjs';
 
 const fail=message=>{throw Error('Invalid console configuration: '+message);};
 
@@ -77,6 +78,28 @@ function dataSocket(env){
  return value;
 }
 
+/**
+ * 公司图's extra kinds named in MUSE_CONSOLE_GRAPH_EXTRA (comma-separated `bots`, `skills`); none by default (owner 12-02:
+ * 「bot,技能可以先不搞」).
+ * @param {Record<string,string|undefined>} env Process environment.
+ * @returns {string[]} The extra kinds.
+ */
+function graphExtras(env){
+ const named=String(env.MUSE_CONSOLE_GRAPH_EXTRA??'').split(',').map(item=>item.trim()).filter(Boolean);
+ for(const item of named)if(!['bots','skills'].includes(item))fail('MUSE_CONSOLE_GRAPH_EXTRA takes bots and skills');
+ return [...new Set(named)];
+}
+
+/** Sign-in methods a site can offer at its login path. */
+export const SIGN_IN_METHODS=Object.freeze(['feishu','password']);
+
+function wholeNumber(env,name,fallback,min,max){
+ const raw=env[name]?.trim();
+ const value=raw?Number(raw):fallback;
+ if(!Number.isSafeInteger(value)||value<min||value>max)fail(`${name} must be a whole number from ${min} to ${max}`);
+ return value;
+}
+
 function flag(env,name){
  const value=(env[name]??'false').trim();
  if(value!=='true'&&value!=='false')fail(name+' must be true or false');
@@ -118,7 +141,7 @@ function services(path){
 /**
  * Read the console configuration from environment variables.
  * @param {Record<string,string|undefined>} env Process environment.
- * @returns {Readonly<object>} Port, paths, origins, cookie name, base path, login path, roles and watched services. Optional paths and origins are null when unset, which turns the matching page off.
+ * @returns {Readonly<object>} Port, paths, origins, cookie name, base path, login path and sign-in method, roles and watched services. Optional paths and origins are null when unset, which turns the matching page off.
  */
 export function loadConfig(env=process.env){
  // The script library is open to everyone signed in (owner 11-29); a department list left in an env file is not read.
@@ -129,11 +152,15 @@ export function loadConfig(env=process.env){
  if(!/^[A-Za-z0-9_.-]{1,64}$/.test(cookieName))fail('MUSE_CONSOLE_COOKIE_NAME is invalid');
  const loginPath=(env.MUSE_CONSOLE_LOGIN_PATH??'/account').trim();
  if(!/^\/[A-Za-z0-9/_-]{0,80}$/.test(loginPath))fail('MUSE_CONSOLE_LOGIN_PATH must be a site path');
+ const signIn=(env.MUSE_CONSOLE_SIGN_IN??'feishu').trim();
+ if(!SIGN_IN_METHODS.includes(signIn))fail('MUSE_CONSOLE_SIGN_IN must be '+SIGN_IN_METHODS.join(' or '));
  return Object.freeze({
   port:port(env,'MUSE_CONSOLE_PORT'),
   basePath,
   cookieName,
   loginPath,
+  // How people sign in on this site, named on the 401 page: feishu on the main site, password where only site accounts exist (the dev site).
+  signIn,
   gatewayOrigin:loopbackOrigin(env,'MUSE_CONSOLE_GATEWAY_ORIGIN'),
   exportDb:absolutePath(env,'MUSE_CONSOLE_EXPORT_DB'),
   pricesFile:absolutePath(env,'MUSE_CONSOLE_PRICES_FILE'),
@@ -146,6 +173,12 @@ export function loadConfig(env=process.env){
   stopListFile:optionalPath(env,'MUSE_CONSOLE_STOP_LIST_FILE'),
   viewersFile:optionalPath(env,'MUSE_CONSOLE_VIEWERS_FILE'),
   moneyTreeFile:optionalPath(env,'MUSE_CONSOLE_MONEY_TREE_FILE'),
+  // The 对照考试名单 the gateway's 剧壳 connector reads (exams.mjs).
+  examFile:optionalPath(env,'MUSE_CONSOLE_EXAM_FILE'),
+  graphExtras:graphExtras(env),
+  // The git-backed markdown sources of the knowledge library (knowledge-pages.mjs); none when unset.
+  knowledgeSources:loadKnowledgeSources(optionalPath(env,'MUSE_CONSOLE_KNOWLEDGE_SOURCES')),
+  knowledgeReadsDays:wholeNumber(env,'MUSE_CONSOLE_KNOWLEDGE_READS_DAYS',180,7,3650),
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
   shellImportRoot:optionalPath(env,'MUSE_CONSOLE_SHELL_IMPORT_ROOT'),
@@ -155,7 +188,11 @@ export function loadConfig(env=process.env){
   dataSocket:dataSocket(env),
   dataOrigin:dataOrigin(env),
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
-  quotaEnforced:flag(env,'MUSE_CONSOLE_QUOTA_ENFORCED'),
   connectors:flag(env,'MUSE_CONSOLE_CONNECTORS'),
+  // Days before a connector token's own expiry when the top line and its card start warning (P-C1); 0, the default, warns
+  // only once it has expired (owner 12-05: fill it in again after it expires).
+  connectorWarnDays:wholeNumber(env,'MUSE_CONSOLE_CONNECTOR_WARN_DAYS',0,0,30),
+  // Rows per candidate line and day, and per 剧种 in A 线 (owner 12-04: 50, adjustable without a release; read at startup).
+  candidatesPerLine:wholeNumber(env,'MUSE_CONSOLE_CANDIDATES_PER_LINE',50,1,500),
  });
 }

@@ -144,7 +144,7 @@ it.each([null, '', undefined, { prompt: '' }].map(value => ({ value })))('edits 
           "verified_readback": true,
         },
       ],
-      "next": "卡片原地保存，不生成。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。1 张卡的提示词没有图片主体标记；prepare_video/select_assets 会拒绝，保存本身不受影响。仅提示，不阻断本次保存。",
+      "next": "卡片原地保存，不生成。用户没说生成、重生、重跑或提交时，到此把改动告诉用户并停下，等用户说提交。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。1 张卡的提示词没有图片主体标记；prepare_video/select_assets 会拒绝，保存本身不受影响。仅提示，不阻断本次保存。",
       "paid_requests": 0,
       "replayed": false,
       "status": "applied",

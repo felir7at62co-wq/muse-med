@@ -86,8 +86,8 @@ async function serve(stub){
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:Date.now()});
  const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');const id=tokens[value];
   return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},
-  quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null,
+ const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},
+  cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null,
   gatewayOrigin:'http://127.0.0.1:'+stub.server.address().port};
  const server=createServer(createConsole({config,prices,gateway,records:()=>{throw Error('no records');},state,org:store,
   secret:formSecret(state),sources:{museFeedback:createMuseFeedback({origin:config.gatewayOrigin,cookieName:'__Host-muse'})}}));
@@ -330,8 +330,8 @@ async function readFixture(){
   {id:'u0',name:'主人',departmentPaths:[]},{id:'u2',name:'组长',departmentPaths:[[{id:'d1',name:'一组'}]]},
   {id:'u3',name:'丙',departmentPaths:[[{id:'d1',name:'一组'}]]},{id:'u4',name:'丁',departmentPaths:[]}]},at);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:at});
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:[]},
-  quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
+ const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:[]},
+  cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
  // The context the console builds for one viewer, as answerMuse hands it to an ability.
  const contextOfViewer=id=>contextOf({state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:'s1'},
   {config,prices,gateway:null,records:()=>records,state,org:store,secret:null,sources:{},now:Date.now});
@@ -396,10 +396,18 @@ test('a script change is planned from the drama and performed through the action
   // Nobody holds it: claiming is what the card offers, and the rule allows the person in front of it.
   const script=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
   const plan=await script.get('scripts.claim').plan(claimer,{id});
-  assert.match(plan.card,/认领剧本：导出太慢/);
-  assert.match(plan.card,/没人认领/);
+  assert.match(plan.card,/我来做：导出太慢/);
+  assert.match(plan.card,/现在没人做。选中以后归.+组，任务表多一行，记作「.+ · Muse」/);
   const claimed=await script.get('scripts.claim').commit(claimer,plan);
   assert.equal(claimed.claim.account,'u3');
+  assert.equal(claimed.claim.bot,'Muse','a claim Muse makes reads 「人名 · Muse」');
+  // Muse reads what the library row shows: who holds it, the next step with its task row, and no progress before a video.
+  const listed=(await script.get('scripts.list').run(claimer,{})).rows.find(row=>row.id===id);
+  assert.match(listed.hold.who,/ · Muse$/);
+  assert.deepEqual(listed.hold.nextStep,{key:'check',label:'查稿定稿',task:claimed.task});
+  assert.equal(listed.hold.progress,null);
+  assert.deepEqual((await script.get('scripts.read').run(claimer,{id})).script.hold.nextStep,listed.hold.nextStep,'scripts.read says the same');
+  assert.equal((await script.get('scripts.list').run(claimer,{who:'free'})).rows.some(row=>row.id===id),false,'who=free leaves a held drama out');
   // A second claim is refused as a plan, before anything is written.
   await assert.rejects(()=>script.get('scripts.claim').plan(claimer,{id}),error=>error.code==='conflict');
   // After the claim, the claimant may change the script; someone outside the drama may not.
@@ -628,6 +636,9 @@ function consoleRoutes(){
  const read=name=>readFileSync(new URL('./'+name,import.meta.url),'utf8');
  const routes=new Set();
  for(const match of read('server.mjs').matchAll(/path==='([^']+)'/gu))routes.add(match[1]);
+ // The retired monthly quota entries keep their paths and answer 410, so they are still routes the console owns.
+ const retired=/const RETIRED_QUOTA_WRITES=new Set\(\[([^\]]*)\]\)/u.exec(read('server.mjs'))?.[1]??'';
+ for(const match of retired.matchAll(/'([^']+)'/gu))routes.add(match[1]);
  // The JSON answers are written as `name(ctx)`, `'name'(ctx)` or `name:ctx=>…` at one space of indent.
  const answers=read('answers.mjs').split('export const answers={')[1]?.split('\n};')[0]??'';
  for(const line of answers.split('\n')){

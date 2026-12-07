@@ -26,6 +26,8 @@ it('is provided by the loaded plugin and registers a project image once under it
   let ctx: Context | undefined
   const rows: Record<string, unknown>[] = [], posts: Record<string, unknown>[] = []
   const imageUrl = 'https://media.example/trap.png'
+  const casts: string[] = []
+  const material = { id: 802, assetId: 601, scriptId: 2708, assetUrl: imageUrl, isUsed: 0, hsAssetStatus: 'Active', hsAssetId: 'hs-802' }
   const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString())
     const path = url.pathname.replace('/prod-api', '')
@@ -33,9 +35,16 @@ it('is provided by the loaded plugin and registers a project image once under it
       if (typeof init.body !== 'string') throw new Error('Expected a JSON registration')
       const body = JSON.parse(init.body) as Record<string, unknown>
       posts.push(body)
-      rows.push({ id: 601, scriptId: 2708, assetType: body.assetType, assetName: body.assetName, assetUrl: body.url })
+      rows.push({ id: 601, scriptId: 2708, assetType: body.assetType, assetName: body.assetName, assetUrl: body.url, delFlag: '0' })
       return Response.json({ code: 200, data: null })
     }
+    if (path === '/aigc/material/getGeneratedImageByAssetId') return Response.json({ code: 200, data: [material] })
+    if (path === '/aigc/material/confirm/802') {
+      casts.push(path)
+      material.isUsed = 1
+      return Response.json({ code: 200, data: null })
+    }
+    if (path === '/aigc/material/list') return Response.json({ code: 200, data: { total: 1, rows: [material] } })
     if (path === '/aigc/asset/list') return Response.json({ code: 200, data: { total: rows.length, rows } })
     return Response.json({ code: 200, data: rows.find(row => path === `/aigc/asset/${String(row.id)}`) ?? null })
   })
@@ -57,6 +66,13 @@ it('is provided by the loaded plugin and registers a project image once under it
     expect(await sync?.register(request)).toEqual({ status: 'verified', scriptId: 2708, assetId: '601' })
     expect(posts).toEqual([{ scriptId: 2708, assetName: '钢夹-v1', assetType: 3, isLocal: 1, url: imageUrl }])
     await expect(sync?.register({ ...request, url: 'https://media.example/other.png' })).rejects.toThrow()
+    const picked = { projectDir: dir, kind: 'prop' as const, scriptId: 2708, assetId: 601, materialId: 802,
+      url: imageUrl, castingKey: 'card-choice-trap' }
+    expect(await sync?.selectVersion(picked)).toMatchObject({ state: 'matchable', assetId: 601, materialId: 802 })
+    expect(await sync?.selectVersion(picked)).toMatchObject({ state: 'matchable', materialId: 802 })
+    await expect(sync?.selectVersion({ ...picked, scriptId: 2709 })).rejects.toThrow('剧变项目已改变')
+    expect(casts).toEqual(['/aigc/material/confirm/802'])
+    expect(posts).toHaveLength(1)
   } finally {
     await ctx?.fiber.dispose()
     transport.mockRestore()

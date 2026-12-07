@@ -14,8 +14,10 @@
  * Bots are members, no chat app writes in, and the turn was called by lines the owner typed in Muse or by the Bots alone)
  * a change that spends no money goes ahead under the account's role without a card, and one only the person may approve
  * is refused with a pointer to the Bot's own chat, because a group cannot show a card (owner decision 2026-11-30).
- * Someone else using this Muse, any other group's turn and a subagent's session change nothing and read only the
- * selection data the editor Bots choose from (`SELECTION_READS`).
+ * Someone else using this Muse, any other group's turn, a subagent's session and a turn DS Bot cannot place change
+ * nothing and read only the selection data the editor Bots choose from (`SELECTION_READS`), without the people in it.
+ * Who asked is decided before the ability list is read, so such a turn never sees the list, the signed-in person's name
+ * or role, or which abilities this account holds from which names it is refused.
  *
  * A change is prepared by the console first, then confirmed on the card in the person's own chat, then performed with the
  * token preparation returned. The card is the spending rule's card, which is asked in every permission mode and refused
@@ -25,11 +27,14 @@ import { lstat, open, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
-import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import { defineTool, type ToolExecution, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { assertNever, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { MuseConsoleError } from './console.ts'
+import { callBotOf, type MuseCallLabels } from './call-labels.ts'
+import { CONSOLE_FAILURES, MuseConsoleError } from './console.ts'
 import type { MuseConsoleAbilities, MuseConsoleClient, MuseConsoleFailure } from './console.ts'
+
+export { CONSOLE_FAILURES }
 
 /** Read tool name, also named to the approval service as a tool whose question is asked under every permission mode. */
 export const CONSOLE_READ_TOOL = 'muse_console_read'
@@ -48,36 +53,172 @@ const RECORDS_MAX_NAMES = 50
  */
 export type ConsoleAsker = 'owner' | 'own-schedule' | 'account' | 'room' | 'chat' | 'elsewhere'
 
+/** A JSON object as the console sent it. */
+type JsonRecord = Record<string, unknown>
+
+/** A selection read's result as a turn this account did not ask sees it, or undefined when it is not in a form the view knows. */
+type OutsideView = (result: JsonRecord) => JsonRecord | undefined
+
 /**
- * Read-only selection data the editor Bots choose topics from: the candidate list, the data boards, the reserve and the
- * Douyin daily views. These answer in any turn, a turn another Bot forwarded included (owner decision 2026-11-30 20:22,
- * feedback afb891fc); every other read keeps the turn rule, and nothing here writes.
+ * Read-only selection data the editor Bots choose topics from — the candidate list, the data boards, the reserve and the
+ * Douyin daily views — each with what a turn this account did not ask may see of it. These answer in any turn, a turn
+ * another Bot forwarded included (owner decision 2026-11-30 20:22, feedback afb891fc); every other read keeps the turn
+ * rule, and nothing here writes. A read is a selection read only through its entry here, so none reaches such a turn
+ * before someone has decided what of it that turn may see.
  */
-export const SELECTION_READS: ReadonlySet<string> = new Set(['tasks.candidates', 'data.boards', 'data.reserve', 'data.douyin'])
+const OUTSIDE_VIEWS: ReadonlyMap<string, OutsideView> = new Map<string, OutsideView>([
+  ['tasks.candidates', candidatesOutside],
+  ['data.boards', unchanged],
+  ['data.reserve', reserveOutside],
+  ['data.douyin', unchanged],
+])
+
+/** The selection reads by name; what an outside turn sees of each is in `OUTSIDE_VIEWS`. */
+export const SELECTION_READS: ReadonlySet<string> = new Set(OUTSIDE_VIEWS.keys())
 
 /** How a prepared change was answered on the card. */
 type Answer = { go: true } | { go: false; reason: string }
 /** DS Bot's card in the Bot's own chat: `ask` puts it up and refuses where nobody can answer. */
 export interface OwnerAsk {
   ask(request: { exec: ToolRunContext; tool: string; reason: string; nothing: string }): Promise<Answer>
-  /** Which turn this is, from DS Bot's record of where each message came from; absent from an older DS Bot. */
-  whoAsked?(exec: ToolRunContext): ConsoleAsker | undefined
-}
-
-/** What each console failure means for the person, shared by the console tools. */
-export const CONSOLE_FAILURES: Record<MuseConsoleFailure, string> = {
-  'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了。请在 设置 → 账号 里登录 Muse 后再试。',
-  invalid: '这一项的参数不对，或者名字同时对上了好几个人。写全名，或者先读一遍现在的样子再试。',
-  forbidden: '这一项你的账号没有权限。要别人的数据、或者要改别人的东西，找组长或管理员。',
-  'not-found': '没有这一项，或者它已经不在了。先 do:"abilities" 看这个账号能做什么。',
-  conflict: '你刚读到的那一份已经被别人改过了，所以这次没有改。重新读一遍现在的样子，再决定要不要改。',
-  'rate-limited': '一分钟里调得太多了。等一会儿再试，或者把范围缩小。',
-  'invalid-response': '管理台的回答 Muse 看不懂。Muse 可能需要更新。',
-  timeout: '管理台没有及时回答。稍后再试。',
-  unavailable: '现在连不上管理台。稍后再试。',
+  /**
+   * Which turn this is, from DS Bot's record of where each message came from; absent from an older DS Bot. It reads only
+   * the call's agent, so a shell call's execution answers for the `muse` command run inside it.
+   */
+  whoAsked?(exec: ToolExecution): ConsoleAsker | undefined
 }
 
 const NOTHING_CHANGED = '什么都没改。'
+
+/**
+ * The refusal sentence for a turn the person did not start in Muse themselves; {@link notThePersonsTurn} explains who
+ * that covers.
+ * @param what - The refused action as a verb phrase, such as `交稿` or `改管理台`.
+ * @param nothing - What stayed untouched, such as `什么都没交。`.
+ * @param also - What such a turn may still do.
+ * @returns The sentence.
+ */
+export function notThePersonsTurnText(what: string, nothing: string, also = ''): string {
+  return `这一轮不是用户本人在 Muse 里亲手发起的（团队 Bot 转来的回报、别人借用这台 Muse、子代理开的会话、来源认不出的消息，都算），所以不能${what}。`
+    + '账号和权限没有问题，不用重新登录或换账号。等用户本人在对话里说一句话，再用同样的参数重试一次。' + also + nothing
+}
+
+/**
+ * The refusal for a turn the person did not start in Muse themselves.
+ *
+ * `elsewhere` and `unknown` cover more than another person using this Muse: a Bot's report relayed into the
+ * conversation, a session a subagent opened and a message whose sender Muse cannot name all land there. The words
+ * therefore say who did not start the turn, never that another account is in use. `reason` and `retry` let a caller tell
+ * "wait for the person to speak, then repeat the same call" from a permission refusal that repeating cannot fix.
+ * @param what - The refused action as a verb phrase, such as `交稿` or `改管理台`.
+ * @param nothing - What stayed untouched, such as `什么都没交。`.
+ * @param also - What such a turn may still do, appended so the reader knows the one open path.
+ * @returns A refusal result carrying `reason: 'user_initiated_required'` and `retry: 'after_user_message'`.
+ */
+export function notThePersonsTurn(what: string, nothing: string, also = ''): JsonValue {
+  return {
+    state: 'refused', reason: 'user_initiated_required', retry: 'after_user_message',
+    guidance: notThePersonsTurnText(what, nothing, also),
+  }
+}
+
+/** How one console read ended for the turn that asked, before it is worded for whoever reads it. */
+export type ConsoleReadOutcome =
+  /** A turn this account did not ask named something other than a selection read; the list was not read. */
+  | { readonly kind: 'not-your-turn' }
+  | { readonly kind: 'list'; readonly list: MuseConsoleAbilities }
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'unavailable'; readonly reason: string | undefined }
+  | { readonly kind: 'change' }
+  /** `records.save`, which streams a file into the workspace instead of answering. */
+  | { readonly kind: 'export' }
+  /** The console's answer, reduced by the read's outside view in a turn this account did not ask. */
+  | { readonly kind: 'done'; readonly answer: unknown }
+  /** A selection read in a turn this account did not ask whose answer its outside view does not know. */
+  | { readonly kind: 'unreadable' }
+  /** The console call failed; `reason` is the console's own sentence where it gave one. */
+  | { readonly kind: 'failed'; readonly code: MuseConsoleFailure; readonly reason?: string }
+
+/**
+ * One console read under the turn rule, shared by `muse_console_read` and the `muse` command's Host connection. A turn
+ * this account did not ask (`elsewhere`, or one nothing places) reads only the selection reads, through their outside
+ * views, and is refused before the ability list is read. Every other turn reads what the account may read.
+ * @param client - Console calls with the saved Muse sign-in.
+ * @param who - Who the turn belongs to.
+ * @param name - `abilities`, or an ability name.
+ * @param args - The ability's arguments as the console takes them.
+ * @param labels - The Bot the read is for.
+ * @returns How the read ended.
+ */
+export async function readInTurn(client: MuseConsoleClient, who: ConsoleAsker | 'unknown', name: string,
+  args: Record<string, unknown>, labels: MuseCallLabels): Promise<ConsoleReadOutcome> {
+  const outside = who === 'elsewhere' || who === 'unknown'
+  if (outside && !SELECTION_READS.has(name)) return { kind: 'not-your-turn' }
+  let list: MuseConsoleAbilities
+  try { list = await client.abilities() } catch (error) { return failedOf(error) }
+  if (name === 'abilities') return { kind: 'list', list }
+  const item = list.abilities.find(entry => entry.name === name)
+  if (item === undefined) return { kind: 'missing' }
+  if (!item.available) return { kind: 'unavailable', reason: item.reason }
+  if (item.kind !== 'read') return { kind: 'change' }
+  if (name === 'records.save') return { kind: 'export' }
+  try {
+    const answer = await client.ability(name, args, labels)
+    if (!outside) return { kind: 'done', answer }
+    // A selection read in a turn this account did not ask: the rows without who took, asked for or worked on them.
+    const shown = outsideAnswer(name, answer)
+    return shown === undefined ? { kind: 'unreadable' } : { kind: 'done', answer: shown }
+  } catch (error) { return failedOf(error) }
+}
+
+/**
+ * A failed console call as a read outcome; anything that is not a coded console failure is `unavailable`.
+ * @param error - What the call threw.
+ * @returns The outcome, with the console's sentence where it gave one.
+ */
+function failedOf(error: unknown): ConsoleReadOutcome {
+  if (!(error instanceof MuseConsoleError)) return { kind: 'failed', code: 'unavailable' }
+  return { kind: 'failed', code: error.code, ...error.reason === undefined ? {} : { reason: error.reason } }
+}
+
+/** The ability list as one turn may see it. */
+export interface TurnAbilities {
+  /** A turn this account did not ask: it sees only the selection reads, and not who is signed in. */
+  readonly outside: boolean
+  readonly at: number
+  readonly moneyUnit?: MuseConsoleAbilities['moneyUnit']
+  /** Who is signed in; absent where the turn may not learn it. */
+  readonly me?: MuseConsoleAbilities['me']
+  readonly abilities: MuseConsoleAbilities['abilities']
+}
+
+/**
+ * The ability list for the `muse` command inside a turn. A turn this account did not ask gets only the selection reads'
+ * entries, which tell it nothing `readInTurn` would not answer, and never the signed-in person.
+ * @param client - Console calls with the saved Muse sign-in.
+ * @param who - Who the turn belongs to.
+ * @returns The list as that turn sees it.
+ * @throws MuseConsoleError when the console cannot answer.
+ */
+export async function abilitiesInTurn(client: MuseConsoleClient, who: ConsoleAsker | 'unknown'): Promise<TurnAbilities> {
+  const list = await client.abilities()
+  const unit = list.moneyUnit === undefined ? {} : { moneyUnit: list.moneyUnit }
+  if (who !== 'elsewhere' && who !== 'unknown') return { outside: false, at: list.at, ...unit, me: list.me, abilities: list.abilities }
+  return { outside: true, at: list.at, ...unit, abilities: list.abilities.filter(item => SELECTION_READS.has(item.name)) }
+}
+
+/**
+ * Who a call's turn belongs to: DS Bot's answer. Without DS Bot nothing says the person asked, so the turn is `unknown`
+ * and reads as someone else's: it reads only the selection data, without the people in it, and changes nothing.
+ * @param ctx - A scope that may see DS Bot's `museSpend` service.
+ * @param exec - The call; only its agent is read.
+ * @returns Who the turn belongs to, or `unknown`.
+ */
+export function turnOf(ctx: Context, exec: ToolExecution): ConsoleAsker | 'unknown' {
+  const spend = ctx.get('museSpend') as OwnerAsk | undefined
+  if (spend === undefined || spend.whoAsked === undefined) return 'unknown'
+  return spend.whoAsked(exec) ?? 'unknown'
+}
 
 /**
  * Mount both console tools.
@@ -142,13 +283,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     }
   }
 
-  // Who is asking: DS Bot's answer; without it only the person's own card can settle a change, so reads stay to what
-  // every signed-in person may see and changes are still asked on the card.
-  const whoAsked = (exec: ToolRunContext): ConsoleAsker | 'unknown' => {
-    const spend = ask()
-    if (spend === undefined || spend.whoAsked === undefined) return 'unknown'
-    return spend.whoAsked(exec) ?? 'unknown'
-  }
+  const whoAsked = (exec: ToolRunContext): ConsoleAsker | 'unknown' => turnOf(ctx, exec)
 
   const failure = (error: unknown): JsonValue => {
     const code = error instanceof MuseConsoleError ? error.code : 'unavailable'
@@ -156,6 +291,15 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
   }
 
   const abilities = async (): Promise<MuseConsoleAbilities> => await client.abilities()
+
+  // One info line per committed feedback change: the ability, the entry, who asked, whether the card was asked, and the
+  // asking Session with its Bot. The reply, the card text and the plan token stay out of the log.
+  const logFeedbackChange = (doName: string, id: unknown, who: ConsoleAsker, card: boolean, exec: ToolRunContext): void => {
+    if (!doName.startsWith('feedback.')) return
+    const session = exec.agent?.id ?? null
+    ctx.logger.info(JSON.stringify({ event: 'muse-console-change', do: doName, feedback: feedbackIdOf(id), via: 'muse',
+      asker: who, card, bot: callBotOf(ctx, session) ?? null, session }))
+  }
 
   ctx.tools.register(defineTool({
     name: CONSOLE_READ_TOOL, deferLoading: true,
@@ -175,24 +319,24 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     presentCall: args => ({ card: 'generic', title: args.do, kind: 'read' }),
     async execute(args, exec): Promise<JsonValue> {
       const doName = args.do
-      let list: MuseConsoleAbilities
-      try { list = await abilities() }
-      catch (error) { return failure(error) }
-      if (doName === 'abilities') return json({ state: 'done', ...list, guidance: guidanceOf(list) })
-      const item = list.abilities.find(entry => entry.name === doName)
-      if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 do:"abilities" 看这个账号能做什么。` }
-      if (!item.available) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
-      if (item.kind !== 'read') return { state: 'refused', guidance: `${doName} 是改东西的，用 muse_console_change；它要在卡片上问本人。` }
-      // Reading is open to the owner, this account's own Bots and schedules, and a chat app's turn — what a chat app
-      // shows is still only what this account may see. Only someone else using this Muse gets nothing.
-      const who = whoAsked(exec)
-      if (who === 'elsewhere' && !SELECTION_READS.has(doName)) {
-        return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，管理台的数据不外答。' }
+      // Who asked is decided before anything about this account is read. A turn this account did not ask learns
+      // neither the list nor the signed-in person's name and role, nor which abilities this account holds from which
+      // names it is refused: every name outside the selection reads gets the same answer, and the list is not fetched.
+      const outcome = await readInTurn(client, whoAsked(exec), doName, argsOf(args.args), { bot: callBotOf(ctx, exec.agent?.id) })
+      switch (outcome.kind) {
+        case 'not-your-turn':
+          return notThePersonsTurn('读管理台的数据', '管理台的数据没有给出。', `选题用的只读数据照样能读：${[...SELECTION_READS].join('、')}。`)
+        case 'failed': return { state: 'failed', code: outcome.code, guidance: CONSOLE_FAILURES[outcome.code] }
+        case 'list': return json({ state: 'done', ...outcome.list, guidance: guidanceOf(outcome.list) })
+        case 'missing': return { state: 'refused', guidance: `没有 ${doName} 这一项。先 do:"abilities" 看这个账号能做什么。` }
+        case 'unavailable': return { state: 'unavailable', reason: outcome.reason ?? '这一项现在不能用。' }
+        case 'change': return { state: 'refused', guidance: `${doName} 是改东西的，用 muse_console_change；它要在卡片上问本人。` }
+        // The export is a file, not an answer: it streams into the workspace and only its facts come back.
+        case 'export': return await saveRecords(exec, argsOf(args.args))
+        case 'unreadable': return { state: 'refused', guidance: OUTSIDE_UNREADABLE }
+        case 'done': return json({ state: 'done', do: doName, result: outcome.answer })
+        default: return assertNever(outcome)
       }
-      // The export is a file, not an answer: it streams into the workspace and only its facts come back.
-      if (doName === 'records.save') return await saveRecords(exec, argsOf(args.args))
-      try { return json({ state: 'done', do: doName, result: await client.ability(doName, argsOf(args.args)) }) }
-      catch (error) { return failure(error) }
     },
   }))
 
@@ -215,6 +359,12 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     presentCall: args => ({ card: 'generic', title: args.do, kind: 'execute' }),
     async execute(args, exec): Promise<JsonValue> {
       const doName = args.do
+      // A change takes the person's own typing. A chat app's turn never changes anything, and a change the owner must
+      // approve on the money card refuses everywhere else. Who asked is decided before the list is read, so a turn that
+      // may change nothing gets one answer whatever name it tries, and learns nothing about this account from it.
+      const who = whoAsked(exec)
+      if (who === 'chat') return { state: 'refused', guidance: '聊天软件里发来的不能改管理台。要改请本人在 Muse 里直接说。' + NOTHING_CHANGED }
+      if (who === 'elsewhere' || who === 'unknown') return notThePersonsTurn('改管理台', NOTHING_CHANGED)
       let list: MuseConsoleAbilities
       try { list = await abilities() }
       catch (error) { return failure(error) }
@@ -222,13 +372,6 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 muse_console_read do:"abilities" 看能改什么。` }
       if (!item.available) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
       if (item.kind !== 'change') return { state: 'refused', guidance: `${doName} 是只读的，用 muse_console_read。` }
-      // A change takes the person's own typing. A chat app's turn never changes anything, and a change the owner must
-      // approve on the money card refuses everywhere else.
-      const who = whoAsked(exec)
-      if (who === 'chat') return { state: 'refused', guidance: '聊天软件里发来的不能改管理台。要改请本人在 Muse 里直接说。' + NOTHING_CHANGED }
-      if (who === 'elsewhere' || who === 'unknown') {
-        return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，改不了。' + NOTHING_CHANGED }
-      }
       // Only the owner's own schedules change without a card (owner 11-28), and only those the person made themselves in
       // Muse: a chat Bot can build a schedule too, and what a chat app asked must never change the console unasked.
       // Another account's schedule changes nothing at all.
@@ -240,6 +383,11 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       try {
         // The console reads the entry, checks the arguments and writes the card text; nothing changes yet.
         const prepared = await client.prepare(doName, argsOf(args.args))
+        const commit = async (card: boolean) => {
+          const done = await client.commit(prepared.token)
+          logFeedbackChange(doName, argsOf(args.args).id, who, card, exec)
+          return done
+        }
         // A Bot's turn of any kind is asked on the card like the owner's own typing, because a Bot's chat may be one a
         // chat app answers into; a change only the person may approve is never made where they are not there.
         if (prepared.ownerOnly === true && who !== 'owner') {
@@ -249,14 +397,14 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
         if (item.confirm === 'none' && prepared.ownerOnly !== true) {
           // A change the console asks no card for (such as filling in where a script came from): the account's role
           // decides, the console records it, and what is marked as Muse's own guess can be undone.
-          const done = await client.commit(prepared.token)
+          const done = await commit(false)
           return json({ state: 'done', do: doName, result: done.result, confirmed: 'without-card',
             guidance: `这一笔管理台不要求弹卡，按账号权限直接做了：\n${prepared.card}\n管理台里已经记下这一笔，能撤回的照旧能撤回。` })
         }
         if (who === 'room') {
           // This account's own Bot room: only its Bots are members and no chat app writes in, so a change that spends
           // nothing goes ahead under the account's role (owner decision 2026-11-30); the console records it.
-          const done = await client.commit(prepared.token)
+          const done = await commit(false)
           return json({ state: 'done', do: doName, result: done.result, confirmed: 'without-card',
             guidance: `这一笔是这个账号自己的 Bot 群聊里发起的，不花钱，按账号权限直接做了，没有弹卡：\n${prepared.card}\n`
               + '管理台里已经记下这一笔，能撤回的照旧能撤回。' })
@@ -264,7 +412,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
         if (who === 'own-schedule') {
           // The owner's own schedule, made by them in Muse: nobody is watching, so there is no card to ask; the console
           // already recorded what this will do.
-          const done = await client.commit(prepared.token)
+          const done = await commit(false)
           return json({ state: 'done', do: doName, result: done.result, guidance: '这是主人本人在 Muse 里建的定时任务发起的，没有人能点卡，'
             + `所以直接照计划做了：\n${prepared.card}\n管理台里已经记下这一笔，能撤回的照旧能撤回。` })
         }
@@ -275,7 +423,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
         const answer = await gate.ask({ exec, tool: CONSOLE_CHANGE_TOOL, reason: prepared.card, nothing: NOTHING_CHANGED })
         if (!answer.go) return { state: 'not-confirmed', reason: answer.reason }
         if (exec.signal.aborted) return { state: 'not-confirmed', reason: '已停止，' + NOTHING_CHANGED }
-        const done = await client.commit(prepared.token)
+        const done = await commit(true)
         return json({ state: 'done', do: doName, result: done.result, guidance: DONE })
       } catch (error) { return failure(error) }
     },
@@ -304,11 +452,105 @@ async function freeName(root: string): Promise<string> {
 /** One JSON answer, as the tool result type, for a call's own data. */
 const json = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue
 
+/** A feedback entry's id as the console writes it (32 hexadecimal digits), or null, so no other text reaches the log. */
+const feedbackIdOf = (value: unknown): string | null => typeof value === 'string' && /^[0-9a-f]{32}$/i.test(value) ? value : null
+
 /** A tool's `args` object as the console takes it: strings, numbers and arrays as written. */
 const argsOf = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? { ...value as Record<string, unknown> } : {}
 
 const DONE = '改好了，管理台里已经记下这一笔。页面上能撤回的，也能照旧撤回。'
+
+/** A selection read whose answer is not in a form its outside view knows, in a turn this account did not ask. */
+export const OUTSIDE_UNREADABLE = '这一项的回答认不出来，这一轮又不能确定是本人要的，所以不给。请本人在 Muse 里直接看。'
+
+/** The object a JSON value holds, or undefined for anything else. */
+const recordOf = (value: unknown): JsonRecord | undefined =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? value as JsonRecord : undefined
+
+/** The array a JSON value holds, or undefined for anything else. */
+const arrayOf = (value: unknown): readonly unknown[] | undefined => Array.isArray(value) ? value : undefined
+
+/**
+ * A selection read's answer as a turn this account did not ask sees it.
+ * @param name - The selection read.
+ * @param answer - The console's answer, its envelope included.
+ * @returns The answer with its result reduced by the read's outside view, or undefined when the read has none or its
+ *   result is not in a form the view knows.
+ */
+function outsideAnswer(name: string, answer: unknown): JsonRecord | undefined {
+  const view = OUTSIDE_VIEWS.get(name)
+  const envelope = recordOf(answer)
+  const result = recordOf(envelope?.result)
+  if (view === undefined || envelope === undefined || result === undefined) return undefined
+  const shown = view(result)
+  return shown === undefined ? undefined : { ...envelope, result: shown }
+}
+
+/**
+ * Public rankings and daily view counts name no person: they pass as they are.
+ * @param result - The read's result.
+ * @returns The same result.
+ */
+function unchanged(result: JsonRecord): JsonRecord {
+  return result
+}
+
+/**
+ * The candidate list without who started each drama: `taken` keeps only when it was started, not the account that
+ * started it, that person's name, or the task-table row it became.
+ * @param result - The candidate list.
+ * @returns The list with each `taken` reduced, or undefined when a line or a row is not an object list.
+ */
+function candidatesOutside(result: JsonRecord): JsonRecord | undefined {
+  const lines = recordOf(result.lines)
+  if (lines === undefined) return undefined
+  const kept: JsonRecord = {}
+  for (const [line, value] of Object.entries(lines)) {
+    const rows = arrayOf(value)
+    if (rows === undefined) return undefined
+    const shown: JsonRecord[] = []
+    for (const row of rows) {
+      const fields = recordOf(row)
+      if (fields === undefined) return undefined
+      if (fields.taken === null || fields.taken === undefined) { shown.push({ ...fields, taken: null }); continue }
+      const taken = recordOf(fields.taken)
+      if (taken === undefined) return undefined
+      shown.push({ ...fields, taken: { at: taken.at ?? null } })
+    }
+    kept[line] = shown
+  }
+  return { ...result, lines: kept }
+}
+
+/**
+ * The reserve without who is behind each transcription: a job keeps where it stands, how many episodes it got through,
+ * its script and why a review turned the drama down, and loses the member who asked for it, the worker holding or
+ * reviewing it, and every text the worker reported.
+ * @param result - One page of the reserve.
+ * @returns The page with each job reduced, or undefined when the items are not an object list.
+ */
+function reserveOutside(result: JsonRecord): JsonRecord | undefined {
+  const items = arrayOf(result.items)
+  if (items === undefined) return undefined
+  const shown: JsonRecord[] = []
+  for (const entry of items) {
+    const item = recordOf(entry)
+    if (item === undefined) return undefined
+    if (item.job === null || item.job === undefined) { shown.push({ ...item, job: null }); continue }
+    const job = recordOf(item.job)
+    if (job === undefined) return undefined
+    const progress = recordOf(job.progress)
+    const review = recordOf(job.review)
+    shown.push({ ...item, job: {
+      state: job.state ?? null, lane: job.lane ?? null, priority: job.priority ?? null, qualifiedAt: job.qualifiedAt ?? null,
+      queuedAt: job.queuedAt ?? null, publishedAt: job.publishedAt ?? null, scriptId: job.scriptId ?? null,
+      progress: progress === undefined ? null : { episode: progress.episode ?? null, totalEpisodes: progress.totalEpisodes ?? null },
+      review: review === undefined ? null : { rejectedAt: review.rejectedAt ?? null, reason: review.reason ?? null },
+    } })
+  }
+  return { ...result, items: shown }
+}
 
 /**
  * What to do next, after the ability list.

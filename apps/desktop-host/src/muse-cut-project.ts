@@ -27,10 +27,10 @@ export interface EpisodeShot {
 
 /**
  * Where a video package of an episode stands before the episode is finished: `waiting` not started, `queued` submitted without a
- * 剧变 task yet, `making` generating (or generated and not downloaded), `failed` reported failed by 剧变, `unconfirmed` not verifiable
- * and to be checked before anything is submitted again, `ready` its video is in the project.
+ * 剧变 task yet, `making` generating, `failed` reported failed by 剧变, `unconfirmed` needs a check, `ready` its video is in the project.
+ * `media-unavailable` means a finished clip has no playable file or usable range.
  */
-export type PackageStatus = 'waiting' | 'queued' | 'making' | 'failed' | 'unconfirmed' | 'ready'
+export type PackageStatus = 'waiting' | 'queued' | 'making' | 'failed' | 'unconfirmed' | 'ready' | 'media-unavailable'
 
 /** What the card reads of a 剧变 generation record (`GenerationPackStatus` of the 剧变 tools). */
 export interface GenerationRecord {

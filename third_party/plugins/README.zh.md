@@ -29,6 +29,8 @@ pnpm --dir third_party/plugins/toolchain run test:im
 
 [build.mjs](build.mjs) 按独立的[工具链锁文件](toolchain/pnpm-lock.yaml)执行冻结安装并禁用安装脚本，使用自身的工作区配置，避免自动安装由临时构建提供的四个 deep-view Host peer，再在临时目录中逐个编译和打包插件。`--only dsh-ffmpeg` 可选择单个源码目录。临时目录链接当前仓库已构建的 Host 包，不使用在线用户配置。子进程检查使用临时 Harness 主目录，并排除含凭据的环境变量和继承的 `NODE_PATH`，避免包管理器启动脚本将仅存在于工作区的依赖暴露给产物验收。启动器和 preload 选项保持不变。脚本先移除链接，再删除临时目录；源码目录不会产生构建输出或 `node_modules`。桥接的上游 JavaScript 源码本就位于 `lib`。
 
+`pnpm run verify-community-source-review` 属于 hygiene、静态 CI 和 check-all 汇总检查，对 `sources.json` 中的每个源码执行构建在安装依赖前运行的[源码审核](source-review.mjs)：声明的本地修改哈希、版本与许可证固定值，以及各覆盖记录的已审核文件哈希和文本锚点。已审核文件改动后若未更新对应记录，会在这里失败，而不是等到打桌面包时才失败；审核改动后，更新失败信息指出的记录，例如红果的文件清单及其在 [hongguo-host.mjs](compatibility/hongguo-host.mjs) 中的哈希。
+
 订阅插件的 Host 检查显式隔离缺失的可选 Codex 子任务运行时，防止 Host 回退解析在设置重载后重新引入该依赖。检查结束时释放进程内的解析钩子。
 
 每个压缩包保留上游许可证和 Codex 声明，按需添加所内嵌 Heroicons 的许可证，并在 `SOURCE.json` 记录上游固定版本、已审核的 Host/vendor 版本及工具链锁文件摘要。[Host 版本审核](compatibility/host-runtime.mjs)拒绝未审核的 Host 或 vendor 版本。产物清单禁用生命周期脚本、固定运行时依赖，并在 peer 候选中显式允许已审核的 Host 和 vendor 预发行版本。产物移除已退役的 `dsh-invariants` 依赖。构建覆盖不修改保留的清单与源码文件。
@@ -64,6 +66,8 @@ Market 的 HTTP 界面不适用于无端口的桌面传输。归档的 Codex 构
 默认 Desktop 源码清单选择 [dsh-plugin-subscriptions](dsh-plugin-subscriptions/README.md)，其 MIT 发行版固定于 [sources.json](sources.json)。私有构建覆盖层将保留的 Host 和 Client 入口适配到已审核的 DSH 运行时；已安装用户 profile 与凭据不作为构建输入。旧 `dsh-codex-subscription` 源码仍保留，默认 Desktop 构建不选用它。
 
 订阅用量入口通过构建覆盖层使用每实例独立的 CSS 锚点，不再依赖已移除的 `useAnchoredPosition` 基础组件。Client 产物检查会实际挂载有账号和无账号的入口，并验证面板关闭与卸载。
+
+覆盖层还给 `/fast` 指令加上菜单名「速度」和仪表盘图标；它的说明，以及当前模型没有快速档时的提示，都不再提供应商名。Client 产物检查会用中英文读取这一行，并确认卸载后它被移除。
 
 桌面构建里，订阅插件的图片和视频工具无论加载顺序都注册为 `dsh_subscriptions_image_generate` 和 `dsh_subscriptions_video_generate`。`image_generate` 和 `video_generate` 归 Muse 账号插件。参见[工具名迁移指南](../../docs/upgrade-guide/v0.2.2-rc.2/muse-subscription-tool-names/guide.zh.md)。
 

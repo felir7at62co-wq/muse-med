@@ -13,8 +13,8 @@
  */
 export const PAGE_BASE: string = import.meta.env.BASE_URL
 
-/** Platforms Muse publishes an installer for. */
-export type Target = 'mac-arm64' | 'win-x64'
+/** Platforms Muse publishes an installer for: the desktop app on Mac and Windows, and the Android app. */
+export type Target = 'mac-arm64' | 'win-x64' | 'android'
 
 /** One platform's installer, exactly as the publish step wrote it. */
 export interface Release {
@@ -32,12 +32,30 @@ export interface Feed {
   readonly releases: readonly Release[]
   readonly stale: boolean
   readonly readAt: string | null
+  readonly unavailable?: readonly Target[]
 }
 
-/** How the page treats the visitor's machine. */
-export type Visitor = 'mac-arm64' | 'win-x64' | 'mac-intel' | 'other'
+/** How the page treats the visitor's machine; `ios` is an iPhone, iPad or iPod, for which Muse has no app. */
+export type Visitor = 'mac-arm64' | 'win-x64' | 'mac-intel' | 'android' | 'ios' | 'other'
 
-const TARGETS: readonly Target[] = ['mac-arm64', 'win-x64']
+const TARGETS: readonly Target[] = ['mac-arm64', 'win-x64', 'android']
+
+/** The desktop targets, in the order the page lists them when the visitor's own system does not come first. */
+export const DESKTOP_TARGETS: readonly Target[] = ['mac-arm64', 'win-x64']
+
+/**
+ * Whether the visitor is on a phone, so the page leads with its 手机端 block.
+ * @param visitor Result of {@link visitorOf}.
+ * @returns True for Android and iOS devices.
+ */
+export const isPhone = (visitor: Visitor): boolean => visitor === 'android' || visitor === 'ios'
+
+/**
+ * Whether a target is the desktop app (the page's 电脑版 block) rather than the phone app (手机版).
+ * @param target Installer target.
+ * @returns True for Mac and Windows.
+ */
+export const isDesktop = (target: Target): boolean => target !== 'android'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -69,7 +87,7 @@ export function readRelease(target: Target, value: unknown): Release | null {
 /**
  * Read the console's answer.
  * @param value Parsed JSON from `/download/data.json`.
- * @returns The releases it could validate, whether any were read from an earlier copy, and the read time.
+ * @returns The validated releases, known read failures, and whether any releases came from an earlier copy.
  */
 export function readFeed(value: unknown): Feed | null {
   if (!isRecord(value) || !isRecord(value.releases)) return null
@@ -80,7 +98,9 @@ export function readFeed(value: unknown): Feed | null {
   }
   const stale = value.stale === true
   const readAt = typeof value.readAt === 'string' && !Number.isNaN(Date.parse(value.readAt)) ? value.readAt : null
-  return { releases, stale, readAt }
+  const reported = value.unavailable
+  const unavailable = Array.isArray(reported) ? TARGETS.filter(target => reported.includes(target)) : []
+  return { releases, stale, readAt, ...(unavailable.length ? { unavailable } : {}) }
 }
 
 /** The part of `navigator.userAgentData` the page reads. */
@@ -109,12 +129,13 @@ export async function architectureOf(agent: UserAgentHints | undefined): Promise
  * @param userAgent `navigator.userAgent`.
  * @param platform `navigator.platform` (the deprecated property Safari still answers).
  * @param architecture `navigator.userAgentData?.architecture`, when the browser offers it.
- * @returns The matching target, an Intel Mac, or `other` when the page cannot tell.
+ * @returns The matching target, an Intel Mac, an Android phone, an iOS device, or `other` when the page cannot tell.
  */
 export function visitorOf(userAgent: string, platform: string, architecture?: string): Visitor {
   const agent = userAgent.toLowerCase()
   if (/windows|win32|win64/u.test(agent) || /^win/u.test(platform)) return 'win-x64'
-  if (/android|iphone|ipad|ipod/u.test(agent)) return 'other'
+  if (/android/u.test(agent)) return 'android'
+  if (/iphone|ipad|ipod/u.test(agent)) return 'ios'
   const mac = /macintosh|mac os x/u.test(agent) || /^mac/u.test(platform)
   if (!mac) return 'other'
   return architecture === 'x86' ? 'mac-intel' : 'mac-arm64'
@@ -127,25 +148,32 @@ export function visitorOf(userAgent: string, platform: string, architecture?: st
  */
 export function featuredTarget(visitor: Visitor): Target | null {
   if (visitor === 'win-x64') return 'win-x64'
+  if (visitor === 'android') return 'android'
   if (visitor === 'mac-arm64' || visitor === 'mac-intel') return 'mac-arm64'
   return null
 }
 
+/** Languages the page names platforms in, matching the page's copy dictionaries. */
+export type TargetLanguage = 'zh' | 'en'
+
 /**
  * The platform's display name.
  * @param target Installer target.
- * @returns Chinese name used in buttons and card titles.
+ * @param language Language of the surrounding copy.
+ * @returns Name used in buttons and card titles.
  */
-export const targetName = (target: Target): string => (target === 'win-x64' ? 'Windows' : 'Mac')
+export const targetName = (target: Target, language: TargetLanguage = 'zh'): string =>
+  target === 'win-x64' ? 'Windows' : target === 'android' ? (language === 'en' ? 'Android' : '安卓') : 'Mac'
 
 /**
  * Format a byte count for the card.
  * @param bytes File size.
+ * @param language Language used for digit grouping.
  * @returns Size in MB, rounded the way the card shows it.
  */
-export function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number, language: TargetLanguage = 'zh'): string {
   const mb = bytes / 1_000_000
-  return `${mb.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`
+  return `${mb.toLocaleString(language === 'en' ? 'en-US' : 'zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`
 }
 
 /**
@@ -166,10 +194,11 @@ export function formatDay(iso: string | null): string | null {
  * Fetch the feed the console serves.
  * @param address Absolute or relative address of `/download/data.json`.
  * @param request Fetch implementation.
+ * @param signal Cancels a request when the page no longer needs the answer.
  * @returns The feed, or null when the console has no usable copy.
  */
-export async function fetchFeed(address: string, request: typeof fetch = fetch): Promise<Feed | null> {
-  const response = await request(address, { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+export async function fetchFeed(address: string, request: typeof fetch = fetch, signal?: AbortSignal): Promise<Feed | null> {
+  const response = await request(address, { headers: { accept: 'application/json' }, credentials: 'same-origin', ...(signal ? { signal } : {}) })
   if (!response.ok) return null
   const body: unknown = await response.json()
   return readFeed(body)

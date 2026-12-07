@@ -10,11 +10,12 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
-import { MuseGenerationError } from '../src/generation.ts'
+import { MuseGenerationClient, MuseGenerationError } from '../src/generation.ts'
 import type { MuseGenerationSaver } from '../src/generation-tools.ts'
-import type { MuseGenerationJobId, MuseGenerationRef } from '../src/generation-types.ts'
+import type { MuseGenerationJobId, MuseGenerationRef, MusePortraitId } from '../src/generation-types.ts'
 import { MuseVideoBatches, videoBatchId } from '../src/video-batch.ts'
-import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from '../src/video-tools.ts'
+import { writeMuseSession } from '../src/session.ts'
+import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier, videoModelSettings } from '../src/video-tools.ts'
 import { videoGateway } from './video-gateway-fixture.ts'
 
 const contexts: Context[] = [], roots: string[] = [], open: MuseVideoBatches[] = []
@@ -33,6 +34,8 @@ interface Setup {
   readonly decide?: Parameters<typeof videoGateway>[0]
   /** The generation tools' save, for saving whole batches. */
   readonly save?: MuseGenerationSaver
+  /** Most episodes and shots of one batch; 3 and 8 when omitted. */
+  readonly limits?: { readonly maxEpisodes: number; readonly maxShots: number }
 }
 
 async function fixture(setup: Setup = {}) {
@@ -47,11 +50,13 @@ async function fixture(setup: Setup = {}) {
     set: vi.fn(async (_session: string, _name: string, value: unknown) => { stored = value; return value }) }
   if (setup.noSettings !== true) ctx.provide('museBotSettings', settings)
   const gateway = videoGateway(setup.decide)
-  const batches = new MuseVideoBatches({ client: gateway.client, folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2,
-    overrun: 0.2, upload: vi.fn(), notify: videoBatchNotifier(ctx), detach: async (operation) => { await operation() }, warn: vi.fn() })
+  const limits = setup.limits ?? { maxEpisodes: 3, maxShots: 8 }
+  const batches = new MuseVideoBatches({ client: gateway.client, folder, ...limits, concurrency: 2, pollMs: 2,
+    capFallbackPercent: 6, stoppedShownMs: 60_000, upload: vi.fn(), notify: videoBatchNotifier(ctx),
+    detach: async (operation) => { await operation() }, warn: vi.fn() })
   open.push(batches)
   await batches.load()
-  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountMuseVideoTools(scope, batches, { maxEpisodes: 3, maxShots: 8 }, setup.save) } })
+  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountMuseVideoTools(scope, batches, limits, setup.save) } })
   await fiber.await()
   const driver = await mountAgentLoopTestHarness(ctx)
   const agent = await driver.create(SessionId(`video-${randomUUID()}`), {}, { cwd })
@@ -68,6 +73,18 @@ const shots = (label: string, count: number, seconds?: number) => ({ episode: la
   shots: Array.from({ length: count }, (_, index) => ({ shot: `${index + 1}`, prompt: `第${label}集第${index + 1}镜`,
     ...(seconds === undefined ? {} : { duration_sec: seconds }) })) })
 const saved = { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', seconds: 'script', audio: true, saved_at: '2026-11-27T10:00:00.000Z' }
+type Agent = Awaited<ReturnType<typeof fixture>>['agent']
+/**
+ * Batch notices a conversation received, in order, from its log. `turned` says a turn started after the notice arrived,
+ * which a notice does in an idle conversation; this fixture has no model, so that turn ends in an error at once.
+ */
+const notices = (agent: Agent) => {
+  const events = agent.session.ownEvents()
+  return events.flatMap((event, index) => event.type !== 'agent/inbox/spliced' ? []
+    : event.data.inserted.filter(message => message.source.kind === 'muse-video-batch').map(message => ({
+      source: message.source, text: JSON.stringify(message.content),
+      turned: events.slice(index + 1).some(later => later.type === 'turn/start') })))
+}
 const done = async (f: Awaited<ReturnType<typeof fixture>>, id: unknown) => {
   await vi.waitFor(async () => { expect((await f.call('video_batch', { action: 'get', batch_id: id })).view?.state).toMatch(/^(done|stopped)$/u) },
     { timeout: 5000, interval: 2 })
@@ -117,6 +134,104 @@ it('refuses to save settings where no Bot speaks, and says parameters can be pas
   expect(await plain.call('video_settings', { action: 'set', model: 'seedance-2.0' })).toMatchObject({ state: 'failed', code: 'not-a-bot' })
 })
 
+/**
+ * A real generation client that reads `body` as the gateway's model list.
+ * @param body - The gateway's `/api/muse/gen/models` answer.
+ * @returns The client, signed in.
+ */
+async function listedBy(body: object) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'muse-video-models-'))); roots.push(dir)
+  const baseUrl = 'https://muse.test', sessionFile = join(dir, 'session.json')
+  await writeMuseSession(sessionFile, { baseUrl, cookie: '__Host-muse=secret-session', username: 'alice' })
+  return new MuseGenerationClient({ baseUrl, sessionFile, requestTimeoutMs: 2000, uploadTimeoutMs: 2000, portraitSubmitTimeoutMs: 2000,
+    maxReplyBytes: 65_536, maxImageBytes: 16, maxVideoBytes: 1024, fetcher: async () => Response.json(body) })
+}
+
+// The gateway's list while every video model is closed: each one carries `status: "unavailable"` and the same reason.
+const CLOSED_REASON = '视频生成暂不提供，请用剧变连接器'
+const closedVideo = (open: readonly string[] = []) => ({ image: { models: [] }, upscale: null, erase: null, video: { models: [
+  { id: 'seedance-2.0', resolutions: ['480p', '720p'], ratios: ['9:16', '16:9'], durations: [4, 15], audio: true },
+  { id: 'seedance-2.5', resolutions: ['720p'], ratios: ['9:16'], durations: [4, 15], audio: true },
+].map(entry => ({ ...entry, price: { unit: 'second', yuan_per_unit: 1, basis: '按秒' },
+  ...(open.includes(entry.id) ? { status: 'available' } : { status: 'unavailable', reason: CLOSED_REASON }) })) } })
+
+it('gives the gateway\'s reason when it runs no video model, and refuses a closed model before any estimate or charge', async () => {
+  const f = await fixture({ saved })
+  const client = await listedBy(closedVideo())
+  f.gateway.client.models.mockImplementation(async signal => await client.models(signal))
+  const read = await f.call('video_settings', { action: 'get' })
+  expect(read).toMatchObject({ state: 'ok', video_unavailable: `网关现在没有能用的视频模型：${CLOSED_REASON}。`,
+    models: [{ id: 'seedance-2.0', unavailable: { reason: CLOSED_REASON } }, { id: 'seedance-2.5', unavailable: { reason: CLOSED_REASON } }] })
+  expect(String(read.guidance)).toContain('Tell the person that reason as written')
+  const refusal = { state: 'failed', code: 'invalid-input', reason: `seedance-2.0 暂不可用：${CLOSED_REASON}。能用的：没有。` }
+  expect(await f.call('video_settings', { action: 'set', model: 'seedance-2.0' })).toMatchObject(refusal)
+  expect(await f.call('video_generate', { quote: true, episodes: [shots('1', 1, 5)] })).toMatchObject(refusal)
+  expect(await f.call('video_generate', { episodes: [shots('1', 1, 5)] })).toMatchObject(refusal)
+  const fresh = await fixture()
+  fresh.gateway.client.models.mockImplementation(async signal => await client.models(signal))
+  const asked = await fresh.call('video_generate', { episodes: [shots('1', 1, 5)] })
+  expect(asked).toMatchObject({ state: 'needs-settings', video_unavailable: `网关现在没有能用的视频模型：${CLOSED_REASON}。` })
+  expect(String(asked.guidance)).not.toContain('video_settings set,')
+  for (const each of [f, fresh]) {
+    expect(each.gateway.client.videoEstimate).not.toHaveBeenCalled()
+    expect(each.gateway.client.submit).not.toHaveBeenCalled()
+    expect(each.spend.ask).not.toHaveBeenCalled()
+  }
+  expect(f.settings.set).not.toHaveBeenCalled()
+})
+
+it('passes the gateway\'s note on each video model to the agent and tells it to pass the note on', async () => {
+  const f = await fixture()
+  const listed = closedVideo(['seedance-2.0', 'seedance-2.5'])
+  const client = await listedBy({ ...listed, video: { models: listed.video.models.map(entry =>
+    (entry.id === 'seedance-2.5' ? { ...entry, note: '审核较严，涉及真人形象容易被拒' } : entry)) } })
+  f.gateway.client.models.mockImplementation(async signal => await client.models(signal))
+  expect(await f.call('video_settings', { action: 'get' })).toMatchObject({ state: 'ok',
+    models: [{ id: 'seedance-2.0' }, { id: 'seedance-2.5', note: '审核较严，涉及真人形象容易被拒' }] })
+  expect(f.ctx.tools.schemas().find(row => row.name === 'video_settings')?.description).toContain('a model\'s note is the gateway\'s remark')
+})
+
+it('lists a closed model beside an open one without the closed notice, and names only the open one as usable', async () => {
+  const f = await fixture()
+  const client = await listedBy(closedVideo(['seedance-2.5']))
+  f.gateway.client.models.mockImplementation(async signal => await client.models(signal))
+  const read = await f.call('video_settings', { action: 'get' })
+  expect(read).toMatchObject({ state: 'ok', models: [{ id: 'seedance-2.0', unavailable: { reason: CLOSED_REASON } }, { id: 'seedance-2.5', status: 'available' }] })
+  expect(read).not.toHaveProperty('video_unavailable')
+  expect(read).not.toHaveProperty('guidance')
+  expect(await f.call('video_settings', { action: 'set', model: 'seedance-2.0' })).toMatchObject({ state: 'failed', code: 'invalid-input',
+    reason: `seedance-2.0 暂不可用：${CLOSED_REASON}。能用的：seedance-2.5。` })
+  expect(await f.call('video_settings', { action: 'set', model: 'kling-9' })).toMatchObject({ state: 'failed', code: 'invalid-input',
+    reason: '网关现在没有视频模型 kling-9。能用的：seedance-2.5。' })
+  expect(await f.call('video_settings', { action: 'set', model: 'seedance-2.5' })).toMatchObject({ state: 'saved' })
+})
+
+it('keeps each saved choice a newly picked model also takes, and refuses a model that cannot be used', () => {
+  const models = [{ id: 'narrow', resolutions: ['480p'], ratios: ['9:16'], durations: [4, 8], audio: false },
+    { id: 'open', status: 'available' as const }, { id: 'closed', unavailable: { reason: '维护中' } }]
+  const before = { model: 'open', resolution: '720p', ratio: '16:9', seconds: 10, audio: true, saved_at: 'x' }
+  const time = expect.any(String) as string
+  expect(videoModelSettings(models, before, 'narrow')).toEqual({ model: 'narrow', seconds: 'script', saved_at: time })
+  expect(videoModelSettings(models, { ...before, resolution: '480p', ratio: '9:16', seconds: 6, audio: false }, 'narrow'))
+    .toEqual({ model: 'narrow', resolution: '480p', ratio: '9:16', seconds: 6, audio: false, saved_at: time })
+  expect(videoModelSettings(models, { ...before, seconds: 'script' }, 'open'))
+    .toEqual({ model: 'open', resolution: '720p', ratio: '16:9', seconds: 'script', audio: true, saved_at: time })
+  expect(videoModelSettings(models, before, 'open')).toMatchObject({ seconds: 10 })
+  // A value that is not saved video settings keeps nothing.
+  expect(videoModelSettings(models, { model: 'open' }, 'open')).toEqual({ model: 'open', seconds: 'script', saved_at: time })
+  expect(() => videoModelSettings(models, before, 'closed')).toThrow(expect.objectContaining({ code: 'invalid-input',
+    reason: 'closed 暂不可用：维护中。能用的：narrow、open。' }))
+  expect(() => videoModelSettings(models, before, 'kling-9')).toThrow(expect.objectContaining({ code: 'invalid-input' }))
+})
+
+it('tells the agent in plain words when the gateway\'s answer cannot be read', async () => {
+  const f = await fixture()
+  f.gateway.client.models.mockRejectedValue(new MuseGenerationError('invalid-response'))
+  const read = await f.call('video_settings', { action: 'get' })
+  expect(read).toMatchObject({ state: 'failed', code: 'invalid-response' })
+  expect(String(read.guidance)).toContain('Muse may need an update')
+})
+
 it('asks once on the money card for every batch, a free one included, and never through the limit rule', async () => {
   const f = await fixture({ saved, decide: () => ({ state: 'done', cost: { fen: 0, state: 'exact' } }) })
   f.gateway.client.videoEstimate.mockImplementation(async items => ({ fen: 0, basis: '免费', items: items.map(() => ({ fen: 0, basis: '免费' })) }))
@@ -129,9 +244,50 @@ it('asks once on the money card for every batch, a free one included, and never 
   const request = f.spend.ask.mock.calls[0]![0] as { tool: string; reason: string; nothing: string }
   expect([request.tool, request.nothing]).toEqual(['video_generate', '没有提交'])
   expect(request.reason.split('\n')).toEqual(['出片确认 · 雨夜', '第 1–2 集（2 集）· 镜头 3 个 · 总时长 18 秒',
-    '参数 seedance-2.0 · 720p · 9:16 · 带声音', '报价 ¥0.00', '第 1 集 2 镜 10 秒 ¥0.00', '第 2 集 1 镜 8 秒 ¥0.00'])
+    '参数 seedance-2.0 · 720p · 9:16 · 带声音', '报价 ¥0.00 · 花费上限 ¥0.00', '第 1 集 2 镜 10 秒 ¥0.00', '第 2 集 1 镜 8 秒 ¥0.00'])
   expect((await done(f, result.batch_id))?.state).toBe('done')
   expect(f.gateway.client.submit.mock.calls.every(call => call[3])).toBe(true)
+})
+
+it.each([500, 0, null])('pins the video quote %s while the actual tool waits for approval', async (confirmedFen) => {
+  const f = await fixture({ saved })
+  const entered = Promise.withResolvers<undefined>(), approval = Promise.withResolvers<{ go: boolean }>()
+  let currentFen: number | null = confirmedFen
+  f.gateway.client.videoEstimate.mockImplementation(async items => ({ fen: currentFen, basis: 'fixture price',
+    items: items.map(() => ({ fen: currentFen, basis: 'fixture price' })) }))
+  f.spend.ask.mockImplementation(async () => { entered.resolve(undefined); return await approval.promise })
+  const accept = f.gateway.client.submit.getMockImplementation()
+  if (accept === undefined) throw new Error('fixture has no submit implementation')
+  f.gateway.client.submit.mockImplementation(async (...args) => {
+    const body = args[2]
+    const confirmed = 'expected_quote_fen' in body ? body.expected_quote_fen : undefined
+    if (confirmed !== undefined && confirmed !== currentFen) throw new MuseGenerationError('request-conflict', '价格变了，请看一眼新的报价再确认')
+    return await accept(...args)
+  })
+  const making = f.call('video_generate', { episodes: [shots('1', 1, 5)] })
+  try {
+    await entered.promise
+    expect(f.gateway.client.submit).not.toHaveBeenCalled()
+    currentFen = 700
+    approval.resolve({ go: true })
+    const result = await making
+    const view = await done(f, result.batch_id)
+    expect(view).toMatchObject({ state: 'stopped', stop: { reason: 'failed', text: '价格变了，请看一眼新的报价再确认' } })
+    expect({ state: view?.state, stop: view?.stop }).toMatchInlineSnapshot(`
+      {
+        "state": "stopped",
+        "stop": {
+          "episode": "1",
+          "reason": "failed",
+          "shot": "1",
+          "text": "价格变了，请看一眼新的报价再确认",
+        },
+      }
+    `)
+    expect(f.gateway.client.submit.mock.calls[0]![2]).toHaveProperty('expected_quote_fen', confirmedFen)
+    expect(f.gateway.submitted).toHaveLength(0)
+    expect(f.gateway.client.videoEstimate.mock.calls[0]![0][0]).not.toHaveProperty('expected_quote_fen')
+  } finally { approval.resolve({ go: false }); await making }
 })
 
 it('sends a shot\'s video project place with its job and keeps it in the batch record', async () => {
@@ -200,23 +356,31 @@ it('reads, lists, stops and resumes batches, asking again only for a resume, and
     }
     return { state: 'done' }
   } })
+  // A gateway with spending caps: each item may cost its estimate plus 10%.
+  f.gateway.client.videoEstimate.mockImplementation(async (items) => {
+    const priced = items.map(item => ({ fen: item.duration_sec * 100 * item.shots, cap_fen: item.duration_sec * 110 * item.shots, basis: '按秒' }))
+    return { fen: priced.reduce((sum, item) => sum + item.fen, 0), basis: '按秒', items: priced }
+  })
   const started = await f.call('video_generate', { project: '雨夜', episodes: [shots('1', 3, 5)] })
+  expect((f.spend.ask.mock.calls[0]![0] as { reason: string }).reason.split('\n')).toContain('报价 ¥15.00 · 花费上限 ¥16.50')
   const stopped = await done(f, started.batch_id)
   expect(stopped).toMatchObject({ state: 'stopped', stop: { reason: 'failed', episode: '1', shot: '2', text: '额度不足', alternatives: [{ id: 'seedance-2.5' }] } })
   expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id, episode: '1' })).view).toMatchObject({ shots: [
     { shot: '1', state: 'done', outputs: [{ ref: `out-${String(started.batch_id)}-1` }] }, { shot: '2', state: 'failed' }, { shot: '3', state: 'queued' }] })
-  await vi.waitFor(() => { expect(f.agent.inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')).toHaveLength(1) })
-  const notice = f.agent.inbox.nextStep.find(message => message.source.kind === 'muse-video-batch')!
-  expect(notice.source).toMatchObject({ kind: 'muse-video-batch', form: 'notice' })
-  expect(JSON.stringify(notice.content)).toContain(`视频批次 ${String(started.batch_id)}（雨夜）停了：出完 1/3 镜。原因：有镜头失败，第 1 集「2」：额度不足。`)
-  expect(f.agent.session.ownEvents().some(event => event.type === 'agent/inbox/spliced' && JSON.stringify(event.data).includes('muse-video-batch'))).toBe(true)
+  // The idle conversation starts a turn with the notice instead of waiting for the person's next message.
+  await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }]) })
+  const [notice] = notices(f.agent)
+  expect(notice?.source).toMatchObject({ kind: 'muse-video-batch', form: 'notice' })
+  expect(notice?.text).toContain(`视频批次 ${String(started.batch_id)}（雨夜）停了：出完 1/3 镜。原因：有镜头失败，第 1 集「2」：额度不足。`)
   const resumed = await f.call('video_batch', { action: 'resume', batch_id: started.batch_id, model: 'seedance-2.5' })
   expect(resumed).toMatchObject({ state: 'resumed', view: { state: 'running', params: { model: 'seedance-2.5' } } })
   expect((f.spend.ask.mock.calls[1]![0] as { reason: string }).reason.split('\n').slice(0, 4)).toEqual(['续出确认 · 雨夜',
     `批次 ${String(started.batch_id)} 接着出，其中 1 个镜头是重出失败的（这次重出 ¥5.00）`, '第 1 集（1 集）· 镜头 2 个 · 总时长 10 秒', '改动 模型 seedance-2.0 → seedance-2.5'])
+  // The resume card shows the cap of what it sends again, like the start card.
+  expect((f.spend.ask.mock.calls[1]![0] as { reason: string }).reason.split('\n')).toContain('报价 ¥10.00 · 花费上限 ¥11.00')
   expect((await done(f, started.batch_id))?.state).toBe('done')
   expect(f.gateway.client.submit.mock.calls.map(call => call[1].slice(String(started.batch_id).length))).toEqual(['-1', '-2', '-2-r1', '-3'])
-  await vi.waitFor(() => { expect(f.agent.inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')).toHaveLength(2) })
+  await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }, { turned: true }]) })
   expect(await f.call('video_batch', { action: 'resume', batch_id: started.batch_id })).toMatchObject({ state: 'failed', code: 'invalid-input' })
   expect((await f.call('video_batch', { action: 'list' })).batches).toMatchObject([{ batch_id: started.batch_id, state: 'done', totals: { done: 3 } }])
   const quoted = await f.call('video_generate', { quote: true, episodes: [shots('1', 1, 5)] })
@@ -224,6 +388,26 @@ it('reads, lists, stops and resumes batches, asking again only for a resume, and
   expect(await f.call('video_batch', { action: 'get', batch_id: quoted.batch_id })).toMatchObject({ state: 'failed', code: 'not-found' })
   expect(await f.call('video_batch', { action: 'get' })).toMatchObject({ state: 'failed', code: 'invalid-input' })
   expect(f.spend.ask).toHaveBeenCalledTimes(2)
+})
+
+it('tells the idle conversation at once, in a turn of its own, when a shot fails while another is still being made', async () => {
+  const alternatives = [{ id: 'seedance-2.5', price: { yuan_per_unit: 0.8 }, status: 'available' as const },
+    { id: 'kling-3', price: { unit: 'second' as const, yuan_per_unit: null }, status: 'failing' as const }]
+  let release = false
+  const f = await fixture({ saved, decide: key => key.endsWith('-1')
+    ? { state: 'failed', error: { kind: 'upstream_unavailable', text: '供应商拒绝了这次请求', alternatives } }
+    : release ? { state: 'done' } : undefined })
+  const started = await f.call('video_generate', { project: '雨夜', episodes: [shots('1', 2, 5)] })
+  expect(String(started.guidance)).toContain('starts a turn here if none is running: tell the person then, without waiting for their next message')
+  await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }]) })
+  // Shot 2 is still being made: the person hears the reason and the other models now, not when the batch ends.
+  expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id })).view?.state).toBe('running')
+  expect(notices(f.agent)[0]?.text).toContain('停止提交新镜头：出完 0/2 镜，还有 1 镜已提交、在出，出完会再发一条通知。原因：有镜头失败，第 1 集「1」：供应商拒绝了这次请求。')
+  expect(notices(f.agent)[0]?.text).toContain('网关提到的其他模型有 seedance-2.5（¥0.8）、kling-3（价格未知，也在出错）。要换模型，先用 ask_user_question 把这些模型和价格列给对方选，再把选中的 model 给 resume')
+  release = true
+  await done(f, started.batch_id)
+  await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }, { turned: true }]) })
+  expect(notices(f.agent)[1]?.text).toContain(`视频批次 ${String(started.batch_id)}（雨夜）停了：出完 1/2 镜。`)
 })
 
 it('says plainly that an uncertain shot may already have been charged and is read back on resume, never resubmitted', async () => {
@@ -234,8 +418,8 @@ it('says plainly that an uncertain shot may already have been charged and is rea
   const read = await f.call('video_batch', { action: 'get', batch_id: started.batch_id, episode: '1' })
   expect(read.view).toMatchObject({ shots: [{ shot: '1', state: 'uncertain', possibly_charged: true }, { shot: '2', state: 'queued' }] })
   expect(String(read.guidance)).toMatch(/^1 uncertain shot\(s\) may already have been charged.*only read back, never resubmitted/u)
-  await vi.waitFor(() => { expect(f.agent.inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')).toHaveLength(1) })
-  expect(JSON.stringify(f.agent.inbox.nextStep.map(message => message.content))).toContain('1 镜结果不确定，可能已扣费；它们只会用原编号原样再发去找回，不会重出。')
+  await vi.waitFor(() => { expect(notices(f.agent)).toHaveLength(1) })
+  expect(notices(f.agent)[0]?.text).toContain('1 镜结果不确定，可能已扣费；它们只会用原编号原样再发去找回，不会重出。')
   expect(await f.call('video_batch', { action: 'resume', batch_id: started.batch_id })).toMatchObject({ state: 'resumed' })
   // The resume's money card names the shot read back and what it costs if the first request never arrived.
   expect(f.spend.ask).toHaveBeenLastCalledWith(expect.objectContaining({ reason: expect.stringContaining('另有 1 镜上次结果不确定') as string }))
@@ -264,17 +448,18 @@ it('tells a conversation about its batch that a restart interrupted, when it is 
   await vi.waitFor(() => { expect(f.gateway.client.submit).toHaveBeenCalledTimes(3) })
   await f.batches.dispose()
   const later = new MuseVideoBatches({ client: f.gateway.client, folder: f.folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2,
-    overrun: 0.2, upload: vi.fn(), notify: videoBatchNotifier(f.ctx), detach: async (operation) => { await operation() }, warn: vi.fn() })
+    capFallbackPercent: 6, stoppedShownMs: 60_000, upload: vi.fn(), notify: videoBatchNotifier(f.ctx),
+    detach: async (operation) => { await operation() }, warn: vi.fn() })
   open.push(later)
   await later.load()
   await tellInterruptedVideoBatches(f.ctx, later)
-  const notices = (inbox: typeof f.agent.inbox) => inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')
-  expect(notices(f.agent.inbox)).toHaveLength(1)
-  expect(JSON.stringify(notices(f.agent.inbox)[0]?.content)).toContain(`视频批次 ${String(started.batch_id)}（雨夜）中断了：出完 0/2 镜。`)
+  expect(notices(f.agent)).toHaveLength(1)
+  expect(notices(f.agent)[0]?.text).toContain(`视频批次 ${String(started.batch_id)}（雨夜）中断了：出完 0/2 镜。`)
   const opened = await f.driver.create(SessionId(elsewhere), {}, { cwd: f.cwd })
-  expect(notices(opened.inbox)).toHaveLength(1)
-  expect(JSON.stringify(notices(opened.inbox)[0]?.content)).toContain(`视频批次 ${String(other.batch_id)}（雨夜）中断了`)
-  expect(notices(f.agent.inbox)).toHaveLength(1)
+  // The conversation opened later is told too, and starts a turn with it like an open one.
+  await vi.waitFor(() => { expect(notices(opened)).toMatchObject([{ turned: true }]) })
+  expect(notices(opened)[0]?.text).toContain(`视频批次 ${String(other.batch_id)}（雨夜）中断了`)
+  await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }]) })
 })
 
 it('says on the card and in the result that a batch without a price has no spending stop', async () => {
@@ -301,4 +486,21 @@ it('saves every done shot of a batch as project, episode and shot, and keeps res
     episodes: [{ episode: '1', folder: 'source/media/generated/雨夜_第一部/第1集' }, { episode: '番外' }] })
   expect(save.mock.calls.map(call => [call[1].folder, call[1].stem])).toEqual([[['雨夜_第一部', '第1集'], '001'], [['雨夜_第一部', '第1集'], '002']])
   expect(await f.call('video_batch', { action: 'save', batch_id: started.batch_id, episode: '第9集' })).toMatchObject({ code: 'invalid-input' })
+})
+
+it('names each failed portrait on the money card with the shots that use it, in place of episode lines', async () => {
+  const f = await fixture({ saved, limits: { maxEpisodes: 30, maxShots: 40 } })
+  const fallback = Array.from({ length: 6 }, (_, index) => ({ char_id: brandString<MusePortraitId>(`c_${index + 1}`), text: `这个人像入库没通过 ${index + 1}` }))
+  f.gateway.client.videoEstimate.mockImplementationOnce(async items => ({ fen: 10_800, basis: '按秒',
+    items: items.map(item => ({ fen: item.shots * item.duration_sec * 100, basis: '按秒' })), portrait_fallback: fallback }))
+  const episodes = Array.from({ length: 26 }, (_, index) => ({ episode: `${index + 1}`, shots: Array.from({ length: index === 0 ? 2 : 1 }, (_shot, place) => ({
+    shot: `${place + 1}`, prompt: `第${index + 1}集`, duration_sec: 4, ...(index < 6 ? { refs: [`portrait:c_${index + 1}`] } : {}) })) }))
+  const result = await f.call('video_generate', { project: '雨夜', episodes })
+  expect(result).toMatchObject({ state: 'started' })
+  const lines = (f.spend.ask.mock.calls[0]![0] as { reason: string }).reason.split('\n')
+  expect(lines.slice(4, 10)).toEqual(['人像 c_1（第 1 集「1」等 2 镜用到）：这个人像入库没通过 1', '人像 c_2（第 2 集「1」用到）：这个人像入库没通过 2',
+    '人像 c_3（第 3 集「1」用到）：这个人像入库没通过 3', '人像 c_4（第 4 集「1」用到）：这个人像入库没通过 4', '人像 c_5（第 5 集「1」用到）：这个人像入库没通过 5',
+    '…（还有 1 个人像入库没通过，同样改用原图）'])
+  expect([lines.length, lines[10], lines.at(-2), lines.at(-1)]).toEqual([35, '第 1 集 2 镜 8 秒 ¥8.00', '第 24 集 1 镜 4 秒 ¥4.00', '…（还有 2 集）'])
+  expect((await done(f, result.batch_id))?.state).toBe('done')
 })

@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { AppState, Platform } from 'react-native'
 import { readPrefs, writePrefs } from '../store.ts'
+import { UPDATE_FEED_URL } from '../muse/release.ts'
 import { currentAppVersion } from './app-version.ts'
 import {
   AUTO_CHECK_INTERVAL_MS,
   checkAndroidUpdate,
   isNewerVersion,
-  normalizeMirrorBase,
   type AndroidReleaseInfo,
 } from './app-update.ts'
 import {
@@ -47,9 +47,10 @@ export interface AppUpdateState {
   checkedAt: number | null
 }
 
+// Muse: a saved answer belongs to the feed it came from, so one from another source is never shown.
 interface PersistedUpdateSnapshot {
   appVersion: string
-  mirror: string
+  feed: string
   checkedAt: number
   status: 'up-to-date' | 'available'
   release: AndroidReleaseInfo | null
@@ -107,18 +108,18 @@ export function resetAppUpdateStoreForTest(overrides: Partial<AppUpdateState> = 
   }
 }
 
-function parseSnapshot(raw: string | undefined, appVersion: string, mirror: string): PersistedUpdateSnapshot | null {
+function parseSnapshot(raw: string | undefined, appVersion: string, feed: string): PersistedUpdateSnapshot | null {
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw) as Partial<PersistedUpdateSnapshot>
-    if (parsed.appVersion !== appVersion || (parsed.mirror ?? '') !== mirror) return null
+    if (parsed.appVersion !== appVersion || parsed.feed !== feed) return null
     if (typeof parsed.checkedAt !== 'number' || !Number.isFinite(parsed.checkedAt)) return null
     if (parsed.status === 'up-to-date') {
-      return { appVersion, mirror, checkedAt: parsed.checkedAt, status: 'up-to-date', release: null, etag: parsed.etag }
+      return { appVersion, feed, checkedAt: parsed.checkedAt, status: 'up-to-date', release: null, etag: parsed.etag }
     }
     if (parsed.status === 'available' && parsed.release && typeof parsed.release.version === 'string' && typeof parsed.release.sha256 === 'string') {
       if (!isNewerVersion(parsed.release.version, appVersion)) return null
-      return { appVersion, mirror, checkedAt: parsed.checkedAt, status: 'available', release: parsed.release, etag: parsed.etag }
+      return { appVersion, feed, checkedAt: parsed.checkedAt, status: 'available', release: parsed.release, etag: parsed.etag }
     }
   } catch { /* ignore corrupted snapshot */ }
   return null
@@ -187,8 +188,8 @@ export async function checkForAppUpdate(options: { manual?: boolean } = {}): Pro
   try {
     const prefs = await readPrefs()
     if (gen !== checkGen) return
-    const customMirror = prefs.updateMirror ?? ''
-    const snapshot = parseSnapshot(prefs.updateSnapshot, state.currentVersion, customMirror)
+    const feed = UPDATE_FEED_URL
+    const snapshot = parseSnapshot(prefs.updateSnapshot, state.currentVersion, feed)
     const now = Date.now()
 
     if (options.manual !== true) {
@@ -209,7 +210,7 @@ export async function checkForAppUpdate(options: { manual?: boolean } = {}): Pro
     const allowLoopbackHttp = typeof __DEV__ !== 'undefined' && __DEV__ === true
     const result = await checkAndroidUpdate({
       currentVersion: state.currentVersion,
-      customMirror,
+      feedUrl: feed,
       etag: options.manual === true ? undefined : lastEtag,
       allowLoopbackHttp,
     })
@@ -218,17 +219,17 @@ export async function checkForAppUpdate(options: { manual?: boolean } = {}): Pro
 
     if (result.status === 'unchanged') {
       const nextStatus = state.release !== null ? 'available' : 'up-to-date'
-      persistSnapshot({ appVersion: state.currentVersion, mirror: customMirror, checkedAt, status: nextStatus, release: state.release, etag: lastEtag })
+      persistSnapshot({ appVersion: state.currentVersion, feed, checkedAt, status: nextStatus, release: state.release, etag: lastEtag })
       emit({ phase: state.release !== null ? (state.cached !== null ? 'ready' : 'available') : 'up-to-date', checkedAt })
       return
     }
-    // Only preserve ETag when the response actually supplied one (custom mirror responses carry no GitHub ETag).
+    // Only preserve ETag when the response actually supplied one.
     lastEtag = result.etag
 
     if (result.status === 'up-to-date') {
       void cleanupUpdateCache(null)
       void writePrefs({ updateCacheVersion: state.currentVersion }).catch(() => {})
-      persistSnapshot({ appVersion: state.currentVersion, mirror: customMirror, checkedAt, status: 'up-to-date', release: null, etag: lastEtag })
+      persistSnapshot({ appVersion: state.currentVersion, feed, checkedAt, status: 'up-to-date', release: null, etag: lastEtag })
       emit({ phase: 'up-to-date', release: null, cached: null, checkedAt, error: null })
       return
     }
@@ -237,7 +238,7 @@ export async function checkForAppUpdate(options: { manual?: boolean } = {}): Pro
     const cached = await getCachedApk(result.release.apkName, result.release.sha256).catch(() => null)
     if (gen !== checkGen) return
     void writePrefs({ updateCacheVersion: state.currentVersion }).catch(() => {})
-    persistSnapshot({ appVersion: state.currentVersion, mirror: customMirror, checkedAt, status: 'available', release: result.release, etag: lastEtag })
+    persistSnapshot({ appVersion: state.currentVersion, feed, checkedAt, status: 'available', release: result.release, etag: lastEtag })
     emit({
       phase: cached !== null ? 'ready' : 'available',
       release: result.release,
@@ -351,22 +352,6 @@ export async function installDownloadedUpdate(): Promise<void> {
     }
     emit({ phase: 'error', error: failure instanceof Error ? failure.message : String(failure) })
   }
-}
-
-export async function saveUpdateMirror(raw: string): Promise<{ ok: boolean; value?: string }> {
-  const allowLoopbackHttp = typeof __DEV__ !== 'undefined' && __DEV__ === true
-  const normalized = normalizeMirrorBase(raw, { allowLoopbackHttp })
-  if (normalized === null) return { ok: false }
-  // Invalidate any in-flight update check so stale mirror/GitHub results cannot overwrite this change.
-  checkGen += 1
-  activeCheckGen = 0
-  await writePrefs({ updateMirror: normalized })
-  lastEtag = undefined
-  persistSnapshot(null)
-  if (state.phase !== 'downloading' && state.phase !== 'installing') {
-    emit({ phase: 'idle', release: null, cached: null, error: null, checkedAt: null, bytesWritten: 0, totalBytes: 0, progress: -1 })
-  }
-  return { ok: true, value: normalized }
 }
 
 /** Called once on Android boot to restore persisted update state, clean stale APKs, and run throttled check. */

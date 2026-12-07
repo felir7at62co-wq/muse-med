@@ -10,10 +10,11 @@
  *   entry, a lead the entries of their group's rows and of tags; members only read.
  */
 import {manages,canSee,sharesDepartment} from './access.mjs';
+import {walletState} from './quota-people.mjs';
 import {LEADLESS} from './people.mjs';
 import {listProjects} from './projects.mjs';
-import {stateOf,claimKeyOf} from './scripts.mjs';
-import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask,createTask,saveTask} from './tasks.mjs';
+import {stateOf,claimKeyOf,claimKeyReader,OFFICIAL_KINDS} from './scripts.mjs';
+import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask,createTask,saveTask,todayOf} from './tasks.mjs';
 
 /**
  * The groups and the viewer's place in them. A group is named by the account it started from; its lead may be someone
@@ -61,9 +62,19 @@ export function rightsOf(ctx,place){
  * @returns {string|null} The group (by the account it is named by), or null when the person is in no group.
  */
 export function groupOfPerson(ctx,account){
- const {members,heads}=groupsOf(ctx);
- for(const [id,head] of heads)if(head===account)return id;
- return [...members].find(([,set])=>set.has(account))?.[0]??null;
+ return groupOfReader(groupsOf(ctx))(account);
+}
+
+/**
+ * `groupOfPerson` for many people at once: the group each person leads, else the first group listing them.
+ * @param {{members:Map<string,Set<string>>,heads:Map<string,string|null>}} place From `groupsOf`.
+ * @returns {(account:string|null|undefined)=>string|null} Group by person; null for nobody or a person in no group.
+ */
+export function groupOfReader(place){
+ const of=new Map();
+ for(const [id,head] of place.heads)if(head&&!of.has(head))of.set(head,id);
+ for(const [id,people] of place.members)for(const person of people)if(!of.has(person))of.set(person,id);
+ return account=>account?of.get(account)??null:null;
 }
 
 /**
@@ -88,17 +99,19 @@ function moveTaskRow(ctx,{task,group,checks}){
 }
 
 /**
- * When someone takes a drama (claims it, is given it, or starts a script of it), the task table gets a row for it in
- * their group (owner 11-29); live rows that already work on the drama move to that group instead (跟着换到新组), each
+ * When a group takes a drama (selects it, is given it, or starts a script of it), the task table gets a row for it in
+ * that group (owner 11-29, 12-03); live rows that already work on the drama move to that group instead (跟着换到新组), each
  * move a logged change by whoever handed it on. A row that cannot move is an error, never a warning: the caller runs
- * this and the claim in one transaction, so the claim is taken back too and the action can be tried again.
+ * this and the hold in one transaction, so the hold is taken back too and the action can be tried again.
  * @param {object} ctx Request context; its viewer is recorded as the row's maker and as the one who handed it on.
- * @param {{scriptId:number,title:string,account:string}} input A script of the drama, its title and who holds it now.
+ * @param {{scriptId:number,title:string,account:string,group?:string|null,via?:string}} input A script of the drama, its
+ *  title, who holds it now, the group it is held for (default the group that person is in) and where the row was made
+ *  (`library` for 选中, `upload` for 上传剧本并建任务, `muse` for a hand-in; the task log keeps it).
  * @returns {{id:number}|null} The new row, or null when rows were already there (moved when the group changed).
  */
-export function taskForClaim(ctx,{scriptId,title,account}){
+export function taskForClaim(ctx,{scriptId,title,account,group:held,via='web'}){
  const key=claimKeyOf(ctx.state,scriptId);
- const {groups}=groupsOf(ctx),group=groupOfPerson(ctx,account);
+ const {groups}=groupsOf(ctx),group=held===undefined?groupOfPerson(ctx,account):held;
  const checks={isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>groups.has(id)};
  const rows=allTasks(ctx.state).filter(task=>task.script&&claimKeyOf(ctx.state,task.script)===key);
  if(rows.length){
@@ -106,8 +119,36 @@ export function taskForClaim(ctx,{scriptId,title,account}){
   return null;
  }
  // A row the table refuses (a title it cannot take) leaves the claim as it is; the caller logs it.
- try{return createTask(ctx.state,{actor:ctx.me.id,fields:{title:String(title).slice(0,200),script:scriptId,...group&&groups.has(group)?{group}:{}},now:ctx.now,checks});}
+ try{return createTask(ctx.state,{actor:ctx.me.id,via,fields:{title:String(title).slice(0,200),script:scriptId,...group&&groups.has(group)?{group}:{}},now:ctx.now,checks});}
  catch(error){if(error?.status!==400)throw error;console.warn(JSON.stringify({level:'warn',code:'claim_task_refused',reason:String(error.message).slice(0,40)}));return null;}
+}
+
+/**
+ * The live task rows of each drama, read once.
+ * @param {object} ctx Request context.
+ * @returns {(scriptId:number)=>object[]} The live rows working on the drama of any of its scripts, oldest first.
+ */
+export function dramaTasksReader(ctx){
+ const keyOf=claimKeyReader(ctx.state),byDrama=new Map();
+ for(const task of allTasks(ctx.state)){
+  if(!task.script)continue;
+  const key=keyOf(task.script);
+  if(key)byDrama.set(key,[...byDrama.get(key)??[],task]);
+ }
+ return scriptId=>[...byDrama.get(keyOf(scriptId))??[]].sort((a,b)=>a.id-b.id);
+}
+
+/**
+ * Whether a task row has started (owner 12-03, 开工): its project is made (generation records under its project name,
+ * or a project written on the row), its start day has come, or it is marked delivered. A started row keeps its drama
+ * held: putting the drama back waits until the row is withdrawn in the task table.
+ * @param {object} ctx Request context (`records` for the projects, `now` for today in Beijing).
+ * @returns {(task:object)=>boolean} Check by row.
+ */
+export function startedReader(ctx){
+ const made=new Set(listProjects(ctx.records(),{scope:{all:true,sees:null},state:ctx.state}).projects.map(project=>project.name));
+ const today=todayOf(ctx.now);
+ return task=>task.delivered||!!task.project||made.has(task.title)||!!task.start&&task.start<=today;
 }
 
 /**
@@ -129,16 +170,63 @@ export function projectOpener(ctx){
  * The facts a row's stage and cells come from: its project (by the project name, else the title) as the system sees
  * it, the same project as the viewer may see it, and its script.
  * @param {object} ctx Request context.
- * @returns {(task:object)=>{projectName:string,project:{videoEpisodes:number,assets:number}|null,projectSeen:boolean,assets:number,fen:number|null,script:object|null}} Facts of one row.
+ * @returns {(task:object)=>{projectName:string,project:{videoEpisodes:number,assets:number}|null,projectSeen:boolean,assets:number,fen:number|null,script:{id:number,title:string,kind:string,state:string,status:string,episodes:number,episodes_total:number|null}|null}} Facts of one row.
  */
 export function factsReader(ctx){
  const db=ctx.records(),every=listProjects(db,{scope:{all:true,sees:null},state:ctx.state}),mine=listProjects(db,{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
  const byName=new Map(every.projects.map(project=>[project.name,project])),seen=new Map(mine.projects.map(project=>[project.name,project]));
- const scripts=new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}]));
+ const scripts=new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,kind:row.kind,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}]));
  return task=>{
   const projectName=task.project||task.title,project=byName.get(projectName),visible=seen.get(projectName);
   return {projectName,project:project?{videoEpisodes:project.episodes.length,assets:project.counts.assets}:null,projectSeen:!!visible,assets:visible?.counts.assets??0,
    fen:visible&&(visible.fen||visible.unpriced)?visible.fen:null,script:task.script?scripts.get(task.script)??null:null};
+ };
+}
+
+/** What a held drama needs next (owner 12-03), by key, as the library, the script page and Muse's answers say it. */
+export const NEXT_STEPS=Object.freeze({task:'进任务',transcribe:'接着转写',check:'查稿定稿',adapt:'改完定稿',rework:'换梗或出片',assets:'做资产',video:'出片',more:'接着出片',deliver:'交付'});
+// Scripts a drama is worked from as they are: the official ones and transcriptions; a final one is reworked (换梗) or made.
+const BASE_KINDS=new Set([...OFFICIAL_KINDS,'transcribe']);
+const nextKey=(task,facts)=>{
+ if(task.delivered)return null;
+ const stage=stageOf(task,facts);
+ if(stage.i===3)return stage.total&&stage.done>=stage.total?'deliver':'more';
+ if(facts.project?.assets)return 'video';
+ const script=facts.script;
+ if(!script)return null;
+ if(script.state==='final')return BASE_KINDS.has(script.kind)?'rework':'assets';
+ return {transcribing:'transcribe',checking:'check',adapting:'adapt'}[script.state]??null;
+};
+
+/**
+ * The next step of one task row and how many episodes it has made, read from the row, its project and its script only
+ * (owner 12-03: what cannot be read is not said). Videos made count as progress; a script's own episode count does not.
+ * @param {object} task Task row.
+ * @param {{project:{videoEpisodes:number,assets:number}|null,script:{kind:string,state:string,episodes_total:number|null}|null}} facts From `factsReader`.
+ * @returns {{nextStep:{key:string,label:string}|null,progress:{done:number,total:number|null}|null}} The step (null when
+ *  the row is delivered or nothing says what comes next) and the episodes with a video out of the row's total (null
+ *  before the first video).
+ */
+export function stepOf(task,facts){
+ const key=nextKey(task,facts),stage=task.delivered?null:stageOf(task,facts);
+ return {nextStep:key?{key,label:NEXT_STEPS[key]}:null,progress:stage?.i===3?{done:stage.done,total:stage.total??null}:null};
+}
+
+/**
+ * The next step and progress of each held drama, from its live task rows: the oldest row not delivered speaks for the
+ * drama; a drama with no row needs 进任务. Project facts are read once, when the first drama asks.
+ * @param {object} ctx Request context.
+ * @returns {(tasks:object[],sees:(task:object)=>boolean)=>{nextStep:{key:string,label:string,task:number|null}|null,progress:{done:number,total:number|null}|null}}
+ *  Guide of one drama by its live rows and whether the viewer sees a row; `task` is the row to open (null when hidden or none).
+ */
+export function guideReader(ctx){
+ let facts=null;
+ return (tasks,sees)=>{
+  if(!tasks.length)return {nextStep:{key:'task',label:NEXT_STEPS.task,task:null},progress:null};
+  const task=tasks.find(item=>!item.delivered);
+  if(!task)return {nextStep:null,progress:null};
+  const found=stepOf(task,(facts??=factsReader(ctx))(task));
+  return {nextStep:found.nextStep&&{...found.nextStep,task:sees(task)?task.id:null},progress:found.progress};
  };
 }
 
@@ -176,17 +264,22 @@ export function visibleLog(ctx,{rights,rf,peek}){
  return {entries,tasksById};
 }
 
-/**
- * Each person's generation quota this month as the people view shows it, for the people the viewer may see.
+/** * Each person's 额度 for the 人手 view, for the people the viewer may see. A person the wallets do not list is left out:
+ * the page then claims nothing about them.
  * @param {object} ctx Request context.
- * @param {(input:object)=>{states:object[],spend:Map<string,{totalFen:number}>}} monthQuotas The quota reader (cycle.mjs).
- * @returns {Map<string,{quotaFen:number|null,usedFen:number,step:number}>} Quota by person.
+ * @param {{mode?:string,items?:object[]}|null} wallets The gateway's `/api/muse/credit/wallets` answer, or null when it did not answer.
+ * @returns {{mode:string|null,people:Map<string,{left:number,received:number,state:string}>}|null} Wallets by person, or null when unknown.
  */
-export function quotasForPeople(ctx,monthQuotas){
- const {states,spend}=monthQuotas({org:ctx.org,state:ctx.state,records:ctx.records(),now:ctx.now});
- const result=new Map();
- for(const item of states)if(canSee(ctx.scope,item.account))result.set(item.account,{quotaFen:item.quotaFen,usedFen:spend.get(item.account)?.totalFen??0,step:item.step});
- return result;
+export function walletsForPeople(ctx,wallets){
+ if(!wallets)return null;
+ const people=new Map();
+ for(const item of wallets.items??[]){
+  const account=item.id.slice(2);
+  if(!item.id.startsWith('p:')||!canSee(ctx.scope,account))continue;
+  const wallet={left:item.left_fen??0,received:item.received_fen??0};
+  people.set(account,{...wallet,state:walletState(wallet)});
+ }
+ return {mode:wallets.mode??null,people};
 }
 
 export {tagsOf};

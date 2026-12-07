@@ -1,0 +1,59 @@
+/**
+ * Settle the local budget at the actual charge: each paid request is linked to the
+ * provider tasks it created, and a finished task's `real_cost` is recorded against
+ * the request that owns it.
+ */
+import type { JubianClient, JubianLedger, JubianLedgerRecord, JubianLedgerTaskCharge } from '@deepseek-ai/dsh-jubian'
+import { FAILED_STATUSES, SUCCESS_STATUSES, readTaskPage, type VideoTask } from '@deepseek-ai/dsh-jubian-api'
+import { providerBilling, type WriteBudgetReceipt } from './write.ts'
+
+/** Provider task type of an image operation. */
+const IMAGE_TASK_TYPE = 2
+
+const FINISHED: readonly string[] = [...SUCCESS_STATUSES, ...FAILED_STATUSES]
+
+/** One actual charge written to the ledger, as a tool result reports it. */
+export interface SettledCharge extends JubianLedgerTaskCharge {
+  /** Key of the request the task belongs to. */
+  idempotency_key: string
+  unit: 'CNY'
+}
+
+/**
+ * Record the `real_cost` of every finished task row that exactly one recorded request owns.
+ * @param ledger - The write-path ledger.
+ * @param rows - Task rows as read from the provider.
+ * @returns The charges written; empty when no row belongs to a recorded request or each charge is already recorded.
+ */
+export async function settleTaskRows(ledger: JubianLedger, rows: readonly VideoTask[]): Promise<SettledCharge[]> {
+  const costs = rows.flatMap(row => row.real_cost !== null && FINISHED.includes((row.status ?? '').trim().toLowerCase())
+    ? [{ task_id: row.task_id, amount: row.real_cost }] : [])
+  return (await ledger.recordTaskCharges(costs)).map(charge => ({ ...charge, unit: 'CNY' as const }))
+}
+
+/**
+ * Link an image request to the task its generated-image row named, and record that task's actual charge
+ * when the row states one. The task row is read once; a row that is not an image task of the request's
+ * project links nothing.
+ * @param client - Provider transport.
+ * @param ledger - The write-path ledger.
+ * @param key - The image request's idempotency key.
+ * @param taskId - Task ID from the generated-image row.
+ * @param scriptId - The request's project.
+ * @returns The request's billing evidence after the read.
+ */
+export async function settleImageTask(client: Pick<JubianClient, 'request'>, ledger: JubianLedger, key: string, taskId: number,
+  scriptId: number): Promise<WriteBudgetReceipt['this_submission']['provider_billing']> {
+  let task: VideoTask
+  try {
+    task = readTaskPage((await client.request({ method: 'GET', path: `/admin/aigc/video/task/${taskId}` })).data)
+  } catch (error) {
+    // The image is already accepted; without a readable task row its actual charge stays unobserved.
+    void error
+    return 'not_observed'
+  }
+  if (task.task_id !== taskId || task.task_type !== IMAGE_TASK_TYPE || task.script_id !== scriptId) return 'not_observed'
+  if (await ledger.linkTasks(key, [taskId]) === undefined) return 'not_observed'
+  await settleTaskRows(ledger, [task])
+  return providerBilling(await ledger.find(key) as JubianLedgerRecord)
+}

@@ -158,6 +158,7 @@
     "verify-no-top-level-await": "tsx scripts/verify-no-top-level-await.ts",
     "verify-plugin-record-callers": "tsx scripts/verify-plugin-record-callers.ts",
     "verify-plugin-clients": "node third_party/plugins/plugin-client-check.mjs",
+    "verify-community-source-review": "node third_party/plugins/source-review-check.mjs",
     "verify-cordis-config": "tsx scripts/verify-cordis-config.ts",
     "rescope-vendor": "tsx scripts/rescope-vendor.ts",
     "rescope-vendor:check": "tsx scripts/rescope-vendor.ts --check",

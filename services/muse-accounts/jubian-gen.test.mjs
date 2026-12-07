@@ -79,14 +79,19 @@ test('an answered request without an image is a bad response, a refusal keeps it
  await assert.rejects(createJubianGen({key:()=>undefined,transport:()=>{throw Error('not called');}}).images({model:'m',protocol:'openai',prompt:'p'}),error=>error.kind==='not_configured');
 });
 
-test('Seedance submit puts parameters in the prompt tail, strips typed flags and keeps image roles',async()=>{
+test('Seedance submit puts parameters in the prompt tail and sound in the body, strips typed flags and keeps image roles',async()=>{
  const {calls,gen}=client({body:{id:'cgt-2026-abc'}});
  assert.deepEqual(await gen.submitVideo({model:'doubao-seedance-2-0-260128',prompt:'海边奔跑 --duration 99 --ratio 1:1',images:[{url:'https://muse.tos/a.png?sig',role:'reference_image'}],ratio:'9:16',durationSec:5,resolution:'720p',audio:true}),{taskId:'cgt-2026-abc'});
  assert.equal(calls[0].url,'https://gw.jubianai.net/doubao/api/v3/contents/generations/tasks');
  const body=JSON.parse(calls[0].body);
- assert.equal(body.content[0].text,'海边奔跑 --resolution 720p --duration 5 --ratio 9:16 --audio true');
+ assert.equal(body.content[0].text,'海边奔跑 --resolution 720p --duration 5 --ratio 9:16');assert.equal(body.generate_audio,true);
+ const silent=client({body:{id:'cgt-quiet'}});
+ await silent.gen.submitVideo({model:'doubao-seedance-2-0-260128',prompt:'雨夜便利店 --audio true',ratio:'9:16',durationSec:5,resolution:'480p',audio:false});
+ const quiet=JSON.parse(silent.calls[0].body);
+ assert.equal(quiet.generate_audio,false,'silence is the body field Volcengine reads');assert.equal(quiet.content[0].text,'雨夜便利店 --resolution 480p --duration 5 --ratio 9:16');
  assert.deepEqual(body.content[1],{type:'image_url',image_url:{url:'https://muse.tos/a.png?sig'},role:'reference_image'});
  await assert.rejects(client({body:{}}).gen.submitVideo({model:'m',prompt:'p',ratio:'9:16',durationSec:5,resolution:'720p',audio:false}),error=>error.kind==='bad_response');
+ assert.deepEqual(await client({body:{id:'cgt-9'},requestId:'jubianvid0001'}).gen.submitVideo({model:'m',prompt:'p',ratio:'9:16',durationSec:5,resolution:'720p',audio:false}),{taskId:'cgt-9',requestId:'jubianvid0001'},'the submit names 剧变\'s request id');
 });
 
 test('Seedance status maps provider states and keeps billing tokens',async()=>{
@@ -125,4 +130,29 @@ test('a refused or unusable image answer keeps 剧变 request id on the thrown e
  await assert.rejects(failing({body:'not json',requestId:id}),error=>error.kind==='bad_response'&&error.requestId===id);
  await assert.rejects(failing({body:{data:[]},requestId:id}),error=>error.kind==='bad_response'&&error.requestId===id);
  await assert.rejects(failing({status:400,body:{error:{code:'content_policy_violation'}}}),error=>error.kind==='content_rejected'&&!('requestId' in error));
+});
+
+test('portraits upload as one multipart file and read their enrolment',async()=>{
+ const up=client({body:{char_id:'c_abc',image_id:12,reused:false}});
+ assert.deepEqual(await up.gen.uploadPortrait({bytes:Buffer.from('PNGDATA'),mime:'image/png'}),{charId:'c_abc',reused:false});
+ const call=up.calls[0];
+ assert.equal(call.url,'https://gw.jubianai.net/portrait/v1/portraits');assert.equal(call.method,'POST');assert.equal(call.headers.authorization,'Bearer '+KEY);
+ const boundary=/^multipart\/form-data; boundary=(.+)$/.exec(call.headers['content-type'])[1];
+ assert.equal(call.body.toString('latin1'),`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="portrait.png"\r\nContent-Type: image/png\r\n\r\nPNGDATA\r\n--${boundary}--\r\n`);
+ assert.equal((await client({body:{char_id:'c_abc',reused:true}}).gen.uploadPortrait({bytes:Buffer.from('x'),mime:'image/webp'})).reused,true);
+ await assert.rejects(client({status:413,body:{detail:'too large'}}).gen.uploadPortrait({bytes:Buffer.from('x'),mime:'image/png'}),error=>error.kind==='rejected'&&error.status===413);
+ await assert.rejects(client({body:{char_id:'../x'}}).gen.uploadPortrait({bytes:Buffer.from('x'),mime:'image/png'}),error=>error.kind==='bad_response');
+ await assert.rejects(client({body:{}}).gen.uploadPortrait({bytes:Buffer.from('x'),mime:'image/gif'}),error=>error.kind==='unsent');
+ const read=client({body:{char_id:'c_abc',status:'failed',enrolments:[{account:'volc-main',status:'Failed',fail_reason:' 人脸\n不清晰 '}]}});
+ assert.deepEqual(await read.gen.portraitStatus('c_abc'),{status:'failed',failReason:'人脸 不清晰'});
+ assert.equal(read.calls[0].url,'https://gw.jubianai.net/portrait/v1/portraits/c_abc');assert.equal(read.calls[0].method,'GET');
+ assert.deepEqual(await client({body:{status:'active',enrolments:[{account:'volc-main',status:'Active',fail_reason:null}]}}).gen.portraitStatus('c_abc'),{status:'active'});
+ await assert.rejects(client({status:404,body:{detail:'not found'}}).gen.portraitStatus('c_abc'),error=>error.kind==='not_found');
+ await assert.rejects(client({body:{status:'weird'}}).gen.portraitStatus('c_abc'),error=>error.kind==='bad_response');
+ await assert.rejects(client({body:{}}).gen.portraitStatus('c_/x'),error=>error.kind==='rejected');
+ const video=client({body:{id:'cgt-1'}});
+ await video.gen.submitVideo({model:'m',prompt:'p',images:[{url:'portrait://c_abc',role:'reference_image'}],ratio:'9:16',durationSec:5,resolution:'480p',audio:false,timeoutMs:120000});
+ await video.gen.submitVideo({model:'m',prompt:'p',ratio:'9:16',durationSec:5,resolution:'480p',audio:false});
+ assert.deepEqual(video.calls.map(c=>c.timeoutMs),[120000,60000]);
+ assert.deepEqual(JSON.parse(video.calls[0].body).content[1],{type:'image_url',image_url:{url:'portrait://c_abc'},role:'reference_image'});
 });

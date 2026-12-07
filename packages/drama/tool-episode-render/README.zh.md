@@ -418,7 +418,7 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 这些限制界定了本包是什么、不是什么。它们是当前约束，不是任务清单。
 
-- **ffmpeg 与 ffprobe 是外部依赖**——本包启动 `ffmpegPath` 与 `ffprobePath` 指向的任何东西。缺少 `libass`、`minterpolate` 或 `screen` 混合模式可能导致测量或编码失败；对应操作证据保留相关命令的 stderr。
+- **ffmpeg 与 ffprobe 是外部依赖**——本包启动 `ffmpegPath` 与 `ffprobePath` 指向的任何东西。缺少 `libass`、`minterpolate` 或 `screen` 混合模式可能导致测量或编码失败；对应操作证据保留相关命令的 stderr。编译时没带 libass 的 FFmpeg（例如 Homebrew 的 FFmpeg 9）没有 `ass` 滤镜，它的滤镜图解析器对烧字幕只报 `No option name near …`；渲染烧字幕或 `subtitle_layout` 探针失败时报的正是这句或 `No such filter: 'ass'`，且随后查到 `ffmpeg -filters` 里没有 `ass` 时，报错或警告会直接说这个 FFmpeg 缺 libass，请换一个带 libass 的。
 - **交付元数据不开放任意滤镜**——项目宽高/帧率、明确媒介与共享字幕目标经过校验并写入快照；码率控制、旧版字幕描边、水印、随包片尾哈希及限幅器保持固定。插件 `Config` 只包含可执行文件、增益、编码器偏好和字体。
 - **缓存与日志写入不是事务**——渲染失败可能留下中间文件，由下一次运行覆盖。旧版最终 MP4 在同目录暂存，禁用检查后以 rename 发布；显式音频配置的 MP4/音乐 stem 无覆盖发布。发布前失败会保留旧成片。
 - **禁用不是全局媒体过滤器**——不拦截通用 FFmpeg 工具和任意外部转码。准备后的副本按实际 SHA256 检查；正式渲染以当前源哈希关联编码缓存。缺失或过期的映射不能证明任意转码文件的原始版本。

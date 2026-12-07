@@ -6,8 +6,8 @@ import { CalendarIcon, ChatsIcon, ChevronLeftIcon, ChevronRightIcon } from './ic
 import { reducedMotion, useGlide } from './motion.js'
 import { dateLocale, t } from './i18n.js'
 import { isManagedRoute } from './agent-routes.js'
-import { DAY_MS, HOUR, HOUR_MS, MODEL, OWNER, RANGES, compact, dayKey, hourMs, mondayOf, percent, spanRange, summarize, tokensOf } from './usage-data.js'
-import { SPEND_LIMIT_MAX_YUAN, spendLimits } from '../shared/spend-limit.js'
+import { DAY_MS, HOUR, HOUR_MS, MODEL, OWNER, RANGES, compact, dayKey, hourMs, mondayOf, percent, spanOf, spanRange, summarize, tokensOf } from './usage-data.js'
+import { SPEND_LIMIT_MAX_YUAN, spendLimits, yuanText } from '../shared/spend-limit.js'
 
 // Usage page: the host's ledger as hourly rows, summed here by hour, day, week, or
 // month, over a preset range or days picked on a calendar. Its top bar also holds the
@@ -35,6 +35,7 @@ const soften = (paint, strength = 1) => {
 }
 
 const full = count => new Intl.NumberFormat(dateLocale()).format(Math.round(count))
+const short = count => compact(count, dateLocale())
 const hitRate = sum => percent(sum.cacheRead, sum.input + sum.cacheRead)
 
 const dates = options => new Intl.DateTimeFormat(dateLocale(), { timeZone: 'UTC', ...options })
@@ -150,15 +151,15 @@ function Tabs({ label, value, options, onChange, boxRef, tour = null }) {
 function Stats({ range, total, previous }) {
   const shown = useTween(total.total)
   const change = previous > 0 ? Math.round(((total.total - previous) / previous) * 100) : null
-  const cell = (label, value) => h('div', { className: 'bt-us-stat' }, h('span', { className: 'bt-us-stat-label' }, label), h('span', { className: 'bt-us-stat-value' }, value))
+  const cell = (label, value, title = undefined) => h('div', { className: 'bt-us-stat' }, h('span', { className: 'bt-us-stat-label' }, label), h('span', { className: 'bt-us-stat-value', title }, value))
   return h('section', { className: 'bt-us-stats', style: { '--i': 0 } },
     h('div', { className: 'bt-us-stat bt-us-stat-main' },
       h('span', { className: 'bt-us-stat-label' }, lastText(range)),
-      h('span', { className: 'bt-us-stat-value' }, compact(shown), h('small', null, t('tokens')),
+      h('span', { className: 'bt-us-stat-value', title: full(total.total) }, short(shown), h('small', null, t('tokens')),
         change === null ? null : h('span', { className: 'bt-us-delta', title: compareText(range) },
           `${change >= 0 ? '↑' : '↓'} ${Math.abs(change)}%`))),
     cell(t('Cache hit rate'), `${hitRate(total)}%`),
-    cell(t('Output'), compact(total.output)),
+    cell(t('Output'), short(total.output), full(total.output)),
     cell(t('Calls'), full(total.calls)))
 }
 
@@ -186,7 +187,7 @@ function Chart({ range, columns, series, tipSeries, by, onBy, onPick }) {
       onBy ? h(Tabs, { label: t('Group usage by'), value: by, onChange: onBy, options: [['bot', t('By Bot')], ['model', t('By model')]] }) : null),
     h('div', { className: 'bt-us-chart-body' },
       h('div', { className: 'bt-us-plot', 'data-hover': hover === null ? undefined : '', onMouseLeave: () => setHover(null) },
-        [1, 0.5].map(level => h('div', { key: level, className: 'bt-us-grid', style: { bottom: `${level * 100}%` } }, h('span', null, compact(top * level)))),
+        [1, 0.5].map(level => h('div', { key: level, className: 'bt-us-grid', style: { bottom: `${level * 100}%` } }, h('span', null, short(top * level)))),
         h('div', { className: 'bt-us-grid bt-us-base', style: { bottom: 0 } }, h('span', null, '0')),
         h('div', { className: 'bt-us-cols' },
           columns.map((column, at) => h('div', {
@@ -201,7 +202,7 @@ function Chart({ range, columns, series, tipSeries, by, onBy, onPick }) {
           tip.tip.filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1]).map(([key, value]) => h('div', { key, className: 'bt-us-tip-row' },
             h('i', { className: 'bt-us-dot', style: { background: tipOf.get(key)?.fill } }),
             h('span', null, tipOf.get(key)?.name),
-            h('b', null, compact(value))))) : null),
+            h('b', null, short(value))))) : null),
       h('div', { className: 'bt-us-ticks', 'aria-hidden': true },
         // A preset counts its labels back from now; a picked span forward from its first day.
         columns.map((column, at) => h('span', { key: column.key, 'data-now': at === count - 1 && range.ends !== false ? '' : undefined },
@@ -225,7 +226,7 @@ function Row({ kind, glyph, name, sub, sum, whole, fill, index, onClick }) {
       h('span', { className: 'bt-us-row-name' }, name),
       sub ? h('span', { className: 'bt-us-row-sub' }, sub) : null),
     h('span', { className: 'bt-us-track' }, h('span', { style: { width: `${width}%`, background: fill } }))),
-  h('span', { className: 'bt-us-row-num' }, h('b', null, compact(sum.total)), h('small', null, `${percent(sum.total, whole)}%`)))
+  h('span', { className: 'bt-us-row-num' }, h('b', null, short(sum.total)), h('small', null, `${percent(sum.total, whole)}%`)))
 }
 
 function ListCard({ title, count, index, children }) {
@@ -382,6 +383,7 @@ function Heat({ view, keep, paint, index }) {
 }
 
 // From this cost up, spending asks for the owner's own yes on a card, in every permission mode; below it it goes ahead.
+// Muse: the rule is kept in this computer's Bot team prefs, so it governs only the Bots running here.
 export function SpendLimit({ roster, actions, run }) {
   const value = spendLimits(roster?.prefs).limitYuan
   const [text, setText] = useState(String(value))
@@ -394,7 +396,28 @@ export function SpendLimit({ roster, actions, run }) {
   }
   const label = t('Ask me before spending more than (CNY)')
   return h('label', { className: 'bt-us-limit' }, h('span', null, label),
-    h('input', { className: 'bt-input bt-set-number', type: 'number', min: 0, max: SPEND_LIMIT_MAX_YUAN, step: 100, 'aria-label': label, value: text, onChange: event => setText(event.target.value), onBlur: commit, onKeyDown: (event) => { if (event.key === 'Enter') event.target.blur() } }))
+    h('input', { className: 'bt-input bt-set-number', type: 'number', min: 0, max: SPEND_LIMIT_MAX_YUAN, step: 100, 'aria-label': label, value: text, onChange: event => setText(event.target.value), onBlur: commit, onKeyDown: (event) => { if (event.key === 'Enter') event.target.blur() } }),
+    h('small', { className: 'bt-us-limit-note' }, t("Only on this computer; the account's total quota is on the gateway")))
+}
+
+// A view hour key (`YYYY-MM-DD HH`, in this browser's time zone, which the usage read sends) as epoch milliseconds.
+const keyMs = key => new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8, 10)), Number(key.slice(11, 13))).getTime()
+
+// Muse: what the signed-in account spent over the shown range on every device, chat included, from the gateway's money
+// ledger. The ledger knows accounts, not computers, so this line says so; a signed-out Muse or a failed read shows nothing.
+function AccountSpend({ actions, from, to }) {
+  const [fen, setFen] = useState(null)
+  useEffect(() => {
+    setFen(null)
+    if (typeof actions.museAccountSpent !== 'function') return undefined
+    let live = true
+    Promise.resolve(actions.museAccountSpent({ from, to })).then(
+      (value) => { if (live) setFen(Number.isFinite(value?.fen) ? value.fen : null) },
+      () => { if (live) setFen(null) })
+    return () => { live = false }
+  }, [from, to])
+  if (fen === null) return null
+  return h('span', { className: 'bt-us-scope' }, t('This account spent {amount} (all devices, chat included)', { amount: yuanText(fen / 100) }))
 }
 
 function Skeleton() {
@@ -604,8 +627,13 @@ export function UsagePage({ roster, actions, focusId, run = promise => promise }
     ]
   }
 
+  // The ledger range: a preset runs to the end of the current hour, a picked span to the end of its last day.
+  const spanned = spanOf(range, view.now)
+  const spendTo = keyMs(range.from ? spanned.to : view.now) + HOUR_MS
   return render(body,
     h(Tabs, { label: t('Time range'), value: rangeId, onChange: chooseRange, options: rangeOptions, boxRef: tabs, tour: 'usage-tabs' }),
+    h('span', { className: 'bt-us-scope' }, t('Only calls made on this computer')),
+    focusId ? null : h(AccountSpend, { actions, from: keyMs(spanned.from), to: spendTo }),
     view.scanning ? h('span', { className: 'bt-us-note', role: 'status' }, t('Still reading older chats; totals may grow.')) : null,
     picking ? h(SpanPicker, { span, today, oldest, active: activeDays, near: tabs, onPick: pickSpan, onClose: () => setPicking(false) }) : null)
 }
@@ -615,6 +643,7 @@ export const USAGE_CSS = `
 .bt-us-top{position:relative;z-index:4;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .bt-us-limit{margin-left:auto;display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:13px;color:var(--bt-ink-2)}
 .bt-us-limit .bt-set-number{width:96px}
+.bt-us-limit-note{font-size:12px;color:var(--bt-ink-3)}
 /* Scrolls instead of running past the page when the column is narrower than the tabs. */
 .bt-us-tabs{position:relative;display:inline-flex;flex:none;max-width:100%;overflow-x:auto;scrollbar-width:none;padding:3px;border-radius:999px;background:var(--bt-hover)}
 .bt-us-tabs::-webkit-scrollbar{display:none}
@@ -657,6 +686,7 @@ export const USAGE_CSS = `
 .bt-us-tabs button:hover,.bt-us-tabs button[aria-pressed=true]{color:var(--bt-ink)}
 .bt-us-tabs:not([data-glide]) button[aria-pressed=true]{background:var(--bt-card)}
 .bt-us-tabs>.bt-thumb{top:3px;bottom:3px;border-radius:999px;background:var(--bt-card);box-shadow:0 1px 3px rgba(0,0,0,.08),0 0 0 .5px var(--bt-line-2)}
+.bt-us-scope{font-size:12px;line-height:16px;color:var(--bt-ink-3)}
 .bt-us-note{display:inline-flex;align-items:center;gap:8px;font-size:12px;line-height:16px;color:var(--bt-ink-3)}
 .bt-us-note::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--bt-accent);animation:bt-us-pulse 1.4s ease-in-out infinite}
 .bt-us-sheet{display:flex;flex-direction:column;gap:4px}

@@ -60,3 +60,25 @@
 .empty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; min-height:200px; color:var(--dsw-alias-label-secondary); text-align:center; }
 .empty strong { color:var(--dsw-alias-label-primary); font-weight:600; }
 @media (prefers-reduced-motion:reduce) { .live { animation:none; } }
+
+/* the rank card's date panel: date choices and a calendar */
+.step { flex:none; display:grid; place-items:center; width:28px; height:28px; padding:0; border:0; border-radius:999px; background:transparent; color:var(--dsw-alias-label-secondary); cursor:pointer; }
+.step:hover:not(:disabled) { background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); }
+.step:disabled { opacity:.35; cursor:default; }
+.chip:disabled { opacity:.45; cursor:default; }
+.chip:disabled:hover { color:var(--dsw-alias-label-secondary); }
+.panel { display:flex; flex-direction:column; gap:10px; padding:12px; border-radius:16px; background:var(--dsw-alias-bg-layer-2); }
+.panel .chip { background:var(--dsw-alias-bg-layer-1); }
+.panel .chip[aria-pressed=true] { background:var(--dsw-alias-label-primary); }
+.panelFoot { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.warn { color:var(--dsw-alias-state-error-primary); font-size:12px; }
+.calendar { display:flex; flex-direction:column; gap:6px; }
+.calendarHead { display:flex; align-items:center; justify-content:space-between; }
+.calendarHead strong { font-size:13px; font-weight:500; }
+.days { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:2px; }
+.weekday { padding:4px 0; color:var(--dsw-alias-label-secondary); font-size:11.5px; text-align:center; }
+.day { height:30px; padding:0; border:0; border-radius:9px; background:transparent; color:inherit; font:inherit; font-size:12.5px; font-variant-numeric:tabular-nums; cursor:pointer; }
+.day:hover:not(:disabled) { background:var(--dsw-alias-bg-layer-1); }
+.day:disabled { color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary)); opacity:.45; cursor:default; }
+.dayIn { background:var(--dsw-alias-bg-layer-1); }
+.dayEnd, .dayEnd:hover:not(:disabled) { background:var(--dsw-alias-label-primary); color:var(--dsw-alias-bg-layer-1); }

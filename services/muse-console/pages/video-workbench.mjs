@@ -9,6 +9,7 @@
  * address fragment (`:target`). `assets/live.js` re-reads the region while the page is open.
  */
 import {escape,seg,number} from '../html.mjs';
+import {whoText,MUSE} from '../who.mjs';
 import {projectHref} from './projects.mjs';
 import {assetCardHref} from './asset-cards.mjs';
 import {MAKING,versionsByShot,assetVersion} from '../video-workbench.mjs';
@@ -53,13 +54,17 @@ export function workbenchHref(base,name,view={}){
 const projectTabs=(base,name)=>seg([{label:'总览',on:false,href:projectHref(base,name)},{label:'工作台',on:true,href:workbenchHref(base,name)},
  {label:'资产',on:false,href:projectHref(base,name,'assets')},{label:'资产卡',on:false,href:assetCardHref(base,name)}],'项目');
 
+// The workbench shows the gateway's video projects only; videos generated outside one show on the drama's overview, not here.
+const noProject=(base,name)=>`<p class="wnote">这部剧还没有工作台视频项目。总览里的视频是直接生成的，没有排进分集和镜头。 <a href="${escape(projectHref(base,name))}">回总览看视频</a></p>`;
+
 /**
  * The workbench page body.
- * @param {object} data `{base, name, tab, csrf, viewer, project, episode, clips, assets, thumbs, me, confirm, why, kind, cards, jobs, error, nameOf, now}`:
+ * @param {object} data `{base, name, tab, csrf, viewer, project, episode, clips, assets, thumbs, me, confirm, why, receipt, confirmAgain, kind, cards, jobs, error, nameOf, now}`:
  *  console path prefix, drama title, tab (`assets|video|jobs`), the viewer's form token and account, the video project
  *  (null when the drama has none), the shown episode with its shots, its clips with their trace, card items by asset name,
  *  signed picture links by result reference, the viewer's own money (`{left_fen,total_fen}` or null), the confirmation of
- *  one shot (`{shot, quote?, why?, requestId}` or null), a refusal to show, the asset kind filter, asset card items for the
+ *  one shot (`{shot, job, quote?, why?, requestId}` or null), a refusal to show, an unresolved submit with its original retry,
+ *  whether a refusal permits a new confirmation, the asset kind filter, asset card items for the
  *  资产 tab, the 生成任务 rows (`{clips, places}`), a sentence when the gateway could not be read, names and the clock.
  * @returns {string} Body HTML.
  */
@@ -68,7 +73,7 @@ export function workbenchBody(data){
  const meter=me&&Number.isFinite(me.left_fen)&&Number.isFinite(me.total_fen)?`<span class="wmeter">额度剩 <b>${fen(me.left_fen)}</b> / ${fen(me.total_fen)}<span class="wtrack"><i style="width:${me.total_fen>0?Math.max(0,Math.min(100,Math.round(100*me.left_fen/me.total_fen))):0}%"></i></span></span>`:'';
  const tabs=seg([{label:'资产',on:tab==='assets',href:workbenchHref(base,name,{w:'assets'})},{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
   {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'工作台');
- const main=tab==='assets'?assetsTab(data):data.error?`<p class="wnote" role="alert">${escape(data.error)}</p>`:!data.project?'<p class="wnote">还没有视频项目</p>':tab==='jobs'?jobsTab(data):videoTab(data);
+ const main=tab==='assets'?assetsTab(data):data.error?`<p class="wnote" role="alert">${escape(data.error)}</p>`:!data.project?noProject(base,name):tab==='jobs'?jobsTab(data):videoTab(data);
  return `<style>${WORKBENCH_CSS}</style><div class="wb"><div class="head"><a class="wcrumb" href="${escape(base)}/projects">项目 /</a><h1>${escape(name)}</h1>${projectTabs(base,name)}<span class="sp"></span>${meter}</div>
 ${tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs):`<div class="wbar">${tabs}</div>${main}`}</div>`;
 }
@@ -92,7 +97,7 @@ function videoTab(data){
  const cards=(episode?.shots??[]).map((shot,index)=>videoCard(data,{shot,index,versions:versions.get(shot.id)??[],may})).join('')||'<p class="wnote">这一集还没有镜头</p>';
  const traces=clips.map(clip=>traceDrawer({...data,clipsById:numbered},numbered.get(clip.id)??clip)).join('');
  return `<div data-live-part="wb" data-live="video" data-live-every="${making?4:30}"><div class="wbar"><!--tabs--><span class="sp"></span>${sum}</div>
-<div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.why&&!data.confirm?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>${traces}</div>${confirmVeil(data)}`;
+<div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.why&&!data.confirm&&!data.receipt?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>${traces}</div>${confirmVeil(data)}${receiptVeil(data)}`;
 }
 
 const mayWrite=(project,viewer)=>project.owner===viewer||(project.members??[]).includes(viewer);
@@ -154,15 +159,22 @@ function versionTile(data,shot,clip,{chosen,may}){
  return `<form method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="choose"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${data.episode.number}"><input type="hidden" name="shot" value="${shot.id}"><input type="hidden" name="clip" value="${clip.id}"><button class="vtake" aria-label="用${label}">${face}${mark}<span>${clip.n}</span></button></form>`;
 }
 
+function jubianCost(clip){
+ if(clip.cost_state==='refunded')return '已退回';
+ if(!Number.isFinite(clip.cost_fen))return '剧变费用待同步';
+ const label=clip.cost_state==='exact'?'剧变实付':clip.cost_state==='estimated'?'剧变预估':'剧变记录';
+ return label+' '+fen(clip.cost_fen);
+}
+
 function actions(data,{shot,shown,chosen,versions,may}){
  let cost='',go='';
  const confirm=label=>may?`<a class="btn sm go" href="${escape(workbenchHref(data.base,data.name,{ep:data.episode.number,confirm:shot.id}))}#${shot.id}">${label}</a>`:'';
  if(!shown)go=confirm('出这一镜');
- else if(MAKING.includes(shown.state))cost=Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · 已占住额度`:'';
- else if(shown.state==='failed'){cost=Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · ${shown.cost_fen?'按实际扣':'已退回'}`:'';go=confirm('再试');}
+ else if(MAKING.includes(shown.state))cost=shown.entrance==='jubian'?jubianCost(shown):Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · 已占住额度`:'';
+ else if(shown.state==='failed'){cost=shown.entrance==='jubian'?jubianCost(shown):shown.cost_state==='unpriced'?'费用待核对':Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · ${shown.cost_fen?'按实际扣':'已退回'}`:'';go=confirm('再试');}
  else{
   const n=(versions.find(clip=>clip.id===shown.id)??shown).n;
-  cost=shown.entrance==='jubian'?`第 ${n} 版 · ${Number.isFinite(shown.cost_fen)?'剧变扣 '+fen(shown.cost_fen):'剧变扣费等同步'}`:`第 ${n} 版 · ${shown.cost_state==='estimated'?'约':'实付'} ${fen(shown.cost_fen)}`;
+  cost=shown.entrance==='jubian'?`第 ${n} 版 · ${jubianCost(shown)}`:`第 ${n} 版 · ${shown.cost_state==='unpriced'?'费用待核对':(shown.cost_state==='estimated'?'约':'实付')+' '+fen(shown.cost_fen)}`;
   go=confirm('再出一版');
  }
  const trace=shown?`<a class="btn sm" href="#tr-${shown.id}">溯源</a>`:'';
@@ -180,22 +192,36 @@ function confirmVeil(data){
  if(!confirm)return '';
  const shot=episode?.shots.find(item=>item.id===confirm.shot);
  if(!shot)return '';
- const index=episode.shots.indexOf(shot),params={...data.project.defaults??{},...shot.params??{}};
+ const index=episode.shots.indexOf(shot),params=confirm.job;
  const back=workbenchHref(base,name,{ep:episode.number})+'#'+shot.id;
  const why=confirm.why??data.why;
  const quote=confirm.quote;
  const rows=`<dt>镜头</dt><dd>第 ${episode.number} 集 · 镜头 ${index+1}</dd><dt>模型</dt><dd>${escape(modelName(params.model))} · ${escape(upper(params.resolution))} · ${escape(params.ratio??data.project.ratio??'9:16')}</dd>
 <dt>时长</dt><dd>${escape(sec(confirm.seconds))} · ${params.audio===false?'无声':'带原声'}</dd>${quote?`<dt>约</dt><dd class="amt">${fen(quote.fen)}</dd><dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
- const form=quote&&!why?`<form method="post" action="${escape(base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="generate"><input type="hidden" name="p" value="${escape(name)}"><input type="hidden" name="ep" value="${episode.number}"><input type="hidden" name="shot" value="${shot.id}"><input type="hidden" name="rev" value="${shot.rev}"><input type="hidden" name="request_id" value="${escape(confirm.requestId)}"><button class="btn go">确认</button></form>`:'';
+ const form=quote&&confirm.requestId&&!confirm.why&&(!data.why||data.confirmAgain)
+  ?generateForm(data,{episode:episode.number,shot:shot.id,rev:shot.rev,requestId:confirm.requestId},'确认'):'';
  return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${why?`<p class="wwhy" role="alert">${escape(why)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form}</div></div></div>`;
+}
+
+function generateForm(data,{episode,shot,rev,requestId},label){
+ return `<form method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="generate"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${episode}"><input type="hidden" name="shot" value="${shot}"><input type="hidden" name="rev" value="${rev}"><input type="hidden" name="request_id" value="${escape(requestId)}"><button class="btn go">${label}</button></form>`;
+}
+
+function receiptVeil(data){
+ if(!data.receipt)return '';
+ const jobs=workbenchHref(data.base,data.name,{w:'jobs'});
+ const form=data.receipt.retry?generateForm(data,data.receipt.retry,'重试原单'):'';
+ const message=form?data.why:'暂时无法确认是否已提交，请先查看生成任务';
+ return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wreceipt"><div class="wconfirm"><h3 id="wreceipt">提交结果待确认</h3><p class="wwhy" role="alert">${escape(message)}</p><div class="acts"><a class="btn" href="${escape(jobs)}">查看生成任务</a>${form}</div></div></div>`;
 }
 
 // ---- 溯源 ----
 
-// A clip started on the 剧变 website is kept under the project owner; who on 剧变 started it is not known here.
+// Synced 剧变 tasks use the project owner's account because the copy lacks the submitter.
 function who(clip,nameOf){
+ if(clip.via==='jubian_web')return '剧变同步，发起人未知';
  const person=nameOf(clip.account);
- return clip.via==='console'?`${person} 在管理台出的`:clip.via==='jubian_web'?'有人在剧变网页上出的':clip.entrance==='jubian'?`Muse 替${person}在剧变提交的`:`Muse 替${person}出的`;
+ return clip.via==='console'?`${person} 在管理台出的`:clip.entrance==='jubian'?`Muse 替${person}在剧变提交的`:`Muse 替${person}出的`;
 }
 
 function traceDrawer(data,clip,place){
@@ -205,8 +231,8 @@ function traceDrawer(data,clip,place){
  const where=!clip.shots?.length?board:place??(data.episode?`第 ${data.episode.number} 集 · 镜头 ${shotSpan(clip.shots,data.episode.shots)}`:'');
  const task=jb?`剧变任务 <span class="mono">${escape(clip.jubian?.task_id??'—')}</span>${clip.jubian?.storyboard_id?` · 分镜卡 <span class="mono">${escape(clip.jubian.storyboard_id)}</span>`:''}`:`<span class="mono">${escape(clip.job_id??'—')}</span>`;
  const model=[jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):'',m.ratio??'',Number.isFinite(m.seconds??clip.seconds)?sec(m.seconds??clip.seconds):'',m.audio===false?'无声':m.audio===true?'带原声':''].filter(Boolean).join(' · ');
- const cost=jb?(Number.isFinite(clip.cost_fen)?`剧变扣 ${fen(clip.cost_fen)} · 不占我们的额度`:'还在出，剧变扣多少等同步'):
-  [Number.isFinite(clip.quote_fen)?`报价 ${fen(clip.quote_fen)}`:'',clip.state==='done'&&Number.isFinite(clip.cost_fen)?`${clip.cost_state==='estimated'?'约':'实付'} ${fen(clip.cost_fen)}`:clip.state==='failed'?(clip.cost_fen?`扣 ${fen(clip.cost_fen)}`:'已退回'):'',`扣${nameOf(clip.account)}的额度`].filter(Boolean).join(' · ');
+ const cost=jb?`${jubianCost(clip)} · 不占我们的额度`:
+  [Number.isFinite(clip.quote_fen)?`报价 ${fen(clip.quote_fen)}`:'',clip.cost_state==='unpriced'?'费用待核对':clip.state==='done'&&Number.isFinite(clip.cost_fen)?`${clip.cost_state==='estimated'?'约':'实付'} ${fen(clip.cost_fen)}`:clip.state==='failed'?(clip.cost_fen?`扣 ${fen(clip.cost_fen)}`:'已退回'):'',`扣${nameOf(clip.account)}的额度`].filter(Boolean).join(' · ');
  const old=clip.replaces?clipsById?.get(clip.replaces):null;
  const rows=[['入口',jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'],['任务号',task],['镜头',!clip.shots?.length?`<span class="wmiss">没对上：${escape(who(clip,nameOf))}</span>`:''],['模型',escape(model||'—')],['花费',escape(cost)],
   ['谁',escape(who(clip,nameOf)+' · '+when(clip.created_at,now))],['状态',`<span class="${STATE_CLASS[clip.state]??''}">${STATE_WORDS[clip.state]??escape(clip.state)}</span>${clip.reason?' · '+escape(clip.reason):''}`],
@@ -237,10 +263,10 @@ function jobsTab(data){
  if(!jobs.clips.length)return '<p class="wnote">还没有生成任务</p>';
  const rows=jobs.clips.map(clip=>{
   const place=jobs.places.get(clip.id)??{},jb=clip.entrance==='jubian',m=clip.model??{};
-  const person=clip.via==='muse'?`Muse（${nameOf(clip.account)}）`:clip.via==='jubian_web'?'剧变网页':nameOf(clip.account);
+  const person=clip.via==='muse'?whoText(nameOf(clip.account),MUSE):clip.via==='jubian_web'?'发起人未知':nameOf(clip.account);
   const at=!clip.shots?.length?`<span class="wmiss">没对上镜头</span>${clip.jubian?.storyboard_id?` · 分镜卡 ${escape(clip.jubian.storyboard_id)}`:''}`:`${place.episode??'—'} · ${escape(place.span??'—')}`;
   const state=`<span class="${STATE_CLASS[clip.state]??''}">${STATE_WORDS[clip.state]??escape(clip.state)}</span>${clip.state==='done'&&place.n?` · 第 ${place.n} 版`:''}`;
-  const cost=jb?(Number.isFinite(clip.cost_fen)?'剧变扣 '+fen(clip.cost_fen):'—'):clip.state==='done'||clip.state==='failed'?fen(clip.cost_fen??0):Number.isFinite(clip.quote_fen)?'报价 '+fen(clip.quote_fen):'—';
+  const cost=jb?jubianCost(clip):clip.cost_state==='unpriced'?'费用待核对':clip.state==='done'||clip.state==='failed'?fen(clip.cost_fen??0):Number.isFinite(clip.quote_fen)?'报价 '+fen(clip.quote_fen):'—';
   const link=jb&&jobs.jubianProject?` · <a class="wjb" href="${escape(base)}/jubian/project?id=${encodeURIComponent(jobs.jubianProject)}">剧变项目</a>`:'';
   return `<tr data-key="${clip.id}"><td>${escape(when(clip.created_at,now))}</td><td>${escape(person)}</td><td>${jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'}</td><td>${at}</td><td>${escape([jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):''].filter(Boolean).join(' · '))}</td><td class="num">${Number.isFinite(clip.seconds??m.seconds)?Math.round((clip.seconds??m.seconds)*10)/10:'—'}</td><td>${state}</td><td class="num">${escape(cost)}</td><td><a href="#tr-${clip.id}">溯源</a>${link}</td></tr>`;
  }).join('');

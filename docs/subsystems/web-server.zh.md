@@ -247,6 +247,19 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 @Remote('dataWorks') async dataWorks(request: MuseDataWorksRequest): Promise<MuseDataWorks>
 
 /**
+ * The data station's rank filter choices (数据榜), which the data drawer and the rank card draw their filters from.
+ * @returns Categories, platforms in order with their lists, defaults and the longest range.
+ */
+@Remote('dataRankOptions') async dataRankOptions(): Promise<MuseRankOptions>
+
+/**
+ * One data-station rank list (数据榜) as the signed-in member, as the data drawer and the rank card show it.
+ * @param filter - Platform, list and category IDs, optional Beijing dates, words and page.
+ * @returns One page of the list with what it covers.
+ */
+@Remote('dataRank') async dataRank(filter: MuseRankFilter): Promise<MuseRankView>
+
+/**
  * The 绿泡泡 collector's connection to the data station.
  * @returns Its state, label and message.
  */
@@ -257,6 +270,13 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
  * @returns One state per connector, each with the web page where its token is saved.
  */
 @Remote('connectorStates') async connectorStates(): Promise<MuseConnectorStates>
+
+/**
+ * The latest copy of the desktop 剧变 token to this person's 剧变 connector on the gateway, after every copy already
+ * started has finished. The token itself is never returned.
+ * @returns `idle`, `signed-out`, `saved` with what the gateway's test found, or `failed` with the reason.
+ */
+@Remote('jubianConsoleSave') async jubianConsoleSave(): Promise<MuseJubianConsoleSave>
 
 /**
  * Company services and model routes, as the signed-in administrator.
@@ -334,6 +354,15 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 @Remote('videoModels') async videoModels(): Promise<MuseVideoModelView[]>
 
 /**
+ * The video settings a Bot keeps after the person picks a video model in the Bot's settings; nothing is saved here.
+ * This Host-only method is absent from the renderer's Remote interface; the caller saves the answer as the Bot's `video` setting.
+ * @param saved - The Bot's saved video settings, as stored.
+ * @param model - The model picked.
+ * @returns The model with each saved choice it also takes.
+ */
+async videoModelSettings(saved: unknown, model: string): Promise<MuseVideoSettings>
+
+/**
  * A new estimate for a video batch that awaits confirmation, with scalar edits; nothing is saved or asked.
  * @param batchId - The awaiting batch, as `video_generate` with `quote` returned it.
  * @param edits - Model, resolution, ratio, sound and an episode range.
@@ -349,6 +378,24 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
  * @returns The batch, identifiers and references only.
  */
 @Remote('videoBatch') async videoBatch(batchId: string, episode?: string): Promise<MuseVideoBatchReading>
+
+/**
+ * The video batches the given conversations confirmed, as a Bot or group page's background bubble shows them: running
+ * and interrupted batches, and a batch that stopped early other than by the person until `videoBatchStoppedShownMs`
+ * after it ended.
+ * @param sessionIds - The page's conversations.
+ * @returns At most 20 batches, newest first, and how many more match.
+ */
+@Remote('videoBatchActivity') async videoBatchActivity(sessionIds: readonly SessionId[]): Promise<MuseVideoBatchActivities>
+
+/**
+ * Stop a video batch for the person, as `video_batch` stop does: a running batch submits nothing new and follows its
+ * in-flight shots to their end, an interrupted one follows its in-flight shots, and an awaiting one is dropped. The
+ * confirming conversation is told when the batch ends.
+ * @param batchId - The batch.
+ * @returns Completion after the stop is saved.
+ */
+@Remote('videoBatchStop') async videoBatchStop(batchId: string): Promise<void>
 
 /**
  * Submit one explicitly authored remark to the signed-in Muse account's inbox.
@@ -390,6 +437,13 @@ async readLocalStatus(): Promise<MuseAccountStatus>
 @Remote('credit') async credit(): Promise<MuseCreditMe>
 
 /**
+ * What the signed-in account spent over a range on every device, chat included, for the settings usage page.
+ * @param range - Start and end in ms.
+ * @returns Total and chat fen and the range the ledger counted.
+ */
+@Remote('creditSpent') async creditSpent(range: MuseCreditSpentRequest): Promise<MuseCreditSpent>
+
+/**
  * Spending totals within the signed-in person's reach. Host only; failures keep their `MuseCreditError` code and sentence.
  * @param query - Grouping, whom it covers (`me`, an account, `group:<lead>`, `dept:<id>`, `all`) and an optional range in ms.
  * @param signal - Caller cancellation.
@@ -408,14 +462,15 @@ async creditWallets(signal?: AbortSignal): Promise<MuseCreditWallets>
  * The newest transfers into or out of one wallet the signed-in person may read. Host only.
  * @param wallet - Wallet id; omission reads the person's own.
  * @param signal - Caller cancellation.
+ * @param expectedLogin - Original login identifier when recovering a transfer receipt.
  * @returns Up to 50 transfers, newest first.
  */
-async creditTransfers(wallet: string | undefined, signal?: AbortSignal): Promise<MuseCreditTransfers>
+async creditTransfers(wallet: string | undefined, signal?: AbortSignal, expectedLogin?: string): Promise<MuseCreditTransfers>
 
 /**
  * Move money within the signed-in person's reach, booked as done through Muse. Host only and never a Remote method:
  * only Host code that has checked who asked may call it. Sent once; a lost answer is `uncertain`.
- * @param request - Request id, wallets, whole fen and an optional reason.
+ * @param request - Request id, original login, wallets, whole fen and an optional reason.
  * @param signal - Caller cancellation.
  * @returns The legs booked and both wallets afterwards.
  */
@@ -429,11 +484,18 @@ async creditTransfer(request: MuseCreditTransferRequest, signal?: AbortSignal): 
 @Remote('status') async status(request: MuseAccountStatusRequest): Promise<MuseAccountStatus>
 
 /**
- * Read profile, assigned groups, and token usage for the saved Muse login.
- * @param request - Usage period and page; omission of fields selects gateway defaults.
+ * Read profile and assigned groups for the saved Muse login; legacy gateways also return token usage.
+ * @param request - Usage period and page for legacy gateways; omission of fields selects gateway defaults.
  * @returns Validated current-account data without credentials or model content.
  */
 @Remote('details') async details(request: MuseAccountDetailsRequest): Promise<MuseAccountDetails>
+
+/**
+ * Read one account-data-v1 usage page for the saved Muse login, apart from {@link details}.
+ * @param request - Usage period, range and cursor; omission of fields selects gateway defaults.
+ * @returns Validated relay usage without credentials or model content.
+ */
+@Remote('usage') async usage(request: MuseAccountDetailsRequest): Promise<MuseAccountRelayUsage>
 
 /**
  * Sign in using UI-submitted credentials; registration requires an explicit choice.
@@ -468,6 +530,8 @@ async creditTransfer(request: MuseCreditTransferRequest, signal?: AbortSignal): 
  */
 @Remote('cancelBrowserLogin') async cancelBrowserLogin(id: MuseBrowserLoginId): Promise<MuseAccountStatus>
 ```
+
+Types: [SessionId](core.zh.md)
 
 Source: [`packages/host/muse-account/src/service.ts`](../../packages/host/muse-account/src/service.ts)
 

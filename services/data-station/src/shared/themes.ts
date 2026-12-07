@@ -13,6 +13,19 @@ const HEAT_KEYS: Record<Platform, readonly string[]> = {
 };
 
 /**
+ * A work's heat: its first preferred heat metric that has a value.
+ * @param work A work's platform and metrics.
+ * @returns The value, or null when none of the platform's heat metrics is known.
+ */
+export function workHeat(work: { platform: Platform; metrics: readonly { key: string; value: number | null }[] }): number | null {
+  for (const key of HEAT_KEYS[work.platform]) {
+    const value = work.metrics.find(metric => metric.key === key)?.value;
+    if (value != null) return value;
+  }
+  return null;
+}
+
+/**
  * Returns the metric key summed into heat for one platform from the keys its collection carries.
  * @param platform Platform being aggregated.
  * @param keys Metric keys present in that platform's latest collection, in the order they were stored.

@@ -11,7 +11,7 @@
  *
  * @module
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -23,8 +23,13 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { GENERATION_RATIOS, generationFailure, type MuseImageGeneration, type MuseImageItem } from './generation-tools.ts'
-import type { MuseGenerationJobId, MuseGenerationRatio } from './generation-types.ts'
+import { PORTRAIT_ID, type MuseGenerationClient } from './generation.ts'
+import {
+  GENERATION_RATIOS, IMAGE_CHECK, generationFailure, type MuseGenerationUploads, type MuseImageGeneration, type MuseImageItem,
+} from './generation-tools.ts'
+import type {
+  MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef, MusePortrait, MusePortraitId, MusePortraitStatus,
+} from './generation-types.ts'
 
 /** The tool that shows the card; its calls carry `{ kind, project }` for the chat to draw the card from. */
 export const ASSET_CARD_TOOL = 'muse_asset_card'
@@ -42,6 +47,7 @@ const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.j
 const CARD_FILE = 'asset-card.json'
 const ASSET_DIR = 'assets'
 const MAX_ITEMS = 200
+const LEGACY_PUBLICATION_REVIEW = '旧发布回执缺少原请求或精确版本编号，请先在剧变核对，保留原发布记录'
 
 /** One made, making or failed image of an asset. */
 export interface AssetVersion {
@@ -64,11 +70,59 @@ export interface AssetVersion {
   readonly ref?: string | undefined
   /** This version in the drama's 剧变 asset library, once it was the version in use. */
   readonly jubian?: AssetJubian | undefined
+  /** Receipts for earlier categories of this asset, kept when the asset's category changes. */
+  readonly jubian_history?: Partial<Record<AssetCategory, AssetJubian>> | undefined
+  /** This character image as a 剧变 portrait, once the gateway registered it. */
+  readonly portrait?: AssetPortrait | undefined
+}
+
+/**
+ * A character image registered as a 剧变 portrait: `pending` until the first video that names it, then `active`, or `failed`
+ * with 剧变's reason, after which a video naming it uses the original image.
+ */
+export interface AssetPortrait {
+  readonly char_id: MusePortraitId
+  readonly status: MusePortraitStatus
+  readonly fail_reason?: string | undefined
+  /** When this computer last read the state from the gateway, ISO 8601. */
+  readonly checked_at: string
+}
+
+/** The gateway's portrait registration, as the asset card calls it. */
+export interface AssetPortraitService {
+  /** Register a stored image as a portrait; free, and the same image returns the same portrait. */
+  enrol(image: MuseGenerationRef, signal: AbortSignal): Promise<MusePortrait>
+  /** Read where a portrait's enrolment stands. */
+  status(id: MusePortraitId, signal: AbortSignal): Promise<MusePortrait>
+  /** Upload an image of the project, for a version the gateway holds no reference of. */
+  upload(project: string, file: string, signal: AbortSignal): Promise<MuseGenerationRef>
+}
+
+/**
+ * The portrait service of the gateway: registration and reads through the current login, and uploads through the shared cache.
+ * @param client - Current-login gateway transport.
+ * @param uploads - The upload cache the generation tools share.
+ * @returns The service.
+ */
+export function gatewayPortraits(client: Pick<MuseGenerationClient, 'enrolPortrait' | 'portrait'>,
+  uploads: Pick<MuseGenerationUploads, 'upload'>): AssetPortraitService {
+  return { enrol: async (image, signal) => await client.enrolPortrait(image, signal),
+    status: async (id, signal) => await client.portrait(id, signal),
+    upload: async (project, file, signal) => await uploads.upload(project, file, 'image', signal) }
+}
+
+/** Portrait registration of character images: the gateway calls, how many run at once and how often a pending one is read again. */
+export interface AssetPortraitOptions {
+  readonly service: AssetPortraitService
+  /** Character images registered or read at once. */
+  readonly concurrency: number
+  /** How old a pending portrait's saved state may be before reading the card asks the gateway again. */
+  readonly checkMs: number
 }
 
 /**
  * Where a version stands in the drama's 剧变 asset library: `syncing` while it is uploaded, published and reviewed by 剧变
- * (`status` is `hosting` while 剧变's review or cast flag is not there yet), `done` once storyboard cards and videos can use it,
+ * (`status` is `hosting` while review, casting, or channel IDs need verification), `done` once storyboard cards and videos can use it,
  * `failed` with the reason, and `no-project` when the project names no 剧变 project. Records written before publication
  * existed mark `done` once registered and carry no `material_id`.
  */
@@ -78,6 +132,8 @@ export interface AssetJubian {
   readonly url?: string | undefined
   readonly status?: string | undefined
   readonly script_id?: number | undefined
+  /** Include this category in the key when publishing an image already published under a different category. */
+  readonly key_category?: AssetCategory | undefined
   /** The 剧变 image asset; later versions of the same item become versions of this asset. */
   readonly asset_id?: string | null | undefined
   /** The version's ID in that asset's version list. */
@@ -88,6 +144,9 @@ export interface AssetJubian {
   readonly publish_key?: string | undefined
   /** The 剧变 asset that first publication joined as a version, or null when it made a new asset; every retry keeps it. */
   readonly parent_asset_id?: number | null | undefined
+  /** The first publication's name and category. A retry uses these even when the card has been edited. */
+  readonly publish_name?: string | undefined
+  readonly publish_category?: Exclude<AssetCategory, 'poster'> | undefined
   readonly reason?: string | undefined
 }
 
@@ -96,11 +155,26 @@ export interface AssetSyncService {
   upload(request: AssetSyncUploadRequest): Promise<AssetSyncUploaded>
   register(request: AssetSyncRegisterRequest): Promise<AssetSyncRegistered>
   publish(request: AssetSyncPublishRequest): Promise<AssetSyncPublished>
+  selectVersion(request: AssetSyncSelectionRequest): Promise<AssetSyncPublished>
 }
 
 /** One uploaded image to publish, optionally as a new version of an existing 剧变 asset. */
 export interface AssetSyncPublishRequest extends AssetSyncRegisterRequest {
   readonly parentAssetId?: number | undefined
+  readonly scriptId?: number | undefined
+  readonly castingKey?: string | undefined
+  readonly signal?: AbortSignal | undefined
+}
+
+/** An exact published material, bound to the current selection's casting key. */
+export interface AssetSyncSelectionRequest {
+  readonly projectDir: string
+  readonly kind: AssetSyncRegisterRequest['kind']
+  readonly scriptId: number
+  readonly assetId: number
+  readonly materialId: number
+  readonly url: string
+  readonly castingKey: string
   readonly signal?: AbortSignal | undefined
 }
 
@@ -152,10 +226,14 @@ export interface AssetItem {
   readonly ratio?: MuseGenerationRatio | undefined
   /** Reference images, relative to the project. */
   readonly files?: readonly string[] | undefined
+  /** Whether the person asked for readable words in the image, such as a prop's title; the prompt then asks only for no real brands. */
+  readonly allow_text?: boolean | undefined
   /** The quote of one more version, in fen; null when the gateway gave none, absent before the first quote. */
   readonly quote_fen?: number | null | undefined
   /** The version in use. */
   readonly picked?: number | undefined
+  /** Confirmation key for the current choice of version and category. */
+  readonly casting_key?: string | undefined
   readonly versions: readonly AssetVersion[]
 }
 
@@ -188,6 +266,8 @@ export interface AssetCardOptions {
   readonly publish?: ((card: Record<string, unknown>) => Promise<void>) | undefined
   /** How long an image is followed after it was submitted before it is shown as not made. */
   readonly followMs: number
+  /** Register character images as 剧变 portraits; absent, none is registered. */
+  readonly portraits?: AssetPortraitOptions | undefined
 }
 
 const fail = (message: string): never => { throw new ToolArgsError([message]) }
@@ -250,6 +330,8 @@ export function assetCardFrom(value: unknown): AssetCard {
     if (ratio !== undefined && !GENERATION_RATIOS.includes(ratio as MuseGenerationRatio)) fail(`${at}的 ratio 不对。`)
     const files = raw['files']
     if (files !== undefined && !(Array.isArray(files) && files.every(file => typeof file === 'string'))) fail(`${at}的 files 要是路径列表。`)
+    const allowText = raw['allow_text']
+    if (allowText !== undefined && typeof allowText !== 'boolean') fail(`${at}的 allow_text 要是 true 或 false。`)
     const versions = (raw['versions'] as unknown[]).map((version, place): AssetVersion => {
       const where = `${at}的第 ${place + 1} 版`
       if (!isObject(version) || typeof version['n'] !== 'number' || !['making', 'done', 'failed'].includes(version['state'] as string)
@@ -259,29 +341,113 @@ export function assetCardFrom(value: unknown): AssetCard {
         ...optional('request_id', optionalString(version['request_id'])), ...optional('job_id', optionalString(version['job_id'])),
         ...(cost === undefined ? {} : { cost_fen: fen(cost) ?? null }), ...optional('file', optionalString(version['file'])),
         ...optional('reason', optionalString(version['reason'])), ...optional('ref', optionalString(version['ref'])),
-        ...optional('jubian', jubianFrom(version['jubian'])) }
+        ...optional('jubian', jubianFrom(version['jubian'])),
+        ...optional('jubian_history', jubianHistoryFrom(version['jubian_history'])),
+        ...optional('portrait', portraitFrom(version['portrait'])) }
     })
     const picked = raw['picked']
     return { id: raw['id'], category: category as AssetCategory, name: raw['name'], prompt: raw['prompt'],
       ...(ratio === undefined ? {} : { ratio: ratio as MuseGenerationRatio }), ...(files === undefined ? {} : { files: files as string[] }),
+      ...(typeof allowText === 'boolean' ? { allow_text: allowText } : {}),
       ...(raw['quote_fen'] === undefined ? {} : { quote_fen: fen(raw['quote_fen']) ?? null }),
-      ...(typeof picked === 'number' ? { picked } : {}), versions }
+      ...(typeof picked === 'number' ? { picked } : {}), ...optional('casting_key', optionalString(raw['casting_key'])), versions }
   })
   return { version: 1, ...optional('title', optionalString(card['title'])), items }
 }
 
 const JUBIAN_STATES = ['syncing', 'done', 'failed', 'no-project'] as const
+const PORTRAIT_STATES: readonly MusePortraitStatus[] = ['pending', 'active', 'failed']
+
+/** A version's portrait as the file holds it; one that cannot be read is left out, so the version is registered again. */
+function portraitFrom(value: unknown): AssetPortrait | undefined {
+  if (!isObject(value) || typeof value['char_id'] !== 'string' || !PORTRAIT_ID.test(value['char_id'])
+    || !PORTRAIT_STATES.includes(value['status'] as MusePortraitStatus) || typeof value['checked_at'] !== 'string') return undefined
+  return { char_id: brandString<MusePortraitId>(value['char_id']), status: value['status'] as MusePortraitStatus,
+    ...optional('fail_reason', optionalString(value['fail_reason'])), checked_at: value['checked_at'] }
+}
+
+/** A portrait the gateway reported, as the version keeps it. */
+const portraitRecord = (portrait: MusePortrait): AssetPortrait => ({ char_id: portrait.char_id, status: portrait.status,
+  ...optional('fail_reason', portrait.fail_reason), checked_at: new Date().toISOString() })
 
 /** A version's 剧变 record as the file holds it; one that cannot be read is left out, so the next pick registers again. */
 function jubianFrom(value: unknown): AssetJubian | undefined {
   if (!isObject(value) || !JUBIAN_STATES.includes(value['state'] as AssetJubian['state'])) return undefined
   const script = value['script_id'], asset = value['asset_id'], material = value['material_id'], hosted = value['hs_asset_id'], parent = value['parent_asset_id']
-  return { state: value['state'] as AssetJubian['state'], ...optional('url', optionalString(value['url'])),
+  const category = ASSET_CATEGORIES.find(kind => kind === value['key_category'])
+  const publishCategory = publishKind(value['publish_category'])
+  const receipt: AssetJubian = { state: value['state'] as AssetJubian['state'], ...optional('url', optionalString(value['url'])),
     ...optional('status', optionalString(value['status'])), ...(typeof script === 'number' ? { script_id: script } : {}),
+    ...optional('key_category', category), ...optional('publish_name', optionalString(value['publish_name'])),
+    ...optional('publish_category', publishCategory),
     ...(typeof asset === 'string' || asset === null ? { asset_id: asset } : {}),
     ...(typeof material === 'number' || material === null ? { material_id: material } : {}),
     ...(typeof hosted === 'string' || hosted === null ? { hs_asset_id: hosted } : {}), ...optional('publish_key', optionalString(value['publish_key'])),
     ...(Number.isSafeInteger(parent) || parent === null ? { parent_asset_id: parent as number | null } : {}), ...optional('reason', optionalString(value['reason'])) }
+  return needsPublicationReview(receipt) ? { ...receipt, state: 'syncing', status: 'hosting', reason: LEGACY_PUBLICATION_REVIEW } : receipt
+}
+
+function jubianHistoryFrom(value: unknown): AssetVersion['jubian_history'] {
+  if (!isObject(value)) return undefined
+  const entries = ASSET_CATEGORIES.flatMap((category) => {
+    const receipt = jubianFrom(value[category])
+    return receipt === undefined ? [] : [[category, receipt] as const]
+  })
+  return entries.length === 0 ? undefined : Object.fromEntries(entries)
+}
+
+/** Keep previous receipts without presenting them as publications of the new category. */
+function reclassifyVersion(version: AssetVersion, previous: AssetCategory, category: AssetCategory): AssetVersion {
+  const current = version.jubian_history?.[category]
+  const history: Partial<Record<AssetCategory, AssetJubian>> = {}
+  for (const kind of ASSET_CATEGORIES) {
+    const receipt = version.jubian_history?.[kind]
+    if (kind !== category && receipt !== undefined) history[kind] = receipt
+  }
+  if (version.jubian !== undefined) history[previous] = version.jubian
+  return { ...version, jubian: current, jubian_history: Object.keys(history).length === 0 ? undefined : history }
+}
+
+function publishKind(value: unknown): AssetSyncRegisterRequest['kind'] | undefined {
+  return value === 'character' || value === 'scene' || value === 'prop' ? value : undefined
+}
+
+function recordedMaterial(receipt: AssetJubian | undefined) {
+  if (receipt?.url === undefined || typeof receipt.script_id !== 'number' || typeof receipt.material_id !== 'number') return undefined
+  const assetId = Number(receipt.asset_id)
+  if (!Number.isSafeInteger(assetId) || assetId <= 0 || !Number.isSafeInteger(receipt.material_id) || receipt.material_id <= 0
+    || !Number.isSafeInteger(receipt.script_id) || receipt.script_id <= 0) return undefined
+  return { scriptId: receipt.script_id, assetId, materialId: receipt.material_id, url: receipt.url }
+}
+
+function needsPublicationReview(receipt: AssetJubian | undefined): boolean {
+  if (receipt === undefined || recordedMaterial(receipt) !== undefined) return false
+  if (receipt.reason === LEGACY_PUBLICATION_REVIEW) return true
+  if (receipt.publish_key !== undefined) {
+    return receipt.publish_name === undefined || receipt.publish_category === undefined
+      || receipt.parent_asset_id === undefined || receipt.url === undefined
+  }
+  return (receipt.publish_name === undefined || receipt.publish_category === undefined)
+    && (receipt.state === 'done' || receipt.url !== undefined || receipt.asset_id != null)
+}
+
+function newCastingKey(): string {
+  return `muse-asset-cast-${randomUUID()}`
+}
+
+/** Persist the operation before background work can confirm the version in 剧变. */
+function chooseAssetVersion(item: AssetItem, n: number, categoryChanged = false): AssetItem {
+  if (item.category === 'poster') return { ...item, picked: n, casting_key: undefined }
+  const current = item.versions.find(version => version.n === n)?.jubian
+  const same = item.picked === n && !categoryChanged
+  if (same && item.casting_key !== undefined) return item
+  const casting = same && current?.state !== 'done' && current?.publish_key !== undefined
+    ? `${current.publish_key}-confirm` : newCastingKey()
+  return { ...item, picked: n, casting_key: casting, versions: item.versions.map((version) => {
+    if (version.n !== n || version.jubian === undefined) return version
+    const reason = needsPublicationReview(version.jubian) ? LEGACY_PUBLICATION_REVIEW : undefined
+    return { ...version, jubian: { ...version.jubian, state: 'syncing', status: 'hosting', reason } }
+  }) }
 }
 
 function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
@@ -323,7 +489,9 @@ function summaryOf(project: string, card: AssetCard): object {
     const picked = item.versions.find(version => version.n === item.picked && version.state === 'done')
     return { id: item.id, category: item.category, name: item.name, state: assetState(item), versions: item.versions.filter(version => version.state === 'done').length,
       ...(picked?.file === undefined ? {} : { image: picked.file }),
-      ...(typeof picked?.jubian?.asset_id === 'string' ? { jubian_asset_id: picked.jubian.asset_id } : {}),
+      ...(picked?.jubian?.state === 'done' && typeof picked.jubian.asset_id === 'string' ? { jubian_asset_id: picked.jubian.asset_id } : {}),
+      ...(item.category === 'character' && picked?.portrait !== undefined ? { portrait: `portrait:${picked.portrait.char_id}`,
+        portrait_status: picked.portrait.status, ...optional('portrait_fail_reason', picked.portrait.fail_reason) } : {}),
       ...(item.quote_fen === undefined ? {} : { quote_fen: item.quote_fen }) }
   })
   const open = card.items.filter(item => ['not-made', 'failed'].includes(assetState(item)))
@@ -346,12 +514,17 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
 
   /** Read live: the follow can be stopped during any await. */
   const stopped = (): boolean => stop.signal.aborted
-  /** Work this scope waits for when it goes away: follows and 剧变 syncs. */
-  const own = (key: string, work: () => Promise<void>): void => {
-    if (following.has(key) || stopped()) return
+  /** Work this scope waits for when it goes away: follows, 剧变 syncs and portraits. Work already running under `key` is joined. */
+  const own = async (key: string, work: () => Promise<void>): Promise<void> => {
+    const known = following.get(key)
+    if (known !== undefined || stopped()) {
+      await known
+      return
+    }
     const running = work().catch((error: unknown) => { ctx.logger.warn('muse-account: asset card background work failed', error) })
       .finally(() => { following.delete(key) })
     following.set(key, running)
+    await running
   }
 
   const turns = new Map<string, Promise<unknown>>()
@@ -372,11 +545,13 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     try { parsed = JSON.parse(text) } catch (error) { return fail(`${CARD_FILE} 不是 JSON：${messageOf(error)}`) }
     return assetCardFrom(parsed)
   }
+  /** The saved card of a project, an empty one when there is none. */
+  const loadOrEmpty = async (project: string): Promise<AssetCard> => await load(project) ?? { version: 1, items: [] }
   /** Change the card of a project in its turn; `change` gets the saved card (an empty one when there is none). */
   type Changed<T> = { card: AssetCard; value: T }
   const update = async <T>(project: string, change: (card: AssetCard) => Changed<T> | Promise<Changed<T>>): Promise<Changed<T>> => {
     const changed = await inTurn(project, async () => {
-      const done = await change(await load(project) ?? { version: 1, items: [] })
+      const done = await change(await loadOrEmpty(project))
       await writeFileAtomic(join(await assetFolder(project), CARD_FILE), `${JSON.stringify(done.card, null, 2)}\n`, { mode: 0o644 })
       return done
     })
@@ -393,7 +568,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     waiting.set(project, setTimeout(() => {
       waiting.delete(project)
       dirty.add(project)
-      own(`publish\0${project}`, async () => {
+      void own(`publish\0${project}`, async () => {
         while (dirty.delete(project) && !stopped()) {
           const card = await inTurn(project, async () => await load(project))
           if (card === undefined) return
@@ -404,14 +579,14 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       })
     }, options.pollMs))
   }
-  type VersionPatch = (version: AssetVersion, item: AssetItem) => Partial<AssetVersion> & { picked?: number }
+  type VersionPatch = (version: AssetVersion, item: AssetItem) => Partial<AssetVersion> & { picked?: number; casting_key?: string }
   const changeVersion = async (project: string, id: string, n: number, patch: VersionPatch) => {
     await update(project, card => ({ value: undefined, card: { ...card, items: card.items.map((item) => {
       if (item.id !== id) return item
       const version = item.versions.find(each => each.n === n)
       if (version === undefined) return item
-      const { picked, ...rest } = patch(version, item)
-      return { ...item, ...(picked === undefined ? {} : { picked }),
+      const { picked, casting_key, ...rest } = patch(version, item)
+      return { ...item, ...optional('picked', picked), ...optional('casting_key', casting_key),
         versions: item.versions.map(each => (each.n === n ? { ...each, ...rest } : each)) }
     }) } }))
   }
@@ -426,12 +601,11 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
    * @param project - The project folder.
    * @param id - The asset.
    * @param again - Whether a version whose last try failed, or whose project named no 剧变 project, is tried again.
-   * @param resume - Whether a version left `syncing`, as by a Host restart, is continued.
    */
-  const syncPicked = (project: string, id: string, again: boolean, resume = false): void => {
+  const syncPicked = (project: string, id: string, again: boolean): void => {
     const sync = ctx.get('jubianAssetSync') as AssetSyncService | undefined
     if (sync === undefined) return
-    own(`sync\0${project}\0${id}`, async () => {
+    void own(`sync\0${project}\0${id}`, async () => {
       let retry = again
       for (;;) {
         const card = await inTurn(project, async () => await load(project))
@@ -439,61 +613,139 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         const version = item?.versions.find(each => each.n === item.picked && each.state === 'done')
         if (item === undefined || version?.file === undefined || item.category === 'poster' || stopped()) return
         const was = version.jubian?.state
-        if (was === 'done' || (was === 'syncing' && !resume) || (!retry && (was === 'failed' || was === 'no-project'))) return
+        if (was === 'done' || (!retry && (was === 'failed' || was === 'no-project' || version.jubian?.reason === LEGACY_PUBLICATION_REVIEW))) return
         retry = false
         await syncVersion(sync, project, item, version, version.file)
         const after = (await inTurn(project, async () => await load(project)))?.items.find(each => each.id === id)
-        if (after?.picked === version.n) return
+        if (after?.picked === version.n && after.category === item.category && after.casting_key === item.casting_key) return
       }
     })
   }
   const syncVersion = async (sync: AssetSyncService, project: string, item: AssetItem, version: AssetVersion,
     file: string): Promise<void> => {
-    const set = async (jubian: AssetJubian): Promise<void> => { await changeVersion(project, item.id, version.n, () => ({ jubian })) }
-    let url = version.jubian?.url
-    // The target and key of the first publication of this image, kept on the version: a retry, even after another version of
-    // the asset reached 剧变 meanwhile, publishes under the same parent and key, so 剧变 sees one write.
-    let kept: Pick<AssetJubian, 'publish_key' | 'parent_asset_id'> = url !== undefined && version.jubian?.publish_key !== undefined
-      ? { publish_key: version.jubian.publish_key, parent_asset_id: version.jubian.parent_asset_id ?? null } : {}
+    const saved = version.jubian
+    const keyCategory = saved?.key_category ?? (saved === undefined && version.jubian_history !== undefined ? item.category : undefined)
+    let receipt: AssetJubian = { ...saved, ...optional('key_category', keyCategory), state: 'syncing' }
+    const set = async (fields: Partial<AssetJubian>): Promise<void> => {
+      receipt = { ...receipt, ...fields }
+      await changeVersion(project, item.id, version.n, (current, live) => {
+        if (live.category !== item.category) return { jubian_history: { ...current.jubian_history, [item.category]: receipt } }
+        if (live.picked === version.n && live.casting_key !== item.casting_key) {
+          return { jubian: { ...receipt, state: 'syncing', status: 'hosting' } }
+        }
+        return { jubian: receipt }
+      })
+    }
+    const material = recordedMaterial(saved)
+    const castingKey = item.casting_key ?? (saved?.publish_key === undefined ? undefined : `${saved.publish_key}-confirm`)
+    const kind = publishKind(saved?.publish_category ?? item.category)
+    if (kind === undefined) return
+    if (needsPublicationReview(saved) || kind !== item.category || (material !== undefined && castingKey === undefined)) {
+      await set({ state: 'syncing', status: 'hosting', reason: LEGACY_PUBLICATION_REVIEW })
+      return
+    }
     try {
-      await set({ state: 'syncing', ...optional('url', url), ...kept })
-      if (url === undefined) {
-        const uploaded = await sync.upload({ projectDir: project, file, signal: stop.signal })
-        if (uploaded.state === 'no-project') { await set({ state: 'no-project' }); return }
-        if (uploaded.state === 'refused') { await set({ state: 'failed', reason: uploaded.reason }); return }
-        url = uploaded.url
-        await set({ state: 'syncing', url })
+      const signal = stop.signal
+      let perform: () => Promise<AssetSyncPublished>
+      if (material !== undefined && castingKey !== undefined) {
+        await set({ status: 'hosting', reason: undefined })
+        perform = async () => await sync.selectVersion({ projectDir: project, kind, ...material, castingKey, signal })
+      } else {
+        let url = saved?.url, key = saved?.publish_key, parent = saved?.parent_asset_id
+        const name = saved?.publish_name ?? (item.name.includes('｜') ? item.name : `全剧｜${CATEGORY_WORDS[kind]}｜${item.name}`)
+        await set({ publish_name: name, publish_category: kind, status: undefined, reason: undefined })
+        if (url === undefined) {
+          const uploaded = await sync.upload({ projectDir: project, file, signal })
+          if (uploaded.state === 'no-project') { await set({ state: 'no-project' }); return }
+          if (uploaded.state === 'refused') { await set({ state: 'failed', reason: uploaded.reason }); return }
+          url = uploaded.url
+        }
+        if (key === undefined) {
+          // Read the first parent from receipts in this category. Reuse the saved parent and key for every later attempt.
+          parent = item.versions.map(each => each.n === version.n ? undefined : each.jubian)
+            .filter(each => each?.state === 'done' && typeof each.material_id === 'number' && typeof each.asset_id === 'string')
+            .map(each => Number(each?.asset_id)).find(id => Number.isSafeInteger(id) && id > 0) ?? null
+          const hash = createHash('sha256').update(`${project}\0${item.id}\0${String(version.n)}\0${url}\0${String(parent ?? '')}`)
+          if (keyCategory !== undefined) hash.update(`\0${keyCategory}`)
+          key = `muse-asset-publish-${hash.digest('hex').slice(0, 32)}`
+        }
+        await set({ url, publish_key: key, parent_asset_id: parent ?? null })
+        const request: AssetSyncPublishRequest = { projectDir: project, kind, name, url, key,
+          ...optional('parentAssetId', parent ?? undefined), ...optional('scriptId', saved?.script_id),
+          ...optional('castingKey', castingKey), signal }
+        perform = async () => await sync.publish(request)
       }
-      if (kept.publish_key === undefined) {
-        // Another version of this asset already in 剧变 is the asset this image joins as a version.
-        const parent = item.versions.map(each => each.n === version.n ? undefined : each.jubian)
-          .filter(each => each?.state === 'done' && typeof each.material_id === 'number' && typeof each.asset_id === 'string')
-          .map(each => Number(each?.asset_id)).find(each => Number.isSafeInteger(each) && each > 0)
-        const digest = createHash('sha256').update(`${project}\0${item.id}\0${String(version.n)}\0${url}\0${String(parent ?? '')}`).digest('hex').slice(0, 32)
-        kept = { publish_key: `muse-asset-publish-${digest}`, parent_asset_id: parent ?? null }
-        await set({ state: 'syncing', url, ...kept })
-      }
-      const parent = kept.parent_asset_id ?? undefined, key = kept.publish_key ?? ''
-      const name = item.name.includes('｜') ? item.name : `全剧｜${CATEGORY_WORDS[item.category]}｜${item.name}`
       const deadline = Date.now() + options.followMs
       for (;;) {
-        const published = await sync.publish({ projectDir: project, kind: item.category as 'character' | 'scene' | 'prop', name, url, key,
-          ...(parent === undefined ? {} : { parentAssetId: parent }), signal: stop.signal })
-        const ids = { url, script_id: published.scriptId, asset_id: published.assetId === null ? null : String(published.assetId),
-          material_id: published.materialId, hs_asset_id: published.hsAssetId, ...kept }
-        if (published.state === 'matchable') { await set({ state: 'done', status: 'matchable', ...ids }); return }
-        if (published.state === 'refused') { await set({ state: 'failed', ...ids, ...optional('reason', published.reason) }); return }
+        const published = await perform()
+        const ids = { script_id: published.scriptId,
+          asset_id: published.assetId === null ? receipt.asset_id ?? null : String(published.assetId),
+          material_id: published.materialId ?? receipt.material_id ?? null,
+          hs_asset_id: published.hsAssetId ?? receipt.hs_asset_id ?? null }
+        if (published.state === 'matchable') { await set({ state: 'done', status: 'matchable', reason: undefined, ...ids }); return }
+        if (published.state === 'refused') { await set({ state: 'failed', status: undefined, reason: published.reason, ...ids }); return }
         if (Date.now() >= deadline) {
-          await set({ state: 'failed', ...ids, reason: `剧变过了 ${Math.round(options.followMs / 60_000)} 分钟还没审核完这张图；在资产卡上再存一次即可接着查，不会重复写入` })
+          const reason = published.reason
+            ?? `剧变过了 ${Math.round(options.followMs / 60_000)} 分钟还没确认这张图；在资产卡上再选一次即可接着查`
+          await set({ state: 'failed', status: 'hosting', reason, ...ids })
           return
         }
-        await set({ state: 'syncing', status: 'hosting', ...ids, ...optional('reason', published.reason) })
-        await sleep(options.pollMs, undefined, { signal: stop.signal })
+        await set({ status: 'hosting', reason: published.reason, ...ids })
+        const live = (await inTurn(project, async () => await load(project)))?.items.find(each => each.id === item.id)
+        if (live?.picked !== version.n || live.category !== item.category || live.casting_key !== item.casting_key) return
+        await sleep(options.pollMs, undefined, { signal })
       }
     } catch (error) {
       if (stopped()) return
-      await set({ state: 'failed', ...optional('url', url), ...kept, reason: messageOf(error) })
+      await set({ state: 'failed', status: undefined, reason: messageOf(error) })
     }
+  }
+
+  // Character images registered or read at once: a waiter takes the slot a finished registration frees.
+  let freeSlots = options.portraits?.concurrency ?? 0
+  const slotWaiters: Array<() => void> = []
+  const inSlot = async (work: () => Promise<void>): Promise<void> => {
+    while (freeSlots === 0) await new Promise<void>((resolve) => { slotWaiters.push(resolve) })
+    freeSlots -= 1
+    try { await work() } finally {
+      freeSlots += 1
+      slotWaiters.shift()?.()
+    }
+  }
+  /** A made version as registration needs it: its number, its saved file and the gateway's reference when it has one. */
+  type MadeVersion = Pick<AssetVersion, 'n' | 'ref'> & { readonly file: string }
+  /**
+   * Register a made character version as a 剧变 portrait; free. A version the gateway holds no reference of is uploaded first.
+   * A failure leaves the version without a portrait until its next registration: a card read or a pick.
+   */
+  const enrol = (portraits: AssetPortraitOptions, project: string, id: string, version: MadeVersion): Promise<void> =>
+    own(`portrait\0${project}\0${id}\0${String(version.n)}`, async () => { await inSlot(async () => {
+      const image = version.ref === undefined ? await portraits.service.upload(project, version.file, stop.signal)
+        : brandString<MuseGenerationRef>(version.ref)
+      const enrolled = await portraits.service.enrol(image, stop.signal)
+      await changeVersion(project, id, version.n, () => ({ portrait: portraitRecord(enrolled) }))
+    }) })
+  /** Read a pending portrait's state from the gateway again. */
+  const recheck = (portraits: AssetPortraitOptions, project: string, id: string, n: number, charId: MusePortraitId): Promise<void> =>
+    own(`portrait-state\0${project}\0${id}\0${String(n)}`, async () => { await inSlot(async () => {
+      const state = await portraits.service.status(charId, stop.signal)
+      await changeVersion(project, id, n, () => ({ portrait: portraitRecord(state) }))
+    }) })
+  /**
+   * Register the version in use of each character that has no portrait yet, and read a pending one again once its saved state
+   * is older than `checkMs`.
+   * @returns The work started or joined.
+   */
+  const portraitWork = (project: string, card: AssetCard): Array<Promise<void>> => {
+    const portraits = options.portraits
+    if (portraits === undefined) return []
+    return card.items.flatMap((item) => {
+      const picked = item.versions.find(version => version.n === item.picked && version.state === 'done')
+      if (item.category !== 'character' || picked?.file === undefined) return []
+      if (picked.portrait === undefined) return [enrol(portraits, project, item.id, { n: picked.n, file: picked.file, ref: picked.ref })]
+      const stale = picked.portrait.status === 'pending' && Date.now() - Date.parse(picked.portrait.checked_at) >= portraits.checkMs
+      return stale ? [recheck(portraits, project, item.id, picked.n, picked.portrait.char_id)] : []
+    })
   }
 
   /** Read a done image's job until it is done, then save it; a failure or a follow that runs out marks the version failed. */
@@ -533,12 +785,17 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         code = generationFailure(error).code
       }
       const outcome = { first: false }
+      const file = saved?.split(sep).join('/')
       await changeVersion(project, item.id, version.n, (_version, current) => {
-        if (saved === undefined) return { state: 'failed', cost_fen: cost, reason: `出好了但没存下来（${code ?? 'unavailable'}）` }
+        if (file === undefined) return { state: 'failed', cost_fen: cost, reason: `出好了但没存下来（${code ?? 'unavailable'}）` }
         outcome.first = current.picked === undefined
-        return { state: 'done', cost_fen: cost, file: saved.split(sep).join('/'), ...optional('ref', ref), ...(outcome.first ? { picked: version.n } : {}) }
+        return { state: 'done', cost_fen: cost, file, ...optional('ref', ref), ...(outcome.first ? { picked: version.n, casting_key: newCastingKey() } : {}) }
       })
       if (outcome.first) syncPicked(project, item.id, false)
+      // Every new character version is registered at once, so a later pick of it can be used in a video right away.
+      if (options.portraits !== undefined && item.category === 'character' && file !== undefined) {
+        void enrol(options.portraits, project, item.id, { n: version.n, file, ref })
+      }
       return
     }
   }
@@ -547,14 +804,15 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     for (const item of card.items) {
       for (const version of item.versions) {
         if (version.state !== 'making' || version.job_id === undefined) continue
-        own(`${project}\0${item.id}\0${String(version.n)}`, async () => { await followOne(project, item, version) })
+        void own(`${project}\0${item.id}\0${String(version.n)}`, async () => { await followOne(project, item, version) })
       }
       // A version in use that was never put into 剧变, as one picked before this Host could, goes now.
       const picked = item.versions.find(version => version.n === item.picked && version.state === 'done')
       if (picked !== undefined && item.category !== 'poster' && (picked.jubian === undefined || picked.jubian.state === 'syncing')) {
-        syncPicked(project, item.id, false, picked.jubian !== undefined)
+        syncPicked(project, item.id, false)
       }
     }
+    void portraitWork(project, card)
   }
 
   const toolProject = async (exec: ToolRunContext, project: string | undefined): Promise<string> => {
@@ -571,6 +829,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
   const imageItem = (project: string, item: AssetItem): MuseImageItem => ({ prompt: item.prompt,
     ...(item.ratio === undefined ? {} : { ratio: item.ratio }),
     ...(item.files === undefined || item.files.length === 0 ? {} : { files: item.files.map(file => join(project, file)) }),
+    ...(item.allow_text === true ? { allow_text: true } : {}),
     purpose: item.category === 'poster' ? 'poster' : 'asset' })
   const output = {
     schema: { type: 'object', additionalProperties: true },
@@ -583,6 +842,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       + 'Call it with the assets taken from the script; each item needs a category, a name and the prompt the image is made from. Calling again with the same name and category (or id) changes that asset and keeps its versions; new names are added; remove takes ids away. '
       + 'The card is kept in assets/asset-card.json of the project; images are saved as assets/<kind>/<name>-v<n>.<ext>, and image in the result is the file of the version in use, to use as the reference for later shots. '
       + 'When the project\'s project_config.json names a 剧变 project, the version in use of each character, scene and prop is also published into that project\'s 剧变 asset library (free), ready for storyboard cards and videos once 剧变 has reviewed it; later versions of the same asset become versions of the same 剧变 asset, and jubian_asset_id in the result is its asset ID there. '
+      + 'With Muse video on, each character\'s images are also registered with 剧变 as portraits (free) and this call waits for the version in use: portrait in the result (portrait:c_…) goes into video_generate refs for that character, and portrait_status is pending until the first video that uses it, then active, or failed with portrait_fail_reason (a video then uses the original image after the money card says so). '
       + 'The title also names the card in the web console, where the team sees it. Calling it changes nothing that costs money; muse_asset_generate makes the images.',
     parameters: {
       project: { type: 'string', description: 'Drama project folder in the workspace; the workspace when omitted.' },
@@ -594,6 +854,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         prompt: { type: 'string', required: true, description: 'Full image prompt.' },
         ratio: { type: 'string', enum: [...GENERATION_RATIOS], description: 'Aspect ratio; the model default when omitted.' },
         files: { type: 'array', items: { type: 'string' }, description: 'Reference images in the project, such as a character\'s image for a poster.' },
+        allow_text: { type: 'boolean', description: 'true when the story needs readable words in the image, such as a prop\'s title, written out in the prompt; otherwise the prompt asks for no readable text. Omitted keeps the asset\'s setting.' },
       } } },
       remove: { type: 'array', items: { type: 'string' }, description: 'Ids of assets to take off the card; their saved images stay.' },
     },
@@ -614,15 +875,22 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
             ? items.find(item => item.category === given.category && item.name === given.name.trim())
             : items.find(item => item.id === given.id) ?? fail(`资产卡里没有 ${given.id}。`)
           const fields = { category: given.category, name: given.name.trim(), prompt: given.prompt,
-            ...(given.ratio === undefined ? {} : { ratio: given.ratio }), ...(files === undefined ? {} : { files }) }
+            ...(given.ratio === undefined ? {} : { ratio: given.ratio }), ...(files === undefined ? {} : { files }),
+            ...(given.allow_text === undefined ? {} : { allow_text: given.allow_text }) }
           if (known === undefined) {
             next += 1
             const item: AssetItem = { id: `a${next}`, ...fields, versions: [] }
             items = [...items, item]
             toQuote.add(item.id)
           } else {
-            const changed = known.prompt !== fields.prompt || known.ratio !== (fields.ratio ?? known.ratio) || files !== undefined
-            items = items.map(item => (item.id === known.id ? { ...item, ...fields } : item))
+            const changed = known.category !== fields.category || known.prompt !== fields.prompt
+              || known.ratio !== (fields.ratio ?? known.ratio) || files !== undefined
+            const versions = known.category === fields.category ? known.versions
+              : known.versions.map(version => reclassifyVersion(version, known.category, fields.category))
+            const current = { ...known, ...fields, versions }
+            const selected = current.picked === undefined || known.category === current.category
+              ? current : chooseAssetVersion(current, current.picked, true)
+            items = items.map(item => (item.id === known.id ? selected : item))
             if (changed || known.quote_fen === undefined) toQuote.add(known.id)
           }
         }
@@ -643,7 +911,13 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         return { value: undefined, card: { version: 1, ...optional('title', args.title ?? saved.title), items } }
       })
       followAll(project, card)
-      return { ...summaryOf(project, card), ...(notes.length === 0 ? {} : { notes }) }
+      // The summary names each character's portrait for video references, so this call waits for their registration.
+      await Promise.all(portraitWork(project, card))
+      const latest = await inTurn(project, async () => await loadOrEmpty(project))
+      const unregistered = options.portraits === undefined ? 0 : latest.items.filter(item => item.category === 'character'
+        && item.versions.some(version => version.n === item.picked && version.state === 'done' && version.portrait === undefined)).length
+      if (unregistered > 0) notes.push(`有 ${unregistered} 个角色的人像这次没登记上，视频先用它们的图片文件；下次读资产卡会再试`)
+      return { ...summaryOf(project, latest), ...(notes.length === 0 ? {} : { notes }) }
     },
   })), `muse-account: ${ASSET_CARD_TOOL}`)
 
@@ -686,10 +960,9 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
             // A repeat of the same request reads the original receipt: the version it made stays the one version.
             const again = item.versions.find(version => version.request_id === outcome.request_id)
             const n = again?.n ?? item.versions.reduce((most, version) => Math.max(most, version.n), 0) + 1
-            const version: AssetVersion = outcome.job_id === undefined
+            const version: AssetVersion = again?.state === 'done' ? again : outcome.job_id === undefined
               ? { n, state: 'failed', at, request_id: outcome.request_id, quote_fen: outcome.fen, reason: outcome.reason ?? outcome.code ?? 'unavailable' }
-              : { n, state: again?.state === 'done' ? 'done' : 'making', at: again?.at ?? at, request_id: outcome.request_id, job_id: outcome.job_id, quote_fen: outcome.fen,
-                ...(again?.state === 'done' ? { file: again.file, cost_fen: again.cost_fen } : {}) }
+              : { n, state: 'making', at: again?.at ?? at, request_id: outcome.request_id, job_id: outcome.job_id, quote_fen: outcome.fen }
             if (outcome.job_id !== undefined) submitted += 1
             return { ...item,
               versions: again === undefined ? [...item.versions, version] : item.versions.map(each => (each.n === n ? version : each)) }
@@ -699,7 +972,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       return { state: refused === undefined ? 'submitted' : submitted === 0 ? 'not-confirmed' : 'partial', submitted, of: chosen.length,
         ...(refused === undefined ? {} : { reason: refused }),
         ...(making.length === 0 ? {} : { skipped_making: making.map(item => item.id) }),
-        results, guidance: 'The card shows each image when it is done and saves it into the project; muse_asset_card reads the files back.' }
+        results, guidance: `The card shows each image when it is done and saves it into the project; muse_asset_card reads the files back. ${IMAGE_CHECK}` }
     },
   })), `muse-account: ${ASSET_GENERATE_TOOL}`)
 
@@ -754,9 +1027,10 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     const { card } = await update(project, (saved) => {
       const item = saved.items.find(each => each.id === id) ?? fail(`资产卡里没有 ${id}。`)
       if (!item.versions.some(version => version.n === n && version.state === 'done')) fail(`${CATEGORY_WORDS[item.category]}「${item.name}」没有做好的第 ${n} 版。`)
-      return { value: undefined, card: { ...saved, items: saved.items.map(each => (each.id === id ? { ...each, picked: n } : each)) } }
+      return { value: undefined, card: { ...saved, items: saved.items.map(each => (each.id === id ? chooseAssetVersion(each, n) : each)) } }
     })
     syncPicked(project, id, true)
+    void portraitWork(project, card)
     return json({ project, card })
   })
 }

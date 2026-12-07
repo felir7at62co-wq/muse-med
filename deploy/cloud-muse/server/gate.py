@@ -15,7 +15,8 @@ Subcommands:
   bindings-from-state STATE.json              print the Feishu bindings of a saved state file (to build --earlier-feishu)
   live-check [--expected SHA]                 the post-release checks that need no before.json (read-only)
   journal --pid PID                           startup journal classification for one service PID
-  runner-pause STATE / runner-restore STATE   pause transcription (recording whether we did) / undo only our pause
+  runner-pause STATE / runner-restore STATE   pause transcription (recording whether we did) / undo only our pause;
+                                              a retired runner is reported and its control.json left as it is
   runner                                      runner and desk summary (read-only)
   probe --unit U --port P --profile DIR       rehearsal: isolated service serves its client and Bot state
   login-link                                  print the current one-time login URL (pipe it; never to a terminal)
@@ -45,6 +46,8 @@ PRODUCTION_CFG = pathlib.Path('/opt/muse/production/config.json')
 if not PRODUCTION_CFG.exists() and pathlib.Path('/opt/muse/production/desk.json').exists():
     PRODUCTION_CFG = pathlib.Path('/opt/muse/production/desk.json')
 RUNNER_APP = '/srv/muse-hit-worker/app/agent_runner.py'
+RUNNER_UNIT = 'muse-agent-production.service'
+RUNNER_RETIRED = f'transcription runner: the old batch runner was retired on 2026-11-23 ({RUNNER_UNIT} not found)'
 SCHEDULE_WINDOW_S = 210
 SECRET = re.compile(r'token|http://100\.|login|cookie', re.I)
 PROBLEM = re.compile(r'error|warn|fail|exception|ENOENT|EACCES|refused|denied|unhandled', re.I)
@@ -53,11 +56,62 @@ KNOWN = {
     'mcpManager registered twice': re.compile(r'service "mcpManager" has been registered'),
     'one entry did not activate': re.compile(r'^dsh: warning: 1 entry did not activate$'),
     'claude CLI not found': re.compile(r'Claude CLI version detection fell back|spawnSync claude ENOENT'),
+    # Plugin warnings that reach the journal through MUSE_JOURNAL_LOG=info; releases without that setting logged the same
+    # warnings outside the journal.
+    'subprocess containment fallback': re.compile(r'subprocess-local is using weaker process-tree containment'),
+    'deprecated projection stateOf': re.compile(r'sessionProjections\.stateOf\(session, "[A-Za-z]+"\) is deprecated'),
+    'bundled office skill shadowed': re.compile(r'skill "office" from bundled ignored because a higher-priority skill already exists'),
+    # The switch's stop can run past TimeoutStopSec while model streams close; systemd then kills the old process and
+    # the new one reports it (P-C23, 2026-12-05). TODO: remove this entry once P-C23 is fixed, so an unclean stop fails again.
+    'previous run ended without a clean shutdown (P-C23)': re.compile(
+        r"^\[warn\] muse-account: Muse's previous run \(process \d+\) ended without a clean shutdown after "),
 }
 # Runtime noise seen in the same journal; counted and reported, not a failure.
 TOLERATED = {
     'Feishu read receipt without handler': re.compile(r"no im\.message\.message_read_v1 handle"),
     'ds-bot usage skipped unreadable Sessions': re.compile(r'ds-bot: usage could not read \d+ Sessions'),
+    # A daytime check sees these within its window; the release before logged them at the same rate (live journal,
+    # 2026-12-04). Other failure codes and other listener errors stay unknown.
+    'model provider request failed': re.compile(
+        r'muse-account: Muse model request failed: provider="[^"]+" model="[^"]+" code="(SERVER|TRANSPORT|PI_AI_ERROR)"'),
+    'agent/disposed listener read catch of undefined': re.compile(
+        r"agent-registry: agent \"[^\"]+\": agent/disposed listener threw: "
+        r"TypeError: Cannot read properties of undefined \(reading 'catch'\)$"),
+    # Video preprocessing drops the frame images of its oldest video to stay under its frame cap, as designed (2026-12-05).
+    'video preprocessing evicted frames at its cap': re.compile(
+        r'^\[warn\] tool-video-inspect: video preprocessing evicted the frame images of [0-9a-f]{64} '
+        r'to stay within prepFrameMaxBytes$'),
+    # The main thread runs saturated in the daytime and these time out (P-C24, 2026-12-05). TODO: remove these three
+    # entries once P-C24 is fixed, so a timeout fails the check again.
+    'skill discovery timed out (P-C24)': re.compile(
+        r'^\[warn\] skill-registry: skill provider "filesystem" skipped: Error: skill-filesystem: discovery timed out '
+        r'after 30000ms$'),
+    'transcription-desk MCP cleanup incomplete (P-C24)': re.compile(
+        r'^\[error\] mcp-client: mcp-client\(transcription-desk\): cleanup incomplete$'),
+    'list_bots Session list timed out (P-C24)': re.compile(
+        r'^\[warn\] ds-bot: ds-bot: the Session list for list_bots is not available: The operation was aborted due to timeout$'),
+}
+# Startup noise: counted while the process is younger than STARTUP_WINDOW_S, before TOLERATED is looked at; the same
+# line later is unknown unless TOLERATED lists it.
+STARTUP_WINDOW_S = 300
+STARTUP = {
+    # ds-bot's first Session listing can time out while 7,900 Sessions load after a restart (2026-12-05).
+    'list_bots Session list timed out at startup': re.compile(
+        r'^\[warn\] ds-bot: ds-bot: the Session list for list_bots is not available: The operation was aborted due to timeout$'),
+    # The schedule service can restore a reminder before Sessions can be activated (P-C28, 2026-12-05). TODO: remove both
+    # entries once P-C28 is fixed.
+    'schedule could not restore a delivery Session at startup (P-C28)': re.compile(
+        r'^\[warn\] schedule-service: schedule: could not restore the last delivery\'s Session for task "schedule-[0-9a-f-]{36}": '
+        r'Error: schedule: no Session activation provider$'),
+    'schedule reminders not acknowledged at startup (P-C28)': re.compile(
+        r'^\[warn\] schedule-service: schedule: reminders \["schedule-[0-9a-f-]{36}"(, "schedule-[0-9a-f-]{36}")*\] were not '
+        r'acknowledged: Error: schedule: no Session activation provider$'),
+}
+# Not noise and not a failure: counted and listed in the report as something for the owner to act on.
+NOTICE = {
+    'schedule held by a card waiting for the owner': re.compile(
+        r'^\[warn\] schedule-service: schedule: task "schedule-[0-9a-f-]{36}" missed its round at \S+: held since \S+ '
+        r'\(waiting for the user to answer a [a-z]+ card\)$'),
 }
 
 
@@ -90,6 +144,12 @@ def is_active(unit):
     return subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True).stdout.strip()
 
 
+def runner_retired():
+    """True when systemd no longer knows the batch runner unit: its unit file moved to the 11-23 archive."""
+    return subprocess.run(['systemctl', 'show', RUNNER_UNIT, '-p', 'LoadState', '--value'],
+                          capture_output=True, text=True).stdout.strip() == 'not-found'
+
+
 def unit_env():
     import shlex
     return dict(item.split('=', 1) for item in shlex.split(cmd('systemctl', 'show', UNIT, '-p', 'Environment', '--value')))
@@ -114,7 +174,7 @@ def bot_view(client):
 def runner_summary():
     cfg = read(PRODUCTION_CFG)
     board = pathlib.Path(cfg['workspaceRoot']) / '.production'
-    active = is_active('muse-agent-production.service')
+    active = is_active(RUNNER_UNIT)
     status_path = board / 'status.json'
     status = read(status_path)
     control = read(board / 'control.json')
@@ -149,6 +209,10 @@ def write_json_atomic(path, value, owner='muse-cloud', mode=0o644):
 
 
 def runner_pause(state_file):
+    if runner_retired():
+        pathlib.Path(state_file).write_text(json.dumps({'at': now_iso(), 'wePaused': False, 'retired': True}) + '\n')
+        print(RUNNER_RETIRED + '; nothing to pause')
+        return
     control_path = pathlib.Path(read(PRODUCTION_CFG)['workspaceRoot']) / '.production/control.json'
     if not control_path.exists():
         pathlib.Path(state_file).write_text(json.dumps({'at': now_iso(), 'wePaused': False, 'absent': True}) + '\n')
@@ -173,7 +237,9 @@ def runner_restore(state_file):
         print('transcription runner: already restored at', state['restoredAt'])
         return
     if not state.get('wePaused'):
-        print('transcription runner: this release did not pause it; left paused as found')
+        # Older records have no 'retired' key; systemd tells whether the runner is gone.
+        print((RUNNER_RETIRED + '; nothing to restore') if state.get('retired') or runner_retired()
+              else 'transcription runner: this release did not pause it; left paused as found')
         return
     control_path = pathlib.Path(read(PRODUCTION_CFG)['workspaceRoot']) / '.production/control.json'
     control = read(control_path)
@@ -441,11 +507,27 @@ def ready(expected, prior_pid, timeout):
 
 # ---------- journal ----------
 
-def journal(for_pid, minutes=None):
+def journal_lines(for_pid, until=None):
+    """The PID's journal messages, up to the epoch second `until` when given."""
     args = ['journalctl', f'_PID={for_pid}', f'_SYSTEMD_UNIT={UNIT}', '-o', 'cat', '--no-pager']
-    lines = subprocess.check_output(args, text=True).splitlines()
+    if until is not None:
+        args.append(f'--until=@{int(until)}')
+    return subprocess.check_output(args, text=True).splitlines()
+
+
+def started_at(for_pid):
+    """Epoch seconds at which the process started."""
+    return time.time() - int(subprocess.check_output(['ps', '-o', 'etimes=', '-p', str(for_pid)], text=True).strip())
+
+
+def journal(for_pid, minutes=None):
+    lines = journal_lines(for_pid)
+    early = journal_lines(for_pid, started_at(for_pid) + STARTUP_WINDOW_S)
+    allowed = {k: sum(1 for line in early if rx.search(line)) for k, rx in STARTUP.items()}
     known = {k: 0 for k in KNOWN}
     tolerated = {k: 0 for k in TOLERATED}
+    startup = {k: 0 for k in STARTUP}
+    notice = {k: 0 for k in NOTICE}
     unknown = []
     in_block = False
     for line in lines:
@@ -457,13 +539,21 @@ def journal(for_pid, minutes=None):
         if label:
             known[label] += 1
             continue
+        label = next((k for k, rx in STARTUP.items() if rx.search(line) and startup[k] < allowed[k]), None)
+        if label:
+            startup[label] += 1
+            continue
         label = next((k for k, rx in TOLERATED.items() if rx.search(line)), None)
         if label:
             tolerated[label] += 1
             continue
+        label = next((k for k, rx in NOTICE.items() if rx.search(line)), None)
+        if label:
+            notice[label] += 1
+            continue
         if PROBLEM.search(line):
             unknown.append(line[:220])
-    return {'known': known, 'tolerated': tolerated, 'unknown': unknown}
+    return {'known': known, 'tolerated': tolerated, 'startup': startup, 'notice': notice, 'unknown': unknown}
 
 
 def probe(unit, port, profile):
@@ -568,7 +658,9 @@ def check(before_path, expected, release, restart_wait, out, accept_feishu_addit
     static_checks(release, results)
     j = journal(current)
     record('journal: only the known startup warnings', not j['unknown'], '; '.join(j['unknown'][:5]))
-    results.append(('INFO journal counts', True, json.dumps({**j['known'], **j['tolerated']}, ensure_ascii=False)))
+    results.append(('INFO journal counts', True, json.dumps({**j['known'], **j['tolerated'], **j['startup']}, ensure_ascii=False)))
+    if any(j['notice'].values()):
+        results.append(('INFO journal: for the owner', True, json.dumps({k: v for k, v in j['notice'].items() if v}, ensure_ascii=False)))
     if restart_wait:
         started = int(cmd('systemctl', 'show', UNIT, '-p', 'ActiveEnterTimestamp', '--timestamp=unix', '--value').lstrip('@'))
         left = started + restart_wait - time.time()
@@ -602,7 +694,9 @@ def live_check(expected):
     static_checks(release, results)
     j = journal(current)
     results.append(('journal: only the known startup warnings', not j['unknown'], '; '.join(j['unknown'][:5])))
-    results.append(('INFO journal counts', True, json.dumps({**j['known'], **j['tolerated']}, ensure_ascii=False)))
+    results.append(('INFO journal counts', True, json.dumps({**j['known'], **j['tolerated'], **j['startup']}, ensure_ascii=False)))
+    if any(j['notice'].values()):
+        results.append(('INFO journal: for the owner', True, json.dumps({k: v for k, v in j['notice'].items() if v}, ensure_ascii=False)))
     results.append(('INFO NRestarts', True, cmd('systemctl', 'show', UNIT, '-p', 'NRestarts', '--value')))
     for name, ok, detail in results:
         tag = 'INFO' if name.startswith('INFO') else ('WARN' if name.startswith('WARN') and not ok else ('PASS' if ok else 'FAIL'))

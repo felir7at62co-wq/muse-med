@@ -684,8 +684,10 @@ function snapshotToolValue(toolName: string, candidate: unknown): JsonValue {
 /**
  * Best-effort human-readable message from an arbitrary thrown value: Error
  * instances use `.message`; non-Error objects with a string `message`
- * property (e.g. `throw { message: 'denied' }`) use it too; everything else
- * is stringified.
+ * property (e.g. `throw { message: 'denied' }`) use it too; other objects
+ * (e.g. `throw { reason: 'reviewer_failed' }`) are written as JSON so their
+ * fields reach the reader, falling back to `String()` when JSON shows no
+ * fields or cannot represent them; everything else is stringified.
  * @param error - thrown value from a tool or policy callback.
  * @returns a printable failure message, including for hostile thrown values.
  */
@@ -696,13 +698,26 @@ export function toolErrorMessage(error: unknown): string {
       && 'message' in error && typeof error.message === 'string') {
       return error.message
     }
-    return String(error)
+    const json = typeof error === 'object' && error !== null ? objectFields(error) : undefined
+    return json ?? String(error)
   } catch {
     // A hostile thrown value can trap `instanceof`, property access, or string
     // coercion. Error normalization is the outermost safety boundary, so its
     // fallback must itself be total.
     return '<unprintable thrown value>'
   }
+}
+
+/** JSON of a thrown object, or undefined when JSON shows no fields (`{}`) or cannot write it, such as a cycle or a BigInt field. */
+function objectFields(error: object): string | undefined {
+  let text: string | undefined
+  try {
+    text = JSON.stringify(error)
+  } catch (failure: unknown) {
+    // Cycles and BigInt fields make JSON throw; the caller's default string is still a usable message.
+    void failure
+  }
+  return text === '{}' ? undefined : text
 }
 
 /** Derive one failure message from policy feedback without changing its rendered blocks. */

@@ -55,6 +55,8 @@ export interface EpisodeCheck {
   end_line: number
   /** Every Chinese character of the section, heading, speaker names and parenthetical notes included. */
   han_chars: number
+  /** Every Chinese character below the `第N集` heading: `han_chars` without the heading's characters. */
+  body_han_chars: number
   /** Chinese characters of spoken text, without speaker labels and parenthetical notes. */
   dialogue_chars: number
   /** Chinese characters of ▲ lines. */
@@ -73,6 +75,12 @@ export interface EpisodeCheck {
   other_chars: number
   dialogue_lines: number
   action_lines: number
+  /** `action_chars` ÷ `dialogue_chars` to two decimals; null when the section has no dialogue. */
+  action_dialogue_ratio: number | null
+  /** Scene headings such as `1-1 宴会厅 夜 内` in the section. */
+  scene_count: number
+  /** One-based file lines of scene headings whose first number is not this section's episode; empty when the episode is unknown. */
+  mismatched_scene_lines: number[]
   /** Dialogue time alone at the configured speaking rate; silent action adds to it. */
   dialogue_seconds: number
   length: 'below' | 'within' | 'above' | 'no_target'
@@ -85,10 +93,13 @@ export interface EpisodeCheck {
 export interface EpisodeCheckResult {
   state: 'measured'
   advisory: true
+  /** Version of the counting rules stated in `basis`; reports cite it so figures from different runs can be compared. */
+  counting_version: number
   episodes: EpisodeCheck[]
   totals: {
     episodes: number
     han_chars: number
+    body_han_chars: number
     dialogue_chars: number
     action_chars: number
     label_chars: number
@@ -97,6 +108,9 @@ export interface EpisodeCheckResult {
     cast_chars: number
     marker_chars: number
     other_chars: number
+    /** Whole-request `action_chars` ÷ `dialogue_chars`; null when no section has dialogue. */
+    action_dialogue_ratio: number | null
+    scene_count: number
     below: number
     within: number
     above: number
@@ -106,7 +120,8 @@ export interface EpisodeCheckResult {
 }
 
 const HAN = /\p{Script=Han}/gu
-const CAST_LINE = /^[\s>*#-]*(?:人物|出场人物)\s*(?:\*\*)?\s*[:：]/u
+/** Raised whenever a figure's counting changes, so a cited version names one set of rules. */
+const COUNTING_VERSION = 1
 
 function han(text: string): string {
   return (text.normalize('NFKC').match(HAN) ?? []).join('')
@@ -127,7 +142,7 @@ function partOf(raw: string): LinePart | undefined {
   if (line.kind === 'dialogue') return { kind: 'dialogue', text: han(line.speech), all }
   if (line.kind === 'action') return { kind: 'action', text: han(raw.replace(/^[\s>*#-]*[▲△]/u, '')), all }
   const kind = line.kind === 'episode_heading' ? 'heading' : line.kind === 'scene_heading' ? 'scene'
-    : line.kind === 'metadata' && CAST_LINE.test(raw) ? 'cast' : line.kind === 'marker' || line.kind === 'hook' ? 'marker' : 'other'
+    : line.kind === 'metadata' && line.cast !== undefined ? 'cast' : line.kind === 'marker' || line.kind === 'hook' ? 'marker' : 'other'
   return { kind, text: han(raw), all }
 }
 
@@ -169,10 +184,16 @@ function percent(shared: number, total: number): number | null {
   return total === 0 ? null : Math.round(shared / total * 1000) / 10
 }
 
+function ratio(part: number, whole: number): number | null {
+  return whole === 0 ? null : Math.round(part / whole * 100) / 100
+}
+
 function measure(document: EpisodeCheckDocument, lines: readonly string[], range: { episode: number | null; start: number; end: number },
   targets: EpisodeCheckTargets, limits: EpisodeCheckLimits, source: SourceIndex | undefined): EpisodeCheck {
   let hanChars = 0, dialogueChars = 0, actionChars = 0, labelChars = 0, dialogueLines = 0, actionLines = 0
   const structure = { heading: 0, scene: 0, cast: 0, marker: 0, other: 0 }
+  let sceneCount = 0
+  const mismatchedScenes: number[] = []
   let unchanged = 0, spanCount = 0
   const runs = { dialogue: { shared: 0, total: 0 }, action: { shared: 0, total: 0 } }
   const examples: EpisodeOverlap['examples'] = [], spanExamples: EpisodeOverlap['span_examples'] = []
@@ -180,6 +201,11 @@ function measure(document: EpisodeCheckDocument, lines: readonly string[], range
     const part = partOf(lines[number - 1] ?? '')
     if (part === undefined) continue
     hanChars += part.all
+    if (part.kind === 'scene') {
+      sceneCount += 1
+      const first = /(\d+)\s*-\s*\d+/u.exec((lines[number - 1] ?? '').normalize('NFKC'))?.[1]
+      if (range.episode !== null && first !== undefined && Number(first) !== range.episode) mismatchedScenes.push(number)
+    }
     if (part.kind !== 'dialogue' && part.kind !== 'action') { structure[part.kind] += part.all; continue }
     if (part.kind === 'dialogue') {
       dialogueChars += part.text.length; labelChars += part.all - part.text.length; dialogueLines += 1
@@ -212,9 +238,11 @@ function measure(document: EpisodeCheckDocument, lines: readonly string[], range
     total_percent: percent(runs.dialogue.shared + runs.action.shared, runs.dialogue.total + runs.action.total),
     unchanged_lines: unchanged, examples, shared_spans: spanCount, span_examples: spanExamples }
   return { path: document.path, episode: range.episode, start_line: range.start, end_line: range.end, han_chars: hanChars,
+    body_han_chars: hanChars - structure.heading,
     dialogue_chars: dialogueChars, action_chars: actionChars, label_chars: labelChars, heading_chars: structure.heading,
     scene_chars: structure.scene, cast_chars: structure.cast, marker_chars: structure.marker, other_chars: structure.other,
-    dialogue_lines: dialogueLines, action_lines: actionLines,
+    dialogue_lines: dialogueLines, action_lines: actionLines, action_dialogue_ratio: ratio(actionChars, dialogueChars),
+    scene_count: sceneCount, mismatched_scene_lines: mismatchedScenes,
     dialogue_seconds: dialogueSeconds, length, seconds, ...overlap === undefined ? {} : { overlap } }
 }
 
@@ -238,21 +266,29 @@ export function checkEpisodes(candidates: readonly EpisodeCheckDocument[], sourc
     for (const range of ranges) episodes.push(measure(document, lines, range, targets, limits, source))
   }
   const count = (key: 'below' | 'within' | 'above') => episodes.filter(episode => episode.length === key).length
-  return { state: 'measured', advisory: true, episodes,
+  const dialogueChars = episodes.reduce((sum, episode) => sum + episode.dialogue_chars, 0)
+  const actionChars = episodes.reduce((sum, episode) => sum + episode.action_chars, 0)
+  return { state: 'measured', advisory: true, counting_version: COUNTING_VERSION, episodes,
     totals: { episodes: episodes.length, han_chars: episodes.reduce((sum, episode) => sum + episode.han_chars, 0),
-      dialogue_chars: episodes.reduce((sum, episode) => sum + episode.dialogue_chars, 0),
-      action_chars: episodes.reduce((sum, episode) => sum + episode.action_chars, 0),
+      body_han_chars: episodes.reduce((sum, episode) => sum + episode.body_han_chars, 0),
+      dialogue_chars: dialogueChars, action_chars: actionChars,
       label_chars: episodes.reduce((sum, episode) => sum + episode.label_chars, 0),
       heading_chars: episodes.reduce((sum, episode) => sum + episode.heading_chars, 0),
       scene_chars: episodes.reduce((sum, episode) => sum + episode.scene_chars, 0),
       cast_chars: episodes.reduce((sum, episode) => sum + episode.cast_chars, 0),
       marker_chars: episodes.reduce((sum, episode) => sum + episode.marker_chars, 0),
       other_chars: episodes.reduce((sum, episode) => sum + episode.other_chars, 0),
+      action_dialogue_ratio: ratio(actionChars, dialogueChars),
+      scene_count: episodes.reduce((sum, episode) => sum + episode.scene_count, 0),
       below: count('below'), within: count('within'), above: count('above'),
       needs_action_time: episodes.filter(episode => episode.seconds === 'needs_action_time').length },
-    basis: '只数汉字：han_chars是本集全部汉字，含「第N集」标题、说话人、括注、▲行、场次和人物行，和质量标准的量法一致；'
+    basis: `口径版本${COUNTING_VERSION}（counting_version），报数和验收结论注明这个版本；口径改动会升版本号。只数汉字：han_chars`
+      + '是本集全部汉字，含「第N集」标题、说话人、括注、▲行、场次和人物行，和质量标准的量法一致；'
+      + 'body_han_chars是去掉「第N集」标题、标题以下的正文汉字，和外部按正文核对的口径对齐；'
       + '分项是dialogue_chars（台词正文）、action_chars（▲行）、label_chars（说话人和括注）、heading_chars（「第N集」标题）、scene_chars（场次行）、'
       + 'cast_chars（人物行）、marker_chars（【】标记和钩子行）、other_chars（其余行），加起来等于han_chars。'
+      + 'action_dialogue_ratio是action_chars÷dialogue_chars（▲/台词比值，保留两位，没有台词时为null）；scene_count是场次行数，'
+      + 'mismatched_scene_lines列出场次号第一段不是本集集号的行号。'
       + `dialogue_seconds按每秒${limits.episodeSpeechCharsPerSecond}字只算台词时长，无台词的动作和反应另加；needs_action_time表示台词本身不够最短时长，要读正文判断动作能否补足。`
       + (source === undefined ? '' : `重合按${limits.overlapShingleChars}字连续汉字串计，和所给底子全文比；unchanged_lines是汉字至少${limits.overlapMinLineChars}个、与底子某行汉字完全相同的台词或▲行；span_examples列出重合的连续汉字和所在行，百分比小也能找到是哪几个字。`)
       + '只计量，不改稿、不拦交付。' }

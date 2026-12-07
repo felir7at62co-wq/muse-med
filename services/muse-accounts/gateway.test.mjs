@@ -57,20 +57,42 @@ test('a signed-out desktop model call is marked as an ended sign-in, not a suppl
  await fetch(base+'/logout',{method:'POST',headers:{origin,cookie},redirect:'manual'});
  const ended=await call(token);assert.equal(ended.status,401);assert.equal(ended.headers.get('x-muse-auth'),'session');await ended.text();
 });
-test('gateway CLI starts through a release directory symlink',async()=>{
- const dir=await mkdtemp(join(tmpdir(),'muse-cli-'));let child;
+test('gateway CLI starts through a release directory symlink and serves video projects',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'muse-cli-'));let child,closed;
  try{
-  const link=join(dir,'current');await symlink(fileURLToPath(new URL('.',import.meta.url)),link,process.platform==='win32'?'junction':'dir');
-  const result=await new Promise(resolve=>{
-   child=spawn(process.execPath,[join(link,'gateway.mjs')],{env:{...process.env,MUSE_PORT:'0',MUSE_ACCOUNTS_FILE:join(dir,'accounts.json'),MUSE_PUBLIC_ORIGIN:'https://muse.test'}});
-   let output='';const timer=setTimeout(()=>resolve({started:false,output:'startup timeout'}),5000);
-   child.stdout.on('data',chunk=>{output+=chunk;if(output.includes('listening on loopback')){clearTimeout(timer);resolve({started:true,output});}});
-   child.stderr.on('data',chunk=>output+=chunk);child.on('close',code=>{clearTimeout(timer);resolve({started:false,output,code});});
+  const link=join(dir,'current'),accountFile=join(dir,'accounts.json'),origin='https://muse.test';
+  const store=await openStore(accountFile);await store.create('editor','pw');
+  await symlink(fileURLToPath(new URL('.',import.meta.url)),link,process.platform==='win32'?'junction':'dir');
+  child=spawn(process.execPath,[join(link,'gateway.mjs')],{env:{
+   PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,HOME:dir,USERPROFILE:dir,
+   MUSE_PORT:'0',MUSE_ACCOUNTS_FILE:accountFile,MUSE_PUBLIC_ORIGIN:origin,MUSE_WORKSPACE_MODE:'desktop',MUSE_CREDIT_DB:'',
+  }});
+  closed=new Promise(resolve=>child.once('close',resolve));
+  const port=await new Promise((resolve,reject)=>{
+   let output='',stdout='';
+   const timer=setTimeout(()=>reject(Error('Gateway startup timed out: '+output)),10000);
+   child.stdout.on('data',chunk=>{
+    stdout+=chunk;output+=chunk;
+    const match=/listening on loopback:([0-9]+)\r?\n/.exec(stdout);
+    if(match){clearTimeout(timer);resolve(Number(match[1]));}
+   });
+   child.stderr.on('data',chunk=>output+=chunk);
+   child.once('error',error=>{clearTimeout(timer);reject(error);});
+   child.once('close',code=>{clearTimeout(timer);reject(Error('Gateway exited ('+code+'): '+output));});
   });
-  assert.equal(result.started,true,JSON.stringify(result));
-  // Directory-only services are on by default beside the account file.
   assert.equal((await stat(join(dir,'bot-team.sqlite'))).isFile(),true);
- }finally{if(child&&child.exitCode===null){const closed=new Promise(r=>child.once('close',r));child.kill();await closed;}await rm(dir,{recursive:true,force:true});}
+  const call=(path,options={})=>fetch('http://127.0.0.1:'+port+path,{signal:AbortSignal.timeout(5000),...options});
+  const login=await call('/login',{method:'POST',headers:{origin},body:new URLSearchParams({username:'editor',password:'pw'}),redirect:'manual'});
+  assert.equal(login.status,303);
+  const cookie=login.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(cookie);
+  const path='/api/muse/video-projects/projects';
+  const created=await call(path,{method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify({name:'本地工作台'})});
+  assert.equal(created.status,201,await created.text());
+  const listed=await call(path,{headers:{cookie}});
+  assert.equal(listed.status,200);
+  assert.deepEqual((await listed.json()).projects.map(project=>project.name),['本地工作台']);
+ }finally{if(child){if(child.exitCode===null&&child.signalCode===null)child.kill();await closed;}await rm(dir,{recursive:true,force:true});}
 });
 test('active HTTP streams terminate on logout, reset, disable and expiry',async()=>{
  const {createAccountServer}=await import('./gateway.mjs');const dir=await mkdtemp(join(tmpdir(),'muse-stream-'));let server;const clients=[];

@@ -1,15 +1,17 @@
 /** Unconfirmed image candidates remain distinguishable from adopted assets in model requests. */
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { expect, it, vi } from 'vitest'
-import { writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import FileSystem from '@deepseek-ai/dsh-fs-local'
 import Llm, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
@@ -133,6 +135,7 @@ it('records an active candidate without confirming its casting or charging again
     expect(results).toHaveLength(1)
     expect(results[0], JSON.stringify(results[0]!.content)).toMatchObject({ isError: false })
     expect(results).toMatchSnapshot('unconfirmed active image candidate')
+    expect(JSON.stringify(results[0]!.content)).toContain('用 jubian_media download（media_kind=image）下载 image_url，以返回的 path 为准')
     expect(adapter.requests).toHaveLength(2)
     expect(adapter.requests[1]!.messages.filter(message => message.role === 'tool')
       .map(message => message.content)).toEqual(results.map(result => result.content))
@@ -236,6 +239,46 @@ it('tells the model to create a missing reference file before any upload', async
     expect(adapter.requests[1]!.messages.filter(message => message.role === 'tool')
       .map(message => message.content)).toEqual(results.map(result => result.content))
     expect(fetch).not.toHaveBeenCalled()
+  } finally {
+    fetch.mockRestore()
+    await ctx.fiber.dispose()
+  }
+})
+
+it('reads a relative reference path from the Session working directory', async () => {
+  const { ctx, home } = await configurationFixture({ hmr: false, rows: [
+    { id: 'tool-executor-native', name: 'cordis:native-executor' },
+    { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
+    { id: 'credentials', name: 'cordis:credentials', config: { JUBIANAI_ADMIN_TOKEN: 'mock-token' } },
+  ], builtins: { 'native-executor': NativeToolExecutor, prompt: SystemPrompt, tools: Tools, credentials: MemoryCredentials, jubian: Jubian } })
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Reference bundle unreachable'))
+  const workspace = join(home, 'bot', 'workspace')
+  await mkdir(join(workspace, 'refs'), { recursive: true })
+  // The header of an aligned 1024 x 1024 PNG; the upload reads only the header before its first request.
+  await writeFile(join(workspace, 'refs', 'EP01｜角色｜林小满.png'), Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from('IHDR'), Buffer.from([0, 0, 4, 0, 0, 0, 4, 0])]))
+  try {
+    await ctx.loader.create({ name: 'cordis:jubian', config: { ledgerRoot: home, workspaceSecrets: false } })
+    await ctx.loader.await()
+    for (const entry of ctx.loader.entries()) await entry.fiber?.await()
+    await ctx.plugin(Llm); await ctx.plugin(SessionStore); await ctx.plugin(SessionProjections); await ctx.plugin(FileSystem)
+    await ctx.plugin(WorkingDirectory); await ctx.plugin(AgentRegistry); await ctx.plugin(AgentLoop, { agents: [] })
+    const adapter = new MockAdapter([
+      toolCallResponse('upload-relative-reference', 'jubian_asset',
+        { method: 'upload_reference', image_path: 'refs/EP01｜角色｜林小满.png' }),
+      textResponse('The reference bundle could not be reached.'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('relative-reference-owner'),
+      { provider: 'mock', model: 'mock' }, { cwd: workspace })
+    agent.followup(createUserMessage({ source: { kind: 'user' },
+      content: [{ type: 'text', text: 'Upload the character reference in refs.' }] }))
+    await agent.whenIdle()
+    const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
+    expect(results).toHaveLength(1)
+    expect(JSON.stringify(results)).not.toContain('image_path')
+    // The file was found and read as an image: the upload reached its first request.
+    expect(fetch.mock.calls.map(([target]) => target)).toEqual(['https://web.jubianai.net/'])
   } finally {
     fetch.mockRestore()
     await ctx.fiber.dispose()

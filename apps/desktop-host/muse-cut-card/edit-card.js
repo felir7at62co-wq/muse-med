@@ -11251,6 +11251,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     Queued: "Queued",
     Failed: "Failed",
     "Needs a check": "Needs a check",
+    "Video unavailable": "Video unavailable",
     "{n} segments are not made yet": "{n} segments are not made yet"
   };
   var ZH = {
@@ -11323,6 +11324,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     Queued: "\u6392\u961F\u4E2D",
     Failed: "\u5931\u8D25",
     "Needs a check": "\u5F85\u6838\u5BF9",
+    "Video unavailable": "\u5F85\u53D6\u6210\u7247",
     "{n} segments are not made yet": "\u8FD8\u6709 {n} \u6BB5\u6CA1\u751F\u6210\u597D"
   };
   function copyFor(language) {
@@ -24469,7 +24471,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     making: "Generating",
     failed: "Failed",
     unconfirmed: "Needs a check",
-    ready: "Arrived"
+    ready: "Arrived",
+    "media-unavailable": "Video unavailable"
   };
   var PLACES = [
     ["Bottom right", 1025 / 1080, 1810 / 1920],
@@ -24979,7 +24982,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       if (episode.byShot !== true) return waitingPackage(item);
       const number = segmentPackages.get(segmentOfClip(item));
       const status = (episode.packages ?? []).find((pkg) => pkg.package === number)?.status;
-      return waitingPackage(item) !== void 0 || status === "queued" || status === "making" || status === "unconfirmed" ? number : void 0;
+      return waitingPackage(item) !== void 0 || status === "queued" || status === "making" || status === "unconfirmed" || status === "media-unavailable" ? number : void 0;
     };
     const packageLabel = (number) => {
       const found = (episode.packages ?? []).find((item) => item.package === number);

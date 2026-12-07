@@ -43,9 +43,9 @@ import {
   LlmAdapter,
   LlmError,
   ProviderRequestId,
-  providerRefusal,
   ReasoningEffortId,
 } from '@deepseek-ai/dsh-llm'
+import { providerRefusal } from '@deepseek-ai/dsh-llm/provider-refusal'
 import type {
   AudioReviewRequest,
   AudioReviewRoute,

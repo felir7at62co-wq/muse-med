@@ -1,9 +1,9 @@
 [
   {
     "tool_call_id": "budget-read",
-    "limit_cents": 400000,
+    "limit_cents": null,
     "script_id": 2708,
-    "source": "default",
+    "source": "uncapped",
     "settled_cents": 0,
     "reserved_cents": 0
   },

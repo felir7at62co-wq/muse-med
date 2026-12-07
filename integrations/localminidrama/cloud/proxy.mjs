@@ -26,7 +26,6 @@ export async function studioRoute(req,res,{runtime,session,isAuthorized,publicOr
  try{
   if(!session||!isAuthorized()||signal?.aborted){answer(res,401,'account_session_expired');return true;}
   const suffix=req.url.slice('/studio'.length),stripped=workerPath(suffix.startsWith('?')?'/'+suffix:suffix||'/');
-  if(/^\/api\/v1\/muse\/libtv-postproduction\/internal(?:\/|$)/i.test(decodeURIComponent(stripped.split('?')[0])))throw new StudioError('studio_internal_route_refused',403);
   const write=!['GET','HEAD','OPTIONS'].includes(req.method)||/^\/api\/v1\/storyboards\/episode\/[^/]+\/generate(?:\?|$)/i.test(stripped);
   if(write&&req.headers.origin!==publicOrigin&&!(req.method==='GET'&&req.headers['sec-fetch-site']==='same-origin')){answer(res,403,'studio_origin_rejected');return true;}
   if(path==='/studio'){

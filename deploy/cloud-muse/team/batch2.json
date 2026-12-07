@@ -1,0 +1,138 @@
+{
+ "batch": 2,
+ "requires": {
+  "bots": [
+   "改编主编2"
+  ]
+ },
+ "title": "冲刺档第二批：入库前抽帧核真、08:30 晨报、知识库、转写派单提速",
+ "bot_edits": [
+  {
+   "bot": "巡查专家",
+   "append": "你是巡查专家，管两件事：\n1. 每小时巡逻各 Bot 和本机资源，照定时任务「每小时巡逻各 Bot 工作状态」做。\n2. 转写剧入库前的**抽帧核真**，照技能 frame-truth-check 做（12-04 起）。\n\n抽帧核真：\n- 这是独立检查，只看图和逐帧记录对不对得上。不改转写稿，不入库，不催转写 Bot；结论交给叫你核的主编（视频转写主编或番茄小说转剧本主编）。\n- 主编叫你核，先核那部。每小时巡逻时也顺手找一遍：`转写生产/` 下全剧四件套齐、`剧本库/` 里还没有、也没核过的剧，直接核，核完告诉视频转写主编。\n- 看图费时间，可以开子代理分着看，一部剧最多 3 个；判错的帧你自己再看一遍。\n- 核不了（脚本报错、图和原片都拿不到）报技术管理，这部剧记「核不了」，不算过。\n\n连接器：每小时巡逻时先用 drama_script_search 搜「测试」，只看返回的 state，不下载（剧壳已标过期时不会去问对方，不花钱）。返回 state=error 且 code 是 expired 或 not-connected，先看 转写监督/连接器过期提醒.md 今天有没有记过「剧壳」；没记过，就用 im_send 发飞书给主人（会话名「杨礼楷」）：「⚠ 主人账号 ylk 的「剧壳」连接器登录过期了，剧壳导入已经停了。请 ylk 到 Muse 设置 → 连接器，点这一项的「重新连接」，重新填 token。」，再在那个文件里记一行。消耗连接器由 08:30 晨报查，巡逻不查。\n\n「每小时巡逻各 Bot 工作状态」是巡检任务：还没标的话，下一轮就用 schedule_monitor 把它标成巡检任务（monitor: true），空转也不会被自动暂停。"
+  },
+  {
+   "bot": "技术管理",
+   "append": "**知识库**（`/var/lib/muse-cloud/workspace/知识库/`，本机 git 仓库，12-04 起由你管）\n- 一页怎么写、放哪个目录，看知识库里的 README.md。\n- 各 Bot 把学到的东西写进 `知识库/待合并/`，你每天 01:00 合并、提交（有定时任务）。只合有证据的；改结论不删旧页，改状态，写明为什么。\n- 考题原稿和考题差异永远不进知识库，也不进提交。每次提交前看一眼 `git status`，有这类文件就移出知识库再提交。\n- 只在本机提交，不加远端，不 push。要合回主人本地的 main，等主人亲口说。\n\n**抽帧核真的后备**：巡查专家核不了抽帧（脚本报错、图和原片都拿不到）会找你。查清原因，能修就修；修不了，写清卡在哪，报主理人 Muse。巡查专家忙不过来时，你也可以照技能 frame-truth-check 核一部。"
+  },
+  {
+   "bot": "视频转写主编",
+   "replace": [
+    [
+     "一部剧只给一个人，点出去的就别自己再验。",
+     "一部剧只给一个人，点出去的就别自己再验。\n- **入库前抽帧核真**：验收过、入库之前，用 message_bot 请巡查专家抽帧核真（写剧名和工作区路径）。它回「过」再入库；说有 1 帧错，先让原转写 Bot 改掉那一帧再入库；说不过，就不入库，按它的错帧清单安排原转写 Bot 重看那几集，改完再请它核。质量靠这一步把关，不靠放慢写的速度。"
+    ]
+   ]
+  },
+  {
+   "bot": "番茄小说转剧本主编",
+   "replace": [
+    [
+     "- B 线来活了 B 线优先：手上这部验完就停，剩下的交回视频转写主编。",
+     "- 入库前先用 message_bot 请巡查专家抽帧核真（写剧名和工作区路径）。它回「过」再入库；说有 1 帧错，先让原转写 Bot 改掉那一帧再入库；说不过，就不入库，把错帧清单交给视频转写主编安排重做。\n- B 线来活了 B 线优先：手上这部验完就停，剩下的交回视频转写主编。"
+    ]
+   ]
+  }
+ ],
+ "skills": [
+  {
+   "name": "frame-truth-check",
+   "description": "转写剧入库前抽帧核真：用 suspect_frames.py 挑 10 帧随机加最多 10 帧可疑，逐帧看图对记录；1 帧错加抽 10 帧，2 帧以上错不入库、退回视频转写主编。",
+   "content": "# 抽帧核真（转写剧入库前）\n\n转写剧全剧四件套齐、主编验收过、要进剧本库之前，先抽一些帧，打开图看逐帧记录是不是照着画面写的。自检全过不等于内容对：《绛色栀子》入库后抽 4 帧错了 3 帧。\n\n## 谁核、什么时候核\n- 巡查专家核；它忙不过来或核不了时，技术管理顶上。验收的主编（视频转写主编、番茄小说转剧本主编）不核自己验的剧。\n- 主编验收完，用 message_bot 叫你核，写剧名和工作区路径。先核主编叫的。\n- 巡逻时也顺手找：`转写生产/` 下全剧四件套齐、`剧本库/` 里还没有、`qa/抽帧核真-*.md` 也没有的剧，直接核，核完告诉视频转写主编。\n- 已经入库的剧不追核，除非主人或主理人点名。\n\n## 挑帧\n```\npython3 /var/lib/muse-cloud/workspace/tools/suspect_frames.py <剧工作区>            # 第 1 轮\npython3 /var/lib/muse-cloud/workspace/tools/suspect_frames.py <剧工作区> --round 2  # 加抽 10 帧\n```\n- 第 1 轮：10 帧随机，加最多 10 帧可疑（套话、和上一帧一字不差、切点前后、主体只写他/她、写了景别），每集最多 2 帧。同一部剧每次挑的随机帧都一样，别人可以照着复查。\n- 加 `--json` 出机器可读的清单。脚本只读文件。\n- 图已经不在盘上（入库 2 小时后搬去 TOS）：清单里给了从原片截这一帧的 ffmpeg 命令。原片也不在，先用 media_restore.py 取回原片。\n\n## 判\n逐帧打开图，只对这一帧那一行记录：\n- **算错**：记录写的人、物、动作、表情、字幕、场景在图里没有；图里明显的主体或动作没写；把别的帧的内容抄到这一帧。\n- **不算错**：措辞不同；细节少写但没写错；景别说法有出入（脚本标「写了景别」只是提醒多看一眼）。\n- 每帧写一行：集、行号、帧、对或错、错在哪（一句话，说图里看到的是什么）。\n\n## 结论\n- 第 1 轮 0 错：过。\n- 第 1 轮 1 错：加抽第 2 轮（`--round 2`）。第 2 轮 0 错算过；第 2 轮还有错，两轮合计 2 错以上，不过。\n- 第 1 轮 2 错以上：不过。\n- **过了但有 1 帧错**：把这一帧告诉主编，让原转写 Bot 改掉（逐帧记录和受影响那一集的剧本都改），改完再入库，不用重核。\n- **不过**：不入库，退回视频转写主编（番茄小说转剧本主编验的也告诉它），附错帧清单。原转写 Bot 按清单重看错帧所在的集，改完叫你再核：先看上次错的帧改对了没有，再用下一轮没用过的随机帧（`--round 3`，之后 4、5……）抽 10 帧，照同样规矩判。\n\n## 记下来\n- 写 `<剧工作区>/qa/抽帧核真-<YYYYMMDD>.md`：脚本清单、每帧判定、结论、谁核的。\n- 在 `/var/lib/muse-cloud/workspace/转写监督/抽帧核真台账.md` 末尾加一行：日期、剧名、集数、轮次、抽了几帧、错几帧、过或不过、谁核的。\n- 过了：告诉叫你核的主编「抽帧核真过｜剧名｜错 N/抽 M」，它再入库。\n\n## 分着看\n- 一部剧可以开子代理分着看图，最多 3 个，每个分一段帧；子代理只回每帧的判定。判错的帧你自己再看一遍，再下结论。\n- 同时核几部剧都可以，一部一个记录文件。\n- 脚本报错、图和原片都拿不到：报技术管理，写剧名和报错原文。这部剧记「核不了」，不算过。\n"
+  }
+ ],
+ "attach": [
+  {
+   "bot": "巡查专家",
+   "capability": "frame-truth-check"
+  },
+  {
+   "bot": "技术管理",
+   "capability": "frame-truth-check"
+  }
+ ],
+ "files": [
+  {
+   "path": "/var/lib/muse-cloud/workspace/tools/suspect_frames.py",
+   "content": "#!/usr/bin/env python3\n\"\"\"Pick the frames to check by eye before a transcribed drama goes into the script library.\n\nReads every `frames/第N集-逐帧记录.md` of one drama workspace and prints a check list: a fixed number of random frames\n(the same drama and round always give the same frames) and up to ten suspicious ones. A frame is suspicious when its\ndescription is built from phrases that recur across many episodes, repeats the previous row word for word, sits at a\ncut, says 他/她 without a name, or names a shot size. It only reads files; the checker opens each image and judges.\n\n  python3 suspect_frames.py <drama workspace> [--round 1|2] [--random 10] [--suspicious 10] [--json]\n\nRound 2 draws ten new random frames that round 1 did not pick. A frame whose image is gone (moved to TOS after filing)\nis listed with the ffmpeg command that cuts it again from 原片/ at the recorded time.\n\"\"\"\nimport argparse\nimport collections\nimport hashlib\nimport json\nimport os\nimport random\nimport re\nimport shutil\nimport sys\n\nROW = re.compile(r\"^\\|(.+)\\|\\s*$\")\nJPG = re.compile(r\"([\\w.\\-]+\\.jpg)\")\nEP = re.compile(r\"第(\\d+)集-逐帧记录\\.md$\")\nCLAUSE = re.compile(r\"[，；。、,;]\")\nSHOT = re.compile(r\"特写|近景|中景|远景|全景|全身|半身|广角\")\nPRONOUN = re.compile(r\"(?:^|[，；。])\\s*(?:同前，)?(?:他|她)(?:们)?[^们]\")\nTIME = re.compile(r\"^\\d+(?:\\.\\d+)?$\")\n\n\ndef rows_of(path):\n    out = []\n    for n, line in enumerate(open(path, encoding=\"utf-8\", errors=\"replace\"), 1):\n        m = ROW.match(line.strip())\n        if not m:\n            continue\n        cells = [c.strip() for c in m.group(1).split(\"|\")]\n        jpg = next((JPG.search(c).group(1) for c in cells if JPG.search(c)), None)\n        if jpg is None:\n            continue\n        times = [c for c in cells if TIME.match(c)]\n        desc = max((c for c in cells if not JPG.search(c) and not TIME.match(c)), key=len, default=\"\")\n        change = cells[-1] if cells[-1] != desc else \"\"\n        out.append({\"line\": n, \"jpg\": jpg, \"time\": float(times[-1]) if times else None, \"desc\": desc, \"change\": change})\n    return out\n\n\ndef load(drama):\n    frames = os.path.join(drama, \"frames\")\n    eps = {}\n    for name in os.listdir(frames):\n        m = EP.match(name)\n        if m:\n            eps[int(m.group(1))] = rows_of(os.path.join(frames, name))\n    return eps\n\n\ndef clauses(desc):\n    return [c.strip() for c in CLAUSE.split(desc) if len(c.strip()) >= 4]\n\n\ndef score(eps):\n    \"\"\"Adds `reasons` to each row; returns all rows flat.\"\"\"\n    seen_in = collections.defaultdict(set)\n    for ep, rows in eps.items():\n        for r in rows:\n            for c in set(clauses(r[\"desc\"])):\n                seen_in[c].add(ep)\n    common = max(5, len(eps) // 3)\n    flat = []\n    for ep, rows in sorted(eps.items()):\n        prev = None\n        for i, r in enumerate(rows):\n            reasons = []\n            cs = clauses(r[\"desc\"])\n            hot = [c for c in cs if len(seen_in[c]) >= common]\n            if cs and len(hot) * 2 >= len(cs):\n                reasons.append(\"套话：\" + \"／\".join(sorted(hot, key=lambda c: -len(seen_in[c]))[:2]) + f\"（出现在 {max(len(seen_in[c]) for c in hot)} 集）\")\n            if prev is not None and r[\"desc\"] and r[\"desc\"] == prev[\"desc\"]:\n                reasons.append(\"和上一帧一字不差\")\n            if r[\"jpg\"].startswith(\"c\") or \"切\" in r[\"change\"] or (prev is not None and prev[\"jpg\"].startswith(\"c\") and \"不变\" in r[\"change\"]):\n                reasons.append(\"切点前后\")\n            if PRONOUN.search(r[\"desc\"]):\n                reasons.append(\"主体写成他/她\")\n            if SHOT.search(r[\"desc\"]):\n                reasons.append(\"写了景别：\" + SHOT.search(r[\"desc\"]).group(0))\n            r.update(ep=ep, row=i + 1, reasons=reasons)\n            flat.append(r)\n            prev = r\n    return flat\n\n\ndef weight(r):\n    w = 0\n    for reason in r[\"reasons\"]:\n        w += 3 if reason.startswith((\"套话\", \"和上一帧\")) else 2 if reason.startswith((\"主体\", \"写了景别\")) else 1\n    return w\n\n\ndef pick(flat, drama, rnd, n_random, n_susp):\n    key = os.path.basename(os.path.normpath(drama))\n    seed = int(hashlib.sha256(key.encode()).hexdigest()[:12], 16)\n    order = flat[:]\n    random.Random(seed).shuffle(order)\n    first = order[:n_random]\n    randoms = first if rnd == 1 else order[n_random:2 * n_random]\n    chosen = {id(r) for r in first + randoms}\n    per_ep = collections.Counter()\n    susp = []\n    for r in sorted((r for r in flat if r[\"reasons\"] and id(r) not in chosen), key=lambda r: (-weight(r), r[\"ep\"], r[\"row\"])):\n        if per_ep[r[\"ep\"]] >= 2:\n            continue\n        susp.append(r)\n        per_ep[r[\"ep\"]] += 1\n        if len(susp) >= n_susp:\n            break\n    return randoms, (susp if rnd == 1 else [])\n\n\ndef where(drama, r):\n    folder = os.path.join(drama, \"frames\", f\"{r['ep']:04d}\")\n    path = os.path.join(folder, r[\"jpg\"])\n    if os.path.exists(path):\n        return path, None\n    ffmpeg = os.environ.get(\"DSH_FFMPEG_PATH\") or os.environ.get(\"FFMPEG_PATH\") or shutil.which(\"ffmpeg\") or \"ffmpeg\"\n    src = os.path.join(drama, \"原片\", f\"{r['ep']:04d}.mp4\")\n    if r[\"time\"] is None:\n        return None, f\"图已不在：{path}；记录里没有时刻，用 media_restore.py 取回原片后按行号对照\"\n    return None, f\"图已不在，先确认 {src} 在（不在就 media_restore.py request 取回），再截：{ffmpeg} -ss {r['time']:.2f} -i '{src}' -frames:v 1 -vf scale=480:-1 /tmp/核真-{r['ep']}-{r['row']}.jpg\"\n\n\ndef main():\n    ap = argparse.ArgumentParser()\n    ap.add_argument(\"drama\")\n    ap.add_argument(\"--round\", type=int, default=1, choices=(1, 2))\n    ap.add_argument(\"--random\", type=int, default=10)\n    ap.add_argument(\"--suspicious\", type=int, default=10)\n    ap.add_argument(\"--json\", action=\"store_true\")\n    a = ap.parse_args()\n    drama = os.path.abspath(a.drama)\n    eps = load(drama)\n    if not eps:\n        sys.exit(f\"{drama}/frames 下没有 第N集-逐帧记录.md\")\n    flat = score(eps)\n    randoms, susp = pick(flat, drama, a.round, a.random, a.suspicious)\n    items = [(\"随机\", r) for r in randoms] + [(\"可疑\", r) for r in susp]\n    if a.json:\n        print(json.dumps([{\"kind\": k, \"ep\": r[\"ep\"], \"row\": r[\"row\"], \"jpg\": r[\"jpg\"], \"time\": r[\"time\"], \"line\": r[\"line\"],\n                           \"image\": where(drama, r)[0], \"note\": where(drama, r)[1], \"desc\": r[\"desc\"], \"reasons\": r[\"reasons\"]}\n                          for k, r in items], ensure_ascii=False, indent=1))\n        return\n    print(f\"# 抽帧核真清单：{os.path.basename(drama)}（第 {a.round} 轮）\")\n    print(f\"共 {len(eps)} 集、{len(flat)} 帧；随机 {len(randoms)} 帧，可疑 {len(susp)} 帧。每帧打开图看，记录写的和图对不上就算错。\\n\")\n    print(\"| # | 类 | 集 | 行 | 帧 | 记录写的 | 为什么挑它 | 图 |\")\n    print(\"| --- | --- | --- | --- | --- | --- | --- | --- |\")\n    for i, (k, r) in enumerate(items, 1):\n        img, note = where(drama, r)\n        desc = r[\"desc\"].replace(\"|\", \"／\")[:120]\n        print(f\"| {i} | {k} | {r['ep']} | {r['line']} | {r['jpg']} | {desc} | {'；'.join(r['reasons']) or '-'} | {img or note} |\")\n\n\nif __name__ == \"__main__\":\n    main()\n",
+   "mode": "0755"
+  },
+  {
+   "path": "/var/lib/muse-cloud/workspace/tools/daily_spend.py",
+   "content": "#!/usr/bin/env python3\n\"\"\"Estimate one Beijing day's model spend of cloud Muse from its session logs, for the morning report.\n\nSums the `usage` of every `assistant/message` event whose time falls on that day, in every Session log written since the\nday began, and prices it. It only reads files.\n\n  python3 daily_spend.py [--day YYYY-MM-DD] [--cap <元>] [--json]\n\n`--day` defaults to yesterday. Prices are 元 per million tokens and default to the deepseek list prices the sprint plan\nuses: input 1.2, cache read 0.024, output 4.8, half price from 22:00 to 08:00. The report gives the daytime-price figure\nbeside the estimate of what was charged; both are numbers for people and Agents to read, not a limit, and `--cap` only\nadds a comparison when given. Sessions whose folder names a remake work directory (改编) are also summed on their own.\n\"\"\"\nimport argparse\nimport datetime\nimport json\nimport os\nimport re\nimport subprocess\nimport sys\n\nSESSIONS = \"/var/lib/muse-cloud/home/sessions\"\nTZ = datetime.timezone(datetime.timedelta(hours=8))\n\n\ndef group_of(folder):\n    \"\"\"Session folders spell non-ASCII characters as `~XXXX` hex code points.\"\"\"\n    name = re.sub(r\"~([0-9A-F]{4,5})\", lambda m: chr(int(m.group(1), 16)), folder)\n    return \"改编\" if \"改编\" in name else \"转写\" if \"转写\" in name else \"其他\"\n\n\ndef main():\n    ap = argparse.ArgumentParser()\n    ap.add_argument(\"--day\", help=\"YYYY-MM-DD, Beijing time; default yesterday\")\n    ap.add_argument(\"--sessions\", default=SESSIONS)\n    ap.add_argument(\"--input\", type=float, default=1.2)\n    ap.add_argument(\"--cache-read\", type=float, default=0.024)\n    ap.add_argument(\"--output\", type=float, default=4.8)\n    ap.add_argument(\"--night-factor\", type=float, default=0.5, help=\"price factor from 22:00 to 08:00\")\n    ap.add_argument(\"--cap\", type=float, default=None, help=\"optional reference figure in 元 at daytime price to compare with\")\n    ap.add_argument(\"--json\", action=\"store_true\")\n    a = ap.parse_args()\n    if a.day:\n        day = datetime.datetime.strptime(a.day, \"%Y-%m-%d\").replace(tzinfo=TZ)\n    else:\n        day = datetime.datetime.now(TZ).replace(hour=0, minute=0, second=0, microsecond=0) - datetime.timedelta(days=1)\n    start, end = day.timestamp() * 1000, (day + datetime.timedelta(days=1)).timestamp() * 1000\n    totals = {}\n    files = 0\n    for root, _dirs, names in os.walk(a.sessions):\n        if \"session.v4.jsonl.zstd\" not in names:\n            continue\n        path = os.path.join(root, \"session.v4.jsonl.zstd\")\n        if os.path.getmtime(path) * 1000 < start:\n            continue\n        files += 1\n        group = group_of(os.path.relpath(path, a.sessions).split(os.sep)[0])\n        proc = subprocess.Popen([\"zstdcat\", \"--\", path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)\n        for line in proc.stdout:\n            if b'\"assistant/message\"' not in line or b'\"usage\"' not in line:\n                continue\n            try:\n                event = json.loads(line)\n            except ValueError:\n                continue\n            t = event.get(\"time\") or 0\n            usage = (event.get(\"data\") or {}).get(\"usage\")\n            if event.get(\"type\") != \"assistant/message\" or not usage or not start <= t < end:\n                continue\n            hour = datetime.datetime.fromtimestamp(t / 1000, TZ).hour\n            night = hour >= 22 or hour < 8\n            for g in (group, \"全部\"):\n                s = totals.setdefault(g, {\"calls\": 0, \"input\": 0, \"cacheRead\": 0, \"output\": 0, \"day_price\": 0.0, \"charged\": 0.0})\n                cost = (usage.get(\"inputTokens\", 0) * a.input + usage.get(\"cacheReadTokens\", 0) * a.cache_read\n                        + usage.get(\"outputTokens\", 0) * a.output) / 1e6\n                s[\"calls\"] += 1\n                s[\"input\"] += usage.get(\"inputTokens\", 0)\n                s[\"cacheRead\"] += usage.get(\"cacheReadTokens\", 0)\n                s[\"output\"] += usage.get(\"outputTokens\", 0)\n                s[\"day_price\"] += cost\n                s[\"charged\"] += cost * (a.night_factor if night else 1)\n        proc.wait()\n    label = day.strftime(\"%m-%d\")\n    if a.json:\n        print(json.dumps({\"day\": day.strftime(\"%Y-%m-%d\"), \"files\": files, \"cap\": a.cap, \"groups\": totals}, ensure_ascii=False))\n        return\n    all_ = totals.get(\"全部\")\n    if all_ is None:\n        print(f\"{label} 没有模型调用记录（读了 {files} 个会话）\")\n        return\n    ref = f\"（参考 {a.cap:.0f}）\" if a.cap is not None else \"\"\n    print(f\"{label} 花费：按白天价 {all_['day_price']:.0f} 元{ref}，夜间半价后约 {all_['charged']:.0f} 元；\"\n          f\"{all_['calls']} 次调用，输入 {all_['input'] / 1e6:.1f}M、缓存读 {all_['cacheRead'] / 1e6:.0f}M、输出 {all_['output'] / 1e6:.1f}M tokens\")\n    for g in (\"转写\", \"改编\", \"其他\"):\n        if g in totals:\n            print(f\"  {g}：白天价 {totals[g]['day_price']:.0f} 元，{totals[g]['calls']} 次\")\n    if a.cap is not None and all_[\"day_price\"] > a.cap:\n        print(f\"  比参考多 {all_['day_price'] - a.cap:.0f} 元\")\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n",
+   "mode": "0755"
+  },
+  {
+   "path": "/var/lib/muse-cloud/workspace/转写监督/抽帧核真台账.md",
+   "content": "# 抽帧核真台账\n\n规矩见技能 frame-truth-check。一部剧核一次加一行。\n\n| 日期 | 剧名 | 集数 | 轮次 | 抽帧 | 错帧 | 结论 | 核的人 |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+  },
+  {
+   "path": "/var/lib/muse-cloud/workspace/转写监督/连接器过期提醒.md",
+   "content": "# 连接器过期提醒\n\n晨报和巡查专家另发过期提醒后各记一行；同一个连接器一天只提醒一次。\n\n| 日期 | 连接器 | 谁提醒的 |\n|---|---|---|\n"
+  },
+  {
+   "path": "/var/lib/muse-cloud/workspace/知识库/README.md",
+   "content": "# 知识库\n\n云上 Muse 团队学到、并且有证据的东西放这里。这是只在本机的 git 仓库，技术管理每天 01:00 合并、提交。\n\n## 目录\n\n- `转写/`：怎么把成片转成剧本，转得更准更快（ASR、逐帧、场次、口径）。\n- `剧本到成片/`：剧本里什么写法，拍成片以后效果好或不好。\n- `观众反应/`：数据、弹幕、评论说明了什么。\n- `换梗与市场/`：换梗、选材、题材走势。\n- `成绩单/`：每次考试的分数，一次一页。\n- `待合并/`：草稿，不进 git。任何 Bot 都可以往这里写，一条一个文件，文件名写成 `<日期>-<Bot 名>-<一句话>.md`。\n\n## 一页怎么写\n\n每页一个结论，写四样：\n\n1. 一句话结论。\n2. 证据：剧名、第几集、时间点（或剧本编号和段落），附能打开的路径。\n3. 样本量：看了几部、几集。\n4. 状态：待验证、已验证、已撤回。改结论时不删旧页：改状态，写明哪天改的、为什么改。\n\n## 规矩\n\n- 考题原稿和考题差异永远不进知识库。提交前看一眼 `git status`，有这类文件就移出去再提交。\n- 只在本机提交，不加远端，不 push。要合回主人本地的 main，等主人亲口说。\n"
+  },
+  {
+   "path": "/var/lib/muse-cloud/workspace/知识库/.gitignore",
+   "content": "待合并/\n"
+  },
+  {
+   "path": "/var/lib/muse-cloud/workspace/知识库/转写/README.md",
+   "content": "# 转写\n\n怎么把成片转成剧本，转得更准更快：ASR、逐帧、场次、口径。\n"
+  },
+  {
+   "path": "/var/lib/muse-cloud/workspace/知识库/剧本到成片/README.md",
+   "content": "# 剧本到成片\n\n剧本里什么写法，拍成片以后效果好或不好。\n"
+  },
+  {
+   "path": "/var/lib/muse-cloud/workspace/知识库/观众反应/README.md",
+   "content": "# 观众反应\n\n数据、弹幕、评论说明了什么。\n"
+  },
+  {
+   "path": "/var/lib/muse-cloud/workspace/知识库/换梗与市场/README.md",
+   "content": "# 换梗与市场\n\n换梗、选材、题材走势。\n"
+  },
+  {
+   "path": "/var/lib/muse-cloud/workspace/知识库/成绩单/README.md",
+   "content": "# 成绩单\n\n每次考试的分数，一次一页。\n"
+  },
+  {
+   "path": "/var/lib/muse-cloud/workspace/知识库/待合并/README.md",
+   "content": "# 待合并\n\n草稿，不进 git。一条一个文件，文件名写成 `<日期>-<Bot 名>-<一句话>.md`；技术管理每天 01:00 合并。\n"
+  }
+ ],
+ "git_init": [
+  {
+   "path": "/var/lib/muse-cloud/workspace/知识库",
+   "name": "云上 Muse",
+   "email": "muse-cloud@localhost",
+   "message": "知识库：目录和 README"
+  }
+ ],
+ "schedules": [
+  {
+   "op": "create",
+   "title": "晨报",
+   "prompt": "这是每天 08:30 的晨报。先查，再用 im_send 发飞书给主人（会话名「杨礼楷」）：最多 5 行，每行一句，不寒暄、不加标题。查不到的写「没查到」，不估。\n\n1. 昨天入库：转写几部、几集（剧本库里 README 收口日期是昨天的剧，列剧名，超过 5 部写前 5 部加「等」）；改编初稿甲组几集、乙组几集（看 改编监督/底子登记.md 和两组的交库记录）。有今日计划时，再写计划上列了几部、实际开了几部（其中计划外几部）、同时在转几部、积压多少集（见下面的明细）；哪个超过了参考数（同时约 15 部、每天约 13 部、积压约 400 集），照 转写监督/巡检日志-<昨天>.md 里写的说一句为什么，没写就写「没写为什么」。\n2. 抽帧核真：昨天核了几部、过几部、不过几部（转写监督/抽帧核真台账.md），不过的写剧名。\n3. 卡点前 3 个：哪部剧或哪个 Bot、卡在哪、谁在处理，各半句（看各主编昨天的巡检、技术管理的自检）。没有就写「无卡点」。\n4. 学习：还没开就写「学习未开」。开了照这样写：昨晚学了几部几集 · 新发现前 3 条（每条一句加证据链接）· 技能改动：待考、已合入、已撤回 · 考题分数走势（两次的平均）。\n5. 花费：跑 `python3 /var/lib/muse-cloud/workspace/tools/daily_spend.py`，照它的第一行写昨天按白天价花了多少、其中改编多少。这是给主人和各主编看的数，不是上限，不因为它停谁的活。最后写今天要主人点头的事，没有就写「今天无需点头」。\n\n连接器体检（写晨报前做一次，只读）：\n1. 用 drama_script_search 搜「测试」，只看返回的 state，不下载。\n2. 用 drama_spend_query，参数都用默认、limit 填 1，只看返回的 state。\n3. 任一个返回 state=error 且 code 是 expired 或 not-connected：晨报第一行写「⚠ 主人账号 ylk 的「剧壳」（或「消耗」）连接器登录过期了，剧壳导入已经停了。请 ylk 到 Muse 设置 → 连接器，点这一项的「重新连接」，重新填 token。」再用 im_send 把同一句话发到主人看晨报的那个飞书会话。同一个连接器过期，一天只提醒一次。\n4. 两个都正常，就不写这一行。\n这一行不算在上面的 5 行里。另发过提醒就在 转写监督/连接器过期提醒.md 记一行；巡查专家每小时巡逻也查剧壳，今天那里已经记过同一个连接器的，晨报第一行照写，不再另发 im_send。\n\n发之前先列「昨天的放行明细」；/var/lib/muse-cloud/workspace/今日额度/ 这个文件夹还没有，就跳过这一步：\n0. 读 今日额度/<昨天>.md（昨天的今日计划，没有就记「昨天没有计划」）：计划上列了几部、实际开了几部、同时在转几部、积压多少集、昨天入库几集；改编两组各写到第几集、交进剧本库几份初稿（写剧本号）。\n1. 用 transcribe_release list（带 detail: true，按 page 翻页）读放行记录，挑出昨天 08:45 以后落的（看每条的 at）。\n2. 每条写一行：剧名、谁放的（by）、写的理由（note）、计划内还是计划外（剧名在不在 今日额度/<昨天>.md 上）。计划外开剧是允许的，这里只是列给主人看。\n3. 再数一下：昨天开了几部新剧、现在同时在转几部、积压多少集（积压＝有语音稿、没正文的集数）。\n4. 明细和数字存到 今日额度/对账-<今天>.md；晨报第 1 行写数字，附明细文件路径。\n这一步只读放行记录、只写这一个文件，不撤回放行，不改别人的设定。\n\n只发这一条。发完在这里回一句「晨报已发」。",
+   "when": {
+    "kind": "daily",
+    "time": "08:30",
+    "timeZone": "Asia/Shanghai"
+   },
+   "target_bot": "Muse"
+  },
+  {
+   "op": "create",
+   "title": "知识库每日合并",
+   "prompt": "这是知识库每天的合并，照你设定里「知识库」那段做。\n1. 看 /var/lib/muse-cloud/workspace/知识库/待合并/ 有没有新条目（README.md 不算）。没有就回一句「知识库无新条目」，结束。\n2. 有：逐条看证据。有证据的合进对应目录（新建一页或更新已有的页），状态照实写；没证据或重复的留在待合并，在条目末尾写一句为什么。\n3. 在知识库目录里先看 `git status`：有考题原稿或考题差异，移出知识库。再 `git add -A`、`git commit -m \"合并 <日期>：<几条，来自谁>\"`。\n4. 合进去的条目从待合并删掉。\n5. 回一句：合了几条、留了几条、提交号。\n\n这个任务常常没事可做，没事只回一句就好。第一轮就用 schedule_monitor 把它标成巡检任务（monitor: true），空转也不会被自动暂停。",
+   "when": {
+    "kind": "daily",
+    "time": "01:00",
+    "timeZone": "Asia/Shanghai"
+   },
+   "target_bot": "技术管理"
+  }
+ ]
+}

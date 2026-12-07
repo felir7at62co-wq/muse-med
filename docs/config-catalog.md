@@ -805,13 +805,21 @@ export type HeaderPresentation = 'standard' | 'floating'
 
 ## `@deepseek-ai/dsh-client-ui-muse-account`
 
-- `source`: [`packages/client/ui-muse-account/src/feedback-config.ts:5`](../packages/client/ui-muse-account/src/feedback-config.ts)
+- `source`: [`packages/client/ui-muse-account/src/page-config.ts:5`](../packages/client/ui-muse-account/src/page-config.ts)
 
 ```ts config-catalog
-/** Product-owned feedback destination. */
-export interface FeedbackConfig {
+/** Product-owned settings the account page reads in the browser. */
+export interface MuseAccountPageConfig {
   /** HTTPS or exact loopback HTTP page opened without appending account credentials. */
   feedbackUrl: string
+  /** Milliseconds between automatic account checks while the gateway cannot be reached (HTTP 502, 503, 504 or no connection). */
+  gatewayRetryMs: number
+  /** Milliseconds between reads of a Bot or group page's video batches while DS Bot shows the page's background bubble. */
+  videoBatchPollMs: number
+  /** Milliseconds the account page waits for an account-details read before it offers a retry and drops the late answer. */
+  detailsTimeoutMs: number
+  /** Milliseconds the account page waits for one usage page before its usage card offers a retry and drops the late answer. */
+  usageTimeoutMs: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-muse-account -->
@@ -1248,8 +1256,6 @@ export interface Config {
   readonly bgmDir: Volatile<string>
   /** Optional paid image-route row selected by the operator. */
   readonly imageStandardId: Volatile<number | undefined>
-  /** Default CNY cents for a project without its own authorization. */
-  readonly seriesBudgetCents: Volatile<number>
 }
 
 /**
@@ -3046,7 +3052,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:81`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:84`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3125,18 +3131,25 @@ export interface Config {
   readonly generationRequestTimeoutMs: number
   /** Deadline for one direct upload of a reference image or source video to company storage. */
   readonly generationUploadTimeoutMs: number
+  /** Deadline for one video submission that names a portrait, which 剧变 may enrol while the gateway waits; above the gateway's own wait. */
+  readonly generationPortraitSubmitTimeoutMs: number
   /** Maximum complete JSON reply accepted from the generation endpoints. */
   readonly generationMaxReplyBytes: number
   /** Largest reference image uploaded for generation; the gateway enforces its own limit too. */
   readonly generationMaxImageBytes: number
   /** Largest source video uploaded for upscale or subtitle erase; the gateway enforces its own limit too. */
   readonly generationMaxVideoBytes: number
-  /** Image model used when a call names none; `muse-image` is the gateway's logical model that walks its channel chain. */
-  readonly generationImageModel: string
+  /**
+   * Model family of the image model a call without a named model uses: the first model whose ID is this value or starts with
+   * it and `-`, available now, in the gateway's image channel order. A model outside the family needs the person's choice.
+   */
+  readonly generationImageFamily: string
   /** How long `image_generate` waits for its jobs to finish before returning the ones still running; 0 returns at once. */
   readonly generationImageWaitMs: number
-  /** Interval between job reads while `image_generate` waits. */
+  /** Interval between job reads while `image_generate` or `generation_job` get waits. */
   readonly generationPollMs: number
+  /** The longest `generation_job` get waits with `wait_seconds` for its jobs to end; 0 turns waiting off. */
+  readonly generationJobWaitMs: number
   /** Most items one image call may submit. */
   readonly generationMaxItems: number
   /** Uploads, quotes, submissions and saved downloads in flight at once for one call. */
@@ -3153,6 +3166,12 @@ export interface Config {
   readonly assetCard: boolean
   /** How long the asset card follows a submitted image before it shows the image as not made. */
   readonly assetCardFollowMs: number
+  /** With `videoGeneration`, register each character image of the asset card as a 剧变 portrait through the gateway (free). */
+  readonly assetCardPortraits: boolean
+  /** Character images registered as portraits, or read again, at once. */
+  readonly assetCardPortraitConcurrency: number
+  /** How old a pending portrait's saved state may be before reading the asset card asks the gateway again, in milliseconds. */
+  readonly assetCardPortraitCheckMs: number
   /** Largest generated output one save downloads. */
   readonly generationMaxDownloadBytes: number
   /** Deadline for downloading one generated output. */
@@ -3165,8 +3184,10 @@ export interface Config {
   readonly videoBatchConcurrency: number
   /** Pause between two reads of a video batch's in-flight jobs, in milliseconds. */
   readonly videoBatchPollMs: number
-  /** Fraction by which a video batch's spending may pass its estimate before the batch stops, such as 0.2 for 20%. */
-  readonly videoBatchOverrun: number
+  /** Whole percent added to a video estimate for the money card's spending cap, where the batch stops, when the gateway gives no cap. */
+  readonly videoCapFallbackPercent: number
+  /** How long a page's background bubble still shows a video batch that stopped early, other than by the person, in milliseconds. */
+  readonly videoBatchStoppedShownMs: number
   /** Deadline for a company media metadata or receipt request. */
   readonly mediaRequestTimeoutMs: number
   /** Deadline for one account-owned media stream and its consumer. */
@@ -3227,7 +3248,10 @@ export interface Config {
   readonly adminConsole: boolean
   /** Company-console JSON route prefix joined to the `baseUrl` origin. */
   readonly adminConsolePath: string
-  /** Path of the web console's pages on the gateway origin, which `muse_console_card` shows; with `consoleTools`. */
+  /**
+   * Path of the web console's pages on the gateway origin, which `muse_console_card` shows with `consoleTools`; the rank card opens
+   * its `/data` page.
+   */
   readonly consolePagesPath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
@@ -3238,6 +3262,11 @@ export interface Config {
    * saves one version of a library script into the workspace. They carry the console's role rule, not a wider one.
    */
   readonly consoleTools: boolean
+  /**
+   * Offer `muse_kb` to every Bot without loading it first: the console's knowledge reads with this Muse's sign-in, the
+   * account's rights for its own turns and only company-wide pages for every other turn.
+   */
+  readonly knowledgeTool: boolean
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
   /**
@@ -3247,6 +3276,14 @@ export interface Config {
   readonly connectors: boolean
   /** Deadline for one connector read and its complete reply. */
   readonly connectorRequestTimeoutMs: number
+  /**
+   * Credential reference of the desktop 剧变 token. When set, each new value of it is also stored in this person's 剧变
+   * connector on the gateway, where the company console reads their 剧变 projects with it; clearing it leaves that copy.
+   * Successful 剧变 asset and storyboard writes then ask the gateway to read that project again. Requires `connectors`.
+   */
+  readonly jubianConsoleTokenRef?: string
+  /** Shortest time between two requests that the gateway read the same 剧变 project again. */
+  readonly jubianConsoleRefreshMs: number
   /** Largest complete JSON reply accepted for one connector read, such as one day of drama spend. */
   readonly connectorMaxReplyBytes: number
   /** How long a cached settled day of drama spend is used before the gateway is asked again. */
@@ -3327,6 +3364,11 @@ export interface FailureTraceConfig {
 export interface Config extends MarketLimits {
   /** Absolute private storage root. */
   readonly root: string
+  /**
+   * Milliseconds a ledger writer waits while another process holds the ledger lock. Writers in this process queue
+   * for their turn first, so the wait covers only another process's hold, such as an install verifying its archive.
+   */
+  readonly ledgerLockWaitMs: number
 }
 
 /** Deployment-owned bounds for archives, expanded resources and local records. */
@@ -3940,6 +3982,12 @@ export interface Config {
    * defaults to 60. A skipped round is logged, counted on `deliveryHeld.skipped`, and reported to the hold providers.
    */
   heldSkipMinutes?: number
+  /**
+   * Seconds a due reminder waits for the Session activation provider when none is mounted, counted from plugin load or
+   * from the provider's unload; omission defaults to 60, and 0 does not wait. The reminder stays due without a warning
+   * and is delivered when the provider mounts. When the wait runs out first, the delivery fails and is logged.
+   */
+  activationWaitSeconds?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-schedule -->
@@ -4271,6 +4319,11 @@ export interface Config {
   maxReferences?: number
   /** Default host candidate-list limit. */
   candidateLimit?: number
+  /**
+   * Whether discovery offers Sessions as reference candidates. False answers every candidate request with none, so a
+   * host's `@` menu keeps only its other sources; a canonical mention a host inserts by other means still resolves.
+   */
+  sessionCandidates?: boolean
   /** Explicit maximum rendered UTF-8 bytes per source; absent uses the model-relative budget with a 64 KiB floor. */
   maxReferenceBytes?: number
   /** Fraction of the model context window per source, estimated at four bytes per token; between zero and one. */
@@ -4609,7 +4662,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-spill-policy`
 
 - `inject`: `tools`
-- `source`: [`packages/spill/spill-policy/src/index.ts:26`](../packages/spill/spill-policy/src/index.ts)
+- `source`: [`packages/spill/spill-policy/src/index.ts:27`](../packages/spill/spill-policy/src/index.ts)
 
 ```ts config-catalog
 /** Optional result-retention budget. */
@@ -5208,7 +5261,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-audio-transcribe`
 
 - `inject`: `tools` · `museAccount`
-- `source`: [`packages/drama/tool-audio-transcribe/src/index.ts:39`](../packages/drama/tool-audio-transcribe/src/index.ts)
+- `source`: [`packages/drama/tool-audio-transcribe/src/index.ts:44`](../packages/drama/tool-audio-transcribe/src/index.ts)
 
 ```ts config-catalog
 /** Deployment media executables and bounded local staging. */
@@ -5771,7 +5824,7 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:112`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:113`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
@@ -5821,9 +5874,9 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   documentUploadMaxBytes?: number
   /** Total document-upload timeout including destination discovery; positive integer milliseconds, default 120000. */
   documentUploadTimeoutMs?: number
-  /** Rows per project/share inventory page; integer 1..1000, default 100. */
+  /** Rows per project, share or same-name manuscript inventory page; integer 1..1000, default 100. */
   projectSharePageSize?: number
-  /** Maximum pages per project/share inventory; integer 1..100, default 20. */
+  /** Maximum pages per project, share or same-name manuscript inventory; integer 1..100, default 20. */
   projectSharePageLimit?: number
   /** Maximum selectable directory entries; integer 1..100000, default 10000. */
   projectShareMaxDirectoryItems?: number

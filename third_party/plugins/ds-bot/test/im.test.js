@@ -240,7 +240,7 @@ test('a group set to not bound replies unbound to a mention; binding routes ment
   await gm(s, 'u1', 'hello group')
   assert.equal(s.prompts.length, 1)
   assert.equal(s.prompts[0].sessionId, 'r1')
-  assert.deepEqual(s.prompts[0].content, [{ type: 'text', text: 'hello group' }])
+  assert.deepEqual(s.prompts[0].content, [{ type: 'text', text: '[Chat app group "Group One" · User u1 · the owner]\nhello group' }])
 })
 
 test('outbound: assistant text and member lines go out; hidden turns, user and system lines do not', async (t) => {
@@ -830,7 +830,8 @@ test('dsh-im Feishu keeps an existing Bot, deduplicates delivery, and replies on
   await Promise.all([onEvent(event('om_first', 'omt_a'), inbound), onEvent(event('om_first', 'omt_a'), inbound)])
   assert.equal(s.prompts.length, 1)
   assert.equal(s.prompts[0].sessionId, 'b')
-  assert.equal(s.prompts[0].content[0].text, 'Make a preview')
+  // A group message tells the Bot who wrote it and whether they are on the allowlist.
+  assert.equal(s.prompts[0].content[0].text, '[Chat app group "Studio group" · Mei · the owner]\nMake a preview')
   assert.equal(s.rt.botOf('b').name, 'Studio group')
   s.emitEvent('b', 'turn/start', { turn: s.prompts.length })
   for (const source of CONTEXT_BEFORE_IM) s.emitEvent('b', 'user/message', context(source))
@@ -3721,4 +3722,129 @@ test('a Feishu reaction that never answers does not hold back the reply or the e
   await s.flush()
   assert.deepEqual(replies.map(reply => reply.text), ['answered anyway'])
   assert.equal(marks('DELETE').length, 0)
+})
+
+// A group whose chat record follows the connection's Bot "a", so its messages prompt "a".
+const groupOnA = async (s, ...paired) => {
+  const conn = await add(s)
+  const one = s.rt.state.im.connections[conn.id]
+  for (const id of paired) one.paired.push({ id, name: `User ${id}`, at: 1 })
+  one.chatBots = false
+  await s.rt.save()
+  return { conn, one }
+}
+
+test('a group set to always on hands every message to its Bot with who wrote it; other groups still need a mention', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { conn, one } = await groupOnA(s, 'owner', 'u2')
+  await gm(s, 'u2', 'first mention')
+  assert.equal(s.prompts.length, 1)
+  assert.equal(s.prompts[0].sessionId, 'a')
+  await gm(s, 'u2', 'chatter', { mentioned: false })
+  assert.equal(s.prompts.length, 1, 'a group reads only @ mentions until it is set otherwise')
+  await s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', responseMode: 'all' })
+  const said = s.fake.sent.length
+  await gm(s, 'stranger', 'anyone know the cut?', { mentioned: false })
+  assert.equal(s.prompts.length, 2)
+  assert.deepEqual(s.prompts[1].content, [{ type: 'text', text: '[Chat app group "Group One" · User stranger · not on the allowlist · did not @ you]\nanyone know the cut?' }])
+  await gm(s, 'u2', 'me too', { mentioned: false })
+  assert.match(s.prompts[2].content[0].text, /^\[Chat app group "Group One" · User u2 · on the allowlist · did not @ you\]\nme too$/)
+  assert.equal(s.fake.sent.length, said, 'nothing is said back on the Bot\'s behalf')
+  assert.equal(one.requests?.length ?? 0, 0, 'a message without a mention lists nobody for approval')
+  await gm(s, 'u2', 'elsewhere', { mentioned: false, chat: { key: 'g2', kind: 'group', title: 'Group Two' } })
+  assert.equal(s.prompts.length, 3, 'a group with no record of its own stays @ only')
+  await s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', responseMode: 'mention' })
+  await gm(s, 'u2', 'quiet again', { mentioned: false })
+  assert.equal(s.prompts.length, 3)
+  assert.equal(s.rt.imView().connections.find(each => each.id === conn.id).chats.g1.responseMode, 'mention')
+  await assert.rejects(s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', responseMode: 'sometimes' }), /every message or only @/)
+  await dm(s, 'u2', 'hi')
+  await assert.rejects(s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'dm-u2', responseMode: 'all' }), /Only a group/)
+})
+
+test('an always-on group with no Bot says nothing to a message that did not @ it', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { conn } = await groupOnA(s, 'u1')
+  await gm(s, 'u1', 'hello')
+  await s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', target: null })
+  await s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', responseMode: 'all' })
+  const said = s.fake.sent.length
+  await gm(s, 'u1', 'just chatting', { mentioned: false })
+  assert.equal(s.fake.sent.length, said)
+  await gm(s, 'u1', 'are you there?')
+  assert.match(s.fake.sent.at(-1).text, /not bound/)
+})
+
+test('in a group, someone off the allowlist is answered by the Bot, listed for approval, and kept from commands', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { one } = await groupOnA(s, 'owner')
+  const stops = []
+  s.rt.stopChat = async (botId) => { stops.push(botId); return true }
+  await gm(s, 'stranger', 'make the trailer')
+  assert.equal(s.prompts.length, 1)
+  assert.deepEqual(s.prompts[0].content, [{ type: 'text', text: '[Chat app group "Group One" · User stranger · not on the allowlist]\nmake the trailer' }])
+  assert.equal(s.fake.sent.length, 0, 'no request notice goes to the group')
+  assert.deepEqual(one.requests.map(entry => entry.id), ['stranger'])
+  s.imTurn('a')
+  s.emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text: 'On it' }] } })
+  await s.flush()
+  assert.equal(s.fake.sent.at(-1).text, 'On it')
+  await gm(s, 'stranger', '/stop')
+  assert.match(s.fake.sent.at(-1).text, /allowed to use commands/)
+  assert.deepEqual(stops, [])
+  await gm(s, 'owner', '/stop')
+  assert.deepEqual(stops, ['a'])
+})
+
+test('a bare number from someone off a group\'s allowlist reaches the Bot instead of answering the open card', async (t) => {
+  const s = await start({ platform: 'dingtalk', adapter: fakeAdapter({ buttons: false }) })
+  t.after(s.stop)
+  await groupOnA(s, 'u1')
+  await gm(s, 'u1', 'hi')
+  s.imTurn('a')
+  s.rt.state.questions.a = { id: 'q1', question: 'Pick', options: [{ label: 'x' }, { label: 'y' }] }
+  await s.rt.save()
+  await s.flush()
+  s.prompts.length = 0
+  await gm(s, 'stranger', '2')
+  assert.ok(s.rt.state.questions.a !== undefined, 'the card stays open')
+  assert.equal(s.prompts.length, 1)
+  assert.match(s.prompts[0].content[0].text, /not on the allowlist\]\n2$/)
+  await gm(s, 'u1', '2')
+  assert.ok(s.rt.state.questions.a === undefined, 'someone on the allowlist answers it')
+})
+
+test('a Bot that replies [PASS] posts nothing to the chat; its other replies go out', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { conn } = await groupOnA(s, 'u1')
+  await gm(s, 'u1', 'hello')
+  await s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', responseMode: 'all' })
+  await gm(s, 'u2', 'lunch, anyone?', { mentioned: false })
+  s.imTurn('a')
+  s.fake.sent.length = 0
+  for (const text of ['[PASS]', '（静默。）', 'pass']) {
+    s.emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text }] } })
+  }
+  await s.flush()
+  assert.equal(s.fake.sent.length, 0)
+  s.emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text: 'The cut is in the shared folder.' }] } })
+  await s.flush()
+  assert.deepEqual(s.fake.sent.map(entry => entry.text), ['The cut is in the shared folder.'])
+})
+
+test('a group with no reply mode of its own follows the dsh-im account\'s all-message mode; its own setting wins', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { conn } = await groupOnA(s, 'u1')
+  await gm(s, 'u1', 'hello')
+  await gm(s, 'u1', 'no mention', { mentioned: false, allowKnownGroup: true })
+  assert.equal(s.prompts.length, 2)
+  assert.match(s.prompts[1].content[0].text, /did not @ you\]\nno mention$/)
+  await s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', responseMode: 'mention' })
+  await gm(s, 'u1', 'still no mention', { mentioned: false, allowKnownGroup: true })
+  assert.equal(s.prompts.length, 2)
 })

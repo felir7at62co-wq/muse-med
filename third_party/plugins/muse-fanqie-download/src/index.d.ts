@@ -10,6 +10,8 @@ export interface FanqieConfig {
   networkMode?: 'direct' | 'system';
   requestTimeoutMs?: number;
   callTimeoutMs?: number;
+  /** Longest one `fanqie_search` call may run, in milliseconds (default 45000); `callTimeoutMs` bounds the other tools. */
+  searchTimeoutMs?: number;
   graceMs?: number;
   maxBooks?: number;
   batchSize?: number;

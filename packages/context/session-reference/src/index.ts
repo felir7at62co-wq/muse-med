@@ -90,6 +90,7 @@ export class SessionReferenceResolver extends TypertRemoteService {
   static Config: z<Config> = z.object({
     maxReferences: z.number().step(1).min(1).max(MAX_REFERENCES).default(MAX_REFERENCES),
     candidateLimit: z.number().step(1).min(1).default(DEFAULT_CANDIDATE_LIMIT),
+    sessionCandidates: z.boolean().default(true),
     maxReferenceBytes: z.number().step(1).min(1),
     referenceContextFraction: z.number().min(0).max(1).default(DEFAULT_REFERENCE_CONTEXT_FRACTION),
   })
@@ -101,6 +102,7 @@ export class SessionReferenceResolver extends TypertRemoteService {
     this.config = {
       maxReferences: config.maxReferences ?? MAX_REFERENCES,
       candidateLimit: config.candidateLimit ?? DEFAULT_CANDIDATE_LIMIT,
+      sessionCandidates: config.sessionCandidates ?? true,
       maxReferenceBytes: config.maxReferenceBytes,
       referenceContextFraction: config.referenceContextFraction ?? DEFAULT_REFERENCE_CONTEXT_FRACTION,
     }
@@ -176,11 +178,12 @@ export class SessionReferenceResolver extends TypertRemoteService {
    *
    * Discovery runs at keystroke rate, so titles and subagent labels only ever
    * come from projection reads; sessions without either fall back to their id.
+   * With `sessionCandidates` off it lists none and reads no session.
    * @param agent - target agent; self is excluded and its cwd drives ranking.
    * @param query - optional case-insensitive session-id/cwd/title/display-title substring.
    * @param limit - optional positive result cap.
    * @param signal - optional cancellation boundary for host autocomplete teardown.
-   * @returns candidates with canonical mention labels and presentation titles.
+   * @returns candidates with canonical mention labels and presentation titles; none when `sessionCandidates` is off.
    */
   async listCandidates(
     agent: Agent,
@@ -191,6 +194,7 @@ export class SessionReferenceResolver extends TypertRemoteService {
     if (!Number.isSafeInteger(limit) || limit <= 0) {
       throw new SessionReferenceError('candidate limit must be a positive safe integer', 'SESSION_REFERENCE_INVALID_REFERENCE')
     }
+    if (!this.config.sessionCandidates) return []
     const needle = query.toLocaleLowerCase()
     const targetCwd = agent.session.header.cwd
     assertNotCancelled(signal)

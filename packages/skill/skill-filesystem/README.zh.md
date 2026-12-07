@@ -119,7 +119,7 @@ skill 可以是被扫描根目录顶层的目录 bundle `<name>/SKILL.md`，也�
 
 ### 监视与失效
 
-在 macOS 上，现有根目录由一个原生递归 `fs.watch` 句柄监视，因为每关闭一个 macOS 句柄都会重建进程共享的 FSEvents 流，每个 skill 目录一个句柄会让释放耗时数秒；上报的路径在静默 `watchStabilityThresholdMs` 后才计入，直属条目含符号链接或启用 `watchUsePolling` 的根改用 Chokidar。其他平台上，现有根目录由 Chokidar 以深度 1 监视；不存在的根会从最近的现有祖先开始，借助 `fs.watchFile` 每次沿一个缺失路径段跟踪。相关事件——直属 bundle 添加/移除、平铺 `.md` 添加/移除、直接 `SKILL.md` 添加/移除/变更——会在每个微任务批次合并为一次提供方失效，资源子树下的变更则被忽略。监视管理器受 `watchMaxProjects` 限制，会记录启动失败并重试，并在释放时关闭所有句柄。第一方 `write`/`edit` 变更通过 `fs/observed` 事件同步失效。
+在 macOS 上，现有根目录由一个原生递归 `fs.watch` 句柄监视，因为每关闭一个 macOS 句柄都会重建进程共享的 FSEvents 流，每个 skill 目录一个句柄会让释放耗时数秒；上报的路径在静默 `watchStabilityThresholdMs` 后才计入，直属条目含符号链接或启用 `watchUsePolling` 的根改用 Chokidar。递归监视器以 `watchPollIntervalMs` 为间隔只检查根路径，在受监视的目录消失或被替换时刷新技能目录。其他平台上，现有根目录由 Chokidar 以深度 1 监视；不存在的根会从最近的现有祖先开始，借助 `fs.watchFile` 每次沿一个缺失路径段跟踪。相关事件——直属 bundle 添加/移除、平铺 `.md` 添加/移除、直接 `SKILL.md` 添加/移除/变更——会在每个微任务批次合并为一次提供方失效，资源子树下的变更则被忽略。监视管理器受 `watchMaxProjects` 限制，会记录启动失败并重试，并在释放时关闭所有句柄。第一方 `write`/`edit` 变更通过 `fs/observed` 事件同步失效。
 
 </details>
 

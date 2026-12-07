@@ -11,6 +11,9 @@ export type MuseGenerationRequestId = Branded<'MuseGenerationRequestId'>
 /** Opaque storage reference for an uploaded input or a generated output; it is never a URL. */
 export type MuseGenerationRef = Branded<'MuseGenerationRef'>
 
+/** Gateway ID (`c_…`) of a face image registered as a 剧变 portrait; a video names it as `portrait:<id>` in `refs` or `first_frame`. */
+export type MusePortraitId = Branded<'MusePortraitId'>
+
 /** Paid operations relayed by the gateway. */
 export type MuseGenerationKind = 'image' | 'video' | 'upscale' | 'erase'
 
@@ -88,6 +91,15 @@ export interface MuseGenerationQuote {
   readonly basis: string
   /** The model the gateway will try first. */
   readonly model?: string | undefined
+  /**
+   * The most the item can be charged, equal to `fen` when that is known; absent from a gateway without caps, null when it
+   * could not work one out.
+   */
+  readonly cap_fen?: number | null | undefined
+  /** `cap_fen` in yuan with two decimals, as text. */
+  readonly cap_yuan?: string | null | undefined
+  /** The source video's length in seconds as the gateway measured it for an upscale or erase; absent when it could not. */
+  readonly source_seconds?: number | undefined
 }
 
 /** Aspect ratios a generation request may name; suppliers may support a subset. */
@@ -135,6 +147,14 @@ export interface MuseVideoRequest extends MuseGenerationCommon {
   readonly resolution?: string
   readonly audio?: boolean
   readonly based_on?: MuseGenerationRef
+  /** Confirmed quote for submission, including an unpriced `null`; ignored when quoting or recovering an accepted request. */
+  readonly expected_quote_fen?: number | null
+  /**
+   * The person confirmed on the money card that the failed portraits this clip names fall back to their original images; without
+   * it such a submission is refused with `portrait-fallback-unconfirmed`. Like `expected_quote_fen`, it is not part of the request
+   * a key is bound to.
+   */
+  readonly confirm_portrait_fallback?: true
 }
 
 /** Video upscale of one stored source. */
@@ -182,10 +202,7 @@ export interface MuseGenerationPage {
 export type MuseGenerationPrice = MuseVideoPriceView
 
 /** One exact model the person may name, with its options and its status from the latest real call. */
-export interface MuseGenerationModel extends MuseVideoModelView {
-  /** Present on a model the gateway lists but never runs, with the reason it gives. */
-  readonly unavailable?: { readonly reason: string } | undefined
-}
+export type MuseGenerationModel = MuseVideoModelView
 
 /** Exact models of one kind; images also have a logical model that walks its channel chain. */
 export interface MuseGenerationModelFamily {
@@ -213,14 +230,49 @@ export interface MuseVideoEstimateItem {
   readonly ratio?: MuseGenerationRatio
   readonly duration_sec: number
   readonly shots: number
+  /** Portraits the entry's clips name, each once and at most the model's reference image count. */
+  readonly portraits?: readonly MusePortraitId[]
 }
 
 /** Total and per-item video price; null where a price cannot be worked out. */
 export interface MuseVideoEstimate {
   readonly fen: number | null
   readonly yuan?: string | null | undefined
+  /** The most the whole estimate can be charged, in fen; absent from a gateway without caps, null when it could not tell. */
+  readonly cap_fen?: number | null | undefined
   readonly basis: string
-  readonly items: ReadonlyArray<{ readonly fen: number | null; readonly yuan?: string | null | undefined; readonly basis: string }>
+  readonly items: ReadonlyArray<{
+    readonly fen: number | null
+    readonly yuan?: string | null | undefined
+    readonly cap_fen?: number | null | undefined
+    readonly basis: string
+  }>
+  /** Portraits the entries name whose enrolment failed, each once; absent when there are none. */
+  readonly portrait_fallback?: readonly MusePortraitFallback[] | undefined
+}
+
+/** Where a portrait's enrolment stands: `pending` until 剧变 enrols it during the first video that names it, then `active` or `failed`. */
+export type MusePortraitStatus = 'pending' | 'active' | 'failed'
+
+/** One portrait as the gateway reports it. */
+export interface MusePortrait {
+  readonly char_id: MusePortraitId
+  readonly status: MusePortraitStatus
+  /** 剧变's reason, given with `failed`. */
+  readonly fail_reason?: string | undefined
+  /** When the gateway last read the state from 剧变, ISO 8601; null before its first read. */
+  readonly checked_at: string | null
+}
+
+/**
+ * A portrait whose enrolment failed, named before a video uses it: 剧变 then sends the original image, which moderation may
+ * refuse at no charge.
+ */
+export interface MusePortraitFallback {
+  readonly char_id: MusePortraitId
+  readonly fail_reason?: string | undefined
+  /** The gateway's sentence for the money card. */
+  readonly text: string
 }
 
 /**
@@ -263,6 +315,8 @@ export interface MuseVideoBatchStop {
   readonly episode?: string | undefined
   readonly shot?: string | undefined
   readonly job_id?: MuseGenerationJobId | undefined
+  /** For a failed job, the gateway's failure kind, such as `content_rejected` when the supplier's content review refused the shot. */
+  readonly kind?: string | undefined
   readonly text?: string | undefined
   readonly hint?: string | undefined
   readonly alternatives?: readonly MuseGenerationAlternative[] | undefined
@@ -302,6 +356,24 @@ export interface MuseVideoBatchShot {
   readonly earlier_fen?: number | undefined
   /** Set on every uncertain shot: the gateway may have accepted and charged it although its result is not known. */
   readonly possibly_charged?: true | undefined
+  /** Progress the supplier last reported while the shot runs, 0 to 1; present only when it reported one. */
+  readonly progress?: number | undefined
+  /** Times of the shot's latest request, present once it was sent. */
+  readonly timing?: MuseVideoShotTiming | undefined
+}
+
+/**
+ * Times of a shot's latest request, ISO 8601. From `sent_at` to `accepted_at` this Host waits for the gateway's receipt; from
+ * `job_started_at` to `job_finished_at` the gateway and its supplier make the clip, as the gateway reported; from
+ * `job_finished_at` to `ended_at` this Host has not yet read the end, at most one poll interval. A shot sent before these times
+ * were kept has only the ones recorded since.
+ */
+export interface MuseVideoShotTiming {
+  readonly sent_at?: string | undefined
+  readonly accepted_at?: string | undefined
+  readonly job_started_at?: string | undefined
+  readonly job_finished_at?: string | undefined
+  readonly ended_at?: string | undefined
 }
 
 /** A batch's estimate and the spending line it stops at. */
@@ -309,9 +381,17 @@ export interface MuseVideoBatchEstimate {
   readonly fen: number | null
   readonly yuan: string | null
   readonly state: 'estimated' | 'unpriced'
-  /** Spending, counting the estimate of shots in flight, past which the batch stops; null without an estimate. */
+  /**
+   * The spending cap (花费上限) on the money card of the latest start or resume; before a start, the cap a start card shows.
+   * Null when that card had no cap.
+   */
+  readonly cap_fen?: number | null | undefined
+  /**
+   * Spending, counting the estimate of shots in flight, past which the batch stops: what was spent before the latest start
+   * or resume plus `cap_fen`. Null when `cap_fen` is.
+   */
   readonly stop_at_fen?: number | null | undefined
-  /** `off-unpriced` when the batch has no estimate, so spending never stops it. */
+  /** `off-unpriced` when the money card had no cap, so spending never stops the batch. */
   readonly guard?: 'on' | 'off-unpriced' | undefined
 }
 
@@ -331,6 +411,8 @@ export interface MuseVideoBatchView {
   readonly spent: { readonly fen: number; readonly yuan: string; readonly state: 'final' | 'running' | 'partly-unpriced' }
   readonly stop?: MuseVideoBatchStop | undefined
   readonly started_at: string
+  /** When the latest start or resume ran the batch; `started_at` for a batch written before this was kept. */
+  readonly run_started_at: string
   readonly finished_at: string | null
   /** Present only when one episode was asked for. */
   readonly shots?: readonly MuseVideoBatchShot[] | undefined
@@ -381,7 +463,7 @@ export interface MuseGenerationModels {
 export type MuseGenerationFailure =
   | 'sign-in-required' | 'quota-exhausted' | 'upstream-unavailable' | 'request-conflict' | 'rate-limited' | 'invalid-input'
   | 'forbidden' | 'not-found' | 'not-ready' | 'gone' | 'uncertain' | 'server-not-configured' | 'invalid-response'
-  | 'unavailable' | 'upload-failed' | 'file-too-large'
+  | 'unavailable' | 'upload-failed' | 'file-too-large' | 'portrait-fallback-unconfirmed'
 
 /** Origin-bound private session and explicit transport limits supplied by the product. */
 export interface MuseGenerationOptions {
@@ -391,6 +473,8 @@ export interface MuseGenerationOptions {
   readonly requestTimeoutMs: number
   /** Deadline for one direct storage upload. */
   readonly uploadTimeoutMs: number
+  /** Deadline for one video submission that names a portrait, which 剧变 may enrol while the gateway waits. */
+  readonly portraitSubmitTimeoutMs: number
   /** Maximum complete JSON reply accepted from the gateway. */
   readonly maxReplyBytes: number
   /** Largest image the gateway accepts for upload. */

@@ -165,6 +165,11 @@ export async function openStore(file,{ownerId}={}){
  setDisabled:async(id,disabled,{actorId}={})=>{const a=await transaction(rows=>{const a=find(rows,id);checkManaged(rows,find,{actorId,target:a,ownerId});
   if(disabled&&!a.disabled){if(a.id===ownerId)reject('ACCOUNT_PROTECTED','The owner account cannot be disabled');if(a.admin&&!rows.some(other=>other.id!==a.id&&other.admin&&!other.disabled))reject('LAST_ADMINISTRATOR','At least one enabled administrator must remain');}
   a.disabled=!!disabled;a.revision++;return publicRecord(a);});events.emit('change',id);return a;},
+ /** Sign an account out on every device without changing anything else: the revision moves, so every session issued before
+  * stops working and the gateway closes its live connections. A person may sign themselves out; anyone else follows the
+  * same rules as disabling (only the owner signs out the owner or an administrator). */
+ signOutEverywhere:async(id,{actorId}={})=>{const a=await transaction(rows=>{const a=find(rows,id);if(actorId!==id)checkManaged(rows,find,{actorId,target:a,ownerId});
+  a.revision++;return publicRecord(a);});events.emit('change',id);return a;},
  /** Check a full administrator change without writing it; throws the coded refusal `setAdministrator` would. */
  checkAdministrator:(actorId,targetId,admin,{expected,feishuAppId}={})=>publicRecord(checkAdministrator(accounts,find,{actorId,targetId,admin,expected,ownerId,feishuAppId})),
  /** Grant or remove full administration after checking actor, target, enterprise and the remaining administrators in one transaction; removal signs the account out everywhere. */

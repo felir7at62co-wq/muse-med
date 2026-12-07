@@ -49,21 +49,50 @@ test('call listings check their filters, page newest first and keep to the accou
 test('the connector client sends the viewer\'s own cookie, the site origin on writes, and never puts the token in an error',async()=>{
  const seen=[];
  const fetch=async(url,init)=>{seen.push({url,init});
-  if(init.method==='GET')return Response.json({connectors:[{id:'nexus',state:'ready',checked_at:1764237600000,reason:null},{id:'other',state:'ready'},{id:'drama-shell',state:'odd',checked_at:null,reason:'x\ny'}]});
+  if(init.method==='GET')return Response.json({connectors:[{id:'nexus',state:'ready',checked_at:1764237600000,reason:null,expires_at:1765000000000},{id:'other',state:'ready'},{id:'drama-shell',state:'odd',checked_at:null,reason:'x\ny',expires_at:'soon'}]});
   if(init.method==='PUT')return JSON.parse(init.body).token==='bad-token'?Response.json({code:'invalid_request',reason:'请求参数不对'},{status:400}):Response.json({id:'nexus',state:'failed',checked_at:1764237600000,reason:'token 不对'});
   return Response.json({id:'drama-shell',state:'none',checked_at:null,reason:null});};
  const source=createConnectorSource({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch});
  const states=await source.list('sess');
  assert.deepEqual(states.map(item=>[item.id,item.state,item.checkedAt]),[['nexus','ready',1764237600000],['drama-shell','failed',null]]);
+ assert.deepEqual(states.map(item=>item.expiresAt),[1765000000000,null],'only a whole positive time is kept as the expiry');
  assert.equal(states[1].reason,'x y');
  assert.equal(seen[0].init.headers.cookie,'__Host-muse=sess');
- assert.deepEqual(await source.save('sess','nexus',' secret-1 ',{origin:'https://muse.test'}),{id:'nexus',state:'failed',checkedAt:1764237600000,reason:'token 不对'});
+ assert.deepEqual(await source.save('sess','nexus',' secret-1 ',{origin:'https://muse.test'}),{id:'nexus',state:'failed',checkedAt:1764237600000,reason:'token 不对',expiresAt:null});
  assert.equal(seen[1].url,'http://127.0.0.1:1/api/muse/connectors/nexus/token');assert.equal(seen[1].init.headers.origin,'https://muse.test');assert.equal(JSON.parse(seen[1].init.body).token,'secret-1');
  await assert.rejects(source.save('sess','nexus','bad-token',{origin:'https://muse.test'}),error=>error instanceof SourceError&&error.code==='rejected'&&error.detail==='invalid_request'&&!String(error.message+error.stack).includes('bad-token'));
  await assert.rejects(source.save('sess','nope','t',{origin:'https://muse.test'}),{code:'invalid'});
  await assert.rejects(source.save('sess','nexus','a\nb',{origin:'https://muse.test'}),{code:'invalid'});
  await source.remove('sess','drama-shell',{origin:'https://muse.test'});
  assert.equal(seen.at(-1).init.method,'DELETE');assert.equal(seen.at(-1).url,'http://127.0.0.1:1/api/muse/connectors/drama-shell/token');
+});
+
+test('the 剧变 access token goes to the gateway with the 剧变 user id typed beside it, and only its card asks for one',async()=>{
+ const seen=[];
+ const fetch=async(url,init)=>{seen.push({url,init});return Response.json({id:'jubian-billing',state:'ready',checked_at:1764237600000,reason:null});};
+ const source=createConnectorSource({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch});
+ assert.equal((await source.save('sess','jubian-billing',' sk-a ',{origin:'https://muse.test',user:' 42 '})).state,'ready');
+ assert.equal(seen[0].url,'http://127.0.0.1:1/api/muse/connectors/jubian-billing/token');assert.deepEqual(JSON.parse(seen[0].init.body),{token:'sk-a',user:42});
+ for(const user of [undefined,'','0','042','4.2','abc','2147483648','12345678901'])await assert.rejects(source.save('sess','jubian-billing','sk-a',{origin:'https://muse.test',user}),{code:'invalid'},String(user));
+ assert.equal(seen.length,1,'nothing is sent without a valid user id');
+ await source.save('sess','nexus','t',{origin:'https://muse.test',user:'42'});assert.deepEqual(JSON.parse(seen[1].init.body),{token:'t'});
+ const html=connectorsBody({base:'/console',csrf:'t',states:[{id:'nexus',state:'none',checkedAt:null,reason:null},{id:'jubian-billing',state:'expired',checkedAt:1764237600000,reason:'剧变说访问令牌或用户 ID 不对'}],focus:'jubian-billing',error:{id:'jubian-billing',code:'invalid_request'}});
+ const card=html.slice(html.indexOf('id="jubian-billing"'));
+ assert.equal((html.match(/name="user"/g)??[]).length,1);assert.match(card,/name="user"/);
+ assert.match(card,/剧变对账令牌/);assert.match(card,/系统访问令牌/);assert.match(card,/placeholder="访问令牌"/);assert.match(card,/没存上：用户 ID 或令牌格式不对/);assert.match(card,/剧变说访问令牌或用户 ID 不对/);
+ assert.doesNotMatch(html.slice(0,html.indexOf('id="jubian-billing"')),/name="user"|用户 ID/);
+});
+
+test('a card shows the expiry its token states, says 快到期 within the warning and 已过期 after it',()=>{
+ const now=Date.UTC(2026,11,5,2),day=86_400_000;
+ const html=connectorsBody({base:'/console',csrf:'t',now,warnMs:3*day,states:[{id:'nexus',state:'ready',checkedAt:null,reason:null,expiresAt:now-1000},{id:'drama-shell',state:'ready',checkedAt:null,reason:null,expiresAt:now+2*day},{id:'jubian',state:'ready',checkedAt:null,reason:null,expiresAt:now+10*day}]});
+ const card=id=>{const from=html.indexOf('id="'+id+'"');return html.slice(from,html.indexOf('</div>',from));};
+ assert.match(card('nexus'),/已过期/);assert.match(card('drama-shell'),/快到期/);assert.match(card('drama-shell'),/12\/07 10:00:00 到期/);
+ assert.match(card('jubian'),/已连接/);assert.match(card('jubian'),/到期/);
+ const off=connectorsBody({base:'/console',csrf:'t',now,warnMs:0,states:[{id:'nexus',state:'ready',checkedAt:null,reason:null,expiresAt:now-1000},{id:'drama-shell',state:'ready',checkedAt:null,reason:null,expiresAt:now+2*day}]});
+ assert.doesNotMatch(off,/快到期/,'with the warning off a card says nothing before the expiry');assert.match(off,/已过期/);assert.match(off,/12\/07 10:00:00 到期/);
+ // The account-token card says it is not the gateway's 剧变 service key, so an empty one does not read as broken generation.
+ assert.match(card('jubian'),/剧变账号令牌/);assert.match(card('jubian'),/和网关调剧变模型用的服务密钥是两回事/);assert.doesNotMatch(card('nexus'),/服务密钥/);
 });
 
 test('connector pages escape what they show and never echo a token',()=>{

@@ -140,8 +140,21 @@ test('studio usage keeps supplier nulls, coverage, native states and resource co
  assert.equal(f.root.querySelector('[data-usage-summary] dd').textContent,'2');assert.match(f.root.querySelector('[data-studio-summary]').textContent,/已回报输入 token25/);assert.doesNotMatch(f.root.querySelector('[data-studio-summary]').textContent,/37/);
  assert.deepEqual(rows(f.root,'[data-studio-items]')[0].slice(3,6),['25','未回报','未回报']);assert.match(f.root.querySelector('[data-studio-coverage]').textContent,/输出字段：0 次回报、1 次缺失.*不推算缺失总 token/);
  assert.match(f.root.querySelector('[data-studio-state-summary]').textContent,/结果未知 1.*图片 1 · 视频 0 · 音频 0 · 任务 1（不是成功成片数）/);assert.match(f.root.querySelector('[data-studio-usage]').textContent,/不与上方中转用量相加/);
- assert.equal(f.root.querySelector('[data-studio-sources]').textContent,'渠道记录：原生生成 2 · 独立配音 0 · 视频后期 0（尚未接入） · LibTV API 0（尚未接入） · LibTV CLI 0（尚未接入）');
+ assert.equal(f.root.querySelector('[data-studio-sources]').textContent,'渠道记录：原生生成 2 · 独立配音 0 · 视频后期 0（尚未接入）');
  assert.equal(f.root.querySelector('[data-studio-budget]').textContent,'CNY：预占 2.40，待核销 1.20，已核销 0.80。金额来自预算账本；预占不是已扣费用，核销不是已验证的供应商账单。');
+})
+
+test('historical channel charges stay visible without listing retired suppliers as channels',async t=>{
+ const old={...budget(1,1,10000,0,4000),currency:'LTV'};
+ const historical={...studio,coveredSources:[...studio.coveredSources,'libtv','libtv-cli'],
+  summary:{...studio.summary,sources:{...studio.summary.sources,native:0,libtv:1,'libtv-cli':1},budgetTotals:[old]},
+  items:[{...studio.items[0],source:'libtv-cli',operationId:'historical-operation',budgetTotals:[old]}]};
+ const f=fixture(t,false,path=>path.includes('studio-usage')?studioResponse(path,historical):path.includes('session-archives')?Response.json(archives):Response.json(usage));
+ await f.until(()=>f.root.querySelector('[data-studio-items] tr'));
+ assert.match(f.root.querySelector('[data-studio-sources]').textContent,/历史记录 2/);
+ assert.match(f.root.querySelector('[data-studio-items]').textContent,/historical-operation历史记录/);
+ assert.match(f.root.querySelector('[data-studio-budget]').textContent,/历史积分：预占 100.00，待核销 0.00，已核销 40.00/);
+ assert.doesNotMatch(f.root.querySelector('[data-studio-usage]').textContent,/LibTV|LTV/);
 })
 
 test('admin requires a selected account and late Alice replies cannot appear after selecting Bob',async t=>{

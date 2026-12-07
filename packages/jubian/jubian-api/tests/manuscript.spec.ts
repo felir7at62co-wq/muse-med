@@ -8,7 +8,8 @@ import { MANUSCRIPT_PRODUCER_TYPES, MANUSCRIPT_SCRIPT_FORMATS, MANUSCRIPT_TAG_CA
 const OPTIONS: ManuscriptTagOptions = {
   creationType: readManuscriptTagOptions([{ id: 10, tagName: '原创', tagCode: 'original' },
     { id: 11, tagName: '迭代', tagCode: 'iteration' }, { id: 12, tagName: '重写', tagCode: 'rewrite' },
-    { id: 13, tagName: '其他改编', tagCode: 'adaptation' }], 'creationType'),
+    { id: 13, tagName: '其他改编', tagCode: 'adaptation' }, { id: 14, tagName: '剧本重做', tagCode: 'drama_rework' },
+    { id: 15, tagName: '公司采买小说、剧本改编', tagCode: 'purchased_adaptation' }], 'creationType'),
   genre: readManuscriptTagOptions([20, 21, 22, 23, 24].map(id => ({ id, tagName: `题材${id}` })), 'genre'),
   era: readManuscriptTagOptions([{ id: 30, tagName: '现代' }], 'era'),
   audience: readManuscriptTagOptions([{ id: 40, tagName: '通用' }], 'audience'),
@@ -23,7 +24,7 @@ const INPUT: ManuscriptUploadInput = {
 }
 
 const BODY = {
-  scriptName: '剧本名', scriptFormat: 4, creationType: '10', sourceScriptName: null, producerType: 1,
+  scriptName: '剧本名', scriptFormat: 4, creationType: '10', sourceScriptName: null, sourcePlatformName: null, producerType: 1,
   episodeCount: 80, genreTagIds: '20,21', eraTagIds: '30', audienceTagIds: '40', hasCopyright: '1',
   copyrightOwner: '用户声明的版权方', originalNovelName: '原小说', manuscriptName: '修改后剧本',
   manuscriptFileName: '修改后剧本.docx', manuscriptFileUrl: 'https://media.example/manuscript.docx',
@@ -87,16 +88,31 @@ describe('existing manuscript registration', () => {
     expect(() => buildManuscriptUploadRequest('produce', withoutDeclaration, OPTIONS)).toThrow()
   })
 
-  it.each([11, 12])('requires the source name for the selected semantic creation tag %s', (creationType) => {
-    expect(() => buildManuscriptUploadRequest('produce', { ...INPUT, creationType }, OPTIONS)).toThrow()
-    expect(buildManuscriptUploadRequest('produce', { ...INPUT, creationType, sourceScriptName: ' 来源故事 ' }, OPTIONS).body)
-      .toEqual({ ...BODY, creationType: String(creationType), sourceScriptName: '来源故事' })
+  it.each([11, 12, 14])('requires the source name and platform for the source creation tag %s', (creationType) => {
+    // P-B56: each refusal names the field in the form's own words, so the question to the user can use them.
+    expect(() => buildManuscriptUploadRequest('produce', { ...INPUT, creationType }, OPTIONS))
+      .toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT', detail: 'sourceScriptName（原剧本名）' }))
+    // Feedback 9cd9d249: Jubian refused a source-script registration without its platform ("请填写来源平台").
+    expect(() => buildManuscriptUploadRequest('produce', { ...INPUT, creationType, sourceScriptName: '来源故事' }, OPTIONS))
+      .toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT', detail: 'sourcePlatformName（来源平台，最多 100 字）' }))
+    expect(() => buildManuscriptUploadRequest('produce', { ...INPUT, creationType, sourceScriptName: '来源故事',
+      sourcePlatformName: '平'.repeat(101) }, OPTIONS)).toThrow(expect.objectContaining({
+      code: 'INVALID_ARGUMENT', detail: 'sourcePlatformName（来源平台）最多 100 字，现在 101 字' }))
+    expect(buildManuscriptUploadRequest('produce', { ...INPUT, creationType, sourceScriptName: ' 来源故事 ',
+      sourcePlatformName: ` ${'平'.repeat(100)} ` }, OPTIONS).body)
+      .toEqual({ ...BODY, creationType: String(creationType), sourceScriptName: '来源故事', sourcePlatformName: '平'.repeat(100) })
   })
 
-  it('matches the original-only form by not sending a hidden source name', () => {
-    expect(buildManuscriptUploadRequest('produce', { ...INPUT, sourceScriptName: '隐藏字段' }, OPTIONS).body).toEqual(BODY)
-    expect(buildManuscriptUploadRequest('produce', { ...INPUT, creationType: 13 }, OPTIONS).body)
+  it('sends no hidden source fields for creation tags whose form does not show them', () => {
+    const hidden = { sourceScriptName: '隐藏字段', sourcePlatformName: '隐藏平台' }
+    expect(buildManuscriptUploadRequest('produce', { ...INPUT, ...hidden }, OPTIONS).body).toEqual(BODY)
+    expect(buildManuscriptUploadRequest('produce', { ...INPUT, ...hidden, creationType: 13 }, OPTIONS).body)
       .toEqual({ ...BODY, creationType: '13' })
+  })
+
+  it('refuses a purchased adaptation, whose adaptation record only the workbench offers', () => {
+    expect(() => buildManuscriptUploadRequest('produce', { ...INPUT, creationType: 15 }, OPTIONS))
+      .toThrow(/purchased_adaptation/)
   })
 
   it.each([{ scriptName: ' ' }, { episodeCount: 0 }, { episodeCount: 201 }, { creationType: 999 },
@@ -187,14 +203,14 @@ describe('manuscript lookup requests and readers', () => {
   it('reads real detail, declarations, permission flags and both document identities', () => {
     const data = { manuscript: { id: 73, scriptName: '故事', episodeCount: 80, status: 'claimed',
       manuscriptType: 2, versionNo: 3, scriptFormat: 4, producerType: 1, creationType: '10',
-      sourceScriptName: '', genreTagIds: '20,21', eraTagIds: '30', audienceTagIds: '40',
+      sourceScriptName: '', sourcePlatformName: '红果', genreTagIds: '20,21', eraTagIds: '30', audienceTagIds: '40',
       hasCopyright: '1', copyrightOwner: '用户声明的版权方' }, holderPostCode: 'prodlead',
     canModify: true, canDistribute: 1, canClaim: false, canFinishProduce: 0,
     manuscriptFileName: '剧本.docx', manuscriptFileUrl: 'https://media.example/manuscript.docx', manuscriptObjectKey: 'prod/docs/a.docx',
     originalFileName: '原文.doc', originalFileUrl: 'https://media.example/original.doc', originalObjectKey: 'prod/docs/b.doc' }
     const detail = readManuscriptDetail(data)
     expect(detail).toMatchObject({ manuscript_id: 73, name: '故事', episode_count: 80, status: 'claimed',
-      manuscript_type: 2, version_no: 3, script_format: 4, producer_type: 1, creation_type: '10',
+      manuscript_type: 2, version_no: 3, script_format: 4, producer_type: 1, creation_type: '10', source_platform_name: '红果',
       has_copyright: '1', copyright_owner: '用户声明的版权方', can_modify: true, can_distribute: true,
       can_claim: false, holder_post_code: 'prodlead',
       manuscript_file: { file_name: '剧本.docx', file_url: 'https://media.example/manuscript.docx', object_key: 'prod/docs/a.docx' },

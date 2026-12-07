@@ -153,10 +153,20 @@ it('uses the platform fetch implementation when no adapter is supplied', async (
   await login.cancel()
 })
 
-it.each([429, 403])('bounds an unsuccessful gateway response: %s', async (status) => {
+it.each([[429, 'rate-limited'], [403, 'gateway-rejected'], [502, 'gateway-unavailable'], [503, 'gateway-unavailable'],
+  [504, 'gateway-unavailable']] as const)('bounds an unsuccessful gateway response: %s', async (status, code) => {
   const f = await fixture()
   f.fetcher.mockResolvedValueOnce(new Response('private error', { status }))
-  await expect(f.login.start()).rejects.toMatchObject({ code: status === 429 ? 'rate-limited' : 'gateway-rejected' })
+  await expect(f.login.start()).rejects.toMatchObject({ code })
+})
+
+it.each([502, 503, 504])('keeps the approval through a gateway restart that answers %s', async (status) => {
+  const f = await fixture()
+  await f.login.start()
+  f.fetcher.mockResolvedValueOnce(new Response('private proxy page', { status }))
+  await expect(f.login.check(f.id)).rejects.toMatchObject({ code: 'gateway-unavailable' })
+  f.approve()
+  expect(await f.login.check(f.id)).toMatchObject({ state: 'signed-in' })
 })
 
 it('rejects invalid JSON while starting or checking an approval', async () => {

@@ -202,6 +202,10 @@ const moveWriter = async (host, input, step = 2) => {
   assert.deepEqual(await host.preStep('b', input, step), { kind: 'reject' })
 }
 
+// moveWriter's folder change turns away the step it proposes. That one warning, on that path, is the only one
+// these moves may log.
+const turnedAwayByFolderMove = line => line.endsWith('ds-bot: step 2 of b was turned away: its part moves on for its folder')
+
 test('a move that fails while the plugin unloads hands its input back to the part it left', async (t) => {
   // The first flush writes the fresh part's handoff; the second moves the input.
   const fail = { flush: 2 }
@@ -218,7 +222,8 @@ test('a move that fails while the plugin unloads hands its input back to the par
 
   // carry went back in order at the front of next-turn; the held message stayed put.
   assert.deepEqual(inboxTexts(host.agentOf('b')), ['Now build it', 'and this too', 'waiting input'])
-  assert.equal(host.warnings.length, 0)
+  // Only the step the folder move turned away is warned about.
+  assert.deepEqual(host.warnings.map(turnedAwayByFolderMove), [true])
   assert.ok(host.infos.some(line => line.includes('input kept in part')))
 })
 
@@ -228,7 +233,7 @@ test('a move that never started keeps carry and one pause note in the inbox; a r
   t.after(host.stop)
   await moveWriter(host, [said('m1', 'keep me', 'e1')])
   await until(() => host.infos.some(line => line.includes('plugin unloaded')))
-  assert.equal(host.warnings.length, 0)
+  assert.deepEqual(host.warnings.map(turnedAwayByFolderMove), [true])
   assert.deepEqual(inboxTexts(host.agentOf('b')), [PAUSE, 'keep me'])
   // The part stayed put and kept its input, so it stays marked.
   assert.deepEqual(host.state().switching, { b: { botId: 'b' } })

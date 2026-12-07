@@ -4,12 +4,12 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
 {
   "content": [
     {
-      "text": "Error: 删除检查：先调用 delete_preview，核对每张卡的项目、分集、内容、素材和关联生成记录。确认它们都在用户授权范围后，把完整 ID 列表传入 checked_storyboard_ids，再 delete_apply。",
+      "text": "Error: 删除检查：delete_apply 缺少 checked_storyboard_ids、idempotency_key。先调用 delete_preview，核对每张卡的项目、分集、内容、素材和关联生成记录；确认它们都在用户授权范围后，把 delete_preview 返回的 preview_path、全部目标 ID（checked_storyboard_ids）和 fingerprint（作 idempotency_key）一起传给 delete_apply。",
       "type": "text",
     },
   ],
   "error": {
-    "message": "删除检查：先调用 delete_preview，核对每张卡的项目、分集、内容、素材和关联生成记录。确认它们都在用户授权范围后，把完整 ID 列表传入 checked_storyboard_ids，再 delete_apply。",
+    "message": "删除检查：delete_apply 缺少 checked_storyboard_ids、idempotency_key。先调用 delete_preview，核对每张卡的项目、分集、内容、素材和关联生成记录；确认它们都在用户授权范围后，把 delete_preview 返回的 preview_path、全部目标 ID（checked_storyboard_ids）和 fingerprint（作 idempotency_key）一起传给 delete_apply。",
   },
   "isError": true,
 }
@@ -89,7 +89,7 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
     ],
     "next": "1 张卡的提示词没有图片主体标记；prepare_video/select_assets 会拒绝，保存本身不受影响。仅提示，不阻断本次保存。"
   },
-  "next": "卡片原地保存，不生成。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。1 张卡的提示词没有图片主体标记；prepare_video/select_assets 会拒绝，保存本身不受影响。仅提示，不阻断本次保存。"
+  "next": "卡片原地保存，不生成。用户没说生成、重生、重跑或提交时，到此把改动告诉用户并停下，等用户说提交。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。1 张卡的提示词没有图片主体标记；prepare_video/select_assets 会拒绝，保存本身不受影响。仅提示，不阻断本次保存。"
 }",
     "type": "text",
   },
@@ -331,7 +331,7 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       "type": "string",
     },
     "estimated_cost_cny": {
-      "description": "本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。",
+      "description": "本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写。剧变视频提交前没有报价：此估算由 Agent 按目录费率自算，可能明显低于实际扣费；实际费用在任务生成后见 jubian_video 任务行的 real_cost。",
       "type": "string",
     },
     "expected_fingerprint": {
@@ -347,7 +347,7 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       "type": "boolean",
     },
     "method": {
-      "description": "list=按 script_id 分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；select_assets=写入选定资产（免费，强制 isGenerate=0）；prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；reconcile_video=按project_dir和原idempotency_key只读恢复已有意图，缺证据保持unknown，绝不新建key或重发生成PUT；delete_preview=检查删除目标；delete_apply=按检查结果删除卡（不可恢复）；erase_subtitle=去字幕（按实时目录计价、异步）；audio_preview=预览原卡音频引用替换；audio_apply=应用并真实回读（免费，不新建、不生成）；只有 status=applied 且 verified_readback=true 才可报告音频绑定完成，accepted 不代表完成。",
+      "description": "list=按 script_id 分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费，不生成）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；select_assets=写入选定资产（免费，强制 isGenerate=0）；prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；reconcile_video=按project_dir和原idempotency_key只读恢复已有意图，缺证据保持unknown，绝不新建key或重发生成PUT；delete_preview=检查删除目标；delete_apply=按检查结果删除卡（不可恢复）；erase_subtitle=去字幕（按实时目录计价、异步）；audio_preview=预览原卡音频引用替换；audio_apply=应用并真实回读（免费，不新建、不生成）；只有 status=applied 且 verified_readback=true 才可报告音频绑定完成，accepted 不代表完成。",
       "enum": [
         "list",
         "get",
@@ -497,7 +497,7 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
             "type": "string",
           },
           "estimated_cost_cny": {
-            "description": "本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。",
+            "description": "本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写。剧变视频提交前没有报价：此估算由 Agent 按目录费率自算，可能明显低于实际扣费；实际费用在任务生成后见 jubian_video 任务行的 real_cost。",
             "type": "string",
           },
           "idempotency_key": {
@@ -544,7 +544,7 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       "response_status": "accepted"
     }
   ],
-  "next": "删除以回读为准。unknown 保留原 key 回读对账，不能换 key 重删；未尝试的卡重新检查后另建计划。"
+  "next": "删除以回读为准。unknown 保留原 key 回读对账，不能换 key 重删；stale（预览后内容变了）和 not_deleted（没能再次核对，见 error_detail）没有发删除请求；这些卡和 not_attempted 的卡，只对它们重新 delete_preview，核对后用新计划删除。"
 }",
     "type": "text",
   },

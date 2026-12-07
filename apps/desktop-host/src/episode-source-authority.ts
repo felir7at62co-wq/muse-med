@@ -45,7 +45,7 @@ function assertOwner(ctx: Context, agent: Agent, sessionId: SessionId): void {
 }
 
 /**
- * Retain real Session, workspace, model, directory and source-review owners.
+ * Retain real Session, workspace, directory and source-review owners.
  * @param ctx - Native Host scope supplying the controller, filesystem and projection owners.
  * @returns A factory that acquires an exact saved binding when supplied, otherwise captures the named Session.
  * Publication claims the actual Agent maintenance slot and consumes the authority before queued input wakes.
@@ -114,7 +114,7 @@ export async function createEpisodeSourceAuthorityResolver(ctx: Context): Promis
       lease = expected === undefined ? captured?.lease
         : await acquireGenerationSessionBinding(ctx, agent, expected, ownerSignal, describe)
       if (binding === undefined || lease === undefined) {
-        throw new Error('SOURCE_QA_OWNER_UNAVAILABLE: native workspace, model or directory owner unavailable')
+        throw new Error('SOURCE_QA_OWNER_UNAVAILABLE: native workspace or directory owner unavailable')
       }
       const execution = lease
       const revoked = new AbortController()

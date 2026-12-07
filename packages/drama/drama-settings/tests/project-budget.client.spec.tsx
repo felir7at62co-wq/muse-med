@@ -18,7 +18,7 @@ const t = ((key: DramaLocaleKey, params?: Record<string, string | number>) => Ob
 
 it('saves the user-entered project amount in the actual paid-call authorization and shows real readback', async () => {
   const root = await mkdtemp(join(tmpdir(), 'muse-budget-ui-'))
-  const ledger = new JubianLedger({ root, defaultLimitCents: () => 400000 })
+  const ledger = new JubianLedger({ root, unbudgetedProjects: () => 'uncapped' })
   try {
     render(<ProjectBudgetGroup t={t}
       read={async scriptId => ({ ok: true, value: await readProjectBudget(ledger, scriptId) })}
@@ -28,13 +28,17 @@ it('saves the user-entered project amount in the actual paid-call authorization 
       }) })} />)
     fireEvent.change(screen.getByLabelText(en.projectBudgetId), { target: { value: '2708' } })
     fireEvent.click(screen.getByRole('button', { name: en.projectBudgetRead }))
-    await waitFor(() => { expect(screen.getByLabelText<HTMLInputElement>(en.projectBudgetAmount).value).toBe('4000') })
+    await waitFor(() => { expect(screen.getByText(en.projectBudgetTotals.replace('{limit}', en.projectBudgetUncapped)
+      .replace('{spent}', '0.00').replace('{reserved}', '0.00'))).toBeDefined() })
+    expect(screen.getByLabelText<HTMLInputElement>(en.projectBudgetAmount).value).toBe('')
+    expect(screen.queryByText(/4000/)).toBeNull()
     fireEvent.change(screen.getByLabelText(en.projectBudgetAmount), { target: { value: '5000' } })
     fireEvent.click(screen.getByRole('button', { name: en.projectBudgetSave }))
     await waitFor(async () => { expect(await readProjectBudget(ledger, 2708)).toMatchObject({ limit_cents: 500000, source: 'project' }) })
     expect(await checkBudget({ ledger, method: 'image_generate', scriptId: 2708,
       quote: { amount: '4500.00', unit: 'CNY' } })).toMatchObject({ status: 'authorized', limitCents: 500000 })
-    expect(screen.getByText(en.projectBudgetTotals.replace('{limit}', '5000.00').replace('{spent}', '0.00').replace('{reserved}', '0.00'))).toBeDefined()
+    await waitFor(() => { expect(screen.getByText(en.projectBudgetTotals.replace('{limit}', '¥5000.00')
+      .replace('{spent}', '0.00').replace('{reserved}', '0.00'))).toBeDefined() })
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
@@ -63,7 +67,7 @@ it('retains actual budget data after a refused update and clears its error when 
   fireEvent.click(screen.getByRole('button', { name: en.projectBudgetSave }))
   await waitFor(() => { expect(screen.getByRole('alert').textContent).toContain('authorization rejected') })
   expect(update).toHaveBeenCalledWith(2708, 500025, 'revision-1')
-  expect(screen.getByText(en.projectBudgetTotals.replace('{limit}', '4000.00').replace('{spent}', '10.00').replace('{reserved}', '5.00'))).toBeDefined()
+  expect(screen.getByText(en.projectBudgetTotals.replace('{limit}', '¥4000.00').replace('{spent}', '10.00').replace('{reserved}', '5.00'))).toBeDefined()
   fireEvent.change(screen.getByLabelText(en.projectBudgetId), { target: { value: '2709' } })
   expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.queryByLabelText(en.projectBudgetAmount)).toBeNull()
@@ -78,7 +82,8 @@ it.each([new Error('offline'), 'transport unavailable'])('shows a rejected trans
 
 it('shows unconfigured authorization as empty and accepts a one-decimal amount', async () => {
   const update = vi.fn(async () => ({ ok: true as const, value: { ...actualBudget, limit_cents: 1020 } }))
-  render(<ProjectBudgetGroup t={t} read={async () => ({ ok: true, value: { ...actualBudget, limit_cents: null } })} update={update} />)
+  render(<ProjectBudgetGroup t={t} read={async () => ({ ok: true, value: { ...actualBudget,
+    limit_cents: null, source: 'unconfigured', remaining_cents: null } })} update={update} />)
   readBudget()
   await waitFor(() => { expect(screen.getByLabelText<HTMLInputElement>(en.projectBudgetAmount).value).toBe('') })
   expect(screen.getByText(en.projectBudgetTotals.replace('{limit}', en.projectBudgetUnconfigured)

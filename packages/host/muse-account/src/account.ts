@@ -1,10 +1,9 @@
 /** Account operations shared by the Desktop Remote service and status-only MCP child. */
 
-import { createHash } from 'node:crypto'
-import { clearMuseSessionIfUnchanged, readMuseSession, writeMuseSession, type MuseStoredSession } from './session.ts'
+import { clearMuseSessionIfUnchanged, museSessionIdentity, readMuseSession, writeMuseSession, type MuseStoredSession } from './session.ts'
 import { museAccountAllowed } from './account-pin.ts'
 import { MuseGatewayError, type MuseAccountGateway, type MuseAccountIdentity } from './gateway.ts'
-import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
+import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountRelayUsage, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
 
 /** Invalid credential fields supplied over the authenticated Remote request. */
 export class MuseAccountInputError extends Error {
@@ -48,15 +47,29 @@ export class MuseAccountController {
   constructor(private readonly options: MuseAccountControllerOptions) {}
 
   /**
-   * Read the saved account's online profile, groups, and paginated token usage.
-   * @param request - Usage range and page; omissions use gateway defaults.
+   * Read the saved account's online profile and groups; legacy gateways also return paginated token usage.
+   * @param request - Usage range and page for legacy gateways; omissions use gateway defaults.
    * @returns Details only while the same local login remains saved; rejection never returns another account's data.
    */
   async details(request: MuseAccountDetailsRequest): Promise<MuseAccountDetails> {
+    return await this.readSaved(cookie => this.options.gateway.details(cookie, request))
+  }
+
+  /**
+   * Read one account-data-v1 usage page of the saved account.
+   * @param request - Usage period, range and cursor; omissions use gateway defaults.
+   * @returns The page only while the same local login remains saved; rejection never returns another account's data.
+   */
+  async usage(request: MuseAccountDetailsRequest): Promise<MuseAccountRelayUsage> {
+    return await this.readSaved(cookie => this.options.gateway.usage(cookie, request))
+  }
+
+  /** Run one authenticated read and keep its result only while the same login stays saved; a refused login is removed. */
+  private async readSaved<T>(read: (cookie: string) => Promise<T>): Promise<T> {
     const stored = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
     if (stored === null) throw new MuseGatewayError('invalid-credentials')
     try {
-      const result = await this.options.gateway.details(stored.cookie, request)
+      const result = await read(stored.cookie)
       const current = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
       if (current?.revision !== stored.revision) throw new MuseGatewayError('invalid-credentials')
       return result
@@ -162,7 +175,7 @@ export class MuseAccountController {
   async loginIdentity(): Promise<string> {
     const stored = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
     if (stored === null) throw new MuseGatewayError('invalid-credentials')
-    return createHash('sha256').update(JSON.stringify([this.options.baseUrl, stored.cookie, stored.revision])).digest('hex')
+    return museSessionIdentity(stored)
   }
 
   /**

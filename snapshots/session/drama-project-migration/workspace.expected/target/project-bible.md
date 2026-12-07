@@ -16,7 +16,7 @@
 
 成片：1080 × 1920；24 fps；最低 4.6 Mbps
 
-预算初始记录：¥0.00 CNY；当前项目总额度和已花/在途费用通过 drama_project read 或 jubian_budget read 从实际授权账本读取，初始记录不作为收费上限。
+当前项目总额度和已花/在途费用通过 drama_project read 或 jubian_budget read 从实际授权账本读取。
 
 ## 分集计划
 

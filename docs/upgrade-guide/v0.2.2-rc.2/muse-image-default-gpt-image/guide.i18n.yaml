@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/muse-image-default-gpt-image/guide.md
+/:
+  en: 6310f5e4f8722712
+  zh: f462cfc979bd4c1b
+/muse-images-without-a-named-model-use-one-gpt-image-model:
+  en: a4136bdcc325fdab
+  zh: 7b5d12c93d947407
+/muse-images-without-a-named-model-use-one-gpt-image-model/change:
+  en: 5e075c467def9541
+  zh: 29dca1c977586253
+/muse-images-without-a-named-model-use-one-gpt-image-model/migration:
+  en: a0097081cc39fce4
+  zh: 91e046d62a8736d2

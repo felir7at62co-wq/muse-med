@@ -8,6 +8,7 @@
   "files": [
     "src/asset-sync.ts",
     "src/asset-publish.ts",
+    "src/billing.ts",
     "src/card-reads.ts",
     "src/episode-downloads.ts",
     "src/index.ts",
@@ -18,6 +19,7 @@
     "src/project-share.ts",
     "src/project-inventory.ts",
     "src/project-operation.ts",
+    "src/account-funds.ts",
     "src/budget-settings.ts",
     "src/budget.ts",
     "src/claim.ts",
@@ -87,6 +89,7 @@
     "src/episode-ui-config.ts"
   ],
   "references": [
+    { "path": "../../goal/goal" },
     { "path": "../../core/agent-loop" },
     { "path": "../../workspace/workspace" },
     {

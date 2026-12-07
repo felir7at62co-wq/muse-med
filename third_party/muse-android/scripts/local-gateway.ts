@@ -47,7 +47,7 @@ const revisionOf = async () => Number(((await demo.call('state', {})) as { revis
 // computer lists one (`money: true`), so the app's money card can be tried. The demo answers it like any approval.
 if (process.env.MUSE_LOCAL_GATEWAY_MONEY === '1') {
   demo.team.work?.approvals?.push({
-    id: 'a-money', sessionId: 's-coder', botId: 'b-coder', tool: 'video_generate', answerable: true, money: true, at: Date.now(),
+    id: 'a-money', sessionId: 's-coder', botId: 'b-coder', tool: 'video_generate', answerable: true, money: true, amount: { fen: 124_000 }, at: Date.now(),
     reason: '生成《误入婚房》第 1–20 集：312 个镜头，约 30 分钟，真人竖屏 720p。预计 ¥1,240，达到了确认门槛 ¥1,000。',
   })
 }

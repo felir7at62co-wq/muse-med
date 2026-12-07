@@ -5,6 +5,7 @@
 const { copyFileSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { withAndroidManifest, withDangerousMod, withMainApplication } = require('expo/config-plugins')
+const { androidManifestKey, productionOrigin } = require('../muse-gateway.json')
 
 const SYSTEM_PKG = 'io.github.fei2411.dsbot.system'
 const PACKAGE_IMPORT = `import ${SYSTEM_PKG}.DsBotAndroidPackage`
@@ -59,7 +60,7 @@ function upsertByName(list, entry) {
   else list.push(entry)
 }
 
-function patchManifest(manifest) {
+function patchManifest(manifest, origin = process.env.EXPO_PUBLIC_MUSE_ORIGIN ?? productionOrigin) {
   const root = manifest.manifest
   const perms = ensureList(root, 'uses-permission')
   for (const name of REQUIRED_PERMISSIONS) {
@@ -79,6 +80,11 @@ function patchManifest(manifest) {
 
   const app = root.application?.[0]
   if (!app) throw new Error('android-native: AndroidManifest.xml has no <application>')
+
+  // The signed manifest lets the publisher verify the gateway compiled by the same build.
+  upsertByName(ensureList(app, 'meta-data'), {
+    $: { 'android:name': androidManifestKey, 'android:value': origin.trim().replace(/\/+$/u, '') },
+  })
 
   const providers = ensureList(app, 'provider')
   upsertByName(providers, {

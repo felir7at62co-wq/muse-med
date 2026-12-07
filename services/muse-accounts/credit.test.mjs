@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {createServer} from 'node:http';
+import {createCreditHttp} from './credit-http.mjs';
 import {createCreditStore,MICROS_PER_YUAN as Y} from './credit-store.mjs';
 import {createCredit,parseMoneyTree,parseMode} from './credit.mjs';
 
@@ -19,13 +24,13 @@ const organization={getSnapshot:()=>({updatedAt:'x',departments:[{id:'od-city',n
  accounts:{lead:{departmentIds:['od-team']},ann:{departmentIds:['od-team']},bob:{departmentIds:['od-ops']}}})};
 const moneyTree=at=>parseMoneyTree({version:1,generated_at:at,groups:{lead:['ann']},departments:{'od-sales':{heads:['lead']}}});
 
-function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)}}={}){
- const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>clock.t});
+function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)},supplierUnmatchedMs=null,onSupplierSettled,db=new DatabaseSync(':memory:')}={}){
+ const store=createCreditStore(db,{migrate:true,now:()=>clock.t});
  const sent=[];
  const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
  const state={mode};
- const credit=createCredit({store,pricing,mode:()=>state.mode,tree:()=>moneyTree(clock.t),organization,accounts,notify:message=>{sent.push(message);},link:id=>'https://x/'+id,now:()=>clock.t});
- return {store,credit,sent,state,clock};
+ const credit=createCredit({store,pricing,mode:()=>state.mode,tree:()=>moneyTree(clock.t),organization,accounts,notify:message=>{sent.push(message);},link:id=>'https://x/'+id,supplierUnmatchedMs,onSupplierSettled,now:()=>clock.t});
+ return {store,credit,sent,state,clock,accounts};
 }
 const give=(credit,to,yuan,id=to)=>credit.transfer({actor:'admin',requestId:'r-'+id,from:'company',to,fen:yuan*100,via:'console'});
 
@@ -48,6 +53,41 @@ test('off records nothing, record never refuses, enforce refuses with a sentence
  assert.equal(credit.chatBegin({account:'admin',requestId:'5',model:'m',bytes:3,maxTokens:1}).reason,'你还没有分到额度，先停一下；你是管理员，可以在管理台额度页给自己加，或者跟 Muse 说「给我加额度」');
 });
 
+test('quota recipients include only covered enabled accounts even before they have received money',async t=>{
+ const {store,credit,accounts}=setup();
+ const http=createCreditHttp({credit:{...credit,deptName:id=>id==='od-sales'?'销售部（国内）':null},store,accounts});
+ const server=createServer((req,res)=>http.handle(req,res,{path:new URL(req.url,'http://loopback').pathname,session:{id:req.headers['x-fixture-actor']}}));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
+ const wallets=async(id,route='recipients')=>{
+  const reply=await fetch('http://127.0.0.1:'+server.address().port+'/api/muse/credit/'+route,{headers:{'x-fixture-actor':id}});
+  assert.equal(reply.status,200);return reply.json();
+ };
+ const all=await wallets('admin');
+ assert.deepEqual(all.people.map(row=>row.id),['owner','admin','lead','ann','bob','new']);
+ assert.deepEqual(all.people.find(row=>row.id==='ann'),{id:'ann',username:'ann',name:'ann',group:'lead',dept:'od-sales',dept_name:'销售部（国内）'});
+ assert.deepEqual(all.sources,['company']);
+ assert.deepEqual(all.items,[]);
+ const lead=await wallets('lead');
+ assert.deepEqual(lead.people.map(row=>row.id),['lead','ann']);
+ assert.deepEqual(lead.sources,['d:od-sales','g:lead']);
+ assert.deepEqual(lead.items,[]);
+ assert.deepEqual((await wallets('ann')).people.map(row=>row.id),['ann']);
+ assert.equal((await wallets('admin','wallets')).people,undefined);
+});
+
+test('a reviewed grant checks current placement and a disabled account before writing and keeps ledger idempotency',()=>{
+ const {store,credit}=setup();
+ const grant={actor:'admin',requestId:'quota-review',from:'company',to:'p:ann',fen:1000,via:'console'};
+ assert.throws(()=>credit.transfer({...grant,expectedDept:'od-ops'}),{code:'placement_changed'});
+ assert.throws(()=>credit.transfer({...grant,to:'p:gone',expectedDept:null}),{code:'recipient_unavailable'});
+ assert.equal(store.wallet('p:ann'),null);
+ assert.equal(credit.transfer({...grant,expectedDept:'od-sales'}).repeated,false);
+ assert.equal(credit.transfer({...grant,expectedDept:'od-sales'}).repeated,true);
+ assert.equal(store.wallet('p:ann').available,10*Y);
+ assert.deepEqual(store.transfers({wallet:'p:ann'}).map(row=>[row.from,row.to]),[['d:od-sales','p:ann']]);
+});
+
 test('a chat request is charged at the price of the model that answered, from measured usage',()=>{
  const {store,credit}=setup();give(credit,'p:ann',500);
  assert.equal(credit.chatBegin({account:'ann',requestId:'c1',model:'m',bytes:3000,maxTokens:1000,labels:{bot_name:'转写'}}),null);
@@ -60,6 +100,140 @@ test('a chat request is charged at the price of the model that answered, from me
  assert.equal(charge.group_id,'g:lead');assert.equal(charge.dept_id,'d:od-sales');assert.equal(charge.upstream_request_id,'abcdefgh12');
  assert.deepEqual(charge.units,{input:2000,cached:1000,output:500});
  assert.equal(store.wallet('p:ann').held,0);
+});
+
+const gemRecord=(id,extra={})=>({requested_model:'m',answered_model:'gem',forwarded_model:'gem',usage:{prompt_tokens:2000,completion_tokens:500,prompt_cache_hit_tokens:1000},upstream_request_id:id,...extra});
+
+test('a chat charge settles again at 剧变\'s own amount when its call-log entry arrives, before or after the answer',()=>{
+ const booked=[];
+ const {store,credit}=setup({supplierUnmatchedMs:600000,onSupplierSettled:charge=>booked.push(charge)});give(credit,'p:ann',500);
+ credit.chatBegin({account:'ann',requestId:'c1',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'c1',bytes:3000,record:gemRecord('jubian0001',{model_fallbacks:[{model:'m',forwarded_model:'m',code:'empty_answer',upstream_status:200,usage:{prompt_tokens:1000,completion_tokens:0},upstream_request_id:'jubian0003'}]})});
+ assert.equal(store.charge('chat:c1').micros,400000);assert.equal(store.charge('chat:c1:f0').micros,1000);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:26000},{requestId:'jubian0002',micros:900},{requestId:'jubian0003',micros:70}]),2);
+ const charge=store.charge('chat:c1');
+ assert.equal(charge.micros,26000);assert.equal(charge.state,'exact');assert.equal(charge.basis,'supplier');assert.equal(charge.model_answered,'gem');
+ assert.deepEqual(charge.units,{input:2000,cached:1000,output:500});
+ assert.equal(store.charge('chat:c1:f0').micros,70);assert.equal(store.charge('chat:c1:f0').basis,'supplier');
+ assert.equal(store.wallet('p:ann').spent,26070);
+ // 剧变's entry came first: the answer settles at the list price, then straight at 剧变's amount.
+ credit.chatBegin({account:'ann',requestId:'c2',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'c2',bytes:3000,record:gemRecord('jubian0002')});
+ assert.equal(store.charge('chat:c2').micros,900);assert.equal(store.charge('chat:c2').basis,'supplier');
+ assert.equal(store.wallet('p:ann').spent,26970);
+ assert.deepEqual(booked,[{key:'chat:c1',micros:26000},{key:'chat:c1:f0',micros:70},{key:'chat:c2',micros:900}],'every settlement at 剧变\'s amount is announced once the ledger holds it');
+});
+
+test('剧变 reconciling a call it already charged books each change of its amount as a correction',()=>{
+ const booked=[];
+ const {store,credit}=setup({supplierUnmatchedMs:600000,onSupplierSettled:({micros})=>booked.push(micros)});give(credit,'p:ann',500);
+ credit.chatBegin({account:'ann',requestId:'c1',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'c1',bytes:3000,record:gemRecord('jubian0001')});
+ credit.supplierCharges([{requestId:'jubian0001',micros:26000}]);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:20000}]),1);
+ assert.equal(store.wallet('p:ann').spent,20000);assert.equal(store.charge('chat:c1').micros,26000);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:20000}]),0);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:26000}]),1);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:20000}]),1);
+ assert.equal(store.wallet('p:ann').spent,20000);
+ assert.deepEqual(booked,[26000,20000,26000,20000],'each correction announces the corrected total; an unchanged entry announces nothing');
+});
+
+test('a call record that cannot take 剧变\'s amount leaves the ledger settled and corrected, and is logged once',t=>{
+ const logs=[],original=console.error;console.error=(...args)=>logs.push(args.join(' '));t.after(()=>{console.error=original;});
+ const {store,credit}=setup({supplierUnmatchedMs:600000,onSupplierSettled:()=>{throw Error('record closed');}});give(credit,'p:ann',500);
+ for(const id of ['1','2']){credit.chatBegin({account:'ann',requestId:'c'+id,model:'gem',bytes:3000,maxTokens:1000});credit.chatFinish({requestId:'c'+id,bytes:3000,record:gemRecord('jubian000'+id)});}
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:26000},{requestId:'jubian0002',micros:900}]),2);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:20000}]),1);
+ assert.equal(store.charge('chat:c1').state,'exact');assert.equal(store.charge('chat:c2').state,'exact');assert.equal(store.wallet('p:ann').spent,20900);
+ assert.deepEqual(logs.filter(line=>line.startsWith('[muse-credit]')),["[muse-credit] a call record did not take 剧变's amount; the ledger keeps it"]);
+});
+
+test('a chat charge 剧变 never lists stays estimated after the wait, reported with its amount in one journal line',t=>{
+ const errors=t.mock.method(console,'error',()=>{});
+ const {store,credit,clock}=setup({supplierUnmatchedMs:600000});give(credit,'p:ann',500);
+ credit.chatBegin({account:'ann',requestId:'c1',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'c1',bytes:3000,record:gemRecord('jubian0001')});
+ credit.supplierCharges([{requestId:'other00001',micros:5}]);
+ clock.t+=599999;assert.equal(credit.supplierSweep(),0);
+ clock.t+=1;assert.equal(credit.supplierSweep(),1);
+ const lines=errors.mock.calls.map(call=>call.arguments[0]).filter(line=>line.includes('supplier_charge_unmatched'));
+ assert.deepEqual(lines.map(line=>JSON.parse(line.slice('[muse-credit] '.length))),[{code:'supplier_charge_unmatched',charges:1,micros:400000,by_model:{'gem list':1}}]);
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:1}]),0);
+ const charge=store.charge('chat:c1');
+ assert.equal(charge.state,'estimated');assert.equal(charge.micros,400000);assert.equal(charge.basis,'list');assert.equal(charge.upstream_request_id,'jubian0001');
+ // The unmatched entry expired too: a charge naming it later waits for an entry of its own.
+ credit.chatBegin({account:'ann',requestId:'c2',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'c2',bytes:3000,record:gemRecord('other00001')});
+ assert.equal(store.charge('chat:c2').state,'estimated');
+});
+
+test('after a restart, charges the ledger still holds estimated with 剧变\'s request id wait for 剧变\'s amount again',t=>{
+ const errors=t.mock.method(console,'error',()=>{});
+ const dir=mkdtempSync(join(tmpdir(),'credit-resume-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'credit.sqlite'),clock={t:Date.UTC(2026,11,4,7)};
+ const before=setup({supplierUnmatchedMs:600000,clock,db:new DatabaseSync(file)});give(before.credit,'p:ann',500);
+ for(const [id,upstream] of [['old','jubian0000'],['c1','jubian0001'],['c2','jubian0002']]){
+  before.credit.chatBegin({account:'ann',requestId:id,model:'gem',bytes:3000,maxTokens:1000});
+  before.credit.chatFinish({requestId:id,bytes:3000,record:gemRecord(upstream)});
+  if(id==='old')clock.t+=60000;
+ }
+ before.credit.chatBegin({account:'ann',requestId:'nolog',model:'gem',bytes:3000,maxTokens:1000});
+ before.credit.chatFinish({requestId:'nolog',bytes:3000,record:gemRecord(undefined)});
+ before.credit.supplierCharges([{requestId:'jubian0002',micros:900}]);
+ // The process stops; 9 minutes later a new one opens the same ledger. `old` was settled more than 10 minutes ago.
+ clock.t+=540001;
+ const after=setup({supplierUnmatchedMs:600000,clock,db:new DatabaseSync(file)});
+ assert.equal(after.credit.supplierResume(),1);
+ assert.equal(after.credit.supplierCharges([{requestId:'jubian0000',micros:10},{requestId:'jubian0001',micros:26000},{requestId:'jubian0002',micros:900}]),1);
+ assert.equal(after.store.charge('chat:c1').state,'exact');assert.equal(after.store.charge('chat:c1').micros,26000);
+ assert.equal(after.store.charge('chat:old').state,'estimated');assert.equal(after.store.charge('chat:c2').micros,900);
+ assert.equal(after.store.charge('chat:nolog').state,'estimated');
+ assert.equal(after.store.wallet('p:ann').spent,400000+26000+900+400000);
+ // A charge resumed but never named is reported once its own wait from its settle time is over.
+ const again=setup({supplierUnmatchedMs:600000,clock,db:new DatabaseSync(file)});
+ after.store.settle({key:'chat:late',account:'ann',kind:'chat',micros:7,labels:{upstream_request_id:'jubian0009',model_answered:'gem',basis:'list'}});
+ assert.equal(again.credit.supplierResume(),1);
+ clock.t+=599999;assert.equal(again.credit.supplierSweep(),0);
+ clock.t+=1;assert.equal(again.credit.supplierSweep(),1);
+ assert.equal(errors.mock.calls.filter(call=>String(call.arguments[0]).includes('"charges":1,"micros":7')).length,1);
+ assert.equal(setup({clock,db:new DatabaseSync(file)}).credit.supplierResume(),0);
+});
+
+test('an image made through 剧变 settles again at 剧变\'s amount; one without 剧变\'s request id does not wait',()=>{
+ const booked=[];
+ const {store,credit}=setup({supplierUnmatchedMs:600000,onSupplierSettled:charge=>booked.push(charge)});give(credit,'p:ann',500);
+ credit.genHold({account:'ann',requestId:'i1',kind:'image',model:'gemini-3.1-flash-image',quoteFen:20});
+ credit.genSettle({account_id:'ann',request_id:'i1',model:'gemini-3.1-flash-image',units_json:'{}'},
+  {status:'done',cost_fen:18,cost_state:'estimated',units_json:'{"images":1,"upstream_request_id":"jubianimg01"}'});
+ let charge=store.charge('gen:ann:i1');
+ assert.equal(charge.state,'estimated');assert.equal(charge.micros,180000);assert.equal(charge.basis,'quote');assert.equal(charge.upstream_request_id,'jubianimg01');
+ assert.equal(credit.supplierCharges([{requestId:'jubianimg01',micros:41000}]),1);
+ charge=store.charge('gen:ann:i1');
+ assert.equal(charge.state,'exact');assert.equal(charge.micros,41000);assert.equal(charge.basis,'supplier');assert.deepEqual(charge.units,{images:1,upstream_request_id:'jubianimg01'});
+ assert.deepEqual(booked,[{key:'gen:ann:i1',micros:41000}]);
+ credit.genHold({account:'ann',requestId:'e1',kind:'erase',model:'mediakit-erase',quoteFen:31});
+ credit.genSettle({account_id:'ann',request_id:'e1',model:'mediakit-erase',units_json:'{}'},{status:'done',cost_fen:31,cost_state:'exact',units_json:'{"seconds":10,"upstream_request_id":"no spaces!"}'});
+ assert.equal(store.charge('gen:ann:e1').upstream_request_id,null);
+ assert.equal(credit.supplierCharges([{requestId:'no spaces!',micros:1}]),0);
+ assert.equal(store.charge('gen:ann:e1').micros,310000);
+ // A video keeps 剧变's submit request id but does not settle from 剧变's log.
+ credit.genHold({account:'ann',requestId:'v1',kind:'video',model:'doubao-seedance-2-0-260128',quoteFen:221});
+ credit.genSettle({account_id:'ann',request_id:'v1',model:'doubao-seedance-2-0-260128',units_json:'{}'},{status:'done',cost_fen:233,cost_state:'exact',units_json:'{"tokens":50638,"upstream_request_id":"jubianvid01"}'});
+ assert.equal(store.charge('gen:ann:v1').upstream_request_id,'jubianvid01');
+ assert.equal(credit.supplierCharges([{requestId:'jubianvid01',micros:2400000}]),0);
+ charge=store.charge('gen:ann:v1');assert.equal(charge.state,'estimated');assert.equal(charge.micros,2330000);assert.equal(charge.basis,'list');
+ assert.equal(credit.supplierResume(),0,'a restart does not wait for a video either');
+ assert.equal(booked.length,1,'a list-priced charge is never announced');
+});
+
+test('without the call log, 剧变 entries change nothing and nothing waits',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',500);
+ credit.chatBegin({account:'ann',requestId:'c1',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'c1',bytes:3000,record:gemRecord('jubian0001')});
+ assert.equal(credit.supplierCharges([{requestId:'jubian0001',micros:1}]),0);
+ assert.equal(credit.supplierSweep(),0);
+ assert.equal(store.charge('chat:c1').micros,400000);
 });
 
 test('a chat request no model answered is released; an answer without usage charges the input estimate',()=>{
@@ -105,6 +279,32 @@ test('generation recovery settles only matching final jobs and retains active or
  const wallet=store.wallet('p:ann');
  assert.equal(wallet.held,6*Y);
  assert.equal(wallet.spent,500000);
+ credit.reconcileGenHolds((account,requestId)=>jobs.get(requestId));
+ assert.deepEqual(store.wallet('p:ann'),wallet);
+});
+
+test('generation recovery keeps an old unusable answer unpriced and charges a priced failure at its recorded cost',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',10);
+ const failed={account_id:'ann',kind:'video',model:'seedance',status:'failed',error_kind:'upstream_failed',
+  quote_fen:200,cost_fen:200,cost_state:'estimated',units_json:'{"seconds":5}'};
+ const jobs=new Map([
+  ['legacy',{...failed,request_id:'legacy',error_text:'供应商回了结果，但没有成品'}],
+  ['priced',{...failed,request_id:'priced',error_text:'供应商生成失败'}],
+ ]);
+ for(const requestId of jobs.keys()){
+  assert.equal(credit.genHold({account:'ann',requestId,kind:'video',model:'seedance',quoteFen:200}),null);
+ }
+ credit.reconcileGenHolds((account,requestId)=>jobs.get(requestId));
+ const legacy=store.charge('gen:ann:legacy');
+ assert.equal(legacy.micros,0);
+ assert.equal(legacy.basis,'unpriced');
+ assert.deepEqual(legacy.units,{seconds:5});
+ const priced=store.charge('gen:ann:priced');
+ assert.equal(priced.micros,2*Y);
+ assert.equal(priced.basis,'quote');
+ const wallet=store.wallet('p:ann');
+ assert.equal(wallet.spent,2*Y);
+ assert.equal(wallet.held,0);
  credit.reconcileGenHolds((account,requestId)=>jobs.get(requestId));
  assert.deepEqual(store.wallet('p:ann'),wallet);
 });
@@ -170,7 +370,7 @@ test('mode and money-tree files are validated',()=>{
 });
 
 test('an account created before the opening cutoff gets its grant on its first paid call, a newcomer does not',()=>{
- const clock={t:Date.UTC(2026,11,1,4)},store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>clock.t});
+ const clock={t:Date.UTC(2026,11,1,4)},store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,now:()=>clock.t});
  const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
  const credit=createCredit({store,pricing,mode:()=>'enforce',organization,accounts,openingBefore:Date.UTC(2026,11,1),now:()=>clock.t});
  assert.equal(credit.chatBegin({account:'ann',requestId:'o1',model:'m',bytes:30,maxTokens:10}),null);
@@ -181,7 +381,7 @@ test('an account created before the opening cutoff gets its grant on its first p
 });
 
 test('an account without a readable creation time predates the field and gets the opening grant',()=>{
- const store=createCreditStore(new DatabaseSync(':memory:'));
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  const old=[{id:'old',username:'old'},{id:'odd',username:'odd',createdAt:'yesterday'},{id:'late',username:'late',createdAt:'2026-12-03T00:00:00.000Z'}];
  const credit=createCredit({store,pricing,mode:()=>'enforce',accounts:{get:id=>old.find(item=>item.id===id),list:()=>old}});
  assert.deepEqual(credit.opening({before:Date.UTC(2026,11,2)}),{granted:2,skipped:1});
@@ -193,7 +393,7 @@ test('a person\'s 部门 is the nearest department ending in 「部」 below the
   {id:'os',name:'AIGC部-海外',parentId:'hz'},{id:'mk-os',name:'AIGC制作部',parentId:'os'},{id:'liu',name:'刘锦誉组',parentId:'mk-os'},
   {id:'ad',name:'投放部',parentId:'cn'},{id:'xm',name:'厦门',parentId:'0'},{id:'app',name:'快应用',parentId:'xm'},{id:'ai',name:'AIGC',parentId:'app'},{id:'make',name:'制作组',parentId:'ai'}];
  const snapshot={updatedAt:'y',departments,accounts:{a:{departmentIds:['zeng']},b:{departmentIds:['liu']},c:{departmentIds:['ad']},d:{departmentIds:['make']},e:{departmentIds:['hz']}}};
- const store=createCreditStore(new DatabaseSync(':memory:'));
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  const credit=createCredit({store,pricing,mode:()=>'record',organization:{getSnapshot:()=>snapshot},accounts:{get:()=>undefined,list:()=>[]}});
  assert.deepEqual(['a','b','c','d','e'].map(id=>credit.deptOf(id)),['mk-cn','mk-os','ad','app','hz']);
  assert.deepEqual(['mk-cn','mk-os','ad','app'].map(id=>credit.deptName(id)),['AIGC制作部（国内）','AIGC制作部（海外）','投放部','快应用']);
@@ -212,12 +412,14 @@ test('an attempt the chain moved past after an empty answer is its own charge, a
  const {store,credit}=setup();give(credit,'p:ann',500);
  credit.chatBegin({account:'ann',requestId:'e1',model:'gem',bytes:3000,maxTokens:1000,labels:{bot_name:'转写'}});
  const empty={model:'gem',upstream_status:200,code:'empty_answer',upstream_request_id:'skip000001',usage:{prompt_tokens:1_000_000,completion_tokens:0,total_tokens:1_000_000}};
- const filtered={model:'m2',upstream_status:400,code:'content_filter'};
- credit.chatFinish({requestId:'e1',bytes:3000,record:{requested_model:'gem',answered_model:'m',usage:{prompt_tokens:1_000_000,completion_tokens:0},model_fallbacks:[empty,filtered]}});
+ const filtered={model:'m2',upstream_status:400,code:'content_filter',usage:empty.usage};
+ const disconnected={...empty,upstream_status:null,code:'transport'};
+ credit.chatFinish({requestId:'e1',bytes:3000,record:{requested_model:'gem',answered_model:'m',usage:{prompt_tokens:1_000_000,completion_tokens:0},model_fallbacks:[empty,filtered,disconnected]}});
  const skipped=store.charge('chat:e1:f0');
  assert.equal(skipped.micros,100*Y);assert.equal(skipped.model_answered,'gem');assert.equal(skipped.upstream_request_id,'skip000001');
  assert.equal(skipped.bot_name,'转写');assert.equal(skipped.group_id,'g:lead');assert.equal(skipped.state,'estimated');
- assert.equal(store.charge('chat:e1:f1'),null,'a refused attempt reported no usage and costs nothing');
+ assert.equal(store.charge('chat:e1:f1'),null,'a refused attempt costs nothing even if it reports usage');
+ assert.equal(store.charge('chat:e1:f2'),null,'an interrupted attempt does not qualify as a completed empty answer');
  assert.equal(store.charge('chat:e1').micros,Y);assert.equal(store.wallet('p:ann').spent,101*Y);
  credit.chatBegin({account:'ann',requestId:'e2',model:'gem',bytes:3000,maxTokens:1000});
  credit.chatFinish({requestId:'e2',bytes:3000,record:{requested_model:'gem',upstream_status:503,client_status:503,model_fallbacks:[empty]}});
@@ -234,7 +436,7 @@ test('a supplier error charges nothing even when it reported the input it read',
 });
 
 test('a configured per-model price replaces the list; a provisional one is recorded as an estimate',()=>{
- const store=createCreditStore(new DatabaseSync(':memory:'));
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
  const ratio={tokenYuan:(model,{input,output})=>({yuan:(input+output*4)*75/1e6,state:'estimated',version:'v1'})};
  const prices={chatPerMillion:{'gemini-4-argon':{input:15,cached:1.5,output:60,estimate:true},'kept':{input:1,cached:0.1,output:2}}};
@@ -273,4 +475,42 @@ test('a correction run refunds charges for calls that returned nothing as append
  assert.equal(store.wallet('p:ann').spent,Y);assert.equal(store.charge('chat:z1').micros,2*Y,'the charge row stays as written');
  assert.deepEqual(store.corrections({account:'ann'}).map(item=>[item.chargeKey,item.micros,item.reason]),[['chat:z1',-2*Y,'没有产出的调用退回']]);
  assert.deepEqual(credit.applyCorrections([run]),[],'a run applies once');
+ const next={...run,id:'later-cutoff',before:'2031-01-01T00:00:00Z'};
+ assert.deepEqual(credit.applyCorrections([{...next,dryRun:true}]).map(item=>[item.charges,item.micros]),[[0,0]]);
+ assert.deepEqual(credit.applyCorrections([next]).map(item=>[item.charges,item.micros]),[[0,0]]);
+ assert.equal(store.wallet('p:ann').spent,Y);
+ assert.equal(store.corrections({account:'ann'}).length,1);
+});
+
+test('overlapping zero-output refund batches use the remaining amount at each write',t=>{
+ const root=mkdtempSync(join(tmpdir(),'muse-overlap-refunds-')),file=join(root,'ledger.sqlite'),connections=[];
+ t.after(()=>{for(const connection of connections)connection.close();rmSync(root,{recursive:true,force:true});});
+ let timestamp=Date.UTC(2026,11,1),now=()=>timestamp;
+ const open=()=>{const connection=createCreditStore(new DatabaseSync(file),{migrate:true,now});connections.push(connection);return connection;};
+ const first=open(),second=open();
+ first.settle({key:'chat:old',account:'ann',kind:'chat',micros:2*Y,units:{output:0}});
+ timestamp++;
+ first.settle({key:'chat:new',account:'ann',kind:'chat',micros:2*Y,units:{output:0}});
+ const accounts={get:()=>undefined,list:()=>[]},run=(id,before)=>({id,rule:'chat-zero-output',before:new Date(before).toISOString(),reason:'fixture'});
+ const other=createCredit({store:second,accounts,now});
+ let overlapping;
+ const refund=createCredit({accounts,now,store:{...first,zeroOutputChats(query){
+  const candidates=first.zeroOutputChats(query);
+  if(!overlapping){
+   assert.deepEqual(candidates.map(item=>item.micros),[2*Y,2*Y]);
+   [overlapping]=other.applyCorrections([run('other-batch',timestamp)]);
+   second.correct({correctionId:'manual-partial',chargeKey:'chat:new',micros:-Y/2,reason:'partial correction'});
+  }
+  return candidates;
+ }}});
+ const [result]=refund.applyCorrections([run('first-batch',timestamp+1)]);
+ assert.deepEqual([overlapping.charges,overlapping.micros],[1,-2*Y]);
+ assert.deepEqual([result.charges,result.micros,result.people],[1,-1.5*Y,[{account:'ann',charges:1,micros:-1.5*Y}]]);
+ assert.deepEqual(first.corrections({account:'ann'}).map(row=>[row.correctionId,row.chargeKey,row.micros]),
+  [['first-batch','chat:new',-1.5*Y],['manual-partial','chat:new',-Y/2],['other-batch','chat:old',-2*Y]]);
+ assert.equal(second.wallet('p:ann').spent,0);
+ assert.equal(second.spending({account:'ann'}).byKind[0].micros,0);
+ assert.equal(second.charge('chat:new').micros,2*Y);
+ assert.equal(second.correct({correctionId:'manual-extra',chargeKey:'chat:old',micros:-1,reason:'explicit correction'}),-1);
+ assert.equal(first.wallet('p:ann').spent,-1);
 });

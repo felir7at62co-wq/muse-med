@@ -6,6 +6,9 @@
  */
 import {createHash} from 'node:crypto';
 
+/** A reason code the gateway may give for a refused session: lowercase letters and underscores, at most 40. */
+const REASON=/^[a-z_]{1,40}$/;
+
 /**
  * Extract one cookie value from a Cookie header.
  * @param {string|undefined} header Raw Cookie header.
@@ -32,7 +35,7 @@ export function cookieValue(header,name){
  * come from the roles file. The organization view totals a day's usage with several scans on the gateway's only
  * thread, so it is read at most every `organizationMs`, by one request at a time, and handed to `onOrganization`.
  * @param {{origin:string,cookieName:string,publicOrigin?:string|null,onOrganization?:(answer:object,at:number)=>void,fetch?:typeof fetch,timeoutMs?:number,cacheMs?:number,organizationMs?:number,now?:()=>number}} options Loopback gateway origin, session cookie name, the public origin a write names as its `origin` header, organization sink and test seams.
- * @returns {{viewer(cookieHeader:string|undefined,options?:{fresh?:boolean}):Promise<object>,credit(session:string,path:string,options?:{method?:'GET'|'POST',body?:object}):Promise<{status:number,body:any}>}} Viewer resolver and the money-ledger call.
+ * @returns {{viewer(cookieHeader:string|undefined,options?:{fresh?:boolean}):Promise<object>,credit(session:string,path:string,options?:{method?:'GET'|'POST',body?:object}):Promise<{status:number,body:any}>,access(session:string,change:{id:string,action:'disable'|'enable'|'signout'}):Promise<{status:number,body:any}>}} Viewer resolver, the money-ledger call and the account-access change.
  */
 export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrganization=()=>{},fetch:request=globalThis.fetch,timeoutMs=15_000,cacheMs=30_000,organizationMs=300_000,now=Date.now}){
  const cache=new Map();
@@ -41,6 +44,8 @@ export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrgan
   let response;
   try{response=await request(origin+path,{headers:{cookie:cookieName+'='+value,accept:'application/json'},signal:AbortSignal.timeout(timeoutMs),redirect:'manual'});}
   catch(error){throw Object.assign(Error(error?.name==='TimeoutError'?'gateway_timeout':'gateway_unreachable'),{status:502});}
+  // A refused session's body may name why (`error.reason`); every other non-200 body is dropped unread.
+  if(response.status===401)return {status:401,body:await response.json().catch(()=>null)};
   if(response.status!==200){await response.body?.cancel().catch(()=>{});return {status:response.status};}
   return {status:200,body:await response.json()};
  }
@@ -49,7 +54,10 @@ export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrgan
   if(!fresh&&hit&&hit.expires>now())return hit.result;
   const identity=await get('/api/muse/identity',value);
   let result;
-  if(identity.status===401||identity.status===403||identity.status===303)result={state:'anonymous'};
+  if(identity.status===401||identity.status===403||identity.status===303){
+   const reason=identity.body?.error?.reason;
+   result={state:'anonymous',reason:typeof reason==='string'&&REASON.test(reason)?reason:'session_rejected'};
+  }
   else if(identity.status!==200)throw Object.assign(Error('gateway_identity_unavailable'),{status:502});
   else{
    const account={id:String(identity.body?.accountId??''),name:String(identity.body?.username??'')};
@@ -75,11 +83,11 @@ export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrgan
   * background when it is older than `organizationMs`; the answer never waits for that refresh.
   * @param {string|undefined} cookieHeader Raw Cookie header from the browser, or `name=token` built from an account token.
   * @param {{fresh?:boolean}} options Bypass cached identity before writing to an external service.
-  * @returns {Promise<{state:'anonymous'}|{state:'signed-in',account:{id:string,name:string},gatewayAdmin:boolean,session:string}>} Viewer state.
+  * @returns {Promise<{state:'anonymous',reason:string}|{state:'signed-in',account:{id:string,name:string},gatewayAdmin:boolean,session:string}>} Viewer state; an anonymous one says why: `no_cookie`, `session_rejected`, or the gateway's own reason code.
   */
  async function viewer(cookieHeader,options){
   const value=cookieValue(cookieHeader,cookieName);
-  if(!value)return {state:'anonymous'};
+  if(!value)return {state:'anonymous',reason:'no_cookie'};
   const found=await identify(value,options);
   if(found.state!=='signed-in')return found;
   if(found.gatewayAdmin)refreshOrganization(value);
@@ -104,5 +112,25 @@ export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrgan
   try{parsed=await response.json();}catch{await response.body?.cancel().catch(()=>{});}
   return {status:response.status,body:parsed};
  }
- return {viewer,credit};
+ /**
+  * Disable, enable, or sign one account out on every device, as the viewer, through the gateway's
+  * `/api/admin/accounts/access`. The gateway decides who may change whom and answers only after the account's sessions are
+  * revoked and its connections closed. After a change it accepts, every cached identity is dropped, so the changed account's
+  * next console request asks the gateway again instead of riding the cache for up to `cacheMs`.
+  * @param {string} session The viewer's session cookie value.
+  * @param {{id:string,action:'disable'|'enable'|'signout'}} change The account and what to do to it.
+  * @returns {Promise<{status:number,body:any}>} The gateway's status and parsed body: `{version, id, action, disabled}` on 200, `{error:{code}}` on a refusal.
+  */
+ async function access(session,{id,action}){
+  const headers={cookie:cookieName+'='+session,accept:'application/json','content-type':'application/x-www-form-urlencoded'};
+  if(publicOrigin)headers.origin=publicOrigin;
+  let response;
+  try{response=await request(origin+'/api/admin/accounts/access',{method:'POST',headers,body:new URLSearchParams({id,action}).toString(),signal:AbortSignal.timeout(timeoutMs),redirect:'manual'});}
+  catch(error){throw Object.assign(Error(error?.name==='TimeoutError'?'gateway_timeout':'gateway_unreachable'),{status:502});}
+  let parsed=null;
+  try{parsed=await response.json();}catch{await response.body?.cancel().catch(()=>{});}
+  if(response.status===200)cache.clear();
+  return {status:response.status,body:parsed};
+ }
+ return {viewer,credit,access};
 }

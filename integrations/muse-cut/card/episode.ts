@@ -50,9 +50,9 @@ export interface SavedCut {
 
 /**
  * Where a video package of an episode stands while the episode is made: not started, queued at 剧变, generating, failed, to be
- * checked (it could not be verified; not to be submitted again blindly), or arrived in the project.
+ * checked, arrived in the project, or finished without a playable file.
  */
-export type PackageStatus = 'waiting' | 'queued' | 'making' | 'failed' | 'unconfirmed' | 'ready'
+export type PackageStatus = 'waiting' | 'queued' | 'making' | 'failed' | 'unconfirmed' | 'ready' | 'media-unavailable'
 
 /** One video package of an episode's production plan. */
 export interface PackageData {

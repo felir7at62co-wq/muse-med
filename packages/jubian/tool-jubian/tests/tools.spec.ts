@@ -376,7 +376,9 @@ describe('tool-jubian registration', () => {
 
   it('mounts account and conversation Remote services and the generation status service beside the tools', async () => {
     const { mounted } = await mount()
-    expect(mounted).toEqual([JubianToken, JubianBudgets, JubianGenerationStatus, JubianImageRoutes, JubianVideoSelection])
+    expect(mounted).toEqual([
+      JubianToken, JubianBudgets, JubianGenerationStatus, JubianImageRoutes, JubianVideoSelection,
+    ])
   })
 
   it('registers the domain tools and background watcher', async () => {

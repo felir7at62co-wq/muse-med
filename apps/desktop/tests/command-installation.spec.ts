@@ -43,7 +43,7 @@ async function fixture() {
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const launcher = join(root, 'desktop-launcher')
   await writeFile(launcher, 'desktop\n', { mode: 0o755 })
-  return { root, options: { destination: join(root, 'dsh'), launcher, linkHelper: join(compiled, 'link-entry') } }
+  return { root, options: { destination: join(root, 'dsh'), launcher, linkHelper: join(compiled, 'link-entry'), receipt: '.dsh-desktop-command.json' } }
 }
 
 describe.skipIf(process.platform === 'win32')('macOS command entry ownership', () => {
@@ -61,6 +61,20 @@ describe.skipIf(process.platform === 'win32')('macOS command entry ownership', (
     await removeFileCommand(f.options, installed.fingerprint)
     await expect(lstat(f.options.destination)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await readFile(f.options.launcher, 'utf8')).toBe('desktop\n')
+  })
+
+  it('keeps a separate ownership record for each command in one directory', async () => {
+    const f = await fixture()
+    const museLauncher = join(f.root, 'muse-launcher')
+    await writeFile(museLauncher, 'muse\n', { mode: 0o755 })
+    const muse = { ...f.options, destination: join(f.root, 'muse'), launcher: museLauncher, receipt: '.muse-desktop-command.json' }
+    await installFileCommand(f.options, (await inspectFileCommand(f.options)).fingerprint)
+    const installed = await installFileCommand(muse, (await inspectFileCommand(muse)).fingerprint)
+    expect(installed.managed).toBe(true)
+    await removeFileCommand(muse, installed.fingerprint)
+    await expect(lstat(muse.destination)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect((await inspectFileCommand(f.options)).managed).toBe(true)
+    expect(await readlink(f.options.destination)).toBe(f.options.launcher)
   })
 
   it('preserves the raw target of an existing relative npm link and restores it', async () => {

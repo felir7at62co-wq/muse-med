@@ -6,7 +6,8 @@
  * `POST /scripts`, where Muse hands in a script (scripts.mjs `handIn`): it adds a script or a version, never deletes, and
  * `POST /releases`, where the Host's release tool appends one release row (releases.mjs). The task table is read with
  * `tasks` and `tasks/history` under the page's rules.
- * Browser cookies are ignored and a request that carries an `Origin` is refused, so a web page cannot read it.
+ * Browser cookies are ignored and a request that carries an `Origin` is refused, so a web page cannot read it. `x-muse-bot-id`
+ * names the Bot of the calling Muse session; only a grading Bot on the 对照考试名单 reads what the list holds (exams.mjs).
  * Answers carry metadata, names and figures; never conversation content, keys or tokens. Episode text of scripts is
  * returned at most 20 episodes per request.
  */
@@ -15,12 +16,13 @@ import {manages} from './access.mjs';
 import {transaction} from './state.mjs';
 import {handIn} from './scripts.mjs';
 import {handInTags,handInLineage,systemGuess,guessAudience} from './script-origins.mjs';
-import {taskForClaim} from './taskdata.mjs';
+import {taskForClaim,groupOfPerson} from './taskdata.mjs';
 import {answers,named,RECORDS_CSV_HEADER,recordsCsvLine} from './answers.mjs';
 import {recordsData} from './pagedata.mjs';
 import {answerMuse,storeOf,createMuseFeedback} from './muse-api.mjs';
 import {recordsQuery} from './muse-abilities.mjs';
 import {appendRelease,RELEASE_BODY_MAX} from './releases.mjs';
+import {BOT_ID} from './exams.mjs';
 import {putAssetCard,ASSET_CARD_BODY_MAX} from './asset-cards.mjs';
 
 const VERSION=2;
@@ -32,6 +34,13 @@ export const RATE_PER_MINUTE=60;
  * account's releases, and moving an old record file in posts each of its rows once.
  */
 export const RELEASES_PER_MINUTE=600;
+/**
+ * Muse's knowledge reads (knowledge.list, knowledge.read, knowledge.links) per Bot per minute, counted apart from the rest:
+ * the cloud's Bots share one account and each reads the knowledge base while it works (`muse_kb`).
+ */
+export const KNOWLEDGE_PER_BOT_PER_MINUTE=60;
+/** Knowledge reads per account per minute, all its Bots together. */
+export const KNOWLEDGE_PER_MINUTE=600;
 
 /**
  * Answer one JSON request.
@@ -50,12 +59,17 @@ export async function answerApi(req,res,{path,params,deps,headers}){
  if(req.method!=='GET'&&!posting&&!changing){send(405,{error:'method_not_allowed'},{allow:muse||name==='scripts'||name==='releases'||name==='asset-cards'?'GET, POST':'GET'});return;}
  if(req.headers.origin!==undefined){send(403,{error:'origin_refused'});return;}
  const token=req.headers['x-muse-account-token'];
- if(typeof token!=='string'||!TOKEN.test(token)){send(401,{error:'sign_in_required'});return;}
+ const refuse=reason=>{deps.audit.unauthorized({reason,path:deps.config.basePath+'/api'+path,method:req.method});send(401,{error:'sign_in_required'});};
+ if(typeof token!=='string'||!TOKEN.test(token)){refuse('no_token');return;}
  try{
   const viewer=await deps.gateway.viewer(deps.config.cookieName+'='+token);
-  if(viewer.state==='anonymous'){send(401,{error:'sign_in_required'});return;}
-  if(!allow(deps,viewer.account.id,name==='releases'||name==='asset-cards'?'releases':'')){send(429,{error:'rate_limited'},{'retry-after':'60'});return;}
-  const ctx={...contextOf(viewer,deps),params};
+  if(viewer.state==='anonymous'){refuse(viewer.reason);return;}
+  // The Bot of the calling session as Muse labels it; only a grading Bot on the 对照考试名单 changes an answer (exams.mjs).
+  const label=req.headers['x-muse-bot-id'],bot=typeof label==='string'&&BOT_ID.test(label)?label:null;
+  const allowed=muse&&KNOWLEDGE_READS.test(name)?allow(deps,viewer.account.id,'knowledge')&&allow(deps,viewer.account.id+'\n'+(bot??''),'knowledge-bot')
+   :allow(deps,viewer.account.id,name==='releases'||name==='asset-cards'?'releases':'');
+  if(!allowed){send(429,{error:'rate_limited'},{'retry-after':'60'});return;}
+  const ctx={...contextOf(viewer,deps),params,bot};
   if(muse){
    // The body of `prepare` and `commit` is JSON; the inbox is reached with the viewer's own cookie.
    const body=req.method==='POST'?await readJson(req,64*1024):{};
@@ -96,9 +110,10 @@ export async function answerApi(req,res,{path,params,deps,headers}){
     // The new script and the task row its claim adds are one change: a row that cannot follow its drama to the
     // claimant's group takes the hand-in back too, so Muse can send it again.
     stored=transaction(ctx.state,()=>{
-     const made=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),canEditAny:manages(ctx.scope),now:ctx.now,members:new Set(ctx.leads.get(ctx.me.id)?.keys()??[])});
-     // A new script holds its drama for whoever started it, and that person's group gets a task row.
-     if(made.claimed)taskForClaim(ctx,{scriptId:made.id,title:String(body.title),account:ctx.me.id});
+     // A new script holds its drama for the group of whoever started it (none when they are in no group), and that group gets a task row.
+     const holdGroup=groupOfPerson(ctx,ctx.me.id);
+     const made=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),holdGroup,canEditAny:manages(ctx.scope),now:ctx.now,members:new Set(ctx.leads.get(ctx.me.id)?.keys()??[])});
+     if(made.claimed)taskForClaim(ctx,{scriptId:made.id,title:String(body.title),account:ctx.me.id,group:holdGroup,via:'muse'});
      // Tags Muse brings are the account's; 受众 is guessed from the platform where Muse brought none.
      handInLineage(ctx.state,{id:made.id,lineage:made.lineage,actor:ctx.me.id,now:ctx.now});
      handInTags(ctx.state,{id:made.id,tags:body.tags,actor:ctx.me.id,now:ctx.now,segments:ctx.segments??null});
@@ -187,5 +202,8 @@ function allow(deps,account,bucket){
  const now=deps.now(),minute=Math.floor(now/60_000),key=bucket?bucket+'\n'+account:account,entry=windows.get(key);
  if(!entry||entry.minute!==minute){windows.set(key,{minute,count:1});if(windows.size>2000)for(const [held,item] of windows)if(item.minute!==minute)windows.delete(held);return true;}
  entry.count++;
- return entry.count<=(bucket==='releases'?RELEASES_PER_MINUTE:RATE_PER_MINUTE);
+ return entry.count<=LIMITS[bucket];
 }
+// Requests per minute by bucket; `allow` is called with the key each bucket counts by (an account, or an account and a Bot).
+const LIMITS={'':RATE_PER_MINUTE,releases:RELEASES_PER_MINUTE,knowledge:KNOWLEDGE_PER_MINUTE,'knowledge-bot':KNOWLEDGE_PER_BOT_PER_MINUTE};
+const KNOWLEDGE_READS=/^muse\/abilities\/knowledge\.(list|read|links)$/;

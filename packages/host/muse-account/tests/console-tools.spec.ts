@@ -5,7 +5,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
-import { mountMuseConsoleTools, type ConsoleAsker } from '../src/console-tools.ts'
+import { mountMuseConsoleTools, SELECTION_READS, type ConsoleAsker } from '../src/console-tools.ts'
 import { MuseConsoleError } from '../src/console.ts'
 import type { MuseConsoleAbility, MuseConsoleAbilities } from '../src/console.ts'
 
@@ -39,8 +39,10 @@ interface Setup {
   cwd?: string
   /** The CSV body the export streams, already as the console writes it. */
   csv?: string
+  /** The Bot DS Bot names for Session `s-1`. */
+  bot?: { id: string; name: string }
 }
-async function setup({ who, role = 'admin', answer = { go: true }, csv = '' }: Setup = {}) {
+async function setup({ who, role = 'admin', answer = { go: true }, csv = '', bot }: Setup = {}) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SystemPrompt)
@@ -63,6 +65,7 @@ async function setup({ who, role = 'admin', answer = { go: true }, csv = '' }: S
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     // A stand-in for DS Bot's spending service, which is where the card and the asker come from.
     scope.provide('museSpend', { ask, ...(who === undefined ? {} : { whoAsked: () => who }) } as never)
+    if (bot !== undefined) scope.provide('museCallLabels', { bot: (session: string) => session === 's-1' ? bot : undefined } as never)
     mountMuseConsoleTools(scope, client as never)
   } })
   await fiber.await()
@@ -82,7 +85,7 @@ it('registers both tools and removes them on unload', async () => {
 })
 
 it('lists what the account may do and says what to do next', async () => {
-  const { ctx, client } = await setup()
+  const { ctx, client } = await setup({ who: 'owner' })
   const outcome = text(await run(ctx, 'muse_console_read', { do: 'abilities' }))
   expect(outcome).toContain('能看：tasks.list')
   expect(outcome).toContain('tasks.list')
@@ -94,7 +97,7 @@ it('reads a shared ability from a chat app turn', async () => {
   const { ctx, client } = await setup({ who: 'chat' })
   const outcome = text(await run(ctx, 'muse_console_read', { do: 'tasks.list', args: { view: 'table' } }))
   expect(outcome).toContain('done')
-  expect(client.ability).toHaveBeenCalledWith('tasks.list', { view: 'table' })
+  expect(client.ability).toHaveBeenCalledWith('tasks.list', { view: 'table' }, { bot: undefined })
 })
 
 it('lets the person, this account and a chat app read; only someone else gets nothing', async () => {
@@ -109,7 +112,7 @@ it('lets the person, this account and a chat app read; only someone else gets no
 })
 
 it('says why an ability is not offered, and refuses a read that should change things', async () => {
-  const { ctx } = await setup()
+  const { ctx } = await setup({ who: 'owner' })
   expect(text(await run(ctx, 'muse_console_read', { do: 'feedback.submit' }))).toContain('muse_feedback_')
   const changing = text(await run(ctx, 'muse_console_read', { do: 'feedback.handle' }))
   expect(changing).toContain('muse_console_change')
@@ -232,6 +235,28 @@ it('words the console\'s failures for the person and never retries', async () =>
   expect(client.commit).toHaveBeenCalledTimes(1)
 })
 
+it('logs each committed feedback change in one line, without the reply, the card or the token', async () => {
+  const bot = { id: 'bot-7', name: '编剧' }
+  const id = 'a'.repeat(32)
+  for (const [who, card] of [['owner', true], ['own-schedule', false], ['room', false]] as const) {
+    const { ctx } = await setup({ who, role: 'owner', bot })
+    const info = vi.spyOn(ctx.logger, 'info').mockImplementation(() => undefined)
+    await executeToolFixture(ctx, { name: 'muse_console_change', callId: ToolCallId(who), signal: new AbortController().signal,
+      arguments: { do: 'feedback.handle', args: { id, status: 'resolved', reply: '修好了，请再试' } }, agent: { id: 's-1' } as never })
+    expect(info).toHaveBeenCalledTimes(1)
+    const line = String(info.mock.calls[0]![0])
+    expect(JSON.parse(line)).toEqual({ event: 'muse-console-change', do: 'feedback.handle', feedback: id, via: 'muse', asker: who, card,
+      bot, session: 's-1' })
+    for (const secret of ['修好了', 'plan-1', '导出太慢']) expect(line).not.toContain(secret)
+  }
+  const { ctx } = await setup({ who: 'owner' })
+  const info = vi.spyOn(ctx.logger, 'info').mockImplementation(() => undefined)
+  await run(ctx, 'muse_console_change', { do: 'feedback.handle', args: { id: '导出太慢的那条' } })
+  expect(JSON.parse(String(info.mock.calls[0]![0]))).toMatchObject({ feedback: null, bot: null, session: null })
+  await run(ctx, 'muse_console_change', { do: 'quota.set_person', args: { person: 'u2' } })
+  expect(info).toHaveBeenCalledTimes(1)
+})
+
 it('streams the records export into the workspace and answers with the file, not the table', async () => {
   const { mkdtemp, readFile, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
@@ -239,7 +264,7 @@ it('streams the records export into the workspace and answers with the file, not
   const cwd = await mkdtemp(join(tmpdir(), 'muse-console-export-'))
   try {
     const csv = '时间,人,部门\r\n2026-11-29T01:00:00.000Z,丙,一组\r\n2026-11-29T02:00:00.000Z,丁,二组\r\n'
-    const { ctx, client } = await setup({ cwd, csv })
+    const { ctx, client } = await setup({ who: 'owner', cwd, csv })
     const outcome = text(await run(ctx, 'muse_console_read', { do: 'records.save', args: { range: 'today' } }, cwd))
     expect(outcome).toContain('"state":"done"')
     expect(outcome).toContain('muse-records.csv')
@@ -260,14 +285,14 @@ it('refuses a save with no workspace, and leaves nothing behind when the transfe
   const { mkdtemp, readdir, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const { ctx, client } = await setup()
+  const { ctx, client } = await setup({ who: 'owner' })
   const nowhere = text(await run(ctx, 'muse_console_read', { do: 'records.save', args: {} }))
   expect(nowhere).toContain('workspace-required')
   expect(client.recordsCsv).not.toHaveBeenCalled()
   const cwd = await mkdtemp(join(tmpdir(), 'muse-console-export-'))
   try {
     // A body that breaks mid-stream: what was written is removed, so no half file looks complete.
-    const broken = await setup({ cwd })
+    const broken = await setup({ who: 'owner', cwd })
     broken.client.recordsCsv.mockResolvedValueOnce({
       body: new ReadableStream<Uint8Array>({
         start(controller) {
@@ -300,18 +325,119 @@ it('makes a change the console lists without a card straight away for every turn
   expect(chat.client.commit).not.toHaveBeenCalled()
 })
 
-it('reads the selection data in a turn another Bot forwarded, and nothing else there', async () => {
+// The console's answers to the selection reads, as `muse/abilities/<name>` sends them, with the people a real answer
+// carries: who started a candidate, who asked for a transcription, and the worker holding it.
+const selection: Record<string, unknown> = {
+  'tasks.candidates': { version: 2, at: 1, do: 'tasks.candidates', result: { day: '2026-12-03', gaps: [], segments: null, lines: {
+    A: [{ position: 1, key: 'hongguo:1', title: '出走的夏天', taken: { by: 'u7', name: '丙', at: 5, task: 41 } },
+      { position: 2, key: 'hongguo:2', title: '归途', taken: null }],
+    B: [], C: [] } } },
+  'data.boards': { version: 2, at: 1, do: 'data.boards', result: { platform: 'hongguo', items: [{ work: { id: 'hongguo:1', title: '出走的夏天' }, position: 1 }] } },
+  'data.reserve': { version: 2, at: 1, do: 'data.reserve', result: { summary: { stock: 5 }, total: 1, page: 1, filter: 'all', items: [{
+    work: { id: 'hongguo:1', title: '出走的夏天' }, evaluation: null, script: null,
+    job: { workId: 'hongguo:1', state: 'transcribing', lane: 'manual', priority: 250000, qualifiedAt: 'q', queuedAt: 'u', publishedAt: null,
+      requestedBy: 'u7', workerId: 'studio-mac-丙', claimedAt: 'c', heartbeatAt: 'h', leaseExpiresAt: 'l', attempts: 1, videos: null,
+      scriptId: null, checks: null, progress: { episode: 20, totalEpisodes: 80, message: '/Users/丙/桌面 正在读' },
+      lastError: { message: '丙 的电脑断网' }, review: { rejectedAt: 'r', reason: '受众偏年轻', workerId: 'studio-mac-丙' } } }] } },
+  'data.douyin': { version: 2, at: 1, do: 'data.douyin', result: { total: 1, items: [{ workId: 'hongguo:1', gain: 10 }], status: { stoppedBecause: null } } },
+}
+const answeringSelection = (client: Awaited<ReturnType<typeof setup>>['client']) => {
+  client.abilities.mockResolvedValue({ ...list, abilities: [...list.abilities, ...SELECTION_READS].map(entry =>
+    typeof entry === 'string' ? ability({ name: entry, kind: 'read' }) : entry) })
+  client.ability.mockImplementation(async (name: string) => selection[name] as never)
+}
+
+it('reads the selection data in a turn another Bot forwarded, without the people in it, and nothing else there', async () => {
   const { ctx, client } = await setup({ who: 'elsewhere' })
-  for (const name of ['tasks.candidates', 'data.boards', 'data.reserve', 'data.douyin']) {
-    client.abilities.mockResolvedValueOnce({ ...list, abilities: [...list.abilities, ability({ name, kind: 'read' })] })
-    expect(text(await run(ctx, 'muse_console_read', { do: name })), name).toContain('"state":"done"')
-  }
+  answeringSelection(client)
+  const read = async (name: string) => text(await run(ctx, 'muse_console_read', { do: name }))
+  for (const name of SELECTION_READS) expect(await read(name), name).toContain('"state":"done"')
+  // A candidate says when it was started, not who started it or the task row it became.
+  const candidates = await read('tasks.candidates')
+  expect(candidates).toContain('"taken":{"at":5}')
+  expect(candidates).toContain('"taken":null')
+  for (const leak of ['u7', '丙', '"task"']) expect(candidates, leak).not.toContain(leak)
+  // A reserve job says where it stands and why a review turned it down, not who asked or which worker holds it.
+  const reserve = await read('data.reserve')
+  expect(reserve).toContain('"state":"transcribing"')
+  expect(reserve).toContain('"progress":{"episode":20,"totalEpisodes":80}')
+  expect(reserve).toContain('"reason":"受众偏年轻"')
+  for (const leak of ['u7', '丙', 'studio-mac', 'requestedBy', 'workerId', 'lastError', 'claimedAt', '/Users']) expect(reserve, leak).not.toContain(leak)
+  // Rankings and daily views name no one and pass as they are.
+  expect(await read('data.boards')).toContain('出走的夏天')
+  expect(await read('data.douyin')).toContain('"gain":10')
   // Everything else, the account's usage and money included, keeps the turn rule.
-  expect(text(await run(ctx, 'muse_console_read', { do: 'usage.overview' }))).toContain('refused')
-  expect(text(await run(ctx, 'muse_console_read', { do: 'tasks.list' }))).toContain('refused')
-  expect(client.ability.mock.calls.map(([name]) => name)).toEqual(['tasks.candidates', 'data.boards', 'data.reserve', 'data.douyin'])
+  client.ability.mockClear()
+  expect(await read('usage.overview')).toContain('refused')
+  expect(await read('tasks.list')).toContain('refused')
+  expect(client.ability).not.toHaveBeenCalled()
   // And a forwarded turn still changes nothing.
   expect(text(await run(ctx, 'muse_console_change', { do: 'feedback.handle', args: { id: 'a'.repeat(32), status: 'resolved' } }))).toContain('refused')
+  expect(client.prepare).not.toHaveBeenCalled()
+})
+
+it('keeps who started a candidate in the person\'s own turn: only a turn they did not ask loses it', async () => {
+  const { ctx, client } = await setup({ who: 'owner' })
+  answeringSelection(client)
+  const candidates = text(await run(ctx, 'muse_console_read', { do: 'tasks.candidates' }))
+  expect(candidates).toContain('"name":"丙"')
+  expect(candidates).toContain('"task":41')
+})
+
+it('gives a turn the account did not ask a refusal for the ability list, never the list or who is signed in', async () => {
+  // Someone else's turn, and one DS Bot cannot place.
+  for (const who of ['elsewhere', undefined] as const) {
+    const { ctx, client } = await setup(who === undefined ? {} : { who })
+    const outcome = text(await run(ctx, 'muse_console_read', { do: 'abilities' }))
+    expect(outcome, String(who)).toContain('"state":"refused"')
+    for (const leak of ['"me"', '甲', 'u1', 'admin', 'usage.overview', 'quota.set_person', 'feedback.handle']) {
+      expect(outcome, `${String(who)}: ${leak}`).not.toContain(leak)
+    }
+    // It says what such a turn may still read, and the list is not even fetched.
+    expect(outcome).toContain('tasks.candidates')
+    expect(client.abilities).not.toHaveBeenCalled()
+  }
+})
+
+it('answers every name alike in a turn the account did not ask, so which names exist says nothing about it', async () => {
+  const { ctx, client } = await setup({ who: 'elsewhere' })
+  // An ability this account holds, one only an administrator would hold, one not offered, and one that is not there.
+  const names = ['usage.overview', 'people.list', 'feedback.submit', 'nope']
+  const reads = new Set<string>()
+  for (const name of names) reads.add(text(await run(ctx, 'muse_console_read', { do: name })))
+  expect(reads.size).toBe(1)
+  const changes = new Set<string>()
+  for (const name of ['feedback.handle', 'quota.set_person', 'tasks.list', 'nope']) changes.add(text(await run(ctx, 'muse_console_change', { do: name })))
+  expect(changes.size).toBe(1)
+  expect([...changes][0]).toContain('refused')
+  expect(client.abilities).not.toHaveBeenCalled()
+  expect(client.prepare).not.toHaveBeenCalled()
+})
+
+it('refuses a selection read it cannot reduce, in a turn the account did not ask', async () => {
+  const { ctx, client } = await setup({ who: 'elsewhere' })
+  answeringSelection(client)
+  // A candidate list in a form the reduction does not know: a person in it could otherwise pass through.
+  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'tasks.candidates', result: { rows: [{ title: 'x', taken: { by: 'u7', name: '丙' } }] } } as never)
+  const outcome = text(await run(ctx, 'muse_console_read', { do: 'tasks.candidates' }))
+  expect(outcome).toContain('"state":"refused"')
+  expect(outcome).not.toContain('丙')
+})
+
+it('words a refused read or change as a turn the person did not start, so a Bot knows to retry after they speak', async () => {
+  const { ctx, client } = await setup({ who: 'elsewhere' })
+  const read = text(await run(ctx, 'muse_console_read', { do: 'usage.overview' }))
+  const change = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle', args: { id: 'a'.repeat(32), status: 'resolved' } }))
+  for (const [kind, outcome] of [['read', read], ['change', change]] as const) {
+    expect(outcome, kind).toContain('"state":"refused"')
+    expect(outcome).toContain('"reason":"user_initiated_required"')
+    expect(outcome).toContain('"retry":"after_user_message"')
+    expect(outcome).toContain('账号和权限没有问题')
+    expect(outcome).not.toContain('不是这个账号本人')
+  }
+  expect(read).toContain('管理台的数据没有给出')
+  expect(change).toContain('什么都没改')
+  expect(client.ability).not.toHaveBeenCalled()
   expect(client.prepare).not.toHaveBeenCalled()
 })
 

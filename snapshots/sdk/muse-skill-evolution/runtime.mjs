@@ -36,12 +36,14 @@ export async function apply(ctx) {
   const childEndings = []
   const rootCalls = []
   const rootResults = []
+  const descriptors = []
   let waitCount = 0, reviewRequests = 0, catalogSeen = false, loadedBodySeen = false
   ctx.on('session/created', session => {
     if (session.header.origin === 'subagent') childSessions.push(session)
   })
   ctx.on('session/event', (session, event) => {
     if (session.header.origin === 'subagent' && event.type === 'turn/end') childEndings.push(event.data.reason)
+    if (session.header.origin === 'subagent' && event.type === 'subagent/descriptor') descriptors.push({ ...event.data, requestsBefore: reviewRequests })
     if (session.header.origin !== 'subagent' && event.type === 'tool/result' && event.data.message.isError !== true) {
       rootResults.push(event.data.message.source.callId)
     }
@@ -86,6 +88,9 @@ export async function apply(ctx) {
       assert.ok(evidence.work.includes('Tool result: completed'))
       assert.ok(evidence.work.includes('Assistant: VERIFIED_FILE_WRITTEN_AND_READ'))
       assert.ok(!evidence.work.some(line => line.includes('CHAT_ONLY')))
+      const outputs = evidence.work.filter(line => line.startsWith('Tool output: '))
+      assert.ok(outputs.some(line => line.includes('<path>…/verified.txt</path>')), 'Review evidence keeps the head of each tool result')
+      assert.ok(!outputs.some(line => line.includes(cwd)), 'Tool output reaches the reviewer without private directories')
     } else {
       const catalog = options.messages.findLast(message => message.source?.kind === 'skill-catalog')
       if (catalog?.source.entries.some(entry => entry.name === skillName)) catalogSeen = true
@@ -101,7 +106,7 @@ export async function apply(ctx) {
   })
   await ctx.plugin(evolution, evolution.Config({
     home: join(cwd, '.dsh', 'evolution'), skillsRoot: join(cwd, 'skills'),
-    idleMs: 0, minToolCalls: 2, maxReviewsPerDay: 1,
+    idleMs: 0, minToolCalls: 2,
   })).await()
   let runtime
   await ctx.inject(['museSkillEvolution'], inner => { runtime = inner.get('museSkillEvolution') }).await()
@@ -121,6 +126,9 @@ export async function apply(ctx) {
       assert.deepEqual(childCalls, [])
       const child = childSessions[0]
       assert.equal(child.header.parentSession, agent.session.id)
+      assert.deepEqual(descriptors.map(({ version, ...rest }) => (assert.equal(typeof version, 'number'), rest)),
+        [{ mode: 'one-shot', provider: 'muse-skill-evolution', label: '技能复查', requestsBefore: 0 }],
+        'A review is a described one-shot child of its chat before its first request, so DSH reads it through the chat')
       assert.equal(child.requestHeader().tools, undefined, 'A tool-free request omits the native header tools field')
       const reply = child.deriveMessages().findLast(message => message.role === 'assistant')
       assert.ok(reply, `Native review must produce a completed assistant response: ${JSON.stringify(childEndings)}`)

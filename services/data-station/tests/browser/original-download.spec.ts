@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
-import { servePage } from './page-fixture';
+import { rankOptions, servePage } from './page-fixture';
 import type { NovelArtifact, NovelJob, NovelShelfItem, NovelState } from '../../src/shared/novels';
 import type { Work } from '../../src/shared/types';
 
@@ -28,11 +28,11 @@ async function fixture(page: Page, options: { queued?: boolean; blocked?: boolea
     const path = decodeURIComponent(url.pathname);
     const json = (value: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
     if (path === '/api/session') return json({ id: user, name: user, role: 'member', mode: 'local-preview' });
-    if (path === '/api/boards') return json({ boards: [work.board], defaultBoard: work.board });
+    if (path === '/api/rank/options') return json(rankOptions({ fanqie: [work.board] }, { opensBoards: true }));
     if (path === '/api/facets') return json({ groups: [] });
     if (path === '/api/boards/days') return json({ days: [{ date: '2026-11-13', observedAt: at }], truncated: false });
     if (path === '/api/boards/period') return json({ platform: url.searchParams.get('platform'), board: work.board, origin: 'live', period: 'day', date: '2026-11-13',
-      start: '2026-11-13', end: '2026-11-13', daysInPeriod: 1, days: [{ date: '2026-11-13', observedAt: at }], previous: null,
+      start: '2026-11-13', end: '2026-11-13', daysInPeriod: 1, days: [{ date: '2026-11-13', observedAt: at }], previous: null, category: null,
       items: url.searchParams.get('platform') === 'fanqie' ? [{ position: 1, daysOnBoard: 1, averageRank: 1, bestRank: 1, lastDate: '2026-11-13', work }] : [] });
     if (path === '/api/works') return json({ items: url.searchParams.get('platform') === 'fanqie' ? [work] : [], total: url.searchParams.get('platform') === 'fanqie' ? 1 : 0, page: 1, limit: 10, categories: [], boards: [work.board] });
     if (path === `/api/works/${work.id}/original/jobs`) { started = true; return json({ available: true, artifact: null, job: { ...job, state: 'queued' } } satisfies NovelState, 202); }
@@ -62,7 +62,7 @@ async function fixture(page: Page, options: { queued?: boolean; blocked?: boolea
     throw new Error(`Unexpected original-download fixture request ${path}`);
   });
   await page.goto('/');
-  await page.getByRole('button', { name: '番茄小说', exact: true }).click();
+  await page.getByRole('group', { name: '平台筛选' }).getByRole('button', { name: '番茄', exact: true }).click();
   await expect(page.getByTestId('original-download')).toBeVisible();
   return { files: () => fileRequests, shelves: () => shelfWrites, originals: () => originals.length, events, setUser: (id: string) => { user = id; } };
 }
@@ -150,7 +150,7 @@ test('does not save a previous account file after identity changes during the re
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByText('original-user-b', { exact: true })).toBeVisible();
   release();
-  await page.getByRole('button', { name: '番茄小说', exact: true }).click();
+  await page.getByRole('group', { name: '平台筛选' }).getByRole('button', { name: '番茄', exact: true }).click();
   await expect(page.getByTestId('original-download')).toBeEnabled();
   expect(downloads).toBe(0); expect(api.originals()).toBe(0);
 });

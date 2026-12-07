@@ -1,4 +1,4 @@
-/** Live upscale prices reach the default budget through the real Loader and recorded tool pipeline. */
+/** Live upscale prices are recorded for an uncapped project through the real Loader and recorded tool pipeline. */
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { access } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -15,7 +15,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
-import { seriesBudgetLimit } from '../src/budget-settings.ts'
+import { unbudgetedProjectPolicy } from '../src/budget-settings.ts'
 import * as Jubian from '../src/index.ts'
 
 const mediaKit = { modelId: 'AI MediaKit', platformId: 'AI_MEDIA_KIT', standardId: 27, videoStandardId: 165 }
@@ -25,7 +25,7 @@ it.each([
   { scenario: 'a live MediaKit per-minute price', model: mediaKit, quote: { amount: '1.50', cents: 150 } },
   { scenario: 'a missing live MediaKit price', model: mediaKit, quote: null },
   { scenario: 'a live generative MediaKit standard price', model: generativeMediaKit, quote: { amount: '20.00', cents: 2000 } },
-])('records upscale results with $scenario under the default budget and no manual estimates', async ({ model, quote }) => {
+])('records upscale results with $scenario for an uncapped project and no manual estimates', async ({ model, quote }) => {
   const priced = quote !== null
   const { ctx, home } = await configurationFixture({ hmr: false, rows: [
     { id: 'tool-executor-native', name: 'cordis:native-executor' },
@@ -80,7 +80,7 @@ it.each([
       workspaceSecrets: false, baseUrl: 'https://upscale-loader.invalid/prod-api' } })
     await ctx.loader.await()
     for (const entry of ctx.loader.entries()) await entry.fiber?.await()
-    expect(seriesBudgetLimit(ctx)).toBe(400_000)
+    expect(unbudgetedProjectPolicy(ctx)).toBe('uncapped')
     await expect(access(join(ledgerRoot, 'authorization.json'))).rejects.toMatchObject({ code: 'ENOENT' })
     await ctx.plugin(Llm); await ctx.plugin(SessionStore); await ctx.plugin(SessionProjections)
     await ctx.plugin(AgentRegistry); await ctx.plugin(AgentLoop, { agents: [] })
@@ -124,7 +124,7 @@ it.each([
     }
     const budget = results.at(-1)?.content[0]
     if (budget?.type !== 'text') throw new Error('Missing recorded project budget')
-    expect(JSON.parse(budget.text)).toMatchObject({ script_id: 2708, source: 'default', limit_cents: 400_000,
+    expect(JSON.parse(budget.text)).toMatchObject({ script_id: 2708, source: 'uncapped', limit_cents: null, remaining_cents: null,
       settled_cents: quote?.cents ?? 0, reserved_cents: 0, accounting_complete: true })
     expect(adapter.requests).toHaveLength(priced ? 4 : 3)
     expect(adapter.requests.at(-1)?.messages.filter(message => message.role === 'tool')

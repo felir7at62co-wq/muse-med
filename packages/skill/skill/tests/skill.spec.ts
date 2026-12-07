@@ -58,6 +58,28 @@ function scopedSkills(ctx: Context): SkillRegistry {
 }
 
 describe('SkillRegistry registry', () => {
+  it('reports a shadowed skill once across fresh collections', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const lower = new MemoryProvider([memorySkill('office', 'Bundled office', 20)])
+    const provider = (name: string, candidates: SkillCandidate[]): SkillProvider => ({
+      name,
+      list: async () => candidates,
+      get: async candidate => ({ ...candidate, content: `${candidate.description} body.` }),
+    })
+    registerProvider(ctx, lower)
+    registerProvider(ctx, provider('cloud', [{ ...memorySkill('office', 'Cloud office', 5), provider: 'cloud', source: 'cloud' }]))
+    expect((await ctx.skills.list()).map(skill => skill.description)).toEqual(['Cloud office'])
+    // A new provider changes the registry revision, so the next list collects again.
+    registerProvider(ctx, provider('empty', []))
+    expect((await ctx.skills.list()).map(skill => skill.description)).toEqual(['Cloud office'])
+    expect(lower.listCalls).toBe(2)
+    expect(warn.mock.calls.filter(([line]) => String(line).includes('higher-priority'))).toEqual([
+      ['skill "office" from memory ignored because a higher-priority skill already exists'],
+    ])
+  })
+
   it('registers providers, resolves duplicates first-wins, and disposes providers', async () => {
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)

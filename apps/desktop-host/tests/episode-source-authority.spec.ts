@@ -39,7 +39,7 @@ it('holds real native ownership and verifies committed source evidence from the 
   expect(authority.binding).toMatchObject({ sessionId: h.agent.id, workspaceId: h.workspace.id,
     workspacePath: h.root, workingDirectory: h.root, model: selection })
   await authority.verify(h.binding, new AbortController().signal)
-  expect(() => { h.agent.model.select({ provider: 'mock', model: 'changed' }) }).toThrow('guarded model')
+  h.agent.model.select({ provider: 'mock', model: 'changed' })
   await mkdir(join(h.root, 'other'))
   await expect(h.ctx.workingDirectory.set(h.agent, 'other')).rejects.toThrow('guarded directory')
   await expect(authority.withPublication(async (signal) => {
@@ -49,7 +49,6 @@ it('holds real native ownership and verifies committed source evidence from the 
   })).resolves.toBe('published')
   authority.release()
   authority.release()
-  h.agent.model.select({ provider: 'mock', model: 'changed' })
   await h.ctx.workingDirectory.set(h.agent, 'other')
   expect(h.agent.model.current()?.model).toBe('changed')
 })
@@ -88,9 +87,13 @@ it('uses an expected binding without recapturing a newer model selection', async
   first.release()
   const capture = vi.spyOn(h.ctx.generationWorkspaceAuthority, 'capture')
   h.agent.model.select({ provider: 'mock', model: 'later-user-selection' })
-  await expect(h.factory(h.agent.id, h.project, new AbortController().signal, expected)).rejects.toThrow('does not match')
-  expect(capture).not.toHaveBeenCalled()
-  expect(h.agent.model.current()?.model).toBe('later-user-selection')
+  const reopened = await h.factory(h.agent.id, h.project, new AbortController().signal, expected)
+  try {
+    expect(reopened.binding).toEqual(expected)
+    await reopened.verify(h.binding, new AbortController().signal)
+    expect(capture).not.toHaveBeenCalled()
+    expect(h.agent.model.current()?.model).toBe('later-user-selection')
+  } finally { reopened.release() }
 })
 
 it('rejects another Session and a project outside the original workspace', async () => {
@@ -103,7 +106,6 @@ it('rejects another Session and a project outside the original workspace', async
   const outside = await realpath(await mkdtemp(join(tmpdir(), 'muse-source-outside-')))
   onTestFinished(() => rm(outside, { recursive: true, force: true }))
   await expect(h.factory(h.agent.id, outside, new AbortController().signal)).rejects.toThrow('SOURCE_QA_PROJECT')
-  h.agent.model.select({ provider: 'mock', model: 'after-refusal' })
 })
 
 it('does not lend a source in a sibling project to the selected project', async () => {
@@ -195,7 +197,6 @@ it('cancels verification and drains an in-flight filesystem read before scope di
   expect(await verifying).toBeInstanceOf(Error)
   await disposal
   expect(disposed).toBe(true)
-  h.agent.model.select({ provider: 'mock', model: 'after-disposal' })
 })
 
 it('aborts a pending publication when its operation owner cancels', async () => {
@@ -204,7 +205,6 @@ it('aborts a pending publication when its operation owner cancels', async () => 
   owner.abort(new Error('renderer stopped'))
   expect(authority.signal.aborted).toBe(true)
   await expect(authority.withPublication(async () => 'must not publish')).rejects.toThrow('renderer stopped')
-  h.agent.model.select({ provider: 'mock', model: 'after-cancel' })
 })
 
 it('forwards actual Agent cancellation while its publication owns maintenance', async () => {
@@ -221,7 +221,6 @@ it('forwards actual Agent cancellation while its publication owns maintenance', 
   expect(signal.aborted).toBe(true)
   gate.resolve(undefined)
   await rejected
-  h.agent.model.select({ provider: 'mock', model: 'after-agent-cancel' })
 })
 
 it('revokes authority when the actual Agent scope is disposed', async () => {

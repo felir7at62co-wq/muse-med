@@ -17,7 +17,7 @@ async function gateway(t,{mode='enforce'}={}){
  const models=['a','b'].map(id=>({id,name:id.toUpperCase(),contextWindow:128000,maxTokens:8192,input:['text'],reasoningEfforts:false}));
  const globalModels={metadata:()=>({providers:{jubian:{displayName:'剧变',models}}}),
   resolve:(route,id)=>route==='jubian'&&models.some(model=>model.id===id)?{model:id,apiKey:'server-only-key',baseURL:'https://gw.jubianai.net/v1',maxTokens:8192,reasoningEfforts:false}:undefined};
- const ledger=createCreditStore(new DatabaseSync(':memory:'));
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  const state={mode};
  // The editor plays the owner, so they may give money to themself.
  const accounts={ownerId:editor.id,get:id=>store.get(id),list:()=>store.list()};

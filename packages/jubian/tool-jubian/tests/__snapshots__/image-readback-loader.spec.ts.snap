@@ -114,7 +114,7 @@ exports[`records an active candidate without confirming its casting or charging 
   "observed_asset_status": null,
   "waited_ms": 0,
   "readback_error": null,
-  "next": "候选图片已生成且材质 Active，父资产尚未确认出演。先查看 image_url，审核通过后用 material_id 正常 confirm_casting，再回读父资产与已采用材质；不要重新付费生图。"
+  "next": "候选图片已生成且材质 Active，父资产尚未确认出演。先查看 image_url，审核通过后用 material_id 正常 confirm_casting，再回读父资产与已采用材质；不要重新付费生图。要存到本地，用 jubian_media download（media_kind=image）下载 image_url，以返回的 path 为准：后缀按文件实际格式定，链接上的后缀可能和内容不符。"
 }",
         "type": "text",
       },

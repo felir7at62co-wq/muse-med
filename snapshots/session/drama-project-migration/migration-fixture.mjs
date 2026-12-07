@@ -95,7 +95,7 @@ export async function apply(ctx) {
       migrated = JSON.parse(await readFile(join(target, 'project_config.json'), 'utf8'))
       assert.deepEqual(migrated, preview.proposed)
       assert.equal(migrated.jubian_script_id, 6750)
-      assert.equal(migrated.project_bible.initial_budget_cents, 0)
+      assert.equal(Object.hasOwn(migrated.project_bible, 'initial_budget_cents'), false)
       assert.equal(migrated.project_bible.revision, 1)
       assert.deepEqual(migrated.project_bible.characters, [
         { character_id: 'shen', name: '沈明棠', voice_profile: { description: '平静成年女声' } },

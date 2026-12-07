@@ -30,7 +30,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'uE',name:'戊',username:'wu',departmentPaths:[[R,P2,{id:'g3',name:'美术组'}]]}]};
 const people=['uA','uB','uC','uD','uE'];
 
-async function serve(){
+async function serve({credit=createFakeLedger().credit}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-filters-'));
  const path=join(dir,'export.sqlite'),db=openExport(path),now=Date.now();
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -51,9 +51,9 @@ async function serve(){
  createTask(state,{actor:'u0',fields:{title:'甲组的剧',group:'uA',editor:'uB'},now});
  createTask(state,{actor:'u0',fields:{title:'丙组的剧',group:'uC',editor:'uD'},now});
  createTask(state,{actor:'u0',fields:{title:'没分组的剧',asset:'uE'},now});
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:['u1']},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
+ const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:['u1']},cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
  const known=new Set(answer.members.map(member=>member.id));
- const gateway={credit:createFakeLedger().credit,viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');return known.has(value)?{state:'signed-in',account:{id:value,name:value},gatewayAdmin:value==='u0',session:value}:{state:'anonymous'};}};
+ const gateway={credit,viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');return known.has(value)?{state:'signed-in',account:{id:value,name:value},gatewayAdmin:value==='u0',session:value}:{state:'anonymous'};}};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret:formSecret(state)}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -139,15 +139,6 @@ test('the usage answer narrows its record figures to the chosen people',async()=
  }finally{await app.close();}
 });
 
-test('the 额度 interface answer narrows to the chosen groups and people',async()=>{
- const app=await serve();
- try{
-  const json=await app.api('u0','quota?dept=p2');
-  assert.deepEqual(json.groups.map(group=>group.name),['丙组']);assert.deepEqual(json.others.map(row=>row.account),['uE']);
-  assert.deepEqual(json.filter,{range:null,dept:'p2',group:'',person:''});
- }finally{await app.close();}
-});
-
 test('任务表 narrows rows by group or person and keeps its own filters',async()=>{
  const app=await serve();
  try{
@@ -164,6 +155,45 @@ test('任务表 narrows rows by group or person and keeps its own filters',async
   assert.doesNotMatch(html,/aria-label="时间"/,'the task table has no time range');
   const json=await app.api('u0','tasks?group=lead:uC');
   assert.deepEqual(json.rows.map(row=>row.title),['丙组的剧']);assert.equal(json.filter.group,'lead:uC');
+ }finally{await app.close();}
+});
+
+test('生成记录 · 语言 shows the chat money of exactly the filtered people from the ledger, and — with the reason when it is not read',async()=>{
+ const calls=[];let down=false;
+ const chat={all:[123_450,0,0],uA:[100.4,0,2],uB:[200.3,50,0]};
+ const credit=async(session,path)=>{
+  calls.push(path);
+  if(down)throw Object.assign(Error('gateway_unreachable'),{status:502});
+  const who=new URL(path,'http://gateway').searchParams.get('who');
+  if(!chat[who])return {status:403,body:{code:'forbidden',reason:'账本不让看这个人'}};
+  const [fen,held,unpriced]=chat[who];
+  return {status:200,body:{by:'kind',rows:[{key:'chat',calls:3,fen,held_fen:held,unpriced},{key:'image',calls:1,fen:9_999,held_fen:0,unpriced:0}]}};
+ };
+ const app=await serve({credit});
+ const cell=html=>/<div class="stat"><span class="sl">聊天 · 花费[^]*?<\/div>/.exec(html)?.[0]??'';
+ try{
+  const everyone=await app.page('u0','/console/records?range=today');
+  assert.match(everyone,/class="stats s5"/);
+  assert.match(cell(everyone),/¥1,234\.50/);assert.match(cell(everyone),/钱以账本为准/);assert.doesNotMatch(cell(everyone),/冻结中|未定价/);
+  assert.deepEqual(calls.map(path=>new URL(path,'http://gateway').searchParams.get('who')),['all'],'no filter: one read of everyone the viewer may see');
+  calls.length=0;
+  const dept=await app.page('u0','/console/records?range=today&dept=p1');
+  assert.deepEqual(calls.map(path=>new URL(path,'http://gateway').searchParams.get('who')).sort(),['uA','uB'],'a 部门 reads its own people, never the gateway\'s dept:');
+  assert.match(cell(dept),/¥3\.01/,'chat only, the image money left out, rounded once');assert.match(cell(dept),/冻结中 ¥0\.50/);assert.match(cell(dept),/2 次未定价/);
+  assert.deepEqual((await app.api('u0','records?range=today&dept=p1')).spend,{chatFen:301,heldFen:50,unpriced:2,error:null});
+  calls.length=0;
+  await app.page('u0','/console/records?range=today&dept=p1&part=rows');
+  assert.deepEqual(calls,[],'the rows alone read no ledger');
+  await app.page('u0','/console/records?range=today&kind=image');
+  assert.deepEqual(calls,[],'图片 and 视频 carry their own money');
+  assert.ok(!('spend' in await app.api('u0','records?range=today&kind=image')));
+  const refused=cell(await app.page('u0','/console/records?range=today&person=uC'));
+  assert.match(refused,/<span class="sv">—<\/span>/);assert.match(refused,/账本不让看这个人/);assert.doesNotMatch(refused,/¥/,'a refused read is not ¥0');
+  down=true;
+  // A window not read in the last 30 seconds asks the ledger again (timing.mjs reuses one that was).
+  const away=cell(await app.page('u0','/console/records?range=7d&group=lead:uA&part=stats'));
+  assert.match(away,/<span class="sv">—<\/span>/);assert.match(away,/额度服务连不上，请稍后再试/);assert.doesNotMatch(away,/¥/);
+  assert.deepEqual((await app.api('u0','records?range=7d')).spend,{chatFen:null,heldFen:null,unpriced:null,error:'额度服务连不上，请稍后再试'});
  }finally{await app.close();}
 });
 

@@ -177,6 +177,22 @@ test('registers model tools without loading Python or contacting the platform', 
   for (const dispose of disposers.reverse()) await dispose();
 });
 
+test('only the search joins parallel tool calls and is bounded by searchTimeoutMs', async () => {
+  const register = config => {
+    const definitions = [], disposers = [];
+    apply({ subprocess: {}, agents: {}, tools: { register(value) { definitions.push(value); return () => {}; } }, effect(callback) { disposers.push(callback()); } }, config);
+    return { tools: Object.fromEntries(definitions.map(value => [value.name, value])), disposers };
+  };
+  const { tools, disposers } = register();
+  assert.equal(tools.fanqie_search.isConcurrencySafe({ query: '书' }), true);
+  assert.equal(tools.fanqie_search.timeoutMs, 45_000);
+  for (const name of ['fanqie_download_info', 'fanqie_download']) { assert.equal(tools[name].isConcurrencySafe, undefined); assert.equal(tools[name].timeoutMs, 30 * 60_000); }
+  const custom = register({ searchTimeoutMs: 20_000 });
+  assert.equal(custom.tools.fanqie_search.timeoutMs, 20_000);
+  assert.throws(() => register({ searchTimeoutMs: 0 }));
+  for (const dispose of [...disposers, ...custom.disposers].reverse()) await dispose();
+});
+
 test('search returns distinguishable candidates and an opaque next-page cursor without creating files', async t => {
   const root = await workspace(t), requests = [];
   const client = new FanqieClient({ pythonExecutable: 'python' }, engine(async spec => {

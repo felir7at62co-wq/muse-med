@@ -66,7 +66,11 @@ test('existing self protection, password reset and elevated management forms rem
  const options=fixture({adminCentre:true,adminHosts:{server:{},'local"<&':{}},environment:'development'});options.accounts.push(account('other'),account('disabled',{disabled:true}));
  const html=renderAdminAccounts(options);
  assert.match(html,/当前账号/);assert.match(html,/href="\/account">修改密码/);
- assert.doesNotMatch(html,/<form action="\/admin\/disable"[^]*?name="id" value="administrator"/);
+ assert.doesNotMatch(html,/<form action="\/admin\/disable" method="post"><input type="hidden" name="id" value="administrator">/);
+ assert.match(html,/<form action="\/admin\/signout" method="post"><input type="hidden" name="id" value="administrator"><button class="button button-secondary" type="submit">退出我的所有设备<\/button>/);
+ assert.match(html,/<form action="\/admin\/signout" method="post"><input type="hidden" name="id" value="other"><button class="button button-secondary" type="submit">退出所有设备<\/button>/);
+ assert.match(renderAdminAccounts({...options,filters:{signed_out:'other'}}),/<p class="notice" role="status">writer-other 已在所有设备上退出登录/);
+ assert.doesNotMatch(renderAdminAccounts({...options,filters:{signed_out:'nobody'}}),/已在所有设备上退出登录/);
  assert.match(html,/action="\/admin\/reset" method="post"/);assert.match(html,/placeholder="新密码"/);
  assert.match(html,/action="\/admin\/control\/open" method="post" target="_blank"/);assert.match(html,/验证独立口令/);
  assert.match(html,/value="local&quot;&lt;&amp;"/);assert.match(html,/开发验证环境/);

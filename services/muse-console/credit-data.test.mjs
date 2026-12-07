@@ -23,6 +23,33 @@ test('the tree runs 公司 → 部门 → 组 → 人 with the lead first, and a
  assert.deepEqual(lead.map(row=>[row.depth,row.label]),[[0,'组长乙 组'],[1,'组长乙'],[1,'<丙>']],'no department or company row without their wallet');
 });
 
+test('a 停用 account stays out of the tree until the 已停用 filter asks for it',()=>{
+ const retired=new Set(['u4']);
+ assert.ok(!buildTree([...WALLETS],{deptName:()=>'制作部',nameOf:names.nameOf,retired}).some(row=>row.account==='u4'));
+ assert.ok(buildTree([...WALLETS],{deptName:()=>'制作部',nameOf:names.nameOf,retired,showRetired:true}).some(row=>row.account==='u4'));
+});
+
+test('stopped-account counts include only wallets the viewer may see',async()=>{
+ const ledger=createFakeLedger();
+ const data=await creditData({read:path=>ledger.credit('lead',path),params:new URLSearchParams(),
+  names:{...names,members:[{id:'u4',disabled:true}]},viewer:{id:'u2',admin:false},now:NOW});
+ assert.equal(data.retiredCount,0,'a stopped account in another group is outside this count');
+ assert.ok(!data.rows.some(row=>row.account==='u4'));
+});
+
+test('the 已停用 filter lists exactly the stopped people, and the plain list leaves them out',async()=>{
+ const ledger=createFakeLedger(),stopped={...names,members:[{id:'u4',disabled:true}]};
+ const people=async query=>(await creditData({read:path=>ledger.credit('own',path),params:new URLSearchParams(query),names:stopped,viewer:{id:'u0',admin:true},now:NOW})).rows.filter(row=>row.kind==='person').map(row=>row.account);
+ assert.deepEqual(await people('state=disabled'),['u4']);
+ assert.deepEqual(await people(''),['u2','u3']);
+});
+
+test('a name search narrows the credit tree to the person and the group and department above them',async()=>{
+ const found=(await load('own','q='+encodeURIComponent('丙'))).data;
+ assert.deepEqual(found.rows.map(row=>row.label),['制作部','组长乙 组','<丙>']);
+ assert.deepEqual((await load('own','q='+encodeURIComponent('没有这个人'))).data.rows,[]);
+});
+
 test('who may give or take where: the company for administrators, the viewer\'s own pool for a lead, nothing for the rest',()=>{
  const rows=buildTree([...WALLETS],{deptName:()=>'制作部',nameOf:names.nameOf});
  const person=rows.find(row=>row.id==='p:u3'),group=rows.find(row=>row.id==='g:u2'),dept=rows.find(row=>row.id==='d:d0');
@@ -50,7 +77,7 @@ test('the page data: rows with money, the split by service, days left from the l
 
 test('a person\'s drill-down reads by service, model, bot and day, who gave them money and their recent charges',async()=>{
  const {data,ledger}=await load('own','who=u3');
- assert.equal(data.focus.id,'p:u3');assert.deepEqual(data.quick,[1000,5000]);
+ assert.equal(data.focus.id,'p:u3');
  for(const by of ['kind','model','bot','day'])assert.ok(ledger.calls.some(call=>call.path.startsWith('/api/muse/credit/summary?by='+by+'&who=u3')),by);
  assert.ok(ledger.calls.some(call=>call.path.startsWith('/api/muse/credit/transfers?wallet=p%3Au3')));
  assert.ok(ledger.calls.some(call=>call.path.startsWith('/api/muse/credit/charges?who=u3')));
@@ -64,21 +91,21 @@ test('what the gateway refuses is kept as its Chinese sentence, and an unreachab
  assert.equal(down.error,'额度服务连不上，请稍后再试');assert.deepEqual(down.rows,[]);
 });
 
-test('the body shows each row\'s money, says nobody is stopped in record mode, escapes names and offers the one-click raise',async()=>{
+test('the body shows each row\'s money, says nobody is stopped in record mode, escapes names and retains wallet recovery',async()=>{
  let n=0;const newId=()=>'id'+(n++).toString().padStart(8,'0');
  const {data}=await load('own','who=u3');
  const html=creditBody({base:'/console',csrf:'tok',data,newId});
- assert.match(html,/现在只记账：花超了也没有人被拦住。/);assert.doesNotMatch(html,/用完就拦/);
+ assert.match(html,/现在只记账：花超了也没有人被拦住。/);assert.doesNotMatch(html,/花完就停/);
  assert.match(html,/&lt;丙&gt;/);assert.doesNotMatch(html,/<丙>/);
  assert.match(html,/语言模型 ¥0\.1250/);assert.match(html,/生图 ¥0\.8000/);
- for(const word of ['发出','已花','占着','剩','能撑'])assert.match(html,new RegExp('>'+word+'<'));
- assert.match(html,/name="quick" value="1000">加 1000</);assert.match(html,/name="quick" value="5000">加 5000</);
- assert.match(html,/name="give_from" value="company"/);assert.match(html,/name="take_to" value="d:d0"/);
+ for(const word of ['发出','冻结中','剩','能撑'])assert.match(html,new RegExp('>'+word+'<'));
+ assert.match(html,/>已花 · 本月</);assert.match(html,/制作和聊天两行|分制作和聊天/);
+ assert.doesNotMatch(html,/name="quick"|name="give_from"/);assert.match(html,/name="take_to" value="d:d0"/);
  assert.match(html,/主人 · 开局/);assert.match(html,/aria-current="true"/);
  assert.doesNotMatch(html,/按月|本月额度/);
- assert.equal(new Set([...html.matchAll(/name="request_id" value="([^"]+)"/g)].map(match=>match[1])).size,2,'each form has its own request id');
+ assert.equal(new Set([...html.matchAll(/name="request_id" value="([^"]+)"/g)].map(match=>match[1])).size,1,'the recovery form has a request id');
  const off=creditBody({base:'/console',csrf:'t',data:{...data,mode:'enforce'},newId});
- assert.doesNotMatch(off,/没有人被拦住/);assert.match(off,/用完就拦/);
+ assert.doesNotMatch(off,/没有人被拦住/);assert.match(off,/花完就停/);
  const refused=creditBody({base:'/console',csrf:'t',data,notice:'这个池子里剩的钱不够',newId});
  assert.match(refused,/role="alert">这个池子里剩的钱不够</);
 });
@@ -86,6 +113,6 @@ test('the body shows each row\'s money, says nobody is stopped in record mode, e
 test('a department wallet that only passed money through is hidden, and departments carry the gateway\'s name',()=>{
  const w=(id,extra={})=>({id,received_fen:0,given_fen:0,spent_fen:0,held_fen:0,left_fen:0,...extra});
  const rows=buildTree([w('company',{left_fen:null}),w('d:hz',{received_fen:1000000,given_fen:1000000,name:'杭州'}),w('d:mk',{name:'AIGC制作部（国内）'}),
-  w('p:x',{name:'甲',dept:'d:mk',received_fen:500000,left_fen:500000})],{deptName:id=>id,nameOf:id=>id});
+  w('p:x',{name:'甲',dept:'mk',received_fen:500000,left_fen:500000})],{deptName:id=>id,nameOf:id=>id});
  assert.deepEqual(rows.map(row=>row.label),['公司','AIGC制作部（国内）','甲']);
 });

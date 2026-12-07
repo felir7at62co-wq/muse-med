@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import * as timers from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseAsrError, type MuseAsrJob } from '@deepseek-ai/dsh-muse-account'
-import { finishAudioTranscription, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount, type AudioMediaOperations } from '../src/runner.ts'
+import { finishAudioTranscription, pendingTranscriptionSources, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount, type AudioMediaOperations } from '../src/runner.ts'
 
 vi.mock('node:fs/promises', async original => ({ ...await original<typeof import('node:fs/promises')>() }))
 vi.mock('node:timers/promises', async original => ({ ...await original<typeof import('node:timers/promises')>() }))
@@ -32,8 +32,11 @@ async function setup() {
 it('saves an account-bound receipt before submit and publishes versioned timed outputs once', async () => {
   const fixture = await setup()
   const media = { probe: async () => 45, encode: async (_source: string, target: string) => { await writeFile(target, 'compressed audio') } }
+  expect(await pendingTranscriptionSources(fixture.project)).toEqual([])
   const first = await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, config, media)
   expect(first.status).toBe('processing')
+  expect(await pendingTranscriptionSources(fixture.project)).toEqual([fixture.input])
+  expect(await pendingTranscriptionSources(await realpath(fixture.project))).toEqual([fixture.input])
   expect((await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, config, media)).job_id).toBe(first.job_id)
   expect(fixture.counts().submits).toBe(1)
   fixture.setJob({ id: first.job_id, status: 'complete', segments: [{ start: 1.25, end: 2.5, text: '浣犲ソ' }] })
@@ -44,6 +47,7 @@ it('saves an account-bound receipt before submit and publishes versioned timed o
   expect((await finishAudioTranscription(fixture.project, first.receipt, fixture.account)).status).toBe('complete')
   expect(fixture.counts().queries).toBe(1)
   expect(await readdir(join(fixture.project, 'transcript', 'raw'))).toEqual(['clip-v1.json', 'clip-v1.srt', 'clip-v1.txt'])
+  expect(await pendingTranscriptionSources(fixture.project)).toEqual([])
 })
 
 it.each(['probing', 'staging'] as const)('stops overlapping starts at %s before creating a second job', async (phase) => {

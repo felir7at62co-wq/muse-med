@@ -21,14 +21,14 @@ const SERIES_DAYS = 31
 /** People, holders or rows a card lists. */
 const ROWS = 8
 
-/** One day of a usage series: generation spend in fen and chat words (tokens). */
+/** One day of a usage series: generation spend in fen and chat tokens. */
 export interface UsageDay {
   readonly day: number
   readonly fen: number
   readonly tokens: number
 }
 
-/** Usage totals: chat calls and words, images and videos with their spend in fen, and calls without a price. */
+/** Usage totals: chat calls and tokens, images and videos with their spend in fen, and calls without a price. */
 export interface UsageTotals {
   readonly chatCalls: number
   readonly tokens: number
@@ -41,7 +41,10 @@ export interface UsageTotals {
 
 /** The usage figures a card shows. */
 export interface UsageCard {
+  /** One account on every device, or everyone the console lets the person see. */
   readonly scope: 'person' | 'team'
+  /** For `team`: whether the console counted the whole company rather than a lead and their members. */
+  readonly everyone?: boolean | undefined
   readonly range: string
   readonly name?: string | undefined
   readonly account?: string | undefined
@@ -49,6 +52,20 @@ export interface UsageCard {
   readonly quota?: { readonly usedFen: number; readonly quotaFen: number | null } | undefined
   readonly series: readonly UsageDay[]
   readonly top?: ReadonlyArray<{ readonly name: string; readonly fen: number; readonly tokens: number }> | undefined
+  /** Money the gateway's ledger settled over the range, chat included, in fen; absent when the console did not read the ledger. */
+  readonly spend?: { readonly fen: number; readonly chatFen: number } | undefined
+}
+
+/**
+ * The ledger's money for the answer's range, summed over its services.
+ * @param raw - The answer's `ledger`, which a console without the money ledger leaves out.
+ * @returns Total and chat fen, or undefined when there is no ledger, it could not be read, or it lists no service.
+ */
+function spendOf(raw: unknown): UsageCard['spend'] {
+  const ledger = fieldsOf(raw), services = list(ledger['services']).map(fieldsOf)
+  if (ledger['error'] !== null || services.length === 0) return undefined
+  const sum = (rows: Fields[]): number => rows.reduce((total, row) => total + count(row['fen']), 0)
+  return { fen: sum(services), chatFen: sum(services.filter(row => row['key'] === 'chat')) }
 }
 
 function totalsOf(raw: unknown): UsageCard['totals'] {
@@ -69,8 +86,10 @@ function seriesOf(raw: unknown): UsageDay[] {
  */
 export function personUsageCard(raw: unknown): UsageCard {
   const answer = fieldsOf(raw), person = fieldsOf(answer['person']), status = fieldsOf(answer['status'])
+  const spend = spendOf(answer['ledger'])
   return { scope: 'person', range: text(answer['range']), name: text(person['name']), account: text(person['id']), totals: totalsOf(answer['totals']),
-    quota: { usedFen: count(status['usedFen']), quotaFen: maybe(status['quotaFen']) }, series: seriesOf(answer['series']) }
+    quota: { usedFen: count(status['usedFen']), quotaFen: maybe(status['quotaFen']) }, series: seriesOf(answer['series']),
+    ...spend === undefined ? {} : { spend } }
 }
 
 /**
@@ -82,7 +101,9 @@ export function teamUsageCard(raw: unknown): UsageCard {
   const answer = fieldsOf(raw)
   const top = list(answer['people']).map(fieldsOf).map(row => ({ name: text(row['name']) || text(row['account']), fen: count(row['totalFen']), tokens: count(row['tokens']) }))
     .sort((left, right) => right.fen - left.fen || right.tokens - left.tokens).slice(0, ROWS)
-  return { scope: 'team', range: text(answer['range']), totals: totalsOf(answer['totals']), series: seriesOf(answer['series']), top }
+  const spend = spendOf(answer['ledger'])
+  return { scope: 'team', everyone: fieldsOf(answer['scope'])['everyone'] === true, range: text(answer['range']), totals: totalsOf(answer['totals']),
+    series: seriesOf(answer['series']), top, ...spend === undefined ? {} : { spend } }
 }
 
 /** The quota figures a card shows. */

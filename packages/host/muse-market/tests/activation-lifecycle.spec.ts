@@ -233,6 +233,35 @@ describe('activation-owned Session Skill views', () => {
     expect((await f.market.installed()).map(item => item.release.id)).toEqual([f.first.release.id])
   })
 
+  // Feedback 9365e2d1: subagents dispatched together failed their first step on the ledger lock while the host was busy.
+  it('binds the defaults for each of ten Sessions that start together while the event loop is busy', async () => {
+    const f = await fixture(), adapter = new MockAdapter(Array.from({ length: 10 }, () => textResponse('Reviewed.')))
+    f.ctx.llm.registerAdapter(['market-fixture'], adapter)
+    const agents = await Promise.all(Array.from({ length: 10 }, (_, index) =>
+      f.harness.create(SessionId(`start-together-${index}`), { provider: 'market-fixture', model: 'reviewer' })))
+    const idle = agents.map(() => Promise.withResolvers<undefined>())
+    const off = f.ctx.on('agent/status', ({ agent, status }) => {
+      if (status === 'idle') idle[agents.indexOf(agent)]?.resolve(undefined)
+    })
+    // Other work holds the event loop in 100 ms slices, stretching every ledger hold.
+    const busy = setInterval(() => {
+      const end = Date.now() + 100
+      while (Date.now() < end) { /* spin */ }
+    }, 0)
+    try {
+      for (const agent of agents) {
+        agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Review the scene.' }] }))
+      }
+      await Promise.all(idle.map(turn => turn.promise))
+    } finally { clearInterval(busy); off() }
+    for (const agent of agents) {
+      expect(await f.service.binding({ sessionId: agent.id })).toMatchObject({ phase: 'bound',
+        releases: [{ release: { id: f.first.release.id } }] })
+    }
+    expect(adapter.requests).toHaveLength(10)
+    expect(f.market.publicationStorage().ledgerLockWaitMs).toBe(10_000)
+  }, 120_000)
+
   it('leaves legacy and blank cold Sessions empty without registering a market provider', async () => {
     const f = await fixture(), legacy = f.ctx.sessions.create(SessionId('legacy-market-empty'))
     legacy.append('request/header', { header: { config: { provider: 'fixture', model: 'fixture' } }, reason: 'initial' })

@@ -5,6 +5,68 @@ import {DatabaseSync} from 'node:sqlite';
 import {createVideoProjectStore} from './video-projects-store.mjs';
 import {createVideoProjectsHttp} from './video-projects-http.mjs';
 
+test('episode shot pages cover a large episode in order and reject stale or foreign cursors',async t=>{
+ const {call,store}=await start(t,{sees:[['lead','amy']]});
+ const project=store.createProject({owner:'amy',name:'长剧',members:['member']});
+ const episode=store.createEpisode({project_id:project.id,number:1});
+ const other=store.createEpisode({project_id:project.id,number:2});
+ const shots=Array.from({length:150},(_,i)=>store.createShot({episode_id:episode.id,seconds:5,prompt:(i+1)+'镜'+ '字'.repeat(2400)}));
+ const clip=store.insertClip({entrance:'ours',job_id:'gj_001122334455667788990011',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id,shots[1].id,shots[2].id]});
+ store.updateClip(clip.id,{state:'done',media:{tos_key:'muse-gen/out/202612/gj_001122334455667788990011/0.mp4'}});
+ store.updateShot(shots[0].id,store.shotRow(shots[0].id).rev,{seconds:7});
+ const whole=await call('lead','GET','episodes/'+episode.id);
+ assert.equal(whole.status,200);
+ assert.ok(Buffer.byteLength(JSON.stringify(whole.body))>1024*1024);
+ assert.ok(whole.body.shots[0].chosen.media.tos_key);
+ const path='episodes/'+episode.id+'/shots';
+ assert.equal((await call('stranger','GET',path)).status,404);
+ const first=await call('lead','GET',path);
+ assert.equal(first.status,200);
+ assert.equal(first.body.episode_id,episode.id);
+ assert.equal(first.body.number,1);
+ assert.equal((await call('amy','GET',path)).status,200);
+ assert.equal((await call('member','GET',path)).status,200);
+ assert.equal(first.body.shots.length,8);
+ assert.equal(first.body.shots[0].chosen.id,clip.id);
+ assert.equal(first.body.shots[0].latest.id,clip.id);
+ assert.equal('media' in first.body.shots[0].chosen,false);
+ assert.equal((await call('lead','GET',path+'?limit=0')).status,400);
+ assert.equal((await call('lead','GET',path+'?limit=9')).status,400);
+ assert.equal((await call('lead','GET',path+'?cursor=bad')).status,400);
+ assert.equal((await call('lead','GET','episodes/'+other.id+'/shots?cursor='+first.body.next_cursor)).status,400);
+ let page=first,cursor=first.body.next_cursor;
+ const read=[];
+ while(page.body.next_cursor!==null){
+  read.push(...page.body.shots);
+  page=await call('lead','GET',path+'?limit=7&cursor='+page.body.next_cursor);
+  assert.equal(page.status,200);
+  assert.ok(Buffer.byteLength(JSON.stringify(page.body))<1024*1024);
+ }
+ read.push(...page.body.shots);
+ assert.deepEqual(read.map(shot=>shot.id),shots.map(shot=>shot.id));
+ const stalePage=async token=>{
+  const result=await call('lead','GET',path+'?cursor='+token);
+  assert.equal(result.status,409);
+  assert.equal(result.body.code,'stale');
+ };
+ store.updateShot(shots[9].id,shots[9].rev,{prompt:'改第二页的镜头'});
+ await stalePage(cursor);
+ cursor=(await call('lead','GET',path)).body.next_cursor;
+ const pending=store.insertClip({entrance:'ours',job_id:'gj_011122334455667788990011',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[6].id,shots[7].id,shots[8].id]});
+ await stalePage(cursor);
+ cursor=(await call('lead','GET',path)).body.next_cursor;
+ store.updateClip(pending.id,{state:'done'});
+ await stalePage(cursor);
+ cursor=(await call('lead','GET',path)).body.next_cursor;
+ assert.equal(store.episodeRow(episode.id).rev,episode.rev+shots.length,'clip and shot updates do not change the episode write revision');
+ store.deleteShot(shots[1].id,store.shotRow(shots[1].id).rev);
+ const afterDelete=await call('lead','GET',path+'?limit=1');
+ assert.deepEqual(afterDelete.body.shots[0].chosen.shot_seconds,[5,5,5]);
+ store.createShot({episode_id:episode.id,seconds:5,prompt:'补拍',after:null});
+ await stalePage(cursor);
+ assert.equal((await call('lead','GET',path+'?limit=1')).body.shots[0].prompt,'补拍');
+});
+
 /** A server whose caller is named by the `x-test-account` header; `sees` lists viewer→owner pairs the viewer list allows. */
 async function start(t,{sees=[],jubianLink}={}){
  let clock=Date.now();

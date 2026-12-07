@@ -62,13 +62,15 @@ export function filtersOf(params){
 /**
  * Names and departments of the gateway's organization view.
  * @param {object} organization Answer of the gateway's organization workbench.
- * @returns {object} Members and lookups by account and department.
+ * @returns {object} Members, lookups by account and department, and `isDisabled` for the accounts the organization copy
+ *  marks `disabled` (an account switched off in the gateway; its past work still shows, marked 已停用).
  */
 export function directory(organization){
  const members=organization?.members??[];
  const names=new Map(members.map(member=>[member.id,member.name||member.username]));
  const departments=new Map(members.map(member=>[member.id,member.departmentPaths?.[0]?.map(node=>node.name).join(' / ')||'—']));
- return {members,nameOf:id=>names.get(id)??'账号 '+String(id).slice(0,8),departmentOf:id=>departments.get(id)??'—',
+ const disabled=new Set(members.filter(member=>member.disabled===true).map(member=>member.id));
+ return {members,nameOf:id=>names.get(id)??'账号 '+String(id).slice(0,8),departmentOf:id=>departments.get(id)??'—',isDisabled:id=>disabled.has(id),
   departmentOptions:(organization?.organization?.departments??[]).map(item=>[item.id,item.name]),
   membersOf:department=>members.filter(member=>(member.departmentPaths??[]).some(path=>path.some(node=>node.id===department))).map(member=>member.id)};
 }

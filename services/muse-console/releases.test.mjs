@@ -12,7 +12,8 @@ import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
 import {createLiveBus,createWatcher} from './live.mjs';
-import {appendRelease,normaliseEpisodes,episodesText} from './releases.mjs';
+import {appendRelease,normaliseEpisodes,episodesText,listReleases,releasesSchema} from './releases.mjs';
+import {DatabaseSync} from 'node:sqlite';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
 const org={administrator:true,organization:{departments:[{id:'d1',name:'一组'}]},members:[
@@ -27,7 +28,7 @@ async function serve(){
  const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,Date.now());
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:Date.now()});
  const gateway={viewer:async cookie=>{const value=String(cookie??'').split('=').slice(1).join('=');const id=tokens[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:['u1']},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null};
+ const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:['u1']},cookieName:'__Host-muse',stopListFile:null,viewersFile:null};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state),sources:{}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -54,7 +55,7 @@ test('a row is appended with the server\'s account and time, read back as sent, 
   assert.ok(Math.abs(Date.parse(row.receivedAt)-Date.now())<5000);
   assert.deepEqual(row.by,sent.by);assert.equal(row.note,sent.note);assert.equal(row.from,sent.from);
   const read=await (await app.get('c','releases')).json();
-  assert.deepEqual(read.rows,[row]);assert.equal(read.next,null);
+  assert.deepEqual(read.rows,[{...row,who:'丙 · 剧本管理'}],'a read names the sender as the page does: 人名 · Bot名');assert.equal(read.next,null);
  }finally{await app.close();}
 });
 
@@ -259,4 +260,15 @@ test('the releases topic fires once per batch of appended rows, for the accounts
   assert.equal(heard.d.length,0,'an account none of whose rows moved hears nothing');
   bus.close();state.close();
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('releases page by number: rows to skip and how many match',()=>{
+ const db=new DatabaseSync(':memory:');releasesSchema(db);
+ for(let n=1;n<=7;n++)appendRelease(db,{account:'u3',body:grant('r-'+n),now:n});
+ const counted=listReleases(db,{accounts:['u3'],limit:3,newest:true,count:true});
+ assert.equal(counted.total,7);assert.deepEqual(counted.rows.map(row=>row.id),['r-7','r-6','r-5']);
+ assert.deepEqual(listReleases(db,{accounts:['u3'],limit:3,offset:6,newest:true}).rows.map(row=>row.id),['r-1']);
+ assert.equal('total' in listReleases(db,{accounts:['u3'],newest:true}),false,'the API answer keeps its shape');
+ assert.equal(listReleases(db,{accounts:[],count:true}).total,0);
+ db.close();
 });

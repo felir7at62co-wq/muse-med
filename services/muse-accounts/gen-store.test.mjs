@@ -24,7 +24,7 @@ test('creates a private directory and file, WAL journal, schema version 2',async
   assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(reader.prepare('PRAGMA user_version').get().user_version,2);
   const columns=reader.prepare('PRAGMA table_info(generations)').all().map(row=>row.name);
-  for(const name of ['id','account_id','request_id','params_hash','kind','provider','model','status','progress','project','purpose','episode','prompt_preview','prompt_head','units_json','quote_fen','cost_fen','cost_state','carded','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','created_at','started_at','finished_at','updated_at'])assert.ok(columns.includes(name),name);
+  for(const name of ['id','account_id','request_id','params_hash','kind','provider','model','status','progress','project','purpose','episode','prompt_preview','prompt_head','units_json','quote_fen','cost_fen','cost_micros','cost_state','carded','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','created_at','started_at','finished_at','updated_at'])assert.ok(columns.includes(name),name);
   const indexes=reader.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='generations'").all().map(row=>row.name);
   for(const name of ['generations_request','generations_account_time','generations_updated'])assert.ok(indexes.includes(name),name);
   const plan=reader.prepare("EXPLAIN QUERY PLAN SELECT id FROM generations WHERE account_id=? AND created_at>=? AND created_at<=? ORDER BY created_at DESC,id DESC LIMIT 5").all('a',0,1).map(row=>row.detail).join(' ');
@@ -43,6 +43,27 @@ test('a version 1 database gains the purpose and episode columns',async t=>{
  assert.equal(reopened.get('gj_new').purpose,'asset');assert.equal(reopened.get('gj_new').episode,12);
  const reader=new DatabaseSync(file,{readOnly:true});
  try{assert.equal(reader.prepare('PRAGMA user_version').get().user_version,2);}finally{reader.close();}
+});
+
+test('a version 2 database gains cost_micros in place and stays version 2, so an older gateway still opens and writes it',async t=>{
+ const {file,store}=await fresh(t,()=>5);
+ store.insert(job('gj_old'));store.close();
+ const {DatabaseSync}=await import('node:sqlite');const writer=new DatabaseSync(file);
+ try{writer.exec('ALTER TABLE generations DROP COLUMN cost_micros;');}finally{writer.close();}
+ const reopened=await openGenStore(file,{now:()=>6});t.after(()=>reopened.close());
+ assert.equal(reopened.get('gj_old').cost_micros,null);
+ assert.equal(reopened.update('gj_old',{cost_micros:84100,cost_fen:9,cost_state:'exact'}),true);
+ assert.equal(reopened.list({accountId:'acct',from:0,to:5000,match:()=>true,limit:5}).rows[0].cost_micros,84100);
+ reopened.close();
+ const older=new DatabaseSync(file);
+ try{
+  assert.equal(older.prepare('PRAGMA user_version').get().user_version,2,'a gateway that knows version 2 opens the file');
+  // A version 2 gateway names the columns it writes; the added column stays null for its rows.
+  older.prepare("INSERT INTO generations(id,account_id,request_id,params_hash,kind,provider,model,status,cost_state,created_at,updated_at) VALUES('gj_v2','acct','r-v2','h','image','jubian','m','queued','estimated',7,7)").run();
+  assert.equal(older.prepare('SELECT cost_micros FROM generations WHERE id=?').get('gj_v2').cost_micros,null);
+ }finally{older.close();}
+ const again=await openGenStore(file,{now:()=>8});t.after(()=>again.close());
+ assert.equal(again.get('gj_old').cost_micros,84100);assert.equal(again.get('gj_v2').status,'queued');
 });
 
 test('refuses a shared directory',async t=>{
@@ -107,4 +128,24 @@ test('uploads are recorded per ref',async t=>{
 test('code point prefixes never split a surrogate pair',()=>{
  assert.equal(codePointPrefix('ab😀cd',3),'ab😀');
  assert.equal(codePointPrefix('短',500),'短');
+});
+
+test('portraits keep their first record, gain grants, list by account or project, and leave the schema version alone',async t=>{
+ let time=1000;const {file,store}=await fresh(t,()=>time);
+ store.addPortrait({char_id:'c_a',sha256:'1'.repeat(64),key:'muse-gen/in/202612/gi_a.png',mime:'image/png',bytes:40,status:'pending',account_id:'u1',project_id:'vp_1'});
+ time=2000;store.addPortrait({char_id:'c_a',sha256:'2'.repeat(64),key:'muse-gen/in/202612/gi_b.jpg',mime:'image/jpeg',bytes:9,status:'pending',account_id:'u2'});
+ store.addPortrait({char_id:'c_a',sha256:'2'.repeat(64),key:'muse-gen/in/202612/gi_b.jpg',mime:'image/jpeg',bytes:9,status:'pending',account_id:'u2'});
+ assert.deepEqual((({key,mime,created_by,status,checked_at})=>({key,mime,created_by,status,checked_at}))(store.portrait('c_a')),{key:'muse-gen/in/202612/gi_a.png',mime:'image/png',created_by:'u1',status:'pending',checked_at:null});
+ assert.deepEqual(store.portraitGrants('c_a').map(g=>g.account_id+'/'+g.project_id).sort(),['u1/vp_1','u2/']);
+ assert.deepEqual(store.listPortraits({account_id:'u2',limit:10}).map(p=>[p.char_id,p.granted_at]),[['c_a',2000]]);
+ assert.deepEqual(store.listPortraits({project_id:'vp_1',limit:10}).map(p=>p.char_id),['c_a']);
+ assert.deepEqual(store.listPortraits({project_id:'',limit:10}),[]);
+ time=3000;assert.equal(store.setPortraitState('c_a',{status:'failed',fail_reason:'人脸不清晰'}),true);
+ assert.deepEqual((({status,fail_reason,checked_at,updated_at})=>({status,fail_reason,checked_at,updated_at}))(store.portrait('c_a')),{status:'failed',fail_reason:'人脸不清晰',checked_at:3000,updated_at:3000});
+ assert.equal(store.setPortraitState('c_none',{status:'active',fail_reason:null}),false);
+ store.close();
+ const again=await openGenStore(file);t.after(()=>again.close());
+ assert.equal(again.portrait('c_a').status,'failed');
+ const {DatabaseSync}=await import('node:sqlite');const db=new DatabaseSync(file,{readOnly:true});
+ assert.equal(db.prepare('PRAGMA user_version').get().user_version,2);db.close();
 });

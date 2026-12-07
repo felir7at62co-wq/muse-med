@@ -47,8 +47,9 @@ export function PlatformBadge({ platform, short = false }: { platform: Platform;
   return <span className={`platform-badge platform-${platform}`}><span />{short ? PLATFORM_SHORT_LABELS[platform] : PLATFORM_LABELS[platform]}</span>;
 }
 
+/** Marks a fictional demo record; collected records carry no badge. */
 export function OriginBadge({ origin }: { origin: DataOrigin }) {
-  return <span className={`origin-badge origin-${origin}`}>{origin === 'live' ? '真实采集' : '示例'}</span>;
+  return origin === 'demo' ? <span className="origin-badge origin-demo">示例</span> : null;
 }
 
 export function RankChange({ change }: { change: number | null }) {

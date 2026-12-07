@@ -127,6 +127,8 @@ export function registerLvpaopao(ctx: Context, port: RequestPort, config: ToolLi
       outputDir: { type: 'string', description: 'Downloads/series_status: defaults to downloads/lvpaopao in this Session workspace. Relative paths stay inside it; external paths require full file access. Reuse the same destination when resuming.' },
     },
     output: { schema: outputSchema, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    // A title search only reads, and the helper bridge queues its requests one at a time.
+    isConcurrencySafe: args => args.action === 'search',
     async execute(args, exec) {
       const { action, outputDir, mode, seriesTaskId, ...rest } = args, active = AbortSignal.any([exec.signal, lifetime.signal])
       try {

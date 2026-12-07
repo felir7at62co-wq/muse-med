@@ -1,0 +1,14 @@
+# Muse account gateway model relay listener (deploy/gateway/README.md#socket-activation): passed to
+# muse-minimal-accounts.service as the socket named model. Replace MUSE_MODEL_PORT below with the unit's MUSE_MODEL_PORT,
+# and 127.0.0.1 with its MUSE_MODEL_HOST when that differs; systemd refuses to load this file until the port is a number.
+[Unit]
+Description=Muse account gateway model relay socket
+
+[Socket]
+ListenStream=127.0.0.1:MUSE_MODEL_PORT
+FileDescriptorName=model
+Service=muse-minimal-accounts.service
+Backlog=1024
+
+[Install]
+WantedBy=sockets.target

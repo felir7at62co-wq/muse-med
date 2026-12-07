@@ -33,7 +33,9 @@ export function studioUsageSources(db,fail){
   return true;
  }
  const native=installed('muse_admission_schema',['muse_native_operations','muse_native_operation_resources','muse_native_supplier_usage'],[1]);
- const budget=installed('muse_budget_schema',['muse_budget_entries'],[1]);
+ const budget=installed('muse_budget_schema',['muse_budget_entries'],[1,2]);
+ const budgetReleases=budget&&db.prepare('SELECT version FROM muse_budget_schema').get().version===2;
+ if(budgetReleases!==names.has('muse_budget_releases'))fail('studio_usage_corrupt');
  if(native){
   covered.push('native');
   operations.push("SELECT rowid AS sequence,'native' AS source,operation_id,kind,state AS raw_state,state,created_at,updated_at,http_status,error_code FROM muse_native_operations");
@@ -69,7 +71,7 @@ export function studioUsageSources(db,fail){
   operations.push(`SELECT MIN(b.rowid) AS sequence,'native' AS source,COALESCE(b.parent_operation_id,b.operation_id) AS operation_id,'budget-reservation' AS kind,'missing-operation' AS raw_state,'unknown' AS state,MIN(b.created_at) AS created_at,MAX(b.updated_at) AS updated_at,NULL AS http_status,NULL AS error_code FROM muse_budget_entries b WHERE b.source='native'${native?' AND NOT EXISTS(SELECT 1 FROM muse_native_operations n WHERE n.operation_id=COALESCE(b.parent_operation_id,b.operation_id))':''} GROUP BY COALESCE(b.parent_operation_id,b.operation_id)`);
   if(!native&&db.prepare("SELECT 1 FROM muse_budget_entries WHERE source='native' LIMIT 1").get())covered.push('native');
  }
- return {native,budget,coveredSources:sources.filter(source=>covered.includes(source)),
+ return {native,budget,budgetReleases,coveredSources:sources.filter(source=>covered.includes(source)),
   operationsSql:operations.length?operations.join(' UNION ALL '):null,
   resourcesSql:resources.length?resources.join(' UNION ALL '):"SELECT NULL AS source,NULL AS operation_id,NULL AS kind,NULL AS resource_id WHERE 0"};
 }

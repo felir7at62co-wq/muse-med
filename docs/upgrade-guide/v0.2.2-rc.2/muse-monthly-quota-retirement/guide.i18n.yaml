@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/muse-monthly-quota-retirement/guide.md
+/:
+  en: 6da67a9bc4a8ace5
+  zh: 954a0d3e85740d05
+/monthly-console-quota-writes-are-closed:
+  en: 8d2bf8a373f88bf1
+  zh: 73ce532de72d3c33
+/monthly-console-quota-writes-are-closed/change:
+  en: 249efaf270ea313c
+  zh: 157a906d7b71cfa0
+/monthly-console-quota-writes-are-closed/migration:
+  en: 916d85bc9d3a8498
+  zh: 489a795fc006e5e3

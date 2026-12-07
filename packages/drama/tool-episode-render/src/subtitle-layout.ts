@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { access, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { subtitleBurnFilter, subtitleRenderStyle } from './delivery.ts'
+import { subtitleFilterMissing, subtitleFilterMissingMessage } from './ffmpeg.ts'
 import { buildAssDocument, normalizeSubtitleDisplay } from './subtitles.ts'
 import type { MediaToolkit, RenderCheck, RenderSettings, SubtitleCue, TimelineDelivery } from './types.ts'
 
@@ -224,7 +225,11 @@ export async function measureSubtitleLayout(input: {
       const fontMatched = code === 0 && faces.length > 0
         && faces.every(face => face !== undefined && selectedFaceMatches(base.requested_font, face))
       const bounds = code === 0 ? inkBounds(stderr) : null
-      if (code !== 0) local.push(`字幕字形探针失败（退出码 ${String(code)}），保留完整日志 ${files.stderr}；当前字幕不改写。`)
+      if (code !== 0) {
+        local.push(await subtitleFilterMissing(toolkit, stderr)
+          ? `字幕字形探针失败（退出码 ${String(code)}）：${subtitleFilterMissingMessage(toolkit.ffmpeg)}完整日志 ${files.stderr}；当前字幕不改写。`
+          : `字幕字形探针失败（退出码 ${String(code)}），保留完整日志 ${files.stderr}；当前字幕不改写。`)
+      }
       else if (bounds === null) local.push(`字幕字形探针未取得白字边界：${files.stderr}；宽度尚未验证。`)
       for (const image of [files.preview, files.mask, files.delivery_preview]) {
         try { await access(image); written.push(image) } catch (error) {

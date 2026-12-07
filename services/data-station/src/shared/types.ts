@@ -1,10 +1,10 @@
+import type { RankCategory, RankOptions } from './rank.ts';
+
 /** Every platform a stored record can belong to. */
 export const PLATFORMS = ['hongguo', 'lvpaopao', 'douyin', 'fanqie', 'qimao'] as const;
 export type Platform = typeof PLATFORMS[number];
 /** Platforms exposed by this data station, in tab order; older Douyin records remain readable in storage. */
 export const DATA_PLATFORMS = ['hongguo', 'lvpaopao', 'fanqie', 'qimao'] as const;
-/** Navigation key for the selected platform's accumulated works, without a board filter. */
-export const COLLECTED_LIBRARY = '__collected_library__';
 export type WorkKind = 'drama' | 'novel';
 export type DataOrigin = 'live' | 'demo';
 export type SelectionStatus = 'pending' | 'reviewing' | 'selected' | 'passed';
@@ -66,6 +66,8 @@ export interface Work {
   metadataNote?: string;
   topics?: Topic[];
   script?: ScriptArtifact | null;
+  /** When the station first collected this work, ISO time; filled on reads, never stored in the record. */
+  firstCollectedAt?: string;
 }
 
 export interface ScriptArtifact {
@@ -156,11 +158,16 @@ export interface CatalogQuery {
   platform?: Platform;
   kind?: WorkKind;
   q?: string;
-  category?: string;
+  /** 大类 of Hongguo dramas. */
+  category?: RankCategory;
   board?: string;
   tag?: string;
-  sort?: 'rank' | 'rising' | 'recent' | 'plays' | 'published';
+  /** `heat`: the platform's heat metric, highest first, unknown last. */
+  sort?: 'rank' | 'rising' | 'recent' | 'plays' | 'published' | 'heat';
   origin?: DataOrigin;
+  /** First and last Beijing date of first collection, inclusive; either end may be omitted. */
+  from?: string;
+  to?: string;
   page?: number;
   limit?: number;
   /** Collection time of the selected board batch; requires `board` and `origin`. Omitted means the latest batch. */
@@ -220,6 +227,8 @@ export interface BoardComparison {
 
 /** A board view over one Beijing calendar day, the Monday-to-Sunday week, or the calendar month containing the chosen date. */
 export type BoardPeriod = 'day' | 'week' | 'month';
+/** The days a computed board covers: a period, or `range` for a chosen `from`–`to` span of more than one day. */
+export type BoardViewPeriod = BoardPeriod | 'range';
 
 /** One Beijing calendar day (`YYYY-MM-DD`) and the time of that day's last collection of a board. */
 export interface BoardDay {
@@ -238,7 +247,7 @@ export interface BoardDayList {
 export interface BoardPeriodItem {
   /**
    * Day: the official rank of that day's last collection, or null when the source gave none.
-   * Week and month: this site's position by days on board, average rank and best rank; equal works share a position.
+   * Week, month and range: this site's position by days on board, average rank and best rank; equal works share a position.
    */
   position: number | null;
   /** Collected days in the period whose last collection lists this work. */
@@ -248,7 +257,7 @@ export interface BoardPeriodItem {
   bestRank: number | null;
   /** Beijing date of the last listed day; `work` carries that day's rank, metrics and collection time. */
   lastDate: string;
-  /** Day: rank change against the previous calendar day's last collection. Week and month: always null. */
+  /** Day: rank change against the previous calendar day's last collection. Week, month and range: always null. */
   work: Work;
 }
 
@@ -260,8 +269,8 @@ export interface BoardPeriodView {
   platform: Platform;
   board: string;
   origin: DataOrigin;
-  period: BoardPeriod;
-  /** The chosen date, or the latest collected day when none was given. */
+  period: BoardViewPeriod;
+  /** The chosen date or range end, or the latest collected day when none was given. */
   date: string;
   /** First and last Beijing date of the period, inclusive. */
   start: string;
@@ -271,6 +280,8 @@ export interface BoardPeriodView {
   days: BoardDay[];
   /** Day period only: the previous calendar day when it was collected; rank changes compare against it. */
   previous: BoardDay | null;
+  /** The 大类 the rows were filtered to, or null for every row. */
+  category: RankCategory | null;
   items: BoardPeriodItem[];
 }
 
@@ -295,12 +306,15 @@ export interface BoardDirectory { boards: string[]; defaultBoard: string | null;
 
 /**
  * Data embedded in the page for its confirmed account, so the first screen renders without waiting for requests.
- * Board fields describe the latest live day of `platform`'s default board; they are null when that platform has no collected board.
+ * `platform` is the default platform of `rank`; the list fields hold its default list as the page's first request reads it.
  */
 export interface PageBootstrap {
   session: SessionInfo;
+  rank: RankOptions;
   platform: Platform;
-  directory: BoardDirectory | null;
+  /** First page of the default 全部收录 by heat without filters; null when the default list is not a 全部收录. */
+  catalog: CatalogResponse | null;
+  /** Latest live day of the default board and its collected days; null when the default list is not a collected board. */
   period: BoardPeriodView | null;
   days: BoardDayList | null;
 }

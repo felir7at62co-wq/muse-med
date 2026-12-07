@@ -12,32 +12,38 @@
   en: 232ed9166042824d
   zh: 363e1cf8cea5992b
 /muse-console/pages:
-  en: 608e8a8452794103
-  zh: a05cca187308cc1e
+  en: ad93ef57fbef5a5c
+  zh: d9c902b1fe11a7ba
 /muse-console/roles:
   en: e1a2ab40a01b6819
   zh: 32b1246d85651592
+/muse-console/stopped-accounts:
+  en: b0afdbd5967eab8d
+  zh: f30b2a7a931ae0ce
 /muse-console/muse-interface:
-  en: 84edadc8bafc348d
-  zh: bdd027ef503ae512
+  en: 3c63be665d7e775c
+  zh: 4537d2e17f2cf0c0
 /muse-console/muse-interface/muse-abilities:
-  en: 38c22e3995e9e198
-  zh: e73773b4ab31dc7d
+  en: e18beab0bfc68f1b
+  zh: 1e38958b6ee66207
 /muse-console/muse-interface/the-inbox-command-on-one-person-s-own-computer:
   en: 6af42ce18e55a068
   zh: bf79b53e7dae1e00
 /muse-console/gateway-files:
-  en: 43d277b6f6292dc9
-  zh: 168d9f0734efcb0c
+  en: 9c2063725e83e9dd
+  zh: 50987ff7e30f9031
 /muse-console/data:
-  en: 5f015e145913c863
-  zh: 22fde5d41bc8a520
+  en: 15020a8f810fe64e
+  zh: 23eaca838df1ac11
 /muse-console/configuration:
-  en: a6f89031170bbd40
-  zh: a943b8b43f3b10bf
+  en: 91e152f2441eaa81
+  zh: 96eccc76b2034b4c
+/muse-console/android-download:
+  en: 24917c9884d454f6
+  zh: 7e5ee13f5f5aaa48
 /muse-console/deployment:
-  en: 420f7368887b8979
-  zh: 0fe07f72dc67504a
+  en: b53a2e6db6ccf166
+  zh: 0772bfccd6487ea3
 /muse-console/tests:
   en: 815d7a864dbfd80b
   zh: 55ec2ccbf34173d0

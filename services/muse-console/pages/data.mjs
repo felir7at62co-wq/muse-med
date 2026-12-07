@@ -1,11 +1,12 @@
 /**
- * The data board (数据榜, mockup 第九版 data.html) read from the data station with the viewer's own sign-in: 榜单 by
- * platform, board and day, week or month, with the 7-day rank trend and an opened row's last 30 days; 储备, the
- * automatic picks and their transcription, without any 「转写」 button (owner 11-27: tell Muse instead); 设置 for
- * administrators. No script: views, filters and the open row are links (the title's link covers its row, so the row
- * can hold the link to our script); settings are forms.
+ * The data board (数据榜, mockup 第九版 data.html) read from the data station with the viewer's own sign-in: 榜单 under
+ * the shared filter bar (大类 · 平台 · 榜单 · 日期, from the station's options), with the 7-day rank trend and an opened
+ * row's last 30 days; 储备, the automatic picks and their transcription, without any 「转写」 button (owner 11-27: tell
+ * Muse instead); 设置 for administrators. No script: views, filters and the open row are links (the title's link covers
+ * its row, so the row can hold the link to our script); 自选 dates, search and settings are forms.
  */
-import {escape,number,time,seg,icon,ICONS} from '../html.mjs';
+import {escape,number,time,seg,icon,ICONS,pager} from '../html.mjs';
+import {BOARD_PRESETS,COLLECTED_PRESETS,PRESET_LABELS,presetRange,shiftRange,rangeText} from '../rank-choice.mjs';
 
 /** Extra classes for these pages. */
 export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top:10px}.dyh{display:flex;align-items:baseline;gap:8px;font-size:12px}.dyh b{font-weight:600}.dy svg{display:block;width:100%;height:56px;color:var(--accent)}.dy rect{fill:currentColor;opacity:.85}.dyx{display:flex;justify-content:space-between;font-size:11px;color:var(--ink2)}
@@ -19,6 +20,7 @@ export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chips a{display:inline-flex;align-items:center;height:30px;padding:0 12px;border-radius:999px;background:var(--hover);color:var(--ink2);font-size:12px;text-decoration:none;white-space:nowrap}
 .chips a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
 .res{grid-template-columns:minmax(200px,1.6fr) 96px minmax(120px,.8fr) minmax(140px,1fr) 96px 110px;min-width:860px}
+.pgc{display:flex;flex-direction:column;gap:3px;min-width:0}.pgc .track{max-width:140px}.pgc .note{font-size:11px}.pgc a{color:inherit;text-decoration:none}.pgc a:hover .sd{text-decoration:underline}
 .col5{grid-template-columns:16px minmax(160px,1.4fr) 140px 130px 110px;min-width:640px}.col5 form{display:inline}
 .sd.failed i{background:var(--danger)}.sd.failed{color:var(--danger)}.sd.queued i{background:var(--amber)}
 .hov:hover{background:var(--hover)}.row.hov{position:relative}.row.hov a.open{color:inherit;text-decoration:none}.row.hov a.open::after{content:'';position:absolute;inset:0}.row.hov a.open:focus-visible{outline:none}.row.hov:has(a.open:focus-visible){outline:2px solid var(--accent);outline-offset:-2px}.row.hov a.t{position:relative;z-index:1}
@@ -58,10 +60,14 @@ export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top
 .qr{margin:0;padding:0 16px 16px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 .qr[hidden]{display:none}.qr img{display:block;max-width:min(100%,360px);height:auto;border-radius:10px;border:.5px solid var(--line2);background:#fff}
 .notice.bad{background:color-mix(in srgb,var(--danger) 12%,transparent)}
-@media (max-width:760px){.xp{grid-template-columns:1fr}.stats.s3{grid-template-columns:1fr 1fr}.dirs{grid-template-columns:1fr 1fr}.af{grid-template-columns:1fr}}`;
+.rk{display:flex;flex-direction:column;gap:10px;padding:12px 16px}.rkr{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.rkl{flex:none;width:32px;font-size:12px;color:var(--ink2)}
+.seg span[aria-disabled]{display:inline-flex;align-items:center;height:28px;padding:0 12px;border-radius:999px;color:var(--ink2);font-size:12px;opacity:.45;white-space:nowrap}
+.rkc{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-left:42px}.rkc input[type=date]{height:32px;padding:0 10px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}.rkc .err{color:var(--danger);font-size:12px}
+.rks{display:flex;align-items:center;gap:8px;flex:1 1 240px;min-width:0;max-width:420px}.rks select{flex:1;min-width:0;padding:0 10px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
+.rke{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:24px 16px}.rke b{font-weight:500}.ttl{font-weight:600}
+@media (max-width:760px){.rkl{width:100%}.rkc{padding-left:0}.xp{grid-template-columns:1fr}.stats.s3{grid-template-columns:1fr 1fr}.dirs{grid-template-columns:1fr 1fr}.af{grid-template-columns:1fr}}`;
 
-const PLATFORMS=[['hongguo','红果'],['lvpaopao','绿泡泡'],['fanqie','番茄'],['qimao','七猫'],['douyin','抖音']];
-const PERIODS=[['day','日榜'],['week','周榜'],['month','月榜']];
+const PLATFORMS=[['hongguo','红果'],['douyin','抖音'],['lvpaopao','绿泡泡'],['fanqie','番茄'],['qimao','七猫']];
 const dot=(state,label)=>`<span class="sd ${escape(state)}"><i></i>${escape(label)}</span>`;
 const big=value=>value===null||value===undefined?'—':value>=1e8?(value/1e8).toFixed(1)+'亿':value>=1e4?(value/1e4).toLocaleString('zh-CN',{maximumFractionDigits:value>=1e7?0:1})+'万':number(Math.round(value));
 const query=params=>{const search=new URLSearchParams();for(const [key,value] of Object.entries(params))if(value!==null&&value!==undefined&&value!=='')search.set(key,String(value));const text=search.toString();return text?'?'+text:'';};
@@ -148,62 +154,177 @@ export function stationDownBody(){
 <p class="notice" role="status">数据站后台在重启，稍后刷新</p>`;
 }
 
-/**
- * 榜单.
- * @param {object} data `base`, `admin`, the filters (`platform`, `boards`, `board`, `period`, `date`, `older`, `newer`, `q`, `open`), `rows` (each with `id`, `rank`, `title`, `meta`, `metrics`, `change`, `isNew`, `ranks`, `script`, and for week and month `daysOnBoard`, `averageRank`, `bestRank`), the opened row's `detail`, `updatedAt` and `notice`.
- * @returns {string} Page body.
- */
-export function dataBoardBody({base,admin,platform,boards,board,period,date,start,end,older,newer,q,rows,open,detail,updatedAt,notice}){
- const link=changes=>base+'/data'+query({platform,board,period,date,q,...changes});
- const daily=period==='day',labels=[...new Set(rows.flatMap(row=>row.metrics.map(metric=>metric.label)))].slice(0,3);
+// Past this many lists (番茄 has dozens), the lists are a menu, as on the station's page.
+const LIST_CHIPS_MAX=16;
+
+// The 数据榜 filter bar, drawn from the station's options like its web page and the desktop: 大类 · 平台 · 榜单 · 日期.
+function rankBar({base,options,choice,shown,today,link}){
+ const {platform,category,list,lists,board,preset,range,problem}=choice;
+ const categories=[{id:null,label:'全部',hint:null},...options.categories].map(item=>platform.categories
+  ?`<a href="${escape(link({category:item.id}))}"${category===item.id?' aria-current="page"':''}${item.hint?` title="${escape(item.hint)}"`:''}>${escape(item.label)}</a>`
+  :`<span aria-disabled="true">${escape(item.label)}</span>`).join('');
+ const platforms=seg(options.platforms.map(item=>({label:escape(item.label),on:item.id===platform.id,
+  href:link({platform:item.id,category:item.categories?category:null,list:null,sort:null,q:null})})),'平台筛选');
+ // The menu keeps what a chip's link keeps: everything but the list and its order.
+ const listKeep=Object.entries({platform:platform.id,category,from:range?.from,to:range?.to,q:choice.q}).filter(([,value])=>value);
+ const listPicker=lists.length>LIST_CHIPS_MAX
+  ?`<form class="rks" method="get" action="${escape(base+'/data')}">${listKeep.map(([key,value])=>`<input type="hidden" name="${key}" value="${escape(value)}">`).join('')}<select name="list" aria-label="榜单筛选">${lists.map(item=>`<option value="${escape(item.id)}"${item.id===list.id?' selected':''}>${escape(item.label)}</option>`).join('')}</select><button class="btn dark sm" type="submit">看</button></form>`
+  :`<div class="chips" role="group" aria-label="榜单筛选">${lists.map(item=>`<a href="${escape(link({list:item.id,sort:null}))}"${item.id===list.id?' aria-current="page"':''}>${escape(item.label)}</a>`).join('')}</div>`;
+ const presets=(board?BOARD_PRESETS:COLLECTED_PRESETS).map(name=>{
+  const href=name==='latest'||name==='all'?link({from:null,to:null}):name==='custom'?link({...shown??{from:today,to:today},custom:'1'}):link(presetRange(name,today));
+  return `<a href="${escape(href)}"${preset===name?' aria-current="page"':''}>${PRESET_LABELS[name]}</a>`;
+ }).join('');
+ const earlier=shown?shiftRange(shown,-1):null,later=shown?shiftRange(shown,1):null,canLater=!!later&&later.to<=today;
+ const arrow=(to,label,path)=>`<a class="ib${to?'':' off'}" href="${escape(to?link({from:to.from,to:to.to}):'#')}" aria-label="${label}"${to?'':' aria-disabled="true"'}>${icon(path)}</a>`;
+ const label=shown?preset==='latest'?`最新采集日 ${shown.from}`:rangeText(shown):board?'—':'不限收录日期';
+ const keep=Object.entries({platform:platform.id,category,list:list.id,sort:choice.sort==='heat'?null:choice.sort,q:choice.q}).filter(([,value])=>value);
+ const custom=preset==='custom'?`<form class="rkc" method="get" action="${escape(base+'/data')}">${keep.map(([key,value])=>`<input type="hidden" name="${key}" value="${escape(value)}">`).join('')}<input type="hidden" name="custom" value="1">
+<input type="date" name="from" value="${escape(range?.from??shown?.from??today)}" max="${escape(today)}" aria-label="开始日期" required><span class="note">至</span><input type="date" name="to" value="${escape(range?.to??shown?.to??today)}" max="${escape(today)}" aria-label="结束日期" required><button class="btn dark sm" type="submit">好</button>${problem?`<span class="err" role="alert">${escape(problem)}</span>`:''}</form>`:'';
+ return `<div class="card rk" data-rank-bar><div class="rkr"><span class="rkl">大类</span><div class="seg" role="group" aria-label="大类筛选">${categories}</div>${platform.categories?'':'<span class="note">这个平台没有大类</span>'}</div>
+<div class="rkr"><span class="rkl">平台</span>${platforms}</div>
+<div class="rkr"><span class="rkl">榜单</span>${listPicker}</div>
+<div class="rkr"><span class="rkl">日期</span><div class="chips" role="group" aria-label="日期筛选">${presets}</div><span class="date">${arrow(earlier,'往前','<path d="M10 3.5 5.5 8l4.5 4.5"></path>')}<span data-rank-range>${escape(label)}</span>${arrow(canLater?later:null,'往后','<path d="M6 3.5l4.5 4.5L6 12.5"></path>')}</span></div>
+${custom}</div>`;
+}
+
+const PAGE_SIZE=50;
+const firstDay=iso=>{const ms=Date.parse(iso??'');return Number.isFinite(ms)?new Date(ms+8*3_600_000).toISOString().slice(0,10):'—';};
+const SOURCE_WORDS={topic:'话题',search:'搜索'};
+// A row whose title opens it in place; the link keeps the filters.
+const opener=(row,open,link)=>`<a class="open" href="${escape(link({open:open===row.id?null:row.id,page:null})+'#w-'+encodeURIComponent(row.id))}" aria-expanded="${open===row.id}">${escape(row.title)}</a>`;
+const rowLine=(row,columns,minWidth,cells,facts='')=>`<div class="row hov" id="w-${escape(row.id)}" style="grid-template-columns:${columns};min-width:${minWidth}px">${cells}</div>${facts}`;
+const header=(columns,minWidth,cells)=>`<div class="row th" style="grid-template-columns:${columns};min-width:${minWidth}px">${cells.map(([text,right])=>`<span${right?' style="text-align:right"':''}>${escape(text)}</span>`).join('')}</div>`;
+const noWorks=text=>`<div class="row" style="grid-template-columns:1fr"><span class="note">${escape(text)}</span></div>`;
+
+// A board's opened row: its ranks over 30 days, its Douyin topic, its clips and its facts.
+function boardFacts(row,detail,base){
+ return `<div class="xpw"><div class="xp">${detail.days.length?chart(detail.days):'<p class="note">这段时间没有名次</p>'}${detail.douyin?douyinChart(detail.douyin):''}<div class="kv">${detail.metrics.slice(3).map(metric=>`<span>${escape(metric.label)}</span><span>${big(metric.value)}</span>`).join('')}<span>首次上榜</span><span>${escape(detail.first??'—')}</span><span>近 30 天上榜</span><span>${number(detail.onBoard)} 天</span><span>最高名次</span><span>${detail.best===null?'—':'#'+number(detail.best)}</span>${detail.topics?`<span>题材</span><span>${escape(detail.topics)}</span>`:''}${row.script?`<span>我们</span><span><a class="t" href="${escape(base+'/scripts/'+row.script.id)}">剧本 v${number(row.script.version)}</a></span>`:''}${detail.sourceUrl?`<span>原剧</span><span><a class="t" href="${escape(detail.sourceUrl)}" target="_blank" rel="noopener noreferrer">打开</a></span>`:''}</div></div>${detail.clips?clipsPanel(detail.clips):''}</div>`;
+}
+// A Douyin row's opened days: the topic's daily gain, and the posts seen in search when there were any.
+function douyinFacts(row,detail){
+ const searched=detail.days.filter(day=>day.posts!==null).at(-1);
+ return `<div class="xpw"><div class="xp">${douyinChart({topic:row.topicName,points:detail.days.map(day=>({day:day.day,viewCount:day.views,gain:day.gain}))})}<div class="kv"><span>收录于</span><span>${escape(firstDay(row.firstCollectedAt))}</span>${searched?`<span>搜索看到</span><span>${escape(searched.day)} · ${number(searched.posts)} 条${searched.likes===null?'':' · 赞 '+big(searched.likes)}</span>`:''}${row.mixes?`<span>合集</span><span>${escape(row.mixes)}</span>`:''}</div></div></div>`;
+}
+
+function boardTable({rows,daily,open,detail,link,base}){
+ const labels=[...new Set(rows.flatMap(row=>row.metrics.map(metric=>metric.label)))].slice(0,3);
  const columns=daily?`44px minmax(200px,1.8fr) 116px repeat(${labels.length},92px) 70px 90px`:`52px minmax(200px,1.8fr) 116px 64px 64px 64px repeat(${labels.length},92px)`;
  const minWidth=(daily?44+220+116+70+90:52+220+116+192)+labels.length*92+16*(labels.length+6)+32;
- const shown=q?rows.filter(row=>row.title.includes(q)):rows;
- const have=shown.filter(row=>row.script?.state==='final').length,running=shown.filter(row=>row.script&&row.script.state!=='final').length;
- const head=`<div class="row th" style="grid-template-columns:${columns};min-width:${minWidth}px"><span style="text-align:right">${daily?'名次':'排名'}</span><span>作品</span><span>我们</span>${daily?'':'<span style="text-align:right">上榜天数</span><span style="text-align:right">平均</span><span style="text-align:right">最高</span>'}${labels.map(label=>`<span style="text-align:right">${escape(label)}</span>`).join('')}${daily?'<span>变化</span><span>7 天</span>':''}</div>`;
- const lines=shown.map(row=>{
-  const opened=open===row.id,value=label=>row.metrics.find(metric=>metric.label===label)?.value;
-  const cells=`<span class="num ${row.rank!==null&&row.rank<4?'rk1':'off'}">${row.rank===null?'—':number(row.rank)}</span><span class="two"><b><a class="open" href="${escape(link({open:opened?null:row.id})+'#w-'+encodeURIComponent(row.id))}" aria-expanded="${opened}">${escape(row.title)}</a></b><span>${escape(row.meta)}</span></span><span>${oursCell(row.script,{base})}</span>${daily?'':`<span class="num off">${number(row.daysOnBoard)}</span><span class="num off">${row.averageRank===null?'—':row.averageRank.toFixed(1)}</span><span class="num off">${row.bestRank===null?'—':number(row.bestRank)}</span>`}${labels.map(label=>`<span class="num">${big(value(label))}</span>`).join('')}${daily?`<span>${move(row)}</span>${spark(row.ranks)}`:''}`;
-  const facts=opened&&detail?`<div class="xpw"><div class="xp">${detail.days.length?chart(detail.days):'<p class="note">这段时间没有名次</p>'}${detail.douyin?douyinChart(detail.douyin):''}<div class="kv">${detail.metrics.slice(3).map(metric=>`<span>${escape(metric.label)}</span><span>${big(metric.value)}</span>`).join('')}<span>首次上榜</span><span>${escape(detail.first??'—')}</span><span>近 30 天上榜</span><span>${number(detail.onBoard)} 天</span><span>最高名次</span><span>${detail.best===null?'—':'#'+number(detail.best)}</span>${detail.topics?`<span>题材</span><span>${escape(detail.topics)}</span>`:''}${row.script?`<span>我们</span><span><a class="t" href="${escape(base+'/scripts/'+row.script.id)}">剧本 v${number(row.script.version)}</a></span>`:''}${detail.sourceUrl?`<span>原剧</span><span><a class="t" href="${escape(detail.sourceUrl)}" target="_blank" rel="noopener noreferrer">打开</a></span>`:''}</div></div>${detail.clips?clipsPanel(detail.clips):''}</div>`:'';
-  return `<div class="row hov" id="w-${escape(row.id)}" style="grid-template-columns:${columns};min-width:${minWidth}px">${cells}</div>${facts}`;
+ const head=header(columns,minWidth,[[daily?'名次':'排名',true],['作品'],['我们'],...daily?[]:[['上榜天数',true],['平均',true],['最高',true]],...labels.map(label=>[label,true]),...daily?[['变化'],['7 天']]:[]]);
+ const lines=rows.map(row=>{
+  const value=label=>row.metrics.find(metric=>metric.label===label)?.value;
+  const cells=`<span class="num ${row.rank!==null&&row.rank<4?'rk1':'off'}">${row.rank===null?'—':number(row.rank)}</span><span class="two"><b>${opener(row,open,link)}</b><span>${escape(row.meta)}</span></span><span>${oursCell(row.script,{base})}</span>${daily?'':`<span class="num off">${number(row.daysOnBoard)}</span><span class="num off">${row.averageRank===null?'—':row.averageRank.toFixed(1)}</span><span class="num off">${row.bestRank===null?'—':number(row.bestRank)}</span>`}${labels.map(label=>`<span class="num">${big(value(label))}</span>`).join('')}${daily?`<span>${move(row)}</span>${spark(row.ranks)}`:''}`;
+  return rowLine(row,columns,minWidth,cells,open===row.id&&detail?boardFacts(row,detail,base):'');
  }).join('');
- const dateText=daily?md(date):period==='week'?`${md(start)}–${md(end)}`:`${Number(date.slice(5,7))}月`;
- return `<style>${DATA_CSS}</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'board',admin)}<span class="sp"></span>${seg(PERIODS.map(([id,label])=>({label,on:period===id,href:link({period:id,date:null,open:null})})),'周期')}
-${date?`<span class="date"><a class="ib${older?'':' off'}" href="${escape(older?link({date:older,open:null}):'#')}" aria-label="往前">${icon('<path d="M10 3.5 5.5 8l4.5 4.5"></path>')}</a>${escape(dateText)}<a class="ib${newer?'':' off'}" href="${escape(newer?link({date:newer,open:null}):'#')}" aria-label="往后">${icon('<path d="M6 3.5l4.5 4.5L6 12.5"></path>')}</a></span>`:''}</div>
+ return head+(lines||noWorks('没有作品'));
+}
+function gainTable({rows,daily,open,detail,link,base}){
+ const columns='44px minmax(200px,1.8fr) 116px 100px 100px 80px',minWidth=44+220+116+100+100+80+16*6+32;
+ const head=header(columns,minWidth,[['名次',true],['作品'],['我们'],[daily?'日增':'日增合计',true],['话题播放',true],[daily?'变化':'有日增天数']]);
+ const lines=rows.map(row=>rowLine(row,columns,minWidth,`<span class="num ${row.rank<4?'rk1':'off'}">${number(row.rank)}</span><span class="two"><b>${opener(row,open,link)}</b><span>${escape(row.meta)}${row.rising?' <span class="up">在涨</span>':''}</span></span><span>${oursCell(row.script,{base})}</span><span class="num up">+${big(row.gain)}</span><span class="num">${big(row.views)}</span><span>${daily?move(row):`<span class="note">${number(row.gainDays)} 天</span>`}</span>`,
+  open===row.id&&detail?douyinFacts(row,detail):'')).join('');
+ return head+(lines||noWorks('没有作品'));
+}
+function collectedTable({rows,base}){
+ const labels=[...new Set(rows.flatMap(row=>row.metrics.map(metric=>metric.label)))].slice(0,2);
+ const columns=`minmax(220px,1.8fr) 116px repeat(${labels.length},92px) 96px`,minWidth=220+116+labels.length*92+96+16*(labels.length+3)+32;
+ const head=header(columns,minWidth,[['作品'],['我们'],...labels.map(label=>[label,true]),['收录于']]);
+ const lines=rows.map(row=>{const value=label=>row.metrics.find(metric=>metric.label===label)?.value;
+  return rowLine(row,columns,minWidth,`<span class="two"><b>${escape(row.title)}</b><span>${escape(row.meta)}</span></span><span>${oursCell(row.script,{base})}</span>${labels.map(label=>`<span class="num">${big(value(label))}</span>`).join('')}<span class="tm" data-first-collected>${escape(firstDay(row.firstCollectedAt))}</span>`);}).join('');
+ return head+(lines||noWorks('没有作品'));
+}
+function douyinTable({rows,open,detail,link,base}){
+ const columns='minmax(220px,1.8fr) 116px 100px 100px 96px',minWidth=220+116+100+100+96+16*5+32;
+ const head=header(columns,minWidth,[['作品'],['我们'],['话题播放',true],['最新日增',true],['收录于']]);
+ const lines=rows.map(row=>rowLine(row,columns,minWidth,`<span class="two"><b>${opener(row,open,link)}</b><span>${escape(row.meta)}${row.rising?' <span class="up">在涨</span>':''}</span></span><span>${row.script||row.matched?oursCell(row.script,{base}):'<span class="note">—</span>'}</span><span class="num">${big(row.views)}</span><span class="num${row.gain>0?' up':''}">${row.gain===null?'—':'+'+big(row.gain)}</span><span class="tm" data-first-collected>${escape(firstDay(row.firstCollectedAt))}</span>`,
+  open===row.id&&detail?douyinFacts(row,detail):'')).join('');
+ return head+(lines||noWorks('没有作品'));
+}
+
+const SORTS={collected:[['heat','热度'],['recent','最近采集']],'douyin-collected':[['heat','话题播放'],['gain','日增'],['recent','最近收录']]};
+/**
+ * 榜单: the shared filter bar over one list. A board or the 抖音日增榜 shows one day with official ranks, or a range
+ * merged from each day's last collection; 全部收录 pages through every collected work by heat or recency.
+ * @param {object} data `base`, `admin`, the station `options`, `choice` (`rankChoice`), `today`, `shown` (the range on screen, or null for 不限), `daily`, `rows`, `total` (全部收录), the opened row's `detail`, `updatedAt`, `notice`, and `empty` with `latest` (whether 查看最近采集日 applies).
+ * @returns {string} Page body.
+ */
+export function dataBoardBody({base,admin,options,choice,today,shown,daily=true,rows,total=0,detail=null,updatedAt=null,notice=null,empty=null,latest=false}){
+ const {platform,category,list}=choice,kind=list.kind,collects=kind==='collected'||kind==='douyin-collected';
+ const params={platform:platform.id,category,list:list.id,from:choice.range?.from,to:choice.range?.to,sort:choice.sort==='heat'?null:choice.sort,q:choice.q};
+ const link=changes=>base+'/data'+query({...params,...changes});
+ const categoryLabel=options.categories.find(item=>item.id===category)?.label;
+ const notes=[];
+ if(kind==='board'&&!daily)notes.push('<span class="tag">本站按每天的榜合算，非平台官方</span>');
+ if(categoryLabel&&kind==='board')notes.push(`<span class="note">${escape(daily?`只显示${categoryLabel}，名次沿用${list.label}全部大类的官方名次`:`只显示${categoryLabel}，按每天的榜合算后重新排名`)}</span>`);
+ if(categoryLabel&&kind==='douyin-gain')notes.push(`<span class="note">${escape(`只显示${categoryLabel}`)}</span>`);
+ const sorts=SORTS[kind]?seg(SORTS[kind].map(([id,label])=>({label,on:choice.sort===id,href:link({sort:id==='heat'?null:id,page:null})})),'排序'):'';
+ const hidden=Object.entries({...params,q:null}).filter(([,value])=>value).map(([key,value])=>`<input type="hidden" name="${key}" value="${escape(value)}">`).join('');
+ const search=`<form class="sf" method="get" action="${escape(base+'/data')}">${hidden}<input type="search" name="q" value="${escape(choice.q)}" placeholder="${collects?'搜剧名':'在榜里搜'}" aria-label="搜索"></form>`;
+ const counted=collects?`<span class="note">共 ${number(total)} 部${choice.q?' · 搜「'+escape(choice.q)+'」':''}</span>`:'';
+ const heading=`<div class="bar"><b class="ttl">${escape(platform.label)} · ${escape(list.label)}</b>${counted}${notes.join('')}<span class="sp"></span>${sorts}${search}</div>`;
+ const have=rows.filter(row=>row.script?.state==='final').length,running=rows.filter(row=>row.script&&row.script.state!=='final').length;
+ const stats=collects?'':`<div class="stats s3"><div class="stat"><span class="sl">上榜</span><span class="sv big">${number(rows.length)}</span></div>
+<div class="stat"><span class="sl">我们有剧本</span><span class="sv">${number(have)}<span class="note"> / ${number(rows.length)}</span></span><span class="meter" role="img" aria-label="${escape(`有剧本 ${have} / ${rows.length}`)}"><i style="width:${rows.length?(100*have/rows.length).toFixed(1):0}%"></i></span></div>
+<div class="stat"><span class="sl">正在转写</span><span class="sv">${number(running)}</span></div></div>`;
+ const table=kind==='board'?boardTable({rows,daily,open:choice.open,detail,link,base}):kind==='douyin-gain'?gainTable({rows,daily,open:choice.open,detail,link,base})
+  :kind==='collected'?collectedTable({rows,base}):douyinTable({rows,open:choice.open,detail,link,base});
+ const pages=collects?Math.max(1,Math.ceil(total/PAGE_SIZE)):1;
+ const body=empty?`<div class="card"><div class="rke"><b>${escape(empty)}</b>${latest?`<a class="btn sm" href="${escape(link({from:null,to:null}))}">查看最近采集日</a>`:''}</div></div>`
+  :`${stats}<div class="card cq"><div class="tw">${table}</div>${collects?pager({page:choice.page,pages,href:page=>link({page:page>1?page:null}),anchor:''}):''}</div>`;
+ const foot=collects?(kind==='collected'?'来自各平台公开页面 · 只含已采集的榜单和目录':'来自每天的抖音话题读数和成员搜索过的抖音页面'):kind==='board'?'来自平台公开榜单 · 当天最后一次采集':'来自每天的抖音话题读数 · 当天减前一天';
+ return `<style>${DATA_CSS}</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'board',admin)}</div>
+${rankBar({base,options,choice,shown,today,link})}
 ${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}
-<div class="bar">${seg(PLATFORMS.map(([id,label])=>({label,on:platform===id,href:base+'/data'+query({platform:id,period})})),'平台')}<div class="chips" role="group" aria-label="榜单">${boards.map(name=>`<a href="${escape(link({board:name,open:null,date:null}))}"${name===board?' aria-current="page"':''}>${escape(name)}</a>`).join('')}</div>
-<form class="sf" method="get" action="${escape(base+'/data')}">${['platform','board','period','date'].map(key=>({platform,board,period,date})[key]?`<input type="hidden" name="${key}" value="${escape(({platform,board,period,date})[key])}">`:'').join('')}<input type="search" name="q" value="${escape(q)}" placeholder="搜索" aria-label="搜索"></form></div>
-<div class="stats s3"><div class="stat"><span class="sl">上榜</span><span class="sv big">${number(shown.length)}</span></div>
-<div class="stat"><span class="sl">我们有剧本</span><span class="sv">${number(have)}<span class="note"> / ${number(shown.length)}</span></span><span class="meter" role="img" aria-label="${escape(`有剧本 ${have} / ${shown.length}`)}"><i style="width:${shown.length?(100*have/shown.length).toFixed(1):0}%"></i></span></div>
-<div class="stat"><span class="sl">正在转写</span><span class="sv">${number(running)}</span></div></div>
-<div class="card cq"><div class="tw">${head}${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有作品</span></div>'}</div></div>
-<p class="note">数据更新于 ${escape(updatedAt?time(updatedAt):'—')}</p>`;
+${heading}
+${body}
+<p class="note">${escape(foot)}${updatedAt?' · 数据更新于 '+escape(time(updatedAt)):''}</p>`;
 }
 
 const JOB_STATES={queued:['queued','排队'],downloading:['running','下载中'],transcribing:['running','转写中'],checking:['running','检查中'],published:['have','可下载'],failed:['failed','失败'],'needs-attention':['failed','待处理'],rejected:['none','复核淘汰']};
+const bar=(done,total,word)=>`<span class="rbody" title="${escape(word)}"><span class="track"><i style="width:${(100*done/total).toFixed(1)}%"></i></span><span class="note">${number(done)}/${number(total)}</span></span>`;
+// 进度 on 储备 (owner 12-05) shows the cloud's own progress first: the 剧本库 copy (有剧本, or 转写中 with its episodes), else
+// a drama started from the 候选 list whose task row is still live (已开工 · who does it), else the station's job. Where the
+// cloud and the station disagree, a second line says what the station shows. The console reads the 剧本库 copy only, not 转写生产.
+function cloudProgress(script,start,base){
+ if(script){
+  const done=script.total?Math.min(script.episodes,script.total):0;
+  const cell=script.state==='final'?dot('have','有剧本'):script.total?`${dot('running',`转写中 ${number(done)}/${number(script.total)}`)}<span class="track"><i style="width:${(100*done/script.total).toFixed(1)}%"></i></span>`:dot('running',`转写中 ${number(script.episodes)} 集`);
+  return `<a href="${escape(base+'/scripts/'+script.id)}">${cell}</a>`;
+ }
+ if(!start)return null;
+ const cell=dot('running','已开工 · '+start.who);
+ return start.task===null?cell:`<a href="${escape(base+'/tasks?view=table#t'+start.task)}">${cell}</a>`;
+}
+// Whether the station's job says the same as the cloud: a final script and a published job, a running script and a running job.
+const sameAsStation=(script,state)=>!!script&&(script.state==='final'?state==='have':state==='running');
+
 /**
- * 储备: the automatic picks with collection, Douyin topic views, transcription progress and the script; no 转写 button.
- * @param {{base:string,admin:boolean,board:object,filter:string,total:number,scripts:Map<string,object>}} data Station `HitBoard` for the filter, the reserve's size over every filter, and the library's scripts by station work id.
+ * 储备: the automatic picks with collection, Douyin topic views, progress and the script; no 转写 button.
+ * @param {{base:string,admin:boolean,board:object,filter:string,total:number,scripts:Map<string,object>,started?:Map<string,{task:number|null,who:string}>}} data Station `HitBoard` for the filter, the reserve's size over every filter, the library's scripts by station work id, and the dramas started from the 候选 list by station work id with who does them (`task` null when the viewer does not see that task row).
  * @returns {string} Page body.
  */
-export function reserveBody({base,admin,board,filter,total,scripts}){
+export function reserveBody({base,admin,board,filter,total,scripts,started=new Map()}){
  const filters=[['all','全部'],['script','有剧本'],['active','转写中'],['queued','排队中'],['failed','失败']];
+ let working=0;
  const lines=board.items.map(item=>{
   const job=item.job,[state,word]=job?JOB_STATES[job.state]??['running',String(job.state)]:[null,null];
   const episodes=Number(job?.progress?.totalEpisodes??item.work.episodeCount??0),done=job?.state==='published'?episodes:Math.min(episodes,Number(job?.progress?.episode??0));
   const why=job?.state==='rejected'?job.review?.reason:job?.lastError?.reason;
-  const progress=!job?'<span class="note">—</span>':(state==='running'||state==='have')&&episodes>0
-   ?`<span class="rbody" title="${escape(word)}"><span class="track"><i style="width:${(100*done/episodes).toFixed(1)}%"></i></span><span class="note">${number(done)}/${number(episodes)}</span></span>`
+  const station=!job?'<span class="note">—</span>':(state==='running'||state==='have')&&episodes>0
+   ?bar(done,episodes,word)
    :`<span${why?` title="${escape(why)}"`:''}>${dot(state,word)}</span>`;
-  const script=scripts.get(item.work.id)??null;
+  const script=scripts.get(item.work.id)??null,cloud=cloudProgress(script,started.get(item.work.id)??null,base);
+  if(cloud)working++;
+  const progress=cloud?`<span class="pgc">${cloud}${job&&!sameAsStation(script,state)?`<span class="note"${why?` title="${escape(why)}"`:''}>数据站：${escape(word)}</span>`:''}</span>`:station;
   const ours=script?oursCell(script,{base}):item.script?dot('have','有剧本'):'<span class="note">—</span>';
   return `<div class="row res"><span class="two"><b>${escape(item.work.title??'（无标题）')}</b><span>${escape(item.work.tags.slice(0,3).join(' · '))}</span></span>
 <span class="num">${big(item.evaluation?.collection?.value??null)}</span><span class="num">${big(item.evaluation?.douyin?.viewCount??null)}</span>${progress}
 <span class="tm">${escape(job?.qualifiedAt?md(new Date(Date.parse(job.qualifiedAt)+8*3_600_000).toISOString().slice(0,10)):'—')}</span><span>${ours}</span></div>`;
  }).join('');
  const s=board.summary,listed=Number.isSafeInteger(board.total)?board.total:board.items.length;
+ const partly=listed>board.items.length?`只数了列出的前 ${number(board.items.length)} 部`:filter!=='all'?'只数了这一栏':'有剧本或已开工';
  return `<style>${DATA_CSS}</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'reserve',admin)}</div>
-<div class="stats"><div class="stat"><span class="sl">储备</span><span class="sv big">${number(total)}</span></div><div class="stat"><span class="sl">有剧本</span><span class="sv">${number(s.stock)}</span></div><div class="stat"><span class="sl">转写中</span><span class="sv">${number(s.active)}</span></div><div class="stat"><span class="sl">排队</span><span class="sv">${number(s.queued)}</span></div></div>
+<div class="stats s5"><div class="stat"><span class="sl">储备</span><span class="sv big">${number(total)}</span></div><div class="stat"><span class="sl">有剧本</span><span class="sv">${number(s.stock)}</span></div><div class="stat"><span class="sl">转写中</span><span class="sv">${number(s.active)}</span></div><div class="stat"><span class="sl">数据站排队</span><span class="sv">${number(s.queued)}</span></div><div class="stat"><span class="sl">云上已在做</span><span class="sv">${number(working)}</span><span class="sl">${escape(partly)}</span></div></div>
 <div class="bar">${seg(filters.map(([id,label])=>({label,on:filter===id,href:base+'/data'+query({view:'reserve',filter:id==='all'?null:id})})),'状态')}</div>
 <div class="card"><div class="tw"><div class="row res th"><span>作品</span><span style="text-align:right">收藏</span><span style="text-align:right">抖音话题</span><span>进度</span><span>入选</span><span>剧本</span></div>${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有作品</span></div>'}</div></div>
 <p class="note">${listed>board.items.length?`列出前 ${number(board.items.length)} 部，共 ${number(listed)} 部 · `:''}数据更新于 ${escape(time(Date.parse(board.generatedAt)))}</p>`;
@@ -300,6 +421,8 @@ function lvpaopaoCard({base,hidden,lvpaopao,loginRequested}){
  const status=lvpaopao,state=status.needsHuman?'bad':status.state==='collecting'?'run':status.state==='ok'?'ok':'off';
  const waiting=(status.commands??[]).some(command=>command?.action==='start-login');
  const button=status.state==='not_configured'?'':`<div class="bar2">${waiting?'<span class="note">等 Mac 接手</span>':postButton(base+'/data/lvpaopao/login',hidden,{},'发起登录',status.needsHuman?'dark':'ghost')}</div>`;
+ // Without the station's Feishu webhook nobody hears of a silent Mac except here.
+ const unheard=status.state!=='not_configured'&&status.alertsConfigured===false?'<div class="bar2"><span class="note">飞书告警没配置：采集端失联或要扫码时只在这里显示，不会通知人</span></div>':'';
  const capturedAt=status.loginScreen?.capturedAt;
  const watch=status.state!=='not_configured'&&(waiting||status.state==='waiting-login'||(loginRequested&&status.wechat?.loggedIn!==true));
  const screenUrl=base+'/data/lvpaopao/screen';
@@ -309,7 +432,7 @@ function lvpaopaoCard({base,hidden,lvpaopao,loginRequested}){
 <script src="${escape(base+'/assets/lvpaopao.js?v=2')}" defer></script>`:'';
  return `${head}<div class="card"><div class="tw"><div class="row lvp th"><span></span><span>状态</span><span>心跳</span><span>上次成功</span><span>微信</span></div>
 <div class="row lvp"><span class="dot ${state}"></span><span class="two"><b>${escape(status.label??status.state)}</b>${status.message?`<span class="note${state==='bad'?' bad':''}">${escape(status.message)}</span>`:''}</span>
-<span class="tm">${escape(at(status.lastHeartbeatAt))}</span><span class="tm">${escape(at(status.lastSuccessAt))}</span><span>${escape(WECHAT(status.wechat))}</span></div></div>${button}${screen}</div>`;
+<span class="tm">${escape(at(status.lastHeartbeatAt))}</span><span class="tm">${escape(at(status.lastSuccessAt))}</span><span>${escape(WECHAT(status.wechat))}</span></div></div>${unheard}${button}${screen}</div>`;
 }
 
 // Whether a topic rose or fell over the window: a fraction of its first day with heat.

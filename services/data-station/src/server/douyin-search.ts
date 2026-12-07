@@ -329,6 +329,19 @@ export class DouyinSearchCache {
     await this.database.query('DELETE FROM douyin_search_cache WHERE observed_at <= $1::timestamptz', [new Date(this.#now() - this.#ttlMs).toISOString()]);
     return observedAt;
   }
+
+  /**
+   * Every page still within the cache lifetime whose key starts with one of the read kinds.
+   * @param paths Read kinds, such as `search/posts`.
+   * @returns The pages, oldest first, with when Douyin answered each.
+   */
+  async pages(paths: readonly string[]): Promise<{ data: unknown; observedAt: string }[]> {
+    await this.initialize();
+    const rows = (await this.database.query<{ key: string; payload: unknown; observed_at: string }>(
+      'SELECT key,payload,observed_at FROM douyin_search_cache WHERE observed_at > $1::timestamptz ORDER BY observed_at',
+      [new Date(this.#now() - this.#ttlMs).toISOString()])).rows;
+    return rows.filter(row => paths.some(path => row.key.startsWith(`${path}\n`))).map(row => ({ data: row.payload, observedAt: new Date(row.observed_at).toISOString() }));
+  }
 }
 
 const text = (value: unknown, limit = 2_000): string => typeof value === 'string' ? value.slice(0, limit) : '';
@@ -436,22 +449,53 @@ export class DouyinSearchService {
 
   readonly #cache: DouyinSearchCache | undefined;
   readonly #refuseSearch: (() => Promise<DouyinSearchError | null>) | undefined;
+  readonly #collect: ((posts: DouyinPost[], observedAt: string) => Promise<unknown>) | undefined;
 
   /**
    * @param reader - Budgeted DTK reads behind the account pause.
    * @param findHongguo - Looks up this station's Hongguo works by title key.
-   * @param options - Per-member and station-wide limits, the clock, the search-page cache, and the pause and stop
-   * refusal checked before any cached page is answered.
+   * @param options - Per-member and station-wide limits, the clock, the search-page cache, the pause and stop
+   * refusal checked before any cached page is answered, and `collect`, which receives each post page Douyin answered
+   * (never a page served from the cache) for the 抖音全部收录.
    */
   constructor(readonly reader: Pick<DtkReader, 'read'>, readonly findHongguo: (keys: readonly string[], key: (title: string) => string) => Promise<ReadonlyMap<string, Work>>, options: {
     perMinute?: number; maxInFlight?: number; now?: () => number; cache?: DouyinSearchCache;
     refuseSearch?: () => Promise<DouyinSearchError | null>;
+    collect?: (posts: DouyinPost[], observedAt: string) => Promise<unknown>;
   } = {}) {
     this.#perMinute = options.perMinute ?? 20;
     this.#maxInFlight = options.maxInFlight ?? 4;
     this.#now = options.now ?? Date.now;
     this.#cache = options.cache;
     this.#refuseSearch = options.refuseSearch;
+    this.#collect = options.collect;
+  }
+
+  /**
+   * Hands a page Douyin answered to `collect`. A failure is logged and the member still gets the page: the page is valid
+   * and only the 抖音全部收录 misses it.
+   */
+  async #collected(page: DouyinPage<DouyinPost>): Promise<DouyinPage<DouyinPost>> {
+    if (this.#collect && !page.cached) {
+      try { await this.#collect(page.items, page.observedAt); }
+      catch (error) { console.error('[muse-data-web] douyin collection missed a search page:', error instanceof Error ? error.message.slice(0, 200) : 'Error'); }
+    }
+    return page;
+  }
+
+  /**
+   * Hands every post page still in the search cache to `collect`, so pages Douyin answered before the collection
+   * existed are recorded at their own time. Sends no Douyin request.
+   * @returns How many pages were handed over.
+   */
+  async collectCached(): Promise<number> {
+    if (!this.#collect || !this.#cache) return 0;
+    const pages = await this.#cache.pages(['search/posts', 'mix/posts']);
+    for (const page of pages) {
+      const projected = await this.#posts(page.data, page.observedAt, false);
+      await this.#collect(projected.items, projected.observedAt);
+    }
+    return pages.length;
   }
 
   async #admit<T>(member: string, work: () => Promise<T>): Promise<T> {
@@ -540,7 +584,7 @@ export class DouyinSearchService {
     const query = { keyword: words, count: '10', include_raw: 'true', ...DouyinSearchService.#cursor(cursor) };
     return this.#admit(member, async () => {
       const page = await this.#cached('search/posts', query, cursor);
-      return this.#posts(page.data, page.observedAt, page.cached);
+      return this.#collected(await this.#posts(page.data, page.observedAt, page.cached));
     });
   }
 
@@ -572,7 +616,7 @@ export class DouyinSearchService {
     const query = { mix_id: mixId, count: '20', include_raw: 'true', ...DouyinSearchService.#cursor(cursor) };
     return this.#admit(member, async () => {
       const page = await this.#cached('mix/posts', query, cursor);
-      return this.#posts(page.data, page.observedAt, page.cached);
+      return this.#collected(await this.#posts(page.data, page.observedAt, page.cached));
     });
   }
 }

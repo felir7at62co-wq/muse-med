@@ -16,7 +16,7 @@
 
 榜单采集的连载状态为空、分类发现的作品没有收藏，所以对**已通过下沉规则**且缺少完结状态或收藏的作品，选片程序在红果平台锁下逐部读取官方详情页（默认每轮 40 部、间隔 1.5 秒）：连载与未知状态 24 小时后复查，收藏未知或未过线的目录作品 72 小时后复查，失败 6 小时后重试。只在分类中发现的作品，读到的热度、收藏、点赞也写回作品记录（与「作品指标自动刷新」相同的方式）。榜单作品的收藏由榜单采集更新。
 
-**抖音话题播放量**（`src/server/hits/douyin-topic.ts`）：抖音搜索结果的播放数全是 0，所以用话题播放量。只对前四个条件都满足的剧查：用红果剧名调 DTK `search/posts?keyword=<剧名>&count=20&include_raw=true`，在 `raw.text_extra[]` 里找名字与剧名规范化后（NFKC、小写、去空格标点符号）**完全相同**的话题，不算「…后续」「…完整版」「…第N季」等变体（各季是红果上的不同作品，有各自的话题）；再调 `hashtag?hashtag_id=` 读 `view_count`（`content_count` 为作品数）。结果按剧保存（`douyin_topics`）：`pass` 超过阈值、`below` 未超过、`not_found` 没有同名话题、`error` DTK 失败（小号登录过期、限流、风控等）。只有 `pass` 入选；`error` 不当作通过或未通过，2 小时后重试；`below` 与 `not_found` 只要前四个条件仍满足，24 小时后复查（已知话题只重读播放量）；`pass` 不再复查。每轮最多查 20 部、间隔 5 秒；搜索和读话题都轮流用登记的抖音号，并受每个号的额度和暂停管（见 overview「抖音账号」）。没有配置 DTK 时无法查话题，看板显示「抖音话题未检查」，没有剧会入选（`douyin.required=false` 可关闭这个条件）。看板在 `not_found`、`error`、`below` 时显示原因、「去抖音找」链接和「指定话题」：成员填入话题编号后立即读取播放量，记为人工指定，此后复查只重读该话题。
+**抖音话题播放量**（`src/server/hits/douyin-topic.ts`）：抖音搜索结果的播放数全是 0，所以用话题播放量。只对前四个条件都满足的剧查：用红果剧名调 DTK `search/posts?keyword=<剧名>&count=20&include_raw=true`，在 `raw.text_extra[]` 里找名字与剧名规范化后（NFKC、小写、去空格标点符号）**完全相同**的话题，不算「…后续」「…完整版」「…第N季」等变体（各季是红果上的不同作品，有各自的话题）；再调 `hashtag?hashtag_id=` 读 `view_count`（`content_count` 为作品数）。结果按剧保存（`douyin_topics`）：`pass` 超过阈值、`below` 未超过、`not_found` 没有同名话题、`error` DTK 失败（小号登录过期、限流、风控等）。每轮选片拿保存的播放量和当前阈值重新比一次，所以改了 `douyin.minPlays` 重启后，已读过的剧不用再读抖音就按新阈值算 `pass` 或 `below`（话题播放只涨不跌）。只有 `pass` 入选；`error` 不当作通过或未通过，2 小时后重试；`below` 与 `not_found` 只要前四个条件仍满足，24 小时后复查（已知话题只重读播放量）；`pass` 不再复查。每轮最多查 20 部、间隔 5 秒；搜索和读话题都轮流用登记的抖音号，并受每个号的额度和暂停管（见 overview「抖音账号」）。没有配置 DTK 时无法查话题，看板显示「抖音话题未检查」，没有剧会入选（`douyin.required=false` 可关闭这个条件）。看板在 `not_found`、`error`、`below` 时显示原因、「去抖音找」链接和「指定话题」：成员填入话题编号后立即读取播放量，记为人工指定，此后复查只重读该话题。
 
 **每天读一次话题播放量**（`src/server/hits/topic-daily.ts`）：每个北京日从 `MUSE_DATA_DOUYIN_TOPIC_DAILY_HOUR`（默认 6 点）起读一轮。数据站当天重启后会续跑未结束的一轮，跳过当天已经存下读数的剧。只读已经知道话题编号的剧（选片的话题检查找到的，或人工指定的）；找新话题仍归选片的话题检查。每读一部隔 `MUSE_DATA_DOUYIN_TOPIC_DAILY_INTERVAL_SECONDS`（默认 20）秒，和搜索一样轮流用登记的抖音号，受账号暂停和每个号每天的话题额度管。先后次序：最近 `MUSE_DATA_DOUYIN_TOPIC_RISING_DAYS`（默认 3）天每天都在涨的先读，其余按红果热度从高到低。所有号都暂停、额度用完或管理员停了读取时，这一轮就此停下，30 分钟后当天再试一次，只读还没读到的剧；到当天结束仍没读到的剧那天没有记录，曲线留空，不拿前一天的数或缓存顶上；单部读失败记一次失败，接着读下一部。每轮结束写一行日志（读了几部、失败几部、因什么停下）。
 
@@ -154,7 +154,8 @@ curl -s -H "$H" -F lease=… -F 'checks={"passed":true}' -F 'file=@剧本.docx' 
 | 方法与路径 | 对应网页接口 |
 | --- | --- |
 | `GET /api/muse-client/data/boards?platform=` | 平台的榜单目录 |
-| `GET /api/muse-client/data/boards/period?platform=&board=&period=&date=` | 一个榜单的日/周/月榜 |
+| `GET /api/muse-client/data/rank/options` | 数据榜筛选项 |
+| `GET /api/muse-client/data/boards/period?platform=&board=&period=&date=` | 一个榜单的日/周/月榜；也接受 `from`、`to`、`category` |
 | `GET /api/muse-client/data/works?…`、`/works/:id`、`/facets?…` | 作品搜索、详情、题材 |
 | `GET /api/muse-client/data/hits/board?filter=&q=&page=&limit=` | 储备看板 |
 | `POST /api/muse-client/data/hits/:workId/rush` | 立即转写，请求人记为该成员。**只为并入管理台以前发布的桌面 Muse（`dataRush`）保留**；网页 `POST /api/hits/:workId/rush` 和管理台 socket 一律 404。等不带 `dataRush` 的桌面版发布、旧客户端都不用了，再删掉这一行对应的路由、`HitStore.rush` 和 `app.ts` 里的路线 |
@@ -167,6 +168,8 @@ curl -s -H "$H" -F lease=… -F 'checks={"passed":true}' -F 'file=@剧本.docx' 
 | `GET /api/muse-client/data/originals/:id/chapters` | 这个原文版本的章节目录：`{chapters:[{index, title, characters}]}`，标题和 TXT 里一致，`characters` 是来源给的每章字数，没有时为 `null` |
 | `POST /api/muse-client/data/bookshelf/originals` | 把一个原文版本记进本人书架，和网页一样 |
 | `GET /api/muse-client/data/lvpaopao/status` | 绿泡泡采集端状态 |
+| `GET /api/muse-client/data/douyin-topic/board?from=&to=&category=` | 抖音日增榜 |
+| `GET /api/muse-client/data/douyin-collection?…`、`/douyin-collection/:id/days?days=` | 抖音全部收录和一部剧每天的记录 |
 
 ### 储备推送（唤醒云端 Muse 主 Bot）
 

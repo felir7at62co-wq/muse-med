@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import type { Stats } from 'node:fs'
+import { renameSync, type Stats } from 'node:fs'
 import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -40,6 +40,7 @@ const watcherHarness = vi.hoisted(() => ({
   deferredReady: 0,
   watchFiles: [] as FakeWatchFileControl[],
   nativeWatches: [] as FakeNativeWatchControl[],
+  onNativeOpen: undefined as (() => void) | undefined,
   statGates: [] as FakeStatGate[],
   statCalls: [] as string[],
 }))
@@ -53,6 +54,9 @@ vi.mock('node:fs', async (importOriginal) => {
       const control: FakeNativeWatchControl = { emitter, closeCalls: 0, options, path, listener }
       emitter.close = () => { control.closeCalls += 1 }
       watcherHarness.nativeWatches.push(control)
+      const onOpen = watcherHarness.onNativeOpen
+      watcherHarness.onNativeOpen = undefined
+      onOpen?.()
       return emitter
     },
     watchFile(path: string, _options: unknown, listener: FakeWatchFileControl['listener']) {
@@ -144,6 +148,7 @@ beforeEach(async () => {
   watcherHarness.deferredReady = 0
   watcherHarness.watchFiles.length = 0
   watcherHarness.nativeWatches.length = 0
+  watcherHarness.onNativeOpen = undefined
   watcherHarness.statGates.length = 0
   watcherHarness.statCalls.length = 0
   // The muse user root defaults to `$MUSE_HOME` or `~/.muse`; pin it inside a
@@ -770,6 +775,37 @@ describe('skill-filesystem recursive watch strategy', () => {
       expect(watcherHarness.watchFiles.some(control => control.path === native.path)).toBe(true)
     })
     await dispose()
+  })
+
+  it('reattaches when a recursive root is replaced while the native watcher opens', async () => {
+    const home = await tempDir('skill-watch-recursive-opening')
+    const root = join(home, 'skills')
+    const replacement = join(home, 'replacement')
+    await writeSkill(root, 'old-skill')
+    await writeSkill(replacement, 'new-skill')
+    const { ctx, dispose } = await mountRecursive(home, {
+      includeDefaultRoots: false, customSkillDirs: [root],
+    })
+    watcherHarness.onNativeOpen = () => {
+      renameSync(root, join(home, 'detached'))
+      renameSync(replacement, root)
+    }
+    try {
+      expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['new-skill'])
+      expect(watcherHarness.nativeWatches.map(watcher => watcher.closeCalls)).toEqual([1, 0])
+      expect(watcherHarness.watchFiles.map(watcher => watcher.path)).toEqual([root])
+      const native = watcherHarness.nativeWatches[1]!
+      const changed = Promise.withResolvers<undefined>()
+      ctx.on('skills/change', () => { changed.resolve(undefined) })
+      await writeSkill(root, 'added-skill')
+      native.listener('rename', 'added-skill')
+      await changed.promise
+      expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['added-skill', 'new-skill'])
+    } finally {
+      await dispose()
+    }
+    expect(watcherHarness.nativeWatches.map(watcher => watcher.closeCalls)).toEqual([1, 1])
+    expect(watcherHarness.watchFiles).toHaveLength(0)
   })
 
   it('keeps Chokidar for a root with a linked entry and switches when a linked entry appears', async () => {

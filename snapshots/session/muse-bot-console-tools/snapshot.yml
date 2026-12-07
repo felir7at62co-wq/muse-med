@@ -6,3 +6,4 @@ recording: authored
 header:
   class: muse-bot-console-tools
   pin: true
+writerOutput: true

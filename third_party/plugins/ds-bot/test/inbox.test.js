@@ -74,6 +74,26 @@ test('an approval waits in the inbox until it is answered; a DSH Agent one is no
   assert.equal(rt.inboxView().items.some(item => item.kind === 'approval'), false)
 })
 
+test('keeps the full spending explanation in the phone state and the inbox', async (t) => {
+  const { ctx, rt, call } = openHost(t)
+  await rt.load()
+  const chain = ctx.listeners.get('approval/request')
+  const request = (req, i = 0) => i < chain.length ? chain[i](req, () => request(req, i + 1)) : new Promise(() => {})
+  const reason = [...Array.from({ length: 26 }, (_, i) => `镜头 ${i + 1} 会生成一条新视频，沿用项目配置和原素材`), '合计 ¥18.70'].join('\n')
+  const outcome = request({ agent: { id: 'writer', session: { id: 'writer' } }, toolName: 'video_generate', reason,
+    callId: 'fee-total', money: true, signal: new AbortController().signal })
+  await new Promise(resolve => setImmediate(resolve))
+  const [approval] = rt.approvalsView()
+  const state = await call('state', {})
+  try {
+    assert.equal(approval.reason, reason)
+    assert.equal(state.value.inbox.items.find(item => item.ref === approval.id).text, reason)
+  } finally {
+    await call('approval-answer', { id: approval.id, choice: 'reject' })
+    await outcome
+  }
+})
+
 test('a money approval in a Bot\'s own chat races DSH\'s card, and only the owner\'s own Muse answers it', async (t) => {
   const { ctx, rt, call } = openHost(t)
   await rt.load()
@@ -86,12 +106,15 @@ test('a money approval in a Bot\'s own chat races DSH\'s card, and only the owne
   const settled = () => new Promise(resolve => setImmediate(resolve))
 
   const dsh = {}
+  // spend.js names the cost while it asks; the card carries it as `amount`, for the phone's own sum line.
+  rt.moneyCosts.set('call-9', 240)
   const outcome = ask('writer', dsh)
   await settled()
+  rt.moneyCosts.delete('call-9')
   const [card] = rt.approvalsView()
-  assert.deepEqual([card.money, card.botId, card.sessionId, card.reason, card.answerable], [true, 'writer', 'writer', 'Spends ¥2.40', true])
+  assert.deepEqual([card.money, card.botId, card.sessionId, card.reason, card.answerable, card.amount], [true, 'writer', 'writer', 'Spends ¥2.40', true, { fen: 240 }])
   const item = rt.inboxView().items.find(entry => entry.kind === 'approval')
-  assert.deepEqual([item.id, item.group, item.money, item.text], [`approval:${card.id}`, 'decide', true, 'Spends ¥2.40'])
+  assert.deepEqual([item.id, item.group, item.money, item.text, item.amount], [`approval:${card.id}`, 'decide', true, 'Spends ¥2.40', { fen: 240 }])
   // A chat app, a paired device or a Remote method cannot answer it.
   assert.throws(() => rt.answerApproval(card.id, 'allow'), { code: 'bot/refused' })
   assert.equal((await rt.channelCall('approval-answer', { id: card.id, choice: 'allow' })).error?.code, 'bot/refused')
@@ -102,10 +125,11 @@ test('a money approval in a Bot\'s own chat races DSH\'s card, and only the owne
   assert.equal(rt.approvalsView().length, 0)
   assert.equal(rt.inboxView().items.some(entry => entry.kind === 'approval'), false)
 
-  // DSH's own card, answered first, settles it too.
+  // DSH's own card, answered first, settles it too. A card asked without a cost carries no amount.
   const again = {}
   const second = ask('writer', again)
   await settled()
+  assert.equal(rt.approvalsView()[0].amount, undefined)
   again.answer('rejected')
   assert.equal(await second, 'rejected')
   assert.equal(rt.approvalsView().length, 0)

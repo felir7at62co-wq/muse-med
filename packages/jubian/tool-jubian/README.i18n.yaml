@@ -18,17 +18,17 @@
   en: bbff250eba0f1b89
   zh: 0a618f05cc88ee2b
 /deepseek-ai-dsh-tool-jubian/use-this-package/upload-a-screenplay-and-create-a-project:
-  en: 7574f7623678380f
-  zh: 8b4c309e9bc44cf9
+  en: add4de37406a343f
+  zh: b9d35e5e92b10be7
 /deepseek-ai-dsh-tool-jubian/use-this-package/share-an-existing-project:
-  en: c64b54adca702d57
-  zh: 7461a972262a5692
+  en: f72a4a53cbf3b451
+  zh: a0c48ad76bba0649
 /deepseek-ai-dsh-tool-jubian/use-this-package/when-to-choose-it:
   en: 3e727cc488c745d7
   zh: f206150acd568066
 /deepseek-ai-dsh-tool-jubian/use-this-package/extract-or-reuse-existing-video:
-  en: 05d2096cc4024533
-  zh: 92261e3ac811e461
+  en: 2c6caef026a5a068
+  zh: 0a1a36bfa2b03214
 /deepseek-ai-dsh-tool-jubian/use-this-package/conversation-video-selection:
   en: 238f5f32810209f4
   zh: 7dbb166f853ccf58
@@ -39,20 +39,23 @@
   en: 94922876847fd5e4
   zh: be4c63fa7e88b47a
 /deepseek-ai-dsh-tool-jubian/use-this-package/the-token-settings-page:
-  en: d5f382e6442c459d
-  zh: 3d1bc3ed43a1c390
+  en: 6915ef5bdca9403b
+  zh: e291d2f147292e8d
 /deepseek-ai-dsh-tool-jubian/use-this-package/the-image-route-remote-namespace:
   en: 49f1e6ef203989a3
   zh: d0ddbdec1df58443
 /deepseek-ai-dsh-tool-jubian/use-this-package/the-tools:
-  en: cfb70b021142ca7d
-  zh: 9a9a16a47556b83c
+  en: 5e3d5a18645bee30
+  zh: d6480d5ab817185f
 /deepseek-ai-dsh-tool-jubian/use-this-package/account-pool-claims:
   en: 68c5994090adba15
   zh: fe026f16ce38818a
+/deepseek-ai-dsh-tool-jubian/use-this-package/paid-submission-follows-the-user-s-words:
+  en: 55d7cfef08374453
+  zh: 9cc86ebf9d641174
 /deepseek-ai-dsh-tool-jubian/use-this-package/background-operation-watching:
-  en: 78cf48e08e58adca
-  zh: c5306bf7d02c1be4
+  en: 221d066907de445b
+  zh: 7124039aef9195c4
 /deepseek-ai-dsh-tool-jubian/use-this-package/the-naming-convention:
   en: 125e1a08a1111b0a
   zh: d4c9994038a450a7
@@ -60,14 +63,14 @@
   en: 0142059a94a84e4a
   zh: 2a128bb535442382
 /deepseek-ai-dsh-tool-jubian/use-this-package/the-organization-index:
-  en: 73ab25fa2c4aca85
-  zh: 0880269dc38bfb90
+  en: 44f484e06b284a59
+  zh: 4c542513fd7f0383
 /deepseek-ai-dsh-tool-jubian/use-this-package/scoped-model-settings:
   en: 920f1843f5d61420
   zh: 31086c4a275ff7c0
 /deepseek-ai-dsh-tool-jubian/use-this-package/the-storyboard-native-video-channel:
-  en: eb64fd0bcc78d190
-  zh: cabd98216c66e2cb
+  en: 478ad8bde81fc435
+  zh: 9ccf490a6f3b727a
 /deepseek-ai-dsh-tool-jubian/use-this-package/the-paid-image-route:
   en: cb5c977cbbc65111
   zh: afd0220788d13d23
@@ -78,17 +81,17 @@
   en: e83c96e27f2c8c5a
   zh: a942b86cceb0340f
 /deepseek-ai-dsh-tool-jubian/use-this-package/the-asset-sync-service-for-the-asset-card:
-  en: 2a18931eb6a21971
-  zh: 2a97b9470f6f5405
+  en: dfcd46e1893dbcbd
+  zh: 88fc96ec6952321c
 /deepseek-ai-dsh-tool-jubian/use-this-package/the-generation-status-service-for-the-cut-card:
   en: ffe6452ea5a593f4
   zh: ca1deb2bce34c67b
 /deepseek-ai-dsh-tool-jubian/use-this-package/writing-safely-idempotency-and-the-ledger:
-  en: 1c1d2835c2a57f5f
-  zh: 93a34631118751b7
+  en: 9a228b637a6cce09
+  zh: e1d37e106f3c8b29
 /deepseek-ai-dsh-tool-jubian/use-this-package/errors:
-  en: c0038fc4c33e72e8
-  zh: 561ab97bdbada1c4
+  en: 47c5d9bd80c7cfda
+  zh: f87067f7f1984a83
 /deepseek-ai-dsh-tool-jubian/use-this-package/submitting-an-asynchronous-stage:
   en: 53d4f694936a692b
   zh: 256af4ac3cbe8934
@@ -183,8 +186,8 @@
   en: 4c29fa07e83d79f5
   zh: 537e382d22728304
 /deepseek-ai-dsh-tool-jubian/known-limitations-and-deferred-work:
-  en: 046cb3fda44993c4
-  zh: bbf6541f737f3c72
+  en: 39d3f703cde79d56
+  zh: 0bc5b677b311204d
 /deepseek-ai-dsh-tool-jubian/known-limitations-and-deferred-work/dev-note:
   en: 64ee46559b704be8
   zh: 29e47b77c4e476e1

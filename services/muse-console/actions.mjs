@@ -3,22 +3,23 @@
  * what is written once.
  *
  * Each action takes the request context (server.mjs `contextOf`) and a plain input: it checks the viewer's rights, makes
- * and records the change, and returns what the store returned. It throws an error whose `status` says why: 403 when the
- * viewer may not, 404 when the subject does not exist, 400 for a bad input, 409 when the subject's state refuses it
+ * and records the change, and returns what the store returned. Errors created here carry a stable `code` and an HTTP
+ * `status`: 403 when the viewer may not, 404 when the subject does not exist, 400 for a bad input, 409 when the subject's state refuses it
  * (`message` is the store's code, for example `claimed_by_other` with the `claim`, `final_locked`, `version_changed`).
  * Callers turn those into pages or answers; nothing here renders or reads a request.
  */
 import {manages} from './access.mjs';
 import {recordChange,transaction} from './state.mjs';
-import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode} from './scripts.mjs';
-import {groupsOf,rightsOf,taskForClaim} from './taskdata.mjs';
+import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode,uploadScript} from './scripts.mjs';
+import {groupsOf,groupOfReader,rightsOf,taskForClaim,dramaTasksReader,startedReader} from './taskdata.mjs';
 import {setTags,undoTagEntry,restoreTagEntry} from './script-origins.mjs';
-import {writePeople,undoPeople,overridesOf,withManagers,noteQuota,quotaNotes,LEADLESS} from './people.mjs';
+import {writePeople,undoPeople,overridesOf,withManagers,noteQuota,quotaNotes,peopleLog,LEADLESS} from './people.mjs';
 import {currentPeople,groupPeople,writeViewers,quotaTick} from './cycle.mjs';
 import {clearMovedQuotas,restoreShare} from './quota.mjs';
 import {TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet} from './tasks.mjs';
 
-const refuse=(code,status)=>Object.assign(Error(code),{status});
+const refuse=(code,status)=>Object.assign(Error(code),{code,status});
+const stoppedNow=(ctx,id)=>ctx.org.current()?.members.some(member=>member.id===id&&member.disabled===true)===true;
 
 // ---- 剧本库 ----
 
@@ -48,6 +49,19 @@ export const mayShelve=ctx=>manages(ctx.scope)||ctx.leads.has(ctx.me.id);
  * @returns {boolean} Whether they may.
  */
 export const mayAssignClaims=ctx=>manages(ctx.scope)||ctx.leads.has(ctx.me.id);
+const claimTargets=ctx=>manages(ctx.scope)?ctx.names.members.map(member=>member.id):[...(ctx.leads.get(ctx.me.id)?.keys()??[])];
+
+/**
+ * Check who may receive a drama. Clearing the claim requires dispatch rights too.
+ * @param {object} ctx Request context.
+ * @param {string|null} target Account to receive it, or null to clear the claim.
+ * @returns {void}
+ * @throws {Error} 403 outside the viewer's dispatch scope, or 409 when the account is stopped.
+ */
+export function checkClaimTarget(ctx,target){
+ if(!mayAssignClaims(ctx)||target&&!claimTargets(ctx).includes(target))throw refuse('forbidden',403);
+ if(target&&stoppedNow(ctx,target))throw refuse('assignee_disabled',409);
+}
 /**
  * Whether the viewer withdraws 定稿: leads, the owner and full administrators (owner 11-28).
  * @param {object} ctx Request context.
@@ -55,69 +69,184 @@ export const mayAssignClaims=ctx=>manages(ctx.scope)||ctx.leads.has(ctx.me.id);
  */
 export const mayWithdrawFinal=ctx=>manages(ctx.scope)||ctx.scope.role==='lead';
 /**
- * The people the viewer may hand a drama to, by name.
+ * The people the viewer may hand a drama to, by name: people in a group (a drama is held for a group, owner 12-03), all
+ * of them for the owner and full administrators, a lead's own members for a lead.
  * @param {object} ctx Request context.
  * @returns {[string,string][]} Account and name, sorted by name; empty when the viewer hands nothing on.
  */
 export function claimAssignees(ctx){
  if(!mayAssignClaims(ctx))return [];
- const everyone=manages(ctx.scope)?ctx.names.members.filter(member=>!member.disabled).map(member=>member.id):[...(ctx.leads.get(ctx.me.id)?.keys()??[])];
- return [...new Set(everyone)].map(id=>[id,ctx.names.nameOf(id)]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
+ const groupOf=groupOfReader(groupsOf(ctx));
+ return [...new Set(claimTargets(ctx))].filter(id=>!ctx.names.isDisabled(id)&&groupOf(id)!==null).map(id=>[id,ctx.names.nameOf(id)]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
 }
 
 const scriptOf=(ctx,id)=>{const found=getScript(ctx.state,Number(id));if(!found)throw refuse('not_found',404);return found;};
 const recordScript=(ctx,id,change)=>recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(id),...change});
+const placeOf=ctx=>{const place=groupsOf(ctx);return {place,groupOf:groupOfReader(place)};};
 
 /**
- * Claim a script's drama for the viewer; their group's task table gets a row for it.
+ * The group the viewer selects for: the group they lead, else the first one listing them.
  * @param {object} ctx Request context.
- * @param {{id:number}} input Any script of the drama.
- * @returns {{changed:boolean,claim:{account:string,at:number}}} The claim afterwards.
+ * @returns {string} The group.
+ * @throws {Error} 409 `no_group` when the viewer is in no group.
  */
-export function claimDrama(ctx,{id}){
- const found=scriptOf(ctx,id);
- // The claim and its task row are one change: a row that cannot move takes the claim back too, so retrying the claim
- // does the whole thing again.
- return transaction(ctx.state,()=>{
-  const made=claimScript(ctx.state,{id:found.script.id,account:ctx.me.id,now:ctx.now});
-  if(made.changed){recordScript(ctx,found.script.id,{after:{claim:ctx.me.id}});taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:ctx.me.id});}
-  return made;
- });
+function ownGroup(ctx){
+ const {place,groupOf}=placeOf(ctx),group=groupOf(ctx.me.id);
+ if(!group||!place.groups.has(group))throw refuse('no_group',409);
+ return group;
 }
+
+// Hold a drama for a group and give the group its task row, as one change.
+function holdFor(ctx,{found,account,group,via,bot=null}){
+ const made=claimScript(ctx.state,{id:found.script.id,account,group,bot,now:ctx.now});
+ let task=null;
+ if(made.changed){recordScript(ctx,found.script.id,{after:{claim:account,group}});task=taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account,group,via});}
+ return {...made,task:task?.id??null};
+}
+
 /**
- * Give a drama up (its claimant) or take it back (the claimant's lead, administrators, the owner).
+ * Select a script's drama for the viewer's group (owner 12-03, 选中即进任务): the group holds it and its task table gets a
+ * row for it, as one change; any member selects for their group.
+ * @param {object} ctx Request context.
+ * @param {{id:number,bot?:string|null}} input Any script of the drama, and the Bot that selects it for the viewer (null when
+ *  they click 我来做 themselves).
+ * @returns {{changed:boolean,claim:{account:string,at:number,group:string|null,bot:string|null},task:number|null}} The hold afterwards and the row made.
+ * @throws {Error} 409 `no_group`, `held_by_other_group` (with `claim`), `archived`, `claim_row_not_moved`.
+ */
+export function claimDrama(ctx,{id,bot=null}){
+ const found=scriptOf(ctx,id);
+ if(stoppedNow(ctx,ctx.me.id))throw refuse('assignee_disabled',409);
+ const group=ownGroup(ctx);
+ // The hold and its task row are one change: a row that cannot move takes the hold back too, so selecting again does
+ // the whole thing again.
+ return transaction(ctx.state,()=>holdFor(ctx,{found,account:ctx.me.id,group,via:bot?'muse':'library',bot}));
+}
+
+/**
+ * Whether the viewer puts a held drama back (owner 12-03): whoever selected it, the lead of the group it is held for,
+ * the owner and full administrators. A claim not yet read into a group keeps its earlier rule (its claimant's lead).
+ * @param {object} ctx Request context.
+ * @param {{account:string,group:string|null}} claim The hold.
+ * @returns {boolean} Whether they may.
+ */
+export function mayReleaseHold(ctx,claim){
+ if(!claim)return false;
+ if(claim.account===ctx.me.id||manages(ctx.scope))return true;
+ return claim.group?groupsOf(ctx).heads.get(claim.group)===ctx.me.id:!!ctx.leads.get(ctx.me.id)?.has(claim.account);
+}
+
+/**
+ * What putting a drama back would withdraw: its live task rows, each with whether it has started. A started row keeps
+ * the drama held.
  * @param {object} ctx Request context.
  * @param {{id:number}} input Any script of the drama.
- * @returns {{changed:boolean,claim:{account:string,at:number}|null}} The claim before.
+ * @returns {{tasks:Array<{task:object,started:boolean}>,blocked:boolean}} The rows, oldest first, and whether any started.
+ */
+export function releasePlan(ctx,{id}){
+ const found=scriptOf(ctx,id),started=startedReader(ctx);
+ const tasks=dramaTasksReader(ctx)(found.script.id).map(task=>({task,started:started(task)}));
+ return {tasks,blocked:tasks.some(item=>item.started)};
+}
+
+/**
+ * Put a drama back (owner 12-03, 放回): the rows that have not started are withdrawn (deleted, so the task log keeps them
+ * and an undo brings them back), the hold goes and the drama is free again, its 30 days counted from now; all as one
+ * change. A drama whose row has started is put back only after that row is withdrawn in the task table.
+ * @param {object} ctx Request context.
+ * @param {{id:number}} input Any script of the drama.
+ * @returns {{changed:boolean,claim:{account:string,at:number,group:string|null}|null,tasks:number[]}} The hold before and the rows withdrawn.
+ * @throws {Error} 404 when nobody holds it; 403 `forbidden`; 409 `task_started` (with `tasks`, the started rows).
  */
 export function releaseDrama(ctx,{id}){
  const found=scriptOf(ctx,id),claim=found.script.claim;
  if(!claim)throw refuse('not_found',404);
- const own=claim.account===ctx.me.id;
- if(!own&&!(manages(ctx.scope)||ctx.leads.get(ctx.me.id)?.has(claim.account)))throw refuse('forbidden',403);
- const done=releaseClaim(ctx.state,{id:found.script.id,account:ctx.me.id,now:ctx.now,force:!own});
- recordScript(ctx,found.script.id,{before:{claim:claim.account},after:{claim:null}});
- return done;
+ if(!mayReleaseHold(ctx,claim))throw refuse('forbidden',403);
+ return putBack(ctx,found,claim);
 }
+// The rows that have not started go, then the hold; a started row stops it all.
+function putBack(ctx,found,claim){
+ return transaction(ctx.state,()=>{
+  const plan=releasePlan(ctx,{id:found.script.id});
+  if(plan.blocked)throw Object.assign(Error('task_started'),{status:409,tasks:plan.tasks.filter(item=>item.started).map(item=>item.task.id)});
+  for(const {task} of plan.tasks)deleteTask(ctx.state,{id:task.id,actor:ctx.me.id,now:ctx.now});
+  const done=releaseClaim(ctx.state,{id:found.script.id,account:ctx.me.id,now:ctx.now,force:claim.account!==ctx.me.id});
+  const withdrawn=plan.tasks.map(item=>item.task.id);
+  recordScript(ctx,found.script.id,{before:{claim:claim.account,group:claim.group},after:{claim:null,tasks:withdrawn}});
+  return {...done,tasks:withdrawn};
+ });
+}
+
 /**
- * Hand a drama to someone, or clear it (`to` null); the new claimant's group gets a task row for it.
+ * Give a drama a task row again (进任务): for a drama its group holds without a live row, by anyone of that group.
+ * @param {object} ctx Request context.
+ * @param {{id:number}} input Any script of the drama.
+ * @returns {{task:number|null}} The row made, or null when one was there.
+ * @throws {Error} 404 when nobody holds it; 403 for someone outside the group it is held for.
+ */
+export function holdTaskDrama(ctx,{id}){
+ const found=scriptOf(ctx,id),claim=found.script.claim;
+ if(!claim?.group)throw refuse('not_found',404);
+ if(!manages(ctx.scope)&&!groupsOf(ctx).members.get(claim.group)?.has(ctx.me.id))throw refuse('forbidden',403);
+ return transaction(ctx.state,()=>({task:taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:claim.account,group:claim.group,via:'library'})?.id??null}));
+}
+
+/**
+ * Hand a drama to someone, or clear it (`to` null, which puts it back as 放回 does: its rows that have not started are
+ * withdrawn); a drama handed on is held for that person's group, which gets a task row for it.
  * @param {object} ctx Request context.
  * @param {{id:number,to:string|null}} input Any script of the drama and the account to give it to.
- * @returns {{changed:boolean,claim:{account:string,at:number}|null}} The claim afterwards.
+ * @returns {{changed:boolean,claim:{account:string,at:number,group:string|null}|null}} The hold afterwards.
+ * @throws {Error} 403 `forbidden`; 409 `no_group` when that person is in no group, `task_started` when clearing a drama whose row started.
  */
 export function assignDrama(ctx,{id,to}){
  const found=scriptOf(ctx,id);
- if(!mayAssignClaims(ctx))throw refuse('forbidden',403);
- const target=to||null,allowed=manages(ctx.scope)?ctx.names.members.map(member=>member.id):[...(ctx.leads.get(ctx.me.id)?.keys()??[])];
- if(target&&!allowed.includes(target))throw refuse('forbidden',403);
- // The new claim and the row's move to the new group are one change; handing it to the person who already has it is
+ const target=to||null;
+ checkClaimTarget(ctx,target);
+ const group=target?placeOf(ctx).groupOf(target):null;
+ if(target&&!group)throw refuse('no_group',409);
+ if(!target){const claim=found.script.claim;if(!claim)return {changed:false,claim:null};putBack(ctx,found,claim);return {changed:true,claim:null};}
+ // The new hold and the row's move to the new group are one change; handing it to the person who already has it is
  // no change at all, so nothing is recorded.
  return transaction(ctx.state,()=>{
-  const before=found.script.claim,done=assignClaim(ctx.state,{id:found.script.id,to:target,now:ctx.now});
+  const before=found.script.claim,done=assignClaim(ctx.state,{id:found.script.id,to:target,group,now:ctx.now});
   if(!done.changed)return done;
-  if(target)taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:target});
-  recordScript(ctx,found.script.id,{before:{claim:before?.account??null},after:{claim:target}});
+  if(target)taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:target,group,via:'library'});
+  recordScript(ctx,found.script.id,{before:{claim:before?.account??null,group:before?.group??null},after:{claim:target,group}});
   return done;
+ });
+}
+
+/**
+ * Upload a script on the web (owner 12-03), from one of two places. From 剧本库 (`entry` 'library') anyone in a group,
+ * and the owner and full administrators, adds it to the shared library unselected; `select` selects it for the
+ * uploader's group straight away. From 任务表 (`entry` 'tasks', 上传剧本并建任务) those who add task rows add it and hold
+ * it for a group with its row: a lead for their own group, the owner and administrators for the group they name.
+ * @param {object} ctx Request context.
+ * @param {{entry:'library'|'tasks',title:string,text:string,source:string,rid:string,into?:number|null,select?:boolean,group?:string|null}} input
+ * @returns {{id:number,created:boolean,episodes:number,before:number,claim:object|null,task:number|null}} The script, whether this try stored it, its episodes, the characters before its first episode, and its hold and row.
+ * @throws {Error} 403 `forbidden`; 400 `group_required` and the upload's refusals (`uploadScript`); 409 those of selecting.
+ */
+export function uploadScriptFor(ctx,{entry,title,text,source,rid,into=null,select=false,group:named=null}){
+ const {place,groupOf}=placeOf(ctx),admin=manages(ctx.scope),mine=groupOf(ctx.me.id);
+ let group=null;
+ if(entry==='tasks'){
+  if(!rightsOf(ctx,place).create)throw refuse('forbidden',403);
+  group=admin?named:place.headed;
+  if(!group||!place.groups.has(group))throw refuse('group_required',400);
+ }else{
+  if(!admin&&!mine)throw refuse('forbidden',403);
+  if(select)group=ownGroup(ctx);
+ }
+ return transaction(ctx.state,()=>{
+  const stored=uploadScript(ctx.state,{title,text,source,rid,into,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),
+   mayAddToAny:admin,heldByOthers:claim=>claim.group===null?claim.account!==ctx.me.id:!place.members.get(claim.group)?.has(ctx.me.id),now:ctx.now});
+  if(stored.created){
+   setTags(ctx.state,{id:stored.id,kind:'source',values:[source],actor:ctx.me.id,now:ctx.now});
+   recordScript(ctx,stored.id,{after:{uploaded:{source,entry}}});
+  }
+  const found=getScript(ctx.state,stored.id);
+  const held=group?holdFor(ctx,{found,account:ctx.me.id,group,via:entry==='tasks'?'upload':'library'}):null;
+  return {...stored,claim:held?.claim??found.script.claim,task:held?.task??null};
  });
 }
 /**
@@ -225,7 +354,7 @@ export function undoScriptTag(ctx,{id,entry,restore=false}){
 
 // ---- 任务表 ----
 
-const taskPlace=ctx=>{const place=groupsOf(ctx);return {place,rights:rightsOf(ctx,place),checks:{isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>place.groups.has(id)}};};
+const taskPlace=ctx=>{const place=groupsOf(ctx);return {place,rights:rightsOf(ctx,place),checks:{isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>place.groups.has(id),isDisabled:id=>stoppedNow(ctx,id)}};};
 const assignable=(ctx,rights,id)=>{
  const task=getTask(ctx.state,Number(id));
  if(!task||task.deletedAt||!rights.sees(task)||!rights.assigns(task))throw refuse(task?'forbidden':'not_found',task?403:404);
@@ -233,9 +362,9 @@ const assignable=(ctx,rights,id)=>{
 };
 
 /**
- * Add a row; a lead's row is always their own group's.
+ * Add a row for active crew. A lead's row is always in their own group.
  * @param {object} ctx Request context.
- * @param {{fields:Record<string,string>}} input Form values (title, group, script, episodes, style, sheet).
+ * @param {{fields:Record<string,unknown>}} input The task fields.
  * @returns {{id:number,batch:number}} The new row.
  */
 export function createTaskRow(ctx,{fields}){
@@ -244,31 +373,31 @@ export function createTaskRow(ctx,{fields}){
  return createTask(ctx.state,{actor:ctx.me.id,fields:rights.allGroups?fields:{...fields,group:place.headed},now:ctx.now,checks});
 }
 /**
- * Undo log entries, each of which the viewer may undo.
+ * Undo log entries the viewer may undo. If any would put a stopped account back on a task, the whole undo is refused.
  * @param {object} ctx Request context.
  * @param {{batches:number[]}} input The entries' batches (1–50).
  * @returns {object|null} The undo's own entry, or null when nothing of them still held.
  */
 export function undoTaskEntries(ctx,{batches}){
- const {rights}=taskPlace(ctx);
+ const {rights,checks}=taskPlace(ctx);
  if(!batches.length||batches.length>50||!batches.every(Number.isSafeInteger))throw refuse('invalid',400);
  for(const row of ctx.state.prepare(`SELECT DISTINCT task_id task,tag_set "set" FROM task_log WHERE batch IN (${batches.map(()=>'?').join(',')})`).all(...batches))
   if(!rights.undoes({task:row.task,set:row.set}))throw refuse('forbidden',403);
- return undoBatches(ctx.state,{batches,actor:ctx.me.id,now:ctx.now});
+ return undoBatches(ctx.state,{batches,actor:ctx.me.id,now:ctx.now,isDisabled:checks.isDisabled});
 }
 /**
- * Put a row, or a tag set, back as it was at a log entry.
+ * Put a row, or a tag set, back as it was at a log entry. A row restore that would add a stopped account is refused.
  * @param {object} ctx Request context.
  * @param {{batch:number,set?:string|null,task?:number|null}} input The entry, and the tag set or the row.
  * @returns {object|null} The restore's own entry, or null when it was already so.
  */
 export function restoreTaskEntry(ctx,{batch,set=null,task=null}){
- const {rights}=taskPlace(ctx);
+ const {rights,checks}=taskPlace(ctx);
  if(!Number.isSafeInteger(batch))throw refuse('invalid',400);
  if(set){if(!rights.tags||!Object.hasOwn(TAG_SETS,set))throw refuse('forbidden',403);return restoreSet(ctx.state,{set,batch,actor:ctx.me.id,now:ctx.now});}
  const row=getTask(ctx.state,Number(task));
  if(!row||!rights.undoes({task:row.id,set:null}))throw refuse('forbidden',403);
- return restoreTask(ctx.state,{task:row.id,batch,actor:ctx.me.id,now:ctx.now});
+ return restoreTask(ctx.state,{task:row.id,batch,actor:ctx.me.id,now:ctx.now,isDisabled:checks.isDisabled});
 }
 /**
  * Add, rename, recolour, move or delete a tag.
@@ -316,11 +445,13 @@ export function againTaskRow(ctx,{id,style}){
 export function saveTaskRow(ctx,{id,version,fields,newTags={}}){
  const {rights,checks}=taskPlace(ctx),task=assignable(ctx,rights,id),changes={...fields};
  if(!rights.allGroups)changes.group=task.group;
- for(const set of Object.keys(TAG_SETS)){
-  const name=(newTags[set]?.name??'').trim();
-  if(name&&rights.tags)changes[set]=String(addTag(ctx.state,{set,name,color:TAG_COLORS.includes(newTags[set].color)?newTags[set].color:'blue',actor:ctx.me.id,now:ctx.now}).id);
- }
- return saveTask(ctx.state,{id:task.id,version,actor:ctx.me.id,changes,now:ctx.now,checks});
+ return transaction(ctx.state,()=>{
+  for(const set of Object.keys(TAG_SETS)){
+   const name=(newTags[set]?.name??'').trim();
+   if(name&&rights.tags)changes[set]=String(addTag(ctx.state,{set,name,color:TAG_COLORS.includes(newTags[set].color)?newTags[set].color:'blue',actor:ctx.me.id,now:ctx.now}).id);
+  }
+  return saveTask(ctx.state,{id:task.id,version,actor:ctx.me.id,changes,now:ctx.now,checks});
+ });
 }
 
 // ---- 账号 ----
@@ -367,8 +498,8 @@ function peopleNow(ctx){
  */
 function afterPeopleChange(ctx){
  const deps={config:ctx.config,org:ctx.org,state:ctx.state,now:ctx.now};
- try{writeViewers(deps);}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}
- try{quotaTick({...deps,records:ctx.records(),enforced:ctx.config.quotaEnforced});}catch(error){console.error(JSON.stringify({level:'error',code:'quota_tick_failed',reason:String(error?.message??'').slice(0,60)}));}
+ try{writeViewers({...deps,records:ctx.records});}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}
+ try{quotaTick({...deps,records:ctx.records()});}catch(error){console.error(JSON.stringify({level:'error',code:'quota_tick_failed',reason:String(error?.message??'').slice(0,60)}));}
 }
 
 /**
@@ -398,7 +529,7 @@ function clearShares(ctx,batch){
  * People already so are left out of the batch. Nobody changes the owner, who sees everyone whatever groups say.
  * @param {object} ctx Request context.
  * @param {{accounts:string[],field:string,value:string|boolean}} input People (1–200), the field and its new value.
- * @returns {{batch:number|null,changed:number}} The batch (null when nobody needed the change) and how many fields changed.
+ * @returns {{batch:number|null,changed:number,targets:Array<{target:string,field:string}>}} The batch (null when nobody needed the change), how many fields changed, and each changed person (or, for `head`, group) with its field.
  * @throws {Error} 403 `forbidden` or `owner_protected`; 400 `invalid_field` (部门 among them), `nobody`, `unknown_person`, `invalid_group`, `invalid_manager`, `one_lead`.
  */
 export function regroupPeople(ctx,{accounts,field,value}){
@@ -440,10 +571,10 @@ export function regroupPeople(ctx,{accounts,field,value}){
    changes.push({account,field,value,before:now.managerLabel(account),after:value?ctx.names.nameOf(value):NO_MANAGER_LABEL});
   }
  }
- if(!changes.length)return {batch:null,changed:0};
+ if(!changes.length)return {batch:null,changed:0,targets:[]};
  const batch=transaction(ctx.state,()=>{const made=writePeople(ctx.state,{changes,actor:ctx.me.id,now:ctx.now});clearShares(ctx,made);return made;});
  afterPeopleChange(ctx);
- return {batch,changed:changes.length};
+ return {batch,changed:changes.length,targets:changes.map(change=>({target:change.account,field:change.field}))};
 }
 
 /**
@@ -452,7 +583,7 @@ export function regroupPeople(ctx,{accounts,field,value}){
  * monthly amount as far as it still has room, all in the undo's transaction; what did not fit is noted as `missing`.
  * @param {object} ctx Request context.
  * @param {{batch:number}} input The batch.
- * @returns {{batch:number,restored:Array<{account:string,group:string,fen:number,missing:number}>}} The undo's batch and the shares given back.
+ * @returns {{batch:number,restored:Array<{account:string,group:string,fen:number,missing:number}>,targets:Array<{target:string,field:string}>}} The undo's batch, the shares given back, and each person (or group) the undo changed with its field.
  * @throws {Error} 403 `forbidden`; 400 `invalid`; 404 `not_found`; 409 `undone` or `superseded`.
  */
 export function undoPeopleChange(ctx,{batch}){
@@ -465,7 +596,8 @@ export function undoPeopleChange(ctx,{batch}){
   const restored=quotaNotes(ctx.state,batch).filter(item=>item.kind==='cleared'&&groups.get(item.group)?.has(item.account))
    .map(item=>restoreShare(ctx.state,{account:item.account,group:item.group,fen:item.fen,now:ctx.now}));
   noteQuota(ctx.state,{batch:undo,kind:'restored',items:restored});
-  return {batch:undo,restored};
+  const targets=peopleLog(ctx.state,{batch:undo})[0].rows.map(row=>({target:row.account,field:row.field}));
+  return {batch:undo,restored,targets};
  });
  afterPeopleChange(ctx);
  return made;

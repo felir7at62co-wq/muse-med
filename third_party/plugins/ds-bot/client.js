@@ -309,6 +309,9 @@ var JA = {
   "Approved people": "承認済みの人",
   "Everyone who can talk": "話せる人全員",
   "Only me": "自分だけ",
+  "Replies": "返信",
+  "Only when @": "@ のときだけ",
+  "Every message": "すべてのメッセージ",
   "New chats": "新しいチャット",
   "A Bot each": "それぞれに Bot",
   "To the default Bot": "デフォルトの Bot へ",
@@ -2025,6 +2028,9 @@ var JA = {
   // Balance and costs, IM settings and background work
   Spending: "支出",
   "Ask me before spending more than (CNY)": "一定額を超える支出は事前に確認する（元）",
+  "Only calls made on this computer": "このコンピューターでの呼び出しのみ",
+  "This account spent {amount} (all devices, chat included)": "このアカウントの支出 {amount}（すべての端末、チャット含む）",
+  "Only on this computer; the account's total quota is on the gateway": "このコンピューターでのみ有効。アカウント全体の上限はゲートウェイ側です",
   "Answered elsewhere or withdrawn": "別の場所で回答済み、または取り下げ",
   "Withdrawn": "取り下げ済み",
   "Paused after {n} rounds with no output": "{n} 回続けて成果がなかったため一時停止",
@@ -2073,7 +2079,13 @@ var JA = {
   "Last 30 days": "過去 30 日",
   "Running low": "残りわずか",
   "Generation spend": "生成の費用",
-  "Chat words": "会話の文字数",
+  "Chat tokens": "会話のトークン",
+  "Spent, chat included": "支出（チャット含む）",
+  "Image and video spend": "画像・動画の費用",
+  "{name} account · all devices": "{name} のアカウント・すべての端末",
+  "This account · all devices": "このアカウント・すべての端末",
+  "Whole company": "会社全体",
+  "You and your members": "あなたとメンバーの合計",
   "Jobs": "ジョブ",
   "Used this month": "今月の使用額",
   "Episode {n}": "第 {n} 話",
@@ -3367,6 +3379,9 @@ var KO = {
   "Approved people": "승인된 사람",
   "Everyone who can talk": "대화 가능한 모든 사람",
   "Only me": "나만",
+  "Replies": "답장",
+  "Only when @": "@할 때만",
+  "Every message": "모든 메시지",
   "New chats": "새 채팅",
   "A Bot each": "각각의 Bot",
   "To the default Bot": "기본 Bot으로",
@@ -5122,6 +5137,9 @@ var KO = {
   // Balance and costs, IM settings and background work
   Spending: "지출",
   "Ask me before spending more than (CNY)": "이 금액을 넘는 지출은 먼저 확인받기(위안)",
+  "Only calls made on this computer": "이 컴퓨터에서 한 호출만",
+  "This account spent {amount} (all devices, chat included)": "이 계정 지출 {amount} (모든 기기, 채팅 포함)",
+  "Only on this computer; the account's total quota is on the gateway": "이 컴퓨터에서만 적용됩니다. 계정 전체 한도는 게이트웨이에 있습니다",
   "Answered elsewhere or withdrawn": "다른 곳에서 답변했거나 철회됨",
   "Withdrawn": "철회됨",
   "Paused after {n} rounds with no output": "{n}회 연속 결과가 없어 일시 중지됨",
@@ -5170,7 +5188,13 @@ var KO = {
   "Last 30 days": "최근 30일",
   "Running low": "곧 소진",
   "Generation spend": "생성 비용",
-  "Chat words": "대화 글자 수",
+  "Chat tokens": "대화 토큰",
+  "Spent, chat included": "지출(채팅 포함)",
+  "Image and video spend": "이미지·영상 비용",
+  "{name} account · all devices": "{name} 계정 · 모든 기기",
+  "This account · all devices": "이 계정 · 모든 기기",
+  "Whole company": "회사 전체",
+  "You and your members": "본인과 팀원 합계",
   "Jobs": "작업",
   "Used this month": "이번 달 사용액",
   "Episode {n}": "{n}화",
@@ -6464,6 +6488,9 @@ var ES = {
   "Approved people": "Personas aprobadas",
   "Everyone who can talk": "Quien pueda hablar",
   "Only me": "Solo yo",
+  "Replies": "Respuestas",
+  "Only when @": "Solo con @",
+  "Every message": "Cada mensaje",
   "New chats": "Chats nuevos",
   "A Bot each": "Un Bot para cada uno",
   "To the default Bot": "Al Bot predeterminado",
@@ -8221,6 +8248,9 @@ var ES = {
   // Balance and costs, IM settings and background work
   Spending: "Gasto",
   "Ask me before spending more than (CNY)": "Preguntarme antes de gastar más de (CNY)",
+  "Only calls made on this computer": "Solo las llamadas de este ordenador",
+  "This account spent {amount} (all devices, chat included)": "Esta cuenta gastó {amount} (todos los dispositivos, chat incluido)",
+  "Only on this computer; the account's total quota is on the gateway": "Solo en este ordenador; el límite total de la cuenta está en la pasarela",
   "Answered elsewhere or withdrawn": "Respondido en otro lugar o retirado",
   "Withdrawn": "Retirada",
   "Waiting for an answer": "Esperando una respuesta",
@@ -8267,7 +8297,13 @@ var ES = {
   "Last 30 days": "Últimos 30 días",
   "Running low": "Casi agotado",
   "Generation spend": "Gasto en generación",
-  "Chat words": "Palabras de chat",
+  "Chat tokens": "Tokens de chat",
+  "Spent, chat included": "Gastado (chat incluido)",
+  "Image and video spend": "Gasto en imágenes y vídeos",
+  "{name} account · all devices": "Cuenta de {name} · todos los dispositivos",
+  "This account · all devices": "Esta cuenta · todos los dispositivos",
+  "Whole company": "Toda la empresa",
+  "You and your members": "Tú y tus miembros",
   "Jobs": "Trabajos",
   "Used this month": "Usado este mes",
   "Episode {n}": "Episodio {n}",
@@ -9559,6 +9595,9 @@ var FR = {
   "Approved people": "Personnes approuvées",
   "Everyone who can talk": "Quiconque peut parler",
   "Only me": "Moi seulement",
+  "Replies": "Réponses",
+  "Only when @": "Seulement avec @",
+  "Every message": "Chaque message",
   "New chats": "Nouveaux chats",
   "A Bot each": "Un Bot chacun",
   "To the default Bot": "Au Bot par défaut",
@@ -11275,6 +11314,9 @@ var FR = {
   // Balance and costs, IM settings and background work
   Spending: "Dépenses",
   "Ask me before spending more than (CNY)": "Me demander avant de dépenser plus de (CNY)",
+  "Only calls made on this computer": "Uniquement les appels de cet ordinateur",
+  "This account spent {amount} (all devices, chat included)": "Ce compte a dépensé {amount} (tous les appareils, chat compris)",
+  "Only on this computer; the account's total quota is on the gateway": "Uniquement sur cet ordinateur ; le plafond total du compte est sur la passerelle",
   "Answered elsewhere or withdrawn": "Répondu ailleurs ou retiré",
   "Withdrawn": "Retirée",
   "Paused after {n} rounds with no output": "En pause après {n} tours sans résultat",
@@ -11323,7 +11365,13 @@ var FR = {
   "Last 30 days": "30 derniers jours",
   "Running low": "Presque épuisé",
   "Generation spend": "Dépenses de génération",
-  "Chat words": "Mots de discussion",
+  "Chat tokens": "Jetons de discussion",
+  "Spent, chat included": "Dépensé (chat compris)",
+  "Image and video spend": "Dépenses d'images et de vidéos",
+  "{name} account · all devices": "Compte de {name} · tous les appareils",
+  "This account · all devices": "Ce compte · tous les appareils",
+  "Whole company": "Toute l'entreprise",
+  "You and your members": "Vous et vos membres",
   "Jobs": "Tâches",
   "Used this month": "Utilisé ce mois-ci",
   "Episode {n}": "Épisode {n}",
@@ -12617,6 +12665,9 @@ var DE = {
   "Approved people": "Freigegebene Personen",
   "Everyone who can talk": "Alle, die schreiben dürfen",
   "Only me": "Nur ich",
+  "Replies": "Antworten",
+  "Only when @": "Nur bei @",
+  "Every message": "Jede Nachricht",
   "New chats": "Neue Chats",
   "A Bot each": "Je ein eigener Bot",
   "To the default Bot": "An den Standard-Bot",
@@ -14374,6 +14425,9 @@ var DE = {
   // Balance and costs, IM settings and background work
   Spending: "Ausgaben",
   "Ask me before spending more than (CNY)": "Vor Ausgaben über diesem Betrag fragen (CNY)",
+  "Only calls made on this computer": "Nur Aufrufe auf diesem Computer",
+  "This account spent {amount} (all devices, chat included)": "Dieses Konto hat {amount} ausgegeben (alle Geräte, inkl. Chat)",
+  "Only on this computer; the account's total quota is on the gateway": "Nur auf diesem Computer; das Gesamtlimit des Kontos liegt auf dem Gateway",
   "Answered elsewhere or withdrawn": "Anderswo beantwortet oder zurückgezogen",
   "Withdrawn": "Zurückgezogen",
   "Waiting for an answer": "Wartet auf eine Antwort",
@@ -14420,7 +14474,13 @@ var DE = {
   "Last 30 days": "Letzte 30 Tage",
   "Running low": "Fast aufgebraucht",
   "Generation spend": "Generierungskosten",
-  "Chat words": "Chat-Wörter",
+  "Chat tokens": "Chat-Tokens",
+  "Spent, chat included": "Ausgaben (inkl. Chat)",
+  "Image and video spend": "Bild- und Videokosten",
+  "{name} account · all devices": "Konto von {name} · alle Geräte",
+  "This account · all devices": "Dieses Konto · alle Geräte",
+  "Whole company": "Gesamtes Unternehmen",
+  "You and your members": "Du und deine Mitglieder",
   "Jobs": "Aufträge",
   "Used this month": "Diesen Monat verbraucht",
   "Episode {n}": "Folge {n}",
@@ -15580,6 +15640,9 @@ var ZH = {
   Usage: "用量",
   Spending: "花费",
   "Ask me before spending more than (CNY)": "超过这个金额的花费要先问我（元）",
+  "Only calls made on this computer": "只算这台电脑上的调用",
+  "This account spent {amount} (all devices, chat included)": "这个账号已花 {amount}（所有设备，含聊天）",
+  "Only on this computer; the account's total quota is on the gateway": "只在这台电脑生效；账号的总额度在网关",
   Account: "账号",
   Cancel: "取消",
   Delete: "删除",
@@ -15690,6 +15753,9 @@ var ZH = {
   "Approved people": "已批准的人",
   "Everyone who can talk": "能说话的人",
   "Only me": "只有我",
+  "Replies": "回话",
+  "Only when @": "只有 @ 才回",
+  "Every message": "一直在线",
   "New chats": "新聊天",
   "A Bot each": "各建一个 Bot",
   "To the default Bot": "交给默认 Bot",
@@ -17425,7 +17491,13 @@ var ZH = {
   "Last 30 days": "近 30 天",
   "Running low": "快用完",
   "Generation spend": "生成花费",
-  "Chat words": "对话字数",
+  "Chat tokens": "对话 Token",
+  "Spent, chat included": "已花（含聊天）",
+  "Image and video spend": "出图出片花费",
+  "{name} account · all devices": "{name} 的账号 · 所有设备",
+  "This account · all devices": "这个账号 · 所有设备",
+  "Whole company": "全公司",
+  "You and your members": "你和组员合计",
   "Jobs": "任务",
   "Used this month": "本月已用",
   "Episode {n}": "第 {n} 集",
@@ -18662,12 +18734,12 @@ function sideChatsOf(roster, botId) {
   return Array.isArray(chats) ? chats : [];
 }
 function parseSideLine(line) {
-  const trimmed2 = String(line ?? "").trim();
-  if (!trimmed2.startsWith("/")) return null;
-  const gap = trimmed2.search(/\s/);
-  const token = gap === -1 ? trimmed2 : trimmed2.slice(0, gap);
+  const trimmed = String(line ?? "").trim();
+  if (!trimmed.startsWith("/")) return null;
+  const gap = trimmed.search(/\s/);
+  const token = gap === -1 ? trimmed : trimmed.slice(0, gap);
   if (token !== "/side") return null;
-  const args = gap === -1 ? "" : trimmed2.slice(gap + 1);
+  const args = gap === -1 ? "" : trimmed.slice(gap + 1);
   return { args, bare: args.trim() === "" };
 }
 function sideQueryMatches(query) {
@@ -28247,8 +28319,8 @@ function FontField({ label, value, kind = "ui", save, fonts = [], load }) {
   const isOpen = place !== null;
   (0, import_react16.useLayoutEffect)(() => registerPopupOwner(button, menu), []);
   const recommended = kind === "code" ? CODE_FONT_PRESETS : UI_FONT_PRESETS;
-  const trimmed2 = query.trim();
-  const needle = trimmed2.toLowerCase();
+  const trimmed = query.trim();
+  const needle = trimmed.toLowerCase();
   const defaultLabel = t("System default");
   const { showDefault, showCurrentCustom, filteredRecommended, filteredInstalled, canUseCustom, navItems } = (0, import_react16.useMemo)(() => {
     const recLower = new Set(recommended.map((font) => font.toLowerCase()));
@@ -28260,13 +28332,13 @@ function FontField({ label, value, kind = "ui", save, fonts = [], load }) {
     const recList = needle === "" ? recommended : recommended.filter((font) => font.toLowerCase().includes(needle));
     const instList = needle === "" ? installed : installed.filter((font) => font.toLowerCase().includes(needle));
     const exactMatch = needle !== "" && (recLower.has(needle) || instLower.has(needle) || (value ?? "").toLowerCase() === needle);
-    const customAllowed = trimmed2 !== "" && !exactMatch && trimmed2.length <= MAX_FONT && FONT_TEXT2.test(trimmed2) && !/\/\*|\*\//.test(trimmed2);
+    const customAllowed = trimmed !== "" && !exactMatch && trimmed.length <= MAX_FONT && FONT_TEXT2.test(trimmed) && !/\/\*|\*\//.test(trimmed);
     const items = [];
     if (showDef) items.push({ kind: "default", value: null, label: defaultLabel });
     if (showCurr) items.push({ kind: "current", value, label: value });
     for (const font of recList) items.push({ kind: "rec", value: font, label: font });
     for (const font of instList) items.push({ kind: "inst", value: font, label: font });
-    if (customAllowed) items.push({ kind: "custom", value: trimmed2, label: trimmed2 });
+    if (customAllowed) items.push({ kind: "custom", value: trimmed, label: trimmed });
     return {
       showDefault: showDef,
       showCurrentCustom: showCurr,
@@ -28275,7 +28347,7 @@ function FontField({ label, value, kind = "ui", save, fonts = [], load }) {
       canUseCustom: customAllowed,
       navItems: items
     };
-  }, [recommended, fonts, needle, trimmed2, defaultLabel, value]);
+  }, [recommended, fonts, needle, trimmed, defaultLabel, value]);
   const clampedActive = navItems.length > 0 ? Math.min(activeIdx, navItems.length - 1) : -1;
   const close = () => {
     setPlace(null);
@@ -28476,7 +28548,7 @@ function FontField({ label, value, kind = "ui", save, fonts = [], load }) {
         canUseCustom ? (0, import_react16.createElement)(
           "div",
           { className: "bt-font-custom-box" },
-          renderOption({ value: trimmed2, label: trimmed2 }, `custom:${trimmed2}`, true)
+          renderOption({ value: trimmed, label: trimmed }, `custom:${trimmed}`, true)
         ) : null
       )
     ), portalTarget) : null
@@ -29822,7 +29894,7 @@ var IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 var isName = (value) => typeof value === "string" && IDENT.test(value);
 var OPERATORS = ["==", "!=", "<=", ">=", "&&", "||", "+", "-", "*", "/", "%", "<", ">", "!", "?", ":", "(", ")", ","];
 function tokenize(source) {
-  const tokens = [];
+  const tokens2 = [];
   let at = 0;
   while (at < source.length) {
     const char = source[at];
@@ -29832,13 +29904,13 @@ function tokenize(source) {
     }
     const number = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(source.slice(at));
     if (number) {
-      tokens.push({ kind: "number", value: Number(number[0]), at });
+      tokens2.push({ kind: "number", value: Number(number[0]), at });
       at += number[0].length;
       continue;
     }
     const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(source.slice(at));
     if (name) {
-      tokens.push({ kind: "name", value: name[0], at });
+      tokens2.push({ kind: "name", value: name[0], at });
       at += name[0].length;
       continue;
     }
@@ -29855,23 +29927,23 @@ function tokenize(source) {
         end += 1;
       }
       if (end >= source.length) fail(`unclosed string at ${at + 1}`);
-      tokens.push({ kind: "string", value: text, at });
+      tokens2.push({ kind: "string", value: text, at });
       at = end + 1;
       continue;
     }
     const operator = OPERATORS.find((op) => source.startsWith(op, at));
     if (operator === void 0) fail(`unexpected ${JSON.stringify(char)} at ${at + 1}`);
-    tokens.push({ kind: "op", value: operator, at });
+    tokens2.push({ kind: "op", value: operator, at });
     at += operator.length;
   }
-  return tokens;
+  return tokens2;
 }
 var BINARY = [["||"], ["&&"], ["==", "!="], ["<", "<=", ">", ">="], ["+", "-"], ["*", "/", "%"]];
 function parse(source) {
-  const tokens = tokenize(source);
+  const tokens2 = tokenize(source);
   let index = 0;
   let depth = 0;
-  const peek = () => tokens[index];
+  const peek = () => tokens2[index];
   const isOp = (value) => peek()?.kind === "op" && peek().value === value;
   const expect = (value) => {
     if (!isOp(value)) fail(peek() ? `expected "${value}" at ${peek().at + 1}` : `expected "${value}" at the end`);
@@ -29939,9 +30011,9 @@ function parse(source) {
     }
     return { type: "call", name: token.value, args };
   };
-  if (tokens.length === 0) fail("the formula is empty");
+  if (tokens2.length === 0) fail("the formula is empty");
   const tree = ternary();
-  if (index < tokens.length) fail(`unexpected "${peek().value}" at ${peek().at + 1}`);
+  if (index < tokens2.length) fail(`unexpected "${peek().value}" at ${peek().at + 1}`);
   return tree;
 }
 function namesIn(node, found = /* @__PURE__ */ new Set()) {
@@ -33126,8 +33198,8 @@ var normalizePieces = (value) => {
   const out = [];
   for (const item of list) {
     if (typeof item !== "string") continue;
-    const trimmed2 = item.trim();
-    if (trimmed2 !== "") out.push(trimmed2);
+    const trimmed = item.trim();
+    if (trimmed !== "") out.push(trimmed);
   }
   return out;
 };
@@ -34408,8 +34480,8 @@ var ACTION_NAMES = { click: "Click", doubleClick: "Double click", rightClick: "R
 var actionName = (method) => {
   const known = ACTION_NAMES[method];
   if (known !== void 0) return known;
-  const words2 = String(method ?? "").replace(/^cua_driver_native__/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").trim();
-  return words2 === "" ? "Computer" : words2[0].toUpperCase() + words2.slice(1);
+  const words = String(method ?? "").replace(/^cua_driver_native__/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").trim();
+  return words === "" ? "Computer" : words[0].toUpperCase() + words.slice(1);
 };
 function ComputerCallRow({ sessionId, call: call2, roster, actions, hooks }) {
   const { value: argValue } = toolArgs(call2);
@@ -38014,9 +38086,9 @@ function cardActions(source) {
     noteCardBox: (sessionId, callId, box) => source.set((state) => put(state, "boxes", sessionId, callId, box, Object.is))
   };
 }
-function hostOf2(place, words2) {
+function hostOf2(place, words) {
   let next;
-  for (const [key, host] of Object.entries(words2 ?? {})) {
+  for (const [key, host] of Object.entries(words ?? {})) {
     if (host.turn !== place.turn) continue;
     if (host.step === place.step) return key;
     if (host.step > place.step && (next === void 0 || host.step < next.step)) next = { key, step: host.step };
@@ -38024,8 +38096,8 @@ function hostOf2(place, words2) {
   return next?.key;
 }
 function cardsOf(state, sessionId, key) {
-  const words2 = state.words[sessionId];
-  return Object.entries(state.calls[sessionId] ?? {}).filter(([, place]) => hostOf2(place, words2) === key).sort(([, a], [, b2]) => a.step - b2.step || a.order - b2.order).map(([callId]) => callId);
+  const words = state.words[sessionId];
+  return Object.entries(state.calls[sessionId] ?? {}).filter(([, place]) => hostOf2(place, words) === key).sort(([, a], [, b2]) => a.step - b2.step || a.order - b2.order).map(([callId]) => callId);
 }
 function useBubbleCalls({ useBubbleCards, actions, sessionId, turn, step, hosting }) {
   const key = `${turn}:${step}`;
@@ -39584,7 +39656,7 @@ function createDockMotion(env) {
       const seat = slot.closest("[data-leaving]") ? void 0 : seats.get(slot.dataset.bot);
       return { slot, from: seat?.getBoundingClientRect(), to: seat ? slot.getBoundingClientRect() : void 0 };
     });
-    const words2 = label && lead ? [label.getBoundingClientRect(), lead.getBoundingClientRect()] : null;
+    const words = label && lead ? [label.getBoundingClientRect(), lead.getBoundingClientRect()] : null;
     let ride = null;
     for (const { slot, from, to } of pairs) {
       if (!from) {
@@ -39596,8 +39668,8 @@ function createDockMotion(env) {
       slot.style.transform = `translate(${round2(move.x)}px,${round2(move.y)}px)${Math.abs(move.scale - 1) > 1e-3 ? ` scale(${round2(move.scale, 4)})` : ""}`;
       ride ??= { x: to.left - from.left, y: to.top - from.top };
     }
-    if (words2) {
-      const [from, to] = words2;
+    if (words) {
+      const [from, to] = words;
       ride = { x: to.left - from.left, y: to.top + to.height / 2 - from.top - from.height / 2 };
       const back = { x: round2(-ride.x * (1 - p)), y: round2(-ride.y * (1 - p)) };
       lead.style.transform = `translate(${back.x}px,${back.y}px)`;
@@ -40082,7 +40154,7 @@ function InboxApprovalCard({ approval, bot, actions, showBot = false, readOnly =
   const label = approval.taskTitle ? `${approval.taskTitle} · ${approval.tool}` : approval.tool;
   const detailText = typeof approval.detail?.text === "string" && approval.detail.text.trim() !== "" ? approval.detail.text : "";
   const reason = cleanApprovalReason(approval, detailText);
-  const scopeText = canAlways ? alwaysAllowScopeLabel(approval.alwaysAllow) : "";
+  const scopeText2 = canAlways ? alwaysAllowScopeLabel(approval.alwaysAllow) : "";
   return (0, import_react41.createElement)(
     "div",
     { className: "bt-mw-card", role: "group", "aria-label": t("{name} is waiting for your approval", { name: bot.name }) },
@@ -40091,7 +40163,7 @@ function InboxApprovalCard({ approval, bot, actions, showBot = false, readOnly =
     reason ? (0, import_react41.createElement)("div", { className: "bt-mw-reason" }, reason) : null,
     approval.review ? (0, import_react41.createElement)("div", { className: "bt-mw-reason", role: "status" }, approval.review.status === "reviewing" ? t("Reviewing this action…") : approval.review.reason) : null,
     approval.detail?.code ? (0, import_react41.createElement)("code", { className: "bt-mw-code", title: approval.detail.code }, approval.detail.code) : null,
-    scopeText ? (0, import_react41.createElement)("div", { className: "bt-mw-scope" }, scopeText) : null,
+    scopeText2 ? (0, import_react41.createElement)("div", { className: "bt-mw-scope" }, scopeText2) : null,
     // Answering here resolves the request and withdraws the Bot's own DSH card,
     // so group, task and own-chat approvals all get buttons.
     approval.answerable ? (0, import_react41.createElement)(
@@ -40923,7 +40995,9 @@ function openItem(item, actions) {
     else if (item.kind === "approval" || item.kind === "computer") actions.openApproval?.(item.roomId);
     else if (item.kind === "goal") actions.openGoal?.(item.roomId);
   } else if (item.botId !== void 0) {
-    actions.openSession(item.botId);
+    const questionSession = item.kind === "question" && item.taskId === void 0 ? item.sessionId : void 0;
+    if (questionSession === void 0) actions.openSession(item.botId);
+    else actions.openSession(questionSession, { exact: true });
     actions.closeInbox?.();
     if (item.taskId !== void 0) actions.openTaskDeck?.(item.botId, item.taskId);
     else if (item.kind === "question") jumpToQuestion(item.ref);
@@ -47462,7 +47536,9 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
         "data-bot-id": id,
         title: waitPreview || preview || bot.name,
         onClick: () => actions.openSession(id),
-        onContextMenu
+        onContextMenu,
+        // Muse: the desktop boot scene lands its spider on this tile's avatar (apps/desktop/src/preload-boot-tile.ts).
+        "data-main-bot-tile": ""
       },
       (0, import_react65.createElement)(BotAvatar, { bot, size: 60, state, main: true, im, rig: true }),
       (0, import_react65.createElement)("span", { className: "bt-tile-name" }, bot.name),
@@ -49464,15 +49540,14 @@ function summarize(view, range, keep = () => true, seriesOf = () => "all") {
   }
   return result;
 }
-function trimmed(value) {
-  const text = value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2);
-  return text.includes(".") ? text.replace(/\.?0+$/, "") : text;
-}
-function compact(count) {
-  for (const [size, unit] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]]) {
-    if (count >= size * 0.9995) return `${trimmed(count / size)}${unit}`;
+var compactFormats = /* @__PURE__ */ new Map();
+function compact(count, locale = "en-US") {
+  let format = compactFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
+    compactFormats.set(locale, format);
   }
-  return String(Math.round(count));
+  return format.format(count < 1e3 ? Math.round(count) : count);
 }
 function percent2(part, whole2) {
   if (!(whole2 > 0) || !(part > 0)) return "0";
@@ -49496,6 +49571,7 @@ var soften = (paint, strength = 1) => {
   return paint.startsWith("linear-gradient(") ? paint.replace(/#[0-9a-f]{6}/gi, mix2) : mix2(paint);
 };
 var full = (count) => new Intl.NumberFormat(dateLocale()).format(Math.round(count));
+var short = (count) => compact(count, dateLocale());
 var hitRate = (sum) => percent2(sum.cacheRead, sum.input + sum.cacheRead);
 var dates = (options) => new Intl.DateTimeFormat(dateLocale(), { timeZone: "UTC", ...options });
 var hourText = (ms) => `${String(new Date(ms).getUTCHours()).padStart(2, "0")}:00`;
@@ -49611,7 +49687,7 @@ ${names}`, { box: boxRef });
 function Stats({ range, total, previous }) {
   const shown = useTween(total.total);
   const change = previous > 0 ? Math.round((total.total - previous) / previous * 100) : null;
-  const cell = (label, value) => (0, import_react69.createElement)("div", { className: "bt-us-stat" }, (0, import_react69.createElement)("span", { className: "bt-us-stat-label" }, label), (0, import_react69.createElement)("span", { className: "bt-us-stat-value" }, value));
+  const cell = (label, value, title = void 0) => (0, import_react69.createElement)("div", { className: "bt-us-stat" }, (0, import_react69.createElement)("span", { className: "bt-us-stat-label" }, label), (0, import_react69.createElement)("span", { className: "bt-us-stat-value", title }, value));
   return (0, import_react69.createElement)(
     "section",
     { className: "bt-us-stats", style: { "--i": 0 } },
@@ -49621,8 +49697,8 @@ function Stats({ range, total, previous }) {
       (0, import_react69.createElement)("span", { className: "bt-us-stat-label" }, lastText(range)),
       (0, import_react69.createElement)(
         "span",
-        { className: "bt-us-stat-value" },
-        compact(shown),
+        { className: "bt-us-stat-value", title: full(total.total) },
+        short(shown),
         (0, import_react69.createElement)("small", null, t("tokens")),
         change === null ? null : (0, import_react69.createElement)(
           "span",
@@ -49632,7 +49708,7 @@ function Stats({ range, total, previous }) {
       )
     ),
     cell(t("Cache hit rate"), `${hitRate(total)}%`),
-    cell(t("Output"), compact(total.output)),
+    cell(t("Output"), short(total.output), full(total.output)),
     cell(t("Calls"), full(total.calls))
   );
 }
@@ -49664,7 +49740,7 @@ function Chart({ range, columns: columns2, series, tipSeries, by, onBy, onPick }
       (0, import_react69.createElement)(
         "div",
         { className: "bt-us-plot", "data-hover": hover === null ? void 0 : "", onMouseLeave: () => setHover(null) },
-        [1, 0.5].map((level) => (0, import_react69.createElement)("div", { key: level, className: "bt-us-grid", style: { bottom: `${level * 100}%` } }, (0, import_react69.createElement)("span", null, compact(top * level)))),
+        [1, 0.5].map((level) => (0, import_react69.createElement)("div", { key: level, className: "bt-us-grid", style: { bottom: `${level * 100}%` } }, (0, import_react69.createElement)("span", null, short(top * level)))),
         (0, import_react69.createElement)("div", { className: "bt-us-grid bt-us-base", style: { bottom: 0 } }, (0, import_react69.createElement)("span", null, "0")),
         (0, import_react69.createElement)(
           "div",
@@ -49690,7 +49766,7 @@ function Chart({ range, columns: columns2, series, tipSeries, by, onBy, onPick }
             { key, className: "bt-us-tip-row" },
             (0, import_react69.createElement)("i", { className: "bt-us-dot", style: { background: tipOf.get(key)?.fill } }),
             (0, import_react69.createElement)("span", null, tipOf.get(key)?.name),
-            (0, import_react69.createElement)("b", null, compact(value))
+            (0, import_react69.createElement)("b", null, short(value))
           ))
         ) : null
       ),
@@ -49739,7 +49815,7 @@ function Row2({ kind, glyph, name, sub, sum, whole: whole2, fill: fill2, index, 
       ),
       (0, import_react69.createElement)("span", { className: "bt-us-track" }, (0, import_react69.createElement)("span", { style: { width: `${width}%`, background: fill2 } }))
     ),
-    (0, import_react69.createElement)("span", { className: "bt-us-row-num" }, (0, import_react69.createElement)("b", null, compact(sum.total)), (0, import_react69.createElement)("small", null, `${percent2(sum.total, whole2)}%`))
+    (0, import_react69.createElement)("span", { className: "bt-us-row-num" }, (0, import_react69.createElement)("b", null, short(sum.total)), (0, import_react69.createElement)("small", null, `${percent2(sum.total, whole2)}%`))
   );
 }
 function ListCard({ title, count, index, children }) {
@@ -49962,8 +50038,31 @@ function SpendLimit({ roster, actions, run: run2 }) {
     (0, import_react69.createElement)("span", null, label),
     (0, import_react69.createElement)("input", { className: "bt-input bt-set-number", type: "number", min: 0, max: SPEND_LIMIT_MAX_YUAN, step: 100, "aria-label": label, value: text, onChange: (event) => setText(event.target.value), onBlur: commit, onKeyDown: (event) => {
       if (event.key === "Enter") event.target.blur();
-    } })
+    } }),
+    (0, import_react69.createElement)("small", { className: "bt-us-limit-note" }, t("Only on this computer; the account's total quota is on the gateway"))
   );
+}
+var keyMs = (key) => new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8, 10)), Number(key.slice(11, 13))).getTime();
+function AccountSpend({ actions, from, to }) {
+  const [fen, setFen] = (0, import_react69.useState)(null);
+  (0, import_react69.useEffect)(() => {
+    setFen(null);
+    if (typeof actions.museAccountSpent !== "function") return void 0;
+    let live = true;
+    Promise.resolve(actions.museAccountSpent({ from, to })).then(
+      (value) => {
+        if (live) setFen(Number.isFinite(value?.fen) ? value.fen : null);
+      },
+      () => {
+        if (live) setFen(null);
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, [from, to]);
+  if (fen === null) return null;
+  return (0, import_react69.createElement)("span", { className: "bt-us-scope" }, t("This account spent {amount} (all devices, chat included)", { amount: yuanText(fen / 100) }));
 }
 function Skeleton2() {
   return (0, import_react69.createElement)(
@@ -50196,9 +50295,13 @@ function UsagePage({ roster, actions, focusId, run: run2 = (promise) => promise 
       )
     ];
   }
+  const spanned = spanOf(range, view.now);
+  const spendTo = keyMs(range.from ? spanned.to : view.now) + HOUR_MS;
   return render(
     body,
     (0, import_react69.createElement)(Tabs, { label: t("Time range"), value: rangeId, onChange: chooseRange, options: rangeOptions, boxRef: tabs, tour: "usage-tabs" }),
+    (0, import_react69.createElement)("span", { className: "bt-us-scope" }, t("Only calls made on this computer")),
+    focusId ? null : (0, import_react69.createElement)(AccountSpend, { actions, from: keyMs(spanned.from), to: spendTo }),
     view.scanning ? (0, import_react69.createElement)("span", { className: "bt-us-note", role: "status" }, t("Still reading older chats; totals may grow.")) : null,
     picking ? (0, import_react69.createElement)(SpanPicker, { span, today, oldest, active: activeDays, near: tabs, onPick: pickSpan, onClose: () => setPicking(false) }) : null
   );
@@ -50208,6 +50311,7 @@ var USAGE_CSS = `
 .bt-us-top{position:relative;z-index:4;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .bt-us-limit{margin-left:auto;display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:13px;color:var(--bt-ink-2)}
 .bt-us-limit .bt-set-number{width:96px}
+.bt-us-limit-note{font-size:12px;color:var(--bt-ink-3)}
 /* Scrolls instead of running past the page when the column is narrower than the tabs. */
 .bt-us-tabs{position:relative;display:inline-flex;flex:none;max-width:100%;overflow-x:auto;scrollbar-width:none;padding:3px;border-radius:999px;background:var(--bt-hover)}
 .bt-us-tabs::-webkit-scrollbar{display:none}
@@ -50250,6 +50354,7 @@ var USAGE_CSS = `
 .bt-us-tabs button:hover,.bt-us-tabs button[aria-pressed=true]{color:var(--bt-ink)}
 .bt-us-tabs:not([data-glide]) button[aria-pressed=true]{background:var(--bt-card)}
 .bt-us-tabs>.bt-thumb{top:3px;bottom:3px;border-radius:999px;background:var(--bt-card);box-shadow:0 1px 3px rgba(0,0,0,.08),0 0 0 .5px var(--bt-line-2)}
+.bt-us-scope{font-size:12px;line-height:16px;color:var(--bt-ink-3)}
 .bt-us-note{display:inline-flex;align-items:center;gap:8px;font-size:12px;line-height:16px;color:var(--bt-ink-3)}
 .bt-us-note::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--bt-accent);animation:bt-us-pulse 1.4s ease-in-out infinite}
 .bt-us-sheet{display:flex;flex-direction:column;gap:4px}
@@ -52705,11 +52810,11 @@ function Requests({ conn, run: run2, busy, actions, withSource = false }) {
   ));
 }
 var ACCESS_SCENES = [
-  ["direct", "Private chats: who can talk", "Private chats: commands and approvals"],
-  ["group", "Groups: who can talk", "Groups: commands and approvals"]
+  ["direct", "Private chats: who can talk", "Private chats: commands and approvals", [["all", "Everyone who can talk"], ["owner", "Only me"]]],
+  ["group", null, "Groups: commands and approvals", [["all", "Approved people"], ["owner", "Only me"]]]
 ];
 var WHO = [["paired", "Approved people"], ["everyone", "Everyone"]];
-var COMMANDS = [["all", "Everyone who can talk"], ["owner", "Only me"]];
+var GROUP_REPLIES = [["mention", "Only when @"], ["all", "Every message"]];
 var NEW_CHATS = [["own", "A Bot each"], ["default", "To the default Bot"]];
 var IDLE_DAYS = [["0", "Off"], ["7", "7 days"], ["30", "30 days"], ["90", "90 days"]];
 var idleOptions = (days) => IDLE_DAYS.some(([id]) => id === String(days)) ? IDLE_DAYS : [...IDLE_DAYS, [String(days), t("30 days").replace("30", String(days))]].sort((a, b2) => Number(a[0]) - Number(b2[0]));
@@ -52735,9 +52840,9 @@ function Access({ conn, busy, run: run2, actions }) {
     (0, import_react71.createElement)(
       "div",
       { className: "bt-set-card" },
-      ACCESS_SCENES.flatMap(([scene, whoLabel, commandLabel]) => [
-        (0, import_react71.createElement)(Choice2, { key: `${scene}-who`, label: whoLabel, options: WHO, value: access[scene].who, disabled: busy, onPick: (who) => run2(actions.imUpdate(conn.id, { access: { [scene]: { who } } })) }),
-        (0, import_react71.createElement)(Choice2, { key: `${scene}-commands`, label: commandLabel, options: COMMANDS, value: access[scene].commands, disabled: busy, onPick: (commands) => run2(actions.imUpdate(conn.id, { access: { [scene]: { commands } } })) })
+      ACCESS_SCENES.flatMap(([scene, whoLabel, commandLabel, commandOptions]) => [
+        whoLabel === null ? null : (0, import_react71.createElement)(Choice2, { key: `${scene}-who`, label: whoLabel, options: WHO, value: access[scene].who, disabled: busy, onPick: (who) => run2(actions.imUpdate(conn.id, { access: { [scene]: { who } } })) }),
+        (0, import_react71.createElement)(Choice2, { key: `${scene}-commands`, label: commandLabel, options: commandOptions, value: access[scene].commands, disabled: busy, onPick: (commands) => run2(actions.imUpdate(conn.id, { access: { [scene]: { commands } } })) })
       ])
     )
   );
@@ -52844,6 +52949,19 @@ function DetailView({ conn, status, roster, actions, onBack, renderFeishuSetting
           (0, import_react71.createElement)(
             "span",
             { className: "bt-set-control" },
+            chat.kind === "group" ? (0, import_react71.createElement)(
+              Segmented,
+              { label: `${t("Replies")} · ${chatName(conn, key, chat)}`, value: chat.responseMode ?? "mention" },
+              GROUP_REPLIES.map(([id, label]) => (0, import_react71.createElement)("button", {
+                key: id,
+                type: "button",
+                "aria-pressed": (chat.responseMode ?? "mention") === id,
+                disabled: busy,
+                onClick: () => {
+                  if ((chat.responseMode ?? "mention") !== id) void run2(actions.imChat(conn.id, { chatKey: key, responseMode: id }));
+                }
+              }, t(label)))
+            ) : null,
             (0, import_react71.createElement)(TargetMenu, {
               value: chat.target ?? null,
               roster,
@@ -55973,14 +56091,14 @@ var DSH_KEYWORDS = {
   "archived-sessions": "archived sessions history chats archive 归档 会话 历史 聊天"
 };
 var QUICK_IDS = ["general", "appearance", "models", "bots", "connectors", "usage"];
-var matches2 = (haystack, tokens) => tokens.every((token) => haystack.includes(token));
-var scoreSetting = (entry, raw, tokens) => {
+var matches2 = (haystack, tokens2) => tokens2.every((token) => haystack.includes(token));
+var scoreSetting = (entry, raw, tokens2) => {
   const titles = [entry.title, entry.label].filter(Boolean).map((text) => text.toLowerCase());
   const metas = [entry.meta, entry.group].filter(Boolean).map((text) => text.toLowerCase());
   if (titles.some((title) => title === raw)) return 4;
   if (titles.some((title) => title.startsWith(raw))) return 3;
-  if (titles.some((title) => tokens.every((token) => title.includes(token)))) return 2;
-  if (tokens.some((token) => titles.some((title) => title.includes(token)) || metas.some((meta) => meta.includes(token)))) return 1;
+  if (titles.some((title) => tokens2.every((token) => title.includes(token)))) return 2;
+  if (tokens2.some((token) => titles.some((title) => title.includes(token)) || metas.some((meta) => meta.includes(token)))) return 1;
   return 0;
 };
 var PER_KIND = 6;
@@ -55999,8 +56117,8 @@ function quickHits({ roster, pageAvailable = () => true, hasSurface = false }) {
 }
 function searchHits(query, { roster, extra = [], pageAvailable = () => true, hasSurface = false }) {
   const raw = query.trim().toLowerCase();
-  const tokens = raw.split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return [];
+  const tokens2 = raw.split(/\s+/).filter(Boolean);
+  if (tokens2.length === 0) return [];
   const settings = [
     ...SEARCH_ENTRIES.filter((entry) => pageAvailable(entry.page) && (!entry.requiresSurface || hasSurface)).map((entry) => ({
       ...entry,
@@ -56019,7 +56137,7 @@ function searchHits(query, { roster, extra = [], pageAvailable = () => true, has
       dshRow: row,
       haystack: `${row.label} ${row.id} dsh engine ${t("Engine")} ${DSH_KEYWORDS[row.id] ?? ""}`.toLowerCase()
     }))
-  ].filter((entry) => matches2(entry.haystack, tokens)).sort((a, b2) => scoreSetting(b2, raw, tokens) - scoreSetting(a, raw, tokens));
+  ].filter((entry) => matches2(entry.haystack, tokens2)).sort((a, b2) => scoreSetting(b2, raw, tokens2) - scoreSetting(a, raw, tokens2));
   const bots = (roster.bots ?? []).map((bot) => ({
     id: `bot:${bot.id}`,
     kind: "bot",
@@ -56029,7 +56147,7 @@ function searchHits(query, { roster, extra = [], pageAvailable = () => true, has
     page: "bots",
     target: bot.id,
     haystack: `${bot.name} ${bot.role ?? ""} ${bot.model ?? bot.appliedModel ?? ""}`.toLowerCase()
-  })).filter((entry) => matches2(entry.haystack, tokens)).slice(0, PER_KIND);
+  })).filter((entry) => matches2(entry.haystack, tokens2)).slice(0, PER_KIND);
   const rooms = (roster.rooms ?? []).map((room2) => ({
     id: `room:${room2.id}`,
     kind: "room",
@@ -56039,9 +56157,9 @@ function searchHits(query, { roster, extra = [], pageAvailable = () => true, has
     page: "groups",
     target: room2.id,
     haystack: `${room2.name} ${t("Group chats")}`.toLowerCase()
-  })).filter((entry) => matches2(entry.haystack, tokens)).slice(0, PER_KIND);
+  })).filter((entry) => matches2(entry.haystack, tokens2)).slice(0, PER_KIND);
   const usable = (roster.models ?? []).filter((entry) => !entry.needsKey && !isLocalRoute(entry.ref));
-  const models = usable.filter((entry) => matches2(`${entry.name ?? ""} ${entry.ref} ${entry.providerName ?? ""}`.toLowerCase(), tokens)).slice(0, 3).map((entry) => ({ id: `model:${entry.ref}`, kind: "model", title: entry.name ?? entry.ref, meta: entry.providerName ?? entry.ref.split("/")[0], page: "models", icon: "models" }));
+  const models = usable.filter((entry) => matches2(`${entry.name ?? ""} ${entry.ref} ${entry.providerName ?? ""}`.toLowerCase(), tokens2)).slice(0, 3).map((entry) => ({ id: `model:${entry.ref}`, kind: "model", title: entry.name ?? entry.ref, meta: entry.providerName ?? entry.ref.split("/")[0], page: "models", icon: "models" }));
   return [...settings, ...bots, ...rooms, ...models];
 }
 var KIND_TITLES = { setting: "Settings", bot: "Bots", room: "Group chats", model: "Models", action: "Models" };
@@ -60357,11 +60475,11 @@ function AssetCard({ block, hold, assetSession, assetSend, inputActions }) {
   );
   const confirmRow = confirm === null ? null : (() => {
     const fen = confirm.items.some((item) => typeof item.quote_fen !== "number") ? null : confirm.items.reduce((total, item) => total + item.quote_fen, 0);
-    const words2 = confirm.items.length === 1 ? confirm.items[0].name : t("{count} assets", { count: confirm.items.length });
+    const words = confirm.items.length === 1 ? confirm.items[0].name : t("{count} assets", { count: confirm.items.length });
     return (0, import_react88.createElement)(
       "div",
       { className: "bt-ac-confirm" },
-      (0, import_react88.createElement)("span", null, (0, import_react88.createElement)("b", null, words2), fen === null ? null : (0, import_react88.createElement)("b", { className: "bt-ac-num bt-ac-price" }, ` · ${money(fen)}`)),
+      (0, import_react88.createElement)("span", null, (0, import_react88.createElement)("b", null, words), fen === null ? null : (0, import_react88.createElement)("b", { className: "bt-ac-num bt-ac-price" }, ` · ${money(fen)}`)),
       (0, import_react88.createElement)("span", { className: "bt-ac-sp" }),
       (0, import_react88.createElement)("button", { type: "button", className: "bt-ac-btn", onClick: () => setConfirm(null) }, t("Cancel")),
       (0, import_react88.createElement)("button", { type: "button", className: "bt-ac-btn bt-ac-primary", onClick: () => ask(confirm.items) }, t("Generate"))
@@ -60519,10 +60637,8 @@ var ASSET_CARD_CSS = `
 }
 `;
 
-// src/client/console-card-model.js
+// src/shared/console-page.js
 var CONSOLE_TOOL = "muse_console_card";
-var CONSOLE_WORKSPACE = "muse-console";
-var CONSOLE_LIVE_MAX = 3;
 function consolePageOf(meta) {
   if (meta?.kind !== CONSOLE_TOOL || typeof meta.url !== "string") return void 0;
   let url;
@@ -60542,6 +60658,10 @@ function consolePageOf(meta) {
     ...figures === void 0 ? {} : { figures }
   };
 }
+
+// src/client/console-card-model.js
+var CONSOLE_WORKSPACE = "muse-console";
+var CONSOLE_LIVE_MAX = 3;
 function embeddedUrl(url) {
   const next = new URL(url);
   next.searchParams.set("embed", "card");
@@ -60582,11 +60702,12 @@ function createLiveSeats(max = CONSOLE_LIVE_MAX) {
 // src/client/console-figures.js
 var import_react89 = require("react");
 var yuan = (fen) => typeof fen === "number" ? `¥${(fen / 100).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—";
-var words = (n) => n >= 1e4 ? `${(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)}万` : String(n);
+var tokens = (count) => compact(count, dateLocale());
+var fullCount = (count) => new Intl.NumberFormat(dateLocale()).format(count);
 var RANGES2 = { today: "Today", "7d": "Last 7 days", month: "This month", last: "Last month", "30d": "Last 30 days" };
 var STATES2 = { done: "Done", failed: "Failed", running: "Running", queued: "Queued", canceled: "Canceled", uncertain: "Uncertain" };
 var rangeLabel2 = (range) => RANGES2[range] ? t(RANGES2[range]) : range;
-var stat = (label, value, strong = false) => (0, import_react89.createElement)("div", { className: `bt-cf-stat${strong ? " strong" : ""}` }, (0, import_react89.createElement)("span", null, label), (0, import_react89.createElement)("b", null, value));
+var stat = (label, value, strong = false, title = void 0) => (0, import_react89.createElement)("div", { className: `bt-cf-stat${strong ? " strong" : ""}` }, (0, import_react89.createElement)("span", null, label), (0, import_react89.createElement)("b", { title }, value));
 function bars(series) {
   const top = Math.max(1, ...series.map((day) => day.fen));
   if (series.length === 0) return null;
@@ -60602,15 +60723,15 @@ function meter(used, total) {
   return (0, import_react89.createElement)("span", { className: `bt-cf-meter${share >= 0.9 ? " high" : ""}` }, (0, import_react89.createElement)("i", { style: { width: `${Math.round(share * 100)}%` } }));
 }
 function usage(figures) {
-  const spend = figures.totals.imageFen + figures.totals.videoFen;
+  const spent = figures.spend ? stat(t("Spent, chat included"), yuan(figures.spend.fen), true) : stat(t("Image and video spend"), yuan(figures.totals.imageFen + figures.totals.videoFen), true);
   return [
     (0, import_react89.createElement)(
       "div",
       { key: "stats", className: "bt-cf-stats" },
-      stat(t("Generation spend"), yuan(spend), true),
+      spent,
       stat(t("Images"), String(figures.totals.images)),
       stat(t("Videos"), String(figures.totals.videos)),
-      stat(t("Chat words"), words(figures.totals.tokens))
+      stat(t("Chat tokens"), tokens(figures.totals.tokens), false, fullCount(figures.totals.tokens))
     ),
     figures.quota && typeof figures.quota.quotaFen === "number" ? (0, import_react89.createElement)(
       "div",
@@ -60624,7 +60745,7 @@ function usage(figures) {
       "li",
       { key: `${row.name}-${index}` },
       (0, import_react89.createElement)("span", { className: "bt-cf-name" }, row.name),
-      (0, import_react89.createElement)("span", { className: "bt-cf-dim" }, words(row.tokens)),
+      (0, import_react89.createElement)("span", { className: "bt-cf-dim", title: fullCount(row.tokens) }, tokens(row.tokens)),
       (0, import_react89.createElement)("b", { className: "bt-cf-num" }, yuan(row.fen))
     ))) : null
   ];
@@ -60668,9 +60789,15 @@ function records(figures) {
     ))) : null
   ];
 }
+function scopeText(figures) {
+  if (figures.scope === "person") return figures.name ? t("{name} account · all devices", { name: figures.name }) : t("This account · all devices");
+  if (figures.scope === "team") return figures.everyone ? t("Whole company") : t("You and your members");
+  return null;
+}
 function ConsoleFigures({ board, figures }) {
   const range = figures.range ? (0, import_react89.createElement)("span", { className: "bt-cf-dim" }, rangeLabel2(figures.range)) : null;
-  const who = figures.scope === "person" && figures.name ? (0, import_react89.createElement)("span", { className: "bt-cf-dim" }, figures.name) : null;
+  const whose = scopeText(figures);
+  const who = whose ? (0, import_react89.createElement)("span", { className: "bt-cf-dim" }, whose) : null;
   const body = board === "usage" ? usage(figures) : board === "quota" ? quota(figures) : records(figures);
   return (0, import_react89.createElement)("div", { className: "bt-cf" }, who || range ? (0, import_react89.createElement)("div", { className: "bt-cf-meta" }, who, range) : null, ...body);
 }
@@ -61085,10 +61212,10 @@ function FailureCell({ node, sessionId, useRoster, useTurnClock, actions }) {
   const text = failureText2(data.code, { name: bot?.name ?? t("This Bot"), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse, message: data.message });
   const facts = failureFacts(data, blocked);
   const refused = data.code === "MUSE_QUOTA_EXHAUSTED";
-  (0, import_react92.useEffect)(() => {
-    if (refused) actions.refreshCredit?.();
-  }, [refused]);
   const current2 = bot !== void 0 && currentPart(bot) === sessionId && !later;
+  (0, import_react92.useEffect)(() => {
+    if (refused && current2) actions.refreshCredit?.();
+  }, [refused, current2]);
   const moveToAccount = () => {
     const model = accountModel(roster);
     if (model === void 0) {
@@ -61216,6 +61343,40 @@ var TURN_ERROR_CSS = `
 .bt-fail-copy{display:inline-flex;align-items:center;gap:4px}
 .bt-fail-copy svg{width:13px;height:13px}
 `;
+
+// src/client/account-credit.js
+function watchCredit(remote, intervalMs, publish, onError) {
+  let active = true;
+  let revision2 = 0;
+  const refresh = () => {
+    if (!active || typeof remote.museAccount?.credit !== "function") return;
+    const read = ++revision2;
+    void remote.museAccount.credit().then(
+      (result) => {
+        if (active && read === revision2) publish(result.ok ? result.value : null);
+      },
+      (error) => {
+        if (!active || read !== revision2) return;
+        publish(null);
+        onError(error);
+      }
+    );
+  };
+  const off = remote.$on("muse-account/session-changed", () => {
+    revision2 += 1;
+    publish(null);
+    refresh();
+  });
+  const timer = setInterval(refresh, intervalMs);
+  refresh();
+  return { refresh, dispose() {
+    if (!active) return;
+    active = false;
+    clearInterval(timer);
+    off();
+    publish(null);
+  } };
+}
 
 // src/client/palette.js
 var import_react93 = require("react");
@@ -65887,10 +66048,10 @@ function apply(ctx) {
     learningAnswer: (id, approve) => after(call("learning-answer", { id, approve })),
     // The full-pane overlays sit above the conversation, so opening one must dismiss them
     // or the click appears to do nothing.
-    openSession: (id) => {
+    openSession: (id, { exact = false } = {}) => {
       const fromInbox = ui.getSnapshot().inbox === true;
       ui.set((state) => state.newChat || state.exchange || state.menu || state.palette || state.groupSearch || state.inbox || state.inboxTarget ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, inbox: false, inboxTarget: fromInbox ? id : null } : state);
-      const target = partFor(id);
+      const target = exact ? id : partFor(id);
       show2(target);
     },
     // `last` is the Bot conversation the view held before it cleared: when that part
@@ -66030,6 +66191,7 @@ function apply(ctx) {
   actions.museUserName = () => ui.getSnapshot().museUser ?? "";
   actions.canOpenAccount = () => (ctx.slots.entries?.("settings.section") ?? []).some((entry) => entry.options.id === "muse-account");
   actions.museAccountDetails = () => museAccount ? museAccount.details({ period: "today", limit: 1 }) : Promise.resolve(null);
+  actions.museAccountSpent = (range) => typeof museAccount?.creditSpent === "function" ? museAccount.creditSpent(range).then((result) => result?.ok ? result.value : null, () => null) : Promise.resolve(null);
   const codedFailure = (code) => Object.assign(new Error(`muse-feedback/${code}`), { code });
   actions.canSendStartLog = () => typeof museAccount?.feedback === "function" && mainView() !== void 0;
   actions.startLogSession = () => mainView();
@@ -66051,10 +66213,12 @@ function apply(ctx) {
     let live2 = true;
     museAccount = scope.remote.museAccount;
     let expiryAnnounced = false;
+    let userRead = 0;
     const read = () => {
+      const revision2 = ++userRead;
       void scope.remote.museAccount.status({}).then(
         (result) => {
-          if (!live2) return;
+          if (!live2 || revision2 !== userRead) return;
           const name = result.ok && result.value.state === "signed-in" ? result.value.username : "";
           const expiry = signInExpiry(result, expiryAnnounced);
           expiryAnnounced = expiry.announced;
@@ -66068,30 +66232,27 @@ function apply(ctx) {
       );
     };
     read();
-    const off = scope.remote.$on("muse-account/session-changed", read);
+    const off = scope.remote.$on("muse-account/session-changed", () => {
+      ui.set((state) => state.museUser ? { ...state, museUser: "" } : state);
+      read();
+    });
     scope.effect(() => () => {
       live2 = false;
       museAccount = null;
       off();
     }, "ds-bot: muse account name");
-    const readCredit = () => {
-      if (typeof scope.remote.museAccount.credit !== "function") return;
-      void scope.remote.museAccount.credit().then(
-        (result) => {
-          if (live2) ui.set((state) => ({ ...state, museCredit: result.ok ? result.value : null }));
-        },
+    scope.effect(() => {
+      const watch = watchCredit(
+        scope.remote,
+        CREDIT_READ_MS,
+        (museCredit) => ui.set((state) => ({ ...state, museCredit })),
         quietly("muse money")
       );
-    };
-    readCredit();
-    const creditTimer = setInterval(readCredit, CREDIT_READ_MS);
-    const offCredit = scope.remote.$on("muse-account/session-changed", readCredit);
-    actions.refreshCredit = readCredit;
-    scope.effect(() => () => {
-      clearInterval(creditTimer);
-      offCredit();
-      if (actions.refreshCredit === readCredit) actions.refreshCredit = void 0;
-      ui.set((state) => ({ ...state, museCredit: null }));
+      actions.refreshCredit = watch.refresh;
+      return () => {
+        if (actions.refreshCredit === watch.refresh) actions.refreshCredit = void 0;
+        watch.dispose();
+      };
     }, "ds-bot: muse money");
   });
   actions.notePendingApproval = (pending) => {

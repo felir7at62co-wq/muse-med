@@ -167,15 +167,16 @@ export function appendRelease(db,{account,body,now}){
 /**
  * Read rows by the agreed filters.
  * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{accounts:string[]|null,project?:string,name?:string,q?:string,workId?:string,episode?:number,scope?:string,action?:string,since?:number,before?:number,limit?:number,newest?:boolean}} filter
+ * @param {{accounts:string[]|null,project?:string,name?:string,q?:string,workId?:string,episode?:number,scope?:string,action?:string,since?:number,before?:number,limit?:number,offset?:number,count?:boolean,newest?:boolean}} filter
  *  Accounts to read (null for all), the exact drama folder, part of the drama's name, part of either (`q`), the exact work
  *  id, one episode a row must cover (`all` covers every one), scope, action, rows after `since` or before `before` by
- *  `seq`, page size, and whether the newest come first.
- * @returns {{rows:object[],next:number|null}} Rows in `seq` order and the `seq` to continue from (`since` oldest first,
- *  `before` newest first), or null when this page holds the end.
+ *  `seq`, page size, rows to skip (a numbered page), whether to count every matching row, and whether the newest come
+ *  first.
+ * @returns {{rows:object[],next:number|null,total?:number}} Rows in `seq` order and the `seq` to continue from (`since`
+ *  oldest first, `before` newest first), or null when this page holds the end; with `count`, how many rows match.
  */
-export function listReleases(db,{accounts,project,name,q,workId,episode,scope,action,since,before,limit=RELEASE_LIMIT,newest=false}){
- if(accounts&&!accounts.length)return {rows:[],next:null};
+export function listReleases(db,{accounts,project,name,q,workId,episode,scope,action,since,before,limit=RELEASE_LIMIT,offset=0,count=false,newest=false}){
+ if(accounts&&!accounts.length)return {rows:[],next:null,...count?{total:0}:{}};
  const where=[],args=[];
  if(accounts){where.push(`account IN (${accounts.map(()=>'?').join(',')})`);args.push(...accounts);}
  if(project){where.push('project=?');args.push(project);}
@@ -187,9 +188,10 @@ export function listReleases(db,{accounts,project,name,q,workId,episode,scope,ac
  if(action){where.push('action=?');args.push(action);}
  if(since!==undefined){where.push('seq>?');args.push(since);}
  if(before!==undefined){where.push('seq<?');args.push(before);}
- const found=db.prepare(`SELECT * FROM releases${where.length?' WHERE '+where.join(' AND '):''} ORDER BY seq ${newest?'DESC':'ASC'} LIMIT ?`).all(...args,limit+1);
+ const clause=where.length?' WHERE '+where.join(' AND '):'';
+ const found=db.prepare(`SELECT * FROM releases${clause} ORDER BY seq ${newest?'DESC':'ASC'} LIMIT ? OFFSET ?`).all(...args,limit+1,Math.max(0,Math.floor(offset)||0));
  const rows=found.slice(0,limit).map(shown);
- return {rows,next:found.length>limit?rows.at(-1).seq:null};
+ return {rows,next:found.length>limit?rows.at(-1).seq:null,...count?{total:Number(db.prepare(`SELECT count(*) n FROM releases${clause}`).get(...args).n)}:{}};
 }
 
 /**

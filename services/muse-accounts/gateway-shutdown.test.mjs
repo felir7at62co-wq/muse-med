@@ -16,7 +16,7 @@ function childMessages(child){
  return kind=>{if(received.has(kind)){const message=received.get(kind);received.delete(kind);return Promise.resolve(message);}const promise=Promise.withResolvers();waiting.set(kind,promise);return promise.promise;};
 }
 
-for(const mode of ['response','timeout'])test('real SIGTERM and repeated SIGINT retain an owned Flash '+mode+' before closing the gateway', {skip:process.platform==='win32'?'POSIX signals are not available on Windows':false,timeout:30000},async t=>{
+for(const mode of ['response','timeout'])test('real SIGTERM and repeated SIGINT stop listening and retain an owned Flash '+mode+' before closing the gateway', {skip:process.platform==='win32'?'POSIX signals are not available on Windows':false,timeout:30000},async t=>{
  const root=await mkdtemp(join(tmpdir(),'muse-asr-shutdown-')),file=join(root,'fixture.mjs');let child;
  t.after(async()=>{if(child&&child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill('SIGKILL');await exited;}await rm(root,{recursive:true,force:true});});
  const imports=Object.fromEntries(['gateway','asr-service','store'].map(name=>[name,new URL('./'+name+'.mjs',import.meta.url).href]));
@@ -48,8 +48,8 @@ server.listen(0,'127.0.0.1',()=>process.send({kind:'listening',port:server.addre
  const cookie=login.headers.get('set-cookie').split(';')[0],bytes=Buffer.from('audio'),hash=createHash('sha256').update(bytes).digest('hex'),id=randomUUID();
  const upload=key=>fetch(base+'/api/asr/jobs',{method:'POST',headers:{origin,cookie,'idempotency-key':key,'x-audio-sha256':hash,'x-audio-language':'zh','content-type':'audio/mpeg'},body:bytes,signal:deadline()});
  assert.equal((await upload(id)).status,202);await next('entered');child.kill('SIGTERM');await next('draining');child.kill('SIGINT');await next('draining');
- const refused=await upload(randomUUID());assert.equal(refused.status,503);assert.equal((await refused.json()).error_code,'server_draining');
- const active=await(await fetch(base+'/api/asr/jobs/'+id,{headers:{cookie},signal:deadline()})).json();assert.equal(active.recovery.next_action,'wait');assert.equal(child.exitCode,null);
+ // The listener closes before the owned job settles: a new request waits for the next process instead of reaching this one.
+ await assert.rejects(upload(randomUUID()),TypeError);assert.equal(child.exitCode,null);
  if(mode==='response')child.send('release');const closed=await next('closed');assert.equal(closed.calls,1);const [code,signal]=await exit;assert.equal(signal,null);assert.equal(code,0,stderr);
  const jobs=await readdir(join(root,'ledger','jobs')),saved=JSON.parse(await readFile(join(root,'ledger','jobs',jobs[0]),'utf8'));
  if(mode==='response'){assert.equal(saved.status,'complete');assert.equal(saved.segments[0].text,'original result retained');assert.equal((await readdir(join(root,'ledger','audio'))).length,0);}else{assert.equal(saved.status,'uncertain');assert.equal(saved.providerFailure.reason,'timeout');assert.equal(saved.providerFailure.operation,'flash');}assert.equal(jobs.length,1);
@@ -60,4 +60,37 @@ test('shutdown failure still closes sockets and listeners and reports one owned 
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const signals=new EventEmitter();let calls=0,marketClosed=0,poolClosed=0,sweepStopped=0;
  const controller=installGatewayShutdown({accountServer:server,signals,asr:{close:async()=>{calls++;throw Error('private internal failure');}},market:{close:async()=>marketClosed++},modelKeyPool:{close:()=>poolClosed++},stopSweep:()=>sweepStopped++});
  const first=controller.close(),second=controller.close();assert.equal(first,second);await assert.rejects(first,/internal failure/);assert.equal(server.listening,false);assert.equal(calls,1);assert.equal(marketClosed,1);assert.equal(poolClosed,1);assert.equal(sweepStopped,1);assert.equal(signals.listenerCount('SIGTERM'),0);assert.equal(signals.listenerCount('SIGINT'),0);
+});
+
+test('a signal arms the deadline, which exits with status 1 while cleanup hangs',async()=>{
+ const server=http.createServer();server.stopAdmission=()=>{};
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const signals=new EventEmitter(),release=Promise.withResolvers(),exited=Promise.withResolvers(),keepAlive=setTimeout(()=>{},5000);let errors=0;
+ const controller=installGatewayShutdown({accountServer:server,signals,times:{drainMs:0,deadlineMs:100},exit:code=>exited.resolve(code),onError:()=>errors++,market:{close:()=>release.promise}});
+ try{
+  signals.emit('SIGTERM');signals.emit('SIGINT');assert.equal(server.listening,false);
+  assert.equal(await exited.promise,1);assert.equal(errors,0);
+ }finally{clearTimeout(keepAlive);release.resolve();await controller.close();}
+ assert.equal(signals.listenerCount('SIGTERM'),0);
+});
+
+test('shutdown waits for generation and 剧变 readers before closing the video project stores',async()=>{
+ const server=http.createServer();server.stopAdmission=()=>{};
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const genStarted=Promise.withResolvers();let jubianStarted=false;
+ const genDone=Promise.withResolvers(),jubianDone=Promise.withResolvers(),closed=[];
+ const controller=installGatewayShutdown({accountServer:server,signals:new EventEmitter(),
+  genRelay:{close:async()=>{genStarted.resolve();await genDone.promise;closed.push('generation');}},
+  jubianSync:{close:async()=>{jubianStarted=true;await jubianDone.promise;closed.push('剧变同步');}},
+  videoProjects:{close:()=>closed.push('video projects')},jubianDb:{close:()=>closed.push('剧变数据库')},
+ });
+ const shutdown=controller.close();
+ try{
+  await genStarted.promise;assert.equal(jubianStarted,true);
+  genDone.resolve();await genDone.promise;
+  assert.deepEqual(closed,['generation']);
+ }finally{
+  genDone.resolve();jubianDone.resolve();await shutdown;
+ }
+ assert.deepEqual(closed,['generation','剧变同步','video projects','剧变数据库']);
 });

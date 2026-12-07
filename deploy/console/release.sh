@@ -28,6 +28,8 @@ REPO="$(cd "$HERE/../.." && pwd)"
 HOST="${MUSE_RELEASE_SERVER:-root@118.196.56.250}"
 MASTER="${MUSE_RELEASE_MASTER:-$HOME/.ssh/muse-server-control}"
 STAGE=/root/stage-console
+# Units and the knowledge copy script, staged from services/muse-console/deploy/ at the commit being released.
+UNIT_FILES="muse-console-scripts-copy.service muse-console-scripts-copy.timer muse-console-export.service muse-console-knowledge-copy.service muse-console-knowledge-copy.timer knowledge-copy.sh"
 if ssh -S "$MASTER" -O check "$HOST" >/dev/null 2>&1; then
  SSH=(ssh -S "$MASTER" -o ControlMaster=no -o BatchMode=yes -o ProxyCommand=/usr/bin/false "$HOST")
 elif [ "${MUSE_RELEASE_DIRECT:-}" = 1 ]; then
@@ -86,19 +88,20 @@ stage(){
    if [ -n "${ROLES_FILE:-}" ]; then echo "cat > roles.json <<'EOF'"; cat "$ROLES_FILE"; echo "EOF"
    else echo "cp /etc/muse-console/roles.json roles.json"; fi
    echo "cat > 20-console-v2.conf <<'EOF'"; cat "$HERE/20-console-v2.conf"; echo "EOF"
-   for unit in muse-console-scripts-copy.service muse-console-scripts-copy.timer muse-console-export.service; do
-    echo "cat > $unit <<'EOF'"; git -C "$REPO" show "$sha:services/muse-console/deploy/$unit"; echo "EOF"
+   echo "cat > knowledge-sources.json <<'EOF'"; cat "$HERE/knowledge-sources.json"; echo "EOF"
+   for file in $UNIT_FILES; do
+    echo "cat > $file <<'EOF'"; git -C "$REPO" show "$sha:services/muse-console/deploy/$file"; echo "EOF"
    done
-   echo "chmod 0640 console.env roles.json; chgrp muse-console console.env roles.json; chmod 0750 $staged; chgrp muse-console $staged"
+   echo "chmod 0640 console.env roles.json knowledge-sources.json; chgrp muse-console console.env roles.json knowledge-sources.json; chmod 0750 $staged; chgrp muse-console $staged"
    echo "node=/opt/muse/runtime/node/bin/node; \$node --check /opt/muse/console/releases/$name/server.mjs; echo syntax-ok"
    # Load the config the way systemd will (original env file, then the new one) as muse-console; prints only ok or the
    # error, never values.
-   echo 'roles_check=$(mktemp /etc/muse-console/.roles.check.XXXXXXXX)'
-   echo 'trap '\''rm -f console.check.env "$roles_check"'\'' EXIT'
-   echo 'install -o root -g muse-console -m 0640 roles.json "$roles_check"'
-   echo 'sed "s#^MUSE_CONSOLE_ROLES_FILE=.*#MUSE_CONSOLE_ROLES_FILE=$roles_check#" console.env > console.check.env'
+   echo 'roles_check=$(mktemp /etc/muse-console/.roles.check.XXXXXXXX); knowledge_check=$(mktemp /etc/muse-console/.knowledge.check.XXXXXXXX)'
+   echo 'trap '\''rm -f console.check.env "$roles_check" "$knowledge_check"'\'' EXIT'
+   echo 'install -o root -g muse-console -m 0640 roles.json "$roles_check"; install -o root -g muse-console -m 0640 knowledge-sources.json "$knowledge_check"'
+   echo 'sed -e "s#^MUSE_CONSOLE_ROLES_FILE=.*#MUSE_CONSOLE_ROLES_FILE=$roles_check#" -e "s#^MUSE_CONSOLE_KNOWLEDGE_SOURCES=.*#MUSE_CONSOLE_KNOWLEDGE_SOURCES=$knowledge_check#" console.env > console.check.env'
    echo "systemd-run --quiet --wait --pipe --collect -p User=muse-console -p Group=muse-console -p EnvironmentFile=/etc/muse/console.env -p EnvironmentFile=$staged/console.check.env --working-directory=/opt/muse/console/releases/$name \$node -e \"import('./config.mjs').then(m=>{m.loadConfig();console.log('config-ok')}).catch(()=>{console.error('config-error');process.exitCode=1})\""
-   echo "sha256sum console.env roles.json 20-console-v2.conf muse-console-scripts-copy.service muse-console-scripts-copy.timer muse-console-export.service > checksums"
+   echo "sha256sum console.env roles.json 20-console-v2.conf knowledge-sources.json $UNIT_FILES > checksums"
    echo "printf '%s\\n' '$sha' > verified-commit"
    echo "echo \"live now: \$(readlink /opt/muse/console/current)\""
  } | remote
@@ -122,12 +125,19 @@ install -d -o muse-console -g muse-console -m 0700 /var/lib/muse-console/state
 install -d -o muse-console -g muse-gateway -m 2750 /var/lib/muse-console/quota /var/lib/muse-console/access
 install -o root -g muse-console -m 0640 $staged/console.env /etc/muse-console/console.env
 install -o root -g muse-console -m 0640 $staged/roles.json /etc/muse-console/roles.json
+install -o root -g muse-console -m 0640 $staged/knowledge-sources.json /etc/muse-console/knowledge-sources.json
 install -d -m 0755 /etc/systemd/system/muse-console.service.d
 install -m 0644 $staged/20-console-v2.conf /etc/systemd/system/muse-console.service.d/20-console-v2.conf
 install -m 0644 $staged/muse-console-scripts-copy.service $staged/muse-console-scripts-copy.timer /etc/systemd/system/
+install -m 0644 $staged/muse-console-knowledge-copy.service $staged/muse-console-knowledge-copy.timer /etc/systemd/system/
+# Outside the release folders, so a rollback keeps the copy script that the installed unit runs.
+install -d -o root -g root -m 0755 /opt/muse/console/libexec
+install -o root -g root -m 0755 $staged/knowledge-copy.sh /opt/muse/console/libexec/knowledge-copy.sh
 systemctl daemon-reload
 systemctl start muse-console-scripts-copy.service && echo scripts-copied \$(ls /var/lib/muse-console/scripts | wc -l) || echo scripts-copy-failed
 systemctl enable --now muse-console-scripts-copy.timer >/dev/null 2>&1 && echo timer-on || echo timer-failed
+systemctl start muse-console-knowledge-copy.service && echo knowledge-copied \$(find /var/lib/muse-console/knowledge/company -name .git -prune -o -name '*.md' -print 2>/dev/null | wc -l) || echo knowledge-copy-failed
+systemctl enable --now muse-console-knowledge-copy.timer >/dev/null 2>&1 && echo knowledge-timer-on || echo knowledge-timer-failed
 # Point current at the new release first: the new export.mjs runs with the old unit's options too.
 ln -sfn releases/$name /opt/muse/console/current.new && mv -T /opt/muse/console/current.new /opt/muse/console/current
 unit=\$(systemctl show -p FragmentPath --value muse-console-export.service); echo "\$unit" > $STAGE/export-unit-path
@@ -169,7 +179,7 @@ EOS
 
 check(){
  cat <<'EOS' | remote
-echo "current=$(readlink /opt/muse/console/current) active=$(systemctl is-active muse-console) timer=$(systemctl is-active muse-console-scripts-copy.timer 2>/dev/null)"
+echo "current=$(readlink /opt/muse/console/current) active=$(systemctl is-active muse-console) timer=$(systemctl is-active muse-console-scripts-copy.timer 2>/dev/null) knowledge=$(systemctl is-active muse-console-knowledge-copy.timer 2>/dev/null)"
 for p in /console /console/scripts /console/api/scripts; do echo "$p $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19460$p)"; done
 echo "public $(curl -s -o /dev/null -w '%{http_code}' https://muse.aigc-pipeline.cn/console/download)"
 journalctl -u muse-console --since '-10 min' --no-pager -o cat | tail -5

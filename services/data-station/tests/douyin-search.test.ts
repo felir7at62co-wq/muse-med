@@ -167,14 +167,16 @@ describe('Douyin search budget', () => {
         { method, headers: { 'test-user': user, 'content-type': 'application/json', origin: 'http://127.0.0.1:4317' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       expect((await call('member')).status).toBe(403);
       expect((await call('member', 'PUT', { stopped: true })).status).toBe(403);
-      expect(await (await call('admin')).json()).toEqual({ perHour: 6, perDay: 100, topicPerDay: 150, stopped: false, lastHour: 0, lastDay: 0, topicLastDay: 0, accounts: [] });
-      expect(await (await call('admin', 'PUT', { stopped: true, perHour: 4, perDay: 40 })).json()).toMatchObject({ perHour: 4, perDay: 40, stopped: true });
+      expect(await (await call('admin')).json()).toEqual({ configured: true, perHour: 6, perDay: 100, topicPerDay: 150, stopped: false, lastHour: 0, lastDay: 0, topicLastDay: 0, accounts: [] });
+      expect(await (await call('admin', 'PUT', { stopped: true, perHour: 4, perDay: 40 })).json()).toMatchObject({ configured: true, perHour: 4, perDay: 40, stopped: true });
       expect(await repository.douyinSearchSettings()).toEqual({ perHour: 4, perDay: 40, topicPerDay: 150, stopped: true });
       expect((await call('admin', 'PUT', { perDay: 2 })).status).toBe(400);
       expect((await call('admin', 'PUT', { resume: true })).status).toBe(400);
       expect((await call('admin', 'PUT', { surprise: 1 })).status).toBe(400);
       const { app: off } = createApp({ repository, identity: async () => users.admin! });
-      expect((await off.request('http://127.0.0.1:4317/api/admin/douyin-search')).status).toBe(503);
+      // Without a search service the page reads a plain "not configured" answer; changing limits still fails.
+      const unconfigured = await off.request('http://127.0.0.1:4317/api/admin/douyin-search');
+      expect([unconfigured.status, await unconfigured.json()]).toEqual([200, { configured: false }]);
       expect((await off.request('http://127.0.0.1:4317/api/admin/douyin-search', { method: 'PUT', body: '{}', headers: { origin: 'http://127.0.0.1:4317', 'content-type': 'application/json' } })).status).toBe(503);
     } finally { await database.close(); }
   });

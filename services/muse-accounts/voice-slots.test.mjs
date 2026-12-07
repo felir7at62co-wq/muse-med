@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {createHash} from 'node:crypto';
 import {createVoiceSlots, createJubianVoiceVerifier, resolveVoiceSlotOptions} from './voice-slots.mjs';
 import {openStore} from './store.mjs';
 import {createAccountServer} from './gateway.mjs';
@@ -25,6 +26,41 @@ async function fixture(t, options = {}) {
   return {root, clock, calls, service, request, restart: () => createVoiceSlots(configuration)};
 }
 async function claimed(f, owner = 'alice') { const reservation = await f.request('acquire', {}, owner); return {...slot, lease_id: reservation.lease_id}; }
+
+test('plain display names use the source reserved by the owner across restart, reuse and replacement', async t => {
+  const row = {...asset(), assetName: '少主童年'};
+  const nextRow = {...row, id: 52, assetUrl: 'https://media.test/second.wav'};
+  const identity = row => 'sha256:' + createHash('sha256').update(JSON.stringify({name: row.assetName, url: row.assetUrl})).digest('hex');
+  const f = await fixture(t, {verifyAsset: async ({assetId}) => assetId === row.id ? row : nextRow});
+  const claim = await f.request('acquire', {registration_sha256: identity(row)});
+  const lease = {lease_id: claim.lease_id};
+  await assert.rejects(f.request('acquire', {registration_sha256: identity(nextRow)}), {code: 'asset_conflict'});
+  await f.request('start', lease);
+  await assert.rejects(f.request('complete', {...lease, asset_id: 52}), {code: 'asset_unverified'});
+  await assert.rejects(f.request('complete', {...lease, asset_id: 51, registration_sha256: identity(nextRow)}), {code: 'asset_conflict'});
+  const ready = await f.request('complete', {...lease, asset_id: 51, registration_sha256: identity(row)});
+  assert.equal(ready.asset.name, row.assetName); assert.equal(ready.asset.registration_sha256, identity(row));
+  assert.equal((await f.restart().request('bob','test-token',{...slot,action:'read'})).asset.asset_id,51);
+  row.delFlag = 1;
+  const replacement = await f.request('acquire', {operation_key: 'second', registration_sha256: identity(nextRow)}, 'bob');
+  assert.equal(replacement.replaces_registration_sha256, identity(row));
+  const next = {lease_id: replacement.lease_id, operation_key: 'second'};
+  await f.request('start', next, 'bob');
+  assert.equal((await f.request('complete', {...next, asset_id: 52}, 'bob')).asset.url, nextRow.assetUrl);
+});
+
+test('only the original submitted lease can reconcile a legacy upload to its exact plain-name source', async t => {
+  const row = {...asset(), assetName: '少主童年'};
+  const f = await fixture(t, {verifyAsset: async () => row});
+  const lease = await claimed(f); await f.request('start', lease);
+  const proof = 'sha256:' + createHash('sha256').update(JSON.stringify({name: row.assetName, url: row.assetUrl})).digest('hex');
+  const restored = await f.request('acquire', {registration_sha256: proof});
+  assert.equal(restored.state, 'submitted'); assert.equal(restored.lease_id, lease.lease_id);
+  await assert.rejects(f.request('complete', {...lease,asset_id:51}), {code:'asset_unverified'});
+  await assert.rejects(f.request('complete', {...lease,asset_id:51,registration_sha256:proof}, 'bob'), {code:'lease_conflict'});
+  await assert.rejects(f.request('read', {registration_sha256:proof}), {code:'invalid_request'});
+  assert.equal((await f.request('complete', {...lease, asset_id:51, registration_sha256:proof})).asset.name, row.assetName);
+});
 
 test('two service instances reserve one slot across Muse accounts and disclose no other lease', async t => {
   const f = await fixture(t), other = f.restart(); await other.ready();
@@ -108,12 +144,15 @@ test('replaces an explicitly deleted ready voice under a new operation and keeps
   assert.equal(replacement.state, 'reserved');
   assert.equal(replacement.replaces_asset_id, 51);
   await assert.rejects(f.request('acquire'), {code: 'operation_retired'});
+  await assert.rejects(f.request('read'), {code: 'operation_retired'});
   const request = {operation_key: 'replacement-key', lease_id: replacement.lease_id};
   assert.equal((await f.request('start', request, 'bob')).started_now, true);
   response = asset(slot, 52);
   assert.equal((await f.request('complete', {...request, asset_id: 52}, 'bob')).asset.asset_id, 52);
   const restarted = f.restart(); await restarted.ready();
   await assert.rejects(restarted.request('alice', 'private-token', {...slot, action: 'acquire'}), {code: 'operation_retired'});
+  const current = await restarted.request('alice', 'private-token', {...slot, action: 'read'});
+  assert.equal(current.asset.asset_id, 52); assert.equal(current.lease_id, undefined);
   assert.equal((await f.request('acquire', {operation_key: 'third-key'}, 'charlie')).asset.asset_id, 52);
 });
 
@@ -318,6 +357,19 @@ test('HTTP route supports cookie and bearer sessions, rejects CSRF and missing c
   assert.equal((await f.call('/api/jubian/voice-slots', {method: 'POST', headers: {cookie, origin: f.origin, 'content-type': 'application/json'}, body: ' '.repeat(16385)})).status, 413);
   await f.call('/logout', {method: 'POST', headers: {cookie, origin: f.origin}}); assert.equal((await f.invoke('', {}, {authorization: `Bearer ${bearer}`})).status, 401);
   const absent = await httpFixture(t); assert.equal((await absent.invoke(await absent.login('alice'))).status, 503);
+});
+
+test('HTTP route accepts the pinned registration identity that Muse desktop 1.3.7 sends on acquire', async t => {
+  // Muse 1.3.7 sends the MuseVoiceSlotRequest fields below on every new voice acquire.
+  // A gateway that answered 400 left the desktop holding every later dialogue shot of that role unsubmitted.
+  const f = await fixture(t), http = await httpFixture(t, {voiceSlots: f.service}), cookie = await http.login('alice');
+  const registration = 'sha256:' + createHash('sha256').update(JSON.stringify({name: '少主童年', url: 'https://media.test/reference.wav'})).digest('hex');
+  const acquired = await http.invoke(cookie, {registration_sha256: registration});
+  assert.equal(acquired.status, 200);
+  const body = await acquired.json();
+  assert.equal(body.state, 'reserved'); assert.equal(body.owner_operation, true);
+  assert.equal((await http.invoke(cookie, {registration_sha256: 'sha256:short'})).status, 400);
+  assert.equal((await http.invoke(cookie, {action: 'read', registration_sha256: registration})).status, 400);
 });
 
 test('HTTP revocation while project verification is pending prevents durable registration', async t => {

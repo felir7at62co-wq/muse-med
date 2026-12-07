@@ -13,6 +13,8 @@ The primary Jubian workspace uses the existing Host token and maintained Jubian 
 
 The authenticated studio stores budgets and monetary entries in each account’s SQLite database. Supported native production, independent TTS and Jubian video requests require an explicit project, currency and total authorization. Missing attribution, expired prices or insufficient funds refuse paid submission. Jubian also requires an enrolled Host and a one-use server fee challenge; page preparation, company allowance or a budget increase is not approval for this charge. Existing gateway login and Origin checks remain required.
 
+Project budgets and the price catalog retire LibTV for new limits, quotes and reservations. The ledger retains the original operation, currency and amounts. Known terminal operations can still use the original entry to reconcile an explicitly confirmed final invoice. Release applies to unsettled API reservations with a matching saved failure before sending and no references to upload. The ledger shows their release time and amount separately from invoices. Uncertain outcomes and CLI holds still require reconciliation.
+
 The enforced comparison is `operator-confirmed invoices + every unsettled reservation + this reservation <= project limit`. Estimates control local admission; they do not impose a hard spending limit on a supplier. A configured token rate produces an estimate, not a verified invoice. An opaque Agent task has no verified model count, total usage or final price; its separately accepted envelope cannot restrict that Agent's eventual upstream consumption.
 
 ## Studio operation

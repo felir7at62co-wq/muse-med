@@ -47,6 +47,7 @@
     "src/douyin-station.ts",
     "src/admin-console.ts",
     "src/administrators.ts",
+    "src/data-rank.ts",
     "src/data-station.ts",
     "src/data-tools.ts",
     "src/novel-toc.ts",
@@ -55,20 +56,31 @@
     "src/generation.ts",
     "src/generation-types.ts",
     "src/generation-notes.ts",
+    "src/image-family.ts",
     "src/generation-tools.ts",
     "src/video-batch.ts",
     "src/video-project-tools.ts",
     "src/video-tools.ts",
     "src/generation-records.ts",
     "src/connectors.ts",
+    "src/jubian-console-sync.ts",
     "src/nexus.ts",
     "src/connector-tools.ts",
     "src/shell-upload.ts",
     "src/console.ts",
     "src/console-tools.ts",
+    "src/knowledge-tool.ts",
     "src/script-fetch.ts",
     "src/script-hand-in.ts",
-    "src/script-contamination.ts"
+    "src/script-contamination.ts",
+    "src/cli/commands.ts",
+    "src/cli/parse.ts",
+    "src/cli/render.ts",
+    "src/cli/run.ts",
+    "src/cli/bin.ts",
+    "src/cli/turn-wire.ts",
+    "src/cli/turn.ts",
+    "src/cli-turns.ts"
   ],
   "references": [
     {
@@ -136,6 +148,9 @@
     },
     {
       "path": "../../subprocess/subprocess"
+    },
+    {
+      "path": "../../shell/shell-env"
     },
     {
       "path": "../../sandbox/sandbox"

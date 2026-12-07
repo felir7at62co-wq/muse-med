@@ -10,7 +10,7 @@ import {CreditError,CHARGE_KINDS} from './credit-store.mjs';
 const MAX_BODY=8192,DAY=86400000,FEN=10_000;
 const reply=(res,status,value)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(value));};
 const fail=(code,status=400,reason)=>Object.assign(new CreditError(code,status),reason?{reason}:{});
-const REASONS={forbidden:'你不能动这笔钱（只能分你管得着的额度）',not_enough:'这个池子里剩的钱不够',request_conflict:'这个 request_id 已经用过，内容不一样',invalid_amount:'金额要是正整数（分）'};
+const REASONS={forbidden:'你不能动这笔钱（只能分你管得着的额度）',not_enough:'这个池子里剩的钱不够',request_conflict:'这个 request_id 已经用过，内容不一样',invalid_amount:'金额要是正整数（分）',placement_changed:'收款人已换部门，请重新核对',recipient_unavailable:'收款账号已停用或不存在，请重新选人'};
 
 async function readJson(req){
  let size=0;const chunks=[];
@@ -63,24 +63,45 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
    const by=params.get('by')??'kind',who=people(viewer,params.get('who')),{from,to}=range(params);
    const rows=store.totals({accounts:who,by,from,to});
    const names=by==='account'?Object.fromEntries(rows.map(row=>[row.key,credit.nameOf(row.key)])):undefined;
-   reply(res,200,{by,from,to,rows:rows.map(row=>({key:row.key,...names?{name:names[row.key]}:{},calls:row.calls,fen:row.micros/FEN,held_fen:row.held/FEN,estimated:row.estimated}))});return;
+   // The exact micro-yuan stays alongside the fractional fen and the priced/unpriced counts, so a caller can sum
+   // several rows at full precision and round once; `spent.mjs` does the rounding.
+   reply(res,200,{by,from,to,rows:rows.map(row=>({key:row.key,...names?{name:names[row.key]}:{},calls:row.calls,micros:row.micros,fen:row.micros/FEN,held_fen:row.held/FEN,
+    estimated:row.estimated,priced:row.priced,unpriced:row.unpriced,...row.units===undefined?{}:{units:row.units}}))});return;
   }
   if(path==='/api/muse/credit/charges'&&req.method==='GET'){
    const who=params.get('who')??'me',[account]=people(viewer,who==='all'?'me':who)??[viewer];
-   const kind=params.get('kind');if(kind&&!CHARGE_KINDS.includes(kind))throw fail('invalid_kind');
-   const before=params.has('before')?Number(params.get('before')):undefined,limit=Math.min(Math.max(Number(params.get('limit')??50)||50,1),200);
-   const rows=store.charges({account,limit:kind?200:limit,...Number.isSafeInteger(before)?{before}:{}}).filter(row=>!kind||row.kind===kind).slice(0,limit);
-   reply(res,200,{account,items:rows.map(chargeView),next:rows.length===limit?rows.at(-1).createdAt:null});return;
+   const kind=params.get('kind')||undefined;if(kind&&!CHARGE_KINDS.includes(kind))throw fail('invalid_kind');
+   const before=params.has('before')?Number(params.get('before')):undefined,beforeKey=params.get('before_key')??undefined;
+   if(beforeKey!==undefined&&!Number.isSafeInteger(before))throw fail('invalid_cursor');
+   const limit=Math.min(Math.max(Math.trunc(Number(params.get('limit')??50)||50),1),200);
+   const rows=store.charges({account,kind,limit,before:Number.isSafeInteger(before)?before:undefined,beforeKey});
+   const tail=rows.length===limit?rows.at(-1):null;
+   reply(res,200,{account,items:rows.map(chargeView),next:tail?.createdAt??null,next_key:tail?.key??null});return;
+  }
+  if(path==='/api/muse/credit/recipients'&&req.method==='GET'){
+   const scope=credit.scope(viewer),sources=[...scope.wallets];
+   const people=accounts.list().filter(item=>!item.disabled&&(scope.all||scope.accounts.has(item.id)))
+    .map(({id,username})=>{
+     const dept=credit.deptOf(id)??null;
+     return {id,username,name:credit.nameOf(id),group:credit.groupOf(id)??null,dept,dept_name:dept?credit.deptName?.(dept)??null:null};
+    });
+   const items=[...sources,...people.map(({id})=>'p:'+id)].map(id=>walletView(store.wallet(id))).filter(Boolean);
+   reply(res,200,{mode:credit.mode(),people,sources,items});return;
   }
   if(path==='/api/muse/credit/wallets'&&req.method==='GET'){
    const scope=credit.scope(viewer);
    const list=scope.all?['company',...store.wallets('d:'),...store.wallets('g:'),...store.wallets('p:')].map(item=>typeof item==='string'?store.wallet(item):item).filter(Boolean)
     :[...scope.wallets,...[...scope.accounts].map(id=>'p:'+id)].map(id=>store.wallet(id)).filter(Boolean);
-   reply(res,200,{mode:credit.mode(),items:list.map(wallet=>({...walletView(wallet),...wallet.id.startsWith('p:')?{name:credit.nameOf(wallet.id.slice(2)),group:credit.groupOf(wallet.id.slice(2))??null,dept:credit.deptOf(wallet.id.slice(2))??null}:wallet.id.startsWith('d:')?{name:credit.deptName(wallet.id.slice(2))}:{}}))});return;
+   reply(res,200,{mode:credit.mode(),items:list.map(wallet=>({...walletView(wallet),...wallet.id.startsWith('p:')?{name:credit.nameOf(wallet.id.slice(2)),
+    group:credit.groupOf(wallet.id.slice(2))??null,dept:credit.deptOf(wallet.id.slice(2))??null,spent_micros:wallet.spent,held_micros:wallet.held}
+    :wallet.id.startsWith('d:')?{name:credit.deptName(wallet.id.slice(2))}:{}}))});return;
   }
   if(path==='/api/muse/credit/transfers'&&req.method==='GET'){
    const wallet=params.get('wallet')??'p:'+viewer;if(!mayReadWallet(viewer,wallet))throw fail('forbidden',403);
-   reply(res,200,{wallet,items:store.transfers({wallet,limit:Number(params.get('limit')??50)||50}).map(item=>({...item,fen:item.micros/FEN,micros:undefined,actor_name:item.actor==='system'?'系统':credit.nameOf(item.actor)}))});return;
+   const requestId=params.get('request_id');
+   if(requestId!==null&&!/^[A-Za-z0-9_-]{8,64}$/.test(requestId))throw fail('invalid_request_id');
+   const requestKey=requestId===null?undefined:'tx:'+viewer+':'+requestId;
+   reply(res,200,{wallet,items:store.transfers({wallet,limit:Number(params.get('limit')??50)||50,requestKey}).map(item=>({...item,fen:item.micros/FEN,micros:undefined,actor_name:item.actor==='system'?'系统':credit.nameOf(item.actor)}))});return;
   }
   if(path==='/api/muse/credit/corrections'&&req.method==='GET'){
    const [account]=people(viewer,params.get('who')??'me')??[viewer];
@@ -92,9 +113,12 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
   }
   if(path==='/api/muse/credit/transfer'&&req.method==='POST'){
    const body=await readJson(req);
-   if(!body||typeof body!=='object'||Object.keys(body).some(key=>!['request_id','from','to','fen','reason','via'].includes(key)))throw fail('invalid_request');
+   if(!body||typeof body!=='object'||Object.keys(body).some(key=>!['request_id','from','to','fen','reason','via','expected_dept'].includes(key)))throw fail('invalid_request');
    if(typeof body.request_id!=='string'||!/^[A-Za-z0-9_-]{8,64}$/.test(body.request_id))throw fail('invalid_request_id');
-   const result=credit.transfer({actor:viewer,requestId:body.request_id,from:body.from,to:body.to,fen:body.fen,reason:typeof body.reason==='string'?body.reason:null,via:body.via??'console'});
+   const expectedDept=body.expected_dept;
+   if(expectedDept!==undefined&&(typeof body.to!=='string'||!body.to.startsWith('p:')||expectedDept!==null&&
+     (typeof expectedDept!=='string'||!/^[A-Za-z0-9_.:-]{1,96}$/.test(expectedDept))))throw fail('invalid_request');
+   const result=credit.transfer({actor:viewer,requestId:body.request_id,from:body.from,to:body.to,fen:body.fen,reason:typeof body.reason==='string'?body.reason:null,via:body.via??'console',expectedDept});
    reply(res,result.repeated?200:201,{repeated:result.repeated,legs:result.legs.map(leg=>({from:leg.from,to:leg.to,fen:leg.micros/FEN})),from:walletView(store.wallet(body.from)),to:walletView(store.wallet(body.to))});return;
   }
   throw fail('not_found',404);

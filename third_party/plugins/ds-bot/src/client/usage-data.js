@@ -134,16 +134,16 @@ export function summarize(view, range, keep = () => true, seriesOf = () => 'all'
   return result
 }
 
-function trimmed(value) {
-  const text = value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2)
-  return text.includes('.') ? text.replace(/\.?0+$/, '') : text
-}
-// 999,999 reads 1M, not 1000K.
-export function compact(count) {
-  for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']]) {
-    if (count >= size * 0.9995) return `${trimmed(count / size)}${unit}`
+const compactFormats = new Map()
+// Muse: a count the way the reader's language shortens it, with one decimal at most: 万 and 亿 in Chinese
+// (1580万, 1953.7亿), K, M and B in English (15.8M). 999,999 reads 1M, not 1000K. The full count belongs in a title.
+export function compact(count, locale = 'en-US') {
+  let format = compactFormats.get(locale)
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 })
+    compactFormats.set(locale, format)
   }
-  return String(Math.round(count))
+  return format.format(count < 1000 ? Math.round(count) : count)
 }
 
 export function percent(part, whole) {

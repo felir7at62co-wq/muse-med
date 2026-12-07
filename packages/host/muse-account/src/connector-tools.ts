@@ -3,12 +3,14 @@
  * `drama_script_search` and `drama_script_download` (剧壳, the Jubian drama-shell library). They work together: spend
  * shows which dramas are worth making, search finds a drama's scripts, download puts them in the working folder.
  * Results say what the period covers, which day is intraday, what was not read, and what to do next. No connector
- * token is held here; the gateway attaches it, so it never reaches a tool result or a model.
+ * token is held here; the gateway attaches it, so it never reaches a tool result or a model. A drama on the console's
+ * 对照考试名单 is held by the gateway: search marks it with `exam`, and a download answers state `exam` with that sentence.
  */
 import { lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { callBotOf } from './call-labels.ts'
 import { MuseConnectorError, type MuseConnectorClient, type MuseConnectorFailure, type MuseShellDrama } from './connectors.ts'
 import { beijingDay, NEXUS_CHANNELS, shiftDay, type MuseNexusSpend, type NexusAnswer } from './nexus.ts'
 
@@ -35,8 +37,8 @@ const AUDIENCE = '微信系 = 视频号端、视频号付费、视频号官小�
 
 const GUIDANCE: Record<MuseConnectorFailure, string> = {
   'sign-in-required': '未登录 Muse 账号或登录已失效。请用户先在设置中登录 Muse，再重试。',
-  'not-connected': '还没连接。请用户到 设置 → 连接器，点这一项的「连接」，在打开的网页里填自己的 token 并测试连接。',
-  expired: 'token 已过期，已停止调用。请用户到 设置 → 连接器，点这一项的「重新连接」，在网页里重新填 token。',
+  'not-connected': '还没连接。请用户到 设置 → 连接 → 连接器，点这一项的「连接」，在打开的网页里填自己的 token 并测试连接。',
+  expired: 'token 已过期，已停止调用。请用户到 设置 → 连接 → 连接器，点这一项的「重新连接」，在网页里重新填 token。',
   'not-configured': '服务器上还没开这个连接器。请用户找管理员。',
   'upstream-failed': '对方后台没有正常回答。稍后再试。',
   'rate-limited': '一分钟内查得太多了，等一分钟再查，或把时间段缩短。',
@@ -47,6 +49,7 @@ const GUIDANCE: Record<MuseConnectorFailure, string> = {
   timeout: '请求超时，没有取到结果。稍后再试。',
   unavailable: '暂时连不上服务器。稍后再试。',
   'create-uncertain': '上次建剧没有收到剧壳的结果，剧壳里可能已经有这部剧了，没有再建。',
+  exam: '这部剧在做对照考试，考完再开放。现在请只根据成片来写。',
 }
 
 function failed(error: unknown) {
@@ -121,7 +124,13 @@ const listed = (drama: MuseShellDrama) => ({
   ...drama.episodes == null ? {} : { episodes: drama.episodes }, ...drama.status == null ? {} : { status: drama.status },
   ...drama.market == null ? {} : { market: drama.market }, ...drama.group == null ? {} : { group: drama.group },
   ...drama.summary == null || drama.summary === '' ? {} : { summary: drama.summary.slice(0, 300) },
+  ...drama.exam == null || drama.exam === '' ? {} : { exam: drama.exam },
 })
+
+// A drama under exam: nothing was downloaded, and the sentence says what to do instead. Not an error: the call did what
+// the list allows.
+const examined = (id: string, name: string, sentence: string | undefined) =>
+  ({ state: 'exam' as const, id, ...name === '' ? {} : { name }, guidance: sentence ?? GUIDANCE.exam })
 
 const within = (root: string, path: string): boolean => {
   const inside = relative(root, path)
@@ -237,11 +246,11 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     presentCall: args => ({ card: 'generic', title: args.keyword, kind: 'read' }),
-    async execute(args) {
+    async execute(args, exec) {
       try {
         const keyword = args.keyword.trim(), page = args.page ?? 1
         if (keyword === '' || keyword.length > 100 || !Number.isSafeInteger(page) || page < 1 || page > 10_000) throw new MuseConnectorError('invalid-input')
-        const found = await client.shellSearch(keyword, page)
+        const found = await client.shellSearch(keyword, page, { bot: callBotOf(ctx, exec.agent?.id) })
         remember(found.items)
         return { state: 'ok' as const, page: found.page, hasMore: found.has_more, dramas: found.items.map(listed),
           notes: [found.items.length === 0 ? '没找到。换个关键词，或只写剧名里最有特点的几个字。' : '用 drama_script_download 填 id 下剧本；同名的剧先看所属组和集数再选。'] }
@@ -253,7 +262,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
     name: 'drama_script_download', deferLoading: true,
     description: `把剧壳里一部剧的剧本文件下到当前工作区 ${options.scriptDirectory}/<剧名>/（连接器「剧壳」，只下剧本，不下成片；同名的剧在剧名后加 -<编号>）。`
       + 'id 填 drama_script_search 给的剧壳编号；也可以填准确剧名 name，只有一部同名时才下。已存在同名同大小的文件跳过，别的已存在文件不覆盖。'
-      + '返回每个文件的工作区路径、大小和集数；下完可以读剧本、转写，或跟另一部剧对比。',
+      + '返回每个文件的工作区路径、大小和集数。',
     parameters: {
       id: { type: 'string', description: '剧壳编号（drama_script_search 结果里的 id）。' },
       name: { type: 'string', description: '准确剧名；不知道 id 时用，同名多于一部时会列出来让你选。和 id 一起填时用作文件夹名。' },
@@ -264,6 +273,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
       try {
         const cwd = exec.agent?.session.header.cwd
         if (cwd === undefined) return { state: 'error' as const, code: 'no-workspace', guidance: '需要在一个有工作目录的对话里下载剧本。' }
+        const labels = { bot: callBotOf(ctx, exec.agent?.id) }
         const name = args.name?.trim() ?? ''
         const id = args.id?.trim() ?? ''
         let drama: MuseShellDrama
@@ -272,7 +282,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
           drama = { id, name: titles.get(id) ?? name }
         } else {
           if (name === '' || name.length > 100) throw new MuseConnectorError('invalid-input')
-          const found = await client.shellSearch(name, 1)
+          const found = await client.shellSearch(name, 1, labels)
           remember(found.items)
           const exact = found.items.filter(item => item.name === name)
           const only = exact.length === 1 ? exact[0] : undefined
@@ -280,9 +290,15 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
             return { state: 'choose' as const, dramas: (exact.length > 1 ? exact : found.items).map(listed),
               notes: [exact.length > 1 ? `剧壳里有 ${exact.length} 部叫「${name}」的剧，看所属组和集数后填 id 再下。` : `剧壳里没有正好叫「${name}」的剧；下面是名字相近的，选一部填 id 再下。`] }
           }
+          if (only.exam != null && only.exam !== '') return examined(String(only.id), only.name, only.exam)
           drama = only
         }
-        const scripts = (await client.shellScripts(String(drama.id))).items
+        let scripts: Awaited<ReturnType<typeof client.shellScripts>>['items']
+        try { scripts = (await client.shellScripts(String(drama.id), labels)).items }
+        catch (error) {
+          if (error instanceof MuseConnectorError && error.code === 'exam') return examined(String(drama.id), drama.name, error.reason)
+          throw error
+        }
         if (scripts.length === 0) return { state: 'ok' as const, id: String(drama.id), files: [], notes: ['这部剧在剧壳里还没有剧本文件。'] }
         const root = await realpath(cwd)
         const folder = resolve(root, ...options.scriptDirectory.split('/'), folderName(String(drama.id), drama.name))
@@ -304,11 +320,12 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
           }
           if (script.bytes != null && script.bytes > options.maxScriptBytes) { problems.push(`${script.name}：文件太大，没有下。`); continue }
           try {
-            const signed = await client.shellFileUrl(String(script.id))
+            const signed = await client.shellFileUrl(String(script.id), labels)
             const bytes = await download(signed.url, path, options, exec.signal)
             files.push({ path: relative(root, path), bytes, ...script.episode == null ? {} : { episode: script.episode } })
           } catch (error) {
             if (error instanceof MuseConnectorError) {
+              if (error.code === 'exam') return { ...examined(String(drama.id), drama.name, error.reason), files }
               if (['expired', 'not-connected', 'sign-in-required', 'not-configured', 'rate-limited'].includes(error.code)) {
                 return { ...failed(error), id: String(drama.id), files }
               }
@@ -318,7 +335,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
         }
         if (scripts.length > options.maxScriptFiles) problems.push(`这部剧有 ${scripts.length} 个剧本文件，这次只下了前 ${options.maxScriptFiles} 个。`)
         return { state: 'ok' as const, id: String(drama.id), ...drama.name === '' ? {} : { name: drama.name }, folder: relative(root, folder), files,
-          notes: [...problems, files.length > 0 ? '剧本已在工作区，可以直接读、转写，或用 drama_spend_query 看这部剧的消耗再跟别的剧对比。' : '没有下到文件。'] }
+          notes: [...problems, files.length > 0 ? '剧本已在工作区，可以直接读。' : '没有下到文件。'] }
       } catch (error) { return failed(error) }
     },
   }))

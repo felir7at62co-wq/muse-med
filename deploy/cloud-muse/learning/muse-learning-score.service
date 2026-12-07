@@ -1,0 +1,18 @@
+[Unit]
+Description=Score requested transcriptions against the held original scripts and write numbers only
+
+[Service]
+Type=oneshot
+User=root
+# Change the daily cap per original with a drop-in (systemctl edit muse-learning-score.service): [Service] Environment=SCORES_PER_DAY=6
+Environment=SCORES_PER_DAY=4
+ExecStart=/usr/bin/python3 -I /opt/muse/learning-score/transcript_score.py serve --scores-per-day ${SCORES_PER_DAY}
+Nice=10
+TimeoutStartSec=30min
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/muse-cloud/workspace/.learning-score /var/lib/muse-learning-score
+StandardOutput=append:/var/log/muse-learning-score.log
+StandardError=append:/var/log/muse-learning-score.log

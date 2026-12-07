@@ -33,6 +33,7 @@ afterAll(dom.dispose)
 interface PageFixture {
   mountAccountPage: (host: {
     details(request: import('../../../host/muse-account/src/types.ts').MuseAccountDetailsRequest): Promise<RemoteResult<import('../../../host/muse-account/src/types.ts').MuseAccountDetails>>
+    usage(request: import('../../../host/muse-account/src/types.ts').MuseAccountDetailsRequest): Promise<RemoteResult<import('../../../host/muse-account/src/types.ts').MuseAccountRelayUsage>>
     status(request: MuseAccountStatusRequest): Promise<RemoteResult<MuseAccountStatus>>
     login(request: MuseAccountLoginRequest): Promise<RemoteResult<MuseAccountLoginResult>>
     logout(): Promise<RemoteResult<MuseAccountStatus>>
@@ -92,6 +93,7 @@ async function bench() {
       const page = await mountAccountPage({
         status: request => outcome(() => service.status(request)),
         details: request => outcome(() => service.details(request)),
+        usage: request => outcome(() => service.usage(request)),
         login: request => outcome(() => service.login(request)),
         logout: () => outcome(() => service.logout()),
         startBrowserLogin: () => outcome(() => service.startBrowserLogin()),
@@ -150,7 +152,7 @@ it('retains the real session after a gateway outage but removes a confirmed inva
   b.respond(async () => { throw new Error('private cookie upstream failure') })
   const reopened = await host.page(), ui = within(reopened.container)
   await ui.findByRole('button', { name: '重试' })
-  expect(ui.getByRole('status').textContent).toBe('暂时无法连接 MUSE 服务，请稍后重试。')
+  expect(ui.getByRole('status').textContent).toBe('暂时连不上 MUSE 服务，正在重试。')
   expect(await readFile(b.sessionFile, 'utf8')).toBe(stored)
   expect(ui.queryByText('private cookie upstream failure')).toBeNull()
   b.respond(async () => new Response(null, { status: 401 }))

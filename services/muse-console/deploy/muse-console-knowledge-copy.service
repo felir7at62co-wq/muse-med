@@ -1,0 +1,19 @@
+[Unit]
+Description=Copy the cloud Muse's committed knowledge base, with its history, where the Muse console can read it
+
+[Service]
+Type=oneshot
+# The 知识库 repository belongs to muse-cloud (folder 0750), and the Bots that write it can change its git configuration.
+# knowledge-copy.sh has muse-cloud pack its commits into a bundle and muse-console clone that bundle, so neither root nor the
+# console runs git in the repository; uncommitted drafts, configuration and hooks are not copied. The copy keeps every
+# commit, which the console reads for each page's author.
+ExecStartPre=/usr/bin/install -d -o root -g muse-console -m 2750 /var/lib/muse-console/knowledge
+ExecStart=/opt/muse/console/libexec/knowledge-copy.sh /var/lib/muse-cloud/workspace/知识库 /var/lib/muse-console/knowledge/company muse-cloud muse-console
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=10min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/muse-console/knowledge

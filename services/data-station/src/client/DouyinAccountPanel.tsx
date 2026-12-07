@@ -70,7 +70,7 @@ export function DouyinAccountPanel({ notify }: { notify: Notify }) {
   const identities = panel?.identities ?? [];
   const full = panel !== null && identities.length >= panel.maxIdentities;
   const locked = !panel?.manageable || busy !== null || panel?.damaged === true || full;
-  return <section className="panel discovery-panel douyin-account" data-testid="douyin-account-panel">
+  return <section className="panel discovery-panel douyin-accounts" data-testid="douyin-account-panel">
     <div className="panel-heading"><div><h2>抖音搜索账号</h2><p>数据站轮流用登记的抖音小号搜索和读话题播放量。某个号被抖音要求验证时，只停这个号 {panel?.pauseMinutes ?? 360} 分钟，这一次读取失败，下一次换别的号；所有号都停了才整体暂停。</p></div></div>
     {error && <p className="settings-error" role="alert">{error}</p>}
     {panel && <div className="lvpaopao-body">

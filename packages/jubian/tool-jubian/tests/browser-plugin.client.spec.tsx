@@ -138,6 +138,27 @@ describe('tool-jubian browser plugin', () => {
     await b.ctx.fiber.dispose()
   })
 
+  it('reads the console copy through muse-account\'s Remote only while it is mounted and answering', async () => {
+    const b = await bench()
+    declare(b.slots)
+    await mountJubianTokenSettings(b.ctx, REMOTE, 1000)
+    const injected = injectedOf(b.slots)
+    await expect(injected.consoleSave()).resolves.toBeUndefined()
+
+    const jubianConsoleSave = vi.fn(async (): Promise<unknown> => ({ ok: true, value: { state: 'saved', connector: 'ready' } }))
+    const withdraw = b.ctx.provide('remote.museAccount', { jubianConsoleSave })
+    await vi.waitFor(async () => { await expect(injected.consoleSave()).resolves.toEqual({ state: 'saved', connector: 'ready' }) })
+    jubianConsoleSave.mockResolvedValueOnce({ ok: false, error: { code: 'muse-connector/unavailable', message: '' } })
+    await expect(injected.consoleSave()).resolves.toBeUndefined()
+
+    withdraw()
+    await vi.waitFor(async () => { await expect(injected.consoleSave()).resolves.toBeUndefined() })
+    const calls = jubianConsoleSave.mock.calls.length
+    await injected.consoleSave()
+    expect(jubianConsoleSave).toHaveBeenCalledTimes(calls)
+    await b.ctx.fiber.dispose()
+  })
+
   it('follows a late slot declaration and releases the namespace when registration fails', async () => {
     const late = await bench()
     const pending = mountJubianTokenSettings(late.ctx, REMOTE, 1000)

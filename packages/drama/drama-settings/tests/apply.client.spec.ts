@@ -188,7 +188,7 @@ describe('drama-settings browser plugin', () => {
       }
     } finally { await b.ctx.fiber.dispose() }
   })
-  it('preserves archived fields on save and reset, including a provider mounted after the form was shown', async () => {
+  it('preserves archived and retired fields on save and reset, including a provider mounted after the form was shown', async () => {
     const archived = { seriesBudgetCents: 87654, imageStandardId: 66 }
     const b = await bench(archived)
     try {
@@ -200,7 +200,7 @@ describe('drama-settings browser plugin', () => {
       expect(standalone).toEqual({ budget: false, image: false })
       b.ctx.provide('remote.jubianImage', { routes: vi.fn() })
       expect(face.paidControls()).toEqual({ budget: false, image: true })
-      const draft = { ...draftOf(DRAMA_SETTINGS_DEFAULTS), bgmDir: '/shared/music', seriesBudgetYuan: '', imageStandardId: '' }
+      const draft = { ...draftOf(DRAMA_SETTINGS_DEFAULTS), bgmDir: '/shared/music', imageStandardId: '' }
       expect(await face.write(draft, standalone)).toBe('saved')
       expect(Object.fromEntries(b.user)).toEqual({ ...archived, bgmDir: '/shared/music' })
       expect(await face.restoreDefaults(standalone)).toBe('saved')
@@ -279,9 +279,9 @@ describe('drama-settings browser plugin', () => {
     await b.ctx.fiber.dispose()
   })
 
-  it('sends nothing for a spec box that holds no number', async () => {
+  it('sends nothing for a spec box or image-route select that holds no number', async () => {
     const b = await bench()
-    b.ctx.provide('remote.jubianBudget', { read: vi.fn(), update: vi.fn() })
+    b.ctx.provide('remote.jubianImage', { routes: vi.fn() })
     declareSlots(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const face = (sectionEntry(b.slots)!.inject as () => {
@@ -290,7 +290,7 @@ describe('drama-settings browser plugin', () => {
 
     expect(await face.write({ ...draftOf(DRAMA_SETTINGS_DEFAULTS), fps: 'fast' })).toBe('invalid')
     expect(b.mutate).not.toHaveBeenCalled()
-    expect(await face.write({ ...draftOf(DRAMA_SETTINGS_DEFAULTS), seriesBudgetYuan: '' })).toBe('invalid')
+    expect(await face.write({ ...draftOf(DRAMA_SETTINGS_DEFAULTS), imageStandardId: 'row' })).toBe('invalid')
     expect(b.mutate).not.toHaveBeenCalled()
   })
 
@@ -311,7 +311,6 @@ describe('drama-settings browser plugin', () => {
       { op: 'unset', path: ['deliverySpec'] },
       { op: 'unset', path: ['bgmDir'] },
       { op: 'unset', path: ['imageStandardId'] },
-      { op: 'unset', path: ['seriesBudgetCents'] },
     ], expect.anything())
     await b.ctx.fiber.dispose()
   })
@@ -387,6 +386,7 @@ describe('drama-settings browser plugin', () => {
           rows: [
             { entryId: 'drama-gate', moduleName: '@deepseek-ai/dsh-guard-drama', enabled: true, fiberPhase: 'active' as const },
             { entryId: 'tool-shot-script', moduleName: '@deepseek-ai/dsh-tool-shot-script', enabled: false, fiberPhase: 'active' as const },
+            { entryId: 'tool-bgm-compose', moduleName: '@deepseek-ai/dsh-tool-bgm-compose', enabled: true, fiberPhase: 'active' as const },
           ],
         }],
       },
@@ -401,7 +401,9 @@ describe('drama-settings browser plugin', () => {
     const statusOf = (pkg: string): string | undefined =>
       states.find(state => state.component.pkg === pkg)?.status
     expect(list).toHaveBeenCalledOnce()
-    expect(statusOf('@deepseek-ai/dsh-guard-drama')).toBe('loaded')
+    // A package the page does not list stays off it even when a preset loads it.
+    expect(statusOf('@deepseek-ai/dsh-guard-drama')).toBeUndefined()
+    expect(statusOf('@deepseek-ai/dsh-tool-bgm-compose')).toBe('loaded')
     expect(statusOf('@deepseek-ai/dsh-tool-shot-script')).toBe('inactive')
     expect(statusOf('@deepseek-ai/dsh-perception-bgm')).toBe('loaded')
     expect(statusOf('@deepseek-ai/dsh-tool-episode-render')).toBe('absent')

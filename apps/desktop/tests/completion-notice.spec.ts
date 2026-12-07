@@ -69,11 +69,12 @@ function setup(locale = 'zh') {
   platforms.push(native)
   const window = new native.Window()
   const returned = vi.fn()
+  const refused = vi.fn()
   let language = resolveDesktopLocale(locale)
-  const notice = new DesktopCompletionNotice(() => language, returned, native.adapter)
+  const notice = new DesktopCompletionNotice(() => language, returned, native.adapter, refused)
   owners.push(notice)
   return {
-    native, window, implementation: window, returned, notice,
+    native, window, implementation: window, returned, refused, notice,
     latest: () => native.notices.at(-1)!,
     locale: (value: DesktopLocale) => { language = value },
   }
@@ -144,6 +145,7 @@ describe('background work completion notices', () => {
     click()
     failed(new Event('failed'), 'late rejection')
     expect(f.returned).not.toHaveBeenCalled()
+    expect(f.refused).not.toHaveBeenCalled()
     expect(old.close).toHaveBeenCalledOnce()
     expect(current.close).not.toHaveBeenCalled()
     expect(f.implementation.listenerCount('closed')).toBe(1)
@@ -298,17 +300,30 @@ describe('background work completion notices', () => {
     if (operation === 'show') expect(f.latest().close).toHaveBeenCalledOnce()
   })
 
-  it('clears a rejected native notice and does not retry it', () => {
+  it('clears a rejected native notice, reports the refusal once and does not retry it', () => {
     const f = setup()
     f.notice.show(f.window)
     const notification = f.latest()
     const click = notification.listeners('click')[0]!
+    f.refused.mockImplementation(() => { expect(notification.eventNames()).toEqual([]) })
     notification.emit('failed', new Event('failed'), 'notifications disabled')
     click()
     expect(notification.close).toHaveBeenCalledOnce()
     expect(f.returned).not.toHaveBeenCalled()
+    expect(f.refused).toHaveBeenCalledOnce()
     expect(f.native.notices).toHaveLength(1)
     expect(console.warn).toHaveBeenCalledWith('desktop task completion: native notification failed', 'notifications disabled')
+  })
+
+  it('contains a refusal report that throws', () => {
+    const f = setup()
+    const error = new Error('help unavailable')
+    f.refused.mockImplementation(() => { throw error })
+    f.notice.show(f.window)
+    f.latest().emit('failed', new Event('failed'), 'notifications disabled')
+    expect(console.warn).toHaveBeenCalledWith('desktop task completion: could not report the refusal', error)
+    f.notice.show(f.window)
+    expect(f.native.notices).toHaveLength(2)
   })
 
   it('keeps a timed-out toast clickable in the notification center', () => {

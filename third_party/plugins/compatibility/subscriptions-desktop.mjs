@@ -15,6 +15,7 @@ export const subscriptionsDesktopCompatibility = Object.freeze({
   requiredImageInput: 'Codex retains request images and account routes expose that capability',
   composerPanel: 'CSS anchor positioning with native outside-pointer dismissal',
   toolNames: 'image_generate and video_generate always use the plugin names; the Muse account tools own the canonical names',
+  fastCommand: '/fast has a localized title and the gauge icon; its copy names no provider',
 })
 
 function edit(directory, path, digest, changes) {
@@ -165,6 +166,18 @@ export function applySubscriptionsDesktopCompatibility(directory) {
       "import { SubscriptionsSection } from './SubscriptionsSection.js'\nimport { TOOL_ALIASES } from '../tools/registration.js'"],
     ["    key: 'image_generate',", '    key: TOOL_ALIASES.image_generate,'],
     ["    key: 'video_generate',", '    key: TOOL_ALIASES.video_generate,'],
+    ["import { fastCommandDescription } from './fast-command.js'",
+      "import { fastCommandDescription } from './fast-command.js'\nimport { IconGaugeOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'"],
+    ["      name: 'fast',\n", "      name: 'fast',\n      label: () => t('commandFastLabel'),\n      icon: IconGaugeOutlineRegular,\n"],
+  ])
+  edit(directory, 'src/client/locales.ts', '13b34de62d15203ab82c9219e6aad7b85a26a20c6a6425c2817e1624e2df08ab', [
+    ["  commandFast: 'Switch the Codex speed tier (Standard/Fast)',",
+      "  commandFastLabel: 'Speed',\n  commandFast: 'Switch the reply speed (Standard/Fast)',"],
+    ["  commandFastUnavailable: 'The current model has no fast tier; /fast only works on Codex models whose catalog advertises one',",
+      "  commandFastUnavailable: 'The current model has no fast tier. Switch to a model that has one and try again.',"],
+    ["  commandFast: '切换 Codex 速度档（标准/快速）',", "  commandFastLabel: '速度',\n  commandFast: '切换回复速度（标准/快速）',"],
+    ["  commandFastUnavailable: '当前模型不支持快速档；/fast 仅对目录声明了 fast tier 的 Codex 模型可用',",
+      "  commandFastUnavailable: '当前模型没有快速档，换一个有快速档的模型再试。',"],
   ])
   edit(directory, 'src/client/ImageGenerateToolview.tsx', '77162f863578e3ee9810b9b4e8b06c17983b0e03476a95cc951506eb096e80bf', [
     ['  const title = `image_generate', '  const title = `${props.toolName}'],

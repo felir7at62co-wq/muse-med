@@ -63,7 +63,7 @@ describe('native generation execution binding', () => {
     await expect(captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')).resolves.toBeUndefined()
   })
 
-  it('refuses incomplete owner compositions without holding model or directory resources', async () => {
+  it('refuses incomplete owner compositions without holding directory resources', async () => {
     const h = await fixture()
     const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')
     if (captured === undefined) throw new Error('binding not captured')
@@ -75,7 +75,6 @@ describe('native generation execution binding', () => {
     partial.provide('workingDirectory', h.ctx.workingDirectory)
     await expect(acquireGenerationSessionBinding(partial, h.agent, captured.binding, new AbortController().signal, () => 'test operation')).resolves.toBeUndefined()
     await expect(captureGenerationSessionBinding(partial, h.agent, new AbortController().signal, () => 'test operation')).resolves.toBeUndefined()
-    h.agent.model.select({ ...selection, model: 'after-refusal' })
     await h.ctx.workingDirectory.set(h.agent, h.root)
   })
 
@@ -86,19 +85,19 @@ describe('native generation execution binding', () => {
     captured.lease.release()
     await expect(acquireGenerationSessionBinding(h.ctx, h.agent,
       { ...captured.binding, sessionId: SessionId('other-session') }, new AbortController().signal, () => 'test operation')).rejects.toThrow('does not name the live native Session')
-    h.agent.model.select({ ...selection, model: 'after-refusal' })
   })
 
-  it('holds an explicit request reasoning effort until release', async () => {
+  it('retains the submitted reasoning effort when the next choice omits it', async () => {
     const high = { ...selection, reasoningEffort: ReasoningEffortId('high') }
     const h = await fixture({ selection: high })
     const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')
     if (captured === undefined) throw new Error('binding not captured')
     expect(captured.binding.model).toEqual(high)
-    expect(() => { h.agent.model.select(selection) }).toThrow('guarded model')
+    h.agent.model.select(selection)
+    expect(h.agent.model.current()).toEqual(selection)
+    expect(captured.binding.model).toEqual(high)
     captured.lease.assertCurrent()
     captured.lease.release()
-    h.agent.model.select(selection)
   })
 
   it('rechecks the live Agent registry before permitting continuation', async () => {
@@ -117,7 +116,6 @@ describe('native generation execution binding', () => {
     detach()
     expect(() => { captured.lease.assertCurrent() }).toThrow('generation Session owner changed')
     captured.lease.release()
-    h.agent.model.select({ ...selection, model: 'after-detach' })
   })
 
   it('rejects directory drift observed before the owner delivers cancellation', async () => {
@@ -139,7 +137,7 @@ describe('native generation execution binding', () => {
     expect(h.ctx.workingDirectory.get(h.agent.session)).toBe(other)
   })
 
-  it('reports owner cleanup rejection while releasing the held model and directory', async () => {
+  it('reports owner cleanup rejection while releasing the held directory', async () => {
     const h = await fixture()
     const reported = Promise.withResolvers<undefined>()
     const installed = Promise.withResolvers<undefined>()
@@ -162,24 +160,22 @@ describe('native generation execution binding', () => {
     await reported.promise
     expect(warning).toHaveBeenCalledWith('generation binding cleanup failed: Error: owner cleanup unavailable')
     expect(captured.lease.signal.aborted).toBe(true)
-    h.agent.model.select({ ...selection, model: 'after-cleanup-error' })
     await mkdir(join(h.root, 'after-cleanup'))
     await h.ctx.workingDirectory.set(h.agent, 'after-cleanup')
   })
 
-  it('holds the exact real Agent model, directory and original workspace identity', async () => {
+  it('keeps the original workspace and directory while the selected model changes', async () => {
     const h = await fixture()
     const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')
     expect(captured).toBeDefined()
     if (captured === undefined) throw new Error('binding not captured')
     expect(captured.binding).toMatchObject({ sessionId: h.agent.id, workspaceId: 'original-workspace',
       workspacePath: h.root, workingDirectory: h.root, model: selection })
-    expect(() => { h.agent.model.select({ ...selection, model: 'changed' }) }).toThrow('guarded model')
+    h.agent.model.select({ ...selection, model: 'changed' })
     await mkdir(join(h.root, 'other'))
     await expect(h.ctx.workingDirectory.set(h.agent, 'other')).rejects.toThrow('guarded directory')
     captured.lease.assertCurrent()
     captured.lease.release()
-    h.agent.model.select({ ...selection, model: 'changed' })
     await h.ctx.workingDirectory.set(h.agent, 'other')
     expect(h.agent.model.current()?.model).toBe('changed')
   })
@@ -197,9 +193,11 @@ describe('native generation execution binding', () => {
   it('uses the submitted request model and does not overwrite a later user selection', async () => {
     const h = await fixture()
     h.agent.model.select({ ...selection, model: 'user-changed' })
-    await expect(captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')).rejects.toThrow('does not match')
+    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')
+    if (captured === undefined) throw new Error('binding not captured')
+    expect(captured.binding.model).toEqual(selection)
     expect(h.agent.model.current()?.model).toBe('user-changed')
-    await expect(h.unit.putRecord('workspaces', 'original-workspace', { ...h.record, title: 'after-refusal' })).resolves.toBeUndefined()
+    captured.lease.release()
   })
 
   it('revokes the complete binding when the operation owner cancels', async () => {
@@ -210,6 +208,5 @@ describe('native generation execution binding', () => {
     expect(captured.lease.signal.aborted).toBe(true)
     expect(() => { captured.lease.assertCurrent() }).toThrow()
     await h.unit.putRecord('workspaces', 'original-workspace', { ...h.record, sessionIds: [] })
-    h.agent.model.select({ ...selection, model: 'after-cancel' })
   })
 })

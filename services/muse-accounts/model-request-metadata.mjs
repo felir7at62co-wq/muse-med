@@ -1,6 +1,7 @@
 /** Bounded request correlation and response metadata; request/response contents are never logged. */
 import {randomUUID} from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
+import {choiceHasOutput} from './model-sse.mjs';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RESPONSE_ID=/^[a-z0-9][a-z0-9._:-]{0,255}$/i;
@@ -83,7 +84,7 @@ function metadataParser({stream,accept,done,truncated}){
  * `connect_retries` and `connect_retry_error_code` after a pre-connection retry, `upstream_request_id` when the supplier of the final attempt names its request
  * (剧变's `X-Oneapi-Request-Id`, the key of its per-call charge log; with supplier routing each attempt in `supplier_attempts` keeps the id its own supplier sent), and `upstream_error` after an upstream refusal:
  * the provider's own `code`, `type` and `message`, with known credentials replaced by `<redacted>` before whitespace normalization and truncation.
- * That field is provider-controlled text for the server log only; the usage ledger and client replies never carry it.
+ * That field is provider-controlled text for the server log only. An in-band JSON or SSE error sets `upstream_answer_error`.
  * @param {object} options Client header, public route, private sensitive tokens and optional synchronous metadata sink.
  * @returns {object} Observation operations; all records are built from a fixed allowlist.
  */
@@ -95,7 +96,7 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
   upstream_status:null,client_status:null,response_bytes:0,response_id:null,response_model:null,
   response_identity_changed:false,raw_finish_reasons:[],usage:null,done:false,eof:false,error_kind:null,error_code:null,
   observation_truncated:false};
- let parser,finished=false,finalRecord;
+ let parser,finished=false,answerOutput=false,finalRecord;
  const containsSecret=value=>typeof value==='string'&&[...secrets].some(secret=>value.includes(secret));
  const safe=(value,pattern)=>typeof value==='string'&&pattern.test(value)&&!containsSecret(value)?value:null;
  function scrub(value){
@@ -104,8 +105,18 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
   if(object(value))return Object.fromEntries(Object.entries(value).map(([key,item])=>[key,scrub(item)]));
   return value;
  }
+ function upstreamError(detail){
+  if(!object(detail))return;
+  const text=(value,limit)=>{
+   if(typeof value!=='string'||!value.length)return null;
+   let result=value;for(const secret of secrets)result=result.split(secret).join('<redacted>');
+   return result.replace(/\s+/g,' ').trim().slice(0,limit)||null;
+  };
+  record.upstream_error={code:text(detail.code,64),type:text(detail.type,64),message:text(detail.message,120),...detail.oversized===true?{oversized:true}:{}};
+ }
  function accept(value){
   if(!object(value))return;
+  if(value.error!=null)record.upstream_answer_error=true;
   for(const [source,target]of [['id','response_id'],['model','response_model']]){
    const current=safe(value[source],source==='id'?RESPONSE_ID:MODEL);if(current===null)continue;
    if(record[target]!==null&&record[target]!==current)record.response_identity_changed=true;
@@ -113,6 +124,7 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
   }
   if(Array.isArray(value.choices))for(const choice of value.choices){
    if(!object(choice))continue;
+   if(!answerOutput&&choiceHasOutput(choice))answerOutput=true;
    const reason=safe(choice.finish_reason,FINISH);if(reason===null)continue;
    const index=count(choice.index)&&choice.index<=255?choice.index:null;
    if(record.raw_finish_reasons.some(item=>item.index===index&&item.value===reason))continue;
@@ -154,14 +166,15 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    if(attempt)attempt.upstream_status=record.upstream_status;
   },
   client(code){record.client_status=status(code);},
-  /** Record a model of the owner's chain that was passed over, with its usage when it answered empty, and clear its refusal and
-   * usage so the next model reports its own. */
+  /** Record a passed-over model with its forwarded model, request id, scrubbed refusal (`upstream_error`, why the chain moved on)
+   * and usage for settlement. The next attempt supplies its own fields. */
   modelFallback({model,upstreamStatus,code}){
    record.model_fallbacks??=[];
    if(record.model_fallbacks.length<16)record.model_fallbacks.push({model:safe(model,MODEL),upstream_status:status(upstreamStatus),code:typeof code==='string'&&/^[a-z_]{1,40}$/.test(code)?code:null,
-    ...record.upstream_request_id?{upstream_request_id:record.upstream_request_id}:{},...record.usage?{usage:record.usage}:{}});
-   record.upstream_status=null;delete record.upstream_request_id;delete record.upstream_error;record.error_kind=null;record.error_code=null;record.client_status=null;
-   record.usage=null;
+    ...record.usage&&record.forwarded_model?{forwarded_model:record.forwarded_model}:{},
+    ...record.upstream_request_id?{upstream_request_id:record.upstream_request_id}:{},...record.upstream_error?{upstream_error:record.upstream_error}:{},...record.usage?{usage:record.usage}:{}});
+   record.upstream_status=null;delete record.upstream_request_id;delete record.upstream_error;delete record.upstream_answer_error;record.error_kind=null;record.error_code=null;record.client_status=null;
+   record.forwarded_model=null;record.usage=null;answerOutput=false;
   },
   /** The public model that answers instead of the requested one (a later chain model, or the chain's head for a retired model). */
   answeredBy(model){record.answered_model=safe(model,MODEL);},
@@ -171,15 +184,7 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    const attempt=record.supplier_attempts?.at(-1);
    if(attempt)attempt.upstream_request_id=id;
   },
-  upstreamError(detail){
-   if(!object(detail))return;
-   const text=(value,limit)=>{
-    if(typeof value!=='string'||!value.length)return null;
-    let result=value;for(const secret of secrets)result=result.split(secret).join('<redacted>');
-    return result.replace(/\s+/g,' ').trim().slice(0,limit)||null;
-   };
-   record.upstream_error={code:text(detail.code,64),type:text(detail.type,64),message:text(detail.message,120),...detail.oversized===true?{oversized:true}:{}};
-  },
+  upstreamError,
   connectRetry(error){
    record.connect_retries=(record.connect_retries??0)+1;
    const code=object(error)?error.code:undefined;record.connect_retry_error_code=ERROR_CODES.has(code)?code:null;
@@ -199,6 +204,7 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    if(finished)return structuredClone(finalRecord);finished=true;if(status(code)!==null)record.client_status=code;
    // Diagnostic failures must never change the response, cancellation, lease or retry behavior.
    if(containsSecret(record.client_request_id)){record.client_request_id=null;record.client_request_id_state='redacted';}
+   if(record.upstream_answer_error&&answerOutput)record.upstream_answer_output=true;
    finalRecord=scrub(record);
    try{sink(structuredClone(finalRecord));}catch(error){/* A failed diagnostic sink has no request authority. */}
    secrets.clear();parser=undefined;

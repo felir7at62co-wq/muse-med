@@ -8,6 +8,9 @@ import {Readable} from 'node:stream';
 import {createModelRequestMetadata,observeModelResponseBytes,validatedModelClientId} from './model-request-metadata.mjs';
 import {modelSseBytes} from './model-sse.mjs';
 import {createDesktopModels} from './desktop-models.mjs';
+import {DatabaseSync} from 'node:sqlite';
+import {createCreditStore} from './credit-store.mjs';
+import {createCredit} from './credit.mjs';
 import {createModelRelay,accountToken} from './model-relay.mjs';
 
 const client='317f3239-1b4d-4c7a-94d2-cbb5a93c69fe';
@@ -202,13 +205,14 @@ for(const mode of ['cloud','desktop'])test(mode+' cancelled streaming retains pa
 
 test('a passed-over chain model keeps its own usage in model_fallbacks, and the next model reports only its own',async()=>{
  const {metadata,records}=fixture();
+ metadata.forwarded({model:'gemini-4-carbon-wire',bytes:200,stream:true});
  const empty=event({choices:[],usage:{prompt_tokens:113439,completion_tokens:0,total_tokens:113439}});
  for await(const chunk of observeModelResponseBytes(modelSseBytes(Readable.from([Buffer.from(empty+'data: [DONE]\n\n')])),metadata))assert.ok(chunk.length);
  metadata.upstream(200);metadata.modelFallback({model:'gemini-4-carbon',upstreamStatus:200,code:'empty_answer'});
  metadata.forwarded({model:'gemini-4-hydrogen',bytes:200,stream:true});
  await observed([Buffer.from(event({choices:[{index:0,delta:{content:'好'},finish_reason:'stop'}],usage:{prompt_tokens:113439,completion_tokens:5,total_tokens:113444}})+'data: [DONE]\n\n')],metadata);
  const [record]=records;
- assert.deepEqual(record.model_fallbacks,[{model:'gemini-4-carbon',upstream_status:200,code:'empty_answer',usage:{prompt_tokens:113439,completion_tokens:0,total_tokens:113439}}]);
+ assert.deepEqual(record.model_fallbacks,[{model:'gemini-4-carbon',upstream_status:200,code:'empty_answer',forwarded_model:'gemini-4-carbon-wire',usage:{prompt_tokens:113439,completion_tokens:0,total_tokens:113439}}]);
  assert.deepEqual(record.usage,{prompt_tokens:113439,completion_tokens:5,total_tokens:113444});
 });
 
@@ -217,4 +221,52 @@ test('a refused chain model without usage adds no usage to its model_fallbacks e
  metadata.upstream(400);metadata.modelFallback({model:'deepseek-v4.1-flash-1017',upstreamStatus:400,code:'content_filter'});metadata.finish(200);
  assert.deepEqual(records[0].model_fallbacks,[{model:'deepseek-v4.1-flash-1017',upstream_status:400,code:'content_filter'}]);
  assert.equal(records[0].usage,null);
+});
+
+test('settlement distinguishes in-band errors, empty fallback usage and the supplier model price',async()=>{
+ const store=createCreditStore(new DatabaseSync(':memory:'),{migrate:true});
+ const accounts={ownerId:'ann',get:()=>({id:'ann'}),list:()=>[{id:'ann'}]};
+ const credit=createCredit({store,accounts,mode:()=>'record',prices:{chatPerMillion:{
+  'wire-model':{input:2,cached:0,output:2},'final-model':{input:3,cached:0,output:3},
+ }}});
+ try{
+  for(const stream of [false,true]){
+   const {metadata}=fixture();
+   const id=stream?'error-sse':'error-json';
+   credit.chatBegin({account:'ann',requestId:id,model:'catalog-model',bytes:100,maxTokens:5});
+   metadata.forwarded({model:'wire-model',bytes:100,stream});
+   metadata.upstream(200);
+   const value={error:{code:'provider_failure',message:'No result with PRIVATE_PROVIDER_KEY'},usage:{prompt_tokens:1000,completion_tokens:0}};
+   if(stream)await observed([Buffer.from(event(value)+'data: [DONE]\n\n')],metadata);
+   else{metadata.bytes(Buffer.from(JSON.stringify(value)));metadata.eof();metadata.completeBytes();}
+   const record=metadata.finish(200);
+   assert.equal(record.upstream_answer_error,true);
+   assert.doesNotMatch(JSON.stringify(record),/PRIVATE_PROVIDER_KEY|provider_failure/);
+   credit.chatFinish({requestId:id,bytes:100,record});
+   assert.equal(store.charge('chat:'+id).state,'released');
+  }
+  const {metadata}=fixture();
+  credit.chatBegin({account:'ann',requestId:'fallback-price',model:'catalog-model',bytes:100,maxTokens:5});
+  const answer=(wire,usage)=>{
+   metadata.forwarded({model:wire,bytes:100,stream:false});metadata.upstream(200);
+   metadata.bytes(Buffer.from(JSON.stringify({choices:[],usage})));metadata.eof();metadata.completeBytes();
+  };
+  answer('wire-model',{prompt_tokens:1000,completion_tokens:0});
+  metadata.modelFallback({model:'catalog-model',upstreamStatus:200,code:'empty_answer'});
+  metadata.answeredBy('fallback-model');
+  answer('final-model',{prompt_tokens:1000,completion_tokens:1});
+  credit.chatFinish({requestId:'fallback-price',bytes:100,record:metadata.finish(200)});
+  const skipped=store.charge('chat:fallback-price:f0');
+  assert.equal(skipped.micros,2000);
+  assert.equal(skipped.model_answered,'catalog-model');
+  assert.equal(store.charge('chat:fallback-price').micros,3003);
+  assert.equal(store.wallet('p:ann').spent,5003);
+  const partial=fixture().metadata;
+  credit.chatBegin({account:'ann',requestId:'partial-error',model:'catalog-model',bytes:100,maxTokens:5});
+  partial.upstream(200);
+  await observed([Buffer.from(event({choices:[{delta:{content:'partial'}}]})+event({error:{code:'provider_failure'}}))],partial);
+  credit.chatFinish({requestId:'partial-error',bytes:100,record:partial.finish(200)});
+  assert.equal(store.charge('chat:partial-error').basis,'quote');
+  assert.equal(store.charge('chat:partial-error').micros,68);
+ }finally{store.close();}
 });

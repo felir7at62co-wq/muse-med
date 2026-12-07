@@ -106,7 +106,10 @@ return { coverage: result.coverage, count: result.totalMatched, dramas: result.i
     requestIntervalMs: 1000
     maxCacheEntries: 128
     incompletePageRetries: 2
+    searchTimeoutMs: 45000
 ```
+
+`hongguo_search` 可以和别的工具调用同时跑，模型一步里同时搜几个平台时不用排队；请求仍经同一个队列一个一个发。它最多等 `searchTimeoutMs`（默认 45 秒，范围 1000–600000），到时限返回超时，不拖住别的平台。其余三个工具照旧独占运行，时限按榜单分页算。
 
 部分官网响应会在异步数据完成前结束；若同页已有完整可见榜单卡片，直接读取可见内容并标记 sourceFormat；否则只对这种未完成的 HTML 同 URL 最多额外重试 2 次（可配置 0–4），不重试访问限制或 CAPTCHA。
 

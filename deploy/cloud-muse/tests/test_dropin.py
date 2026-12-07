@@ -64,6 +64,23 @@ def test_a_second_release_adds_nothing_twice():
     assert sorted(words) == sorted(set(words))
 
 
+@pytest.mark.parametrize('flags', ['--report-signal=SIGINT', '--report-signal SIGINT', '--report_signal=SIGINT', '--report-signal'])
+def test_conflicting_or_missing_report_signal_stops_preparation(flags):
+    module = load()
+    with pytest.raises(module.DropinError, match='SIGUSR2'):
+        module.next_dropin(live(flags), OLD, NEW, 'release.conf')
+
+
+def test_report_options_precede_the_node_terminator_and_leave_app_arguments_alone():
+    args = '--conditions production --report_signal SIGUSR2 --'
+    original = live(args).replace('web --profile muse-cloud', 'web --report-signal=SIGINT')
+    words = exec_line(load().next_dropin(original, OLD, NEW, 'release.conf'))
+    options = words[:words.index('--')]
+    assert '--report-signal=SIGUSR2' in options and '--report-on-signal' in options
+    assert options[1:3] == ['--conditions', 'production']
+    assert words[words.index('--') + 1:] == [f'{NEW}/apps/cli/lib/bin.js', 'web', '--report-signal=SIGINT']
+
+
 def test_an_existing_report_directory_is_not_replaced():
     words = exec_line(load().next_dropin(live('--report-directory=/srv/reports'), OLD, NEW, 'release.conf'))
     assert [word for word in words if word.startswith('--report-directory')] == ['--report-directory=/srv/reports']
@@ -105,3 +122,19 @@ def test_the_journal_exporter_is_switched_on_once_and_a_set_level_is_kept():
     assert again.count('MUSE_JOURNAL_LOG') == 1
     kept = live().replace(f'Environment=MUSE_CLOUD_RELEASE={OLD}', f'Environment=MUSE_CLOUD_RELEASE={OLD}\nEnvironment=MUSE_JOURNAL_LOG=warn')
     assert 'MUSE_JOURNAL_LOG=info' not in module.next_dropin(kept, OLD, NEW, 'release.conf')
+
+
+def test_the_fanqie_plugin_gets_the_primary_runtime_python_once_and_a_set_path_is_kept():
+    module = load()
+    line = f'Environment=MUSE_FANQIE_PYTHON_PATH={module.PRIMARY_PYTHON}'
+    out = module.next_dropin(live(), OLD, NEW, 'release.conf')
+    assert out.count(line) == 1
+    lines = out.splitlines()
+    assert lines.index(line) == lines.index('Environment=MUSE_JOURNAL_LOG=info') + 1
+    body = '\n'.join(lines[1:]) + '\n'
+    again = module.next_dropin(body, NEW, '/opt/muse/cloud/releases/20261203-main-after', 'release.conf')
+    assert again.count('MUSE_FANQIE_PYTHON_PATH') == 1
+    kept = live().replace(f'Environment=MUSE_CLOUD_RELEASE={OLD}',
+                          f'Environment=MUSE_CLOUD_RELEASE={OLD}\nEnvironment=MUSE_FANQIE_PYTHON_PATH=/opt/other/python3')
+    out = module.next_dropin(kept, OLD, NEW, 'release.conf')
+    assert out.count('MUSE_FANQIE_PYTHON_PATH') == 1 and 'MUSE_FANQIE_PYTHON_PATH=/opt/other/python3' in out

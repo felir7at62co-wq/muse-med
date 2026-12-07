@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader} from './scripts.mjs';
+import {restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader,splitEpisodes,sourceClassOf} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
 import {syncFolders} from './cycle.mjs';
 
@@ -148,10 +148,10 @@ test('pages escape values and show warnings',()=>{
   const {rows}=listScripts(db,{});
   const html=scriptsBody({base:'/console',rows,stats:scriptStats(db),heat:new Map([['<b>薄</b>',3]])});
   assert.ok(!html.includes('<b>薄</b>'));assert.ok(html.includes('&lt;b&gt;薄'));assert.ok(html.includes('偏薄'));assert.ok(html.includes('#3'));assert.ok(html.includes('/console/scripts/1/download'));
-  assert.ok(!/<script/i.test(html));
+  assert.deepEqual(html.match(/<script[^>]*>/gi),['<script src="/console/assets/library.js" defer>'],'no inline script; only the library\'s, loaded from the console');
   const one=getScript(db,1),page=getEpisodes(db,1,null,0,20);
   const detail=scriptBody({base:'/console',script:one.script,versions:one.versions,version:page.version,episodes:page.episodes});
-  assert.ok(!detail.includes('<i>'));assert.deepEqual(detail.match(/<script[^>]*>/gi),['<script src="/console/assets/reader.js" defer>'],'no inline script; only the reader, loaded from the console');assert.ok(detail.includes('&lt;u&gt;'));
+  assert.ok(!detail.includes('<i>'));assert.deepEqual(detail.match(/<script[^>]*>/gi),['<script src="/console/assets/reader.js" defer>','<script src="/console/assets/library.js" defer>'],'no inline script; only the reader and the library\'s, loaded from the console');assert.ok(detail.includes('&lt;u&gt;'));
   assert.match(detail,/<section class="ep" id="e1" data-ep="1"><h2>[\s\S]*?<\/h2><div class="text">&lt;script&gt;x<\/div><\/section>/,'the text reads straight down, one section per episode');
   assert.match(detail,/<nav class="rlist" aria-label="集数"><span class="ind" hidden><\/span><a href="#e1" data-ep="1">/,'the list beside it links to each episode');
   assert.ok(html.includes('&lt;u&gt;'),'the list names who handed the script in');
@@ -420,9 +420,11 @@ test('a drama is claimed once: its official script, transcriptions and what was 
  const copy=addVersion(db,{scriptKey:'k2',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:eps,submittedAt:11,source:'folder'}).id;
  assert.equal(claimOfScript(db,id),null);
  assert.equal(claimKeyOf(db,id),claimKeyOf(db,copy),'two transcriptions of one drama are one claim');
- assert.deepEqual(claimScript(db,{id,account:'u3',now:20}),{changed:true,claim:{account:'u3',at:20}});
- assert.deepEqual(claimScript(db,{id:copy,account:'u3',now:21}),{changed:false,claim:{account:'u3',at:20}},'claiming any script of the drama again changes nothing');
- assert.throws(()=>claimScript(db,{id:copy,account:'u2',now:22}),error=>error.message==='claimed_by_other'&&error.status===409&&error.claim.account==='u3');
+ // Owner 12-03: a drama is held for a group; anyone of that group selecting it again changes nothing.
+ assert.deepEqual(claimScript(db,{id,account:'u3',group:'g1',now:20}),{changed:true,claim:{account:'u3',at:20,group:'g1',bot:null}});
+ assert.deepEqual(claimScript(db,{id:copy,account:'u3',group:'g1',now:21}),{changed:false,claim:{account:'u3',at:20,group:'g1',bot:null}},'selecting any script of the drama again changes nothing');
+ assert.deepEqual(claimScript(db,{id:copy,account:'u6',group:'g1',now:21}).changed,false,'nor does someone else of the same group');
+ assert.throws(()=>claimScript(db,{id:copy,account:'u2',group:'g2',now:22}),error=>error.message==='held_by_other_group'&&error.status===409&&error.claim.account==='u3'&&error.claim.group==='g1');
  // A 换梗 made from it belongs to the same drama, so it is the claimant's as well.
  const swap=handIn(db,{body:{title:'人间烟火',kind:'swap',status:'checking',parent:{scriptId:id,version:1},episodes:[{order:1,content:'换梗'}]},account:'u3',accountName:'丙',now:22});
  assert.equal(claimKeyOf(db,swap.id),claimKeyOf(db,id));assert.equal(claimOfScript(db,swap.id).account,'u3');
@@ -442,17 +444,18 @@ test('a drama is claimed once: its official script, transcriptions and what was 
  assert.deepEqual(unfinalizeScript(db,{id,account:'u2',now:27}),{changed:true});
  assert.equal(editEpisode(db,{id,order:2,content:'撤回后改',baseVersion:3,account:'u3',name:'丙',now:28}).version,4,'withdrawn, it is worked on again');
  // Handing it on and taking it away, for the whole drama.
- assert.deepEqual(assignClaim(db,{id:copy,to:'u4',now:29}),{changed:true,claim:{account:'u4',at:29}});
+ assert.deepEqual(assignClaim(db,{id:copy,to:'u4',group:'g2',now:29}),{changed:true,claim:{account:'u4',at:29,group:'g2',bot:null}});
  assert.equal(claimOfScript(db,swap.id).account,'u4');
  assert.throws(()=>releaseClaim(db,{id,account:'u2',now:31}),{message:'claimed_by_other'});
- assert.deepEqual(releaseClaim(db,{id,account:'u2',now:31,force:true}).claim,{account:'u4',at:29},'a lead takes it back');
+ assert.deepEqual(releaseClaim(db,{id,account:'u2',now:31,force:true}).claim,{account:'u4',at:29,group:'g2',bot:null},'a lead takes it back');
  assert.equal(claimOfScript(db,swap.id),null);
  assert.deepEqual(releaseClaim(db,{id,account:'u2',now:31}),{changed:false,claim:null});
- // 我的剧本: every script of the dramas I claimed, transcriptions included.
- claimScript(db,{id,account:'u5',now:30});
- assert.deepEqual(listScripts(db,{claimed:'u5'}).rows.map(row=>row.id).sort(),[id,copy,swap.id].sort());
- assert.deepEqual(listScripts(db,{claimed:'u3'}).rows,[],'someone who claimed nothing gets nothing');
- assert.ok(listScripts(db,{all:true}).rows.every(row=>row.claim?.account==='u5'),'the list says who is on each script');
+ // 我们组的: every script of the dramas held for my groups, transcriptions included.
+ claimScript(db,{id,account:'u5',group:'g3',now:30});
+ assert.deepEqual(listScripts(db,{groups:new Set(['g3','g9'])}).rows.map(row=>row.id).sort(),[id,copy,swap.id].sort());
+ assert.deepEqual(listScripts(db,{groups:new Set(['g1'])}).rows,[],'a group that holds nothing gets nothing');
+ assert.ok(listScripts(db,{all:true}).rows.every(row=>row.claim?.account==='u5'&&row.claim.group==='g3'),'the list says who is on each script, for which group');
+ assert.deepEqual(listScripts(db,{only:swap.id}).rows.map(row=>row.id),[swap.id],'one row as the list shows it');
 });
 
 test('claims an earlier build kept on each row move to their drama once, and a row whose claim is dropped is named',()=>{
@@ -477,14 +480,14 @@ test('a drama nobody holds is archived after 30 days, counted again from a relea
  const {db}=store(),day=86_400_000,eps=[{order:1,title:'一',content:'a'}];
  const {id}=addVersion(db,{scriptKey:'k1',meta:{title:'冷门剧',status:'checking',kind:'transcribe'},episodes:eps,submittedAt:0,source:'folder'});
  const hot=addVersion(db,{scriptKey:'k2',meta:{title:'热门剧',status:'checking',kind:'transcribe'},episodes:eps,submittedAt:0,source:'folder'}).id;
- claimScript(db,{id:hot,account:'u3',now:day});
+ claimScript(db,{id:hot,account:'u3',group:'g1',now:day});
  assert.equal(archiveStale(db,{now:29*day}),0,'not yet');
  assert.equal(archiveStale(db,{now:30*day}),1,'30 days after it entered the library');
  assert.deepEqual(archiveOfScript(db,id),{at:30*day,by:'system'});assert.equal(archiveOfScript(db,hot),null,'a held drama is never archived');
  assert.deepEqual(listScripts(db,{}).rows.map(row=>row.id),[hot],'archived leaves the list');
  assert.deepEqual(listScripts(db,{q:'冷门'}).rows.map(row=>[row.id,row.archived]),[[id,true]],'a search still finds it, marked');
  assert.deepEqual(listScripts(db,{archived:'only'}).rows.map(row=>row.id),[id]);
- assert.throws(()=>claimScript(db,{id,account:'u4',now:31*day}),{status:409,message:'archived'},'restored first');
+ assert.throws(()=>claimScript(db,{id,account:'u4',group:'g2',now:31*day}),{status:409,message:'archived'},'restored first');
  assert.deepEqual(restoreDrama(db,{id,now:40*day}),{changed:true});
  assert.equal(archiveStale(db,{now:69*day}),0,'a restore starts its 30 days again');
  assert.equal(archiveStale(db,{now:70*day}),1);
@@ -492,9 +495,44 @@ test('a drama nobody holds is archived after 30 days, counted again from a relea
  // A release starts the 30 days again too; a held drama cannot be archived by hand.
  releaseClaim(db,{id:hot,account:'u3',now:50*day});
  assert.equal(archiveStale(db,{now:79*day}),0);assert.equal(archiveStale(db,{now:80*day}),1,'30 days after it was given up');
- claimScript(db,{id,account:'u4',now:81*day});
+ claimScript(db,{id,account:'u4',group:'g2',now:81*day});
  assert.throws(()=>archiveDrama(db,{id,actor:'u2',now:81*day}),{status:409,message:'claimed'});
  releaseClaim(db,{id,account:'u4',now:82*day});
  assert.deepEqual(archiveDrama(db,{id,actor:'u2',now:82*day}),{changed:true},'a lead archives a free drama by hand');
  assert.deepEqual(archiveOfScript(db,id),{at:82*day,by:'u2'});
+});
+
+test('a Muse hand-in keeps its Bot per version; the list pages by number and names who saved each row',()=>{
+ const {dir,db}=store();
+ try{
+  for(let n=0;n<55;n++)addVersion(db,{scriptKey:'k'+n,meta:{title:'剧'+n,kind:'transcribe'},episodes:[{order:1,title:'第1集',content:'字'+n}],submittedBy:'转写1',submittedAt:1000+n,source:'folder'});
+  addVersion(db,{scriptKey:'k0',meta:{title:'剧0'},episodes:[{order:1,title:'第1集',content:'改过'}],submittedBy:'杨礼楷',account:'u1',bot:'改编1',submittedAt:9000,source:'muse',sourceRef:'改编1'});
+  assert.equal(db.prepare("SELECT bot FROM script_versions s JOIN scripts t ON t.id=s.script_id WHERE t.script_key='k0' AND s.number=2").get().bot,'改编1');
+  const first=listScripts(db,{all:true});
+  assert.equal(first.total,55);assert.equal(first.offset,0);assert.equal(first.rows.length,50);
+  const top=first.rows[0];
+  assert.equal(top.title,'剧0');assert.equal(top.submitted_account,'u1');assert.equal(top.submitted_bot,'改编1');
+  const second=listScripts(db,{all:true,cursor:'50'});
+  assert.equal(second.rows.length,5);assert.equal(second.next,null);assert.equal(second.offset,50);
+  const html=scriptsBody({base:'/console',rows:first.rows,stats:{final:0,episodes:0,chars:0,medianCpm:null,lowDensity:0},page:{number:1,pages:2},nameOf:id=>({u1:'杨礼楷'})[id]??id});
+  assert.match(html,/杨礼楷 · 改编1/);
+  assert.match(html,/第 1 \/ 2 页/);
+  assert.match(html,/href="\/console\/scripts\?[^"]*page=2#list">下一页/);
+  assert.doesNotMatch(html,/>更多</);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('an uploaded script is cut at 「第N集」 lines, Arabic or Chinese numerals, and says what it left out',()=>{
+ const cut=splitEpisodes('剧名\r\n简介\r\n第1集 开端\r\n他回来了。\r\n\r\n  第十二集\r\n尾声\r\n第一百零三集 番外\r\n番外篇\r\n第 ２ 集\r\n全角');
+ assert.deepEqual(cut.episodes.map(episode=>[episode.order,episode.title,episode.content]),[[1,'第1集 开端','他回来了。'],[12,'第十二集','尾声'],[103,'第一百零三集 番外','番外篇'],[2,'第 ２ 集','全角']]);
+ assert.equal(cut.before,4,'剧名 and 简介 are not an episode');
+ assert.deepEqual(['两','二十','九千九百九十九','十一'].map(number=>splitEpisodes(`第${number}集\nx`).episodes[0].order),[2,20,9999,11]);
+ assert.throws(()=>splitEpisodes('只有一段话'),{status:400,message:'no_episodes'});
+ assert.throws(()=>splitEpisodes('第1集\na\n第一集\nb'),error=>error.message==='duplicate_episode'&&error.order===1);
+ assert.throws(()=>splitEpisodes('第1集\n\n第2集\nb'),error=>error.message==='empty_episode'&&error.order===1);
+});
+
+test('来源大类: a made script is our own writing, a first version by its 来源',()=>{
+ const of=(source,method=null)=>sourceClassOf({source:source?{value:source}:null,method:method?{value:method}:null});
+ assert.deepEqual([of('original'),of('shell'),of('purchase'),of('other'),of('douyin_video'),of('jubian'),of(null),of(null,'换梗')],['own','shell','purchase','other','other','other','other','own']);
 });

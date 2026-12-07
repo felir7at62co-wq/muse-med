@@ -10,11 +10,14 @@ import type { RemoteResult, TypertRemoteContribution } from '@deepseek-ai/dsh-ty
 import { MuseAccountSection, type MuseAccountInjected, type MuseAccountOutcome } from './MuseAccountSection.tsx'
 import { MuseAccountLauncher } from './MuseAccountLauncher.tsx'
 import { MuseAccountOnboarding } from './MuseAccountOnboarding.tsx'
+import { VideoBatchSource, type VideoBatchSourceInjected } from './VideoBatchSource.tsx'
 import { en, zh, ja, es, fr, de, ru, pt, type MuseAccountLocaleKey } from './locales.ts'
-import { FeedbackConfig, FEEDBACK_CONFIG_GLOBAL } from '../feedback-config.ts'
+import { MuseAccountPageConfig, PAGE_CONFIG_GLOBAL } from '../page-config.ts'
 
 export type { MuseAccountInjected, MuseAccountOutcome, MuseAccountSectionProps } from './MuseAccountSection.tsx'
 export type { MuseAccountLocaleKey } from './locales.ts'
+export type { VideoBatchSourceInjected, VideoBatchSourceProps } from './VideoBatchSource.tsx'
+export type { BackgroundSourceGroup, BackgroundSourcePlace, BackgroundSourceRow } from './video-batch-source.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -40,11 +43,17 @@ function outcomeOf<T>(result: RemoteResult<T>): MuseAccountOutcome<T> {
 
 /** Register the page after its Remote namespace exists. */
 function registerSection(ctx: ClientContext): void {
+  const page = globalThis as Partial<Record<typeof PAGE_CONFIG_GLOBAL, Partial<MuseAccountPageConfig>>>
+  const config = MuseAccountPageConfig(page[PAGE_CONFIG_GLOBAL])
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'muse-account: dictionaries')
   const t = ctx.locale.bind(NS)
   const account: MuseAccountInjected = {
+    gatewayRetryMs: config.gatewayRetryMs,
+    detailsTimeoutMs: config.detailsTimeoutMs,
+    usageTimeoutMs: config.usageTimeoutMs,
     status: async request => outcomeOf(await ctx.remote.museAccount.status(request)),
     details: async request => outcomeOf(await ctx.remote.museAccount.details(request)),
+    usage: async request => outcomeOf(await ctx.remote.museAccount.usage(request)),
     login: async request => outcomeOf(await ctx.remote.museAccount.login(request)),
     logout: async () => outcomeOf(await ctx.remote.museAccount.logout()),
     startBrowserLogin: async () => outcomeOf(await ctx.remote.museAccount.startBrowserLogin()),
@@ -60,6 +69,19 @@ function registerSection(ctx: ClientContext): void {
     locale: NS,
     inject: injected,
   }, MuseAccountSection))
+  const videoBatches: VideoBatchSourceInjected = {
+    pollMs: config.videoBatchPollMs,
+    read: async sessionIds => outcomeOf(await ctx.remote.museAccount.videoBatchActivity(sessionIds)),
+    stop: async batchId => outcomeOf(await ctx.remote.museAccount.videoBatchStop(batchId)),
+  }
+  // DS Bot declares the slot on its Bot and group pages; until it does, this entry waits without showing anything.
+  ctx.slots.inject('bot.background.source', () => ctx.slots.register({
+    name: 'bot.background.source',
+    id: 'muse-video-batches',
+    order: 100,
+    locale: NS,
+    inject: () => videoBatches,
+  }, VideoBatchSource))
   if ((globalThis as typeof globalThis & { dshDesktop?: { productName?: string } }).dshDesktop?.productName === 'muse-med') {
     const feedbackDelivery: FeedbackDelivery = {
       submit: async (sessionId, target, entry, includeDiagnostics) => {
@@ -69,8 +91,7 @@ function registerSection(ctx: ClientContext): void {
       },
     }
     ctx.provide('feedbackDelivery', feedbackDelivery)
-    const page = globalThis as Partial<Record<typeof FEEDBACK_CONFIG_GLOBAL, Partial<FeedbackConfig>>>
-    const { feedbackUrl } = FeedbackConfig(page[FEEDBACK_CONFIG_GLOBAL])
+    const { feedbackUrl } = config
     ctx.slots.inject('settings.launcher', () => ctx.slots.register({
       name: 'settings.launcher', locale: NS,
       inject: () => ({ feedbackUrl }),

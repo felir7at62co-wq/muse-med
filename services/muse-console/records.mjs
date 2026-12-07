@@ -56,7 +56,7 @@ function priced(groups,prices){
  * @param {DatabaseSync} db Export database.
  * @param {object} prices Price lookup from `prices.mjs`.
  * @param {{from:number,to:number,accountIds?:string[]|null,provider?:string,model?:string}} range Range widened to the start of `from`'s day, and optional restrictions.
- * @returns {{requests:number,people:number,failed:number,active:number,tokens:{input:number,output:number,cacheRead:number},cost:{yuan:number,unpricedRequests:number}}} Totals; `cost` is the price-table estimate, which the pages no longer show (chat is not charged, owner 11-28).
+ * @returns {{requests:number,people:number,failed:number,active:number,tokens:{input:number,output:number,cacheRead:number},cost:{yuan:number,unpricedRequests:number}}} Totals; `cost` is the price-table estimate, which the pages do not show: chat's money comes from the gateway's ledger.
  */
 export function summary(db,prices,range){
  const {sql,params}=dailyWhere(range);
@@ -69,8 +69,8 @@ export function summary(db,prices,range){
  * One page of requests, newest first.
  * @param {DatabaseSync} db Export database.
  * @param {object} prices Price lookup.
- * @param {{from:number,to:number,accountIds?:string[]|null,provider?:string,model?:string,status?:string,before?:{startedAt:number,id:string}|null,after?:{startedAt:number,id:string}|null,ids?:string[]|null,limit?:number}} filters Filters, keyset cursors (`before` older, `after` newer than a row) and `ids` to read only those rows.
- * @returns {{rows:object[],next:{startedAt:number,id:string}|null}} Rows with an estimated cost each, and the cursor for the next page.
+ * @param {{from:number,to:number,accountIds?:string[]|null,provider?:string,model?:string,status?:string,before?:{startedAt:number,id:string}|null,after?:{startedAt:number,id:string}|null,ids?:string[]|null,limit?:number,offset?:number,count?:boolean}} filters Filters, rows to skip and whether to count every match (a numbered page), keyset cursors (`before` older, `after` newer than a row) and `ids` to read only those rows.
+ * @returns {{rows:object[],next:{startedAt:number,id:string}|null,total?:number}} Rows with an estimated cost each, the cursor for the next page and, with `count`, how many requests match.
  */
 export function list(db,prices,filters){
  const limit=Math.min(Math.max(filters.limit??100,1),10_000);
@@ -79,10 +79,11 @@ export function list(db,prices,filters){
  if(filters.before){cursor=' AND (started_at<? OR (started_at=? AND id<?))';params.push(filters.before.startedAt,filters.before.startedAt,filters.before.id);}
  if(filters.after){cursor+=' AND (started_at>? OR (started_at=? AND id>?))';params.push(filters.after.startedAt,filters.after.startedAt,filters.after.id);}
  if(filters.ids){if(!filters.ids.length)return {rows:[],next:null};cursor+=` AND id IN (${filters.ids.map(()=>'?').join(',')})`;params.push(...filters.ids);}
- const rows=db.prepare(`SELECT * FROM requests WHERE ${sql}${cursor} ORDER BY started_at DESC,id DESC LIMIT ${limit+1}`).all(...params);
+ const skip=Math.max(0,Math.floor(filters.offset??0)||0);
+ const rows=db.prepare(`SELECT * FROM requests WHERE ${sql}${cursor} ORDER BY started_at DESC,id DESC LIMIT ${limit+1} OFFSET ${skip}`).all(...params);
  const page=rows.slice(0,limit).map(row=>({...row,failed:row.outcome==='failed'||Number(row.http_status)>=400,cost:prices.cost({...row})}));
  const last=page.at(-1);
- return {rows:page,next:rows.length>limit&&last?{startedAt:last.started_at,id:last.id}:null};
+ return {rows:page,next:rows.length>limit&&last?{startedAt:last.started_at,id:last.id}:null,...filters.count?{total:Number(db.prepare(`SELECT count(*) n FROM requests WHERE ${sql}${cursor}`).get(...params).n)}:{}};
 }
 
 /**

@@ -109,7 +109,9 @@ settled spend + in-flight reservations + this call's quote <= the project's limi
 
 尚未结算或结果为 `unknown` 的计费调用，有可用报价时计入在途预留：它可能已经扣费。没有可用金额及币种的计费记录会阻止其所属项目继续消费，结果为 `unknown` 时也不例外；其他已知项目的记录保持隔离。没有项目归属的计费记录不论结果如何，都会阻止共享该账本的所有项目继续消费，直到人工核对归属。任一已记录报价币种不同于项目授权币种，都会阻止继续消费，包括混币历史；授权检查绝不会合并不同币种的金额。结果未知绝不代表费用为零。金额按整数分比较。超额拒绝会打印项目上限、已结算、在途已占、本次合计，以及加上本次后的合计，让阻塞金额一眼可见。
 
-既没有匹配项目授权，也没有已挂载的短剧默认预算时，计费调用在记录 intent 和请求提供方之前被拒绝。默认值给未单独授权的项目提供人民币上限；明确项目条目覆盖默认值。没有报价或认可估算时仍拒绝收费。`readProjectBudget` 返回实际额度、已花、预留与精确修订，其公开 JSON 类型 `ProjectBudget` 可从 `@deepseek-ai/dsh-jubian/types` 导入。`updateProjectBudget` 保留历史估算、其他项目和账本消费，将用户证据追加至 `authorization_history`，在账本预留队列和独占 `.authorization.lock` 下检查修订，再原子替换 JSON 并真实回读。低于已记账消费的额度、未解决的账务、不支持的币种、损坏文件或过期版本都在替换文件前拒绝。预算写入锁排斥其他进程的预算写入方；付费预留共享同一个本地跨进程写锁。本地文件访问不构成独立安全隔离。
+账本为某次请求关联的每个提供方任务都记下 `real_cost` 后，已结算按其实扣计入；`actualCharge()` 返回这个合计。在此之前，以及没有关联任务的请求，已结算按报价或估算计入。
+
+`JubianLedgerOptions.unbudgetedProjects` 设定没有已保存授权条目的项目如何处理。缺省或 `refuse` 时，这些项目的计费调用在记录 intent 和请求提供方之前被拒绝。`uncapped` 时不设上限发送：每次调用仍须有正数人民币报价或估算并记入账本，跳过未归属记录、无报价记录与上限检查。已保存的项目条目在两种策略下都会执行。`readProjectBudget` 返回实际额度（`source` 为 `project`、`uncapped` 或 `unconfigured`；没有已保存条目时 `limit_cents` 与 `remaining_cents` 为 null）、已花、预留与精确修订，其公开 JSON 类型 `ProjectBudget` 可从 `@deepseek-ai/dsh-jubian/types` 导入。`updateProjectBudget` 保留历史估算、其他项目和账本消费，将用户证据追加至 `authorization_history`，在账本预留队列和独占 `.authorization.lock` 下检查修订，再原子替换 JSON 并真实回读。低于已记账消费的额度、未解决的账务、不支持的币种、损坏文件或过期版本都在替换文件前拒绝。预算写入锁排斥其他进程的预算写入方；付费预留共享同一个本地跨进程写锁。本地文件访问不构成独立安全隔离。
 
 分镜视频批次在 `beginManyChecked` 内调用 `checkBudget(..., count)`，先检查整批估算金额，再一次登记各个原 key 的计价 intent，随后才允许发送任何提供方 PUT。每种计费方法的单笔报价或估算至少须为授权币种的 0.01；舍入后为零的不足一分金额不能授权消费。预算拒绝或 key 已存在时不新增 intent。进程队列和本地写锁会把这次预约与单项计费写入串行处理。
 
@@ -170,7 +172,7 @@ if (!begun.replayed) {
 | [`src/debug-dump.ts`](src/debug-dump.ts) | `DSH_JUBIAN_DEBUG_DUMP` 背后那个可选的 JSONL 响应落盘 |
 | [`src/error.ts`](src/error.ts) | 六个稳定错误码、HTTP 状态映射与信封 code 映射 |
 | [src/budget.ts](src/budget.ts) | 花费上限：人的授权文件，以及一次计费调用的判定 |
-| [src/ledger.ts](src/ledger.ts) | 两阶段 NDJSON 写入账本：intent 行、settle 行与重放折叠 |
+| [src/ledger.ts](src/ledger.ts) | 两阶段 NDJSON 写入账本：intent 行、settle 行、任务关联、任务实扣与重放折叠 |
 | — | 不发布运行时不变量配套入口；本传输不拥有可独立观察的生命周期流，其边界规则改由单元测试保障。 |
 
 ### 单次尝试、固定源与字节上限
@@ -195,6 +197,8 @@ if (!begun.replayed) {
 `begin()` 会为该 key 读取所有既有 NDJSON 文件，并在追加任何内容之前把匹配的行折叠成一条记录：`begin` 行开启记录，之后同 key 的 `settle` 行填入 `http_status`、`application_code`、`response_sha256` 与 `outcome`。命中时返回 `{ replayed: true, record }`，调用方不得发送。只有当 HTTP 为 2xx 且应用码为 `0` 或 `200` 时，`outcome` 才是 `accepted`；其他任何情况都是 `unknown`。这一区分正是关键：超时之后文件里会留下一条没有 settle 行的 intent 行，这是诚实的答案，而不是猜测。
 
 Host 确认图片请求在供应商发送前已停止后，可追加 `pre_dispatch_abort` 记录，得到 `outcome: not_sent` 并释放预留。`resumeChecked()` 仅能消耗这份中止证据一次：操作者、证据摘要、原 key、方法、项目、请求正文和报价必须一致，并重新通过当前授权及预算检查。其他 unknown 请求仍保持预留；仅有传输错误不能授权恢复。已有 begin 和 settle 记录保持原样。
+
+`linkTasks()` 追加 `task` 行，把请求与它创建的提供方任务 ID 关联；`recordTaskCharges()` 追加 `billed` 行，记下已结束任务以人民币计的 `real_cost`。只有恰好被一次请求关联的任务才会记实扣；之后读到不同金额时替换原值，金额相同则不写。读取方跳过不认识的 phase，因此此前写下的账本照常读取，旧版读取方仍按报价计入该请求。
 
 </details>
 
@@ -237,7 +241,7 @@ Host 确认图片请求在供应商发送前已停止后，可追加 `pre_dispat
 - **本地写入共享同一个锁** — 认领、结算和预算修改通过账本根目录的写锁在本地 Host 进程间串行处理。中断的 intent 仍是未解决状态，不能再次发送。不使用该锁的旧版实现、其他主机与网络文件系统不在此协调范围内。
 - **没有任何东西自动对账账本** — 没有 settle 行的 intent 行会一直保持未决，直到调用方或运维人员读取 NDJSON 文件，而目前没有任何界面列出这些未决记录。
 
-配置的默认项目额度同样适用于已有授权文件中未列出的项目。明确的较低项目额度继续有效；缺少价格仍表示费用未知，不按零计算。
+`uncapped` 策略下，已有授权文件中未列出的项目不设上限，其回执不带项目账务。已保存的项目额度继续有效；缺少价格仍表示费用未知，不按零计算，没有报价或估算的调用仍被拒绝。
 
 <a id="dev-note"></a>
 ### 开发备注

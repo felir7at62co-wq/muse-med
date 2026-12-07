@@ -1,0 +1,26 @@
+# Muse development console export (deploy/dev): the dev console's export.mjs copies the dev gateway's request metadata, as
+# muse-console-export.service does in production.
+[Unit]
+Description=Copy the dev gateway's request metadata and generation jobs for the dev console
+
+[Service]
+Type=oneshot
+Slice=muse-dev.slice
+User=muse-dev-gateway
+Group=muse-dev-gateway
+UMask=0027
+WorkingDirectory=/opt/muse/dev/current/console
+ExecStart=/opt/muse/runtime/node/bin/node /opt/muse/dev/current/console/export.mjs --source /var/lib/muse-dev/gateway/model-usage/requests.sqlite --target /var/lib/muse-dev/console/export/export.sqlite --gen-source /var/lib/muse-dev/gateway/generations/generations.sqlite --calls-source /var/lib/muse-dev/gateway/connectors/calls.sqlite --spend-source /var/lib/muse-dev/gateway/connectors/drama_spend.sqlite --jubian-source /var/lib/muse-dev/gateway/connectors/jubian.sqlite
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+# Production data, settings and keys stay out of sight of every dev process.
+InaccessiblePaths=-/var/lib/muse -/var/lib/muse-console -/var/lib/muse-cloud -/var/lib/muse-shell-import -/etc/muse -/etc/muse-console -/var/backups/muse-credit -/opt/muse/platform/operations -/run/muse-runtime -/run/muse-data -/run/muse-cloud-patrol -/srv -/root
+ReadWritePaths=/var/lib/muse-dev/gateway /var/lib/muse-dev/console/export
+MemoryMax=512M
+TimeoutStartSec=120

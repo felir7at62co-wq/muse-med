@@ -328,19 +328,25 @@ export function install(rt) {
     : rt.isBotSession(sessionId) ? sessionId
       : args?.roomId === undefined ? rt.chatOf(args?.toId) : rt.roomOf(args.roomId)?.sessions?.[args.toId])
 
-  // A hard stop keeps the inbox, which the Session runs once it wakes; only what DSH
-  // cancelled is sent again. The notes stay queued until a turn takes the messages
-  // up, so a send that fails here, or a Session that cannot be opened, leaves them
-  // for the next start instead of losing them.
+  // A hard stop keeps the inbox, but input kept there does not start a turn by itself:
+  // the Session is woken for it. Only what DSH cancelled is sent again. The notes stay
+  // queued until a turn takes the messages up, so a send that fails here, or a Session
+  // that cannot be opened, leaves them for the next start instead of losing them.
   async function resendQueued(sessionId, list) {
     const fresh = list.filter(item => rt.botOf(item.args?.toId) !== undefined
       && sessionFor(sessionId, item.args) !== undefined && taken?.has(item.args.exchangeId) !== true)
     if (fresh.length === 0) return
     const target = sessionFor(sessionId, fresh[0].args)
     const agent = await rt.resolveAgent(target)
-    const waiting = new Set([...(agent.inbox?.nextStep ?? []), ...(agent.inbox?.nextTurn ?? [])].map(message => message.source?.exchangeId))
+    const waiting = new Map([...(agent.inbox?.nextStep ?? []), ...(agent.inbox?.nextTurn ?? [])]
+      .map(message => [message.source?.exchangeId, message]))
+    let kept
     for (const { args } of fresh) {
-      if (waiting.has(args.exchangeId)) continue
+      const held = waiting.get(args.exchangeId)
+      if (held !== undefined) {
+        kept ??= held
+        continue
+      }
       if (taken?.has(args.exchangeId) === true) {
         forgetQueued(args.exchangeId)
         continue
@@ -350,6 +356,11 @@ export function install(rt) {
       if (args.role === 'request' || args.role === 'stopped') rt.lateWork?.(args.exchangeId)
       await deliver({ ...args, sessionId: sessionFor(sessionId, args), steer: false, resent: true })
         .catch(error => rt.warn('ds-bot: sending again what %s was sent failed: %s', sessionId, error))
+    }
+    // Without the wake an idle Session leaves its kept input unread until something
+    // else is sent to it; a Session already running latches the wake.
+    if (kept !== undefined) {
+      try { agent.wakePending(kept.id) } catch (error) { rt.warn('ds-bot: %s could not be woken for its kept input: %s', target, error) }
     }
   }
 

@@ -114,8 +114,8 @@ const isRefusal = (value: object): value is Refusal => 'state' in value && value
 
 const GUIDANCE: Partial<Record<MuseConnectorFailure, string>> = {
   'sign-in-required': '未登录 Muse 账号或登录已失效。请用户先在设置中登录 Muse。',
-  'not-connected': '还没连接剧壳。请用户到 设置 → 连接器 → 剧壳 连接。',
-  expired: '剧壳 token 已过期，已停止上传。请用户到 设置 → 连接器 → 剧壳 重新连接，之后再调一次会接着传。',
+  'not-connected': '还没连接剧壳。请用户到 设置 → 连接 → 连接器 → 剧壳 连接。',
+  expired: '剧壳 token 已过期，已停止上传。请用户到 设置 → 连接 → 连接器 → 剧壳 重新连接，之后再调一次会接着传。',
   'not-configured': '服务器上还没开剧壳连接器。请用户找管理员。',
   forbidden: '这部剧不是用户所在组的，不能往里传文件。',
   'rate-limited': '调用太频繁，稍后再调一次会接着传。',

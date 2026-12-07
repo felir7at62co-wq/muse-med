@@ -60,14 +60,17 @@ function validateArgs(value, properties, required = []) {
   return value;
 }
 
-/** Register four read-only tools. ctx.tools.register owns registration cleanup. */
+/**
+ * Register four read-only tools. ctx.tools.register owns registration cleanup. `hongguo_search` may run beside other tool
+ * calls, because the client's request queue still sends one request at a time, and it is bounded by `searchTimeoutMs`.
+ */
 export function apply(ctx, config = {}) {
   const client = new HongguoClient(config);
   ctx.effect(() => () => client.dispose(), 'hongguo: abort requests and clear memory cache');
   const definitions = [
     { name: 'hongguo_search', title: '搜索红果短剧', method: 'search',
       description: '当用户说找红果短剧、按剧名找剧时，先读取红果官网当前公开关键词搜索接口，拿到seriesId后可调用hongguo_detail查更多数据，超出热播榜范围。仅读取已验证的首屏最多10条，可能含语义推荐；sourceReportedTotal不代表已获取数量，空壳、受限和错误响应不当作零结果。不登录、不下载视频。',
-      properties: { query: { type: 'string', description: '关键词，1–100字符' }, ...paging, ...common }, required: ['query'] },
+      properties: { query: { type: 'string', description: '关键词，1–100字符' }, ...paging, ...common }, required: ['query'], search: true },
     { name: 'hongguo_rankings', title: '读取红果热播榜', method: 'rankings',
       description: '遍历所选红果官方热播榜公开分页（默认四榜各最多5页），按seriesId去重。收藏/点赞/热度分开；保留每页来源、采集时间、各项指标、缺失原因和冲突。coverage.complete只代表榜单分页；coverage.metrics分别统计已抓取观察值的指标完整性，不代表全片库。',
       properties: { boards, ...common } },
@@ -84,7 +87,9 @@ export function apply(ctx, config = {}) {
       parameters: { type: 'object', additionalProperties: false, properties: definition.properties, required: definition.required ?? [] },
       output: { schema: definition.detail ? itemSchema : outputSchema,
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }] },
-      timeoutMs: (client.config.requestTimeoutMs + client.config.requestIntervalMs) * client.config.maxPages * BOARDS.length * (client.config.incompletePageRetries + 1) + 10000,
+      timeoutMs: definition.search ? client.config.searchTimeoutMs
+        : (client.config.requestTimeoutMs + client.config.requestIntervalMs) * client.config.maxPages * BOARDS.length * (client.config.incompletePageRetries + 1) + 10000,
+      ...(definition.search ? { isConcurrencySafe: () => true } : {}),
       async execute(args, exec) { return client[definition.method](validateArgs(args, definition.properties, definition.required), exec.signal); },
       presentCall() { return { card: 'generic', title: definition.title, kind: definition.detail ? 'read' : 'search' }; },
       presentResult(_args, result) { return { card: 'generic', title: definition.title, content: result.content }; },

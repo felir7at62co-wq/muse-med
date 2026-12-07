@@ -227,7 +227,7 @@ test('the script page shows 溯源, 来源 · 做法 and 受众与标签; only p
 
 test('a hand-in names 来源 for a first version and 做法 with 上一版 for a made one; the older kind is still read',()=>{
  const db=fresh();originsSchema(db);
- const who={account:'u3',accountName:'丙',group:'一组',canEditAny:false};
+ const who={account:'u3',accountName:'丙',group:'一组',holdGroup:'u2',canEditAny:false};
  const hand=(body,now=1)=>handIn(db,{...who,body:{episodes:ep,...body},now});
  assert.throws(()=>hand({title:'无来源'}),{status:400,message:'source_required'});
  assert.throws(()=>hand({title:'无原剧',source:'hongguo_video'}),{status:400,message:'work_required'});

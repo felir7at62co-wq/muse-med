@@ -1,15 +1,17 @@
 /**
  * Reads the download page's per-platform manifests from the public object store.
  *
- * The page carries no version, size or digest of its own: whatever this module returns is what the publish step wrote
- * beside the update feed. A failed read keeps the previous answer and reports `stale`, and the page still opens with
- * whatever was last known — an empty answer is a first deployment, not an error page.
+ * A failed read keeps the previous answer and reports `stale` when it serves that copy. A target with no known release
+ * stays empty after a 404; failures to read its manifest are reported in `unavailable` and can be retried immediately.
  */
 
 /** Public object store origin that holds the release feeds. */
 export const DOWNLOAD_ORIGIN = 'https://muse.tos-cn-beijing.volces.com'
-/** Platforms the page offers, in the order they are read. */
-const TARGETS = ['mac-arm64', 'win-x64']
+const DESKTOP = ['mac-arm64', 'win-x64']
+const ANDROID = ['android']
+const TARGETS = [...DESKTOP, ...ANDROID]
+
+/** @typedef {{entry:ReturnType<typeof readDownloadEntry>, readAt:number|null, status:'available'|'missing'|'unavailable', expires:number}} CachedTarget */
 
 /**
  * Validate one platform's manifest.
@@ -40,51 +42,71 @@ export function readDownloadEntry(target, value) {
 /**
  * Create the reader.
  * @param {{origin?:string, fetch?:typeof fetch, timeoutMs?:number, cacheMs?:number, now?:()=>number}} options Public origin, fetch seam, timeouts and clock.
- * @returns {{read():Promise<{releases:Record<string, object>, stale:boolean, readAt:string|null}>}} Reader shared by the page and its JSON route.
+ * @returns {{read(group?:'desktop'|'android'|'all'):Promise<{releases:Record<string, object>, stale:boolean, readAt:string|null, unavailable?:string[]}>}} Reader shared by the page and its JSON route.
  */
 export function createDownloadSource({ origin = DOWNLOAD_ORIGIN, fetch: request = globalThis.fetch, timeoutMs = 10_000, cacheMs = 300_000, now = Date.now } = {}) {
-  /** @type {Map<string, {value: object, at: number}>} */
-  const last = new Map()
-  let cached = null
+  /** @type {Map<string, CachedTarget>} */
+  const cached = new Map()
+  /** @type {Map<string, Promise<CachedTarget>>} */
+  const pending = new Map()
   async function fetchEntry(target) {
     const response = await request(`${origin}/releases/feeds/${target}/download.json`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs), redirect: 'error' })
     if (response.status !== 200) {
-      await response.body?.cancel().catch(() => {})
-      return null
+      await response.body?.cancel().catch(_error => { /* The HTTP status already identifies the failure. */ })
+      if (response.status === 404) return null
+      throw new Error(`Download manifest HTTP ${response.status}`)
     }
-    const value = readDownloadEntry(target, await response.json())
-    if (value) last.set(target, { value, at: now() })
-    return value
+    const entry = readDownloadEntry(target, await response.json())
+    if (!entry) throw new Error('Invalid download manifest')
+    return entry
+  }
+  async function refresh(target) {
+    const previous = cached.get(target)
+    try {
+      const entry = await fetchEntry(target), at = now()
+      /** @type {CachedTarget} */
+      const result = entry
+        ? { entry, readAt: at, status: 'available', expires: at + cacheMs }
+        : { entry: previous?.entry ?? null, readAt: previous?.readAt ?? null, status: 'missing', expires: at + cacheMs }
+      cached.set(target, result)
+      return result
+    } catch (_error) {
+      // Keep a known download usable while this target's latest manifest is unreachable.
+      /** @type {CachedTarget} */
+      const result = { entry: previous?.entry ?? null, readAt: previous?.readAt ?? null, status: 'unavailable', expires: now() }
+      cached.set(target, result)
+      return result
+    }
+  }
+  function readTarget(target) {
+    const previous = cached.get(target)
+    if (previous && previous.expires > now()) return previous
+    const running = pending.get(target)
+    if (running) return running
+    const loading = refresh(target).finally(() => { pending.delete(target) })
+    pending.set(target, loading)
+    return loading
   }
   return {
-    async read() {
-      if (cached && cached.at + cacheMs > now()) return cached.value
+    async read(group = 'all') {
+      const targets = group === 'desktop' ? DESKTOP : group === 'android' ? ANDROID : TARGETS
+      const results = await Promise.all(targets.map(readTarget))
       const releases = {}
       let stale = false
       const readTimes = []
-      for (const target of TARGETS) {
-        let value = null
-        try {
-          value = await fetchEntry(target)
-        } catch {
-          // An unreachable or malformed answer falls back to the last good copy below.
-          value = null
-        }
-        const remembered = last.get(target) ?? null
-        if (value) {
-          releases[target] = value
-          readTimes.push(now())
-        } else if (remembered) {
-          releases[target] = remembered.value
-          readTimes.push(remembered.at)
-          stale = true
+      const unavailable = []
+      for (const [index, { entry, readAt, status }] of results.entries()) {
+        const target = targets[index]
+        if (status === 'unavailable') unavailable.push(target)
+        if (entry && readAt !== null) {
+          releases[target] = entry
+          readTimes.push(readAt)
+          if (status !== 'available') stale = true
         }
       }
       // The oldest moment any shown entry was read; null when nothing has ever been read.
       const readAt = readTimes.length ? new Date(Math.min(...readTimes)).toISOString() : null
-      const answer = { releases, stale, readAt }
-      cached = { at: now(), value: answer }
-      return answer
+      return { releases, stale, readAt, ...(unavailable.length ? { unavailable } : {}) }
     },
   }
 }

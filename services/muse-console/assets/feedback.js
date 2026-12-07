@@ -5,6 +5,7 @@
 // at once. Until it is sent, the text and its type are kept for this tab: opening an entry, saving a status or reloading
 // the page brings them back (files cannot be kept and are picked again).
 // The list and the detail scroll on their own (pages/sources.mjs); opening an entry leaves the list where it was.
+// A detail's 保存 stays disabled until its status or reply differs from what was read.
 (()=>{
  'use strict';
  // Opening an entry, or saving its status, loads the page again. The list comes back exactly where it was instead of
@@ -27,6 +28,17 @@
   if(kept.keys)current?.focus({preventScroll:true});
  }else current?.scrollIntoView({block:'nearest'});
  if(current&&new URLSearchParams(location.search).has('id')&&window.matchMedia('(max-width:900px)').matches)document.querySelector('.fd')?.scrollIntoView({block:'start'});
+ // A detail that is unchanged cannot be saved (the server renders the button disabled); the first edit turns it back on,
+ // and the note beside it goes away. Reading stays possible either way.
+ const change=document.querySelector('form[data-feedback-change]');
+ if(change){
+  const status=change.querySelector('select[name=status]'),reply=change.querySelector('textarea[name=reply]'),save=change.querySelector('[data-feedback-save]'),unchanged=change.querySelector('[data-feedback-unchanged]');
+  if(status&&reply&&save){
+   const initial={status:status.value,reply:reply.value};
+   const sync=()=>{const dirty=status.value!==initial.status||reply.value!==initial.reply;save.disabled=!dirty;if(unchanged)unchanged.hidden=dirty;};
+   status.addEventListener('change',sync);reply.addEventListener('input',sync);sync();
+  }
+ }
  const form=document.querySelector('form[data-composer]');
  if(!form||!window.fetch||!window.FileReader)return;
  const text=form.querySelector('textarea[name=text]'),picker=form.querySelector('input[type=file]'),chips=form.querySelector('.cmpf');

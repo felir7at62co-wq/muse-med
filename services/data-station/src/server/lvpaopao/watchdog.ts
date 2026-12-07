@@ -45,11 +45,15 @@ export class LvpaopaoWatchdog {
   private running: Promise<void> | null = null;
   constructor(private readonly store: LvpaopaoStore, private readonly send: NoticeSender | null, private readonly intervalMs = 60_000) {}
 
-  /** One check; a failed delivery is logged and not retried, the next state change sends a new notice. */
+  /**
+   * One check; a failed delivery is logged and not retried, the next state change sends a new notice. Without a sender no
+   * state is recorded as notified, so an outage still open when a webhook is configured is announced then.
+   */
   async tick(): Promise<void> {
     await this.store.syncCollectorStatus();
+    if (!this.send) return;
     const notice = await this.store.evaluate();
-    if (!notice || !this.send) return;
+    if (!notice) return;
     try { await this.send(notice.text); }
     catch (error) { console.error('[muse-data-web] 绿泡泡告警发送失败:', error instanceof Error ? error.message.slice(0, 120) : 'Error'); }
   }

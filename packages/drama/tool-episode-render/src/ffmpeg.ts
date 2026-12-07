@@ -200,6 +200,38 @@ export async function runFfmpeg(toolkit: MediaToolkit, args: readonly string[]):
   if (outcome.code !== 0) throw new MediaCommandError(toolkit.ffmpeg, args, outcome.code, outcome.stderr)
 }
 
+/** The `ass` row of `ffmpeg -filters`: the flag column, then the filter name. */
+const ASS_FILTER_ROW = /^ *\S+ +ass +/mu
+
+/** What a filtergraph parser writes when it cannot find a filter the chain names. */
+const UNKNOWN_FILTER = /No such filter: 'ass'|No option name near/u
+
+/**
+ * Whether a subtitle burn failed because this FFmpeg has no `ass` filter. An FFmpeg built without libass has none, and the
+ * filtergraph parser then reports the burn only as "No option name near …", which names no cause. Only a failure whose
+ * standard error reads that way, or "No such filter", runs `ffmpeg -filters` to check.
+ * @param toolkit - The binaries and channel the burn used.
+ * @param stderr - What the failed burn wrote to standard error.
+ * @returns True when the error reads that way and the filter list was read without an `ass` row; false otherwise.
+ */
+export async function subtitleFilterMissing(toolkit: MediaToolkit, stderr: string): Promise<boolean> {
+  if (!UNKNOWN_FILTER.test(stderr)) return false
+  let listed: MediaCommandOutcome
+  try { listed = await captureFfmpeg(toolkit, ['-hide_banner', '-filters']) }
+  catch (_error) { return false } // An unreadable list says nothing about the burn; its own failure stands.
+  return listed.code === 0 && !ASS_FILTER_ROW.test(listed.stdout)
+}
+
+/**
+ * The explanation of a subtitle burn that failed because the FFmpeg has no `ass` filter.
+ * @param ffmpeg - The FFmpeg executable the burn used.
+ * @returns What is missing and what to use instead.
+ */
+export function subtitleFilterMissingMessage(ffmpeg: string): string {
+  return `烧字幕要用 FFmpeg 的 ass 滤镜，但 ${ffmpeg} 编译时没带 libass，没有这个滤镜。`
+    + '请换一个带 libass 的 FFmpeg：用 Muse 桌面版自带的那份，或在 ffmpegPath 里指定一个带 libass 的。'
+}
+
 /** One ffprobe stream record, as the container reports it. */
 interface RawProbeStream {
   codec_type?: unknown

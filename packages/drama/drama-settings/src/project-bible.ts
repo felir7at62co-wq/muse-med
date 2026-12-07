@@ -9,7 +9,7 @@ import type { ProjectBudget } from '@deepseek-ai/dsh-jubian/types'
 import { DRAMA_SETTINGS_NAMESPACE, type DramaSettings } from './settings.ts'
 
 type JsonObject = { [key: string]: JsonValue }
-type ProjectDefaults = JsonObject & { initial_budget_cents: number }
+type ProjectDefaults = JsonObject & { delivery: JsonObject }
 
 /** Live budget data owned by the same authorization reader as Jubian paid calls. */
 export interface ProjectBudgetReader {
@@ -135,8 +135,6 @@ export type ProjectBibleResult = JsonObject & {
   config: JsonObject
   proposed: JsonObject
   affected_stages: string[]
-  /** Current default for projects without an explicit authorization. */
-  current_settings_budget_cents: number
 }
 
 /** A filesystem failure code, without relying on platform-specific error classes. */
@@ -342,7 +340,7 @@ function defaults(settings: SettingsForms): ProjectDefaults {
   const row = settings.describe().find(candidate => candidate.ns === DRAMA_SETTINGS_NAMESPACE)
   if (!row) throw new Error('Drama settings are unavailable.')
   const values = row.value as DramaSettings
-  return { initial_budget_cents: values.seriesBudgetCents, delivery: {
+  return { delivery: {
     width: values.deliverySpec.width, height: values.deliverySpec.height,
     fps: values.deliverySpec.fps, min_bitrate_mbps: values.deliverySpec.minBitrateMbps,
   } }
@@ -419,7 +417,9 @@ function validateBible(bible: JsonObject): void {
   if (bible.schema_version !== 1) throw new Error('Unsupported project_bible.schema_version; expected 1.')
   positive(bible.revision, 'project_bible.revision')
   for (const key of ['title', 'style', 'aspect_ratio']) if (bible[key] !== undefined) text(bible[key], key)
-  if (typeof bible.initial_budget_cents !== 'number' || !Number.isSafeInteger(bible.initial_budget_cents) || bible.initial_budget_cents < 0) {
+  // Older bibles carry a creation-time budget record; it is validated but never a spending limit.
+  if (bible.initial_budget_cents !== undefined && (typeof bible.initial_budget_cents !== 'number'
+    || !Number.isSafeInteger(bible.initial_budget_cents) || bible.initial_budget_cents < 0)) {
     throw new Error('initial_budget_cents must be nonnegative safe integer CNY cents.')
   }
   if (bible.visual_medium !== undefined && bible.visual_medium !== 'animation_3d' && bible.visual_medium !== 'photorealistic') {
@@ -745,7 +745,8 @@ function markdown(config: JsonObject): string {
     rows.push(`视频模型：${display(video.model_id)}；平台：${display(video.platform_id)}；生成分辨率：${display(video.resolution)}`, '')
   }
   rows.push(`成片：${display(delivery.width)} × ${display(delivery.height)}；${display(delivery.fps)} fps；最低 ${display(delivery.min_bitrate_mbps)} Mbps`, '',
-    `预算初始记录：¥${(Number(bible.initial_budget_cents) / 100).toFixed(2)} CNY；当前项目总额度和已花/在途费用通过 drama_project read 或 jubian_budget read 从实际授权账本读取，初始记录不作为收费上限。`, '', '## 分集计划', '')
+    ...(bible.initial_budget_cents === undefined ? [] : [`预算初始记录：¥${(Number(bible.initial_budget_cents) / 100).toFixed(2)} CNY；初始记录不作为收费上限。`, '']),
+    '当前项目总额度和已花/在途费用通过 drama_project read 或 jubian_budget read 从实际授权账本读取。', '', '## 分集计划', '')
   if (bible.episode_plan !== undefined) rows.push('```json', JSON.stringify(bible.episode_plan, null, 2), '```', '')
   else rows.push('按剧情灵活确定集数、提纲和每集长度。', '')
   for (const [title, key] of [['角色与声音', 'characters'], ['稳定视频包绑定', 'package_bindings'], ['已完成任务', 'completed_tasks'], ['配乐用户反馈', 'bgm_feedback'], ['版本与影响记录', 'history']] as const) {
@@ -760,7 +761,9 @@ async function withBudget<T extends ProjectBibleResult>(value: T, reader?: Proje
   if (selected.jubian_script_id === undefined) return { ...value, budget: { status: 'unbound' } }
   if (!reader) return { ...value, budget: { status: 'unavailable' } }
   const budget = await reader.read(positive(selected.jubian_script_id, 'jubian_script_id'))
-  const live = `当前总额度：${budget.limit_cents === null ? '未授权' : `¥${(budget.limit_cents / 100).toFixed(2)} ${budget.unit}`}；已花 ¥${(budget.settled_cents / 100).toFixed(2)}；在途 ¥${(budget.reserved_cents / 100).toFixed(2)}。\n`
+  const limit = budget.limit_cents !== null ? `¥${(budget.limit_cents / 100).toFixed(2)} ${budget.unit}`
+    : budget.source === 'uncapped' ? '不设上限' : '未授权'
+  const live = `当前总额度：${limit}；已花 ¥${(budget.settled_cents / 100).toFixed(2)}；在途 ¥${(budget.reserved_cents / 100).toFixed(2)}。\n`
   return { ...value, budget: { status: 'ready', ...budget },
     ...(selected.project_bible === undefined ? {} : { markdown: `${markdown(selected)}\n${live}` }) }
 }
@@ -770,7 +773,7 @@ function result(root: string, snapshot: { config: JsonObject; revision: string }
   return { status: snapshot.config.project_bible === undefined ? 'unconfigured' : 'ready',
     project_dir: root, config_path: join(root, 'project_config.json'), bible_path: join(root, 'project-bible.md'),
     expected_revision: snapshot.revision, preview_fingerprint: '', config: snapshot.config,
-    proposed: {}, affected_stages: [], defaults: initial, current_settings_budget_cents: initial.initial_budget_cents }
+    proposed: {}, affected_stages: [], defaults: initial }
 }
 
 /**
@@ -789,7 +792,7 @@ export async function readProjectBible(settings: SettingsForms, directory: strin
 /**
  * Preview a project update, its readable projection and downstream impact without writing.
  * Model support must be checked through the existing Jubian catalogue and preparation tools.
- * @param settings - Provider supplying first-project budget and delivery defaults.
+ * @param settings - Provider supplying first-project delivery defaults.
  * @param directory - Existing absolute project directory.
  * @param changes - Confirmed fields to merge; optional mappings and completed tasks append.
  * @param reason - User-visible reason preserved in revision history.

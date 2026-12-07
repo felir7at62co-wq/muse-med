@@ -76,6 +76,13 @@
 - id: preset-standard
   disabled: true
 
+# The "@" menu lists files and the team, not Sessions. DSH's Session list holds every Bot's parts, group relays and
+# skill reviews, which users do not recognize; a chat is referenced through DS Bot's "+ → Reference a chat", whose
+# mention still resolves.
+- id: session-reference
+  config:
+    sessionCandidates: false
+
 # All product agents inherit this Host provider. The runtime supplies its real bundled path.
 - id: skill-filesystem
   disabled: false
@@ -140,6 +147,16 @@
 
 # Muse feedback is delivered explicitly to its account inbox.
 - id: session-log-deepseek
+  disabled: true
+
+# Muse sends nothing to the upstream harness collector (dsh-otel-collector.deepseeksvc.com): not the
+# Desktop product analytics, and not the Session-log prefix the upstream uploads after a Like or Dislike.
+# Like and Dislike stay in the local Session log.
+- id: product-analytics
+  disabled: true
+- id: desktop-product-telemetry
+  disabled: true
+- id: session-telemetry-otel
   disabled: true
 
 - id: webserver
@@ -252,6 +269,8 @@
         feedbackTools: true
         # The console's own ability list, and two-step changes the person confirms on a card.
         consoleTools: true
+        # muse_kb in every Bot's tool list: knowledge reads with this account's rights (owner 12-04).
+        knowledgeTool: true
         mediaTools: true
         # Douyin videos are downloaded only by the data station under this account origin.
         douyinDownloadTool: true
@@ -259,6 +278,8 @@
         dataStation: true
         # Connectors 消耗 and 剧壳: tokens are saved on the web console and kept by the gateway; Bots read through it.
         connectors: true
+        # The 剧变 token saved in Settings is also stored in this person's 剧变 connector, so the console reads their 剧变 projects (owner 12-05).
+        jubianConsoleTokenRef: JUBIANAI_ADMIN_TOKEN
         # Paid image, video, upscale and subtitle-erase generation through the account gateway, charged per person.
         generationTools: true
         # Our own video through the gateway beside the 剧变 connector; the gateway's model list says which video models are open.
@@ -334,7 +355,7 @@
           jubian_storyboard: [剧变视频卡, 剧变分镜卡, 剧变去字幕]
           jubian_video: [剧变出片, 剧变视频生成, 剧变视频任务, 生视频, 出片, 视频生成, 镜头视频, 首帧, 批量出片, 按集出片]
           jubian_catalog: [剧变模型, 剧变报价, 剧变分集列表]
-          jubian_budget: [剧变预算, 剧变项目预算, 剧变项目额度, 剧变剩余额度, 项目总预算, 项目额度, 剩余额度, 额度查询, 预算调整, 花了多少钱]
+          jubian_budget: [剧变预算, 剧变项目预算, 剧变项目额度, 剧变剩余额度, 项目总预算, 项目额度, 剩余额度, 额度查询, 预算调整, 花了多少钱, 剧变余额, 账户余额, 余额查询, Muse 额度]
           jubian_media: [剧变超分, 剧变擦字幕]
           drama_project: [项目圣经, 本地项目圣经, 人物关系, 修改画幅]
           drama_shot: [写镜头脚本, 校验分镜, 本地镜头预算]
@@ -366,7 +387,8 @@
           source_snapshot: [选材快照, 数据采集, 榜单观测, 快照对比, 导入旧数据]
           source_report: [选材日报, 选材报告, 数据报告, 指标缺失, 覆盖率]
           work_mapping: [作品关系, 作品映射, 同名作品, 同IP, 改编关系, 续作核验, 人工确认]
-          data_station_search: [数据站, 全收录, 找剧, 搜剧, 数据榜, 剧目数据, 原著数据, 小说数据, 红果数据, 番茄数据, 七猫数据, 数据站编号]
+          data_station_rank: [数据榜, 榜单, 排行, 日榜, 周榜, 热播榜, 收藏榜, 漫剧榜, AI剧榜, 真人剧榜, 抖音日增榜, 全部收录, muse rank]
+          data_station_search: [数据站, 全收录, 找剧, 搜剧, 剧目数据, 原著数据, 小说数据, 红果数据, 番茄数据, 七猫数据, 数据站编号]
           data_station_novel: [原著, 原小说, 取原文, 下载原文, 小说原文, 番茄原文, 七猫原文, 小说转剧本]
           data_station_requeue: [立即转写, 重新排队, 再转一次, 待处理, 转写失败, 储备看板]
           data_station_douyin_curve: [抖音曲线, 话题播放, 播放曲线, 日增, 抖音热度, 话题走势]
@@ -394,11 +416,11 @@
         capabilities:
           - id: jubian
             title: 剧变（出视频）
-            description: 出视频用剧变：镜头视频、按集出片都在这里提交，用用户自己的剧变账号。用户点名剧变、或项目本来就在剧变上时，也在这里查项目与素材、出图、去字幕和超分。工具报未连接时，请用户到 设置 → 连接器 里连接剧变。
+            description: 出视频用剧变：镜头视频、按集出片都在这里提交，用用户自己的剧变账号。用户点名剧变、或项目本来就在剧变上时，也在这里查项目与素材、出图、去字幕和超分。工具报未连接时，请用户到 设置 → 连接 → 连接器 → 剧变 里连接。平时转高清和擦字幕用 video_upscale、subtitle_erase，走 Muse 登录，不需要连剧变。
             tools: ['jubian_*']
           - id: generation
             title: 图片与视频生成
-            description: 生图、按镜头出视频、转高清和擦字幕，按人记账。查看视频项目、出片批次与结果。
+            description: 生图、按镜头出视频、转高清和擦字幕，用 Muse 登录、按人记账，不需要连剧变。查看视频项目、出片批次与结果。
             tools: [image_generate, video_project, video_settings, video_generate, video_batch, video_upscale, subtitle_erase, generation_job, image_contact_sheet]
           - id: interaction
             title: 对话交互与反馈
@@ -430,8 +452,8 @@
             tools: [screenplay_export_docx, load_workspace_dependencies, office_convert, office_recalculate, office_render, jianying_draft, drama_draft_dir, drama_render, drama_video, drama_bgm, bgm_match]
           - id: data-sourcing
             title: 数据选材与下载
-            description: 在数据站全收录里找剧和原著，查各剧的投放消耗（消耗连接器），在剧壳里找剧并下剧本，采集红果、七猫与抖音公开数据，保存观测快照、比较指标、人工核验作品关系并生成选材报告，搜索和下载小说、剧目及视频素材。
-            tools: [data_station_search, data_station_requeue, data_station_novel, data_station_douyin_curve, data_station_douyin_clips, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
+            description: 看数据站的数据榜，在数据站全收录里找剧和原著，查各剧的投放消耗（消耗连接器），在剧壳里找剧并下剧本，采集红果、七猫与抖音公开数据，保存观测快照、比较指标、人工核验作品关系并生成选材报告，搜索和下载小说、剧目及视频素材。
+            tools: [data_station_rank, data_station_search, data_station_requeue, data_station_novel, data_station_douyin_curve, data_station_douyin_clips, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
           - id: knowledge
             title: 技能、MCP 与项目资料
             description: 管理学习技能与版本，读取已连接的 MCP 资源与项目资料。

@@ -2,11 +2,9 @@
  * Selection thresholds and queue settings of the daily hit-transcription loop.
  * Every value has a default here and can be overridden by a private JSON file named in `MUSE_DATA_HIT_RULES_FILE`.
  */
-import { constants } from 'node:fs';
-import { lstat, open, realpath } from 'node:fs/promises';
-import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 import type { HitRuleSummary } from '../../shared/hits.ts';
+import { readSettingsFile } from '../json-file.ts';
 
 /**
  * The user's 2026-10-19 下沉 rules, ported from `数据与选材/.work/collect_picks.py`; the 「典故/关注度」 direction was added on 2026-11-15
@@ -212,23 +210,15 @@ export function resolveHitRules(override: unknown = {}): HitRules {
   return ruleSchema.parse(merge(DEFAULT_HIT_RULES, override));
 }
 
-const MAX_RULE_FILE_BYTES = 262_144;
-
 /**
  * Reads a rule override file: an absolute regular file, not a symbolic link, at most 256 KiB of UTF-8 JSON.
  * @param path Absolute path from `MUSE_DATA_HIT_RULES_FILE`, or undefined for the defaults.
  */
 export async function loadHitRules(path?: string): Promise<HitRules> {
   if (path === undefined) return resolveHitRules();
-  if (!isAbsolute(path) || resolve(path) !== path) throw new Error('MUSE_DATA_HIT_RULES_FILE must be an absolute path');
-  const stat = await lstat(path);
-  if (!stat.isFile() || stat.size > MAX_RULE_FILE_BYTES || await realpath(path) !== path) throw new Error('MUSE_DATA_HIT_RULES_FILE must be a regular file of at most 256 KiB without symbolic links');
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(await handle.readFile());
-    try { return resolveHitRules(JSON.parse(text)); }
-    catch (error) { throw new Error(`Hit rule file is invalid: ${error instanceof z.ZodError ? error.issues.map(issue => issue.path.join('.')).join(', ') : 'JSON'}`); }
-  } finally { await handle.close(); }
+  const text = await readSettingsFile(path, 'MUSE_DATA_HIT_RULES_FILE');
+  try { return resolveHitRules(JSON.parse(text)); }
+  catch (error) { throw new Error(`Hit rule file is invalid: ${error instanceof z.ZodError ? error.issues.map(issue => issue.path.join('.')).join(', ') : 'JSON'}`); }
 }
 
 /** The thresholds members see on the board. */

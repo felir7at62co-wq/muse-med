@@ -87,11 +87,11 @@ it.each(['ready', 'partial'])('reads only the authenticated self workbench depar
   expect(result.organization).toEqual({ status: 'available', updatedAt: fixture.organization.updatedAt,
     departments: [{ id: 'department-team', name: 'Team', path: 'Company / Team', pathIds: ['0', 'department-team'] }] })
   expect(result.availability).toEqual({ profile: 'unavailable', groups: 'unavailable', feishuOrganization: 'available' })
-  expect(calls.map(url => url.pathname)).toEqual(['/api/muse/identity', '/api/muse/profile', '/api/workbench', '/api/muse/usage'])
+  expect(calls.map(url => url.pathname)).toEqual(['/api/muse/identity', '/api/muse/profile', '/api/workbench'])
   expect(calls.find(url => url.pathname === '/api/workbench')?.searchParams.get('scope')).toBe('self')
   expect(calls.find(url => url.pathname === '/api/workbench')?.searchParams.has('from')).toBe(true)
   expect(calls.find(url => url.pathname === '/api/workbench')?.searchParams.has('to')).toBe(true)
-  expect(result.usage.summary.totalTokens).toBe(96_284_261)
+  expect(result).not.toHaveProperty('usage')
   expect(JSON.stringify(result)).not.toContain('PRIVATE_')
 })
 
@@ -145,7 +145,8 @@ it.each([303, 401, 403, 429, 503])('does not treat self workbench HTTP %i as abs
   const fetcher: typeof fetch = async (input, init) => new URL(input instanceof Request ? input.url : input).pathname === '/api/workbench'
     ? new Response('PRIVATE_WORKBENCH_ERROR', { status }) : source(input, init)
   await expect(createMuseAccountGateway(baseUrl, 1000, fetcher).details(cookie, {})).rejects.toMatchObject({
-    code: status === 303 || status === 401 ? 'invalid-credentials' : status === 429 ? 'rate-limited' : 'gateway-rejected',
+    code: status === 303 || status === 401 ? 'invalid-credentials' : status === 429 ? 'rate-limited'
+      : status === 503 ? 'gateway-unavailable' : 'gateway-rejected',
   })
 })
 
@@ -157,7 +158,7 @@ it.each([false, true])('keeps relay data when the missing self workbench has no 
   if (result.protocol !== 'account-data-v1') throw new Error('Expected relay protocol')
   expect(result.profile).toBeUndefined()
   expect(result.organization).toBeUndefined()
-  expect(result.usage.summary.requests).toBe(461)
+  expect(result.account.id).toBe(identity.accountId)
 })
 
 it.each(['2026-11-17T00:00:00.000Z', null])('joins verified profile data and retains its organization timestamp %s', async (updatedAt) => {
@@ -173,8 +174,6 @@ it.each(['2026-11-17T00:00:00.000Z', null])('joins verified profile data and ret
   expect(result.profile?.organization.updatedAt).toBe(updatedAt)
   expect(result.organization).toEqual(result.profile?.organization)
   expect(fetcher.mock.calls.some(([input]) => new URL(input instanceof Request ? input.url : input).pathname === '/api/workbench')).toBe(true)
-  expect(result.usage.coverage).toEqual({ transport: 'relay-only', direct: 'unobserved' })
-  expect(result.usage.summary.totalTokens).toBe(96_284_261)
   expect(JSON.stringify(result)).not.toContain('PRIVATE_')
 })
 
@@ -211,10 +210,9 @@ it('preserves all 257 legal Feishu bindings in a personal profile', async () => 
   expect(result.profile?.account.feishuIdentities).toHaveLength(257)
   expect(result.profile?.account.feishuIdentities.map(value => value.name)).toEqual(identities.map(value => value.name))
   expect(result.profile?.groups).toEqual(fixture.groups)
-  expect(result.usage.summary.requests).toBe(461)
 })
 
-it.each([100, 101])('retains profile, groups and usage when aggregate departments contain %i entries', async (count) => {
+it.each([100, 101])('retains profile and groups when aggregate departments contain %i entries', async (count) => {
   const fixture = profileFixture()
   const departments = Array.from({ length: count }, (_, index) => ({ id: 'department-' + String(index), name: 'Team ' + String(index),
     path: 'Company / Team ' + String(index), pathIds: ['0', 'department-' + String(index)] }))
@@ -235,7 +233,6 @@ it.each([100, 101])('retains profile, groups and usage when aggregate department
   expect(result.organization?.departments).toHaveLength(count === 100 ? 100 : 0)
   expect(result.availability).toEqual({ profile: 'available', groups: 'available',
     feishuOrganization: count === 100 ? 'available' : 'unavailable' })
-  expect(result.usage.summary.requests).toBe(461)
 })
 
 it.each(['account id', 'username', 'date', 'group id', 'organization', 'departments'])(
@@ -261,7 +258,8 @@ it.each([303, 401, 403, 429, 503])('does not treat personal-profile HTTP %i as a
     return path === '/api/muse/profile' ? new Response('PRIVATE_PROFILE_ERROR', { status }) : source(input, init)
   }
   await expect(createMuseAccountGateway(baseUrl, 1000, fetcher).details(cookie, {})).rejects.toMatchObject({
-    code: status === 303 || status === 401 ? 'invalid-credentials' : status === 429 ? 'rate-limited' : 'gateway-rejected',
+    code: status === 303 || status === 401 ? 'invalid-credentials' : status === 429 ? 'rate-limited'
+      : status === 503 ? 'gateway-unavailable' : 'gateway-rejected',
   })
   expect(calls).toEqual(['/api/muse/identity', '/api/muse/profile'])
 })
@@ -275,7 +273,7 @@ it.each([false, true])('keeps relay data when the missing-profile response has n
   const result = await gateway.details(cookie, {})
   if (result.protocol !== 'account-data-v1') throw new Error('Expected relay protocol')
   expect(result.profile).toBeUndefined()
-  expect(result.usage.summary.requests).toBe(461)
+  expect(result.account.id).toBe(identity.accountId)
 })
 
 it('selects authenticated personal APIs from verified identity capability and strips private fields', async () => {
@@ -294,14 +292,16 @@ it('selects authenticated personal APIs from verified identity capability and st
   if (result.protocol !== 'account-data-v1') throw new Error('Expected relay protocol')
   expect(result.account).toEqual({ id: identity.accountId, username: identity.username })
   expect(result.availability).toEqual({ profile: 'unavailable', groups: 'unavailable', feishuOrganization: 'unavailable' })
-  expect(result.usage.summary.totalTokens).toBe(96_284_261)
-  expect(result.usage.summary.requests).toBe(461)
-  expect(result.usage.items).toHaveLength(1)
-  expect(result.usage.items[0]?.usage?.prompt_tokens_details?.cached_tokens).toBe(10_000)
-  expect(result.usage.coverage).toEqual({ transport: 'relay-only', direct: 'unobserved' })
-  expect(result.usage.health).toEqual({ state: 'degraded' })
-  expect(JSON.stringify(result)).not.toContain('PRIVATE_')
-  expect(calls.map(url => url.pathname)).toEqual(['/api/muse/identity', '/api/muse/profile', '/api/workbench', '/api/muse/usage'])
+  expect(calls.map(url => url.pathname)).toEqual(['/api/muse/identity', '/api/muse/profile', '/api/workbench'])
+  const usage = await gateway.usage(cookie, {})
+  expect(usage.summary.totalTokens).toBe(96_284_261)
+  expect(usage.summary.requests).toBe(461)
+  expect(usage.items).toHaveLength(1)
+  expect(usage.items[0]?.usage?.prompt_tokens_details?.cached_tokens).toBe(10_000)
+  expect(usage.coverage).toEqual({ transport: 'relay-only', direct: 'unobserved' })
+  expect(usage.health).toEqual({ state: 'degraded' })
+  expect(JSON.stringify([result, usage])).not.toContain('PRIVATE_')
+  expect(calls.at(-1)?.pathname).toBe('/api/muse/usage')
   expect(calls.every(url => !url.searchParams.has('accountId'))).toBe(true)
 })
 
@@ -315,7 +315,8 @@ it.each([
     calls.push(new URL(input instanceof Request ? input.url : input))
     return source(input, init)
   })
-  await gateway.details(cookie, { ...(period === undefined ? {} : { period }), limit: 2, cursor: 'b3BhcXVl' })
+  await gateway.usage(cookie, { ...(period === undefined ? {} : { period }), limit: 2, cursor: 'b3BhcXVl' })
+  expect(calls).toHaveLength(1)
   expect(calls.at(-1)?.search).toBe('?from=' + from + '&to=2026-11-16&limit=2&cursor=b3BhcXVl')
 })
 
@@ -329,12 +330,11 @@ it('retains the successful page dates across UTC midnight and resolves a new ran
     queries.push(url.searchParams)
     return Response.json({ ...usageFixture(), from: url.searchParams.get('from'), to: url.searchParams.get('to') })
   })
-  const first = await gateway.details(cookie, { period: '7d' })
-  if (first.protocol !== 'account-data-v1') throw new Error('Expected relay protocol')
-  const range = { from: first.usage.from, to: first.usage.to }
+  const first = await gateway.usage(cookie, { period: '7d' })
+  const range = { from: first.from, to: first.to }
   vi.setSystemTime(new Date('2026-11-18T00:01:00.000Z'))
-  await gateway.details(cookie, { period: '7d', cursor: first.usage.nextCursor!, range })
-  await gateway.details(cookie, { period: '7d' })
+  await gateway.usage(cookie, { period: '7d', cursor: first.nextCursor!, range })
+  await gateway.usage(cookie, { period: '7d' })
   expect(queries.map(query => [query.get('from'), query.get('to'), query.get('cursor')])).toEqual([
     ['2026-11-11', '2026-11-17', null], ['2026-11-11', '2026-11-17', 'b3BhcXVl'], ['2026-11-12', '2026-11-18', null],
   ])
@@ -343,19 +343,19 @@ it('retains the successful page dates across UTC midnight and resolves a new ran
 it.each([
   { from: '2026-2-01', to: '2026-11-17' }, { from: '2026-02-30', to: '2026-11-17' },
   { from: '2026-11-18', to: '2026-11-17' }, { from: '2026-11-17', to: '2026-11-17T00:00:00.000Z' },
-])('rejects an invalid retained UTC range %j before requesting profile or usage', async (range) => {
+])('rejects an invalid retained UTC range %j before requesting usage', async (range) => {
   const fetcher = vi.fn<typeof fetch>(relayFetcher())
-  await expect(createMuseAccountGateway(baseUrl, 1000, fetcher).details(cookie, { range, cursor: 'b3BhcXVl' }))
+  await expect(createMuseAccountGateway(baseUrl, 1000, fetcher).usage(cookie, { range, cursor: 'b3BhcXVl' }))
     .rejects.toMatchObject({ code: 'gateway-rejected' })
-  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(fetcher).not.toHaveBeenCalled()
 })
 
 it('rejects all-history even when a valid retained date range was supplied', async () => {
   const fetcher = vi.fn<typeof fetch>(relayFetcher())
-  await expect(createMuseAccountGateway(baseUrl, 1000, fetcher).details(cookie, {
+  await expect(createMuseAccountGateway(baseUrl, 1000, fetcher).usage(cookie, {
     period: 'all', range: { from: '2026-11-11', to: '2026-11-17' }, cursor: 'b3BhcXVl',
   })).rejects.toMatchObject({ code: 'unsupported-period' })
-  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(fetcher).not.toHaveBeenCalled()
 })
 
 it('does not turn unknown supplier counters, absent models or unobserved direct use into zero', async () => {
@@ -365,11 +365,10 @@ it('does not turn unknown supplier counters, absent models or unobserved direct 
     items: [{ requestId: data.items[0]!.requestId, startedAt: data.items[0]!.startedAt, finishedAt: null,
       channel: 'cloud-relay', route: null, state: 'pending', usageStatus: 'unreported', usage: null }], nextCursor: null,
   }))
-  const result = await gateway.details(cookie, { cursor: 'b3BhcXVl' })
-  if (result.protocol !== 'account-data-v1') throw new Error('Expected relay protocol')
-  expect(result.usage.summary.totalTokens).toBeNull()
-  expect(result.usage.items[0]).toMatchObject({ usage: null, responseModel: null, requestedModel: null, upstreamStatus: null })
-  expect(result.usage.nextCursor).toBeNull()
+  const result = await gateway.usage(cookie, { cursor: 'b3BhcXVl' })
+  expect(result.summary.totalTokens).toBeNull()
+  expect(result.items[0]).toMatchObject({ usage: null, responseModel: null, requestedModel: null, upstreamStatus: null })
+  expect(result.nextCursor).toBeNull()
 })
 
 it.each([303, 401, 403, 429, 500, 200])('does not select relay details after unrecognized capability and full details HTTP %i', async (status) => {
@@ -381,12 +380,20 @@ it.each([303, 401, 403, 429, 500, 200])('does not select relay details after unr
   expect(fetcher).toHaveBeenCalledTimes(2)
 })
 
-it('rejects all-history and unsupported offset pagination before reading relay data', async () => {
+it('rejects all-history and unsupported offset pagination before reading relay usage', async () => {
   const fetcher = vi.fn<typeof fetch>(relayFetcher())
   const gateway = createMuseAccountGateway(baseUrl, 1000, fetcher)
-  await expect(gateway.details(cookie, { period: 'all' })).rejects.toMatchObject({ code: 'unsupported-period' })
-  await expect(gateway.details(cookie, { offset: 50 })).rejects.toMatchObject({ code: 'gateway-rejected' })
-  expect(fetcher).toHaveBeenCalledTimes(2)
+  await expect(gateway.usage(cookie, { period: 'all' })).rejects.toMatchObject({ code: 'unsupported-period' })
+  await expect(gateway.usage(cookie, { offset: 50 })).rejects.toMatchObject({ code: 'gateway-rejected' })
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it('reads relay details whatever usage period or offset the request names', async () => {
+  const fetcher = vi.fn<typeof fetch>(relayFetcher())
+  const gateway = createMuseAccountGateway(baseUrl, 1000, fetcher)
+  expect((await gateway.details(cookie, { period: 'all', offset: 50 })).protocol).toBe('account-data-v1')
+  expect(fetcher.mock.calls.map(([input]) => new URL(input instanceof Request ? input.url : input).pathname))
+    .toEqual(['/api/muse/identity', '/api/muse/profile', '/api/workbench'])
 })
 
 it.each([303, 401, 403, 429, 503])('contains legacy personal HTTP %i and never leaks its body', async (status) => {
@@ -397,7 +404,8 @@ it.each([303, 401, 403, 429, 503])('contains legacy personal HTTP %i and never l
     return path === '/api/muse.account/details' ? new Response(null, { status: 404 }) : new Response('PRIVATE_LEGACY_BODY', { status })
   })
   await expect(createMuseAccountGateway(baseUrl, 1000, fetcher).details(cookie, {})).rejects.toMatchObject({
-    code: status === 303 || status === 401 ? 'invalid-credentials' : status === 429 ? 'rate-limited' : 'gateway-rejected',
+    code: status === 303 || status === 401 ? 'invalid-credentials' : status === 429 ? 'rate-limited'
+      : status === 503 ? 'gateway-unavailable' : 'gateway-rejected',
   })
   expect(fetcher).toHaveBeenCalledTimes(3)
 })
@@ -453,7 +461,6 @@ it('keeps older recorded history separate from the overlapping cursor ledger', a
   const result = await gateway.details(cookie, {})
   if (result.protocol !== 'account-data-v1') throw new Error('Expected relay protocol')
   expect(result.history).toMatchObject({ from: '2026-10-29', to: '2026-11-17', timeZone: 'Asia/Shanghai', summary: { requests: 2, totalTokens: 20 } })
-  expect(result.usage.summary.totalTokens).toBe(96_284_261)
   expect(JSON.stringify(result)).not.toContain('PRIVATE_')
 })
 
@@ -468,10 +475,11 @@ it.each(['coverage', 'negative tokens', 'invalid date', 'cursor', 'oversized pag
   const gateway = createMuseAccountGateway(baseUrl, 1000, async (input, init) => kind === 'identity'
     && new URL(input instanceof Request ? input.url : input).pathname === '/api/muse/identity'
     ? Response.json({ ...identity, accountId: 'invalid', secret: 'PRIVATE_SECRET' }) : source(input, init))
-  await expect(gateway.details(cookie, {})).rejects.toMatchObject({ code: 'gateway-rejected', message: 'MUSE account gateway: gateway-rejected' })
+  const read = kind === 'identity' ? gateway.details(cookie, {}) : gateway.usage(cookie, {})
+  await expect(read).rejects.toMatchObject({ code: 'gateway-rejected', message: 'MUSE account gateway: gateway-rejected' })
 })
 
-it('discards relay data after the local account changes while the ledger response is pending', async () => {
+it('discards a relay usage page after the local account changes while the ledger response is pending', async () => {
   let entered!: () => void, release!: () => void
   const started = new Promise<void>((resolve) => { entered = resolve })
   const pending = new Promise<void>((resolve) => { release = resolve })
@@ -484,7 +492,7 @@ it('discards relay data after the local account changes while the ledger respons
   })
   const account = new MuseAccountController({ baseUrl, sessionFile, gateway })
   await writeMuseSession(sessionFile, { baseUrl, cookie, username: 'writer' })
-  const result = account.details({})
+  const result = account.usage({})
   await started
   await writeMuseSession(sessionFile, { baseUrl, cookie: '__Host-muse=newer', username: 'newer' })
   release()

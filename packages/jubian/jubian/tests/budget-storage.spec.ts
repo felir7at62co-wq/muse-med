@@ -51,7 +51,7 @@ afterEach(async () => {
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'jubian-budget-storage-'))
   roots.push(root)
-  const ledger = new JubianLedger({ root, defaultLimitCents: () => 1000 })
+  const ledger = new JubianLedger({ root, unbudgetedProjects: () => 'uncapped' })
   const before = await readProjectBudget(ledger, 2708)
   return { ledger, input: { script_id: 2708, limit_cents: 2000, expected_revision: before.revision,
     authorization: { kind: 'settings' as const, reference: 'settings-ui', text: 'User submitted 20 CNY' } } }
@@ -68,7 +68,7 @@ it('reports a competing replacement during readback instead of claiming the appr
   const { ledger, input } = await fixture()
   fault.mode = 'readback'
   await expect(updateProjectBudget(ledger, input)).rejects.toThrow('readback did not match')
-  expect(await readProjectBudget(ledger, 2708)).toMatchObject({ source: 'default', limit_cents: 1000 })
+  expect(await readProjectBudget(ledger, 2708)).toMatchObject({ source: 'uncapped', limit_cents: null })
   await expect(readFile(join(ledger.root, '.authorization.lock'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 

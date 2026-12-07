@@ -6,6 +6,7 @@ import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { projectMethod, type ProjectArgs } from '../src/project.ts'
 import { manuscriptMethod } from '../src/manuscript.ts'
 import { readProjectOperationReceipt } from '../src/project-operation.ts'
+import { defaultProjectInventoryLimits } from '../src/project-inventory.ts'
 
 let root: string
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'jubian-project-operations-')) })
@@ -165,7 +166,7 @@ describe('project operation receipts', () => {
     const results = await Promise.allSettled([
       projectMethod(f.client, new JubianLedger({ root }), { ...CONTENT_CREATE, idempotency_key: 'project-entry' }),
       manuscriptMethod(f.client, new JubianLedger({ root }), { method: 'start_produce', manuscript_id: 73,
-        project: START_PROJECT, idempotency_key: 'manuscript-entry' }, { maxBytes: 1024 }),
+        project: START_PROJECT, idempotency_key: 'manuscript-entry' }, { maxBytes: 1024 }, defaultProjectInventoryLimits),
     ])
     expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
     const rejected = results.find(result => result.status === 'rejected')
@@ -178,13 +179,13 @@ describe('project operation receipts', () => {
   it('blocks a new key and the other entry point after an unknown project submission', async () => {
     const f = contentFixture(true)
     await expect(manuscriptMethod(f.client, new JubianLedger({ root }), { method: 'start_produce', manuscript_id: 73,
-      project: START_PROJECT, idempotency_key: 'original-unknown' }, { maxBytes: 1024 }))
+      project: START_PROJECT, idempotency_key: 'original-unknown' }, { maxBytes: 1024 }, defaultProjectInventoryLimits))
       .rejects.toMatchObject({ code: 'NETWORK_ERROR' })
     const count = f.calls.length
     await expect(projectMethod(f.client, new JubianLedger({ root }), { ...CONTENT_CREATE, idempotency_key: 'replacement-key' }))
       .rejects.toThrow('original-unknown')
     expect(await manuscriptMethod(f.client, new JubianLedger({ root }), { method: 'start_produce', manuscript_id: 73,
-      project: START_PROJECT, idempotency_key: 'original-unknown' }, { maxBytes: 1024 }))
+      project: START_PROJECT, idempotency_key: 'original-unknown' }, { maxBytes: 1024 }, defaultProjectInventoryLimits))
       .toMatchObject({ replayed: true, outcome: 'unknown', script_id: null })
     expect(f.calls).toHaveLength(count)
   })

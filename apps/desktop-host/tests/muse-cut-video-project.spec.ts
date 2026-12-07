@@ -76,7 +76,7 @@ it('lists the episodes in order shot by shot, copies a finished clip in once, an
   await linkedEpisodes(root, P, { reader: source, download })
   expect(download).toHaveBeenCalledTimes(2)
   const unsigned = await linkedEpisodes(await project(), P, { reader: source })
-  expect(unsigned[0]?.packages?.[1]?.status).toBe('making')
+  expect(unsigned[0]?.packages?.[1]?.status).toBe('media-unavailable')
 })
 
 it('copies a signed link at most once in full, and refuses a failed or oversized answer', async () => {
@@ -93,11 +93,40 @@ it('copies a signed link at most once in full, and refuses a failed or oversized
 
 it('a clip some of whose shots were made again plays only its stretch for the shots it still covers', () => {
   const planned = new Map([[sh(1), 2000], [sh(2), 1500], [sh(3), 3000]])
-  const wide = { id: cl('d1'), shots: [sh(1), sh(2), sh(3)], state: 'done' as const }
+  const wide = { id: cl('d1'), shots: [sh(1), sh(2), sh(3)], state: 'done' as const, shot_seconds: [2, 1.5, 3] }
   const group = (...numbers: number[]) =>
     numbers.map(n => ({ id: sh(n), seconds: (planned.get(sh(n)) ?? 0) / 1000, chosen: wide, latest: wide }))
-  expect(partOf(wide, group(1), planned, 13_000)).toEqual({ ms: 13_000, part: { fromMs: 0, ms: 4000 } })
-  expect(partOf(wide, group(2, 3), planned, 13_000)).toEqual({ ms: 13_000, part: { fromMs: 4000, ms: 9000 } })
-  expect(partOf(wide, group(2), planned, undefined)).toEqual({ ms: 6500, part: { fromMs: 2000, ms: 1500 } })
-  expect(partOf(wide, group(1, 2, 3), planned, 13_000)).toBeUndefined()
+  expect(partOf(wide, group(1), 13_000)).toEqual({ ms: 13_000, part: { fromMs: 0, ms: 4000 } })
+  expect(partOf(wide, group(2, 3), 13_000)).toEqual({ ms: 13_000, part: { fromMs: 4000, ms: 9000 } })
+  expect(partOf(wide, group(2), undefined)).toEqual({ ms: 6500, part: { fromMs: 2000, ms: 1500 } })
+  expect(partOf(wide, group(1, 2, 3), 13_000)).toBeUndefined()
+})
+
+it('keeps only the correct source ranges when shots are reordered or a middle shot is deleted', () => {
+  const cover = { id: cl('d2'), shots: [sh(1), sh(2), sh(3)], state: 'done' as const, shot_seconds: [2, 2, 2] }
+  const row = (n: number) => ({ id: sh(n), seconds: n === 1 ? 3 : 2, chosen: cover, latest: cover })
+  const ranges = (order: number[]) => packagesOfShots(order.map(row)).map(group => partOf(cover, group.shots, 6000)?.part)
+  expect(ranges([3, 2, 1])).toEqual([{ fromMs: 4000, ms: 2000 }, { fromMs: 2000, ms: 2000 }, { fromMs: 0, ms: 2000 }])
+  expect(ranges([1, 3])).toEqual([{ fromMs: 0, ms: 2000 }, { fromMs: 4000, ms: 2000 }])
+})
+
+it('refuses a partial range when the saved legacy clip has no source durations', async () => {
+  const root = await project()
+  const legacy = clip(cl('d3'), [sh(1), sh(2), sh(3)], 'done')
+  const keptShot = { id: sh(3), seconds: 2, chosen: legacy, latest: legacy }
+  const source = reader()
+  const listed = await linkedEpisodes(root, P, { reader: { ...source,
+    episode: async id => ({ id, number: 1, shots: [keptShot] }) }, download: async () => {}, measure: async () => 6000 })
+  expect(listed[0]?.packages?.[0]).toMatchObject({ status: 'media-unavailable', reason: '成片缺少对应镜头的时间信息' })
+  expect(listed[0]?.packages?.[0]?.video).toBeUndefined()
+})
+
+it('shows that a finished Jubian clip has no playable file instead of showing it as generating', async () => {
+  const root = await project()
+  const source = reader()
+  source.media.mockResolvedValue({ jubian: { task_id: '12' } })
+  const download = vi.fn<() => Promise<void>>()
+  const first = (await linkedEpisodes(root, P, { reader: source, download }))[0]
+  expect(first?.packages?.[1]).toMatchObject({ status: 'media-unavailable', reason: '成片已完成，暂未取得可播放文件' })
+  expect(download).not.toHaveBeenCalled()
 })

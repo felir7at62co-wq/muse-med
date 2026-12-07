@@ -52,9 +52,11 @@ test('the chain passes over refusals and connection failures until a model answe
  const tried=[],res={headersSent:false};
  const outcomes={a:{movedOn:true,code:'insufficient_quota',status:403},b:'throw',c:{ok:true}};
  const moved=[];
- const result=await forwardAlongChain({candidates:['a','b','c','d'].map(id=>({route:'jubian',id})),res,onMove:(candidate,outcome)=>moved.push([candidate.id,outcome.code]),
+ const lines=[];
+ const result=await forwardAlongChain({candidates:['a','b','c','d'].map(id=>({route:'jubian',id})),res,onMove:(candidate,outcome)=>moved.push([candidate.id,outcome.code]),log:line=>lines.push(line),
   attempt:async(candidate,{last})=>{tried.push([candidate.id,last]);const outcome=outcomes[candidate.id];if(outcome==='throw')throw Error('connect');return outcome;}});
  assert.deepEqual(result,{ok:true});assert.deepEqual(tried,[['a',false],['b',false],['c',false]]);assert.deepEqual(moved,[['a','insufficient_quota'],['b','transport']]);
+ assert.deepEqual(lines,['[muse-model-chain] passed over a (403, insufficient_quota); trying b','[muse-model-chain] passed over b (no status, transport); trying c']);
  await assert.rejects(forwardAlongChain({candidates:[{id:'a'},{id:'b'}],res:{headersSent:true},attempt:async()=>{throw Error('mid-stream');}}),/mid-stream/);
  await assert.rejects(forwardAlongChain({candidates:[{id:'a'}],res:{headersSent:false},attempt:async()=>{throw Error('last');}}),/last/);
 });
@@ -65,7 +67,7 @@ test('request metadata keeps the passed-over models and which model answered, wi
  metadata.modelFallback({model:'a',upstreamStatus:403,code:'insufficient_quota'});
  metadata.answeredBy('b');metadata.forwarded({model:'b',bytes:10,stream:false});metadata.upstream(200);metadata.client(200);
  metadata.finish(200);
- assert.deepEqual(row.model_fallbacks,[{model:'a',upstream_status:403,code:'insufficient_quota',upstream_request_id:'202612011900000000000000000000000000a'}]);
+ assert.deepEqual(row.model_fallbacks,[{model:'a',upstream_status:403,code:'insufficient_quota',upstream_request_id:'202612011900000000000000000000000000a',upstream_error:{code:'insufficient_user_quota',type:null,message:'x'}}]);
  assert.equal(row.upstream_request_id,undefined,'the passed-over attempt\'s request id stays with its own entry');
  assert.equal(row.requested_model,'a');assert.equal(row.answered_model,'b');assert.equal(row.forwarded_model,'b');
  assert.equal(row.upstream_status,200);assert.equal(row.error_kind,null);assert.equal(row.upstream_error,undefined);assert.equal(row.client_status,200);

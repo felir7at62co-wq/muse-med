@@ -34,12 +34,15 @@
       "path": "../../host/muse-account/tsconfig.host.json"
     },
     {
+      "path": "../../core/session"
+    },
+    {
       "path": "../ui-message-feedback"
     }
   ],
   "files": [
     "src/css-modules.d.ts",
-    "src/feedback-config.ts",
+    "src/page-config.ts",
     "src/client/index.ts",
     "src/client/mount.ts",
     "src/client/locales.ts",
@@ -51,6 +54,10 @@
     "src/client/MuseAccountHistory.tsx",
     "src/client/MuseAccountRelayDetails.tsx",
     "src/client/MuseAccountUsageFooter.tsx",
-    "src/client/MuseAccountSection.tsx"
+    "src/client/account-read.ts",
+    "src/client/summary-count.ts",
+    "src/client/MuseAccountSection.tsx",
+    "src/client/video-batch-source.ts",
+    "src/client/VideoBatchSource.tsx"
   ]
 }

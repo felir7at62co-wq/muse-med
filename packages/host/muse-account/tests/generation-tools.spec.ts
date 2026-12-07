@@ -19,9 +19,11 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
-import { mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
+import { GENERATION_RATIOS, IMAGE_CHECK, mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
 import { MuseGenerationError, type MuseGenerationClient } from '../src/generation.ts'
-import type { MuseGenerationJob, MuseGenerationJobId, MuseGenerationRef, MuseGenerationRequestId } from '../src/generation-types.ts'
+import type {
+  MuseGenerationJob, MuseGenerationJobId, MuseGenerationModels, MuseGenerationRef, MuseGenerationRequestId,
+} from '../src/generation-types.ts'
 
 const execute = promisify(execFile)
 const contexts: Context[] = [], roots: string[] = [], servers: Server[] = []
@@ -48,7 +50,18 @@ interface Setup {
   readonly maxDownloadBytes?: number
   /** Leave this Host's own video tools off, as Muse Desktop does now. */
   readonly noVideo?: boolean
+  /** Job IDs asked for without sound. */
+  readonly silent?: readonly string[]
 }
+
+/** The gateway's model list: two gpt-image channels and one other image model, in channel order. */
+const MODELS: MuseGenerationModels = { upscale: null, erase: null, video: { models: [] },
+  image: { logical: { id: 'muse-image', chain: ['gpt-image-2.6-sunburst', 'gpt-image-2.5-sunburst', 'gemini-3.1-flash-image'] },
+    models: [{ id: 'gpt-image-2.6-sunburst', ratios: [...GENERATION_RATIOS], counts: [1, 2, 3, 4], price: { unit: 'image', yuan_per_unit: 0.6 } },
+      { id: 'gpt-image-2.5-sunburst', ratios: [...GENERATION_RATIOS], counts: [1, 2], price: { unit: 'image', yuan_per_unit: 0.4 } },
+      { id: 'gemini-3.1-flash-image', ratios: ['1:1', '9:16'], counts: [1], price: { unit: 'image', yuan_per_unit: 0.3 } }] } }
+/** The model-list note while no gpt-image model can be used. */
+const NO_DEFAULT = '不点名模型的出图用 gpt-image 里第一个能用的模型，现在没有能用的 gpt-image 模型；用 gpt-image 以外的模型前先问对方'
 
 async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: ReturnType<typeof vi.fn> }, setup: Setup = {}) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-generation-save-'))); roots.push(cwd)
@@ -59,11 +72,14 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: Ret
   if (gate !== undefined) ctx.provide('museSpend', gate)
   const client = { quote: vi.fn<MuseGenerationClient['quote']>(), submit: vi.fn<MuseGenerationClient['submit']>(),
     job: vi.fn<MuseGenerationClient['job']>(), list: vi.fn<MuseGenerationClient['list']>(), upload: vi.fn<MuseGenerationClient['upload']>(),
-    media: vi.fn<MuseGenerationClient['media']>(), models: vi.fn<MuseGenerationClient['models']>(), quota: vi.fn<MuseGenerationClient['quota']>() }
+    media: vi.fn<MuseGenerationClient['media']>(), models: vi.fn<MuseGenerationClient['models']>(async () => MODELS),
+    quota: vi.fn<MuseGenerationClient['quota']>() }
+  const quiet = setup.silent
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageModel: 'muse-image', imageWaitMs: setup.imageWaitMs ?? 0, pollMs: 10, maxItems: 3, concurrency: 2, directory: 'source/media/generated',
+    mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageFamily: 'gpt-image', imageWaitMs: setup.imageWaitMs ?? 0, pollMs: 10, jobWaitMs: 1_000, maxItems: 3, concurrency: 2, directory: 'source/media/generated',
       maxDownloadBytes: setup.maxDownloadBytes ?? 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe',
-      commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536, videoGeneration: setup.noVideo !== true })
+      commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536, videoGeneration: setup.noVideo !== true,
+      ...(quiet === undefined ? {} : { silentJobs: { silent: (id: MuseGenerationJobId) => quiet.includes(id) } }) })
   } })
   await fiber.await()
   const driver = await mountAgentLoopTestHarness(ctx)
@@ -75,8 +91,8 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: Ret
     return JSON.parse(JSON.stringify((result as { value: unknown }).value)) as Record<string, unknown>
   }
   return { ctx, client, fiber, cwd,
-    raw: async (name: string, args: object, signal: AbortSignal) =>
-      await executeToolFixture(ctx, { name, arguments: args, callId: ToolCallId(`gen-${++next}`), signal }),
+    raw: async (name: string, args: object, signal: AbortSignal, withAgent = false) =>
+      await executeToolFixture(ctx, { name, arguments: args, callId: ToolCallId(`gen-${++next}`), signal, ...(withAgent ? { agent } : {}) }),
     call: async (name: string, args: object) => await run(name, args, false),
     callAs: async (name: string, args: object) => await run(name, args, true),
     save: async (args: object) => await run('generation_job', { action: 'save', ...args }, true) }
@@ -113,18 +129,24 @@ it('defers four generation tools and removes every registration on unload', asyn
   expect(f.ctx.tools.schemas()).toEqual([])
 })
 
-it('asks the spending rule once with the whole batch price and submits each item under its own key', async () => {
+it('asks the spending rule once with the whole batch price and submits each item under its own key, asking for no brands or unasked text', async () => {
   const gate = { confirm: vi.fn().mockResolvedValue({ go: true, asked: true }) }
   const f = await fixture(gate)
   f.client.quote.mockResolvedValueOnce({ fen: 40, basis: 'gpt-image-2' }).mockResolvedValueOnce({ fen: 60, basis: 'gpt-image-2' })
   f.client.submit.mockResolvedValueOnce(receipt('job-1', 'props-1')).mockResolvedValueOnce(receipt('job-2', 'props-2'))
-  const result = await f.call('image_generate', { request_id: 'props', items: [{ prompt: '旧收音机，白底' }, { prompt: '火车票，白底', ratio: '3:4', count: 2 }] })
+  const result = await f.call('image_generate', { request_id: 'props', items: [{ prompt: '旧收音机，白底' }, { prompt: '火车票，白底', ratio: '3:4', count: 2, allow_text: true }] })
   expect(gate.confirm).toHaveBeenCalledTimes(1)
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ kind: 'spend', fen: 100, nothing: '没有提交' })
   expect(f.client.submit.mock.calls.map(call => [call[0], call[1], call[3]])).toEqual([['image', 'props-1', true], ['image', 'props-2', true]])
-  expect(f.client.submit.mock.calls[1]![2]).toMatchObject({ prompt: '火车票，白底', ratio: '3:4', count: 2 })
+  expect(f.client.submit.mock.calls.map(call => (call[2] as { prompt: string }).prompt)).toEqual([
+    '旧收音机，白底\n\n画面要求：不要出现真实品牌、商标或 logo，也不要出现任何可读文字，招牌、工牌、挂绳、衣服、包装、屏幕和背景上都不要。',
+    '火车票，白底\n\n画面要求：不要出现真实品牌、商标或 logo；画面里的文字只写提示词里给出的原文。'])
+  expect(f.client.submit.mock.calls[1]![2]).toMatchObject({ ratio: '3:4', count: 2 })
+  expect(f.client.submit.mock.calls.map(call => (call[2] as { model?: string }).model)).toEqual(['gpt-image-2.6-sunburst', 'gpt-image-2.6-sunburst'])
+  expect(f.client.submit.mock.calls.every(call => !('expected_quote_fen' in call[2]))).toBe(true)
   expect(result).toMatchObject({ state: 'submitted', fen: 100, carded: true, jobs: [{ index: 1, job_id: 'job-1' }, { index: 2, job_id: 'job-2' }] })
   expect(result.summary).toBe('共 2 条；受理 2 条，报价 ¥1.00；2 条还在出')
+  expect(String(result.guidance)).toContain(IMAGE_CHECK)
 })
 
 it('treats an unknown price as unknown, stops when the owner does not confirm, and prices without spending on quote', async () => {
@@ -168,8 +190,10 @@ it('says which items were refused before submission, what the accepted ones cost
   f.client.submit.mockReset().mockRejectedValue(new MuseGenerationError('upstream-unavailable', '供应商暂时不可用', undefined, 'muse-image'))
   const failed = await f.call('video_upscale', { request_id: 'u', source: 'out-1' })
   expect(failed).toMatchObject({ state: 'failed', accepted: 0, of: 1, accepted_fen: 0, not_submitted: [1],
-    jobs: [{ code: 'upstream-unavailable', reason: '供应商暂时不可用', hint: 'muse-image' }],
-    failures: { 'upstream-unavailable': expect.stringContaining('muse-image picks a working channel itself') as string } })
+    jobs: [{ code: 'upstream-unavailable', reason: '供应商暂时不可用' }],
+    failures: { 'upstream-unavailable': expect.stringContaining('not the person') as string } })
+  // An older gateway's hint toward its logical model is not passed on.
+  expect(JSON.stringify(failed)).not.toContain('muse-image')
   expect(String(failed.guidance)).toMatch(/^No item was accepted in this call, and this call charged nothing\./u)
   expect(String(failed.guidance)).toContain('may still hold that earlier submission')
   expect(failed.summary).toBe('共 1 条；1 条这次没受理，这次没扣钱')
@@ -192,6 +216,38 @@ it('refuses quota and supplier failures with their own guidance, before any subm
   expect(await f.call('subtitle_erase', { request_id: 'e', source: 'out-1', region: { x: 0.5, y: 0.8, w: 0.6, h: 0.1 } })).toMatchObject({ code: 'invalid-input' })
   expect(await f.call('video_upscale', { request_id: 'u', file: 'clip.mp4' })).toMatchObject({ code: 'invalid-input' })
   expect(f.client.submit).not.toHaveBeenCalled()
+})
+
+it('lists the ratios and counts of each image channel the call could use when the gateway refuses its options', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true }) })
+  const sentence = '没有出图渠道支持这组比例、张数和参考图'
+  f.client.quote.mockRejectedValue(new MuseGenerationError('invalid-input', sentence))
+  f.client.models.mockResolvedValue({ upscale: null, erase: null, video: { models: [] },
+    image: { logical: { id: 'muse-image', chain: ['gpt-image-2.6', 'retired', 'gemini-3.1-flash-image', 'sunburst', 'bare'] },
+      models: [{ id: 'gpt-image-2.6', ratios: ['1:1', '2:3'], counts: [1, 2, 3, 4] },
+        { id: 'gemini-3.1-flash-image', ratios: ['1:1', '3:4', '9:16'], counts: [1] },
+        { id: 'sunburst', unavailable: { reason: '供应商停用' }, ratios: ['1:1'], counts: [1] }, { id: 'bare', ratios: ['1:1'] }] } })
+  const gemini = { model: 'gemini-3.1-flash-image', ratios: ['1:1', '3:4', '9:16'], counts: [1] }
+  const logical = await f.call('image_generate', { quote: true, model: 'muse-image', items: [{ prompt: '竖版海报', ratio: '9:16', count: 2 },
+    { prompt: '竖版剧照', ratio: '9:16', count: 2 }] })
+  expect(logical).toMatchObject({ state: 'failed', code: 'invalid-input', reason: sentence,
+    channels: [{ model: 'gpt-image-2.6', ratios: ['1:1', '2:3'], counts: [1, 2, 3, 4] }, gemini] })
+  expect(String(logical.guidance)).toContain('several items of count 1')
+  expect(f.client.models).toHaveBeenCalledTimes(1)
+  expect(await f.call('image_generate', { quote: true, model: 'gemini-3.1-flash-image', items: [{ prompt: '竖版', ratio: '9:16', count: 2 }] }))
+    .toMatchObject({ code: 'invalid-input', channels: [gemini] })
+  // A model the list does not have, or an unreadable list, leaves the gateway's refusal as it is.
+  const unlisted = await f.call('image_generate', { quote: true, model: 'gpt-image-9', items: [{ prompt: '竖版', ratio: '9:16' }] })
+  f.client.models.mockRejectedValueOnce(new MuseGenerationError('unavailable'))
+  const unread = await f.call('image_generate', { quote: true, model: 'gpt-image-2.6', items: [{ prompt: '竖版', ratio: '9:16', count: 2 }] })
+  for (const result of [unlisted, unread]) {
+    expect(result).toMatchObject({ code: 'invalid-input', reason: sentence })
+    expect(result).not.toHaveProperty('channels')
+    expect(String(result.guidance)).not.toContain('channels lists')
+  }
+  f.client.models.mockClear()
+  expect(await f.call('video_upscale', { quote: true, source: 'out-1' })).toMatchObject({ code: 'invalid-input' })
+  expect(f.client.models).not.toHaveBeenCalled()
 })
 
 it('reads one job or a filtered page without spending', async () => {
@@ -293,6 +349,35 @@ it('puts the source sound back into a saved silent video, or keeps it silent whe
   expect(await f.save({ job_id: 'job-1', audio_from: 'clip.mp4', dir: 'pair' })).toMatchObject({ state: 'failed', code: 'invalid-input' })
 })
 
+it('drops the sound of a saved video whose job was asked for none, and says when it cannot', { timeout: 60_000 }, async () => {
+  const f = await fixture(undefined, { silent: ['job-1'] })
+  const host = await storage({ '/out/1': bytes(voiced), '/out/2': bytes(Buffer.from('not a video')) })
+  const signed = (path: string) => [{ ref: ref('out-1'), url: host.link(path), expires_at: 1, kind: 'video' as const, mime: 'video/mp4' }]
+  f.client.job.mockResolvedValue(job('done', [{ ref: ref('out-1'), type: 'video' }]))
+  f.client.media.mockResolvedValue(signed('/out/1'))
+  expect(await f.save({ job_id: 'job-1' })).toMatchObject({ state: 'saved', files: [{ path: `${folder}/1.mp4`, audio: 'removed' }] })
+  const streams = await execute('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', join(f.cwd, folder, '1.mp4')])
+  expect(streams.stdout.trim()).toBe('video')
+  expect(await readdir(join(f.cwd, folder))).toEqual(['1.mp4'])
+  // A download FFmpeg cannot read is saved as it came, and the result says its sound was not removed.
+  f.client.media.mockResolvedValue(signed('/out/2'))
+  expect(await f.save({ job_id: 'job-1', dir: 'broken' })).toMatchObject({ state: 'saved', files: [{ path: 'broken/job-1/1.mp4', audio: 'not-removed' }] })
+  expect(await readFile(join(f.cwd, 'broken/job-1/1.mp4'), 'utf8')).toBe('not a video')
+  expect(await readdir(join(f.cwd, 'broken/job-1'))).toEqual(['1.mp4'])
+  // A job that was not asked for silence keeps its sound.
+  f.client.job.mockResolvedValue({ ...job('done', [{ ref: ref('out-1'), type: 'video' }]), job_id: brandString<MuseGenerationJobId>('job-2') })
+  f.client.media.mockResolvedValue(signed('/out/1'))
+  const loud = await f.save({ job_id: 'job-2' })
+  expect(loud).toMatchObject({ state: 'saved', files: [{ path: 'source/media/generated/job-2/1.mp4', bytes: voiced.length }] })
+  expect((loud.files as object[])[0]).not.toHaveProperty('audio')
+  // Under workspace-write without a sandbox FFmpeg cannot be confined, so the video is saved with its sound and says so.
+  const unconfined = await fixture(undefined, { mode: 'workspace-write', silent: ['job-1'] })
+  unconfined.client.job.mockResolvedValue(job('done', [{ ref: ref('out-1'), type: 'video' }]))
+  unconfined.client.media.mockResolvedValue(signed('/out/1'))
+  expect(await unconfined.save({ job_id: 'job-1' })).toMatchObject({ state: 'saved',
+    files: [{ path: `${folder}/1.mp4`, bytes: voiced.length, audio: 'not-removed' }] })
+})
+
 it('aborts an active download on unload and leaves no partial file', async () => {
   const f = await fixture()
   const started = Promise.withResolvers<undefined>()
@@ -309,15 +394,18 @@ it('aborts an active download on unload and leaves no partial file', async () =>
 it('names the image default model and reports the quoted model, and lists the models of every operation', async () => {
   const gate = { confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) }
   const f = await fixture(gate)
-  f.client.models.mockResolvedValue({ image: { models: [] }, upscale: {}, erase: {},
+  f.client.models.mockResolvedValue({ image: MODELS.image, upscale: {}, erase: {},
     video: { models: [{ id: 'seedance-2.0', price: { unit: 'second', yuan_per_unit: 1, basis: '按秒' }, status: 'available' }] } })
   f.client.quote.mockResolvedValue({ fen: 45, yuan: '0.45', basis: '按张', model: 'gpt-image-2.6' })
   f.client.submit.mockResolvedValue(receipt('job-9', 'cover'))
   expect(await f.call('image_generate', { request_id: 'cover', items: [{ prompt: '海报底图' }] }))
     .toMatchObject({ state: 'submitted', jobs: [{ job_id: 'job-9', quoted: { yuan: '0.45', model: 'gpt-image-2.6', basis: '按张' } }] })
-  expect(f.client.submit.mock.calls[0]![2]).toMatchObject({ model: 'muse-image' })
+  expect(f.client.submit.mock.calls[0]![2]).toMatchObject({ model: 'gpt-image-2.6-sunburst' })
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ reason: expect.stringContaining('gpt-image-2.6') as string })
-  expect(await f.call('generation_job', { action: 'models' })).toMatchObject({ state: 'ok', video: { models: [{ id: 'seedance-2.0' }] } })
+  const listed = await f.call('generation_job', { action: 'models' })
+  expect(listed).toMatchObject({ state: 'ok', image: { models: [{ id: 'gpt-image-2.6-sunburst' }, {}, {}] }, video: { models: [{ id: 'seedance-2.0' }] } })
+  // The gateway's logical image model changes channels without asking, so it is not shown.
+  expect(listed).not.toHaveProperty('image.logical')
 })
 
 it('reuses the upload of identical bytes when a call is repeated after an uncertain result', async () => {
@@ -349,6 +437,45 @@ it('refuses request keys and file links the gateway would not accept, before any
   expect(f.client.upload).not.toHaveBeenCalled()
 })
 
+it('names one gpt-image model per item for its quote, the money card and its submission, and asks before any other model', async () => {
+  const gate = { confirm: vi.fn().mockResolvedValue({ go: true, asked: true }) }
+  const f = await fixture(gate)
+  f.client.quote.mockImplementation(async (_operation, body) => ({ fen: 60, basis: '按张', model: (body as { model?: string }).model }))
+  f.client.submit.mockImplementation(async (_operation, key) => receipt(`job-${key}`, key))
+  // The first channel failed in its latest call, so the next gpt-image channel that takes the item is used.
+  const [first, second] = MODELS.image.models
+  f.client.models.mockResolvedValue({ ...MODELS, image: { ...MODELS.image,
+    models: [{ ...first!, status: 'failing' }, second!, { id: 'gemini-3.1-flash-image', ratios: ['1:1'], counts: [1] }] } })
+  await f.call('image_generate', { request_id: 'pick', items: [{ prompt: 'a', ratio: '3:4', count: 2 }] })
+  expect(f.client.quote.mock.calls[0]![1]).toMatchObject({ model: 'gpt-image-2.5-sunburst' })
+  expect(f.client.submit.mock.calls[0]![2]).toMatchObject({ model: 'gpt-image-2.5-sunburst' })
+  expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ reason: '生图（gpt-image-2.5-sunburst），共 1 条，报价 ¥0.60。计价：按张。' })
+  // Four images fit no gpt-image channel now: nothing is quoted or submitted, and the person chooses among the usable models.
+  f.client.quote.mockClear(); f.client.submit.mockClear(); gate.confirm.mockClear()
+  const refused = await f.call('image_generate', { request_id: 'none', items: [{ prompt: 'b', count: 4 }] })
+  expect(refused).toMatchObject({ state: 'failed', code: 'upstream-unavailable',
+    reason: expect.stringContaining('现在没有能出这张图的 gpt-image 模型') as string,
+    alternatives: [{ id: 'gpt-image-2.6-sunburst', price: { yuan_per_unit: 0.6 }, status: 'failing' },
+      { id: 'gpt-image-2.5-sunburst', price: { unit: 'image', yuan_per_unit: 0.4 } }, { id: 'gemini-3.1-flash-image' }] })
+  // A model without a price or a status is offered with what is known.
+  expect((refused.alternatives as object[]).slice(1)).toEqual([{ id: 'gpt-image-2.5-sunburst', price: { unit: 'image', yuan_per_unit: 0.4 } },
+    { id: 'gemini-3.1-flash-image' }])
+  expect(String(refused.guidance)).toContain('ask_user_question')
+  expect(f.client.quote).not.toHaveBeenCalled()
+  expect(f.client.submit).not.toHaveBeenCalled()
+  expect(gate.confirm).not.toHaveBeenCalled()
+  // With every image model out of service there is nothing to offer.
+  f.client.models.mockResolvedValue({ ...MODELS, image: { models: MODELS.image.models.map(model => ({ ...model, unavailable: { reason: '供应商停用' } })) } })
+  const bare = await f.call('image_generate', { quote: true, items: [{ prompt: 'c' }] })
+  expect(bare).toMatchObject({ state: 'failed', code: 'upstream-unavailable' })
+  expect(bare).not.toHaveProperty('alternatives')
+  // A named model is sent as named, without reading the model list.
+  f.client.models.mockClear()
+  await f.call('image_generate', { quote: true, model: 'gemini-3.1-flash-image', items: [{ prompt: 'd' }] })
+  expect(f.client.quote.mock.calls[0]![1]).toMatchObject({ model: 'gemini-3.1-flash-image' })
+  expect(f.client.models).not.toHaveBeenCalled()
+})
+
 it('says in one line when the gateway changed image channels, what that means for the next images, and what the job cost', async () => {
   const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) }, { imageWaitMs: 2_000 })
   const switched: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-7'), kind: 'image', state: 'done', model: 'gpt-image-2.5-sunburst',
@@ -374,6 +501,53 @@ it('says in one line when the gateway changed image channels, what that means fo
   expect(page).toMatchObject({ items: [{ notes: expect.arrayContaining([expect.stringContaining('harness 自动更换') as string]) as string[] }, {}],
     shared_notes: [{ note: '本次花费 ¥0.40（按张）', rows: [1, 2] }] })
   expect((page.items as object[])[1]).not.toHaveProperty('notes')
+  // A job that ends with an older gateway's hint toward its logical model is returned without it.
+  const hinted: MuseGenerationJob = { ...plain, state: 'failed', outputs: [],
+    error: { kind: 'upstream_unavailable', text: '这个模型的供应商暂时不可用', hint: 'muse-image' } }
+  f.client.submit.mockResolvedValue(receipt('job-7', 'hinted'))
+  f.client.job.mockResolvedValue(hinted)
+  const failed = await f.call('image_generate', { request_id: 'hinted', items: [{ prompt: '海报底图' }] })
+  expect(failed).toMatchObject({ jobs: [{ result: { state: 'failed', error: { kind: 'upstream_unavailable', text: '这个模型的供应商暂时不可用' } } }] })
+  expect(JSON.stringify((failed.jobs as Array<{ result: { error: object } }>)[0]!.result.error)).not.toContain('"hint"')
+})
+
+it('saves the images done within the wait into dir in the same call, and reports a save that wrote nothing on its item', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) }, { imageWaitMs: 2_000 })
+  const png = Buffer.from('png bytes'), host = await storage({ '/out/1': bytes(png) })
+  const done: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-1'), kind: 'image', state: 'done',
+    model: 'gemini-3.1-flash-image', outputs: [{ ref: ref('out-1'), type: 'image' }] }
+  const failed: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-2'), kind: 'image', state: 'failed', outputs: [],
+    error: { kind: 'upstream_unavailable', text: '出图渠道都不可用' } }
+  f.client.quote.mockResolvedValue({ fen: 9, basis: '按张' })
+  f.client.submit.mockImplementation(async (_kind, key) => receipt(key.endsWith('-2') ? 'job-2' : 'job-1', key))
+  f.client.job.mockImplementation(async id => (id === 'job-2' ? failed : done))
+  f.client.media.mockResolvedValue([{ ref: ref('out-1'), url: host.link('/out/1'), expires_at: 1, kind: 'image', mime: 'image/png' }])
+  const made = await f.callAs('image_generate', { request_id: 'poster', dir: 'posters', items: [{ prompt: '竖版海报', ratio: '9:16' }, { prompt: '横版海报' }] })
+  expect(made).toMatchObject({ jobs: [{ job_id: 'job-1', result: { state: 'done', saved: [{ index: 1, ref: 'out-1', path: 'posters/job-1/1.png' }] } },
+    { job_id: 'job-2', result: { state: 'failed' } }] })
+  expect((made.jobs as Array<{ result: object }>)[1]!.result).not.toHaveProperty('saved')
+  expect(String(made.guidance)).toContain('result.saved')
+  expect(await readFile(join(f.cwd, 'posters/job-1/1.png'))).toEqual(png)
+  const outside = await f.callAs('image_generate', { request_id: 'outside', dir: '../elsewhere', items: [{ prompt: '竖版海报' }] })
+  expect(outside).toMatchObject({ state: 'submitted', jobs: [{ job_id: 'job-1', result: { state: 'done',
+    save_failed: { code: 'invalid-input', reason: '只能保存到当前工作目录里。' } } }] })
+  expect(await f.callAs('image_generate', { request_id: 'plain', items: [{ prompt: '竖版海报' }] })).not.toHaveProperty('jobs.0.result.saved')
+  f.client.job.mockResolvedValueOnce(done).mockRejectedValueOnce(new MuseGenerationError('unavailable'))
+  const unread = await f.callAs('image_generate', { request_id: 'unread', dir: 'posters', items: [{ prompt: '竖版海报' }] })
+  expect(unread).toMatchObject({ jobs: [{ result: { state: 'done', save_failed: { code: 'unavailable' } } }] })
+  expect(unread).not.toHaveProperty('jobs.0.result.save_failed.reason')
+  // A stop while saving keeps the receipts and reports nothing about the save.
+  f.client.media.mockImplementation(async (_refs, signal) => await new Promise<never>((_resolve, reject) => {
+    signal?.addEventListener('abort', () => { reject(new Error('stopped')) })
+  }))
+  const stop = new AbortController(), calls = f.client.media.mock.calls.length
+  const pending = f.raw('image_generate', { request_id: 'stopped', dir: 'later', items: [{ prompt: '竖版海报' }] }, stop.signal, true)
+  await vi.waitFor(() => { expect(f.client.media.mock.calls.length).toBeGreaterThan(calls) })
+  stop.abort()
+  const stopped = await pending as { isError: boolean; content: Array<{ text: string }> }
+  expect(stopped.isError).toBe(true)
+  expect(stopped.content[0]!.text).toContain('job-1')
+  expect(stopped.content[0]!.text).not.toContain('"saved"')
 })
 
 it('says which channels a job that made nothing tried, keeps network breaks apart from timeouts, and how to redo it', async () => {
@@ -384,7 +558,28 @@ it('says which channels a job that made nothing tried, keeps network breaks apar
   f.client.job.mockResolvedValueOnce(failed)
   expect((await f.call('generation_job', { action: 'get', job_id: 'job-8' })).notes).toEqual([
     '没有出图：试过 gpt-image-2.6-sunburst 余额不足、gpt-image-2.5-sunburst 网络中断，都没有出结果',
+    '这个模型的渠道暂时不可用，没有自动换模型。对方点名要这个模型的话，换之前先问；否则不点名模型再出，会用第一个可用的 gpt-image 模型，'
+      + '卡片上写明模型和价钱。gpt-image 以外的模型，先用 ask_user_question 把 generation_job models 列出的模型和价格给对方选',
     '同一个 request_id 原样再发只会读回这条记录，不会重出；要重出，换一个新的 request_id', '本次花费 ¥0.00（没有出结果，没有扣费）'])
+  // An older gateway names its logical model in hint; that model changes channels without asking, so it is ruled out.
+  const hinted: MuseGenerationJob = { ...failed, error: { kind: 'upstream_unavailable', text: '这个模型的供应商暂时不可用', hint: 'muse-image' } }
+  f.client.job.mockResolvedValueOnce(hinted)
+  const read = await f.call('generation_job', { action: 'get', job_id: 'job-8' })
+  expect(read.notes).toContainEqual(expect.stringMatching(/；不要改用 muse-image，它会不问就换渠道$/u))
+  // The job keeps its error's kind and text but not the hint, whether read, listed in full or listed as a short row.
+  expect(read.job).toMatchObject({ error: { kind: 'upstream_unavailable', text: '这个模型的供应商暂时不可用' } })
+  expect(JSON.stringify(read.job)).not.toContain('"hint"')
+  for (const full of [true, false]) {
+    f.client.list.mockResolvedValueOnce({ items: [hinted], next: null })
+    const listed = await f.call('generation_job', { action: 'list', full })
+    expect(listed.items).toMatchObject([{ error: { kind: 'upstream_unavailable', text: '这个模型的供应商暂时不可用' } }])
+    expect(JSON.stringify(listed.items)).not.toContain('"hint"')
+  }
+  // Another failure kind, or a video whose channel was unavailable, gets no such note.
+  for (const other of [{ ...failed, error: { kind: 'content', text: '内容没有通过审核' } }, { ...failed, kind: 'video' as const }]) {
+    f.client.job.mockResolvedValueOnce(other)
+    expect(JSON.stringify((await f.call('generation_job', { action: 'get', job_id: 'job-8' })).notes)).not.toContain('渠道暂时不可用')
+  }
   f.client.job.mockResolvedValueOnce({ ...failed, attempts: [{ model: 'gpt-image-2.6-sunburst', error_kind: 'timeout', possible_double_charge: true }] })
   expect((await f.call('generation_job', { action: 'get', job_id: 'job-8' })).notes).toContain(
     '没有出图：试过 gpt-image-2.6-sunburst 超时，harness 自动换到 gpt-image-2.5-sunburst 后也没有出结果；其中 1 次超时的尝试可能已扣费')
@@ -394,15 +589,17 @@ it('says which channels a job that made nothing tried, keeps network breaks apar
     .toEqual(['正在用 gpt-image-2.5-sunburst（原 gpt-image-2.6-sunburst 余额不足，harness 自动更换）'])
 })
 
-it('names the current image channel and the failing models when models are listed', async () => {
+it('names the model an image call without one uses now, the family order and the failing models when models are listed', async () => {
   const f = await fixture()
   f.client.models.mockResolvedValue({ upscale: null, erase: null,
     image: { logical: { id: 'muse-image', chain: ['gpt-image-2.6-sunburst', 'gpt-image-2.5-sunburst'], current: 'gpt-image-2.5-sunburst' },
       models: [{ id: 'gpt-image-2.6-sunburst', status: 'failing', last_error_kind: 'upstream_quota' }, { id: 'gpt-image-2.5-sunburst', status: 'available' }] },
     video: { models: [] } })
-  expect((await f.call('generation_job', { action: 'models' })).notes).toEqual([
-    '出图默认 muse-image，现在从 gpt-image-2.5-sunburst 开始，顺序 gpt-image-2.6-sunburst → gpt-image-2.5-sunburst',
+  const listed = await f.call('generation_job', { action: 'models' })
+  expect(listed.notes).toEqual([
+    '不点名模型的出图用 gpt-image 里第一个能用的模型，现在是 gpt-image-2.5-sunburst，顺序 gpt-image-2.6-sunburst → gpt-image-2.5-sunburst；用 gpt-image 以外的模型前先问对方',
     'gpt-image-2.6-sunburst 最近出错（余额不足）'])
+  expect(listed).not.toHaveProperty('image.logical')
 })
 
 it('records the drama title written one way and never a folder name in its place', async () => {
@@ -434,13 +631,13 @@ it('says with a quote whether submitting would ask on the money card and why', a
   const preview = vi.fn(() => ({ card: true, why: '价格没有算出来，按大额处理，会在花钱卡上问主人。' }))
   const f = await fixture({ confirm: vi.fn(), preview })
   f.client.quote.mockResolvedValue({ fen: null, basis: '未定价' })
-  expect(await f.call('subtitle_erase', { quote: true, source: 'out-1' })).toMatchObject({ state: 'quote', fen: null, will_ask_card: true,
-    card_reason: '价格没有算出来，按大额处理，会在花钱卡上问主人。' })
+  expect(await f.call('subtitle_erase', { quote: true, source: 'out-1' })).toMatchObject({ state: 'quote', submitted: false, fen: null, will_ask_card: true,
+    card_reason: '如果提交：价格没有算出来，按大额处理，会在花钱卡上问主人。' })
   expect(preview.mock.calls[0]).toEqual([expect.objectContaining({ fen: undefined })])
   const bare = await fixture()
   bare.client.quote.mockResolvedValue({ fen: 40, basis: '按张' })
   expect(await bare.call('image_generate', { quote: true, items: [{ prompt: 'a' }] })).toMatchObject({ will_ask_card: true,
-    card_reason: '这里没有主人的花钱规则，每次付费都要确认。' })
+    card_reason: '如果提交：这里没有主人的花钱规则，每次付费都要确认。' })
 })
 
 it('reads and saves several jobs at once, and lists short rows with notes shared by several rows given once', async () => {
@@ -476,7 +673,7 @@ it('names this month\'s quota with the models, what a quote would leave of it, a
   f.client.models.mockResolvedValue({ upscale: null, erase: null, image: { models: [] }, video: { models: [] } })
   const models = await f.call('generation_job', { action: 'models' })
   expect(models).toMatchObject({ quota: { left_fen: 12_000 },
-    notes: ['本月生成额度还剩约 ¥120.00（共 ¥500.00，已用约 ¥380.00，最近一两分钟的花费可能还没算进去）；另有 2 次未定价'] })
+    notes: [NO_DEFAULT, '本月生成额度还剩约 ¥120.00（共 ¥500.00，已用约 ¥380.00，最近一两分钟的花费可能还没算进去）；另有 2 次未定价'] })
   f.client.quote.mockResolvedValue({ fen: 13_000, basis: '按秒' })
   expect(await f.call('video_upscale', { quote: true, source: 'out-1' })).toMatchObject({ quota: { left_fen: 12_000, after_fen: -1000,
     note: '报价超过本月剩余额度（约 ¥120.00），提交会被拒' } })
@@ -489,10 +686,10 @@ it('names this month\'s quota with the models, what a quote would leave of it, a
     f.client.quota.mockResolvedValue(silent)
     const listed = await f.call('generation_job', { action: 'models' })
     expect(listed).not.toHaveProperty('quota')
-    expect(listed).not.toHaveProperty('notes')
+    expect(listed.notes).toEqual([NO_DEFAULT])
   }
   f.client.quota.mockResolvedValue({ ...quota, blocked: true, reason: '组长已停用' })
-  expect((await f.call('generation_job', { action: 'models' })).notes).toEqual([
+  expect((await f.call('generation_job', { action: 'models' })).notes).toEqual([NO_DEFAULT,
     '本月生成额度还剩约 ¥120.00（共 ¥500.00，已用约 ¥380.00，最近一两分钟的花费可能还没算进去）；另有 2 次未定价；现在已停用：组长已停用'])
   f.client.quota.mockRejectedValue(new MuseGenerationError('unavailable'))
   expect(await f.call('generation_job', { action: 'models' })).not.toHaveProperty('quota')
@@ -517,13 +714,16 @@ it('names the 剧变 connector for video and leaves the video models out while t
   const models = await f.call('generation_job', { action: 'models' })
   expect(models).not.toHaveProperty('video')
   expect(models).toMatchObject({ image: { models: [{ id: 'gpt-image-2.5-sunburst' }] }, upscale: { resolutions: ['1080p'] } })
-  expect(models.notes).toEqual([expect.stringMatching(/^这里不出视频；出视频用剧变连接器的视频工具（jubian_video/u) as string])
+  // Without a channel order the listed order counts, and a model listing no ratios or counts takes any.
+  expect(models.notes).toEqual([
+    '不点名模型的出图用 gpt-image 里第一个能用的模型，现在是 gpt-image-2.5-sunburst，顺序 gpt-image-2.5-sunburst；用 gpt-image 以外的模型前先问对方',
+    expect.stringMatching(/^这里不出视频；出视频用剧变连接器的视频工具（jubian_video/u) as string])
   expect(JSON.stringify(f.ctx.tools.schemas().find(tool => tool.name === 'image_generate'))).toContain('jubian_video')
   const withVideo = await fixture()
   withVideo.client.models.mockResolvedValue({ upscale: null, erase: null, image: { models: [] },
     video: { models: [{ id: 'seedance-2.0', status: 'failing', last_error_kind: 'upstream_quota' }] } })
   expect(await withVideo.call('generation_job', { action: 'models' })).toMatchObject({ video: { models: [{ id: 'seedance-2.0' }] },
-    notes: ['seedance-2.0 最近出错（余额不足）'] })
+    notes: [NO_DEFAULT, 'seedance-2.0 最近出错（余额不足）'] })
   expect(JSON.stringify(withVideo.ctx.tools.schemas().find(tool => tool.name === 'image_generate'))).not.toContain('jubian_video')
 })
 
@@ -543,7 +743,75 @@ it('says plainly that a price is not known yet, asks as for a large amount, and 
   expect(await f.call('video_upscale', { quote: true, source: 'out-1' })).not.toHaveProperty('price_note')
   f.client.models.mockResolvedValue({ upscale: null, erase: null, video: { models: [] },
     image: { models: [{ id: 'gpt-image-2.6-sunburst', unavailable: { reason: '供应商停用这个模型' } }, { id: 'gpt-image-2.5-sunburst', status: 'available' }] } })
-  expect((await f.call('generation_job', { action: 'models' })).notes).toEqual(['gpt-image-2.6-sunburst 暂不可用：供应商停用这个模型'])
+  expect((await f.call('generation_job', { action: 'models' })).notes).toEqual([
+    '不点名模型的出图用 gpt-image 里第一个能用的模型，现在是 gpt-image-2.5-sunburst，顺序 gpt-image-2.5-sunburst；用 gpt-image 以外的模型前先问对方',
+    'gpt-image-2.6-sunburst 暂不可用：供应商停用这个模型'])
+})
+
+it('puts the price and how it is worked out on the money card, or the most it can cost when the gateway could not measure the source', async () => {
+  const gate = { confirm: vi.fn().mockResolvedValue({ go: true, asked: true }) }
+  const f = await fixture(gate)
+  f.client.submit.mockResolvedValue(receipt('job-9', 'up-1'))
+  f.client.quote.mockResolvedValue({ fen: 13, yuan: '0.13', cap_fen: 13, cap_yuan: '0.13', source_seconds: 10, model: 'mediakit-upscale',
+    basis: 'MediaKit 画质提升，标准版 10 秒 × 每分钟 ¥0.75 × 系数 1（720p）' })
+  expect(await f.call('video_upscale', { request_id: 'up-1', source: 'out-1' })).toMatchObject({ state: 'submitted', fen: 13 })
+  expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: 13,
+    reason: '画质提升（mediakit-upscale），共 1 条，报价 ¥0.13。计价：MediaKit 画质提升，标准版 10 秒 × 每分钟 ¥0.75 × 系数 1（720p）。' })
+  const measured = await f.call('video_upscale', { quote: true, source: 'out-1' })
+  expect(measured).toMatchObject({ fen: 13, items: [{ fen: 13, cap_fen: 13, source_seconds: 10 }] })
+  expect(measured).not.toHaveProperty('cap_fen')
+
+  const unmeasured = { fen: null, yuan: null, cap_fen: 38, cap_yuan: '0.38', model: 'mediakit-upscale',
+    basis: 'MediaKit 画质提升，标准版每分钟 ¥0.75 × 系数 1；源视频时长没量出来，按最长 30 秒算上限，出片后按火山回报的时长结算' }
+  f.client.quote.mockResolvedValue(unmeasured)
+  const quoted = await f.call('video_upscale', { quote: true, source: 'out-1' })
+  expect(quoted).toMatchObject({ state: 'quote', fen: null, cap_fen: 38, items: [{ fen: null, cap_fen: 38 }],
+    price_note: '这一笔的价格要出完按实际用量算，不是免费；网关给了上限，最多 ¥0.38，花钱卡和确认门槛都按这个上限算' })
+  expect(JSON.stringify(quoted['items'])).not.toContain('source_seconds')
+  gate.confirm.mockClear()
+  expect(await f.call('video_upscale', { request_id: 'up-2', source: 'out-1' })).toMatchObject({ state: 'submitted', fen: null,
+    price_note: '这一笔的价格要出完按实际用量算，不是免费；网关给了上限，最多 ¥0.38，提交前已按这个上限过了花钱规则' })
+  expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: 38,
+    reason: `画质提升（mediakit-upscale），共 1 条，报价未定，最多 ¥0.38。计价：${unmeasured.basis}。` })
+
+  // Items worked out on different bases leave the basis to each item, and an item with neither price nor cap leaves the call unpriced.
+  f.client.quote.mockResolvedValueOnce({ fen: 40, basis: '按张' }).mockResolvedValueOnce({ fen: null, basis: '这个模型还没有估价用量' })
+  gate.confirm.mockClear()
+  await f.call('image_generate', { request_id: 'mixed', items: [{ prompt: 'a' }, { prompt: 'b' }] })
+  expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: undefined, reason: '生图，共 2 条，报价 未定价。' })
+})
+
+it('keeps reading jobs every poll interval when get is given wait_seconds, returning when they end or the longest wait runs out', async () => {
+  const f = await fixture()
+  const upscaled = { ...job('done', [{ ref: ref('out-9'), type: 'video' }]), kind: 'upscale' as const }
+  f.client.job.mockResolvedValueOnce({ ...upscaled, state: 'queued', outputs: [] }).mockResolvedValueOnce({ ...upscaled, state: 'running', outputs: [] })
+    .mockResolvedValue(upscaled)
+  expect(await f.call('generation_job', { action: 'get', job_id: 'job-1', wait_seconds: 30 })).toMatchObject({ state: 'ok', job: { state: 'done' } })
+  expect(f.client.job).toHaveBeenCalledTimes(3)
+
+  // Several jobs are read until none is open; a job that cannot be read does not hold the wait.
+  f.client.job.mockReset()
+  let reads = 0
+  f.client.job.mockImplementation(async (id) => {
+    if (id === 'job-3') throw new MuseGenerationError('not-found')
+    reads += 1
+    return { ...upscaled, job_id: id, state: id === 'job-2' && reads < 4 ? 'running' : 'done' }
+  })
+  const several = await f.call('generation_job', { action: 'get', job_ids: ['job-1', 'job-2', 'job-3'], wait_seconds: 30 })
+  expect(several['jobs']).toMatchObject([{ job_id: 'job-1', state: 'done' }, { job_id: 'job-2', state: 'done' }, { job_id: 'job-3', code: 'not-found' }])
+
+  // The wait stops at jobWaitMs (1 s here) with the job still running, and without wait_seconds get reads once.
+  f.client.job.mockReset()
+  f.client.job.mockResolvedValue({ ...upscaled, state: 'running', outputs: [] })
+  const started = Date.now()
+  expect(await f.call('generation_job', { action: 'get', job_id: 'job-1', wait_seconds: 600 })).toMatchObject({ job: { state: 'running' } })
+  expect(Date.now() - started).toBeLessThan(3_000)
+  expect(f.client.job.mock.calls.length).toBeGreaterThan(2)
+  f.client.job.mockClear()
+  await f.call('generation_job', { action: 'get', job_id: 'job-1' })
+  expect(f.client.job).toHaveBeenCalledTimes(1)
+  expect(await f.call('generation_job', { action: 'get', job_id: 'job-1', wait_seconds: -1 }))
+    .toMatchObject({ state: 'failed', code: 'invalid-input', reason: 'wait_seconds 要是 0 或更大的秒数。' })
 })
 
 it('keeps the receipts when the call is stopped while it waits for the images, and says a retry may meet an earlier charge', async () => {
@@ -569,7 +837,7 @@ it('keeps the receipts when the call is stopped while it waits for the images, a
   expect(String(refused.guidance)).toContain('never submit the same work under a new request_id')
 })
 
-it('marks an estimated cost as an estimate in short rows and in the call summary', async () => {
+it('marks an estimated cost as an estimate in short rows and in the call summary, held while the job is open and settled once it ends', async () => {
   const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) }, { imageWaitMs: 2_000 })
   const estimated: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-3'), kind: 'image', state: 'done',
     outputs: [{ ref: ref('out-3'), type: 'image' }], cost: { fen: 40, state: 'estimated', basis: '按报价估算' } }
@@ -580,4 +848,7 @@ it('marks an estimated cost as an estimate in short rows and in the call summary
   f.client.job.mockResolvedValue(estimated)
   expect((await f.call('image_generate', { request_id: 'est', items: [{ prompt: 'a' }] })).summary)
     .toBe('共 1 条；受理 1 条，报价 ¥0.40；出完 1 条，花费 ¥0.40（这几条报价 ¥0.40）')
+  expect((await f.call('generation_job', { action: 'get', job_id: 'job-3' })).notes).toEqual(['本次按估算结算 ¥0.40（按报价估算）'])
+  f.client.job.mockResolvedValue({ ...estimated, state: 'running', outputs: [] })
+  expect((await f.call('generation_job', { action: 'get', job_id: 'job-3' })).notes).toEqual(['本次冻结中 ¥0.40，还没结算（按报价估算）'])
 })

@@ -264,6 +264,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       muse_feedback_submit: 'packages/host/muse-account/src/feedback-tools.ts',
       muse_feedback_status: 'packages/host/muse-account/src/feedback-tools.ts',
       douyin_download: 'packages/host/muse-account/src/douyin-tools.ts',
+      data_station_rank: 'packages/host/muse-account/src/data-tools.ts',
       data_station_search: 'packages/host/muse-account/src/data-tools.ts',
       data_station_requeue: 'packages/host/muse-account/src/data-tools.ts',
       data_station_douyin_curve: 'packages/host/muse-account/src/data-tools.ts',
@@ -274,7 +275,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       drama_script_download: 'packages/host/muse-account/src/connector-tools.ts',
       drama_shell_upload: 'packages/host/muse-account/src/shell-upload.ts',
     },
-    requires: ['ctx.tools', 'signed-in Muse account for execution', 'data station on the account origin for douyin_download, data_station_search, data_station_requeue, data_station_douyin_curve, data_station_douyin_clips and data_station_novel', 'connector tokens saved on the web console for drama_spend_query, drama_script_search, drama_script_download and drama_shell_upload', 'owner confirmation card for drama_shell_upload'],
+    requires: ['ctx.tools', 'signed-in Muse account for execution', 'data station on the account origin for douyin_download, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve, data_station_douyin_clips and data_station_novel', 'connector tokens saved on the web console for drama_spend_query, drama_script_search, drama_script_download and drama_shell_upload', 'owner confirmation card for drama_shell_upload'],
     writes: ['tool/call', 'tool/result', 'explicit feedback submission to the central inbox', 'feedback attachments saved in the working directory', 'Douyin download queue entries on the data station', 'data-station transcription queue (立即转写) as the signed-in member', 'original-novel TXT saved under 原著/ in the working directory, station download jobs and 原小说书架 rows', '剧壳 dramas and files created by drama_shell_upload', '.剧壳上传.json upload record in the uploaded folder'],
     mount(ctx) {
       // Schema harvest renders the plugin's default waiting bounds and never contacts the station.
@@ -287,8 +288,10 @@ const TOOL_PACKAGES: ToolPackage[] = [
       mountMuseDouyinTools(ctx, { run: () => Promise.reject(new Error('Catalog collection cannot reach the data station')) },
         { maxWaitSeconds: defaults.douyinMaxWaitSeconds, pollIntervalMs: defaults.douyinPollIntervalMs })
       const offline = () => Promise.reject(new Error('Catalog collection cannot reach the data station'))
-      mountMuseDataTools(ctx, { works: offline, rush: offline, douyinCurve: offline, douyinClips: offline, saveAudience: offline },
-        { pageSize: defaults.dataSearchPageSize })
+      mountMuseDataTools(ctx, {
+        works: offline, rush: offline, douyinCurve: offline, douyinClips: offline, saveAudience: offline, rankOptions: offline,
+        rankBoard: offline, catalog: offline, douyinGain: offline, douyinCollection: offline,
+      }, { pageSize: defaults.dataSearchPageSize, now: () => new Date(0), consoleDataPage: 'https://catalog.invalid/console/data' })
       mountMuseNovelTool(ctx,
         { novel: offline, fetchNovel: offline, novelJob: offline, novelText: offline, novelChapters: offline, shelveNovel: offline,
           work: offline }, NOVEL_WAIT)
@@ -302,7 +305,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       { partConcurrency: defaults.connectorUploadPartConcurrency, putTimeoutMs: defaults.connectorUploadPutTimeoutMs })
       return Promise.resolve()
     },
-    note: 'Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search, data_station_requeue, data_station_douyin_curve and data_station_douyin_clips are deferred too: the first searches the station\'s whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), the third reads one drama\'s daily Douyin topic play counts, the fourth reads one drama\'s Douyin clips and hot comments without commenter names and keeps an audience summary, all as the signed-in member. data_station_novel, deferred under the same setting, saves a fanqie or qimao book’s verified original text from the station into the working directory and starts a station download when none exists; the text never enters its result. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; no token reaches the tools or their results. drama_shell_upload, deferred under the same setting, creates a drama under the person\'s 剧壳 account (or adds files to a drama of their group) after one owner confirmation card that names the drama and every file with its episode, sends file bytes straight to 剧壳 storage, resumes from its folder record without creating a second drama, and never deletes.',
+    note: 'Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve and data_station_douyin_clips are deferred too: the first reads one data-station rank list (数据榜: a platform\'s whole collection by heat, a collected ranking, or the Douyin daily-gain list) for a day or a range of dates and shows it as a rank card, the second searches the station\'s whole collection (全收录), the third puts a Hongguo drama back at the front of the transcription queue (立即转写), the fourth reads one drama\'s daily Douyin topic play counts, the fifth reads one drama\'s Douyin clips and hot comments without commenter names and keeps an audience summary, all as the signed-in member. data_station_novel, deferred under the same setting, saves a fanqie or qimao book’s verified original text from the station into the working directory and starts a station download when none exists; the text never enters its result. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; no token reaches the tools or their results. drama_shell_upload, deferred under the same setting, creates a drama under the person\'s 剧壳 account (or adds files to a drama of their group) after one owner confirmation card that names the drama and every file with its episode, sends file bytes straight to 剧壳 storage, resumes from its folder record without creating a second drama, and never deletes.',
   },
   {
     pkg: '@deepseek-ai/dsh-plugin-manager',

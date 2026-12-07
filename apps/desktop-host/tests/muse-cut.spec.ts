@@ -8,6 +8,7 @@ import { expect, it } from 'vitest'
 import * as MuseCut from '../src/muse-cut.ts'
 import { cutDirectory, cutFilePath } from '../src/muse-cut-project.ts'
 import { loadCut, type CutState } from '../src/muse-cut-state.ts'
+import { linkedVideoProject } from '../src/muse-cut-video-project.ts'
 
 type Handler = (request: Request) => Promise<Response>
 
@@ -20,7 +21,7 @@ function runContext(signal = new AbortController().signal): ToolRunContext {
 }
 
 /** What a test may give the plugin's scope besides the workspace: the desktop, the opener, the draft root and the draft builder. */
-type Desk = Partial<Pick<MuseCut.CardScope, 'desktop' | 'openPath' | 'draftsRoot' | 'makeDraft' | 'extraWritableRoots'>>
+type Desk = Partial<Pick<MuseCut.CardScope, 'desktop' | 'openPath' | 'draftsRoot' | 'makeDraft' | 'extraWritableRoots' | 'videoProjects'>>
 
 /** Where the tests stage the host's files: inside the repo's ignored artifacts, outside every temp folder. */
 const stagingRoot = join(import.meta.dirname, '..', '..', '..', '.artifacts', 'muse-cut-staging')
@@ -50,6 +51,7 @@ async function mounted(config: MuseCut.Config, cwd: string | undefined, desk: De
     draftsRoot: desk.draftsRoot ?? (async () => undefined),
     extraWritableRoots: desk.extraWritableRoots ?? (() => []),
     makeDraft: desk.makeDraft,
+    ...(desk.videoProjects === undefined ? {} : { videoProjects: desk.videoProjects }),
   }
   MuseCut.registerCard(scope, Object.assign({}, config, { stagingDirectory }))
   const run = async (name: string, args: Record<string, unknown>, signal?: AbortSignal) => {
@@ -86,6 +88,59 @@ it('registers the card, export and version tools and the twelve routes', async (
     '/api/muse-cut/asset', '/api/muse-cut/episodes', '/api/muse-cut/filmstrip', '/api/muse-cut/waveform', '/api/muse-cut/library', '/api/muse-cut/fetch-sound',
     '/api/muse-cut/sound', '/api/muse-cut/save', '/api/muse-cut/reset', '/api/muse-cut/export', '/api/muse-cut/draft', '/api/muse-cut/open',
   ])
+})
+
+const videoProject = 'pj_0000000000000001'
+const videoEpisode = 'ep_0000000000000001'
+const videoShot = 'sh_0000000000000001'
+const videoReader = {
+  project: async (id: string) => {
+    if (id !== videoProject) throw new Error('找不到这个项目')
+    return { id, episodes: [{ id: videoEpisode, number: 1 }] }
+  },
+  episode: async () => ({ id: videoEpisode, number: 1, shots: [{ id: videoShot, seconds: 2, chosen: null, latest: null }] }),
+  media: async () => undefined,
+}
+
+it('sends the per-shot mode and quote target through the episode route', async (context) => {
+  const { root } = await workspace()
+  context.onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const { routes, run, dispose } = await mounted({}, root, { videoProjects: () => videoReader })
+  context.onTestFinished(dispose)
+  await run('muse_cut_card', { project: 'drama', video_project: videoProject })
+  const response = await routes.get('/api/muse-cut/episodes')?.(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))
+  expect(response?.status).toBe(200)
+  expect(await response?.json()).toMatchObject({ episodes: [{
+    byShot: true, place: { project_id: videoProject, episode_id: videoEpisode },
+    shots: [{ id: videoShot, ms: 2000 }],
+  }] })
+})
+
+it('keeps the existing link and can still open it when rebinding to an unreadable project fails', async (context) => {
+  const { root, project } = await workspace()
+  context.onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const failingProject = 'pj_0000000000000003'
+  const failingEpisode = 'ep_0000000000000003'
+  const reader = {
+    ...videoReader,
+    project: async (id: string) => id === failingProject
+      ? { id, episodes: [{ id: failingEpisode, number: 1 }] }
+      : await videoReader.project(id),
+    episode: async (id: string) => {
+      if (id === failingEpisode) throw new Error('网关暂时无法读取镜头')
+      return await videoReader.episode()
+    },
+  }
+  const { routes, run, dispose } = await mounted({}, root, { videoProjects: () => reader })
+  context.onTestFinished(dispose)
+  await run('muse_cut_card', { project: 'drama', video_project: videoProject })
+  await expect(run('muse_cut_card', { project: 'drama', video_project: 'pj_0000000000000002' })).rejects.toThrow('找不到这个项目')
+  expect(await linkedVideoProject(await realpath(project))).toBe(videoProject)
+  await expect(run('muse_cut_card', { project: 'drama', video_project: failingProject })).rejects.toThrow('网关暂时无法读取镜头')
+  expect(await linkedVideoProject(await realpath(project))).toBe(videoProject)
+  const response = await routes.get('/api/muse-cut/episodes')?.(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))
+  expect(response?.status).toBe(200)
+  expect(await response?.json()).toMatchObject({ episodes: [{ number: 1, shots: [{ id: videoShot }] }] })
 })
 
 it('tells the card what the machine can do: open files, show them in Finder, and make 剪映 drafts', async () => {

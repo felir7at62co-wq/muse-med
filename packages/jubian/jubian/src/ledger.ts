@@ -7,6 +7,10 @@
  * the unknown state a timeout produces, and it is the only way to answer "did
  * that charge actually happen?" without guessing. A repeated idempotency key
  * never sends a second request.
+ *
+ * Later lines attach the provider tasks a request created (`task`) and the actual
+ * charge each finished task's row states (`billed`). Readers that do not know a
+ * phase skip its lines, so older readers keep the quoted amounts.
  */
 import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -75,6 +79,71 @@ export interface JubianLedgerRecord {
   response_sha256: string | null
   /** Accepted, unresolved, proven not sent, or awaiting settlement. */
   outcome: 'accepted' | 'unknown' | 'not_sent' | null
+  /** Provider tasks this request created, once identified; absent until the first one is. */
+  task_ids?: number[]
+  /** Actual charges read from those tasks' rows, at most one per task; absent until the first is read. */
+  task_charges?: JubianLedgerTaskCharge[]
+}
+
+/** One provider task's actual charge, as its task row states it. */
+export interface JubianLedgerTaskCharge {
+  /** Provider task the charge belongs to. */
+  task_id: number
+  /** The row's `real_cost`: a nonnegative CNY decimal string. */
+  amount: string
+  /** When the row was read. */
+  observed_at: string
+}
+
+/** One finished task's actual charge offered to {@link JubianLedger.recordTaskCharges}. */
+export interface JubianTaskCost {
+  /** Provider task ID. */
+  task_id: number
+  /** The row's `real_cost`: a nonnegative CNY decimal string. */
+  amount: string
+}
+
+/** A request's actual charge, summed over every task it created. */
+export interface JubianActualCharge {
+  /** Nonnegative CNY decimal string. */
+  amount: string
+  unit: 'CNY'
+  /** Tasks the amount covers. */
+  task_ids: number[]
+}
+
+const DECIMAL = /^[0-9]+(\.[0-9]+)?$/u
+
+function positiveTaskId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+/**
+ * Add decimal strings without floating-point rounding.
+ * @param amounts - Nonnegative decimal strings.
+ * @returns Their sum, with as many fraction digits as the longest input.
+ */
+function sumDecimals(amounts: readonly string[]): string {
+  const places = Math.max(0, ...amounts.map(amount => amount.split('.')[1]?.length ?? 0))
+  const total = amounts.reduce((sum, amount) => {
+    const [whole, fraction = ''] = amount.split('.') as [string, string?]
+    return sum + BigInt(whole + fraction.padEnd(places, '0'))
+  }, 0n)
+  if (places === 0) return total.toString()
+  const digits = total.toString().padStart(places + 1, '0')
+  return `${digits.slice(0, -places)}.${digits.slice(-places)}`
+}
+
+/**
+ * A request's actual charge, once every task it created has a charge read from its row.
+ * @param record - One folded ledger record.
+ * @returns The summed CNY charge and the tasks it covers; undefined while no task is known or one has no charge yet.
+ */
+export function actualCharge(record: JubianLedgerRecord): JubianActualCharge | undefined {
+  const taskIds = record.task_ids ?? []
+  const amounts = taskIds.map(id => record.task_charges?.find(charge => charge.task_id === id)?.amount)
+  if (taskIds.length === 0 || amounts.some(amount => amount === undefined)) return undefined
+  return { amount: sumDecimals(amounts as string[]), unit: 'CNY', task_ids: [...taskIds] }
 }
 
 /** What one `begin` call needs. */
@@ -139,12 +208,24 @@ export interface JubianLedgerBeginResult {
   record: JubianLedgerRecord
 }
 
+/**
+ * How a paid call is gated for a project with no saved entry in `<ledger>/authorization.json`.
+ *
+ * `refuse` is manual authorization: the call is refused until a person saves that project's budget.
+ * `uncapped` sends the call without a ceiling; it still needs a positive CNY quote or estimate, which
+ * the ledger records. A saved project entry is enforced as that project's ceiling under either policy.
+ */
+export type UnbudgetedProjectPolicy = 'refuse' | 'uncapped'
+
 /** Where one ledger keeps its records. */
 export interface JubianLedgerOptions {
   /** Directory holding the per-day NDJSON files. */
   root: string
-  /** Per-project CNY cap from the local app's current automatic series setting; absent keeps manual authorization. */
-  defaultLimitCents?: () => number | undefined
+  /**
+   * Policy for projects without a saved budget, read at each paid claim and budget read.
+   * Absent means `refuse`.
+   */
+  unbudgetedProjects?: () => UnbudgetedProjectPolicy
 }
 
 /** One folded record and the recovery events that affect future transitions. */
@@ -233,6 +314,20 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
         quote_observed_at: typeof line.quote_observed_at === 'string' ? line.quote_observed_at : record.quote_observed_at,
         http_status: null, application_code: null, response_sha256: null, outcome: null }
       resumed = true
+    } else if (line.phase === 'task' && record !== undefined && line.record_id === record.record_id) {
+      const taskIds = line.task_ids
+      if (!Array.isArray(taskIds) || taskIds.length === 0 || !taskIds.every(positiveTaskId)) {
+        throw new Error('Jubian ledger: invalid task IDs')
+      }
+      record = { ...record, task_ids: [...new Set([...(record.task_ids ?? []), ...taskIds])] }
+    } else if (line.phase === 'billed' && record !== undefined && line.record_id === record.record_id) {
+      const taskId = line.task_id
+      if (!positiveTaskId(taskId) || !(record.task_ids ?? []).includes(taskId) || typeof line.amount !== 'string'
+        || !DECIMAL.test(line.amount) || line.unit !== 'CNY' || typeof line.observed_at !== 'string') {
+        throw new Error('Jubian ledger: invalid task charge')
+      }
+      record = { ...record, task_charges: [...(record.task_charges ?? []).filter(charge => charge.task_id !== taskId),
+        { task_id: taskId, amount: line.amount, observed_at: line.observed_at }] }
     }
   }
   return { record, preDispatchAbort, resumed }
@@ -267,12 +362,12 @@ function sameResumeIntent(record: JubianLedgerRecord, input: JubianLedgerBegin):
 export class JubianLedger {
   /** Directory holding this ledger's records; the budget file lives beside them. */
   readonly root: string
-  /** Read at each paid claim, so a Settings edit affects the next request. */
-  readonly defaultLimitCents: (() => number | undefined) | undefined
+  /** Policy for projects without a saved budget; read at each paid claim and budget read. */
+  readonly unbudgetedProjects: () => UnbudgetedProjectPolicy
 
   constructor(options: JubianLedgerOptions) {
     this.root = resolve(options.root)
-    this.defaultLimitCents = options.defaultLimitCents
+    this.unbudgetedProjects = options.unbudgetedProjects ?? (() => 'refuse')
   }
 
   private fileFor(now: Date): string {
@@ -395,6 +490,65 @@ export class JubianLedger {
         settled_at: now.toISOString(), http_status: settlement.httpStatus,
         application_code: settlement.applicationCode, response_sha256: settlement.responseSha256,
         outcome: settlement.outcome })}\n`, 'utf8')
+    })
+  }
+
+  /**
+   * Attach the provider tasks one request created, so a later read of their rows can record the actual charge.
+   * @param idempotencyKey - Key of the request.
+   * @param taskIds - Positive provider task IDs; IDs already attached write nothing.
+   * @returns The record with its task IDs, or undefined when the key has no record.
+   */
+  async linkTasks(idempotencyKey: string, taskIds: readonly number[]): Promise<JubianLedgerRecord | undefined> {
+    if (taskIds.length === 0 || !taskIds.every(positiveTaskId)) throw new Error('Jubian ledger: task IDs must be positive integers')
+    return await withLedgerQueue(this.root, async () => {
+      const record = await this.find(idempotencyKey)
+      if (record === undefined) return undefined
+      const known = record.task_ids ?? []
+      const fresh = [...new Set(taskIds)].filter(id => !known.includes(id))
+      if (fresh.length === 0) return record
+      const now = new Date()
+      await mkdir(this.root, { recursive: true })
+      await appendFile(this.fileFor(now), `${JSON.stringify({ phase: 'task', record_id: record.record_id,
+        idempotency_key: record.idempotency_key, task_ids: fresh, linked_at: now.toISOString() })}\n`, 'utf8')
+      return { ...record, task_ids: [...known, ...fresh] }
+    })
+  }
+
+  /**
+   * Record the actual charge of each finished task that exactly one recorded request owns.
+   * A task no request or several requests own, or one already recorded at the same amount, writes nothing.
+   * @param costs - Finished tasks with the `real_cost` their rows state.
+   * @returns The charges written, each with the key of the request that owns the task.
+   */
+  async recordTaskCharges(costs: readonly JubianTaskCost[]):
+  Promise<Array<JubianLedgerTaskCharge & { idempotency_key: string }>> {
+    if (!costs.every(cost => positiveTaskId(cost.task_id) && DECIMAL.test(cost.amount))) {
+      throw new Error('Jubian ledger: task costs need positive task IDs and nonnegative decimal amounts')
+    }
+    if (costs.length === 0) return []
+    return await withLedgerQueue(this.root, async () => {
+      const owners = new Map<number, JubianLedgerRecord[]>()
+      for (const record of await this.records()) {
+        for (const id of record.task_ids ?? []) owners.set(id, [...(owners.get(id) ?? []), record])
+      }
+      const observedAt = new Date().toISOString()
+      const written: Array<JubianLedgerTaskCharge & { idempotency_key: string }> = []
+      const lines: string[] = []
+      for (const cost of costs) {
+        const [owner, ...others] = owners.get(cost.task_id) ?? []
+        if (owner === undefined || others.length > 0 || written.some(charge => charge.task_id === cost.task_id)
+          || owner.task_charges?.some(charge => charge.task_id === cost.task_id && charge.amount === cost.amount)) continue
+        written.push({ idempotency_key: owner.idempotency_key, task_id: cost.task_id, amount: cost.amount,
+          observed_at: observedAt })
+        lines.push(`${JSON.stringify({ phase: 'billed', record_id: owner.record_id, idempotency_key: owner.idempotency_key,
+          task_id: cost.task_id, amount: cost.amount, unit: 'CNY', observed_at: observedAt })}\n`)
+      }
+      if (lines.length > 0) {
+        await mkdir(this.root, { recursive: true })
+        await appendFile(this.fileFor(new Date(observedAt)), lines.join(''), 'utf8')
+      }
+      return written
     })
   }
 

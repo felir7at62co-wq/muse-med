@@ -1,0 +1,25 @@
+#!/bin/bash
+# `muse` for the cloud Bots. install.sh beside this file installs it as /usr/local/bin/muse with the release Node filled in.
+# It runs the live release's command: MUSE_CLOUD_RELEASE, which the release drop-in gives muse-cloud.service and so the
+# Bots' shells, or systemd's value when the variable is unset. MUSE_CLI_TURN_ONLY=1 makes the command answer only inside a
+# Muse turn, through the credential the Host gives each Bot shell call; it never reads a sign-in file. This script reads
+# nothing but the release's SOURCE_COMMIT.
+set -euo pipefail
+NODE=@NODE@
+ENTRY=packages/host/muse-account/lib/types/cli/bin.js
+
+release=${MUSE_CLOUD_RELEASE:-}
+if [ -z "$release" ]; then
+  release=$(systemctl show muse-cloud.service -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n 's/^MUSE_CLOUD_RELEASE=//p' | tail -n 1) || release=
+fi
+if [ -z "$release" ] || [ ! -f "$release/$ENTRY" ]; then
+  guidance='找不到云上 Muse 当前版本里的 muse（看 MUSE_CLOUD_RELEASE 和 muse-cloud.service）。什么都没读。'
+  if [ -t 1 ]; then printf 'muse：%s\n' "$guidance" >&2
+  else printf '{"ok":false,"code":"unavailable","reason":"no-release","guidance":"%s"}\n' "$guidance"; fi
+  exit 3
+fi
+
+commit=$(head -c 10 "$release/SOURCE_COMMIT" 2>/dev/null || true)
+export MUSE_VERSION="cloud ${commit:-unknown}"
+export MUSE_CLI_TURN_ONLY=1
+exec "$NODE" "$release/$ENTRY" "$@"

@@ -2,6 +2,8 @@
 export interface HongguoConfig {
   requestTimeoutMs?: number; maxResponseBytes?: number; cacheTtlMs?: number;
   maxPages?: number; requestIntervalMs?: number; maxCacheEntries?: number; incompletePageRetries?: number;
+  /** Longest one `hongguo_search` call may run, in milliseconds (default 45000). */
+  searchTimeoutMs?: number;
 }
 /** Source count; approximate:false does not guarantee backend precision. */
 export interface Count { raw: string | null; value: number | null; approximate: boolean; precisionStep: number | null }

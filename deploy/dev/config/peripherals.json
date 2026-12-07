@@ -1,0 +1,23 @@
+{
+  "_doc": "Units on the production host that load the gateway's or the console's code, or read or write their data. dev.py smoke lists every installed unit whose file names one of match.paths or depends on one of match.units, and fails on a unit missing here: add it with whether dev runs a copy (dev) and why not when it does not (why). Read by dev.py; see README.zh.md.",
+  "match": {
+    "paths": ["/opt/muse/platform/releases", "/opt/muse/console", "/var/lib/muse/accounts", "/var/lib/muse-console", "/var/lib/muse-shell-import", "/etc/muse/production.env"],
+    "units": ["muse-minimal-accounts.service", "muse-console.service"]
+  },
+  "units": {
+    "muse-minimal-accounts.service": {"dev": "muse-dev-gateway.service", "what": "the gateway"},
+    "muse-console.service": {"dev": "muse-dev-console.service", "what": "the console"},
+    "muse-console-export.service": {"dev": "muse-dev-console-export.service", "what": "runs the console's export.mjs every minute over the gateway's databases"},
+    "muse-registration-credit-week-20261203.service": {"dev": "muse-dev-registration-credit.service", "mirror": "registration-credit", "config": "/etc/muse/registration-credit-week-20261203.json", "what": "loads the live gateway's store.mjs and credit-store.mjs from /proc/<pid>/cwd and opens the ledger every 15 s"},
+    "muse-console-scripts-copy.service": {"dev": null, "what": "copies cloud Muse's 剧本库 for the console", "why": "dev never reads production's script library; the dev console has its own folder"},
+    "muse-console-knowledge-copy.service": {"dev": null, "what": "clones cloud Muse's committed 知识库, with its history, for the console", "why": "dev never reads production's knowledge base; the dev console names its own knowledge sources"},
+    "muse-shell-import.service": {"dev": null, "what": "a copy of the gateway code importing 剧壳 dramas every 4 hours with the owner's connector token", "why": "it calls the external 剧壳 service with a production token; its own trial mode (deploy/gateway/shell-import) tests a new commit"},
+    "muse-connector-keepalive.service": {"dev": null, "what": "runs services/muse-accounts/connector-keepalive.mjs from the live gateway release every 15 minutes as muse-gateway (units in deploy/gateway/connector-keepalive; until a release installs them, the 2026-12-04 trial copy) for the 消耗 and 剧壳 connectors, writing /var/lib/muse/accounts/connectors", "why": "it works on production accounts' connectors, which reach outside services; dev keeps no production connector data"},
+    "muse-account-cleanup-20261203-once.service": {"dev": null, "what": "one-time account cleanup", "why": "finished on 12-03"},
+    "muse-dev-accounts.service": {"dev": null, "what": "the old r37 dev gateway on production settings", "why": "dev.py retire-old stops it; this environment replaces it"},
+    "muse-central-web.service": {"dev": null, "what": "Central Web (disabled)", "why": "only ordered after the gateway; talks to it over HTTP"},
+    "muse-central-web-v2.service": {"dev": null, "what": "Central Web v2 (disabled)", "why": "only ordered after the gateway; talks to it over HTTP"},
+    "muse-central-web-v3.service": {"dev": null, "what": "Central Web v3", "why": "only ordered after the gateway; talks to it over HTTP"},
+    "muse-script-workbench.service": {"dev": null, "what": "archived script workbench (disabled)", "why": "archived; does not load gateway or console code"}
+  }
+}

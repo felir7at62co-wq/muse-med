@@ -8,7 +8,7 @@
  * carry `deleted_at`, so a log entry can always name what it changed. Each row and tag has a `version`; a save made
  * against another version is refused (409) so two people never overwrite each other unseen.
  *
- * Who may do what is decided by the caller (server.mjs); this module only checks that values are well formed.
+ * Actions decide who may change the table and supply the organization check for assigning crew.
  * Stages are computed by the system from the script library and the generation records (`refreshStages`) and logged
  * with `via` 'system'; they cannot be undone.
  */
@@ -73,6 +73,11 @@ const valueOf=(task,field)=>field==='gens'?[...task.gens]:task[field]??(field===
 /** Whether two values of a field are the same; 生成 is compared as a set. */
 const same=(field,a,b)=>field==='gens'?[...(a??[])].sort().join('|')===[...(b??[])].sort().join('|'):JSON.stringify(a??null)===JSON.stringify(b??null);
 const stored=(field,value)=>field==='gens'?JSON.stringify(value):field==='delivered'?(value?1:0):value;
+function checkAssignees(field,before,after,isDisabled){
+ if(!isDisabled)return;
+ const added=field==='gens'?(after??[]).filter(id=>!(before??[]).includes(id)):field==='editor'||field==='asset'?[after]:[];
+ if(added.some(id=>id&&isDisabled(id)))throw fail('assignee_disabled',409);
+}
 
 /**
  * Check and normalise one field value from a form or the interface.
@@ -154,7 +159,8 @@ const writeLog=(db,{batch,at,actor,via,task=null,set=null,kind,field=null,before
 const setColumn=(db,id,field,value,bump=true)=>db.prepare(`UPDATE tasks SET ${COLUMNS[field]}=?${bump?',version=version+1':''} WHERE id=?`).run(stored(field,value),id);
 
 /**
- * Add a row. `fields` are checked with `cleanValue`; a title is required.
+ * Add a row. `fields` are checked with `cleanValue`; a title is required. With `checks.isDisabled`, a stopped crew member
+ * refuses the whole creation with 409 `assignee_disabled`.
  * @param {import('node:sqlite').DatabaseSync} db State database.
  * @param {{actor:string,via?:'web'|'muse',fields:object,now:number,checks?:object,from?:number|null}} input Who adds it, from where, the fields, the time, the value checks, and the row it repeats in another style (同一份剧本再做一个风格).
  * @returns {{id:number,batch:number}} The new row and its log batch.
@@ -164,6 +170,7 @@ export function createTask(db,{actor,via='web',fields,now,checks={},from=null}){
  if(!clean.title)throw fail('invalid_title',400);
  if(clean.start&&clean.due&&clean.due<clean.start)throw fail('invalid_due',400);
  return transaction(db,()=>{
+  for(const [field,value] of Object.entries(clean))checkAssignees(field,null,value,checks.isDisabled);
   const columns=Object.keys(clean).map(field=>COLUMNS[field]);
   const run=db.prepare(`INSERT INTO tasks(${[...columns,'created_at','created_by','via'].join(',')}) VALUES(${[...columns,'a','b','c'].map(()=>'?').join(',')})`)
    .run(...Object.entries(clean).map(([field,value])=>stored(field,value)),now,actor,via);
@@ -174,7 +181,8 @@ export function createTask(db,{actor,via='web',fields,now,checks={},from=null}){
 }
 
 /**
- * Save some fields of a row against the version the editor saw. Unchanged fields are left out of the log.
+ * Save some fields of a row against the version the editor saw. With `checks.isDisabled`, adding a stopped crew member
+ * refuses the whole save with 409 `assignee_disabled`. Unchanged fields are left out of the log.
  * @param {import('node:sqlite').DatabaseSync} db State database.
  * @param {{id:number,version:number,actor:string,via?:'web'|'muse',changes:object,now:number,checks?:object}} input Row, version seen, who, from where, the new values and the value checks.
  * @returns {{changed:string[],batch:number|null,version:number}} Fields that changed, their batch and the row's version afterwards.
@@ -189,6 +197,7 @@ export function saveTask(db,{id,version,actor,via='web',changes,now,checks={}}){
   if(start&&due&&due<start)throw fail('invalid_due',400);
   const changed=Object.entries(clean).filter(([field,value])=>!same(field,valueOf(task,field),value));
   if(!changed.length)return {changed:[],batch:null,version:task.version};
+  for(const [field,value] of changed)checkAssignees(field,valueOf(task,field),value,checks.isDisabled);
   const batch=nextBatch(db);
   for(const [field,value] of changed){writeLog(db,{batch,at:now,actor,via,task:id,kind:'set',field,before:valueOf(task,field),after:value});setColumn(db,id,field,value,false);}
   db.prepare('UPDATE tasks SET version=version+1 WHERE id=?').run(id);
@@ -210,6 +219,38 @@ export function deleteTask(db,{id,actor,now}){
   writeLog(db,{batch,at:now,actor,via:'web',task:id,kind:'gone'});
   db.prepare('UPDATE tasks SET deleted_at=?,version=version+1 WHERE id=?').run(now,id);
   return {batch};
+ });
+}
+
+/**
+ * Take an account off every live row, when the account stops using the console: 编辑 and 资产师 are cleared and 生成
+ * drops the account. The group, stage, title and dates are left as they are, and every row stays (nothing is marked
+ * deleted). Each row's cleared fields are one `set` batch written as the system with the reason, so the change is in
+ * the log but cannot be undone by hand; the row's version goes up as after any save.
+ * @param {import('node:sqlite').DatabaseSync} db State database.
+ * @param {{account:string,now:number,actor:string}} input The account, when, and who acts (`'system'`).
+ * @returns {{task:number,fields:string[],removed:{editor?:string,gens?:string[],asset?:string},batch:number}[]} Rows
+ * that changed; empty when the account was on none.
+ */
+export function unassignTasksOf(db,{account,now,actor}){
+ return transaction(db,()=>{
+  const changed=[];
+  for(const task of allTasks(db)){
+   const gens=task.gens.includes(account)?task.gens.filter(id=>id!==account):null,fields=[],removed={};
+   if(task.editor===account){fields.push('editor');removed.editor=task.editor;}
+   if(gens){fields.push('gens');removed.gens=[...task.gens];}
+   if(task.asset===account){fields.push('asset');removed.asset=task.asset;}
+   if(!fields.length)continue;
+   const batch=nextBatch(db);
+   for(const field of fields){
+    const after=field==='gens'?gens:null;
+    writeLog(db,{batch,at:now,actor,via:'system',task:task.id,kind:'set',field,before:valueOf(task,field),after,note:'账号停用，退回组里'});
+    setColumn(db,task.id,field,after,false);
+   }
+   db.prepare('UPDATE tasks SET version=version+1 WHERE id=?').run(task.id);
+   changed.push({task:task.id,fields,removed,batch});
+  }
+  return changed;
  });
 }
 
@@ -371,7 +412,7 @@ export function isLive(db,change,batches=[]){
 }
 
 // Put one change back, without writing the log; returns the change as logged, or null when nothing changed.
-function revert(db,change,now){
+function revert(db,change,now,isDisabled){
  switch(change.kind){
   case 'set':{
    const task=getTask(db,change.task_id);
@@ -381,11 +422,17 @@ function revert(db,change,now){
    // Putting back one date must not leave the pair in an order the page refuses to save.
    const start=change.field==='start'?value:task.start,due=change.field==='due'?value:task.due;
    if(start&&due&&due<start)return null;
+   checkAssignees(change.field,valueOf(task,change.field),value,isDisabled);
    const done={kind:'set',task:task.id,field:change.field,before:valueOf(task,change.field),after:value};
    setColumn(db,task.id,change.field,value);return done;
   }
   case 'new':db.prepare('UPDATE tasks SET deleted_at=?,version=version+1 WHERE id=?').run(now,change.task_id);return {kind:'gone',task:change.task_id};
-  case 'gone':db.prepare('UPDATE tasks SET deleted_at=NULL,version=version+1 WHERE id=?').run(change.task_id);return {kind:'new',task:change.task_id,after:{back:true}};
+  case 'gone':{
+   const task=getTask(db,change.task_id);
+   for(const field of ['editor','asset','gens'])checkAssignees(field,null,valueOf(task,field),isDisabled);
+   db.prepare('UPDATE tasks SET deleted_at=NULL,version=version+1 WHERE id=?').run(task.id);
+   return {kind:'new',task:task.id,after:{back:true}};
+  }
   case 'tag+':{
    const tag=tagRow(db,change.after.id),column=COLUMNS[change.tag_set],moved=db.prepare(`SELECT id FROM tasks WHERE ${column}=? ORDER BY id`).all(tag.id).map(row=>row.id);
    db.prepare('UPDATE task_tags SET deleted_at=?,version=version+1 WHERE id=?').run(now,tag.id);
@@ -422,17 +469,18 @@ function applySnapshot(db,set,snapshot,now){
 const logDone=(db,batch,{at,actor,note,refs},done)=>{for(const item of done)writeLog(db,{batch,at,actor,via:'web',task:item.task??null,set:item.set??null,kind:item.kind,field:item.field??null,before:item.before,after:item.after,note,refs});};
 
 /**
- * Undo some batches: put back their changes that still hold (newest first) and log that as one new batch. A stage
- * change is the system's and is not undone.
+ * Undo some batches: put back their changes that still hold (newest first) and log that as one new batch. System
+ * changes are excluded. With `isDisabled`, putting a stopped crew member back refuses the whole undo.
  * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{batches:number[],actor:string,now:number}} input Batches (one shown entry may join several), who and when.
+ * @param {{batches:number[],actor:string,now:number,isDisabled?:(id:string)=>boolean}} input Batches (one shown entry may
+ * join several), who and when, and the optional stopped-account check.
  * @returns {{batch:number}|null} The undo batch, or null when nothing still held.
  */
-export function undoBatches(db,{batches,actor,now}){
+export function undoBatches(db,{batches,actor,now,isDisabled}){
  return transaction(db,()=>{
   const rows=batchRows(db,batches).filter(row=>row.kind!=='stage'&&row.via!=='system').reverse();
   const done=[];
-  for(const row of rows)if(isLive(db,row,batches)){const item=revert(db,row,now);if(item)done.push(item);}
+  for(const row of rows)if(isLive(db,row,batches)){const item=revert(db,row,now,isDisabled);if(item)done.push(item);}
   if(!done.length)return null;
   const batch=nextBatch(db);
   logDone(db,batch,{at:now,actor,note:'undo',refs:batches},done);
@@ -455,15 +503,18 @@ export function planTaskRestore(db,{task,batch}){
  return [...then].filter(([field,value])=>!same(field,valueOf(current,field),value)).map(([field,value])=>({field,before:valueOf(current,field),after:value}));
 }
 /**
- * Put a row back as it was after some batch (one new batch noting the point).
+ * Put a row back as it was after some batch (one new batch noting the point). With `isDisabled`, putting a stopped
+ * crew member back refuses the whole restore.
  * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{task:number,batch:number,actor:string,now:number}} input Row, batch, who and when.
+ * @param {{task:number,batch:number,actor:string,now:number,isDisabled?:(id:string)=>boolean}} input Row, batch, who and
+ * when, and the optional stopped-account check.
  * @returns {{batch:number}|null} The restore batch, or null when the row is already so.
  */
-export function restoreTask(db,{task,batch,actor,now}){
+export function restoreTask(db,{task,batch,actor,now,isDisabled}){
  return transaction(db,()=>{
   const plan=planTaskRestore(db,{task,batch});
   if(!plan.length)return null;
+  for(const {field,before,after} of plan)checkAssignees(field,before,after,isDisabled);
   const done=plan.map(change=>{setColumn(db,task,change.field,change.after);return {kind:'set',task,field:change.field,before:change.before,after:change.after};});
   const made=nextBatch(db);
   logDone(db,made,{at:now,actor,note:'back',refs:[batch]},done);

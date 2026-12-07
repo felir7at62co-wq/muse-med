@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ledgerRefusalSentence, MuseCreditClient, readableQuotaSentence } from '../src/credit.ts'
-import { writeMuseSession } from '../src/session.ts'
+import { museSessionIdentity, readMuseSession, writeMuseSession } from '../src/session.ts'
 
 const origin = 'https://muse.test'
 const cookie = '__Host-muse=credit-session-private'
@@ -15,8 +15,10 @@ async function fixture(answer: (url: URL, init: RequestInit | undefined) => Resp
   const home = await mkdtemp(join(tmpdir(), 'muse-credit-')); homes.push(home)
   const sessionFile = join(home, 'session.json')
   if (signedIn) await writeMuseSession(sessionFile, { baseUrl: origin, username: 'editor', cookie })
+  const stored = await readMuseSession(sessionFile, origin)
+  const request = { requestId: 'mt-0123456789', from: 'g:wang', to: 'p:li', fen: 1, expectedLogin: stored === null ? '' : museSessionIdentity(stored) }
   const fetcher = vi.fn<typeof fetch>(async (input, init) => answer(new URL(input instanceof Request ? input.url : input), init))
-  return { fetcher, client: new MuseCreditClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5_000, fetcher }) }
+  return { sessionFile, request, fetcher, client: new MuseCreditClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5_000, fetcher }) }
 }
 
 const me = { mode: 'enforce', total_fen: 500_000, used_fen: 400_000, left_fen: 100_000, lead_name: '王五', admin: false,
@@ -35,7 +37,7 @@ it('reads the person\'s money with the saved login and keeps only the answer fie
 })
 
 it('asks for a summary with its grouping, whom it covers and its range', async () => {
-  const { client, fetcher } = await fixture(() => Response.json({ by: 'bot', from: 1, to: 2, rows: [{ key: 'b1', calls: 2, fen: 30, held_fen: 0, estimated: 0 }] }))
+  const { client, fetcher } = await fixture(() => Response.json({ by: 'bot', from: 1, to: 2, rows: [{ key: 'b1', calls: 2, micros: 300_000, fen: 30, held_fen: 0, estimated: 0 }] }))
   expect((await client.summary({ by: 'bot', who: 'group:wang', from: 1, to: 2 })).rows).toEqual([{ key: 'b1', calls: 2, fen: 30, held_fen: 0, estimated: 0 }])
   const summaryUrl = fetcher.mock.calls[0]?.[0]
   expect(summaryUrl instanceof URL ? summaryUrl.href : summaryUrl).toBe(`${origin}/api/muse/credit/summary?by=bot&who=group%3Awang&from=1&to=2`)
@@ -44,8 +46,8 @@ it('asks for a summary with its grouping, whom it covers and its range', async (
 it('sends one transfer as Muse and reports what it booked', async () => {
   const booked = { repeated: false, legs: [{ from: 'g:wang', to: 'p:li', fen: 5000 }],
     from: { id: 'g:wang', kind: 'group', received_fen: 0, given_fen: 5000, spent_fen: 0, held_fen: 0, left_fen: 1000 } }
-  const { client, fetcher } = await fixture(() => Response.json(booked, { status: 201 }))
-  expect(await client.transfer({ requestId: 'mt-0123456789', from: 'g:wang', to: 'p:li', fen: 5000, reason: '剧本组加额度' }))
+  const { client, fetcher, request } = await fixture(() => Response.json(booked, { status: 201 }))
+  expect(await client.transfer({ ...request, fen: 5000, reason: '剧本组加额度' }))
     .toMatchObject({ repeated: false, legs: [{ fen: 5000 }], from: { left_fen: 1000 } })
   const init = fetcher.mock.calls[0]?.[1]
   expect(init?.method).toBe('POST')
@@ -55,12 +57,55 @@ it('sends one transfer as Muse and reports what it booked', async () => {
 it.each([
   ['a lost connection', () => { throw new TypeError('socket closed') }],
   ['an unnamed server failure', () => new Response('proxy', { status: 502 })],
+  ['a gateway failure after booking', () => Response.json({ code: 'credit_failed' }, { status: 500 })],
+  ['an unrecognized gateway failure', () => Response.json({ code: 'unavailable' }, { status: 503 })],
   ['an unreadable answer', () => new Response('{', { status: 201 })],
   ['an answer without its fields', () => Response.json({ booked: true }, { status: 201 })],
 ])('leaves a transfer uncertain after %s and sends it only once', async (_name, answer) => {
-  const { client, fetcher } = await fixture(answer)
-  await expect(client.transfer({ requestId: 'mt-0123456789', from: 'g:wang', to: 'p:li', fen: 1 })).rejects.toMatchObject({ code: 'uncertain' })
+  const { client, fetcher, request } = await fixture(answer)
+  await expect(client.transfer(request)).rejects.toMatchObject({ code: 'uncertain' })
   expect(fetcher).toHaveBeenCalledOnce()
+})
+
+it.each(['request', 'response'] as const)('keeps a dispatched transfer uncertain when the caller cancels during the %s', async (phase) => {
+  const started = Promise.withResolvers<undefined>()
+  const aborter = new AbortController()
+  const canceled = new DOMException('The caller canceled the transfer', 'AbortError')
+  const { client, fetcher, request } = await fixture((_url, init) => {
+    const signal = init?.signal
+    if (phase === 'request') {
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => { reject(canceled) }, { once: true })
+        started.resolve(undefined)
+      })
+    }
+    const body = new ReadableStream({
+      pull: () => { started.resolve(undefined) },
+      start(controller) {
+        signal?.addEventListener('abort', () => { controller.error(canceled) }, { once: true })
+      },
+    })
+    return new Response(body, { status: 201 })
+  })
+  const outcome = expect(client.transfer(request, aborter.signal)).rejects.toMatchObject({ code: 'uncertain' })
+  await started.promise
+  aborter.abort(canceled)
+  await outcome
+  expect(fetcher).toHaveBeenCalledOnce()
+})
+
+it('cancels a transfer before sending when the caller has already stopped', async () => {
+  const { client, fetcher, request } = await fixture(() => Response.json(me))
+  await expect(client.transfer(request, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it('refuses to send a transfer or read its receipt if the stored login changed', async () => {
+  const { client, fetcher, sessionFile, request } = await fixture(() => Response.json({ repeated: false, legs: [] }, { status: 201 }))
+  await writeMuseSession(sessionFile, { baseUrl: origin, username: 'helper', cookie: '__Host-muse=other-test-login' })
+  await expect(client.transfer(request)).rejects.toMatchObject({ code: 'login-changed' })
+  await expect(client.transfers(request.from, undefined, request.expectedLogin)).rejects.toMatchObject({ code: 'login-changed' })
+  expect(fetcher).not.toHaveBeenCalled()
 })
 
 it('names a refusal the gateway gave with its own sentence', async () => {
@@ -72,16 +117,15 @@ it('names a refusal the gateway gave with its own sentence', async () => {
     [503, { code: 'credit_not_configured', reason: '额度服务还没配置好' }, 'not-configured'],
   ] as const
   for (const [status, body, code] of answers) {
-    const { client } = await fixture(() => Response.json(body, { status }))
-    await expect(client.transfer({ requestId: 'mt-0123456789', from: 'g:wang', to: 'p:li', fen: 1 })).rejects.toMatchObject({ code, reason: body.reason })
+    const { client, request } = await fixture(() => Response.json(body, { status }))
+    await expect(client.transfer(request)).rejects.toMatchObject({ code, reason: body.reason })
   }
 })
 
 it('refuses what the gateway would refuse before sending, and needs a saved login', async () => {
-  const { client, fetcher } = await fixture(() => Response.json(me))
-  for (const request of [{ requestId: 'short', from: 'g:a', to: 'p:b', fen: 1 }, { requestId: 'mt-0123456789', from: 'bank', to: 'p:b', fen: 1 },
-    { requestId: 'mt-0123456789', from: 'g:a', to: 'p:b', fen: 1.5 }, { requestId: 'mt-0123456789', from: 'g:a', to: 'p:b', fen: 0 }]) {
-    await expect(client.transfer(request)).rejects.toMatchObject({ code: 'invalid' })
+  const { client, fetcher, request } = await fixture(() => Response.json(me))
+  for (const invalid of [{ requestId: 'short' }, { from: 'bank' }, { fen: 1.5 }, { fen: 0 }]) {
+    await expect(client.transfer({ ...request, ...invalid })).rejects.toMatchObject({ code: 'invalid' })
   }
   expect(fetcher).not.toHaveBeenCalled()
   const signedOut = await fixture(() => Response.json(me), false)

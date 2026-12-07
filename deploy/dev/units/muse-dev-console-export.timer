@@ -1,0 +1,10 @@
+# Muse development console export, every minute like production's muse-console-export.timer.
+[Unit]
+Description=Run the dev console export every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

@@ -113,6 +113,16 @@ it('rejects two citations from only one side or a citation from a third episode'
     .toMatch(/(which actually reads "|which is not among the supplied lines).*quotation is not repeated here/u)
 })
 
+it('rejects evidence for another file without quoting the assessed file under that path', () => {
+  const doc = document(), values = checks(doc)
+  const wrongFile = { ...cite(doc, 5), role: 'reference', path: '/workspace/reference.md', quote: '参考稿里的文字。' }
+  const problem = validateEpisodeChecks([{ ...values[0], evidence: [wrongFile, cite(doc, 8)] }, values[1]],
+    buildEpisodePlan(doc), doc, consistent)
+  expect(problem).toContain('/workspace/reference.md line 5 does not identify the assessed file version')
+  expect(problem).not.toContain(cite(doc, 5).quote)
+  expect(problem).not.toContain(wrongFile.quote)
+})
+
 it('keeps an uncertain boundary unknown without inventing evidence or discarding root uncertainty', () => {
   const doc = document(), plan = buildEpisodePlan(doc), values = checks(doc)
   const uncertain = [{ ...values[0], status: 'unknown', explanation: '现有正文没有说明道具归属。', evidence: [] }, values[1]]

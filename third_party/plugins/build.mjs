@@ -6,21 +6,20 @@ import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
-import { applyMuseBotDesktopCompatibility, museBotDesktopCompatibility } from './compatibility/muse-bot-desktop.mjs'
-import { applyMcpDesktopCompatibility, mcpDesktopCompatibility } from './compatibility/mcp-desktop.mjs'
-import { applyBridgeDesktopCompatibility, bridgeDesktopCompatibility } from './compatibility/bridge-desktop.mjs'
-import { applyFeishuDesktopCompatibility, finishFeishuDesktopCompatibility, feishuDesktopCompatibility } from './compatibility/feishu-desktop.mjs'
-import { applyImDesktopCompatibility, finishImDesktopCompatibility, imDesktopCompatibility } from './compatibility/im-desktop.mjs'
+import { museBotDesktopCompatibility } from './compatibility/muse-bot-desktop.mjs'
+import { mcpDesktopCompatibility } from './compatibility/mcp-desktop.mjs'
+import { bridgeDesktopCompatibility } from './compatibility/bridge-desktop.mjs'
+import { finishFeishuDesktopCompatibility, feishuDesktopCompatibility } from './compatibility/feishu-desktop.mjs'
+import { finishImDesktopCompatibility, imDesktopCompatibility } from './compatibility/im-desktop.mjs'
 
-import { applyCodexModelVisibility } from './compatibility/codex-model-visibility.mjs'
-import { applyCodexPiAiCompatibility, codexPiAiVersion } from './compatibility/codex-pi-ai.mjs'
-import { applyHongguoHostCompatibility, hongguoHostCompatibility } from './compatibility/hongguo-host.mjs'
-import { applyDeepViewHostCompatibility, deepViewHostCompatibility } from './compatibility/deep-view-host.mjs'
+import { codexPiAiVersion } from './compatibility/codex-pi-ai.mjs'
+import { hongguoHostCompatibility } from './compatibility/hongguo-host.mjs'
+import { deepViewHostCompatibility } from './compatibility/deep-view-host.mjs'
 import { hostRuntimeCompatibility, qualifyCommunityManifest, reviewedHostVersion, reviewedVendorVersions } from './compatibility/host-runtime.mjs'
 import { resolvePnpmEntrypoint } from '../../scripts/pnpm-entrypoint.mjs'
 import { selectCommunitySources } from './source-selection.mjs'
-import { assertCommunitySourceIntegrity } from './source-integrity.mjs'
-import { applySubscriptionsDesktopCompatibility, finishSubscriptionsDesktopCompatibility, subscriptionsDesktopCompatibility } from './compatibility/subscriptions-desktop.mjs'
+import { stageReviewedCommunitySource } from './source-review.mjs'
+import { finishSubscriptionsDesktopCompatibility, subscriptionsDesktopCompatibility } from './compatibility/subscriptions-desktop.mjs'
 
 const sourceRoot = import.meta.dirname
 const repository = resolve(sourceRoot, '../..')
@@ -88,48 +87,19 @@ if (hostPiAiVersion !== codexPiAiVersion) throw new Error(`community plugins: pi
 run([pnpm, 'install', '--frozen-lockfile', '--ignore-scripts'], toolchain)
 
 for (const name of selectedSources) {
-  assertCommunitySourceIntegrity(join(sourceRoot, name), pins[name])
   const staging = mkdtempSync(join(output, '.source-build-'))
   const links = []
   try {
     const directory = join(staging, 'package')
-    cpSync(join(sourceRoot, name), directory, { recursive: true, filter: path => !(name === 'dsh-bridge' ? /(?:^|[\\/])(?:node_modules|\.git)(?:[\\/]|$)/u : /(?:^|[\\/])(?:node_modules|lib|\.git)(?:[\\/]|$)/u).test(path) })
+    stageReviewedCommunitySource({ sourceRoot, name, pin: pins[name], directory, hostVersion })
     const manifestPath = join(directory, 'package.json')
     let manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    if (manifest.version !== pins[name].version || manifest.license !== pins[name].license) throw new Error(`community plugins: ${name} disagrees with sources.json`)
-    if (!readFileSync(join(directory, 'LICENSE'), 'utf8').trim()) throw new Error(`community plugins: ${name} has no license`)
     const modules = join(directory, 'node_modules')
     linkDependencies(modules, links)
     cpSync(join(sourceRoot, 'checks/tool-call.mjs'), join(directory, '.muse-tool-call.mjs'))
-    if (name === 'dsh-bridge') {
-      applyBridgeDesktopCompatibility(directory)
-      manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    }
-    if (name === 'dsh-feishu') {
-      applyFeishuDesktopCompatibility(directory)
-      manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    }
-    if (name === 'dsh-im') {
-      applyImDesktopCompatibility(directory)
-      manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    }
-    if (name === 'ds-bot') {
-      applyMuseBotDesktopCompatibility(directory)
-      manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    }
-    if (name === 'dsh-skill-mcp-panel') applyMcpDesktopCompatibility(directory)
-    if (name === 'deep-view') {
-      applyDeepViewHostCompatibility(directory)
-      manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    }
-    if (name === 'muse-hongguo-search') {
-      applyHongguoHostCompatibility(directory)
-      manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    }
     const tsc = join(toolchain, 'node_modules/typescript/bin/tsc')
     const tsdown = join(toolchain, 'node_modules/tsdown/dist/run.mjs')
     if (name === 'dsh-plugin-subscriptions') {
-      applySubscriptionsDesktopCompatibility(directory)
       manifest.peerDependencies['@deepseek-ai/dsh-credentials'] = hostVersion
       delete manifest.types
       for (const entry of Object.values(manifest.exports)) if (typeof entry === 'object') delete entry.types
@@ -148,25 +118,6 @@ for (const name of selectedSources) {
         MUSE_SUBSCRIPTIONS_CLIENT_BUNDLE: join(directory, 'lib/client.js'), DSH_HOME: join(staging, 'client-test-home'),
       })
     } else if (name === 'dsh-codex-subscription') {
-      applyCodexPiAiCompatibility(directory)
-      manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-      applyCodexModelVisibility(directory)
-      const runtimePath = join(directory, 'src/subagent-runtime.js')
-      let runtime = readFileSync(runtimePath, 'utf8')
-      for (const [before, after] of [
-        ["export const SUBAGENT_RUNTIME_VERSION = '0.1.5-rc.3'", `export const SUBAGENT_RUNTIME_VERSION = '${hostVersion}'`],
-        ["const SUPPORTED_RUNTIME_VERSIONS = new Set(['0.1.5-rc.2', SUBAGENT_RUNTIME_VERSION])", 'const SUPPORTED_RUNTIME_VERSIONS = new Set([SUBAGENT_RUNTIME_VERSION])'],
-        ["const codexManifestPath = providerRequire.resolve('@openai/codex/package.json')", "const codexManifestPath = codexFilesystemPath(providerRequire.resolve('@openai/codex/package.json'))"],
-      ]) {
-        if (runtime.split(before).length !== 2) throw new Error('community plugins: Codex runtime overlay needs source review')
-        runtime = runtime.replace(before, after)
-      }
-      writeFileSync(runtimePath, runtime + String.raw`
-// Native CLI files are unpacked together; resolve the manifest before its bin.
-export function codexFilesystemPath(value) {
-  return value.replace(/([\\/])app\.asar([\\/])/u, '$1app.asar.unpacked$2')
-}
-`)
       for (const index of [1, 2, 0]) {
         writeFileSync(join(directory, '.muse-tsdown.mjs'), `import configs from './tsdown.config.mjs'\nexport default { ...configs[${index}], clean: false, sourcemap: false, tsconfig: false }\n`)
         run([tsdown, '--config-loader', 'native', '--config', '.muse-tsdown.mjs'], directory)

@@ -13,6 +13,11 @@ import http from 'node:http';
 const STATUSES=['new','reviewing','planned','resolved','closed'];
 const PLATFORMS=['hongguo','lvpaopao','douyin','fanqie','qimao'];
 const PERIODS=['day','week','month'];
+const RANK_CATEGORIES=['manju','ai','real'],RANK_KINDS=['collected','board','douyin-gain','douyin-collected'];
+const DAY=/^20\d{2}-\d{2}-\d{2}$/;
+// A range of Beijing dates: both ends or neither when `closed`, otherwise either end alone; never backwards.
+const rangeOK=(from,to,closed)=>(from===undefined||DAY.test(from))&&(to===undefined||DAY.test(to))&&(!closed||(from===undefined)===(to===undefined))&&!(from&&to&&from>to);
+const pageOK=(page,limit)=>Number.isInteger(page)&&page>=1&&page<=100_000&&Number.isInteger(limit)&&limit>=1&&limit<=100;
 const VIEWS=['all','active','archived'];
 
 /** Typed failure of a source call. `status` is always 502 unless the caller's own arguments were wrong (400). */
@@ -174,7 +179,8 @@ const CONSOLE_ROLES=['owner','admin','lead','member'];
 export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name:ctx.me.name,username:ctx.viewer.account?.name??'',role:ctx.scope.role});
 
 /**
- * Data station reader (Hono app; `/api/boards`, `/api/boards/period`, `/api/boards/themes`, `/api/hits/board`).
+ * Data station reader (Hono app; `/api/rank/options`, `/api/boards`, `/api/boards/period`, `/api/works`, `/api/douyin-topic/board`,
+ * `/api/douyin-collection`, `/api/boards/themes`, `/api/hits/board`).
  *
  * Two ways to reach it. With `socketPath` (preferred) it is the station's private Unix socket: every call names the
  * viewer the console resolved (`X-Muse-Console-Account`, `-Name` and `-Username` percent-encoded, `-Role` owner|admin|lead|member) and
@@ -186,7 +192,7 @@ export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name
  * request was refused, goes to the station. Refusals and errors are never cached. A station that does not answer
  * (stopped, restarting) gives `SourceError` `unreachable` or `timeout`.
  * @param {{origin?:string,socketPath?:string|null,cookieName:string,fetch?:Function,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Station origin or socket, cookie name, test seams and optional fixed headers.
- * @returns {{socket:boolean,health:()=>Promise<object>,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function,douyinClips:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
+ * @returns {{socket:boolean,health:()=>Promise<object>,rankOptions:Function,period:Function,collected:Function,douyinGain:Function,douyinCollection:Function,douyinDays:Function,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function,douyinClips:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
  */
 export function createDataSource({origin,socketPath=null,cookieName,fetch:request,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
  const socket=!!socketPath;
@@ -322,6 +328,99 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
     return body;
    }
    catch(error){if(error.code==='not_found')return null;throw error;}
+  },
+  /**
+   * The 数据榜 filter choices the station's web page, the desktop and this console all draw: 大类, the platforms in
+   * order with their lists, the default platform and list, and the longest 自选 range.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @returns {Promise<{categories:{id:string,label:string,hint:string|null}[],platforms:{id:string,label:string,categories:boolean,lists:{id:string,label:string,kind:string,category:string|null}[],defaultList:string}[],defaults:{platform:string,list:string},maxRangeDays:number}>} Station `RankOptions`, without platforms, lists or 大类 this console does not know.
+   */
+  async rankOptions(viewer){
+   const body=await read(viewer,'/api/rank/options');
+   if(!record(body)||!Array.isArray(body.categories)||!Array.isArray(body.platforms)||!record(body.defaults)||!Number.isInteger(body.maxRangeDays)||body.maxRangeDays<1)throw new SourceError('bad_response',200);
+   const categories=body.categories.filter(item=>record(item)&&RANK_CATEGORIES.includes(item.id)&&typeof item.label==='string');
+   const platforms=body.platforms.filter(item=>record(item)&&PLATFORMS.includes(item.id)&&typeof item.label==='string'&&Array.isArray(item.lists)).map(item=>({...item,categories:item.categories===true,
+    lists:item.lists.filter(list=>record(list)&&typeof list.id==='string'&&list.id&&typeof list.label==='string'&&RANK_KINDS.includes(list.kind)).map(list=>({...list,category:RANK_CATEGORIES.includes(list.category)?list.category:null}))}));
+   if(!platforms.length)throw new SourceError('bad_response',200);
+   return {categories,platforms,defaults:body.defaults,maxRangeDays:body.maxRangeDays};
+  },
+  /**
+   * One board over a range of Beijing dates, or its latest collected day without one.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{platform:string,board:string,from?:string,to?:string,category?:string|null}} query Platform, board, both ends of the range or neither, and the 大类 to keep (红果 and 抖音 only).
+   * @returns {Promise<object|null>} The station's `BoardPeriodView` (`period` day or range), or null when nothing was collected then (station 404).
+   */
+  async period(viewer,{platform,board,from,to,category=null}){
+   if(!PLATFORMS.includes(platform)||typeof board!=='string'||!board.trim()||board.length>200||!rangeOK(from,to,true)||category!==null&&!RANK_CATEGORIES.includes(category))throw new SourceError('invalid');
+   const query=new URLSearchParams({platform,board});
+   if(from){query.set('from',from);query.set('to',to);}
+   if(category)query.set('category',category);
+   let view;
+   try{view=await read(viewer,'/api/boards/period?'+query);}
+   catch(error){if(error.code==='not_found')return null;throw error;}
+   if(!record(view)||!Array.isArray(view.items))throw new SourceError('bad_response',200);
+   return view;
+  },
+  /**
+   * One page of a platform's 全部收录: every work the station collected there, by heat or by last collection.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{platform:string,sort:'heat'|'recent',page:number,limit:number,category?:string|null,from?:string,to?:string,q?:string}} query Platform, order, page (from 1) and size (1–100), 大类 (红果 only), first-collected dates (either end may be left out) and a title search.
+   * @returns {Promise<{items:object[],total:number,page:number,limit:number}>} The station's `CatalogResponse`; each item carries `firstCollectedAt`.
+   */
+  async collected(viewer,{platform,sort,page,limit,category=null,from,to,q=''}){
+   if(!PLATFORMS.includes(platform)||!['heat','recent'].includes(sort)||!pageOK(page,limit)||category!==null&&!RANK_CATEGORIES.includes(category)||!rangeOK(from,to,false)||typeof q!=='string'||q.length>200)throw new SourceError('invalid');
+   const query=new URLSearchParams({platform,origin:'live',sort,page:String(page),limit:String(limit)});
+   for(const [key,value] of Object.entries({category,from,to,q:q.trim()}))if(value)query.set(key,value);
+   const body=await read(viewer,'/api/works?'+query);
+   if(!record(body)||!Array.isArray(body.items)||!Number.isSafeInteger(body.total))throw new SourceError('bad_response',200);
+   return {...body,items:body.items.filter(item=>record(item)&&typeof item.id==='string')};
+  },
+  /**
+   * 抖音日增榜: dramas ranked by how much their Douyin topic gained over the chosen days, from the daily topic readings.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{from?:string,to?:string,category?:string|null}} query Both ends of the range or neither (the latest day with a reading), and the 大类 to keep.
+   * @returns {Promise<object|null>} The station's `DouyinGainBoard`, or null when there is no reading then (404) or the station reads no topics (503).
+   */
+  async douyinGain(viewer,{from,to,category=null}){
+   if(!rangeOK(from,to,true)||category!==null&&!RANK_CATEGORIES.includes(category))throw new SourceError('invalid');
+   const query=new URLSearchParams();
+   if(from){query.set('from',from);query.set('to',to);}
+   if(category)query.set('category',category);
+   let body;
+   try{body=await read(viewer,'/api/douyin-topic/board'+(query.size?'?'+query:''));}
+   catch(error){if(error.code==='not_found'||error.upstream===503)return null;throw error;}
+   if(!record(body)||!Array.isArray(body.items)||!Array.isArray(body.days))throw new SourceError('bad_response',200);
+   return {...body,items:body.items.filter(item=>record(item)&&record(item.work)&&typeof item.work.id==='string')};
+  },
+  /**
+   * One page of Douyin's 全部收录: every drama seen in the daily topic readings or in a member's Douyin search.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{sort:'heat'|'gain'|'recent',page:number,limit:number,category?:string|null,from?:string,to?:string,q?:string}} query Order, page and size (1–100), 大类, first-collected dates (either end may be left out) and a search over drama, topic and 合集 names.
+   * @returns {Promise<{items:object[],total:number,page:number,limit:number}|null>} The station's `DouyinCollectionPage`, or null when the station reads no topics (503).
+   */
+  async douyinCollection(viewer,{sort,page,limit,category=null,from,to,q=''}){
+   if(!['heat','gain','recent'].includes(sort)||!pageOK(page,limit)||category!==null&&!RANK_CATEGORIES.includes(category)||!rangeOK(from,to,false)||typeof q!=='string'||q.length>200)throw new SourceError('invalid');
+   const query=new URLSearchParams({sort,page:String(page),limit:String(limit)});
+   for(const [key,value] of Object.entries({category,from,to,q:q.trim()}))if(value)query.set(key,value);
+   let body;
+   try{body=await read(viewer,'/api/douyin-collection?'+query);}
+   catch(error){if(error.upstream===503)return null;throw error;}
+   if(!record(body)||!Array.isArray(body.items)||!Number.isSafeInteger(body.total))throw new SourceError('bad_response',200);
+   return {...body,items:body.items.filter(item=>record(item)&&typeof item.id==='string'&&typeof item.title==='string')};
+  },
+  /**
+   * One drama of Douyin's 全部收录 day by day: its topic reading and gain, and the posts seen in search.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{id:string,days?:number}} query The drama's id in Douyin's 全部收录 and how many days back, 1–365 (default 30).
+   * @returns {Promise<{id:string,days:{day:string,views:number|null,gain:number|null,posts:number|null,likes:number|null,episodes:number|null}[]}|null>} Days oldest first, or null when the drama is not collected (404) or the station reads no topics (503).
+   */
+  async douyinDays(viewer,{id,days=30}){
+   if(typeof id!=='string'||!/^[A-Za-z0-9:_.-]{1,200}$/.test(id)||!Number.isInteger(days)||days<1||days>365)throw new SourceError('invalid');
+   let body;
+   try{body=await read(viewer,'/api/douyin-collection/'+encodeURIComponent(id)+'/days?'+new URLSearchParams({days:String(days)}));}
+   catch(error){if(error.code==='not_found'||error.upstream===503)return null;throw error;}
+   if(!record(body)||!Array.isArray(body.days))throw new SourceError('bad_response',200);
+   return {...body,days:body.days.filter(day=>record(day)&&/^20\d{2}-\d{2}-\d{2}$/.test(day.day))};
   },
   /**
    * Each platform's collector state (administrators only; the station refuses others with 403).

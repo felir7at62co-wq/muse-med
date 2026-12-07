@@ -1,14 +1,18 @@
 /** Usage record reads on one separate thread: totals over many small files neither occupy the gateway's event loop nor its shared file workers. */
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
-import {readFileSync,readdirSync,statSync} from 'node:fs';
+import {mkdirSync,readFileSync,readdirSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
 import {validId} from './store.mjs';
 
 /** Request directory names. */
 export const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 /** UTC day directory names. */
 export const DAY=/^\d{4}-\d{2}-\d{2}$/;
-const ROLE='muse-usage-reader',IDLE_MS=30000;
+/** Directory under the usage root that holds the saved totals of settled account days; its name is not a UTC day, so record listings skip it. */
+export const SUMMARIES='day-summaries';
+// Finished records kept in memory: about 110 bytes each in the reading thread's 256 MB heap.
+const ROLE='muse-usage-reader',IDLE_MS=900000,CACHED_RECORDS=400000;
 // Share of time spent reading, files per second, reading time allowed before pacing starts, and the longest wait for one record while ledger writes are pending.
 const PACING={readShare:0.25,filesPerSecond:4000,burstMs:2000,writeWaitMs:100};
 const STATES={completed:'completedRequests',failed:'failedRequests',pending:'pendingRequests',unknown:'unknownRequests'};
@@ -35,6 +39,18 @@ function addRecord(summary,item){
 export function addSummary(summary,part){for(const [name,value]of Object.entries(part))if(Object.hasOwn(TOKENS,name))addTokens(summary,name,value);else summary[name]+=value;}
 /** Return totals for a reply, where an overflowed token total is unreported rather than rounded. */
 export const publicSummary=summary=>Object.fromEntries(Object.entries(summary).map(([name,value])=>[name,Number.isNaN(value)?null:value]));
+const SUMMARY_FIELDS=Object.keys(emptySummary());
+// JSON has no NaN, so a saved token total that left the safe integer range is written as "overflow".
+const encodeSummary=summary=>Object.fromEntries(Object.entries(summary).map(([name,value])=>[name,Number.isNaN(value)?'overflow':value]));
+function decodeSummary(value){
+ if(value===null||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==SUMMARY_FIELDS.length)return null;
+ const summary={};
+ for(const name of SUMMARY_FIELDS){
+  const field=value[name];
+  if(Object.hasOwn(TOKENS,name)&&(field===null||field==='overflow'))summary[name]=field===null?null:NaN;else if(count(field))summary[name]=field;else return null;
+ }
+ return summary;
+}
 
 /** Keep only the newest records after a cursor, plus one that proves a following page exists.
  * @param {number} limit Records on the page.
@@ -78,26 +94,70 @@ export function createPacer({readShare,filesPerSecond,burstMs,writeWaitMs,writes
  };
 }
 
-/** List the account days of a range, newest day first, without opening a record. */
-function listAccountDays({root,from,to,accountId},pacer){
- const rows=[];
+// Identifies the record set of an account day: adding or removing a record directory changes the link count and modification time.
+const stampOf=info=>[info.ino,info.mtimeMs,info.nlink].join(':');
+const summaryFile=(root,day,accountId)=>join(root,SUMMARIES,day,accountId+'.json');
+/** Read the saved totals of an account day; none when the file is missing, torn by a crash, or saved for another record set. */
+function savedSummary(root,day,accountId,stamp,pacer,problems){
+ const at=performance.now();let value=null;
+ try{value=JSON.parse(readFileSync(summaryFile(root,day,accountId),'utf8'));}
+ catch(error){if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))problems.failed=true;}
+ pacer.charge(1,performance.now()-at);
+ return value?.version===1&&value.stamp===stamp?decodeSummary(value.summary):null;
+}
+/** Save the totals of an account day whose records no longer change, replacing any earlier file at once.
+ * @returns {boolean} Whether the file was written; the day is then read from its records until a later save succeeds.
+ */
+function saveSummary(root,day,accountId,stamp,summary){
+ const file=summaryFile(root,day,accountId),temp=file+'.'+randomUUID()+'.tmp';let created=false;
+ try{
+  mkdirSync(join(root,SUMMARIES,day),{recursive:true,mode:0o700});
+  writeFileSync(temp,JSON.stringify({version:1,stamp,summary:encodeSummary(summary)})+'\n',{flag:'wx',mode:0o600});created=true;renameSync(temp,file);return true;
+ }catch(error){
+  void error;
+  // Readers open only <account>.json, so a temporary file left behind changes no totals.
+  if(created)try{rmSync(temp,{force:true});}catch(cleanupError){void cleanupError;}
+  return false;
+ }
+}
+
+/** List the account days of a range, newest day first, without opening a record; days before `before` carry their saved totals when the record set is unchanged. */
+function listAccountDays({root,from,to,accountId,before},pacer){
+ const rows=[],problems={failed:false};
  for(const day of readdirSync(root,{withFileTypes:true}).filter(entry=>entry.isDirectory()&&DAY.test(entry.name)&&entry.name>=from&&entry.name<=to).map(entry=>entry.name).sort().reverse()){
   const accounts=accountId?[accountId]:readdirSync(join(root,day),{withFileTypes:true}).filter(row=>row.isDirectory()&&validId(row.name)).map(row=>row.name);
   for(const id of accounts){
    const at=performance.now(),info=present(()=>statSync(join(root,day,id)));pacer.charge(1,performance.now()-at);if(info===null)continue;
+   const stamp=stampOf(info);
    // A directory's link count is its subdirectories plus two; a filesystem that does not count them reports fewer.
-   rows.push({day,accountId:id,stamp:[info.ino,info.mtimeMs,info.nlink].join(':'),records:info.nlink>=2?info.nlink-2:null});
+   rows.push({day,accountId:id,stamp,records:info.nlink>=2?info.nlink-2:null,saved:day<before?savedSummary(root,day,id,stamp,pacer,problems):null});
   }
  }
- return {rows};
+ return {rows,summaryFailed:problems.failed};
 }
-/** Read one account's records of one UTC day; only totals, page candidates and unsettled IDs are kept. */
-function readAccountDay({root,day,accountId,totals,page,cancelled},pacer){
- const path=join(root,day,accountId),summary=totals?emptySummary():null,newest=page===null?null:newestPage(page.limit,page.cursor),open=[];let records=0;
+
+// Finished records of recently read account days, least recently read first: request ID to start time, and totals over those records.
+// A record with a result never changes, so a later read opens only new and unfinished records and page candidates.
+const finished=new Map();let finishedRecords=0;
+function forget(name){const entry=finished.get(name);if(entry!==undefined){finished.delete(name);finishedRecords-=entry.ids.size;}}
+function trim(limit){while(finishedRecords>limit&&finished.size)forget(finished.keys().next().value);}
+/** Read one account's records of one UTC day; only totals, page candidates and unsettled IDs are kept.
+ * With `save`, totals of a day without unfinished records, or of a day settled long ago, are saved when the record set still matches its stamp.
+ */
+function readAccountDay({root,day,accountId,totals,page,cancelled,save=null},pacer,cachedRecords){
+ const path=join(root,day,accountId),newest=page===null?null:newestPage(page.limit,page.cursor),open=[];let records=0;
  pacer.yield();const listed=performance.now(),requests=present(()=>readdirSync(path,{withFileTypes:true}))??[];pacer.charge(1,performance.now()-listed);
+ let entry=finished.get(path);
+ // A remembered record that is no longer listed means records were removed; the day is then read again in full.
+ if(entry!==undefined&&requests.reduce((hits,request)=>entry.ids.has(request.name)?hits+1:hits,0)!==entry.ids.size){forget(path);entry=undefined;}
+ if(entry===undefined)entry={ids:new Map(),summary:emptySummary()};else finished.delete(path);
+ finished.set(path,entry);
+ const summary=totals?{...entry.summary}:null;
  for(const request of requests){
-  if(Atomics.load(cancelled,0))return {cancelled:true};
+  if(Atomics.load(cancelled,0)){trim(cachedRecords);return {cancelled:true};}
   if(!request.isDirectory()||!UUID.test(request.name))continue;
+  const remembered=entry.ids.get(request.name);
+  if(remembered!==undefined&&(newest===null||!newest.accepts({startedAt:new Date(remembered).toISOString(),accountId,requestId:request.name})))continue;
   pacer.yield();const began=performance.now(),done=files=>pacer.charge(files,performance.now()-began),dir=join(path,request.name),file=join(dir,'request.json');let start=readJson(file);
   if(start===null){
    // The reservation may have been published, or its leftovers removed, since that read.
@@ -109,28 +169,37 @@ function readAccountDay({root,day,accountId,totals,page,cancelled},pacer){
   const result=readJson(join(dir,'result.json'));done(2);if(result&&(result.version!==1||result.requestId!==start.requestId))throw corrupt();
   if(!result)open.push(start.requestId);
   const item={...start,...result??{state:'unknown',finishedAt:null,usage:null,usageStatus:'unreported'}};
-  if(summary!==null)addRecord(summary,item);
+  if(remembered===undefined){
+   if(summary!==null)addRecord(summary,item);
+   // Only a start time that its millisecond value reproduces is remembered, so the page order of a remembered record is exact.
+   if(result&&new Date(Date.parse(start.startedAt)).toISOString()===start.startedAt){entry.ids.set(start.requestId,Date.parse(start.startedAt));finishedRecords++;addRecord(entry.summary,item);}
+  }
   if(candidate)newest.insert(day,item);
  }
- return {summary,items:newest===null?[]:newest.items(),open,records};
+ trim(cachedRecords);
+ let saved=null;
+ if(save!==null&&summary!==null&&(open.length===0||save.settledLongAgo)){const info=present(()=>statSync(path));if(info!==null&&stampOf(info)===save.stamp)saved=saveSummary(root,day,accountId,save.stamp,summary);}
+ // Saved totals replace the remembered records, which keeps memory for days that cannot be saved yet.
+ if(saved)forget(path);
+ return {summary,items:newest===null?[]:newest.items(),open,records,saved};
 }
 
 if(!isMainThread&&workerData?.role===ROLE){
  const idle=new Int32Array(new SharedArrayBuffer(4)),sleep=(ms,until,value)=>{Atomics.wait(until??idle,0,value??0,Math.min(ms,50));};
  const pacer=createPacer({...workerData.pacing,writes:workerData.writes,sleep});
  parentPort.on('message',({id,list,job})=>{
-  try{parentPort.postMessage({id,value:list?listAccountDays(job,pacer):readAccountDay(job,pacer)});}
+  try{parentPort.postMessage({id,value:list?listAccountDays(job,pacer):readAccountDay(job,pacer,workerData.cachedRecords)});}
   catch(error){parentPort.postMessage({id,error:{code:error.code??null,message:String(error.message)}});}
  });
 }
 
-/** Start the reading thread on demand and stop it when idle.
- * @param {object} options Idle time before the thread ends, and reading limits.
+/** Start the reading thread on demand and stop it when idle; finished records it remembers end with it.
+ * @param {object} options Idle time before the thread ends, the finished records it may remember, and reading limits.
  * @returns {object} Account-day listing and reading, both rejecting when the thread fails, and the count of pending ledger writes it waits for.
  */
-export function createUsageReader({idleMs=IDLE_MS,...limits}={}){
+export function createUsageReader({idleMs=IDLE_MS,cachedRecords=CACHED_RECORDS,...limits}={}){
  const pacing={...PACING,...limits};
- if(!Object.keys(pacing).every(name=>name in PACING)||!(pacing.readShare>0&&pacing.readShare<=1)||!(pacing.filesPerSecond>0)||!(pacing.burstMs>=0)||!(pacing.writeWaitMs>=0))throw new Error('Invalid usage reader configuration');
+ if(!Object.keys(pacing).every(name=>name in PACING)||!(pacing.readShare>0&&pacing.readShare<=1)||!(pacing.filesPerSecond>0)||!(pacing.burstMs>=0)||!(pacing.writeWaitMs>=0)||!Number.isSafeInteger(cachedRecords)||cachedRecords<0)throw new Error('Invalid usage reader configuration');
  const writes=new Int32Array(new SharedArrayBuffer(4)),jobs=new Map();let worker=null,nextId=0,idle;
  function retire(target,error){
   if(worker!==target)return;worker=null;clearTimeout(idle);
@@ -138,7 +207,7 @@ export function createUsageReader({idleMs=IDLE_MS,...limits}={}){
  }
  function start(){
   // The thread needs no environment, and only its own bounded heap; process-wide V8 options still apply to it.
-  const target=new Worker(new URL(import.meta.url),{workerData:{role:ROLE,pacing,writes},env:{},execArgv:[],resourceLimits:{maxOldGenerationSizeMb:256},name:ROLE});
+  const target=new Worker(new URL(import.meta.url),{workerData:{role:ROLE,pacing,writes,cachedRecords},env:{},execArgv:[],resourceLimits:{maxOldGenerationSizeMb:256},name:ROLE});
   target.on('message',({id,value,error})=>{
    const job=jobs.get(id);if(job===undefined)return;jobs.delete(id);
    if(!jobs.size){target.unref();idle=setTimeout(()=>{if(worker===target&&!jobs.size){worker=null;void target.terminate();}},idleMs);idle.unref();}

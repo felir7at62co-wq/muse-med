@@ -3,7 +3,6 @@ import {studioUsageRoute} from './studio-usage-http.mjs';
 import {loadStudioConfig} from '../../integrations/localminidrama/cloud/config.mjs';
 import {createStudioRuntime} from '../../integrations/localminidrama/cloud/runtime.mjs';
 import {studioRoute} from '../../integrations/localminidrama/cloud/proxy.mjs';
-import {loadCompanyCliService} from './company-cli-service.mjs';
 import {loadProductionFees} from './production-fees.mjs';
 import {productionFeeRoute} from './production-fee-http.mjs';
 import {createNativeJubianHttp} from './native-jubian-http.mjs';
@@ -19,7 +18,7 @@ import {resolveFeishuOnlyLogin,resolveSelfRegistration} from './auth-policy.mjs'
 import {resolveModelFallback} from './model-fallback.mjs';
 import {createAdministrators,resolveOwnerId} from './administrators.mjs';
 import {createFeishuOrgCoordinator} from './feishu-organization-coordinator.mjs';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {readFile,access,stat} from 'node:fs/promises';
 import {realpathSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -29,13 +28,14 @@ import {feedbackRoute} from './feedback-http.mjs';
 import {openConnectorStore} from './connector-store.mjs';
 import {createConnectorUpstreams} from './connector-upstreams.mjs';
 import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions,upgradeConnectorBases} from './connectors-http.mjs';
+import {examFor,parseExamList} from './exam-list.mjs';
 import {createJubianReads} from './jubian-reads.mjs';
 import {createJubianSync,openJubianDb} from './jubian-sync.mjs';
 import {openShellCreates} from './shell-creates.mjs';
 import {openAdminAccess} from './admin-access.mjs';
 import {openStore,validId} from './store.mjs';
 import {scheduleSessionExpiry} from './session-expiry.mjs';
-import {createMemorySessionStore,DEFAULT_SESSION_TTL_MS,openSessionStore,resolveSessionFile,resolveSessionTtlMs} from './session-store.mjs';
+import {createMemorySessionStore,DEFAULT_SESSION_TTL_MS,openSessionStore,resolveSessionFile,resolveSessionTtlMs,SESSION_COOKIE_MAX_AGE_S} from './session-store.mjs';
 import {createKbMcp} from './kb-mcp.mjs';
 import {loadDocumentGrants} from './kb-grants.mjs';
 import {verifyPersonalRoot} from './kb-personal.mjs';
@@ -44,6 +44,7 @@ import {loadPortfolioReaders} from './kb-portfolio-config.mjs';
 import {AUTH_MARK,AUTH_SESSION,openModelConfig,createModelRelay} from './model-relay.mjs';
 import {openGlobalModels,restrictModelSchema} from './global-models.mjs';
 import {createDesktopModels} from './desktop-models.mjs';
+import {SUPPLIER_ACCESS_CONNECTOR,createSupplierCharges,createSupplierSelfLog,createSupplierSource,readSupplierAccess,resolveSupplierChargeOptions,testSupplierAccess} from './supplier-charges.mjs';
 import {createModelAvailability} from './model-availability.mjs';
 import {openDeepSeekFlashRouting} from './deepseek-flash-routing.mjs';
 import {resolvePublicModelCatalog,resolvePublicModelIds,resolvePublicModelRoles,resolveTextOnlyModels,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
@@ -75,6 +76,8 @@ import {accountProfile} from './account-profile.mjs';
 import {renderAccountData} from './account-data-page.mjs';
 import {desktopPicker} from './desktop-picker.mjs';
 import {createVoiceSlots,createJubianVoiceVerifier,resolveVoiceSlotOptions} from './voice-slots.mjs';
+import {SystemdListenerError,listenNamed,takeSystemdListeners} from './systemd-listeners.mjs';
+import {drainServers,resolveShutdownTimes,runWithDeadline,trackServer} from './shutdown-drain.mjs';
 
 /** Load account Wiki storage and administrator grants without opening legacy vector files.
  * @param {object} environment Gateway environment containing the KB directory and credential-file paths.
@@ -134,7 +137,7 @@ export function resolveConsolePages(value){
  * @param {import('node:http').Server} [options.httpServer] Unhandled carrier, optionally already listening; the factory installs gateway handlers and owns their close cleanup.
  * @returns {import('node:http').Server} The supplied carrier or a new HTTP server.
  */
-export function createAccountServer({store,connectors,runtime={},workspaceMode='cloud',desktopRelayOptions={},workbenchOptions={},botTeamOptions,botCoordination:providedBotCoordination,productionBoard:providedProductionBoard,desktopLoginOptions={},feishuLoginOptions={},workbenchClients,feishuOnlyLogin=false,selfRegistration=true,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog='selected',modelForward,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,studioUsage,productionFees,productionFeeReadRatePerMinute=120,nativeJubianAdmission,nativeJubianApprovals,nativeJubianMaxRequestBytes=262144,nativeJubianRequestRatePerMinute=120,archiveAdmissionOptions={},httpServer,modelKeyPoolPolicy=resolveModelKeyPoolPolicy(),modelKeyPool,feedback,adminAccess,adminHosts={},publicOrigin='https://muse.aigc-pipeline.cn',consolePages,modelAvailability,modelFallback,logoPath,kb,asr,asrStorage,asrRequestRatePerMinute=60,activityRequestRatePerMinute=120,desktopRefusedRatePerMinute=120,publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),voiceSlots,market,webSearchOptions={},genRelay,credit,creditHttp,videoProjectsHttp,now=Date.now,sessionTtlMs=DEFAULT_SESSION_TTL_MS,sessionStore=createMemorySessionStore({now}),devOnlyAdmin=process.env.MUSE_DEV_ONLY_ADMIN==='true',environment=process.env.MUSE_ENVIRONMENT||(devOnlyAdmin?'development':'production'),maintenanceFile=process.env.MUSE_MAINTENANCE_FILE,cookieName=process.env.MUSE_COOKIE_NAME||'__Host-muse'}){
+export function createAccountServer({store,connectors,runtime={},workspaceMode='cloud',desktopRelayOptions={},workbenchOptions={},botTeamOptions,botCoordination:providedBotCoordination,productionBoard:providedProductionBoard,desktopLoginOptions={},feishuLoginOptions={},workbenchClients,feishuOnlyLogin=false,selfRegistration=true,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog='selected',modelForward,modelUsage,usageLedger,sessionArchives,studioRuntime,studioUsage,productionFees,productionFeeReadRatePerMinute=120,nativeJubianAdmission,nativeJubianApprovals,nativeJubianMaxRequestBytes=262144,nativeJubianRequestRatePerMinute=120,archiveAdmissionOptions={},httpServer,modelKeyPoolPolicy=resolveModelKeyPoolPolicy(),modelKeyPool,feedback,adminAccess,adminHosts={},publicOrigin='https://muse.aigc-pipeline.cn',consolePages,modelAvailability,modelFallback,logoPath,kb,asr,asrStorage,asrRequestRatePerMinute=60,activityRequestRatePerMinute=120,desktopRefusedRatePerMinute=120,publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),voiceSlots,market,webSearchOptions={},genRelay,credit,creditHttp,videoProjectsHttp,now=Date.now,sessionTtlMs=DEFAULT_SESSION_TTL_MS,sessionStore=createMemorySessionStore({now}),devOnlyAdmin=process.env.MUSE_DEV_ONLY_ADMIN==='true',environment=process.env.MUSE_ENVIRONMENT||(devOnlyAdmin?'development':'production'),maintenanceFile=process.env.MUSE_MAINTENANCE_FILE,cookieName=process.env.MUSE_COOKIE_NAME||'__Host-muse'}){
  if(httpServer&&(httpServer.listenerCount('request')!==0||httpServer.listenerCount('upgrade')!==0))throw Error('Account HTTP carrier must have no request or upgrade handlers');
  if(!Number.isSafeInteger(nativeJubianRequestRatePerMinute)||nativeJubianRequestRatePerMinute<1||nativeJubianRequestRatePerMinute>10000)throw Error('Invalid native Jubian metadata rate');
  if(!Number.isSafeInteger(productionFeeReadRatePerMinute)||productionFeeReadRatePerMinute<1||productionFeeReadRatePerMinute>10000)throw Error('Invalid production fee metadata rate');
@@ -165,16 +168,53 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  async function revoke(token){disconnect(token);await sessionStore.revoke(token);}
  function sessionWriteFailed(){console.error('[muse-accounts] Session revocation persistence failed');}
  function revokeSoon(token){void revoke(token).catch(sessionWriteFailed);}
+ // A login lasts sessionTtlMs from its last use. A use renews it once the remaining time has dropped by a renewal step
+ // (a thirtieth of the lifetime, at least a minute), so a busy session writes the session file at most once per step.
+ const renewStepMs=Math.max(60_000,Math.floor(sessionTtlMs/30));
+ function renew(token){const current=sessionStore.get(token);if(!current)return;const expiry=now()+sessionTtlMs;if(expiry-current.expiry<renewStepMs)return;
+  sessionStore.extend(token,expiry).catch(error=>{void error;console.error('[muse-accounts] Session renewal persistence failed');});}
+ const latestExpiry=token=>sessionStore.get(token)?.expiry;
  function touchAccount(id){try{Promise.resolve(runtime.touch?.(id)).catch(()=>{});}catch{}}
  const changed=id=>{for(const [token,accountId] of activeTokens)if(accountId===id)disconnect(token);cookies.delete(id);const pending=sessionStore.revokeAccount(id);pending.catch(sessionWriteFailed);accountRevocations.set(id,pending);};store.on('change',changed);
- function session(req){const token=((req.url?.split('?')[0]==='/studio'||req.url?.startsWith('/studio/')||req.url?.startsWith('/api/desktop-models/')||req.url?.startsWith('/api/jubian/voice-slots')||req.url?.startsWith('/api/muse/')||req.url?.startsWith('/api/admin/usage')||req.url?.startsWith('/api/admin/accounts')||req.url?.startsWith('/api/admin/studio-usage'))?req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1]:undefined)??req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1);const s=sessionStore.get(token),a=s&&store.get(s.id);if(s&&a&&!a.disabled&&a.revision===s.revision&&(!devOnlyAdmin||a.admin)){activeTokens.set(token,s.id);return {token,...s,account:a};}if(token)revokeSoon(token);return null;}
+ // Why session() refused a request, kept with the request for logRefused.
+ const refusals=new WeakMap(),refusedClients=new Map();
+ // One line per refused client (token fingerprint, else address) per hour and at most 1000 clients an hour, so a client polling with a dead sign-in can be found.
+ function logRefused(req,path){
+  const time=now();for(const [key,at] of refusedClients)if(time-at>=3_600_000)refusedClients.delete(key);
+  const {token,reason='unknown'}=refusals.get(req)??{},printable=(value,max)=>String(value??'-').replace(/[^\x20-\x7e]/g,'?').slice(0,max);
+  const client=token?createHash('sha256').update(token).digest('hex').slice(0,10):null,from=printable(req.headers['x-real-ip']||req.socket.remoteAddress,64),key=client??'address '+from;
+  if(refusedClients.has(key)||refusedClients.size>=1000)return;
+  refusedClients.set(key,time);
+  console.error(`[muse-accounts] refused ${printable(path,80)} (${reason}) for ${client?'client '+client:'a client without a sign-in'} from ${from}, agent "${printable(req.headers['user-agent'],120)}"; next line for this client in an hour at most`);
+ }
+ function session(req){const token=((req.url?.split('?')[0]==='/studio'||req.url?.startsWith('/studio/')||req.url?.startsWith('/api/desktop-models/')||req.url?.startsWith('/api/jubian/voice-slots')||req.url?.startsWith('/api/muse/')||req.url?.startsWith('/api/admin/usage')||req.url?.startsWith('/api/admin/accounts')||req.url?.startsWith('/api/admin/studio-usage'))?req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1]:undefined)??req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1);const s=sessionStore.get(token),a=s&&store.get(s.id);if(s&&a&&!a.disabled&&a.revision===s.revision&&(!devOnlyAdmin||a.admin)){activeTokens.set(token,s.id);renew(token);return {token,...s,account:a};}if(token)revokeSoon(token);refusals.set(req,{token,reason:!token?'no sign-in':!s?'unknown or expired sign-in':!a?'account missing':a.disabled?'account disabled':a.revision!==s.revision?'sign-in ended by an account change':'not an administrator'});return null;}
  function originOK(req,required=false){return req.headers.origin?req.headers.origin===publicOrigin:!required&&req.headers['sec-fetch-site']!=='cross-site';}
- desktopRelay=createDesktopRelay({...desktopRelayOptions,store,publicOrigin,now,validSession:s=>{const current=sessionStore.get(s.token),account=store.get(s.id);return !!current&&current.id===s.id&&!!account&&!account.disabled&&account.revision===current.revision;}});
+ desktopRelay=createDesktopRelay({...desktopRelayOptions,store,publicOrigin,now,sessionExpiry:s=>latestExpiry(s.token),validSession:s=>{const current=sessionStore.get(s.token),account=store.get(s.id);return !!current&&current.id===s.id&&!!account&&!account.disabled&&account.revision===current.revision;}});
  const botCoordination=providedBotCoordination??(botTeamOptions===undefined?undefined:createBotCoordination({...botTeamOptions,store,now,authorizeDevice:request=>desktopRelay.authorizeDevice(request),onlineDevices:accountId=>desktopRelay.devices({id:accountId}).filter(device=>device.state==='online')}));
  let productionBoard=providedProductionBoard,botClosed=false;
  const workbench=createWorkbench({store,desktopRelay,orgSnapshot:()=>feishuOrgSync?.getSnapshot(),botSnapshot:(session,query)=>botCoordination?.snapshot(session,query),productionSnapshot:session=>productionBoard?.read(session),usage:modelUsage,now,cloudDeviceId:workbenchOptions.cloudDeviceId});
  // What the account page says when the account store refuses who may change an account; undefined for any other failure.
  function accountRefusal(error){return {ADMINISTRATOR_PROTECTED:'只有主人能改管理员的账号',ACCOUNT_PROTECTED:'只有主人能改主人的账号',LAST_ADMINISTRATOR:'至少要留一个启用的管理员'}[error?.code];}
+ // Disable, enable, or sign one account out on every device, and wait until its sessions are revoked and its connections
+ // closed. The account store decides who may change whom and throws its coded refusal (see accountRefusal).
+ async function changeAccess(actorId,id,action){
+  if(action==='signout')await store.signOutEverywhere(id,{actorId});
+  else{await store.setDisabled(id,action==='disable',{actorId});if(workspaceMode==='cloud'&&action==='disable')await runtime.stop?.(id);}
+  await accountRevocations.get(id);
+  console.log(`[muse-accounts] account ${id.slice(0,6)}: ${action} by ${actorId.slice(0,6)}`);
+ }
+ // The console's people page changes access through this JSON route with the viewer's own session; you cannot disable yourself.
+ async function accessRoute(req,res,s){
+  const json=(status,value)=>reply(res,status,JSON.stringify(value),{'content-type':'application/json; charset=utf-8'});
+  if(req.method!=='POST'){json(405,{error:{code:'method_not_allowed'}});return;}
+  if(!s.account.admin){json(403,{error:{code:'forbidden'}});return;}
+  const f=await form(req),id=f.get('id'),action=f.get('action');
+  if(!validId(id)||!store.get(id)||!['disable','enable','signout'].includes(action)||(action!=='signout'&&id===s.id)){json(400,{error:{code:'invalid_request'}});return;}
+  try{await changeAccess(s.id,id,action);}
+  catch(error){const code={ADMINISTRATOR_REQUIRED:'forbidden',ADMINISTRATOR_PROTECTED:'administrator_protected',ACCOUNT_PROTECTED:'account_protected',LAST_ADMINISTRATOR:'last_administrator'}[error?.code];
+   if(!code)console.error('[muse-accounts] Account access change failed');json(code?403:500,{error:{code:code??'failed'}});return;}
+  json(200,{version:1,id,action,disabled:store.get(id)?.disabled===true});
+ }
  function reply(res,status,text='',extra={}){res.writeHead(status,{'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer',...extra});res.end(text);}
  // Same-origin form navigation retains Origin for the CSRF check.
  function html(res,status,text,{feishuForm=false,accountData=false}={}){const formAction=feishuForm&&feishuLoginOptions.config?"'self' https://accounts.feishu.cn":"'self'";reply(res,status,text,{'referrer-policy':'same-origin','content-type':'text/html; charset=utf-8','content-security-policy':`default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; ${accountData?"script-src 'self'; connect-src 'self'; ":''}form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`});}
@@ -190,7 +230,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    await store.recordLogin(a.id,{at:new Date(now()).toISOString(),expectedRevision:a.revision,validateLogin:loginValid});
    const current=store.get(a.id);if(!current||current.disabled||current.revision!==a.revision)throw Error('Account authorization changed');
    activeTokens.set(token,a.id);for(const active of activeTokens.keys())if(!sessionStore.get(active))disconnect(active);
-   reply(res,303,'',{location,'set-cookie':`${cookieName}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(sessionTtlMs/1000)}`});
+   reply(res,303,'',{location,'set-cookie':`${cookieName}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${SESSION_COOKIE_MAX_AGE_S}`});
   }catch(error){await revoke(token);throw error;}
  }
  async function backend(id){if(!validId(id)&&!adminHosts[id])throw Error('Invalid account');const config=adminHosts[id]||await runtime.ensure(id);const target=new URL(config.upstream);if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password)throw Error('Invalid backend');const url=(await readFile(config.bootstrapPath,'utf8')).trim();if(new URL(url).origin!==target.origin)throw Error('Invalid bootstrap');let cached=cookies.get(id);if(!cached||cached.url!==url){const promise=(async()=>{const r=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(10000)});const c=r.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');if(r.status>=400||!c)throw Error('Bootstrap failed');return c;})();cached={url,promise};cookies.set(id,cached);promise.catch(()=>{if(cookies.get(id)===cached)cookies.delete(id);});while(cookies.size>1000)cookies.delete(cookies.keys().next().value);}return {target,cookie:await cached.promise};}
@@ -241,7 +281,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    reply(res,result.status,result.body??'',result.headers);
    return;
   }
-  const s=session(req);if(!s){if(path.startsWith('/api/muse/gen/')||path.startsWith('/api/muse/video-projects/')){reply(res,401,JSON.stringify({code:'account_session_expired',reason:'登录已失效，请重新登录'}),{'content-type':'application/json; charset=utf-8'});return;}if(path==='/studio'||path.startsWith('/studio/')||path.startsWith('/api/muse/')||path==='/api/admin/usage'||path==='/api/admin/accounts'||path==='/api/admin/studio-usage'){reply(res,401,JSON.stringify({error:{code:'account_session_expired'}}),{'content-type':'application/json','cache-control':'no-store'});return;}if(path==='/api/web/search'||path==='/api/muse.activity'||path==='/api/workbench'||path.startsWith('/api/bot-team/')||path==='/api/production'||path.startsWith('/api/production/')||path==='/api/admin/model-usage'||path.startsWith('/api/jubian/voice-slots'))reply(res,401,JSON.stringify({error:'Please sign in to Muse',error_code:'account_session_expired'}),{'content-type':'application/json'});else if(path.startsWith('/api/desktop-models/'))reply(res,401,JSON.stringify({error:{message:'请先登录 Muse'}}),{'content-type':'application/json',[AUTH_MARK]:AUTH_SESSION});else reply(res,303,'',{location:'/login'});return;}if(!originOK(req,!['GET','HEAD','OPTIONS'].includes(req.method))){reply(res,403);return;}if(workspaceMode==='cloud')touchAccount(s.id);
+  const s=session(req);if(!s){if(path.startsWith('/api/muse/gen/')||path.startsWith('/api/muse/video-projects/')){reply(res,401,JSON.stringify({code:'account_session_expired',reason:'登录已失效，请重新登录'}),{'content-type':'application/json; charset=utf-8'});return;}if(path==='/studio'||path.startsWith('/studio/')||path.startsWith('/api/muse/')||path==='/api/admin/usage'||path==='/api/admin/accounts'||path==='/api/admin/studio-usage'){reply(res,401,JSON.stringify({error:{code:'account_session_expired'}}),{'content-type':'application/json','cache-control':'no-store'});return;}if(path==='/api/web/search'||path==='/api/muse.activity'||path==='/api/workbench'||path.startsWith('/api/bot-team/')||path==='/api/production'||path.startsWith('/api/production/')||path==='/api/admin/model-usage'||path.startsWith('/api/jubian/voice-slots'))reply(res,401,JSON.stringify({error:'Please sign in to Muse',error_code:'account_session_expired'}),{'content-type':'application/json'});else if(path.startsWith('/api/desktop-models/')){logRefused(req,path);reply(res,401,JSON.stringify({error:{message:'请先登录 Muse'}}),{'content-type':'application/json',[AUTH_MARK]:AUTH_SESSION});}else reply(res,303,'',{location:'/login'});return;}if(!originOK(req,!['GET','HEAD','OPTIONS'].includes(req.method))){reply(res,403);return;}if(workspaceMode==='cloud')touchAccount(s.id);
   if(!mount&&(path==='/api/muse/credit'||path.startsWith('/api/muse/credit/'))){
    if(!creditHttp){reply(res,503,JSON.stringify({code:'credit_not_configured',reason:'额度服务还没配置好'}),{'content-type':'application/json; charset=utf-8'});return;}
    if(req.method==='POST'&&!rate(req,'credit-transfer:'+s.id,60)){reply(res,429,JSON.stringify({code:'rate_limited',reason:'请稍后再试'}),{'content-type':'application/json; charset=utf-8','retry-after':'60'});return;}
@@ -263,15 +303,10 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   if(!mount&&await productionFeeRoute(req,res,{path,session:s,fees:productionFees,reply,rate:()=>rate(req,'production-fee:'+s.id,productionFeeReadRatePerMinute)}))return;
   if(!mount&&await connectorRoute(req,res,{path,session:s,currentSession:()=>session(req),connectors}))return;
   if(!mount&&await administrators.route(req,res,{path,session:s,currentSession:()=>session(req),rate:()=>rate(req,'administrators:'+s.id,20)}))return;
-  if(path.startsWith('/studio/api/v1/muse/company-cli/')){
-   if(!rate(req,'company-cli',240)){reply(res,429,JSON.stringify({success:false,error:{code:'company_cli_rate_limited'}}),{'content-type':'application/json','retry-after':'60'});return;}
-   if(!companyCli){reply(res,503,JSON.stringify({success:false,error:{code:'company_cli_not_configured'}}),{'content-type':'application/json'});return;}
-   await companyCli.handle(req,res,{actor:{id:s.id},isAuthorized:()=>session(req)?.token===s.token});return;
-  }
   if(!mount&&(path==='/studio'||path.startsWith('/studio/'))){
    const controller=new AbortController(),stream={destroy:()=>controller.abort()};
    if(!httpStreams.has(s.token))httpStreams.set(s.token,new Set());httpStreams.get(s.token).add(stream);
-   const cancelExpiry=scheduleSessionExpiry(s.expiry,()=>controller.abort(),{now});
+   const cancelExpiry=scheduleSessionExpiry(s.expiry,()=>controller.abort(),{now,current:()=>latestExpiry(s.token)});
    try{await studioRoute(req,res,{runtime:studioRuntime,session:s,isAuthorized:()=>{const current=session(req);return current?.token===s.token&&current.id===s.id;},publicOrigin,signal:controller.signal});}
    finally{cancelExpiry();controller.abort();const active=httpStreams.get(s.token);active?.delete(stream);if(active?.size===0)httpStreams.delete(s.token);}
    return;
@@ -284,6 +319,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    if(session(req)?.token!==s.token){reply(res,401);return;}
    reply(res,200,JSON.stringify(profile),{'content-type':'application/json; charset=utf-8'});return;
   }
+  if(!mount&&path==='/api/admin/accounts/access'){await accessRoute(req,res,s);return;}
   if(!mount&&await accountDataRoute(req,res,{path,publicOrigin,session:s,currentSession:()=>session(req),usageLedger,sessionArchives,store,admission:archiveAdmission}))return;
   if(['/account-data-client.js','/account-data.css'].includes(path)&&req.method==='GET'){reply(res,200,await readFile(new URL('.'+path,import.meta.url)),{'content-type':path.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8'});return;}
   if(!mount&&path.startsWith('/api/bot-team/')){
@@ -516,7 +552,11 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
     reply(res,303,'',{location:'/admin?org_refresh=started'});return;
    }
    if(path==='/admin'&&req.method==='GET'){const accounts=store.list(),adminCentre=!!adminAccess&&Object.keys(adminHosts).length>0;html(res,200,appendAccountData(renderAdminAccounts({accounts,session:s,devicesOf:id=>desktopRelay.devices({id}),adminCentre,adminHosts,now:now(),feishuEnabled:feishuLogin.enabled,passwordAuthEnabled:!feishuOnlyLogin,orgData:feishuOrgSync?.getSnapshot(),filters:Object.fromEntries(new URL(req.url,publicOrigin).searchParams),escape,page,environment,modelUsageEnabled:!!modelUsage}),true),{accountData:true});return;}
-   if(req.method==='POST'&&['/admin/disable','/admin/reset'].includes(path)){if(path==='/admin/reset'&&feishuOnlyLogin){reply(res,409,'当前仅开放飞书登录，账号密码操作已关闭');return;}const f=await form(req),id=f.get('id');if(!validId(id)||!store.get(id)||id===s.id){reply(res,400,'操作不可用');return;}try{if(path==='/admin/disable'){await store.setDisabled(id,f.get('disabled')==='true',{actorId:s.id});if(workspaceMode==='cloud'&&f.get('disabled')==='true')await runtime.stop?.(id);}else await store.resetPassword(id,f.get('password'),{actorId:s.id});await accountRevocations.get(id);}catch(error){const refused=accountRefusal(error);reply(res,refused?403:400,refused??'操作失败');return;}reply(res,303,'',{location:'/admin'});return;}
+   // Sign one person out on every device (their own included); the account store applies the same rules as disabling.
+   if(req.method==='POST'&&path==='/admin/signout'){const f=await form(req),id=f.get('id');if(!validId(id)||!store.get(id)){reply(res,400,'操作不可用');return;}
+    try{await changeAccess(s.id,id,'signout');}catch(error){const refused=accountRefusal(error);reply(res,refused?403:400,refused??'操作失败');return;}
+    reply(res,303,'',{location:id===s.id?'/login':`/admin?signed_out=${encodeURIComponent(id)}`});return;}
+   if(req.method==='POST'&&['/admin/disable','/admin/reset'].includes(path)){if(path==='/admin/reset'&&feishuOnlyLogin){reply(res,409,'当前仅开放飞书登录，账号密码操作已关闭');return;}const f=await form(req),id=f.get('id');if(!validId(id)||!store.get(id)||id===s.id){reply(res,400,'操作不可用');return;}try{if(path==='/admin/disable')await changeAccess(s.id,id,f.get('disabled')==='true'?'disable':'enable');else{await store.resetPassword(id,f.get('password'),{actorId:s.id});await accountRevocations.get(id);}}catch(error){const refused=accountRefusal(error);reply(res,refused?403:400,refused??'操作失败');return;}reply(res,303,'',{location:'/admin'});return;}
 
    reply(res,404);return;
   }
@@ -546,8 +586,9 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   const proxy=http.request({hostname:b.target.hostname,port:b.target.port,path:cleanUrl(req),method:req.method,headers:headers(req,b)},out=>{upstreamResponse=out;if(!scopeValid(req,s)||res.destroyed){out.destroy();res.destroy();return;}out.on('error',()=>res.destroy());res.writeHead(out.statusCode,responseHeaders(out.headers,b.target));out.pipe(res);});
   const stream={destroy(){upstreamResponse?.destroy();proxy.destroy();res.destroy();}};
   if(!httpStreams.has(s.token))httpStreams.set(s.token,new Set());httpStreams.get(s.token).add(stream);
-  const cancelExpiry=scheduleSessionExpiry(Math.min(s.expiry,context?.expiry??Infinity),()=>context?stream.destroy():revokeSoon(s.token),{now});
-  const activity=setInterval(()=>touchAccount(targetId),30000);activity.unref();
+  const cancelExpiry=scheduleSessionExpiry(Math.min(s.expiry,context?.expiry??Infinity),()=>context?stream.destroy():revokeSoon(s.token),{now,current:()=>Math.min(latestExpiry(s.token)??0,context?.expiry??Infinity)});
+  // An open workroom page counts as use: it renews the login while it stays open.
+  const activity=setInterval(()=>{touchAccount(targetId);renew(s.token);},30000);activity.unref();
   proxy.on('error',()=>{if(res.destroyed)return;if(!res.headersSent)reply(res,503,'工作间暂时不可用，请稍后刷新。');else res.destroy();});req.on('aborted',()=>stream.destroy());res.on('close',()=>{cancelExpiry();clearInterval(activity);const active=httpStreams.get(s.token);active?.delete(stream);if(active?.size===0)httpStreams.delete(s.token);upstreamResponse?.destroy();proxy.destroy();});if(bufferedBody)proxy.end(bufferedBody);else req.pipe(proxy);
  }catch(e){if(!res.headersSent)reply(res,e.status||503,e.status===413?'请求内容过大':'工作间正在准备或暂时繁忙，请稍后刷新。',{'content-type':'text/plain; charset=utf-8','retry-after':'10'});else res.destroy();}});
  server.on('upgrade',async(req,socket,head)=>{
@@ -561,7 +602,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    if(!desktopRelay.upgrade(req,socket,head,s))reject(503);return;
   }
   try{const context=scope(req,s),targetId=context?.target.id||s.id;if(workspaceMutation(new URL(req.url,'http://localhost').pathname)&&!context){reject(403);return;}if(await maintenance()){reject(503);return;}const b=await backend(targetId);if(!scopeValid(req,s)){reject(401);return;}touchAccount(targetId);const proxy=http.request({hostname:b.target.hostname,port:b.target.port,path:cleanUrl(req),headers:headers(req,b)});
-   proxy.on('upgrade',(response,upstream,backendHead)=>{if(!scopeValid(req,s)){upstream.destroy();reject(401);return;}if(!connections.has(s.token))connections.set(s.token,new Set());connections.get(s.token).add(socket);const cancelExpiry=scheduleSessionExpiry(Math.min(s.expiry,context?.expiry??Infinity),()=>context?socket.destroy():revokeSoon(s.token),{now});const touch=setInterval(()=>touchAccount(targetId),30000);touch.unref();socket.on('close',()=>{cancelExpiry();clearInterval(touch);connections.get(s.token)?.delete(socket);upstream.destroy();});socket.on('error',()=>upstream.destroy());upstream.on('error',()=>socket.destroy());upstream.on('close',()=>socket.destroy());socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(responseHeaders(response.headers,b.target)).map(([k,v])=>`${k}: ${v}\r\n`).join('')}\r\n`);if(head.length)upstream.write(head);if(backendHead.length)socket.write(backendHead);upstream.pipe(socket);socket.pipe(upstream);});proxy.on('response',r=>{r.resume();reject(502);});proxy.on('error',()=>reject(503));proxy.end();
+   proxy.on('upgrade',(response,upstream,backendHead)=>{if(!scopeValid(req,s)){upstream.destroy();reject(401);return;}if(!connections.has(s.token))connections.set(s.token,new Set());connections.get(s.token).add(socket);const cancelExpiry=scheduleSessionExpiry(Math.min(s.expiry,context?.expiry??Infinity),()=>context?socket.destroy():revokeSoon(s.token),{now,current:()=>Math.min(latestExpiry(s.token)??0,context?.expiry??Infinity)});const touch=setInterval(()=>{touchAccount(targetId);renew(s.token);},30000);touch.unref();socket.on('close',()=>{cancelExpiry();clearInterval(touch);connections.get(s.token)?.delete(socket);upstream.destroy();});socket.on('error',()=>upstream.destroy());upstream.on('error',()=>socket.destroy());upstream.on('close',()=>socket.destroy());socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(responseHeaders(response.headers,b.target)).map(([k,v])=>`${k}: ${v}\r\n`).join('')}\r\n`);if(head.length)upstream.write(head);if(backendHead.length)socket.write(backendHead);upstream.pipe(socket);socket.pipe(upstream);});proxy.on('response',r=>{r.resume();reject(502);});proxy.on('error',()=>reject(503));proxy.end();
   }catch{reject(503);}
  });
  server.botCoordination=botCoordination;
@@ -573,45 +614,46 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
 }
 
 /**
- * Stop task admission and release owned sockets and signals after synchronous responses settle.
- * @param options Listening gateway, provider service, and owned model resources.
+ * Stop accepting on the gateway and model relay listeners and stop task admission, let in-flight requests finish for up to `times.drainMs`, then destroy the remaining connections, upgraded sockets included, while owned services and stores close in order.
+ * The first SIGTERM or SIGINT also arms the deadline: the process exits `times.deadlineMs` after it even when cleanup has not finished.
+ * @param options Gateway and model relay servers that have not accepted a connection yet, provider services, owned stores, and `times` (`drainMs`, `deadlineMs`) from resolveShutdownTimes, by default its defaults.
  * @returns An idempotent close operation rejecting only after cleanup completes.
  */
-export function installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
+export function installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,times=resolveShutdownTimes({}),exit=code=>process.exit(code),stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
 
- const sockets=new Set();let completion;
- const connection=socket=>{sockets.add(socket);socket.once('close',()=>sockets.delete(socket));};
- accountServer.on('connection',connection);
- const closeServer=server=>new Promise((resolve,reject)=>{server.close(error=>error?reject(error):resolve());server.closeAllConnections();});
+ const tracked=[accountServer,...modelRelay?[modelRelay]:[]].map(trackServer);let completion,deadline;
  function close(){
   if(completion)return completion;
   accountServer.stopAdmission();stopSweep();
   completion=(async()=>{
    let failure;
+   const drained=drainServers(tracked,times);drained.catch(()=>{});// Its rejection is reported with the other close results below.
+   const jubianClosed=Promise.resolve().then(()=>jubianSync?.close()).catch(error=>{failure??=error;});
    try{await accountServer.closeFeishuLogin?.();}catch(error){failure??=error;}
    try{await accountServer.closeFeishuOrganization?.();}catch(error){failure??=error;}
    try{await accountServer.closeProductionBoard?.();}catch(error){failure??=error;}
    try{await accountServer.closeWebSearch?.();}catch(error){failure??=error;}
    try{await asr?.close();}catch(error){failure??=error;}
-   try{await companyCli?.close();}catch(error){failure??=error;}
    try{await market?.close();}catch(error){failure??=error;}
-   for(const socket of sockets)socket.destroy();
    let nativeDrained=false;
-   const closed=await Promise.allSettled([Promise.resolve().then(()=>studioRuntime?.close()),Promise.resolve().then(async()=>{await accountServer.closeNativeJubian?.();nativeDrained=true;}),closeServer(accountServer),...modelRelay?[closeServer(modelRelay)]:[]]);
+   const closed=await Promise.allSettled([Promise.resolve().then(()=>studioRuntime?.close()),Promise.resolve().then(async()=>{await accountServer.closeNativeJubian?.();nativeDrained=true;}),drained]);
    const stored=await Promise.allSettled([usageLedger?.flush(),sessionArchives?.flush(),flashRouting?.flush()]);
    if(nativeDrained){try{await nativeJubianAdmission?.close();}catch(error){failure??=error;}try{await productionFees?.close();}catch(error){failure??=error;}}
-   modelKeyPool?.close();try{await modelUsage?.close();}catch(error){failure??=error;}try{await genRelay?.close();}catch(error){failure??=error;}try{creditStore?.close();}catch(error){failure??=error;}try{await connectorStore?.close();}catch(error){failure??=error;}try{shellCreates?.close();}catch(error){failure??=error;}try{jubianDb?.close();}catch(error){failure??=error;}accountServer.off('connection',connection);
+   modelKeyPool?.close();try{await modelUsage?.close();}catch(error){failure??=error;}try{await genRelay?.close();}catch(error){failure??=error;}try{creditStore?.close();}catch(error){failure??=error;}await jubianClosed;try{videoProjects?.close();}catch(error){failure??=error;}try{await connectorStore?.close();}catch(error){failure??=error;}try{shellCreates?.close();}catch(error){failure??=error;}try{jubianDb?.close();}catch(error){failure??=error;}for(const entry of tracked)entry.dispose();
 
    signals.off('SIGTERM',signal);signals.off('SIGINT',signal);
    if(failure)throw failure;for(const result of [...closed,...stored])if(result.status==='rejected')throw result.reason;
   })();
   return completion;
  }
- function signal(){void close().catch(()=>{process.exitCode=1;onError();});}
+ function signal(){deadline??=runWithDeadline(close,{deadlineMs:times.deadlineMs,exit,onExpired:()=>console.error('MUSE gateway shutdown passed its '+times.deadlineMs+' ms deadline; exiting')});void deadline.catch(()=>{process.exitCode=1;onError();});}
  signals.on('SIGTERM',signal);signals.on('SIGINT',signal);
  return {close};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href){
+ // Socket activation first, so no child process inherits LISTEN_*; both settings fail before any store opens.
+ const systemdListeners=takeSystemdListeners(),shutdownTimes=resolveShutdownTimes();
+ for(const name of systemdListeners.keys())if(name!=='web'&&name!=='model')throw new SystemdListenerError(`systemd passed a socket named ${name}; the gateway listens only on sockets named web and model`);
  if(process.env.MUSE_DESKTOP_MODEL_TRANSPORT!==undefined&&process.env.MUSE_DESKTOP_MODEL_TRANSPORT!=='relay')throw Error('MUSE_DESKTOP_MODEL_TRANSPORT only accepts relay: Desktop direct model access was removed and supplier credentials never leave the gateway. Remove the setting and rotate every supplier key that direct access distributed');
  for(const name of ['MUSE_DESKTOP_MODEL_MAX_ACTIVE','MUSE_DESKTOP_MODEL_MAX_TOTAL'])if(process.env[name]!==undefined)throw Error(name+' is no longer supported; remove it to use unrestricted model relay concurrency');
  for(const name of ['MUSE_ZHIPU_DIRECT_TOKEN_MS','MUSE_ZHIPU_DIRECT_REQUEST_MS','MUSE_ZHIPU_DIRECT_CHECK_MS','MUSE_ZHIPU_DIRECT_GRACE_MS','MUSE_USAGE_RATE_PER_MINUTE'])if(process.env[name]!==undefined)throw Error(name+' is no longer supported; Desktop direct model access and its usage reports were removed');
@@ -658,17 +700,22 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const feishuOrgSync=feishuConfig?.appType==='custom'?createFeishuOrgCoordinator({config:feishuConfig,store}):undefined;
  // Money ledger (owner 12-01): every paid call is held, charged and limited per person. An empty MUSE_CREDIT_DB turns it off;
  // the mode file (off|record|enforce) switches it without a restart, and a missing mode file means off.
- let credit,creditHttp,creditStore;
+ let credit,creditHttp,creditStore,supplierOptions=null;
+ // The generation relay opens later; until then, and when it is unavailable, 剧变's settled amounts reach only the ledger.
+ let genRelay;
  if(process.env.MUSE_CREDIT_DB!==''){
   const creditDir=join(dirname(accountFile),'credit');
-  creditStore=await openCreditStore(process.env.MUSE_CREDIT_DB||join(creditDir,'credit.sqlite'));
+  // The gateway is the ledger's only migrating opener; other processes that load this module open it without writing.
+  creditStore=await openCreditStore(process.env.MUSE_CREDIT_DB||join(creditDir,'credit.sqlite'),{migrate:true});
   const creditPricing=createGenPricing({onWarn:()=>console.error('[muse-credit] 剧变 price list refresh failed; the last good list stays')});
   const creditPrices=process.env.MUSE_CREDIT_PRICES_FILE?{...DEFAULT_CREDIT_PRICES,...JSON.parse(await readFile(process.env.MUSE_CREDIT_PRICES_FILE,'utf8'))}:DEFAULT_CREDIT_PRICES;
   const consoleOrigin=(process.env.MUSE_PUBLIC_ORIGIN||'https://muse.aigc-pipeline.cn')+(process.env.MUSE_CONSOLE_PAGES||'/console');
+  supplierOptions=resolveSupplierChargeOptions(process.env);
   credit=createCredit({store:creditStore,pricing:creditPricing,prices:creditPrices,mode:watchedJson(process.env.MUSE_CREDIT_MODE_FILE||join(creditDir,'mode.json'),parseMode),
    tree:watchedJson(process.env.MUSE_MONEY_TREE_FILE,parseMoneyTree),organization:feishuOrgSync,accounts:store,
    notify:feishuConfig?.appType==='custom'?createFeishuNotifier({config:feishuConfig,accounts:store}):async()=>{throw Error('no Feishu app');},
-   link:id=>consoleOrigin+'/quota?who='+encodeURIComponent(id),openingBefore:Date.parse(process.env.MUSE_CREDIT_OPENING_BEFORE??'')});
+   link:id=>consoleOrigin+'/quota?who='+encodeURIComponent(id),openingBefore:Date.parse(process.env.MUSE_CREDIT_OPENING_BEFORE??''),
+   supplierUnmatchedMs:supplierOptions?.unmatchedMs??null,onSupplierSettled:charge=>genRelay?.supplierSettled(charge)});
   creditHttp=createCreditHttp({credit,store:creditStore,accounts:store});
   // While charging, startup waits at most 3 s for 剧变's keyless price list, so the first calls are priced; off waits for nothing.
   if(credit.mode()!=='off')await Promise.race([creditPricing.ready(),new Promise(resolve=>setTimeout(resolve,3000).unref())]);
@@ -676,8 +723,14 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  }
 
  const modelConfig=process.env.MUSE_MODEL_CONFIG?await openModelConfig(process.env.MUSE_MODEL_CONFIG):undefined;
+ if(systemdListeners.has('model')&&!modelConfig)throw new SystemdListenerError('systemd passed the model socket, but MUSE_MODEL_CONFIG is unset; remove that socket from Sockets= or configure the model relay');
  let globalModels,modelRelay,modelSecret;
  if(modelConfig){const {Config,discoverModels}=await import('../node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js');globalModels=await openGlobalModels(process.env.MUSE_MODEL_CONFIG+'.native',{legacyConfig:modelConfig,schema:restrictModelSchema(Config.toJSON()),discover:discoverModels,textOnly:textOnlyModels});modelSecret=(await readFile(process.env.MUSE_MODEL_SECRET,'utf8')).trim();if(modelSecret.length<32)throw Error('Invalid model relay secret');}
+ // 剧变's address and key for its logs: the route/model MUSE_CREDIT_SUPPLIER_LOG names. The readers start after the connector store
+ // opens, because the owner's 剧变 access token lives there, and so after the generation relay, whose image jobs 剧变's amounts settle.
+ const supplierTarget=credit&&supplierOptions?globalModels?.resolve(supplierOptions.route,supplierOptions.model):undefined;
+ if(credit&&supplierOptions&&(!supplierTarget||typeof supplierTarget.baseURL!=='string'||typeof supplierTarget.apiKey!=='string'||!supplierTarget.apiKey))throw Error('MUSE_CREDIT_SUPPLIER_LOG names no model route with an address and a key');
+ const supplierOrigin=supplierTarget?new URL(supplierTarget.baseURL).origin:undefined;
  if(globalModels&&process.env.MUSE_YUNYING_BOOTSTRAP_FILE){
   try{const {bootstrapRelease}=await import('./yunying-bootstrap.mjs');const result=await bootstrapRelease({models:globalModels,keyPath:process.env.MUSE_YUNYING_BOOTSTRAP_FILE});console.log('[muse-yunying-bootstrap] '+result.status);}
   catch{console.error('[muse-yunying-bootstrap] unavailable');}
@@ -695,7 +748,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   try{videoProjects=await openVideoProjectStore(process.env.MUSE_VIDEO_PROJECTS_DB||join(dirname(accountFile),'video-projects','video-projects.sqlite'));}
   catch(error){console.error('[muse-video-projects] store is unavailable ('+String(error?.message??'error').slice(0,200)+')');}
  }
- let genRelay;
  try{genRelay=await openGenRelay({env:process.env,accountFile,globalModels,stopList:quotaStop,credit,viewers:genViewers,videoProjects,tosModule:{createTosClient,loadTosConfig},mediaKitModule:{createMediaKit,loadMediaKitConfig}});}
  catch(error){console.error('[muse-gen] Generation relay is unavailable ('+String(error?.message??'error').slice(0,200)+'); check MUSE_GEN_DB and MUSE_GEN_MODELS_FILE');}
  if(videoProjects)videoProjectsHttp=createVideoProjectsHttp({store:videoProjects,viewers:genViewers,presign:genRelay?.presignOutput});
@@ -704,7 +756,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const connectorStore=await openConnectorStore({dir:connectorOptions.dir,keyFile:connectorOptions.keyFile});
  // 剧壳 create requests live beside the connector databases, in the private directory a configured store makes.
  const shellCreates=connectorStore.configured?await openShellCreates({dir:connectorOptions.dir}):undefined;
- const connectorBases={nexus:connectorOptions.nexusBase,'drama-shell':connectorOptions.shellBase,jubian:connectorOptions.jubianBase};
+ const connectorBases={nexus:connectorOptions.nexusBase,'drama-shell':connectorOptions.shellBase,jubian:connectorOptions.jubianBase,...supplierOrigin?{[SUPPLIER_ACCESS_CONNECTOR]:supplierOrigin}:{}};
+ // The owner's 剧变 access token: only with the owner account, the connector store and 剧变's call log configured.
+ const billing=supplierOrigin&&ownerId!==undefined&&connectorStore.configured?{owner:ownerId,test:({user,token})=>testSupplierAccess({origin:supplierOrigin,user,token,timeoutMs:connectorOptions.timeoutMs})}:undefined;
  const transport=connectorTransportNote({bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed});
  console.error(connectorStore.configured?'[muse-connectors] ready'+(transport?'; '+transport:''):'[muse-connectors] not configured: '+connectorStore.reason);
  // 剧变: one reader (one request at a time for the whole gateway); the sync runs only with MUSE_JUBIAN_SYNC=on.
@@ -713,8 +767,27 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const jubianSync=jubianDb?createJubianSync({store:connectorStore,reads:jubianReads,db:jubianDb,root:connectorOptions.jubianImportRoot,
   secure:()=>String(connectorBases.jubian).startsWith('https://')||connectorOptions.plaintextAllowed.includes('jubian'),log:line=>console.error('[jubian-sync] '+line)}):undefined;
  const jubian=jubianReads?{reads:jubianReads,sync:jubianSync}:undefined;
+ // The console's 对照考试名单 (MUSE_EXAM_FILE, written by the console as MUSE_CONSOLE_EXAM_FILE): re-read when it changes.
+ const examList=watchedJson(process.env.MUSE_EXAM_FILE,parseExamList);
+ console.error(process.env.MUSE_EXAM_FILE?'[muse-connectors] exam list from '+process.env.MUSE_EXAM_FILE:'[muse-connectors] no exam list (MUSE_EXAM_FILE unset): no 剧壳 drama is held');
  const connectors=createConnectors({store:connectorStore,upstreams:createConnectorUpstreams({bases:connectorBases,timeoutMs:connectorOptions.timeoutMs}),
-  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,creates:shellCreates,jubian,readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
+  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,creates:shellCreates,jubian,billing,exams:bot=>examFor(examList(),bot),readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
+ // 剧变's own charge per call (owner 12-04): each chat or image charge stays estimated until 剧变's amount settles it, also across a
+ // restart. 剧变's amounts come from the owner's personal log while the owner's access token works, else from the key's call log.
+ if(credit&&supplierOptions){
+  const onEntries=entries=>credit.supplierCharges(entries),onTick=()=>credit.supplierSweep();
+  const tokenLog=createSupplierCharges({origin:supplierOrigin,apiKey:supplierTarget.apiKey,maxIntervalMs:supplierOptions.maxIntervalMs,reads:supplierOptions.reads,windowMs:supplierOptions.windowMs,quotaPerYuan:supplierOptions.quotaPerYuan,onEntries,onTick});
+  const access=()=>readSupplierAccess(connectorStore,billing?.owner);
+  const recordRead=(result,read)=>{try{connectorStore.record({account:billing.owner,connector:SUPPLIER_ACCESS_CONNECTOR,endpoint:'jubian-billing/log',query:{pages:read.pages},at:Date.now()-read.ms,result,rows:read.entries,bytes:read.bytes,ms:read.ms});}
+   catch(error){console.error('[muse-credit] personal log read record failed: '+String(error?.message??error).slice(0,200));}};
+  const selfLog=billing?createSupplierSelfLog({origin:supplierOrigin,credential:access,quotaPerYuan:supplierOptions.quotaPerYuan,onEntries,onTick,
+   intervalMs:supplierOptions.selfIntervalMs,overlapMs:supplierOptions.selfOverlapMs,backMs:supplierOptions.unmatchedMs,pagesPerMinute:supplierOptions.selfPagesPerMinute,maxPages:supplierOptions.selfMaxPages,
+   onUnauthorized:revision=>{connectorStore.setStateIfRevision(billing.owner,SUPPLIER_ACCESS_CONNECTOR,revision,'expired','剧变说访问令牌或用户 ID 不对');recordRead('unauthorized',{pages:0,entries:0,bytes:0,ms:0});},
+   onRead:read=>{recordRead('ok',read);if(access()?.state!=='ready')connectorStore.setStateIfRevision(billing.owner,SUPPLIER_ACCESS_CONNECTOR,read.revision,'ready');}}):null;
+  const waiting=credit.supplierResume();
+  createSupplierSource({tokenLog,selfLog,useSelf:()=>access()!==null}).start();
+  console.log(`[muse-credit] 剧变 charges on (${supplierOptions.route}); call log at most ${supplierOptions.reads} reads per ${supplierOptions.windowMs} ms and ${supplierOptions.maxIntervalMs} ms between reads; personal log ${billing?`with the owner's access token, every ${supplierOptions.selfIntervalMs} ms, at most ${supplierOptions.selfPagesPerMinute} pages per minute`:'off (needs MUSE_OWNER_ACCOUNT_ID and connectors)'}; ${waiting} charges from before this start wait again, unmatched charges are reported after ${supplierOptions.unmatchedMs} ms`);
+ }
  // A host that gains a valid certificate is used over https from the next start; the probe carries no token.
  if(jubianSync){jubianSync.start();console.error('[jubian-sync] on'+(connectorOptions.jubianImportRoot?'; manuscripts to '+connectorOptions.jubianImportRoot:'; manuscripts not imported'));}
  // 剧变 clips of the video projects follow the 剧变 copy (state, charge, clips started on the 剧变 website); no 剧变 call of their own.
@@ -759,11 +832,10 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   await asr.ready();
   asrSweepIntervalSeconds=config.sweepIntervalSeconds;asrRequestRatePerMinute=config.requestRatePerMinute;
  }
- const companyCli=await loadCompanyCliService(process.env.MUSE_COMPANY_CLI_CONFIG,{accounts:store,studioRuntime,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN||'https://muse.aigc-pipeline.cn'});
  const consolePages=resolveConsolePages(process.env.MUSE_CONSOLE_PAGES);
  if(consolePages)console.error('[muse-accounts] /admin and administrators\' /feedback pages go to '+consolePages);
- const accountServer=createAccountServer({store,connectors,runtime,workspaceMode,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},botTeamOptions:botTeamDb?{file:botTeamDb,...process.env.MUSE_BOT_STATUS_TTL_MS?{statusTtlMs:Number(process.env.MUSE_BOT_STATUS_TTL_MS)}:{}}:undefined,feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,selfRegistration,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelUsage,usageLedger,genRelay,sessionArchives,studioRuntime,companyCli,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,adminAccess,adminHosts,consolePages,modelAvailability:createModelAvailability(),modelFallback,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,desktopRefusedRatePerMinute,voiceSlots,market,credit,creditHttp,videoProjectsHttp,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
- if(modelConfig)modelRelay=createModelRelay({config:modelConfig,credit,fallback:modelFallback,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,secret:modelSecret,accounts:store,keyPool:modelKeyPool,keyPoolPolicy:modelKeyPoolPolicy,modelUsage,usageLedger}).listen(Number(process.env.MUSE_MODEL_PORT),process.env.MUSE_MODEL_HOST);
+ const accountServer=createAccountServer({store,connectors,runtime,workspaceMode,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},botTeamOptions:botTeamDb?{file:botTeamDb,...process.env.MUSE_BOT_STATUS_TTL_MS?{statusTtlMs:Number(process.env.MUSE_BOT_STATUS_TTL_MS)}:{}}:undefined,feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,selfRegistration,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelUsage,usageLedger,genRelay,sessionArchives,studioRuntime,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,adminAccess,adminHosts,consolePages,modelAvailability:createModelAvailability(),modelFallback,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,desktopRefusedRatePerMinute,voiceSlots,market,credit,creditHttp,videoProjectsHttp,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
+ if(modelConfig)modelRelay=createModelRelay({config:modelConfig,credit,fallback:modelFallback,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,secret:modelSecret,accounts:store,keyPool:modelKeyPool,keyPoolPolicy:modelKeyPoolPolicy,modelUsage,usageLedger});
  let sweepInterval,orgTimer,productionTimer;
  if(process.env.MUSE_PRODUCTION_BOARD_CONFIG||process.env.MUSE_PRODUCTION_BOARD_DB){
   if(!process.env.MUSE_PRODUCTION_BOARD_CONFIG||!process.env.MUSE_PRODUCTION_BOARD_DB||!accountServer.botCoordination||!feishuConfig)throw Error('Production board requires its mapping, database, Bot coordination and existing Feishu identity');
@@ -775,12 +847,16 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const synchronize=()=>void board.sync().catch(()=>console.error('MUSE production source synchronization failed'));
   synchronize();productionTimer=setInterval(synchronize,config.intervalMs);productionTimer.unref();
  }
- installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);jubianSync?.stop();jubianClips?.stop();}});
- accountServer.listen(Number(process.env.MUSE_PORT||19388),'127.0.0.1',()=>{
-  console.log('MUSE accounts gateway listening on loopback:'+accountServer.address().port);
+ installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,times:shutdownTimes,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);jubianClips?.stop();}});
+ // Each listener uses its systemd socket (web, model) when one was passed, otherwise its own port. A listen failure exits
+ // explicitly: Node 24.23 drops an exception thrown from a tick queued after `await fs.promises.realpath()`, as startup does here.
+ const listenFailed=listener=>error=>{console.error('MUSE accounts gateway cannot listen ('+listener+'): '+error.message);process.exit(1);};
+ const modelSource=modelRelay&&listenNamed(modelRelay,systemdListeners,'model',{port:Number(process.env.MUSE_MODEL_PORT),host:process.env.MUSE_MODEL_HOST},{onFailure:listenFailed('model relay')});
+ const webSource=listenNamed(accountServer,systemdListeners,'web',{port:Number(process.env.MUSE_PORT||19388),host:'127.0.0.1'},{onFailure:listenFailed('web'),onListening:()=>{
+  console.log('MUSE accounts gateway (web '+webSource+(modelSource?', model relay '+modelSource:'')+') listening on loopback:'+accountServer.address().port);
   if(asr)void asr.start().catch(()=>console.error('MUSE ASR startup failed'));
   if(feishuOrgSync){const sync=()=>void feishuOrgSync.refresh().catch(()=>console.error('MUSE organization synchronization failed'));sync();orgTimer=setInterval(sync,orgInterval);orgTimer.unref();}
- });
+ }});
  if(credit){
   // One-time opening grant (owner 12-01): accounts created before MUSE_CREDIT_OPENING_BEFORE get it once, booked through their
   // department; it waits for the first organization sync and runs again later for anyone missed. Newcomers get nothing from it.

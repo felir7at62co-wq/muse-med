@@ -166,7 +166,7 @@ describe('board period index use', () => {
       const spy = vi.spyOn(database, 'query');
       const scope = { platform: 'hongguo' as const, board: 'B3', origin: 'live' as const };
       expect((await listBoardDays(database, scope)).days).toHaveLength(61);
-      expect((await projectBoardPeriod(database, () => undefined, scope, 'month', '2026-10-15'))?.days).toHaveLength(31);
+      expect((await projectBoardPeriod(database, () => undefined, scope, { period: 'month', date: '2026-10-15' }))?.days).toHaveLength(31);
       const calls = spy.mock.calls.filter(([sql]) => sql.includes('WITH RECURSIVE'));
       spy.mockRestore();
       expect(calls).toHaveLength(2);

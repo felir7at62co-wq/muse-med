@@ -85,7 +85,7 @@ export function consolePagePath(request: ConsoleCardRequest): string {
     }
     case 'candidates': return '/tasks?view=candidates'
     case 'scripts': return '/scripts'
-    case 'my_scripts': return '/scripts?claimed=me'
+    case 'my_scripts': return '/scripts?who=ours'
     case 'script': {
       const id = positive(request.script_id, 'script_id') ?? fail('board=script 要给 script_id。')
       const version = positive(request.version, 'version'), episode = positive(request.episode, 'episode')
@@ -126,7 +126,7 @@ function projectPath(request: ConsoleCardRequest): string {
 
 /** The card's heading when the call names none. */
 const HEADINGS: Readonly<Record<ConsoleBoard, string>> = {
-  tasks: '任务表', candidates: '候选单', scripts: '剧本库', my_scripts: '我的剧本', script: '剧本', feedback: '意见箱',
+  tasks: '任务表', candidates: '候选单', scripts: '剧本库', my_scripts: '剧本库 · 我们组的', script: '剧本', feedback: '意见箱',
   usage: '用量', quota: '额度', records: '生成记录', projects: '项目', project: '项目', jubian_projects: '剧变项目', jubian_project: '剧变项目',
 }
 
@@ -165,11 +165,11 @@ export function mountMuseConsoleCard(ctx: Context, options: ConsoleCardOptions):
       + 'so they read it and work in it themselves under the console\'s own rules, including anything that costs money, which the page confirms with its own quote. '
       + 'When the person asks about or wants to work on tasks, candidates, scripts, projects, 剧变 projects, usage, quota or generation records, answer with the card '
       + 'and at most a sentence; do not retell the page in text. Boards: tasks (任务表, optionally scrolled to task_row), candidates (候选单: dramas ready to start), '
-      + 'scripts (剧本库), my_scripts (the scripts this person claimed), script (one script to read, optionally at an episode or a version), feedback (意见箱, '
+      + 'scripts (剧本库), my_scripts (剧本库 · 我们组的: the dramas the person\'s group holds), script (one script to read, optionally at an episode or a version), feedback (意见箱, '
       + 'optionally one item by feedback_id), projects (项目: every drama with its stage and spend), project (one drama by its project name, at tab overview '
       + '(总览), workbench (工作台: its shots, where the person switches versions, edits prompts and makes a shot, optionally at an episode), assets (资产) or '
       + 'asset_card (资产卡)), jubian_projects (剧变项目: the 剧变 projects and each person\'s 剧变 balance), jubian_project (one 剧变 project by jubian_id), '
-      + 'and three that the card draws as figures with the full page in full screen: usage (用量: spend, chat words and generations over a range, for the person '
+      + 'and three that the card draws as figures with the full page in full screen: usage (用量: spend, chat tokens and generations over a range, for the person '
       + 'or, for a lead or administrator without person, everyone they see), quota (额度: this month\'s quota, for leads and administrators) and records '
       + '(生成记录: the newest image or video jobs). One card per page is enough. To read the data yourself use muse_console_read, and to change something on the '
       + 'person\'s behalf use muse_console_change, which asks them where the console requires it.',

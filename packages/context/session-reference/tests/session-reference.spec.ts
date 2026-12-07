@@ -853,6 +853,36 @@ describe('session reference discovery and preparation', () => {
     })])
   })
 
+  it('lists no Sessions with session candidates off and still resolves a mention inserted another way', async () => {
+    const ctx = await harness({ sessionCandidates: false })
+    const target = ctx.sessions.create(SessionId('target'), { meta: { cwd: '/same', createdAt: 10 } })
+    const source = ctx.sessions.create(SessionId('source'), { meta: { cwd: '/same', createdAt: 20 } })
+    source.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'source fact' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const agent = fakeAgent(target)
+    const listSessions = vi.spyOn(ctx.sessionQuery, 'listSessions')
+    const signal = new AbortController().signal
+
+    await expect(ctx.sessionReferenceResolver.listCandidates(agent, 'source')).resolves.toEqual([])
+    await expect(ctx.sessionReferenceResolver.remoteExportCandidates(agent, '', signal)).resolves.toEqual([])
+    expect(listSessions).not.toHaveBeenCalled()
+
+    const direct = createUserMessage({
+      content: [{ type: 'text', text: `see ${formatSessionReferenceMention({ sessionId: source.id, label: 'Chat with Ada' })}` }],
+      source: { kind: 'user' },
+    })
+    const decision = await agentEvents(ctx, agent).waterfall(
+      'agent/pre-step',
+      { modelSelection: { provider: 'seed', model: 'seed' }, messages: [direct], turn: 1, step: 1, signal },
+      () => Promise.resolve({ kind: 'enter' as const, messages: [direct] }),
+    )
+    if (decision.kind !== 'enter') throw new Error('expected entered pre-step')
+    expect(decision.messages.map(message => message.source.kind)).toEqual(['user', 'session-reference'])
+    expect(decision.messages[1]?.source).toMatchObject({ references: [{ sessionId: source.id, label: 'Chat with Ada' }] })
+  })
+
   it('prepares direct mentions at pre-step and keeps ordinary and plugin messages unchanged', async () => {
     const ctx = await harness()
     const target = ctx.sessions.create(SessionId('target'))

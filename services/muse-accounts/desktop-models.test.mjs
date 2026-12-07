@@ -14,6 +14,24 @@ import {openSessionStore} from './session-store.mjs';
 import {openGlobalModels} from './global-models.mjs';
 import {addJubianTestedModels,JUBIAN_TESTED_PROVIDER} from './jubian-tested-models.mjs';
 
+test('refused desktop model reads log one line per client per hour, with the reason and without the token',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'muse-desktop-refused-'));let server;
+ t.after(async()=>{if(server){server.closeAllConnections();await new Promise(r=>server.close(r));}await rm(dir,{recursive:true,force:true});});
+ const store=await openStore(join(dir,'accounts.json'));await store.create('editor','pw');
+ let clock=Date.UTC(2026,11,4,4,0,0);const logged=[];t.mock.method(console,'error',message=>{logged.push(String(message));});
+ server=createAccountServer({store,runtime:{ensure:()=>{throw Error('No workspace backend needed');}},globalModels:{metadata:()=>({providers:{}}),resolve:()=>null},modelCatalog:'all',publicOrigin:'https://muse.test',now:()=>clock});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const call=headers=>fetch('http://127.0.0.1:'+server.address().port+'/api/desktop-models/providers',{headers:{'user-agent':'Muse/1.3.0',...headers}});
+ const refused=()=>logged.filter(line=>line.startsWith('[muse-accounts] refused')),dead={cookie:'__Host-muse=dead-token'};
+ for(const headers of [dead,dead,{},{}])assert.equal((await call(headers)).status,401);
+ assert.equal(refused().length,2);
+ assert.match(refused()[0],/^\[muse-accounts\] refused \/api\/desktop-models\/providers \(unknown or expired sign-in\) for client [0-9a-f]{10} from 127\.0\.0\.1, agent "Muse\/1\.3\.0"; next line for this client in an hour at most$/);
+ assert.match(refused()[1],/ \(no sign-in\) for a client without a sign-in from 127\.0\.0\.1, /);
+ assert.ok(refused().every(line=>!line.includes('dead-token')));
+ clock+=3_600_000;assert.equal((await call(dead)).status,401);
+ assert.equal(refused().length,3);
+});
+
 test('Muse login exposes website models, streams through account auth and revokes on logout',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'muse-desktop-models-'));let server;
  try{

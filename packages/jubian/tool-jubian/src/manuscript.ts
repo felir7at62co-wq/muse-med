@@ -63,6 +63,93 @@ function resolvedQuery(args: ManuscriptArgs): { pageNum: number; pageSize: numbe
   return { pageNum, pageSize, ...(args.name === undefined ? {} : { keyword: args.name }) }
 }
 
+/** Paging bounds for finding a just-registered manuscript among the bindable manuscripts of the same name. */
+export interface ManuscriptSearchLimits { pageSize: number; pageLimit: number }
+
+/** Each pool detail field with the registration body field that sets it. */
+const REGISTERED_FIELDS: readonly (readonly [string, string, (detail: ManuscriptDetail) => unknown])[] = [
+  ['name', 'scriptName', detail => detail.name], ['script_format', 'scriptFormat', detail => detail.script_format],
+  ['creation_type', 'creationType', detail => detail.creation_type],
+  ['source_script_name', 'sourceScriptName', detail => detail.source_script_name],
+  ['source_platform_name', 'sourcePlatformName', detail => detail.source_platform_name],
+  ['producer_type', 'producerType', detail => detail.producer_type], ['episode_count', 'episodeCount', detail => detail.episode_count],
+  ['genre_tag_ids', 'genreTagIds', detail => detail.genre_tag_ids], ['era_tag_ids', 'eraTagIds', detail => detail.era_tag_ids],
+  ['audience_tag_ids', 'audienceTagIds', detail => detail.audience_tag_ids],
+  ['has_copyright', 'hasCopyright', detail => detail.has_copyright], ['copyright_owner', 'copyrightOwner', detail => detail.copyright_owner],
+  ['manuscript_file.file_name', 'manuscriptFileName', detail => detail.manuscript_file.file_name],
+  ['manuscript_file.file_url', 'manuscriptFileUrl', detail => detail.manuscript_file.file_url],
+  ['original_file.file_name', 'originalFileName', detail => detail.original_file.file_name],
+  ['original_file.file_url', 'originalFileUrl', detail => detail.original_file.file_url],
+]
+
+/** A registration body or pool detail value as text; null when nothing was sent or saved. */
+function scalar(value: unknown): string | null {
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : null
+}
+
+/** Tag ID lists are compared as sets; the provider may reorder them. */
+function sameValue(field: string, sent: string, saved: string): boolean {
+  if (!field.endsWith('_tag_ids')) return sent === saved
+  const ids = (value: string) => [...new Set(value.split(',').map(id => id.trim()))].sort().join(',')
+  return ids(sent) === ids(saved)
+}
+
+/** Find the manuscript this registration created: same name, and both Word object keys it sent. */
+async function registeredManuscript(client: JubianClient, metadata: ManuscriptUploadInput,
+  limits: ManuscriptSearchLimits): Promise<ManuscriptDetail | { complete: boolean }> {
+  const name = metadata.scriptName.trim()
+  for (let pageNum = 1; pageNum <= limits.pageLimit; pageNum++) {
+    const response = await client.request(buildBindableManuscriptsRequest({ keyword: name, pageNum, pageSize: limits.pageSize }))
+    const page = readBindableManuscripts(response.data)
+    for (const row of page.rows.filter(candidate => candidate.name === name)) {
+      const detail = await manuscriptAt(client, row.manuscript_id)
+      if (detail.manuscript_file.object_key === metadata.manuscriptFile.objectKey.trim()
+        && detail.original_file.object_key === metadata.originalFile.objectKey.trim()) return detail
+    }
+    const complete = page.total !== null && (pageNum - 1) * limits.pageSize + page.rows.length >= page.total
+    if (complete || page.rows.length < limits.pageSize) return { complete }
+  }
+  return { complete: false }
+}
+
+/**
+ * Read a fresh registration back and compare every field it sent; a field the provider saved empty or different is named.
+ * A readback failure leaves the registration accepted but unverified.
+ */
+async function registrationReadback(client: JubianClient, args: ManuscriptArgs & { metadata: ManuscriptUploadInput },
+  result: ProjectOperationOutcome, sent: Record<string, unknown>, limits: ManuscriptSearchLimits): Promise<Record<string, unknown>> {
+  let found: ManuscriptDetail | { complete: boolean }
+  try { found = await registeredManuscript(client, args.metadata, limits) }
+  catch (error) {
+    return { ...registrationResult(args, result), readback: { status: 'unavailable',
+      reason: error instanceof JubianError ? error.message : 'Manuscript readback failed' } }
+  }
+  if (!('manuscript_id' in found)) {
+    return { ...registrationResult(args, result), readback: { status: 'not_located', search_complete: found.complete,
+      reason: 'No bindable manuscript of this name carries both uploaded Word object keys.' } }
+  }
+  const lost: { field: string; sent: string }[] = [], changed: { field: string; sent: string; saved: string }[] = []
+  for (const [field, bodyField, read] of REGISTERED_FIELDS) {
+    const value = scalar(sent[bodyField]), saved = scalar(read(found))
+    if (value === null) continue
+    if (saved === null || !saved.trim()) lost.push({ field, sent: value })
+    else if (!sameValue(field, value, saved)) changed.push({ field, sent: value, saved })
+  }
+  const complete = lost.length === 0 && changed.length === 0
+  const differences = [...lost.map(item => `${item.field}（发送 ${item.sent}，回读为空）`),
+    ...changed.map(item => `${item.field}（发送 ${item.sent}，回读 ${item.saved}）`)].join('、')
+  return { method: args.method, ...result, status: complete ? 'registered_verified' : 'registered_fields_differ',
+    manuscript_id: found.manuscript_id, original_idempotency_key: args.idempotency_key,
+    ai_parsing_started: false, generation_started: false,
+    readback: { status: 'read', manuscript: view(found), lost_fields: lost, changed_fields: changed,
+      ...complete ? {} : { detail_fields_present: Object.entries(found.snapshot).flatMap(([key, value]) =>
+        key === 'manuscript' && value !== null && typeof value === 'object'
+          ? Object.keys(value).map(name => `manuscript.${name}`) : [key]).sort() } },
+    next: complete
+      ? '已按两份 Word 的 objectKey 定位并回读核对：剧变保存的稿件元数据与本次登记一致。manuscript_id 是稿件 ID，不是制作项目 script_id。'
+      : `剧变受理了登记，但回读发现这些字段没有按发送的值保存：${differences}。如实告诉用户哪些字段丢了或被改了，需要在剧变工作台补填或改正；不要换 key 重复登记。manuscript_id 是稿件 ID，不是制作项目 script_id。` }
+}
+
 function registrationResult(args: ManuscriptArgs, result: ProjectOperationOutcome): Record<string, unknown> {
   return { method: args.method, ...result, status: result.outcome === 'accepted' ? 'accepted_unverified' : 'unverified',
     manuscript_id: null,
@@ -99,16 +186,17 @@ async function startedProjectReadback(client: JubianClient, result: ProjectOpera
  * @param ledger - Existing write history used with durable intent and response receipts.
  * @param args - Explicit owner route, record identities, real metadata and the original idempotency key.
  * @param documentOptions - Deployment-owned upload byte limit for local resource use.
+ * @param searchLimits - Paging bounds for locating a fresh registration among same-named bindable manuscripts.
  * @returns Current metadata or separate acceptance/readback evidence; no automatic parsing, audit submission or generation.
  */
 export async function manuscriptMethod(client: JubianClient, ledger: JubianLedger, args: ManuscriptArgs,
-  documentOptions: DocumentUploadOptions): Promise<Record<string, unknown>> {
+  documentOptions: DocumentUploadOptions, searchLimits: ManuscriptSearchLimits): Promise<Record<string, unknown>> {
   switch (args.method) {
     case 'options': {
       const tags = await tagOptions(client)
       return { script_formats: MANUSCRIPT_SCRIPT_FORMATS, producer_types: MANUSCRIPT_PRODUCER_TYPES,
         tags: Object.fromEntries(MANUSCRIPT_TAG_CATEGORIES.map(category => [category, tags[category].map(view)])),
-        next: '按当前标签 ID 填写 metadata：creationType 一个，genreTagIds 1–4 个，eraTagId 与 audienceTagId 各一个。版权与原文来源按用户实际信息填写；不从 UI 默认值、文件上传或模型推断。稿件登记分别需要剧本和原文两份 Word 的真实文件信息。' }
+        next: '按当前标签 ID 填写 metadata：creationType 一个，genreTagIds 1–4 个，eraTagId 与 audienceTagId 各一个。creationType 的 code 为 iteration、rewrite、drama_rework 时，sourceScriptName 和 sourcePlatformName 都按用户实际信息填写，问用户时说「原剧本名」和「来源平台（最多 100 字）」，不要把字段名说给用户；purchased_adaptation（采买改编）要关联改编记录，只能在剧变工作台登记。版权与原文来源按用户实际信息填写；不从 UI 默认值、文件上传或模型推断。稿件登记分别需要剧本和原文两份 Word 的真实文件信息；原创稿也要用户另交一份原文 Word。' }
     }
     case 'bindable': {
       const query = resolvedQuery(args)
@@ -139,13 +227,18 @@ export async function manuscriptMethod(client: JubianClient, ledger: JubianLedge
       const key = requireKey(args.idempotency_key)
       const owner = need(args.owner, 'owner')
       const metadata = need(args.metadata, 'metadata')
+      let sent: Record<string, unknown> | undefined
       const result = await projectOperation(client, ledger, { key, method: 'manuscript_register',
         intent: { operation: 'register', owner, metadata },
         prepare: async () => {
           const options = await tagOptions(client)
-          return buildManuscriptUploadRequest(owner, metadata, options)
+          const request = buildManuscriptUploadRequest(owner, metadata, options)
+          sent = request.body
+          return request
         } })
-      return registrationResult(args, result)
+      // A replay reads nothing; only a registration sent by this call is read back.
+      return result.outcome === 'accepted' && !result.replayed && sent !== undefined
+        ? await registrationReadback(client, { ...args, metadata }, result, sent, searchLimits) : registrationResult(args, result)
     }
     case 'start_produce': {
       const key = requireKey(args.idempotency_key)

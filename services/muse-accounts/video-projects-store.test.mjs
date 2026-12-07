@@ -142,7 +142,7 @@ test('a task started on the 剧变 website is recorded once as an unmatched clip
  assert.equal(typeof summary.updated_at,'number');
 });
 
-test('a version-1 file from the first release moves to version 2 and keeps its clips',()=>{
+test('a version-1 file moves to version 3 without inventing source durations for its clips',()=>{
  const db=new DatabaseSync(':memory:');
  db.exec(`CREATE TABLE projects(id TEXT PRIMARY KEY,owner TEXT NOT NULL,name TEXT NOT NULL,ratio TEXT,style TEXT,defaults_json TEXT NOT NULL DEFAULT '{}',
    jubian_script_id INTEGER,members_json TEXT NOT NULL DEFAULT '[]',rev INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,deleted_at INTEGER);
@@ -171,7 +171,8 @@ test('a version-1 file from the first release moves to version 2 and keeps its c
    ('cl_000000000000000c','pj_0123456789abcdef','ep_0123456789abcdef','["sh_0123456789abcdef"]','ours','amy','muse',NULL,'queued',3,3);
   PRAGMA user_version=1;`);
  const store=createVideoProjectStore(db);
- assert.equal(db.prepare('PRAGMA user_version').get().user_version,2);
+ assert.equal(db.prepare('PRAGMA user_version').get().user_version,3);
+ assert.equal(db.prepare('SELECT shot_seconds_json FROM clips').get().shot_seconds_json,null);
  assert.equal(store.listClips({project_id:'pj_0123456789abcdef'}).length,3);
  assert.equal(store.clipByJubianTask(9001).id,'cl_000000000000000a','a task recorded twice keeps its first clip');
  const web=store.insertClip({entrance:'jubian',via:'jubian_web',account:'amy',project_id:'pj_0123456789abcdef',jubian:{task_id:9002}});
@@ -186,6 +187,6 @@ test('a new file is made at the newest version',async()=>{
   const store=await openVideoProjectStore(join(dir,'video-projects.sqlite'));
   store.close();
   const db=new DatabaseSync(join(dir,'video-projects.sqlite'));
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,2);db.close();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,3);db.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });

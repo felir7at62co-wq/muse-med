@@ -76,6 +76,7 @@ const EN = {
   Queued: 'Queued',
   Failed: 'Failed',
   'Needs a check': 'Needs a check',
+  'Video unavailable': 'Video unavailable',
   '{n} segments are not made yet': '{n} segments are not made yet',
 } as const
 
@@ -152,6 +153,7 @@ const ZH: Readonly<Record<CopyKey, string>> = {
   Queued: '排队中',
   Failed: '失败',
   'Needs a check': '待核对',
+  'Video unavailable': '待取成片',
   '{n} segments are not made yet': '还有 {n} 段没生成好',
 }
 

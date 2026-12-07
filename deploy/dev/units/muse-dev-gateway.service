@@ -1,0 +1,36 @@
+# Muse development gateway (deploy/dev): the current dev release's gateway, with dev's own settings, accounts and data.
+[Unit]
+Description=Muse development gateway (test data only; follows main)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+Slice=muse-dev.slice
+User=muse-dev-gateway
+Group=muse-dev-gateway
+EnvironmentFile=/etc/muse-dev/gateway.env
+WorkingDirectory=/opt/muse/dev/current/platform/gateway/services/muse-accounts
+ExecStart=/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node /opt/muse/dev/current/platform/gateway/services/muse-accounts/gateway.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+# Production data, settings and keys stay out of sight of every dev process.
+InaccessiblePaths=-/var/lib/muse -/var/lib/muse-console -/var/lib/muse-cloud -/var/lib/muse-shell-import -/etc/muse -/etc/muse-console -/var/backups/muse-credit -/opt/muse/platform/operations -/run/muse-runtime -/run/muse-data -/run/muse-cloud-patrol -/srv -/root
+ReadWritePaths=/var/lib/muse-dev/gateway /var/lib/muse-dev/shell-import
+CPUQuota=200%
+MemoryHigh=1536M
+MemoryMax=2G
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target

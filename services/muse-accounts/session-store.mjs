@@ -3,8 +3,10 @@ import {chmod,mkdir,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {dirname,isAbsolute,join} from 'node:path';
 import {validId} from './store.mjs';
 
-/** Bounded login lifetime used when the deployment does not provide an override. */
-export const DEFAULT_SESSION_TTL_MS=30*24*60*60*1000;
+/** How long a login lasts after its last use when the deployment does not provide an override (owner 12-04: stay signed in while in use). */
+export const DEFAULT_SESSION_TTL_MS=90*24*60*60*1000;
+/** Browser cookie lifetime: RFC 6265bis caps a cookie at 400 days. The server-side session expiry, not the cookie, decides whether a login is valid. */
+export const SESSION_COOKIE_MAX_AGE_S=400*24*60*60;
 const MAX_CONFIGURED_SESSION_TTL_MS=90*24*60*60*1000;
 const MIN_CONFIGURED_SESSION_TTL_MS=60*1000;
 const MAX_SESSIONS=10000;
@@ -31,10 +33,18 @@ function createSessionStore({records=[],save=async()=>{},now=Date.now,maxSession
   get(token){if(typeof token!=='string')return;const hash=tokenHash(token);if(revoked.has(hash))return;const record=current.get(hash);return record?.expiry>now()?{id:record.id,revision:record.revision,expiry:record.expiry}:undefined;},
   issue(session){if(!validId(session?.id)||!Number.isSafeInteger(session.revision)||session.revision<1||!Number.isSafeInteger(session.expiry)||session.expiry<=now())throw Error('Invalid session');return transaction(records=>{
    for(const [hash,record] of records)if(record.expiry<=now())records.delete(hash);
-   while(records.size>=maxSessions)records.delete(records.keys().next().value);
+   // At capacity the session used longest ago (earliest expiry, since every use renews it) makes room.
+   while(records.size>=maxSessions){let oldest;for(const [hash,record] of records)if(oldest===undefined||record.expiry<records.get(oldest).expiry)oldest=hash;records.delete(oldest);}
    const token=randomBytes(32).toString('base64url'),hash=tokenHash(token);records.set(hash,{tokenHash:hash,id:session.id,revision:session.revision,expiry:session.expiry});return {changed:true,value:token};
   });},
   revoke(token){if(typeof token!=='string')return Promise.resolve(false);const hash=tokenHash(token);if(!current.has(hash))return Promise.resolve(false);revoked.add(hash);const pending=transaction(records=>{const changed=records.delete(hash);return {changed,value:changed};});pending.then(()=>revoked.delete(hash),error=>{void error;});return pending;},
+  /** Move a live session's expiry later; a revoked, expired or unknown token, or an earlier expiry, changes nothing.
+   * @returns {Promise<boolean>} Whether the expiry moved.
+   */
+  extend(token,expiry){if(typeof token!=='string'||!Number.isSafeInteger(expiry))return Promise.resolve(false);const hash=tokenHash(token);return transaction(records=>{
+   const record=records.get(hash);if(revoked.has(hash)||!record||record.expiry<=now()||expiry<=record.expiry)return {changed:false,value:false};
+   records.set(hash,{...record,expiry});return {changed:true,value:true};
+  });},
   revokeAccount(id){return transaction(records=>{let removed=0;for(const [hash,record] of records)if(record.id===id){records.delete(hash);removed++;}return {changed:removed>0,value:removed};});},
   flush(){return latest;},
   size(){return current.size;},
@@ -81,9 +91,9 @@ export function resolveSessionFile(accountFile,configured){
  return configured??join(dirname(accountFile),'sessions.json');
 }
 
-/** Read the bounded login lifetime from the gateway environment.
+/** Read how long a login lasts after its last use from the gateway environment (`MUSE_SESSION_TTL_MS`).
  * @param {object} environment Gateway environment.
- * @returns {number} Session lifetime in milliseconds.
+ * @returns {number} Session idle lifetime in milliseconds.
  */
 export function resolveSessionTtlMs(environment=process.env){
  const value=environment.MUSE_SESSION_TTL_MS;

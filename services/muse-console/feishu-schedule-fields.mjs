@@ -185,6 +185,12 @@ function displayValue(value, depth = 0) {
  return '暂无法显示';
 }
 
+// A link cell (a 父记录 or another linked record) as Feishu's search answers it: the linked record ids.
+function linkIds(value) {
+ return object(value) && Array.isArray(value.link_record_ids) && value.link_record_ids.every(item => typeof item === 'string')
+  ? value.link_record_ids : null;
+}
+
 function recordFields(record) {
  if (!id(record?.record_id, RECORD_ID) || !object(record.fields)) throw fail('飞书返回的排期记录无效。', 502);
  return record.fields;
@@ -193,7 +199,7 @@ function recordFields(record) {
 /**
  * Resolve one schedule mapping against the selected Feishu view's metadata.
  * @param {{mapping:object,fields:object[],visibleFieldIds:string[],publicOrigin?:string,projectPath?:string}} options Stable field IDs and expected numeric field types, API metadata, ordered visible IDs, and the Muse origin for hyperlink project references.
- * @returns {object} Search fields, ordered display metadata, and record conversion methods. A single-select delivery is true only for `deliveredOption`. `deliveryStatus(record)` returns its exact option ID, or null for an empty cell or checkbox. Set `pendingOption` to null to clear the cell on undo, or to the ID of an existing option. Invalid configuration or upstream cells carry HTTP 502, while invalid write fields carry HTTP 400.
+ * @returns {object} Search fields, ordered display metadata (`mapped` is true for a field a schedule key uses), and record conversion methods. `display(record)` gives each visible cell's text; a link cell (a 父记录 and the like) carries the linked record ids as `links` and no text. A single-select delivery is true only for `deliveredOption`. `deliveryStatus(record)` returns its exact option ID, or null for an empty cell or checkbox. Set `pendingOption` to null to clear the cell on undo, or to the ID of an existing option. Invalid configuration or upstream cells carry HTTP 502, while invalid write fields carry HTTP 400.
  */
 export function createFeishuScheduleFields(options) {
  const {mapping, fields, visibleFieldIds} = options;
@@ -231,7 +237,7 @@ export function createFeishuScheduleFields(options) {
   if (!id(fieldId, FIELD_ID) || !metadata.has(fieldId) || visible.has(fieldId)) throw fail('飞书视图字段顺序无效。', 502);
   visible.add(fieldId);
   const {field_name:name, type} = metadata.get(fieldId);
-  return Object.freeze({id:fieldId, name, type});
+  return Object.freeze({id:fieldId, name, type, mapped:used.has(fieldId)});
  }));
  const fieldNames = Object.freeze([...new Set([...displayFields.map(field => field.name), ...[...mapped.values()].map(field => field.name)])]);
 
@@ -240,6 +246,9 @@ export function createFeishuScheduleFields(options) {
   return displayFields.map(({id, name, type}) => {
    const value = Object.hasOwn(cells, name) ? cells[name] : undefined;
    const date = type === TYPE.DATE ? dayFromTimestamp(value) : null;
+   const links = date === null ? linkIds(value) : null;
+   // A link cell names records, not text; the page shows the linked records' 剧名.
+   if (links) return {id, name, value:'', links};
    return {id, name, value:date ?? displayValue(value)};
   });
  }

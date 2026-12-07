@@ -415,7 +415,7 @@ describe('durable page discovery coordination', () => {
     try {
       expect(await f.manager.list()).toHaveLength(4);
       for (const item of await f.manager.list()) expect(item).toMatchObject({ state: 'not_configured', count: 0, newWorks: 0,
-        lastSuccessAt: null, lastPublishedAt: null, nextRunAt: null, coverage: '尚无真实发现覆盖' });
+        lastSuccessAt: null, lastPublishedAt: null, nextRunAt: null, coverage: '还没开始扩库' });
       await f.manager.tick();
       await expect(f.manager.request('hongguo')).rejects.toThrow('尚未配置发现入口');
       expect(f.persistentQueue.run).not.toHaveBeenCalled();

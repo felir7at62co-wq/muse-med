@@ -2,10 +2,11 @@
 // people in with Feishu and relays each of their computers (「我的电脑」). The app keeps
 // the gateway's session credential in the phone's secure store and sends it as the
 // gateway's session cookie; the native cookie jar keeps its own copy as well.
+import { productionOrigin } from '../../muse-gateway.json'
 import * as SecureStore from '../storage'
 
 /** The gateway this build talks to; a test build for a gateway on this computer sets EXPO_PUBLIC_MUSE_ORIGIN. */
-export const MUSE_ORIGIN = (process.env.EXPO_PUBLIC_MUSE_ORIGIN ?? 'https://muse.aigc-pipeline.cn').trim().replace(/\/+$/u, '')
+export const MUSE_ORIGIN = (process.env.EXPO_PUBLIC_MUSE_ORIGIN ?? productionOrigin).trim().replace(/\/+$/u, '')
 
 /** The gateway's session cookie (services/muse-accounts, MUSE_COOKIE_NAME's default). */
 export const SESSION_COOKIE = '__Host-muse'

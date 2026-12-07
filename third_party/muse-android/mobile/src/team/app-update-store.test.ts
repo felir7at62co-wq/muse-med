@@ -6,14 +6,13 @@ import type { AndroidReleaseInfo } from './app-update.ts'
 let hooks: ReturnType<typeof registerHooks> | undefined
 let updateStore: typeof import('./app-update-store.ts')
 
+const FEED = 'https://muse.tos-cn-beijing.volces.com/releases/feeds/android/download.json'
 const SAMPLE_RELEASE: AndroidReleaseInfo = {
   version: '0.4.0',
-  apkName: 'ds-bot-0.4.0-arm64.apk',
+  apkName: 'Muse-0.4.0.apk',
   sha256: 'a'.repeat(64),
   size: 40_000_000,
-  downloadUrls: ['https://example.com/ds-bot-0.4.0-arm64.apk'],
-  releasePageUrl: 'https://github.com/Fei2411/DS-Bot/releases/tag/v0.4.0',
-  notes: 'Bug fixes',
+  downloadUrls: ['https://muse.aigc-pipeline.cn/downloads/android/0.4.0/Muse-0.4.0.apk'],
 }
 
 interface StoreMocks {
@@ -30,7 +29,7 @@ interface StoreMocks {
 const mocks: StoreMocks = {
   prefs: {},
   checkImpl: async () => ({ status: 'available', release: SAMPLE_RELEASE, etag: '"e1"' }),
-  downloadImpl: async () => ({ path: '/cache/updates/ds-bot-0.4.0-arm64.apk', size: 40_000_000, sha256: 'a'.repeat(64) }),
+  downloadImpl: async () => ({ path: '/cache/updates/Muse-0.4.0.apk', size: 40_000_000, sha256: 'a'.repeat(64) }),
   cancelCalls: 0,
   cleanupCalls: [],
   cachedApk: null,
@@ -46,6 +45,7 @@ before(async () => {
         || specifier === 'react-native'
         || specifier === 'expo-constants'
         || specifier === '../store.ts'
+        || specifier === '../muse/release.ts'
         || specifier === './app-update.ts'
         || specifier === './app-update-native'
       ) {
@@ -80,6 +80,9 @@ before(async () => {
           `,
         }
       }
+      if (url === 'mock:upd:../muse/release.ts') {
+        return { format: 'module', shortCircuit: true, source: `export const UPDATE_FEED_URL = ${JSON.stringify(FEED)}` }
+      }
       if (url === 'mock:upd:./app-update.ts') {
         return {
           format: 'module',
@@ -88,11 +91,6 @@ before(async () => {
             export const AUTO_CHECK_INTERVAL_MS = 21600000
             export const checkAndroidUpdate = (args) => globalThis.__updMocks.checkImpl(args)
             export const isNewerVersion = (a, b) => a !== b && a > b
-            export const normalizeMirrorBase = (raw) => {
-              const trimmed = raw.trim().replace(/\\/+$/, '')
-              if (!trimmed) return ''
-              return trimmed.startsWith('https://') ? trimmed : null
-            }
           `,
         }
       }
@@ -136,7 +134,7 @@ function resetMocks() {
   mocks.canInstall = true
   mocks.progressListeners.clear()
   mocks.checkImpl = async () => ({ status: 'available', release: SAMPLE_RELEASE, etag: '"e1"' })
-  mocks.downloadImpl = async () => ({ path: '/cache/updates/ds-bot-0.4.0-arm64.apk', size: 40_000_000, sha256: 'a'.repeat(64) })
+  mocks.downloadImpl = async () => ({ path: '/cache/updates/Muse-0.4.0.apk', size: 40_000_000, sha256: 'a'.repeat(64) })
   updateStore.resetAppUpdateStoreForTest()
 }
 
@@ -178,29 +176,34 @@ test('cancel followed by immediate redownload uses generation tokens so stale ca
   await first
   assert.equal(updateStore.getAppUpdateState().phase, 'downloading', 'stale cancel rejection must not overwrite active redownload')
 
-  resolveSecond({ path: '/cache/updates/ds-bot-0.4.0-arm64.apk', size: 40_000_000, sha256: 'a'.repeat(64) })
+  resolveSecond({ path: '/cache/updates/Muse-0.4.0.apk', size: 40_000_000, sha256: 'a'.repeat(64) })
   await second
   assert.equal(updateStore.getAppUpdateState().phase, 'ready')
   assert.equal(attempts, 2)
 })
 
-test('saving a new mirror invalidates an in-flight update check and prevents stale overwrite', async () => {
+test('the check asks Muse\'s feed and remembers the answer under that feed', async () => {
   resetMocks()
-  let resolveStaleCheck!: (val: any) => void
-  mocks.checkImpl = () => new Promise(res => { resolveStaleCheck = res })
+  const asked: any[] = []
+  mocks.checkImpl = async (args) => { asked.push(args); return { status: 'available', release: SAMPLE_RELEASE, etag: '"e1"' } }
+  await updateStore.checkForAppUpdate({ manual: true })
+  assert.equal(asked[0].feedUrl, FEED)
+  assert.equal(asked[0].currentVersion, '0.3.10')
+  assert.equal(updateStore.getAppUpdateState().phase, 'available')
+  assert.equal(JSON.parse(mocks.prefs.updateSnapshot).feed, FEED)
+})
 
-  const firstCheck = updateStore.checkForAppUpdate({ manual: true })
-  assert.equal(updateStore.getAppUpdateState().phase, 'checking')
-  await new Promise(resolve => setImmediate(resolve))
-
-  const saved = await updateStore.saveUpdateMirror('https://mirror.example.com/ds-bot/')
-  assert.deepEqual(saved, { ok: true, value: 'https://mirror.example.com/ds-bot' })
-  assert.equal(updateStore.getAppUpdateState().phase, 'idle')
-
-  // Stale check finishes later: must be completely ignored.
-  resolveStaleCheck({ status: 'available', release: SAMPLE_RELEASE, etag: '"old"' })
-  await firstCheck
-  assert.equal(updateStore.getAppUpdateState().phase, 'idle')
+test('an answer saved from another source, such as DS Bot\'s GitHub releases, is dropped and checked again', async () => {
+  resetMocks()
+  let networkCalls = 0
+  mocks.checkImpl = async () => { networkCalls += 1; return { status: 'up-to-date' } }
+  mocks.prefs = {
+    updateMirror: '',
+    updateSnapshot: JSON.stringify({ appVersion: '0.3.10', mirror: '', checkedAt: Date.now() - 10_000, status: 'available', release: { ...SAMPLE_RELEASE, version: '0.4.5' } }),
+  }
+  await updateStore.checkForAppUpdate({ manual: false })
+  assert.equal(networkCalls, 1)
+  assert.equal(updateStore.getAppUpdateState().phase, 'up-to-date')
   assert.equal(updateStore.getAppUpdateState().release, null)
 })
 
@@ -208,12 +211,11 @@ test('cold-start check hydrates persisted verified APK snapshot without re-fetch
   resetMocks()
   let networkCalls = 0
   mocks.checkImpl = async () => { networkCalls += 1; return { status: 'up-to-date' } }
-  mocks.cachedApk = { path: '/cache/updates/ds-bot-0.4.0-arm64.apk', size: 40_000_000, sha256: 'a'.repeat(64) }
+  mocks.cachedApk = { path: '/cache/updates/Muse-0.4.0.apk', size: 40_000_000, sha256: 'a'.repeat(64) }
   mocks.prefs = {
-    updateMirror: '',
     updateSnapshot: JSON.stringify({
       appVersion: '0.3.10',
-      mirror: '',
+      feed: FEED,
       checkedAt: Date.now() - 10_000,
       status: 'available',
       release: SAMPLE_RELEASE,
@@ -224,7 +226,7 @@ test('cold-start check hydrates persisted verified APK snapshot without re-fetch
   await updateStore.checkForAppUpdate({ manual: false })
   assert.equal(networkCalls, 0)
   assert.equal(updateStore.getAppUpdateState().phase, 'ready')
-  assert.equal(updateStore.getAppUpdateState().cached?.path, '/cache/updates/ds-bot-0.4.0-arm64.apk')
+  assert.equal(updateStore.getAppUpdateState().cached?.path, '/cache/updates/Muse-0.4.0.apk')
 
   // Simulate upgrading installed version to 0.4.0: stale snapshot ignored, leftover cache cleaned immediately.
   resetMocks()

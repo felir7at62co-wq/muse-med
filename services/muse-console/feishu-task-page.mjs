@@ -1,5 +1,5 @@
 /** The V2 Feishu schedule page and its forms, independent of the native task store. */
-import {escape} from './html.mjs';
+import {escape,icon,ICONS} from './html.mjs';
 
 const RECORD = /^rec[A-Za-z0-9]{1,128}$/u;
 const CREATE_TOKEN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
@@ -127,16 +127,26 @@ function editorBody({base,path,task,feishu,csrf,projectUrl,projectHref}){
  </section>`;
 }
 
-function gridBody(feishu,rows,path){
- const fields=feishu.columns.map(({type})=>COLUMNS.get(type)??TEXT_COLUMN);
+function gridBody(feishu,all,path){
+ // A link cell (父记录 and the like) shows the 剧名 of the records it names, or how many when they have none.
+ const titles=new Map(all.map(row=>[row.id,row.project]));
+ const linked=links=>{const named=links.map(id=>titles.get(id)).filter(Boolean);return named.length===links.length?named.join('、'):`${links.length} 条记录`;};
+ all=all.map(row=>row.display.some(cell=>cell.links)?{...row,display:row.display.map(cell=>cell.links?{...cell,value:cell.links.length?linked(cell.links):''}:cell)}:row);
+ // A record with no 剧名 and no filled cell is a blank row left in Feishu; one count stands for all of them. A link to
+ // another record is where the row sits, not what it holds.
+ const rows=all.filter(row=>row.project||row.display.some(({value,links})=>value&&!links));
+ // A field no schedule key uses and no shown record fills (Feishu's default 文本 5 and the like) only widens the grid.
+ const keep=feishu.columns.map((column,index)=>index===0||column.mapped||rows.some(row=>row.display[index]?.value));
+ const shown=feishu.columns.filter((_,index)=>keep[index]),hidden=feishu.columns.filter((_,index)=>!keep[index]);
+ const fields=shown.map(({type})=>COLUMNS.get(type)??TEXT_COLUMN);
  const columns=fields.map(({width},index)=>index===0?'<col class="task-grid-lead">':`<col style="width:${width}px">`).join('');
  const gridWidth=fields.slice(1).reduce((sum,{width})=>sum+width,ACTION_WIDTH);
- const headers=feishu.columns.map(({name})=>{
+ const headers=shown.map(({name})=>{
   const label=escape(name);
   return `<th scope="col" title="${label}">${label}</th>`;
  }).join('');
  const records=rows.map(row=>{
-  const cells=row.display.map(({value},index)=>{
+  const cells=row.display.filter((_,index)=>keep[index]).map(({value},index)=>{
    const text=escape(value);
    return `<td data-format="${fields[index].format}">${text?`<span class="task-grid-value" title="${text}">${text}</span>`:''}</td>`;
   }).join('');
@@ -144,7 +154,7 @@ function gridBody(feishu,rows,path){
   const href=escape(`${path}?${new URLSearchParams({edit:row.id})}#task-editor`);
   return `<tr>${cells}<td class="task-grid-operation"><a href="${href}" aria-label="${editLabel}">编辑</a></td></tr>`;
  }).join('');
- return `<div class="card task-grid-card" data-feishu-task-content>
+ return `<p class="swipehint" aria-hidden="true">${icon(ICONS.right)}左右滑动看其余列</p><div class="card task-grid-card" data-feishu-task-content>
   <div class="task-grid-meta"><h2 id="task-grid-heading">${escape(feishu.name)}</h2><span>${rows.length} 条记录 · ${fields.length} 个字段</span></div>
   <div class="tw task-grid-scroll" data-feishu-task-scroll tabindex="0" role="region" aria-labelledby="task-grid-heading">
    <table class="task-grid" style="--task-grid-columns:${gridWidth}px" aria-labelledby="task-grid-heading">
@@ -152,7 +162,8 @@ function gridBody(feishu,rows,path){
     <thead><tr>${headers}<th scope="col" class="task-grid-operation">操作</th></tr></thead><tbody>${records}</tbody>
    </table>
   </div>
-  ${rows.length?'':'<p class="note task-grid-empty">当前飞书视图没有记录。</p>'}
+  ${[all.length?'':'当前飞书视图没有记录。',all.length>rows.length?`另有 ${all.length-rows.length} 条空记录没显示，在飞书里填写或删除。`:'',
+   hidden.length?`没有内容的字段没显示：${hidden.map(({name})=>name).join('、')}。`:''].filter(Boolean).map(text=>`<p class="note task-grid-empty">${escape(text)}</p>`).join('')}
  </div>`;
 }
 

@@ -3,26 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write third_party/plugins/muse-skill-evolution/README.md
 /:
-  en: 02ede57b0fbb07c8
-  zh: 31873a925cc23090
+  en: 03f1a8b226e6b1aa
+  zh: 98198eb31159fabf
 /muse-skill-evolution:
-  en: c5cc8eb553e150c7
-  zh: 4ab6a71a8ea425d1
+  en: ea10966cf6050ce8
+  zh: 43e46e5b56a224bb
 /muse-skill-evolution/learning-and-ownership:
-  en: d02b88874783fc10
-  zh: 4b9072e901e08e32
+  en: cd162d6f469d94e4
+  zh: 5cc03cd3d019e919
 /muse-skill-evolution/management-and-files:
-  en: b2a8aa3de6d4e7da
-  zh: 910191f2c6b2b608
+  en: 60be5f1a4f323dae
+  zh: 385b030751b256e2
 /muse-skill-evolution/product-feedback:
   en: 821b8c20c9341208
   zh: 8e31cbcabe9f3f0b
+/muse-skill-evolution/after-exam-proposals:
+  en: cdf48a22cd5ae5f3
+  zh: 412e3a0d72b2e1f9
 /muse-skill-evolution/configuration-and-model-use:
-  en: ff18ed6f24e3d782
-  zh: 15e8b66b94a57ab4
+  en: 0b939a228ce495b9
+  zh: 446616eec089d983
 /muse-skill-evolution/model-experience:
-  en: ddc6b285f8bc1bbc
-  zh: fcdd5854fbb2cc6b
+  en: 7c33ff0e74980367
+  zh: 57448059140c8b99
 /muse-skill-evolution/development:
   en: 174a706134328752
   zh: 3073ed171dc6ef4a

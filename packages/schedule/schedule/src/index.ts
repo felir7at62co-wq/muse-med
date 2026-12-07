@@ -12,7 +12,7 @@ import { delegationDepthOf } from '@deepseek-ai/dsh-subagent'
 import { SessionId as toSessionId, type SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
-import { ScheduleRuntime, type ScheduleRuntimeLimits } from './runtime.ts'
+import { ScheduleActivationPendingError, ScheduleRuntime, type ScheduleRuntimeLimits } from './runtime.ts'
 import { scheduleDomain, scheduleTaskSchema, type ScheduleTask } from './storage.ts'
 import { deliveryHistoryPage } from './delivery-history.ts'
 import { createScheduleRecord, updateScheduleRecord } from './update.ts'
@@ -111,6 +111,12 @@ export interface Config {
    * defaults to 60. A skipped round is logged, counted on `deliveryHeld.skipped`, and reported to the hold providers.
    */
   heldSkipMinutes?: number
+  /**
+   * Seconds a due reminder waits for the Session activation provider when none is mounted, counted from plugin load or
+   * from the provider's unload; omission defaults to 60, and 0 does not wait. The reminder stays due without a warning
+   * and is delivered when the provider mounts. When the wait runs out first, the delivery fails and is logged.
+   */
+  activationWaitSeconds?: number
 }
 
 /**
@@ -142,6 +148,9 @@ const DEFAULT_HELD_RECHECK_SECONDS = 60
 
 /** Wait of a held recurring reminder before its further rounds are skipped, applied when the deployment states none. */
 const DEFAULT_HELD_SKIP_MINUTES = 60
+
+/** Wait of a due reminder for the Session activation provider, applied when the deployment states none. */
+const DEFAULT_ACTIVATION_WAIT_SECONDS = 60
 
 /** Page size of a task list request that states none. */
 export const DEFAULT_LIST_LIMIT = 100
@@ -270,6 +279,7 @@ export class ScheduleService extends TypertRemoteService {
     heldRecheckSeconds: z.number().step(1).min(1).max(86_400).default(DEFAULT_HELD_RECHECK_SECONDS),
     localTimeZone: z.string(),
     heldSkipMinutes: z.number().step(1).min(1).max(10_080).default(DEFAULT_HELD_SKIP_MINUTES),
+    activationWaitSeconds: z.number().step(1).min(0).max(3_600).default(DEFAULT_ACTIVATION_WAIT_SECONDS),
   })
 
   /** Resolved retention and admission limits shared with the runtime that appends acknowledgments. */
@@ -280,6 +290,8 @@ export class ScheduleService extends TypertRemoteService {
   private notifications: Promise<void> = Promise.resolve()
   private runtime: ScheduleRuntime | undefined
   private resolveWebAgent: ((sessionId: SessionId) => Promise<Agent>) | undefined
+  /** End of the current wait for the activation provider, from load or from the provider's unload. */
+  private activationWaitEnd: number
   private readonly holds = new Map<ScheduleHoldCheck, ScheduleHoldOptions>()
   private stopping = false
 
@@ -289,6 +301,8 @@ export class ScheduleService extends TypertRemoteService {
    */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'schedule')
+    const activationWaitMs = (config.activationWaitSeconds ?? DEFAULT_ACTIVATION_WAIT_SECONDS) * 1_000
+    this.activationWaitEnd = Date.now() + activationWaitMs
     ctx.inject(['sessionController'], (webCtx) => {
       webCtx.effect(() => {
         this.resolveWebAgent = async (sessionId) => {
@@ -298,7 +312,10 @@ export class ScheduleService extends TypertRemoteService {
         }
         // Resume overdue tasks when the Web activation provider becomes ready.
         this.runtime?.requestDrive()
-        return () => { this.resolveWebAgent = undefined }
+        return () => {
+          this.resolveWebAgent = undefined
+          this.activationWaitEnd = Date.now() + activationWaitMs
+        }
       })
     })
     this.limits = {
@@ -356,8 +373,9 @@ export class ScheduleService extends TypertRemoteService {
         () => { this.emitChanged() },
         this.limits,
         (sessionId) => {
-          if (this.resolveWebAgent === undefined) throw new Error('schedule: no Session activation provider')
-          return this.resolveWebAgent(sessionId)
+          if (this.resolveWebAgent !== undefined) return this.resolveWebAgent(sessionId)
+          if (Date.now() < this.activationWaitEnd) throw new ScheduleActivationPendingError(this.activationWaitEnd)
+          throw new Error('schedule: no Session activation provider')
         },
         (sessionId) => {
           for (const check of this.holds.keys()) {

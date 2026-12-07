@@ -14,6 +14,7 @@ while [ $# -gt 0 ]; do case $1 in
   *) echo "unknown option $1" >&2; exit 64;; esac; shift; done
 source "$(dirname "$0")/env.sh"
 source "$(dirname "$0")/live-profile.sh"
+source "$(dirname "$0")/stop-report.sh"
 GATE=(python3 "$OPS/server/gate.py")
 RECEIPT=$OPS/prepared.json
 r() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$RECEIPT" "$1"; }
@@ -87,7 +88,7 @@ PRIOR=$(systemctl show $UNIT -p MainPID --value)
 
 say "stop $UNIT (pid $PRIOR)"
 PHASE=stopped
-systemctl stop $UNIT
+stop_with_report $UNIT "$PRIOR"
 [ "$(systemctl is-active $UNIT || true)" != active ] || die "service still active"
 
 say "back up small state (home without profiles, attachments, runtimes, caches; root-only)"

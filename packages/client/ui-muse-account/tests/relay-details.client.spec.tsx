@@ -3,7 +3,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { MuseAccountProfile, MuseAccountRelayDetails as RelayDetails } from '@deepseek-ai/dsh-muse-account/types'
+import type { MuseAccountProfile, MuseAccountRelayDetails as RelayDetails, MuseAccountRelayUsage as RelayUsage } from '@deepseek-ai/dsh-muse-account/types'
 import { MuseAccountDetails } from '../src/client/MuseAccountDetails.tsx'
 import { MuseAccountSection, type MuseAccountInjected, type MuseAccountSectionProps } from '../src/client/MuseAccountSection.tsx'
 import { en, zh } from '../src/client/locales.ts'
@@ -16,27 +16,28 @@ const RELAY: RelayDetails = {
   protocol: 'account-data-v1',
   account: { id: '0123456789abcdef' as RelayDetails['account']['id'], username: 'writer' },
   availability: { profile: 'unavailable', groups: 'unavailable', feishuOrganization: 'unavailable' },
-  usage: {
-    version: 1, coverage: { transport: 'relay-only', direct: 'unobserved' }, from: '2026-10-19', to: '2026-11-17',
-    summary: { requests: 101, completedRequests: 98, failedRequests: 3, pendingRequests: 0, unknownRequests: 0,
-      reportedUsageRequests: 98, partialUsageRequests: 0, unreportedUsageRequests: 3,
-      inputTokens: 1_200_000, outputTokens: 18_000, totalTokens: 1_218_000 },
-    health: { state: 'ok' }, nextCursor: 'opaque-next-cursor',
-    items: [
-      { requestId: 'request-one' as RelayDetails['usage']['items'][number]['requestId'],
-        startedAt: '2026-11-16T08:30:03.036Z', finishedAt: '2026-11-16T08:30:04.000Z',
-        channel: 'desktop-relay', route: 'deepseek-official', state: 'completed', usageStatus: 'reported',
-        requestedModel: 'requested-model', forwardedModel: 'forwarded-model', responseModel: 'deepseek-flash',
-        usage: { prompt_tokens: 12034, completion_tokens: 3838, total_tokens: 15872,
-          prompt_cache_hit_tokens: 384, completion_tokens_details: { reasoning_tokens: 1457 } },
-        upstreamStatus: 200, clientStatus: 200, errorKind: null },
-      { requestId: 'request-two' as RelayDetails['usage']['items'][number]['requestId'],
-        startedAt: '2026-11-16T08:29:00.000Z', finishedAt: null,
-        channel: 'cloud-relay', route: null, state: 'failed', usageStatus: 'unreported',
-        requestedModel: null, forwardedModel: null, responseModel: null, usage: null,
-        upstreamStatus: null, clientStatus: 502, errorKind: 'transport' },
-    ],
-  },
+}
+
+const USAGE: RelayUsage = {
+  version: 1, coverage: { transport: 'relay-only', direct: 'unobserved' }, from: '2026-10-19', to: '2026-11-17',
+  summary: { requests: 101, completedRequests: 98, failedRequests: 3, pendingRequests: 0, unknownRequests: 0,
+    reportedUsageRequests: 98, partialUsageRequests: 0, unreportedUsageRequests: 3,
+    inputTokens: 1_200_000, outputTokens: 18_000, totalTokens: 1_218_000 },
+  health: { state: 'ok' }, nextCursor: 'opaque-next-cursor',
+  items: [
+    { requestId: 'request-one' as RelayUsage['items'][number]['requestId'],
+      startedAt: '2026-11-16T08:30:03.036Z', finishedAt: '2026-11-16T08:30:04.000Z',
+      channel: 'desktop-relay', route: 'deepseek-official', state: 'completed', usageStatus: 'reported',
+      requestedModel: 'requested-model', forwardedModel: 'forwarded-model', responseModel: 'deepseek-flash',
+      usage: { prompt_tokens: 12034, completion_tokens: 3838, total_tokens: 15872,
+        prompt_cache_hit_tokens: 384, completion_tokens_details: { reasoning_tokens: 1457 } },
+      upstreamStatus: 200, clientStatus: 200, errorKind: null },
+    { requestId: 'request-two' as RelayUsage['items'][number]['requestId'],
+      startedAt: '2026-11-16T08:29:00.000Z', finishedAt: null,
+      channel: 'cloud-relay', route: null, state: 'failed', usageStatus: 'unreported',
+      requestedModel: null, forwardedModel: null, responseModel: null, usage: null,
+      upstreamStatus: null, clientStatus: 502, errorKind: 'transport' },
+  ],
 }
 
 const PROFILE: MuseAccountProfile = {
@@ -62,15 +63,17 @@ function copy(dictionary: typeof en): MuseAccountSectionProps['t'] {
     (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), dictionary[key])) as MuseAccountSectionProps['t']
 }
 
-function mount(details: MuseAccountInjected['details'] = async () => ({ ok: true, value: RELAY }), dictionary = en) {
+function mount(details: MuseAccountInjected['details'] = async () => ({ ok: true, value: RELAY }), dictionary = en,
+  usage: MuseAccountInjected['usage'] = async () => ({ ok: true, value: USAGE }), usageTimeoutMs = 60_000) {
   const onInvalidSession = vi.fn()
-  const page = render(<MuseAccountDetails details={details} t={copy(dictionary)} onInvalidSession={onInvalidSession} />)
+  const page = render(<MuseAccountDetails details={details} detailsTimeoutMs={60_000} usage={usage} usageTimeoutMs={usageTimeoutMs}
+    t={copy(dictionary)} onInvalidSession={onInvalidSession} />)
   return { ...page, onInvalidSession }
 }
 
 it('shows the actual relay summary and request fields with explicit unavailable group and department states', async () => {
   mount(undefined, zh)
-  await screen.findByText(zh.groupsNotProvided)
+  await screen.findByText('第 1–2 条，共 101 条')
   expect(screen.getByText(zh.departmentsNotProvided)).toBeDefined()
   expect(screen.queryByText(zh.noGroups)).toBeNull()
   expect(screen.queryByText(zh.feishuDepartmentsEmpty)).toBeNull()
@@ -81,8 +84,11 @@ it('shows the actual relay summary and request fields with explicit unavailable 
   expect(screen.queryByRole('table', { name: zh.usageByDay })).toBeNull()
   const summary = document.querySelector('[data-muse-usage-summary]')!
   expect(summary.textContent).toContain('请求数101')
-  expect(summary.textContent).toContain('总 Token1,218,000')
+  expect(summary.textContent).toContain('总 Token121.8万')
+  // The summary reads short in Chinese and keeps the exact count on hover.
+  expect(within(summary as HTMLElement).getByText('121.8万').getAttribute('title')).toBe('1,218,000')
   expect(summary.textContent).toContain('未回报用量请求数3')
+  expect(screen.getByText(zh.accountScope)).toBeDefined()
   const rows = within(screen.getByRole('table', { name: zh.usageRequests })).getAllByRole('row')
   expect(rows[1]?.textContent).toContain('deepseek-flash已完成请求HTTP 200供应方已回报桌面中转')
   expect(rows[1]?.textContent).not.toContain('deepseek-official')
@@ -105,13 +111,14 @@ it('shows historical totals first and keeps overlapping detail measurements sepa
   mount(async () => ({ ok: true, value }), zh)
   const history = await screen.findByRole('region', { name: zh.historyTitle })
   const details = screen.getByRole('region', { name: zh.relayDetailTitle })
+  await within(details).findByText('第 1–2 条，共 101 条')
   expect(document.querySelector('[data-muse-account-details]')?.firstElementChild).toBe(history)
-  expect(within(history).getByText('7,080,000')).toBeDefined()
+  expect(within(history).getByText('708万')).toBeDefined()
   expect(history.textContent).toContain('196 / 200 次请求回报此项')
   expect(within(history).getByText('累计区间：2026-10-01 至 2026-11-17（含首尾日期，北京时间）')).toBeDefined()
   expect(within(history).getByText('历史记录起点：2026/10/3 00:30:00（北京时间）')).toBeDefined()
   expect(within(details).getByText(zh.historyOverlap)).toBeDefined()
-  expect(details.querySelector('[data-muse-usage-summary]')?.textContent).toContain('总 Token1,218,000')
+  expect(details.querySelector('[data-muse-usage-summary]')?.textContent).toContain('总 Token121.8万')
   expect(within(history).queryByText(zh.historyLimited)).toBeNull()
   expect(within(history).queryByText(zh.historyDegraded)).toBeNull()
   const snapshot = {
@@ -128,8 +135,14 @@ it('removes loaded historical usage and profile data when a refresh finds an exp
     availability: { profile: 'available', groups: 'available', feishuOrganization: 'available' } }
   const details = vi.fn<MuseAccountInjected['details']>()
     .mockResolvedValueOnce({ ok: true, value: loaded })
+  const usage = vi.fn<MuseAccountInjected['usage']>()
+    .mockResolvedValueOnce({ ok: true, value: USAGE })
     .mockResolvedValueOnce({ ok: false, code: 'muse-account/invalid-credentials' })
   const injected: MuseAccountInjected = {
+    gatewayRetryMs: 60_000,
+    detailsTimeoutMs: 60_000,
+    usageTimeoutMs: 60_000,
+    usage,
     status: async () => ({ ok: true, value: { state: 'signed-in', username: 'writer', verified: true,
       admin: true, adminUrl: 'https://muse.test/admin' } }),
     details,
@@ -142,7 +155,8 @@ it('removes loaded historical usage and profile data when a refresh finds an exp
   const section = { ...injected, t: copy(zh) } as MuseAccountSectionProps
   const page = render(<MuseAccountSection {...section} />)
   await screen.findByText('编剧团队')
-  expect(screen.getByText('7,080,000')).toBeDefined()
+  await screen.findByText('第 1–2 条，共 101 条')
+  expect(screen.getByText('708万')).toBeDefined()
   expect(screen.getByRole('button', { name: zh.adminManagement })).toBeDefined()
   fireEvent.click(screen.getByRole('button', { name: zh.refreshUsage }))
   await screen.findByText(zh['error.invalidCredentials'])
@@ -150,42 +164,44 @@ it('removes loaded historical usage and profile data when a refresh finds an exp
   expect(document.querySelector('[data-muse-account-details]')).toBeNull()
   expect(screen.queryByText('编剧团队')).toBeNull()
   expect(screen.queryByText('星河工作室 / 制作部 / 动画组')).toBeNull()
-  expect(screen.queryByText('7,080,000')).toBeNull()
+  expect(screen.queryByText('708万')).toBeNull()
   expect(screen.queryByRole('button', { name: zh.adminManagement })).toBeNull()
+  expect(details).toHaveBeenCalledOnce()
   await expect(page.container.textContent + '\n').toMatchFileSnapshot('./expected/relay-account-expired.zh.txt')
 })
 
 it('keeps historical totals independent while changing the detail period, paging and refreshing', async () => {
   const range = { from: '2026-11-11', to: '2026-11-17' }
-  const details = vi.fn<MuseAccountInjected['details']>(async request => ({ ok: true, value: {
-    ...RELAY, history: HISTORY, usage: request.period === '7d' ? { ...RELAY.usage, ...range,
-      summary: { ...RELAY.usage.summary, requests: 3, completedRequests: 2, failedRequests: 1,
-        reportedUsageRequests: 2, unreportedUsageRequests: 1, inputTokens: 4000, outputTokens: 20, totalTokens: 4020 },
-      items: request.cursor === undefined ? RELAY.usage.items : RELAY.usage.items.slice(1),
-      nextCursor: request.cursor === undefined ? 'seven-day-next' : null,
-    } : RELAY.usage,
-  } }))
-  mount(details, zh)
+  const details = vi.fn<MuseAccountInjected['details']>(async () => ({ ok: true, value: { ...RELAY, history: HISTORY } }))
+  const usage = vi.fn<MuseAccountInjected['usage']>(async request => ({ ok: true, value: request.period === '7d' ? { ...USAGE, ...range,
+    summary: { ...USAGE.summary, requests: 3, completedRequests: 2, failedRequests: 1,
+      reportedUsageRequests: 2, unreportedUsageRequests: 1, inputTokens: 4000, outputTokens: 20, totalTokens: 4020 },
+    items: request.cursor === undefined ? USAGE.items : USAGE.items.slice(1),
+    nextCursor: request.cursor === undefined ? 'seven-day-next' : null,
+  } : USAGE }))
+  mount(details, zh, usage)
   const history = await screen.findByRole('region', { name: zh.historyTitle })
+  await screen.findByText('第 1–2 条，共 101 条')
   const historicalText = history.textContent
   const summary = document.querySelector('[data-muse-usage-summary]')!
-  expect(summary.textContent).toContain('总 Token1,218,000')
+  expect(summary.textContent).toContain('总 Token121.8万')
   fireEvent.change(screen.getByRole('combobox'), { target: { value: '7d' } })
   await screen.findByText('统计区间：2026-11-11 至 2026-11-17（含首尾日期，UTC）')
-  expect(summary.textContent).toContain('总 Token4,020')
+  expect(summary.textContent).toContain('总 Token4020')
   expect(history.textContent).toBe(historicalText)
   expect(screen.getByText('累计区间：2026-10-01 至 2026-11-17（含首尾日期，北京时间）')).toBeDefined()
   fireEvent.click(screen.getByRole('button', { name: zh.nextPage }))
   await screen.findByText('第 3–3 条，共 3 条')
-  expect(details).toHaveBeenLastCalledWith({ period: '7d', offset: 2, limit: 50, cursor: 'seven-day-next', range })
+  expect(usage).toHaveBeenLastCalledWith({ period: '7d', offset: 2, limit: 50, cursor: 'seven-day-next', range })
   expect(history.textContent).toBe(historicalText)
-  expect(summary.textContent).toContain('总 Token4,020')
+  expect(summary.textContent).toContain('总 Token4020')
   fireEvent.click(screen.getByRole('button', { name: zh.refreshUsage }))
   await screen.findByText('第 1–2 条，共 3 条')
-  expect(details).toHaveBeenLastCalledWith({ period: '7d', offset: 0, limit: 50 })
+  expect(usage).toHaveBeenLastCalledWith({ period: '7d', offset: 0, limit: 50 })
   expect(history.textContent).toBe(historicalText)
-  expect(summary.textContent).toContain('总 Token4,020')
+  expect(summary.textContent).toContain('总 Token4020')
   expect(screen.getByText(zh.historyOverlap)).toBeDefined()
+  expect(details).toHaveBeenCalledOnce()
 })
 
 it('reports incomplete historical reads and missing counts without hiding current detail records', async () => {
@@ -199,32 +215,33 @@ it('reports incomplete historical reads and missing counts without hiding curren
   expect(within(history).getByText(en.historyLimited)).toBeDefined()
   expect(within(history).getByText(en.historyDegraded)).toBeDefined()
   expect(within(history).getByText('Historical recording started: Not reported (Beijing time)')).toBeDefined()
+  expect(await screen.findByText('deepseek-flash')).toBeDefined()
   expect(screen.queryByText(en.usageDegraded)).toBeNull()
-  expect(screen.getByText('deepseek-flash')).toBeDefined()
 })
 
 it('identifies a new account without historical requests only after a complete read', async () => {
   const history = { ...HISTORY, summary: { requests: 0, reported: 0, partial: 0, unknown: 0,
     inputTokens: null, outputTokens: null, totalTokens: null,
     inputTokensReports: 0, outputTokensReports: 0, totalTokensReports: 0 } }
-  const value: RelayDetails = { ...RELAY, history, usage: { ...RELAY.usage, items: [], nextCursor: null,
+  const value: RelayDetails = { ...RELAY, history }
+  const empty: RelayUsage = { ...USAGE, items: [], nextCursor: null,
     summary: { requests: 0, completedRequests: 0, failedRequests: 0, pendingRequests: 0, unknownRequests: 0,
       reportedUsageRequests: 0, partialUsageRequests: 0, unreportedUsageRequests: 0,
-      inputTokens: null, outputTokens: null, totalTokens: null } } }
-  const details = vi.fn<MuseAccountInjected['details']>()
-    .mockResolvedValueOnce({ ok: true, value })
-    .mockResolvedValueOnce({ ok: true, value: { ...value, history: { ...history, limited: true } } })
-  mount(details, zh)
+      inputTokens: null, outputTokens: null, totalTokens: null } }
+  const page = mount(async () => ({ ok: true, value }), zh, async () => ({ ok: true, value: empty }))
   const historical = await screen.findByRole('region', { name: zh.historyTitle })
   expect(within(historical).getByText(zh.historyEmpty)).toBeDefined()
   expect(within(historical).getAllByText(zh.notReported)).toHaveLength(3)
   expect(historical.textContent).toContain('0 / 0 次请求回报此项')
   expect(within(historical).queryByText(zh.historyLimited)).toBeNull()
   await expect(historical.textContent + '\n').toMatchFileSnapshot('./expected/relay-account-history-empty.zh.txt')
-  fireEvent.click(screen.getByRole('button', { name: zh.refreshUsage }))
-  await within(historical).findByText(zh.historyLimited)
-  expect(within(historical).queryByText(zh.historyEmpty)).toBeNull()
-  expect(within(historical).getAllByText(zh.notReported)).toHaveLength(3)
+  page.unmount()
+  mount(async () => ({ ok: true, value: { ...value, history: { ...history, limited: true } } }), zh,
+    async () => ({ ok: true, value: empty }))
+  const limited = await screen.findByRole('region', { name: zh.historyTitle })
+  expect(within(limited).getByText(zh.historyLimited)).toBeDefined()
+  expect(within(limited).queryByText(zh.historyEmpty)).toBeNull()
+  expect(within(limited).getAllByText(zh.notReported)).toHaveLength(3)
 })
 
 it('keeps historical supplier zeroes distinct from missing usage', async () => {
@@ -242,6 +259,7 @@ it('shows personal profile and account-level Feishu paths independently of the r
     availability: { profile: 'available', groups: 'available', feishuOrganization: 'available' } }
   mount(async () => ({ ok: true, value }), zh)
   await screen.findByText('星河工作室 / 制作部 / 动画组')
+  await screen.findByText('第 1–2 条，共 101 条')
   const profile = screen.getByRole('region', { name: zh.profileTitle })
   expect(within(profile).getByText('writer')).toBeDefined()
   expect(within(profile).getByText('林编剧')).toBeDefined()
@@ -251,7 +269,7 @@ it('shows personal profile and account-level Feishu paths independently of the r
   expect(screen.queryByText(zh.groupsNotProvided)).toBeNull()
   expect(screen.queryByText(zh.departmentsNotProvided)).toBeNull()
   expect(screen.getByText(zh.relayUsageScope)).toBeDefined()
-  expect(document.querySelector('[data-muse-usage-summary]')?.textContent).toContain('总 Token1,218,000')
+  expect(document.querySelector('[data-muse-usage-summary]')?.textContent).toContain('总 Token121.8万')
   const groups = screen.getByRole('region', { name: zh.groupsTitle })
   const snapshot = {
     profile: Array.from(profile.querySelectorAll('dl > div')).map(item => ({
@@ -276,7 +294,7 @@ it('shows verified department paths while detailed profile and Muse groups remai
   expect(screen.queryByText(zh.departmentsNotProvided)).toBeNull()
   expect(screen.queryByText(zh.noGroups)).toBeNull()
   expect(screen.queryByText(zh.feishuDepartmentsRelogin)).toBeNull()
-  expect(screen.getByText('deepseek-flash')).toBeDefined()
+  expect(await screen.findByText('deepseek-flash')).toBeDefined()
   const snapshot = {
     profile: screen.getByText(zh.profileNotProvided).textContent,
     groups: screen.getByText(zh.groupsNotProvided).textContent,
@@ -306,7 +324,7 @@ it('shows confirmed empty memberships without replacing real usage records', asy
   await screen.findByText(en.noGroups)
   expect(screen.getByText(en.feishuDepartmentsEmpty)).toBeDefined()
   expect(screen.queryByText(en.groupsNotProvided)).toBeNull()
-  expect(screen.getByText('deepseek-flash')).toBeDefined()
+  expect(await screen.findByText('deepseek-flash')).toBeDefined()
 })
 
 it('keeps unavailable directory sync distinct from an empty department membership', async () => {
@@ -319,7 +337,7 @@ it('keeps unavailable directory sync distinct from an empty department membershi
   expect(screen.queryByText(en.feishuDepartmentsRelogin)).toBeNull()
   expect(screen.queryByText('Departments synced: Not reported')).toBeNull()
   expect(screen.getByText('编剧团队')).toBeDefined()
-  expect(screen.getByText('deepseek-flash')).toBeDefined()
+  expect(await screen.findByText('deepseek-flash')).toBeDefined()
 })
 
 it('uses an account-level department name when its formatted path is missing', async () => {
@@ -330,70 +348,71 @@ it('uses an account-level department name when its formatted path is missing', a
   mount(async () => ({ ok: true, value }))
   await screen.findByText('动画组')
   expect(screen.queryByText('星河工作室 / 制作部 / 动画组')).toBeNull()
-  expect(screen.getByText('deepseek-flash')).toBeDefined()
+  expect(await screen.findByText('deepseek-flash')).toBeDefined()
 })
 
+function pagedUsage() {
+  return vi.fn<MuseAccountInjected['usage']>(async request => ({ ok: true, value: { ...USAGE,
+    items: request.cursor ? USAGE.items.slice(1) : USAGE.items, nextCursor: request.cursor ? null : 'opaque-next-cursor' } }))
+}
+
 it('uses server cursors for forward and backward pages without changing global totals', async () => {
-  const details = vi.fn<MuseAccountInjected['details']>(async request => ({ ok: true, value: {
-    ...RELAY, usage: { ...RELAY.usage, items: request.cursor ? RELAY.usage.items.slice(1) : RELAY.usage.items,
-      nextCursor: request.cursor ? null : 'opaque-next-cursor' },
-  } }))
-  mount(details)
-  await screen.findByText(en.groupsNotProvided)
-  expect(details).toHaveBeenLastCalledWith({ period: '30d', offset: 0, limit: 50 })
+  const details = vi.fn<MuseAccountInjected['details']>(async () => ({ ok: true, value: RELAY }))
+  const usage = pagedUsage()
+  mount(details, en, usage)
+  await screen.findByText('1–2 of 101')
+  expect(usage).toHaveBeenLastCalledWith({ period: '30d', offset: 0, limit: 50 })
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
   await screen.findByText('3–3 of 101')
-  expect(details).toHaveBeenLastCalledWith({ period: '30d', offset: 2, limit: 50, cursor: 'opaque-next-cursor',
+  expect(usage).toHaveBeenLastCalledWith({ period: '30d', offset: 2, limit: 50, cursor: 'opaque-next-cursor',
     range: { from: '2026-10-19', to: '2026-11-17' } })
-  expect(document.querySelector('[data-muse-usage-summary]')?.textContent).toContain('Total tokens1,218,000')
+  expect(document.querySelector('[data-muse-usage-summary]')?.textContent).toContain('Total tokens1.2M')
   expect(screen.getByRole('button', { name: en.nextPage }).hasAttribute('disabled')).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: en.previousPage }))
   await screen.findByText('1–2 of 101')
-  expect(details).toHaveBeenLastCalledWith({ period: '30d', offset: 0, limit: 50,
+  expect(usage).toHaveBeenLastCalledWith({ period: '30d', offset: 0, limit: 50,
     range: { from: '2026-10-19', to: '2026-11-17' } })
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
   await screen.findByText('3–3 of 101')
   fireEvent.change(screen.getByRole('combobox'), { target: { value: '7d' } })
-  await waitFor(() => { expect(details).toHaveBeenLastCalledWith({ period: '7d', offset: 0, limit: 50 }) })
+  await waitFor(() => { expect(usage).toHaveBeenLastCalledWith({ period: '7d', offset: 0, limit: 50 }) })
   expect(screen.getByRole('button', { name: en.previousPage }).hasAttribute('disabled')).toBe(true)
+  expect(details).toHaveBeenCalledOnce()
 })
 
 it('refreshes the current period from its first page instead of reusing an earlier UTC range or cursor', async () => {
-  const details = vi.fn<MuseAccountInjected['details']>(async request => ({ ok: true, value: {
-    ...RELAY, usage: { ...RELAY.usage, items: request.cursor ? RELAY.usage.items.slice(1) : RELAY.usage.items,
-      nextCursor: request.cursor ? null : 'opaque-next-cursor' },
-  } }))
-  mount(details)
-  await screen.findByText(en.groupsNotProvided)
+  const usage = pagedUsage()
+  mount(undefined, en, usage)
+  await screen.findByText('1–2 of 101')
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
   await screen.findByText('3–3 of 101')
   fireEvent.click(screen.getByRole('button', { name: en.refreshUsage }))
   await screen.findByText('1–2 of 101')
-  expect(details).toHaveBeenLastCalledWith({ period: '30d', offset: 0, limit: 50 })
+  expect(usage).toHaveBeenLastCalledWith({ period: '30d', offset: 0, limit: 50 })
   expect(screen.getByRole('button', { name: en.previousPage }).hasAttribute('disabled')).toBe(true)
 })
 
 it('keeps the displayed page and totals after a failed next page, then retries its same cursor', async () => {
-  const details = vi.fn<MuseAccountInjected['details']>()
-    .mockResolvedValueOnce({ ok: true, value: RELAY })
+  const usage = vi.fn<MuseAccountInjected['usage']>()
+    .mockResolvedValueOnce({ ok: true, value: USAGE })
     .mockResolvedValueOnce({ ok: false, code: 'muse-account/gateway-unavailable' })
-    .mockResolvedValueOnce({ ok: true, value: { ...RELAY, usage: { ...RELAY.usage, items: [], nextCursor: null } } })
-  mount(details)
-  await screen.findByText(en.groupsNotProvided)
+    .mockResolvedValueOnce({ ok: true, value: { ...USAGE, items: [], nextCursor: null } })
+  mount(undefined, en, usage)
+  await screen.findByText('1–2 of 101')
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
   await screen.findByText(en.detailsUnavailable)
   expect(screen.getByText('1–2 of 101')).toBeDefined()
   expect(screen.getByText('deepseek-flash')).toBeDefined()
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
   await screen.findByText(en.noUsage)
-  expect(details.mock.calls[1]).toEqual(details.mock.calls[2])
+  expect(usage.mock.calls[1]).toEqual(usage.mock.calls[2])
 })
 
 it('keeps missing summary counts unknown and displays degraded usage separately from missing profiles', async () => {
-  const value: RelayDetails = { ...RELAY, usage: { ...RELAY.usage,
-    summary: { ...RELAY.usage.summary, inputTokens: null, outputTokens: null, totalTokens: null },
-    health: { state: 'degraded' }, items: [], nextCursor: null } }
-  mount(async () => ({ ok: true, value }))
+  const value: RelayUsage = { ...USAGE,
+    summary: { ...USAGE.summary, inputTokens: null, outputTokens: null, totalTokens: null },
+    health: { state: 'degraded' }, items: [], nextCursor: null }
+  mount(undefined, en, async () => ({ ok: true, value }))
   await screen.findByText(en.usageDegraded)
   const summary = document.querySelector('[data-muse-usage-summary]')!
   expect(within(summary as HTMLElement).getAllByText(en.notReported)).toHaveLength(3)
@@ -402,9 +421,9 @@ it('keeps missing summary counts unknown and displays degraded usage separately 
 })
 
 it('preserves supplier zeroes and missing totals while showing alternative model and token fields', async () => {
-  const first = RELAY.usage.items[0]!
-  const second = RELAY.usage.items[1]!
-  const value: RelayDetails = { ...RELAY, usage: { ...RELAY.usage, nextCursor: null, items: [
+  const first = USAGE.items[0]!
+  const second = USAGE.items[1]!
+  const value: RelayUsage = { ...USAGE, nextCursor: null, items: [
     { ...first, responseModel: null, forwardedModel: 'resolved-model', state: 'pending', usageStatus: 'partial',
       upstreamStatus: null, clientStatus: null, usage: { input_tokens: 0, prompt_tokens: 999, output_tokens: 5,
         completion_tokens: 777, input_tokens_details: { cached_tokens: 0 }, prompt_tokens_details: { cached_tokens: 19 },
@@ -412,8 +431,8 @@ it('preserves supplier zeroes and missing totals while showing alternative model
     { ...second, requestedModel: 'requested-model', state: 'unknown', errorKind: null,
       usage: { prompt_tokens: 10, completion_tokens: 11, prompt_tokens_details: { cached_tokens: 3 },
         output_tokens_details: { reasoning_tokens: 4 } } },
-  ] } }
-  mount(async () => ({ ok: true, value }))
+  ] }
+  mount(undefined, en, async () => ({ ok: true, value }))
   const table = await screen.findByRole('table', { name: en.usageRequests })
   const rows = within(table).getAllByRole('row')
   const cells = within(rows[1]!).getAllByRole('cell').map(cell => cell.textContent)
@@ -433,4 +452,28 @@ it('discards a pending relay page after unmount', async () => {
   page.unmount()
   await act(async () => { pending.resolve({ ok: true, value: RELAY }) })
   expect(screen.queryByText(en.groupsNotProvided)).toBeNull()
+})
+
+it('shows the profile at once and offers a retry in the usage card when a usage read outlasts its wait', async () => {
+  const usage = vi.fn<MuseAccountInjected['usage']>()
+    .mockReturnValueOnce(new Promise(() => undefined))
+    .mockResolvedValueOnce({ ok: true, value: USAGE })
+  mount(undefined, zh, usage, 5)
+  expect(await screen.findByText(zh.groupsNotProvided)).toBeDefined()
+  const card = screen.getByRole('region', { name: zh.usageTitle })
+  expect(card.getAttribute('aria-busy')).toBe('true')
+  fireEvent.click(await within(card).findByRole('button', { name: zh.usageRetry }))
+  await within(card).findByText('第 1–2 条，共 101 条')
+  expect(usage).toHaveBeenCalledTimes(2)
+  expect(usage).toHaveBeenLastCalledWith({ period: '30d', offset: 0, limit: 50 })
+})
+
+it('offers the usage retry after a refused usage read and ends the session on an expired sign-in', async () => {
+  const usage = vi.fn<MuseAccountInjected['usage']>()
+    .mockResolvedValueOnce({ ok: false, code: 'muse-account/gateway-unavailable' })
+    .mockResolvedValueOnce({ ok: false, code: 'muse-account/invalid-credentials' })
+  const { onInvalidSession } = mount(undefined, en, usage)
+  fireEvent.click(await screen.findByRole('button', { name: en.usageRetry }))
+  await waitFor(() => { expect(onInvalidSession).toHaveBeenCalledOnce() })
+  expect(screen.getByText(en.groupsNotProvided)).toBeDefined()
 })

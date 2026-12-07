@@ -50,7 +50,7 @@ export function apply(ctx, config = {}) {
     { name: 'qimao_search', method: 'search', title: '在七猫公开采集窗口找书', properties: { ...selection,
       query: { type: 'string', description: '书名或作者片段，1–100字符；只匹配所选公开采集窗口，不是全站搜索' },
       offset: { type: 'integer', description: '过滤结果偏移，默认0；不触发额外官网翻页' },
-      limit: { type: 'integer', description: '返回条数，默认20，范围1–100' } }, required: ['query'],
+      limit: { type: 'integer', description: '返回条数，默认20，范围1–100' } }, required: ['query'], search: true,
       description: '按书名或作者在本次所选七猫公开榜单首屏/筛选书库页面内过滤候选。返回matchedInWindow、availableInWindow和原覆盖说明；complete始终false，不得把没找到解释成七猫没有此书。可用qimao_detail按返回bookId核对详情。不访问小说正文。' },
     { name: 'qimao_detail', method: 'detail', title: '读取七猫书籍公开详情', properties: {
       bookId: { type: 'string', description: 'qimao_rankings/search返回的十进制字符串书ID或官方/shuku/ID/链接，不转JS数字' },
@@ -62,7 +62,10 @@ export function apply(ctx, config = {}) {
     name: definition.name, description: definition.description,
     parameters: { type: 'object', additionalProperties: false, properties: definition.properties, required: definition.required ?? [] },
     output: { schema: definition.detail ? book : collection, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }] },
-    timeoutMs: (client.config.requestTimeoutMs * 2 + client.config.requestIntervalMs) * Math.max(12, client.config.maxPages) + 10000,
+    timeoutMs: definition.search ? client.config.searchTimeoutMs
+      : (client.config.requestTimeoutMs * 2 + client.config.requestIntervalMs) * Math.max(12, client.config.maxPages) + 10000,
+    // The client's request queue still sends one request at a time, so a search may run beside other tool calls.
+    ...(definition.search ? { isConcurrencySafe: () => true } : {}),
     execute: (args, exec) => client[definition.method](args, exec.signal),
     presentCall: () => ({ card: 'generic', title: definition.title, kind: definition.detail ? 'read' : 'search' }),
     presentResult: (_args, result) => ({ card: 'generic', title: definition.title, content: result.content }),

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { MuseAccountDetails as AccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from '@deepseek-ai/dsh-muse-account/types'
+import type { MuseAccountDetails as AccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountRelayUsage, MuseAccountStatus, MuseAccountStatusRequest } from '@deepseek-ai/dsh-muse-account/types'
 import type { MuseAccountLocaleKey } from './locales.ts'
 import type { MuseBrowserLoginAttempt, MuseBrowserLoginId, MuseBrowserLoginResult } from '@deepseek-ai/dsh-muse-account/types'
 import css from './MuseAccountSection.module.css'
@@ -14,10 +14,18 @@ export type MuseAccountOutcome<T> = { readonly ok: true; readonly value: T } | {
 
 /** Account operations injected by the Settings registration. */
 export interface MuseAccountInjected {
+  /** Milliseconds between automatic account checks while the gateway cannot be reached. */
+  readonly gatewayRetryMs: number
+  /** Milliseconds to wait for an account-details read before offering a retry. */
+  readonly detailsTimeoutMs: number
+  /** Milliseconds to wait for one usage page before offering a retry in the usage card. */
+  readonly usageTimeoutMs: number
   /** Read the stored identity or verify its cookie with the gateway. */
   status: (request: MuseAccountStatusRequest) => Promise<MuseAccountOutcome<MuseAccountStatus>>
-  /** Read the current account's own profile, groups and model usage. */
+  /** Read the current account's own profile and groups; legacy services also return model usage. */
   details: (request: MuseAccountDetailsRequest) => Promise<MuseAccountOutcome<AccountDetails>>
+  /** Read one account-data-v1 usage page of the current account. */
+  usage: (request: MuseAccountDetailsRequest) => Promise<MuseAccountOutcome<MuseAccountRelayUsage>>
   /** Submit user-entered credentials directly to the Host. */
   login: (request: MuseAccountLoginRequest) => Promise<MuseAccountOutcome<MuseAccountLoginResult>>
   /** Remove the saved session cookie. */
@@ -47,19 +55,31 @@ const ERROR_COPY: Record<string, MuseAccountLocaleKey> = {
   'muse-account/storage-failed': 'error.storageFailed',
 }
 
+/** The Host's code for a gateway that cannot be reached: no connection, or HTTP 502, 503 or 504 from its proxy. */
+const UNREACHABLE = 'muse-account/gateway-unavailable'
+
 /**
  * Render the account page.
  * @param props - composed Settings slot props.
  * @returns the page element tree.
  */
 export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
-  const { t, status, details, logout, onSignedIn, startBrowserLogin, checkBrowserLogin, cancelBrowserLogin } = props
+  const { t, status, details, logout, onSignedIn, startBrowserLogin, checkBrowserLogin, cancelBrowserLogin, gatewayRetryMs } = props
   const [account, setAccount] = useState<MuseAccountStatus | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<MuseAccountLocaleKey | undefined>(undefined)
   const lifecycle = useRef(0)
   const [browserAttempt, setBrowserAttempt] = useState<MuseBrowserLoginAttempt | undefined>(undefined)
   const activeBrowser = useRef<MuseBrowserLoginId | undefined>(undefined)
+  const verification = useRef(0)
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  /** Drop any running or scheduled account check; the returned generation owns the next check. */
+  const cancelVerification = (): number => {
+    clearTimeout(retryTimer.current)
+    retryTimer.current = undefined
+    return ++verification.current
+  }
 
   const clearVerification = useCallback((): void => {
     setAccount(current => current?.state === 'signed-in' ? { ...current, verified: false } : current)
@@ -80,15 +100,40 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
     }
   }
 
+  /**
+   * Verify the saved login. While the gateway cannot be reached, say so and check again after `gatewayRetryMs`.
+   * @param generation - The check generation from {@link cancelVerification}; a newer one discards this result.
+   */
+  const verify = async (generation: number): Promise<void> => {
+    let result: MuseAccountOutcome<MuseAccountStatus> | undefined
+    try { result = await status({ verify: true }) }
+    catch (_error) { /* A Host transport failure carries no reportable detail; `result` stays undefined. */ }
+    if (generation !== verification.current) return
+    if (result === undefined) {
+      setNotice('error.generic')
+      return
+    }
+    if (!result.ok && result.code === UNREACHABLE) {
+      clearVerification()
+      setNotice('error.gatewayRetrying')
+      retryTimer.current = setTimeout(() => {
+        retryTimer.current = undefined
+        void verify(generation)
+      }, gatewayRetryMs)
+      return
+    }
+    setNotice(undefined)
+    showStatus(result)
+  }
+
   useEffect(() => {
-    const current = ++lifecycle.current
+    lifecycle.current++
+    const generation = cancelVerification()
     clearVerification()
-    void status({ verify: true }).then((result) => {
-      if (current !== lifecycle.current) return
-      showStatus(result)
-    }).catch(() => { if (current === lifecycle.current) setNotice('error.generic') })
+    void verify(generation)
     return () => {
       lifecycle.current++
+      cancelVerification()
       const id = activeBrowser.current
       activeBrowser.current = undefined
       if (id !== undefined) void cancelBrowserLogin(id).catch(() => undefined)
@@ -103,10 +148,16 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
       try {
         const result = await checkBrowserLogin(browserAttempt.id)
         if (closed || activeBrowser.current !== browserAttempt.id) return
+        if (!result.ok && result.code === UNREACHABLE) {
+          setNotice('error.gatewayRetrying')
+          timer = setTimeout(() => { void poll() }, browserAttempt.pollIntervalMs)
+          return
+        }
         if (!result.ok) {
           setNotice(ERROR_COPY[result.code] ?? 'error.generic')
           return
         }
+        setNotice(current => current === 'error.gatewayRetrying' ? undefined : current)
         if (result.value.state === 'pending') {
           timer = setTimeout(() => { void poll() }, browserAttempt.pollIntervalMs)
           return
@@ -129,6 +180,7 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
   const browserSignIn = async (): Promise<void> => {
     if (busy || activeBrowser.current !== undefined) return
     const current = lifecycle.current
+    cancelVerification()
     setBusy(true)
     setNotice(undefined)
     try {
@@ -170,15 +222,12 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
 
   const readStatus = async (): Promise<void> => {
     const current = lifecycle.current
+    const generation = cancelVerification()
     setBusy(true)
     setNotice(undefined)
     clearVerification()
     try {
-      const result = await status({ verify: true })
-      if (current !== lifecycle.current) return
-      showStatus(result)
-    } catch {
-      if (current === lifecycle.current) setNotice('error.generic')
+      await verify(generation)
     } finally {
       if (current === lifecycle.current) setBusy(false)
     }
@@ -186,6 +235,7 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
 
   const signOut = async (): Promise<void> => {
     const current = lifecycle.current
+    cancelVerification()
     setBusy(true)
     setNotice(undefined)
     clearVerification()
@@ -205,6 +255,15 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
     }
   }
 
+  /**
+   * Open a website page; Desktop hands it to the system browser, so the app itself does not change and says where it went.
+   * @param url - The Host-supplied page, opened without credentials.
+   */
+  const openInBrowser = (url: string | undefined): void => {
+    window.open(url, '_blank', 'noopener,noreferrer')
+    setNotice('openedInBrowser')
+  }
+
   return (
     <div className={css.section}>
       <h3 className={css.title}>{t('title')}</h3>
@@ -212,7 +271,7 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
       {account === undefined
         ? <div className={css.actions}>
           {notice === undefined ? <p className={css.status} aria-busy="true">{t('loading')}</p> : null}
-          {notice === undefined ? null : <Button disabled={busy} onClick={() => { void readStatus() }}>{t('retry')}</Button>}
+          {notice === undefined ? null : <Button variant="outline" disabled={busy} onClick={() => { void readStatus() }}>{t('retry')}</Button>}
         </div>
         : account.state === 'signed-in'
           ? <div className={css.group}>
@@ -220,14 +279,14 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
             <p className={css.status}>{t(account.verified ? 'verified' : 'verificationPending')}</p>
             {account.workspaceLabel === undefined ? null : <p className={css.status}>{t('workspaceNamed', { workspace: account.workspaceLabel })}</p>}
             <div className={css.actions}>
-              <Button disabled={busy} onClick={() => { void readStatus() }}>{t('verify')}</Button>
+              <Button variant="outline" disabled={busy} onClick={() => { void readStatus() }}>{t('verify')}</Button>
               {account.computersUrl === undefined
                 ? null
-                : <Button disabled={busy} onClick={() => { window.open(account.computersUrl, '_blank', 'noopener,noreferrer') }}>{t('computers')}</Button>}
+                : <Button variant="outline" disabled={busy} onClick={() => { openInBrowser(account.computersUrl) }}>{t('computers')}</Button>}
               {account.verified && account.admin === true && account.adminUrl
-                ? <Button disabled={busy} onClick={() => { window.open(account.adminUrl, '_blank', 'noopener,noreferrer') }}>{t('adminManagement')}</Button>
+                ? <Button variant="outline" disabled={busy} onClick={() => { openInBrowser(account.adminUrl) }}>{t('adminManagement')}</Button>
                 : null}
-              <Button disabled={busy} onClick={() => { void signOut() }}>{t('signOut')}</Button>
+              <Button variant="outline" disabled={busy} onClick={() => { void signOut() }}>{t('signOut')}</Button>
             </div>
           </div>
           : <div className={css.group}>
@@ -241,15 +300,16 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
               : <div className={css.group}>
                 <p className={css.status} role="status">{t('browserWaiting', { code: browserAttempt.code })}</p>
                 <div className={css.actions}>
-                  <Button onClick={() => { window.open(browserAttempt.authorizeUrl, '_blank', 'noopener,noreferrer') }}>{t('browserReopen')}</Button>
-                  {notice === undefined ? null : <Button onClick={() => { setNotice(undefined); setBrowserAttempt({ ...browserAttempt }) }}>{t('browserCheck')}</Button>}
-                  <Button disabled={busy} onClick={() => { void cancelBrowser() }}>{t('browserCancel')}</Button>
+                  <Button variant="outline" onClick={() => { window.open(browserAttempt.authorizeUrl, '_blank', 'noopener,noreferrer') }}>{t('browserReopen')}</Button>
+                  {notice === undefined ? null : <Button variant="outline" onClick={() => { setNotice(undefined); setBrowserAttempt({ ...browserAttempt }) }}>{t('browserCheck')}</Button>}
+                  <Button variant="outline" disabled={busy} onClick={() => { void cancelBrowser() }}>{t('browserCancel')}</Button>
                 </div>
               </div>}
           </div>}
       {notice === undefined ? null : <p className={css.notice} role="status">{t(notice)}</p>}
       {account?.state === 'signed-in' && account.verified && onSignedIn === undefined
-        ? <MuseAccountDetails key={account.username} t={t} details={details} onInvalidSession={invalidateSession} />
+        ? <MuseAccountDetails key={account.username} t={t} details={details} detailsTimeoutMs={props.detailsTimeoutMs}
+          usage={props.usage} usageTimeoutMs={props.usageTimeoutMs} onInvalidSession={invalidateSession} />
         : null}
     </div>
   )

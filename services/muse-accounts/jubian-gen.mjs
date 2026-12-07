@@ -1,4 +1,4 @@
-/** 剧变 model API client for the generation relay: images (`/v1/images/generations`, multipart `/v1/images/edits`, Gemini `generateContent`) and Seedance tasks (`/doubao/api/v3`). The key stays in the closure; no prompt, key, URL or upstream body is logged or put in an error. */
+/** 剧变 model API client for the generation relay: images (`/v1/images/generations`, multipart `/v1/images/edits`, Gemini `generateContent`), Seedance tasks (`/doubao/api/v3`) and portrait enrolment (`/portrait/v1/portraits`). The key stays in the closure; no prompt, key, URL or upstream body is logged or put in an error. */
 import https from 'node:https';
 import {publicLookup,baseAddress} from './model-relay.mjs';
 import {resolveSearchKey} from './web-search.mjs';
@@ -12,6 +12,8 @@ export class JubianGenError extends Error{
  /** @param {string} kind Failure class. @param {object} [details] `{status, code, requestId}`; `code` is the provider's short error code when it is a plain token, `requestId` 剧变's `X-Oneapi-Request-Id` when the failed answer carried one. */
  constructor(kind,{status,code,requestId}={}){super('剧变 generation failed: '+kind+(status?` (HTTP ${status})`:''));this.name='JubianGenError';this.kind=kind;if(status)this.status=status;if(code)this.code=code;if(requestId)this.requestId=requestId;}
 }
+/** 剧变 portrait id (`char_id`). Only the 剧变 account that uploaded a portrait can read or use it. */
+export const PORTRAIT_ID=/^c_[A-Za-z0-9_-]{1,80}$/;
 /** Failure kinds after which 剧变 certainly did not run the request. */
 export const UNSENT_KINDS=Object.freeze(['unsent','source_failed','not_configured']);
 const SENT_UNKNOWN=new Set(['timeout','network','aborted']);
@@ -97,12 +99,12 @@ const base64Length=bytes=>4*Math.ceil(bytes/3);
 
 /** Create the 剧变 generation client.
  * @param {object} options `{globalModels|key, baseUrl?, transport?, timeouts?, maxImageResponseBytes?}`; the key is read from the model directory's `jubian` provider on every call (`resolveSearchKey`) unless `key()` is given.
- * @returns {object} `configured`, `images`, `submitVideo`, `videoStatus`, `listModels`.
+ * @returns {object} `configured`, `images`, `submitVideo`, `videoStatus`, `uploadPortrait`, `portraitStatus`, `listModels`.
  * @throws {Error} An invalid base URL override.
  */
 export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalModels),baseUrl='https://gw.jubianai.net',transport=httpsTransport,timeouts={},maxImageResponseBytes=40*1024*1024}={}){
  const base=baseAddress(baseUrl).replace(/\/v1$/,'');
- const limits={image:360000,submit:60000,status:30000,models:15000,...timeouts};
+ const limits={image:360000,submit:60000,status:30000,models:15000,portrait:60000,...timeouts};
  function auth(){const value=key();if(!value)throw new JubianGenError('not_configured');return value;}
  async function exchange(path,{method='POST',headers={},body,timeoutMs,maxBytes=1024*1024,signal,onRequestId}){
   const secret=auth();
@@ -174,18 +176,22 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
    }catch(error){if(requestId&&error instanceof JubianGenError)error.requestId??=requestId;throw error;}
    return requestId?{...value,requestId}:value;
   },
-  /** Submit one Seedance clip. Parameters ride in the prompt tail (`--resolution --duration --ratio --audio`), the form Jingliu ran in production; flags the user typed are removed first.
-   * @param {object} input `{model, prompt, images:[{url, role:'reference_image'|'first_frame'}], ratio, durationSec, resolution, audio, signal}`.
-   * @returns {Promise<{taskId:string}>} Provider task id.
+  /** Submit one Seedance clip. Resolution, length and ratio ride in the prompt tail (`--resolution --duration --ratio`), the form Jingliu ran in production; sound is the
+   * request body's `generate_audio`, because Volcengine has no text command for it and ignores unknown ones. Flags the user typed are removed first.
+   * @param {object} input `{model, prompt, images:[{url, role:'reference_image'|'first_frame'}], ratio, durationSec, resolution, audio, signal, timeoutMs?}`; an image `url` may be
+   *  `portrait://<char_id>`, which 剧变 enrols on the line that runs the task the first time it is used there (the submit then takes up to a minute or two longer);
+   *  `timeoutMs` replaces the submit deadline for that case.
+   * @returns {Promise<{taskId:string, requestId?:string}>} Provider task id, and 剧变's `X-Oneapi-Request-Id` for the submit when it sent one.
    * @throws {JubianGenError} Classified failure; `bad_response` after a 2xx without a task id (outcome unknown).
    */
-  async submitVideo({model,prompt,images=[],ratio,durationSec,resolution,audio,signal}){
-   const text=prompt.replace(VIDEO_FLAGS,' ').trim()+` --resolution ${resolution} --duration ${durationSec} --ratio ${ratio} --audio ${audio?'true':'false'}`;
+  async submitVideo({model,prompt,images=[],ratio,durationSec,resolution,audio,signal,timeoutMs=limits.submit}){
+   const text=prompt.replace(VIDEO_FLAGS,' ').trim()+` --resolution ${resolution} --duration ${durationSec} --ratio ${ratio}`;
    const content=[{type:'text',text},...images.map(image=>({type:'image_url',image_url:{url:image.url},role:image.role}))];
-   const value=await exchange('/doubao/api/v3/contents/generations/tasks',{timeoutMs:limits.submit,signal,headers:{'content-type':'application/json'},body:JSON.stringify({model,content})});
+   let requestId;
+   const value=await exchange('/doubao/api/v3/contents/generations/tasks',{timeoutMs,signal,headers:{'content-type':'application/json'},body:JSON.stringify({model,content,generate_audio:audio===true}),onRequestId:id=>{requestId=id;}});
    const taskId=value.id??value.task_id;
-   if(typeof taskId!=='string'||!/^[A-Za-z0-9._:-]{1,200}$/.test(taskId))throw new JubianGenError('bad_response',{status:200});
-   return {taskId};
+   if(typeof taskId!=='string'||!/^[A-Za-z0-9._:-]{1,200}$/.test(taskId))throw new JubianGenError('bad_response',{status:200,requestId});
+   return requestId?{taskId,requestId}:{taskId};
   },
   /** Read one Seedance task.
    * @param {string} taskId Provider task id.
@@ -211,6 +217,37 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
    if(raw==='queued')return {state:'queued'};
    if(raw==='running')return {state:'running'};
    throw new JubianGenError('bad_response',{status:200});
+  },
+  /** Upload one portrait image (`POST /portrait/v1/portraits`, multipart field `file`). Uploading costs nothing; the same image from the same 剧变 account returns the same id
+   *  with `reused: true`. 剧变 enrols the portrait only when a video first uses it.
+   * @param {object} input `{bytes, mime, signal}`: the image bytes and their type (`image/png`, `image/jpeg` or `image/webp`).
+   * @returns {Promise<{charId:string, reused:boolean}>} 剧变's portrait id.
+   * @throws {JubianGenError} `rejected` (HTTP 400, or 413 for an image over 剧变's size limit) or another classified failure; `bad_response` after a 2xx without a usable id.
+   */
+  async uploadPortrait({bytes,mime,signal}){
+   const boundary='----muse'+Math.random().toString(16).slice(2)+Date.now().toString(16),ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'}[mime];
+   if(!ext||!(bytes instanceof Uint8Array)||!bytes.byteLength)throw new JubianGenError('unsent');
+   const head=textOf(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="portrait.${ext}"\r\nContent-Type: ${mime}\r\n\r\n`),end=textOf(`\r\n--${boundary}--\r\n`);
+   const value=await exchange('/portrait/v1/portraits',{timeoutMs:limits.portrait,signal,headers:{'content-type':'multipart/form-data; boundary='+boundary},body:Buffer.concat([head,bytes,end])});
+   if(typeof value.char_id!=='string'||!PORTRAIT_ID.test(value.char_id))throw new JubianGenError('bad_response',{status:200});
+   return {charId:value.char_id,reused:value.reused===true};
+  },
+  /** Read one portrait's enrolment (`GET /portrait/v1/portraits/{char_id}`): `pending` before any line enrolled it, `active` once at least one line accepted it, `failed` when
+   *  none did (a video that uses it then runs on the original image).
+   * @param {string} charId Portrait id.
+   * @param {object} [options] `{signal}`.
+   * @returns {Promise<{status:'pending'|'active'|'failed', failReason?:string}>} Enrolment; `failReason` is the first refusal text 剧变 lists, at most 200 characters.
+   * @throws {JubianGenError} `not_found` for an id this 剧变 account does not own, or another classified failure.
+   */
+  async portraitStatus(charId,{signal}={}){
+   if(typeof charId!=='string'||!PORTRAIT_ID.test(charId))throw new JubianGenError('rejected');
+   let value;
+   try{value=await exchange('/portrait/v1/portraits/'+charId,{method:'GET',timeoutMs:limits.status,signal});}
+   catch(error){if(error.status===404)throw new JubianGenError('not_found',{status:404});throw error;}
+   const status=String(value.status??'').toLowerCase();
+   if(!['pending','active','failed'].includes(status))throw new JubianGenError('bad_response',{status:200});
+   const reason=(Array.isArray(value.enrolments)?value.enrolments:[]).map(item=>plain(item)?item.fail_reason:undefined).find(text=>typeof text==='string'&&text.trim());
+   return {status,...reason?{failReason:[...reason.replace(/[\x00-\x1f\x7f]/g,' ').trim()].slice(0,200).join('')}:{}};
   },
   /** List model ids the key can see (`GET /v1/models`).
    * @param {object} [options] `{signal}`.

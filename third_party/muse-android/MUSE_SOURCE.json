@@ -8,5 +8,5 @@
     "link/src",
     "ds-bot/src/client/avatar"
   ],
-  "notes": "Upstream DS Bot phone app at the revision Muse's DS Bot plugin (third_party/plugins/ds-bot) was merged from, so the app and the computer speak the same phone API. The app imports DS Bot client files from ../ds-bot: the avatar engine comes from upstream here; every other file is Muse's own copy, kept equal to third_party/plugins/ds-bot by scripts/sync-ds-bot.mjs."
+  "notes": "Upstream DS Bot phone app at the revision Muse's DS Bot plugin (third_party/plugins/ds-bot) was merged from, so the app and the computer speak the same phone API. The app imports DS Bot client files from ../ds-bot: the avatar engine comes from upstream here; every other file is Muse's own copy, kept equal to third_party/plugins/ds-bot by scripts/sync-ds-bot.mjs. The commit that put the upstream files in unchanged has the subject \"chore(muse-android): stage the upstream DS Bot phone app at <version> (<first 10 characters of revision>)\": a diff from it lists every Muse change to the app (README.md「跟上游 DS Bot 同步」)."
 }

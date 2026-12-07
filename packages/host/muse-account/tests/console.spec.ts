@@ -63,6 +63,11 @@ it('sends one read ability with its arguments in the query, numbers and booleans
   expect(urlOf(url)).toContain('status=unresolved')
   expect(urlOf(url)).toContain('limit=30')
   expect(urlOf(url)).toContain('mine=true')
+  // The Bot the Bot team names for the session goes as a label, so the console knows a grading Bot.
+  await client.ability('feedback.list', {}, { bot: { id: 'bot-grader', name: '阅卷' } })
+  const [, labelled] = fetcher.mock.calls[1] ?? []
+  expect((labelled?.headers as Record<string, string>)['x-muse-bot-id']).toBe('bot-grader')
+  expect((fetcher.mock.calls[0]?.[1]?.headers as Record<string, string>)['x-muse-bot-id']).toBeUndefined()
 })
 
 it('streams the records export as CSV bytes, and refuses an answer that is not one', async () => {

@@ -45,12 +45,15 @@ test('missing configuration, unsafe GET generation and body limits fail before o
  const disabled=await fixture(t,(req,res)=>res.end('unused'),{configured:false});assert.equal((await disabled.call('/studio/')).status,404);assert.equal(disabled.acquires(),0);
 });
 
-test('public callers can inspect LibTV sources but cannot reach internal result imports',async t=>{
- const f=await fixture(t,(_req,res)=>res.end('source inspection'));
- assert.equal((await f.call('/studio/api/v1/muse/libtv-postproduction/sources/1/inspect')).status,200);await f.done();
- for(const path of ['/studio/api/v1/muse/libtv-postproduction/internal/imports','/studio/API/v1/muse/libtv-postproduction/internal/imports','/studio/api/v1/muse/libtv-postproduction%2Finternal/imports']){
-  const response=await f.call(path,{method:'POST',headers:{origin,'content-type':'application/json'},body:'{}'});
-  assert.equal(response.status,403);assert.equal((await response.json()).error.code,'studio_internal_route_refused');
+test('retired LibTV routes never reach a tenant worker',async t=>{
+ const f=await fixture(t,(_req,res)=>res.end('not reached'));
+ for(const path of ['/studio/api/v1/muse/libtv/tasks','/studio/api/v1/muse/libtv-cli/operations',
+  '/studio/api/v1/muse/company-cli/capabilities','/studio/api/v1/muse/libtv-postproduction/sources/1/inspect',
+  '/studio/API/v1/muse/libtv-postproduction/internal/imports','/studio/api/v1/muse/libtv-postproduction%2Finternal/imports']){
+  for(const method of ['GET','POST']){
+   const response=await f.call(path,{method,headers:{origin}});
+   assert.equal(response.status,404);assert.equal((await response.json()).error.code,'studio_route_unavailable');
+  }
  }
- assert.equal(f.acquires(),1);assert.equal(f.received.length,1);
+ assert.equal(f.acquires(),0);assert.equal(f.received.length,0);
 });

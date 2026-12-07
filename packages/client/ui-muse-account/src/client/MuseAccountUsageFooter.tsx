@@ -24,9 +24,9 @@ export function MuseAccountUsageFooter(props: UsageFooterProps): ReactNode {
   const { t, busy, failed, start, end, total, onPrevious, onNext } = props
   return <>
     <div className={css.toolbar}>
-      <Button disabled={busy || onPrevious === undefined} onClick={onPrevious}>{t('previousPage')}</Button>
+      <Button variant="outline" disabled={busy || onPrevious === undefined} onClick={onPrevious}>{t('previousPage')}</Button>
       <p className={css.note}>{t('usagePage', { start, end, total })}</p>
-      <Button disabled={busy || onNext === undefined} onClick={onNext}>{t('nextPage')}</Button>
+      <Button variant="outline" disabled={busy || onNext === undefined} onClick={onNext}>{t('nextPage')}</Button>
     </div>
     {failed ? <p className={css.note} role="status">{t('detailsUnavailable')}</p> : null}
   </>

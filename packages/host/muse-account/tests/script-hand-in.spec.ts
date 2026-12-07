@@ -30,7 +30,7 @@ async function workspace() {
   return cwd
 }
 
-interface Setup { who?: ConsoleAsker; answer?: { go: true } | { go: false; reason: string } }
+interface Setup { who?: ConsoleAsker | null; answer?: { go: true } | { go: false; reason: string } }
 async function setup({ who = 'owner', answer = { go: true } }: Setup = {}) {
   const ctx = new Context()
   contexts.push(ctx)
@@ -40,7 +40,7 @@ async function setup({ who = 'owner', answer = { go: true } }: Setup = {}) {
   type AskRequest = { exec: unknown; tool: string; reason: string; nothing: string }
   const ask = vi.fn<(request: AskRequest) => Promise<typeof answer>>(async () => answer)
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    scope.provide('museSpend', { ask, whoAsked: () => who } as never)
+    scope.provide('museSpend', { ask, whoAsked: () => who ?? undefined } as never)
     mountMuseScriptHandIn(scope, client as never)
   } })
   await fiber.await()
@@ -118,6 +118,28 @@ it('says where each kind of script came from, and refuses one that does not, tel
   expect(client.handIn).toHaveBeenCalledTimes(5)
 })
 
+it('says a refused turn was not the person\'s own, never that another account is in use, and to retry after they speak', async () => {
+  const cwd = await workspace()
+  // `elsewhere` is also a Bot's relayed report or a subagent's session; `null` is a turn DS Bot could not place.
+  for (const who of ['elsewhere', null] as const) {
+    const { ctx, client, ask } = await setup({ who })
+    const refused = text(await run(ctx, refine, cwd))
+    expect(refused, String(who)).toContain('"state":"refused"')
+    expect(refused).toContain('"reason":"user_initiated_required"')
+    expect(refused).toContain('"retry":"after_user_message"')
+    expect(refused).toContain('团队 Bot 转来的回报')
+    expect(refused).toContain('账号和权限没有问题')
+    expect(refused).toContain('什么都没交')
+    expect(refused).not.toContain('不是这个账号本人')
+    expect(ask).not.toHaveBeenCalled()
+    expect(client.handIn).not.toHaveBeenCalled()
+  }
+  // The person's own turn is unaffected, so the retry the refusal asks for goes through.
+  const { ctx, client } = await setup({ who: 'owner' })
+  expect(text(await run(ctx, refine, cwd))).toContain('"state":"done"')
+  expect(client.handIn).toHaveBeenCalledTimes(1)
+})
+
 it('sends nothing without a yes, and nothing for a chat app, someone else, or where nobody can be asked', async () => {
   const cwd = await workspace()
   const declined = await setup({ answer: { go: false, reason: '没有得到确认。' } })
@@ -129,6 +151,9 @@ it('sends nothing without a yes, and nothing for a chat app, someone else, or wh
     expect(ask).not.toHaveBeenCalled()
     expect(client.handIn).not.toHaveBeenCalled()
   }
+  // Feedback 24f4d397: a chat app's refusal says how the person goes on in Muse without redoing the prepared files.
+  const chat = await setup({ who: 'chat' })
+  expect(text(await run(chat.ctx, refine, cwd))).toContain('准备好的分集文件留在工作目录里，不用重做；请用户到 Muse 里这个 Bot 自己的私聊说一声交稿')
 })
 
 it('reads only files inside the working folder, and refuses what the library would refuse before asking', async () => {

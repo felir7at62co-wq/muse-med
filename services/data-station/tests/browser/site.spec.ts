@@ -1,10 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
-import { servePage } from './page-fixture';
+import { rankOptions, servePage } from './page-fixture';
 import type { DouyinSearchState } from '../../src/shared/douyin-search';
 import type { DouyinIdentityList } from '../../src/shared/douyin-accounts';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import type { BoardComparison, BoardDayList, BoardPeriod, BoardPeriodView, BookshelfItem, CollectorStatus, Platform, ScriptArtifact, Work } from '../../src/shared/types';
+import type { BoardComparison, BoardDayList, BoardPeriodView, BookshelfItem, CollectorStatus, Platform, ScriptArtifact, Work } from '../../src/shared/types';
 import { PLATFORM_SHORT_LABELS } from '../../src/shared/types';
 
 const at = '2026-11-13T06:00:00.000Z';
@@ -31,15 +31,18 @@ const collectors: (CollectorStatus & { nextRunAt: string; intervalHours: number 
 }));
 const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 
-/** Day boards on 11-12 and 11-13 (11-13 is the latest), nothing on other days; week and month span both days. */
+/** Day boards on 11-12 and 11-13 (11-13 is the latest), nothing on other days; a range covers whichever of the two it includes. */
 function periodView(params: URLSearchParams): BoardPeriodView {
-  const platform = params.get('platform') as Platform, board = params.get('board')!, period = (params.get('period') ?? 'day') as BoardPeriod;
-  const date = params.get('date') ?? '2026-11-13';
+  const platform = params.get('platform') as Platform, board = params.get('board')!;
+  const from = params.get('from'), to = params.get('to');
+  const date = to ?? '2026-11-13';
   const scoped = works.filter(work => work.platform === platform && work.board === board);
-  const base = { platform, board, origin: 'live' as const, period, date };
-  if (period !== 'day') return { ...base, start: '2026-11-09', end: period === 'week' ? '2026-11-15' : '2026-11-30', daysInPeriod: period === 'week' ? 7 : 30,
-    days: [{ date: '2026-11-12', observedAt: earlierAt }, { date: '2026-11-13', observedAt: at }], previous: null,
-    items: scoped.map(work => ({ position: 1, daysOnBoard: 2, averageRank: 2, bestRank: 1, lastDate: '2026-11-13', work })) };
+  const base = { platform, board, origin: 'live' as const, period: 'day' as const, date, category: null };
+  if (from !== null && from !== to) {
+    const days = [{ date: '2026-11-12', observedAt: earlierAt }, { date: '2026-11-13', observedAt: at }].filter(day => day.date >= from && day.date <= date);
+    return { ...base, period: 'range', start: from, end: date, daysInPeriod: Math.round((Date.parse(date) - Date.parse(from)) / 86_400_000) + 1, days, previous: null,
+      items: days.length ? scoped.map(work => ({ position: 1, daysOnBoard: days.length, averageRank: 2, bestRank: 1, lastDate: days.at(-1)!.date, work })) : [] };
+  }
   const day = { start: date, end: date, daysInPeriod: 1 };
   if (date === '2026-11-13') return { ...base, ...day, days: [{ date, observedAt: at }], previous: { date: '2026-11-12', observedAt: earlierAt },
     items: scoped.map(work => ({ position: work.rank, daysOnBoard: 1, averageRank: work.rank, bestRank: work.rank, lastDate: date, work })) };
@@ -49,16 +52,19 @@ function periodView(params: URLSearchParams): BoardPeriodView {
 }
 
 const boardChip = (page: Page, name: string) => page.getByRole('group', { name: '榜单筛选' }).getByRole('button', { name, exact: true });
+const platformTab = (page: Page, name: string) => page.getByRole('group', { name: '平台筛选' }).getByRole('button', { name, exact: true });
+const dateChip = (page: Page, name: string) => page.getByRole('group', { name: '日期筛选' }).getByRole('button', { name, exact: true });
 
-async function mockApi(page: Page, options: { role?: 'admin' | 'member'; downloadFailure?: boolean; editPage?: (html: string) => string } = {}) {
+async function mockApi(page: Page, options: { role?: 'admin' | 'member'; downloadFailure?: boolean; editPage?: (html: string) => string; unconfiguredDouyin?: boolean } = {}) {
   await servePage(page, { edit: options.editPage });
   let shelf: BookshelfItem[] = [];
   let intervalHours = 6;
   let douyinSearch: DouyinSearchState = { perHour: 6, perDay: 100, topicPerDay: 150, stopped: false, lastHour: 2, lastDay: 40, topicLastDay: 12,
     accounts: [{ account: 'identity-a', lastHour: 1, lastDay: 25, topicLastDay: 7 }, { account: 'identity-b', lastHour: 1, lastDay: 15, topicLastDay: 5 }] };
   const pausedUntil = '2026-11-13T12:00:00.000Z';
-  let pool: DouyinIdentityList = { manageable: true, pauseMinutes: 360, rotationPausedUntil: null, maxIdentities: 10,
-    identities: [{ id: 'identity-a', label: '小号 A', pausedUntil, login: 'live', lastCheckedAt: at, lastCheckNote: 'live', addedAt: at }] };
+  // Without DTK admin credentials the station can only list and remove accounts; this fixture then starts with none and no search service.
+  let pool: DouyinIdentityList = { manageable: !options.unconfiguredDouyin, pauseMinutes: 360, rotationPausedUntil: null, maxIdentities: 10,
+    identities: options.unconfiguredDouyin ? [] : [{ id: 'identity-a', label: '小号 A', pausedUntil, login: 'live', lastCheckedAt: at, lastCheckNote: 'live', addedAt: at }] };
   let shelfReads = 0;
   const role = options.role || 'admin';
   const requests: string[] = [];
@@ -80,7 +86,7 @@ async function mockApi(page: Page, options: { role?: 'admin' | 'member'; downloa
         const change = JSON.parse(request.postData() || '{}');
         douyinSearch = { ...douyinSearch, ...(change.perHour ? { perHour: change.perHour, perDay: change.perDay, topicPerDay: change.topicPerDay } : {}), ...(change.stopped === undefined ? {} : { stopped: change.stopped }) };
       }
-      return json(douyinSearch);
+      return json(options.unconfiguredDouyin ? { configured: false } : { configured: true, ...douyinSearch });
     }
     if (url.pathname === '/api/admin/douyin-identity') {
       if (role !== 'admin') return route.fulfill({ status: 403, body: '{"error":"只有管理员可以管理抖音账号"}' });
@@ -125,10 +131,9 @@ async function mockApi(page: Page, options: { role?: 'admin' | 'member'; downloa
     if (/^\/api\/works\/[^/]+\/script$/.test(url.pathname) && request.method() === 'POST') return json(script);
     if (url.pathname === `/api/scripts/${script.id}/download`) return options.downloadFailure ? route.fulfill({ status: 503, body: 'File unavailable' }) : route.fulfill({ status: 200, contentType: 'text/plain', body: scriptBytes });
     if (url.pathname === '/api/collectors') return json(collectors);
-    if (url.pathname === '/api/boards') {
-      const boards = [...new Set(works.filter(work => work.platform === url.searchParams.get('platform')).map(work => work.board))];
-      return json({ boards, defaultBoard: boards[0] ?? null });
-    }
+    // Each platform opens on its first board, as the station did before 全部收录 became the default.
+    if (url.pathname === '/api/rank/options') return json(rankOptions(Object.fromEntries((['hongguo', 'fanqie', 'qimao'] as Platform[])
+      .map(platform => [platform, [...new Set(works.filter(work => work.platform === platform).map(work => work.board))]])), { opensBoards: true }));
     if (/^\/api\/collectors\/[^/]+\/run$/.test(url.pathname)) return route.fulfill({ status: 202, contentType: 'application/json', body: '{"started":true}' });
     if (url.pathname === '/api/export') return route.continue();
     if (url.pathname === '/api/boards/days') return json({ days: [{ date: '2026-11-13', observedAt: at }, { date: '2026-11-12', observedAt: earlierAt }], truncated: false } satisfies BoardDayList);
@@ -188,7 +193,7 @@ test('opens the catalogue in the Muse page frame with real cover images', async 
   await expect(page.getByTestId('topic-filters').getByRole('button', { name: /无数据题材/ })).toHaveCount(0);
   await expect(page.getByTestId('global-search')).toHaveCount(1);
   await expect(page.getByRole('button', { name: '全部平台', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '红果短剧', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(platformTab(page, '红果')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('columnheader', { name: '红果热度', exact: true })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: '收藏', exact: true })).toBeVisible();
   await expect(page.getByTestId('work-row')).toContainText('暂无对比');
@@ -200,14 +205,16 @@ test('opens the catalogue in the Muse page frame with real cover images', async 
   await page.screenshot({ path: 'artifacts/simple-overview-desktop.png', fullPage: true });
 });
 
-test('switches day, week and month boards, skips uncollected days and compares with the previous day', async ({ page }) => {
+test('moves a board through its latest day, ranges and chosen days, skips uncollected days and compares with the previous day', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(at));
   const requests = await mockApi(page);
   const periodReads = () => requests.filter(url => url.startsWith('GET /api/boards/period?'));
   await page.goto('/');
   await expect(page.getByTestId('work-row')).toHaveCount(1);
   await expect(page.getByTestId('board-subtitle')).toContainText('排名变化对比前一天（2026-11-12）');
-  await expect(page.getByLabel('统计日期')).toHaveValue('2026-11-13');
-  await expect(page.getByRole('group', { name: '榜单周期' }).getByRole('button', { name: '日榜' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(dateChip(page, '最新一天')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('rank-range')).toHaveText('最新采集日 2026-11-13');
+  await expect(page.getByRole('button', { name: '往后', exact: true })).toBeDisabled();
   // The platform's other board is read in the background after the first one renders.
   await expect.poll(() => periodReads().some(url => url.includes(encodeURIComponent('红果新作榜')))).toBe(true);
   const reads = periodReads().length;
@@ -217,31 +224,41 @@ test('switches day, week and month boards, skips uncollected days and compares w
   await expect(page.getByTestId('work-row')).toContainText('红果验收作品1');
   expect(periodReads().length).toBe(reads);
 
-  await page.getByRole('group', { name: '榜单周期' }).getByRole('button', { name: '周榜' }).click();
-  await expect(page.getByTestId('board-hero')).toContainText('本站按日榜计算，非平台官方');
-  await expect(page.getByTestId('board-subtitle')).toContainText('2026-11-09 至 2026-11-15 · 覆盖 2/7 天');
+  await dateChip(page, '近 7 天').click();
+  await expect(page.getByTestId('board-hero')).toContainText('本站按每天的榜合算，非平台官方');
+  await expect(page.getByTestId('board-subtitle')).toContainText('2026-11-07 至 2026-11-13 · 覆盖 2/7 天');
+  await expect(page.getByTestId('rank-range')).toHaveText('11-07 至 11-13');
   for (const name of ['本站排名', '上榜天数', '平均名次', '最高名次']) await expect(page.getByRole('columnheader', { name, exact: true })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: '排名变化', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('work-row')).toContainText('11月13日数据');
   await expect(page.getByTestId('work-row')).toContainText('2.0');
-  expect(periodReads().some(url => url.includes('period=week'))).toBe(true);
-  await page.getByRole('group', { name: '榜单周期' }).getByRole('button', { name: '月榜' }).click();
-  await expect(page.getByTestId('board-subtitle')).toContainText('覆盖 2/30 天');
+  expect(periodReads().some(url => url.includes('from=2026-11-07') && url.includes('to=2026-11-13'))).toBe(true);
+  await page.getByRole('button', { name: '往前', exact: true }).click();
+  await expect(dateChip(page, '自选')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('rank-range')).toHaveText('10-31 至 11-06');
+  await expect(page.getByRole('heading', { name: '这段时间未采集', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '往后', exact: true }).click();
+  await expect(page.getByTestId('board-subtitle')).toContainText('覆盖 2/7 天');
+  await dateChip(page, '本月').click();
+  await expect(page.getByTestId('board-subtitle')).toContainText('2026-11-01 至 2026-11-13 · 覆盖 2/13 天');
 
-  await page.getByRole('group', { name: '榜单周期' }).getByRole('button', { name: '日榜' }).click();
-  await page.getByRole('button', { name: '上一个采集日', exact: true }).click();
-  await expect(page.getByLabel('统计日期')).toHaveValue('2026-11-12');
+  await dateChip(page, '自选').click();
+  await page.getByLabel('开始日期').fill('2026-08-01');
+  await expect(page.getByRole('alert')).toHaveText('最多选 92 天');
+  await expect(page.getByRole('button', { name: '好', exact: true })).toBeDisabled();
+  await page.getByLabel('开始日期').fill('2026-11-12');
+  await page.getByLabel('结束日期').fill('2026-11-12');
+  await page.getByRole('button', { name: '好', exact: true }).click();
   await expect(page.getByTestId('board-subtitle')).toContainText('前一天未采集，不计算排名变化');
   await expect(page.getByTestId('work-row')).toContainText('03');
-  await expect(page.getByRole('button', { name: '上一个采集日', exact: true })).toBeDisabled();
-  await page.getByLabel('统计日期').fill('2026-11-11');
+  await page.getByRole('button', { name: '往前', exact: true }).click();
   await expect(page.getByRole('heading', { name: '当天未采集', exact: true })).toBeVisible();
-  await expect(page.getByTestId('board-hero')).toContainText('当天未采集');
+  await expect(page.getByTestId('rank-bar')).toContainText('当天未采集');
   await expect(page.getByTestId('work-row')).toHaveCount(0);
   await page.getByRole('button', { name: '查看最近采集日（2026-11-12）', exact: true }).click();
   await expect(page.getByTestId('work-row')).toContainText('03');
-  await page.getByRole('button', { name: '下一个采集日', exact: true }).click();
-  await expect(page.getByLabel('统计日期')).toHaveValue('2026-11-13');
+  await dateChip(page, '最新一天').click();
+  await expect(page.getByTestId('rank-range')).toHaveText('最新采集日 2026-11-13');
 
   await page.getByRole('searchbox', { name: '搜索本榜单' }).fill('没有的作品');
   await expect(page.getByText('没有找到匹配的作品', { exact: true })).toBeVisible();
@@ -276,11 +293,11 @@ test('filters one unified library by platform, board and topic before opening so
   expect(requests.some(url => url.includes('tag=system'))).toBe(false);
   await page.getByRole('button', { name: /清除题材筛选/ }).click();
   await expect(page.getByTestId('work-row')).toHaveCount(1);
-  await page.getByRole('button', { name: '红果短剧', exact: true }).click();
+  await platformTab(page, '红果').click();
   await expect(page.getByTestId('work-row')).toHaveCount(1);
   await boardChip(page, '红果综合榜').click();
   await expect(page.getByTestId('work-row')).toHaveCount(1);
-  await page.getByRole('button', { name: '七猫小说', exact: true }).click();
+  await platformTab(page, '七猫').click();
   await page.getByTestId('global-search').fill('七猫验收作品1');
   await expect(page.getByTestId('work-row')).toHaveCount(1);
   await page.getByTestId('work-row').getByRole('button').first().click();
@@ -305,7 +322,7 @@ test('searches all collected works in the selected platform and restores its con
   await expect(page.getByRole('columnheader', { name: '官方名次', exact: true })).toHaveCount(0);
   await expect(page.getByRole('columnheader', { name: '排名变化', exact: true })).toHaveCount(0);
   await expect(boardChip(page, '红果综合榜')).toBeDisabled();
-  await expect(page.getByRole('combobox', { name: '作品排序' })).toHaveValue('recent');
+  await expect(page.getByRole('combobox', { name: '作品排序' })).toHaveValue('heat');
   const exportUrl = new URL((await page.getByRole('link', { name: '导出清单', exact: true }).getAttribute('href'))!, page.url());
   expect(exportUrl.searchParams.has('board')).toBe(false);
   expect(exportUrl.searchParams.get('platform')).toBe('hongguo');
@@ -338,16 +355,16 @@ test('opens a concrete board and keeps its directory while searching across acti
   await expect(page.getByText('没有找到匹配的作品', { exact: true })).toBeVisible();
   await expect(page.getByRole('group', { name: '榜单筛选' }).getByRole('button')).toHaveCount(3);
   await page.getByTestId('global-search').clear();
-  await page.getByRole('button', { name: '七猫小说', exact: true }).click();
+  await platformTab(page, '七猫').click();
   await expect(page.getByTestId('work-row')).toHaveCount(1);
   await expect(page.getByRole('columnheader', { name: '官方名次', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '抖音', exact: true })).toHaveCount(0);
+  await expect(platformTab(page, '抖音')).toBeVisible();
 });
 
 test('exports the current platform and board and exposes three independently scheduled collectors', async ({ page }) => {
   const requests = await mockApi(page);
   await page.goto('/');
-  await page.getByRole('button', { name: '番茄小说', exact: true }).click();
+  await platformTab(page, '番茄').click();
   await boardChip(page, '番茄综合榜').click();
   const exportLink = page.getByRole('link', { name: '导出清单', exact: true });
   await expect.poll(async () => new URL((await exportLink.getAttribute('href'))!, page.url()).searchParams.get('board')).toBe('番茄综合榜');
@@ -430,12 +447,35 @@ test('exports the current platform and board and exposes three independently sch
   await accounts.screenshot({ path: 'artifacts/douyin-account-pool.png' });
 });
 
+test('explains a station without Douyin search and lays out its account page at desktop and phone widths', async ({ page }) => {
+  await mockApi(page, { unconfiguredDouyin: true });
+  await page.goto('/');
+  await page.getByTestId('view-navigation').getByRole('button', { name: '采集管理', exact: true }).click();
+  const search = page.getByTestId('douyin-search-panel');
+  await expect(search.getByTestId('douyin-search-state')).toHaveText('未接入');
+  await expect(search.getByTestId('douyin-search-off')).toContainText('还没接上抖音搜索服务');
+  await expect(search.getByRole('alert')).toHaveCount(0);
+  await page.getByTestId('view-navigation').getByRole('button', { name: '抖音账号', exact: true }).click();
+  const accounts = page.getByTestId('douyin-account-panel');
+  await expect(accounts).toContainText('没有配置 DTK 管理员凭据');
+  await expect(accounts.getByTestId('douyin-account-none')).toBeVisible();
+  const cookieWidth = async () => (await accounts.getByLabel('cookie', { exact: false }).boundingBox())!.width;
+  expect(await cookieWidth()).toBeGreaterThan(240);
+  await expect(accounts.getByRole('button', { name: '登记账号', exact: true })).toBeDisabled();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  expect(await cookieWidth()).toBeGreaterThan(200);
+  await page.screenshot({ path: 'artifacts/douyin-accounts-375.png', fullPage: true });
+});
+
 test('shows all accumulated works without a board filter and restores that view after reload', async ({ page }) => {
   const requests = await mockApi(page);
   await page.goto('/');
   await boardChip(page, '全部收录').click();
-  await expect(page.getByRole('heading', { name: /红果短剧作品库/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /红果 · 全部收录/ })).toBeVisible();
   await expect(page.getByTestId('work-row')).toHaveCount(2);
+  await expect(page.getByTestId('first-collected').first()).toContainText('收录于');
+  await expect(dateChip(page, '不限')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('metrics-time').first()).toContainText('指标更新于');
   await expect(page.getByRole('columnheader', { name: '官方名次', exact: true })).toHaveCount(0);
   await expect(page.getByRole('columnheader', { name: '排名变化', exact: true })).toHaveCount(0);
@@ -482,10 +522,10 @@ test('keeps each platform metric separate and hides management from members', as
   await expect(page.getByTestId('view-navigation').getByRole('button', { name: '采集管理', exact: true })).toHaveCount(0);
   await expect(page.getByRole('columnheader', { name: '红果热度', exact: true })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: '收藏', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '七猫小说', exact: true }).click();
+  await platformTab(page, '七猫').click();
   await expect(page.getByRole('columnheader', { name: '源热度', exact: true })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: '字数', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '番茄小说', exact: true }).click();
+  await platformTab(page, '番茄').click();
   await expect(page.getByRole('columnheader', { name: '在读人数', exact: true })).toBeVisible();
   await page.getByTestId('work-row').first().getByRole('button').first().click();
   await expect(page.getByTestId('script-upload')).toHaveCount(0);

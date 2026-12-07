@@ -1,6 +1,6 @@
 /**
  * Keep earlier versions of the files sessions work with, and tell a session when a file it read or
- * wrote was rewritten by another session or program.
+ * wrote was rewritten, removed or created by another session or program.
  *
  * Every file a file tool reads or writes is copied into one directory per session working directory
  * under `root` (deduplicated, `keepVersions` per file, `maxStoreBytes` per directory and `maxTotalBytes`
@@ -10,7 +10,9 @@
  * or more shell or code calls (`shellTools`) are running is journaled under those sessions; any other
  * change under no session. After each of its tool calls, a session whose earlier read or write of a
  * file no longer matches the file gets one line per such file, unless the change came from itself,
- * an ancestor or a descendant. Shell writes are seen only for files some file tool touched before.
+ * an ancestor or a descendant. When commands of several sessions were running at the change, the line
+ * lists them and marks the reader's own; each notice ends with a reminder to reread before writing.
+ * Shell writes are seen only for files some file tool touched before.
  * @module
  */
 
@@ -29,7 +31,7 @@ import type { FileWriter } from './file-history-store.ts'
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     /**
-     * A file the session read or wrote was rewritten by another session or program.
+     * A file the session read or wrote was rewritten, removed or created by another session or program.
      * @persistenceAttribution
      */
     'muse-file-history': { kind: 'muse-file-history' } & ContextFormed
@@ -109,19 +111,76 @@ export function formatTime(at: number): string {
 }
 
 /**
- * The line a session reads when a file it worked with was rewritten.
+ * How a file differs from what a session last read or wrote: `removed` when it no longer exists, `created`
+ * when the session last found it missing, otherwise `rewritten`.
+ */
+export type FileChange = 'rewritten' | 'removed' | 'created'
+
+const CHANGE_WORDS: Record<FileChange, string> = { rewritten: '改写', removed: '删除或移走', created: '创建' }
+
+/**
+ * Classify a change between two different signatures.
+ * @param before - signature the session last saw; undefined when the file was missing.
+ * @param after - current signature; undefined when the file is missing.
+ * @returns the change.
+ */
+function changeOf(before: string | undefined, after: string | undefined): FileChange {
+  if (after === undefined) return 'removed'
+  return before === undefined ? 'created' : 'rewritten'
+}
+
+/**
+ * The line a session reads when a file it worked with changed.
  * @param file - the file as the session should name it.
- * @param writer - who rewrote it.
- * @param at - when the rewrite was found, Unix epoch milliseconds.
+ * @param change - how the file differs from what the session last saw.
+ * @param writer - who changed it.
+ * @param at - when the change was found, Unix epoch milliseconds.
  * @param copy - where the content the session last saw is kept, if it was copied.
+ * @param relation - how a named session relates to the session reading the line; marks its own sessions.
  * @returns one line.
  */
-export function noticeLine(file: string, writer: FileWriter, at: number, copy: string | undefined): string {
-  let who = '其他程序'
+export function noticeLine(
+  file: string,
+  change: FileChange,
+  writer: FileWriter,
+  at: number,
+  copy: string | undefined,
+  relation: (id: string) => SessionRelation | undefined = () => undefined,
+): string {
+  let who = '其他程序（没有会话的命令对得上，可能是后台命令或别的进程）'
   if (writer.kind === 'tool') who = `会话 ${writer.session} `
-  else if (writer.kind === 'shell') who = `会话 ${writer.sessions.join(' 或 ')}（运行命令期间）`
+  else if (writer.kind === 'shell') who = shellWho(writer.sessions, relation)
   const kept = copy === undefined ? '' : `；你上次看到的版本留在 ${copy}`
-  return `${file}：该文件已被${who}于 ${formatTime(at)} 改写${kept}`
+  return `${file}：该文件已被${who}于 ${formatTime(at)} ${CHANGE_WORDS[change]}${kept}`
+}
+
+/** How a session named in a notice relates to the session reading it: that session itself, or its ancestor or descendant. */
+export type SessionRelation = 'self' | 'family'
+
+/** Sessions listed by name in one notice line; the rest are counted. */
+const SHOWN_SESSIONS = 5
+
+/** Added once to every notice: the reader may still write, after rereading. */
+const REREAD_ADVICE = '要改这些文件，先重读再写；这条提示不是要你停手。'
+
+/**
+ * Name the sessions whose commands were running when a file changed, marking the reader's own.
+ * @param sessions - sessions with a running shell or code call.
+ * @param relation - how a session relates to the reader.
+ * @returns the phrase for the notice line.
+ */
+function shellWho(sessions: readonly string[], relation: (id: string) => SessionRelation | undefined): string {
+  const mark = (id: string): string => {
+    const kind = relation(id)
+    if (kind === 'self') return `${id}（你自己）`
+    return kind === 'family' ? `${id}（你的上级或下级会话）` : id
+  }
+  const [only] = sessions
+  if (sessions.length === 1 && only !== undefined) return `会话 ${mark(only)}（运行命令期间）`
+  const shown = sessions.slice(0, SHOWN_SESSIONS).map(mark).join(' 或 ')
+  const more = sessions.length > SHOWN_SESSIONS ? ` 等 ${sessions.length} 个` : ''
+  const mine = sessions.some(id => relation(id) !== undefined) ? '；其中有你自己这一条线，也可能是你自己写的' : ''
+  return `会话 ${shown}${more}（运行命令期间，当时共 ${sessions.length} 个会话在跑命令，分不清是哪个${mine}）`
 }
 
 /**
@@ -178,12 +237,18 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
     return chain
   }
 
+  /** How session `id` relates to the session of `state`. */
+  function relationOf(state: SessionState, id: string): SessionRelation | undefined {
+    const self = state.session.id
+    if (id === self) return 'self'
+    return lineage(id).has(self) || lineage(self).has(id) ? 'family' : undefined
+  }
+
   /** Whether a change by `writer` is this session's own work or its family's. */
   function ownWork(state: SessionState, writer: FileWriter): boolean {
     const writers = writer.kind === 'tool' ? [writer.session] : writer.kind === 'shell' ? writer.sessions : []
     if (writers.length === 0) return false
-    const self = state.session.id
-    return writers.every(id => lineage(id).has(self) || lineage(self).has(id))
+    return writers.every(id => relationOf(state, id) !== undefined)
   }
 
   function remember(path: string, entry: Known): void {
@@ -244,15 +309,16 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
         const copy = signature === undefined ? undefined : await state.store.capture(path, Date.now())
         if (current !== undefined && !ownWork(state, current.writer)) {
           const kept = seen.copy === undefined ? undefined : join(state.store.root, seen.copy)
-          lines.push(noticeLine(display(state, path), current.writer, current.at, kept))
+          lines.push(noticeLine(display(state, path), changeOf(seen.signature, signature), current.writer, current.at, kept,
+            id => relationOf(state, id)))
         }
         state.seen.set(path, { signature, copy })
       }
     })
     if (lines.length === 0) return undefined
     return createUserMessage({
-      content: [{ type: 'text', text: lines.join('\n') }],
-      source: { ...SOURCE, form: 'notice', summary: `file history: ${lines.length} file(s) rewritten by others` },
+      content: [{ type: 'text', text: [...lines, REREAD_ADVICE].join('\n') }],
+      source: { ...SOURCE, form: 'notice', summary: `file history: ${lines.length} file(s) changed by others` },
     })
   }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { MuseMarketLocal } from '../src/local.ts'
 import { createMarketPackage } from '../src/package.ts'
@@ -7,13 +7,20 @@ import { directory, limits, manifest, resources } from './fixtures.ts'
 
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanups.splice(0).map(cleanup => cleanup())) })
-async function fixture() {
+async function fixture(ledgerLockWaitMs?: number) {
   const value = await directory(); cleanups.push(value.cleanup)
-  const root = join(value.root, 'market'), local = new MuseMarketLocal({ root, limits })
+  const root = join(value.root, 'market')
+  const local = new MuseMarketLocal({ root, limits, ...ledgerLockWaitMs === undefined ? {} : { ledgerLockWaitMs } })
   await local.ready()
   const first = await local.install(createMarketPackage(manifest, resources, limits))
   const second = await local.install(createMarketPackage({ ...manifest, version: '2.0.0' }, resources, limits))
   return { ...value, root, local, first, second, ledger: join(root, 'installations.json') }
+}
+
+/** Hold the event loop for `ms` milliseconds without yielding. */
+function hold(ms: number): void {
+  const end = Date.now() + ms
+  while (Date.now() < end) { /* spin */ }
 }
 
 describe('explicit activation storage', () => {
@@ -97,7 +104,47 @@ describe('explicit activation storage', () => {
     expect(slow).toHaveBeenCalledTimes(1)
   })
 
-  it('captures again when a default changes while the earlier defaults are being verified', async () => {
+  // Feedback 9365e2d1: ten Sessions starting together polled the file lock against each other and the later ones timed
+  // out on its wait although every hold was short. Writers in one process now take turns, sharing a ledger across stores.
+  it('commits ten Sessions that start together in turn without spending the wait for another process\'s lock', async () => {
+    const value = await fixture(100); await value.local.initializeActivation()
+    await value.local.setDefault({ skillName: 'fixture-skill', expected: null, target: value.first.release.id })
+    const other = new MuseMarketLocal({ root: value.root, limits, ledgerLockWaitMs: 100 })
+    const commits: number[] = []
+    const captured = await Promise.all(Array.from({ length: 10 }, (_, index) =>
+      (index % 2 === 0 ? value.local : other).captureDefaults(() => {
+        // Each commit holds the event loop longer than the wait, as a busy host would; together they outlast the
+        // file lock's 2 s default.
+        hold(250)
+        commits.push(index)
+      })))
+    expect(captured.map(entries => entries.map(entry => entry.release.id))).toEqual(Array(10).fill([value.first.release.id]))
+    expect(commits.toSorted((left, right) => left - right)).toEqual(Array.from({ length: 10 }, (_, index) => index))
+  })
+
+  it('reads the defaults without the ledger lock and waits for another process\'s hold only to commit', async () => {
+    const value = await fixture(100); await value.local.initializeActivation()
+    await value.local.setDefault({ skillName: 'fixture-skill', expected: null, target: value.first.release.id })
+    const lock = `${value.ledger}.lock`
+    await writeFile(lock, `${process.ppid}\n`, { flag: 'wx' })
+    expect((await value.local.captureDefaults()).map(entry => entry.release.id)).toEqual([value.first.release.id])
+    const refused: string[] = []
+    await expect(value.local.captureDefaults(() => { refused.push('committed') }))
+      .rejects.toThrow('timed out waiting for the writer lock')
+    expect(refused).toEqual([])
+    const patient = new MuseMarketLocal({ root: value.root, limits, ledgerLockWaitMs: 2_000 })
+    let released = false
+    const release = setTimeout(() => { released = true; void rm(lock) }, 300)
+    try {
+      const committed: boolean[] = []
+      expect((await patient.captureDefaults(() => { committed.push(released) })).map(entry => entry.release.id))
+        .toEqual([value.first.release.id])
+      expect(committed).toEqual([true])
+    } finally { clearTimeout(release) }
+    expect((await value.local.captureDefaults(() => {})).map(entry => entry.release.id)).toEqual([value.first.release.id])
+  })
+
+  it.each(['with', 'without'] as const)('captures again %s a Session commit when a default changes while the earlier defaults are being verified', async (mode) => {
     const value = await fixture(); await value.local.initializeActivation()
     await value.local.setDefault({ skillName: 'fixture-skill', expected: null, target: value.first.release.id })
     const verify = value.local.verify.bind(value.local)
@@ -110,9 +157,11 @@ describe('explicit activation storage', () => {
       return await verify(release)
     })
     const commits: string[][] = []
-    const captured = await value.local.captureDefaults((entries) => { commits.push(entries.map(entry => entry.release.id)) })
+    const captured = await value.local.captureDefaults(mode === 'with'
+      ? (entries) => { commits.push(entries.map(entry => entry.release.id)) }
+      : undefined)
     expect(captured.map(entry => entry.release.id)).toEqual([value.second.release.id])
-    expect(commits).toEqual([[value.second.release.id]])
+    expect(commits).toEqual(mode === 'with' ? [[value.second.release.id]] : [])
   })
 
   it('refuses a missing durable default before committing a Session selection', async () => {

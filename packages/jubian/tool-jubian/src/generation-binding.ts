@@ -23,7 +23,7 @@ export const generationWorkspaceIdentitySchema = z.object({
   sessionId: z.string().min(1).transform(SessionId),
 }).strict()
 
-/** Exact native execution selection stored with a newly submitted watch. */
+/** Original native execution context and model evidence stored with a watch. */
 export const generationSessionBindingSchema = generationWorkspaceIdentitySchema.extend({
   workingDirectory: z.string().refine(isAbsolute),
   model: z.object({
@@ -39,13 +39,22 @@ export type GenerationWorkspaceIdentity = z.infer<typeof generationWorkspaceIden
 export type GenerationSessionBinding = z.infer<typeof generationSessionBindingSchema>
 
 /**
+ * Read the workspace membership and directory shared by operations on one Agent.
+ * @param binding - Recorded submission or source-review evidence.
+ * @returns A detached identity with the model evidence omitted.
+ */
+export function generationExecutionIdentity(binding: GenerationSessionBinding): Omit<GenerationSessionBinding, 'model'> {
+  const { model: _model, ...identity } = binding
+  return identity
+}
+
+/**
  * One holder of a Session's workspace lease.
  * Leases for one Session and identical membership are reference-counted across different
- * owners; one owner holds at most one lease per Session, because its model and directory
- * guards are exclusive.
+ * owners; one owner holds at most one lease per Session because its directory guard is exclusive.
  */
 export interface GenerationWorkspaceHolder {
-  /** Execution owner whose model and directory guards the lease accompanies, normally the Agent. */
+  /** Execution owner whose directory guard the lease accompanies, normally the Agent. */
   readonly owner: object
   /**
    * Name the work holding the lease, read when another holder is refused.
@@ -108,7 +117,7 @@ declare module '@deepseek-ai/cordis' {
 
 /** One exact native Session execution context held until release. */
 export interface GenerationExecutionLease {
-  /** Combined cancellation of the Session, workspace, model and directory owners. */
+  /** Combined cancellation of the Session, workspace and directory owners. */
   readonly signal: AbortSignal
   /** Recheck all live owners before a model request or tool side effect. */
   assertCurrent(): void
@@ -117,20 +126,20 @@ export interface GenerationExecutionLease {
 }
 
 interface SharedGenerationBinding {
-  binding: GenerationSessionBinding
+  identity: Omit<GenerationSessionBinding, 'model'>
   controller: AbortController
   acquisition: Promise<GenerationExecutionLease | undefined>
   /** Description of each live reference, named when another workspace holder is refused. */
   holders: Map<symbol, string>
 }
 
-/** Plugin-owned execution guards shared only by one live Agent and exact recorded binding. */
+/** Execution guards shared by one live Agent with matching workspace membership and directory. */
 export class GenerationSessionBindings {
   private readonly held = new Map<Agent, SharedGenerationBinding>()
   private readonly acquisitions = new Set<Promise<GenerationExecutionLease | undefined>>()
   private closed = false
 
-  /** @param ctx - Host plugin instance owning the workspace, directory and model services. */
+  /** @param ctx - Host plugin instance providing workspace and directory ownership. */
   constructor(private readonly ctx: Context) {
     ctx.effect(() => async () => {
       this.closed = true
@@ -141,11 +150,11 @@ export class GenerationSessionBindings {
   }
 
   /**
-   * Retain the original execution guards without competing with this Agent's continuation.
+   * Retain the original workspace and directory guards across submissions and continuations.
    * Each reference has independent cancellation; the last release frees the underlying guards.
    * Ownership revocation or plugin disposal invalidates every reference.
    * @param agent - Exact live ordinary Agent.
-   * @param binding - Unchanged recorded workspace, model and directory identity.
+   * @param binding - Recorded execution context whose workspace and directory identity must match.
    * @param signal - Lifetime of this reference, independent of other callers.
    * @param holder - Name of the work this reference serves; a refused workspace holder sees every live name.
    * @returns A caller-owned reference, or undefined when an owner capability is absent.
@@ -154,14 +163,15 @@ export class GenerationSessionBindings {
     holder: string): Promise<GenerationExecutionLease | undefined> {
     signal.throwIfAborted()
     if (this.closed) throw new Error('generation execution owner unloaded')
+    const identity = generationExecutionIdentity(binding)
     let shared = this.held.get(agent)
-    if (shared !== undefined && !isDeepStrictEqual(shared.binding, binding)) {
-      throw new Error('generation execution binding differs from the held Session selection')
+    if (shared !== undefined && !isDeepStrictEqual(shared.identity, identity)) {
+      throw new Error('generation execution binding differs from the held workspace or directory')
     }
     if (shared === undefined) {
       const controller = new AbortController(), holders = new Map<symbol, string>()
       const describe = () => [...new Set(holders.values())].join('; ')
-      shared = { binding: structuredClone(binding), controller, holders,
+      shared = { identity, controller, holders,
         acquisition: acquireGenerationSessionBinding(this.ctx, agent, binding, controller.signal, describe) }
       this.held.set(agent, shared)
       const acquisition = shared.acquisition
@@ -227,7 +237,7 @@ export class GenerationSessionBindings {
 }
 
 /**
- * Hold a recorded native binding with the real workspace, model and directory owners.
+ * Hold a recorded native binding with the actual workspace and directory owners.
  * @param ctx - Native Host composition providing the owner services.
  * @param agent - Exact registered ordinary Agent to resume.
  * @param binding - Original submission evidence; never inferred from a new workspace.
@@ -243,14 +253,13 @@ export async function acquireGenerationSessionBinding(
   const directory = ctx.get('workingDirectory')
   const registry = ctx.get('agents'), sessions = ctx.get('sessions')
   if (authority === undefined || directory === undefined || registry === undefined
-    || sessions === undefined || agent.model.guard === undefined) return undefined
+    || sessions === undefined) return undefined
   signal.throwIfAborted()
   if (binding.sessionId !== agent.session.id || agent.session.header.origin === 'subagent'
     || registry.get(agent.session.id) !== agent || sessions.get(agent.session.id) !== agent.session) {
     throw new Error('generation binding does not name the live native Session')
   }
   const workspace = await authority.acquire(binding, signal, { owner: agent, describe })
-  let model: ReturnType<NonNullable<Agent['model']['guard']>> | undefined
   let working: Awaited<ReturnType<typeof directory.guard>> | undefined
   let active: AbortSignal | undefined
   let detachOwner: (() => Promise<void>) | undefined
@@ -260,24 +269,19 @@ export async function acquireGenerationSessionBinding(
     active?.removeEventListener('abort', release)
     lifetime.abort(new Error('generation execution binding released'))
     working?.release()
-    model?.release()
     workspace.release()
     void Promise.resolve().then(() => detachOwner?.()).catch((error: unknown) => {
       ctx.logger.warn(`generation binding cleanup failed: ${String(error)}`)
     })
   }
   try {
-    model = agent.model.guard({ provider: binding.model.provider, model: binding.model.model,
-      ...binding.model.reasoningEffort === undefined ? {} : { reasoningEffort: binding.model.reasoningEffort } }, signal)
     working = await directory.guard(agent, binding.workingDirectory, signal)
-    active = AbortSignal.any([signal, lifetime.signal, workspace.signal, model.signal, working.signal])
+    active = AbortSignal.any([signal, lifetime.signal, workspace.signal, working.signal])
     const effectiveSignal = active
-    const heldModel = model
     const assertCurrent = () => {
       effectiveSignal.throwIfAborted()
       if (registry.get(agent.session.id) !== agent || sessions.get(agent.session.id) !== agent.session) throw new Error('generation Session owner changed')
       workspace.assertCurrent()
-      heldModel.assertCurrent()
       if (directory.get(agent.session) !== binding.workingDirectory) throw new Error('generation working directory changed')
     }
     active.addEventListener('abort', release, { once: true })
@@ -291,7 +295,7 @@ export async function acquireGenerationSessionBinding(
 }
 
 /**
- * Capture a new submission's exact registered native Session selection while holding it.
+ * Capture the source request and retain its native workspace and directory.
  * @param ctx - Native Host composition providing the owner services.
  * @param agent - Ordinary Agent executing the submission tool body.
  * @param signal - Submission lifetime.
@@ -309,7 +313,7 @@ export async function captureGenerationSessionBinding(
 
 async function captureGenerationBinding(ctx: Context, agent: Agent, signal: AbortSignal): Promise<GenerationSessionBinding | undefined> {
   const authority = ctx.get('generationWorkspaceAuthority'), directory = ctx.get('workingDirectory')
-  if (authority === undefined || directory === undefined || agent.model.guard === undefined) return undefined
+  if (authority === undefined || directory === undefined) return undefined
   signal.throwIfAborted()
   const header = agent.session.requestHeader()
   if (header === undefined) return undefined

@@ -20,16 +20,22 @@ import type {} from '@deepseek-ai/dsh-workspace'
  * with the plugin's fiber. A late waking delivery to an archived Session — a
  * subagent settlement, a queued follow-up — proposes a step the gate rejects,
  * which the loop ends as `blocked` without a request; unarchiving lifts the
- * gate for the whole lineage.
+ * gate for the whole lineage. Each rejected step logs one warning naming the
+ * proposing Session and the archived Session that holds it.
  */
 export const ArchivedSessionGate: Plugin.Object<void> = {
   name: 'archived-session-gate',
   inject: ['agents', 'sessions', 'workspaceRegistry'],
   apply(ctx: Context): void {
-    ctx.on('agent/pre-step', (payload, next) =>
-      underArchivedSession(ctx, payload.agent)
-        ? Promise.resolve({ kind: 'reject' as const })
-        : next())
+    ctx.on('agent/pre-step', (payload, next) => {
+      const archived = archivedOwnerOf(ctx, payload.agent)
+      if (archived === undefined) return next()
+      // The blocked turn records no reason.
+      ctx.logger.warn(archived === payload.agent.id
+        ? `session-controller: archived Session gate turned away step ${payload.step} of "${payload.agent.id}": the Session is archived`
+        : `session-controller: archived Session gate turned away step ${payload.step} of "${payload.agent.id}": its subagent ancestor "${archived}" is archived`)
+      return Promise.resolve({ kind: 'reject' as const })
+    })
   },
 }
 
@@ -44,16 +50,28 @@ export const ArchivedSessionGate: Plugin.Object<void> = {
  * @returns whether an archived Session owns the step.
  */
 export function underArchivedSession(ctx: Context, agent: Agent): boolean {
+  return archivedOwnerOf(ctx, agent) !== undefined
+}
+
+/**
+ * The nearest archived Session on the header walk {@link underArchivedSession}
+ * describes: the Agent's own Session or a subagent-lineage ancestor, including
+ * an unloaded direct parent.
+ * @param ctx - Host context.
+ * @param agent - the Agent proposing a step.
+ * @returns the archived Session's id, or `undefined` when none owns the step.
+ */
+function archivedOwnerOf(ctx: Context, agent: Agent): SessionId | undefined {
   const archived = ctx.workspaceRegistry.archivedSessionIds
   let header = agent.session.header
   const visited = new Set<SessionId>()
   while (!visited.has(header.id)) {
-    if (archived.includes(header.id)) return true
+    if (archived.includes(header.id)) return header.id
     visited.add(header.id)
-    if (header.origin !== 'subagent' || header.parentSession === undefined) return false
+    if (header.origin !== 'subagent' || header.parentSession === undefined) return undefined
     const parent = ctx.sessions.get(header.parentSession)
-    if (parent === undefined) return archived.includes(header.parentSession)
+    if (parent === undefined) return archived.includes(header.parentSession) ? header.parentSession : undefined
     header = parent.header
   }
-  return false
+  return undefined
 }

@@ -61,9 +61,44 @@
 
 脚本只打印状态和数量，从不打开连接器钥匙文件、连接器数据库或环境文件。
 
+<a id="connector-keepalive"></a>
+## 连接器保活
+
+[`connector-keepalive/`](connector-keepalive/) 里是 `muse-connector-keepalive.service` 和 `.timer`，以 `muse-gateway` 身份每 15 分钟（:07、:22、:37、:52）跑一次 [`connector-keepalive.mjs`](../../services/muse-accounts/README.zh.md#connectors)。服务每次启动都读 `muse-minimal-accounts.service` 的 `WorkingDirectory`，在那里跑这个文件，所以用的总是线上发布版，每次 `switch.sh activate` 和 `rollback` 都自动跟着走，不用另做一步；那个目录不是以 `/gateway/services/muse-accounts` 结尾时，它以退出码 2 停下。它的连接器设置照抄网关 r41.1 的 drop-in，两边要一起改。
+
+在第一个 `services/muse-accounts` 里有 `connector-keepalive.mjs` 的发布版 `activate` 之后，装一次：
+
+1. 把两个文件拷到 `/etc/systemd/system/`，再 `systemctl daemon-reload`。它们替换 2026-12-04 试运行写的同名单元，那一版跑的是 `/opt/muse/platform/connector-keepalive-20261204` 下的副本；那个目录可以留着，要删就另做一步并记下来。
+2. `systemctl start muse-connector-keepalive.service`。`systemctl show -p Result muse-connector-keepalive.service` 必须打印 `success`，`journalctl -u muse-connector-keepalive.service -n 10` 里必须是每个存着的 token 一行，外加一行 `summary`。
+3. `systemctl enable --now muse-connector-keepalive.timer`，并在网关变更队列里记一笔。
+
+`systemctl disable --now muse-connector-keepalive.timer` 就停了。退回到没有这个文件的发布版后，每次运行都会在 Node 找模块时失败；这样退回之前先关掉定时器。
+
 ## 下次发版要带的设置
 
 [`next-release.conf`](next-release.conf) 列出下一次网关发版要写进自己 drop-in 的 `Environment=` 行。发版脚本把它们抄进新的 drop-in，发完把这个文件清回只剩 `[Service]`。
+
+<a id="socket-activation"></a>
+## 套接字激活
+
+[`socket-activation/`](socket-activation/) 放着两个套接字单元和 `muse-minimal-accounts.service` 的一个 drop-in。`muse-minimal-accounts-web.socket` 占住 `127.0.0.1:19389`（nginx 的上游，也是该单元的 `MUSE_PORT`），以名为 `web` 的套接字交给网关。`muse-minimal-accounts-model.socket` 占住模型中转地址，以 `model` 交给网关；先把该单元的 `MUSE_MODEL_PORT`（以及不是 `127.0.0.1` 时的 `MUSE_MODEL_HOST`）写进文件，占位符还在时 systemd 拒绝加载它。`10-socket-activation.conf` 把两个套接字写进 `Sockets=`，并设 `TimeoutStopSec=30`；它的文件名排在所有发版 drop-in 之前，发版脚本找到的最后一个 drop-in 仍是它们自己的。网关这一侧（含停止时的排空和期限）见[监听与停止](../../services/muse-accounts/README.zh.md#listening-and-shutdown)。
+
+按这个顺序安装：
+
+1. 正在运行的发布版必须已经带 `services/muse-accounts/systemd-listeners.mjs`：更早的网关不理会传来的套接字，会在 systemd 占住的端口上以 `EADDRINUSE` 失败。
+2. 把模型中转端口写进 `muse-minimal-accounts-model.socket`。
+3. 把两个套接字文件复制到 `/etc/systemd/system/`，把 `10-socket-activation.conf` 复制到 `/etc/systemd/system/muse-minimal-accounts.service.d/`，再运行 `systemctl daemon-reload`。
+4. 运行 `systemctl enable muse-minimal-accounts-web.socket muse-minimal-accounts-model.socket`，不加 `--now`：正在运行的网关还占着这两个端口。
+5. 切换一次，中断和平常重启一样：先 `systemctl stop muse-minimal-accounts.service`，再 `systemctl start muse-minimal-accounts-web.socket muse-minimal-accounts-model.socket`，再 `systemctl start muse-minimal-accounts.service`。
+6. 核对网关的启动日志写着 `(web inherited socket, model relay inherited socket)`，并且 `systemctl show -p TimeoutStopUSec muse-minimal-accounts.service` 输出 `30s`；后面的 drop-in 若设了 `TimeoutStopSec=`，会盖过这里的值。
+
+`systemctl restart muse-minimal-accounts.service` 只重启网关。systemd 一直开着两个套接字，所以旧进程排空、新进程启动期间到达的请求在内核队列里等（每个套接字 `Backlog=1024`），不会收到 502，新进程开始监听后接着回答它们。每个请求要等排空（最多 `MUSE_SHUTDOWN_DRAIN_MS`，默认 10 秒）加上启动时间；这个和要小于 nginx 的 `proxy_read_timeout`（站点没另设时为 60 秒），否则等着的请求会收到 504。
+
+停掉网关时套接字单元也要一起停：`systemctl stop muse-minimal-accounts-web.socket muse-minimal-accounts-model.socket muse-minimal-accounts.service`。套接字还在监听时，下一个请求会把服务重新拉起来。对两个套接字运行 `systemctl disable`，重启机器后它们就不再监听。要回到网关自己占端口：按上面停掉套接字和服务，disable 两个套接字，删掉 drop-in，运行 `systemctl daemon-reload`，再启动服务。
+
+启动失败时，排队的请求会挂着：nginx 已经连上了套接字，每个请求要等到 `proxy_read_timeout` 才收到 504。服务随后达到启动次数上限时，systemd 连套接字也停掉，新请求又会被拒绝、收到 502。每次重启后都要看日志。
+
+下一个发版脚本不能在 25 秒时 SIGKILL 旧进程，`r52g-20261204/r52g.py`（`health(kill_after=25)`）和 `server/switch.py` 现在都这样做。网关会在 `MUSE_SHUTDOWN_DEADLINE_MS`（默认 20 秒）内自己退出，否则由 systemd 的 `TimeoutStopSec=30` 结束；25 秒时的强杀会把更长的停止过程（例如调高了期限的）截断在写盘中途。只让停止超时去强杀，并且至少等 `TimeoutStopSec` 加上启动时间再判定启动失败。已发布的脚本保持不变。
 
 ## r40 发布脚本
 
@@ -129,11 +164,41 @@ r49（2026-12-01 22:26，按主人 20:52 的常备批准发版）是 r48 加上�
 
 ## r50 发布脚本
 
-r50（2026-12-02 12:35，按主人 2026-12-01 20:52 的常备批准发版）是 r49 加三处改动：没有创建时间的账号也拿开户额度；意见箱不再有每日条数上限（主人 2026-12-02 09:26，按账号和来源地址每分钟最多 30 次的防刷保留）；下面的主人钱包检查收进仓库。它的二十四个 z 的 drop-in 只把服务指向 r50；r49 的 drop-in（账本设置）和更早的都照旧生效，`activate` 不碰账本的模式文件。服务器脚本在 [`r50-20261202/`](r50-20261202/)，用法和 r49 一样（试跑在 `127.0.0.1:19407`，另外用同一个成员在一分钟内提交 21 条意见，要求全部收下）；`r50.py mode` 照旧读取或切换账本模式。`r50.py undo` 回到 r49。
+r50（2026-12-02 12:35，按主人 2026-12-01 20:52 的常备批准发版）给缺少有效创建时间的账号发放开户额度。意见箱取消每日条数限制（主人 2026-12-02 09:26），并把每个账号和来源地址组合的写入限流从每分钟 12 次提高到 30 次。下面的主人钱包检查也收进仓库。二十四个 z 的 drop-in 将服务指向 r50，继承 r49 的账本设置。
+
+[r50 脚本](r50-20261202/)在 `127.0.0.1:19407` 试跑。`stage-check` 等待定时开户发放，确认旧测试账号收到 5,000 元、新账号收到 0 元，再在试跑账本里重放发放逻辑，确认余额和唯一的开户流水保持原样。提交意见前，从本轮检查开始至少经过一分钟，让该成员上轮的限流窗口自然结束。随后要求同一个 UTC 日内一分钟提交 30 条均成功，第 31 条返回 HTTP 429。`local-trial` 在临时目录检查同样的开户和意见箱行为。
+
+`activate` 和 `undo` 在重启前核对生效的工作目录和启动命令。`undo --dry-run` 只读检查当前配置和 r49 的 drop-in。更新 drop-in、重载、核对配置或重启失败时，命令会尝试恢复并验证切换前的版本。无法验证恢复结果时，会报告原 drop-in 的路径和失败原因。`undo` 切回 r49，保留原账本模式、已入账的划拨和已提交的意见。`r50.py mode` 读取或设置付费调用的记账模式。即使是 `off`，定时开户发放仍会运行。
 
 ## r51 发布脚本
 
 r51（2026-12-02 15:51，按主人 2026-12-01 20:52 的常备批准发版；范围是主脑 12-02 13:0x/13:10 定的）是 r50 加上：主人模型链上不是最后一个的模型，如果回 HTTP 200 却什么都没有（没有文字、思考、工具调用、结束原因或错误），就像被拒一样交给下一个模型，代码 `empty_answer`，那次的用量留在 `model_fallbacks` 里；网页搜索默认顺序是 `deepseek,gpt`，都失败时回第一个来源自己的失败；视频项目库在账号文件旁边打开。14:06 起服务跑的是有人手工改过的一份 r50（多了桌面字幕接口，靠它自己的 drop-in）；主人 15:20 决定不保留，所以 `activate` 把那个 drop-in 挪到 `/etc/systemd/system/muse-minimal-accounts.service.d.disabled-20261202/`，它的发布目录原样留着。r51 的二十五个 z 的 drop-in 只把服务指向 r51。服务器脚本在 [`r51-20261202/`](r51-20261202/)（试跑在 `127.0.0.1:19413`，因为线上网关占着 19410；试跑自己的账本用 `enforce`）。`r51.py undo` 回到 r50；`r51.py undo --subtitle` 同时把挪走的 drop-in 放回去，回到那份手工字幕版。
+
+## r52 和 r52b 发布脚本
+
+r52 在 2026-12-04 00:43 到 00:56 上线后被撤回：注册送额度进程会加载线上网关的 `credit-store.mjs`，r52 的版本每次打开账本都在写锁下把全部扣费扫一遍，于是网关的聊天预扣和结算报 `database is locked`（两次聊天回 502，一笔扣费没结算）。r52b 加上账本修复：每次账本写入最多等五秒，等别的连接放开写锁；只有网关会迁移或补写，每项一次性补写在账本的 `meta` 表里记一个标记。它的二十六个 z 的附加配置只把单元指向 r52b。r52b 按 main 构建，所以也带着 main 的对照考试名单读取代码；单元不设 `MUSE_EXAM_FILE` 时它不扣下任何剧（线上单元没设）。脚本在 [`r52-20261203/`](r52-20261203/)（暂存在 `127.0.0.1:19415`，管理台在 `29620`）。`stage` 还会加一个线上注册活动会计入的飞书注册账号，并通过 [`registration-drill.mjs`](r52-20261203/registration-drill.mjs) 让线上注册送额度进程的扫描对着暂存网关的文件跑；`stage-check` 在线上账本的副本上跑 [`lock-drill.mjs`](r52-20261203/lock-drill.mjs)：另一个进程像注册送额度进程那样扫描账本（不迁移地打开、用 `transfer` 发放、关闭），并每次持写锁 250 毫秒，同时网关的连接不停预扣和结算，每笔预扣、结算和扫描都必须成功。r51 的账本写入也不等待：`r52.py lock-drill r51` 用 r51 的 `credit-store.mjs` 跑同一个演练，注册送额度进程的扫描和网关的写入都会报 `database is locked`。`activate` 先把线上账本复制到 `/var/backups/muse-credit/<时间>/`（路径写进 `activation.json`），把账本标成 2、视频项目库标成 3，并删掉账本的一次性标记，让 r52b 重新打部门标签、补写 r51 留下的 basis。`r52.py undo` 删掉标记，把账本标成 1、视频项目库标成 2，再回到 r51；只删附加配置的话，r51 两个文件都打不开。只有主人决定要时，`activate --asr-cap=<任务数>,<秒数>` 才会在重启前一并设置 ASR 配置里每账号每天的两个上限（按 UTC 日），上线失败时改回原值；`r52.py asr-cap` 显示这两个数，`asr-cap <任务数> <秒数>` 或 `asr-cap off` 改写它们，网关下次启动时生效，`undo` 不动它们。
+
+## r52c 发布脚本
+
+r52c 是 r52b 加两个网关修复，没有别的改动：声线槽位的校验接受 Muse 桌面端 1.3.7 在 `acquire` 时发的 `registration_sha256`（r52b 回 400 `invalid_request`，桌面端就停止登记声线，那个说话人之后的对白镜头全被扣住）；发给 `gemini-*` 上游模型的请求，工具参数里不再带非字符串的 `enum` 值（Gemini 会拒掉整个请求）。账本、视频项目库、`store.mjs`、`credit-store.mjs`、`package.json` 和 Studio 云端文件都和 r52b 一样，所以 `activate` 和 `undo` 不改任何数据库标签或标记。它的二十七个 z 的附加配置只把单元指向 r52c。脚本在 [`r52c-20261204/`](r52c-20261204/)；暂存沿用 r52 的单元名、端口和目录，所以要先跑 `r52.py stage-stop`。`activate` 重启前先把线上账本复制到 `/var/backups/muse-credit/<时间>/`，r52c 起不来时回到 r52b；`r52c.py undo` 把附加配置挪开，重启一次回到 r52b。
+
+## r52d 发布脚本
+
+r52d 是 r52c 再加聊天按剧变实际扣的钱扣（主人 12-04），网关没有别的改动：它的附加配置还设了 `MUSE_CREDIT_SUPPLIER_LOG=jubian/deepseek-v4.1-flash`，网关用 jubian 路由的 key 读剧变的调用记录，把每笔聊天扣费按剧变的金额再结算一次，价格依据记为 `supplier`（剧变的所有路由用同一个 key，所以一份记录就覆盖全部聊天）；10 分钟内剧变没列出的扣费保留价目表金额。账本结构、视频项目库、`store.mjs`、`credit-store.mjs`、`package.json` 和 Studio 云端文件都和 r52b 一样，所以 `activate` 和 `undo` 不改任何数据库标签或标记；已经按剧变金额结算的扣费，`undo` 之后保持不变。暂存的调用记录路由指向一个 `.invalid` 主机，所以暂存的读取器会启动、会失败，但碰不到剧变；`stage-check` 要求恰好一行启动日志和一行读不到的日志。`after` 另外统计调用记录的日志行，以及切换以来按价格依据分的聊天扣费笔数。脚本在 [`r52d-20261204/`](r52d-20261204/)；暂存沿用 r52 的单元名、端口和目录，所以要先跑 `r52c.py stage-stop`。`activate` 重启前先把线上账本复制到 `/var/backups/muse-credit/<时间>/`，r52d 起不来时回到 r52b；`r52d.py undo` 把附加配置挪开，重启一次回到 r52b。
+
+## r52f 发布脚本
+
+r52f 是 r52d 再加两处改动，都是让聊天和出图按剧变实际扣的钱扣（主人 12-04：不拿价目表兜底），网关没有别的改动。调用记录的读取器启动时先读一次，之后任意 20 分钟内最多读 16 次，两次至少隔 37.5 秒；上一次读到的记录覆盖了多长时间，过了其中 60% 就再读，但两次之间最长不超过 90 秒；前后两次读到的记录没有一个相同的请求编号时会报出来。带剧变请求编号的聊天或出图扣费一直是 `estimated`，等剧变的记录到了再记成 `exact`；网关启动时把最近 10 分钟内结算的这类扣费重新放回等待名单；10 分钟内剧变没列出的扣费仍是 `estimated`，日志里写一行 `supplier_charge_unmatched`，记笔数和金额。`credit.mjs` 和 `credit-store.mjs` 有改动，但不迁移数据；账本结构、视频项目库、`store.mjs`、`package.json` 和 Studio 云端文件都和 r52d 一样，所以 `activate` 和 `undo` 不改任何数据库标签或标记。它的附加配置和 r52d 一样设 `MUSE_CREDIT_SUPPLIER_LOG`，排在 r52d 和考试名单的附加配置之后。`stage-check` 和 r52d 一样，要求恰好一行启动日志和一行读不到的日志。`after` 另外统计漏读和没对上的日志行，以及切换以来按种类、状态和价格依据分的聊天和出图扣费笔数。脚本在 [`r52f-20261204/`](r52f-20261204/)；暂存沿用 r52 的单元名、端口和目录，所以要先跑 `r52d.py stage-stop`。`activate` 重启前先把线上账本复制到 `/var/backups/muse-credit/<时间>/`，r52f 起不来时回到 r52d；`r52f.py undo` 把附加配置挪开，重启一次回到 r52d，那时仍是 `estimated` 的扣费保留价目表金额或报价。
+
+## r52g 发布脚本
+
+r52g 是 r52f 再把调用记录的读取均匀摊开，网关没有别的改动。任意 20 分钟内仍最多读 16 次，但两次至少隔 75 秒，不再是 37.5 秒：按 12-04 的流量 r52f 大约每 62 秒读一次，每个 20 分钟窗口开始后约 16 分钟就用完 16 次，然后停约 4 分钟，比最新 1000 条覆盖的时间还长，所以 17:10 那次停顿后有 1,465 笔扣费一直是 `estimated`。`MUSE_CREDIT_SUPPLIER_LOG_READS` 少到做不到每 `MUSE_CREDIT_SUPPLIER_LOG_MS` 读一次时，网关拒绝启动；附加配置两个都没设。运行代码里只有 `supplier-charges.mjs` 有改动，所以 `activate` 和 `undo` 不改任何数据库标签或标记，扣费在两个方向上都按 r52f 的规则。它的附加配置排在 r52f 的之后。脚本在 [`r52g-20261204/`](r52g-20261204/)；暂存沿用 r52 的单元名、端口和目录，所以要先跑 `r52f.py stage-stop`。`activate` 重启前先把线上账本复制到 `/var/backups/muse-credit/<时间>/`，r52g 起不来时回到 r52f；`r52g.py undo` 把附加配置挪开，重启一次回到 r52f。
+
+## r53 发布脚本
+
+r53 就是 `r53-20261205/r53-build.sh` 里 `COMMIT` 写的那个 `main` 提交，含 r52g 的全部改动，另外有：主人的剧变访问令牌和个人日志、连接器到期提醒、P-C5、P-C8、P-C10、P-C11、P-C13 的日志行、收到 SIGTERM 后的排空和 systemd 套接字代码（这次不装套接字）、视频暂停、花费上限和成片重拉、人像、精确到百万分之一元的供应商金额，以及任务退款抵掉预扣。账本、视频项目文件、`credit-store.mjs`、`store.mjs`、`package.json` 和 Studio 云端文件都是 r52g 的。r53 第一次启动时在生成库里原地加 `portraits`、`portrait_grants` 两张表和 `generations.cost_micros` 一列，`user_version` 仍是 2，r52g 照样能打开，所以 `activate` 和 `undo` 不改任何数据库标签或标记。它的附加配置排在 r52g 的之后，保留 `MUSE_CREDIT_SUPPLIER_LOG`，另加 `MUSE_OWNER_ACCOUNT_ID`、`MUSE_GEN_NOTES`（2026-12-04 在网关变更队列登记的值）和 `TimeoutStopSec=30`；30 秒盖过稳定性附加配置的 20 秒，让网关自己 20 秒的停止期限先到。`r53.py` 从不强杀旧进程，只让 systemd 的停止超时去杀，符合[套接字激活](#socket-activation)一节的要求。
+
+脚本在 [`r53-20261205/`](r53-20261205/)；暂存沿用 r52 的单元名、端口和目录，所以要先跑 `r52g.py stage-stop`。暂存以探测管理员为主人，带线上的 `MUSE_GEN_NOTES` 和 `TimeoutStopSec=30`。`stage-check` 在 r52g 的检查之外还查：两个端口都是自己监听的启动行；访问令牌卡只有主人看得到；说明能被 r53 自己的解析器读通；按剧变公开价目，2.0 480p 5 秒 9:16 报价和上限都是 233 分；暂存生成库和暂存管理台的副本里有人像两张表和新列；线上生成库的副本先被 r53 打开两次、再被 r52g 打开；还有停止演练：第三个 r53 网关（`muse-r53-stop-drill.service`，`127.0.0.1:19417`）挂着一个空闲的长连接，经 systemd 停止要在 20 秒内结束，不出现超期行，也不被强杀；`r53.py stop-drill r52g` 用 r52g 的网关跑同样的演练。`activate` 重启前先把线上账本和生成库复制到 `/var/backups/muse-credit/<时间>/`，重新加载后 `TimeoutStopUSec` 不是 `30s` 就拒绝，r53 起不来时回到 r52g；`r53.py undo` 把附加配置挪开，重启一次回到 r52g，停止超时回到 20 秒，排队中引用 `portrait:` 的视频在那里失败，不扣钱。
 
 ## 主人钱包检查
 

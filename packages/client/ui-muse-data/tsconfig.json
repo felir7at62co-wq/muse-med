@@ -52,6 +52,12 @@
     },
     {
       "path": "../../api/workspace-controller/tsconfig.client.json"
+    },
+    {
+      "path": "../ui-tool"
+    },
+    {
+      "path": "../ui-conversation/tsconfig.client.json"
     }
   ]
 }

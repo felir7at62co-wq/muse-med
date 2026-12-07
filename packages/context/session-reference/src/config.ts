@@ -13,6 +13,11 @@ export interface Config {
   maxReferences?: number
   /** Default host candidate-list limit. */
   candidateLimit?: number
+  /**
+   * Whether discovery offers Sessions as reference candidates. False answers every candidate request with none, so a
+   * host's `@` menu keeps only its other sources; a canonical mention a host inserts by other means still resolves.
+   */
+  sessionCandidates?: boolean
   /** Explicit maximum rendered UTF-8 bytes per source; absent uses the model-relative budget with a 64 KiB floor. */
   maxReferenceBytes?: number
   /** Fraction of the model context window per source, estimated at four bytes per token; between zero and one. */

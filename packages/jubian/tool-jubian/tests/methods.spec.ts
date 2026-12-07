@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { JubianClient, JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from '../src/methods.ts'
+import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, STORED_GENERATION_FLAG_NOTE, storyboardMethod, videoMethod } from '../src/methods.ts'
 import type { MethodArgs, MethodDeps } from '../src/methods.ts'
 import type { ExcludedImageRow } from '../src/image.ts'
 import * as Native from '../src/native.ts'
@@ -2592,9 +2592,10 @@ describe('jubian_storyboard', () => {
     await writeFile(bodyPath, JSON.stringify(createBody))
     await ledger.begin({ idempotencyKey: 'conflict', method: 'asset_register', requestSha256: 'sha256:other' })
     const { client, calls } = stubClient(({ method }) => method === 'GET' ? { rows: [], total: 0 } : 1)
+    // A relative body_path names the file in the Session working directory.
     const result = await storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708, project_dir: root,
-      storyboards: [{ idempotency_key: 'file-create', body_path: bodyPath },
-        { idempotency_key: 'conflict', body: { ...createBody, storyboardName: 'P2' } }] })
+      storyboards: [{ idempotency_key: 'file-create', body_path: 'batch-body.json' },
+        { idempotency_key: 'conflict', body: { ...createBody, storyboardName: 'P2' } }] }, { sessionDirectory: root })
     expect(result).toMatchObject({ total: 2, returned: 1, errors: 1,
       results: [expect.objectContaining({ status: 'returned' }),
         expect.objectContaining({ status: 'error', outcome: 'not_sent', record_id: null })] })
@@ -2815,6 +2816,21 @@ describe('jubian_storyboard', () => {
     expect(calls[0]).toMatchObject({ method: 'POST', body: { scriptId: 2708, episodeCount: 4, isGenerate: 0 } })
   })
 
+  it('reads a relative body_path from the Session working directory, and refuses one without a Session', async () => {
+    await mkdir(join(root, 'bodies'), { recursive: true })
+    await writeFile(join(root, 'bodies', 'storyboard.json'), JSON.stringify({ scriptId: 2708, episodeCount: 4, isGenerate: 0 }))
+    const { client, calls } = stubClient(() => 1572762)
+    await storyboardMethod(client, ledger, { method: 'create', idempotency_key: 'k-relative', body_path: 'bodies/storyboard.json' },
+      { sessionDirectory: root })
+    expect(calls[0]).toMatchObject({ method: 'POST', body: { scriptId: 2708, episodeCount: 4 } })
+    await expect(storyboardMethod(client, ledger, { method: 'create', idempotency_key: 'k-no-session', body_path: 'bodies/storyboard.json' }))
+      .rejects.toThrow('body_path is a relative path and this call has no Session working directory')
+    await expect(storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708,
+      storyboards: [{ idempotency_key: 'batch-no-session', body_path: 'bodies/storyboard.json' }] }))
+      .rejects.toThrow('storyboards[0].body_path is a relative path')
+    expect(calls).toHaveLength(1)
+  })
+
   it.each(['inline', 'file'])('creates without generation even when the %s input requests it', async (mode) => {
     const body = { scriptId: 2708, episodeCount: 4, isGenerate: 1, content: 'preserve this prompt' }
     const bodyPath = join(root, 'requested-generation.json')
@@ -2825,6 +2841,19 @@ describe('jubian_storyboard', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]).toMatchObject({ method: 'POST', body: { ...body, isGenerate: 0 } })
     expect(body.isGenerate).toBe(1)
+  })
+
+  it('says in both creation results that a new card reads back isGenerate=1 although creation sent 0', async () => {
+    // 2026-12-03 feedback: a card created with isGenerate=0 read back 1. The provider stores 1 on every card.
+    const { client, calls } = stubClient(({ method }) => method === 'GET' ? { rows: [], total: 0 } : 25)
+    const single = await storyboardMethod(client, ledger, { method: 'create', idempotency_key: 'flag-single', body: createBody })
+    const batch = await storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708,
+      storyboards: [{ idempotency_key: 'flag-batch', body: { ...createBody, storyboardName: 'P2', sortOrder: 1 } }] })
+    expect(single).toMatchObject({ outcome: 'accepted', data: 25, next: STORED_GENERATION_FLAG_NOTE })
+    expect(batch).toMatchObject({ returned: 1 })
+    expect((batch as { next: string }).next.endsWith(STORED_GENERATION_FLAG_NOTE)).toBe(true)
+    expect(STORED_GENERATION_FLAG_NOTE).toContain('创建时提交的 0 读回也是 1')
+    expect(calls.filter(call => call.method === 'POST').map(call => call.body?.isGenerate)).toEqual([0, 0])
   })
 
   it('saves with generation disabled', async () => {
@@ -2992,6 +3021,21 @@ describe('jubian_media', () => {
         new AbortController().signal)
       expect(overwritten).not.toHaveProperty('download_receipt_path')
       expect(await readFile(plain)).toEqual(bytes)
+    } finally { transport.mockRestore() }
+  })
+
+  it('saves a relative output_path in the Session working directory, and refuses one without a Session before downloading', async () => {
+    const bytes = Buffer.from('000000106674797069736f6d00000000', 'hex')
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(bytes))
+    try {
+      const media_url = 'https://jubian-aigc.tos-cn-beijing.volces.com/relative.mp4?signature=fixture'
+      const saved = await mediaMethod({ method: 'download', media_kind: 'video', media_url, output_path: 'clips/ep1.mp4' },
+        new AbortController().signal, root)
+      expect(saved).toMatchObject({ path: join(root, 'clips', 'ep1.mp4'), reused: false })
+      expect(await readFile(join(root, 'clips', 'ep1.mp4'))).toEqual(bytes)
+      await expect(mediaMethod({ method: 'download', media_kind: 'video', media_url, output_path: 'clips/ep2.mp4' }))
+        .rejects.toThrow('output_path is a relative path and this call has no Session working directory')
+      expect(transport).toHaveBeenCalledTimes(1)
     } finally { transport.mockRestore() }
   })
 
@@ -3462,4 +3506,40 @@ it('reports the failed unselected image among older selected rows when the paren
   expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
   expect(calls.some(call => call.method === 'PUT')).toBe(false)
   expect(await ledger.records()).toHaveLength(1)
+})
+
+describe('image actual charge', () => {
+  const image = { asset_name: 'lead', asset_type: 1, prompt: 'ready', idempotency_key: 'charged-image' }
+  const billing = { status: 'observed', amount: '0.135', unit: 'CNY', task_ids: [7001] }
+
+  /** The paid image path whose generated-image row names task 7001, a finished image task. */
+  function chargedImageProvider() {
+    return stubImageClient((request) => {
+      if (request.path.includes('getSelectList')) return IMAGE_CATALOGUE
+      if (request.path.includes('/aigc/asset/list?') || request.path.includes('/aigc/material/list?')) {
+        return { total: 0, rows: [] }
+      }
+      if (request.path.includes('getGeneratedImageByAssetId')) {
+        return [{ ...GENERATED_IMAGE[0], resultStatus: 'succeeded', taskId: 7001 }]
+      }
+      if (request.path.endsWith('/aigc/video/task/7001')) {
+        return { id: 7001, taskType: 2, scriptId: 2708, taskStatus: 'succeeded', realCost: '0.135' }
+      }
+      if (request.method === 'GET' && request.path.includes('/aigc/asset/')) {
+        return { id: 83749, name: 'lead', assetType: 1, hsLocal: 0, hsAssetStatus: 'Active' }
+      }
+      return 83749
+    })
+  }
+
+  it.each(['image_generate', 'image_generate_batch'] as const)
+  ('settles %s at the real cost its image task row states', async (method) => {
+    const { client } = chargedImageProvider()
+    const result = await videoMethod(client, ledger, method === 'image_generate'
+      ? { method, script_id: 2708, ...image } : { method, script_id: 2708, items: [image] }, imageDeps())
+    const budget = method === 'image_generate' ? result.budget : (result.results as { budget: unknown }[])[0]!.budget
+    expect(budget).toMatchObject({ this_submission: { provider_billing: billing } })
+    expect(await ledger.find(image.idempotency_key)).toMatchObject({ task_ids: [7001],
+      task_charges: [{ task_id: 7001, amount: '0.135' }] })
+  })
 })

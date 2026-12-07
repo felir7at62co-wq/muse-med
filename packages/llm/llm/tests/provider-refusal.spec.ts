@@ -1,6 +1,6 @@
 /** Content-check and size refusals read only fixed body fields and never keep the provider's text. */
 import { expect, it } from 'vitest'
-import { providerRefusal } from '@deepseek-ai/dsh-llm'
+import { providerRefusal } from '@deepseek-ai/dsh-llm/provider-refusal'
 
 it('names the refused part of a content check, keeping only a bounded image position', () => {
   expect(providerRefusal({ error: { code: 'content_filter', reason: 'image', image_index: 0, message: 'Secret' } }, 400))

@@ -40,4 +40,6 @@
 
 [console.env](console.env) 只有地址、路径和开关。`stage` 按上面的设置生成配置，`switch` 安装到 `/etc/muse-console/console.env`。[20-console-v2.conf](20-console-v2.conf) 是 systemd 附加配置：先读服务原来的 `/etc/muse/console.env`，再读这一份，并给出状态目录的写权限。定时器和导出任务的单元文件在 `services/muse-console/deploy/`，按要发的提交取。
 
+知识库经 `muse-console-knowledge-copy.timer` 到管理台。它每 10 分钟运行 `knowledge-copy.sh`，这个脚本装在版本目录之外的 `/opt/muse/console/libexec/knowledge-copy.sh`，回退时不变。`/var/lib/muse-cloud/workspace/知识库` 有新提交时，由 `muse-cloud` 把提交打成 git bundle，`muse-console` 克隆这个 bundle，再用一次改名换掉 `/var/lib/muse-console/knowledge/company`。root 和管理台都不在云上 Muse 的仓库里跑 git，不改任何 git 设置，没提交的草稿不拷。拷贝保留全部提交，所以页的 frontmatter 没写作者时，公司图显示最近一次提交的作者。[knowledge-sources.json](knowledge-sources.json) 指向这份拷贝，没写 `privacy` 的页全员可读（主人 12-04）；`switch` 把它装成 `/etc/muse-console/knowledge-sources.json`，`stage` 和配置一起检查它，`switch` 还会先拷一次，打印 `knowledge-copied` 和页数。
+
 这个目录里没有任何钥匙、token、密码或 cookie，脚本也不经手。密钥只在服务器上：服务原来的 `/etc/muse/console.env` 和网关自己的文件。脚本不读它们，配置检查只打印 `config-ok` 或 `config-error`。

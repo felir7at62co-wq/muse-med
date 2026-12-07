@@ -2381,6 +2381,12 @@ export const ES = {
   'No new replies': "No hay respuestas nuevas",
   'New replies': "Respuestas nuevas",
   'Filter by Bot or group chat': "Filtrar por Bot o chat de grupo",
+  '{left} left of {total}': 'Quedan {left} de {total}',
+  'Quota used up': 'Cuota agotada',
+  'Quota used up · ask {lead}': 'Cuota agotada · pídesela a {lead}',
+  'No quota yet': 'Aún sin cuota',
+  'No quota yet · ask {lead}': 'Aún sin cuota · pídesela a {lead}',
+  'Used {used} · left {left} · total {total}': 'Usado {used} · quedan {left} · total {total}',
 }
 
 export const HOST_ERRORS_ES = [

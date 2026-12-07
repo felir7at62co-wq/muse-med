@@ -53,6 +53,20 @@ test('Bots are told how to open a PDF the user attached, once, in the shared pre
   assert.equal(prompt('group-worker'), prompt('worker'))
 })
 
+// P-B26: asked for a to-do card in its own chat, a Bot drew a show_view table and said it had sent a to-do card.
+test('Bots are told what a to-do request gets, once, in the shared prefix', (t) => {
+  const { ctx, prompt } = start()
+  t.after(() => ctx.dispose())
+  for (const id of ['main', 'worker']) {
+    const rule = prompt(id).split('\n').filter(line => line.startsWith('- When the user asks for a to-do card or to-do list'))
+    assert.equal(rule.length, 1)
+    assert.match(rule[0], /in a group chat, use the group's own to-dos \(group_todo\)/)
+    assert.match(rule[0], /in your own chat there is no to-do card/)
+    assert.match(rule[0], /never say you sent a to-do card when you drew a view/)
+  }
+  assert.equal(prompt('group-worker'), prompt('worker'))
+})
+
 test('the group relay and non-Bot sessions do not get progress instructions', (t) => {
   const { ctx, prompt } = start()
   t.after(() => ctx.dispose())

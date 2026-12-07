@@ -81,3 +81,10 @@ test('without a 「…部」 above it, a group\'s 部门 is the first level belo
   org:{members:[{id:'u5',name:'甲',departmentPaths:[path(CITY,APP,AI,MAKE)]}]},owner:'u0',now:1});
  assert.deepEqual(document.departments,{a0:{heads:['u5']}});
 });
+
+test('an assignment to the city cannot acquire the first descendant department',async()=>{
+ const {moneyTreeDocument}=await import('./money-tree.mjs');
+ const document=moneyTreeDocument({people:{groups:new Map([['u2',{head:'u2',people:new Map([['u2','组长乙']])}]])},
+  assignments:[{lead:'u2',department:'c0'}],org:{members:[{id:'u3',departmentPaths:[path(CITY,TOP,ONE)]}]},owner:'u0',now:5});
+ assert.deepEqual(document.departments,{c0:{heads:['u2']}});
+});

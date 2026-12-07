@@ -16,6 +16,16 @@ export const MANUSCRIPT_PRODUCER_TYPES = [{ value: 1, label: '杭州' }, { value
 /** Categories requested by ProduceUploadDialog and AuditScriptTagsInfo. */
 export const MANUSCRIPT_TAG_CATEGORIES = ['creationType', 'genre', 'era', 'audience'] as const
 
+/**
+ * creationType codes whose registration form shows and requires the source script name and its platform
+ * (workbench module 8d12 on 2026-12-05); for every other code the workbench sends both as null.
+ */
+const SOURCE_CREATION_CODES: ReadonlySet<string> = new Set(['iteration', 'rewrite', 'drama_rework'])
+/** The creationType code whose registration needs a purchased adaptation record, which this library does not offer. */
+const PURCHASED_ADAPTATION_CODE = 'purchased_adaptation'
+/** The workbench input's maxlength for the source platform. */
+const SOURCE_PLATFORM_MAX_LENGTH = 100
+
 /** One of the manuscript form's remote tag categories. */
 export type ManuscriptTagCategory = typeof MANUSCRIPT_TAG_CATEGORIES[number]
 
@@ -47,7 +57,10 @@ export interface ManuscriptUploadInput {
   scriptFormat: 1 | 2 | 3 | 4
   /** One ID from the current creationType tag list, not a code such as original. */
   creationType: number
+  /** The source script's name; required for the iteration, rewrite and drama_rework codes and not sent for others. */
   sourceScriptName?: string
+  /** Free-text platform of the source script, at most 100 characters; required and sent with `sourceScriptName`. */
+  sourcePlatformName?: string
   producerType: 1 | 2
   episodeCount: number
   genreTagIds: readonly number[]
@@ -85,6 +98,7 @@ export interface ManuscriptDetail extends BindableManuscript {
   script_format: number | null
   creation_type: string | null
   source_script_name: string | null
+  source_platform_name: string | null
   producer_type: number | null
   genre_tag_ids: string | null
   era_tag_ids: string | null
@@ -170,11 +184,18 @@ function uploadBody(owner: ManuscriptOwner, input: ManuscriptUploadInput, option
   for (const id of input.genreTagIds) selectedTag(options.genre, id, 'genre')
   selectedTag(options.era, input.eraTagId, 'era')
   selectedTag(options.audience, input.audienceTagId, 'audience')
-  let sourceScriptName: string | null = null
-  if (creation.code !== 'original' && input.sourceScriptName !== undefined) {
-    sourceScriptName = nonblank(input.sourceScriptName, 'sourceScriptName')
+  if (creation.code === PURCHASED_ADAPTATION_CODE) {
+    argument('A purchased_adaptation registration needs an adaptation record, which only the Jubian workbench offers')
   }
-  if ((creation.code === 'iteration' || creation.code === 'rewrite') && sourceScriptName === null) argument('sourceScriptName')
+  const needsSource = creation.code !== null && SOURCE_CREATION_CODES.has(creation.code)
+  // The parenthesized names are the form's own words, so a question to the user never shows a field name.
+  const sourceScriptName = needsSource ? nonblank(input.sourceScriptName ?? '', 'sourceScriptName（原剧本名）') : null
+  const sourcePlatformName = needsSource
+    ? nonblank(input.sourcePlatformName ?? '', `sourcePlatformName（来源平台，最多 ${SOURCE_PLATFORM_MAX_LENGTH} 字）`)
+    : null
+  if (sourcePlatformName !== null && sourcePlatformName.length > SOURCE_PLATFORM_MAX_LENGTH) {
+    argument(`sourcePlatformName（来源平台）最多 ${SOURCE_PLATFORM_MAX_LENGTH} 字，现在 ${sourcePlatformName.length} 字`)
+  }
   let copyrightOwner: string | null = null
   switch (input.hasCopyright) {
     case '1': copyrightOwner = nonblank(input.copyrightOwner ?? '', 'copyrightOwner'); break
@@ -185,7 +206,7 @@ function uploadBody(owner: ManuscriptOwner, input: ManuscriptUploadInput, option
   const original = documentFields(input.originalFile, 'originalFile')
   if (owner === 'produce' && input.assignLeaderId !== undefined) argument('assignLeaderId is only offered by editor registration')
   const assignLeaderId = input.assignLeaderId === undefined ? null : positive(input.assignLeaderId, 'assignLeaderId')
-  return { scriptName, scriptFormat: input.scriptFormat, creationType: String(input.creationType), sourceScriptName,
+  return { scriptName, scriptFormat: input.scriptFormat, creationType: String(input.creationType), sourceScriptName, sourcePlatformName,
     producerType: input.producerType, episodeCount, genreTagIds: input.genreTagIds.join(','),
     eraTagIds: String(input.eraTagId), audienceTagIds: String(input.audienceTagId),
     hasCopyright: input.hasCopyright, copyrightOwner,
@@ -228,10 +249,11 @@ export function readManuscriptTagOptions(data: unknown, category: ManuscriptTagC
 
 /**
  * Register already uploaded Word files through the selected owner's existing-manuscript route.
- * Evidence: ProduceUploadDialog, chunk-165f436a.f1c0b02a.js, handleSubmit at character 19584; wrapper 027b.
+ * Evidence: ProduceUploadDialog, chunk-165f436a.f1c0b02a.js, handleSubmit at character 19584; wrapper 027b. The source
+ * platform field and the codes that require it: chunk-083ea63c.08ab1a24.js handleSubmit and module 8d12 (2026-12-05).
  * @param owner - produce uses produceUpload; editor uses editorUpload and may assign a leader.
  * @param input - Explicit metadata, document identities and the user's copyright declaration.
- * @param options - Current category lists used to resolve the selected IDs and source-name requirement.
+ * @param options - Current category lists used to resolve the selected IDs and whether the source fields are required.
  * @returns A POST request; neither uploads bytes nor submits an editor-audit task.
  */
 export function buildManuscriptUploadRequest(owner: ManuscriptOwner, input: ManuscriptUploadInput,
@@ -317,7 +339,8 @@ export function readManuscriptDetail(data: unknown): ManuscriptDetail {
       episode_count: nullableNumber(manuscript.episodeCount), status: nullableText(manuscript.status),
       manuscript_type: nullableNumber(manuscript.manuscriptType), version_no: nullableNumber(manuscript.versionNo),
       script_format: nullableNumber(manuscript.scriptFormat), creation_type: nullableText(manuscript.creationType),
-      source_script_name: nullableText(manuscript.sourceScriptName), producer_type: nullableNumber(manuscript.producerType),
+      source_script_name: nullableText(manuscript.sourceScriptName),
+      source_platform_name: nullableText(manuscript.sourcePlatformName), producer_type: nullableNumber(manuscript.producerType),
       genre_tag_ids: nullableText(manuscript.genreTagIds), era_tag_ids: nullableText(manuscript.eraTagIds),
       audience_tag_ids: nullableText(manuscript.audienceTagIds),
       has_copyright: copyright === '0' || copyright === '1' ? copyright : null,

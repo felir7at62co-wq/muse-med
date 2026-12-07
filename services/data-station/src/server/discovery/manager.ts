@@ -89,7 +89,7 @@ export class DiscoveryManager {
     return { version: 1, intervalMs: this.periodMs, cycle: null, complete: true, seeds: [], failures: [],
       status: { platform, state: 'not_configured', count: 0, newWorks: 0, lastRunNewWorks: 0, pending: 0, failed: 0,
         lastAttemptAt: null, lastSuccessAt: null, lastPublishedAt: null, nextRunAt: null,
-        coverage: '尚无真实发现覆盖', message: '该平台尚未接入发现入口' } };
+        coverage: '还没开始扩库', message: '这个平台还没接上扩库入口' } };
   }
 
   private parse(value: unknown, platform: Platform): SavedState {
@@ -162,7 +162,7 @@ export class DiscoveryManager {
         saved.intervalMs = this.periodMs;
         if (!this.adapters[platform]) {
           saved.status.state = 'not_configured'; saved.status.nextRunAt = null;
-          saved.status.message = '该平台尚未接入发现入口；已保存数据与队列保留';
+          saved.status.message = '这个平台还没接上扩库入口；已收的作品和待办都留着';
         } else if (saved.status.state === 'running') {
           saved.status.state = 'failed';
           if (saved.cycle !== null) saved.complete = false;

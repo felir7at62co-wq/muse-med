@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
@@ -7,9 +7,10 @@ import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
-import { HostConnectionService } from '@deepseek-ai/dsh-client-connection'
+import { HostConnectionService, type ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import { BrowserAuth } from '../../../client/connection/src/browser-auth.ts'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { MuseDesktopBridge, type MuseDesktopTunnelOptions } from '../src/desktop-bridge.ts'
 import { MuseDesktopRemote } from '../src/desktop-remote.ts'
 import { MuseAccountService } from '../src/service.ts'
@@ -22,7 +23,7 @@ import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -236,6 +237,37 @@ it('registers the video tools and runs video batches only when video generation 
   }
 })
 
+it('registers the asset card\'s character images as portraits only when video generation is turned on', async () => {
+  for (const videoGeneration of [false, true]) {
+    const { ctx, home, sessionFile } = await fixture()
+    await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=Tk9_Tk9_Tk9_Tk9_x' })
+    const project = join(home, 'work', 'drama')
+    await mkdir(join(project, 'assets'), { recursive: true })
+    await writeFile(join(project, 'assets', 'asset-card.json'), JSON.stringify({ version: 1, items: [{ id: 'a1', category: 'character',
+      name: '陈山', prompt: '陈山', picked: 1, versions: [{ n: 1, state: 'done', at: '2026-12-01T00:00:00.000Z', quote_fen: 60,
+        file: 'assets/角色/陈山-v1.png', ref: 'ref-1' }] }] }))
+    const portraits: string[] = []
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (!url.includes('/api/muse/gen/portraits')) return Response.json(catalog)
+      portraits.push(init?.body as string)
+      return Response.json({ char_id: 'c_1', status: 'pending', checked_at: null })
+    }))
+    const routes = new Map<string, ConnectionFetchRoute>()
+    ctx.provide('connection', { fetch: { register: (route: ConnectionFetchRoute) => { routes.set(route.path, route); return async () => { routes.delete(route.path) } } } } as never)
+    ctx.provide('sessionPersistence', { stat: async () => ({ header: { cwd: join(home, 'work') } }) } as never)
+    await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
+    await ctx.plugin(SubprocessLocal); await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
+    await apply(ctx, Config({ baseUrl, accountHome: home, generationTools: true, videoGeneration }))
+    await vi.waitFor(() => { expect(routes.has('/api/muse-asset/card')).toBe(true) })
+    const read = await routes.get('/api/muse-asset/card')!.fetch(new Request('http://host/api/muse-asset/card?sessionId=s1&project=drama'))
+    expect(read.status).toBe(200)
+    if (videoGeneration) await vi.waitFor(() => { expect(portraits).toEqual([JSON.stringify({ ref: 'ref-1' })]) })
+    else expect(portraits).toEqual([])
+  }
+})
+
 it('keeps the account service when another plugin already owns a generation tool name', async () => {
   const { ctx, home } = await fixture()
   await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
@@ -354,6 +386,33 @@ it('mounts the account service using the configured product home without an MCP 
   expect(await account(ctx).status({})).toEqual({ state: 'signed-out' })
   await expect(account(ctx).feedback({ sessionId: SessionId('missing'), target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/sign-in-required' })
+})
+
+it('copies the 剧变 token for the console beside the connectors, waits for a sign-in, and refreshes after writes', async () => {
+  const { ctx, home } = await fixture()
+  await expect(apply(ctx, Config({ baseUrl, accountHome: home, jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN' })))
+    .rejects.toThrow('jubianConsoleTokenRef requires connectors')
+  expect(() => Config({ baseUrl, connectors: true, jubianConsoleTokenRef: 'not a reference' })).toThrow()
+  expect(Config({ baseUrl }).jubianConsoleRefreshMs).toBe(30_000)
+  await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime); await ctx.plugin(MemoryCredentials)
+  await apply(ctx, Config({ baseUrl, accountHome: home, connectors: true, jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN' }))
+  expect(await account(ctx).jubianConsoleSave()).toEqual({ state: 'idle' })
+  await ctx.credentials.set(credentialRef('JUBIANAI_ADMIN_TOKEN'), 'jubian-token-1')
+  expect(await account(ctx).jubianConsoleSave()).toEqual({ state: 'signed-out' })
+
+  await writeMuseSession(join(home, 'session.json'), { baseUrl, username: 'alice', cookie: '__Host-muse=jubian-refresh' })
+  const fetcher = vi.fn<typeof fetch>(async input =>
+    (input instanceof Request ? new URL(input.url) : new URL(input)).pathname === '/api/desktop-models/providers'
+      ? Response.json(catalog) : Response.json({ started: true }))
+  vi.stubGlobal('fetch', fetcher)
+  ctx.tools.register(defineTool({ name: 'jubian_asset', description: 'Stands in for jubian_asset.', parameters: {},
+    output: { schema: { type: 'json' }, render: () => [{ type: 'text', text: 'ok' }] }, async execute() { return 'ok' } }))
+  await executeToolFixture(ctx, { name: 'jubian_asset', callId: ToolCallId('jubian-register'), signal: new AbortController().signal,
+    arguments: { method: 'register', script_id: 7 } })
+  await vi.waitFor(() => {
+    expect(fetcher.mock.calls.map(([input, init]) => [(input instanceof Request ? new URL(input.url) : new URL(input)).href, init?.body]))
+      .toContainEqual([`${baseUrl}/api/muse/connectors/jubian/refresh`, JSON.stringify({ project: 7 })])
+  })
 })
 
 it('mounts opt-in feedback tools in the same account service lifetime', async () => {
@@ -671,11 +730,13 @@ it('loads the 数据 tab data-station reads through Loader and sends only the ac
   expect(requests.map(request => request.url)).toEqual([`${baseUrl}/station/data/lvpaopao/status`])
   expect(requests[0]?.headers.get('x-muse-account-token')).toBe(token)
   expect(requests[0]?.headers.has('origin')).toBe(false)
+  expect(ctx.tools.get('data_station_rank')?.deferLoading).toBe(true)
   expect(ctx.tools.get('data_station_search')?.deferLoading).toBe(true)
   expect(ctx.tools.get('data_station_requeue')?.deferLoading).toBe(true)
   for (const name of ['drama_spend_query', 'drama_script_search', 'drama_script_download', 'drama_shell_upload']) expect(ctx.tools.get(name)?.deferLoading).toBe(true)
   expect(Config({ baseUrl }).connectors).toBe(false)
   await plugin.dispose()
+  expect(ctx.tools.get('data_station_rank')).toBeUndefined()
   expect(ctx.tools.get('data_station_search')).toBeUndefined()
   expect(ctx.tools.get('data_station_requeue')).toBeUndefined()
   for (const name of ['drama_spend_query', 'drama_script_search', 'drama_script_download', 'drama_shell_upload']) expect(ctx.tools.get(name)).toBeUndefined()

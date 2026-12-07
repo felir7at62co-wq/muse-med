@@ -2,29 +2,20 @@
  * Monthly quotas for paid generation (images, upscale and erase, video), in two levels (owner 11-27): the owner and the
  * full administrators give each group a monthly amount (`group_quotas`, by lead), and the lead shares it out among the
  * group's people, themself included (`quotas` with `group_lead`); what a lead shares out cannot pass the group's amount.
- * The owner and administrators also give quotas to people outside groups. Chat is not charged and has no limit (owner
- * 11-28); its use is shown in tokens on the usage pages.
+ * The owner and administrators also give quotas to people outside groups. These amounts leave chat out; chat costs money
+ * from the same wallet (owner 12-04), and the usage pages show its tokens and its ledger money.
  *
- * When a person's quota is used up, or nobody gave them one, the gateway stops their image, upscale, erase and video
- * submits while the console enforces quotas (`MUSE_CONSOLE_QUOTA_ENFORCED`); before a quota runs out, reminders go to
- * the person, their lead and the owner. The owner has no limit. The console computes usage every minute and writes the
- * stop list the gateway reads (`stopListDocument`); the gateway refuses with 402 `quota_exhausted`. Amounts are fen
- * (integers). Department defaults set before the two levels still count for the people of those departments.
+ * These monthly amounts stop nobody and send no reminders (owner 12-04): the one 额度 is the money a person's wallet
+ * received in the gateway's ledger, which refuses paid calls once it is spent. The console still writes the stop list
+ * file (`stopListDocument`), always empty, for gateways that read it. Amounts are fen (integers). Department defaults
+ * set before the two levels still count for the people of those departments.
  */
 import {recordChange} from './state.mjs';
 
-/** Reminder steps as percentages of the quota; 100 is the stop. */
-export const STEPS=[80,95,100];
 /** Default daily spend without an approval card that reminds the owner, in fen. */
 export const NO_CARD_DAILY_FEN=400_000;
 const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
 
-/**
- * Whether the gateway accepts an account id in the stop list.
- * @param {string} account Account id.
- * @returns {boolean} False for ids the stop list leaves out.
- */
-export const listedAccount=account=>ACCOUNT.test(account);
 const MAX_FEN=100_000_000_00;
 
 /**
@@ -45,8 +36,6 @@ export function quotaSchema(db){
 
 const monthKey=ms=>{const local=new Date(ms+8*3_600_000);return local.getUTCFullYear()+'-'+String(local.getUTCMonth()+1).padStart(2,'0');};
 const dayKey=ms=>new Date(ms+8*3_600_000).toISOString().slice(0,10);
-/** Start of the Asia/Shanghai month containing a time. */
-export const monthStart=ms=>{const local=new Date(ms+8*3_600_000);return Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),1)-8*3_600_000;};
 
 function checkFen(value){
  if(value!==null&&(!Number.isSafeInteger(value)||value<0||value>MAX_FEN))throw Object.assign(Error('invalid_amount'),{status:400});
@@ -181,96 +170,19 @@ export function quotasOf(db,members){
 }
 
 /**
- * Paid generation spend per person in a range, in fen, from the copy of the gateway's generation records (image jobs as
- * image; video, upscale and erase as video). Chat is not counted.
- * @param {{media?:(range:{from:number,to:number})=>Map<string,{imageFen:number,videoFen:number,unpriced:number}>,range:{from:number,to:number}}} input Generation source and range.
- * @returns {Map<string,{imageFen:number,videoFen:number,totalFen:number,unpriced:number}>} Per account.
+ * The stop list file the gateway reads. It lists nobody: only the gateway's wallet balance stops anyone (owner 12-04).
+ * @param {number} now Time.
+ * @returns {{version:1,generated_at:number,month:string,blocked:[]}} File content.
  */
-export function spendOf({media,range}){
- const result=new Map();
- if(media)for(const [account,item] of media(range))result.set(account,{imageFen:item.imageFen,videoFen:item.videoFen,totalFen:item.imageFen+item.videoFen,unpriced:item.unpriced});
- return result;
-}
-
-/**
- * Compare this month's spend with each quota.
- * @param {{quotas:Map<string,{fen:number,source:string}>,spend:Map<string,object>}} input Quotas and month spend.
- * @returns {Array<{account:string,quotaFen:number,source:string,usedFen:number,step:number,unpriced:number,split:object}>} People with a quota; `step` is the highest reached step (0, 80, 95 or 100).
- */
-export function quotaStates({quotas,spend}){
- return [...quotas].map(([account,quota])=>{
-  const used=spend.get(account)??{imageFen:0,videoFen:0,totalFen:0,unpriced:0};
-  const ratio=quota.fen===0?(used.totalFen>0?1:0):used.totalFen/quota.fen;
-  const step=[...STEPS].reverse().find(value=>ratio*100>=value)??0;
-  return {account,quotaFen:quota.fen,source:quota.source,usedFen:used.totalFen,step,unpriced:used.unpriced,split:{image:used.imageFen,video:used.videoFen}};
- });
-}
-
-/**
- * The stop list the gateway reads: people whose quota is used up this month. Remembers when each was first stopped.
- * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{states:ReturnType<typeof quotaStates>,unallocated?:string[],now:number,enforced?:boolean,leadNameOf?:(account:string)=>string|null}} input This month's states, the people nobody gave a quota (listed as `unallocated` while enforced), time, whether the gateway enforces the list (without enforcement the start times are not recorded, so they mark when stopping really began) and the name of the person's lead for the sentence the gateway shows.
- * @returns {{version:1,generated_at:number,month:string,blocked:Array<{account:string,quota_fen:number,used_fen:number,since:number}>,quotas?:Record<string,{quota_fen:number,used_fen:number,unpriced:number}>}} File content. Without enforcement `blocked` is empty and `quotas` is left out; with it, `quotas` lists everyone with a quota this month, stopped or not, so the gateway can tell a person how much is left (`unpriced` counts calls without a price, which `used_fen` leaves out). Entries with a malformed account are left out.
- */
-export function stopListDocument(db,{states,unallocated=[],now,enforced=true,leadNameOf=()=>null}){
- const month=monthKey(now);
- // The gateway rejects the whole list over one malformed account, so leave such entries out.
- const listed=states.filter(state=>listedAccount(state.account)),stopped=listed.filter(state=>state.step===100);
- const unset=unallocated.filter(listedAccount);
- // Forget earlier start times while not enforced, so turning enforcement on again starts counting from then.
- if(!enforced){db.prepare('DELETE FROM quota_stops WHERE month=?').run(month);return {version:1,generated_at:now,month,blocked:[]};}
- const keep=new Set([...stopped.map(state=>state.account),...unset]);
- for(const row of db.prepare('SELECT account FROM quota_stops WHERE month=?').all(month))if(!keep.has(row.account))db.prepare('DELETE FROM quota_stops WHERE month=? AND account=?').run(month,row.account);
- const sinceOf=account=>{db.prepare('INSERT OR IGNORE INTO quota_stops(month,account,since) VALUES(?,?,?)').run(month,account,now);return Number(db.prepare('SELECT since FROM quota_stops WHERE month=? AND account=?').get(month,account).since);};
- // The gateway shows at most 200 characters without control characters; bidirectional marks could reorder the sentence.
- const leadOf=account=>String(leadNameOf(account)??'').replace(/[\x00-\x1f\x7f؜‎‏‪-‮⁦-⁩]/g,'').slice(0,40)||null;
- // `reason` is shown to the person as it is by the gateway (r39 and later); `kind` and `lead_name` are for clients.
- const blocked=[...stopped.map(state=>{
-  const lead=leadOf(state.account);
-  return {account:state.account,quota_fen:state.quotaFen,used_fen:state.usedFen,since:sinceOf(state.account),reason:`生成额度用完了，生图、生视频先停；${lead?'找组长 '+lead+' 加':'找主人或管理员加'}`,kind:'used_up',...lead?{lead_name:lead}:{}};
- }),...unset.map(account=>{
-  const lead=leadOf(account);
-  return {account,since:sinceOf(account),reason:`你还没有生成额度，生图、生视频先停；${lead?'找组长 '+lead+' 分':'找主人或管理员分'}`,kind:'unallocated',...lead?{lead_name:lead}:{}};
- })].sort((a,b)=>a.account<b.account?-1:1);
- const quotas={};
- for(const state of [...listed].sort((x,y)=>x.account<y.account?-1:1))quotas[state.account]={quota_fen:state.quotaFen,used_fen:state.usedFen,unpriced:state.unpriced};
- return {version:1,generated_at:now,month,blocked,quotas};
+export function stopListDocument(now){
+ return {version:1,generated_at:now,month:monthKey(now),blocked:[]};
 }
 
 const yuanText=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:fen%100?2:0,maximumFractionDigits:2});
 
 /**
- * Queue reminders for quota steps reached: each step once per person per period, to the person, their leads
- * and the owner. Texts are fixed templates and carry no conversation content.
- * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{states:ReturnType<typeof quotaStates>,nameOf:(id:string)=>string,leadsOf:(id:string)=>string[],owner:string,linkOf:(id:string)=>string,enforced:boolean,now:number}} input States, names, recipients, a link every recipient can open (the quota page opened on the person) and whether the gateway enforces the stop list.
- * @returns {number} Reminders queued.
- */
-export function queueQuotaNotices(db,{states,nameOf,leadsOf,owner,linkOf,enforced,now}){
- const insert=db.prepare('INSERT OR IGNORE INTO notices(at,kind,account,period,step,text,recipients,state) VALUES(?,?,?,?,?,?,?,?)');
- const period=monthKey(now);let queued=0;
- for(const state of states){
-  if(!state.step)continue;
-  const main=Object.entries(state.split).sort((a,b)=>b[1]-a[1])[0]?.[0];
-  const kind={image:'生图',video:'生视频'}[main]??'生成';
-  const used=(state.unpriced?'至少 ':'')+yuanText(state.usedFen);
-  const link=linkOf(state.account);
-  const text=state.step===100
-   ?(enforced
-    ?`${nameOf(state.account)} 生成额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。网关已停用生图和生视频；主人或管理员加额度后恢复。明细：${link}`
-    :`${nameOf(state.account)} 生成额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。现在只提醒，不会停用。明细：${link}`)
-   :`${nameOf(state.account)} 生成额度 ${yuanText(state.quotaFen)} 已用到 ${state.step}%（已用 ${used}，主要花在${kind}）。明细：${link}`;
-  const recipients=[...new Set([state.account,...leadsOf(state.account),owner])];
-  for(const step of STEPS.filter(value=>value<=state.step))
-   if(step===state.step)queued+=Number(insert.run(now,'quota',state.account,period,step,text,JSON.stringify(recipients),'pending').changes);
-   else insert.run(now,'quota',state.account,period,step,'(跳过：同一轮已到更高一档)','[]','skipped');
- }
- return queued;
-}
-
-/**
  * Queue the owner reminder for a person whose paid generation without an approval card passed the daily line (image
- * and video jobs the gateway marks as without a card; chat is not charged and never counts).
+ * and video jobs the gateway marks as without a card; chat never counts).
  * @param {import('node:sqlite').DatabaseSync} db State database.
  * @param {{daily:Map<string,number>,limitFen?:number,nameOf:(id:string)=>string,owner:string,link:string,now:number}} input Today's no-card spend per person in fen.
  * @returns {number} Reminders queued.
@@ -281,15 +193,4 @@ export function queueNoCardNotices(db,{daily,limitFen=NO_CARD_DAILY_FEN,nameOf,o
  for(const [account,fen] of daily)if(fen>limitFen)
   queued+=Number(insert.run(now,'no-card',account,dayKey(now),0,`${nameOf(account)} 今天没弹审批卡的花费已到 ${yuanText(fen)}，超过 ${yuanText(limitFen)}。只提醒，不停用。明细：${link}`,JSON.stringify([owner]),'pending').changes);
  return queued;
-}
-
-/**
- * Newest reminders.
- * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{limit?:number,accounts?:string[]|null}} [filter] Page size (≤100) and visible accounts (null for all).
- * @returns {Array<{id:number,at:number,kind:string,account:string|null,step:number,text:string,recipients:string[],state:string}>} Newest first.
- */
-export function recentNotices(db,{limit=30,accounts=null}={}){
- const rows=db.prepare("SELECT * FROM notices WHERE state<>'skipped' ORDER BY at DESC,id DESC LIMIT ?").all(Math.min(Math.max(limit,1),100)*(accounts?5:1));
- return rows.filter(row=>!accounts||accounts.includes(row.account)).slice(0,limit).map(row=>({id:row.id,at:row.at,kind:row.kind,account:row.account,step:row.step,text:row.text,recipients:JSON.parse(row.recipients),state:row.state}));
 }

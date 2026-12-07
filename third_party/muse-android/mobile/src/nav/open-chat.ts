@@ -6,11 +6,12 @@ import type { ChatTarget } from '../screens/TeamList.tsx'
 // helpers like popTo. Dispatching StackActions.popTo works from both the container
 // and any screen or modal sheet inside the stack.
 // Muse: the home page is the root, so a chat opens on top of what is shown when none is open
-// (popTo would replace the page under it); with one open, popTo goes back to it, so the stack
-// keeps a single chat.
+// (popTo would replace the page under it). A chat opened from the Inbox leaves the Inbox as its back destination.
 export function openChat(navigation: { dispatch: (action: NavigationAction) => void; getState?: () => StateLike }, target?: ChatTarget) {
-  const routes = navigation.getState?.()?.routes ?? []
-  if (target !== undefined && navigation.getState !== undefined && !routes.some(route => route.name === 'Chat')) {
+  const state = navigation.getState?.()
+  const routes = state?.routes ?? []
+  const inbox = routes[state?.index ?? 0]?.name === 'Needs'
+  if (target !== undefined && navigation.getState !== undefined && (inbox || !routes.some(route => route.name === 'Chat'))) {
     navigation.dispatch(StackActions.push('Chat', target))
     return
   }

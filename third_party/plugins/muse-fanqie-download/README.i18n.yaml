@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write third_party/plugins/muse-fanqie-download/README.md
 /muse-fanqie-download-tools:
-  en: d9b2d1f690e6f704
-  zh: db4e9ded5073faa3
+  en: 3157b7070e686120
+  zh: b8f342d1ee10e560

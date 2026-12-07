@@ -148,6 +148,9 @@ test('real Loader registers the typed tool, ToolRuntime exposes safe JSON, and d
     await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(config).href } })
     await ctx.loader.await(); for (const row of ctx.loader.entries()) await row.fiber?.await()
     assert.ok(ctx.tools.get('lvpaopao'))
+    const concurrent = ctx.tools.get('lvpaopao').isConcurrencySafe
+    assert.equal(concurrent({ action: 'search', query: '老手' }), true)
+    for (const action of ['status', 'detail', 'rankings', 'download_series']) assert.equal(concurrent({ action }), false)
     const result = await executeTool(ctx, { callId: 'lvpaopao-call', name: 'lvpaopao',
       arguments: { action: 'search', query: '老手' }, signal: new AbortController().signal })
     assert.equal(result.isError, false)

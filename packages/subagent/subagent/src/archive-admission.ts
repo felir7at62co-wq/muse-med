@@ -16,8 +16,9 @@ import type { SubagentIdentityProjection } from './projection-types.ts'
 /**
  * Answer `workspace/session-activity` with the running subagent descendants of
  * the asked Session, and `workspace/session-stop` by cancelling each of them
- * as their parent would. Reject subsequent steps beneath archived ancestors.
- * All listeners live as long as `ctx`'s fiber.
+ * as their parent would. Reject subsequent steps beneath archived ancestors,
+ * logging one warning per rejected step that names the Agent and the archived
+ * ancestor. All listeners live as long as `ctx`'s fiber.
  * @param ctx - context carrying the Agent registry.
  * @param residentAncestors - verified creation ancestors for an exact managed Agent, absent before publication or for unmanaged Agents.
  * @param identityOf - ready service-owned descriptor identity reader; absent or invalid descriptors yield no identity.
@@ -47,11 +48,13 @@ export function installSubagentArchiveAdmission(
       }
     }
   })
-  ctx.on('agent/pre-step', ({ agent }, next) => {
+  ctx.on('agent/pre-step', ({ agent, step }, next) => {
     const archived = ctx.get('workspaceRegistry')?.archivedSessionIds
-    return archived !== undefined && ancestorsOf(agent).some(id => archived.includes(id))
-      ? Promise.resolve({ kind: 'reject' as const })
-      : next()
+    const ancestor = archived === undefined ? undefined : ancestorsOf(agent).find(id => archived.includes(id))
+    if (ancestor === undefined) return next()
+    // The blocked turn records no reason.
+    ctx.logger.warn(`subagent: archive admission turned away step ${step} of "${agent.id}": its ancestor "${ancestor}" is archived`)
+    return Promise.resolve({ kind: 'reject' as const })
   })
 }
 

@@ -1,5 +1,6 @@
 /** Browser approval and private, short-lived Desktop session redemption. */
 import {createHash,createPublicKey,randomBytes,timingSafeEqual,verify} from 'node:crypto';
+import {SESSION_COOKIE_MAX_AGE_S} from './session-store.mjs';
 
 const digest=value=>createHash('sha256').update(value).digest();
 const token=()=>randomBytes(32).toString('base64url');
@@ -87,7 +88,7 @@ export function createDesktopLogin({publicOrigin,store,sessionStore,sessionTtlMs
    if(store.get(account.id)?.revision!==a.revision||store.get(account.id)?.disabled||!sessionStore.get(a.browserToken)){
     await sessionStore.revoke(credential);json(res,410,{state:'expired'});return true;
    }
-   json(res,200,{state:'signed-in'},{'set-cookie':`${cookieName}=${credential}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(sessionTtlMs/1000)}`});return true;
+   json(res,200,{state:'signed-in'},{'set-cookie':`${cookieName}=${credential}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${SESSION_COOKIE_MAX_AGE_S}`});return true;
   }
   const id=req.method==='GET'?new URL(req.url,publicOrigin).searchParams.get('attempt'):null;
   if(req.method==='GET'){

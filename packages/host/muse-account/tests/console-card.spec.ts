@@ -35,7 +35,7 @@ it('names each console page the card can show, with the place to open at', () =>
   expect(consolePagePath({ board: 'tasks', task_row: 7 })).toBe('/tasks#t7')
   expect(consolePagePath({ board: 'candidates' })).toBe('/tasks?view=candidates')
   expect(consolePagePath({ board: 'scripts' })).toBe('/scripts')
-  expect(consolePagePath({ board: 'my_scripts' })).toBe('/scripts?claimed=me')
+  expect(consolePagePath({ board: 'my_scripts' })).toBe('/scripts?who=ours')
   expect(consolePagePath({ board: 'script', script_id: 12 })).toBe('/scripts/12')
   expect(consolePagePath({ board: 'script', script_id: 12, version: 3, episode: 4 })).toBe('/scripts/12?version=3#e4')
   expect(consolePagePath({ board: 'feedback' })).toBe('/feedback')
@@ -59,6 +59,8 @@ it('answers the page address and heading the chat draws, and reads nothing itsel
   const f = await fixture()
   const result = await f.call({ board: 'script', script_id: 12, episode: 4 }) as { value: unknown }
   expect(result.value).toMatchObject({ board: 'script', title: '剧本', url: `${ORIGIN}/console/scripts/12#e4` })
+  const ours = await f.call({ board: 'my_scripts' }) as { value: unknown }
+  expect(ours.value).toMatchObject({ board: 'my_scripts', title: '剧本库 · 我们组的', url: `${ORIGIN}/console/scripts?who=ours` })
   const named = await f.call({ board: 'candidates', title: '今天能开工的' }) as { value: unknown }
   expect(named.value).toMatchObject({ title: '今天能开工的', url: `${ORIGIN}/console/tasks?view=candidates` })
   const project = await f.call({ board: 'project', project: '契约新娘', tab: 'workbench' }) as { value: unknown }
@@ -84,19 +86,32 @@ const totals = { tokens: { input: 900, output: 100, cacheRead: 7 }, chatCalls: 1
   unpriced: 0 }
 
 it('draws the usage of everyone a lead sees, and of one person when named or when the overview is not offered', async () => {
-  const read = vi.fn(async (ability: string) => {
-    if (ability === 'usage.overview') return { do: ability, result: { range: 'month', totals, series, people: [{ name: '丙', account: 'u3', totalFen: 560, tokens: 1000 }, { name: '丁', totalFen: 900, tokens: 5 }] } }
-    return { do: ability, result: { range: '7d', person: { id: 'u3', name: '丙' }, totals, series, status: { usedFen: 560, quotaFen: 10_000 } } }
+  const read = vi.fn(async (ability: string): Promise<unknown> => {
+    if (ability === 'usage.overview') return { do: ability, result: { range: 'month', scope: { role: 'admin', everyone: true }, totals, series,
+      ledger: { error: null, services: [{ key: 'chat', fen: 2345 }, { key: 'image', fen: 60 }] },
+      people: [{ name: '丙', account: 'u3', totalFen: 560, tokens: 1000 }, { name: '丁', totalFen: 900, tokens: 5 }] } }
+    return { do: ability, result: { range: '7d', person: { id: 'u3', name: '丙' }, totals, series, status: { usedFen: 560, quotaFen: 10_000 },
+      ledger: { error: '额度服务连不上，请稍后再试', services: [] } } }
   })
   const f = await fixture(read)
   expect((await f.call({ board: 'usage' }) as { value: unknown }).value).toMatchObject({ board: 'usage', title: '用量', url: `${ORIGIN}/console/usage`,
-    figures: { scope: 'team', range: 'month', totals: { tokens: 1000, imageFen: 60, videoFen: 500 }, series: [{ day: 1, fen: 60, tokens: 100 }, { day: 2, fen: 500 }],
-      top: [{ name: '丁', fen: 900 }, { name: '丙', fen: 560 }] } })
-  expect((await f.call({ board: 'usage', person: '丙', range: '7d' }) as { value: unknown }).value).toMatchObject({ url: `${ORIGIN}/console/usage/person?id=u3&range=7d`,
+    figures: { scope: 'team', everyone: true, range: 'month', totals: { tokens: 1000, imageFen: 60, videoFen: 500 },
+      series: [{ day: 1, fen: 60, tokens: 100 }, { day: 2, fen: 500 }], top: [{ name: '丁', fen: 900 }, { name: '丙', fen: 560 }],
+      spend: { fen: 2405, chatFen: 2345 } } })
+  const person = (await f.call({ board: 'usage', person: '丙', range: '7d' }) as { value: { figures: object } }).value
+  expect(person).toMatchObject({ url: `${ORIGIN}/console/usage/person?id=u3&range=7d`,
     figures: { scope: 'person', name: '丙', quota: { usedFen: 560, quotaFen: 10_000 } } })
+  // A ledger that could not be read leaves the money to the image and video figures.
+  expect(person.figures).not.toHaveProperty('spend')
   expect(read).toHaveBeenLastCalledWith('usage.person', { range: '7d', person: '丙' })
   read.mockImplementationOnce(async () => { throw new MuseConsoleError('not-found') })
   expect((await f.call({ board: 'usage' }) as { value: unknown }).value).toMatchObject({ figures: { scope: 'person' } })
+  read.mockImplementationOnce(async () => ({ result: { range: '7d', person: { id: 'u3', name: '丙' }, totals, series, status: {},
+    ledger: { error: null, services: [{ key: 'video', fen: 500 }] } } }))
+  expect((await f.call({ board: 'usage', person: '丙' }) as { value: { figures: object } }).value.figures)
+    .toMatchObject({ scope: 'person', spend: { fen: 500, chatFen: 0 } })
+  read.mockImplementationOnce(async () => ({ result: { range: 'today', totals, series, people: [] } }))
+  expect((await f.call({ board: 'usage' }) as { value: { figures: object } }).value.figures).toMatchObject({ scope: 'team', everyone: false })
 })
 
 it('draws this month\'s quota and the newest generation jobs, and passes another failure on', async () => {

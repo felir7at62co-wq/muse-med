@@ -14,8 +14,12 @@ const OUTCOMES = { allow: 'allowed-once', reject: 'rejected' }
 
 export function install(rt) {
   const { ctx } = rt
-  /** @type {Map<string, {id:string, sessionId:string, botId:string, roomId?:string, tool:string, reason:string, detail:{text?:string, code?:string}, money?:true, at:number, answer?:(outcome:string)=>void}>} */
+  /** @type {Map<string, {id:string, sessionId:string, botId:string, roomId?:string, tool:string, reason:string, detail:{text?:string, code?:string}, money?:true, amount?:{fen:number|null}, at:number, answer?:(outcome:string)=>void}>} */
   const pending = new Map()
+  // Muse: what a money card costs, in fen, by the asking call (spend.js sets it while it asks; null when the studio
+  // did not price it). The card carries it as `amount`, so the phone shows the sum on its own line.
+  /** @type {Map<string, number|null>} */
+  const moneyCosts = new Map()
   const approvalListeners = new Set()
   const onApproval = (listener) => {
     approvalListeners.add(listener)
@@ -35,18 +39,20 @@ export function install(rt) {
     const botId = owner?.botId ?? (sessionId === undefined ? undefined : rt.chatOwners.get(sessionId))
     if (botId === undefined) return next()
     const money = request.money === true
+    const cost = money && typeof request.callId === 'string' ? moneyCosts.get(request.callId) : undefined
     // A group's money card would be answered from the group chat, where others are; it stays on DSH's card.
     if (money && owner !== undefined) return next()
     const id = randomUUID()
+    const reason = String(request.reason ?? '')
     const entry = {
       id,
       sessionId,
       botId,
       ...(owner ? { roomId: owner.roomId } : {}),
       tool: String(request.toolName ?? ''),
-      reason: String(request.reason ?? '').slice(0, 500),
+      reason: money ? reason : reason.slice(0, 500),
       detail: rt.callDetail?.(sessionId, request.callId, request.toolName) ?? {},
-      ...(money ? { money: true } : {}),
+      ...(money ? { money: true, ...(cost !== undefined ? { amount: { fen: cost } } : {}) } : {}),
       at: Date.now(),
     }
     pending.set(id, entry)
@@ -135,5 +141,5 @@ export function install(rt) {
     }
   }
 
-  Object.assign(rt, { approvalsView, waitsForApproval, answerApproval, cancelApprovals, onApproval })
+  Object.assign(rt, { approvalsView, waitsForApproval, answerApproval, cancelApprovals, onApproval, moneyCosts })
 }

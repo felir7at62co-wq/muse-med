@@ -24,7 +24,7 @@ test('APK retries keep native work for the same gateway and rebuild after a chan
     mkdirSync(directory, { recursive: true })
   }
   assert.equal(spawnSync('git', ['init', '--quiet', root]).status, 0)
-  for (const file of ['app.config.js', 'app.json', 'package.json', 'package-lock.json']) {
+  for (const file of ['app.config.js', 'app.json', 'muse-gateway.json', 'package.json', 'package-lock.json']) {
     copyFileSync(join(source, '..', 'mobile', file), join(mobile, file))
   }
   copyFileSync(join(source, 'build-apk.sh'), join(scripts, 'build-apk.sh'))
@@ -46,6 +46,7 @@ cat > android/gradlew <<'GRADLE'
 set -eu
 mkdir -p app/build/outputs/apk/release
 cp cleartext app/build/outputs/apk/release/app-release.apk
+printf '%s|%s|%s' "\${DSBOT_ANDROID_KEYSTORE:-}" "\${DSBOT_ANDROID_KEY_ALIAS:-}" "\${DSBOT_ANDROID_KEYSTORE_PASSWORD:-}" > signed-with
 GRADLE
 chmod +x android/gradlew
 `, { mode: 0o755 })
@@ -65,6 +66,7 @@ chmod +x android/gradlew
       encoding: 'utf8',
     })
     assert.equal(result.status, status, result.stderr)
+    return result
   }
 
   const local = { MUSE_ORIGIN: 'http://127.0.0.1:19611/', MUSE_GRADLE_PROXY: 'proxy.invalid:8888' }
@@ -89,4 +91,22 @@ chmod +x android/gradlew
   writeFileSync(join(mobile, 'assets', 'one.png'), 'changed asset')
   build({})
   assert.equal(count(), 5)
+
+  // MUSE_RELEASE_SIGNING=1: the owner's keystore and its keychain password reach Gradle, and nothing prints the password.
+  const keystore = join(root, 'muse-release.jks')
+  writeFileSync(keystore, 'fixture keystore')
+  writeFileSync(join(bin, 'security'), `#!/bin/sh
+[ "$*" = "find-generic-password -a muse -s muse-android-release -w" ] || exit 44
+[ "\${MUSE_TEST_KEYCHAIN_LOCKED:-0}" != 1 ] || exit 51
+printf 'fixture-secret\\n'
+`, { mode: 0o755 })
+  const release = { MUSE_RELEASE_SIGNING: '1', MUSE_RELEASE_KEYSTORE: keystore }
+  const signed = build(release)
+  assert.equal(readFileSync(join(mobile, 'android', 'signed-with'), 'utf8'), keystore + '|muse|fixture-secret')
+  assert.ok(readFileSync(join(output, 'Muse-' + version + '-release-company.apk')))
+  assert.doesNotMatch(String(signed.stdout) + String(signed.stderr), /fixture-secret/u)
+  assert.match(String(build({ ...release, MUSE_TEST_KEYCHAIN_LOCKED: '1' }, 1).stderr), /keychain gave no password/u)
+  assert.match(String(build({ ...release, MUSE_RELEASE_KEYSTORE: join(root, 'missing.jks') }, 1).stderr), /no release keystore/u)
+  build({})
+  assert.equal(readFileSync(join(mobile, 'android', 'signed-with'), 'utf8'), '||', 'a test build signs with the debug key')
 })

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { servePage } from './page-fixture';
+import { rankOptions, servePage } from './page-fixture';
 import type { DouyinPage, DouyinPost } from '../../src/shared/douyin-search';
 import type { DouyinDownload, DouyinDownloadRequestResult, DouyinDownloadStatus } from '../../src/shared/douyin-downloads';
 
@@ -22,7 +22,7 @@ test('shows a scheduled retry and refreshes it into a download link without resu
     const url = new URL(route.request().url());
     const json = (value: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(value) });
     if (url.pathname === '/api/session') return json({ id: 'member-a', name: '成员甲', role: 'member', mode: 'local-preview' });
-    if (url.pathname === '/api/boards') return json({ boards: [], defaultBoard: null });
+    if (url.pathname === '/api/rank/options') return json(rankOptions({}));
     if (url.pathname === '/api/facets') return json({ groups: [] });
     if (url.pathname === '/api/works') return json({ items: [], total: 0, page: 1, limit: 10, categories: [], boards: [] });
     if (url.pathname === '/api/douyin/status') return json({ enabled: true });
@@ -62,7 +62,7 @@ test('downloads a post or a whole series; each button becomes a direct link once
     const url = new URL(route.request().url());
     const json = (value: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
     if (url.pathname === '/api/session') return json({ id: 'member-a', name: '成员甲', role: 'member', mode: 'local-preview' });
-    if (url.pathname === '/api/boards') return json({ boards: [], defaultBoard: null });
+    if (url.pathname === '/api/rank/options') return json(rankOptions({}));
     if (url.pathname === '/api/facets') return json({ groups: [] });
     if (url.pathname === '/api/works') return json({ items: [], total: 0, page: 1, limit: 10, categories: [], boards: [] });
     if (url.pathname === '/api/douyin/status') return json({ enabled: true });

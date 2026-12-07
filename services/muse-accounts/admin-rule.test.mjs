@@ -15,7 +15,9 @@ async function fixture(t,{owner=true}={}){
  t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
  const login=async username=>(await fetch(base+'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username,password:'pw'}),redirect:'manual'})).headers.get('set-cookie').split(';')[0];
  const page=cookie=>(path,body)=>fetch(base+path,{method:'POST',headers:{cookie,origin},body:new URLSearchParams(body),redirect:'manual'});
- return {store,ylk,li,xu,qiu,login,page};
+ const signedIn=async cookie=>(await fetch(base+'/api/muse/identity',{headers:{cookie},redirect:'manual'})).status===200;
+ const access=cookie=>async body=>{const response=await fetch(base+'/api/admin/accounts/access',{method:'POST',headers:{cookie,origin},body:new URLSearchParams(body),redirect:'manual'});return {status:response.status,body:await response.json()};};
+ return {store,ylk,li,xu,qiu,login,page,signedIn,access,base};
 }
 
 test('on the account page an administrator manages members, and only the owner disables, resets or regroups an administrator',async t=>{
@@ -55,6 +57,38 @@ test('the store judges the actor, and setup scripts that name no actor are not j
  assert.equal((await store.setGroups(li.id,[{name:'技术',description:''}],{actorId:owner.id})).groups[0].name,'技术');
  assert.equal((await store.setDisabled(qiu.id,true,{actorId:li.id})).disabled,true);
  assert.equal((await store.resetPassword(li.id,'new-secret')).id,li.id,'a script without an actor resets as before');
+});
+
+test('signing a person out on every device ends each of their logins at once and leaves the account usable',async t=>{
+ const f=await fixture(t),li=f.page(await f.login('li')),owner=f.page(await f.login('ylk'));
+ const laptop=await f.login('qiu'),phone=await f.login('qiu'),xu=await f.login('xu');
+ assert.equal((await li('/admin/signout',{id:f.xu.id})).status,403,'an administrator does not sign out another administrator');
+ assert.equal(await f.signedIn(xu),true);
+ const done=await li('/admin/signout',{id:f.qiu.id});
+ assert.equal(done.status,303);assert.equal(done.headers.get('location'),'/admin?signed_out='+f.qiu.id);
+ assert.equal(await f.signedIn(laptop),false);assert.equal(await f.signedIn(phone),false);
+ assert.equal(f.store.get(f.qiu.id).disabled,false);assert.equal(await f.signedIn(await f.login('qiu')),true,'signing in again works');
+ assert.equal((await owner('/admin/signout',{id:f.xu.id})).status,303);assert.equal(await f.signedIn(xu),false);
+ const self=await f.login('li'),selfOut=await f.page(self)('/admin/signout',{id:f.li.id});
+ assert.equal(selfOut.status,303);assert.equal(selfOut.headers.get('location'),'/login');assert.equal(await f.signedIn(self),false);
+ assert.equal((await owner('/admin/signout',{id:'0000000000000000'})).status,400);
+});
+
+test('the console access route disables, enables and signs out under the account page rules',async t=>{
+ const f=await fixture(t),li=f.access(await f.login('li')),owner=f.access(await f.login('ylk')),member=f.access(await f.login('qiu'));
+ assert.deepEqual(await member({id:f.xu.id,action:'signout'}),{status:403,body:{error:{code:'forbidden'}}});
+ assert.deepEqual(await li({id:f.xu.id,action:'disable'}),{status:403,body:{error:{code:'administrator_protected'}}});
+ assert.deepEqual(await li({id:f.ylk.id,action:'signout'}),{status:403,body:{error:{code:'account_protected'}}});
+ assert.equal((await li({id:f.li.id,action:'disable'})).status,400,'nobody disables themselves here');
+ assert.equal((await li({id:f.qiu.id,action:'delete'})).status,400);
+ const qiu=await f.login('qiu');
+ assert.deepEqual(await li({id:f.qiu.id,action:'disable'}),{status:200,body:{version:1,id:f.qiu.id,action:'disable',disabled:true}});
+ assert.equal(await f.signedIn(qiu),false,'a disabled person is offline when the answer arrives');
+ assert.deepEqual(await li({id:f.qiu.id,action:'enable'}),{status:200,body:{version:1,id:f.qiu.id,action:'enable',disabled:false}});
+ assert.equal(await f.signedIn(qiu),false,'enabling again does not bring an old login back');
+ assert.deepEqual(await owner({id:f.xu.id,action:'signout'}),{status:200,body:{version:1,id:f.xu.id,action:'signout',disabled:false}});
+ const forged=await fetch(f.base+'/api/admin/accounts/access',{method:'POST',headers:{cookie:await f.login('ylk')},body:new URLSearchParams({id:f.qiu.id,action:'disable'}),redirect:'manual'});
+ assert.equal(forged.status,403,'a write without the public origin is refused');assert.equal(f.store.get(f.qiu.id).disabled,false);
 });
 
 test('a refused change on the account page says who may make it',async t=>{

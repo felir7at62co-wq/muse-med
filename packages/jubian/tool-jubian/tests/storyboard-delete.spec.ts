@@ -9,6 +9,7 @@ import { stableSha256 } from '@deepseek-ai/dsh-jubian-api'
 import { storyboardMethod } from '../src/methods.ts'
 import { deletionInspectionReason, storyboardDeleteMethod } from '../src/storyboard-delete.ts'
 import { resolveDeletionTaskScanOptions } from '../src/storyboard-delete-tasks.ts'
+import { defaultProjectInventoryLimits } from '../src/project-inventory.ts'
 import { bodyHash } from '../src/write.ts'
 
 let root: string
@@ -24,6 +25,9 @@ let beforeRequest: ((path: string, method: string) => Promise<void>) | undefined
 let boardOverride: ((id: number) => unknown) | undefined
 let tasksOverride: unknown
 let retainDeleted: boolean
+/** What a card read answers once the card is gone; unset answers `data: null`. */
+let missingCard: (() => Response) | undefined
+let inventoryOverride: unknown
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'jubian-delete-'))
   await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708 }))
@@ -34,14 +38,17 @@ beforeEach(async () => {
   linked = []; linkedEnvelope = undefined; deletes = []; interrupted = false
   emptyDeleteResponse = false
   beforeRequest = undefined; boardOverride = undefined; tasksOverride = undefined; retainDeleted = false
+  missingCard = undefined; inventoryOverride = undefined
   client = new JubianClient({ credential: async () => 'mock-token', fetch: async (url, init) => {
     const path = new URL(url instanceof Request ? url.url : url.toString()).pathname.replace('/prod-api', '')
     await beforeRequest?.(path, String(init?.method))
     const answer = (data: unknown) => new Response(JSON.stringify({ code: 200, data }))
     if (path.startsWith('/aigc/storyboard/byStoryboard/')) return answer(tasksOverride ?? linkedEnvelope ?? linked)
+    if (path === '/aigc/storyboard/list') return answer(inventoryOverride ?? { total: boards.length, rows: boards })
     if (init?.method === 'GET') {
       const id = Number(path.split('/').pop())
-      return answer(boardOverride === undefined ? boards.find(board => board.id === id) ?? null : boardOverride(id))
+      const board = boardOverride === undefined ? boards.find(item => item.id === id) ?? null : boardOverride(id)
+      return board === null && missingCard !== undefined ? missingCard() : answer(board)
     }
     if (init?.method === 'DELETE') {
       deletes.push(path)
@@ -76,11 +83,20 @@ it.each([
   expect(deletes).toEqual([])
 })
 
+it('names each delete_apply argument that is missing', () => {
+  expect(deletionInspectionReason({ method: 'delete_apply', checked_storyboard_ids: [1], idempotency_key: 'k' }))
+    .toContain('delete_apply 缺少 preview_path。')
+  expect(deletionInspectionReason({ method: 'delete_apply', preview_path: 'preview' }))
+    .toContain('delete_apply 缺少 checked_storyboard_ids、idempotency_key。')
+  expect(deletionInspectionReason({ method: 'delete_apply', preview_path: 'preview', checked_storyboard_ids: [1], idempotency_key: 'k' }))
+    .toBeUndefined()
+})
+
 it.each([undefined, [], [0], [1, 1], [1, 2, 3]].map(value => ({ value })))('refuses invalid exact target sets before transport: %j', async ({ value }) => {
   await expect(storyboardDeleteMethod(client, ledger, {
     method: 'delete_preview', script_id: 2708, project_dir: root, ...(value === undefined ? {} : { storyboard_ids: value }),
     delete_reason: 'authorized', authorization_basis: 'user requested',
-  }, { maxItems: 2, concurrency: 1 }, resolveDeletionTaskScanOptions())).rejects.toThrow()
+  }, { maxItems: 2, concurrency: 1 }, resolveDeletionTaskScanOptions(), defaultProjectInventoryLimits)).rejects.toThrow()
   expect(deletes).toEqual([])
 })
 
@@ -89,7 +105,7 @@ it('refuses malformed authorization and unsupported deletion methods before muta
   await expect(storyboardMethod(client, ledger, { method: 'delete_apply', script_id: 2708, project_dir: root }))
     .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
   await expect(storyboardDeleteMethod(client, ledger, { method: 'get', script_id: 2708, project_dir: root },
-    { maxItems: 2, concurrency: 1 }, resolveDeletionTaskScanOptions())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    { maxItems: 2, concurrency: 1 }, resolveDeletionTaskScanOptions(), defaultProjectInventoryLimits)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
   expect(deletes).toEqual([])
 })
 
@@ -183,6 +199,13 @@ it('deletes a card whose silent child status is a successful result', async () =
   expect(await apply(plan)).toMatchObject({ status: 'deleted' })
 })
 
+it('names a task without a provider identity as unknown when its generation status is unverified', async () => {
+  linked = [{ resultList: [{ resultStatus: 'new-provider-state' }] }]
+  const plan = await preview({ include_generated_media: true })
+  await expect(apply(plan)).rejects.toThrow('task unknown (provider status "new-provider-state")')
+  expect(deletes).toEqual([])
+})
+
 it('names the task and provider status when a generation status is unverified', async () => {
   linked = [{ id: 77, resultList: [{ resultStatus: 'new-provider-state', lastTosVideoUrl: 'https://private.example/leak.mp4' }] }]
   const plan = await preview({ include_generated_media: true })
@@ -226,6 +249,7 @@ it.each([
 it.each([
   { snapshot_hash: 7 }, { tasks: 'unreadable' }, { active_generation: null }, { has_generated_media: null },
   { tasks: [false] }, { storyboard_id: 0 }, { unverified_generation: 'unknown' }, { unverified_generation: [false] },
+  { tasks: [{ id: 1, status: 5 }] }, { unverified_generation: [{ id: 1, status: 5 }] },
 ])('refuses corrupted persisted inspected targets: %j', async (change) => {
   const plan = await preview()
   const targets = plan.targets as Record<string, unknown>[]
@@ -315,7 +339,9 @@ class ReadbackFailureClient extends JubianClient {
     this.enabled = !afterDelete
   }
   override async request(request: JubianRequest): Promise<JubianResponse> {
-    if (this.enabled && request.method === 'GET' && request.path === '/aigc/storyboard/1') throw new Error('replacement dependency stopped')
+    if (this.enabled && request.method === 'GET' && (request.path === '/aigc/storyboard/1' || request.path.startsWith('/aigc/storyboard/list?'))) {
+      throw new Error('replacement dependency stopped')
+    }
     const response = await this.delegate.request(request)
     if (request.method === 'DELETE') this.enabled = true
     return response
@@ -383,16 +409,27 @@ it.each(['accepted', 'unsettled'] as const)('stops the batch when another writer
   expect(deletes).toEqual([])
 })
 
-it('stops if a card changes after batch preflight but before its deletion inspection', async () => {
+it('skips a card that changes after batch preflight and still deletes the rest of the batch', async () => {
   const plan = await preview()
   let reads = 0
   beforeRequest = async (path, method) => {
     if (method === 'GET' && path === '/aigc/storyboard/1' && ++reads === 2) boards[0]!.storyboardName = 'new accepted content'
   }
   expect(await apply(plan)).toMatchObject({ status: 'partial', items: [
-    { storyboard_id: 1, status: 'stale', verified_readback: false }, { storyboard_id: 2, status: 'not_attempted' },
+    { storyboard_id: 1, status: 'stale', verified_readback: false }, { storyboard_id: 2, status: 'deleted', verified_readback: true },
   ] })
-  expect(deletes).toEqual([])
+  expect(deletes).toEqual(['/aigc/storyboard/2'])
+})
+
+it('deletes the whole reviewed batch when removing one card rewrites a field of the others', async () => {
+  const plan = await preview()
+  beforeRequest = async (_path, method) => {
+    if (method === 'DELETE') boards = boards.map(board => ({ ...board, episodeCount: Number(board.episodeCount) - 1 }))
+  }
+  expect(await apply(plan)).toMatchObject({ status: 'deleted', items: [
+    { storyboard_id: 1, status: 'deleted', verified_readback: true }, { storyboard_id: 2, status: 'deleted', verified_readback: true },
+  ] })
+  expect(deletes).toEqual(['/aigc/storyboard/1', '/aigc/storyboard/2'])
 })
 
 it('reports an accepted deletion separately when its card remains visible on readback', async () => {
@@ -405,7 +442,7 @@ it('reports an accepted deletion separately when its card remains visible on rea
   expect(deletes).toEqual(['/aigc/storyboard/1'])
 })
 
-it.each(['transport', 'ledger-io'] as const)('retains an unknown target claim when %s interrupts the write phase', async (failure) => {
+it.each(['transport', 'ledger-io'] as const)('skips a card whose final check fails through %s before sending, and goes on with the batch', async (failure) => {
   const plan = await preview()
   let reads = 0
   beforeRequest = async (path, method) => {
@@ -414,12 +451,31 @@ it.each(['transport', 'ledger-io'] as const)('retains an unknown target claim wh
     const files = await readdir(join(root, 'ledger'))
     await appendFile(join(root, 'ledger', files.find(file => file.endsWith('.ndjson'))!), 'invalid ledger JSON\n')
   }
-  expect(await apply(plan)).toMatchObject({ status: 'partial', items: [
-    { storyboard_id: 1, status: 'still_present', response_status: 'unknown', verified_readback: false,
+  const result = await apply(plan)
+  expect(result).toMatchObject({ status: 'partial', items: [
+    { storyboard_id: 1, status: 'not_deleted', verified_readback: false,
       error: failure === 'transport' ? 'NETWORK_ERROR' : 'REQUEST_OR_READBACK_FAILED' },
-    { storyboard_id: 2, status: 'not_attempted' },
+    failure === 'transport' ? { storyboard_id: 2, status: 'deleted', verified_readback: true }
+      : { storyboard_id: 2, status: 'not_deleted', error: 'REQUEST_OR_READBACK_FAILED' },
   ] })
-  expect(deletes).toEqual([])
+  const [first] = result.items as Record<string, unknown>[]
+  expect(String(first!.error_detail)).not.toBe('')
+  expect(deletes).toEqual(failure === 'transport' ? ['/aigc/storyboard/2'] : [])
+})
+
+it('keeps the words of a failure that is not an Error when it skips a card', async () => {
+  ledger = new class extends JubianLedger {
+    override async find(key: string) {
+      if (key.endsWith(':1')) throw 'ledger refused the claim'
+      return await super.find(key)
+    }
+  }({ root: join(root, 'ledger') })
+  const plan = await preview()
+  expect(await apply(plan)).toMatchObject({ status: 'partial', items: [
+    { storyboard_id: 1, status: 'not_deleted', error: 'REQUEST_OR_READBACK_FAILED', error_detail: 'ledger refused the claim' },
+    { storyboard_id: 2, status: 'deleted' },
+  ] })
+  expect(deletes).toEqual(['/aigc/storyboard/2'])
 })
 
 it.each(['transport', 'replacement-dependency'] as const)('never repeats deletion when %s prevents its readback', async (failure) => {
@@ -430,7 +486,9 @@ it.each(['transport', 'replacement-dependency'] as const)('never repeats deletio
   beforeRequest = async (path, method) => {
     if (method === 'DELETE') {
       removed = true
-    } else if (removed && failure === 'transport' && path === '/aigc/storyboard/1') throw new Error('offline during readback')
+    } else if (removed && failure === 'transport' && ['/aigc/storyboard/1', '/aigc/storyboard/list'].includes(path)) {
+      throw new Error('offline during readback')
+    }
   }
   expect(await apply(plan)).toMatchObject({ status: 'partial', items: [
     { storyboard_id: 1, status: 'unknown', verified_readback: false,
@@ -611,4 +669,54 @@ it('rechecks the next target after reconciling a lost response and rejects chang
     { storyboard_id: 2, status: 'stale', verified_readback: false },
   ] })
   expect(deletes).toEqual(['/aigc/storyboard/1'])
+})
+
+it.each([
+  { name: 'an envelope without data', response: () => new Response(JSON.stringify({ code: 200, msg: '操作成功' })), readback: {} },
+  { name: 'HTTP 404', response: () => new Response('Not Found', { status: 404 }), readback: { readback: 'project_inventory' } },
+  { name: 'a refusal code', response: () => new Response(JSON.stringify({ code: 500, msg: '分镜不存在' })),
+    readback: { readback: 'project_inventory', card_read_error: { code: 'CONTRACT_CHANGED' } } },
+])('confirms each sent deletion whose card read returns $name and goes on with the batch', async ({ response, readback }) => {
+  missingCard = response
+  const plan = await preview()
+  expect(await apply(plan)).toMatchObject({ status: 'deleted', items: [
+    { storyboard_id: 1, status: 'deleted', verified_readback: true, ...readback },
+    { storyboard_id: 2, status: 'deleted', verified_readback: true, ...readback },
+  ] })
+  expect(deletes).toEqual(['/aigc/storyboard/1', '/aigc/storyboard/2'])
+  expect(await apply(plan)).toMatchObject({ status: 'replayed', items: [
+    { storyboard_id: 1, status: 'deleted', verified_readback: true, ...readback },
+    { storyboard_id: 2, status: 'deleted', verified_readback: true, ...readback },
+  ] })
+  expect(deletes).toHaveLength(2)
+})
+
+it.each([
+  { card: { storyboardName: '旧测试1' }, present: 'storyboardName' },
+  { card: {}, present: 'none' },
+])('names the unreadable card fields (present: $present) and stops at a card the project inventory still lists', async ({ card, present }) => {
+  retainDeleted = true
+  const plan = await preview()
+  boardOverride = id => deletes.length > 0 ? card : boards.find(board => board.id === id) ?? null
+  const result = await apply(plan)
+  expect(deletes).toEqual(['/aigc/storyboard/1'])
+  expect(result).toMatchObject({ status: 'partial', items: [
+    { storyboard_id: 1, status: 'still_present', verified_readback: false, readback: 'project_inventory',
+      card_read_error: { code: 'CONTRACT_CHANGED',
+        detail: `Storyboard 1 readback: id, scriptId missing or not matching; fields present: ${present}` } },
+    { storyboard_id: 2, status: 'not_attempted' },
+  ] })
+})
+
+it('leaves a sent deletion unknown when neither the card nor the project inventory can be read', async () => {
+  missingCard = () => new Response('Not Found', { status: 404 })
+  inventoryOverride = { rows: [] }
+  const plan = await preview()
+  const result = await apply(plan)
+  expect(deletes).toEqual(['/aigc/storyboard/1'])
+  expect(result).toMatchObject({ status: 'partial', items: [
+    { storyboard_id: 1, status: 'unknown', verified_readback: false, error_detail: 'HTTP 404',
+      inventory_error_detail: 'Project inventory pagination is incomplete or changed; read the inventory again' },
+    { storyboard_id: 2, status: 'not_attempted' },
+  ] })
 })

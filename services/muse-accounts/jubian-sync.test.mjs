@@ -58,9 +58,27 @@ async function setup(t,options={}){
  return {store,db,sync,root,upstream,logs,replace,tick:ms=>{clock+=ms;},now};
 }
 
+test('closing 剧变 sync drains admitted reads and rejects later rounds',async t=>{
+ const f=await setup(t),entered=Promise.withResolvers(),resume=Promise.withResolvers();
+ f.upstream.state.beforeReply=async url=>{if(url.endsWith('/getInfo')){entered.resolve();await resume.promise;}};
+ const round=f.sync.people();await entered.promise;
+ let drained=false;
+ let closing;
+ try{
+  closing=f.sync.close().then(()=>{drained=true;});
+  assert.equal(f.sync.close(),f.sync.close());
+  assert.equal((await f.sync.people()).result,'closed');
+  assert.deepEqual(f.sync.refresh(A),{started:false,reason:'closed'});
+  assert.equal(drained,false);
+ }finally{resume.resolve();await round;await closing;}
+ assert.equal(drained,true);
+ assert.ok(f.db.prepare('SELECT account_id FROM jubian_people WHERE account_id=?').get(A));
+});
+
 test('a people round reads each person with their own token, using only allowed GETs', async t=>{
- const {db,sync,upstream,store}=await setup(t);
+ const {db,sync,upstream,store,logs}=await setup(t);
  assert.deepEqual((await sync.people()).outcomes,['ok','ok']);
+ assert.deepEqual(logs,['people: 2 connected, 2 read (2 ok)']);
  for(const request of upstream.state.sent){
   assert.equal(request.method,'GET');
   assert.equal(isJubianReadPath(request.url.slice(BASE.length)),true,request.url);
@@ -138,11 +156,13 @@ test('a signed manuscript download that finishes after the credential changes is
 });
 
 test('a 5xx stops the round and pauses the sync', async t=>{
- const {sync,upstream,tick}=await setup(t);
+ const {sync,upstream,tick,logs}=await setup(t);
  upstream.state.busy=true;
  assert.deepEqual((await sync.people()).outcomes,['upstream-busy']);
  const sent=upstream.state.sent.length;
  assert.equal((await sync.people()).result,'paused');
+ assert.equal(logs.length,3);assert.match(logs[0],/^剧变 answered 503 to \S+; sync paused for 30 min$/);
+ assert.deepEqual(logs.slice(1),['people: 2 connected, 1 read (1 upstream-busy)','people round skipped: paused']);
  assert.equal(upstream.state.sent.length,sent);
  upstream.state.busy=false;tick(31*60000);
  assert.deepEqual((await sync.people()).outcomes,['ok','ok']);
@@ -155,9 +175,10 @@ test('the per-person call budget ends that person\'s round early without failing
 });
 
 test('manuscripts are written once as final scripts with source jubian, and not again while unchanged', async t=>{
- const {db,sync,root,upstream,tick}=await setup(t);
+ const {db,sync,root,upstream,tick,logs}=await setup(t);
  await sync.people();
  assert.equal((await sync.manuscripts()).imported,1);
+ assert.match(logs.at(-1),/^manuscripts: 2 people ready, \d+ listed, 1 imported, /);
  const info=JSON.parse(await readFile(join(root,'剧变-12','说明.json'),'utf8'));
  assert.equal(info.source,'jubian');assert.equal(info.kind,'official');assert.equal(info.status,'final');assert.equal(info.jubianId,'12');
  assert.deepEqual(info.projects,[{id:9,name:'项目9'}]);

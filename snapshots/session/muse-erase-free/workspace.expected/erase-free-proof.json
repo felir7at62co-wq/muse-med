@@ -1,7 +1,7 @@
 {
-  "budgetSource": "default",
+  "budgetSource": "project",
   "budgetLimitCents": 0,
-  "manualAuthorizationPresent": false,
+  "savedProjectBudgetPresent": true,
   "zeroIntentBeforeProviderRequest": true,
   "acceptedMockPosts": 1,
   "totalProviderRequests": 7,

@@ -3,7 +3,7 @@
  * library's 各剧 and one project's assets (资产). Pictures are signed links the gateway gave for this viewer; an output
  * the viewer may not open shows as an empty frame. No script: tabs are links and details open in place.
  */
-import {escape,number,time,day,tint,initial,seg,icon} from '../html.mjs';
+import {escape,number,time,day,tint,initial,seg,icon,pager} from '../html.mjs';
 import {PROJECT_STAGES} from '../projects.mjs';
 import {characterImageUrl,CHARACTER_LABELS} from '../characters.mjs';
 import {assetCardHref} from './asset-cards.mjs';
@@ -23,9 +23,14 @@ export const PROJECTS_CSS=`.pj{grid-template-columns:minmax(200px,1.6fr) 150px 1
 span.pic{display:flex;align-items:center;justify-content:center;color:var(--line2)}
 a.tile:hover .pic{border-color:var(--line2)}
 .tile b{font-weight:500;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tile span.by{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--ink2);white-space:nowrap;overflow:hidden}
-.ep2{grid-template-columns:64px minmax(160px,1.4fr) 80px minmax(120px,1fr) 90px 16px;min-width:640px;min-height:46px}
-.gr{grid-template-columns:76px minmax(120px,.9fr) minmax(220px,1.6fr) 16px 90px;min-width:680px}
+.ep2{grid-template-columns:64px minmax(150px,1.3fr) 76px minmax(110px,1fr) 84px 60px 16px;min-width:700px;min-height:46px}.ep2 .go{font-size:12px;white-space:nowrap}
+.gr{grid-template-columns:76px minmax(120px,.9fr) minmax(220px,1.6fr) 16px 90px 76px;min-width:760px}.gr .act{display:flex;justify-content:flex-end}.gr .btn{height:26px;padding:0 10px;font-size:12px}
 .strip{display:flex;gap:6px;padding:10px 16px 14px 80px;overflow-x:auto;border-top:.5px solid var(--line)}.strip .pic{flex:none;width:54px;height:96px;aspect-ratio:auto}
+.strip a.film{position:relative;display:block;flex:none;border-radius:8px}
+.strip a.film:hover .pic,.strip a.film:focus-visible .pic{border-color:var(--accent)}
+.strip a.film:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.strip a.film i{position:absolute;left:4px;bottom:4px;width:18px;height:18px;border-radius:50%;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;pointer-events:none}
+.strip a.film i::after{content:"";border-left:6px solid #fff;border-top:4px solid transparent;border-bottom:4px solid transparent;margin-left:2px}
 details.epd>summary{list-style:none;cursor:pointer}details.epd>summary::-webkit-details-marker{display:none}
 .lp{grid-template-columns:minmax(180px,1fr) minmax(220px,1.4fr) 64px 64px 64px;min-width:700px;min-height:72px}.lp .mini4{display:flex;gap:6px}.lp .mini4 .pic{width:64px;height:36px;aspect-ratio:auto;border-radius:5px}
 details.ad{min-width:0}details.ad>summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:6px;min-width:0}details.ad>summary::-webkit-details-marker{display:none}
@@ -34,7 +39,6 @@ details.ad[open]{grid-column:1 / -1;display:flex;flex-direction:column;gap:10px}
 .kv3{display:grid;grid-template-columns:auto 1fr;gap:7px 16px;align-items:center;align-content:start}.kv3>span:nth-child(odd){font-size:12px;color:var(--ink2)}.kv3>span:nth-child(even){font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere}
 .pr2{font-size:12px;line-height:18px;color:var(--ink2);overflow-wrap:anywhere}
 .refs{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.refs .pic{aspect-ratio:3/4;object-fit:contain}.refs .sub{font-size:11px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pager{display:flex;gap:8px;padding:0 16px 16px}
 @media (max-width:900px){.top{grid-template-columns:1fr}}
 @media (max-width:760px){.thumbs{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:10px 12px 14px}.thumbs.tall{grid-template-columns:repeat(3,minmax(0,1fr))}.strip{padding-left:16px}.adet{grid-template-columns:1fr;padding:12px}}`;
 
@@ -95,14 +99,20 @@ export function projectBody({base,project,kind,thumbs,fulls,costWord,nameOf,depa
  const total=script?(script.episodes_total||script.episodes):0;
  const listed=showAll?project.episodes:project.episodes.slice(0,12);
  const episodeRows=listed.map(entry=>{const [state,label]=entry.running?['run','出片中']:entry.done?['ok','有成片']:['bad','失败'];
+  const workbench=projectHref(base,project.name,'workbench')+'&ep='+entry.episode;
   return `<details class="epd"><summary class="row ep2 hov"><span class="num">第${number(entry.episode)}集</span><span class="note">${number(entry.done)} 条成片${entry.running?' · '+number(entry.running)+' 条在出':''}${entry.failed?' · '+number(entry.failed)+' 条失败':''}</span><span class="num off">${entry.seconds?number(Math.round(entry.seconds))+' 秒':'—'}</span>
-<span class="who">${entry.by?`${av(entry.by,nameOf,'mini')}<span class="note">${escape(nameOf(entry.by))}</span>`:''}</span>${entry.priceVisible?`<span class="num">${(entry.unpriced?'至少 ':'')+fen(entry.fen)}</span>`:'<span class="num mask">—</span>'}<span class="dot ${state}" role="img" aria-label="${label}"></span></summary>
-${entry.refs.length?`<div class="strip">${entry.refs.map(ref=>picture(thumbs,ref,'第'+entry.episode+'集')).join('')}</div>`:''}</details>`;}).join('');
- const episodes=project.episodes.length?`<div><p class="st">每集 · ${number(project.episodes.length)}${total?'/'+number(total):''}</p><div class="card"><div class="tw"><div class="row ep2 th"><span>集</span><span>成片</span><span style="text-align:right">时长</span><span>出片</span><span style="text-align:right">花费</span><span></span></div>${episodeRows}</div>${!showAll&&project.episodes.length>12?`<div class="more"><a class="btn" href="${escape(here+'&all=1#episodes')}">全部 ${number(project.episodes.length)} 集</a></div>`:''}</div></div>`:'';
+<span class="who">${entry.by?`${av(entry.by,nameOf,'mini')}<span class="note">${escape(nameOf(entry.by))}</span>`:''}</span>${entry.priceVisible?`<span class="num">${(entry.unpriced?'至少 ':'')+fen(entry.fen)}</span>`:'<span class="num mask">—</span>'}<span class="go"><a class="t" href="${escape(workbench)}" aria-label="第${number(entry.episode)}集的工作台">工作台</a></span><span class="dot ${state}" role="img" aria-label="${label}"></span></summary>
+${entry.refs.length?`<div class="strip">${entry.refs.map(ref=>{const full=fulls.get(ref),text='第'+number(entry.episode)+'集成片',pic=picture(thumbs,ref,text);
+   return full?`<a class="film" href="${escape(full.url)}" target="_blank" rel="noopener noreferrer" aria-label="播放${text}" title="播放${text}">${pic}<i aria-hidden="true"></i></a>`:pic;}).join('')}</div>`:''}</details>`;}).join('');
+ const episodes=project.episodes.length?`<div><p class="st">每集 · ${number(project.episodes.length)}${total?'/'+number(total):''}</p><div class="card"><div class="tw"><div class="row ep2 th"><span>集</span><span>成片</span><span style="text-align:right">时长</span><span>出片</span><span style="text-align:right">花费</span><span>工作台</span><span></span></div>${episodeRows}</div>${!showAll&&project.episodes.length>12?`<div class="more"><a class="btn" href="${escape(here+'&all=1#episodes')}">全部 ${number(project.episodes.length)} 集</a></div>`:''}</div></div>`:'';
  const records=project.records.map(row=>{const [state,label]=RESULT[row.status]??['off',row.status];
+  const film=row.status==='done'?(row.refs??[]).map(ref=>fulls.get(ref)).find(Boolean):null;
+  const episode=Number.isInteger(row.episode)?row.episode:null;
+  const workbench=episode?projectHref(base,project.name,'workbench')+'&ep='+episode:null;
+  const action=film?`<a class="btn" href="${escape(film.url)}" target="_blank" rel="noopener noreferrer">${row.kind==='image'?'打开':'播放'}</a>`:workbench?`<a class="btn" href="${escape(workbench)}" aria-label="${episode?'第'+number(episode)+'集的工作台':'工作台'}">工作台</a>`:'';
   return `<div class="row gr"><span class="tm">${escape(time(row.at).slice(0,11))}</span><span class="who">${av(row.account,nameOf,'mini')}<span class="two"><b>${escape(nameOf(row.account))}</b></span></span>
 <span class="two"><span class="l1"><span class="tag">${escape(KIND_WORD[row.kind]??row.kind)}</span><b>${escape(row.prompt||'—')}</b></span><span${row.status==='failed'?' class="err"':''}>${escape(row.model)}${row.episode?' · 第'+number(row.episode)+'集':''}</span></span>
-<span class="dot ${state}" role="img" aria-label="${label}"></span>${row.priceVisible?`<span class="num${row.fen?'':' off'}">${row.fen===null?'—':fen(row.fen)}</span>`:'<span class="num mask">—</span>'}</div>`;}).join('');
+<span class="dot ${state}" role="img" aria-label="${label}"></span>${row.priceVisible?`<span class="num${row.fen?'':' off'}">${row.fen===null?'—':fen(row.fen)}</span>`:'<span class="num mask">—</span>'}<span class="act">${action}</span></div>`;}).join('');
  const visible=project.spend,lead=visible[0]?.total||0,sum=visible.reduce((acc,row)=>({total:acc.total+row.total,image:acc.image+row.image,video:acc.video+row.video,unpriced:acc.unpriced+row.unpriced}),{total:0,image:0,video:0,unpriced:0});
  const spend=visible.length?`<div><p class="st">${escape(costWord)}</p><div class="stats"><div class="stat"><span class="sl">合计</span><span class="sv big">${(sum.unpriced?'至少 ':'')+fen(sum.total)}</span></div><div class="stat"><span class="sl">视频</span><span class="sv">${fen(sum.video)}</span></div><div class="stat"><span class="sl">图片</span><span class="sv">${fen(sum.image)}</span></div><div class="stat"><span class="sl">人</span><span class="sv">${number(visible.length)}</span></div></div>
 ${visible.length>1?`<div class="card" style="margin-top:12px"><div class="rows" style="padding:8px">${visible.map(row=>`<div class="line">${av(row.account,nameOf)}<span class="rbody">${`<span class="two"><b>${escape(nameOf(row.account))}</b><span>${escape(departmentOf(row.account))}</span></span>`}<span class="track"><i style="width:${lead?(100*row.total/lead).toFixed(1):0}%"></i></span></span><span class="rnum"><b>${fen(row.total)}</b><span>${[row.video?'视频 '+fen(row.video):'',row.image?'图 '+fen(row.image):''].filter(Boolean).join(' · ')}</span></span></div>`).join('')}</div></div>`:''}</div>`:'';
@@ -139,8 +149,9 @@ export function charactersBody({base,collection,page,size}){
   return `<details class="ad"><summary class="tile"><img class="pic" src="${escape(url)}" alt="${escape(item.id)}" loading="lazy" referrerpolicy="no-referrer"><b>${escape(item.id)}</b><span class="sub">${escape(line)}</span></summary>
 <div class="adet"><a href="${escape(url)}" target="_blank" rel="noopener noreferrer"><img class="pic" src="${escape(url)}" alt="${escape(item.id)}" loading="lazy" referrerpolicy="no-referrer"></a>
 <div class="kv3"><span>编号</span><span class="mono" style="color:var(--ink)">${escape(item.id)}</span>${row('分类',CHARACTER_LABELS[item.collection])}${row('类别',item.category)}${row('画风',item.style)}${row('年代',item.era.join('、'))}${row('性别',item.gender)}${row('外貌',item.appearance.join('、'))}${row('标签',item.tags.join('、'))}</div></div></details>`;}).join('');
- const pager=page&&(page.from>0||page.next!==null)?`<div class="pager">${page.from>0?`<a class="btn" href="${escape(link(collection,Math.max(0,page.from-size)))}">上一页</a>`:''}${page.next!==null?`<a class="btn" href="${escape(link(collection,page.next))}">下一页</a>`:''}</div>`:'';
- const body=page===null?'<p class="note" style="padding:12px 16px">人物库暂时读不到</p>':cards?`<div class="thumbs refs">${cards}</div>${pager}`:'<p class="note" style="padding:12px 16px">没有人物参考</p>';
+ // 上一页 · 第 n / N 页 · 下一页, the same switcher as every list (html.mjs `pager`); the address keeps `from`.
+ const switcher=page?pager({page:Math.floor(page.from/size)+1,pages:page.truncated?null:Math.max(1,Math.ceil(page.total/size)),more:page.next!==null,href:number=>link(collection,(number-1)*size),anchor:''}):'';
+ const body=page===null?'<p class="note" style="padding:12px 16px">人物库暂时读不到</p>':cards?`<div class="thumbs refs">${cards}</div>${switcher}`:'<p class="note" style="padding:12px 16px">没有人物参考</p>';
  return `<style>${PROJECTS_CSS}</style><div class="head"><h1>资产库</h1>${assetTabs(base,'refs',true)}</div>
 <div class="bar">${seg(Object.entries(CHARACTER_LABELS).map(([id,label])=>({label,on:id===collection,href:link(id)})),'分类')}</div>
 <div class="card">${body}</div>`;

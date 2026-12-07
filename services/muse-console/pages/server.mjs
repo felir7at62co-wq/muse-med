@@ -55,7 +55,7 @@ export function serverBody(data){
  return `<div class="head" id="top"><h1>服务器状态</h1><span class="tag">更新于 ${escape(data.at?clock(data.at):'—')}</span></div>
 ${banner}
 <div class="tiles">${tiles}</div>
-<div id="services"><p class="st">服务</p><div class="card"><div class="tw"><div class="row svc th"><span></span><span>服务</span><span>启动于</span><span style="text-align:right">重启</span><span style="text-align:right">内存</span></div>${services.length?services.join(''):empty}</div>${failed.length?`<div class="tw">${failed.join('')}</div>`:''}</div></div>
+<div id="services"><p class="st">服务</p><div class="card"><div class="tw"><div class="row svc th"><span></span><span>服务</span><span>启动于</span><span style="text-align:right" title="systemd 在服务退出后自动拉起的次数；发版和手动重启不算">自动重启</span><span style="text-align:right">内存</span></div>${services.length?services.join(''):empty}</div>${failed.length?`<div class="tw">${failed.join('')}</div>`:''}</div></div>
 <div id="upstream"><p class="st">上游出错</p><div class="card"><div class="tw"><div class="row rt th"><span></span><span>线路</span><span style="text-align:right">402</span><span style="text-align:right">429</span><span style="text-align:right">5xx</span><span style="text-align:right">失败率</span></div>${upstream.length?upstream.join(''):empty}</div></div></div>
 <div id="health"><p class="st">中央 Muse 体检</p><div class="card"><div class="tw"><div class="row hl th"><span></span><span>时间</span><span>事件</span><span>说明</span></div>${health.length?health.join(''):empty}</div></div></div>
 <div id="transcription"><p class="st">转写</p>${chart(hours)}</div>`;

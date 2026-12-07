@@ -417,12 +417,12 @@ describe('Douyin topic gate', () => {
   const check = (title: string, state: DouyinTopicCheck['state'], viewCount: number | null, manual = false, hashtagId: string | null = '1700000000000000009'): DouyinTopicCheck => ({
     state, keyword: title, topicName: state === 'not_found' ? null : title, hashtagId: state === 'not_found' ? null : hashtagId, viewCount, postCount: viewCount === null ? null : 10,
     checkedAt: new Date(now).toISOString(), manual, error: state === 'error' ? '抖音搜索太频繁，请稍等一会儿再试' : null });
-  const selector = (checkTopic = true) => new HitSelector(repository, store, null, { rules, intervalMs: 60_000, now: () => now,
+  const selector = (checkTopic = true, use = rules) => new HitSelector(repository, store, null, { rules: use, intervalMs: 60_000, now: () => now,
     readDetail: async seriesId => detail(Number(seriesId.slice(-2)), 1, new Date(now).toISOString()),
     ...(checkTopic ? { checkTopic: async (title: string, known: { hashtagId: string | null; manual: boolean } | null) => {
       checks.push({ title, known });
       const value = views.get(title) ?? 'not_found';
-      if (typeof value === 'number') return check(title, value > rules.douyin.minPlays ? 'pass' : 'below', value, known?.manual ?? false, known?.hashtagId ?? '1700000000000000009');
+      if (typeof value === 'number') return check(title, value > use.douyin.minPlays ? 'pass' : 'below', value, known?.manual ?? false, known?.hashtagId ?? '1700000000000000009');
       return check(title, value, null);
     } } : {}) });
   beforeEach(async () => {
@@ -467,6 +467,27 @@ describe('Douyin topic gate', () => {
     expect(checks.map(item => item.title).sort()).toEqual(['万物有声鉴宝天骄', '谁让这个文盲修仙的'].sort());
     expect(checks.find(item => item.title === '万物有声鉴宝天骄')?.known).toEqual({ hashtagId: '1700000000000000009', manual: false });
     expect((await store.job(wid(2)))?.state).toBe('queued');
+  });
+
+  it('applies a lowered line to topics already read, without reading Douyin again', async () => {
+    views.set('和离后我带女儿横扫魔域', 30_000_000);
+    views.set('万物有声鉴宝天骄', 8_750_000);
+    await selector().run();
+    expect((await store.candidates()).get(wid(1))?.evaluation.unmet).toEqual(['抖音话题播放 3000万 未超过 5000万']);
+    checks = [];
+    now += HOUR;
+    const lowered = resolveHitRules({ autoEnqueue: true, detail: { requestIntervalMs: 0 }, douyin: { requestIntervalMs: 0, minPlays: 20_000_000, recheckHours: 72 } });
+    const run = selector(true, lowered);
+    await run.run();
+    expect(checks).toEqual([]);
+    const candidates = await store.candidates();
+    expect(candidates.get(wid(1))?.evaluation).toMatchObject({ qualified: true, douyin: { state: 'pass', viewCount: 30_000_000 } });
+    expect(candidates.get(wid(2))?.evaluation.unmet).toEqual(['抖音话题播放 875万 未超过 2000万']);
+    expect((await store.job(wid(1)))?.state).toBe('queued');
+    // A drama over the new line is never read again; the ones still below or not found wait recheckHours.
+    now += 72 * HOUR;
+    await run.run();
+    expect(checks.map(item => item.title).sort()).toEqual(['万物有声鉴宝天骄', '孝子归来报母恩', '谁让这个文盲修仙的'].sort());
   });
 
   it('keeps every drama out when topics cannot be checked, and accepts a topic set by hand', async () => {

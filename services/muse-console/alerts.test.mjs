@@ -43,3 +43,26 @@ test('the top line names a broken connector to the viewer and an unpaid line to 
   assert.ok(Date.now()-started<1000,'a slow gateway does not hold the page');
  }finally{close();}
 });
+
+test("the owner's 剧变 access token line says what happens to charges in each state",()=>{
+ const line=state=>alertBanner('/console',{connectors:[{id:'jubian-billing',name:'剧变访问令牌',state}],lines:[]});
+ assert.match(line('expired'),/剧变访问令牌连接器过期了/);assert.match(line('expired'),/扣费改回读剧变调用日志/);
+ assert.match(line('failed'),/剧变访问令牌连接器连不上/);assert.match(line('failed'),/网关会再用它读剧变/);assert.doesNotMatch(line('failed'),/调用日志/);
+});
+
+test('a token is warned about before the expiry it states and shown as expired after it, whatever the gateway last saw',async()=>{
+ const now=Date.UTC(2026,11,5,2),day=86_400_000,{db,close}=exportDb([]);
+ try{
+  const connectors={list:async()=>[{id:'drama-shell',state:'ready',expiresAt:now+2*day},{id:'nexus',state:'ready',expiresAt:now-1000},{id:'jubian',state:'ready',expiresAt:now+10*day},{id:'jubian-billing',state:'ready',expiresAt:null}]};
+  const alerts=createAlerts({connectors,records:()=>db,now:()=>now,warnMs:3*day});
+  await alerts.warm({session:'s1'});
+  assert.deepEqual(alerts.of({session:'s1'},false).connectors,[{id:'drama-shell',name:'剧壳',state:'expiring',expiresAt:now+2*day},{id:'nexus',name:'消耗',state:'expired'}]);
+  const html=alertBanner('/console',alerts.of({session:'s1'},false));
+  assert.match(html,/剧壳连接器 12-07 10:00 到期/);assert.match(html,/到期前去连接器页重新填一次，否则剧壳查剧和剧壳导入会停/);
+  assert.match(html,/消耗连接器过期了/);assert.doesNotMatch(html,/剧变连接器/);
+  const later=createAlerts({connectors,records:()=>db,now:()=>now,warnMs:day});
+  await later.warm({session:'s1'});assert.deepEqual(later.of({session:'s1'},false).connectors.map(item=>item.state),['expired'],'two days away is not yet within a one-day warning');
+  const off=createAlerts({connectors,records:()=>db,now:()=>now,warnMs:0});
+  await off.warm({session:'s1'});assert.deepEqual(off.of({session:'s1'},false).connectors,[{id:'nexus',name:'消耗',state:'expired'}],'with the warning off only the expired one shows');
+ }finally{close();}
+});

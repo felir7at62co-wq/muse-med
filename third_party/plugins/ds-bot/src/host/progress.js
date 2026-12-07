@@ -134,16 +134,7 @@ export function beijingTime(ms) {
   return new Date(ms + BEIJING_MS).toISOString().replace(/\.\d{3}Z$/u, '+08:00')
 }
 
-/**
- * Scan drama folders. Never throws for a file or folder: each failure is put on the scan's lists.
- * @param {string} root Absolute directory: a team folder, a folder of dramas, or one drama folder.
- * @param {{ drama?: string, episodes?: boolean, others?: string[], allOthers?: boolean, now: number, fs?: Pick<typeof nodeFs, 'readdir' | 'stat' | 'readFile' | 'open'> }} options
- *   Name filter, per-episode rows, other workspaces where copies of the same dramas may sit (absolute; one inside `root`
- *   is skipped), whether every drama there is listed (otherwise only other copies of the dramas under
- *   `root`), sample time, and the filesystem reads (node:fs/promises by default).
- * @returns {Promise<object>} The result `drama_progress` returns.
- */
-export async function scanProgress(root, { drama, episodes = false, others = [], allOthers = false, now, fs = nodeFs }) {
+function progressReads(root, fs) {
   const scan = { changes: [], unreadable: [], damaged: [] }
   // Paths under `root` are shown relative to it; paths in other workspaces in full.
   const shown = path => {
@@ -161,37 +152,56 @@ export async function scanProgress(root, { drama, episodes = false, others = [],
     }
   }
   const list = path => attempt(path, () => fs.readdir(path, { withFileTypes: true }))
-  const isDrama = entries => entries.some(entry => DRAMA_MARKS.has(entry.name))
-  const discover = async (dir, entries, depth, found) => {
-    if (isDrama(entries)) {
-      found.push({ dir, entries })
-      return
-    }
-    if (depth >= DISCOVER_DEPTH) return
-    for (const entry of entries.filter(item => item.isDirectory() && !item.name.startsWith('.')).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-      const path = join(dir, entry.name)
-      const children = await list(path)
-      if (children !== undefined) await discover(path, children, depth + 1, found)
-    }
+  return { attempt, list, shown, scan, fs }
+}
+
+async function discover(dir, entries, list, found, { depth = 0, includeRaw = false } = {}) {
+  if (entries.some(entry => DRAMA_MARKS.has(entry.name) || (includeRaw && entry.name === 'raw'))) {
+    found.push({ dir, entries })
+    return
   }
+  if (depth >= DISCOVER_DEPTH) return
+  for (const entry of entries.filter(item => item.isDirectory() && !item.name.startsWith('.')).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    const path = join(dir, entry.name)
+    const children = await list(path)
+    if (children !== undefined) await discover(path, children, list, found, { depth: depth + 1, includeRaw })
+  }
+}
+
+function workspaceLocations(root, others) {
+  const within = (inner, outer) => inner === outer || inner.startsWith(`${outer}${sep}`)
+  return [...new Set(others.filter(path => typeof path === 'string' && isAbsolute(path)).map(path => resolve(path)))]
+    .filter(path => !within(path, resolve(root)))
+}
+
+/**
+ * Scan drama folders. Never throws for a file or folder: each failure is put on the scan's lists.
+ * @param {string} root Absolute directory: a team folder, a folder of dramas, or one drama folder.
+ * @param {{ drama?: string, episodes?: boolean, others?: string[], allOthers?: boolean, now: number, fs?: Pick<typeof nodeFs, 'readdir' | 'stat' | 'readFile' | 'open'> }} options
+ *   Name filter, per-episode rows, other workspaces where copies of the same dramas may sit (absolute; one inside `root`
+ *   is skipped), whether every drama there is listed (otherwise only other copies of the dramas under
+ *   `root`), sample time, and the filesystem reads (node:fs/promises by default).
+ * @returns {Promise<object>} The result `drama_progress` returns.
+ */
+export async function scanProgress(root, { drama, episodes = false, others = [], allOthers = false, now, fs = nodeFs }) {
+  const reads = progressReads(root, fs)
+  const { list, scan } = reads
   const named = items => (drama === undefined || !drama.trim() ? items : items.filter(item => basename(item.dir).includes(drama.trim())))
 
   const top = await list(root)
   if (top === undefined) return { state: 'refused', reason: `读不了目录 ${root}：${scan.unreadable[0]?.code ?? '已不存在'}。` }
   const here = []
-  await discover(root, top, 0, here)
+  await discover(root, top, list, here)
   const wanted = named(here).map(item => ({ ...item, location: root }))
   // Other workspaces: a workspace that does not exist is skipped without a report, one inside `root` is already
   // covered, and a drama folder already found is not listed twice.
-  const within = (inner, outer) => inner === outer || inner.startsWith(`${outer}${sep}`)
-  const locations = [...new Set(others.filter(path => typeof path === 'string' && isAbsolute(path)).map(path => resolve(path)))]
-    .filter(path => !within(path, resolve(root)))
+  const locations = workspaceLocations(root, others)
   const elsewhere = []
   for (const location of locations) {
     const entries = await fs.readdir(location, { withFileTypes: true }).catch(() => undefined)
     if (entries === undefined) continue
     const found = []
-    await discover(location, entries, 0, found)
+    await discover(location, entries, list, found)
     for (const item of named(found)) if (![...wanted, ...elsewhere].some(other => other.dir === item.dir)) elsewhere.push({ ...item, location })
   }
 
@@ -199,7 +209,7 @@ export async function scanProgress(root, { drama, episodes = false, others = [],
   const nameKeys = new Set(wanted.flatMap(item => dramaKeys(basename(item.dir))))
   const scanned = []
   for (const { dir, entries, location } of wanted.slice(0, DRAMAS_MAX)) {
-    scanned.push(await scanDrama(dir, entries, { attempt, list, shown, scan, episodes, fs, location }))
+    scanned.push(await scanDrama(dir, entries, { ...reads, episodes, location }))
   }
   let notListed = Math.max(0, wanted.length - DRAMAS_MAX)
   for (const { dir, entries, location } of elsewhere) {
@@ -208,7 +218,7 @@ export async function scanProgress(root, { drama, episodes = false, others = [],
       notListed += 1
       continue
     }
-    scanned.push(await scanDrama(dir, entries, { attempt, list, shown, scan, episodes, fs, location }))
+    scanned.push(await scanDrama(dir, entries, { ...reads, episodes, location }))
   }
 
   const groups = sameDrama(scanned)
@@ -295,7 +305,120 @@ function fit(result) {
 const titleOf = name => name.replace(/[-_\s]*\d{19}$/u, '').replace(/【[^】]*】/gu, '').trim() || name
 const dramaKeys = (name, id = HONGGUO_ID.exec(name)?.[0]) => [`title:${titleOf(name)}`, ...(id === undefined ? [] : [`id:${id}`])]
 
-async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, fs, location }) {
+/**
+ * Count raw results and pending transcriptions without scripts across the submitted drama folder and its copies. When a folder without
+ * a Hongguo id matches copies with distinct ids by title, count only that folder.
+ * @param {string} root Absolute path to the submitted drama folder.
+ * @param {number[]} numbers Episodes in the requested submission.
+ * @param {Array<string | undefined>} others Other candidate workspaces.
+ * @param {{fs?: typeof nodeFs, pending?: (folder: string) => Promise<number[]>, reservations?: {folder: string, episodes: number[]}[]}} [options]
+ *   Filesystem reads, saved pending receipts and starts still submitting.
+ * @returns {Promise<{before: number, after: number} | undefined>} Counts before and after submission, or undefined when
+ *   the submitted folder or a matched copy could not be read in full.
+ */
+export async function scanTranscriptionBacklog(root, numbers, others, { fs = nodeFs, pending, reservations = [] } = {}) {
+  const reads = progressReads(root, fs)
+  const { list, scan } = reads
+  const entries = await list(root)
+  if (entries === undefined) return undefined
+
+  const name = basename(root)
+  const id = HONGGUO_ID.exec(name)?.[0]
+  const title = titleOf(name)
+  const matches = path => {
+    const candidate = basename(path)
+    const candidateId = HONGGUO_ID.exec(candidate)?.[0]
+    return id !== undefined && candidateId !== undefined ? id === candidateId : title === titleOf(candidate)
+  }
+  const copies = new Map()
+  const discovery = progressReads(root, fs)
+  const listOther = path => (matches(path) ? discovery.list(path) : fs.readdir(path, { withFileTypes: true }).catch(() => undefined))
+  for (const location of workspaceLocations(root, others)) {
+    const entries = await fs.readdir(location, { withFileTypes: true }).catch(() => undefined)
+    if (entries === undefined) continue
+    const found = []
+    await discover(location, entries, listOther, found, { includeRaw: true })
+    for (const { dir, entries } of found) if (dir !== root && matches(dir)) copies.set(dir, entries)
+  }
+
+  const copyIds = new Set([...copies.keys()].map(dir => HONGGUO_ID.exec(basename(dir))?.[0]).filter(id => id !== undefined))
+  const ambiguous = id === undefined && copyIds.size > 1
+  if (!ambiguous && (discovery.scan.changes.length !== 0 || discovery.scan.unreadable.length !== 0)) return undefined
+  const folders = [[root, entries], ...(ambiguous ? [] : copies)]
+  const raw = new Set(), script = new Set()
+  for (const [dir, entries] of folders) {
+    // The runner publishes the raw result before it removes staged audio.
+    for (const n of await pending?.(dir) ?? []) raw.add(n)
+    const steps = await scanDrama(dir, entries, { ...reads, transcriptionOnly: true })
+    for (const n of steps.raw.found.keys()) raw.add(n)
+    for (const n of steps.script.found.keys()) script.add(n)
+  }
+  if (scan.changes.length !== 0 || scan.unreadable.length !== 0) return undefined
+  for (const { folder, episodes } of reservations) {
+    if (folder === root || (!ambiguous && matches(folder))) for (const number of episodes) raw.add(number)
+  }
+  const before = [...raw].filter(number => !script.has(number))
+  const after = new Set([...before, ...numbers.filter(number => !script.has(number))])
+  return { before: before.length, after: after.size }
+}
+
+/**
+ * Read released dramas for the release list's production count: each drama's folders named by its grants and its copies in
+ * other workspaces (the same Hongguo id, or the same title when either name has no id), each folder read as
+ * `drama_progress` reads it. The workspaces are listed once for all the dramas.
+ * @param {string[][]} dramas Per drama, the absolute folders its grants name.
+ * @param {Array<string | undefined>} others Other candidate workspaces.
+ * @param {{fs?: typeof nodeFs}} [options] Filesystem reads.
+ * @returns {Promise<Array<{total: number, scripts: Set<number>, backlog: number[]} | undefined>>} Per drama, in order: the
+ *   highest episode over its folders (`drama_progress`'s total), the episodes with a script in any folder and the episodes
+ *   with a raw result and no script in any folder; undefined when a named folder or a matched copy could not be read in full.
+ */
+export async function scanReleasedDramas(dramas, others, { fs = nodeFs } = {}) {
+  const lenient = path => fs.readdir(path, { withFileTypes: true }).catch(() => undefined)
+  // Every drama folder in the workspaces, and every folder there that could not be listed.
+  const copies = [], failed = []
+  const listing = async path => {
+    const entries = await lenient(path)
+    if (entries === undefined) failed.push(path)
+    return entries
+  }
+  for (const location of new Set(others.filter(path => typeof path === 'string' && isAbsolute(path)).map(path => resolve(path)))) {
+    const entries = await lenient(location)
+    if (entries !== undefined) await discover(location, entries, listing, copies)
+  }
+  const results = []
+  for (const folders of dramas) {
+    const ids = new Set(folders.map(folder => HONGGUO_ID.exec(basename(folder))?.[0]).filter(id => id !== undefined))
+    const titles = new Set(folders.map(folder => titleOf(basename(folder))))
+    const matches = path => {
+      const name = basename(path), id = HONGGUO_ID.exec(name)?.[0]
+      return id !== undefined && ids.size > 0 ? ids.has(id) : titles.has(titleOf(name))
+    }
+    const reads = progressReads(folders[0], fs)
+    const found = new Map()
+    for (const folder of folders) {
+      const entries = await reads.list(folder)
+      if (entries !== undefined) found.set(folder, entries)
+    }
+    for (const { dir, entries } of copies) if (!found.has(dir) && matches(dir)) found.set(dir, entries)
+    if (found.size < folders.length || failed.some(matches)) {
+      results.push(undefined)
+      continue
+    }
+    let total = 0
+    const raw = new Set(), scripts = new Set()
+    for (const [dir, entries] of found) {
+      const drama = await scanDrama(dir, entries, { ...reads, episodes: false, location: folders[0] })
+      total = Math.max(total, drama.row.episodes_total)
+      for (const n of drama.raw) raw.add(n)
+      for (const n of drama.script) scripts.add(n)
+    }
+    results.push(reads.scan.unreadable.length !== 0 ? undefined : { total, scripts, backlog: [...raw].filter(n => !scripts.has(n)).sort((a, b) => a - b) })
+  }
+  return results
+}
+
+async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, fs, location, transcriptionOnly = false }) {
   const damaged = (path, reason) => scan.damaged.push({ path: shown(path), reason })
   // Listings of the drama's subfolders by relative path; a subfolder the drama does not have is undefined, not an error.
   const listings = new Map([['', entries]])
@@ -405,6 +528,37 @@ async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, f
     if (!stats.has(path)) stats.set(path, attempt(path, () => fs.stat(path)))
     return stats.get(path)
   }
+  const transcriptSteps = async () => {
+    const raw = await judge(STEPS.raw, async path => {
+      const info = await stat(path)
+      if (info === undefined) return undefined
+      if (info.size === 0) return '语音识别结果是空的'
+      if (info.size > READ_MAX) return true
+      const text = await attempt(path, () => fs.readFile(path, 'utf8'))
+      if (text === undefined) return undefined
+      try {
+        JSON.parse(text)
+      } catch (error) {
+        // An unparsable JSON result is damaged; another version of the same episode may still be fine.
+        return `语音识别结果 json 解析不了：${error?.message ?? error}`
+      }
+      return true
+    })
+
+    const script = await judge(STEPS.script, async path => {
+      const info = await stat(path)
+      if (info === undefined) return undefined
+      // A script larger than READ_MAX is not read and counts as written.
+      if (info.size > READ_MAX) return true
+      const text = await attempt(path, () => fs.readFile(path, 'utf8'))
+      if (text === undefined) return undefined
+      if (text.trim().length < SCRIPT_CHARS_MIN) return `正文不到 ${SCRIPT_CHARS_MIN} 字`
+      return text.split('\n').some(line => SCENE.test(line)) ? true : '正文里没有场次标题'
+    })
+    return { raw, script }
+  }
+  if (transcriptionOnly) return await transcriptSteps()
+
   const local = await judge(STEPS.source, async path => {
     const info = await stat(path)
     return info === undefined ? undefined : info.size > 0 ? true : '原片文件是空的'
@@ -429,33 +583,7 @@ async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, f
     }
   }
 
-  const raw = await judge(STEPS.raw, async path => {
-    const info = await stat(path)
-    if (info === undefined) return undefined
-    if (info.size === 0) return '语音识别结果是空的'
-    if (info.size > READ_MAX) return true
-    const text = await attempt(path, () => fs.readFile(path, 'utf8'))
-    if (text === undefined) return undefined
-    try {
-      JSON.parse(text)
-    } catch (error) {
-      // An unparsable JSON result is damaged; another version of the same episode may still be fine.
-      return `语音识别结果 json 解析不了：${error?.message ?? error}`
-    }
-    return true
-  })
-
-  const script = await judge(STEPS.script, async path => {
-    const info = await stat(path)
-    if (info === undefined) return undefined
-    // A script larger than READ_MAX is not read and counts as written.
-    if (info.size > READ_MAX) return true
-    const text = await attempt(path, () => fs.readFile(path, 'utf8'))
-    if (text === undefined) return undefined
-    if (text.trim().length < SCRIPT_CHARS_MIN) return `正文不到 ${SCRIPT_CHARS_MIN} 字`
-    return text.split('\n').some(line => SCENE.test(line)) ? true : '正文里没有场次标题'
-  })
-
+  const { raw, script } = await transcriptSteps()
   const word = await judge(STEPS.word, async path => {
     const head = await attempt(path, () => readHead(fs, path))
     return head === undefined ? undefined : head === 'PK' ? true : 'Word 文件不是 docx（不以 PK 开头）'

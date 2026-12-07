@@ -51,7 +51,7 @@ it('reads the gateway with the Muse login only, names the web page, and maps the
   expect(init?.headers).toEqual({ cookie: '__Host-muse=login-token-1', origin, accept: 'application/json' })
   expect(reads.pageUrl('nexus')).toBe(`${origin}/console/connectors?c=nexus`)
   for (const [status, code, mapped] of [[409, 'connector_expired', 'expired'], [409, 'connector_not_connected', 'not-connected'], [502, 'connector_upstream_failed', 'upstream-failed'],
-    [429, 'rate_limited', 'rate-limited'], [503, 'connector_not_configured', 'not-configured'], [403, 'forbidden', 'forbidden']] as const) {
+    [429, 'rate_limited', 'rate-limited'], [503, 'connector_not_configured', 'not-configured'], [403, 'forbidden', 'forbidden'], [403, 'exam_held', 'exam']] as const) {
     fetcher.mockResolvedValueOnce(json(status, { code, reason: '原因' }))
     await expect(reads.nexusDay('2026-11-26')).rejects.toMatchObject({ code: mapped, reason: '原因' })
   }
@@ -61,6 +61,39 @@ it('reads the gateway with the Muse login only, names the web page, and maps the
   await expect(reads.states()).rejects.toMatchObject({ code: 'invalid-response' })
   fetcher.mockResolvedValueOnce(json(200, day('2026-11-25', [])))
   await expect(reads.nexusDay('2026-11-26')).rejects.toMatchObject({ code: 'invalid-response' })
+})
+
+it('stores the 剧变 token with the Muse login, never returns it, and asks for one project to be read again', async () => {
+  const token = 'jubian-secret-token-1'
+  const { client: calls, fetcher } = await client(() => json(200, { id: 'jubian', state: 'ready', checked_at: NOW, reason: null }))
+  expect(await calls.jubianSaveToken(token)).toEqual({ id: 'jubian', state: 'ready', checked_at: NOW, reason: null })
+  const [url, init] = fetcher.mock.calls[0]!
+  expect(url instanceof Request ? url.url : url?.toString()).toBe(`${origin}/api/muse/connectors/jubian/token`)
+  expect(init).toMatchObject({ method: 'PUT', body: JSON.stringify({ token }),
+    headers: { cookie: '__Host-muse=login-token-1', 'content-type': 'application/json' } })
+
+  fetcher.mockResolvedValueOnce(json(200, { id: 'jubian', state: 'expired', reason: '对方说 token 无效或已过期' }))
+  expect(await calls.jubianSaveToken(token)).toMatchObject({ state: 'expired', reason: '对方说 token 无效或已过期' })
+  fetcher.mockResolvedValueOnce(json(200, { id: 'jubian', state: 'ready', reason: `echo ${token}` }))
+  await expect(calls.jubianSaveToken(token)).rejects.toMatchObject({ code: 'invalid-response' })
+  fetcher.mockResolvedValueOnce(json(200, { id: 'jubian', state: 'none' }))
+  await expect(calls.jubianSaveToken(token)).rejects.toMatchObject({ code: 'invalid-response' })
+  fetcher.mockResolvedValueOnce(json(400, { code: 'invalid_request', reason: `不收 ${token}` }))
+  const quoted = await calls.jubianSaveToken(token).catch((error: unknown) => error)
+  expect(quoted).toBeInstanceOf(MuseConnectorError)
+  expect(quoted).toMatchObject({ code: 'invalid-input', reason: undefined })
+  fetcher.mockResolvedValueOnce(json(429, { code: 'rate_limited', reason: '太频繁了' }))
+  await expect(calls.jubianSaveToken(token)).rejects.toMatchObject({ code: 'rate-limited', reason: '太频繁了' })
+  fetcher.mockResolvedValueOnce(json(503, {}))
+  await expect(calls.jubianSaveToken(token)).rejects.toMatchObject({ code: 'not-configured', reason: undefined })
+
+  fetcher.mockResolvedValueOnce(json(202, { started: false, queued: true }))
+  expect(await calls.jubianRefresh(42)).toEqual({ started: false, queued: true })
+  const [refreshUrl, refresh] = fetcher.mock.calls.at(-1)!
+  expect(refreshUrl instanceof Request ? refreshUrl.url : refreshUrl?.toString()).toBe(`${origin}/api/muse/connectors/jubian/refresh`)
+  expect(refresh).toMatchObject({ method: 'POST', body: JSON.stringify({ project: 42 }) })
+  fetcher.mockResolvedValueOnce(json(409, { code: 'connector_not_connected' }))
+  await expect(calls.jubianRefresh(42)).rejects.toMatchObject({ code: 'not-connected' })
 })
 
 it('builds a period from gateway days, keeps settled days on disk and moves a corrected copy aside', async () => {
@@ -125,7 +158,7 @@ it('reads at most the configured days, and stops at an expired connection withou
   await expect(spend.query({ from: '2026-11-01', to: '2026-12-01', limit: 5 })).rejects.toMatchObject({ code: 'invalid-input' })
 })
 
-async function tools(options: { cwd?: string } = {}) {
+async function tools(options: { cwd?: string; bot?: { id: string; name: string } } = {}) {
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   const query = vi.fn<MuseNexusSpend['query']>()
@@ -133,6 +166,8 @@ async function tools(options: { cwd?: string } = {}) {
   const shellScripts = vi.fn<MuseConnectorClient['shellScripts']>()
   const shellFileUrl = vi.fn<MuseConnectorClient['shellFileUrl']>()
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
+    // A stand-in for DS Bot's Bot team, which names the Bot of the calling session.
+    if (options.bot !== undefined) scope.provide('museCallLabels', { bot: () => options.bot } as never)
     mountMuseConnectorTools(scope, { query }, { shellSearch, shellScripts, shellFileUrl },
       { scriptDirectory: '剧本库/剧壳', maxScriptBytes: 1_000, maxScriptFiles: 3, downloadTimeoutMs: 10_000, now: () => NOW })
   } })
@@ -197,7 +232,7 @@ it('searches 剧壳 and downloads a drama\'s scripts into the working folder wit
   await mkdir(join(cwd, '剧本库', '剧壳', '总裁老爹的试心局'), { recursive: true })
   await writeFile(join(cwd, '剧本库', '剧壳', '总裁老爹的试心局', '_越界.txt'), '别人的')
   const saved = await f.call('drama_script_download', { name: '总裁老爹的试心局' })
-  expect(f.shellScripts).toHaveBeenCalledWith('2014')
+  expect(f.shellScripts).toHaveBeenCalledWith('2014', { bot: undefined })
   expect(saved).toMatchObject({ state: 'ok', id: '2014', folder: join('剧本库', '剧壳', '总裁老爹的试心局'),
     files: [{ path: join('剧本库', '剧壳', '总裁老爹的试心局', '第1集.docx'), bytes: 9, episode: 1 }] })
   expect(await readFile(join(cwd, '剧本库', '剧壳', '总裁老爹的试心局', '第1集.docx'), 'utf8')).toBe('剧本 /1')
@@ -222,4 +257,45 @@ it('searches 剧壳 and downloads a drama\'s scripts into the working folder wit
   const refused = await f.call('drama_script_download', { id: '9' })
   expect(refused).toMatchObject({ state: 'error', code: 'not-connected' })
   expect(refused.guidance).toContain('连接器')
+})
+
+it('labels 剧壳 reads with the Bot the Bot team names for the session, so a grading Bot can read a drama under exam', async () => {
+  const cwd = await realpath(await temp('muse-scripts-bot-'))
+  const grader = { id: 'bot-grader', name: '阅卷' }
+  const f = await tools({ cwd, bot: grader })
+  f.shellSearch.mockResolvedValue({ items: [{ id: 2014, name: '总裁老爹', episodes: 60 }], page: 1, has_more: false })
+  f.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '第1集.docx', bytes: 9, episode: 1 }] })
+  f.shellFileUrl.mockRejectedValue(new MuseConnectorError('unavailable'))
+  await f.call('drama_script_search', { keyword: '总裁' })
+  await f.call('drama_script_download', { name: '总裁老爹' })
+  expect(f.shellSearch.mock.calls.map(call => call[2])).toEqual([{ bot: grader }, { bot: grader }])
+  expect(f.shellScripts).toHaveBeenCalledWith('2014', { bot: grader })
+  expect(f.shellFileUrl).toHaveBeenCalledWith('1', { bot: grader })
+})
+
+it('sends the Bot label with a 剧壳 read only when there is one', async () => {
+  const { client: reads, fetcher } = await client(() => json(200, { items: [], page: 1, has_more: false }))
+  const plain = { cookie: '__Host-muse=login-token-1', origin, accept: 'application/json' }
+  await reads.shellSearch('总裁', 1, { bot: { id: 'bot-grader', name: '阅卷' } })
+  expect(fetcher.mock.calls[0]![1]?.headers).toEqual({ ...plain, 'x-muse-bot-id': 'bot-grader', 'x-muse-bot-name': encodeURIComponent('阅卷') })
+  await reads.shellSearch('总裁', 1)
+  expect(fetcher.mock.calls[1]![1]?.headers).toEqual(plain)
+})
+
+it('says a drama under exam is held, without downloading, whether search marked it or the gateway refused its files', async () => {
+  const cwd = await realpath(await temp('muse-scripts-exam-'))
+  const f = await tools({ cwd })
+  const EXAM = '这部剧在做对照考试，考完再开放。现在请只根据成片来写。'
+  f.shellSearch.mockResolvedValue({ items: [{ id: 2014, name: '总裁老爹', episodes: 60, summary: null, exam: EXAM }], page: 1, has_more: false })
+  expect(await f.call('drama_script_search', { keyword: '总裁' })).toMatchObject({ state: 'ok', dramas: [{ id: '2014', name: '总裁老爹', episodes: 60, exam: EXAM }] })
+  expect(await f.call('drama_script_download', { name: '总裁老爹' })).toEqual({ state: 'exam', id: '2014', name: '总裁老爹', guidance: EXAM })
+  expect(f.shellScripts).not.toHaveBeenCalled()
+  f.shellScripts.mockRejectedValueOnce(new MuseConnectorError('exam', EXAM))
+  expect(await f.call('drama_script_download', { id: '2015' })).toEqual({ state: 'exam', id: '2015', guidance: EXAM })
+  // Put under exam between the listing and the link: what was saved stays, the rest is not fetched.
+  f.shellScripts.mockResolvedValueOnce({ items: [{ id: 1, name: '第1集.docx', bytes: 9, episode: 1 }, { id: 2, name: '第2集.docx', bytes: 9, episode: 2 }] })
+  f.shellFileUrl.mockRejectedValueOnce(new MuseConnectorError('exam', EXAM))
+  expect(await f.call('drama_script_download', { id: '9003', name: '新剧' })).toEqual({ state: 'exam', id: '9003', name: '新剧', guidance: EXAM, files: [] })
+  expect(f.shellFileUrl).toHaveBeenCalledTimes(1)
+  expect(await readdir(join(cwd, '剧本库', '剧壳', '新剧'))).toEqual([])
 })

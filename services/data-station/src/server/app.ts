@@ -22,6 +22,7 @@ import { registerDouyinSearchRoutes } from './douyin-search-routes.ts';
 import { registerDouyinDownloadRoutes } from './douyin-download-routes.ts';
 import type { DouyinDownloadManager } from './douyin-downloads.ts';
 import type { DouyinSearchBudget, DouyinSearchService } from './douyin-search.ts';
+import type { DouyinSearchAdminView } from '../shared/douyin-search.ts';
 import type { DouyinIdentityStore, DtkAdminClient } from './douyin-identities.ts';
 import { registerDouyinIdentityRoutes } from './douyin-identity-routes.ts';
 import { DouyinCollectionError } from './collectors/douyin.ts';
@@ -29,7 +30,7 @@ import type { DiscoveryManager } from './discovery/manager.ts';
 import type { MetricRefresher } from './metrics/refresher.ts';
 import { publicDataOrigin, type IdentityResult } from './identity.ts';
 import { withMuseSiteBar } from './muse-site-bar.ts';
-import { boardDirectory, buildPageBootstrap, withPageBootstrap, withScripts } from './page-bootstrap.ts';
+import { boardDirectory, buildPageBootstrap, readRankOptions, withPageBootstrap, withScripts } from './page-bootstrap.ts';
 import { registerHitRoutes, type HitRouteOptions } from './hits/routes.ts';
 import type { DouyinTopicDaily } from './hits/topic-daily.ts';
 import type { DouyinClipCollector } from './hits/douyin-clips.ts';
@@ -37,25 +38,43 @@ import { registerClipRoutes } from './hits/clip-routes.ts';
 import type { ServiceIdentity } from './hits/service-auth.ts';
 import { registerLvpaopaoRoutes } from './lvpaopao/routes.ts';
 import type { LvpaopaoStore } from './lvpaopao/store.ts';
+import { CATEGORY_PLATFORMS, RANK_CATEGORIES } from '../shared/rank.ts';
+import { rangeDays } from '../shared/board-period.ts';
+import { resolveRankSettings, type RankSettings } from './rank-settings.ts';
+import type { DouyinCollection } from './douyin-collection.ts';
 
+/** A real Beijing calendar date between 2000 and 2099. */
+const calendarDate = z.string().regex(/^20\d{2}-\d{2}-\d{2}$/).refine(value => !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`)) && new Date(`${value}T00:00:00.000Z`).toISOString().startsWith(value));
+const categorySchema = z.enum(RANK_CATEGORIES);
+/** Either end omitted is open; both given must be in order. */
+const openRange = (query: { from?: string | undefined; to?: string | undefined }) => query.from === undefined || query.to === undefined || query.from <= query.to;
 const querySchema = z.object({
   platform: platformSchema.optional(),
   kind: z.enum(['drama', 'novel']).optional(),
-  q: z.string().max(200).optional(), category: z.string().max(200).optional(), board: z.string().max(200).optional(),
+  q: z.string().max(200).optional(), category: categorySchema.optional(), board: z.string().max(200).optional(),
   tag: z.string().max(120).optional(),
-  sort: z.enum(['rank', 'rising', 'recent', 'plays', 'published']).optional(), origin: z.enum(['live', 'demo']).default('live'),
+  sort: z.enum(['rank', 'rising', 'recent', 'plays', 'published', 'heat']).optional(), origin: z.enum(['live', 'demo']).default('live'),
   page: z.coerce.number().int().min(1).max(100_000).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
   at: z.string().datetime({ offset: true }).optional(),
+  from: calendarDate.optional(), to: calendarDate.optional(),
 }).strict().refine(query => !['plays', 'published'].includes(query.sort ?? '') || query.platform === 'douyin')
-  .refine(query => query.at === undefined || Boolean(query.board?.trim()));
+  .refine(query => query.at === undefined || Boolean(query.board?.trim()))
+  // A 大类 names Hongguo dramas, and heat is read per platform.
+  .refine(query => query.category === undefined || query.platform === 'hongguo')
+  .refine(query => query.sort !== 'heat' || query.platform !== undefined)
+  .refine(openRange);
 const boardScopeSchema = z.object({
   platform: platformSchema, origin: z.enum(['live', 'demo']).default('live'),
   board: z.string().max(200).refine(board => board.trim() !== ''),
 });
 const batchTime = z.string().datetime({ offset: true });
-/** A real Beijing calendar date between 2000 and 2099. */
-const calendarDate = z.string().regex(/^20\d{2}-\d{2}-\d{2}$/).refine(value => !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`)) && new Date(`${value}T00:00:00.000Z`).toISOString().startsWith(value));
+/**
+ * A day or an inclusive range of at most `maxDays` days: `from` and `to` both or neither.
+ * @param maxDays Longest range in days.
+ */
+const closedRange = (maxDays: number) => (query: { from?: string | undefined; to?: string | undefined }) => (query.from === undefined) === (query.to === undefined)
+  && (query.from === undefined || (rangeDays(query.from, query.to!) >= 1 && rangeDays(query.from, query.to!) <= maxDays));
 /** Longest wait for first-screen data before a page is served without it; the client then reads the same data over the API. */
 const BOOTSTRAP_WAIT_MS = 1500;
 /** Vite output under `/assets/` carries a content hash in each file name, so a cached copy never goes stale. */
@@ -72,7 +91,10 @@ const DESKTOP_DATA_PREFIX = '/api/muse-client/data/';
 /** Carries a one-time ticket naming the member verified for a desktop request; it outlives the body-limit's request copy. */
 const DESKTOP_MEMBER_HEADER = 'x-muse-data-desktop-member';
 const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] = [
-  { method: 'GET', path: /^\/api\/(?:boards|boards\/period|boards\/themes|works|facets|hits\/board|lvpaopao\/status)$/ },
+  { method: 'GET', path: /^\/api\/(?:boards|boards\/period|boards\/themes|works|facets|hits\/board|lvpaopao\/status|rank\/options)$/ },
+  // The 抖音日增榜 and the 抖音全部收录 with each drama's days.
+  { method: 'GET', path: /^\/api\/(?:douyin-topic\/board|douyin-collection)$/ },
+  { method: 'GET', path: /^\/api\/douyin-collection\/[^/]+\/days$/ },
   { method: 'GET', path: /^\/api\/works\/[^/]+$/ },
   // The daily Douyin topic curve of one drama, and every drama's newest reading.
   { method: 'GET', path: /^\/api\/works\/[^/]+\/douyin-topic\/daily$/ },
@@ -157,6 +179,10 @@ export function createApp(options: {
   hits?: Pick<HitRouteOptions, 'store' | 'selector'>;
   /** The daily Douyin topic readings; absent answers 503. */
   douyinTopicDaily?: Pick<DouyinTopicDaily, 'curve' | 'latest' | 'status'>;
+  /** The 抖音全部收录 and 抖音日增榜; absent answers their routes with 503. */
+  douyinCollection?: Pick<DouyinCollection, 'list' | 'days' | 'gainBoard'>;
+  /** 数据榜 settings; default the built-in ones. */
+  rank?: RankSettings;
   /** Douyin clips and hot comments per drama; absent answers its routes with 503. */
   douyinClips?: Pick<DouyinClipCollector, 'clips' | 'saveAudience' | 'status'>;
   /** Service identity of the transcription worker; without it `/api/service/*` answers 404. */
@@ -180,6 +206,7 @@ export function createApp(options: {
   const allowedHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]);
   const manager = options.manager ?? new CollectionManager(options.repository, options.collectors ?? (options.collectHongguo ? { hongguo: options.collectHongguo } : {}));
   const enabledPlatforms = options.enabledPlatforms ?? PLATFORMS;
+  const rank = options.rank ?? resolveRankSettings();
   const outcomes = new WeakMap<Request, Promise<IdentityResult>>();
   /** Members verified by their Muse account token for desktop requests now being served, by one-time ticket. */
   const desktopMembers = new Map<string, UserIdentity>();
@@ -329,8 +356,13 @@ export function createApp(options: {
   app.get('/api/boards/days', async c => {
     return c.json(await options.repository.boardDays(boardScopeSchema.strict().parse(c.req.query())));
   });
+  app.get('/api/rank/options', async c => c.json(await readRankOptions(options.repository, rank)));
   app.get('/api/boards/period', async c => {
-    const query = boardScopeSchema.extend({ period: z.enum(['day', 'week', 'month']).default('day'), date: calendarDate.optional() }).strict().parse(c.req.query());
+    const query = boardScopeSchema.extend({ period: z.enum(['day', 'week', 'month']).optional(), date: calendarDate.optional(),
+      from: calendarDate.optional(), to: calendarDate.optional(), category: categorySchema.optional() }).strict()
+      .refine(closedRange(rank.maxRangeDays))
+      .refine(value => value.from === undefined || (value.period === undefined && value.date === undefined))
+      .refine(value => value.category === undefined || CATEGORY_PLATFORMS.includes(value.platform)).parse(c.req.query());
     const view = await options.repository.boardPeriod(query);
     if (!view) return c.json({ error: '该榜单还没有采集记录' }, 404);
     return c.json(await withScripts(view, options.scripts));
@@ -373,6 +405,28 @@ export function createApp(options: {
   app.get('/api/douyin-topic/latest', async c => {
     if (!options.douyinTopicDaily) return c.json({ error: '抖音话题每日读数尚未配置' }, 503);
     return c.json({ status: await options.douyinTopicDaily.status(), items: await options.douyinTopicDaily.latest() });
+  });
+  app.get('/api/douyin-topic/board', async c => {
+    if (!options.douyinCollection) return c.json({ error: '抖音话题每日读数尚未配置' }, 503);
+    const query = z.object({ from: calendarDate.optional(), to: calendarDate.optional(), category: categorySchema.optional() }).strict()
+      .refine(closedRange(rank.maxRangeDays)).parse(c.req.query());
+    const board = await options.douyinCollection.gainBoard(query);
+    return board ? c.json(board) : c.json({ error: '还没有抖音话题读数' }, 404);
+  });
+  app.get('/api/douyin-collection', async c => {
+    if (!options.douyinCollection) return c.json({ error: '抖音全部收录尚未配置' }, 503);
+    const query = z.object({ from: calendarDate.optional(), to: calendarDate.optional(), category: categorySchema.optional(),
+      q: z.string().max(200).optional(), sort: z.enum(['heat', 'recent', 'gain']).optional(),
+      page: z.coerce.number().int().min(1).max(100_000).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }).strict()
+      .refine(openRange).parse(c.req.query());
+    return c.json(await options.douyinCollection.list(query));
+  });
+  app.get('/api/douyin-collection/:id/days', async c => {
+    if (!options.douyinCollection) return c.json({ error: '抖音全部收录尚未配置' }, 503);
+    const days = z.coerce.number().int().min(1).max(365).default(30).safeParse(c.req.query('days'));
+    if (!days.success) return c.json({ error: 'days 须为 1 到 365 的整数' }, 400);
+    const result = await options.douyinCollection.days(c.req.param('id'), days.data);
+    return result ? c.json({ id: c.req.param('id'), days: result }) : c.json({ error: '抖音全部收录里没有这部剧' }, 404);
   });
   app.get('/api/covers/:id', async c => {
     const detail = await options.repository.getWork(c.req.param('id'));
@@ -417,8 +471,8 @@ export function createApp(options: {
   });
   app.get('/api/admin/douyin-search', async c => {
     if ((await identity(c.req.raw))?.role !== 'admin') return c.json({ error: '只有管理员可以查看抖音搜索' }, 403);
-    if (!options.douyinSearchAdmin) return c.json({ error: '抖音搜索服务未配置' }, 503);
-    return c.json(options.douyinSearchAdmin.state());
+    const view: DouyinSearchAdminView = options.douyinSearchAdmin ? { configured: true, ...options.douyinSearchAdmin.state() } : { configured: false };
+    return c.json(view);
   });
   app.put('/api/admin/douyin-search', async c => {
     if ((await identity(c.req.raw))?.role !== 'admin') return c.json({ error: '只有管理员可以修改抖音搜索' }, 403);
@@ -426,7 +480,8 @@ export function createApp(options: {
     const change = z.object({ perHour: z.number().int().min(1).max(600).optional(), perDay: z.number().int().min(1).max(10_000).optional(),
       topicPerDay: z.number().int().min(1).max(10_000).optional(), stopped: z.boolean().optional() }).strict().parse(await c.req.json());
     if ((change.perDay ?? options.douyinSearchAdmin.state().perDay) < (change.perHour ?? options.douyinSearchAdmin.state().perHour)) return c.json({ error: '每天上限不能小于每小时上限' }, 400);
-    return c.json(await options.douyinSearchAdmin.configure(change));
+    const view: DouyinSearchAdminView = { configured: true, ...await options.douyinSearchAdmin.configure(change) };
+    return c.json(view);
   });
   app.get('/api/admin/discovery', async c => {
     if ((await identity(c.req.raw))?.role !== 'admin') return c.json({ error: '只有管理员可以查看扩库进度' }, 403);
@@ -467,7 +522,7 @@ export function createApp(options: {
       await options.lvpaopao.store.enqueue('collect-now', (await identity(c.req.raw))!.name);
       return c.json({ started: true }, 202);
     }
-    if (!manager.has(platform)) return c.json({ error: '该平台尚未配置真实采集器' }, 503);
+    if (!manager.has(platform)) return c.json({ error: '这个平台还没配置采集' }, 503);
     if (!await manager.request(platform)) return c.json({ error: '该平台正在采集，请稍候' }, 409);
     return c.json({ started: true }, 202);
   });
@@ -511,7 +566,7 @@ export function createApp(options: {
     const firstScreen = async (session: SessionInfo): Promise<PageBootstrap | null> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), BOOTSTRAP_WAIT_MS); });
-      try { return await Promise.race([buildPageBootstrap(options.repository, options.scripts, session), timeout]); }
+      try { return await Promise.race([buildPageBootstrap(options.repository, options.scripts, session, rank), timeout]); }
       catch (error) {
         // The page still loads; the client reads the same data over the API.
         console.error('[muse-data-web] first-screen data unavailable:', error instanceof Error ? error.name : 'Error');

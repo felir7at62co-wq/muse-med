@@ -39,7 +39,7 @@ import { JUBIAN_TOKEN_REF, JubianError, configuredJubianClient, JubianLedger, re
 import { museVoiceCoordinator } from './voice-coordination.ts'
 import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
 import { assertNewNativeDispatchAllowed, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
-import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
+import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, STORED_GENERATION_FLAG_NOTE, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
 import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
 import { projectMethod, type ProjectArgs } from './project.ts'
@@ -49,7 +49,8 @@ import { findMethod } from './find.ts'
 import type { FindArgs } from './find.ts'
 import { claimMethod, claimWatchArgs, claimWatchJob, resolveClaimWatchConfig } from './claim.ts'
 import type { ClaimArgs, ClaimWatchArgs, ClaimWatchConfig } from './claim.ts'
-import { seriesBudgetLimit } from './budget-settings.ts'
+import { unbudgetedProjectPolicy } from './budget-settings.ts'
+import { readAccountFunds } from './account-funds.ts'
 import { JubianImageRoutes, pinnedImageSelection } from './image.ts'
 import { resolveImageReferenceScanOptions } from './image-continuity.ts'
 import type { ImageRouteConfig } from './image.ts'
@@ -155,9 +156,9 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   documentUploadMaxBytes?: number
   /** Total document-upload timeout including destination discovery; positive integer milliseconds, default 120000. */
   documentUploadTimeoutMs?: number
-  /** Rows per project/share inventory page; integer 1..1000, default 100. */
+  /** Rows per project, share or same-name manuscript inventory page; integer 1..1000, default 100. */
   projectSharePageSize?: number
-  /** Maximum pages per project/share inventory; integer 1..100, default 20. */
+  /** Maximum pages per project, share or same-name manuscript inventory; integer 1..100, default 20. */
   projectSharePageLimit?: number
   /** Maximum selectable directory entries; integer 1..100000, default 10000. */
   projectShareMaxDirectoryItems?: number
@@ -287,7 +288,7 @@ export { workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 
 /** Arguments shared by more than one tool; each tool lists only what it accepts. */
 const VIDEO_ESTIMATE_ARGS = {
-  estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。' },
+  estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写。剧变视频提交前没有报价：此估算由 Agent 按目录费率自算，可能明显低于实际扣费；实际费用在任务生成后见 jubian_video 任务行的 real_cost。' },
   estimate_basis: { type: 'string', description: '本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。' },
 } as const
 
@@ -804,7 +805,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     table.push({ kind: 'global', name: EPISODE_UI_CONFIG_GLOBAL, value: episodeUi })
   })
   const ledger = new JubianLedger({ root: config.ledgerRoot ?? join(home, 'jubian', 'ledger'),
-    defaultLimitCents: () => seriesBudgetLimit(ctx) })
+    unbudgetedProjects: () => unbudgetedProjectPolicy(ctx) })
   const qaCharacterReferenceStore = await openCharacterReferenceQaAuthorizationStore({
     ...(config.characterReferenceQaAuthorizationDataRoot === undefined
       ? {} : { dataRoot: config.characterReferenceQaAuthorizationDataRoot }),
@@ -858,13 +859,18 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       },
     })
   }
+  const storedCredential = async () => (await ctx.credentials.resolve(credentialRef(JUBIAN_TOKEN_REF)))?.value ?? ''
+  const client = configuredJubianClient(storedCredential, config, process.cwd())
   ctx.plugin(JubianBudgets, { ledger })
   ctx.effect(() => registerJubianTool(defineTool({
     name: 'jubian_budget',
-    description: '读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效；不访问提供方、不产生费用。',
+    description: 'read=读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；未保存项目预算时 source=uncapped，不设上限。'
+      + 'update=仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效。read/update 不访问提供方。'
+      + 'funds=只读当前剧变凭据对应的账号（jubian_account：user_id、登录名 user_name、昵称 nick_name，不含令牌）、该账号余额（available_cny=剩余减去运行中任务的预扣）和已登录 Muse 账号的额度，带 script_id 时同时返回该项目预算；某一项读不到时给出原因，其余照常返回。'
+      + '余额和额度只供 Agent 和用户参考，不拦截、不预留、不扣费。剧变视频提交前没有报价：estimated_cost_cny 是 Agent 自己按目录费率算的，可能远低于实际扣费；实际费用在任务生成后见任务行 real_cost，读到后本地已结算按该实扣计。',
     parameters: {
-      action: { type: 'string', required: true, enum: ['read', 'update'] },
-      script_id: { type: 'integer', required: true, description: 'Exact Jubian project ID.' },
+      action: { type: 'string', required: true, enum: ['read', 'update', 'funds'] },
+      script_id: { type: 'integer', description: 'Exact Jubian project ID. Required by read and update; optional for funds, which then adds that project\'s budget.' },
       project_dir: { type: 'string', description: 'Update requires the existing absolute project directory bound to this script_id.' },
       limit_cny: { type: 'string', description: 'Update only: user-approved total budget in yuan, at most two decimal places; this is not an increment.' },
       expected_revision: { type: 'string', description: 'Update only: exact revision returned by read. Stale writes do not change the authorization.' },
@@ -872,6 +878,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute: async (args, exec) => {
+      if (args.action === 'funds') {
+        const account = ctx.get('museAccount')
+        const funds = await readAccountFunds(client, account === undefined ? undefined : () => account.credit(), exec.signal)
+        return { jubian_account: { ...funds.jubian_account }, jubian: { ...funds.jubian }, muse: { ...funds.muse },
+          ...(args.script_id === undefined ? {} : { budget: { ...await readProjectBudget(ledger, args.script_id) } }) }
+      }
+      if (args.script_id === undefined) throw new Error(`Budget ${args.action} requires script_id.`)
       if (args.action === 'read') return { ...await readProjectBudget(ledger, args.script_id) }
       if (!exec.agent || !args.project_dir || !args.limit_cny || !args.expected_revision) {
         throw new Error('Budget update requires a live agent, project_dir, approved limit_cny and expected_revision.')
@@ -888,8 +901,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         expected_revision: args.expected_revision, authorization }) }
     },
   })))
-  const storedCredential = async () => (await ctx.credentials.resolve(credentialRef(JUBIAN_TOKEN_REF)))?.value ?? ''
-  const client = configuredJubianClient(storedCredential, config, process.cwd())
   // Muse's asset card puts the image a person chose into the drama's 剧变 asset library through this service; free, no card.
   ctx.effect(() => ctx.provide(ASSET_SYNC_SERVICE, jubianAssetSync({ client, ledger, scan: assetRegistrationScan, publish: assetPublish,
     ...(assetNameLimit === undefined ? {} : { nameLimit: assetNameLimit }) })), 'tool-jubian: asset sync for the asset card')
@@ -981,7 +992,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
 
   ctx.effect(() => registerJubianTool(defineTool({
     name: 'jubian_manuscript',
-    description: '剧变项目制作接入：上传 Word/TXT 对象、登记已有 Word 稿件、由已登记稿件创建手动制作项目。options/get/file/bindable 读取所需表单选项和精确稿件身份。上传对象不等于登记稿件；稿件 ID 不等于制作项目 ID。版权、来源和团队按实际信息填写。上传、登记、创建均需原 idempotency_key，结果未知时用 jubian_project.operation 查询原回执，不换 key 重发；受理与回读核实分别报告。',
+    description: '剧变项目制作接入：上传 Word/TXT 对象、登记已有 Word 稿件、由已登记稿件创建手动制作项目。options/get/file/bindable 读取所需表单选项和精确稿件身份。上传对象不等于登记稿件；稿件 ID 不等于制作项目 ID。登记要两份 Word：剧本稿和原文；原创稿也要另交一份原文 Word，先告诉用户准备。版权、来源和团队按实际信息填写。上传、登记、创建均需原 idempotency_key，结果未知时用 jubian_project.operation 查询原回执，不换 key 重发；受理与回读核实分别报告。',
     parameters: {
       method: { type: 'string', required: true,
         enum: ['options', 'bindable', 'get', 'file', 'upload_document', 'register', 'start_produce'] },
@@ -991,12 +1002,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       owner: { type: 'string', enum: ['produce', 'editor'], description: 'register 必填：选择账号实际使用的生产侧或编辑侧已有稿件入口。' },
       document_path: { type: 'string', description: 'upload_document 必填，同时提供 idempotency_key：本地 DOC/DOCX/UTF-8 TXT 绝对路径；返回 URL、object_key 和文件哈希。稿件登记只接受 Word。' },
       metadata: { type: 'object', additionalProperties: false,
-        description: 'register 的真实稿件信息。先 options 读取当前标签。两份 Word 分别是剧本稿和原文文件，不自动将同一文件冒充原文。',
+        description: 'register 的真实稿件信息。先 options 读取当前标签。两份 Word 分别是剧本稿和原文文件；原创稿也必须有用户提供的原文 Word，不编造原文，也不把剧本稿冒充原文。',
         properties: {
           scriptName: { type: 'string', required: true },
           scriptFormat: { type: 'integer', required: true, enum: [1, 2, 3, 4] },
           creationType: { type: 'integer', required: true, description: '当前 creationType 标签 ID。' },
-          sourceScriptName: { type: 'string', description: '迭代/换梗所依据的原本名称。' },
+          sourceScriptName: { type: 'string', description: 'creationType 标签 code 为 iteration、rewrite、drama_rework 时必填：所依据的原剧本名称；其他类型不发送。' },
+          sourcePlatformName: { type: 'string', description: '与 sourceScriptName 同时必填：原剧本所在平台，按用户实际信息填写，最多 100 字；其他类型不发送。' },
           producerType: { type: 'integer', required: true, enum: [1, 2], description: '真实制作团队，当前选项见 options。' },
           episodeCount: { type: 'integer', required: true },
           genreTagIds: { type: 'array', required: true, items: { type: 'integer' } },
@@ -1020,7 +1032,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     },
     output: OUTPUT,
     execute: (args, exec) => guarded<ManuscriptArgs>('jubian_manuscript', input =>
-      manuscriptMethod(client, ledger, input, { ...documentUploadOptions, signal: exec.signal }))(args),
+      manuscriptMethod(client, ledger, input, { ...documentUploadOptions, signal: exec.signal }, projectShare))(args),
   })))
 
   ctx.effect(() => registerJubianTool(defineTool({
@@ -1262,8 +1274,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const bridge = await characterReferenceBridge(exec.agent)
         return await bridge.upload(exec.agent.session, characterReferenceUploadRequest(input), exec.signal)
       }
+      const sessionDirectory = exec.agent && ctx.get('workingDirectory')?.get(exec.agent.session)
       return await assetMethod(client, ledger, input, { naming, audioReferenceScan, assetRegistrationScan, voiceCoordinator,
-        publish: { ...assetPublish, signal: exec.signal },
+        sessionDirectory, publish: { ...assetPublish, signal: exec.signal },
         ...(assetNameLimit === undefined ? {} : { assetNameLimit }) })
     })(args),
   }))
@@ -1328,11 +1341,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   registerJubianTool(defineTool({
     name: 'jubian_storyboard',
     description: '剧变（Jubian）分镜查询、原位修改与提交。list/get/create/save/edit 免费（写入强制 isGenerate=0）。'
+      + STORED_GENERATION_FLAG_NOTE
+      + '**付费提交只跟用户的话走，工具不读对话：用户说了生成、重生、重跑、提交或出片，才对用户点名的卡 submit_video、submit_video_batch 或带 preview_path 的 generate；'
+      + '只要求修改（改提示词、换资产、锁脸、改时长等）时，edit_apply 回读后把改动告诉用户并停下。一次提交授权只管这一次，之后再改要用户再说；「继续」不等于同意提交。'
+      + '用户在本会话说过不要提交、改好不准提交或我检查，或叫停过，之后每次改完都停下，等用户说提交。**'
       + '返回字段：get 的已存提示词在 storyboard.model_config.prompt，分集 ID 在 storyboard.snapshot.episodeId；'
       + 'create_batch 的逐项回执在 results，data 保留供应商原值，数字 data 即新卡 ID，不要假定 data.id 存在。'
       + '写镜头脚本或视频包提示词，先按剧情、对白、表演与节奏确定内容分包，再 list/get 当前项目和分集的已有视频卡并原位填写。'
       + '用户已给定提示词并要求原样或只替换资产占位时，仅机械替换已核实的占位，保留其余文字、格式、时态、服装和台词；按原参考图映射绑定，不追加人物或用途描述，不因正文提到姓名扩绑未出演的人。'
-      + '已有卡数量不决定包数，多余空卡保留不用，不为填满空卡拆包；已有卡不足或用户明确要求新增时，才 create/create_batch。'
+      + '已有卡数量不决定包数，多余空卡保留不用，不为填满空卡拆包；已有卡不足或用户明确要新卡、重建卡时，才 create/create_batch；提交遇到 reconcile_conflict 不能靠新建卡绕过。'
       + '单卡用 edit_preview，多卡用 edit_batch_preview 查看 before/after，再 edit_apply；保持分镜 ID，不因本地新建视频包、秒数或提示词变化重复建卡。'
       + STORYBOARD_WRITE_REMINDER + '单卡与批量预览均返回此提醒，由 Agent 自主检查后保存。'
       + '配置词表时，写卡预览与 prepare_video 的 prompt_risk_review 返回命中词、卡号和上下文，仅提示、不拦截。'
@@ -1357,7 +1374,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '随后第二次快照回读每个子项的 assetId/materialName/imageUrl 与顺序；'
       + '身份缺失是终态 subject_identity_lost，超时/5xx/连接中断/缺 task ID 只进入对账状态，绝不自动二次 PUT。'
       + '启用会话选择时，生成模型与分辨率以当前会话为准，不跟随 project_settings；未启用时沿用已存设置；已知型号按已记录范围校验，其他型号接受正整数秒、上限保持未知，不借用 15/30 秒上限，也不因上限未知自行停工或换模型。'
-      + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，在项目默认预算内分配，不让用户手填单次估价。'
+      + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，不让用户手填单次估价；剧变视频提交前没有报价，此估算可能明显低于实际扣费，实际费用在任务生成后读任务行 real_cost，读到后本地账本按实扣结算。'
+      + '项目保存了预算时须在其额度内；未保存时不设上限。'
       + 'submit_video_batch 先核查本次提交清单中的全部 preview 与总预算，任一失败则零 PUT；'
       + '全部通过后同轮有界并行提交不同分镜，按各项原 key 对账；未知结果不重投。'
       + '**禁止 direct POST /admin/aigc/video/task/create**（任务 335470 因此丢失主体身份）；'
@@ -1374,7 +1392,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         enum: ['list', 'get', 'create', 'create_batch', 'save', 'edit_preview', 'edit_batch_preview', 'edit_apply', 'generate', 'select_assets', 'prepare_video', 'submit_video',
           'submit_video_batch', 'reconcile_video', 'erase_subtitle', 'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'],
         description: 'list=按 script_id 分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；'
-          + 'save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；'
+          + 'save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费，不生成）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；'
           + 'select_assets=写入选定资产（免费，强制 isGenerate=0）；'
           + 'prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；'
           + 'submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；'
@@ -1457,12 +1475,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         : undefined
       return await guarded('jubian_storyboard', async (input) => {
         let dispatchSignal = exec.signal
-        const creationWorkspaceDir = input.method === 'create' || input.method === 'create_batch'
-          ? agent && ctx.get('workingDirectory')?.get(agent.session)
-          : undefined
+        const sessionDirectory = agent && ctx.get('workingDirectory')?.get(agent.session)
+        const creationWorkspaceDir = input.method === 'create' || input.method === 'create_batch' ? sessionDirectory : undefined
         const dispatch = async (beforeVideoSend?: (key: string) => Promise<void>) => {
           const result = await storyboardMethod(client, ledger, input, {
             naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir,
+            sessionDirectory,
             projectInventoryLimits: projectShare,
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
@@ -1584,7 +1602,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '筛选结果为空不能推断项目没有任务。project_complete 仅表示本次读全未按类型筛选的提供方列表。'
       + '（subtasks 用 POST 承载查询体，仍然只读）。subtasks 返回分页对象：用 result.subtasks.rows 读取数组，'
       + 'result.subtasks.total 读取总数；不要直接对 result.subtasks 取 length 或按数组遍历。'
-      + '费用报告分列提交估算、账本占账与任务行 real_cost；本地 settled/reserved 按报价或估算占账，不是供应商账单。'
+      + '费用报告分列提交估算、账本占账与任务行 real_cost。task/tasks 读到已结束任务行的 real_cost 时，记为创建该任务的那次请求的实扣，'
+      + '结果的 budget_settled 列出新记入的条目；生图回读同样读任务行，budget.this_submission.provider_billing 给出实扣。'
+      + '有实扣的请求，本地 settled 按实扣计，其余按报价或估算占账。'
       + 'ASR 等未返回费用时保持未知，不填零，也不把已知任务行合计称为整集官方总实扣。'
       + '逐项核对 parent_task_id 等于查询 task_id、status 为 succeeded/completed 且 video_url 非空后，'
       + '把该 video_url 交 jubian_media download。运行中继续读原任务，失败则停止空轮询并报告；不能只凭 URL 判成功。'
@@ -1599,12 +1619,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + 'generation_status 明确区分未提交、已提交待完成、成功、失败及待对账；返回原 idempotency_key 与父资产 ID。'
       + 'timeout 表示受理后尚未核实可用图片，不要换 key 重投，稍后用精确资产的 jubian_asset generated_image 续读；'
       + 'failed 表示提供方判失败，先核对实际费用与原因，不自动换 key；unverified 表示本次新图尚未证实，不能用同名资产或旧材质代替。'
-      + '**image_generate_batch 会真实计费且不可撤销**：短剧门禁在整批开始前核对项目资产对账证据。'
-      + '工具先检查同一项目的全部图片提示词与资产身份，再一次读取实时目录核对全部所选通道。'
+      + '**image_generate_batch 会真实计费且不可撤销**：它不核对项目里已经有哪些资产；为避免重复出图，'
+      + '先用 jubian_asset list/get 只读查一遍项目现有资产，再决定哪些项要生成。'
+      + '工具先检查同一项目的全部图片提示词与资产身份，再一次读取实时目录核对全部所选通道；'
+      + '任何一项的 idempotency_key 已记在另一个请求上时，整批在占预算和发送之前拒绝。'
       + '顶层 image_model_id/image_platform_id/image_spec_id/image_resolution/image_aspect_ratio 是批次默认，每项可覆盖；'
       + '单项切换到不同模型时重新匹配通道和规格，切换到不同通道时重新匹配规格；重复相同选择保留规格，画幅与分辨率仍沿用批次默认。'
       + '随后按配置的并发上限逐项提交计费请求，'
-      + '全部提交返回后再并发回读图像；慢轮询不会占用提交槽。每项独立 idempotency_key、预算占用与账本记录；'
+      + '全部提交返回后再并发回读图像；慢轮询不会占用提交槽。每项独立 idempotency_key（同一个 key 只发送一次，重复调用返回记下的结果）、'
+      + '预算占用（授权预算不够时这一项不发送）与账本记录；'
       + '返回顺序与 items 一致；每项 status=returned 只表示调用返回，是否拿到图仍看 asset_status=active/generated；generated 仍须审图后确认出演。'
       + '逐项给出 outcome、回读状态和错误。任何一项超时或结果未知都先按原 key 对账，不能换 key 重投。'
       + '返回的 quote 是提交前快照：逐项目录单价与单位、计划数量、可预留金额（目录没有按张价格时为 unknown，不是 0）、'
@@ -1739,6 +1762,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           sha256: value.sha256 ?? null, download_receipt_path: value.download_receipt_path ?? null,
           kind: value.kind ?? null, media_type: value.media_type ?? null, reused: value.reused }
         : undefined } : MEDIA_OUTPUT,
-    execute: (args, exec) => guarded('jubian_media', input => mediaMethod(input, exec.signal))(args),
+    execute: (args, exec) => guarded('jubian_media', input => mediaMethod(input, exec.signal,
+      exec.agent && ctx.get('workingDirectory')?.get(exec.agent.session)))(args),
   }))
 }

@@ -57,6 +57,25 @@ interface FoundReceipt {
   file: 'verified' | 'changed'
 }
 
+/**
+ * Which file of a verified result a receipt names: `current` is the result's file now, `earlier` is the file a later
+ * upscale or subtitle erase of the same result replaced.
+ */
+export type EpisodeDownloadVersion = 'current' | 'earlier'
+
+/** One local file of a card, with the verified result its receipt names. */
+export interface EpisodeCardFile {
+  path: string
+  receipt_path: string
+  file: 'verified' | 'changed'
+  name_matches_card: boolean | null
+  task_id: number
+  subtask_id: number
+  /** The original generation result the file descends from, when the provider names it. */
+  first_result_id: number | null
+  version: EpisodeDownloadVersion
+}
+
 /** What one card of the episode has locally. */
 export interface EpisodeCardDownload {
   storyboard_id: number
@@ -64,9 +83,11 @@ export interface EpisodeCardDownload {
   /** downloaded: a verified local file; changed: only receipts whose file is gone or altered; not_downloaded: sources exist, no receipt;
    * no_source: a complete source query found none; unknown: incomplete source or receipt evidence. */
   status: 'downloaded' | 'changed' | 'not_downloaded' | 'no_source' | 'unknown'
-  sources: { task_id: number; subtask_id: number; downloaded: boolean }[]
+  /** Whether a verified local file is the current file of one of the card's results. */
+  current_downloaded: boolean
+  sources: { task_id: number; subtask_id: number; first_result_id: number | null; downloaded: boolean; current_downloaded: boolean }[]
   sources_complete: boolean
-  files: { path: string; receipt_path: string; file: 'verified' | 'changed'; name_matches_card: boolean | null }[]
+  files: EpisodeCardFile[]
 }
 
 const RECEIPT = /\.jubian-video-[0-9a-f]{16}\.json$/u
@@ -152,25 +173,34 @@ export async function reconcileEpisodeDownloads(client: JubianClient,
       const pair = `${String(source.task_id)}:${String(source.subtask_id)}`
       if (seen.has(pair)) continue
       seen.add(pair)
-      const matches = [source.video_url, source.base_video_url].filter((url): url is string => typeof url === 'string' && url !== '')
-        .flatMap(url => bySource.get(sha256(url)) ?? [])
-      for (const match of matches) {
+      // The current file comes first, so a receipt for a URL that is both is current.
+      const urls: Array<[string, EpisodeDownloadVersion]> = [[source.video_url, 'current'],
+        ...source.base_video_url === null || source.base_video_url === source.video_url ? []
+          : [[source.base_video_url, 'earlier'] as [string, EpisodeDownloadVersion]]]
+      const matches = urls.flatMap(([url, version]) => (bySource.get(sha256(url)) ?? []).map(match => ({ match, version })))
+      for (const { match, version } of matches) {
         if (claimed.has(match.receipt_path)) continue
         claimed.add(match.receipt_path)
         const stem = basename(match.path, extname(match.path))
         files.push({ path: match.path, receipt_path: match.receipt_path, file: match.file,
-          name_matches_card: name === null ? null : nameKey(stem).includes(nameKey(name)) })
+          name_matches_card: name === null ? null : nameKey(stem).includes(nameKey(name)),
+          task_id: source.task_id, subtask_id: source.subtask_id, first_result_id: source.first_result_id, version })
       }
-      sources.push({ task_id: source.task_id, subtask_id: source.subtask_id, downloaded: matches.some(match => match.file === 'verified') })
+      const verified = matches.filter(({ match }) => match.file === 'verified')
+      sources.push({ task_id: source.task_id, subtask_id: source.subtask_id, first_result_id: source.first_result_id,
+        downloaded: verified.length > 0, current_downloaded: verified.some(({ version }) => version === 'current') })
     }
     const status: EpisodeCardDownload['status'] = files.some(file => file.file === 'verified') ? 'downloaded'
       : !found.complete || (!scan.complete && sources.length > 0) ? 'unknown'
         : files.length > 0 ? 'changed'
           : sources.length > 0 ? 'not_downloaded'
             : found.status === 'none_found' ? 'no_source' : 'unknown'
-    results.push({ storyboard_id: storyboardId, name, status, sources, sources_complete: found.complete, files })
+    results.push({ storyboard_id: storyboardId, name, status,
+      current_downloaded: files.some(file => file.file === 'verified' && file.version === 'current'),
+      sources, sources_complete: found.complete, files })
   }
   const count = (status: EpisodeCardDownload['status']) => results.filter(card => card.status === status).map(card => card.storyboard_id)
+  const earlierOnly = results.filter(card => card.status === 'downloaded' && !card.current_downloaded).map(card => card.storyboard_id)
   const unmatched = scan.receipts.filter(receipt => !claimed.has(receipt.receipt_path))
     .map(receipt => ({ path: receipt.path, receipt_path: receipt.receipt_path, file: receipt.file }))
   const nameMismatches = results.flatMap(card => card.files.filter(file => file.name_matches_card === false)
@@ -181,6 +211,7 @@ export async function reconcileEpisodeDownloads(client: JubianClient,
     summary: { cards: episodeCards.length, cards_checked: results.length,
       downloaded: count('downloaded').length,
       verified_files: results.reduce((total, card) => total + card.files.filter(file => file.file === 'verified').length, 0),
+      earlier_only: earlierOnly,
       not_downloaded: count('not_downloaded'), changed: count('changed'), no_source: count('no_source'), unknown: count('unknown'),
       unmatched_receipts: unmatched.length, name_mismatches: nameMismatches.length, unassigned_project_cards: unassigned },
     complete,
@@ -190,6 +221,8 @@ export async function reconcileEpisodeDownloads(client: JubianClient,
     invalid_receipts: scan.invalid,
     coverage: { receipt_scan: scan.complete ? 'complete' : 'bounded', cards_bounded: cards.length < episodeCards.length },
     next: '只读对账：文件归属只按下载回执的 source_sha256 与原卡已核实来源核对，文件名不参与计数；name_mismatches 只列出名字对不上、但已按回执归到该卡的文件，不自动改名。'
+      + '每个文件带它对应的 task_id、subtask_id 和 first_result_id（原始生成结果）；version=current 是这条结果现在的文件，earlier 是后来转高清或去字幕替换掉的旧文件。'
+      + 'earlier_only 列出只下到旧文件的卡，要用现在的文件就按原 task_id、subtask_id 的 video_url 补下载。version 不代表卡上选用了哪一条结果，一张卡有多条成功结果时由人核对。'
       + 'not_downloaded 的卡可用 jubian_media download resume=true 补下载；changed 表示本地文件丢失或被改过，补下载会另存候选。'
       + 'unknown 或 complete=false 时不能判定缺片；no_source 只表示本次完整查询没找到成功来源，不证明从未生成。unmatched_receipts 可能属于其他集或已不在来源里的结果，按需核对。'
       + '对账不提交生成、不重试、不收费。',

@@ -9,6 +9,12 @@ export const ffmpeg = process.env.MUSE_FFMPEG_EXECUTABLE || process.env.FFMPEG_P
 export const ffprobe = process.env.FFPROBE_PATH || (isAbsolute(ffmpeg)
   ? join(dirname(ffmpeg), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe') : 'ffprobe')
 export const hasFfmpeg = spawnSync(ffmpeg, ['-version'], { windowsHide: true, stdio: 'ignore', timeout: 10_000 }).status === 0
+/**
+ * Whether that FFmpeg can burn subtitles. One built without libass, such as Homebrew's FFmpeg 9 formula, lists no `ass`
+ * filter, so a test that renders burned subtitles skips there; CI's FFmpeg has libass.
+ */
+export const hasAssFilter = hasFfmpeg && /^ *\S+ +ass +/mu.test(spawnSync(ffmpeg, ['-hide_banner', '-filters'],
+  { windowsHide: true, encoding: 'utf8', timeout: 10_000 }).stdout ?? '')
 
 /** Create a per-test runner; dispose and await it in afterEach/finally. */
 export function createMediaRunner() {

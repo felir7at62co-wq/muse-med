@@ -12,7 +12,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { BudgetDecision, JubianLedger, JubianLedgerBegin, JubianLedgerMethod, JubianLedgerRecord } from '@deepseek-ai/dsh-jubian'
-import { JubianError, SPENDING_METHODS, centsOf, checkBudget, type JubianClient } from '@deepseek-ai/dsh-jubian'
+import { JubianError, SPENDING_METHODS, actualCharge, centsOf, checkBudget, type JubianClient } from '@deepseek-ai/dsh-jubian'
 
 /** Caller-calculated reservation, independent of the project spending limit. */
 export interface CostEstimate {
@@ -38,7 +38,16 @@ export function estimatedCostReservation(input: CostEstimate):
   return { amount: (amount / 100).toFixed(2), unit: 'CNY', estimateBasis: input.estimate_basis.trim() }
 }
 
-/** Local reservation evidence; provider billing is not observed by this receipt. */
+/** A request's actual charge, read from the rows of the tasks it created. */
+export interface ProviderBilling {
+  status: 'observed'
+  /** Sum of the tasks' `real_cost`, a CNY decimal string. */
+  amount: string
+  unit: 'CNY'
+  task_ids: number[]
+}
+
+/** Local reservation evidence, with the actual charge once the request's task rows state it. */
 export interface WriteBudgetReceipt {
   /** A replay does not repeat the original authorization check. */
   status: BudgetDecision['status'] | 'not_rechecked'
@@ -51,7 +60,8 @@ export interface WriteBudgetReceipt {
     estimated?: true
     /** The caller's stated pricing basis when that estimate funded this reservation. */
     estimate_basis?: string
-    provider_billing: 'not_observed'
+    /** `not_observed` until every task the request created has a `real_cost` read from its row. */
+    provider_billing: 'not_observed' | ProviderBilling
   }
   /** Original pre-submission totals, absent on replay or when no project cap was checked. */
   project_accounting: {
@@ -77,9 +87,31 @@ export interface WriteOutcome {
   budget?: WriteBudgetReceipt | undefined
 }
 
+/**
+ * A request's actual charge as receipt evidence.
+ * @param record - The request's ledger record.
+ * @returns The observed charge, or `not_observed` while a task of the request has no charge read yet.
+ */
+export function providerBilling(record: JubianLedgerRecord): WriteBudgetReceipt['this_submission']['provider_billing'] {
+  const actual = actualCharge(record)
+  return actual === undefined ? 'not_observed' : { status: 'observed', ...actual }
+}
+
+/**
+ * Report the actual charge read after submission on a receipt that was written before it.
+ * @param receipt - The submission's receipt.
+ * @param billing - The request's billing evidence now.
+ * @returns The receipt with `provider_billing` replaced.
+ */
+export function withProviderBilling(receipt: WriteBudgetReceipt,
+  billing: WriteBudgetReceipt['this_submission']['provider_billing']): WriteBudgetReceipt {
+  return { ...receipt, this_submission: { ...receipt.this_submission, provider_billing: billing } }
+}
+
 /** Keep one submission's recorded estimate separate from the project's local totals. */
 function budgetReceipt(method: JubianLedgerMethod, amount: string | null, unit: string | null,
-  approved?: BudgetDecision, estimateBasis?: string): WriteBudgetReceipt {
+  approved?: BudgetDecision, estimateBasis?: string,
+  billing: WriteBudgetReceipt['this_submission']['provider_billing'] = 'not_observed'): WriteBudgetReceipt {
   const reservation: WriteBudgetReceipt['this_submission']['reservation'] = !SPENDING_METHODS.has(method)
     ? { status: 'not_required' }
     : amount === null || unit === null ? { status: 'unavailable' }
@@ -88,7 +120,7 @@ function budgetReceipt(method: JubianLedgerMethod, amount: string | null, unit: 
   // this receipt as a quote, so its stated basis is the evidence it is an estimate.
   const estimated = approved?.estimated === true || estimateBasis !== undefined
   return { status: approved?.status ?? 'not_rechecked', reason: approved?.reason ?? '',
-    this_submission: { reservation, provider_billing: 'not_observed',
+    this_submission: { reservation, provider_billing: billing,
       ...(estimated ? { estimated: true as const } : {}),
       ...(estimated && estimateBasis !== undefined ? { estimate_basis: estimateBasis } : {}) },
     project_accounting: approved?.limitCents === undefined || approved.chargedUnit === undefined ? null : {
@@ -110,12 +142,12 @@ export function checkedWriteBudget(method: JubianLedgerMethod, decision: BudgetD
 }
 
 /**
- * Read one original intent's reservation without rechecking authorization or inferring provider billing.
+ * Read one original intent's reservation and any actual charge already recorded, without rechecking authorization.
  * @param record - Original ledger intent, retaining absent historical quote fields as null.
- * @returns The recorded reservation or unavailable amount, with no current project accounting.
+ * @returns The recorded reservation or unavailable amount and the billing evidence, with no current project accounting.
  */
 export function recordedWriteBudget(record: JubianLedgerRecord): WriteBudgetReceipt {
-  return budgetReceipt(record.method, record.quoted_amount, record.quote_unit)
+  return budgetReceipt(record.method, record.quoted_amount, record.quote_unit, undefined, undefined, providerBilling(record))
 }
 
 /** Return original-key evidence without deriving a new amount from current accounting. */

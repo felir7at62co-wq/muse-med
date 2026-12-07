@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { after, before, beforeEach, test } from 'node:test'
 
 // The phone's secure store, in memory.
@@ -22,6 +24,11 @@ before(async () => {
       return nextResolve(specifier, context)
     },
     load(url, context, nextLoad) {
+      // Metro gives muse-gateway.json named exports; plain Node needs a JSON import attribute.
+      if (url.endsWith('/muse-gateway.json')) {
+        const fields = JSON.parse(readFileSync(fileURLToPath(url), 'utf8')) as Record<string, unknown>
+        return { format: 'module', shortCircuit: true, source: Object.entries(fields).map(([key, value]) => `export const ${key} = ${JSON.stringify(value)}`).join('\n') }
+      }
       if (url === 'mock:muse-storage') {
         return {
           format: 'module',

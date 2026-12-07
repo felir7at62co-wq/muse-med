@@ -295,7 +295,7 @@
     {"digest":"47e5d84f1a93450a78c7f3954b43990d0f629af7c034a56313e5deb63e772c1b","names":[],"sources":[]},
     {"digest":"48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3","names":[],"sources":[]},
     {"digest":"48f9c19417a1abbedfa59f4667bba36b93ac2db407adf5e84cb3ba0de30942cb","names":[],"sources":[]},
-    {"digest":"496d7e51dccac88144b6f409f1d6aede8096e90ef67738e1b8ffad6252d97ec5","names":[],"sources":["packages/host/muse-account/src/video-tools.ts:31"]},
+    {"digest":"496d7e51dccac88144b6f409f1d6aede8096e90ef67738e1b8ffad6252d97ec5","names":[],"sources":["packages/host/muse-account/src/video-tools.ts:36"]},
     {"digest":"4991dfc415c9efebc36fa6969e1798c7d2e42396cc1e6e0ac7d7c89c5c5c4aea","names":[],"sources":[]},
     {"digest":"49a17e7abc039809851e7eebda201ce646b2a65ec74a98d46f979d4d3739a659","names":[],"sources":[]},
     {"digest":"49dab019d00e8c26f27ad2ccff7b604d69e323ae4d17e0d2a7b6b8a830b1ade2","names":[],"sources":[]},

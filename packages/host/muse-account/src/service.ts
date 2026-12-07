@@ -13,27 +13,33 @@ import type { MuseFeedbackRequest, MuseFeedbackReceipt } from './types.ts'
 import type { MuseDesktopRemote } from './desktop-remote.ts'
 import { MuseVoiceSlotError, type MuseVoiceSlotRequest, type MuseVoiceSlotsClient } from './voice-slots.ts'
 import { museDataFailure, type MuseDataStationClient } from './data-station.ts'
+import { readRank, type MuseRankStation } from './data-rank.ts'
 import { MuseConnectorError, MUSE_CONNECTORS, type MuseConnectorClient, type MuseConnectorId } from './connectors.ts'
 import { MuseAdminError, museAdminFailure, type MuseAdminConsoleClient } from './admin-console.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { museGenerationRecordsFailure, type MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
-import type { MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef } from './generation-types.ts'
+import type { MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef, MuseVideoSettings } from './generation-types.ts'
 import { parseVideoBatchId, type MuseVideoBatches } from './video-batch.ts'
+import { videoModelSettings } from './video-tools.ts'
 import type {
   MuseGenerationJobView, MuseGenerationMediaItem, MuseGenerationMediaSize, MuseGenerationRecords, MuseGenerationRecordsRequest,
-  MuseVideoBatchReading, MuseVideoEstimateEdits, MuseVideoModelView,
+  MuseVideoBatchActivities, MuseVideoBatchReading, MuseVideoEstimateEdits, MuseVideoModelView,
 } from './types.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSystems, MuseAdminUsage, MuseAdminUsageRequest } from './types.ts'
 import { museAdministratorFailure, type MuseAdministratorsClient } from './administrators.ts'
 import { MuseCreditError, type MuseCreditClient, type MuseCreditTransferRequest, type MuseCreditWho } from './credit.ts'
-import type { MuseCreditMe, MuseCreditSummary, MuseCreditTransferResult, MuseCreditTransfers, MuseCreditWallets } from './types.ts'
+import type { MuseCreditMe, MuseCreditSpent, MuseCreditSpentRequest, MuseCreditSummary, MuseCreditTransferResult, MuseCreditTransfers, MuseCreditWallets } from './types.ts'
 import type { MuseAdministratorChange, MuseAdministratorChangeRequest, MuseAdministratorConfirmRequest, MuseAdministratorConfirmation, MuseAdministrators } from './types.ts'
 import type { MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock, MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest } from './types.ts'
-import type { MuseConnectorStates, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
+import type { MuseRankFilter, MuseRankOptions, MuseRankView } from './types.ts'
+import type { MuseJubianConsoleSync } from './jubian-console-sync.ts'
+import type { MuseJubianConsoleSave } from './types.ts'
+import type { MuseConnectorStates, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountRelayUsage, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
 
 /** Account operations implemented by the product-home controller. */
-type AccountOperations = Pick<MuseAccountController, 'status' | 'login' | 'logout' | 'details'>
+type AccountOperations = Pick<MuseAccountController, 'status' | 'login' | 'logout' | 'details' | 'usage'>
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -54,7 +60,7 @@ export interface MuseAccountServiceOptions {
   readonly remote?: Pick<MuseDesktopRemote, 'refresh' | 'pause'>
   readonly voiceSlots?: Pick<MuseVoiceSlotsClient, 'request'>
   /** Data-station reads and 立即转写 for the 数据 drawer tab; absent where the product does not offer it. */
-  readonly data?: Pick<MuseDataStationClient, 'boards' | 'period' | 'stock' | 'rush' | 'collector' | 'work' | 'works'>
+  readonly data?: Pick<MuseDataStationClient, 'boards' | 'period' | 'stock' | 'rush' | 'collector' | 'work' | 'works'> & MuseRankStation
   /** Administrator reads of company systems, people, usage and model-request records; absent where the product does not offer them. */
   readonly admin?: Pick<MuseAdminConsoleClient, 'systems' | 'people' | 'usage' | 'records'>
   /** The list of the signed-in account's generations from the console's copy; absent where the product does not offer it. */
@@ -62,11 +68,13 @@ export interface MuseAccountServiceOptions {
   /** One generation job and links to its outputs from the gateway; absent where the product does not relay generation. */
   readonly generation?: Pick<MuseGenerationClient, 'job' | 'media'>
   /** Video batches of this Host, the video models and their estimates; absent where the product does not relay generation. */
-  readonly videoBatches?: Pick<MuseVideoBatches, 'view' | 'estimate' | 'models'>
+  readonly videoBatches?: Pick<MuseVideoBatches, 'view' | 'activity' | 'stop' | 'estimate' | 'models'>
   /** Full administrator grants and removals; absent where the product does not offer them. */
   readonly administrators?: Pick<MuseAdministratorsClient, 'list' | 'prepare' | 'confirm'>
   /** The gateway's connectors (消耗, 剧壳); absent where the product does not offer them. */
   readonly connectors?: Pick<MuseConnectorClient, 'states' | 'pageUrl'>
+  /** The copy of the desktop 剧变 token to the gateway's 剧变 connector; absent where the product does not make it. */
+  readonly jubianConsole?: Pick<MuseJubianConsoleSync, 'latest'>
   /** The account gateway's money ledger as the signed-in person sees it. */
   readonly credit?: Pick<MuseCreditClient, 'me' | 'summary' | 'wallets' | 'transfers' | 'transfer'>
 }
@@ -98,6 +106,7 @@ export class MuseAccountService extends TypertRemoteService {
   private readonly generation: MuseAccountServiceOptions['generation']
   private readonly videoBatches: MuseAccountServiceOptions['videoBatches']
   private readonly connectors: MuseAccountServiceOptions['connectors']
+  private readonly jubianConsole: MuseAccountServiceOptions['jubianConsole']
   private readonly creditClient: MuseAccountServiceOptions['credit']
 
   /**
@@ -122,6 +131,7 @@ export class MuseAccountService extends TypertRemoteService {
     this.generation = options.generation
     this.videoBatches = options.videoBatches
     this.connectors = options.connectors
+    this.jubianConsole = options.jubianConsole
     this.creditClient = options.credit
     ctx.on('muse-account/desktop-refused', () => { void this.confirmLoginAfterRejection() })
   }
@@ -208,6 +218,25 @@ export class MuseAccountService extends TypertRemoteService {
   }
 
   /**
+   * The data station's rank filter choices (数据榜), which the data drawer and the rank card draw their filters from.
+   * @returns Categories, platforms in order with their lists, defaults and the longest range.
+   */
+  @Remote('dataRankOptions')
+  async dataRankOptions(): Promise<MuseRankOptions> {
+    return await this.withData(data => data.rankOptions())
+  }
+
+  /**
+   * One data-station rank list (数据榜) as the signed-in member, as the data drawer and the rank card show it.
+   * @param filter - Platform, list and category IDs, optional Beijing dates, words and page.
+   * @returns One page of the list with what it covers.
+   */
+  @Remote('dataRank')
+  async dataRank(filter: MuseRankFilter): Promise<MuseRankView> {
+    return await this.withData(async data => await readRank(data, await data.rankOptions(), filter))
+  }
+
+  /**
    * The 绿泡泡 collector's connection to the data station.
    * @returns Its state, label and message.
    */
@@ -234,6 +263,17 @@ export class MuseAccountService extends TypertRemoteService {
       const code = error instanceof MuseConnectorError ? error.code : 'unavailable'
       throw new RemoteError(`muse-connector/${code}`, `Muse connectors: ${code}`, {})
     }
+  }
+
+  /**
+   * The latest copy of the desktop 剧变 token to this person's 剧变 connector on the gateway, after every copy already
+   * started has finished. The token itself is never returned.
+   * @returns `idle`, `signed-out`, `saved` with what the gateway's test found, or `failed` with the reason.
+   */
+  @Remote('jubianConsoleSave')
+  async jubianConsoleSave(): Promise<MuseJubianConsoleSave> {
+    if (!this.jubianConsole) throw new RemoteError('muse-connector/unavailable', 'Muse connectors: unavailable', {})
+    return await this.jubianConsole.latest()
   }
 
   private async withData<Result>(read: (data: NonNullable<MuseAccountServiceOptions['data']>) => Promise<Result>): Promise<Result> {
@@ -357,6 +397,17 @@ export class MuseAccountService extends TypertRemoteService {
   }
 
   /**
+   * The video settings a Bot keeps after the person picks a video model in the Bot's settings; nothing is saved here.
+   * This Host-only method is absent from the renderer's Remote interface; the caller saves the answer as the Bot's `video` setting.
+   * @param saved - The Bot's saved video settings, as stored.
+   * @param model - The model picked.
+   * @returns The model with each saved choice it also takes.
+   */
+  async videoModelSettings(saved: unknown, model: string): Promise<MuseVideoSettings> {
+    return await this.withGenerations(this.videoBatches, async batches => videoModelSettings(await batches.models(), saved, model))
+  }
+
+  /**
    * A new estimate for a video batch that awaits confirmation, with scalar edits; nothing is saved or asked.
    * @param batchId - The awaiting batch, as `video_generate` with `quote` returned it.
    * @param edits - Model, resolution, ratio, sound and an episode range.
@@ -383,6 +434,30 @@ export class MuseAccountService extends TypertRemoteService {
   @Remote('videoBatch')
   async videoBatch(batchId: string, episode?: string): Promise<MuseVideoBatchReading> {
     return await this.withGenerations(this.videoBatches, batches => Promise.resolve(batches.view(parseVideoBatchId(batchId), episode)))
+  }
+
+  /**
+   * The video batches the given conversations confirmed, as a Bot or group page's background bubble shows them: running
+   * and interrupted batches, and a batch that stopped early other than by the person until `videoBatchStoppedShownMs`
+   * after it ended.
+   * @param sessionIds - The page's conversations.
+   * @returns At most 20 batches, newest first, and how many more match.
+   */
+  @Remote('videoBatchActivity')
+  async videoBatchActivity(sessionIds: readonly SessionId[]): Promise<MuseVideoBatchActivities> {
+    return await this.withGenerations(this.videoBatches, batches => Promise.resolve(batches.activity(new Set(sessionIds))))
+  }
+
+  /**
+   * Stop a video batch for the person, as `video_batch` stop does: a running batch submits nothing new and follows its
+   * in-flight shots to their end, an interrupted one follows its in-flight shots, and an awaiting one is dropped. The
+   * confirming conversation is told when the batch ends.
+   * @param batchId - The batch.
+   * @returns Completion after the stop is saved.
+   */
+  @Remote('videoBatchStop')
+  async videoBatchStop(batchId: string): Promise<void> {
+    await this.withGenerations(this.videoBatches, async (batches) => { await batches.stop(parseVideoBatchId(batchId)) })
   }
 
   private async withGenerations<Client, Result>(client: Client | undefined, read: (client: Client) => Promise<Result>): Promise<Result> {
@@ -480,12 +555,21 @@ export class MuseAccountService extends TypertRemoteService {
   @Remote('credit')
   async credit(): Promise<MuseCreditMe> {
     try { return await this.ledger().me() }
-    catch (error) {
-      const known = error instanceof MuseCreditError ? error.code : 'unavailable'
-      const code = known === 'sign-in-required' || known === 'not-configured' || known === 'rate-limited' || known === 'invalid-response'
-        ? known : 'unavailable'
-      throw new RemoteError(`muse-credit/${code}`, `Muse money ledger: ${code}`, {})
-    }
+    catch (error) { throw creditRemoteFailure(error) }
+  }
+
+  /**
+   * What the signed-in account spent over a range on every device, chat included, for the settings usage page.
+   * @param range - Start and end in ms.
+   * @returns Total and chat fen and the range the ledger counted.
+   */
+  @Remote('creditSpent')
+  async creditSpent(range: MuseCreditSpentRequest): Promise<MuseCreditSpent> {
+    try {
+      const summary = await this.ledger().summary({ by: 'kind', who: 'me', from: range.from, to: range.to })
+      const fen = (rows: MuseCreditSummary['rows']): number => rows.reduce((total, row) => total + row.fen, 0)
+      return { fen: fen(summary.rows), chatFen: fen(summary.rows.filter(row => row.key === 'chat')), from: summary.from, to: summary.to }
+    } catch (error) { throw creditRemoteFailure(error) }
   }
 
   /**
@@ -512,16 +596,17 @@ export class MuseAccountService extends TypertRemoteService {
    * The newest transfers into or out of one wallet the signed-in person may read. Host only.
    * @param wallet - Wallet id; omission reads the person's own.
    * @param signal - Caller cancellation.
+   * @param expectedLogin - Original login identifier when recovering a transfer receipt.
    * @returns Up to 50 transfers, newest first.
    */
-  async creditTransfers(wallet: string | undefined, signal?: AbortSignal): Promise<MuseCreditTransfers> {
-    return await this.ledger().transfers(wallet, signal)
+  async creditTransfers(wallet: string | undefined, signal?: AbortSignal, expectedLogin?: string): Promise<MuseCreditTransfers> {
+    return await this.ledger().transfers(wallet, signal, expectedLogin)
   }
 
   /**
    * Move money within the signed-in person's reach, booked as done through Muse. Host only and never a Remote method:
    * only Host code that has checked who asked may call it. Sent once; a lost answer is `uncertain`.
-   * @param request - Request id, wallets, whole fen and an optional reason.
+   * @param request - Request id, original login, wallets, whole fen and an optional reason.
    * @param signal - Caller cancellation.
    * @returns The legs booked and both wallets afterwards.
    */
@@ -563,13 +648,24 @@ export class MuseAccountService extends TypertRemoteService {
   }
 
   /**
-   * Read profile, assigned groups, and token usage for the saved Muse login.
-   * @param request - Usage period and page; omission of fields selects gateway defaults.
+   * Read profile and assigned groups for the saved Muse login; legacy gateways also return token usage.
+   * @param request - Usage period and page for legacy gateways; omission of fields selects gateway defaults.
    * @returns Validated current-account data without credentials or model content.
    */
   @Remote('details')
   async details(request: MuseAccountDetailsRequest): Promise<MuseAccountDetails> {
     try { return await this.controller.details(request) }
+    catch (error) { throw remoteFailure(error) }
+  }
+
+  /**
+   * Read one account-data-v1 usage page for the saved Muse login, apart from {@link details}.
+   * @param request - Usage period, range and cursor; omission of fields selects gateway defaults.
+   * @returns Validated relay usage without credentials or model content.
+   */
+  @Remote('usage')
+  async usage(request: MuseAccountDetailsRequest): Promise<MuseAccountRelayUsage> {
+    try { return await this.controller.usage(request) }
     catch (error) { throw remoteFailure(error) }
   }
 
@@ -668,6 +764,14 @@ export class MuseAccountService extends TypertRemoteService {
       return await this.controller.status()
     } catch (error) { throw remoteFailure(error) }
   }
+}
+
+/** A money ledger failure as one of the fixed `muse-credit/*` codes; any other failure reads as `unavailable`. */
+function creditRemoteFailure(error: unknown): RemoteError {
+  const known = error instanceof MuseCreditError ? error.code : 'unavailable'
+  const code = known === 'sign-in-required' || known === 'not-configured' || known === 'rate-limited' || known === 'invalid-response'
+    ? known : 'unavailable'
+  return new RemoteError(`muse-credit/${code}`, `Muse money ledger: ${code}`, {})
 }
 
 /** Bound all failure text so an upstream response or file error cannot quote a secret. */

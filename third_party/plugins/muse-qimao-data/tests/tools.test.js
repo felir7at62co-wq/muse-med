@@ -18,3 +18,19 @@ test('three scoped metadata tools register and dispose without network activity'
   for (const dispose of cleanup.reverse()) await dispose();
   assert.equal(definitions.length, 0);
 });
+
+test('only qimao_search joins parallel tool calls and is bounded by searchTimeoutMs', async () => {
+  const register = config => {
+    const definitions = [], cleanup = [];
+    apply({ tools: { register(definition) { definitions.push(definition); return () => {}; } }, effect(factory) { cleanup.push(factory()); } }, config);
+    return { tools: Object.fromEntries(definitions.map(value => [value.name, value])), cleanup };
+  };
+  const { tools, cleanup } = register();
+  assert.equal(tools.qimao_search.isConcurrencySafe({ query: '书' }), true);
+  assert.equal(tools.qimao_search.timeoutMs, 45000);
+  for (const name of ['qimao_rankings', 'qimao_detail']) { assert.equal(tools[name].isConcurrencySafe, undefined); assert.ok(tools[name].timeoutMs > 45000); }
+  const custom = register({ searchTimeoutMs: 20000 });
+  assert.equal(custom.tools.qimao_search.timeoutMs, 20000);
+  assert.throws(() => register({ searchTimeoutMs: 999 }));
+  for (const dispose of [...cleanup, ...custom.cleanup]) await dispose();
+});

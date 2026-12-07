@@ -1,13 +1,21 @@
 import type { PGlite } from '@electric-sql/pglite';
 import type { BoardDay, BoardDayList, BoardPeriod, BoardPeriodItem, BoardPeriodView, Observation, Work } from '../shared/types.ts';
-import { addDays, BEIJING_OFFSET_MS, beijingDate, periodRange } from '../shared/board-period.ts';
+import type { RankCategory } from '../shared/rank.ts';
+import { addDays, BEIJING_OFFSET_MS, beijingDate, MAX_LISTED_DAYS, periodRange, rangeDays } from '../shared/board-period.ts';
 import { byRank, isoText, project, scopedQuery, type BoardScope } from './board-catalog.ts';
 
-/** Upper bound on the collected days returned by one listing. */
-export const MAX_LISTED_DAYS = 400;
 
 /** A board scope that always names its platform. */
 export type PlatformBoardScope = BoardScope & Required<Pick<BoardScope, 'platform'>>;
+
+/**
+ * The days a board view covers: the day, Monday-to-Sunday week or calendar month containing `date` (default the latest
+ * collected day), or an inclusive `from`–`to` range, which is a day view when both ends are the same day.
+ */
+export type BoardSelection = { period: BoardPeriod; date?: string } | { from: string; to: string };
+
+/** Keeps only the rows of one 大类: the category it names and whether a current work belongs to it. */
+export interface BoardFilter { category: RankCategory; keep: (work: Work) => boolean; }
 
 /** Returns the UTC instant of Beijing midnight at the start of `date`. */
 function beijingMidnight(date: string): string {
@@ -59,27 +67,34 @@ function compareAggregates(a: Aggregate, b: Aggregate): number {
 }
 
 /**
- * Computes one platform's board for a day, week or month from the last collection of each collected Beijing day.
- * A day lists that collection with rank changes against the previous calendar day's last collection, when that day was collected.
- * A week or month orders works by days on board, then average known rank, then best known rank; equal works share a position.
+ * Computes one platform's board for a day, week, month or date range from the last collection of each collected Beijing day.
+ * A day lists that collection with rank changes against the previous calendar day's last collection, when that day was collected;
+ * its positions stay the official ranks, also when a filter leaves gaps between them.
+ * A week, month or range orders works by days on board, then average known rank, then best known rank; equal works share a position,
+ * and positions count only the rows the filter keeps.
  * Uncollected days are neither filled nor counted, and unknown ranks never become numbers.
  * @param database Store holding `observations` and `works`.
  * @param lookup Returns a current work by ID; observations of works outside the scope's platform and origin are ignored.
  * @param scope Board, origin and platform.
- * @param period Day, week or month.
- * @param date Beijing date inside the period; omitted selects the latest collected day.
+ * @param selection Period and date, or an inclusive range of Beijing dates.
+ * @param filter Keeps one 大类's rows; omitted keeps every row.
  * @returns The computed view, or null when the scope has never been collected.
  */
-export async function projectBoardPeriod(database: PGlite, lookup: (id: string) => Work | undefined, scope: PlatformBoardScope, period: BoardPeriod, date?: string): Promise<BoardPeriodView | null> {
+export async function projectBoardPeriod(database: PGlite, lookup: (id: string) => Work | undefined, scope: PlatformBoardScope, selection: BoardSelection, filter?: BoardFilter): Promise<BoardPeriodView | null> {
+  const ranged = 'from' in selection && selection.from !== selection.to;
+  const period: BoardPeriod = 'from' in selection ? 'day' : selection.period;
+  let date = 'from' in selection ? selection.to : selection.date;
   if (date === undefined) {
     const latest = await database.query<{ observed_at: string }>(`SELECT ${isoText('o.observed_at')} AS observed_at FROM observations o
       WHERE ${scopedQuery(scope).where('o')} ORDER BY o.observed_at DESC LIMIT 1`, scopedQuery(scope).params);
     if (!latest.rows[0]) return null;
     date = beijingDate(latest.rows[0].observed_at);
   }
-  const range = periodRange(period, date);
+  const range = ranged && 'from' in selection ? { start: selection.from, end: selection.to, daysInPeriod: rangeDays(selection.from, selection.to) } : periodRange(period, date);
   const { params, where, add } = scopedQuery(scope);
-  const lower = add(beijingMidnight(period === 'day' ? addDays(range.start, -1) : range.start));
+  const dayView = !ranged && period === 'day';
+  // A day also reads the day before, which its rank changes compare against.
+  const lower = add(beijingMidnight(dayView ? addDays(range.start, -1) : range.start));
   const upper = add(beijingMidnight(addDays(range.end, 1)));
   const result = await database.query<{ observed_at: string; work_id: string; payload: Observation }>(`
     WITH RECURSIVE days(observed_at) AS (
@@ -100,13 +115,13 @@ export async function projectBoardPeriod(database: PGlite, lookup: (id: string) 
     const day = beijingDate(row.observed_at);
     collected.set(day, { date: day, observedAt: row.observed_at });
     const work = lookup(row.work_id);
-    if (work?.platform !== scope.platform || work.origin !== scope.origin) continue;
+    if (work?.platform !== scope.platform || work.origin !== scope.origin || (filter && !filter.keep(work))) continue;
     const listed = members.get(day) ?? new Map<string, Observation>();
     listed.set(row.work_id, row.payload);
     members.set(day, listed);
   }
-  const view = { platform: scope.platform, board: scope.board, origin: scope.origin, period, date, ...range };
-  if (period === 'day') {
+  const view = { platform: scope.platform, board: scope.board, origin: scope.origin, period: ranged ? 'range' as const : period, date, ...range, category: filter?.category ?? null };
+  if (dayView) {
     const today = collected.get(date);
     if (!today) return { ...view, days: [], previous: null, items: [] };
     const previous = collected.get(addDays(date, -1)) ?? null;

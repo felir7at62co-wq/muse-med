@@ -3,8 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ORIGIN, CHANNELS, BOARDS, PERIODS, METRIC_LABELS, QimaoError, bookId, parseRanking, parseLibrary, parseDetail } from './parser.js';
 import { abortable, readMetadata } from './transport.js';
 
-const defaults = Object.freeze({ requestTimeoutMs: 15000, maxResponseBytes: 5242880, requestIntervalMs: 800, cacheTtlMs: 300000, maxCacheEntries: 128, maxPages: 3, allowLegacyResponseHeaders: true });
-const bounds = { requestTimeoutMs: [100, 120000], maxResponseBytes: [1024, 16777216], requestIntervalMs: [0, 60000], cacheTtlMs: [0, 3600000], maxCacheEntries: [1, 1024], maxPages: [1, 10] };
+const defaults = Object.freeze({ requestTimeoutMs: 15000, maxResponseBytes: 5242880, requestIntervalMs: 800, cacheTtlMs: 300000, maxCacheEntries: 128, maxPages: 3, allowLegacyResponseHeaders: true, searchTimeoutMs: 45000 });
+const bounds = { requestTimeoutMs: [100, 120000], maxResponseBytes: [1024, 16777216], requestIntervalMs: [0, 60000], cacheTtlMs: [0, 3600000], maxCacheEntries: [1, 1024], maxPages: [1, 10], searchTimeoutMs: [1000, 600000] };
 
 /**
  * Validate all deployment choices before network activity.

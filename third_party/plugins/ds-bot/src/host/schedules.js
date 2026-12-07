@@ -215,7 +215,7 @@ export function install(rt) {
     }
     if (event.type === 'turn/end') {
       pendingRounds.delete(id)
-      void settleRound(id, round.messageId, round.quiet && round.text <= QUIET_TEXT)
+      void settleRound(id, round.messageId, event.data?.reason?.kind === 'completed' && round.quiet && round.text <= QUIET_TEXT)
         .catch(error => rt.warn('ds-bot: a quiet scheduled round was not counted: %s', error?.message ?? error))
     }
   })
@@ -259,6 +259,59 @@ export function install(rt) {
   }
   // Why a paused task was paused, while it stays paused.
   const autoPausedOf = entry => (entry.status === 'paused' ? rt.state.scheduleAutoPaused?.[entry.id] : undefined)
+
+  // P-C22: a step admission listener turned away every round of a scheduled task for days, and DSH dropped each
+  // reminder with its blocked turn, so nothing showed it. A round is blocked when the turn that took up its reminder
+  // ends blocked before a user/message carried the reminder in. After `scheduleBlockedWarnRounds` blocked rounds in a
+  // row (default 3) the host warns once and list_team_schedules marks the task until one of its rounds runs. 0 turns
+  // it off.
+  const blockedWarnAt = roundsOf('scheduleBlockedWarnRounds', 3)
+  const queuedReminders = new Map()
+  const turnReminders = new Map()
+  const warnUncounted = error => rt.warn('ds-bot: a blocked scheduled round was not counted: %s', error?.message ?? error)
+  ctx.on('session/event', (session, event) => {
+    if (blockedWarnAt === 0) return
+    const id = session?.id
+    if (event.type === 'agent/inbox/spliced') {
+      const reminder = (event.data?.inserted ?? []).findLast(message => message?.source?.kind === 'schedule')
+      if (reminder !== undefined && known(ownerOf(id))) queuedReminders.set(id, reminder.id)
+    } else if (event.type === 'turn/start') {
+      if (!queuedReminders.has(id)) return
+      turnReminders.set(id, queuedReminders.get(id))
+      queuedReminders.delete(id)
+    } else if (event.type === 'user/message' && event.data?.source?.kind === 'schedule') {
+      queuedReminders.delete(id)
+      turnReminders.delete(id)
+      void settleBlocked(event.data.id, false).catch(warnUncounted)
+    } else if (event.type === 'turn/end') {
+      const messageId = turnReminders.get(id)
+      turnReminders.delete(id)
+      if (messageId !== undefined && event.data?.reason?.kind === 'blocked') void settleBlocked(messageId, true, id).catch(warnUncounted)
+    }
+  })
+  async function settleBlocked(messageId, blocked, sessionId) {
+    if (service === null || !hostWide(service)) return
+    if (!blocked && Object.keys(rt.state.scheduleBlocked ?? {}).length === 0) return
+    const tasks = (await service.catalog()).filter(task => task.status === 'active' && task.lastDelivery?.messageId === messageId)
+    if (tasks.length === 0) return
+    const marks = rt.state.scheduleBlocked ??= {}
+    for (const task of tasks) {
+      if (!blocked) { delete marks[task.id]; continue }
+      const mark = marks[task.id] ??= { rounds: 0, since: Date.now() }
+      mark.rounds += 1
+      mark.at = Date.now()
+      if (mark.rounds !== blockedWarnAt) continue
+      const owner = ownerOf(sessionId)
+      rt.warn('ds-bot: scheduled task %s in %s (session %s) was turned away before its first step in %s rounds in a row; each reminder was dropped with its turn',
+        task.id, owner === undefined ? 'an unknown chat' : ownerText(owner), sessionId, mark.rounds)
+    }
+    await rt.save()
+  }
+  // A task's run of blocked rounds once it reaches the warning line, while the task stays active.
+  const blockedOf = (entry) => {
+    const mark = entry.status === 'active' && blockedWarnAt > 0 ? rt.state.scheduleBlocked?.[entry.id] : undefined
+    return mark !== undefined && mark.rounds >= blockedWarnAt ? mark : undefined
+  }
 
   const attach = (sub) => {
     if (disposed) return
@@ -774,7 +827,9 @@ export function install(rt) {
         const next = entry.status === 'active' ? when(entry.scheduledAt) : undefined
         const last = entry.lastDelivery === undefined ? 'never delivered' : `last delivered ${when(entry.lastDelivery.deliveredAt) ?? entry.lastDelivery.deliveredAt}${entry.executionActive ? ', still running there' : ''}`
         const monitor = rt.state.scheduleMonitor?.[entry.id] === true ? ' [monitoring]' : ''
-        lines.push(`- ${entry.id} "${entry.title}"${monitor} — ${ownerText(owner)}, session ${sessionId}; ${state}${next ? `, next ${next}` : ''}; ${last}`)
+        const blocked = blockedOf(entry)
+        const turnedAway = blocked === undefined ? '' : `; its last ${blocked.rounds} rounds were turned away before the Bot's first step, so their reminders never reached it (the first at ${localTime(blocked.since)})`
+        lines.push(`- ${entry.id} "${entry.title}"${monitor} — ${ownerText(owner)}, session ${sessionId}; ${state}${next ? `, next ${next}` : ''}; ${last}${turnedAway}`)
       }
       return lines.length === 0 ? 'No scheduled tasks match.' : [`Scheduled tasks (${lines.length}):`, ...lines].join('\n')
     },

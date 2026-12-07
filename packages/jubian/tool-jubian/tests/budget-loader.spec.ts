@@ -1,12 +1,11 @@
 /**
- * The automatic ceiling in the real tool composition.
+ * Project budgets in the real tool composition.
  *
  * The stack is booted from a real profile patch: the settings service, the drama
  * row that publishes the section, the credentials row and the Jubian tool row.
- * That composition is the point — the ceiling is read through the settings
- * service's own describe pass, so a drama row that publishes no namespace takes
- * the cap away without an error anywhere, and the paid call below is what shows
- * whether the composition still carries it.
+ * That composition is the point — the uncapped policy for projects without a
+ * saved budget is read through the settings service's own describe pass, and the
+ * paid calls below show that a saved project budget is still enforced there.
  */
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -29,11 +28,11 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
-import { seriesBudgetLimit } from '../src/budget-settings.ts'
+import { unbudgetedProjectPolicy } from '../src/budget-settings.ts'
 import { pinnedImageSelection } from '../src/image.ts'
 import * as Jubian from '../src/index.ts'
 
-it('mounts the drama default and enforces its current limit in the real tool composition', async () => {
+it('reads unsaved projects as uncapped and enforces a saved budget in the real tool composition', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jubian-budget-loader-'))
   const ledgerRoot = join(root, 'ledger')
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
@@ -64,12 +63,17 @@ it('mounts the drama default and enforces its current limit in the real tool com
       },
     })
     // The row is composed under the id every reader addresses, so its section is
-    // both served to the Settings page and readable as the automatic ceiling.
+    // served to the Settings page and selects the uncapped product policy.
     expect(ctx.settings.describe().map(row => row.ns)).toContain('drama-settings')
-    expect(seriesBudgetLimit(ctx)).toBe(400_000)
+    expect(unbudgetedProjectPolicy(ctx)).toBe('uncapped')
+    const read = await executeModelToolFixture(ctx, { callId: ToolCallId('budget-read'), name: 'jubian_budget',
+      arguments: { action: 'read', script_id: 2708 }, signal: new AbortController().signal })
+    if (read.isError) throw new Error(read.error.message)
+    expect(read.value).toMatchObject({ source: 'uncapped', limit_cents: null, remaining_cents: null })
 
-    await ctx.settings.update('drama-settings', { seriesBudgetCents: 0 })
-    expect(seriesBudgetLimit(ctx)).toBe(0)
+    await mkdir(ledgerRoot, { recursive: true })
+    await writeFile(join(ledgerRoot, 'authorization.json'), JSON.stringify({ version: 1, projects: {
+      '2708': { limit: '0.00', unit: 'CNY', note: 'The user saved a zero project budget' } } }))
     const tool = ctx.tools.get('jubian_video')
     expect(tool).toBeDefined()
     if (!tool) throw new Error('Missing Jubian video tool')
@@ -146,12 +150,12 @@ it.each(['current', 'windows', 'posix'])('logs the approved project budget updat
         source: budget.source, settled_cents: budget.settled_cents, reserved_cents: budget.reserved_cents }
     })
     expect(outputs).toEqual([
-      { tool_call_id: 'budget-read', limit_cents: 400000, script_id: 2708, source: 'default', settled_cents: 0, reserved_cents: 0 },
+      { tool_call_id: 'budget-read', limit_cents: null, script_id: 2708, source: 'uncapped', settled_cents: 0, reserved_cents: 0 },
       { tool_call_id: 'budget-update', limit_cents: 500000, script_id: 2708, source: 'project', settled_cents: 0, reserved_cents: 0 },
       { tool_call_id: 'project-read', limit_cents: 500000, script_id: 2708, source: 'project', settled_cents: 0, reserved_cents: 0 },
     ])
     await expect(`${JSON.stringify(outputs, null, 2)}\n`).toMatchFileSnapshot(fileURLToPath(new URL('./expected/project-budget-update.json', import.meta.url)))
-    const ledger = new JubianLedger({ root: ledgerRoot, defaultLimitCents: () => seriesBudgetLimit(ctx) })
+    const ledger = new JubianLedger({ root: ledgerRoot, unbudgetedProjects: () => unbudgetedProjectPolicy(ctx) })
     expect(await checkBudget({ ledger, method: 'image_generate', scriptId: 2708,
       quote: { amount: '4500.00', unit: 'CNY' } })).toMatchObject({ status: 'authorized', limitCents: 500000 })
     expect(noNetwork).not.toHaveBeenCalled()
@@ -184,6 +188,10 @@ it.each(['mixed-currency', 'missing-currency'])
   ], builtins: { 'native-executor': NativeToolExecutor, prompt: SystemPrompt, tools: Tools, credentials: MemoryCredentials,
     drama: DramaSettings, jubian: Jubian } })
   const ledger = new JubianLedger({ root: ledgerRoot })
+  // A saved project budget keeps the ledger comparisons that an uncapped project skips.
+  await mkdir(ledgerRoot, { recursive: true })
+  await writeFile(join(ledgerRoot, 'authorization.json'), JSON.stringify({ version: 1, projects: {
+    '2708': { limit: '4000.00', unit: 'CNY', note: 'The user saved this project budget' } } }))
   if (scenario === 'mixed-currency') {
     for (const unit of ['CNY', 'USD']) {
       await ledger.begin({ idempotencyKey: `history-${unit}`, method: 'image_generate', scriptId: 2708,
@@ -192,7 +200,6 @@ it.each(['mixed-currency', 'missing-currency'])
         responseSha256: 'sha256:history-response', outcome: 'accepted' })
     }
   } else {
-    await mkdir(ledgerRoot, { recursive: true })
     const legacy = { phase: 'begin', record_id: 'history-missing-currency', idempotency_key: 'history-missing-currency',
       method: 'image_generate', script_id: 2708, at: '2026-10-05T00:00:00Z',
       request_sha256: 'sha256:history-missing-currency', quoted_amount: '1.00', quote_unit: null }

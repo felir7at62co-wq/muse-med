@@ -15,10 +15,10 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
-import { seriesBudgetLimit } from '../src/budget-settings.ts'
+import { unbudgetedProjectPolicy } from '../src/budget-settings.ts'
 import * as Jubian from '../src/index.ts'
 
-it.each([false, true])('records erasure with an explicit estimate: %s', async (estimated) => {
+it.each([false, true])('records an uncapped erasure only with an explicit estimate: %s', async (estimated) => {
   const { ctx, home } = await configurationFixture({ hmr: false, rows: [
     { id: 'tool-executor-native', name: 'cordis:native-executor' },
     { id: 'config-editor', name: 'cordis:editor' }, { id: 'settings', name: 'cordis:settings' },
@@ -66,7 +66,7 @@ it.each([false, true])('records erasure with an explicit estimate: %s', async (e
       workspaceSecrets: false, baseUrl: 'https://erase-loader.invalid/prod-api' } })
     await ctx.loader.await()
     for (const entry of ctx.loader.entries()) await entry.fiber?.await()
-    expect(seriesBudgetLimit(ctx)).toBe(400_000)
+    expect(unbudgetedProjectPolicy(ctx)).toBe('uncapped')
     await expect(access(join(ledgerRoot, 'authorization.json'))).rejects.toMatchObject({ code: 'ENOENT' })
     await ctx.plugin(Llm); await ctx.plugin(SessionStore); await ctx.plugin(SessionProjections)
     await ctx.plugin(AgentRegistry); await ctx.plugin(AgentLoop, { agents: [] })
@@ -110,7 +110,7 @@ it.each([false, true])('records erasure with an explicit estimate: %s', async (e
     }
     const budget = results.at(-1)?.content[0]
     if (budget?.type !== 'text') throw new Error('Missing recorded project budget')
-    expect(JSON.parse(budget.text)).toMatchObject({ script_id: 2708, source: 'default', limit_cents: 400_000,
+    expect(JSON.parse(budget.text)).toMatchObject({ script_id: 2708, source: 'uncapped', limit_cents: null, remaining_cents: null,
       settled_cents: estimated ? 100 : 0, reserved_cents: 0, accounting_complete: true })
     expect(adapter.requests).toHaveLength(estimated ? 4 : 3)
     expect(adapter.requests.at(-1)?.messages.filter(message => message.role === 'tool')

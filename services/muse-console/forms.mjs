@@ -10,6 +10,8 @@ export const MAX_FORM_BYTES=16_384;
 export const MAX_FEEDBACK_FORM_BYTES=12*1024*1024;
 /** Largest body of the form that saves one episode edited on the web; percent-encoded, a Chinese character takes nine bytes. */
 export const MAX_EDIT_FORM_BYTES=2*1024*1024;
+/** Largest 上传剧本 form: a script of up to a million characters, each Chinese character nine bytes once form-encoded. */
+export const MAX_UPLOAD_FORM_BYTES=10*1024*1024;
 
 /**
  * Token for the forms on pages shown to one session.

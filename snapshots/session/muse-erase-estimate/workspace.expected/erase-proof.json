@@ -1,6 +1,6 @@
 {
-  "budgetSource": "default",
-  "budgetLimitCents": 400000,
+  "budgetSource": "uncapped",
+  "budgetLimitCents": null,
   "manualAuthorizationPresent": false,
   "reservationBeforePaidRequest": true,
   "paidMockPosts": 1,

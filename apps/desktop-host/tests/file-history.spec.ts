@@ -1,5 +1,6 @@
-/** File history copies what file tools touch and tells a session when another one rewrote its file. */
-import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+/** File history copies what file tools touch and tells a session when another one changed its file. */
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -46,8 +47,12 @@ async function boot(config: FileHistory.Config = {}, options: { withoutRoot?: bo
     async execute(args: { path: string }, exec) {
       const target = await ctx.fs.resolve(join(cwd, args.path))
       const info = await ctx.fs.stat(target)
+      if (info === undefined) {
+        ctx.emit('fs/observed', target, { kind: 'absent' }, exec)
+        throw new Error(`cannot read "${args.path}": not found`)
+      }
       const text = await ctx.fs.readText(target)
-      ctx.emit('fs/observed', target, info === undefined ? { kind: 'absent' } : { kind: 'present', version: info.version }, exec)
+      ctx.emit('fs/observed', target, { kind: 'present', version: info.version }, exec)
       return [{ type: 'text', text }]
     },
   })))
@@ -69,12 +74,16 @@ async function boot(config: FileHistory.Config = {}, options: { withoutRoot?: bo
     callId: ToolCallId(`file-history-${++calls}`), name, arguments: args, signal: new AbortController().signal,
     agent: { session: owner } as never,
   })
-  const notice = (result: { additionalContexts?: readonly UserMessage[] }) => result.additionalContexts
+  const rawNotice = (result: { additionalContexts?: readonly UserMessage[] }) => result.additionalContexts
     ?.filter(message => message.source.kind === 'muse-file-history')
     .flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : []))
     .join('\n')
-  return { ctx, cwd, root, session, run, notice }
+  // The notice lines without the reminder every notice ends with.
+  const notice = (result: { additionalContexts?: readonly UserMessage[] }) => rawNotice(result)?.replace(`\n${REREAD_ADVICE}`, '')
+  return { ctx, cwd, root, session, run, notice, rawNotice }
 }
+
+const REREAD_ADVICE = '要改这些文件，先重读再写；这条提示不是要你停手。'
 
 describe('file history notices', () => {
   it('tells the session whose file another session rewrote with a file tool, once', async () => {
@@ -102,12 +111,80 @@ describe('file history notices', () => {
     expect(t.notice(seen)).toMatch(/frames\.md：该文件已被会话 shell（运行命令期间）于 .* 改写；你上次看到的版本留在 /u)
   })
 
+  it('lists every session whose command was running and marks the reader as one of them', async () => {
+    const t = await boot()
+    const editor = t.session('editor'), other = t.session('other')
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let started!: () => void
+    const running = new Promise<void>((resolve) => { started = resolve })
+    // A second shell call of another session that is still running when the reader's own command writes.
+    t.ctx.effect(() => t.ctx.tools.register(defineContentToolFixture({
+      name: 'pwsh', description: 'Fixture held shell call',
+      parameters: { path: { type: 'string' }, text: { type: 'string' } },
+      async execute() {
+        started()
+        await held
+        return [{ type: 'text', text: 'ran' }]
+      },
+    })))
+    await t.run(editor, 'fake_write', { path: 'frames.md', text: 'F00001\n' })
+    const background = t.run(other, 'pwsh', { path: 'side.md', text: 'x' })
+    await running
+    const result = await t.run(editor, 'bash', { path: 'frames.md', text: 'F00001 tNNN\n' })
+    release()
+    await background
+    expect(t.notice(result)).toMatch(
+      /^frames\.md：该文件已被会话 other 或 editor（你自己）（运行命令期间，当时共 2 个会话在跑命令，分不清是哪个；其中有你自己这一条线，也可能是你自己写的）于 .* 改写；你上次看到的版本留在 /u,
+    )
+  })
+
+  it('names at most five sessions, marks the reader family, and counts the rest', () => {
+    const sessions = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+    const line = FileHistory.noticeLine('f.md', 'rewritten', { kind: 'shell', sessions }, 0, undefined, id => id === 'b' ? 'family' : undefined)
+    expect(line).toContain('该文件已被会话 a 或 b（你的上级或下级会话） 或 c 或 d 或 e 等 7 个（运行命令期间，当时共 7 个会话在跑命令，分不清是哪个；其中有你自己这一条线，也可能是你自己写的）于 ')
+    expect(FileHistory.noticeLine('f.md', 'rewritten', { kind: 'shell', sessions }, 0, undefined)).not.toContain('你自己')
+  })
+
+  it('ends every notice by asking the session to reread before writing', async () => {
+    const t = await boot()
+    const editor = t.session('editor'), other = t.session('other')
+    await t.run(editor, 'fake_write', { path: 'a.md', text: '1' })
+    await t.run(editor, 'fake_write', { path: 'b.md', text: '1' })
+    await t.run(other, 'fake_write', { path: 'a.md', text: '2' })
+    await t.run(other, 'fake_write', { path: 'b.md', text: '2' })
+    const text = t.rawNotice(await t.run(editor, 'fake_read', { path: 'a.md' }))!
+    expect(text.split('\n')).toHaveLength(3)
+    expect(text.endsWith(`\n${REREAD_ADVICE}`)).toBe(true)
+  })
+
   it('says another program when the file changed outside every call', async () => {
     const t = await boot()
     const editor = t.session('editor')
     await t.run(editor, 'fake_write', { path: 'ledger.md', text: 'a\n' })
     await writeFile(join(t.cwd, 'ledger.md'), 'b\n')
-    expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))).toMatch(/ledger\.md：该文件已被其他程序于 /u)
+    expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' })))
+      .toMatch(/ledger\.md：该文件已被其他程序（没有会话的命令对得上，可能是后台命令或别的进程）于 /u)
+  })
+
+  it('says a file was removed or moved away and keeps the version the session saw', async () => {
+    const t = await boot()
+    const editor = t.session('editor')
+    await t.run(editor, 'fake_write', { path: 'frame-0001.md', text: 'F00001\n' })
+    await rm(join(t.cwd, 'frame-0001.md'))
+    const line = t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))!
+    expect(line).toMatch(/^frame-0001\.md：该文件已被其他程序（没有会话的命令对得上，可能是后台命令或别的进程）于 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 删除或移走；你上次看到的版本留在 (\S+)$/u)
+    expect(await readFile(/留在 (\S+)$/u.exec(line)![1]!, 'utf8')).toBe('F00001\n')
+    expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'm' }))).toBeFalsy()
+  })
+
+  it('says a file the session found missing was created', async () => {
+    const t = await boot()
+    const editor = t.session('editor'), other = t.session('other')
+    await t.run(editor, 'fake_read', { path: 'reply.md' }).catch(() => undefined)
+    await t.run(other, 'fake_write', { path: 'reply.md', text: '收到\n' })
+    const line = t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))
+    expect(line).toMatch(/^reply\.md：该文件已被会话 other 于 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 创建$/u)
   })
 
   it('stays quiet about its own writes and its family', async () => {
@@ -227,5 +304,37 @@ describe('file history store', () => {
     expect(await history.find(path, 's5')).toMatchObject({ writer: { kind: 'tool', session: 'w5' } })
     expect(await history.find(path, 's0')).toBeUndefined()
     expect(await history.find(join(root, 'never'), 's0')).toBeUndefined()
+  })
+
+  it('lets two stores on one directory copy the same content in the same millisecond and trim one journal at once', async () => {
+    const { root, store: first } = await store({ keepVersions: 1, maxStoreBytes: 1_000, maxFileBytes: 100 })
+    const second = new FileHistoryStore(first.root, { keepVersions: 1, maxStoreBytes: 1_000, maxFileBytes: 100 })
+    const path = join(root, 'script.md')
+    await writeFile(path, 'same bytes')
+    const copies = await Promise.all([first.capture(path, 7), second.capture(path, 7)])
+    expect(copies[0]).toBe(copies[1])
+    for (let index = 0; index < 4; index++) {
+      const entry = { at: index, path, signature: `s${index}`, writer: { kind: 'unknown' } } as const
+      await Promise.all([first.record(entry), second.record(entry)])
+    }
+    const names = await readdir(join(first.root, copies[0]!, '..'))
+    expect(names.filter(name => name.endsWith('.tmp'))).toEqual([])
+    expect(await readFile(join(first.root, copies[0]!), 'utf8')).toBe('same bytes')
+    expect(await first.find(path, 's3')).toMatchObject({ signature: 's3' })
+  })
+
+  it('removes its temporary file when the copy cannot take its name', async () => {
+    const { root, store: history } = await store({ keepVersions: 3, maxStoreBytes: 1_000, maxFileBytes: 100 })
+    const path = join(root, 'blocked.md')
+    await writeFile(path, 'v1')
+    const directory = join(history.root, (await history.capture(path, 1))!, '..')
+    await writeFile(path, 'v3')
+    await history.capture(path, 3)
+    await writeFile(path, 'v2')
+    // A directory holding the copy's name sorts before the v3 copy, so the newest copy still differs.
+    const digest = createHash('sha256').update('v2').digest('hex').slice(0, 16)
+    await mkdir(join(directory, `${String(2).padStart(15, '0')}-${digest}.bak`, 'occupied'), { recursive: true })
+    await expect(history.capture(path, 2)).rejects.toThrow()
+    expect((await readdir(directory)).filter(name => name.endsWith('.tmp'))).toEqual([])
   })
 })

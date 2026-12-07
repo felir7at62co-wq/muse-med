@@ -1,6 +1,6 @@
 /** The page trusts only well-formed release entries, and it names the visitor's platform without guessing wildly. */
 import { describe, expect, it } from 'vitest'
-import { architectureOf, fetchFeed, formatBytes, formatDay, featuredTarget, readFeed, readRelease, targetName, visitorOf } from '../src/manifest'
+import { architectureOf, fetchFeed, formatBytes, formatDay, featuredTarget, isPhone, readFeed, readRelease, targetName, visitorOf } from '../src/manifest'
 
 const sha256 = 'a'.repeat(64)
 const url = 'https://muse.tos-cn-beijing.volces.com/releases/1.3.3/win-x64/muse-med-1.3.3-win-x64.exe'
@@ -27,22 +27,31 @@ describe('release entries', () => {
       .toMatchObject({ stale: true, readAt: '2026-11-29T00:00:00.000Z' })
     expect(readFeed({ releases: { 'win-x64': win } })?.releases).toHaveLength(1)
     expect(readFeed({ releases: {} })).toEqual({ releases: [], stale: false, readAt: null })
+    const android = { ...win, target: 'android', version: '0.2.0', name: 'Muse-0.2.0.apk', url: 'https://muse.tos-cn-beijing.volces.com/releases/android/0.2.0/Muse-0.2.0.apk' }
+    expect(readFeed({ releases: { 'win-x64': win, android } })?.releases.map(release => release.target)).toEqual(['win-x64', 'android'])
     expect(readFeed({})).toBeNull()
   })
 })
 
 describe('the visitor machine', () => {
-  it('recognises Windows, Apple-silicon Macs, Intel Macs and everything else', () => {
+  it('recognises Windows, Apple-silicon Macs, Intel Macs, Android phones, iOS devices and everything else', () => {
     expect(visitorOf('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')).toBe('win-x64')
     expect(visitorOf('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel')).toBe('mac-arm64')
     expect(visitorOf('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel', 'x86')).toBe('mac-intel')
-    expect(visitorOf('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 'iPhone')).toBe('other')
+    expect(visitorOf('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 'iPhone')).toBe('ios')
+    expect(visitorOf('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile Safari/537.36', 'Linux armv81')).toBe('android')
     expect(visitorOf('Mozilla/5.0 (X11; Linux x86_64)', 'Linux x86_64')).toBe('other')
     expect(featuredTarget('win-x64')).toBe('win-x64')
     expect(featuredTarget('mac-intel')).toBe('mac-arm64')
     expect(featuredTarget('other')).toBeNull()
+    expect(featuredTarget('ios')).toBeNull()
+    expect([isPhone('android'), isPhone('ios'), isPhone('win-x64'), isPhone('mac-arm64'), isPhone('other')]).toEqual([true, true, false, false, false])
+    expect(featuredTarget('android')).toBe('android')
     expect(targetName('mac-arm64')).toBe('Mac')
     expect(targetName('win-x64')).toBe('Windows')
+    expect(targetName('android')).toBe('安卓')
+    expect(targetName('android', 'en')).toBe('Android')
+    expect(targetName('win-x64', 'en')).toBe('Windows')
   })
 })
 

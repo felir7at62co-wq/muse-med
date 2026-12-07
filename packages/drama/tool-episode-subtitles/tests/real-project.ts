@@ -138,7 +138,7 @@ export async function scriptedAccount(root: string, words: Map<string, readonly 
   const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-in', username: 'alice', verified: false })
   const plugin = { name: `fixture-account-${randomUUID()}`, async apply(context: Context) {
     await context.plugin(MuseAccountService, { controller: { status, logout: status,
-      details: async () => { throw new Error('unused fixture details') }, login: async () => { throw new Error('unused fixture login') } },
+      details: async () => { throw new Error('unused fixture details') }, usage: async () => { throw new Error('unused fixture usage') }, login: async () => { throw new Error('unused fixture login') } },
     asr: client })
   } }
   return { plugin, submits, complete: () => { for (const job of jobs.values()) job.complete = true } }

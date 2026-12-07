@@ -4,7 +4,7 @@ import {EventEmitter} from 'node:events';
 import http from 'node:http';
 import https from 'node:https';
 import {Readable} from 'node:stream';
-import {createModelRelay,accountToken,resolveModelReasoning,fetchPublicModelListing,publicLookup} from './model-relay.mjs';
+import {createModelRelay,accountToken,resolveModelReasoning,fetchPublicModelListing,publicLookup,upstreamRefusalLine} from './model-relay.mjs';
 import {createDesktopModels} from './desktop-models.mjs';
 import {createModelKeyPool} from './model-key-pool.mjs';
 import {createAccountServer} from './gateway.mjs';
@@ -196,4 +196,11 @@ test('closing a cloud relay leaves its externally owned pool available to other 
  const fixture=await pooledCloudFixture(t,{forward:async({res})=>res.end('done')});
  await new Promise(resolve=>fixture.server.close(resolve));
  const lease=await fixture.pool.acquire(new AbortController().signal);lease.release();
+});
+
+test('a refused request is logged with the model sent, the codes and the supplier request id, and only values of fixed form',()=>{
+ assert.equal(upstreamRefusalLine({status:400,model:'gemini-4-argon',requestId:'202612041653000000000000000000000000abc',failure:{error:{code:'invalid_request_error',reason:'tool_sequence'}},detail:{code:'invalid_argument'}}),
+  '[muse-model-relay] upstream status 400 for gemini-4-argon (invalid_request_error/tool_sequence; upstream code invalid_argument; request id 202612041653000000000000000000000000abc)');
+ assert.equal(upstreamRefusalLine({status:403,model:'kimi-k3',requestId:undefined,failure:{error:{code:'insufficient_quota'}},detail:{code:null}}),'[muse-model-relay] upstream status 403 for kimi-k3 (insufficient_quota)');
+ assert.equal(upstreamRefusalLine({status:400,model:'bad model\nname',requestId:'short',failure:{error:{code:'Not A Code'}},detail:{code:'has space'}}),'[muse-model-relay] upstream status 400 for an unnamed model');
 });

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
+import { scanProgress } from '../src/host/progress.js'
 import { dramaOf, episodeOf, episodeText, parseEpisodes, sameDrama, slipSigners } from '../src/host/releases.js'
 import { fakeContext } from './fake-ctx.js'
 
@@ -12,7 +13,7 @@ const UUID = '5b6f2a4e-8c3d-4e1a-9f70-2d6c1b0a7e11'
 const TYPED = [{ role: 'user', source: { kind: 'user', rpcId: UUID }, content: [] }]
 const SCHEDULED = [{ role: 'user', source: { kind: 'schedule' }, content: [] }]
 
-async function start({ mode, store, service, prefs = {}, slip = '签发：主编1（主理人授权）｜收件：**转写7**\n照发：主编1\n' } = {}) {
+async function start({ mode, store, service, prefs = {}, readOnly = false, slip = '签发：主编1（主理人授权）｜收件：**转写7**\n照发：主编1\n' } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-releases-'))
   const team = join(home, 'team')
   const drama = join(team, '转写生产', '迷雾迷饺')
@@ -26,25 +27,35 @@ async function start({ mode, store, service, prefs = {}, slip = '签发：主编
       c: { id: 'c', name: '主编1', role: 'Editor', sessionId: 'c', createdAt: 3 },
     },
   }))
-  const ctx = fakeContext(), provided = {}
-  Object.assign(ctx, {
-    workspaceRegistry: { get: id => (id === 'w1' ? { id, path: team } : undefined), resolveByPath: async () => undefined, create: async path => ({ id: 'w1', path }), archiveSession: async () => {} },
-    sessionController: { create: async () => ({ sessionId: 's1' }), resolveAgent: async sessionId => ({ agent: { session: { id: sessionId }, followup() {} } }), selectModel: async () => {} },
-    sessionTitle: { rename: async () => {} }, sessions: { flush: async () => {} },
-    provide: (name, value) => { provided[name] = value; return () => { delete provided[name] } },
-  })
-  const get = ctx.get
-  ctx.get = name => (name === 'museReleaseStore' ? service : get?.call(ctx, name))
-  const rt = createRuntime(ctx, { home, ...(mode === undefined ? {} : { transcribeRelease: mode }), ...(store === undefined ? {} : { transcribeReleaseStore: store }) })
-  await rt.load()
+  if (readOnly) writeFileSync(join(home, 'state.lock'), JSON.stringify({ host: 'release-test-other-host', token: 'fixture' }))
   let now = Date.parse('2026-11-30T02:00:00Z')
-  rt.releaseNow = () => now
-  const exec = (id, messages = SCHEDULED, extra = {}) => ({ agent: { id, session: { id, header: { cwd: drama }, deriveMessages: () => messages } }, callId: 'call-1', ...extra })
-  const tool = rt.teamTools.find(def => def.name === 'transcribe_release')
-  const run = async (args, id, messages) => JSON.parse(await tool.execute(args, exec(id, messages)))
-  const check = (id, episodes, messages) => provided.museTranscribeRelease.check({ exec: exec(id, messages), project: drama, inputs: episodes.map(n => join(drama, '原片', `${String(n).padStart(4, '0')}.mp4`)) })
+  const boot = async () => {
+    const ctx = fakeContext(), provided = {}
+    Object.assign(ctx, {
+      workspaceRegistry: { get: id => (id === 'w1' ? { id, path: team } : undefined), resolveByPath: async () => undefined, create: async path => ({ id: 'w1', path }), archiveSession: async () => {} },
+      sessionController: { create: async () => ({ sessionId: 's1' }), resolveAgent: async sessionId => ({ agent: { session: { id: sessionId }, followup() {} } }), selectModel: async () => {} },
+      sessionTitle: { rename: async () => {} }, sessions: { flush: async () => {} },
+      provide: (name, value) => { provided[name] = value; return () => { delete provided[name] } },
+    })
+    const get = ctx.get
+    ctx.get = name => (name === 'museReleaseStore' ? service : get?.call(ctx, name))
+    const rt = createRuntime(ctx, { home, ...(mode === undefined ? {} : { transcribeRelease: mode }), ...(store === undefined ? {} : { transcribeReleaseStore: store }) })
+    await rt.load()
+    rt.releaseNow = () => now
+    const exec = (id, messages = SCHEDULED, extra = {}) => ({ agent: { id, session: { id, header: { cwd: drama }, deriveMessages: () => messages } }, callId: 'call-1', ...extra })
+    const tool = rt.teamTools.find(def => def.name === 'transcribe_release')
+    const run = async (args, id, messages) => JSON.parse(await tool.execute(args, exec(id, messages)))
+    const check = (id, episodes, messages, project = drama) => provided.museTranscribeRelease.check({ exec: exec(id, messages), project, inputs: episodes.map(n => join(project, '原片', `${String(n).padStart(4, '0')}.mp4`)) })
+    return { ctx, rt, run, check, exec }
+  }
+  let active = await boot()
+  const restart = async () => {
+    await active.ctx.dispose()
+    active = await boot()
+    return active
+  }
   const records = () => readFileSync(join(home, 'transcribe-releases.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
-  return { rt, drama, run, check, exec, records, advance: ms => { now += ms }, stop: async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) } }
+  return { ...active, drama, records, restart, advance: ms => { now += ms }, stop: async () => { await active.ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) } }
 }
 
 test('episodes parse from ranges and lists, and media files name their episode by the last number', () => {
@@ -340,6 +351,53 @@ test('list alone answers one line per drama: what is released, how much is still
   assert.match(listed.sampled_at, /\+08:00$/)
 })
 
+test('list alone heads with production: dramas with a released episode unwritten, their backlog and the limit, which never refuses', async (t) => {
+  const { rt, run, check, drama, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const script = '# 第1集\n\n1-1 夜 内 客厅\n\n人物：林夏\n\n林夏：（推门）我回来了，这一次不会再走。\n'
+  const files = (folder, { raw = [], scripts = [], videos = [] }) => {
+    for (const dir of ['原片', join('transcript', 'raw'), 'episodes']) mkdirSync(join(folder, dir), { recursive: true })
+    for (const n of raw) writeFileSync(join(folder, 'transcript', 'raw', `${String(n).padStart(4, '0')}-v1.json`), '[{"text":"我回来了"}]')
+    for (const n of scripts) writeFileSync(join(folder, 'episodes', `第${n}集.md`), script)
+    for (const n of videos) writeFileSync(join(folder, '原片', `${String(n).padStart(4, '0')}.mp4`), 'video')
+  }
+  const folder = name => join(drama, '..', name)
+  const otherWorkspace = join(rt.home, 'other-workspace')
+  rt.state.bots.b.workDir = otherWorkspace
+  // Released 1–3 with 3 unwritten: in production; its backlog is every raw result without a script, 3 and 4.
+  files(drama, { raw: [1, 2, 3, 4], scripts: [1, 2] })
+  await run({ action: 'grant', project: '.', episodes: '1-3' }, 'c')
+  // Every released episode written: not in production, and its unreleased raw result is not summed.
+  files(folder('写完了'), { raw: [1, 2, 3], scripts: [1, 2] })
+  await run({ action: 'grant', project: folder('写完了'), episodes: '1-2' }, 'c')
+  // All of a two-episode drama released, one script here and the other in a renamed copy with the same id elsewhere.
+  files(folder('同剧-7000000000000000001'), { videos: [1, 2], scripts: [2] })
+  files(join(otherWorkspace, '改名后的同剧-7000000000000000001'), { scripts: [1] })
+  await run({ action: 'grant', project: folder('同剧-7000000000000000001'), episodes: 'all' }, 'c')
+  // Released before anything was downloaded: in production.
+  files(folder('刚放行'), {})
+  await run({ action: 'grant', project: folder('刚放行'), episodes: 'all' }, 'c')
+  // A folder that cannot be read any more: counted, and named.
+  files(folder('读不到'), {})
+  await run({ action: 'grant', project: folder('读不到'), episodes: '1-5' }, 'c')
+  rmSync(folder('读不到'), { recursive: true, force: true })
+
+  const listed = await run({ action: 'list' }, 'b')
+  assert.deepEqual(listed.production, { count: 3, cap: 'none', backlog: 2, backlog_cap: 'none', at_cap: false,
+    dramas: ['迷雾迷饺', '刚放行', '读不到'], unreadable: ['读不到'] })
+  assert.equal('production' in await run({ action: 'list', project: '.' }, 'b'), false, 'only the list without a drama')
+  assert.equal('production' in await run({ action: 'list', detail: true }, 'b'), false, 'only the list without detail')
+
+  assert.equal((await run({ action: 'settings', production_cap: 3 }, 'c')).state, 'refused', 'only the person changes settings')
+  assert.equal((await run({ action: 'settings', production_cap: 1001 }, 'a', TYPED)).state, 'refused')
+  assert.equal((await run({ action: 'settings', production_cap: 3 }, 'a', TYPED)).production_cap, 3)
+  const full = await run({ action: 'list' }, 'b')
+  assert.deepEqual([full.production.cap, full.production.at_cap, full.production.note], [3, true, '到上限了（只提示，不拦）'])
+  assert.equal((await check('b', [3])).go, true, 'the production limit refuses nothing')
+  assert.equal((await run({ action: 'settings', production_cap: 0 }, 'a', TYPED)).production_cap, 'none')
+  assert.equal((await run({ action: 'list' }, 'b')).production.at_cap, false)
+})
+
 test('a summary keeps to sixty dramas and detail comes in pages of twenty', async (t) => {
   const { run, drama, stop } = await start({ mode: 'warn' })
   t.after(stop)
@@ -470,9 +528,260 @@ test('with a backlog limit, a submission that would leave a drama more raw resul
   assert.equal(set.backlog_cap, 4)
   const refused = await check('b', [6, 7])
   assert.equal(refused.go, false)
-  assert.match(refused.reason, /《迷雾迷饺》积压（有 raw、没正文）现在 3 集，这次提交后会到 5 集，超过每部剧 4 集的上限/)
+  assert.match(refused.reason, /《迷雾迷饺》积压（有 raw、没正文，含在途转写）现在 3 集，这次提交后会到 5 集，超过每部剧 4 集的上限/)
   assert.equal((await check('b', [6])).go, true, 'up to the limit')
   assert.equal((await check('b', [3])).go, true, 'a raw result done again adds nothing')
   assert.equal((await run({ action: 'settings', backlog_cap: 0 }, 'a', TYPED)).backlog_cap, 'none')
   assert.equal((await check('b', [6, 7])).go, true)
+})
+
+test('two simultaneous starts cannot both take the last transcription backlog slot', async (t) => {
+  const host = await start({ mode: 'enforce' })
+  t.after(host.stop)
+  await host.run({ action: 'grant', project: '.', episodes: '1-12' }, 'c')
+  await host.run({ action: 'settings', backlog_cap: 1 }, 'a', TYPED)
+  const answers = await Promise.all([1, 2].map(number => host.rt.transcribeRelease.checkTranscription({
+    exec: host.exec('b'), project: host.drama, inputs: [join(host.drama, '原片', `第${number}集.mp4`)],
+    pendingSources: async () => [],
+  })))
+  for (const answer of answers) answer.releaseReservation?.()
+  assert.deepEqual(answers.map(answer => answer.go).sort(), [false, true])
+})
+
+test('overlapping starts reserve backlog slots until a pending receipt takes over', async (t) => {
+  const host = await start({ mode: 'enforce' })
+  const { run, drama, exec, restart, stop } = host
+  t.after(stop)
+  await run({ action: 'grant', project: '.', episodes: '1-12' }, 'c')
+  await run({ action: 'settings', backlog_cap: 1 }, 'a', TYPED)
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  let receipts = []
+  const request = (number, pendingSources) => ({
+    exec: exec('b'), project: drama, inputs: [join(drama, '原片', `第${number}集.mp4`)], pendingSources,
+  })
+  const startFirst = host.rt.transcribeRelease.checkTranscription(request(1, async () => {
+    entered.resolve()
+    await resume.promise
+    return receipts
+  }))
+  let startSecond
+  try {
+    await entered.promise
+    startSecond = host.rt.transcribeRelease.checkTranscription(request(2, async () => receipts))
+  } finally {
+    resume.resolve()
+  }
+  const first = await startFirst
+  assert.equal(first.go, true)
+  assert.equal(typeof first.releaseReservation, 'function')
+  const second = await startSecond
+  assert.equal(second.go, false)
+  assert.match(second.reason, /现在 1 集，这次提交后会到 2 集/)
+  receipts = request(1).inputs
+  first.releaseReservation()
+  const restarted = await restart()
+  const restamped = await restarted.rt.transcribeRelease.checkTranscription(request(2, async () => receipts))
+  assert.equal(restamped.go, false, 'the saved receipt fills the slot after Host restart')
+  receipts = []
+  const after = await restarted.rt.transcribeRelease.checkTranscription(request(2, async () => receipts))
+  assert.equal(after.go, true)
+  after.releaseReservation()
+})
+
+test('the backlog cap counts raw results above the largest local source episode', async (t) => {
+  const { run, check, drama, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  writeFileSync(join(drama, '原片', '0001.mp4'), 'local source')
+  mkdirSync(join(drama, 'transcript', 'raw'), { recursive: true })
+  writeFileSync(join(drama, 'transcript', 'raw', '0002-v1.json'), '[]')
+  await run({ action: 'grant', project: '.', episodes: 'all' }, 'c')
+  await run({ action: 'settings', backlog_cap: 1 }, 'a', TYPED)
+  const decision = await check('b', [3])
+  assert.equal(decision.go, false)
+  assert.match(decision.reason, /现在 1 集，这次提交后会到 2 集/)
+})
+
+test('the backlog cap applies when the progress report omits long episode lists', async (t) => {
+  const { run, check, drama, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  writeFileSync(join(drama, '原片', '9999.mp4'), 'local source')
+  mkdirSync(join(drama, 'transcript', 'raw'), { recursive: true })
+  writeFileSync(join(drama, 'transcript', 'raw', '0001-v1.json'), '[]')
+  const progress = await scanProgress(drama, { episodes: true, now: 0 })
+  assert.match(progress.note, /逐集明细已省略/)
+  await run({ action: 'grant', project: '.', episodes: 'all' }, 'c')
+  await run({ action: 'settings', backlog_cap: 1 }, 'a', TYPED)
+  const decision = await check('b', [2])
+  assert.equal(decision.go, false)
+  assert.match(decision.reason, /现在 1 集，这次提交后会到 2 集/)
+})
+
+test('copy backlog follows the drama id across workspaces and ignores a different id with the same title', async (t) => {
+  const { rt, run, check, drama, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const project = join(drama, '..', '同名剧-7000000000000000001')
+  const otherWorkspace = join(rt.home, 'other-workspace')
+  const unrelated = join(otherWorkspace, '同名剧-7000000000000000002', 'transcript', 'raw')
+  const copy = join(otherWorkspace, '改名后的同剧-7000000000000000001')
+  rt.state.bots.b.workDir = otherWorkspace
+  mkdirSync(join(project, '原片'), { recursive: true })
+  mkdirSync(unrelated, { recursive: true })
+  writeFileSync(join(unrelated, '0001-v1.json'), '[]')
+  await run({ action: 'grant', project, episodes: 'all' }, 'c')
+  await run({ action: 'settings', backlog_cap: 1 }, 'a', TYPED)
+  assert.equal((await check('b', [2], undefined, project)).go, true)
+  const raw = join(copy, 'transcript', 'raw')
+  mkdirSync(raw, { recursive: true })
+  writeFileSync(join(raw, '0001-v1.json'), '[]')
+  const decision = await check('b', [2], undefined, project)
+  assert.equal(decision.go, false)
+  assert.match(decision.reason, /现在 1 集，这次提交后会到 2 集/)
+  mkdirSync(join(project, 'episodes'), { recursive: true })
+  writeFileSync(join(project, 'episodes', '第1集.md'), '# 第1集\n\n1-1 夜 内 客厅\n\n人物：林夏\n\n林夏：（推门）我回来了，这一次不会再走。\n')
+  assert.equal((await check('b', [2], undefined, project)).go, true)
+})
+
+test('a project without an id counts its own files when its title matches two different ids', async (t) => {
+  const { rt, run, check, drama, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const workspace = join(rt.home, 'other-workspace')
+  rt.state.bots.b.workDir = workspace
+  const ownRaw = join(drama, 'transcript', 'raw')
+  const firstRaw = join(workspace, '迷雾迷饺-7000000000000000001', 'transcript', 'raw')
+  for (const dir of [ownRaw, firstRaw]) mkdirSync(dir, { recursive: true })
+  writeFileSync(join(ownRaw, '0001-v1.json'), '[]')
+  writeFileSync(join(firstRaw, '0002-v1.json'), '[]')
+  await run({ action: 'grant', project: '.', episodes: 'all' }, 'c')
+  await run({ action: 'settings', backlog_cap: 2 }, 'a', TYPED)
+  assert.match((await check('b', [4])).reason, /现在 2 集，这次提交后会到 3 集/)
+
+  const otherRaw = join(workspace, '迷雾迷饺-7000000000000000002', 'transcript', 'raw')
+  mkdirSync(otherRaw, { recursive: true })
+  writeFileSync(join(otherRaw, '0003-v1.json'), '[]')
+  assert.equal((await check('b', [4])).go, true)
+
+  writeFileSync(join(ownRaw, '0005-v1.json'), '[]')
+  assert.match((await check('b', [4])).reason, /现在 2 集，这次提交后会到 3 集/)
+})
+
+test('after restarting, the team hold and its history cover another drama until the releaser reopens it', async (t) => {
+  const { run, drama, restart, advance, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const another = join(drama, '..', '另一部剧')
+  mkdirSync(join(another, '原片'), { recursive: true })
+  await run({ action: 'grant', project: another, episodes: 'all' }, 'c')
+  await run({ action: 'grant', project: drama, episodes: 'all' }, 'c')
+  const held = await run({ action: 'gate', gate: 'hold', note: '写完积压场次' }, 'c')
+  assert.equal(held.state, 'done')
+  advance(60_000)
+  const loaded = await restart()
+  for (const project of [drama, another]) {
+    const decision = await loaded.check('b', [1], undefined, project)
+    assert.equal(decision.go, false)
+    assert.match(decision.reason, /写完积压场次.*已停 1 分钟/)
+  }
+  assert.equal((await loaded.run({ action: 'gate', gate: 'open' }, 'c')).state, 'done')
+  const reopened = await restart()
+  const gate = await reopened.run({ action: 'gate' }, 'b')
+  assert.deepEqual(gate.changes.map(change => change.state), ['open', 'hold'])
+  for (const project of [drama, another]) {
+    assert.equal((await reopened.check('b', [1], undefined, project)).go, true)
+  }
+})
+
+test('a hold set while a start waits for the release store still refuses that start', async (t) => {
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const rows = []
+  let wait = false
+  const service = {
+    async list() {
+      if (wait) {
+        entered.resolve()
+        await resume.promise
+      }
+      return rows
+    },
+    async append(row) { rows.push(row); return row },
+  }
+  const { run, check, stop } = await start({ mode: 'enforce', store: 'service', service })
+  t.after(stop)
+  await run({ action: 'grant', project: '.', episodes: 'all' }, 'c')
+  wait = true
+  const pending = check('b', [1])
+  try {
+    await entered.promise
+    assert.equal((await run({ action: 'gate', gate: 'hold', note: '写完积压场次' }, 'c')).state, 'done')
+  } finally {
+    resume.resolve()
+  }
+  const decision = await pending
+  assert.equal(decision.go, false)
+  assert.match(decision.reason, /全队停批中.*写完积压场次/)
+})
+
+test('a read-only host refuses to reopen a stored hold or change its backlog cap', async (t) => {
+  const gate = { state: 'hold', at: '2026-11-30T10:00:00+08:00', by: '主编1', reason: '写完积压场次' }
+  const prefs = { transcribeRelease: { gate, gateLog: [gate], backlogCap: 3, releasers: ['c'] } }
+  const { rt, run, stop } = await start({ mode: 'enforce', prefs, readOnly: true })
+  t.after(stop)
+  assert.match(rt.readOnly(), /open in another dsh/)
+  assert.equal((await run({ action: 'gate', gate: 'open' }, 'c')).state, 'refused')
+  assert.equal((await run({ action: 'settings', backlog_cap: 0 }, 'a', TYPED)).state, 'refused')
+  const settings = await run({ action: 'settings' }, 'b')
+  assert.equal(settings.gate.state, 'hold')
+  assert.equal(settings.backlog_cap, 3)
+  assert.deepEqual((await run({ action: 'gate' }, 'b')).changes, [gate])
+})
+
+test('a start waits for a reopening write and keeps the hold when saving fails', async (t) => {
+  const { rt, run, check, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  await run({ action: 'grant', project: '.', episodes: 'all' }, 'c')
+  await run({ action: 'gate', gate: 'hold', note: '写完积压场次' }, 'c')
+  const saving = Promise.withResolvers()
+  const write = Promise.withResolvers()
+  const save = rt.save
+  rt.save = async options => {
+    assert.deepEqual(options, { required: true })
+    saving.resolve()
+    await write.promise
+  }
+  const reopening = assert.rejects(run({ action: 'gate', gate: 'open' }, 'c'), { code: 'bot/release-settings-save-failed' })
+  await saving.promise
+  const selfOf = rt.selfOf
+  let checkedCaller = false
+  rt.selfOf = (...args) => { checkedCaller = true; return selfOf(...args) }
+  const pending = check('b', [1])
+  try {
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(checkedCaller, false)
+  } finally {
+    write.reject(new Error('fixture write failed'))
+    rt.save = save
+    rt.selfOf = selfOf
+  }
+  await reopening
+  const decision = await pending
+  assert.equal(decision.go, false)
+  assert.match(decision.reason, /全队停批中.*写完积压场次/)
+  assert.equal((await run({ action: 'gate' }, 'b')).gate.state, 'hold')
+})
+
+test('a failed hold write keeps the previous gate and its history', async (t) => {
+  const { rt, run, stop } = await start({ mode: 'enforce', prefs: { transcribeRelease: { releasers: ['c'] } } })
+  t.after(stop)
+  const save = rt.save
+  try {
+    rt.save = async options => {
+      assert.deepEqual(options, { required: true })
+      throw new Error('fixture write failed')
+    }
+    await assert.rejects(run({ action: 'gate', gate: 'hold', note: '写完积压场次' }, 'c'), { code: 'bot/release-settings-save-failed' })
+    const status = await run({ action: 'gate' }, 'b')
+    assert.deepEqual([status.gate.state, status.changes], ['open', []])
+  } finally {
+    rt.save = save
+  }
 })

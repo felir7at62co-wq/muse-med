@@ -28,10 +28,11 @@ import { RecoveryDirectory, type RecoveryClient } from './recovery-directory.ts'
 import { RecoveryToast, type RecoveryInjected, type RecoveryToastInjected } from './VideoRecoverySection.tsx'
 import { JubianTokenSection } from './JubianTokenSection.tsx'
 import { registerEpisodeResources } from './episode-resources.ts'
-import type { JubianTokenInjected, JubianTokenOutcome, JubianTokenStatus } from './JubianTokenSection.tsx'
+import type { JubianConsoleSave, JubianTokenInjected, JubianTokenOutcome, JubianTokenStatus } from './JubianTokenSection.tsx'
 import { en, zh, ja, es, fr, de, ru, pt, type JubianLocaleKey } from './locales.ts'
 
 export type {
+  JubianConsoleSave,
   JubianTokenInjected,
   JubianTokenOutcome,
   JubianTokenSectionProps,
@@ -57,6 +58,12 @@ declare module '@deepseek-ai/cordis' {
     /** Client-side video selector for the specified Session. */
     jubianVideoUi: JubianVideoUi
   }
+}
+
+/** The muse-account Remote method the token page reads; declared here because this package does not depend on muse-account. */
+interface MuseAccountConsoleRemote {
+  /** muse-account's latest copy of the token to the company console. */
+  jubianConsoleSave(): Promise<RemoteResult<JubianConsoleSave>>
 }
 
 /** Dictionary namespace owned by this plugin. */
@@ -156,6 +163,12 @@ function registerSection(ctx: ClientContext, pollIntervalMs: number): void {
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay', id: 'jubian-recovery-toast', locale: NS, inject: toastFace,
   }, RecoveryToast))
+  // muse-account copies the token to the company console where it is mounted; the page reads how that copy went.
+  let museAccount: MuseAccountConsoleRemote | undefined
+  ctx.inject(['remote.museAccount'], (scope) => {
+    museAccount = scope.get('remote.museAccount') as MuseAccountConsoleRemote
+    scope.effect(() => () => { museAccount = undefined })
+  })
   const injected = (): JubianTokenInjected => ({
     ...recoveryFace,
     hooks: { ...recoveryFace.hooks, episodeState: recovery.episodes.state },
@@ -168,6 +181,11 @@ function registerSection(ctx: ClientContext, pollIntervalMs: number): void {
     describe: async (): Promise<JubianTokenOutcome> => outcomeOf(await ctx.remote.jubianToken.describe()),
     set: async (value: string): Promise<JubianTokenOutcome> => outcomeOf(await ctx.remote.jubianToken.set(value)),
     unset: async (): Promise<JubianTokenOutcome> => outcomeOf(await ctx.remote.jubianToken.unset()),
+    consoleSave: async (): Promise<JubianConsoleSave | undefined> => {
+      if (museAccount === undefined) return undefined
+      const result = await museAccount.jubianConsoleSave()
+      return result.ok ? result.value : undefined
+    },
   })
 
   ctx.inject(['sessions', 'remote.jubianVideoSelection'], (scope) => {

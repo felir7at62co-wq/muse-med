@@ -47,6 +47,18 @@ export interface ScheduleRuntimeLimits {
   readonly heldSkipMs: number
 }
 
+/**
+ * Activation failure while the Session activation provider has not mounted and its configured wait has not run out.
+ * The runtime keeps each affected reminder due without a warning and drives again at `retryAt`; a provider that mounts
+ * sooner requests that drive itself.
+ */
+export class ScheduleActivationPendingError extends Error {
+  /** @param retryAt - Epoch milliseconds at which the wait for the provider runs out. */
+  constructor(readonly retryAt: number) {
+    super('schedule: the Session activation provider has not mounted yet')
+    this.name = 'ScheduleActivationPendingError'
+  }
+}
 
 /** Target Session of one delivery and its live Agent. */
 interface DeliveryTarget {
@@ -83,6 +95,8 @@ export class ScheduleRuntime {
   private readonly released = new Set<ScheduleId>()
   private stopping = false
   private requested = false
+  /** Earliest end of a wait for the activation provider seen during the current drive. */
+  private activationRetryAt: number | undefined
 
   /**
    * @param ctx - Host services used to resume and enqueue.
@@ -91,7 +105,8 @@ export class ScheduleRuntime {
    * @param commit - Persist one task value and publish its change; delivery commits status, target, and receipt together.
    * @param changed - Publish a change that has no task write, such as an execution reaching whole-agent idle.
    * @param limits - Resolved retention and new-Session admission limits.
-   * @param resolveAgent - Host fallback after embedding activation handlers delegate.
+   * @param resolveAgent - Host fallback after embedding activation handlers delegate; it throws
+   * `ScheduleActivationPendingError` while its provider is still expected to mount.
    * @param holdOf - Reason a target Session cannot take a timed reminder now; a held reminder keeps its occurrence and
    * is delivered once the check admits it.
    * @param skipped - Told of each recurring round skipped because its hold outlasted `heldSkipMs`.
@@ -232,6 +247,7 @@ export class ScheduleRuntime {
 
   private async drive(): Promise<void> {
     this.clearTimer()
+    this.activationRetryAt = undefined
     const failed = new Set<ScheduleId>()
     const handled = new Set<ScheduleId>()
     const scanNow = Date.now()
@@ -256,12 +272,23 @@ export class ScheduleRuntime {
         const recheck = this.held.has(task.record.id) ? Date.now() + this.limits.heldRecheckMs : Number.NEGATIVE_INFINITY
         const target = Math.max(Date.parse(task.record.scheduledAt), this.nextAdmissionAt(task), recheck)
         return at === undefined ? target : Math.min(at, target)
-      }, undefined)
+      }, this.activationRetryAt)
     if (next !== undefined) {
       this.timer = setTimeout(() => { this.timer = undefined; this.requestDrive() },
         Math.max(0, Math.min(next - Date.now(), MAX_TIMER_DELAY_MS)))
       this.timer.unref()
     }
+  }
+
+  /**
+   * Record a wait for the activation provider.
+   * @param error - Failure of an activation or of the delivery that needed it.
+   * @returns Whether the failure is that wait, which keeps the reminder due without a warning.
+   */
+  private waitingForActivation(error: unknown): boolean {
+    if (!(error instanceof ScheduleActivationPendingError)) return false
+    this.activationRetryAt = Math.min(this.activationRetryAt ?? error.retryAt, error.retryAt)
+    return true
   }
 
   /**
@@ -279,7 +306,9 @@ export class ScheduleRuntime {
         if (await this.holding(member)) continue
         candidates.push(member)
       } catch (error: unknown) {
-        this.ctx.logger.warn(`schedule: admission failed for reminder "${member.record.id}": ${String(error)}`)
+        if (!this.waitingForActivation(error)) {
+          this.ctx.logger.warn(`schedule: admission failed for reminder "${member.record.id}": ${String(error)}`)
+        }
         if (Date.parse(member.record.scheduledAt) <= Date.now()) failed.push(member.record.id)
       }
     }
@@ -325,7 +354,9 @@ export class ScheduleRuntime {
       const pending = admitted.filter(member => !committed.has(member.record.id))
       const failedAt = Date.now()
       const ids = pending.map(member => member.record.id)
-      this.ctx.logger.warn(`schedule: reminders ${JSON.stringify(ids)} were not acknowledged: ${String(error)}`)
+      if (!this.waitingForActivation(error)) {
+        this.ctx.logger.warn(`schedule: reminders ${JSON.stringify(ids)} were not acknowledged: ${String(error)}`)
+      }
       return [...failed, ...pending.filter(member => Date.parse(member.record.scheduledAt) <= failedAt).map(member => member.record.id)]
     }
   }
@@ -418,6 +449,8 @@ export class ScheduleRuntime {
     try {
       agent = await this.activate(receipt.targetSessionId)
     } catch (error: unknown) {
+      // The provider's wait keeps the task due without a warning and without a delivery that could duplicate the last one.
+      if (error instanceof ScheduleActivationPendingError) throw error
       this.ctx.logger.warn(`schedule: could not restore the last delivery's Session for task "${task.record.id}": ${String(error)}`)
       return false
     }

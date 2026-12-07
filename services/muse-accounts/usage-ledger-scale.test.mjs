@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,mkdir,readFile,readdir,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,readdir,rm,stat,writeFile} from 'node:fs/promises';
 import {realpathSync} from 'node:fs';
 import {tmpdir as systemTmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -20,11 +20,12 @@ function observed({gated=false}={}){
   async read(job){started.resolve();await gate.promise;const part=await inner.read(job);reader.records+=part.records??0;return part;}};
  return reader;
 }
+const settle=(root,accountId,startedAt,requestId,result={})=>{const at=new Date(startedAt).toISOString();return writeFile(join(root,at.slice(0,10),accountId,requestId,'result.json'),JSON.stringify({version:1,requestId,finishedAt:at,clientRequestId:null,route:'writer',state:'completed',usage:{prompt_tokens:10,completion_tokens:2,total_tokens:12},usageStatus:'reported',
+ requestedModel:'writer',forwardedModel:'writer',responseModel:'writer',providerResponseId:'r',upstreamStatus:200,clientStatus:200,errorKind:null,observationTruncated:false,...result})+'\n');};
 async function put(root,accountId,startedAt,result={}){
  const requestId=randomUUID(),at=new Date(startedAt).toISOString(),dir=join(root,at.slice(0,10),accountId,requestId);await mkdir(dir,{recursive:true});
  await writeFile(join(dir,'request.json'),JSON.stringify({version:1,accountId,requestId,clientRequestId:null,channel:'desktop-relay',route:null,startedAt:at})+'\n');
- if(result!==null)await writeFile(join(dir,'result.json'),JSON.stringify({version:1,requestId,finishedAt:at,clientRequestId:null,route:'writer',state:'completed',usage:{prompt_tokens:10,completion_tokens:2,total_tokens:12},usageStatus:'reported',
-  requestedModel:'writer',forwardedModel:'writer',responseModel:'writer',providerResponseId:'r',upstreamStatus:200,clientStatus:200,errorKind:null,observationTruncated:false,...result})+'\n');
+ if(result!==null)await settle(root,accountId,startedAt,requestId,result);
  return requestId;
 }
 const count=value=>Number.isSafeInteger(value)&&value>=0,canonical=JSON.stringify,key=row=>[row.startedAt,row.accountId,row.requestId],compare=(a,b)=>canonical(a).localeCompare(canonical(b));
@@ -64,16 +65,16 @@ test('every page and total equals a full in-memory read, before and after past d
   assert.deepEqual(await ledger.query({...full,cursor}),await reference(root,{...full,cursor}));
 });
 
-test('past days are read once; today, changed directories and unsettled reservations are always read again',async t=>{
+test('past days are read once; today, changed directories and unsettled reservations are read again',async t=>{
  const root=await directory(t),reader=observed();let time=noon-dayMs;const ledger=await openUsageLedger(root,{now:()=>time,reader});
  const late=await ledger.begin({accountId:alice,requestId:randomUUID(),channel:'desktop-relay',route:'writer'});
  for(let n=0;n<40;n++)await put(root,bob,noon-2*dayMs+n);await put(root,bob,noon);await put(root,bob,noon-1);
  time=noon;const range={from:'2026-11-09',to:'2026-11-12',limit:1};
  reader.records=0;assert.equal((await ledger.query(range)).summary.pendingRequests,1);assert.equal(reader.records,43);
- reader.records=0;const again=await ledger.query(range);assert.equal(again.summary.requests,43);assert.equal(again.summary.pendingRequests,1);assert.equal(reader.records,3,'only today and the unsettled day are read');
+ reader.records=0;const again=await ledger.query(range);assert.equal(again.summary.requests,43);assert.equal(again.summary.pendingRequests,1);assert.equal(reader.records,3,'only the page candidates of today and the unsettled day are read');
  await ledger.finish(late,{server_request_id:late.requestId,client_status:200,upstream_status:200,eof:true,usage:{total_tokens:5}});
  assert.equal((await ledger.query(range)).summary.pendingRequests,0);
- reader.records=0;assert.equal((await ledger.query(range)).summary.totalTokens,42*12+5);assert.equal(reader.records,2,'the settled day is remembered');
+ reader.records=0;assert.equal((await ledger.query(range)).summary.totalTokens,42*12+5);assert.equal(reader.records,2,'the settled day is remembered; both records of today are page candidates');
  const [removed]=await readdir(join(root,'2026-11-10',bob));await rm(join(root,'2026-11-10',bob,removed),{recursive:true});
  assert.equal((await ledger.query(range)).summary.requests,42);await ledger.flush();
 });
@@ -135,7 +136,8 @@ test('reading is paced to a share of time and a number of files per second',()=>
 });
 
 test('reading pauses while ledger writes are pending, for a bounded time, and returns the same totals',async t=>{
- const root=await directory(t);for(let n=0;n<40;n++)await put(root,alice,noon-n);
+ // Unfinished records are read on every pass; finished ones would be remembered after the first.
+ const root=await directory(t);for(let n=0;n<40;n++)await put(root,alice,noon-n,null);
  const job={root,day:'2026-11-12',accountId:alice,totals:true,page:null,cancelled:new Int32Array(new SharedArrayBuffer(4))},reader=createUsageReader({writeWaitMs:20});
  const timed=async()=>{const at=performance.now(),part=await reader.read(job);return {ms:performance.now()-at,part};};
  const free=await timed();reader.writing(1);const held=await timed();assert.deepEqual(held.part,free.part);
@@ -195,4 +197,54 @@ test('87 concurrent queries over 30,000 records stay inside a 64 MB heap',{timeo
  const code=await new Promise(resolve=>child.once('close',resolve));assert.equal(code,0,errors.slice(-2000));
  const report=JSON.parse(output);t.diagnostic(output.trim());
  assert.deepEqual({...report,peakMB:undefined},{ok:80,refused:7,requests:[records],peakMB:undefined});assert.ok(report.peakMB<64);
+});
+
+test('a later read of an account day opens only new, unfinished and page records; a removed record makes the day read in full',async t=>{
+ const root=await directory(t);for(let n=0;n<20;n++)await put(root,alice,noon-n*1000);const open=await put(root,alice,noon-30000,null);
+ const job={root,day:'2026-11-12',accountId:alice,totals:true,page:null,cancelled:new Int32Array(new SharedArrayBuffer(4))},reader=createUsageReader(),fresh=()=>createUsageReader().read(job);
+ const first=await reader.read(job);assert.equal(first.records,21);assert.deepEqual(first.open,[open]);
+ const again=await reader.read(job);assert.equal(again.records,1,'only the unfinished record');assert.deepEqual({...again,records:0},{...first,records:0});
+ await settle(root,alice,noon-30000,open,{usage:{total_tokens:5}});await put(root,alice,noon-40000,{state:'failed',usage:null,usageStatus:'unreported',errorKind:'transport'});
+ const grown=await reader.read(job),expected=await fresh();assert.equal(grown.records,2,'the settled and the new record');assert.deepEqual({...grown,records:0},{...expected,records:0});
+ const page={...job,page:{limit:3,cursor:null}},paged=await reader.read(page),full=await createUsageReader().read(page);
+ assert.deepEqual(paged.items,full.items);assert.deepEqual(paged.summary,full.summary);assert.ok(paged.records>=4&&paged.records<22,`read ${paged.records} records for a page of 3`);
+ const [removed]=(await readdir(join(root,'2026-11-12',alice))).filter(name=>name!==open);await rm(join(root,'2026-11-12',alice,removed),{recursive:true});
+ const shrunk=await reader.read(job);assert.equal(shrunk.records,21);assert.equal(shrunk.summary.requests,21);assert.deepEqual(shrunk.summary,(await fresh()).summary);
+ const none=createUsageReader({cachedRecords:0});assert.equal((await none.read(job)).records,21);assert.equal((await none.read(job)).records,21,'nothing is remembered');
+ assert.throws(()=>createUsageReader({cachedRecords:-1}),/Invalid usage reader/);
+});
+
+test('settled days are saved beside the records, so a restarted gateway reads only today and unsaved days; a stale or torn file is replaced',async t=>{
+ const root=await directory(t),dave='d'.repeat(16);await mixed(root);await put(root,dave,noon-dayMs);const summaries=join(root,'day-summaries'),range={from:'2026-11-09',to:'2026-11-12',limit:1};
+ assert.deepEqual(await(await openUsageLedger(root,{now:()=>noon})).query(range),await reference(root,range));
+ // Every 2026-11-11 of the mixed accounts has an unfinished record that another gateway could still settle; older days are saved with theirs.
+ assert.deepEqual(await readdir(summaries),['2026-11-09','2026-11-10','2026-11-11']);assert.deepEqual(await readdir(join(summaries,'2026-11-11')),[dave+'.json']);
+ assert.deepEqual((await readdir(join(summaries,'2026-11-10'))).sort(),[alice+'.json',bob+'.json',carol+'.json']);
+ assert.equal((await stat(summaries)).mode&0o777,0o700);assert.equal((await stat(join(summaries,'2026-11-10',alice+'.json'))).mode&0o777,0o600);
+ assert.deepEqual(JSON.parse(await readFile(join(root,'schema.json'),'utf8')),{version:1});
+ let reader=observed();assert.deepEqual(await(await openUsageLedger(root,{now:()=>noon,reader})).query(range),await reference(root,range));
+ assert.equal(reader.records,9+18,'today and the unsaved 2026-11-11 of three accounts');
+ const torn=join(summaries,'2026-11-10',bob+'.json'),moved=join(summaries,'2026-11-09',carol+'.json'),saved=JSON.parse(await readFile(moved,'utf8'));
+ await writeFile(torn,'{"version":1,"stamp":');await writeFile(moved,JSON.stringify({...saved,stamp:'0:0:0',summary:{...saved.summary,requests:999}}));
+ reader=observed();assert.deepEqual(await(await openUsageLedger(root,{now:()=>noon,reader})).query(range),await reference(root,range));
+ assert.equal(reader.records,9+18+9+16,'the torn and the stale day are read from their records');
+ assert.equal(JSON.parse(await readFile(torn,'utf8')).summary.requests,9);assert.equal(JSON.parse(await readFile(moved,'utf8')).summary.requests,16);
+ for(const accountId of [alice,bob,carol,dave]){const one={...range,accountId,limit:3};assert.deepEqual(await(await openUsageLedger(root,{now:()=>noon})).query(one),await reference(root,one));}
+});
+
+test('a saved token total that left the safe integer range stays unreported after a restart',async t=>{
+ const root=await directory(t);for(let n=0;n<2;n++){await put(root,alice,noon-2*dayMs-n,{usage:{total_tokens:Number.MAX_SAFE_INTEGER}});await put(root,alice,noon-n,{usage:{total_tokens:5}});}
+ const range={from:'2026-11-09',to:'2026-11-12',accountId:alice,limit:1};
+ assert.equal((await(await openUsageLedger(root,{now:()=>noon})).query(range)).summary.totalTokens,null);
+ assert.equal(JSON.parse(await readFile(join(root,'day-summaries','2026-11-10',alice+'.json'),'utf8')).summary.totalTokens,'overflow');
+ const reader=observed(),reply=await(await openUsageLedger(root,{now:()=>noon,reader})).query(range);
+ assert.equal(reader.records,2,'only today is read');assert.equal(reply.summary.totalTokens,null);assert.equal(reply.summary.reportedUsageRequests,4);
+});
+
+test('when day totals cannot be saved, queries stay exact and one warning names the directory',async t=>{
+ const root=await directory(t);await mixed(root);await writeFile(join(root,'day-summaries'),'not a directory');
+ const errors=t.mock.method(console,'error',()=>{}),range={from:'2026-11-09',to:'2026-11-12',limit:3},ledger=await openUsageLedger(root,{now:()=>noon});
+ for(let pass=0;pass<2;pass++)assert.deepEqual(await ledger.query(range),await reference(root,range));
+ assert.deepEqual(await(await openUsageLedger(root,{now:()=>noon})).query(range),await reference(root,range));
+ const warnings=errors.mock.calls.map(call=>String(call.arguments[0]));assert.equal(warnings.length,2,'one per gateway process');assert.match(warnings[0],/day-summaries/);
 });

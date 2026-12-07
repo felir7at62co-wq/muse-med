@@ -6,6 +6,9 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {feedbackBody,skillsBody} from './pages/sources.mjs';
+import {dataBoardBody} from './pages/data.mjs';
+import {rankChoice} from './rank-choice.mjs';
+import {RANK_OPTIONS} from './test/rank-options.mjs';
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
 function fake(handler){const calls=[];const fetch=async(url,init)=>{calls.push({url:new URL(url),init});return handler(calls.at(-1));};return {fetch,calls};}
@@ -267,7 +270,8 @@ const feedbackArgs={base:'/console',filter:{status:'',kind:''},counts:{all:1,new
 test('feedback body escapes, shows status words and gates the form',()=>{
  const admin=feedbackBody({...feedbackArgs,canManage:true});
  assert.ok(!admin.includes('<b>标题'));assert.ok(!admin.includes('<script>'));
- assert.match(admin,/待看 1/);assert.match(admin,/<form method="post" action="\/console\/feedback\/update"><input type="hidden" name="csrf" value="tok&quot;1"><input type="hidden" name="id" value="a{32}">/);
+ assert.match(admin,/待看 1/);assert.match(admin,/<form method="post" action="\/console\/feedback\/update" data-feedback-change><input type="hidden" name="csrf" value="tok&quot;1"><input type="hidden" name="id" value="a{32}">/);
+ assert.match(admin,/<button class="btn" type="submit" data-feedback-save disabled>保存<\/button><span class="note" data-feedback-unchanged>/,'an untouched form cannot be saved');
  assert.match(admin,/name="revision" value="4"/);
  const readonly=feedbackBody({...feedbackArgs,canManage:false});
  assert.ok(!readonly.includes('/console/feedback/update'));assert.ok(!readonly.includes('name="revision"'));
@@ -303,13 +307,94 @@ test('the Douyin daily readers return the station\'s answers, and null where the
 });
 
 test('the opened drama on the board shows its Douyin topic day by day, a missing day as a gap',async()=>{
- const {dataBoardBody}=await import('./pages/data.mjs');
  const row={id:'w',rank:1,title:'剧',meta:'',metrics:[],change:null,isNew:false,ranks:[],script:null};
- const page=douyin=>dataBoardBody({base:'/console',admin:false,platform:'hongguo',boards:['热榜'],board:'热榜',period:'day',date:'2026-11-30',older:null,newer:null,q:'',rows:[row],open:'w',
-  detail:{days:[],metrics:[],first:null,onBoard:0,best:null,topics:'',sourceUrl:null,douyin},updatedAt:null,notice:null});
+ const choice=rankChoice(RANK_OPTIONS,new URLSearchParams('list=热播榜&open=w'),'2026-11-30');
+ const page=douyin=>dataBoardBody({base:'/console',admin:false,options:RANK_OPTIONS,choice,today:'2026-11-30',shown:{from:'2026-11-30',to:'2026-11-30'},daily:true,rows:[row],
+  detail:{days:[],metrics:[],first:null,onBoard:0,best:null,topics:'',sourceUrl:null,douyin}});
  const html=page({topic:'剧名话题',points:[{day:'2026-11-28',viewCount:1_000_000,gain:null},{day:'2026-11-29',viewCount:1_500_000,gain:500_000},{day:'2026-11-30',viewCount:2_500_000,gain:1_000_000}]});
  assert.match(html,/<b>抖音<\/b><span class="note">#剧名话题<\/span>/);
  assert.equal((html.match(/<rect /g)??[]).length,2,'the day without a reading draws no bar');
  assert.match(html,/最近一天 \+100万/);
  assert.doesNotMatch(page(null),/<b>抖音<\/b>/,'nothing without a reading');
+});
+
+test('the 数据榜 reads ask the station for options, ranges, both 全部收录 and the 抖音日增榜',async()=>{
+ const options={...RANK_OPTIONS,categories:[...RANK_OPTIONS.categories,{id:'cartoon',label:'x'}],
+  platforms:[...RANK_OPTIONS.platforms.map(item=>item.id==='douyin'?{...item,lists:[...item.lists,{id:'x',label:'x',kind:'other'}]}:item),{id:'somewhere',label:'x',lists:[]}]};
+ const answers={'/api/rank/options':options,'/api/boards/period':{items:[],period:'range'},'/api/works':{items:[{id:'hongguo:1'},'junk'],total:1,page:1,limit:50},
+  '/api/douyin-topic/board':{from:'2026-12-04',to:'2026-12-04',days:[],items:[{position:1,work:{id:'hongguo:1'}},{position:2}]},
+  '/api/douyin-collection':{items:[{id:'douyin-mix:9',title:'合集剧'},{id:'x'}],total:1,page:1,limit:50},'/api/douyin-collection/hongguo%3A1/days':{id:'hongguo:1',days:[{day:'2026-12-04'},{day:'bad'}]}};
+ const {fetch,calls}=fake(({url})=>{const body=answers[url.pathname];return body&&url.searchParams.get('board')!=='没有'?json(body):json({error:'x'},404);});
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
+ const read=await source.rankOptions(V('v'));
+ assert.deepEqual(read.categories.map(item=>item.id),['manju','ai','real'],'an unknown 大类 is left out');
+ assert.deepEqual(read.platforms.map(item=>item.id),['hongguo','douyin','qimao']);
+ assert.deepEqual(read.platforms[1].lists.map(item=>item.id),['all','douyin-gain'],'an unknown kind of list is left out');
+ assert.deepEqual(await source.period(V('v'),{platform:'hongguo',board:'热播榜',from:'2026-11-28',to:'2026-12-04',category:'manju'}),{items:[],period:'range'});
+ assert.equal(calls.at(-1).url.search,'?platform=hongguo&board=%E7%83%AD%E6%92%AD%E6%A6%9C&from=2026-11-28&to=2026-12-04&category=manju');
+ assert.equal(await source.period(V('v'),{platform:'qimao',board:'没有'}),null,'nothing collected then');
+ for(const query of [{from:'2026-12-04'},{from:'2026-12-04',to:'2026-12-01'},{from:'12-04',to:'12-05'},{category:'cartoon'}])
+  await assert.rejects(source.period(V('v'),{platform:'hongguo',board:'b',...query}),{code:'invalid'},JSON.stringify(query));
+ const works=await source.collected(V('v'),{platform:'hongguo',sort:'heat',page:2,limit:50,category:'ai',from:'2026-12-01',q:' 重生 '});
+ assert.deepEqual(works.items,[{id:'hongguo:1'}]);
+ assert.equal(calls.at(-1).url.search,'?platform=hongguo&origin=live&sort=heat&page=2&limit=50&category=ai&from=2026-12-01&q=%E9%87%8D%E7%94%9F','a 全部收录 range may have one end');
+ await assert.rejects(source.collected(V('v'),{platform:'hongguo',sort:'rank',page:1,limit:50}),{code:'invalid'});
+ await assert.rejects(source.collected(V('v'),{platform:'hongguo',sort:'heat',page:1,limit:101}),{code:'invalid'});
+ assert.equal((await source.douyinGain(V('v'),{})).items.length,1,'an item without a work is left out');
+ assert.equal(calls.at(-1).url.pathname+calls.at(-1).url.search,'/api/douyin-topic/board');
+ await source.douyinGain(V('v'),{from:'2026-11-28',to:'2026-12-04',category:'real'});
+ assert.equal(calls.at(-1).url.search,'?from=2026-11-28&to=2026-12-04&category=real');
+ assert.equal((await source.douyinCollection(V('v'),{sort:'gain',page:1,limit:50,to:'2026-12-04'})).items.length,1);
+ assert.equal(calls.at(-1).url.search,'?sort=gain&page=1&limit=50&to=2026-12-04');
+ assert.deepEqual((await source.douyinDays(V('v'),{id:'hongguo:1'})).days,[{day:'2026-12-04'}],'a malformed day is dropped');
+ assert.equal(await source.douyinDays(V('v'),{id:'hongguo:2'}),null,'a drama never collected');
+ await assert.rejects(source.douyinDays(V('v'),{id:'a b'}),{code:'invalid'});
+ const off=createDataSource({origin:'http://s',cookieName:'c',fetch:fake(()=>json({error:'x'},503)).fetch});
+ assert.equal(await off.douyinGain(V('v'),{}),null,'a station that reads no topics');
+ assert.equal(await off.douyinCollection(V('v'),{sort:'heat',page:1,limit:50}),null);
+ await assert.rejects(off.rankOptions(V('v')),{code:'unavailable'});
+ const broken=createDataSource({origin:'http://s',cookieName:'c',fetch:fake(()=>json({categories:[],platforms:[],defaults:{},maxRangeDays:92})).fetch});
+ await assert.rejects(broken.rankOptions(V('v')),{code:'bad_response'},'options without a platform this console knows');
+});
+
+test('the filter bar links every choice, greys 大类 where a platform has none, and opens 自选 as a form',()=>{
+ const page=(query,extra={})=>{
+  const choice=rankChoice(RANK_OPTIONS,new URLSearchParams(query),'2026-12-04');
+  return dataBoardBody({base:'/c',admin:false,options:RANK_OPTIONS,choice,today:'2026-12-04',shown:choice.range,rows:[],...extra});
+ };
+ const home=page('');
+ assert.match(home,/<b class="ttl">红果 · 全部收录<\/b><span class="note">共 0 部<\/span>/);
+ assert.match(home,/aria-label="大类筛选"><a href="\/c\/data\?platform=hongguo&amp;list=all" aria-current="page">全部<\/a><a href="\/c\/data\?platform=hongguo&amp;category=manju&amp;list=all" title="3D 漫剧">漫剧<\/a>/);
+ assert.ok(home.indexOf('>红果<')<home.indexOf('>抖音<')&&home.indexOf('>抖音<')<home.indexOf('>七猫<'),'platforms in the station\'s order');
+ assert.match(home,/<a href="\/c\/data\?platform=hongguo&amp;list=all" aria-current="page">不限<\/a><a href="\/c\/data\?platform=hongguo&amp;list=all&amp;from=2026-11-28&amp;to=2026-12-04">近 7 天<\/a>/);
+ assert.match(home,/<span data-rank-range>不限收录日期<\/span>/);assert.match(home,/aria-label="往前" aria-disabled="true"/);
+ assert.match(home,/来自各平台公开页面 · 只含已采集的榜单和目录/);
+ const qimao=page('platform=qimao&category=manju');
+ assert.match(qimao,/<span aria-disabled="true">漫剧<\/span>/);assert.match(qimao,/这个平台没有大类/);
+ const week=page('list=热播榜&category=real&from=2026-11-28&to=2026-12-04',{daily:false});
+ assert.match(week,/<a href="[^"]*from=2026-11-28&amp;to=2026-12-04" aria-current="page">近 7 天<\/a>/);
+ assert.match(week,/aria-label="往前"[^>]*>/);assert.match(week,/href="[^"]*from=2026-11-21&amp;to=2026-11-27" aria-label="往前"/,'seven days back');
+ assert.match(week,/class="ib off" href="#" aria-label="往后" aria-disabled="true"/,'nothing after today');
+ assert.match(week,/本站按每天的榜合算，非平台官方/);assert.match(week,/只显示真人剧，按每天的榜合算后重新排名/);
+ assert.match(page('list=热播榜&category=real',{shown:{from:'2026-12-03',to:'2026-12-03'}}),/只显示真人剧，名次沿用综合新剧全部大类的官方名次/);
+ const custom=page('list=热播榜&from=2026-12-02&to=2026-12-01');
+ assert.match(custom,/<form class="rkc" method="get" action="\/c\/data"><input type="hidden" name="platform" value="hongguo"><input type="hidden" name="list" value="热播榜"><input type="hidden" name="custom" value="1">/);
+ assert.match(custom,/<span class="err" role="alert">开始日期不能晚于结束日期<\/span>/);
+ assert.match(page('list=热播榜',{empty:'当天未采集',latest:true}),/<b>当天未采集<\/b><a class="btn sm" href="\/c\/data\?platform=hongguo&amp;list=%E7%83%AD%E6%92%AD%E6%A6%9C">查看最近采集日<\/a>/);
+});
+
+test('a platform with more than 16 lists offers them as a menu that keeps the other choices',()=>{
+ const boards=Array.from({length:17},(_,index)=>({id:`男频 · 阅读榜 · 分类${index+1}`,label:`男频 · 阅读榜 · 分类${index+1}`,kind:'board',category:null}));
+ const options={...RANK_OPTIONS,platforms:[...RANK_OPTIONS.platforms,{id:'fanqie',label:'番茄',categories:false,defaultList:'all',
+  lists:[{id:'all',label:'全部收录',kind:'collected',category:null},...boards]}]};
+ const page=query=>{
+  const choice=rankChoice(options,new URLSearchParams(query),'2026-12-04');
+  return dataBoardBody({base:'/c',admin:false,options,choice,today:'2026-12-04',shown:choice.range,rows:[]});
+ };
+ const menu=page('platform=fanqie&list=男频 · 阅读榜 · 分类3&from=2026-11-28&to=2026-12-04&q=甜&sort=recent');
+ assert.match(menu,/<form class="rks" method="get" action="\/c\/data"><input type="hidden" name="platform" value="fanqie"><input type="hidden" name="from" value="2026-11-28"><input type="hidden" name="to" value="2026-12-04"><input type="hidden" name="q" value="甜"><select name="list" aria-label="榜单筛选">/);
+ assert.match(menu,/<option value="男频 · 阅读榜 · 分类3" selected>男频 · 阅读榜 · 分类3<\/option>/);
+ assert.equal((menu.match(/<option /g)??[]).length,18);
+ assert.doesNotMatch(menu,/<div class="chips" role="group" aria-label="榜单筛选">/);
+ assert.match(page('platform=hongguo'),/<div class="chips" role="group" aria-label="榜单筛选">/,'a few lists stay chips');
 });

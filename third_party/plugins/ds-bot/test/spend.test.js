@@ -54,6 +54,18 @@ test('below the limit a spend goes ahead without a card, from the limit up the o
   assert.deepEqual([questions[0].toolName, questions[0].callId, questions[0].reason], ['paid_render', 'call-1', '出片\n预计 ¥12.00'])
 })
 
+test('the money card carries what the spend costs while it is asked: fen, or null when unpriced', async (t) => {
+  const seen = []
+  const box = {}
+  const { rt, confirm, stop } = await start({ answer: async (request) => { seen.push(box.rt.moneyCosts.get(request.callId)); return 'allowed-once' } })
+  box.rt = rt
+  t.after(stop)
+  await confirm(100_000)
+  await confirm(undefined)
+  assert.deepEqual(seen, [100_000, null])
+  assert.equal(rt.moneyCosts.size, 0, 'nothing stays once the card is answered')
+})
+
 test('a refused, lost or unanswered card means nothing is done, and each says which', async (t) => {
   for (const [outcome, state, text] of [['rejected', 'not-confirmed', /没有得到确认，没有提交/], ['cancelled', 'not-confirmed', /没有得到确认/], ['unavailable', 'not-confirmed', /没有能确认的窗口，没有提交/]]) {
     const { confirm, stop } = await start({ answer: async () => outcome })

@@ -7,14 +7,29 @@ import net from 'node:net';
 
 const HOUR=3600000,DAY=24*HOUR,ZONE_MS=8*HOUR;
 const MAX_REPLY=1<<20;
+// Route names a reader could mistake for something else: the jubian line is the gateway's own 剧变 service key, not a connector token.
+const ROUTE_NAMES={jubian:'剧变（网关服务密钥）'};
 /** Marker pattern: the collector read this unit's hour (a zero count is then a real zero). */
 const READ_MARK='*';
 export const DEFAULT_UNITS=['muse-minimal-accounts','muse-cloud','muse-data-web','muse-transcription-desk','kernel'];
 
-/** Typed door failure; `code` is one of `door_unavailable`, `door_timeout`, `door_refused:<CODE>`. */
+/**
+ * Typed door failure; `code` is one of `door_forbidden` (the socket refuses the console's user), `door_missing` (no socket
+ * or nobody listening), `door_unavailable`, `door_timeout`, `door_refused:<CODE>`; the page also uses `door_not_configured`.
+ */
 export class DoorError extends Error{
  constructor(code){super(code);this.name='DoorError';this.code=code;}
 }
+const connectFailure=error=>['EACCES','EPERM'].includes(error?.code)?'door_forbidden':['ENOENT','ECONNREFUSED'].includes(error?.code)?'door_missing':'door_unavailable';
+
+/** What the page says when the door does not answer, by its failure code. */
+const DOOR_WORDS={
+ door_not_configured:'巡查窗没配：管理台没设 MUSE_CONSOLE_PATROL_SOCKET',
+ door_forbidden:'巡查窗不让管理台连：它的 socket 不对管理台的组开放',
+ door_missing:'巡查窗没在跑：找不到它的 socket',
+ door_timeout:'巡查窗没回话',
+};
+const doorWords=code=>DOOR_WORDS[code]??(String(code).startsWith('door_refused:')?'巡查窗拒绝了请求：'+String(code).slice(13):'巡查窗读不到');
 
 /**
  * Client for the patrol door's Unix socket; one request per connection.
@@ -31,8 +46,8 @@ export function createDoorClient({socketPath,timeoutMs=25000,connect=net.createC
    error?reject(error):resolve(value);
   };
   const timer=setTimeout(()=>finish(new DoorError('door_timeout')),timeoutMs);
-  try{socket=connect({path:socketPath});}catch{finish(new DoorError('door_unavailable'));return;}
-  socket.on('error',()=>finish(new DoorError('door_unavailable')));
+  try{socket=connect({path:socketPath});}catch(error){finish(new DoorError(connectFailure(error)));return;}
+  socket.on('error',error=>finish(new DoorError(connectFailure(error))));
   socket.on('close',()=>finish(new DoorError('door_unavailable')));
   socket.on('data',chunk=>{
    size+=chunk.length;
@@ -246,10 +261,10 @@ function healthRecords(alerts,now){
 
 /**
  * Apply the status rules.
- * @param {{overview:object|null,counts:Array<{unit:string,pattern:string,hourStart:number,count:number}>|null,breakdowns:Record<string,{readAt:number,rows:Array<{key:object,count:number}>}>|null,routes?:Array<{provider:string,requests:number,failed:number}>|null,files?:{stopList:{ageMs:number}|null,viewers:{ageMs:number}|null}|null,restarts?:Array<{unit:string,hourStart:number,restarts:number}>,dataStation?:{ok:boolean}|null,thresholds?:Partial<typeof DEFAULT_THRESHOLDS>,now:number}} input `overview` is the door's overview or `{error}`/null when the door failed; `counts`/`breakdowns` come from `readCounts`/`readBreakdowns`; `dataStation` is whether the console reached the data station (null when it has none, and then no tile).
+ * @param {{overview:object|null,counts:Array<{unit:string,pattern:string,hourStart:number,count:number}>|null,breakdowns:Record<string,{readAt:number,rows:Array<{key:object,count:number}>}>|null,routes?:Array<{provider:string,requests:number,failed:number}>|null,files?:{stopList:{ageMs:number}|null,viewers:{ageMs:number}|null}|null,restarts?:Array<{unit:string,hourStart:number,restarts:number}>,dataStation?:{ok:boolean}|null,systemd?:Array<{unit:string,state:string,sinceAt:number|null,endedAt?:number|null,restarts:number|null,oneshot?:boolean,result?:string|null}>|null,thresholds?:Partial<typeof DEFAULT_THRESHOLDS>,now:number}} input `overview` is the door's overview or `{error}`/null when the door failed; `systemd` is the configured units' own state (`serviceStates`), which fills the services when the overview has none; `counts`/`breakdowns` come from `readCounts`/`readBreakdowns`; `dataStation` is whether the console reached the data station (null when it has none, and then no tile).
  * @returns {{at:number,doorOk:boolean,problems:Array<{id:string,text:string,anchor:string}>,tiles:Array<{id:string,label:string,state:string,value:string,sub:string,anchor:string}>,services:object[],failed:Array<{unit:string,old:boolean}>,upstream:object[],health:object[],transcription:{hours:Array<{hourStart:number,claimed:number,published:number}>,covered:boolean}}} Never throws on missing or malformed input.
  */
-export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],dataStation=null,thresholds,now}){
+export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],dataStation=null,systemd=null,thresholds,now}){
  const t={...DEFAULT_THRESHOLDS,...thresholds};
  const problems=[],tiles=[];
  const tile=(id,label,state,value,sub,anchor,problem)=>{
@@ -263,24 +278,34 @@ export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],da
 
  // services
  const services=[];
- const list=part('services');
+ // Without the door's list, each configured unit's own systemd state still shows whether it runs and when it last started.
+ const label=at=>Number.isFinite(at)?new Date(at+ZONE_MS).toISOString().slice(5,16).replace('T',' '):null;
+ const fromSystemd=!isList(part('services'))&&isList(systemd)&&systemd.length?systemd.filter(item=>item&&typeof item.unit==='string').map(item=>({unit:item.unit,
+  state:item.state==='running'?'active/running':str(item.state),since:label(item.sinceAt),ended:label(item.endedAt),
+  restarts:item.restarts,oneshot:item.oneshot===true,result:item.result??null})):null;
+ const list=fromSystemd??part('services');
  const gateway=t.gatewayUnit;
  if(isList(list)){
   for(const item of list){
    if(!item||typeof item.unit!=='string')continue;
    const running=item.state==='active/running';
+   // A one-shot job that ran to its end is not a stopped service.
+   const finished=!running&&item.oneshot===true&&item.result==='success'&&!str(item.state).includes('failed');
    const since=parseSince(item.since,now);
+   const recent=since!==null&&now-since<t.restartWindowMs;
+   // systemd counts only the restarts it makes itself after the process exits; a deploy or a manual restart leaves the counter alone.
    const restartedDelta=restarts.some(r=>r.unit===item.unit&&r.hourStart>=now-t.restartWindowMs-HOUR&&r.restarts>0);
-   const restarted=running&&(restartedDelta||(since!==null&&now-since<t.restartWindowMs));
-   const rowLevel=!running?'bad':restarted||item.startsAtBoot===false?'warn':'ok';
-   const note=!running?'没在跑（'+str(item.state)+'）':restarted?'24 小时内重启过':item.startsAtBoot===false?'开机不会自己起来':'';
-   services.push({unit:item.unit,state:str(item.state),running,restarted,restarts:Number.isInteger(item.restarts)?item.restarts:null,memoryMB:item.memoryMB?.process??item.memoryMB?.cgroup??null,since:item.since??null,level:rowLevel,note});
+   const restarted=running&&(restartedDelta||(recent&&Number.isInteger(item.restarts)&&item.restarts>0));
+   const rowLevel=finished?'ok':!running?'bad':restarted||item.startsAtBoot===false?'warn':'ok';
+   const note=finished?`一次性任务${item.ended?'，'+item.ended+' ':'，'}正常跑完`:!running?'没在跑（'+str(item.state)+'）':restarted?'24 小时内退出过、被自动拉起':item.startsAtBoot===false?'开机不会自己起来':recent?'24 小时内启动过（发版或手动）':'';
+   services.push({unit:item.unit,state:str(item.state),running,finished,restarted,restarts:Number.isInteger(item.restarts)?item.restarts:null,memoryMB:item.memoryMB?.process??item.memoryMB?.cgroup??null,since:item.since??null,level:rowLevel,note});
   }
  }
  if(isList(list)){
-  const bad=services.filter(s=>!s.running),warned=services.filter(s=>s.level==='warn');
+  const bad=services.filter(s=>s.level==='bad'),warned=services.filter(s=>s.level==='warn'),finished=services.filter(s=>s.finished);
   const state=bad.length?'bad':warned.length?'warn':'ok';
-  tile('services','服务',state,`${services.length-bad.length}/${services.length} 在跑`,bad.length?bad.map(s=>s.unit).join('、'):warned.length?'重启过 '+warned.length:'',  '#services');
+  const daemons=services.length-finished.length;
+  tile('services','服务',state,`${daemons-bad.length}/${daemons} 在跑`,bad.length?bad.map(s=>s.unit).join('、'):warned.length?'要看 '+warned.length:finished.length?`另有 ${finished.length} 个一次性任务跑完了`:'',  '#services');
   for(const s of bad)problems.push({id:'svc-'+s.unit,text:`服务 ${s.unit} 没在跑`,anchor:'#services',state:'bad'});
   for(const s of warned)problems.push({id:'svc-'+s.unit,text:`服务 ${s.unit} ${s.note}`,anchor:'#services',state:'warn'});
  }else{unreadable('services','服务','#services');doorProblem=true;}
@@ -341,9 +366,9 @@ export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],da
   let worst=null;
   for(const route of routes){
    const requests=Number(route.requests)||0,failedCount=Number(route.failed)||0,rate=requests?failedCount/requests:0;
-   const state=requests>=t.routeMinRequests?level(rate,t.routeErrorWarn,t.routeErrorBad):'ok';
-   upstream.push({name:str(route.provider),kind:'provider',s402:null,s429:null,s5xx:null,other:null,requests,failed:failedCount,rate,state});
-   if(requests>=t.routeMinRequests&&(!worst||rate>worst.rate))worst={name:str(route.provider),rate,state};
+   const state=requests>=t.routeMinRequests?level(rate,t.routeErrorWarn,t.routeErrorBad):'ok',name=ROUTE_NAMES[route.provider]??str(route.provider);
+   upstream.push({name,kind:'provider',s402:null,s429:null,s5xx:null,other:null,requests,failed:failedCount,rate,state});
+   if(requests>=t.routeMinRequests&&(!worst||rate>worst.rate))worst={name,rate,state};
   }
   const pct=rate=>(rate*100).toFixed(rate<0.01&&rate>0?2:1)+'%';
   tile('errors','出错率',worst?worst.state:'ok',worst?pct(worst.rate):'没有',worst?worst.name:'','#upstream',worst?`线路 ${worst.name} 出错率 ${pct(worst.rate)}`:'');
@@ -417,7 +442,7 @@ export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],da
 
  // the data station backend, as the console reaches it (a restart within 24 hours shows on its service row)
  if(dataStation)tile('data-station','数据站后台',dataStation.ok?'ok':'bad',dataStation.ok?'在跑':'连不上','','#services','数据站后台连不上，数据榜那几页暂时读不到');
- if(doorProblem)problems.push({id:'door',text:'巡查窗读不到',anchor:'#top',state:'bad'});
+ if(doorProblem)problems.push({id:'door',text:doorWords(typeof overview?.error==='string'?overview.error:'door_unavailable'),anchor:'#top',state:'bad'});
  problems.sort((a,b)=>RANK[a.state]-RANK[b.state]);
  return {
   at:now,doorOk:!doorProblem,

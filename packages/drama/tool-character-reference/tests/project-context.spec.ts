@@ -24,7 +24,6 @@ function project(id?: number, title?: string, characters?: readonly object[]): s
 function fixture() {
   const ctx = new Context()
   const settings = { describe: () => [{ ns: 'drama-settings', value: {
-    seriesBudgetCents: 400_000,
     deliverySpec: { width: 1440, height: 2560, fps: 60, minBitrateMbps: 4.6 },
   } }] } as SettingsForms
   const projects = createProjectContext(ctx, settings)

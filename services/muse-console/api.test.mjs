@@ -14,7 +14,7 @@ import {createTask,saveTask} from './tasks.mjs';
 import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
-import {exportGenerations,mediaByAccount} from './generations.mjs';
+import {exportGenerations,mediaByAccount,generationQuery,listGenerations,listJobs} from './generations.mjs';
 import {callsSchema} from './connectors.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
@@ -46,7 +46,7 @@ async function serve({scriptsDepartments=null,connectors=false}={}){
  const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');const id=tokens[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments};
+ const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state),sources:connectors?{connectors:{}}:{}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -63,12 +63,8 @@ test('the interface needs an account token, refuses browser origins and applies 
   assert.equal((await app.api('tok-c','nope')).status,404);
   assert.equal((await app.api('tok-c','usage')).status,403);
   assert.equal((await app.api('tok-c','quota')).status,403);
-  // A lead reads the page's own numbers through the same interface instead of a server error.
-  const leadQuota=await app.api('tok-lead','quota');
-  assert.equal(leadQuota.status,200);
-  const leadBody=await leadQuota.json();
-  assert.equal(leadBody.view,'lead');assert.deepEqual(leadBody.notices,[]);assert.deepEqual(leadBody.history,[]);
-  assert.ok(leadBody.rows.some(row=>row.account==='u3'));
+  // 额度 is the ledger's (owner 12-04): a console without it says so instead of answering other numbers.
+  assert.equal((await app.api('tok-lead','quota')).status,502);
   const own=await (await app.api('tok-c','person')).json();
   assert.equal(own.person.id,'u3');assert.equal(own.totals.imageFen,1500);assert.equal(own.mediaConnected,true);
   assert.equal((await app.api('tok-c','person?id=u4')).status,403);
@@ -184,6 +180,44 @@ test('generation copy keeps the purpose and episode tags and refuses a table mis
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
+test('generation copy carries the amount 剧变\'s own charge settled, also into an export made before that column, and the lists show it',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-gen-micros-'));
+ try{
+  const source=gatewayTable(join(dir,'g.sqlite')),target=openExport(join(dir,'e.sqlite'));
+  source.exec('ALTER TABLE generations ADD COLUMN cost_micros INTEGER');
+  target.exec(`CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,kind TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,
+   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,purpose TEXT,episode INTEGER,
+   started_at INTEGER NOT NULL,finished_at INTEGER,updated_at INTEGER NOT NULL)`);
+  const add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,started_at,updated_at,cost_fen,cost_micros,cost_state) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
+  add.run('a','u1','image','jubian','m','done',1000,1000,9,84100,'exact');add.run('b','u1','image','jubian','m','done',1100,1100,5,null,'estimated');
+  assert.equal(exportGenerations(source,target,{retentionMs:1e12,now:2000}).copied,2);
+  const query=generationQuery(new URLSearchParams({from:new Date(0).toISOString(),to:new Date(5000).toISOString()}),{viewer:'u1',canSee:()=>true,now:5000});
+  const items=listGenerations(target,query,{nameOf:id=>id}).items;
+  assert.deepEqual(items.map(item=>[item.id,item.cost]),[['b',{fen:5,state:'estimated',records:1}],['a',{fen:9,state:'exact',records:1,micros:84100}]]);
+  assert.deepEqual(listJobs(target,{from:0,to:5000,accountIds:null,family:'image'}).rows.map(row=>[row.id,row.cost_micros]),[['b',null],['a',84100]]);
+  assert.equal(mediaByAccount(target,{from:0,to:5000}).get('u1').imageFen,14,'spend sums keep whole fen');
+  source.close();target.close();
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('an image job stored with the old muse-image hint reads back as 「这个模型现在不能用」, the stored text unchanged',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-gen-hint-'));
+ try{
+  const source=gatewayTable(join(dir,'g.sqlite')),target=openExport(join(dir,'e.sqlite'));
+  const old='这个模型的供应商暂时不可用；用 muse-image 会自动换其他渠道';
+  const add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,started_at,updated_at,error_kind,error_text) VALUES(?,?,?,?,?,?,?,?,?,?)');
+  add.run('a','u1','image','jubian','gpt-image-2','failed',1000,1000,'upstream_unavailable',old);
+  add.run('b','u1','image','jubian','gpt-image-2','failed',1100,1100,'upstream_unavailable','出图模型 gpt-image-2 现在不能用（请求太多）');
+  add.run('c','u1','video','jubian','v','failed',1200,1200,'upstream_unavailable',old);
+  exportGenerations(source,target,{retentionMs:1e12,now:2000});
+  const query=generationQuery(new URLSearchParams({from:new Date(0).toISOString(),to:new Date(5000).toISOString()}),{viewer:'u1',canSee:()=>true,now:5000});
+  assert.deepEqual(listGenerations(target,query,{nameOf:id=>id}).items.map(item=>[item.id,item.error.text]),
+   [['c',old],['b','出图模型 gpt-image-2 现在不能用（请求太多）'],['a','这个模型现在不能用']]);
+  assert.equal(target.prepare("SELECT error_text FROM generations WHERE id='a'").get().error_text,old);
+  source.close();target.close();
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
 test('the script library answers everyone signed in (owner 11-29)',async()=>{
  const app=await serve();
  try{
@@ -262,9 +296,15 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   assignClaim(app.state,{id:original.script.id,to:'u4',now:1});
   const taken=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'我也改'}]});
   assert.equal(taken.status,409);
-  assert.deepEqual(await taken.json(),{error:'claimed_by_other',claim:{account:'u4',at:1,name:'丁'}});
+  assert.deepEqual(await taken.json(),{error:'claimed_by_other',claim:{account:'u4',at:1,group:null,bot:null,name:'丁'}});
   const listed=await (await app.api('tok-c','script?id='+original.script.id)).json();
-  assert.deepEqual(listed.script.claim,{account:'u4',at:1,name:'丁'},'a script says who is doing it');
+  // Owner 12-03: `hold` says the group a drama is held for (null for a claim not read into one), who and when, its task rows
+  // and the next step there.
+  const {tasks,...hold}=listed.script.hold;
+  assert.deepEqual(hold,{group:null,groupName:null,account:'u4',name:'丁',bot:null,who:'丁',at:1,started:false,nextStep:{key:'check',label:'查稿定稿',task:tasks[0]},progress:null},'a script says who is doing it and what comes next');
+  assert.equal(tasks.length,1,'and the row its starter\'s group got');assert.equal(listed.script.claim,undefined,'`claim` became `hold`');
+  const rowsListed=(await (await app.api('tok-c','scripts')).json()).rows;
+  assert.ok(rowsListed.every(row=>!('claim' in row)&&'hold' in row),'every listed row says `hold`');
   // An unclaimed script is claimed first; the task table of the starter's group got a row for each drama started.
   releaseClaim(app.state,{id:original.script.id,account:'u4',now:2});
   const unclaimed=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'没认领就改'}]});

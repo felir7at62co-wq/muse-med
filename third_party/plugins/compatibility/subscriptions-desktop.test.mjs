@@ -35,6 +35,20 @@ test('adapts the pinned badge to independent CSS anchors without a removed primi
   assert.equal(createHash('sha256').update(original).digest('hex'), badgeDigest)
 })
 
+test('gives /fast a localized title and the gauge icon, and leaves the provider out of its copy', async (t) => {
+  const directory = await stage(t)
+  applySubscriptionsDesktopCompatibility(directory)
+  const client = await readFile(join(directory, 'src/client/index.ts'), 'utf8')
+  assert.match(client, /^import \{ IconGaugeOutlineRegular \} from '@deepseek-ai\/dsh-client-ui-primitives'$/mu)
+  assert.match(client, /name: 'fast',\n {6}label: \(\) => t\('commandFastLabel'\),\n {6}icon: IconGaugeOutlineRegular,\n/u)
+  const { en, zh } = await import(pathToFileURL(join(directory, 'src/client/locales.ts')).href)
+  assert.deepEqual([en.commandFastLabel, zh.commandFastLabel], ['Speed', '速度'])
+  assert.deepEqual([en.commandFast, zh.commandFast], ['Switch the reply speed (Standard/Fast)', '切换回复速度（标准/快速）'])
+  for (const copy of [en.commandFast, en.commandFastUnavailable, zh.commandFast, zh.commandFastUnavailable]) assert.doesNotMatch(copy, /Codex/u)
+  const original = await readFile(join(retained, 'client/locales.ts'), 'utf8')
+  assert.match(original, /切换 Codex 速度档/u)
+})
+
 test('refuses an unreviewed badge instead of building against a changed source', async (t) => {
   const directory = await stage(t)
   const path = join(directory, 'src', badgePath)

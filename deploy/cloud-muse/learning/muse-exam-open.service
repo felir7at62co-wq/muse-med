@@ -1,0 +1,16 @@
+[Unit]
+Description=Open a transcription exam once it is taken: settle its result, check it a last time, open it, put it into the knowledge base
+
+[Service]
+Type=oneshot
+User=root
+# Change these with a drop-in (systemctl edit muse-exam-open.service): [Service] Environment=SETTLE_DAYS=10
+Environment=SCORES_PER_EXAM=4
+Environment=SETTLE_DAYS=7
+ExecStart=/usr/bin/python3 -I /opt/muse/learning-score/exam_open.py --scores-per-exam ${SCORES_PER_EXAM} --settle-days ${SETTLE_DAYS}
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=30min
+PrivateTmp=yes
+StandardOutput=append:/var/log/muse-exam-open.log
+StandardError=append:/var/log/muse-exam-open.log

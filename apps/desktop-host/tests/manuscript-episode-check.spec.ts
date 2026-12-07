@@ -29,7 +29,7 @@ it('measures every episode of a merged file in Chinese characters only, with dia
     length: 'within', seconds: 'needs_action_time' })
   expect(first?.dialogue_seconds).toBe(Math.round(18 / 7 * 10) / 10)
   // The total counts every Chinese character, as the quality standard's count does: heading, names and notes included.
-  expect(first).toMatchObject({ han_chars: 54, label_chars: '沈曼妮笑沈玉兰'.length })
+  expect(first).toMatchObject({ han_chars: 54, body_han_chars: 54 - '第集'.length, label_chars: '沈曼妮笑沈玉兰'.length })
   // 2026-12-01 adaptation team: every part of the count is listed, so a total that surprises can be traced.
   expect(first).toMatchObject({ heading_chars: '第集'.length, scene_chars: '宴会厅夜内'.length, cast_chars: '人物沈玉兰沈曼妮'.length,
     marker_chars: 0, other_chars: 0 })
@@ -39,10 +39,33 @@ it('measures every episode of a merged file in Chinese characters only, with dia
   expect(parts(first)).toBe(first?.han_chars)
   expect(parts(second)).toBe(second?.han_chars)
   expect(first?.overlap).toBeUndefined()
-  expect(second).toMatchObject({ episode: 2, han_chars: 24, dialogue_chars: 0, length: 'below', seconds: 'needs_action_time' })
-  expect(result.totals).toMatchObject({ episodes: 2, within: 1, below: 1, above: 0, needs_action_time: 2 })
+  expect(second).toMatchObject({ episode: 2, han_chars: 24, body_han_chars: 24 - '第集'.length, dialogue_chars: 0, length: 'below', seconds: 'needs_action_time' })
+  expect(result.totals).toMatchObject({ episodes: 2, body_han_chars: 74, within: 1, below: 1, above: 0, needs_action_time: 2 })
   expect(result.basis).toContain('只计量，不改稿、不拦交付')
+  expect(result.basis).toContain('body_han_chars是去掉「第N集」标题、标题以下的正文汉字')
   expect(result.basis).toContain('heading_chars（「第N集」标题）、scene_chars（场次行）')
+})
+
+it('reports the ▲/dialogue ratio, scene count and scene numbers of another episode, under a counting version', () => {
+  const text = ['第3集', '3-1 码头 夜 外', '人物：许管家', '▲许管家把账本摔在桌上，转身就走。',
+    '许管家（往沙发里一靠，笑得前仰后合）：这账你也敢认？', '2-4 码头 夜 外', '▲雨下大了。', '', '第4集', '4－1 茶楼 日 内', '▲茶客散尽。'].join('\n')
+  const result = checkEpisodes([{ path: 'accept.md', sha256: 'c'.repeat(64), text }], [], {}, limits)
+  const [third, fourth] = result.episodes
+  const action = '许管家把账本摔在桌上转身就走雨下大了'.length, dialogue = '这账你也敢认'.length
+  // 2026-12-04 transcription acceptance: a long parenthetical stays in the label, and the ratio uses the same split as the counts.
+  expect(third).toMatchObject({ episode: 3, dialogue_lines: 1, dialogue_chars: dialogue, action_chars: action,
+    action_dialogue_ratio: Math.round(action / dialogue * 100) / 100, scene_count: 2, mismatched_scene_lines: [6] })
+  expect(fourth).toMatchObject({ episode: 4, scene_count: 1, mismatched_scene_lines: [], action_dialogue_ratio: null })
+  expect(result.counting_version).toBe(1)
+  expect(result.totals).toMatchObject({ scene_count: 3,
+    action_dialogue_ratio: Math.round((action + '茶客散尽'.length) / dialogue * 100) / 100 })
+  expect(result.basis).toContain('口径版本1（counting_version），报数和验收结论注明这个版本')
+  expect(result.basis).toContain('mismatched_scene_lines列出场次号第一段不是本集集号的行号')
+})
+
+it('counts Markdown-formatted cast rows in the cast total', () => {
+  const result = checkEpisodes([{ path: 'one.md', sha256: 'b'.repeat(64), text: '第1集\n__人物：甲、乙__' }], [], {}, limits)
+  expect(result.episodes[0]).toMatchObject({ cast_chars: 4, other_chars: 0 })
 })
 
 it('measures a file without episode headings as one unit and marks no target when none is given', () => {

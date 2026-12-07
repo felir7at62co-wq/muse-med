@@ -153,13 +153,14 @@ def done_path(rid):
 
 
 def submit(folder, episodes, why, by):
-    """Write one request file atomically and return its id."""
+    """Write one request file in incoming/, rename it into requests/ and return its id. The path unit fires while requests/ is not
+    empty, so requests/ only ever holds whole requests."""
     rid = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
     body = json.dumps(dict(id=rid, folder=folder, episodes=episodes, why=why, by=by,
                            requested_at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), uid=os.getuid()),
                       ensure_ascii=False).encode()
     d = request_dir()
-    tmp = os.path.join(d, ".%s.tmp" % rid)
+    tmp = os.path.join(RESTORE_DIR, "incoming", ".%s.tmp" % rid)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
     try:
         with os.fdopen(fd, "wb") as f:

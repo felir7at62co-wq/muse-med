@@ -8,10 +8,12 @@
   "files": [],
   "scripts": {
     "build": "vite build",
-    "dev": "vite"
+    "dev": "vite",
+    "test": "vitest run --root ../.. apps/muse-download-web/tests"
   },
   "dependencies": {
     "lucide-react": "1.83.0",
+    "qrcode-generator": "2.0.4",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "shaders": "4.0.7"

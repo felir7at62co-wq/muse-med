@@ -62,7 +62,8 @@ export function ProjectBudgetGroup({ t, read, update }: {
         onClick={() => { void run(async () => await read(scriptId)) }}>{t('projectBudgetRead')}</Button></div>
       {budget ? <>
         <p className={css.notice}>{t('projectBudgetTotals', {
-          limit: budget.limit_cents === null ? t('projectBudgetUnconfigured') : (budget.limit_cents / 100).toFixed(2),
+          limit: budget.limit_cents !== null ? `¥${(budget.limit_cents / 100).toFixed(2)}`
+            : t(budget.source === 'uncapped' ? 'projectBudgetUncapped' : 'projectBudgetUnconfigured'),
           spent: (budget.settled_cents / 100).toFixed(2), reserved: (budget.reserved_cents / 100).toFixed(2),
         })}</p>
         <input className={css.input} inputMode="decimal" aria-label={t('projectBudgetAmount')}

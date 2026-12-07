@@ -210,7 +210,10 @@ export interface MuseAccountRelayHistory {
   }
 }
 
-/** Account-data-v1 identity and relay measurements, with optional verified personal profile support. */
+/**
+ * Account-data-v1 identity, optional verified personal profile, departments and recorded history. Relay usage pages are read
+ * separately as {@link MuseAccountRelayUsage}, so a slow usage read does not delay these fields.
+ */
 export interface MuseAccountRelayDetails {
   readonly protocol: 'account-data-v1'
   readonly account: { readonly id: MuseAccountId; readonly username: string }
@@ -225,7 +228,6 @@ export interface MuseAccountRelayDetails {
     readonly groups: 'available' | 'unavailable'
     readonly feishuOrganization: 'available' | 'unavailable'
   }
-  readonly usage: MuseAccountRelayUsage
 }
 
 /** Current-account data with explicit gateway capabilities and measurement coverage. */
@@ -444,6 +446,13 @@ export interface MuseVideoModelView {
   readonly durations?: readonly number[] | undefined
   readonly resolutions?: readonly string[] | undefined
   readonly audio?: boolean | undefined
+  /** The gateway's remark for the person choosing, such as stricter review of real faces; at most 200 characters. */
+  readonly note?: string | undefined
+  /**
+   * Present on a model that must not be used: the gateway lists it with `status: "unavailable"` and this is its reason, or the
+   * gateway gave a status Muse does not know and this sentence says so. Such a model has no `status`.
+   */
+  readonly unavailable?: { readonly reason: string } | undefined
 }
 
 /** Scalar changes to an awaiting video batch, for a new estimate; episode labels bound a range in plan order. */
@@ -513,6 +522,35 @@ export interface MuseVideoBatchReading {
   }[] | undefined
 }
 
+/**
+ * One video batch a Bot or group page shows in its background bubble. `running` submits or follows shots, and with a
+ * `stop` it only follows its in-flight shots to their end; `interrupted` was running when the Host stopped and waits for
+ * a resume or a stop; `stopped` ended early for a reason other than the person's stop.
+ */
+export interface MuseVideoBatchActivity {
+  readonly batch_id: string
+  readonly state: 'running' | 'interrupted' | 'stopped'
+  readonly project: string | null
+  /** Episode count and the first and last episode labels in plan order. */
+  readonly episodes: { readonly count: number; readonly first: string; readonly last: string }
+  readonly totals: MuseVideoCountsView
+  /** Why the batch stops or stopped submitting; `text` is the gateway's or Muse's Chinese sentence, without links. */
+  readonly stop?: {
+    readonly reason: 'failed' | 'uncertain' | 'over-estimate' | 'stopped-by-person' | 'interrupted'
+    readonly text?: string | undefined
+  } | undefined
+  /** The Bot whose conversation confirmed the batch, when that conversation belongs to one. */
+  readonly bot_id?: string | undefined
+}
+
+/** The video batches of a page's conversations for its background bubble, newest first. */
+export interface MuseVideoBatchActivities {
+  /** At most 20 batches. */
+  readonly batches: readonly MuseVideoBatchActivity[]
+  /** Matching batches beyond the listed ones. */
+  readonly more: number
+}
+
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     'muse-data/sign-in-required': {}
@@ -547,6 +585,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-gen/unavailable': { readonly reason?: string }
     'muse-gen/upload-failed': { readonly reason?: string }
     'muse-gen/file-too-large': { readonly reason?: string }
+    'muse-gen/portrait-fallback-unconfirmed': { readonly reason?: string }
     'muse-credit/sign-in-required': {}
     'muse-credit/not-configured': {}
     'muse-credit/rate-limited': {}
@@ -565,6 +604,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-connector/timeout': {}
     'muse-connector/unavailable': {}
     'muse-connector/create-uncertain': {}
+    'muse-connector/exam': {}
     'muse-admin/sign-in-required': {}
     'muse-admin/administrator-required': {}
     'muse-admin/console-unavailable': {}
@@ -689,6 +729,113 @@ export interface MuseDataPeriod {
   readonly period: 'day' | 'week' | 'month'
   readonly date: string
   readonly items: readonly { readonly position: number | null; readonly work: MuseDataWork }[]
+}
+
+/** A rank category (大类): 漫剧, AI 剧 or 真人剧; only Hongguo and Douyin lists have them. */
+export type MuseRankCategory = 'manju' | 'ai' | 'real'
+
+/**
+ * How the station reads a rank list: `collected` is a platform's whole collection (全部收录), `board` a collected ranking,
+ * `douyin-gain` the Douyin daily-gain list (抖音日增榜) and `douyin-collected` Douyin's whole collection.
+ */
+export type MuseRankListKind = 'collected' | 'board' | 'douyin-gain' | 'douyin-collected'
+
+/** The station's rank filter choices (`/rank/options`), which the drawer, the rank card and `data_station_rank` all follow. */
+export interface MuseRankOptions {
+  readonly categories: readonly { readonly id: MuseRankCategory; readonly label: string; readonly hint: string | null }[]
+  /** Platforms in display order. */
+  readonly platforms: readonly {
+    readonly id: MuseDataPlatform
+    readonly label: string
+    /** False when the platform's works carry no category. */
+    readonly categories: boolean
+    readonly lists: readonly {
+      /** `all` for the whole collection, `douyin-gain` for the Douyin daily-gain list, otherwise the ranking name. */
+      readonly id: string
+      readonly label: string
+      readonly kind: MuseRankListKind
+      /** The only category the list ranks; with a category chosen, only lists whose category is null or that category show. */
+      readonly category: MuseRankCategory | null
+    }[]
+    readonly defaultList: string
+  }[]
+  readonly defaults: { readonly platform: MuseDataPlatform; readonly list: string }
+  /** Most days one range may span. */
+  readonly maxRangeDays: number
+}
+
+/**
+ * One rank read by IDs. `from` and `to` are Beijing dates (`YYYY-MM-DD`), inclusive and both set or both null; null on a
+ * ranking means its latest collected day, on a whole collection every collection date. `q` filters by title and tags.
+ */
+export interface MuseRankFilter {
+  readonly platform: MuseDataPlatform
+  readonly list: string
+  readonly category: MuseRankCategory | null
+  readonly from: string | null
+  readonly to: string | null
+  readonly q: string
+  readonly page: number
+  /** Works per page, 1–50. */
+  readonly limit: number
+}
+
+/** One work of a rank read. */
+export interface MuseRankItem {
+  /** Rank in the list: the official rank of one day, or the station's position over a range; null on a whole collection. */
+  readonly position: number | null
+  /** Station work ID (`hongguo:<id>`), or `douyin-mix:<id>` for a Douyin collection that matches no Hongguo drama. */
+  readonly id: string
+  readonly title: string
+  /** The work's category where the station states it or the filter fixed it. */
+  readonly category: MuseRankCategory | null
+  readonly tags: readonly string[]
+  /** One value per column of the read, in column order; null where the station has none. */
+  readonly values: readonly (number | null)[]
+  /** One-day ranking: rank change against the previous collected day, positive moved up; null when unknown or new. */
+  readonly change: number | null
+  /** Range ranking: collected days the work was listed, and its mean official rank over them. */
+  readonly daysOnBoard: number | null
+  readonly averageRank: number | null
+  /** Whole collection: when the station first collected the work (ISO). */
+  readonly firstCollectedAt: string | null
+  /** Douyin lists: whether the topic's views grew every recent day. */
+  readonly rising: boolean | null
+}
+
+/** A column of a rank read: a platform metric key (`heat`, `collection`, …), `words`, or `gain` / `views` on Douyin lists. */
+export interface MuseRankColumn {
+  readonly key: string
+  readonly label: string
+}
+
+/** One rank read: the filter it answers, with labels, what dates it covers and one page of works. */
+export interface MuseRankView {
+  readonly filter: MuseRankFilter
+  readonly kind: MuseRankListKind
+  readonly labels: { readonly platform: string; readonly list: string; readonly category: string | null }
+  /** The `muse rank` request for this filter, which `data_station_rank` reads as its arguments. */
+  readonly command: string
+  /** `day` and `range` are the dates read; `all` is a whole collection over every collection date. */
+  readonly period: 'day' | 'range' | 'all'
+  /** The Beijing dates read, inclusive; null for `all`. */
+  readonly from: string | null
+  readonly to: string | null
+  /** Calendar days in the dates read, and the days the station holds a reading for; null for a whole collection. */
+  readonly days: number | null
+  readonly covered: number | null
+  readonly columns: readonly MuseRankColumn[]
+  /** Works that match in all. */
+  readonly total: number
+  readonly items: readonly MuseRankItem[]
+}
+
+/** The presentation metadata of a `data_station_rank` result, which the rank card draws. */
+export interface MuseRankCard {
+  readonly kind: 'muse_rank_card'
+  readonly view: MuseRankView
+  /** The web console's 数据榜 page without a query; the card opens it with the filter it shows. */
+  readonly consolePage: string
 }
 
 /** A transcription job's stage. */
@@ -860,6 +1007,14 @@ export interface MuseAdminUsage extends MuseAdminUsageRequest {
   readonly models: readonly MuseAdminUsageModel[]
   /** Whether the console holds generation records; without them generation cost reads as zero. */
   readonly mediaConnected: boolean
+  /**
+   * The gateway money ledger's settled spend over the range by service (`chat`, `image`, `video` and the other ledger kinds),
+   * in fen; `error` is the console's sentence when it could not read the ledger. Absent where the console keeps no ledger.
+   */
+  readonly ledger?: {
+    readonly error: string | null
+    readonly services: readonly { readonly key: string; readonly fen: number }[]
+  } | undefined
 }
 
 /** One page of model-request records to read. */
@@ -964,6 +1119,19 @@ export interface MuseConnectorStates {
   }>
 }
 
+/**
+ * The latest copy of the desktop 剧变 token to this person's 剧变 connector on the gateway, for the 剧变 Settings card.
+ * `idle`: no copy since this Host started, or the gateway already held a token at the sign-in a copy waited for;
+ * `signed-out`: the token was saved while signed out and is copied at the next sign-in if the gateway holds none;
+ * `saved`: the gateway tested and stored it, `connector` being what its test found; `failed`: it was not stored, with the
+ * connector failure code and the gateway's short Chinese reason when it gave one.
+ */
+export type MuseJubianConsoleSave =
+  | { readonly state: 'idle' }
+  | { readonly state: 'signed-out' }
+  | { readonly state: 'saved'; readonly connector: 'ready' | 'expired' | 'failed'; readonly reason?: string }
+  | { readonly state: 'failed'; readonly code: string; readonly reason?: string }
+
 /** The signed-in person's money in fen, from the account gateway's money ledger (`GET /api/muse/credit/me`). */
 export interface MuseCreditMe {
   /** `off` keeps no ledger, `record` charges without refusing, `enforce` also refuses paid calls when nothing is left. */
@@ -1004,6 +1172,23 @@ export interface MuseCreditSummary {
     /** Whether part of the row is an estimate rather than measured usage. */
     readonly estimated?: boolean | number | undefined
   }[]
+}
+
+/** The range `creditSpent` sums, in ms since the epoch. */
+export interface MuseCreditSpentRequest {
+  readonly from: number
+  readonly to: number
+}
+
+/** What the signed-in account spent over a range on every device, from the ledger's summary by kind. */
+export interface MuseCreditSpent {
+  /** Settled spend of every kind, chat included, in fen. */
+  readonly fen: number
+  /** The part of `fen` spent on chat. */
+  readonly chatFen: number
+  /** The range the ledger counted, in ms. */
+  readonly from: number
+  readonly to: number
 }
 
 /** One wallet after a transfer; `left_fen` is null for a wallet without a limit. */

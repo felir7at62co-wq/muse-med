@@ -29,10 +29,9 @@ function statusOf(snapshotValue: PluginInventorySnapshot | undefined, pkg: strin
 }
 
 describe('DRAMA_COMPONENTS', () => {
-  it('names the six packages a short-drama production is built from, in pipeline order', () => {
+  it('names the four packages a short-drama production is built from, in pipeline order', () => {
+    // The dispatch gate and the asset check are not loaded in any composition, so the page does not list them.
     expect(DRAMA_COMPONENTS.map(entry => entry.pkg)).toEqual([
-      '@deepseek-ai/dsh-guard-drama',
-      '@deepseek-ai/dsh-tool-drama-assets',
       '@deepseek-ai/dsh-tool-shot-script',
       '@deepseek-ai/dsh-perception-bgm',
       '@deepseek-ai/dsh-tool-bgm-compose',
@@ -44,7 +43,7 @@ describe('DRAMA_COMPONENTS', () => {
 describe('componentStates', () => {
   it('reports a preset row with a live fiber as loaded', () => {
     const states = componentStates(snapshot([
-      { moduleName: '@deepseek-ai/dsh-guard-drama', enabled: true, fiberPhase: 'active' },
+      { moduleName: '@deepseek-ai/dsh-tool-shot-script', enabled: true, fiberPhase: 'active' },
     ]))
     expect(states).toHaveLength(DRAMA_COMPONENTS.length)
     expect(states[0]).toEqual({
@@ -68,16 +67,16 @@ describe('componentStates', () => {
 
   it('prefers the preset row over a Loader entry for the same module', () => {
     const states = componentStates(snapshot(
-      [{ moduleName: '@deepseek-ai/dsh-guard-drama', enabled: false, fiberPhase: 'active' }],
-      [{ moduleName: '@deepseek-ai/dsh-guard-drama', enabled: true, fiberPhase: 'active' }],
+      [{ moduleName: '@deepseek-ai/dsh-tool-shot-script', enabled: false, fiberPhase: 'active' }],
+      [{ moduleName: '@deepseek-ai/dsh-tool-shot-script', enabled: true, fiberPhase: 'active' }],
     ))
     expect(states[0]?.status).toBe('inactive')
   })
 
   it('keeps the first preset row for a module that appears twice', () => {
     const states = componentStates(snapshot([
-      { moduleName: '@deepseek-ai/dsh-guard-drama', enabled: true, fiberPhase: 'failed' },
-      { moduleName: '@deepseek-ai/dsh-guard-drama', enabled: true, fiberPhase: 'active' },
+      { moduleName: '@deepseek-ai/dsh-tool-shot-script', enabled: true, fiberPhase: 'failed' },
+      { moduleName: '@deepseek-ai/dsh-tool-shot-script', enabled: true, fiberPhase: 'active' },
     ]))
     expect(states[0]?.status).toBe('failed')
   })
@@ -87,12 +86,12 @@ describe('componentStates', () => {
       entries: [],
       agentPresets: [
         { id: 'short-drama', isDefault: false, rows: [
-          { entryId: null, moduleName: '@deepseek-ai/dsh-guard-drama', enabled: true, fiberPhase: null }] },
+          { entryId: null, moduleName: '@deepseek-ai/dsh-tool-shot-script', enabled: true, fiberPhase: null }] },
         { id: 'short-drama-local', isDefault: false, rows: [
-          { entryId: null, moduleName: '@deepseek-ai/dsh-guard-drama', enabled: true, fiberPhase: 'active' }] },
+          { entryId: null, moduleName: '@deepseek-ai/dsh-tool-shot-script', enabled: true, fiberPhase: 'active' }] },
       ],
     }
-    expect(statusOf(twoPresets, '@deepseek-ai/dsh-guard-drama')).toBe('loaded')
+    expect(statusOf(twoPresets, '@deepseek-ai/dsh-tool-shot-script')).toBe('loaded')
   })
 
   it('keeps a mounted preset’s row over an unmounted one seen later', () => {
@@ -100,16 +99,16 @@ describe('componentStates', () => {
       entries: [],
       agentPresets: [
         { id: 'short-drama', isDefault: false, rows: [
-          { entryId: null, moduleName: '@deepseek-ai/dsh-guard-drama', enabled: true, fiberPhase: 'failed' }] },
+          { entryId: null, moduleName: '@deepseek-ai/dsh-tool-shot-script', enabled: true, fiberPhase: 'failed' }] },
         { id: 'short-drama-local', isDefault: false, rows: [
-          { entryId: null, moduleName: '@deepseek-ai/dsh-guard-drama', enabled: true, fiberPhase: null }] },
+          { entryId: null, moduleName: '@deepseek-ai/dsh-tool-shot-script', enabled: true, fiberPhase: null }] },
       ],
     }
-    expect(statusOf(twoPresets, '@deepseek-ai/dsh-guard-drama')).toBe('failed')
+    expect(statusOf(twoPresets, '@deepseek-ai/dsh-tool-shot-script')).toBe('failed')
   })
 
   it('reads every fiber phase and enablement as its own state', () => {
-    const pkg = '@deepseek-ai/dsh-guard-drama'
+    const pkg = '@deepseek-ai/dsh-tool-shot-script'
     const cases: [Row, string][] = [
       [{ moduleName: pkg, enabled: true, fiberPhase: 'pending' }, 'starting'],
       [{ moduleName: pkg, enabled: true, fiberPhase: 'loading' }, 'starting'],
@@ -127,7 +126,7 @@ describe('componentStates', () => {
 
   it('carries the row’s own load condition through to the row', () => {
     const states = componentStates(snapshot([
-      { moduleName: '@deepseek-ai/dsh-guard-drama', enabled: 'conditional', fiberPhase: null, condition: 'win32' },
+      { moduleName: '@deepseek-ai/dsh-tool-shot-script', enabled: 'conditional', fiberPhase: null, condition: 'win32' },
     ]))
     expect(states[0]).toEqual({
       component: DRAMA_COMPONENTS[0],
@@ -137,8 +136,8 @@ describe('componentStates', () => {
   })
 
   it('separates a package the answer does not name from an answer that never came', () => {
-    expect(statusOf(snapshot(), '@deepseek-ai/dsh-guard-drama')).toBe('absent')
-    expect(statusOf(undefined, '@deepseek-ai/dsh-guard-drama')).toBe('unknown')
+    expect(statusOf(snapshot(), '@deepseek-ai/dsh-tool-shot-script')).toBe('absent')
+    expect(statusOf(undefined, '@deepseek-ai/dsh-tool-shot-script')).toBe('unknown')
     expect(componentStates(undefined).every(entry => entry.status === 'unknown')).toBe(true)
   })
 })

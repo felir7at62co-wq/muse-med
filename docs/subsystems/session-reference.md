@@ -184,11 +184,12 @@ Exact-read consumer that prepares immutable cross-session message context.
  *
  * Discovery runs at keystroke rate, so titles and subagent labels only ever
  * come from projection reads; sessions without either fall back to their id.
+ * With `sessionCandidates` off it lists none and reads no session.
  * @param agent - target agent; self is excluded and its cwd drives ranking.
  * @param query - optional case-insensitive session-id/cwd/title/display-title substring.
  * @param limit - optional positive result cap.
  * @param signal - optional cancellation boundary for host autocomplete teardown.
- * @returns candidates with canonical mention labels and presentation titles.
+ * @returns candidates with canonical mention labels and presentation titles; none when `sessionCandidates` is off.
  */
 async listCandidates( agent: Agent, query: string = '', limit: number = this.config.candidateLimit, signal?: AbortSignal, ): Promise<SessionReferenceCandidate[]>
 

@@ -1,4 +1,4 @@
-/** Explicit caller estimates, default budget, duplicate replay and missing-estimate refusal. */
+/** Explicit caller estimates, an uncapped project without a saved budget, duplicate replay and missing-estimate refusal. */
 import assert from 'node:assert/strict'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -12,11 +12,7 @@ export const inject = ['tools', 'llm', 'settings']
 /** @param {import('@deepseek-ai/cordis').Context} ctx - Real Headless composition with isolated external transport. */
 export async function apply(ctx) {
   const ledgerRoot = join(process.env.DSH_HOME, 'jubian', 'ledger')
-  const ledger = new JubianLedger({ root: ledgerRoot, defaultLimitCents: () => {
-    const value = ctx.settings.describe().find(row => row.ns === 'drama-settings')?.value.seriesBudgetCents
-    assert.equal(value, 400000)
-    return value
-  } })
+  const ledger = new JubianLedger({ root: ledgerRoot, unbudgetedProjects: () => 'uncapped' })
   const calls = [], modelResults = new Set()
   let paidPosts = 0, reservationBeforePaid = false
   let replayStart = null, replayHttpRequests = null
@@ -107,7 +103,8 @@ export async function apply(ctx) {
     assert.equal(replayed.replayed, true); assert.equal(replayed.outcome, 'accepted')
     assert.doesNotMatch(replayed.next, /本次按调用方声明/)
     assert.match(refused, /没有报价/)
-    assert.equal(budget.source, 'default'); assert.equal(budget.limit_cents, 400000)
+    assert.equal(submitted.budget.project_accounting, null)
+    assert.equal(budget.source, 'uncapped'); assert.equal(budget.limit_cents, null); assert.equal(budget.remaining_cents, null)
     assert.equal(budget.settled_cents, 100); assert.equal(budget.reserved_cents, 0)
     assert.equal(budget.accounting_complete, true)
     await assert.rejects(access(join(ledgerRoot, 'authorization.json')), { code: 'ENOENT' })

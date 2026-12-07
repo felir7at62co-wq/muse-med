@@ -53,6 +53,8 @@ export async function apply(ctx) {
     requestSha256: 'sha256:' + createHash('sha256').update(JSON.stringify(preview.payload)).digest('hex'),
     beforeTaskIds: [], videoPreviewPath: previewPath })
   const originalRecords = await ledger.records()
+  // Reconciliation links the claimed task to the original request; it adds no intent.
+  const linkedRecords = originalRecords.map(record => ({ ...record, task_ids: [42] }))
   const ffmpegPath = await ctx.subprocess.resolveExecutable(process.env.MUSE_RECOVERY_TEST_FFMPEG ?? process.env.DSH_FFMPEG_PATH ?? 'ffmpeg')
   const source = join(tasks, 'source.mp4')
   const generator = ctx.subprocess.spawn({ argv: [ffmpegPath, '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
@@ -145,7 +147,7 @@ export async function apply(ctx) {
   ctx.on('agent/turn-stopping', async () => {
     assert.equal(successful, 1)
     assert.equal(rejected, undefined)
-    assert.deepEqual(await ledger.records(), originalRecords)
+    assert.deepEqual(await ledger.records(), linkedRecords)
     const selected = (await operator.status()).reports[0]
     assert.equal(selected.idempotencyKey, key)
     await operator.review({ action: 'approve', idempotencyKey: key, digest: selected.digest })
@@ -161,7 +163,7 @@ export async function apply(ctx) {
     const repeated = await stat(path)
     assert.equal(repeated.dev, identity.dev); assert.equal(repeated.ino, identity.ino)
     assert.equal(mediaReads, initialMediaReads, 'Existing approved output cannot trigger another provider download')
-    assert.deepEqual(await ledger.records(), originalRecords)
+    assert.deepEqual(await ledger.records(), linkedRecords)
     assert.ok(calls.every(call => call.method === 'GET' || (call.method === 'POST' && call.path === '/admin/aigc/video/task/sub/list')))
     await writeFile(join(cwd, 'recovery-proof.json'), JSON.stringify({ originalIntentCount: 1, newIntents: 0,
       generationPuts: 0, nativeResult: 'submitted', providerReadsOnly: true, decodedTracks: ['video', 'audio'],

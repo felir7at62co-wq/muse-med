@@ -1,0 +1,11 @@
+# Muse development environment (deploy/dev): records the dev gateway's 剧变 request ids every 10 minutes; this host's journal
+# keeps about two days.
+[Unit]
+Description=Record the dev gateway's 剧变 request ids every 10 minutes
+
+[Timer]
+OnCalendar=*:0/10
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

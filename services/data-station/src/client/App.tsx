@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import {
   Activity, ArrowDownToLine,
   CheckCircle2, ChevronLeft, ChevronRight, CircleHelp, Clock3,
   LoaderCircle, RefreshCw, Search, X,
 } from 'lucide-react';
-import { COLLECTED_LIBRARY, DATA_PLATFORMS, PLATFORM_GLYPHS, PLATFORM_LABELS, type BoardPeriod, type CatalogResponse, type CollectorStatus, type Platform, type SessionInfo, type TopicFacets, type Work } from '../shared/types';
+import { PLATFORM_GLYPHS, PLATFORM_LABELS, type CatalogResponse, type CollectorStatus, type Platform, type SessionInfo, type TopicFacets, type Work } from '../shared/types';
+import type { RankCategory, RankList, RankOptions, RankPlatform } from '../shared/rank';
 import { advanceRequestIdentity, AUTH_RECHECK_EVENT, AUTH_REJECTED_EVENT, request } from './api';
-import { CatalogDisplayCache, catalogStorage, type BoardDirectory } from './catalog-display-cache';
+import { CatalogDisplayCache, catalogStorage } from './catalog-display-cache';
 import { dateText, Empty, Loading, OriginBadge, PlatformBadge, WorkLink } from './components';
 import { Detail } from './Detail';
 import { Bookshelf } from './Bookshelf';
@@ -14,7 +15,7 @@ import { ScriptDownload } from './ScriptDownload';
 import { OriginalDownload } from './OriginalDownload';
 import { platformMetricColumns } from './platform-metrics';
 import { DiscoveryPanel } from './DiscoveryPanel';
-import { BoardPeriodPanel, FormatTabs, boardChipLabel, boardForFormat, formatBoards, orderBoardChips, type DramaFormat } from './BoardPeriod';
+import { BoardPeriodPanel } from './BoardPeriod';
 import { TopicFilters } from './TopicFilters';
 import { applicationUrl } from './url';
 import { readPageBootstrap, seedDisplayCache, sessionSchema } from './page-bootstrap';
@@ -24,11 +25,16 @@ import { DouyinSearchPanel } from './DouyinSearchAdmin';
 import { DouyinAccountPanel } from './DouyinAccountPanel';
 import { HitBoard } from './HitBoard';
 import { DouyinSearch } from './DouyinSearch';
+import { DouyinCollectionPanel, DouyinGainPanel } from './DouyinRank';
+import { PlatformRow, RankBar, listsFor, ranksByDate } from './RankBar';
+import { beijingToday, choiceFor, resolveDates, type DateChoice, type DateRange } from './rank-dates';
+import { collectedFacetQuery, collectedQuery, type CollectedRequest } from './board-queries';
 import { metricsMeasuredAt } from '../shared/metrics';
 
 type View = 'overview' | 'hits' | 'bookshelf' | 'collectors' | 'douyin-accounts';
 type Notify = (text: string, error?: boolean) => void;
 type ScheduledCollector = CollectorStatus & { nextRunAt?: string | null; intervalHours?: number };
+type Bar = (shown: DateRange | null, note?: ReactNode) => ReactNode;
 const navigation: { id: View; label: string }[] = [
   { id: 'overview', label: '作品数据' },
   { id: 'hits', label: '储备看板' },
@@ -44,139 +50,125 @@ function metricsTime(work: Work): string {
   return measured ? `指标更新于 ${dateText(measured, true)}` : '指标待自动采集';
 }
 
-/** Board choice as chips, or a list when a platform has too many boards for one row of chips. */
-function BoardChips({ boards, board, disabled, onSelect }: { boards: string[]; board: string | null; disabled: boolean; onSelect: (board: string) => void }) {
-  if (boards.length > 16) return <div className="board-chips"><label className="board-chips-label" htmlFor="active-board">榜单</label><select id="active-board" className="board-select" aria-label="榜单筛选" value={board ?? ''} disabled={disabled || board === null} onChange={event => onSelect(event.target.value)}>{board === null && <option value="">正在读取榜单…</option>}{boards.map(value => <option key={value}>{value}</option>)}<option value={COLLECTED_LIBRARY}>全部收录（持续扩充）</option></select></div>;
-  return <div className="board-chips" role="group" aria-label="榜单筛选"><span className="board-chips-label">榜单</span>
-    {board === null && <span className="muted small">正在读取榜单…</span>}
-    {orderBoardChips(boards).map(value => <button key={value} className={`board-chip${board === value ? ' active' : ''}`} title={value} aria-pressed={board === value} disabled={disabled} onClick={() => onSelect(value)}>{boardChipLabel(value)}</button>)}
-    {board !== null && <button className={`board-chip${board === COLLECTED_LIBRARY ? ' active' : ''}`} aria-pressed={board === COLLECTED_LIBRARY} disabled={disabled} onClick={() => onSelect(COLLECTED_LIBRARY)}>全部收录</button>}
-  </div>;
+/**
+ * The list to show: the remembered one when the 大类 still offers it; else, for a format hot board, the chosen 大类's own
+ * hot board; else the platform's default list.
+ */
+function shownList(platform: RankPlatform, lists: RankList[], id: string, category: RankCategory | null): RankList | null {
+  const remembered = lists.find(list => list.id === id);
+  if (remembered) return remembered;
+  const previous = platform.lists.find(list => list.id === id);
+  const own = previous?.category && category ? lists.find(list => list.category === category) : undefined;
+  return own ?? lists.find(list => list.id === platform.defaultList) ?? lists[0] ?? null;
 }
 
 /**
- * Platform choice of 作品数据: 抖音搜索 first, then the collected platforms with 绿泡泡短剧 beside 红果短剧.
- * Douyin is live search through DTK, not a collected platform, so choosing it shows the search instead of a catalog.
+ * One page of a platform's 全部收录, or a text search over it. Dates filter by first-collected day; a search covers every date.
+ * Pages are held per query for this tab and stored as display copies; the stored copy shows while the station is asked again.
  */
-function PlatformTabs({ platform, douyin, onPlatform, onDouyin }: { platform: Platform; douyin: boolean; onPlatform: (value: Platform) => void; onDouyin: () => void }) {
-  const tab = (key: string, label: string, active: boolean, dot: string, onClick: () => void) => <button key={key} className={active ? 'active' : ''} aria-pressed={active} onClick={onClick}><span className={`platform-dot dot-${dot}`} />{label}</button>;
-  return <div className="platform-tabs" aria-label="平台筛选">
-    {tab('douyin-search', '抖音搜索', douyin, 'douyin', onDouyin)}
-    {DATA_PLATFORMS.map(value => tab(value, PLATFORM_LABELS[value], !douyin && platform === value, value, () => onPlatform(value)))}
-  </div>;
-}
-
-function Catalog({ platform, tabs, search, version, openDetail, notify, onChanged, cache }: {
-  platform: Platform; tabs: ReactNode;
-  search: string; version: number; openDetail: (id: string, board?: string) => void; notify: Notify; onChanged: () => void; cache: CatalogDisplayCache;
+function CollectedPanel({ platform, label, request: scope, bar, onTag, onSort, onPage, version, cache, openDetail, notify, onChanged }: {
+  platform: Platform; label: string; request: CollectedRequest; bar: Bar;
+  onTag: (tag: string) => void; onSort: (sort: CollectedRequest['sort']) => void; onPage: (page: number) => void;
+  version: number; cache: CatalogDisplayCache; openDetail: (id: string, board?: string) => void; notify: Notify; onChanged: () => void;
 }) {
-  const selected = useRef(cache.selection(platform)).current;
-  const directory = cache.directory(platform)?.value;
-  const [snapshot, setSnapshot] = useState<{ query: string; value: CatalogResponse; savedAt: number } | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [, rerender] = useReducer((value: number) => value + 1, 0);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [tag, setTag] = useState(selected?.tag ?? '');
-  const [facetSnapshot, setFacetSnapshot] = useState<{ query: string; value: TopicFacets } | null>(null);
-  const [facetError, setFacetError] = useState('');
-  const [sort, setSort] = useState(selected?.sort ?? (platform === 'douyin' ? 'plays' : 'rank'));
-  const [page, setPage] = useState(selected?.page ?? 1);
-  const [board, setBoard] = useState<string | null>(selected?.board || directory?.defaultBoard || (directory ? COLLECTED_LIBRARY : null));
-  const boardRef = useRef(board);
-  boardRef.current = board;
-  const [boards, setBoards] = useState<string[]>(directory?.boards ?? []);
-  const [boardError, setBoardError] = useState('');
   const [retry, setRetry] = useState(0);
-  const [period, setPeriod] = useState<BoardPeriod>(selected?.period ?? 'day');
-  const [date, setDate] = useState('');
-  const [format, setFormat] = useState<DramaFormat>(platform === 'hongguo' ? selected?.format ?? '' : '');
-  const monitoring = platform === 'douyin';
-  const searching = Boolean(search.trim());
-  const library = board === COLLECTED_LIBRARY;
-  const ranking = !monitoring && !searching && !library;
-  const listing = board !== null && !ranking;
-  const effectiveSort = (searching || library) && !monitoring ? 'recent' : sort;
-  const selectBoard = (value: string) => { setBoard(value); setTag(''); setPage(1); };
+  const searching = Boolean(scope.q.trim());
+  const queryText = collectedQuery(scope);
+  const snapshot = cache.catalog(queryText);
+  const catalog = snapshot?.value ?? null;
+  const displayingSaved = snapshot?.version === -1;
   useEffect(() => {
-    let cancelled = false;
-    setBoardError('');
-    request<BoardDirectory>(`/api/boards?platform=${platform}`).then(value => {
-      if (cancelled) return;
-      cache.saveDirectory(platform, value);
-      setBoards(value.boards);
-      const current = boardRef.current;
-      const next = current && (current === COLLECTED_LIBRARY || value.boards.includes(current)) ? current : value.defaultBoard ?? COLLECTED_LIBRARY;
-      if (current !== next) selectBoard(next);
-    }).catch((reason: Error) => { if (!cancelled) setBoardError(reason.message); });
-    return () => { cancelled = true; };
-  }, [cache, platform, version, retry]);
-  const previousSearch = useRef(search);
-  useEffect(() => { if (previousSearch.current !== search) { setPage(1); previousSearch.current = search; } }, [search]);
-  useEffect(() => { if (board !== null && !searching) cache.remember(platform, { board, page, tag, sort, period, ...(format ? { format } : {}) }); }, [cache, platform, board, page, tag, sort, period, format, searching]);
-  const query = new URLSearchParams({ origin: 'live', sort: effectiveSort, page: String(page), limit: '10' });
-  query.set('platform', platform);
-  if (board && !searching && !library) query.set('board', board);
-  if (search.trim()) query.set('q', search.trim());
-  if (tag) query.set('tag', tag);
-  const queryText = query.toString();
-  const cached = listing ? cache.catalog(queryText) : null;
-  const currentSnapshot = snapshot?.query === queryText ? snapshot : cached;
-  const catalog = listing ? currentSnapshot?.value ?? null : null;
-  const savedAt = currentSnapshot?.savedAt;
-  const displayingSaved = Boolean(catalog && snapshot?.query !== queryText);
-  useEffect(() => {
-    if (!listing) return;
+    if (cache.catalog(queryText)?.version === version) { setLoading(false); setError(''); return; }
     let cancelled = false;
     setLoading(true); setError('');
     const timer = setTimeout(() => request<CatalogResponse>(`/api/works?${queryText}`).then(value => {
       if (cancelled) return;
-      if (page > 1 && (page - 1) * value.limit >= value.total) { setPage(1); return; }
-      const savedAt = cache.saveCatalog(queryText, value);
-      setSnapshot({ query: queryText, value, savedAt });
-    }).catch((reason: Error) => !cancelled && setError(reason.message)).finally(() => !cancelled && setLoading(false)), search ? 220 : 0);
+      if (scope.page > 1 && (scope.page - 1) * value.limit >= value.total) { onPage(1); return; }
+      cache.saveCatalog(queryText, value, version);
+      rerender();
+    }).catch((reason: Error) => !cancelled && setError(reason.message)).finally(() => !cancelled && setLoading(false)), searching ? 220 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [cache, queryText, version, retry, search, listing, page]);
-  const facetQuery = new URLSearchParams();
-  facetQuery.set('platform', platform);
-  if (board && !searching && !library) facetQuery.set('board', board);
-  if (search.trim()) facetQuery.set('q', search.trim());
-  const facetQueryText = facetQuery.toString();
+  }, [cache, queryText, version, retry, searching]);
+  const facetQueryText = collectedFacetQuery(scope);
+  const [facetSnapshot, setFacetSnapshot] = useState<{ query: string; value: TopicFacets } | null>(null);
+  const [facetError, setFacetError] = useState('');
   const facets = facetSnapshot?.query === facetQueryText ? facetSnapshot.value : cache.facet(facetQueryText)?.value ?? { groups: [] };
   useEffect(() => {
-    if (!listing) return;
     let cancelled = false;
     setFacetError('');
     const timer = setTimeout(() => request<TopicFacets>(`/api/facets?${facetQueryText}`).then(value => {
       if (!cancelled) { cache.saveFacets(facetQueryText, value); setFacetSnapshot({ query: facetQueryText, value }); }
-    }).catch((reason: Error) => { if (!cancelled) setFacetError(reason.message); }), search ? 220 : 0);
+    }).catch((reason: Error) => { if (!cancelled) setFacetError(reason.message); }), searching ? 220 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [cache, facetQueryText, version, retry, search, listing]);
+  }, [cache, facetQueryText, version, retry, searching]);
   const metricColumns = platformMetricColumns[platform];
-  const formats = platform === 'hongguo' && ranking;
-  const selectFormat = (value: DramaFormat) => { setFormat(value); if (board !== null) selectBoard(boardForFormat(board, value, boards)); };
-  const shownBoards = formats ? formatBoards(boards, format) : boards;
-  useEffect(() => {
-    if (!formats || board === null || shownBoards.includes(board)) return;
-    const next = boardForFormat(board, format, boards);
-    if (next !== board) selectBoard(next);
-  }, [formats, board, format, boards]);
-  const chips = <>{formats && <FormatTabs format={format} disabled={searching} onSelect={selectFormat} />}<BoardChips boards={shownBoards} board={board} disabled={searching} onSelect={selectBoard} /></>;
-  return <section className="panel catalog-panel">
-    <div className="panel-heading"><div><h2>{searching ? '平台内搜索结果' : library ? `${PLATFORM_LABELS[platform]}作品库` : monitoring ? '抖音作品监测' : '作品榜单'}{listing && <span className="count-badge">{catalog?.total ?? '—'}</span>}</h2><p>{searching ? `搜索${PLATFORM_LABELS[platform]}的全部已采作品；清空关键词可返回所选榜单。` : library ? '查看持续发现与历史补采中已收录的全部作品' : monitoring ? '查看已采集的视频数据与来源' : '按日、周、月查看平台榜单；周榜与月榜由本站按日榜计算'}</p></div>{listing && <a className="button button-outline export-button" href={applicationUrl(`/api/export?${queryText}`)} download><ArrowDownToLine size={15} />导出清单</a>}</div>
-    {tabs}
-    {platform === 'lvpaopao' && <LvpaopaoStatusBar />}
-    {ranking && board !== null ? <>
-      {boardError && <div className="facet-error" role="alert">榜单目录更新暂未完成：{boardError}<button onClick={() => setRetry(value => value + 1)}>重试</button></div>}
-      <BoardPeriodPanel key={board} platform={platform} board={board} format={formats ? format : ''} boards={orderBoardChips(boards)} chips={chips} period={period} onPeriod={setPeriod} date={date} onDate={setDate} version={version} cache={cache} openDetail={openDetail} notify={notify} onChanged={onChanged} />
-    </> : <>
-    <div className="board-picker">{chips}<p>{searching ? '正在搜索当前平台的全部已采作品，清空关键词后恢复所选榜单。' : library ? '按最近观测展示该平台已收录的全部作品，包含目录补采和榜单历史；每条保留其实际来源与观测时间。' : monitoring ? '当前为所选创作者的公开视频监测，不代表抖音全站短剧榜。' : '正在读取该平台的榜单目录。'}</p></div>
-    {facetError && <div className="facet-error" role="alert">题材更新暂时未完成：{facetError}<button onClick={() => setRetry(value => value + 1)}>重试</button></div>}<TopicFilters groups={facets.groups} selected={tag} onSelect={(id) => { setTag(id); setPage(1); }} />
-    <div className="catalog-toolbar"><span className="muted small">当前筛选 {catalog?.total ?? '—'} 部作品{monitoring && ' · 视频粒度，非整剧榜单'}</span><div className="toolbar-right"><span className="muted small">排序</span><select aria-label="作品排序" value={effectiveSort} onChange={(event) => { setSort(event.target.value as typeof sort); setPage(1); }}>{monitoring && <><option value="plays">本库播放排序</option><option value="published">视频发布时间</option></>}<option value="recent">最近采集</option></select></div></div>
-    {catalog && <div className="catalog-freshness" data-testid="catalog-freshness" aria-live="polite"><span>{error || boardError ? `更新暂未完成，已保留上次结果：${error || boardError}` : loading ? '正在后台核对本站结果，当前内容可继续查看' : '已读取本站最新结果'}{savedAt && ` · 页面保存于 ${dateText(new Date(savedAt).toISOString(), true)}`}</span><button className="button button-outline" onClick={onChanged} aria-label="刷新榜单数据"><RefreshCw size={13} />刷新数据</button></div>}
-    {(error || boardError) && !catalog ? <Empty title="暂时无法加载作品" description={error || boardError} action={<button className="button button-soft" onClick={() => setRetry((value) => value + 1)}>重新加载</button>} /> : board === null || loading && !catalog ? <Loading /> : !catalog?.items.length ? <Empty title={search ? '没有找到匹配的作品' : '这个筛选下还没有作品'} description={'试试其他关键词、平台或榜单，也可在采集管理中查看更新状态。'} /> : <div className="table-scroll" aria-busy={loading}><table className="work-table"><thead><tr><th>作品</th><th>{library ? '平台 / 来源' : monitoring ? '平台 / 数据范围' : '平台 / 榜单'}</th>{metricColumns.map(column => <th className="metric-cell" key={column.key}>{column.label}</th>)}<th className="script-cell">剧本</th>{(platform === 'fanqie' || platform === 'qimao') && <th className="script-cell">原小说</th>}</tr></thead><tbody>{catalog.items.map((work) => {
-      return <tr key={work.id} data-testid="work-row"><td><WorkLink work={work} onOpen={() => openDetail(work.id, undefined)} /></td><td><PlatformBadge platform={work.platform} short /><div className="board-label">{work.board || '作品库'}<OriginBadge origin={work.origin} /></div><div className="work-observed">最后已知观测 {dateText(work.observedAt, true)}</div><div className="work-observed" data-testid="metrics-time">{metricsTime(work)}</div></td>{metricColumns.map(column => <td className="metric-cell" key={column.key}><strong>{column.read(work)}</strong></td>)}<td className="script-cell"><ScriptDownload script={work.script} pending={displayingSaved} notify={notify} onChanged={onChanged} /></td>{(platform === 'fanqie' || platform === 'qimao') && <td className="script-cell"><OriginalDownload work={work} pending={displayingSaved} notify={notify} /></td>}</tr>;
+  return <div className="board-period" data-testid="collected-panel">
+    {bar(scope.range)}
+    <div className="board-hero"><div className="board-hero-heading"><span className={`collector-logo logo-${platform}`} aria-hidden="true">{PLATFORM_GLYPHS[platform]}</span><div>
+      <h3>{searching ? `${label} · 平台内搜索结果` : `${label} · 全部收录`}<span className="count-badge">{catalog?.total ?? '—'}</span></h3>
+      <p>{searching ? `搜索${label}的全部已采作品，不限收录日期；清空关键词可回到所选榜单。` : scope.range ? '按收录日期（第一次采到）筛选，包含目录补采和榜单历史。' : '该平台已收录的全部作品，包含目录补采和榜单历史；每条保留实际来源与观测时间。'}</p>
+    </div></div></div>
+    {facetError && <div className="facet-error" role="alert">题材更新暂时未完成：{facetError}<button onClick={() => setRetry(value => value + 1)}>重试</button></div>}<TopicFilters groups={facets.groups} selected={scope.tag} onSelect={onTag} />
+    <div className="catalog-toolbar"><span className="muted small">当前筛选 {catalog?.total ?? '—'} 部作品</span><div className="toolbar-right"><span className="muted small">排序</span>
+      <select aria-label="作品排序" value={scope.sort} onChange={event => onSort(event.target.value as CollectedRequest['sort'])}><option value="heat">热度</option><option value="recent">最近采集</option></select>
+      <a className="button button-outline export-button" href={applicationUrl(`/api/export?${queryText}`)} download><ArrowDownToLine size={15} />导出清单</a></div></div>
+    {catalog && <div className="catalog-freshness" data-testid="catalog-freshness" aria-live="polite"><span>{error ? `更新暂未完成，已保留上次结果：${error}` : loading ? '正在后台核对本站结果，当前内容可继续查看' : '已读取本站最新结果'}{displayingSaved && snapshot && ` · 页面保存于 ${dateText(new Date(snapshot.savedAt).toISOString(), true)}`}</span><button className="button button-outline" onClick={onChanged} aria-label="刷新榜单数据"><RefreshCw size={13} />刷新数据</button></div>}
+    {error && !catalog ? <Empty title="暂时无法加载作品" description={error} action={<button className="button button-soft" onClick={() => setRetry(value => value + 1)}>重新加载</button>} /> : !catalog ? <Loading /> : !catalog.items.length ? <Empty title={searching ? '没有找到匹配的作品' : '这个筛选下还没有作品'} description="试试其他关键词、大类、日期或榜单，也可在采集管理中查看更新状态。" /> : <div className="table-scroll" aria-busy={loading}><table className="work-table"><thead><tr><th>作品</th><th>平台 / 来源</th>{metricColumns.map(column => <th className="metric-cell" key={column.key}>{column.label}</th>)}<th className="script-cell">剧本</th>{(platform === 'fanqie' || platform === 'qimao') && <th className="script-cell">原小说</th>}</tr></thead><tbody>{catalog.items.map(work => {
+      return <tr key={work.id} data-testid="work-row"><td><WorkLink work={work} onOpen={() => openDetail(work.id, undefined)} /></td><td><PlatformBadge platform={work.platform} short /><div className="board-label">{work.board || '作品库'}<OriginBadge origin={work.origin} /></div><div className="work-observed" data-testid="first-collected">收录于 {dateText(work.firstCollectedAt ?? work.observedAt)}</div><div className="work-observed">最后已知观测 {dateText(work.observedAt, true)}</div><div className="work-observed" data-testid="metrics-time">{metricsTime(work)}</div></td>{metricColumns.map(column => <td className="metric-cell" key={column.key}><strong>{column.read(work)}</strong></td>)}<td className="script-cell"><ScriptDownload script={work.script} pending={displayingSaved} notify={notify} onChanged={onChanged} /></td>{(platform === 'fanqie' || platform === 'qimao') && <td className="script-cell"><OriginalDownload work={work} pending={displayingSaved} notify={notify} /></td>}</tr>;
     })}</tbody></table></div>}
-    <div className="table-footer"><span><span className="tiny-dot" />真实采集 · 仅覆盖已访问的榜单与目录</span><div className="pagination"><span>{catalog?.total || 0} 部作品</span><button className="icon-button" aria-label="上一页" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)}><ChevronLeft size={15} /></button><span className="page-number">{page}</span><button className="icon-button" aria-label="下一页" disabled={!catalog || page * catalog.limit >= catalog.total || loading} onClick={() => setPage((value) => value + 1)}><ChevronRight size={15} /></button></div></div>
-    </>}
+    <div className="table-footer"><span><span className="tiny-dot" />来自各平台公开页面 · 只含已采集的榜单和目录</span><div className="pagination"><span>{catalog?.total || 0} 部作品</span><button className="icon-button" aria-label="上一页" disabled={scope.page <= 1 || loading} onClick={() => onPage(scope.page - 1)}><ChevronLeft size={15} /></button><span className="page-number">{scope.page}</span><button className="icon-button" aria-label="下一页" disabled={!catalog || scope.page * catalog.limit >= catalog.total || loading} onClick={() => onPage(scope.page + 1)}><ChevronRight size={15} /></button></div></div>
+  </div>;
+}
+
+/**
+ * 作品数据 of one platform: the filter bar over the chosen list. A board ranks by date; 全部收录 lists collected works;
+ * Douyin offers its 全部收录 and 抖音日增榜. The page's search box searches the platform's collected works.
+ */
+function Catalog({ options, platform, category, onCategory, onPlatform, onDouyinSearch, search, version, openDetail, notify, onChanged, cache }: {
+  options: RankOptions; platform: RankPlatform; category: RankCategory | null; onCategory: (category: RankCategory | null) => void;
+  onPlatform: (platform: Platform) => void; onDouyinSearch: () => void;
+  search: string; version: number; openDetail: (id: string, board?: string) => void; notify: Notify; onChanged: () => void; cache: CatalogDisplayCache;
+}) {
+  const selected = useRef(cache.selection(platform.id)).current;
+  const [listId, setListId] = useState(selected?.list ?? platform.defaultList);
+  const [date, setDate] = useState<DateChoice>(selected?.date ?? { preset: 'all' });
+  const [sort, setSort] = useState<CollectedRequest['sort']>(selected?.sort ?? 'heat');
+  const [tag, setTag] = useState(selected?.tag ?? '');
+  const [page, setPage] = useState(selected?.page ?? 1);
+  const today = beijingToday();
+  const shownCategory = platform.categories ? category : null;
+  const lists = listsFor(platform, shownCategory);
+  const list = shownList(platform, lists, listId, shownCategory);
+  const board = list ? ranksByDate(list) : false;
+  const choice = choiceFor(date, board);
+  const range = resolveDates(choice, today);
+  const searching = Boolean(search.trim());
+  const previousSearch = useRef(search);
+  useEffect(() => { if (previousSearch.current !== search) { setPage(1); previousSearch.current = search; } }, [search]);
+  useEffect(() => { setPage(1); }, [shownCategory]);
+  useEffect(() => { if (list && !searching) cache.remember(platform.id, { list: list.id, page, sort, tag, date: choice }); }, [cache, platform.id, list?.id, page, sort, tag, choice.preset, choice.from, choice.to, searching]);
+  const categoryLabel = shownCategory ? options.categories.find(item => item.id === shownCategory)?.label ?? null : null;
+  const categories = Object.fromEntries(options.categories.map(item => [item.id, item.label]));
+  const locked = searching && platform.id !== 'douyin';
+  const bar: Bar = (shown, note) => <RankBar options={options} platform={platform.id} category={shownCategory} list={list} date={choice} shown={shown} today={today} locked={locked} dateNote={note}
+    onCategory={onCategory} onPlatform={onPlatform} onSearch={onDouyinSearch} onList={id => { setListId(id); setTag(''); setPage(1); }} onDate={value => { setDate(value); setPage(1); }} />;
+  const collected = (q: string) => <CollectedPanel platform={platform.id} label={platform.label} request={{ platform: platform.id, sort, page, category: shownCategory, range, q, tag }} bar={bar}
+    onTag={value => { setTag(value); setPage(1); }} onSort={value => { setSort(value); setPage(1); }} onPage={setPage} version={version} cache={cache} openDetail={openDetail} notify={notify} onChanged={onChanged} />;
+  const body = !list ? <>{bar(null)}<Empty title="这个平台还没有可看的榜单" description="等采集到榜单后，这里会列出来。" /></>
+    : platform.id === 'douyin' ? (list.kind === 'douyin-gain' && !searching
+      ? <DouyinGainPanel category={shownCategory} categories={categories} range={range} bar={bar} version={version} openDetail={openDetail} onChanged={onChanged} />
+      : <DouyinCollectionPanel category={shownCategory} categories={categories} range={range} q={search} bar={bar} version={version} openDetail={openDetail} onChanged={onChanged} />)
+      : searching || list.kind === 'collected' ? collected(search)
+        : <BoardPeriodPanel key={list.id} platform={platform.id} board={list.id} label={list.label} category={shownCategory} categoryLabel={categoryLabel} ownCategory={list.category} range={range}
+          boards={lists.filter(item => item.kind === 'board').map(item => item.id)} bar={bar} onDay={day => setDate({ preset: 'custom', from: day, to: day })}
+          version={version} cache={cache} openDetail={openDetail} notify={notify} onChanged={onChanged} />;
+  return <section className="panel catalog-panel">
+    <div className="panel-heading"><div><h2>数据榜</h2><p>{searching ? `正在搜索${platform.label}的全部已采作品，清空关键词后回到所选榜单。` : '大类 · 平台 · 榜单 · 日期，和管理台、桌面 Muse 同一套筛选'}</p></div></div>
+    {platform.id === 'lvpaopao' && <LvpaopaoStatusBar />}
+    {body}
   </section>;
 }
 
@@ -235,6 +227,10 @@ export function App() {
     return { session: bootstrap.session, cache };
   });
   const [platform, setPlatform] = useState<Platform>(initial?.cache.platform ?? 'hongguo');
+  const [category, setCategory] = useState<RankCategory | null>(initial?.cache.category ?? null);
+  // The filter bar's options: embedded or saved first, then re-read from the station on every data version.
+  const [options, setOptions] = useState<RankOptions | null>(() => initial?.cache.options()?.value ?? null);
+  const [optionsError, setOptionsError] = useState('');
   // 抖音搜索 is shown in place of a platform catalog; it is not a remembered platform choice.
   const [douyin, setDouyin] = useState(false);
   const [version, setVersion] = useState(0);
@@ -261,7 +257,7 @@ export function App() {
     sessionSequence.current++;
     collectorsSequence.current++;
     cacheRef.current?.clear(); cacheRef.current = null;
-    setDisplayCache(null); setSession(null); setCollectors([]); collectorsRef.current = [];
+    setDisplayCache(null); setSession(null); setOptions(null); setCollectors([]); collectorsRef.current = [];
     setDetailId(null); setToast(null); setLoadError(''); setAuthError('当前账号或权限已变化，请重新确认账号后查看数据。');
   }, []);
   const verifySession = useCallback(async () => {
@@ -276,7 +272,7 @@ export function App() {
         advanceRequestIdentity();
         cacheRef.current?.clear();
         const next = new CatalogDisplayCache(catalogStorage(), window.location.origin, value);
-        cacheRef.current = next; setDisplayCache(next); setPlatform(next.platform);
+        cacheRef.current = next; setDisplayCache(next); setPlatform(next.platform); setCategory(next.category); setOptions(next.options()?.value ?? null);
         setView('overview'); setSearch(''); setDetailId(null); setToast(null);
         collectorsSequence.current++; collectorsRef.current = []; setCollectors([]);
       }
@@ -313,6 +309,14 @@ export function App() {
     }).catch((reason: Error) => { if (!cancelled && sequence === collectorsSequence.current) setLoadError(reason.message); });
     return () => { cancelled = true; };
   }, [version, session?.id, session?.role, acceptCollectors]);
+  useEffect(() => {
+    if (!session || !displayCache) return;
+    let cancelled = false;
+    setOptionsError('');
+    request<RankOptions>('/api/rank/options').then(value => { if (!cancelled) { displayCache.saveOptions(value); setOptions(value); } })
+      .catch((reason: Error) => { if (!cancelled) setOptionsError(reason.message); });
+    return () => { cancelled = true; };
+  }, [displayCache, session?.id, version]);
   useEffect(() => { if (session && session.role !== 'admin' && (view === 'collectors' || view === 'douyin-accounts')) setView('overview'); }, [session, view]);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(null), toast.error ? 8000 : 4000); return () => clearTimeout(timer); }, [toast]);
   useEffect(() => {
@@ -332,8 +336,10 @@ export function App() {
     const handler = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key === 'k') { event.preventDefault(); searchInput.current?.focus(); } };
     document.addEventListener('keydown', handler); return () => document.removeEventListener('keydown', handler);
   }, []);
-  const platformTabs = displayCache ? <PlatformTabs platform={platform} douyin={douyin}
-    onPlatform={value => { displayCache.remember(value); setPlatform(value); setDouyin(false); }} onDouyin={() => { setDouyin(true); setSearch(''); }} /> : null;
+  const rankPlatform = options ? options.platforms.find(item => item.id === platform) ?? options.platforms.find(item => item.id === options.defaults.platform) ?? options.platforms[0] : undefined;
+  const choosePlatform = (value: Platform) => { displayCache?.remember(value); setPlatform(value); setDouyin(false); };
+  const openDouyinSearch = () => { setDouyin(true); setSearch(''); };
+  const chooseCategory = (value: RankCategory | null) => { displayCache?.rememberCategory(value); setCategory(value); };
   const visibleNavigation = navigation.filter(item => !['collectors', 'douyin-accounts'].includes(item.id) || session?.role === 'admin');
   return <div className="app-shell">
     <main className="content">
@@ -343,7 +349,11 @@ export function App() {
       {view === 'douyin-accounts' && session?.role === 'admin' ? <div className="view-heading"><p>管理搜索用的抖音小号：添加、检查登录、删除。cookie 只提交一次，不会显示。</p><button className="button button-outline" onClick={refresh}><RefreshCw size={14} />刷新状态</button></div> : view === 'collectors' && session?.role === 'admin' ? <div className="view-heading"><p>设置更新频率，查看最近成功和下次采集时间。</p><button className="button button-outline" onClick={refresh}><RefreshCw size={14} />刷新状态</button></div> : view === 'overview' && !douyin ? <section className="data-search" aria-label="搜索作品库"><Search size={25} strokeWidth={1.65} /><input ref={searchInput} data-testid="global-search" aria-label="搜索作品" placeholder="搜索作品名、作者或关键词" value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') setSearch(''); }} />{search ? <button className="icon-button" aria-label="清空搜索" onClick={() => setSearch('')}><X size={21} /></button> : <kbd>⌘ K</kbd>}</section> : null}
       {loadError && <div className="notice notice-error" role="alert"><Activity size={17} /><span>读取数据失败：{loadError}</span><button onClick={refresh}>重试</button></div>}
       {!session && (authError ? <Empty title="暂时无法确认账号" description={authError} action={<button className="button button-soft" onClick={() => void verifySession()}>重新确认账号</button>} /> : <Loading />)}
-      {view === 'overview' && session && displayCache && (douyin ? <DouyinSearch key={displayCache.scope} openDetail={openDetail} notify={notify} tabs={platformTabs} /> : <Catalog cache={displayCache} key={`${displayCache.scope}:${platform}`} platform={platform} tabs={platformTabs} search={search} version={version} openDetail={openDetail} notify={notify} onChanged={refresh} />)}
+      {view === 'overview' && session && displayCache && (!options || !rankPlatform
+        ? optionsError ? <Empty title="暂时无法读取筛选项" description={optionsError} action={<button className="button button-soft" onClick={refresh}>重新加载</button>} /> : <Loading />
+        : douyin ? <DouyinSearch key={displayCache.scope} openDetail={openDetail} notify={notify} tabs={<div className="rank-bar"><PlatformRow options={options} platform={rankPlatform.id} searching onPlatform={choosePlatform} onSearch={openDouyinSearch} /></div>} />
+          : <Catalog cache={displayCache} key={`${displayCache.scope}:${rankPlatform.id}`} options={options} platform={rankPlatform} category={category} onCategory={chooseCategory}
+            onPlatform={choosePlatform} onDouyinSearch={openDouyinSearch} search={search} version={version} openDetail={openDetail} notify={notify} onChanged={refresh} />)}
       {view === 'hits' && session && displayCache && <HitBoard key={displayCache.scope} version={version} notify={notify} onChanged={refresh} openDetail={openDetail} />}
       {view === 'bookshelf' && session && displayCache && <Bookshelf key={displayCache.scope} version={version} onChanged={refresh} openDetail={openDetail} notify={notify} />}
       {view === 'collectors' && session?.role === 'admin' && displayCache && <Collectors key={displayCache.scope} statuses={collectors} refresh={refresh} notify={notify} />}

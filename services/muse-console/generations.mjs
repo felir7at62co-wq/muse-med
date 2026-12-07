@@ -11,13 +11,15 @@
  * `upstream_request_id` when 剧变 named the refused or unusable call); it is
  * kept for administrators and not part of the generation answers. `model` and the cost belong to the channel that delivered.
  * `cost_fen` is the gateway's quote (`estimated`) until settled (`exact`); a refunded failure is 0 `exact`; null is unpriced.
+ * `cost_micros` is null unless 剧变's own charge settled the job: it then holds that amount in micro-yuan and `cost_fen` its whole-fen ceiling,
+ * which the spend sums keep adding.
  */
 import {createHash} from 'node:crypto';
 
-const SOURCE_COLUMNS=['id','account_id','kind','provider','model','status','project','prompt_preview','prompt_head','units_json','cost_fen','cost_state',
+const SOURCE_COLUMNS=['id','account_id','kind','provider','model','status','project','prompt_preview','prompt_head','units_json','cost_fen','cost_micros','cost_state',
  'carded','outputs_json','error_kind','error_text','attempts_json','purpose','episode','started_at','finished_at','updated_at'];
 /** Columns a gateway table of an earlier version may lack; they are copied as null until it has them. */
-const OPTIONAL_COLUMNS=new Set(['attempts_json','purpose','episode']);
+const OPTIONAL_COLUMNS=new Set(['attempts_json','purpose','episode','cost_micros']);
 /** Purposes the gateway accepts for a generation job. */
 export const PURPOSES=['asset','shot','poster','other'];
 /** Kinds of generation jobs. */
@@ -25,6 +27,9 @@ export const KINDS=['image','video','upscale','erase'];
 /** Job states. */
 export const STATES=['queued','running','done','failed','canceled','uncertain'];
 const DAY=86_400_000,OVERLAP=120_000,BATCH=5000,SCAN=2000,MAX_DAYS=31;
+/** What the gateway stored for a failed named image model before 12-06. The gateway reads it back as MODEL_UNAVAILABLE, and the console does the same; the database keeps it. */
+const OLD_EXPLICIT_IMAGE='这个模型的供应商暂时不可用；用 muse-image 会自动换其他渠道',MODEL_UNAVAILABLE='这个模型现在不能用';
+const errorText=item=>item.kind==='image'&&item.error_text===OLD_EXPLICIT_IMAGE?MODEL_UNAVAILABLE:String(item.error_text??'').slice(0,160);
 
 /**
  * Create the generation tables in the export database.
@@ -33,12 +38,12 @@ const DAY=86_400_000,OVERLAP=120_000,BATCH=5000,SCAN=2000,MAX_DAYS=31;
  */
 export function generationsSchema(db){
  db.exec(`CREATE TABLE IF NOT EXISTS generations(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,kind TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,
-   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,purpose TEXT,episode INTEGER,
+   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_micros INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,purpose TEXT,episode INTEGER,
    started_at INTEGER NOT NULL,finished_at INTEGER,updated_at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS generations_time ON generations(started_at,id);
   CREATE INDEX IF NOT EXISTS generations_account_time ON generations(account_id,started_at,id);`);
  const have=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('generations').map(row=>row.name));
- for(const [column,type] of [['attempts_json','TEXT'],['purpose','TEXT'],['episode','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE generations ADD COLUMN ${column} ${type}`);
+ for(const [column,type] of [['attempts_json','TEXT'],['purpose','TEXT'],['episode','INTEGER'],['cost_micros','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE generations ADD COLUMN ${column} ${type}`);
 }
 
 /**
@@ -139,7 +144,7 @@ export function mediaByModel(db,{from,to,accountIds=null}){
 }
 
 /**
- * Today's paid generation without an approval card per person, in fen, for the owner's daily reminder (chat is not charged):
+ * Today's paid generation without an approval card per person, in fen, for the owner's daily reminder (chat never counts):
  * generation jobs the gateway marked as without a card.
  * @param {import('node:sqlite').DatabaseSync} db Export database.
  * @param {{from:number,to:number}} range Today.
@@ -156,6 +161,16 @@ const isoTime=value=>{if(value===null||value==='')return null;const ms=Date.pars
 const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
 const decode=value=>{try{return JSON.parse(Buffer.from(value,'base64url').toString('utf8'));}catch{throw fail('invalid_cursor');}};
 const parseJson=(text,fallback)=>{if(typeof text!=='string')return fallback;try{return JSON.parse(text);}catch{return fallback;}};
+
+/** Micro-yuan in one yuan: the unit of `cost_micros`. */
+export const MICROS_PER_YUAN=1_000_000;
+
+/**
+ * The exact amount of a job settled at 剧变's own charge.
+ * @param {{cost_fen?:number|null,cost_micros?:number|null,cost_state?:string|null}} item Job row.
+ * @returns {number|null} Micro-yuan, or null while the job has only its whole-fen cost.
+ */
+export const exactMicros=item=>item.cost_state==='exact'&&item.cost_fen!==null&&item.cost_fen!==undefined&&Number.isSafeInteger(item.cost_micros)?item.cost_micros:null;
 
 /**
  * Parse and check the list parameters of `/console/api/generations` (contract: generative-cards 「接口定稿」).
@@ -190,12 +205,12 @@ export function generationQuery(params,{viewer,canSee,now}){
 
 function row(item,nameOf){
  const outputs=parseJson(item.outputs_json,[]);
- const list=Array.isArray(outputs)?outputs:[];
+ const list=Array.isArray(outputs)?outputs:[],micros=exactMicros(item);
  return {id:item.id,kind:item.kind,status:item.status,who:{account:item.account_id,name:nameOf(item.account_id)},project:item.project??null,purpose:item.purpose??null,episode:item.episode??null,model:item.model,
   prompt_preview:item.prompt_preview??'',startedAt:new Date(item.started_at).toISOString(),finishedAt:item.finished_at?new Date(item.finished_at).toISOString():null,
-  cost:{fen:item.cost_fen===null||item.cost_state==='unpriced'?null:Number(item.cost_fen),state:item.cost_fen===null?'unpriced':(item.cost_state==='exact'?'exact':item.cost_state==='unpriced'?'unpriced':'estimated'),records:item.cost_fen===null?0:1},
+  cost:{fen:item.cost_fen===null||item.cost_state==='unpriced'?null:Number(item.cost_fen),state:item.cost_fen===null?'unpriced':(item.cost_state==='exact'?'exact':item.cost_state==='unpriced'?'unpriced':'estimated'),records:item.cost_fen===null?0:1,...micros===null?{}:{micros}},
   outputs:list.slice(0,12).map(output=>({ref:String(output?.ref??''),type:output?.kind??output?.type??null,w:output?.w??null,h:output?.h??null,sec:output?.sec??null,thumb:output?.thumb??null,adopted:output?.adopted===true})),
-  moreOutputs:Math.max(0,list.length-12),error:item.error_kind?{kind:item.error_kind,text:String(item.error_text??'').slice(0,160)}:null};
+  moreOutputs:Math.max(0,list.length-12),error:item.error_kind?{kind:item.error_kind,text:errorText(item)}:null};
 }
 
 /**
@@ -267,8 +282,8 @@ function jobWhere({from,to,accountIds=null,family,provider='',model='',status=''
 /**
  * One page of image or video jobs of several people, newest first, for the records page. One SQL query; at most 200 rows.
  * @param {import('node:sqlite').DatabaseSync} db Export database.
- * @param {{from:number,to:number,accountIds:string[]|null,family:'image'|'video',provider?:string,model?:string,status?:string,before?:{startedAt:number,id:string}|null,after?:{startedAt:number,id:string}|null,ids?:string[]|null,limit?:number}} filters `accountIds` null means everyone; an empty list matches nobody. `before` and `after` are keyset cursors (older, newer than a row); `ids` reads only those jobs.
- * @returns {{rows:object[],next:{startedAt:number,id:string}|null}} Rows with their own columns (no prompt head, attempts or output links) and the cursor of the next page.
+ * @param {{from:number,to:number,accountIds:string[]|null,family:'image'|'video',provider?:string,model?:string,status?:string,before?:{startedAt:number,id:string}|null,after?:{startedAt:number,id:string}|null,ids?:string[]|null,limit?:number,offset?:number,count?:boolean}} filters `accountIds` null means everyone; an empty list matches nobody. `before` and `after` are keyset cursors (older, newer than a row); `ids` reads only those jobs.
+ * @returns {{rows:object[],next:{startedAt:number,id:string}|null,total?:number}} Rows with their own columns (no prompt head, attempts or output links), the cursor of the next page and, with `count` (rows to skip in `offset`), how many jobs match.
  */
 export function listJobs(db,filters){
  if(!generationsConnected(db)||(filters.accountIds&&!filters.accountIds.length))return {rows:[],next:null};
@@ -276,9 +291,10 @@ export function listJobs(db,filters){
  let cursor='';
  if(filters.before){cursor=' AND (started_at<? OR (started_at=? AND id<?))';params.push(filters.before.startedAt,filters.before.startedAt,filters.before.id);}
  if(filters.after){cursor+=' AND (started_at>? OR (started_at=? AND id>?))';params.push(filters.after.startedAt,filters.after.startedAt,filters.after.id);}
- const found=db.prepare(`SELECT id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_state,error_kind,started_at,finished_at FROM generations WHERE ${sql}${cursor} ORDER BY started_at DESC,id DESC LIMIT ${limit+1}`).all(...params);
+ const skip=Math.max(0,Math.floor(filters.offset??0)||0);
+ const found=db.prepare(`SELECT id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_micros,cost_state,error_kind,started_at,finished_at FROM generations WHERE ${sql}${cursor} ORDER BY started_at DESC,id DESC LIMIT ${limit+1} OFFSET ${skip}`).all(...params);
  const rows=found.slice(0,limit),last=rows.at(-1);
- return {rows,next:found.length>limit&&last?{startedAt:last.started_at,id:last.id}:null};
+ return {rows,next:found.length>limit&&last?{startedAt:last.started_at,id:last.id}:null,...filters.count?{total:Number(db.prepare(`SELECT count(*) n FROM generations WHERE ${sql}${cursor}`).get(...params).n)}:{}};
 }
 
 /**

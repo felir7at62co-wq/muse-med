@@ -90,6 +90,21 @@ try {
     function Add-Type { throw 'Environment notification is unavailable' }
     try { Send-DshCommandEnvironmentChange } finally { Remove-Item Function:\Add-Type }
     Require ((UserPath) -eq ($desktop + ';' + $invalidPath)) 'a notification failure changed the committed PATH'
+    $muse = Join-Path $Root 'muse home\bin'
+    New-Item -ItemType Directory -Force $muse | Out-Null
+    [IO.File]::WriteAllText((Join-Path $muse 'muse.cmd'), 'fixture')
+    $museOptions = $options.Clone()
+    $museOptions.OwnerKey = $keyRoot + '\MuseOwner'
+    $museBefore = Invoke-DshCommandPath @museOptions -Name 'muse' -Request @{ operation='inspect'; directory=$muse }
+    $muse = $museBefore.directory
+    Require (-not $museBefore.managed) 'the muse command started as registered'
+    [void](Invoke-DshCommandPath @museOptions -Name 'muse' -Request @{ operation='install'; directory=$muse; expected=$museBefore.fingerprint })
+    $museState = Invoke-DshCommandPath @museOptions -Name 'muse' -Request @{ operation='inspect'; directory=$muse }
+    Require ($museState.managed -and $museState.available) 'the muse registration was not recorded'
+    Require ($museState.activeCommand -eq (Join-Path $muse 'muse.cmd')) 'the muse launcher was not detected'
+    Require ((State $desktop).managed) 'the muse registration changed dsh ownership'
+    [void](Invoke-DshCommandPath @museOptions -Name 'muse' -Request @{ operation='remove'; directory=$muse; expected=$museState.fingerprint })
+    Require ((UserPath) -eq ($desktop + ';' + $invalidPath)) 'removing muse changed the dsh PATH entries'
     [void](Apply 'remove' $desktop)
     Require ((UserPath) -eq $invalidPath) 'removal changed invalid user PATH entries'
     'WINDOWS_COMMAND_PATH_OK'

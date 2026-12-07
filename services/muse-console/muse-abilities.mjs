@@ -20,14 +20,17 @@ import {SourceError,dataViewer} from './sources.mjs';
 import {characterImageUrl} from './characters.mjs';
 import {answers} from './answers.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
-import {projectOpener} from './taskdata.mjs';
+import {projectOpener,groupsOf,groupOfPerson} from './taskdata.mjs';
 import * as scriptActions from './actions.mjs';
 import * as taskActions from './actions.mjs';
 import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
 import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
 import {candidateForStart,takeCandidate} from './candidates.mjs';
+import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion,knowledgeHeldFor,graphNodeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
+import {GRAPH_KINDS} from './graph.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS} from './script-origins.mjs';
+import {MUSE} from './who.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -40,18 +43,22 @@ export const ROUTES={
  '/':{never:'只是个跳转：员工去我的用量，其余去用量。'},
  '/services':{never:'只是跳到服务器状态的老地址。'},
  '/spend':{never:'剧目消耗已经改成连接器，这一页不做了。'},
+ '/graph':{ability:'knowledge.links'},
+ '/graph/data':{ability:'knowledge.links'},
+ '/knowledge':{ability:'knowledge.list'},
  '/usage':{ability:'usage.overview'},
  '/usage/person':{ability:'usage.person'},
  '/records':{ability:'records.list'},
  '/records.csv':{ability:'records.save'},
  '/quota':{ability:'quota.view'},
- '/quota/person':{ability:'quota.set_person'},
- '/quota/people':{ability:'quota.set_person'},
- '/quota/groups':{ability:'quota.set_group'},
- '/quota/members':{ability:'quota.set_person'},
+ '/quota/person':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
+ '/quota/people':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
+ '/quota/groups':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
+ '/quota/members':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
+ '/quota/grant':{never:'个人加额度在网页核对收款人、来源和金额后确认，Muse 使用已有的额度工具。'},
  '/quota/transfer':{never:'加额度和收回由网关的额度账本管，Muse 用自己的额度工具转，不走网页表单。'},
- '/quota/department':{ability:'quota.set_department'},
- '/leads':{ability:'quota.set_lead'},
+ '/quota/department':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
+ '/leads':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
  '/server':{ability:'server.status'},
  '/connectors':{ability:'connectors.states'},
  '/connectors/token':{never:'token 只在网页上填，不经过模型；Muse 给出网页链接。'},
@@ -87,6 +94,12 @@ export const ROUTES={
  '/admin/people/undo':{ability:'people.undo'},
  '/skills':{never:'技能市场主人说先不做。'},
  '/scripts':{ability:'scripts.list'},
+ '/exams':{never:'对照考试名单只有主人和管理员在网页上加，Muse 不能改：考试的 Bot 不能自己把考题拿掉。'},
+ '/exams/open':{never:'学习题交卷由主人和管理员在网页上标，或者定稿入库时自动开放；Muse 不能自己开：考试的 Bot 不能给自己交卷开卷。'},
+ '/exams/remove':{never:'对照考试名单只有主人和管理员在网页上拿掉，Muse 不能改：考试的 Bot 不能自己把考题拿掉。'},
+ '/exams/graders':{never:'阅卷 Bot 只有主人和管理员在网页上加，Muse 不能改：Bot 不能把自己加成阅卷 Bot 去读原稿。'},
+ '/exams/graders/remove':{never:'阅卷 Bot 只有主人和管理员在网页上拿掉，Muse 不能改。'},
+ '/scripts/upload':{never:'上传剧本是人在网页上贴正文或选文件；Muse 交稿走 POST /console/api/scripts（Host 的交稿工具），进的是同一个剧本库。'},
  '/releases':{never:'放行记录是给人查的台账；Muse 读自己的放行用 Host 的 transcribe_release（list），那里已经是同一份记录。'},
  '/api/connector-calls':{ability:'connectors.calls'},
  '/api/generations':{ability:'generations.list'},
@@ -117,7 +130,7 @@ export const ROUTES={
 export const ROUTE_PATTERNS=Object.freeze([
  {pattern:/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/,ability:'tasks.tags'},
  {pattern:/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/,abilities:['tasks.edit','tasks.delete','tasks.again']},
- {pattern:/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/,abilities:['scripts.claim','scripts.release','scripts.assign','scripts.shelve']},
+ {pattern:/^\/scripts\/(\d{1,9})\/(claim|release|assign|hold-task|archive|restore)$/,abilities:['scripts.claim','scripts.release','scripts.assign','scripts.task','scripts.shelve']},
  {pattern:/^\/scripts\/(\d{1,9})\/tags(?:\/(undo|restore))?$/,ability:'scripts.lineage'},
  {pattern:/^\/scripts\/(\d{1,9})\/unfinal$/,ability:'scripts.unfinal'},
  {pattern:/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/,abilities:['scripts.save','scripts.finalize']},
@@ -132,11 +145,11 @@ export const ROUTE_PATTERNS=Object.freeze([
  */
 export const PLANNED_ABILITIES=Object.freeze([
  'computers.sign_out','connectors.delete','people.regroup','people.undo',
- 'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','scripts.download',
+ 'scripts.download',
 ]);
 
 /** HTTP status of each failure. */
-export const STATUS={signin:401,invalid:400,forbidden:403,not_found:404,conflict:409,rate_limited:429,unavailable:502};
+export const STATUS={signin:401,invalid:400,forbidden:403,not_found:404,conflict:409,assignee_disabled:409,rate_limited:429,unavailable:502};
 
 /** Longest reply the inbox keeps. */
 export const REPLY_MAX=2000;
@@ -148,8 +161,35 @@ export const VIA_HEADER='x-muse-via';
 /** Every amount in an answer is in fen: 100 fen make ¥1. */
 export const MONEY_UNIT='fen';
 
+/** What Muse is told with a page fewer people than everyone may read (owner 12-04: 主人的页也上服务器，防转给别人). */
+const narrowNotice=readers=>'这一页'+readers+'：内容不要转述、引用或抄给看不了它的人，也不要写进全员能看的笔记、群消息或交稿。';
+/** Points or neighbours knowledge.links answers by default, and at most. */
+const LINKS_PAGE=50,LINKS_MAX=200;
+
 /** Coded failure of one ability call. */
 const fail=code=>Object.assign(Error(code),{code,status:STATUS[code]??400});
+
+/** An account id no organization member has, so a page limited to departments or named people is never this reader's. */
+const COMPANY_READER='audience:company';
+/**
+ * The reach a knowledge read runs with. `audience: "company"`, which Muse sends for a turn the account did not start
+ * (`muse_kb`), reads as a signed-in member of no department, whatever the account's role: only pages everyone in the
+ * company may read. The read is still recorded and held by the exam list under the account and its Bot.
+ * @param {object} ctx Console context of the account.
+ * @param {Record<string,unknown>} args The read's arguments.
+ * @returns {object} The context to read with.
+ */
+function reachOf(ctx,args){
+ if(args.audience===undefined)return ctx;
+ if(args.audience!=='company')throw fail('invalid');
+ return {...ctx,scope:{...ctx.scope,role:'member',id:COMPANY_READER,all:false,sees:new Set()},readsScripts:false};
+}
+/**
+ * The audience an answer was narrowed to, echoed so Muse can refuse an answer from a console that did not narrow it.
+ * @param {Record<string,unknown>} args The read's arguments.
+ * @returns {{audience?:'company'}} `{audience:"company"}` for a narrowed read, otherwise nothing.
+ */
+const echoOf=args=>args.audience==='company'?{audience:'company'}:{};
 
 /**
  * Abilities the desktop's own tools already provide.
@@ -179,13 +219,84 @@ export function abilitiesFor(reach){
  const list=new Map(),add=item=>list.set(item.name,item);
  const admin=reach.manage===true,role=reach.role??(admin?'admin':'member'),sources=reach.sources??{};
  const member=role==='member';
+ add({name:'knowledge.list',kind:'read',title:'知识库：查找',
+  summary:'查找公司规矩、剧的知识页和知识库文档（`docs`：公司页、云上笔记、主人投影上来的页，只列这个账号能读的，`readers` 是谁能看），返回可读 ID。'
+   +'文档按标题和摘要先、正文后匹配，一次 50 篇，`docsNext` 是下一页的 `doc_from`；`sources` 是各个来源，`unavailable` 为真表示暂时读不到，`copied` 是和只给主人的页有大段相同、只有主人看得到的页数。'
+   +'剧本正文用 scripts.read，榜单和播放数据用 data.boards，任务和交付用 tasks.list。用 knowledge.read 查正文。',
+  args:{q:'规矩、剧名或文档里的字',cursor:'剧的上一页的 next',source:'只看一个来源的文档，填 sources 里的 id',doc_from:'文档的上一页的 docsNext',
+   audience:'填 company 时只给全员能读的页，回包带 audience'},
+  run:(viewer,args)=>{
+   const ctx=reachOf(viewer,args);
+   const found=listKnowledge(ctx,{q:typeof args.q==='string'?args.q.slice(0,100):'',cursor:args.cursor,source:typeof args.source==='string'?args.source:undefined,docFrom:args.doc_from});
+   // A page the exam list holds stays listed with `exam`, as scripts.list lists a held script, so Muse knows why it cannot read it.
+   const held=knowledgeHeldFor(ctx);
+   return {...found,dramas:found.dramas.map(row=>{const exam=held({id:row.id,title:row.title,body:''});return exam===null?row:{...row,exam};}),
+    docs:found.docs.map(row=>{const page=readKnowledge(ctx,row.id),exam=page?held(page):null;return exam===null?row:{...row,exam};}),...echoOf(args)};
+  }});
+ add({name:'knowledge.read',kind:'read',title:'知识库：阅读',
+  summary:'读正式正文、当前版本和可见原资料。发建议用返回的当前版本号。文档（`doc-` 开头的 ID）存在 git 里，只读、不收建议：'
+   +'带 `source`、`path`、`updated`、`sha256`、`readers`（谁能看），正文一次最多 12000 字，`more` 是下一段的 `from`。'
+   +'不是全员能看的页带 `notice`：照它说的做，内容只留给能看这一页的人。'
+   +'这一页碰到对照考试的剧时 `body` 是 null，`exam` 说明原因，不要想办法绕过去。',
+  args:{page:'知识页 ID，如 rule-platform，或列表返回的剧、角色、文档 ID',from:'文档正文从第几个字开始，默认 0',audience:'填 company 时只给全员能读的页，回包带 audience'},run:(viewer,args)=>{
+   const ctx=reachOf(viewer,args),page=typeof args.page==='string'?readKnowledge(ctx,args.page):null;
+   if(!page)throw fail('not_found');
+   const {id,title,body,revision,href,links,related,ruleLinks,references,sourceHref,doc}=page;
+   const exam=knowledgeHeldFor(ctx)(page);
+   recordKnowledgeRead(ctx,{page:id,via:'muse',version:doc?doc.sha256:String(revision),outcome:exam===null?'ok':'held'});
+   const shown={id,title,revision,href,references,related,links:[...links,...sourceHref?[{title:'原资料摘录',href:sourceHref}]:[]],rules:ruleLinks,...echoOf(args)};
+   if(!doc)return exam===null?{...shown,body}:{...shown,body:null,exam};
+   const from=Number.isSafeInteger(args.from)&&args.from>0?args.from:0,part=exam===null?body.slice(from,from+DOC_READ_MAX):null;
+   return {...shown,source:doc.source,path:doc.path,updated:doc.updated,summary:doc.summary,sha256:doc.sha256,readers:doc.readers,readOnly:true,body:part,
+    ...doc.narrow?{notice:narrowNotice(doc.readers)}:{},...doc.copies.length?{copiedFrom:doc.copies.map(item=>item.title)}:{},
+    more:part!==null&&from+DOC_READ_MAX<body.length?from+DOC_READ_MAX:null,...exam===null?{}:{exam}};
+  }});
+ add({name:'knowledge.links',kind:'read',title:'知识库：关系',
+  summary:'公司图里的点和连线：公司、部门、小组、人、Bot、剧、项目、角色、榜单作品、技能、知识页；连线有 属于、有、在做、用到、照、出自、'
+   +'讲到（知识页写到的记录）、链到（知识页链到的另一页）。不填 node 时按 q 和 kind 找点；填 node（找到的 `id`）时返回这个点和它的邻居，'
+   +'`direction` 是 out（这个点连向邻居）或 in；`page` 是这个点自己的知识页 ID，交给 knowledge.read 读。只给这个账号在公司图上能看到的，和网页上一样五分钟更新一次。'
+   +'剧或知识页碰到对照考试的剧时带 `exam`，读正文会被拦下，不要想办法绕过去。知识页里写了却对不上任何记录的名字在 `unmatched`，'
+   +'`missing` 是这次没读到的来源。`unmatched` 填 true 时返回所有知识页里对不上的写法，每条带页的 id 和标题，供每晚复查。',
+  args:{node:'点的 id，如 drama:12、person:账号、doc-…',q:'点的名字里的字',kind:'只要一种点：'+GRAPH_KINDS.map(([kind])=>kind).join('、'),unmatched:'true 时列出所有对不上的写法',limit:'最多返回几个，默认 50，最多 200'},
+  run:async(ctx,args)=>{
+   if(typeof ctx.graphFor!=='function')throw fail('unavailable');
+   // The graph names people and spend; it has no company-wide reading.
+   if(args.audience!==undefined)throw fail('invalid');
+   const {graph,missing}=await ctx.graphFor(ctx);
+   const limit=Number.isSafeInteger(args.limit)&&args.limit>0?Math.min(args.limit,LINKS_MAX):LINKS_PAGE;
+   const kind=typeof args.kind==='string'?args.kind:null,held=graphNodeHeldFor(ctx);
+   if(args.unmatched===true){
+    const titles=new Map(graph.nodes.filter(item=>item.kind==='page').map(item=>[item.id,item.label]));
+    return {unmatched:graph.unmatched.slice(0,limit).map(entry=>({...entry,title:titles.get(entry.page)??null})),more:graph.unmatched.length>limit,missing};
+   }
+   const nodeOf=item=>{const exam=held(item);return {id:item.id,kind:item.kind,label:item.label,facts:item.facts,href:item.href,
+    ...item.knowledgeHref?{page:decodeURIComponent(item.knowledgeHref.slice(item.knowledgeHref.lastIndexOf('/')+1))}:{},...item.fen===undefined?{}:{fen:item.fen},...exam===null?{}:{exam}};};
+   if(typeof args.node!=='string'){
+    const want=typeof args.q==='string'?args.q.trim().toLowerCase().slice(0,100):'';
+    const found=graph.nodes.filter(item=>(kind===null||item.kind===kind)&&(!want||item.label.toLowerCase().includes(want)));
+    return {nodes:found.slice(0,limit).map(nodeOf),more:found.length>limit,missing};
+   }
+   const byId=new Map(graph.nodes.map(item=>[item.id,item])),item=byId.get(args.node);
+   if(!item)throw fail('not_found');
+   const near=[];
+   for(const link of graph.edges){
+    const other=link.source===item.id?{direction:'out',id:link.target}:link.target===item.id?{direction:'in',id:link.source}:null;
+    if(other&&(kind===null||byId.get(other.id).kind===kind))near.push({edge:link.label,direction:other.direction,node:byId.get(other.id)});
+   }
+   return {node:nodeOf(item),neighbours:near.slice(0,limit).map(({edge,direction,node})=>({edge,direction,...nodeOf(node)})),more:near.length>limit,
+    ...item.kind==='page'?{unmatched:graph.unmatched.filter(entry=>entry.page===item.id).map(({field,value})=>({field,value}))}:{},missing};
+  }});
+ add({name:'knowledge.suggest',kind:'change',title:'知识库：提建议',asker:'account',summary:'把建议正文交给管理员核对采用。采用后才生成正式版本。',
+  args:{page:'知识页 ID',revision:'knowledge.read 返回的当前版本号',body:'建议的完整正文，最多 4000 字',references:'规矩页 ID 列表；省略则保留当前引用'},
+  plan:planKnowledgeSuggestion,commit:submitKnowledgeSuggestion});
 
  if(!member)add(twinRead('usage',{name:'usage.overview',title:'用量：总览',
-  summary:'今天、7 天、本月或上月的用量：聊天按字计、不算钱，出图和出片按分计；分部门、分人、分模型排行。'
+  summary:'今天、7 天、本月或上月的用量。聊天按 Token 计费，也花钱。钱以 `ledger` 为准（单位分，已花含聊天；`ledger.services` 里的语言模型一项是聊天的钱）；'
+   +'外层的请求记录里，聊天只有 Token 数，`totalFen` 只算出图和出片。分部门、分人、分模型排行。'
    +'组长只看自己和组员，`scope` 说明覆盖谁，不是全公司时回复要照 `coverageNote` 说明。金额单位是分。',
   args:{range:'today、7d、month、last，默认 month',kind:'all、language、image、video，默认 all'}}));
  add({name:'usage.person',kind:'read',title:'用量：一个人',asker:'account',
-  summary:'一个人的用量、额度、这个月花了多少、分项目、分模型、每天的字数和钱。不填 person 就是自己；'
+  summary:'一个人的用量、额度、这个月花了多少、分项目、分模型、每天的 Token 数和钱；聊天也花钱，钱以 `ledger` 为准。不填 person 就是自己；'
    +'员工只能看自己，组长能看组员。金额单位是分。',
   args:{person:'人的名字，写全名；不填是自己',id:'账号 id，和 person 二选一',range:'today、7d、month、last，默认 month'},
   run:async(ctx,args)=>{
@@ -193,15 +304,16 @@ export function abilitiesFor(reach){
    return await answers.person({...ctx,params:paramsOf({id,range:args.range})});
   }});
  add({name:'records.list',kind:'read',title:'生成记录',
-  summary:'一条一条的模型请求：谁、什么模型、成没成、多少字、多久，不含对话内容。按范围、人、部门、线路、模型、结果筛，'
-   +'一页最多 200 条，`next` 是下一页的游标。`kind` 填 image 或 video 就改列出图片或视频的生成任务（谁、哪个项目哪一集、模型、状态、花了多少分），视频里含画质提升和字幕擦除。',
+  summary:'一条一条的模型请求：谁、什么模型、成没成、多少 Token、多久，不含对话内容。按范围、人、部门、线路、模型、结果筛，'
+   +'一页最多 200 条，`next` 是下一页的游标。聊天按 Token 计费，也花钱：每条记录不带钱，`spend.chatFen` 是这些人在这段时间聊天花的钱（分，以账本为准，'
+   +'不分线路、模型和结果），`spend.heldFen` 是还在跑的聊天冻结中的钱；`chatFen` 是 null 时是账本没读到（原因在 `spend.error`），不是 0。`kind` 填 image 或 video 就改列出图片或视频的生成任务（谁、哪个项目哪一集、模型、状态、花了多少分），视频里含画质提升和字幕擦除。',
   args:{kind:'language、image、video，默认 language',range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
    department:'部门 id 或部门名',provider:'线路，如 jubian',model:'模型 id',status:'failed、completed、active、interrupted',
    before:'上一页的 next',limit:'1–200，默认 50'},
   run:async(ctx,args)=>await answers.records({...ctx,params:recordsQuery(ctx,args)})});
  if(!member)add(twinRead('quota',{name:'quota.view',title:'额度：总额',
-  summary:'这个月的额度：每个组的月度金额、组长分了给谁用了多少、没进组的人自己的额度、快用完和已经停掉的、'
-   +'部门默认额度、提醒和改动记录。管理员看全部，组长只看自己组。金额单位是分。',
+  summary:'额度就是每个人钱包收到的钱，花完就停（`mode` 是 enforce 时网关拦）。每个人还剩多少、占着多少、一共收到多少，'
+   +'状态是充足、余额偏低、已用尽、已透支或没收到钱；还有能发钱的资金池。管理员看全部，组长只看自己管的人。金额单位是分。',
   args:{}}));
  if(admin)add(twinRead('people',{name:'people.list',title:'人员名单',
   summary:'公司里每个人：名字、部门、是否停用、组长是谁，以及组织架构是什么时候抄过来的。只有管理员能看。',
@@ -218,35 +330,39 @@ export function abilitiesFor(reach){
   summary:'选题数据包：每天 08:30（北京）拼好的三条线候选单。A 线自制剧：红果爆款选片的剧，带收藏、抖音话题播放和日增、下沉分、完结没有、'
    +'是不是番茄 IP（confirmed 的去 B 线）、没过的条件、累计消耗；B 线番茄小说：书榜上的书，带字数、连载或完结、在读人数和日增；'
    +'C 线换梗：剧本库里能当底子的正版和转写，带原剧累计消耗和热度，30 天内换过的不列。数据站收抖音切片后，A 线的行带 `clips`：切片条数、总赞、热评条数和「观众在说」（`audience.text`，`stale` 为真表示之后又有新评论）。每行带剧本库有没有这部（`base`）、'
-   +'有没有人已经开工（`taken`）。每行还有受众：`audience_segment`（受众本身的文字，比如「熟龄女性·家庭婚姻」，或 `segments.undecided` 的「未定」；常用受众在 `segments.groups`，主力的 main 为 true）、'
+   +'有没有人已经开工（`taken`）；A 线的行还带 `started`：留着的候选单（近 30 天）里最近一次开工、任务还在的（by、at、task），没有是 null。'
+   +'A 线没人做的排前面：`base` 或 `started` 有值的，排到本剧种（没有主编选题标记时是整条 A 线）最后，所以每个剧种的位置（管理台设的行数，默认 50）先给没人做的。每行还有受众：`audience_segment`（受众本身的文字，比如「熟龄女性·家庭婚姻」，或 `segments.undecided` 的「未定」；常用受众在 `segments.groups`，主力的 main 为 true）、'
    +'`audience_source`（system 系统猜的，person 人或 Muse 在剧本库里写的）、`audience_evidence`（每条 kind、value、source、observedAt）、'
    +'`form` 和 `form_note`（真人、AI 仿真人、漫剧；漫剧带「收藏虚高」）、'
    +'A 线还带数据站的主编选题标记 `marks`（旧评估没有，是 null）：`genre` 剧种（真人、漫剧、AI，A 线按剧种分开、每个剧种按 `score` 从高到低排，不跨剧种比分）、'
    +'`isNew` 14 天内新上、`douyinGain` 抖音最近一天日增、`douyinOverLine` 日增过百万、`douyinRising` 连涨三天、`collectionAdjusted` 漫剧打五折后的收藏、'
    +'`modern` 现代题材（年代算现代，null 是判断不出）、`line` 为 B 的是确认的番茄 IP，排在 A 线最后，转 B 线；`dramaGenre` 是这一行归到的剧种。`spend_split`（各渠道消耗占比；现在都是 null，`spend_split_note` 写「消耗数据里没有」）。'
    +'`gaps` 写哪样数据今天没拿到（hits、books、spend、douyin、station），没拿到的那一栏是 null，不是 0。只读；开工由组长在页面上点。',
-  args:{day:'YYYY-MM-DD，这天或之前最近的一份；不填是最新的',line:'A、B、C 之一；不填三条都给'}}));
+  args:{day:'YYYY-MM-DD，这天或之前最近的一份；不填是最新的',line:'A、B、C 之一；不填三条都给',query:'剧名里的字，包含就算，不分大小写；只回匹配的行，回包的 `filter` 写明匹配几条、共几条',work:'数据站的剧编号（如 hongguo:123），C 线用剧本库编号；整个对上才算。只查一部剧时用 query 或 work，不要读三张榜的全量'}}));
  add(twinRead('tasks/history',{name:'tasks.history',title:'任务表：改动记录',
   summary:'任务表的改动流水：谁在什么时候改了什么、改前改后是什么、有没有撤回、能不能撤回；每条带 `batches`，'
    +'`tasks.undo` 和 `tasks.restore` 就用它。可以只看某一行或只看标签。',
   args:{task:'任务编号；不填是全部',tags:'true 只看标签的改动'}}));
  if(reach.readsScripts===true){
   add({name:'scripts.list',kind:'read',title:'剧本库',asker:'account',
-  summary:'剧本库的清单：书名、作者、集数、字数、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
-   +'谁认领的（`claim`）、热度、最后改动、受众和标签（`tags`：audience 受众、genre 题材、custom 标签）、'
+  summary:'剧本库的清单：书名、作者、集数（剧本本身写到第几集）、字数、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
+   +'有没有人做（`hold`：null 是没人做，可以用 scripts.claim 认下，就是页面上的「我来做」；有人做时是 `group` 组、`groupName` 组名、`account` 谁选的、`name`、`bot` 替他选的 Bot（本人在网页点的是 null）、'
+   +'`who` 页面上的「人名 · Bot名」、`at` 什么时候、`tasks` 任务行号（看不到的行是 null）、`started` 有没有开工、'
+   +'`nextStep` 下一步（`key`：task 进任务、transcribe 接着转写、check 查稿定稿、adapt 改完定稿、rework 换梗或出片、assets 做资产、video 出片、more 接着出片、deliver 交付；`label` 是页面上的字；`task` 是去哪一行任务，看不到是 null；从任务行、项目和剧本状态推不出时整个是 null）、'
+   +'`progress` 出片进度（`done` 出了视频的集数、`total` 总集数，不知道是 null；还没出视频是 null；剧本自己的集数不算进度）；`group` 是 null 的是还没归组的旧认领）、热度、最后改动、受众和标签（`tags`：audience 受众、genre 题材、custom 标签）、'
    +'来源和做法（`lineage`：第一版的 `source` 来源、再做的版本的 `method` 做法和 `parent` 上一版、`origin` 是第一版的来源和原剧、'
    +'`pending` 是缺什么：source 来源待补、method 做法待补、parent 上一版待补）；带整体统计。'
    +'上线平台（`release`）和授权（`license`）已归档，照旧带着，页面上不显示。',
   args:{status:'final、transcribing、adapting、checking、missing',mine:'true 只看我交过版本的',
-   claimed:'true 只看我认领的',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next',
+   who:'free 只看没人做的剧；ours 只看我们组选的剧；purchase 只看商务购本',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next',
    release:'hongguo、all，或 unset 只看没填的',license:'none、pending、granted，或 unset 只看没填的',
    genre:'题材标签的一个值，比如 都市',audience:'受众的文字，比如 熟龄女性·家庭婚姻；unset 只看没写受众的',base:'true 只看能当底子的（剧壳、剧变正版和转写）',
    kind:'旧的做法字段：shell、jubian、transcribe、swap 等',tag:'任一类标签的一个值',platform:'平台，比如 hongguo',
-   source:'来源：douyin_video、hongguo_video、lvpaopao_video、qimao_novel、fanqie_novel、shell、jubian、original（再做的版本按它第一版的来源算）',
+   source:'来源：douyin_video、hongguo_video、lvpaopao_video、qimao_novel、fanqie_novel、shell、jubian、original、purchase（商务购本）、other（再做的版本按它第一版的来源算）',
    method:'做法的名字，比如 换梗、改编、精修',pending:'true 只看来源、做法或上一版待补的'},
-  run:async(ctx,args)=>await answers.scripts({...ctx,params:paramsOf({...args,claimed:args.claimed===true?'me':args.claimed})})});
+  run:async(ctx,args)=>await answers.scripts({...ctx,params:paramsOf(args)})});
   add(twinRead('script',{name:'scripts.read',title:'剧本：一本',
-  summary:'一本剧本的详情：作者、集数、状态、谁认领、谁定稿、各版本、上下集和来源、上线平台和授权（`choices`），以及某一版的正文。'
+  summary:'一本剧本的详情：作者、集数、状态、有没有人做和下一步（`hold`，字段同 scripts.list，含 `nextStep` 和 `progress`）、谁定稿、各版本、上下集和来源、上线平台和授权（`choices`），以及某一版的正文。'
    +'正文一次最多 20 集，`from` 往后翻；每集带汉字数 `han`（不算标点，生产标准按它算）。`madeFrom` 是来源、做法和上一版（和 scripts.list 的 `lineage` 一样，'
    +'`source`、`method` 带 `by` 谁写的和 `inferred` 是不是 Muse 推断的），`tags` 是受众、题材和标签，`tagLog` 是这些的改动记录。',
   args:{id:'剧本编号，整数',version:'第几版；不填是当前版本',from:'从第几集开始，默认 0',count:'几集，最多 20'}}));
@@ -375,31 +491,55 @@ const dramaOf=(ctx,id)=>{
  return found;
 };
 
-add({name:'scripts.claim',kind:'change',title:'剧本：认领',asker:'owner',card:true,
- summary:'认领一部剧：从这一版起，这部的正版、转写、换梗、改编、精修都归认领人，风格由认领人定，'
-  +'其他人（包括原来的作者）都不能再改；认领人所在的组，任务表自动多一行。',
+// The task-table group a person selects for, and its name: the group they lead, else the first listing them.
+const groupNameOf=(ctx,group)=>group?groupsOf(ctx).groups.get(group)??null:null;
+const taskLine=(ctx,task)=>{
+ const people=[task.editor?'编辑 '+ctx.names.nameOf(task.editor):null,task.gens.length?'生成 '+task.gens.map(ctx.names.nameOf).join('、'):null,task.asset?'资产师 '+ctx.names.nameOf(task.asset):null].filter(Boolean);
+ const days=task.start||task.due?`${task.start??'？'} → ${task.due??'？'}`:null;
+ return `任务 #${task.id} ${task.title} · ${[...people,days].filter(Boolean).join(' · ')||'还没排人和日子'}`;
+};
+
+add({name:'scripts.claim',kind:'change',title:'剧本：我来做',asker:'owner',card:true,
+ summary:'页面上的「我来做」：给你所在的组选中一部没人做的剧（选中即进任务）：这部的正版、转写、换梗、改编、精修都由这个组做，任务表自动给这个组加一行，'
+  +'剧本不复制，任务只引用它。别的组已经选了就不行；你不在任何组也不行。',
  args:{id:'剧集里任意一份剧本的编号'},
  plan:async(ctx,args)=>{
-  const found=dramaOf(ctx,args.id),claim=found.script.claim;
+  const found=dramaOf(ctx,args.id),claim=found.script.claim,group=groupOfPerson(ctx,ctx.me.id);
   if(claim)throw fail('conflict');
-  return {do:'scripts.claim',id:found.script.id,card:[`认领剧本：${found.script.title}`,
-   `现在没人认领，认领以后归你，风格也由你定。第 ${found.script.current_version} 版，${found.script.episodes} 集。`,
-   '要换人，只有组长或管理员能改。'].join('\n')};
+  if(!group)throw fail('forbidden');
+  return {do:'scripts.claim',id:found.script.id,card:[`我来做：${found.script.title}`,
+   `现在没人做。选中以后归${groupNameOf(ctx,group)}，任务表多一行，记作「${ctx.names.nameOf(ctx.me.id)} · ${MUSE}」。第 ${found.script.current_version} 版，${found.script.episodes} 集。`,
+   '放回由选的人、这个组的组长或管理员来做。'].join('\n')};
  },
- commit:async(ctx,plan)=>({...scriptActions.claimDrama(ctx,{id:plan.id})})});
+ commit:async(ctx,plan)=>({...scriptActions.claimDrama(ctx,{id:plan.id,bot:MUSE})})});
 
-add({name:'scripts.release',kind:'change',title:'剧本：放弃认领',asker:'owner',card:true,
- summary:'放弃自己认领的剧；别人的只能由组长、管理员或主人收回。放弃以后 30 天没人认领会归档。',
+add({name:'scripts.release',kind:'change',title:'剧本：放回',asker:'owner',card:true,
+ summary:'把一部剧放回剧本库：撤掉它还没开工的任务行（上面排的人和日子一起撤掉），剧回到没人做，30 天没人选会归档。'
+  +'选的人、这个组的组长、管理员和主人能放回；有任务已开工（建了项目、开始日到了或标了交付）的，要先在任务表撤掉那一行。',
  args:{id:'剧集里任意一份剧本的编号'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id),claim=found.script.claim;
   if(!claim)throw fail('not_found');
-  const own=claim.account===ctx.me.id;
-  if(!own&&!(manages(ctx.scope)||ctx.leads.get(ctx.me.id)?.has(claim.account)))throw fail('forbidden');
-  return {do:'scripts.release',id:found.script.id,card:[`${own?'放弃认领':'收回' }剧本：${found.script.title}`,
-   `现在是 ${ctx.names.nameOf(claim.account)} 在做。放弃以后没人认领，30 天后归档。`].join('\n')};
+  if(!scriptActions.mayReleaseHold(ctx,claim))throw fail('forbidden');
+  const rows=scriptActions.releasePlan(ctx,{id:found.script.id});
+  if(rows.blocked)throw fail('conflict');
+  return {do:'scripts.release',id:found.script.id,card:[`放回剧本：${found.script.title}`,
+   `现在是${groupNameOf(ctx,claim.group)??ctx.names.nameOf(claim.account)}选的（${ctx.names.nameOf(claim.account)}）。放回以后没人做，30 天后归档。`,
+   ...rows.tasks.length?['会撤掉：',...rows.tasks.map(item=>taskLine(ctx,item.task))]:['没有任务行要撤。']].join('\n')};
  },
  commit:async(ctx,plan)=>({...scriptActions.releaseDrama(ctx,{id:plan.id})})});
+
+add({name:'scripts.task',kind:'change',title:'剧本：进任务',asker:'owner',card:true,
+ summary:'本组已选、但任务表里还没有它的一行的剧（比如从前认领下来的），给它在本组任务表建一行。这个组的人和管理员能做。',
+ args:{id:'剧集里任意一份剧本的编号'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id),claim=found.script.claim;
+  if(!claim?.group)throw fail('not_found');
+  if(!manages(ctx.scope)&&!groupsOf(ctx).members.get(claim.group)?.has(ctx.me.id))throw fail('forbidden');
+  if(scriptActions.releasePlan(ctx,{id:found.script.id}).tasks.length)throw fail('conflict');
+  return {do:'scripts.task',id:found.script.id,card:[`进任务：${found.script.title}`,`给${groupNameOf(ctx,claim.group)}的任务表加一行。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.holdTaskDrama(ctx,{id:plan.id})})});
 
 add({name:'scripts.assign',kind:'change',title:'剧本：改派给谁',asker:'owner',card:true,
  summary:'把一部剧改派给别人，或者收回成没人认领。组长只能在自己的组员里改派；管理员和主人可以给任何人。',
@@ -408,8 +548,7 @@ add({name:'scripts.assign',kind:'change',title:'剧本：改派给谁',asker:'ow
   const found=dramaOf(ctx,args.id);
   if(!scriptActions.mayAssignClaims(ctx))throw fail('forbidden');
   const to=typeof args.person==='string'?personOf(ctx,args.person):typeof args.to==='string'&&args.to?args.to:null;
-  const allowed=scriptActions.claimAssignees(ctx).map(([id])=>id);
-  if(to!==null&&!allowed.includes(to))throw fail('forbidden');
+  scriptActions.checkClaimTarget(ctx,to);
   return {do:'scripts.assign',id:found.script.id,to,card:[`改派剧本：${found.script.title}`,
    `现在是 ${found.script.claim?ctx.names.nameOf(found.script.claim.account):'没人认领'} → ${to===null?'没人认领':ctx.names.nameOf(to)}`,
    ...(to===null?['收回以后 30 天内没人认领会归档。']:[])].join('\n')};
@@ -919,6 +1058,7 @@ export function failureOf(error){
  }
  const code=error?.code;
  if(typeof code==='string'&&Object.hasOwn(STATUS,code))return {error:code};
+ if(error?.message==='assignee_disabled')return {error:'assignee_disabled'};
  // The page data functions refuse with their own code and an HTTP status (`administrator_required` 403, `not_allowed`
  // 403, `not_found` 404); Muse reports what that status means instead of an unexplained failure.
  const byStatus={401:'signin',403:'forbidden',404:'not_found',409:'conflict',429:'rate_limited',502:'unavailable'}[error?.status];

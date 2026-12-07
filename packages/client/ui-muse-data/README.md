@@ -1,5 +1,5 @@
 ---
-description: "The Muse data station tab of the Bot drawer and the workspace tab of the right sidebar."
+description: "The Muse data station tab of the Bot drawer, the rank card in conversations and the workspace tab of the right sidebar."
 kind: "package-reference"
 ---
 
@@ -22,6 +22,8 @@ The Bot team's panel has a **数据** (Data) tab for the data station, in a Bot'
 
 The **数据** tab lists the data station's platforms — 红果, 抖音, 绿泡泡, 番茄 and 七猫 — with each one's ranking count or collector state. Picking one opens it in a panel tab of its own on its 全收录 view: every work the station collected on that platform, newest first, with a search box over title, author, ID, description and tags. Next to it are its rankings by level (for example 男频 · 阅读榜 · category) for a day, week or month, with the platform's own two metrics and a button that quotes a work into the conversation. 红果 adds 转写 on each ranking row and a 储备 page with the transcription stock's filters, search, episode progress and 立即转写. Reads and 立即转写 go through the `museAccount` data-station methods as the signed-in member, so the station records that member as the requester. The tab registers once the account Host's Remote and the resource registry are present.
 
+A `data_station_rank` result draws a rank card (数据榜) in the conversation: inside the Bot's message bubble through the `bot.tool.card` slot, and in place of the tool row through `tool.call.toolview`. The card shows the list Muse read, 10 works at a time; **Show 10 more** adds 10 and reads the station again once the card shows more than the result holds, up to 50. Its category, platform, list and date chips change only the card: they read the station again as the signed-in member through the `museAccount` methods `dataRankOptions` and `dataRank`, and mark the card **You changed this** with **Restore** back to Muse's list. A later page Muse read stays whole until the filters change. **Quote** puts a work into the message box as a quote, and **Ask Muse to look** puts the list's `muse rank` request into an empty draft, or after a draft as a quote. **Open in the console** opens the web console's 数据榜 page that the result names in a browser, at the card's current platform, category, list, dates and search words (`platform`, `category`, `list`, `from`, `to` and `q`); the card shows no link unless that page is https, or http on a loopback host, without a user name. A running call shows a row, and a call without a card shows a row that opens to its result text.
+
 The **Workspace** tab shows the folder of the current conversation and adds another folder through the directory picker.
 
 ## Model Experience
@@ -40,9 +42,25 @@ Opening a tab does not use model tokens.
 
 Viewing the tabs leaves the model prefix unchanged.
 
+### The rank card
+
+#### What the model sees
+
+The card draws from the result's presentation metadata, which the model's copy of the result leaves out. Its filters, **Show 10 more** and **Open in the console** work without the model; the model sees a quote or the `muse rank` request only once the user sends it, and then calls `data_station_rank` with that request.
+
+#### Token effect
+
+The card uses no model tokens until the user sends a quote or the request.
+
+#### KV Cache effect
+
+Using the card leaves the model prefix unchanged.
+
 ## Known Limitations and Deferred Work
 
 - The data tab reads only through the signed-in Muse account; a profile without the account Host shows no data tab.
+- Chat apps such as Feishu show no card. The `data_station_rank` description asks the model for a top-10 table when a message carries a chat-app group label; private chat-app messages carry no label, so there the model may answer without the table.
+- **Quote** and **Ask Muse to look** do not move keyboard focus to the message box.
 
 ### Dev Note
 

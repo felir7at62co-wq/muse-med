@@ -46,7 +46,7 @@ it('maps each action and kind to one gateway route', () => {
   }
   expect(refusal({ action: 'update', kind: 'shot', id: S })).toEqual(['invalid-input', 'update 和 delete 要带上读到的 rev。'])
   expect(refusal({ action: 'delete', kind: 'clip', id: C })).toEqual(['invalid-input', '片子不能删；重新生成的会记着它替换了哪一条。'])
-  expect(refusal({ kind: 'shot', id: S })).toEqual(['invalid-input', '镜头用 get episode 看。'])
+  expect(refusal({ kind: 'shot', id: S })).toEqual(['invalid-input', '镜头用 list shot 按集分页读取，也可以用 get episode 读整集。'])
   expect(refusal({ id: '../projects' })).toEqual(['invalid-input', '需要 id。'])
 })
 
@@ -67,13 +67,57 @@ it('passes answers on, keeps a refusal with its reason and current object, and r
   expect(f.videoProject).toHaveBeenCalledTimes(3)
 })
 
+it('tells the agent after a shot changes that the shot script in the working folder is its to change, and nothing after other changes', async () => {
+  const f = await fixture(async () => ({ status: 200, body: { id: S, rev: 4 } }))
+  for (const args of [{ action: 'update', kind: 'shot', id: S, rev: 3, fields: { prompt: '先看到湿透的袖口' } },
+    { action: 'create', kind: 'shot', episode_id: E, fields: { prompt: '新镜头' } }, { action: 'delete', kind: 'shot', id: S, rev: 4 }]) {
+    const result = await f.call(args)
+    expect(result).toMatchObject({ state: 'ok', value: { id: S, rev: 4 } })
+    expect(String(result['guidance'])).toContain('change it there to match in this turn without asking the person again')
+  }
+  expect(await f.call({ action: 'update', kind: 'episode', id: E, rev: 1, fields: { title: '雨夜' } })).toEqual({ state: 'ok', value: { id: S, rev: 4 } })
+})
+
 it('reads projects, episodes and clip links for the cut card, and turns a refusal into a coded error with the gateway reason', async () => {
   const videoProject = vi.fn(async (_method: string, path: string) => path.startsWith('episodes/')
-    ? { status: 200, body: { id: E, shots: [] } }
+    ? { status: 200, body: { episode_id: E, number: 3, shots: [], next_cursor: null } }
     : { status: 403, body: { code: 'forbidden', reason: '你不能改这个项目' } })
   const reader = videoProjectReader({ videoProject })
-  expect(await reader.episode(E)).toEqual({ id: E, shots: [] })
+  expect(await reader.episode(E)).toEqual({ id: E, number: 3, shots: [] })
   await expect(reader.project(P)).rejects.toMatchObject({ code: 'forbidden', reason: '你不能改这个项目' })
   await expect(reader.media('../x')).rejects.toMatchObject({ code: 'invalid-input' })
-  expect(videoProject.mock.calls.map(call => call[1])).toEqual([`episodes/${E}`, `projects/${P}`])
+  expect(videoProject.mock.calls.map(call => call[1])).toEqual([`episodes/${E}/shots`, `projects/${P}`])
+})
+
+it('guides oversized episode reads to shot pages and passes the continuation cursor', async () => {
+  const cursor = `${E}.9.8`
+  const page = { episode_id: E, number: 1, shots: [{ id: S }], next_cursor: cursor }
+  const f = await fixture(async (_method, path) => {
+    if (path === `episodes/${E}`) throw new MuseGenerationError('invalid-response')
+    return { status: 200, body: page }
+  })
+  expect(await f.call({ action: 'get', kind: 'episode', id: E })).toMatchObject({
+    state: 'failed', code: 'invalid-response', guidance: 'Read the shots in pages with list shot and episode_id.',
+  })
+  expect(await f.call({ action: 'list', kind: 'shot', episode_id: E })).toEqual({ state: 'ok', value: page })
+  await f.call({ action: 'list', kind: 'shot', episode_id: E, cursor, limit: 3 })
+  expect(f.videoProject.mock.calls.at(-1)?.slice(0, 3)).toEqual(['GET', `episodes/${E}/shots?cursor=${cursor}&limit=3`, undefined])
+})
+
+it('reads every page for the cut card and falls back on a gateway without the shot route', async () => {
+  const cursor = `${E}.9.1`
+  const second = { id: 'sh_1111111111111111' }
+  const videoProject = vi.fn(async (_method: string, path: string) => ({
+    status: 200,
+    body: { episode_id: E, number: 3, shots: path.endsWith('/shots') ? [{ id: S }] : [second],
+      next_cursor: path.endsWith('/shots') ? cursor : null },
+  }))
+  const reader = videoProjectReader({ videoProject })
+  expect(await reader.episode(E)).toEqual({ id: E, number: 3, shots: [{ id: S }, second] })
+  expect(videoProject.mock.calls.map(call => call[1])).toEqual([`episodes/${E}/shots`, `episodes/${E}/shots?cursor=${cursor}`])
+  const legacy = { id: E, number: 3, shots: [second] }
+  const oldReader = videoProjectReader({ videoProject: async (_method, path) => path.endsWith('/shots')
+    ? { status: 404, body: { code: 'not_found', reason: '没有这个地址' } }
+    : { status: 200, body: legacy } })
+  expect(await oldReader.episode(E)).toEqual(legacy)
 })
