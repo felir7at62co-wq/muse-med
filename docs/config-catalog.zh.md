@@ -5232,6 +5232,8 @@ export interface Config {
 export interface Config {
   /** Expose the audio review tool where deployment explicitly provisions it. */
   enableContentListeningReview?: boolean
+  /** Expose only local audio preflight in a configured unattended Host. */
+  enableUnattendedAudioPreflight?: boolean
   /** Expose local dialogue repair when the deployment provisions local pronunciation checks. */
   enableLocalDialoguePatch?: boolean
   /** Expose same-clock local clip repair and source clock conformance, and accept their reviewed outputs as sources. */
