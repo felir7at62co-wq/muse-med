@@ -376,7 +376,7 @@ test('a model\'s quality sentence comes from the table, is listed with the model
  const s=await setup(t,{jubian,models});
  const list=(await s.call('GET','/api/muse/gen/models')).body;
  assert.equal(list.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').quality,BEST);
- assert.equal(list.video.models.find(m=>m.id==='doubao-seedance-2-5-flash-261115').quality,undefined,'a model without one lists none');
+ assert.equal(list.image.models.find(m=>m.id==='gpt-image-2.6-sunburst').quality,'首选，平时就用它；不支持 9:16，竖屏出 2:3 再裁','the built-in sentence where the test sets none');
  assert.equal(list.image.models.find(m=>m.id==='gpt-image-2-high').quality,'细节多，慢');
  const failed=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'q1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
  assert.equal(failed.error.kind,'upstream_unavailable');
@@ -386,12 +386,12 @@ test('a model\'s quality sentence comes from the table, is listed with the model
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,video:{...DEFAULT_GEN_MODELS.video,resolutionNote:' '}}),/resolutionNote/);
 });
 
-test('the built-in table carries the owner\'s quality sentences: Seedance 2.5 first, 2.0 retired, fast unstable, gpt-image preferred',()=>{
+test('the built-in table carries the owner\'s quality sentences: Seedance 2.5 first, 2.0 retired, fast and 2.5 flash unstable, gpt-image preferred',()=>{
  const table=validateGenModels(DEFAULT_GEN_MODELS),video=id=>table.video.models.get(id).quality,image=id=>table.image.models.get(id).quality;
  assert.equal(video('doubao-seedance-2-5-260628'),'现在效果最好，不管什么画风基本都用它');
  assert.equal(video('doubao-seedance-2-0-260128'),'老模型，已被 2.5 淘汰；只在用户特别要省预算，或者要 2.0 的画风时用；有观众反映 2.0 的 3D 画风更好');
  assert.equal(video('doubao-seedance-2-0-fast-260128'),'不稳定');
- assert.equal(video('doubao-seedance-2-5-flash-261115'),undefined,'which model the owner calls mini is not settled yet');
+ assert.equal(video('doubao-seedance-2-5-flash-261115'),'不稳定');
  assert.equal(table.video.resolutionNote,'480p 便宜，是常用的');
  for(const id of table.image.models.keys())assert.equal(image(id),id.startsWith('gpt-image')?'首选，平时就用它；不支持 9:16，竖屏出 2:3 再裁':'gpt-image 做不了时再用',id);
 });

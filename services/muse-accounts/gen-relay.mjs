@@ -74,7 +74,7 @@ export const DEFAULT_GEN_MODELS=Object.freeze({
    {id:'gemini-2.5-flash-image',...GEMINI,fenPerImage:12,quality:QUALITY.otherImage},{id:'gemini-3.1-flash-lite-image',...GEMINI,imageSize:'1K',fenPerImage:40,quality:QUALITY.otherImage}]},
  video:{resolutionNote:QUALITY.resolutions,
   models:[{id:'doubao-seedance-2-0-260128',...SEEDANCE,resolutions:['480p','720p','1080p'],quality:QUALITY.seedance20},{id:'doubao-seedance-2-5-260628',...SEEDANCE,resolutions:['480p','720p','1080p'],quality:QUALITY.seedance25},
-  {id:'doubao-seedance-2-0-fast-260128',...SEEDANCE,resolutions:['480p','720p'],quality:QUALITY.fast},{id:'doubao-seedance-2-5-flash-261115',...SEEDANCE,resolutions:['480p','720p']}]},
+  {id:'doubao-seedance-2-0-fast-260128',...SEEDANCE,resolutions:['480p','720p'],quality:QUALITY.fast},{id:'doubao-seedance-2-5-flash-261115',...SEEDANCE,resolutions:['480p','720p'],quality:QUALITY.fast}]},
  upscale:{resolutions:['720p','1080p','2k','4k']},
 });
 
