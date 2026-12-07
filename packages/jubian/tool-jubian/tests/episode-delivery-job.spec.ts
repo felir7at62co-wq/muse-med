@@ -1,6 +1,7 @@
 /** Durable admission, strict records and one-shot arm ownership use actual files. */
 import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import type { StatOptions } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -65,8 +66,8 @@ it('closes a POSIX state descriptor rejected as nonregular before reading', asyn
     if (args[0] === path) {
       opened = handle
       const stat = handle.stat.bind(handle)
-      Object.defineProperty(handle, 'stat', { value: async () => {
-        const info = await stat()
+      Object.defineProperty(handle, 'stat', { value: async (options?: StatOptions) => {
+        const info = await stat(options)
         info.isFile = () => false
         return info
       } })
@@ -432,13 +433,13 @@ it.each(['growth before reading', 'size change after reading', 'same-size modifi
       if (args[0] === path) {
         const stat = handle.stat.bind(handle)
         let calls = 0
-        Object.defineProperty(handle, 'stat', { value: async () => {
+        Object.defineProperty(handle, 'stat', { value: async (options?: StatOptions) => {
           if (++calls === 2 && change !== 'growth before reading') {
             await writeFile(path, change === 'size change after reading' ? '{"changed":true}' : '[]')
             const before = await stat()
             await files.utimes(path, before.atime, new Date(before.mtimeMs + 2000))
           }
-          const result = await stat()
+          const result = await stat(options)
           if (calls === 1 && change === 'growth before reading') await writeFile(path, '12345')
           return result
         } })
@@ -460,8 +461,8 @@ it('honors state observation cancellation and closes an already opened descripto
     if (args[0] === path) {
       opened = handle
       const stat = handle.stat.bind(handle)
-      Object.defineProperty(handle, 'stat', { value: async () => {
-        const result = await stat(); control.abort(new Error('State observation cancelled')); return result
+      Object.defineProperty(handle, 'stat', { value: async (options?: StatOptions) => {
+        const result = await stat(options); control.abort(new Error('State observation cancelled')); return result
       } })
     }
     return handle
@@ -625,9 +626,9 @@ it.each(['journal', 'input'] as const)('refuses a real %s mutation between readi
     if (args[0] === target) {
       const stat = handle.stat.bind(handle)
       let calls = 0
-      Object.defineProperty(handle, 'stat', { value: async () => {
+      Object.defineProperty(handle, 'stat', { value: async (options?: StatOptions) => {
         if (++calls === 2) await writeFile(target, 'changed to a different size')
-        return stat()
+        return stat(options)
       } })
     }
     return handle

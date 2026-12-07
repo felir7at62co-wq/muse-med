@@ -10,7 +10,7 @@ import { readApprovedVideoSourceMetadata, verifyApprovedVideoSource, publishAppr
 import { readApprovedEpisodePlan, assertApprovedEpisodePlan } from '../src/approved-episode-plan.ts'
 import { createVideoRecoveryFixture } from './fixtures/video-recovery-service.ts'
 import { createEpisodeDeliveryFixture } from './fixtures/episode-delivery.ts'
-import { hashEpisodeFile, assertEpisodeFileVersion, readEpisodeBytes } from '../src/episode-delivery.ts'
+import { EpisodeJournalReplacementError, hashEpisodeFile, assertEpisodeFileVersion, readEpisodeBytes } from '../src/episode-delivery.ts'
 
 vi.mock('node:fs/promises', async original => ({ ...await original<typeof import('node:fs/promises')>() }))
 
@@ -63,7 +63,7 @@ it('rejects a file changed between lstat and open', async () => {
   finally { spy.mockRestore() }
 })
 
-it('distinguishes file IDs that round to the same number and retries a stable input with the existing receipt', async () => {
+it('rejects journal and input replacements whose file IDs round to the same number', async () => {
   const f = await fixture(), lstat = files.lstat, open = files.open
   const inspectedId = 1n << 54n, openedId = inspectedId + 1n
   expect(Number(inspectedId)).toBe(Number(openedId))
@@ -81,8 +81,10 @@ it('distinguishes file IDs that round to the same number and retries a stable in
     })
     return file
   })
-  try { await expect(hashEpisodeFile(f.path, f.signal)).rejects.toThrow('changed while opening') }
-  finally { fileOpen.mockRestore(); pathStat.mockRestore() }
+  try {
+    await expect(readEpisodeBytes(f.path, 100, f.signal)).rejects.toBeInstanceOf(EpisodeJournalReplacementError)
+    await expect(hashEpisodeFile(f.path, f.signal)).rejects.toThrow('changed while opening')
+  } finally { fileOpen.mockRestore(); pathStat.mockRestore() }
   const current = await lstat(f.path)
   expect(await hashEpisodeFile(f.path, f.signal)).toEqual({ path: f.path, bytes: 17,
     sha256: createHash('sha256').update('exact local bytes').digest('hex'),
