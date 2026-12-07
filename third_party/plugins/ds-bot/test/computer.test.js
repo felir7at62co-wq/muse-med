@@ -1322,3 +1322,82 @@ test('cua-driver keeps a numeric element token', async (t) => {
   await rt.computerEndpoint('app-answer', { id: ask.id, answer: 'once' })
   assert.equal(await pending, 'allowed')
 })
+
+// ---- Masking reads tool names, not deep-cloned schemas ----
+// `ctx.tools.schemas` clones every tool's parameter schema; the masking only needs the names, and it reads them
+// for every agent on every `tools/change`. It now asks `definitions` (the same visible list, no clone) and falls
+// back to `schemas` on a host without it. The deny decisions must be exactly the same either way.
+const COMPUTER_TOOLS = ['cua', 'cua_driver_native__click', 'cua_driver_native__list_apps']
+// Runs one masking scenario through a host that offers the tool list through `api` ('definitions' or 'schemas')
+// and returns every restriction the plugin applied, in order, plus how often the cloning call was made.
+async function maskingScenario(t, api, { provider = 'off', visible = ['cua', 'bash', 'message_bot'] } = {}) {
+  const { ctx, home, rt } = setup()
+  t.after(async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) })
+  const denied = []
+  let cloned = 0
+  const names = { current: visible }
+  const services = { loader: { import: async name => ({ name }) }, agents: { list: () => [] } }
+  if (provider === 'occupied') services.computerUse = { providerName: 'dsh-cua' }
+  ctx.get = name => services[name]
+  withProvider(ctx, services)
+  await rt.load()
+  if (provider !== 'off') {
+    await rt.computerEndpoint('set-enabled', { enabled: true })
+    await rt.computerEndpoint('provider-retry', {})
+  }
+  if (api === 'definitions') {
+    ctx.tools.definitions = () => names.current.map(name => ({ name, description: '', parameters: {} }))
+    // other masks in ds-bot (connector switches) read schemas too; only the computer-use masking is under test here
+    ctx.tools.schemas = () => { if ((new Error().stack.split('\n')[2] ?? '').includes('/host/computer/')) cloned++; return names.current.map(name => ({ name })) }
+  } else {
+    ctx.tools.schemas = () => names.current.map(name => ({ name }))
+  }
+  const agents = ['w1', 'm1', 'plain'].map(id => maskingAgent(ctx, id, denied))
+  services.agents = { list: () => agents }
+  for (const level of ['off', 'view', 'background', 'foreground', 'off']) {
+    await rt.computerEndpoint('set-level', { botId: 'w1', level })
+  }
+  for (const agent of agents) ctx.emit('agent/status', { agent, status: 'running' })
+  // a new computer tool turns up while the agents run, as when a provider mounts late
+  names.current = [...visible, ...COMPUTER_TOOLS]
+  ctx.emit('tools/change')
+  rt.refreshComputer()
+  return { denied, cloned, mode: rt.computerStatus().state }
+}
+
+for (const provider of ['off', 'ready', 'occupied']) {
+  test(`masking denies the same tools whether it reads definitions or schemas (provider ${provider})`, async (t) => {
+    const viaSchemas = await maskingScenario(t, 'schemas', { provider })
+    const viaDefinitions = await maskingScenario(t, 'definitions', { provider })
+    assert.deepEqual(viaDefinitions.denied, viaSchemas.denied)
+    assert.equal(viaDefinitions.cloned, 0, 'the schema clone is not used when definitions is there')
+    // the scenario really restricts something, so the comparison is not of two empty lists
+    assert.ok(viaSchemas.denied.length > 0, `provider ${provider}: nothing was denied`)
+  })
+}
+
+test('a Bot loses every computer tool, including one that appears later, while the provider is off', async (t) => {
+  const run = await maskingScenario(t, 'definitions', { provider: 'off' })
+  const deniedFor = id => run.denied.filter(([who]) => who === id).flatMap(([, names]) => names)
+  // the cloud case: no provider mounted, Bots still get the computer tools they see denied
+  assert.ok(deniedFor('w1').includes('cua'))
+  for (const name of COMPUTER_TOOLS) assert.ok(deniedFor('w1').includes(name), `w1 keeps ${name}`)
+  for (const name of COMPUTER_TOOLS) assert.ok(deniedFor('m1').includes(name), `m1 keeps ${name}`)
+  // a plain Session is not a Bot and DS Bot's provider is not mounted, so it is left alone
+  assert.deepEqual(deniedFor('plain'), [])
+  // only computer tools are ever denied
+  for (const [, names] of run.denied) for (const name of names) assert.ok(isComputerTool(name), `${name} is not a computer tool`)
+})
+
+test('masking with no way to list tools denies nothing and does not throw', async (t) => {
+  const { ctx, home, rt } = setup()
+  t.after(async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) })
+  const denied = []
+  const services = { agents: { list: () => [maskingAgent(ctx, 'w1', denied)] } }
+  ctx.get = name => services[name]
+  await rt.load()
+  delete ctx.tools.schemas
+  ctx.emit('tools/change')
+  rt.refreshComputer()
+  assert.deepEqual(denied, [])
+})

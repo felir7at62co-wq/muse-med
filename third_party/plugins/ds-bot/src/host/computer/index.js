@@ -237,8 +237,16 @@ export function install(rt) {
   }
 
   // ---- Masking: who sees the tools ----
-  const denyNames = agent => (typeof ctx.tools?.schemas === 'function' ? ctx.tools.schemas(agent) : [])
-    .map(schema => schema.name).filter(name => isComputerTool(name))
+  // The names of the tools one agent can see. `schemas` deep-clones every tool's parameter schema to read a
+  // name, and this runs for every agent on every `tools/change`, so tearing one agent down (it unwinds its
+  // tools) cost one full clone per tool per agent. `definitions` is the same visible list without the clone.
+  // A host that has no `definitions` is read through `schemas`, as before.
+  const visibleToolNames = agent => {
+    const tools = ctx.tools
+    if (typeof tools?.definitions === 'function') return tools.definitions(agent).map(definition => definition.name)
+    return typeof tools?.schemas === 'function' ? tools.schemas(agent).map(schema => schema.name) : []
+  }
+  const denyNames = agent => visibleToolNames(agent).filter(name => isComputerTool(name))
   const maskable = agent => {
     const id = agent?.session?.id ?? agent?.id
     if (enabled() !== true || providerStatus.state !== 'ready') return false
