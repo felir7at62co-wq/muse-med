@@ -32,7 +32,7 @@ const provider = (name: 'greeter' | 'clock', value: object) => ({
   name: `provides-${name}`,
   apply(ctx: Context) {
     ctx.provide(name)
-    ;(ctx as unknown as Record<string, unknown>)[name] = value
+    Reflect.set(ctx, name, value)
   },
 })
 
@@ -123,7 +123,7 @@ describe('unloading a fiber that provides a service', () => {
     const { root } = rootContext()
     const holders = Array.from({ length: 40 }, (_unused, index) => root.plugin({
       name: `holder-${index}`,
-      apply(ctx: Context) { ctx.provide(`held-${index}`); (ctx as unknown as Record<string, unknown>)[`held-${index}`] = { index } },
+      apply(ctx: Context) { ctx.provide(`held-${index}`); Reflect.set(ctx, `held-${index}`, { index }) },
     }))
     await Promise.all(holders.map(holder => holder.await()))
     let enumerations = 0

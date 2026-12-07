@@ -36,11 +36,11 @@ describe('the lossless JSON walk asks about the intrinsic prototypes once per wa
   })
 
   it('still asks about another realm\'s prototypes, which differ from this realm\'s', () => {
-    const foreign = runInNewContext('({ list: [{ a: 1 }, { b: [2] }], more: { c: { d: 3 } } })') as unknown
+    const foreign: unknown = runInNewContext('({ list: [{ a: 1 }, { b: [2] }], more: { c: { d: 3 } } })')
     expect(isJsonValue(foreign)).toBe(true)
     expect(snapshotJsonValue(foreign)).toEqual({ list: [{ a: 1 }, { b: [2] }], more: { c: { d: 3 } } })
     // A foreign object whose prototype is not that realm's own Object.prototype is still refused.
-    const forgedForeign = runInNewContext('const p = Object.create(Object.prototype); ({ made: Object.create(p) })') as unknown
+    const forgedForeign: unknown = runInNewContext('const p = Object.create(Object.prototype); ({ made: Object.create(p) })')
     expect(isJsonValue(forgedForeign)).toBe(false)
   })
 
