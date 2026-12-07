@@ -15,10 +15,10 @@ const ok=value=>({code:200,...value});
 function fake(){
  const state={projects:{7:[9,10],8:[9]},tasks:{9:[{id:501,taskName:'镜1',taskStatus:'succeeded',realCost:'2.5',createTime:'2026-11-28 10:00:00'}],10:[]},
   boards:{9:[{id:601,scriptId:9,episodeId:31,storyboardName:'EP1-P1'}],10:[]},manuscripts:{7:[{id:12,scriptName:'误入婚房',episodeCount:2,updateTime:'2026-11-20 08:00:00'}],8:[]},
-  file:Buffer.from('第1集\n台词一\n第2集\n台词二'),assets:{},assetTotalExtra:0,balanceRefused:new Set(),expired:new Set(),busy:false,sent:[]};
+  file:Buffer.from('第1集\n台词一\n第2集\n台词二'),assets:{},children:{},childrenRefused:false,assetTotalExtra:0,balanceRefused:new Set(),expired:new Set(),busy:false,sent:[]};
  const users={'tok-a':7,'tok-b':8};
  const fetch=async(url,init)=>{
-  const text=String(url);state.sent.push({url:text,method:init.method,authorization:init.headers?.authorization??null});
+  const text=String(url);state.sent.push({url:text,method:init.method,authorization:init.headers?.authorization??null,body:init.body});
   await state.beforeReply?.(text);
   if(!text.startsWith(BASE)){return new Response(state.file,{status:200});}
   const path=text.slice(BASE.length),query=new URL(text).searchParams,user=users[init.headers.authorization?.slice(7)];
@@ -34,6 +34,7 @@ function fake(){
   if(path.startsWith('/aigc/storyboard/list'))return json(pageOf(state.boards[script]));
   if(path.startsWith('/aigc/episode/list'))return json(pageOf([{id:31,episodeCount:1,episodeName:'第1集'}]));
   if(path.startsWith('/admin/aigc/video/task/list'))return json(pageOf(state.tasks[script]));
+  if(path.startsWith('/admin/aigc/video/task/sub/list'))return state.childrenRefused?new Response('{}',{status:404}):json(pageOf(state.children[JSON.parse(init.body).aigcVideoTaskId]??[]));
   if(path.startsWith('/aigc/asset/list')){const page=pageOf(state.assets[script]?.[query.get('assetType')]??[]);return json({...page,total:page.total+state.assetTotalExtra});}
   if(path.startsWith('/script/center/pool/list'))return json(pageOf(state.manuscripts[user]));
   if(path==='/script/center/pool/manuscriptFile/12')return json(ok({data:{manuscriptFileName:'误入婚房.txt',manuscriptFileUrl:'https://tos.example/12.txt?sig=1'}}));
@@ -278,4 +279,63 @@ test('no token is sent when the 剧变 base may not carry one', async t=>{
  assert.equal((await sync.people()).result,'plaintext-not-allowed');
  assert.equal((await sync.manuscripts()).result,'plaintext-not-allowed');
  assert.equal(upstream.state.sent.length,0);
+});
+
+const VIDEO=(id,fields={})=>({id,taskName:'镜'+id,taskType:1,taskStatus:'succeeded',realCost:'2.5',createTime:'2026-11-28 10:'+String(id%60).padStart(2,'0')+':00',...fields});
+const posts=upstream=>upstream.state.sent.filter(request=>request.method==='POST');
+
+test('a round reads the child results of video tasks once and keeps their model, resolution, length and storyboard', async t=>{
+ const {db,sync,upstream,store}=await setup(t);
+ upstream.state.tasks[9]=[VIDEO(501),{...VIDEO(502),taskType:2},VIDEO(503,{taskStatus:'failed',realCost:'0'}),VIDEO(504)];
+ upstream.state.children={501:[{aigcVideoTaskId:501,storyboardId:601,modelId:'doubao-seedance-2-5-260628',resolution:'720p',duration:5,genNum:1,taskStatus:'succeeded'}],
+  504:[{aigcVideoTaskId:504,storyboardId:null,modelId:null,resolution:'480p',duration:'4.5',genNum:2},{aigcVideoTaskId:504,storyboardId:602,modelId:'m2',resolution:'1080p',duration:9,genNum:2},{aigcVideoTaskId:999,modelId:'other task'}]};
+ assert.deepEqual((await sync.people()).outcomes,['ok','ok']);
+ const row=id=>({...db.prepare('SELECT model,storyboard_id,resolution,duration_sec,gen_num,detail_at IS NOT NULL AS read FROM jubian_tasks WHERE task_id=?').get(id)});
+ assert.deepEqual(row(501),{model:'doubao-seedance-2-5-260628',storyboard_id:601,resolution:'720p',duration_sec:5,gen_num:1,read:1});
+ assert.deepEqual(row(503),{model:null,storyboard_id:null,resolution:null,duration_sec:null,gen_num:null,read:1},'a task without child results is marked read');
+ assert.deepEqual(row(504),{model:'m2',storyboard_id:602,resolution:'1080p',duration_sec:9,gen_num:2,read:1},'the first row with a model gives the model, resolution and length; a row of another task is ignored');
+ assert.equal(row(502).read,0,'only video tasks are read');
+ // One person read the three video tasks; the other found them read.
+ const sent=posts(upstream);
+ assert.deepEqual(sent.map(request=>request.body).sort(),['{"aigcVideoTaskId":501}','{"aigcVideoTaskId":503}','{"aigcVideoTaskId":504}']);
+ for(const request of sent){assert.equal(request.url.startsWith(BASE+'/admin/aigc/video/task/sub/list?pageNum=1&pageSize=20'),true);assert.match(request.authorization,/^Bearer tok-[ab]$/);}
+ assert.equal(store.recent(200).filter(call=>call.endpoint==='jubian/task-detail').length,3);
+ await sync.people();
+ assert.equal(posts(upstream).length,3,'a task is read once');
+});
+
+test('task details have a budget of their own: the newest tasks first, at most maxDetailCalls per person and round', async t=>{
+ const {db,sync,upstream,tick}=await setup(t,{maxDetailCalls:2});
+ upstream.state.tasks[9]=[VIDEO(511,{createTime:'2026-11-28 10:01:00'}),VIDEO(512,{createTime:'2026-11-28 10:05:00'}),VIDEO(513,{createTime:'2026-11-28 10:03:00'}),VIDEO(514,{createTime:'2026-11-28 10:09:00'}),VIDEO(515,{createTime:'2026-11-28 10:02:00'})];
+ for(const id of [511,512,513,514,515])upstream.state.children[id]=[{aigcVideoTaskId:id,modelId:'m'+id}];
+ const read=()=>db.prepare('SELECT task_id FROM jubian_tasks WHERE detail_at IS NOT NULL ORDER BY task_id').all().map(row=>row.task_id);
+ await sync.people();
+ assert.deepEqual(read(),[512,513,514,515],'each of the two people read two tasks, newest first, the second person the ones the first had left');
+ tick(30*60000);
+ await sync.people();
+ assert.deepEqual(read(),[511,512,513,514,515]);
+});
+
+test('a refusal of the child list ends that part of the round with one request, leaves the tasks unread and does not fail the round', async t=>{
+ const {db,sync,upstream,logs}=await setup(t);
+ upstream.state.tasks[9]=[VIDEO(521),VIDEO(522),VIDEO(523)];upstream.state.childrenRefused=true;
+ assert.deepEqual((await sync.people()).outcomes,['ok','ok']);
+ assert.equal(posts(upstream).length,2,'one request per person');
+ assert.equal(db.prepare('SELECT count(*) n FROM jubian_tasks WHERE detail_at IS NOT NULL').get().n,0);
+ assert.equal(logs.filter(line=>/^task details stopped at task 52[123]/.test(line)).length,2);
+ upstream.state.childrenRefused=false;upstream.state.children[521]=[{aigcVideoTaskId:521,modelId:'m'}];
+ await sync.people();
+ assert.equal(db.prepare('SELECT model FROM jubian_tasks WHERE task_id=521').get().model,'m','the next round reads them');
+});
+
+test('a task copy of an earlier version gains the detail columns in place and keeps its rows', async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'jubian-old-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const {DatabaseSync}=await import('node:sqlite');
+ const old=new DatabaseSync(join(dir,'jubian.sqlite'));
+ old.exec(`CREATE TABLE jubian_tasks(task_id INTEGER PRIMARY KEY,script_id INTEGER NOT NULL,name TEXT,status TEXT,task_type INTEGER,model TEXT,real_cost REAL,episode_id INTEGER,
+  storyboard_id INTEGER,created_at INTEGER,updated_at INTEGER,seen_at INTEGER NOT NULL);INSERT INTO jubian_tasks(task_id,script_id,task_type,seen_at) VALUES(7,9,1,5);`);old.close();
+ const db=await openJubianDb(dir);t.after(()=>db.close());
+ assert.deepEqual(db.prepare("SELECT name FROM pragma_table_info('jubian_tasks')").all().map(row=>row.name).slice(-4),['resolution','duration_sec','gen_num','detail_at']);
+ assert.deepEqual({...db.prepare('SELECT task_id,script_id,detail_at FROM jubian_tasks').get()},{task_id:7,script_id:9,detail_at:null});
+ await openJubianDb(dir).then(again=>again.close());
 });
