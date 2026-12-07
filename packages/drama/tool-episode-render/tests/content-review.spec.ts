@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -103,7 +103,7 @@ it('identifies the signed source path when a shot registers a byte-identical ren
 
   await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier }))
     .rejects.toThrow(`第1镜登记的分包路径 "render-copy.mp4" 与审片报告签发的媒体路径 ${JSON.stringify(f.source)} 不同`)
-  expect(f.verifier).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'video', mediaPath: f.source }))
+  expect(f.verifier).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'video', mediaPath: await realpath(f.source) }))
 
   f.verifier.mockRejectedValueOnce(Error('SOURCE_QA_REVIEW: no matching issuance'))
   await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).rejects.toThrow('no matching issuance')
