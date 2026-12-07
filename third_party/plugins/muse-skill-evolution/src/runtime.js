@@ -47,6 +47,7 @@ export class EvolutionRuntime extends Service {
     this.lastActivity = this.bootAt
     this.activeReview = undefined
     this.activeSource = undefined
+    this.activeStale = false
     this.closed = false
     this.feedbackProvider = undefined
     this.defaultModel = undefined
@@ -56,7 +57,7 @@ export class EvolutionRuntime extends Service {
       ctx.on('agent/status', ({ agent }) => {
         if (!this.normal(agent.session)) return
         this.touch(agent.session.id)
-        if (agent.status !== 'idle' && (this.config.idleScope === 'host' || this.activeSource === agent.session.id)) this.activeReview?.abort()
+        if (agent.status !== 'idle' && !this.activeStale && (this.config.idleScope === 'host' || this.activeSource === agent.session.id)) this.activeReview?.abort()
         this.arm()
       })
     }
@@ -103,26 +104,37 @@ export class EvolutionRuntime extends Service {
   }
 
   /**
+   * Whether a queued turn has waited `maxIdleWaitMs` and may be reviewed whatever its Bot is doing.
+   * @param {object} job - Queued completed turn.
+   * @param {number} now - Current time.
+   * @returns {boolean} True when the wait limit is set and reached.
+   */
+  stale(job, now) {
+    return this.config.maxIdleWaitMs > 0 && typeof job.queuedAt === 'number' && now - job.queuedAt >= this.config.maxIdleWaitMs
+  }
+
+  /**
    * Remaining idle delay before a queued turn may be reviewed.
    * @param {object} job - Queued completed turn.
    * @param {number} now - Current time.
-   * @returns {number | undefined} Milliseconds to wait, or undefined while its Bot (or, in host scope, any root Bot) is working.
+   * @returns {number | undefined} Milliseconds to wait (0 once the turn is stale), or undefined while its Bot (or, in host scope, any root Bot) is working.
    */
   legacyDelay(job, now) {
+    if (this.stale(job, now)) return 0
     const host = this.config.idleScope === 'host'
     if (host ? !this.idle() : !this.sourceIdle(job)) return undefined
     const last = host ? this.lastActivity : (this.activity.get(job.source.sessionId) ?? this.bootAt)
     return Math.max(0, this.config.idleMs - (now - last))
   }
 
-  /** The next job to run now: after-exam proposals first, then expired entries, then the newest ready completed turn. */
+  /** The next job to run now: after-exam proposals first, then expired entries, then the ready completed turn that `queueOrder` names (newest by default). */
   nextJob(now) {
     const exam = this.exams.values().next().value
     if (exam !== undefined) return { kind: 'exam', job: exam }
     let newest
     for (const job of this.pending.values()) {
       if (this.expired(job, now)) return { kind: 'expire', job }
-      if (this.legacyDelay(job, now) === 0 && (newest === undefined || job.queuedAt >= newest.queuedAt)) newest = job
+      if (this.legacyDelay(job, now) === 0 && (newest === undefined || (this.config.queueOrder === 'oldest' ? job.queuedAt < newest.queuedAt : job.queuedAt >= newest.queuedAt))) newest = job
     }
     return newest === undefined ? undefined : { kind: 'legacy', job: newest }
   }
@@ -478,6 +490,7 @@ export class EvolutionRuntime extends Service {
     const reviewSignal = AbortSignal.any([this.controller.signal, review.signal])
     this.activeReview = review
     this.activeSource = job.source.sessionId
+    this.activeStale = this.stale(job, Date.now())
     try {
       const catalog = await this.catalog(job)
       this.controller.signal.throwIfAborted()
@@ -506,6 +519,7 @@ export class EvolutionRuntime extends Service {
     } finally {
       this.activeReview = undefined
       this.activeSource = undefined
+      this.activeStale = false
       if (!keep) this.pending.delete(queued.id)
     }
     return true

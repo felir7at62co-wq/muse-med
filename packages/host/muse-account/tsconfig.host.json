@@ -70,6 +70,7 @@
     "src/console.ts",
     "src/console-tools.ts",
     "src/knowledge-tool.ts",
+    "src/knowledge-guard.ts",
     "src/script-fetch.ts",
     "src/script-hand-in.ts",
     "src/script-contamination.ts",
@@ -160,6 +161,9 @@
     },
     {
       "path": "../../fs/fs"
+    },
+    {
+      "path": "../../fs/fs-patch"
     },
     {
       "path": "../../util/values"

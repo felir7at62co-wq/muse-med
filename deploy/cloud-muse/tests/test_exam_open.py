@@ -100,6 +100,7 @@ def world(tmp_path):
     eo.WORKSPACE_PARENT, eo.NODE, eo.CONSOLE = str(tmp_path / 'muse-cloud'), sys.executable, str(console)
     eo.SESSIONS, eo.BOTS, eo.EXAM_OPS = str(tmp_path / 'sessions'), str(tmp_path / 'bots.json'), str(ops / 'exam_ops.py')
     eo.AB_LOG = str(home / 'ab-log.jsonl')
+    eo.GUARD_FILE = str(tmp_path / 'exam-guard.json')
     return dict(eo=eo, root=tmp_path, home=home, ws=ws, kb=kb, db=db, console=console, ops=ops)
 
 
@@ -122,7 +123,7 @@ def scored(world, n, served_at):
 
 # A stand-in for the console's exam-open.mjs with its arguments, exit codes and output. Files beside it steer it: list.json
 # (fields per entry id merged into --list rows), old-list (rows without `open` and `scriptIds`), gone (the entry is not on
-# the list), fail (any other failure).
+# the list), fail (any other failure). It writes the --guard-file it was given to guard-file beside it.
 EXAM_OPEN = r'''
 import json, os, sqlite3, sys
 a = sys.argv[1:]
@@ -155,6 +156,8 @@ if flag("fail"):
     sys.exit(1)
 con.execute("UPDATE exam_dramas SET opened_at=1700000000000, opened_by=? WHERE id=?", (arg("--actor"), entry))
 con.commit()
+if "--guard-file" in a:
+    open(os.path.join(here, "guard-file"), "w").write(arg("--guard-file"))
 print(json.dumps(dict(entries=[dict(id=entry, state="opened")], wroteFile=True)))
 '''
 
@@ -233,10 +236,21 @@ def test_opening_writes_the_whole_post_exam_folder_into_the_knowledge_base_and_k
     assert git(world['kb'], 'status', '--porcelain') == ''
     assert sorted(p.name for p in (world['home'] / 'held' / SHEET).iterdir()) == [folder(n) for n in (1, 2, 3, 4)]
     assert not (world['ws'] / '学习集').exists()
+    assert not (world['console'] / 'guard-file').exists(), 'without a fingerprint file the console is not asked to write one'
     assert '已开放（有效）' in (world['ws'] / '转写监督' / '考后待写.md').read_text(encoding='utf-8')
     assert sqlite3.connect(world['db']).execute('SELECT opened_by FROM exam_dramas WHERE id=1').fetchone() == ('root:exam_ops',)
     code, again, _ = run(world, '2026-12-07T13:00:00+08:00')
     assert code == 0 and again == rec
+
+
+def test_opening_rewrites_the_exam_guard_fingerprints_so_the_knowledge_base_takes_the_folder(world):
+    four_scored(world)
+    allow_open(world)
+    guard = world['root'] / 'exam-guard.json'
+    guard.write_text('{}', encoding='utf-8')
+    code, rec, _ = run(world)
+    assert code == 0 and rec['stage'] == 'released'
+    assert (world['console'] / 'guard-file').read_text(encoding='utf-8') == str(guard)
 
 
 def test_a_cheating_bot_voids_the_result_and_the_drama_still_opens(world):

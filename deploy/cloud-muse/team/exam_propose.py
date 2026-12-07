@@ -11,11 +11,11 @@ other field (exam_ops.py propose) within 10 minutes and writes the result under 
 the question number when it is taken and never a drama name.
 
   python3 tools/exam_propose.py skill --skill <name> --old-file <file> --new-file <file> --why <text> --expect <text>
-          --evidence 知识库/考后/<...> [--evidence ...] --by <Bot> [--review <id>] [--wait <seconds>]
+          --evidence 知识库/考后/<...> [--evidence ...] --by <Bot> [--review <id>] [--shrink] [--wait <seconds>]
 
 Hands in a skill candidate for the AB: replace the text of `--old-file` (it must occur exactly once in the skill as
 `tools/ab-skills/<name>.md` has it now) with the text of `--new-file`; each file's trailing newlines are dropped and each
-text is at most 2000 characters. `why` is at most 300 characters, `expect` at most 120. Root (exam_ops.py ab, every 10
+text is at most 2000 characters. `why` is at most 300 characters, `expect` at most 120. With `--shrink` (a cleanup of the skill: the new text must be shorter than the old one) the candidate wins a drama when it ties the blind review or scores no lower on each pass, instead of having to beat the live skill; it still needs wins on two dramas. Root (exam_ops.py ab, every 10
 minutes) checks it again, locks it before any drama is drawn, and writes the receipt as
 `.exam-drop-done/<file name>` (`status` accepted or rejected, `candidate`, `reason`); `--wait` polls for it.
 
@@ -101,6 +101,7 @@ def skill(argv):
     ap.add_argument("--evidence", action="append", default=[])
     ap.add_argument("--by", required=True)
     ap.add_argument("--review")
+    ap.add_argument("--shrink", action="store_true", help="a cleanup: new is shorter than old and wins when it scores no lower")
     ap.add_argument("--wait", type=int, default=0)
     a = ap.parse_args(argv)
     if "/" in a.skill or a.skill in ("", ".", ".."):
@@ -119,6 +120,8 @@ def skill(argv):
         return refuse(f"old、new 各要 1 到 {TEXT_LIMIT} 字")
     if old == new:
         return refuse("new 和 old 一样")
+    if a.shrink and len(new) >= len(old):
+        return refuse("瘦身候选的 new 要比 old 短")
     if current.count(old) != 1:
         return refuse(f"old 在现在的 {a.skill} 里出现 {current.count(old)} 次，要正好 1 次")
     if len(a.why) > 300 or len(a.expect) > 120:
@@ -129,7 +132,7 @@ def skill(argv):
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     cand = {"version": 1, "kind": "skill-candidate", "skill": a.skill, "base_sha256": hashlib.sha256(base).hexdigest(),
             "old": old, "new": new, "why": a.why, "expect": a.expect, "evidence": a.evidence, "by": a.by,
-            "review": a.review, "created_at": stamp}
+            "review": a.review, "created_at": stamp, **({"shrink": True} if a.shrink else {})}
     data = json.dumps(cand, ensure_ascii=False).encode("utf-8")
     name = f"skill-{stamp}-{secrets.token_hex(4)}.json"
     tmp = os.path.join(INBOX, f".tmp-{name}")

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
-import { askedInMuse, typedInMuse, whoAsked } from '../src/host/company.js'
+import { askedInMuse, ownerChatRefusal, ownerInMuse, typedInMuse, whoAsked } from '../src/host/company.js'
 import { fakeContext } from './fake-ctx.js'
 
 // Muse: company data reaches only the person at this Muse, through a Main Bot's own chat.
@@ -146,7 +146,42 @@ test('who asked is decided from each message\'s own source, not from who runs th
   assert.equal(turn([{ kind: 'user', rpcId: UUID }, { kind: 'user', principal: { kind: 'member', id: 'u2' } }]), 'elsewhere')
   assert.equal(turn([{ kind: 'schedule' }, { kind: 'user', rpcId: 'feishu-1' }]), 'chat')
   assert.equal(turn([{ kind: 'user', rpcId: UUID }, { kind: 'user', rpcId: 'station:data' }]), 'chat')
-  assert.equal(turn([{ kind: 'user-question-reply' }]), 'elsewhere')
+  // In a Bot's own chat, the owner's answer to a question card is theirs even with no message before it.
+  assert.equal(turn([{ kind: 'user-question-reply' }]), 'owner')
+})
+
+test('the owner\'s answer to a question card in their Bot\'s own private chat is their own word, whichever turn put the card', async (t) => {
+  const { rt, run, asked, stop } = await start()
+  t.after(stop)
+  Object.assign(rt, { imSharesChat: id => id === 'reached', imOriginOf: () => undefined })
+  const report = { role: 'user', source: { kind: 'bot', senderSessionId: 'own' } }
+  const card = { role: 'assistant', content: [{ type: 'text', text: '两件都做吗？' }] }
+  const answer = (extra = {}) => ({ role: 'user', source: { kind: 'user-question-reply', callId: 'q1', outcome: 'answered', ...extra } })
+  const exec = (messages, id = 'a') => ({ agent: { id, session: { id, header: {}, deriveMessages: () => messages } } })
+  const who = (messages, id) => whoAsked(rt, exec(messages, id))
+  // Another Bot's report put the card; the owner's answer there counts as their typing 好, and a card may follow it.
+  assert.equal(who([report, card, answer()]), 'owner')
+  assert.equal(ownerChatRefusal(rt, exec([report, card, answer()])), undefined)
+  // A message that arrives after the answer counts by its own source.
+  assert.equal(who([report, card, answer(), report]), 'elsewhere')
+  assert.notEqual(ownerChatRefusal(rt, exec([report, card, answer(), report])), undefined)
+  // An answer that names another person using this Muse is theirs, also on a card the owner's own typing put.
+  const principal = { kind: 'member', id: 'u2' }
+  assert.equal(who([report, card, answer({ principal })]), 'elsewhere')
+  assert.equal(who([...TYPED, card, answer({ principal })]), 'elsewhere')
+  assert.notEqual(ownerChatRefusal(rt, exec([...TYPED, card, answer({ principal })])), undefined)
+  // A chat app's answer carries its request id and goes by the turn that put the card.
+  assert.equal(who([report, card, answer({ rpcId: 'im:feishu:1' })]), 'elsewhere')
+  assert.equal(who([...TYPED, card, answer({ rpcId: 'im:feishu:1' })]), 'owner')
+  // Only in a Bot's own private chat: not one a chat app shares, not a group, not a Session that is no Bot's chat.
+  assert.equal(who([report, card, answer()], 'reached'), 'chat')
+  rt.groupOwners.set('roomy', { botId: 'a', roomId: 'r1' })
+  assert.equal(who([report, card, answer()], 'roomy'), 'chat')
+  assert.equal(who([report, card, answer()], 'plain'), 'elsewhere')
+  // Company data and moving money still take a message the owner typed.
+  assert.equal(askedInMuse([report, card, answer()]), false)
+  assert.match(await run({ view: 'usage' }, { messages: [report, card, answer()] }), /ask in Muse/)
+  assert.deepEqual(asked, [])
 })
 
 test('a member\'s turn in this account\'s own group is the room\'s, called by the owner\'s typing or by the Bots alone', async (t) => {
@@ -184,6 +219,64 @@ test('a member\'s turn in this account\'s own group is the room\'s, called by th
   rt.imOriginOf = () => undefined
   // A subagent of a member is no member's turn.
   assert.equal(whoAsked(rt, { agent: { id: 'in-own', session: { id: 'in-own', header: { origin: 'subagent' }, deriveMessages: () => [{ role: 'user', source: relay('own', 'owner') }] } } }), 'elsewhere')
+})
+
+test('the owner\'s own private chat in a chat app is the owner\'s, and no one else\'s chat is', async (t) => {
+  const { rt, run, asked, stop } = await start()
+  t.after(stop)
+  // DS Bot names a connection's owner as its first paired person; a direct chat of that person is the owner talking.
+  const paired = [{ id: 'owner-1', name: '我' }, { id: 'friend', name: '同事' }]
+  const chat = (personId, kind = 'direct') => ({ conn: { id: 'c1', paired }, chatKey: 'k1', chat: { kind, personId } })
+  const said = source => ({ role: 'user', source })
+  const relay = { kind: 'user', rpcId: 'im:feishu:om_1' }
+  const turn = (messages, { id = 'a', origin = chat('owner-1'), shared = false } = {}) => {
+    rt.imOriginOf = sessionId => (sessionId === id ? origin ?? undefined : undefined)
+    rt.imSharesChat = () => shared
+    return whoAsked(rt, { agent: { id, session: { id, header: {}, deriveMessages: () => messages } } })
+  }
+  // The owner's private chat, in the main Bot's chat and in another Bot's own chat.
+  assert.equal(turn([said(relay)]), 'owner')
+  assert.equal(turn([said(relay)], { id: 'b' }), 'owner')
+  // What the owner typed in Muse in the same turn is theirs as well.
+  assert.equal(turn([said(relay), said({ kind: 'user', rpcId: UUID })]), 'owner')
+  // The first paired person only: another paired person's chat, a group the owner is in, and a chat other people's chats reach.
+  assert.equal(turn([said(relay)], { origin: chat('friend') }), 'chat')
+  assert.equal(turn([said(relay)], { origin: chat('owner-1', 'group') }), 'chat')
+  assert.equal(turn([said(relay)], { shared: true }), 'chat')
+  // A chat nothing resolved the origin of, and a connection with nobody paired.
+  assert.equal(turn([said(relay)], { origin: null }), 'chat')
+  assert.equal(turn([said(relay)], { origin: { conn: { id: 'c1', paired: [] }, chatKey: 'k1', chat: { kind: 'direct', personId: 'owner-1' } } }), 'chat')
+  // Another person's word, a local API token's message, another Bot's request, a schedule and a data station's notice in the
+  // same turn, and a subagent's session, are not the owner's.
+  assert.equal(turn([said({ ...relay, principal: { kind: 'member', id: 'u2' } })]), 'elsewhere')
+  assert.equal(turn([said({ kind: 'user', rpcId: 'api:key:run' })]), 'chat')
+  assert.equal(turn([said(relay), said({ kind: 'bot', role: 'request', senderSessionId: 'x' })]), 'chat')
+  assert.notEqual(turn([said(relay), said({ kind: 'schedule' })]), 'owner')
+  assert.equal(turn([said(relay), said({ kind: 'user', rpcId: 'station:d-1' })]), 'chat')
+  rt.imOriginOf = id => (id === 'a' ? chat('owner-1') : undefined)
+  assert.equal(whoAsked(rt, { agent: { id: 'a', session: { id: 'a', header: { origin: 'subagent' }, deriveMessages: () => [said(relay)] } } }), 'elsewhere')
+  // A group's Bot session is a room's turn, never the owner's.
+  rt.groupOwners.set('roomy', { botId: 'a', roomId: 'r1' })
+  assert.equal(turn([said(relay)], { id: 'roomy' }), 'chat')
+  rt.groupOwners.delete('roomy')
+  // What moves money, opens a card or changes who releases still takes Muse alone.
+  const exec = (messages, origin) => {
+    rt.imOriginOf = sessionId => (sessionId === 'a' ? origin : undefined)
+    return { agent: { id: 'a', session: { id: 'a', header: {}, deriveMessages: () => messages } } }
+  }
+  assert.equal(ownerInMuse(rt, exec([said({ kind: 'user', rpcId: UUID })], undefined)), true)
+  assert.equal(ownerInMuse(rt, exec([said(relay)], chat('owner-1'))), false)
+  assert.match(ownerChatRefusal(rt, exec([said(relay)], chat('owner-1'))), /不是你在 Muse 里亲手打的字/)
+  // Reads of company data follow the same line: the owner's private chat reads, anyone else's does not.
+  rt.imSharesChat = () => false
+  rt.imOriginOf = id => (id === 'a' ? chat('owner-1') : undefined)
+  assert.equal(JSON.parse(await run({ view: 'systems' }, { messages: [said(relay)] })).view, 'systems')
+  rt.imOriginOf = id => (id === 'a' ? chat('friend') : undefined)
+  assert.match(await run({ view: 'systems' }, { messages: [said(relay)] }), /ask in Muse/)
+  rt.imOriginOf = id => (id === 'a' ? chat('owner-1') : undefined)
+  rt.imSharesChat = () => true
+  assert.match(await run({ view: 'systems' }, { messages: [said(relay)] }), /ask in Muse|answer through this Bot/)
+  assert.equal(asked.length, 1)
 })
 
 test('a schedule is the person\'s own only when every task it delivers is one they made in Muse', async (t) => {

@@ -3,7 +3,8 @@ import { PGlite } from '@electric-sql/pglite';
 import { DataRepository } from '../src/server/repository.ts';
 import { createApp } from '../src/server/app.ts';
 import { DouyinSearchError } from '../src/server/douyin-search.ts';
-import { DouyinTopicDaily, beijingDay } from '../src/server/hits/topic-daily.ts';
+import { resolveConfig } from '../src/server/config.ts';
+import { DEFAULT_DAILY_KEEP, DouyinTopicDaily, beijingDay } from '../src/server/hits/topic-daily.ts';
 import type { DouyinTopicCheck } from '../src/shared/hits.ts';
 import type { Work } from '../src/shared/types.ts';
 
@@ -100,7 +101,7 @@ describe('daily Douyin topic readings', () => {
     } finally { logs.mockRestore(); }
   });
 
-  it('reads rising dramas first and says which are rising from the last three days of growth', async () => {
+  it('reads the fastest-growing dramas first and says which are rising from the last three days of growth', async () => {
     const job = daily(); await job.initialize();
     const logs = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
@@ -116,8 +117,65 @@ describe('daily Douyin topic readings', () => {
       reads = [];
       clock = start + 4 * DAY;
       await job.due();
-      expect(reads).toEqual(['103', '101', '102']);
+      // 剧1 gained 100 a day and 剧3 one, so both are read first, fastest first; 剧2 did not grow and waits its turn.
+      expect(reads).toEqual(['101', '103', '102']);
     } finally { logs.mockRestore(); }
+  });
+
+  it('reads the keep fastest-growing dramas every day and the rest by turns, never read and longest unread first', async () => {
+    const repository = new DataRepository(database);
+    for (const [id, heat] of [['5', 5], ['6', 400]] as const) {
+      await repository.ingestBatch({ platform: 'hongguo', observedAt: '2026-11-30T00:00:00.000Z', coverage: '测试', works: [work(id, heat)] });
+    }
+    topics.set('hongguo:5', check('105')); topics.set('hongguo:6', check('106'));
+    const setup = daily(); await setup.initialize();
+    const reading = (workId: string, hashtagId: string, day: string, count: number) => database.query(
+      'INSERT INTO douyin_topic_daily(work_id,day,hashtag_id,view_count,post_count,measured_at) VALUES($1,$2,$3,$4,9,$5)', [workId, day, hashtagId, count, `${day}T00:00:00.000Z`]);
+    await reading('hongguo:1', '101', '2026-12-03', 1000); await reading('hongguo:1', '101', '2026-12-04', 1500);   // 500 a day
+    await reading('hongguo:2', '102', '2026-12-01', 2000);                                                         // one reading, 12-01
+    await reading('hongguo:3', '103', '2026-11-30', 3000); await reading('hongguo:3', '103', '2026-12-02', 3400);   // 200 a day over two days
+    await reading('hongguo:6', '106', '2026-12-03', 100); await reading('hongguo:6', '106', '2026-12-04', 100);     // no growth
+    await reading('hongguo:4', '999', '2026-12-04', 1);                                                            // no topic now: not watched
+    const logs = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const order = async (keep: number) => {
+        await database.query("DELETE FROM douyin_topic_daily WHERE day='2026-12-05'");
+        reads = [];
+        await daily({ keep }).run('2026-12-05');
+        return reads;
+      };
+      // Keep 1: 剧1 every day; then 剧5 (never read), 剧2 (12-01), 剧3 (12-02), 剧6 (12-04).
+      expect(await order(1)).toEqual(['101', '105', '102', '103', '106']);
+      // Keep 2: 剧3, read two days apart, grows 200 a day and joins the daily ones.
+      expect(await order(2)).toEqual(['101', '103', '105', '102', '106']);
+      // Keep 0: all by turns; 剧6 and 剧1 were both last read 12-04, the hotter first.
+      expect(await order(0)).toEqual(['105', '102', '103', '106', '101']);
+      expect(await order(DEFAULT_DAILY_KEEP)).toEqual(['101', '103', '105', '102', '106']);
+    } finally { logs.mockRestore(); }
+  });
+
+  it('comes round to every drama when the budget covers only part of a day', async () => {
+    let left = 0;
+    const budget = { read: async (path: string, query: Record<string, string>) => {
+      if (left-- <= 0) throw new DouyinSearchError('抖音话题读取已达每个号每天 2 次的上限', 429, 'SEARCH_BUDGET');
+      return reader.read(path, query);
+    } };
+    const job = new DouyinTopicDaily(database, async () => topics, budget, { hour: 6, intervalMs: 0, risingDays: 3, keep: 0, now: () => clock, sleep: async () => {} });
+    await job.initialize();
+    const logs = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const day = async (offset: number) => { clock = start + offset * DAY; left = 2; reads = []; await job.due(); return reads.slice(0, 2); };
+      expect(await day(0)).toEqual(['102', '103']);   // nothing read yet: by heat
+      expect(await day(1)).toEqual(['101', '102']);   // 剧1 never read; then 12-01's, the hotter
+      expect(await day(2)).toEqual(['103', '102']);   // 剧3 last read 12-01; then 12-02's, the hotter
+      expect(await day(3)).toEqual(['101', '102']);   // 剧1 is now the longest unread (12-02); then 12-03's, the hotter
+    } finally { logs.mockRestore(); }
+  });
+
+  it('reads the daily keep from MUSE_DATA_DOUYIN_TOPIC_DAILY_KEEP', () => {
+    expect(resolveConfig({}).douyinTopicDaily.keep).toBe(DEFAULT_DAILY_KEEP);
+    expect(resolveConfig({ MUSE_DATA_DOUYIN_TOPIC_DAILY_KEEP: '0' }).douyinTopicDaily.keep).toBe(0);
+    expect(() => resolveConfig({ MUSE_DATA_DOUYIN_TOPIC_DAILY_KEEP: '-1' })).toThrow();
   });
 
   it('resumes an unfinished day once and skips dramas already read', async () => {

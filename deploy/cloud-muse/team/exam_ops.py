@@ -4,7 +4,9 @@
 Runs as root on the cloud server; Bots never run it and never read what it keeps under `/var/lib/muse-exam` (root 0700).
 The grading line keeps three files there: `exam-list.json` (its exam list, version 2), `schedule.json` (examOrder,
 backupOrder, learnOrder, excluded, examEpisodesPerPass, drawDay and each drama's 红果 main version) and `开考前核查.py`
-(its read-only touch check). This script keeps its own record in `state.json` and never edits those three.
+(its read-only touch check). This script keeps its own record in `state.json` and never edits those three. It also keeps `launch-token`, muse-cloud's
+launch token for its current run (root 0600, with that run's InvocationID), which `ab` renews after each restart and
+team_sprint.py reads, because the journal drops the line that prints it.
 
   exam_ops.py slip [--date YYYY-MM-DD]
         Write `转写监督/考试单-<date>.md` naming one exam drama and nothing else. Candidates come from 考务's taken 转写
@@ -162,6 +164,8 @@ AB_TEXTS = f"{HOME}/ab"
 VERSIONS = f"{HOME}/skill-versions"
 SCORE_TOOL = "/opt/muse/learning-score/transcript_score.py"
 MUSE_API = ("100.123.97.104", 19490)
+# muse-cloud's launch token for its current run, with the run's InvocationID (see launch_token); team_sprint.py shares it.
+LAUNCH_TOKEN = f"{HOME}/launch-token"
 DONE = ".exam-drop-done"
 MIRROR = "ab-skills"
 CANDIDATE_PREFIX = "skill-"
@@ -1149,6 +1153,11 @@ def take_candidate(c, state, listing, live, marks):
     old, new = c["old"], c["new"]
     if old == new:
         raise Reject("new 和 old 一样")
+    shrink = c.get("shrink", False)
+    if not isinstance(shrink, bool):
+        raise Reject("shrink 要是 true 或 false")
+    if shrink and len(new) >= len(old):
+        raise Reject("瘦身候选的 new 要比 old 短")
     if c.get("base_sha256") != sha(current):
         raise Reject("技能已经更新，按新版重出")
     if current.count(old) != 1:
@@ -1175,7 +1184,7 @@ def take_candidate(c, state, listing, live, marks):
     cands.append({"id": cid, "sha256": full, "skill": entry["name"], "exam": entry.get("exam"), "base": c["base_sha256"],
                   "old": old, "new": new, "why": why, "expect": expect, "evidence": evidence, "by": by,
                   "review": c.get("review"), "locked_at": now(), "status": "locked", "wins": [], "losses": 0, "ties": 0,
-                  "rounds": []})
+                  "rounds": [], **({"shrink": True} if shrink else {})})
     ab_log("locked", candidate=cid, skill=entry["name"], base_sha256=c["base_sha256"], by=by)
     return cid
 
@@ -1462,21 +1471,70 @@ def read_review(number):
     return fields if fields.get("better") in ("X", "Y", "平") else None
 
 
-def muse_call(endpoint, payload):
-    """One call to cloud Muse's Bot API as its owner, the way team_sprint.py calls it: the latest launch token in the
-    muse-cloud journal is exchanged for the session cookie, and neither is printed."""
-    import http.client
+def muse_cloud_property(name):
+    """One systemd property of muse-cloud.service, such as `InvocationID`, which is new at every start."""
+    return subprocess.run(["systemctl", "show", "muse-cloud", "-p", name, "--value"],
+                          capture_output=True, text=True).stdout.strip()
+
+
+def journal_launch_token(since):
+    """The newest launch token muse-cloud printed since `since`, or None when the journal no longer holds one."""
     host, port = MUSE_API
-    stamp = subprocess.run(["systemctl", "show", "muse-cloud", "-p", "ActiveEnterTimestamp", "--value"],
-                           capture_output=True, text=True).stdout.strip()
-    since = re.sub(r"^\w{3} ", "", stamp).rsplit(" ", 1)[0]
     log = subprocess.run(["journalctl", "-u", "muse-cloud", "--since", since, "--no-pager", "-o", "cat"],
                          capture_output=True, text=True).stdout
     found = re.findall(r"http://%s:%d/\?token=[^\s]+" % (re.escape(host), port), log)
-    if not found:
-        raise Stop("journal 里没有云上 Muse 这次启动的 token")
+    return found[-1].split("token=", 1)[1] if found else None
+
+
+def launch_token():
+    """The launch token of the current muse-cloud run. The service prints it once at start and the journal drops old
+    lines (the 12-05 start's line was gone two days later), so the cached copy for this run is used when there is one;
+    otherwise the journal is read and the token is kept in LAUNCH_TOKEN (root 0600, with the run's InvocationID) for the
+    rest of the run. team_sprint.py keeps and reads the same file."""
+    run = muse_cloud_property("InvocationID")
+    try:
+        with open(LAUNCH_TOKEN, encoding="utf-8") as f:
+            cached_run, _, cached = f.read().strip().partition(" ")
+    except OSError:  # no cache yet: read the journal
+        cached_run = cached = ""
+    if run and cached_run == run and cached:
+        return cached
+    stamp = muse_cloud_property("ActiveEnterTimestamp")
+    since = re.sub(r"^\w{3} ", "", stamp).rsplit(" ", 1)[0]
+    found = journal_launch_token(since)
+    if found is None:
+        raise Stop("journal 里没有云上 Muse 这次启动的 token，也没有留下这次启动的")
+    if run:
+        tmp = f"{LAUNCH_TOKEN}.{os.getpid()}"
+        try:
+            os.makedirs(os.path.dirname(LAUNCH_TOKEN), mode=0o700, exist_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(f"{run} {found}\n")
+            os.replace(tmp, LAUNCH_TOKEN)
+        except OSError:  # a cache that cannot be written only costs the next run a journal read
+            try:
+                os.unlink(tmp)
+            except OSError:  # the partial file was never created
+                pass
+    return found
+
+
+def keep_launch_token():
+    """Keep this run's launch token while the journal still has its line; a missing one is reported, never fatal."""
+    try:
+        launch_token()
+    except Stop as e:
+        print(f"没有留下云上 Muse 的登录令牌：{e}", file=sys.stderr)
+
+
+def muse_call(endpoint, payload):
+    """One call to cloud Muse's Bot API as its owner, the way team_sprint.py calls it: the launch token of muse-cloud's
+    current run is exchanged for the session cookie, and neither is printed."""
+    import http.client
+    host, port = MUSE_API
     conn = http.client.HTTPConnection(host, port, timeout=30)
-    conn.request("GET", "/?token=" + found[-1].split("token=", 1)[1])
+    conn.request("GET", "/?token=" + launch_token())
     r = conn.getresponse()
     r.read()
     jar = "; ".join(h.split(";", 1)[0] for k, h in r.getheaders() if k.lower() == "set-cookie")
@@ -1601,17 +1659,20 @@ def advance(rnd, cand, state, sched, listing, ws, rows):
         return
     better = review["better"]
     result = "tie" if better == "平" else "win" if rnd["map"][better] == "B" else "loss"
+    if result == "tie" and cand.get("shrink"):
+        result = "win"  # a shorter text that the blind review does not rank lower is kept
     rnd["stage"], rnd["better"] = "done", better
     ab_log("verdict", candidate=rnd["candidate"], number=rnd["number"], better=better,
            fewer=review.get("fewer"), more=review.get("more"), scores_agree=review.get("scores_agree"))
     ab_log("revealed", candidate=rnd["candidate"], number=rnd["number"], map=rnd["map"])
-    settle(cand, state, result, rnd["family"], rnd["number"], listing, ws, map=rnd["map"], score=rnd["scores"], better=better)
+    settle(cand, state, result, rnd["family"], rnd["number"], listing, ws, map=rnd["map"], score=rnd["scores"], better=better,
+           **({"shrink": True} if cand.get("shrink") else {}))
     new_side = next(k for k, v in rnd["map"].items() if v == "B")
     desk = workspace_dir(DESK, rnd["number"])
     try:
         write_into(desk, "结果.md", (
             f"# 结果 · {rnd['number']}\n\n- 新技能是 {new_side} 遍；分数 X {rnd['scores'].get('X')}，Y {rnd['scores'].get('Y')}；"
-            f"考务判 {better}，这一部算{RESULT_WORDS[result]}。\n"
+            f"考务判 {better}，这一部算{RESULT_WORDS[result]}{'（瘦身候选：不输就算赢）' if cand.get('shrink') and better == '平' else ''}。\n"
             f"- 候选 {cand['id']}（{cand['skill']}）：赢过 {len(cand['wins'])} 部、输 {cand['losses']} 次，现在{STATUS_WORDS[cand['status']]}。\n"
             f"- 照这份写 知识库/考务/技能对照/{cand['skill']}.md 的这一轮（考试期间只写题号）。\n"))
     finally:
@@ -1620,7 +1681,7 @@ def advance(rnd, cand, state, sched, listing, ws, rows):
 
 def sunday_results(state, listing, ws, rows):
     """Settle the Sunday exam for the candidate its sheet carried: passes 1 and 2 use the live skill (A), 3 and 4 the
-    candidate (B); 3>1 and 4>2 is a win, 3<1 and 4<2 a loss, anything else a tie. A pass still unscored three days after
+    candidate (B); 3>1 and 4>2 is a win, 3<1 and 4<2 a loss, anything else a tie (a shrink candidate wins on 3>=1 and 4>=2). A pass still unscored three days after
     the exam ends it without a result."""
     totals = {}
     for r in rows:
@@ -1641,8 +1702,11 @@ def sunday_results(state, listing, ws, rows):
             continue
         t1, t2, t3, t4 = got
         result = "win" if t3 > t1 and t4 > t2 else "loss" if t3 < t1 and t4 < t2 else "tie"
+        if cand.get("shrink") and t3 >= t1 and t4 >= t2:
+            result = "win"  # a shorter text that scores no lower on either pass is kept
         slip["ab_done"] = now()
-        settle(cand, state, result, slip["shell"], slip.get("number") or f"转写-{slip['date']}", listing, ws, score=got)
+        settle(cand, state, result, slip["shell"], slip.get("number") or f"转写-{slip['date']}", listing, ws, score=got,
+               **({"shrink": True} if cand.get("shrink") else {}))
 
 
 def status_files(state, listing, ws):
@@ -1659,7 +1723,7 @@ def status_files(state, listing, ws):
     settled = {s: "、".join(c["id"] for c in cands if c["status"] == s and c.get("settled", "") >= week) or "没有"
                for s in ("adopted", "retired")}
     report = ("# 技能对照\n\nroot 每 10 分钟更新，只写编号。\n\n"
-              f"- 在考：{len(active)} 条" + "".join(f"；{c['id']}（{c['skill']}，赢过 {len(c['wins'])} 部、输 {c['losses']} 次，"
+              f"- 在考：{len(active)} 条" + "".join(f"；{c['id']}（{c['skill']}{'，瘦身' if c.get('shrink') else ''}，赢过 {len(c['wins'])} 部、输 {c['losses']} 次，"
                                                    f"{STATUS_WORDS[c['status']]}）" for c in active) + "\n"
               f"- 本周（周一起）：AB {len(rounds)} 轮，转写 {episodes} 集\n"
               f"- 本周上线：{settled['adopted']}；本周退回：{settled['retired']}\n")
@@ -1867,6 +1931,8 @@ def main(argv=None):
         i.add_argument(f"--{group}", action="store_true")
     sub.add_parser("remove")
     args = ap.parse_args(argv)
+    if args.cmd == "ab":  # the job that runs every 10 minutes keeps the launch token of each muse-cloud start
+        keep_launch_token()
     try:
         {"slip": cmd_slip, "learn": cmd_learn, "hold": cmd_hold, "audit": cmd_audit, "propose": cmd_propose, "seal": cmd_seal,
          "snapshot": cmd_snapshot, "ab": cmd_ab, "ab-skills": cmd_ab_skills, "ab-revert": cmd_ab_revert,

@@ -74,7 +74,9 @@ test('refresh is POST only, takes an optional project id, and is limited per per
  const first=await f.call('/api/muse/connectors/jubian/refresh',{method:'POST',body:'{"project":9}'});
  assert.equal(first.status,202);assert.equal(first.body.started,true);
  const again=await f.call('/api/muse/connectors/jubian/refresh',{method:'POST',body:'{"project":9}'});
- assert.deepEqual(again.body,{started:false,reason:'recent'});
+ assert.deepEqual(again.body,{started:false,queued:true},'a second refresh of the project inside two minutes is read when they end');
+ assert.equal((await f.call('/api/muse/connectors/jubian/refresh',{method:'POST'})).body.started,true);
+ assert.deepEqual((await f.call('/api/muse/connectors/jubian/refresh',{method:'POST'})).body,{started:false,reason:'recent'});
 });
 
 test('without the sync, refresh answers 503 and a token can still be saved', async t=>{

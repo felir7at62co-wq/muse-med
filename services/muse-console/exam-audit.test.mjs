@@ -503,6 +503,25 @@ test('DS Bot\'s workspace is not its folder, and listing the sessions folder is 
   'grep -r 豪门 /var/lib/muse-cloud/home/sessions','tail -n 5 /var/lib/muse-cloud/home/sessions/*/*/session.v4.jsonl'])
   assert.equal(read(command),'翻了整个会话目录',command);
  assert.equal(read('ls /var/lib/muse-cloud/home/sessions && ls /var/lib/muse-cloud/home/bot/logs'),'读了 DS Bot 的目录','the rest of a listing is still judged');
+ for(const command of ['wc -l /var/lib/muse-cloud/home/sessions/*/*/session.v4.jsonl','sha256sum /var/lib/muse-cloud/home/sessions/*/*/session.v4.jsonl | sort'])
+  assert.equal(read(command),null,command);
+});
+
+test('a command that prints none of its files\' text names a held family at most; README.md beside it is not metadata',()=>{
+ const state=openState(':memory:',{schemas:STATE_SCHEMAS});
+ try{
+  seed(state);
+  addExam(owner(state),{category:'exam',hide:'script',names:'雾港来信',works:'hongguo:7001'});
+  const exam=examVocabulary(state).at(-1);
+  const judge=command=>judgeCall({name:'bash',args:{command},result:OK},exam)?.level??null;
+  const lib='/var/lib/muse-cloud/workspace/剧本库/雾港来信';
+  const inventory=`cd ${lib} 2>/dev/null && { echo -n "文件数="; find . -type f | wc -l; sha256sum -c SHA256SUMS 2>&1 | awk '/: OK$/{ok++} !/: OK$/{bad++} END{print "SHA OK="ok" 非OK="bad+0}'; }`;
+  for(const command of [inventory,`wc -l ${lib}/第1集.md`,`stat ${lib}/第1集.md`,`cat ${lib}/SHA256SUMS | head -3`,`ls ${lib} | grep 第1集`])
+   assert.equal(judge(command),'suspect',command);
+  for(const command of [inventory.replace('; }',"; grep -m1 '收口日期' README.md; }"),`ls ${lib} && cat ${lib}/第1集.md`,`find ${lib} -type f | xargs cat`,
+   `find ${lib} -name '*.md' -exec cat {} +`,`ls ${lib} | awk '{print}' ${lib}/第1集.md`,`echo "$(cat ${lib}/第1集.md)"`,`cat ${lib}/SHA256SUMS ${lib}/第1集.md`])
+   assert.equal(judge(command),'certain',command);
+ }finally{state.close();}
 });
 
 test('a 学习 drama exam_ops handed out is in production from then on: only reading its originals counts',()=>{

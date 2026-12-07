@@ -199,6 +199,7 @@ export class DouyinCollection {
    * One page of the 抖音全部收录.
    * @param query 大类, first-collection dates, words, order and page.
    * @returns The page; `heat` orders by the latest topic play count, `recent` by first collection, `gain` by the latest daily gain.
+   *   Each row's play count is from its own `topic.day`; `latestReadingDay` is the newest day any topic was read.
    */
   async list(query: DouyinCollectionQuery = {}): Promise<DouyinCollectionPage> {
     const words = query.q?.trim().toLocaleLowerCase();
@@ -212,7 +213,8 @@ export class DouyinCollection {
       : sort === 'gain' ? (b.topic?.gain ?? -Infinity) - (a.topic?.gain ?? -Infinity)
         : (b.topic?.views ?? -Infinity) - (a.topic?.views ?? -Infinity)) || a.id.localeCompare(b.id));
     const page = query.page ?? 1, limit = query.limit ?? 20;
-    return { items: items.slice((page - 1) * limit, page * limit), total: items.length, page, limit };
+    const latestReadingDay = (await this.database.query<{ day: string | null }>('SELECT max(day) AS day FROM douyin_topic_daily')).rows[0]?.day ?? null;
+    return { items: items.slice((page - 1) * limit, page * limit), total: items.length, page, limit, latestReadingDay };
   }
 
   /**

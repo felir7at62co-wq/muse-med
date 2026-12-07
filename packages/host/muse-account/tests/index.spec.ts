@@ -21,7 +21,7 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
-import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { defineContentToolFixture, executeModelToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -742,6 +742,39 @@ it('loads the 数据 tab data-station reads through Loader and sends only the ac
   for (const name of ['drama_spend_query', 'drama_script_search', 'drama_script_download', 'drama_shell_upload']) expect(ctx.tools.get(name)).toBeUndefined()
 })
 
+it('loads knowledgeGuard through Loader, refuses an Agent write of a held drama name into the knowledge base and stops on unload', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'muse-guard-plugin-')); homes.push(home)
+  const loaded = await oldSessionFixture(false, home), ctx = loaded.ctx
+  contexts.push(ctx)
+  expect(Config({ baseUrl }).knowledgeGuard).toBeUndefined()
+  expect(() => { Reflect.apply(Config, undefined, [{ baseUrl, knowledgeGuard: { root: '/kb' } }]) }).toThrow()
+  const root = join(home, '知识库'), fingerprints = join(home, 'exam-guard.json')
+  await mkdir(root)
+  const shared = JSON.parse(await readFile(new URL('../../../../services/muse-console/fixtures/exam-guard.json', import.meta.url), 'utf8')) as { document: unknown }
+  await writeFile(fingerprints, JSON.stringify(shared.document))
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ providers: [] })))
+  const ran: string[] = []
+  ctx.tools.register(defineContentToolFixture({ name: 'write', description: 'write fixture',
+    parameters: { file_path: { type: 'string' }, content: { type: 'string' } },
+    async execute() { ran.push('write'); return [{ type: 'text', text: 'ran' }] } }))
+  ctx.loader.builtins['guard-account'] = { inject: accountInject, Config, apply }
+  const id = await ctx.loader.create({ name: 'cordis:guard-account', config: { baseUrl, accountHome: home, knowledgeGuard: { root, fingerprints } } })
+  await ctx.loader.await()
+  const plugin = ctx.loader.resolve(id).fiber
+  if (plugin === undefined) throw Error('Account plugin fiber was not created')
+  await plugin.await()
+  const write = (call: string) => executeModelToolFixture(ctx, { agent: loaded.agent, name: 'write', callId: ToolCallId(call),
+    signal: new AbortController().signal, arguments: { file_path: join(root, 'a.md'), content: '星河尽头的约定 第一集\n' } })
+  const refused = await write('guard-refused')
+  expect(refused.isError).toBe(true)
+  expect(JSON.stringify(refused.content)).toContain('这段内容不能写进知识库，请换个写法')
+  expect(JSON.stringify(refused.content)).not.toContain('星河')
+  expect(ran).toEqual([])
+  await plugin.dispose()
+  expect((await write('guard-unloaded')).isError).toBe(false)
+  expect(ran).toEqual(['write'])
+})
+
 it('keeps the data-station Douyin tool opt-in and validates its route prefix and bounds', () => {
   expect(Config({ baseUrl })).toMatchObject({ douyinDownloadTool: false, douyinStationPath: '/data/api/muse-client/douyin',
     douyinRequestTimeoutMs: 15_000, douyinLinkTimeoutMs: 10_000, douyinMaxReplyBytes: 1_048_576, douyinMaxWaitSeconds: 60,
@@ -826,6 +859,12 @@ it('refuses a relative account pin file at load', async () => {
   const { ctx, home } = await fixture()
   await expect(apply(ctx, Config({ baseUrl, accountHome: home, accountPinFile: 'owner-account' })))
     .rejects.toThrow('accountPinFile must be absolute')
+})
+
+it('refuses a relative hand-in folder at load', async () => {
+  const { ctx, home } = await fixture()
+  await expect(apply(ctx, Config({ baseUrl, accountHome: home, consoleTools: true, scriptHandInRoots: [home, 'workspace'] })))
+    .rejects.toThrow('scriptHandInRoots must be absolute paths')
 })
 
 it.each([

@@ -141,6 +141,15 @@ async request(req: ApprovalRequest): Promise<ApprovalOutcome>
 allowMoneyAsks(toolName: string): () => void
 
 /**
+ * Declare that plain requests of one tool are asked under every policy, `never` included.
+ * Only a tool named here can use {@link requestAsk}; a model argument, a Bot setting or a policy switch
+ * cannot add or remove a name. The caller owns the registration and calls the returned disposer to end it.
+ * @param toolName - the tool whose requests may ask under `never`.
+ * @returns the disposer; the name stays allowed until every registration of it is disposed.
+ */
+allowAsks(toolName: string): () => void
+
+/**
  * Ask the account owner to confirm spending money. Unlike {@link request}, the `never` policy does not reject
  * it: the question goes to the answerers and the request carries `money: true` so an answerer that serves
  * other people can decline it. Everything else is as for {@link request}: it needs an open turn, a missing
@@ -150,6 +159,17 @@ allowMoneyAsks(toolName: string): () => void
  * @throws when the tool was never named to {@link allowMoneyAsks}, no turn is open, or an audit append fails.
  */
 async requestMoney(req: ApprovalRequest): Promise<ApprovalOutcome>
+
+/**
+ * Ask the answerers to decide a request that `never` does not reject, for a tool named to {@link allowAsks}.
+ * Unlike {@link request}, the `never` policy does not reject it. Unlike {@link requestMoney}, the request is not
+ * marked, so every answerer may settle it. Everything else is as for {@link request}: it needs an open turn, a
+ * missing answerer is `unavailable`, an abort is `cancelled`, and only `allowed-once` is a grant.
+ * @param req - the pending decision; its tool must have been named to {@link allowAsks}.
+ * @returns the closed outcome.
+ * @throws when the tool was never named to {@link allowAsks}, no turn is open, or an audit append fails.
+ */
+async requestAsk(req: ApprovalRequest): Promise<ApprovalOutcome>
 
 /**
  * Read the session override without applying the configured default.

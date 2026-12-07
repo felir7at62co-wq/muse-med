@@ -175,6 +175,8 @@ export function loadConfig(env=process.env){
   moneyTreeFile:optionalPath(env,'MUSE_CONSOLE_MONEY_TREE_FILE'),
   // The 对照考试名单 the gateway's 剧壳 connector reads (exams.mjs).
   examFile:optionalPath(env,'MUSE_CONSOLE_EXAM_FILE'),
+  // The 考题 fingerprints the cloud Muse checks a write into its 知识库/ against (exam-guard.mjs).
+  examGuardFile:optionalPath(env,'MUSE_CONSOLE_EXAM_GUARD_FILE'),
   graphExtras:graphExtras(env),
   // The git-backed markdown sources of the knowledge library (knowledge-pages.mjs); none when unset.
   knowledgeSources:loadKnowledgeSources(optionalPath(env,'MUSE_CONSOLE_KNOWLEDGE_SOURCES')),

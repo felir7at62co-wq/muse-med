@@ -1,0 +1,13 @@
+# Starts muse-spend-audit.service at 04:30 Shanghai time, when traffic is lowest and outside the 06:00–07:00 data-station window.
+[Unit]
+Description=Muse spend audit every day at 04:30
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 Asia/Shanghai
+RandomizedDelaySec=60
+AccuracySec=1min
+Persistent=true
+Unit=muse-spend-audit.service
+
+[Install]
+WantedBy=timers.target

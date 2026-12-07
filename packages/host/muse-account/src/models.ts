@@ -4,11 +4,13 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { LlmError, ReasoningEffortId, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 import type {
   AdapterRegistrationHandle,
+  GenerateOptions,
   LlmModelInfo,
   LlmProviderInfo,
   LlmResolvedModelInfo,
   PreparedAdapterCall,
   RetryPolicyConfig,
+  StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import type { Agent, ModelSelection, RequestErrorAction } from '@deepseek-ai/dsh-agent'
 import { scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
@@ -63,6 +65,13 @@ type FailoverRoute = { readonly provider: string; readonly model: AccountModel }
 type MuseModelRoute = { readonly provider: string; readonly model: string }
 
 const jubianTestedRelay = 'jubian-tested'
+
+/** The direct route the profile's built-in default selection names; the Muse mirror of it is `muse-cloud-deepseek-official`. */
+const BUILT_IN_DEFAULT_PROVIDER = 'deepseek-official'
+const SIGN_IN_FIRST = '请先登录 Muse：点侧栏的「账号」登录，再发消息。Sign in to Muse first (Account, in the sidebar), then send again.'
+/** Longest a new Agent waits for the signed-in account's model catalog to finish loading, capped by the request timeout. */
+const CATALOG_WAIT_MS = 5000
+const CATALOG_UNAVAILABLE = 'Muse 的模型列表还没加载出来（网络或服务暂时不可用），稍后再发。The Muse model list is not available yet; try again shortly.'
 
 /** Only known supplier failures are safe to repeat on another account route. */
 const failoverCodes = new Set(['QUOTA', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'EMPTY_RESPONSE'])
@@ -172,6 +181,7 @@ export class MuseModels {
   private readonly selectionRepairs = new Set<Promise<void>>()
   private readonly disposeAgentCreated: () => void
   private readonly disposeRequestError: () => void
+  private readonly disposeStreamGuard: () => void
   private readonly attemptedProviders = new WeakMap<Agent, {
     session: Agent['session']
     turn: number
@@ -228,9 +238,11 @@ export class MuseModels {
         )
       })
     this.disposeAgentCreated = ctx.on('agent/created', async ({ agent, signal }) => {
+      await this.catalogSettled(signal ?? this.stop.signal)
       await this.repairSelection(agent, signal ?? this.stop.signal)
       return undefined
     })
+    this.disposeStreamGuard = ctx.on('llm/stream', (options, next) => this.guardBuiltInDefault(options, next))
     this.disposeRequestError = ctx.on('agent/request-error', (payload, next) => this.failover(payload, next))
   }
 
@@ -302,6 +314,7 @@ export class MuseModels {
     this.trace.dispose()
     this.disposeAgentCreated()
     this.disposeRequestError()
+    this.disposeStreamGuard()
     this.registration?.()
     this.registration = undefined
     this.profiles = new Map()
@@ -460,7 +473,11 @@ export class MuseModels {
     await this.repairLiveSelections()
   }
 
-  private async directRouteMissingCredential(provider: string): Promise<boolean> {
+  /**
+   * Whether a direct route has no key of the person's own: nothing configured, or only a key the process environment
+   * supplies. The Muse routes replace such a route; a key saved in Settings is the person's own and is kept.
+   */
+  private async directRouteWithoutOwnKey(provider: string): Promise<boolean> {
     const credentials = this.ctx.get('credentials')
     const settings = this.ctx.get('settings')
     const route = this.ctx.llm.listConfigurableProviders().find(row => row.provider === provider)
@@ -471,7 +488,40 @@ export class MuseModels {
     }
     if (typeof profile !== 'object' || profile === null) return false
     const ref: unknown = Reflect.get(profile, 'apiKeyEnv')
-    return typeof ref === 'string' && ref.length > 0 && !(await credentials.describe(credentialRef(ref))).configured
+    if (typeof ref !== 'string' || ref.length === 0) return false
+    const info = await credentials.describe(credentialRef(ref))
+    return !info.configured || info.source === 'env'
+  }
+
+  /**
+   * A first message sent while the signed-in account's catalog is still loading waits for it (at most
+   * {@link CATALOG_WAIT_MS}), so the Agent's default route is repaired from the catalog instead of staying on a
+   * direct route.
+   */
+  private async catalogSettled(signal: AbortSignal): Promise<void> {
+    if (this.isStopped() || this.profiles.size > 0) return
+    if (await readMuseSession(this.options.sessionFile, this.options.baseUrl) === null) return
+    const limit = AbortSignal.timeout(Math.min(this.options.requestTimeoutMs, CATALOG_WAIT_MS))
+    const ended = new Promise<void>((resolve) => {
+      for (const stop of [limit, signal, this.stop.signal]) stop.addEventListener('abort', () => { resolve() }, { once: true })
+    })
+    await Promise.race([this.queue, ended])
+  }
+
+  /**
+   * Refuse a request on the built-in default direct route when the person has no key of their own for it and no Muse
+   * mirror of it is registered: the environment's `DEEPSEEK_API_KEY` is not this product's credential. The refusal tells
+   * the person to sign in (or that the catalog is not loaded yet) in place of an upstream key error.
+   */
+  private async *guardBuiltInDefault(options: GenerateOptions, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk> {
+    if (options.provider === BUILT_IN_DEFAULT_PROVIDER && !this.isStopped()
+      && !this.profiles.has(`muse-cloud-${BUILT_IN_DEFAULT_PROVIDER}`) && await this.directRouteWithoutOwnKey(BUILT_IN_DEFAULT_PROVIDER)) {
+      const signedIn = await readMuseSession(this.options.sessionFile, this.options.baseUrl) !== null
+      const message = signedIn ? CATALOG_UNAVAILABLE : SIGN_IN_FIRST
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'MISSING_CREDENTIAL', message } } }
+      return
+    }
+    yield* next()
   }
 
   private async repairLiveSelections(): Promise<void> {
@@ -498,7 +548,7 @@ export class MuseModels {
     const profile = this.profiles.get(provider)
     const revision = this.revision
     if (!profile || !this.catalogCurrent(provider, profile) || signal.aborted) return
-    if (!await this.directRouteMissingCredential(expected.provider)) return
+    if (!await this.directRouteWithoutOwnKey(expected.provider)) return
     if (!this.catalogCurrent(provider, profile)) return
     let advertised: boolean
     try {
@@ -516,7 +566,7 @@ export class MuseModels {
       throw error
     })
     if (resolved === undefined) return
-    if (!await this.directRouteMissingCredential(expected.provider)) return
+    if (!await this.directRouteWithoutOwnKey(expected.provider)) return
     const current = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
     if (this.isStopped()) return
     signal.throwIfAborted()
@@ -562,7 +612,7 @@ export class MuseModels {
     }
     const matchingCloud = user.provider ? `muse-cloud-${user.provider}` : undefined
     if (user.provider && !user.provider.startsWith('muse-cloud-')
-      && (!matchingCloud || !selectable[matchingCloud] || !await this.directRouteMissingCredential(user.provider))) return
+      && (!matchingCloud || !selectable[matchingCloud] || !await this.directRouteWithoutOwnKey(user.provider))) return
     // A saved default stays even when its route is hidden from new selections; hiding withdraws the choice, not the model.
     if (user.provider && providers[user.provider]?.models?.some(model => model.id === user.model)) return
     const first = matchingCloud && selectable[matchingCloud]

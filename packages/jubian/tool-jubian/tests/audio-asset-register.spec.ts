@@ -405,6 +405,29 @@ it('returns available coordination as a pending registration without a local cla
   expect(await registerAudioAsset(f.client, f.ledger, sharedArgs, limits, coordinator)).toMatchObject({ status: 'coordination_pending' })
   expect(await f.ledger.records()).toEqual([])
 })
+it('names the person, period, holder and Beijing times of a submitted registration that holds the slot', async () => {
+  const f = await fixture()
+  const busy = (blocking: 'reserved' | 'submitted', extra = {}): VoiceCoordinator => ({ async request(request) {
+    return readVoiceCoordination({ ...request, state: 'busy', blocking_state: blocking, ...extra }, request)
+  } })
+  const own = await registerAudioAsset(f.client, f.ledger, sharedArgs, limits, busy('submitted', {
+    blocked_since: Date.UTC(2026, 11, 7, 13, 30), reconcile_after: Date.UTC(2026, 11, 7, 14, 0), same_account: true }))
+  expect(own).toMatchObject({ status: 'coordination_busy', blocking_state: 'submitted', character_id: 'zhou', voice_period_id: 'adult',
+    blocked_since: '2026-12-07 21:30（北京时间）', reconcile_after: '2026-12-07 22:00（北京时间）', same_account: true })
+  expect(own.next).toContain('角色 zhou、时期 adult 的声线槽位被一次已经提交、还没登记完的登记占着，是你这个账号之前那次没登记完的，'
+    + '从 2026-12-07 21:30（北京时间）起。换 key、换样本重试都只会继续卡住，不要重试；2026-12-07 22:00（北京时间）以后再试一次')
+  const other = await registerAudioAsset(f.client, f.ledger, sharedArgs, limits, busy('submitted', { same_account: false }))
+  expect(other.next).toContain('占着，是同项目其他成员的。换 key')
+  expect(other).not.toHaveProperty('blocked_since')
+  const unreported = await registerAudioAsset(f.client, f.ledger, sharedArgs, limits, busy('submitted'))
+  expect(unreported.next).toContain('还没登记完的登记占着。换 key、换样本重试都只会继续卡住，不要重试；过一段时间再回读')
+  expect(unreported).not.toHaveProperty('same_account')
+  const reserved = await registerAudioAsset(f.client, f.ledger, sharedArgs, limits, busy('reserved', { blocked_since: 1 }))
+  expect(reserved.next).toContain('其他成员正在登记该角色、该人生时期的声线')
+  expect(reserved).not.toHaveProperty('character_id')
+  expect(await f.ledger.records()).toEqual([])
+  expect(f.requests.filter(row => row.startsWith('POST'))).toEqual([])
+})
 it('does not hide a coordinator scope contradiction', async () => {
   const f = await fixture()
   const coordinator: VoiceCoordinator = { async request() { throw new JubianError('CONTRACT_CHANGED', 'Scope mismatch') } }

@@ -6,10 +6,13 @@
  * - `list --origin <剧变 https origin> --from <ISO time> --to <ISO time> --out <file> [--models a,b] [--pages-per-minute N]`
  *   reads the ledger without writing and 剧变's log page by page, writes one TSV row per charge created in the range that names
  *   剧变's request id and was not settled from 剧变's amount, and prints totals by person and by model.
- * - `write --list <file> --id <correction id> --backup <file>` copies the ledger to `--backup`, then books each listed difference
- *   as a correction with that id. A charge whose amount or corrections changed since the list was made is skipped and counted.
- * - `undo --list <file> --id <correction id> --backup <file>` copies the ledger, then books `<id>-undo` corrections that take back
- *   exactly what `<id>` booked.
+ * - `write --list <file> --id <correction id> --backup <file> [--reason <text>]` copies the ledger to `--backup`, then books each
+ *   listed difference as a correction with that id. A charge whose amount or corrections changed since the list was made is skipped
+ *   and counted.
+ * - `undo --list <file> --id <correction id> --backup <file> [--reason <text>]` copies the ledger, then books `<id>-undo`
+ *   corrections that take back exactly what `<id>` booked.
+ * - `--reason` is the text every correction of the run records (1–200 characters, no control characters), for a correction that
+ *   did not come from 剧变's per-call amounts; without it the reason is 「按剧变逐笔实收重算 <id>」, or 「撤回按剧变逐笔实收的重算 <id>」 for undo.
  *
  * Corrections only append: charge rows stay as written, and one correction id applies to a charge once, so running a command
  * again books nothing twice. Nothing here prints or writes the token; a list holds account ids, models, amounts and request ids.
@@ -159,11 +162,12 @@ export function parseList(text){
  * A charge whose amount or summed corrections differ from the list (it changed since the list was made) is skipped.
  * @param {object} store Ledger from openCreditStore.
  * @param {DatabaseSync} db The same ledger file, for reading charges and corrections.
- * @param {{rows:object[],id:string,undo?:boolean}} input List rows, correction id and direction.
+ * @param {{rows:object[],id:string,undo?:boolean,reason?:string}} input List rows, correction id, direction and the reason every
+ *   correction records (default: 「按剧变逐笔实收重算 <id>」, or 「撤回按剧变逐笔实收的重算 <id>」 for undo).
  * @returns {{booked:number,micros:number,skipped:number,unchanged:number}} Corrections written and their sum, charges skipped as
  *   changed, and rows that needed nothing (no difference, no entry, or already booked).
  */
-export function bookList(store,db,{rows,id,undo=false}){
+export function bookList(store,db,{rows,id,undo=false,reason}){
  const charge=db.prepare('SELECT micros FROM charges WHERE key=?'),corrected=db.prepare('SELECT COALESCE(sum(micros),0) AS micros FROM corrections WHERE charge_key=?');
  const booked=db.prepare('SELECT micros FROM corrections WHERE correction_id=? AND charge_key=?');
  const result={booked:0,micros:0,skipped:0,unchanged:0};
@@ -172,13 +176,13 @@ export function bookList(store,db,{rows,id,undo=false}){
   if(undo){
    const done=booked.get(id,row.key);
    if(!done||booked.get(id+'-undo',row.key)){result.unchanged++;continue;}
-   const moved=store.correct({correctionId:id+'-undo',chargeKey:row.key,micros:-Number(done.micros),reason:'撤回按剧变逐笔实收的重算 '+id});
+   const moved=store.correct({correctionId:id+'-undo',chargeKey:row.key,micros:-Number(done.micros),reason:reason??'撤回按剧变逐笔实收的重算 '+id});
    result.booked++;result.micros+=moved;continue;
   }
   if(booked.get(id,row.key)){result.unchanged++;continue;}
   const now=charge.get(row.key);
   if(!now||Number(now.micros??0)!==row.recorded_micros||Number(corrected.get(row.key).micros)!==row.corrected_micros){result.skipped++;continue;}
-  const moved=store.correct({correctionId:id,chargeKey:row.key,micros:row.diff_micros,reason:'按剧变逐笔实收重算 '+id});
+  const moved=store.correct({correctionId:id,chargeKey:row.key,micros:row.diff_micros,reason:reason??'按剧变逐笔实收重算 '+id});
   result.booked++;result.micros+=moved;
  }
  return result;
@@ -191,6 +195,8 @@ function args(argv){
 }
 const time=(value,name)=>{const ms=Date.parse(value??'');if(!Number.isFinite(ms))throw Error('--'+name+' must be an ISO time with its offset');return ms;};
 const idOf=value=>{if(typeof value!=='string'||!/^[A-Za-z0-9_.:-]{1,70}$/.test(value))throw Error('--id must be 1-70 letters, digits or _.:-');return value;};
+// The ledger keeps a correction reason of 1–200 characters without control characters (credit-store.mjs).
+const reasonOf=value=>{if(value===undefined)return undefined;if(!/^[^\x00-\x1f\x7f]{1,200}$/u.test(value))throw Error('--reason must be 1-200 characters without control characters');return value;};
 
 async function names(env){
  try{
@@ -245,15 +251,15 @@ export async function main(argv,env=process.env,print=line=>console.log(line)){
   return 0;
  }
  if(options._==='write'||options._==='undo'){
-  const id=idOf(options.id);
+  const id=idOf(options.id),reason=reasonOf(options.reason);
   const rows=parseList(await readFile(options.list??'','utf8'));
   await backup(ledger,options.backup);
   const store=await openCreditStore(ledger),db=new DatabaseSync(ledger,{readOnly:true});
-  try{print(JSON.stringify({command:options._,id,backup:options.backup,...bookList(store,db,{rows,id,undo:options._==='undo'})}));}
+  try{print(JSON.stringify({command:options._,id,backup:options.backup,...reason===undefined?{}:{reason},...bookList(store,db,{rows,id,undo:options._==='undo',reason})}));}
   finally{db.close();store.close();}
   return 0;
  }
- print('usage: supplier-reprice.mjs list --origin <https origin> --from <ISO> --to <ISO> --out <file> [--models a,b] [--pages-per-minute N]\n       supplier-reprice.mjs write|undo --list <file> --id <correction id> --backup <file>');
+ print('usage: supplier-reprice.mjs list --origin <https origin> --from <ISO> --to <ISO> --out <file> [--models a,b] [--pages-per-minute N]\n       supplier-reprice.mjs write|undo --list <file> --id <correction id> --backup <file> [--reason <text>]');
  return 2;
 }
 

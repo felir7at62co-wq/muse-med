@@ -421,7 +421,7 @@
           },
           "message": {
             "type": "string",
-            "description": "Self-contained message; the other Bot cannot see this conversation"
+            "description": "Required. Self-contained message; the other Bot cannot see this conversation. The text goes in this parameter, named \"message\"."
           },
           "quote": {
             "type": "object",
@@ -472,8 +472,7 @@
           }
         },
         "required": [
-          "to",
-          "message"
+          "to"
         ]
       }
     },

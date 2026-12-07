@@ -182,6 +182,15 @@ class Peripherals(unittest.TestCase):
         self.assertEqual(dev.registration_source(registry),
                          ('muse-registration-credit-week-20261203.service', '/etc/muse/registration-credit-week-20261203.json'))
 
+    def test_the_production_spend_audit_unit_is_classified_and_not_mirrored(self):
+        registry = json.loads((DEV / 'config' / 'peripherals.json').read_text())
+        texts = {'muse-spend-audit.service': '[Unit]\nAfter=muse-minimal-accounts.service\n[Service]\n'
+                 'ExecStart=/opt/node /opt/muse/platform/spend-audit/spend-audit.mjs --ledger /var/lib/muse/accounts/credit/credit.sqlite'}
+        got = dev.classify_peripherals(texts, registry)
+        self.assertEqual(got['known'], ['muse-spend-audit.service'])
+        self.assertEqual(got['unknown'], [])
+        self.assertIsNone(registry['units']['muse-spend-audit.service']['dev'])
+
     def test_every_registry_entry_says_what_dev_does(self):
         registry = json.loads((DEV / 'config' / 'peripherals.json').read_text())
         for unit, entry in registry['units'].items():

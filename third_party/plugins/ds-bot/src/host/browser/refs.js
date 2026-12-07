@@ -8,7 +8,7 @@ export const systemPrompt = [
   'Every action returns a fresh snapshot. Refs can change when the page changes. Use browser_tabs to list, select, or close tabs.',
   'Use browser_screenshot for content that is only drawn, such as a canvas.',
   'When the page wants a login, a payment, or a captcha, call browser_handoff and stop. Do not invent a password, a code, or a card number.',
-  "Posting, uploading, downloading, or deleting may need approval; deleting needs a second confirmed click after you check the snapshot. Payments, logins, and captchas are for the user via browser_handoff. If a result is unknown, check with browser_snapshot and never repeat the action blindly.",
+  "Posting, uploading, downloading, or deleting may need approval; deleting needs a second confirmed click after you check the snapshot. Under the user's full permission a post or upload goes ahead without a card: first say in the conversation what and to which site. A deletion always needs the user's approval. Payments, logins, and captchas are for the user via browser_handoff. If a result is unknown, check with browser_snapshot and never repeat the action blindly.",
   'When the task is done, answer in plain text and do not call a tool.',
 ].join('\n')
 

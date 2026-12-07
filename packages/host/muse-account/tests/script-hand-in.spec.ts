@@ -1,4 +1,5 @@
 /** `muse_script_hand_in`: the episodes come from workspace files, the person sees one card, and nothing is sent without a yes. */
+import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,7 +12,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { ConsoleAsker } from '../src/console-tools.ts'
 import { MuseConsoleError } from '../src/console.ts'
 import type { MuseScriptHandIn } from '../src/console.ts'
-import { mountMuseScriptHandIn } from '../src/script-hand-in.ts'
+import { createExamTextCheck, type ExamTextCheck } from '../src/knowledge-guard.ts'
+import { EXAM_REFUSAL, mountMuseScriptHandIn, type ScriptHandInOptions } from '../src/script-hand-in.ts'
 
 const contexts: Context[] = []
 const directories: string[] = []
@@ -30,8 +32,8 @@ async function workspace() {
   return cwd
 }
 
-interface Setup { who?: ConsoleAsker | null; answer?: { go: true } | { go: false; reason: string } }
-async function setup({ who = 'owner', answer = { go: true } }: Setup = {}) {
+interface Setup { who?: ConsoleAsker | null; answer?: { go: true } | { go: false; reason: string }; options?: ScriptHandInOptions }
+async function setup({ who = 'owner', answer = { go: true }, options = { roots: [] } }: Setup = {}) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SystemPrompt)
@@ -41,7 +43,7 @@ async function setup({ who = 'owner', answer = { go: true } }: Setup = {}) {
   const ask = vi.fn<(request: AskRequest) => Promise<typeof answer>>(async () => answer)
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     scope.provide('museSpend', { ask, whoAsked: () => who ?? undefined } as never)
-    mountMuseScriptHandIn(scope, client as never)
+    mountMuseScriptHandIn(scope, client as never, options)
   } })
   await fiber.await()
   return { ctx, client, ask, fiber }
@@ -251,4 +253,107 @@ it('hands a draft in without a card from the account’s own Bot room', async ()
   expect(text(await run(ctx, refine, cwd))).toContain('"confirmed":"draft-without-card"')
   expect(ask).not.toHaveBeenCalled()
   expect(client.handIn).toHaveBeenCalledTimes(1)
+})
+
+it('hands in files from a configured folder outside the working folder, and from nowhere else', async () => {
+  const cwd = await workspace()
+  const shared = await mkdtemp(join(tmpdir(), 'muse-hand-in-shared-'))
+  const beside = await mkdtemp(join(tmpdir(), 'muse-hand-in-beside-'))
+  directories.push(shared, beside)
+  await mkdir(join(shared, '小说转剧本'))
+  await writeFile(join(shared, '小说转剧本', '第1集.md'), '# 第1集\n\n场1 日 内 书房\n林一：到了。\n')
+  await writeFile(join(beside, '第1集.md'), '外面的')
+  await symlink(join(shared, '小说转剧本', '第1集.md'), join(cwd, 'shared.md'))
+  const { ctx, client } = await setup({ options: { roots: [shared] } })
+  // The tool says which folders it reads from.
+  expect(ctx.tools.schemas()[0]?.description).toContain(`${shared} 里的也能交（写绝对路径）`)
+  const from = (file: string) => ({ ...refine, episodes: [{ order: 1, file }] })
+  expect(text(await run(ctx, from(join(shared, '小说转剧本', '第1集.md')), cwd))).toContain('"state":"done"')
+  // A link in the working folder counts where it leads, which is inside the configured folder.
+  expect(text(await run(ctx, from('shared.md'), cwd))).toContain('"state":"done"')
+  expect(client.handIn.mock.calls.map(([body]) => body.episodes[0]?.content)).toEqual(['# 第1集\n\n场1 日 内 书房\n林一：到了。\n', '# 第1集\n\n场1 日 内 书房\n林一：到了。\n'])
+  const refused = text(await run(ctx, from(join(beside, '第1集.md')), cwd))
+  expect(refused).toContain(`只能交当前工作目录和 ${shared} 里的文件。`)
+  // The configured folder itself is not a file.
+  expect(text(await run(ctx, from(shared), cwd))).toContain('"state":"refused"')
+  expect(client.handIn).toHaveBeenCalledTimes(2)
+  // A configured folder that is gone refuses every hand-in, saying which one.
+  const gone = join(beside, '没有')
+  const missing = await setup({ options: { roots: [gone] } })
+  expect(text(await run(missing.ctx, refine, cwd))).toContain(`交稿目录 ${gone} 找不到了`)
+  expect(missing.client.handIn).not.toHaveBeenCalled()
+})
+
+/** The console's made-up 考题 fingerprint vectors, also read by the knowledge base's write check. */
+interface ExamFixture { cases: Array<{ text: string }>; document: unknown }
+const EXAM = JSON.parse(readFileSync(new URL('../../../../services/muse-console/fixtures/exam-guard.json', import.meta.url), 'utf8')) as ExamFixture
+const HELD_NAME = '星河尽头的约定'
+const HELD_ID = 'hongguo:7400000000000000001'
+
+/** The Host's exam check over a fingerprint file, recording what each check was about and what the Host log got. */
+async function examCheckOf(written: boolean) {
+  const dir = await mkdtemp(join(tmpdir(), 'muse-hand-in-exam-'))
+  directories.push(dir)
+  const fingerprints = join(dir, 'exam-guard.json')
+  if (written) await writeFile(fingerprints, JSON.stringify(EXAM.document))
+  const host = new Context()
+  contexts.push(host)
+  const info = vi.spyOn(host.logger, 'info').mockImplementation(() => undefined)
+  const warn = vi.spyOn(host.logger, 'warn').mockImplementation(() => undefined)
+  const check = createExamTextCheck(host, fingerprints)
+  const places: string[] = []
+  const examCheck: ExamTextCheck = (value, where) => { places.push(where ?? ''); return check(value, where) }
+  return { examCheck, places, info, warn }
+}
+
+it('checks each episode file\'s whole text and then the fields sent beside them, and hands in what reaches nothing', async () => {
+  const cwd = await workspace()
+  const exam = await examCheckOf(true)
+  const { ctx, client } = await setup({ options: { roots: [], examCheck: exam.examCheck } })
+  expect(text(await run(ctx, carded, cwd))).toContain('"state":"done"')
+  expect(exam.places).toEqual(['muse_script_hand_in 精修/第1集.md', 'muse_script_hand_in 精修/第2集.md', 'muse_script_hand_in fields'])
+  expect(client.handIn).toHaveBeenCalledOnce()
+})
+
+it('hands in nothing when one episode file reaches a held exam entry, before any card and naming nothing about it', async () => {
+  const cwd = await workspace()
+  await writeFile(join(cwd, '精修', '第3集.md'), `# 第3集\n\n${EXAM.cases[0]!.text}\n`)
+  const exam = await examCheckOf(true)
+  const { ctx, client, ask } = await setup({ options: { roots: [], examCheck: exam.examCheck } })
+  const three = [...refine.episodes, { order: 3, file: '精修/第3集.md' }]
+  for (const call of [{ ...carded, episodes: three }, { title: '回来', source: 'original', episodes: three }]) {
+    const refused = text(await run(ctx, call, cwd))
+    expect(refused).toContain(EXAM_REFUSAL + '什么都没交。')
+    expect(refused).not.toContain('第3集')
+  }
+  // Neither the final script's card nor the console saw any of it, the draft that needs no card included.
+  expect(ask).not.toHaveBeenCalled()
+  expect(client.handIn).not.toHaveBeenCalled()
+  // The check logs which file reached an entry, never the text.
+  const logged = exam.info.mock.calls.map(([line]) => String(line)).join('\n')
+  expect(logged).toContain('muse_script_hand_in 精修/第3集.md')
+  expect(logged).not.toContain(EXAM.cases[0]!.text.slice(0, 12))
+})
+
+it('hands in nothing when the title, the original drama or its id names a held exam', async () => {
+  const cwd = await workspace()
+  const exam = await examCheckOf(true)
+  const { ctx, client } = await setup({ options: { roots: [], examCheck: exam.examCheck } })
+  const one = [{ order: 1, file: '精修/第1集.md' }]
+  const calls = [
+    { title: `${HELD_NAME}（精修）`, source: 'original', episodes: one },
+    { title: '回来', source: 'hongguo_video', work: { workId: 'hongguo:1', title: HELD_NAME }, episodes: one },
+    { title: '回来', source: 'hongguo_video', work: { workId: HELD_ID }, episodes: one },
+  ]
+  for (const call of calls) expect(text(await run(ctx, call, cwd))).toContain(EXAM_REFUSAL)
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
+it('hands in as before while the fingerprint file is missing', async () => {
+  const cwd = await workspace()
+  const exam = await examCheckOf(false)
+  const { ctx, client } = await setup({ options: { roots: [], examCheck: exam.examCheck } })
+  expect(text(await run(ctx, { title: HELD_NAME, source: 'original', episodes: [{ order: 1, file: '精修/第1集.md' }] }, cwd))).toContain('"state":"done"')
+  expect(client.handIn).toHaveBeenCalledOnce()
+  expect(exam.warn).toHaveBeenCalledOnce()
 })

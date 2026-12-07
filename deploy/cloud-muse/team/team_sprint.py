@@ -2,8 +2,10 @@
 """Change cloud Muse's Bot team (instructions, new Bots, skills, schedules) through Muse's own API, as its owner.
 
 Runs as root on the cloud server. It calls DS Bot's `POST /api/bot` on the tailnet address the way the earlier team
-changes did (`/root/remix-create3.py`, `/root/muse-schedule-edit.py`): the latest launch token in the muse-cloud journal
-is exchanged for the session cookie, and neither is printed. No restart is needed, and nothing changes without `apply`.
+changes did (`/root/remix-create3.py`, `/root/muse-schedule-edit.py`): the launch token of muse-cloud's current run is
+exchanged for the session cookie, and neither is printed. The token comes from the file `/var/lib/muse-exam/launch-token`
+when it holds one for this run (exam_ops.py `ab` keeps it, since the journal drops the line that prints it), else from the
+muse-cloud journal, and is then kept there. No restart is needed, and nothing changes without `apply`.
 
   team_sprint.py plan    <payload.json> [--after plan-<earlier>.json ...]
                                                    show every change and write the full texts beside the payload;
@@ -23,7 +25,9 @@ local git repository; a `git_commits` entry writes and removes files inside such
 paths as muse-cloud under its `author`; a path to remove that git does not track is moved aside into the operation
 folder instead. Restore reverts that commit and moves those paths back. A payload with a `draft` field is planned but never applied. `apply`
 holds the cloud deploy lock so it never runs during a release switch, and refuses while the latest switched release
-still waits for its check; `plan` prints whether that gate would stop an apply. A recreated schedule keeps its group chat; an rrule timing becomes `every` and loses its clock phase.
+still waits for its check; `plan` prints whether that gate would stop an apply. A recreated schedule keeps its group chat; an rrule timing becomes `every` and loses its clock phase. The monitoring mark is kept per task id,
+so a recreated task loses it and only its Bot's own schedule_monitor tool can set it again: after an apply (or a restore) the tool
+asks the owning Bot to mark each recreated task that was marked, or is listed under `monitor`, and reads the mark back.
 """
 import datetime
 import fcntl
@@ -46,16 +50,55 @@ TZ = datetime.timezone(datetime.timedelta(hours=8))
 JAR = None
 
 
-def token():
-    stamp = subprocess.run(["systemctl", "show", "muse-cloud", "-p", "ActiveEnterTimestamp", "--value"],
-                           capture_output=True, text=True).stdout.strip()
-    since = re.sub(r"^\w{3} ", "", stamp).rsplit(" ", 1)[0]
+# The launch token of muse-cloud's current run, kept for that run only. The service prints it once at start, and the
+# journal drops old lines (12-07: the line of the 12-05 start was gone after two days), so the first run that sees it
+# keeps a copy here, in the exam jobs' root-only folder, next to the id of the run it belongs to (same file as exam_ops.py).
+TOKEN_CACHE = "/var/lib/muse-exam/launch-token"
+
+
+def muse_cloud_property(name):
+    """One systemd property of muse-cloud.service, such as `InvocationID`, which is new at every start."""
+    return subprocess.run(["systemctl", "show", "muse-cloud", "-p", name, "--value"],
+                          capture_output=True, text=True).stdout.strip()
+
+
+def journal_launch_token(since):
+    """The newest launch token muse-cloud printed since `since`, or None when the journal no longer holds one."""
     log = subprocess.run(["journalctl", "-u", "muse-cloud", "--since", since, "--no-pager", "-o", "cat"],
                          capture_output=True, text=True).stdout
     found = re.findall(r"http://100\.123\.97\.104:19490/\?token=[^\s]+", log)
-    if not found:
-        sys.exit("no launch token in the journal since the last restart")
-    return found[-1].split("token=", 1)[1]
+    return found[-1].split("token=", 1)[1] if found else None
+
+
+def token():
+    """The launch token of the current muse-cloud run: the cached one when it belongs to this run, else the journal's."""
+    run = muse_cloud_property("InvocationID")
+    try:
+        with open(TOKEN_CACHE, encoding="utf-8") as f:
+            cached_run, _, cached = f.read().strip().partition(" ")
+    except OSError:  # no cache yet: read the journal
+        cached_run = cached = ""
+    if run and cached_run == run and cached:
+        return cached
+    stamp = muse_cloud_property("ActiveEnterTimestamp")
+    since = re.sub(r"^\w{3} ", "", stamp).rsplit(" ", 1)[0]
+    found = journal_launch_token(since)
+    if found is None:
+        sys.exit("no launch token in the journal since the last restart, and none kept for this run")
+    if run:
+        tmp = f"{TOKEN_CACHE}.{os.getpid()}"
+        try:
+            os.makedirs(os.path.dirname(TOKEN_CACHE), mode=0o700, exist_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(f"{run} {found}\n")
+            os.replace(tmp, TOKEN_CACHE)
+        except OSError:  # a cache that cannot be written only costs the next run a journal read
+            try:
+                os.unlink(tmp)
+            except OSError:  # the partial file was never created
+                pass
+    return found
 
 
 def call(endpoint, payload):
@@ -283,6 +326,70 @@ def monitor_lines(payload, sch):
     return out
 
 
+def monitor_plan_lines(steps, bots):
+    """Plan lines for recreated schedules that are marked as monitoring now: the mark is kept per task id, so it is lost."""
+    out = []
+    for s in steps:
+        old = s.get("old") or {}
+        if s["op"] == "schedule-recreate" and old.get("monitor"):
+            out.append(f"巡检标记  {old['title']}：现在已标巡检，重建后标记会丢；apply 后会叫 {_owner(bots, old)} 用 schedule_monitor 重标，并读回有没有标上")
+    return out
+
+
+def marks_to_restore(steps, payload):
+    """Titles of recreated or new schedules to mark as monitoring again: the old task was marked, or the payload lists the title under `monitor`."""
+    wanted = set(payload.get("monitor", []))
+    out = []
+    for s in steps:
+        if s["op"] in ("schedule-recreate", "schedule-create"):
+            title = s["new"]["title"]
+            if (title in wanted or (s.get("old") or {}).get("monitor")) and title not in out:
+                out.append(title)
+    return out
+
+
+def remark_monitor(titles, since, live_fn=None, send=None, wait=120, poll=10, sleep=None):
+    """Asks the Bot that owns each schedule made since `since` (a UTC ISO time) under one of `titles` to mark it as monitoring.
+
+    Only the Bot's own schedule_monitor tool sets the mark and a recreated task has a new id, so the old mark is gone. The mark is then
+    read back for up to `wait` seconds. Returns {title: True when the mark is set}.
+    """
+    live_fn, send, sleep = live_fn or live, send or call, sleep or time.sleep
+    _, sch, bots = live_fn()
+    result, pending = {}, {}
+    for title in titles:
+        made = [t for t in sch["tasks"] if t["title"] == title and t["status"] == "active" and (t.get("createdAt") or "") >= since]
+        if not made:
+            print(f"巡检标记  {title}：找不到这次新建的任务，没法叫它的 Bot 重标")
+            result[title] = False
+            continue
+        task = max(made, key=lambda t: t.get("createdAt") or "")
+        if task.get("monitor"):
+            print(f"巡检标记  {title}：已标巡检")
+            result[title] = True
+            continue
+        owner = bots[_owner(bots, task)]
+        send("send", {"sessionId": owner["sessionId"], "text": (
+            f"请用 schedule_monitor 把定时任务「{title}」（新 id 以 {task['id'][-8:]} 结尾）标成巡检任务（monitor: true）。"
+            "这个任务刚重建过，原来的巡检标记丢了，不标的话空转会被自动暂停。标好后回一句「已标巡检」；不用等别的活，现在就做。")})
+        print(f"巡检标记  {title}：重建后标记丢了，已叫 {owner['name']} 用 schedule_monitor 重标")
+        pending[title] = task["id"]
+    waited = 0
+    while pending and waited < wait:
+        sleep(poll)
+        waited += poll
+        _, sch, _ = live_fn()
+        for title, task_id in list(pending.items()):
+            if any(t["id"] == task_id and t.get("monitor") for t in sch["tasks"]):
+                print(f"巡检标记  {title}：已标上（等了约 {waited} 秒）")
+                result[title] = True
+                del pending[title]
+    for title in pending:
+        print(f"巡检标记  {title}：{wait} 秒内没标上；它的 Bot 忙完会标，之后用 plan 再读一次，没标上就再叫一次")
+        result[title] = False
+    return result
+
+
 def describe(steps, out, extra=()):
     lines = list(extra)
     for s in steps:
@@ -415,6 +522,9 @@ def apply(steps, payload_path):
         save()
         print("done:", record["done"][-1])
     readback(steps)
+    titles = marks_to_restore(steps, json.load(open(payload_path)))
+    if titles:
+        remark_monitor(titles, _iso(stamp))
 
 
 def step_label(s):
@@ -544,6 +654,8 @@ def readback(steps):
 def restore(path, really):
     rec = json.load(open(path))
     st, sch, bots = live()
+    began = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    remark = []
     for s in reversed(rec["steps"]):
         op = s["op"]
         if op == "update-bot":
@@ -573,6 +685,8 @@ def restore(path, really):
                         continue
                     target = old.get("roomId") or bots[_owner(bots, old)]["id"]
                     call("schedule-create", {"target": target, "title": old["title"], "prompt": old["prompt"], "when": when})
+                    if old.get("monitor") and old["status"] != "paused":
+                        remark.append(old["title"])
                     if old["status"] == "paused":
                         _, sch2, _ = live()
                         made = [t for t in sch2["tasks"] if t["title"] == old["title"] and t["status"] == "active"][-1]
@@ -619,6 +733,8 @@ def restore(path, really):
             print(("detach" if really else "would detach"), s["name"], "from", s["bot"])
             if really and b:
                 call("bot-capability", {"botId": b["id"], "name": s["name"], "attached": False})
+    if really and remark:
+        remark_monitor(remark, began)
 
 
 def _iso(stamp):
@@ -642,7 +758,7 @@ def main():
         planned |= overlay(bots, earlier)
     steps = build(payload, st, sch, bots, planned)
     describe(steps, os.path.join(os.path.dirname(os.path.abspath(args[1])), f"plan-{os.path.basename(args[1])}"),
-             monitor_lines(payload, sch))
+             monitor_lines(payload, sch) + monitor_plan_lines(steps, bots))
     for line in payload.get("manual", []):
         print("手动  " + line)
     print(release_line())

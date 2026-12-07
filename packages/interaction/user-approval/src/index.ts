@@ -174,6 +174,8 @@ export class ApprovalService extends Service {
   private approvalProjectionHandle!: ProjectionHandle<ApprovalState>
   /** Tool names whose money requests are asked under every policy, with how many registrations name each. */
   private readonly moneyTools = new Map<string, number>()
+  /** Tool names whose plain requests are asked under every policy, with how many registrations name each. */
+  private readonly askTools = new Map<string, number>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'approval')
@@ -256,14 +258,35 @@ export class ApprovalService extends Service {
    * @returns the disposer; the name stays allowed until every registration of it is disposed.
    */
   allowMoneyAsks(toolName: string): () => void {
-    this.moneyTools.set(toolName, (this.moneyTools.get(toolName) ?? 0) + 1)
+    return this.registerTool(this.moneyTools, toolName)
+  }
+
+  /**
+   * Declare that plain requests of one tool are asked under every policy, `never` included.
+   * Only a tool named here can use {@link requestAsk}; a model argument, a Bot setting or a policy switch
+   * cannot add or remove a name. The caller owns the registration and calls the returned disposer to end it.
+   * @param toolName - the tool whose requests may ask under `never`.
+   * @returns the disposer; the name stays allowed until every registration of it is disposed.
+   */
+  allowAsks(toolName: string): () => void {
+    return this.registerTool(this.askTools, toolName)
+  }
+
+  /**
+   * Count one registration of a tool name in a registry map.
+   * @param tools - the registry map that counts registrations per tool name.
+   * @param toolName - the tool being named.
+   * @returns the idempotent disposer of this registration.
+   */
+  private registerTool(tools: Map<string, number>, toolName: string): () => void {
+    tools.set(toolName, (tools.get(toolName) ?? 0) + 1)
     let live = true
     return () => {
       if (!live) return
       live = false
-      const left = (this.moneyTools.get(toolName) ?? 1) - 1
-      if (left > 0) this.moneyTools.set(toolName, left)
-      else this.moneyTools.delete(toolName)
+      const left = (tools.get(toolName) ?? 1) - 1
+      if (left > 0) tools.set(toolName, left)
+      else tools.delete(toolName)
     }
   }
 
@@ -283,7 +306,23 @@ export class ApprovalService extends Service {
     return await this.ask({ ...req, money: true })
   }
 
-  private async ask(req: ApprovalRequest): Promise<ApprovalOutcome> {
+  /**
+   * Ask the answerers to decide a request that `never` does not reject, for a tool named to {@link allowAsks}.
+   * Unlike {@link request}, the `never` policy does not reject it. Unlike {@link requestMoney}, the request is not
+   * marked, so every answerer may settle it. Everything else is as for {@link request}: it needs an open turn, a
+   * missing answerer is `unavailable`, an abort is `cancelled`, and only `allowed-once` is a grant.
+   * @param req - the pending decision; its tool must have been named to {@link allowAsks}.
+   * @returns the closed outcome.
+   * @throws when the tool was never named to {@link allowAsks}, no turn is open, or an audit append fails.
+   */
+  async requestAsk(req: ApprovalRequest): Promise<ApprovalOutcome> {
+    if (req.money !== undefined || !this.askTools.has(req.toolName)) {
+      throw new Error(`approval.requestAsk(): tool "${req.toolName}" was not named to allowAsks().`)
+    }
+    return await this.ask(req, true)
+  }
+
+  private async ask(req: ApprovalRequest, underNever = false): Promise<ApprovalOutcome> {
     const session = req.agent.session
     if (!this.approvalStateOf(session).turnOpen) {
       throw new Error(
@@ -299,7 +338,7 @@ export class ApprovalService extends Service {
       ...req.callId !== undefined ? { callId: req.callId } : {},
       ...req.reason !== undefined ? { reason: req.reason } : {},
     })
-    const outcome = await this.decide(req, session)
+    const outcome = await this.decide(req, session, underNever)
     session.append('approval/decided', { id, outcome })
     return outcome
   }
@@ -332,9 +371,10 @@ export class ApprovalService extends Service {
    * Dispatch the waterfall, contained and raced against the request signal.
    * @param req - the borrowed public request.
    * @param session - the request agent's session used for policy lookup.
+   * @param underNever - whether the request is asked under `never` too (requestAsk).
    * @returns the normalized closed outcome.
    */
-  private async decide(req: ApprovalRequest, session: Session): Promise<ApprovalOutcome> {
+  private async decide(req: ApprovalRequest, session: Session, underNever: boolean): Promise<ApprovalOutcome> {
     const signal = req.signal
     if (signal?.aborted) return 'cancelled'
     // The 'never' policy is decided HERE, before any dispatch: a listener
@@ -342,9 +382,10 @@ export class ApprovalService extends Service {
     // ahead of any gate LISTENER, so a listener-shaped gate cannot keep the
     // documented promise that 'never' rejects deterministically regardless
     // of registration order — only the service's own request path can.
-    // The one exception is a request made through requestMoney(), which only
-    // this service can mark (see ApprovalRequestEvent.money).
-    if (this.effectivePolicy(session) === 'never' && req.money !== true) return 'rejected'
+    // The exceptions are a request made through requestMoney(), which only
+    // this service can mark (see ApprovalRequestEvent.money), and one made
+    // through requestAsk() for a tool named to allowAsks().
+    if (this.effectivePolicy(session) === 'never' && req.money !== true && !underNever) return 'rejected'
     // Enter the promise chain BEFORE dispatching: a listener that throws
     // SYNCHRONOUSLY (before its first await) must land in the same rejection
     // path as an async one — `Promise.resolve(call())` would let it escape

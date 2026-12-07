@@ -1,0 +1,25 @@
+# Spend audit: one read-only pass of services/muse-accounts/spend-audit.mjs over the previous Shanghai day. It copies the money
+# ledger and the generation store with VACUUM INTO into its private /var/tmp, reads the cloud Muse session logs, writes
+# <day>.md and <day>.json (0600) to /var/lib/muse/spend-audit, deletes the copies and logs one [spend-audit] line.
+# It runs as root only to read files of muse-gateway and muse-cloud; the whole file system is read-only to it except the report
+# folder, and it has no network. Steps are in deploy/gateway/README.md (Spend audit).
+[Unit]
+Description=Muse spend audit (previous Shanghai day, read-only)
+After=muse-minimal-accounts.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node --disable-warning=ExperimentalWarning --max-old-space-size=512 /opt/muse/platform/spend-audit/spend-audit.mjs --ledger /var/lib/muse/accounts/credit/credit.sqlite --gen /var/lib/muse/accounts/generations/generations.sqlite --sessions /var/lib/muse-cloud/home/sessions --accounts /var/lib/muse/accounts/accounts.json --out /var/lib/muse/spend-audit --tmp /var/tmp
+UMask=0077
+Nice=19
+IOSchedulingClass=idle
+# Memory is mostly the page cache of the ledger copy, which grows with the ledger (650 MB on 12-07): the run over 12-06 peaked
+# at 739 MB. Session logs are opened only when a checked charge names them.
+MemoryMax=1536M
+TimeoutStartSec=30min
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ReadWritePaths=/var/lib/muse/spend-audit

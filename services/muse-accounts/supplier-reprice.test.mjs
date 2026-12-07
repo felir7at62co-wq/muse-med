@@ -108,13 +108,18 @@ test('write and undo copy the ledger to a checked private backup before booking,
  const db=new DatabaseSync(file,{readOnly:true});const rows=listRows(rangeCharges(db,{from:FROM,to:TO}).charges,AMOUNTS);db.close();store.close();
  const list=join(dir,'list.tsv');await writeFile(list,formatList(rows),{mode:0o600});
  const env={MUSE_CREDIT_DB:file},printed=[],print=line=>printed.push(line);
- assert.equal(await main(['write','--list',list,'--id','reprice-1','--backup',join(dir,'before.sqlite')],env,print),0);
- assert.deepEqual(JSON.parse(printed.at(-1)),{command:'write',id:'reprice-1',backup:join(dir,'before.sqlite'),booked:2,micros:1*Y,skipped:0,unchanged:2});
+ assert.equal(await main(['write','--list',list,'--id','reprice-1','--backup',join(dir,'before.sqlite'),'--reason','主人 12-06 同意补收'],env,print),0);
+ assert.deepEqual(JSON.parse(printed.at(-1)),{command:'write',id:'reprice-1',backup:join(dir,'before.sqlite'),reason:'主人 12-06 同意补收',booked:2,micros:1*Y,skipped:0,unchanged:2});
+ const reasons=file=>{const read=new DatabaseSync(file,{readOnly:true});try{return read.prepare('SELECT DISTINCT correction_id,reason FROM corrections ORDER BY seq').all().map(row=>[row.correction_id,row.reason]);}finally{read.close();}};
+ assert.deepEqual(reasons(file).filter(([id])=>id.startsWith('reprice-1')),[['reprice-1','主人 12-06 同意补收']],'--reason is what every correction of the run records');
  if(process.platform!=='win32')assert.equal((await stat(join(dir,'before.sqlite'))).mode&0o777,0o600);
  const copy=new DatabaseSync(join(dir,'before.sqlite'),{readOnly:true});
  assert.equal(copy.prepare("SELECT count(*) AS n FROM corrections WHERE correction_id='reprice-1'").get().n,0);copy.close();
  assert.equal(await main(['undo','--list',list,'--id','reprice-1','--backup',join(dir,'after.sqlite')],env,print),0);
  assert.equal(JSON.parse(printed.at(-1)).micros,-1*Y);
+ assert.deepEqual(reasons(file).filter(([id])=>id==='reprice-1-undo'),[['reprice-1-undo','撤回按剧变逐笔实收的重算 reprice-1']],'without --reason the undo keeps its own reason');
+ for(const bad of ['','line\nbreak','x'.repeat(201)])
+  await assert.rejects(main(['write','--list',list,'--id','reprice-9','--backup',join(dir,'r.sqlite'),'--reason',bad],env,print),/--reason must be 1-200 characters/);
  await assert.rejects(main(['write','--list',list,'--id','reprice-1','--backup','relative.sqlite'],env,print),/--backup must be an absolute path/);
  await assert.rejects(main(['write','--list',list,'--id','bad id','--backup',join(dir,'x.sqlite')],env,print),/--id must be/);
  await assert.rejects(main(['list','--origin','http://gw.example','--from','2026-12-03T19:12+08:00','--to','2026-12-04T14:34+08:00','--out',join(dir,'l.tsv')],env,print),/https origin/);

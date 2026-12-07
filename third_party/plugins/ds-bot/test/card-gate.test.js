@@ -59,7 +59,7 @@ const chats = (chat, fields = {}) => ({ connections: { c: { id: 'c', platform: '
 test('every source says for the model who may have it', async (t) => {
   const { sources, stop } = await start()
   t.after(stop)
-  for (const source of sources) assert.match(source.rule, /^It is only for .*in Muse, in a chat no chat app shares\.$/)
+  for (const source of sources) assert.match(source.rule, /^It is only for .*in Muse.*, in a chat no (?:one else's )?chat app shares\.$/)
 })
 
 test('the owner, typing in Muse, has every source: from any Bot\'s own chat and from a Session of no Bot', async (t) => {
@@ -106,6 +106,23 @@ test('a Bot only the owner\'s private chat reaches has them for what the owner t
   assert.deepEqual(await call('b', TYPED, FEISHU), [])
   assert.deepEqual(await call('b', FEISHU, ANSWERED, TYPED), ALL)
   assert.deepEqual(await later('b'), ALL)
+})
+
+test('the owner\'s own private chat in a chat app has the team\'s progress and no money', async (t) => {
+  const { rt, call, later, stop } = await start()
+  t.after(stop)
+  const chat = personId => ({ conn: { id: 'c', paired: [{ id: 'owner' }] }, chatKey: 'p', chat: { kind: 'direct', personId } })
+  rt.imOriginOf = id => (id === 'a' ? chat('owner') : undefined)
+  assert.deepEqual(await call('a', FEISHU), TEAM)
+  // The owner's typing while that chat is being answered, and a later read with no messages, change nothing.
+  assert.deepEqual(await call('a', FEISHU, TYPED), TEAM)
+  assert.deepEqual(await later('a'), [])
+  // Someone else's chat, another Bot whose chat is not the owner's, and a message from a local API token get nothing.
+  rt.imOriginOf = id => (id === 'a' ? chat('someone') : undefined)
+  assert.deepEqual(await call('a', FEISHU), [])
+  rt.imOriginOf = id => (id === 'a' ? chat('owner') : undefined)
+  assert.deepEqual(await call('a', said({ kind: 'user', rpcId: `api:key:${PAGE}` })), [])
+  assert.deepEqual(await call('a', FEISHU, said({ kind: 'user', principal: { kind: 'member', id: 'u2' }, rpcId: PAGE })), [])
 })
 
 test('a page left open gets nothing more once a chat app shares the Bot', async (t) => {
