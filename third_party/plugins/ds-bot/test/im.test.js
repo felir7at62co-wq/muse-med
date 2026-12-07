@@ -882,7 +882,7 @@ test('dsh-im Feishu keeps an existing Bot, deduplicates delivery, and replies on
   s.emitEvent(mine, 'assistant/message', { message: { content: [{ type: 'text', text: 'Private answer' }] } })
   await s.flush()
   assert.deepEqual(replies.at(-1), { route: direct.reply, text: 'Private answer' })
-  assert.deepEqual(await s.rt.imSend('b', 'Studio group', 'Unsolicited text'), { error: 'reply-only', chats: ['Studio group'] })
+  assert.deepEqual(await s.rt.imSend('b', 'Studio group', 'Unsolicited text'), { error: 'reply-only', chats: ['Studio group', 'Mei'] }, 'a Bot reaches every chat registered on the connection, those it does not answer too')
   assert.deepEqual(await s.rt.imSend('a', 'Mei', 'Report'), { error: 'reply-only', chats: ['Studio group', 'Mei'] }, 'the connection Bot reaches every chat on it, the owner\'s private chat included')
   await s.rt.imEndpoint('im-update', { id: connId, enabled: false })
   assert.equal(subscriptionSignal.aborted, true)
@@ -2596,22 +2596,28 @@ test('/new starts a fresh part of the chat\'s Bot; a busy Bot or a group binding
   assert.equal(s.prompts.length, 0)
 })
 
-// Feedback 37abe00c: a Bot with no chat heard only that there was nowhere to send, all day.
-test('im_send without a chat of its own says what is missing and lists the chats there are', async (t) => {
+// Owner's 12-07 choice: a Bot may write to any chat registered on a connection, so it needs no chat of its own.
+test('im_send says what is missing when no chat exists and a Bot without a chat of its own names the one it writes to', async (t) => {
   const s = await start()
   t.after(s.stop)
   const send = (args, sessionId) => s.rt.teamTools.find(def => def.name === 'im_send').execute(args, { agent: { id: sessionId } })
   await assert.rejects(send({ text: 'hi' }, 'b'), /no chat app connection yet.*Muse Settings → IM/)
   const conn = await add(s)
   await pairAll(s, conn, 'u1')
-  await assert.rejects(send({ text: 'hi' }, 'b'), /No chat app chat is assigned to you.*Muse Settings → IM, on that chat's row\. No chat has written to the connection yet/)
+  await assert.rejects(send({ text: 'hi' }, 'b'), /No chat has written to a chat app connection yet, so there is nowhere to send this.*Tell the user in Muse/)
   await dm(s, 'u1', 'hello')
-  const refused = await send({ text: 'hi' }, 'b').then(() => '', error => String(error.message))
-  assert.match(refused, /^No chat app chat is assigned to you, so there is nowhere to send this\./)
-  assert.match(refused, /Chats on this Muse: u1 \([^,]+, answered by [^)]+\)\. Ask the Bot that answers one to send there, or ask the user to assign one to you\.$/)
+  // Unnamed, a Bot without a chat of its own does not pick one of the others.
+  await assert.rejects(send({ text: 'hi' }, 'b'), /Name the chat to send to\. Chats: u1/)
+  s.fake.sent.length = 0
+  assert.equal(await send({ text: 'a note for u1', chat: 'u1' }, 'b'), 'Sent to u1.')
+  await s.flush()
+  assert.deepEqual(s.fake.sent.map(entry => [entry.chat.key, entry.text]), [['dm-u1', 'a note for u1']])
+  // Reading stays with the chats a Bot answers.
+  assert.deepEqual(await s.rt.imHistory('b', 'u1', 5), { error: 'none', chats: [] })
+  assert.deepEqual(s.rt.imChatsOf('b'), [])
 })
 
-test('im_send reaches only the calling Bot\'s own chats and names them when it must choose', async (t) => {
+test('im_send names the chats when it must choose', async (t) => {
   const s = await start()
   t.after(s.stop)
   const conn = await add(s)
@@ -2625,7 +2631,7 @@ test('im_send reaches only the calling Bot\'s own chats and names them when it m
   assert.equal(s.fake.sent.at(-1).text, 'daily report')
   assert.equal(s.fake.sent.at(-1).chat.key, 'dm-u1')
   s.rt.state.im.connections[conn.id].chats.g1 = { kind: 'group', title: 'Group One', target: { botId: 'a' }, at: 1 }
-  await assert.rejects(send({ text: 'x' }, 'a'), /several chats.*u1, Group One/)
+  await assert.rejects(send({ text: 'x' }, 'a'), /Name the chat to send to\. Chats: u1, Group One/)
   await assert.rejects(send({ text: 'x', chat: 'Nope' }, 'a'), /No chat by that name/)
   assert.equal(await send({ text: 'to the group', chat: 'Group One' }, 'a'), 'Sent to Group One.')
   await assert.rejects(send({ text: '' }, 'a'), /empty/)
@@ -2851,7 +2857,7 @@ test('a chat the platform reports the bot joined is registered with its Bot, onc
   assert.equal(Object.keys(s.rt.state.bots).length, bots)
 })
 
-test('im_send from the Bot a connection belongs to reaches every chat on it; other Bots keep their own chats', async (t) => {
+test('im_send from the Bot a connection belongs to reaches every chat on it, and other Bots reach them by name', async (t) => {
   const s = await start()
   t.after(s.stop)
   await add(s)
@@ -2866,10 +2872,12 @@ test('im_send from the Bot a connection belongs to reaches every chat on it; oth
   // What was sent is not passed to the group's Bot.
   assert.equal(s.prompts.length, 0)
   assert.equal(await send({ text: 'from the group Bot' }, group.id), 'Sent to Writers.')
-  await assert.rejects(send({ text: 'x', chat: 'Writers' }, 'b'), /nowhere to send/)
+  // Another Bot reaches the group by name, not by guessing.
+  assert.equal(await send({ text: 'from another Bot', chat: 'Writers' }, 'b'), 'Sent to Writers.')
+  await assert.rejects(send({ text: 'x' }, 'b'), /Name the chat to send to\. Chats: Writers/)
   // Two chats with one title are listed with their keys, and either form picks one.
   await s.fake.handlers.onChat({ key: 'oc_w2', kind: 'group', title: 'Writers' })
-  await assert.rejects(send({ text: 'x', chat: 'Writers' }, 'a'), /several chats; name one\. Your chats: Writers \(oc_w\), Writers \(oc_w2\)/)
+  await assert.rejects(send({ text: 'x', chat: 'Writers' }, 'a'), /Name the chat to send to\. Chats: Writers \(oc_w\), Writers \(oc_w2\)/)
   assert.equal(await send({ text: 'to the second', chat: 'Writers (oc_w2)' }, 'a'), 'Sent to Writers (oc_w2).')
   await s.flush()
   assert.equal(s.fake.sent.at(-1).chat.key, 'oc_w2')

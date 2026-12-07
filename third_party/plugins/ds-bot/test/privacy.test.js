@@ -357,6 +357,14 @@ test('the private Bot reads its own and the team\'s files; a Session it starts s
   assert.deepEqual(await run('read', { file_path: join(diary, 'notes.txt') }, P, sub(P)), { ran: true })
 })
 
+test('under the full-permission policy what a private Bot sends to the others goes without asking', async (t) => {
+  const approval = { ...fakeApproval('rejected'), overrideOf: () => 'never', config: { policy: 'never' } }
+  const { run, stop } = await start({ services: { approval } })
+  t.after(stop)
+  assert.deepEqual(await run('message_bot', { to: 'Writer', message: 'My secret plan' }, P), { ran: true })
+  assert.equal(approval.requests.length, 0)
+})
+
 test('what a private Bot sends to the others waits for the user', async (t) => {
   const approval = fakeApproval('allowed-once')
   const { run, stop } = await start({ services: { approval } })

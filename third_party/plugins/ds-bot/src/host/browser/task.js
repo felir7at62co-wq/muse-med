@@ -39,7 +39,7 @@ export async function runTask({ session, goal, complete, origin, maxSteps = 8 })
 
 export const id = 'task'
 export const label = 'Whole task'
-export const systemPrompt = 'Call browser_task once with the user\'s web goal. The tool runs the browser and returns the answer plus the steps it took. Posting, uploading, downloading, and deleting may need approval; deletes require a second confirmed click after checking the snapshot. Payments, logins, and captchas go to the user via browser_handoff. If an action result is unknown, check with browser_snapshot and never repeat it blindly. Do not browse with any other tool.'
+export const systemPrompt = 'Call browser_task once with the user\'s web goal. The tool runs the browser and returns the answer plus the steps it took. Posting, uploading, downloading, and deleting may need approval; deletes require a second confirmed click after checking the snapshot. Under the user\'s full permission a post or upload goes ahead without a card: first say in the conversation what and to which site. A deletion always needs the user\'s approval. Payments, logins, and captchas go to the user via browser_handoff. If an action result is unknown, check with browser_snapshot and never repeat it blindly. Do not browse with any other tool.'
 
 export const toolDefs = [
   {

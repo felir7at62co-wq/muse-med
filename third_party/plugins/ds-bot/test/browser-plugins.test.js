@@ -698,6 +698,24 @@ test('a rejected approval prevents the write', async (t) => {
   assert.equal(writer.runs(), 0)
 })
 
+test('under the full-permission policy a post goes ahead without asking, and a deletion is still asked', async (t) => {
+  const approval = { ...fakeApproval('rejected'), overrideOf: () => 'never', config: { policy: 'never' } }
+  const writer = browserWriter()
+  const { stop } = start({
+    browserPlugin: 'refs',
+    browserPluginApi: writer.plugin,
+  }, { services: { approval, permissionPresets: permissionService('workspace-write') } })
+  t.after(stop)
+  const tool = rt.teamTools.find(d => d.name === 'browser_write')
+
+  assert.equal(await tool.execute({}, browserExec()), 'written')
+  assert.equal(approval.requests.length, 0)
+  writer.setAction({ ...WRITE_ACTION, kind: 'delete' })
+  await assert.rejects(tool.execute({}, browserExec()), /Do not try this action again unless the user asks/)
+  assert.equal(approval.requests.length, 1)
+  assert.equal(writer.runs(), 1)
+})
+
 test('browser grants match exact hosts, subdomains, and wildcard sites and kinds', async (t) => {
   const cases = [
     { site: 'example.com', host: 'shop.example.com', kinds: ['post'], allowed: true },

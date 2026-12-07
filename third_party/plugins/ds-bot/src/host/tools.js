@@ -651,10 +651,10 @@ export function install(rt) {
 
   rt.teamTools.push(defineTool({
     name: 'im_send',
-    description: 'Send a message or deliver a file to a chat app chat without waiting for someone to write first. You can reach the chats whose messages come to you and every chat on a connection you own. Replies go to the Bot assigned to that chat.',
+    description: 'Send a message or deliver a file to a chat app chat without waiting for someone to write first. You can reach every chat registered on a chat app connection, yours or another Bot\'s, groups and private chats. Replies go to the Bot assigned to that chat. A chat that is not yours is the user\'s to decide: before you write to one, say here which chat and what you will send, and ask first unless the user named it.',
     parameters: {
       text: { type: 'string', description: `Plain text or Markdown, up to ${IM_SEND_MAX} characters. Required when files are omitted` },
-      chat: { type: 'string', description: 'Chat name or its listed key. Omit it to use your one own chat. If a name is shared, use the name with its key' },
+      chat: { type: 'string', description: 'Chat name or its listed key. Omit it to use your one own chat; name it for any other. If a name is shared, use the name with its key' },
       files: {
         type: 'array',
         items: { type: 'string' },
@@ -697,19 +697,14 @@ export function install(rt) {
       }
       if (result.error === 'none') {
         if (!result.connections) refuse('This Muse has no chat app connection yet, so there is nowhere to send this. The user adds one in Muse Settings → IM; until then, tell the user in Muse.')
-        const others = result.others ?? []
-        const listed = others.slice(0, 20).map(chat => `${chat.name} (${chat.platform}${chat.answeredBy ? `, answered by ${chat.answeredBy}` : ', no Bot yet'})`)
-        const more = others.length > 20 ? `, and ${others.length - 20} more` : ''
-        refuse(`No chat app chat is assigned to you, so there is nowhere to send this. The user assigns a chat to a Bot in Muse Settings → IM, on that chat's row. ${listed.length > 0
-          ? `Chats on this Muse: ${listed.join('; ')}${more}. Ask the Bot that answers one to send there, or ask the user to assign one to you.`
-          : 'No chat has written to the connection yet; a chat is listed once someone writes to it.'}`)
+        refuse('No chat has written to a chat app connection yet, so there is nowhere to send this; a chat is listed once someone writes to it. Tell the user in Muse.')
       }
       if (result.error === 'reply-only') refuse('This chat\'s connection can only answer messages that arrive there. Tell the user in Muse instead.')
       if (result.error === 'offline') refuse('That chat\'s connection is offline right now; try again later or tell the user in Muse.')
       if (result.error === 'noFiles') {
         throw new HarnessError(`${result.platform} cannot take files here. Send the text alone, or use a Feishu chat that accepts files.`, 'IM_FILE_DELIVERY_UNSUPPORTED')
       }
-      refuse(`${result.error === 'which' ? 'You have several chats; name one' : 'No chat by that name'}. Your chats: ${result.chats.join(', ')}`)
+      refuse(`${result.error === 'which' ? 'Name the chat to send to' : 'No chat by that name'}. Chats: ${result.chats.slice(0, 30).join(', ')}${result.chats.length > 30 ? `, and ${result.chats.length - 30} more` : ''}`)
     },
   }))
 
