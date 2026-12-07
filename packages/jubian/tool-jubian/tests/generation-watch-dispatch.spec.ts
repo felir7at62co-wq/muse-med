@@ -41,7 +41,7 @@ import { bodyHash } from '../src/write.ts'
 
 const selection = { provider: 'mock', model: 'mock' }
 
-async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEffortId } = {}) {
+async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEffortId; requireVideoIntent?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
   const resources: { ctx?: Context; restoreTransport?: () => void } = {}
   onTestFinished(async () => {
@@ -89,7 +89,7 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
     { id: 'controller', name: 'cordis:controller' },
     { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://watch-dispatch.invalid', workspaceSecrets: false,
       ledgerRoot: join(root, 'ledger'), generationWatch: true, watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
-      videoBatchMaxItems: 2 } },
+      videoBatchMaxItems: 2, requireVideoIntent: options.requireVideoIntent ?? false } },
   ], builtins: { prompt: SystemPrompt, tools: Tools, 'native-executor': NativeExecutor, credentials: MemoryCredentials, llm: Llm, sessions: SessionStore,
     projections: SessionProjections, agents: AgentRegistry, loop: AgentLoop, persistence: JsonlSessionPersistence,
     controller: { inject: ['llm', 'sessions', 'sessionProjections', 'agents'], apply: async (scope: Context) => {
@@ -132,6 +132,40 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
   }
   return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace, directoryFiber }
 }
+
+it('requires scoped operator intent for a new submission and keeps the original paid key readable', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true })
+  const original = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const say = async (text: string) => {
+    f.agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+    await f.agent.whenIdle()
+    await f.ctx.sessions.flush(f.agent.session)
+  }
+  const paidRequests = () => f.requests.filter(row => row.method === 'PUT' && row.path === '/aigc/storyboard')
+
+  await say('请只绑定素材')
+  const requestCount = f.requests.length
+  expect((await f.invoke({ method: 'check_video_scope', ...original })).value)
+    .toMatchObject({ items: [{ status: 'not_covered' }], put_sent: false })
+  expect(f.requests).toHaveLength(requestCount)
+  expect((await f.invoke({ method: 'submit_video', ...original })).isError).toBe(true)
+  expect(paidRequests()).toHaveLength(0)
+  expect(await f.ledger.records()).toHaveLength(0)
+
+  await say('生成第9集第1镜')
+  expect((await f.invoke({ method: 'check_video_scope', ...original })).value)
+    .toMatchObject({ items: [{ status: 'covered', episode: 9 }], put_sent: false })
+  const sent = await f.invoke({ method: 'submit_video', ...original })
+  expect(sent.isError, JSON.stringify(sent.content)).toBe(false)
+  expect(paidRequests()).toHaveLength(1)
+  expect(await f.ledger.records()).toHaveLength(1)
+
+  await say('请只查原单')
+  const replay = await f.invoke({ method: 'submit_video', ...original })
+  expect(replay.isError, JSON.stringify(replay.content)).toBe(false)
+  expect(paidRequests()).toHaveLength(1)
+  expect(await f.ledger.records()).toHaveLength(1)
+})
 
 it('keeps the original watch on replay without reviving an archived group', async () => {
   const f = await host()

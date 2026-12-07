@@ -152,6 +152,7 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
         },
         videoRecoverySettings: true,
         generationWatch: true,
+        requireVideoIntent: true,
       } },
     ])
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-tool-audio-transcribe')).toEqual([])

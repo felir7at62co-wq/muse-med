@@ -5848,7 +5848,7 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:113`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:117`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
@@ -5921,6 +5921,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   leaseWaitMs?: number
   /** Delay between lease attempts in milliseconds; integer 100..60000, default 2000. */
   leasePollMs?: number
+  /** Enforce the direct operator's project/episode scope before a new video submission. */
+  requireVideoIntent?: boolean
   /** Keep native video submissions under Host observation across session idle and Host restart. */
   generationWatch?: boolean
   /** Private directory holding unfinished generation watches and completion notices. */

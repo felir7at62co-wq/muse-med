@@ -29,6 +29,10 @@ import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-character-reference'
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import { assertPaidVideoIntent, captureEpisodeContext, confirmImplicitVideoTargets, paidVideoIntent,
+  preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -59,7 +63,7 @@ import { ASSET_SYNC_SERVICE, jubianAssetSync } from './asset-sync.ts'
 import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
-import { resolveVideoBatchOptions } from './native.ts'
+import { paymentTarget, readVideoBatchPreviews, resolveVideoBatchOptions } from './native.ts'
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection } from './video-session.ts'
 export { JubianVideoSelection } from './video-session.ts'
@@ -179,6 +183,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   leaseWaitMs?: number
   /** Delay between lease attempts in milliseconds; integer 100..60000, default 2000. */
   leasePollMs?: number
+  /** Enforce the direct operator's project/episode scope before a new video submission. */
+  requireVideoIntent?: boolean
   /** Keep native video submissions under Host observation across session idle and Host restart. */
   generationWatch?: boolean
   /** Private directory holding unfinished generation watches and completion notices. */
@@ -739,6 +745,23 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.fiber.assertActive()
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
   })
+  const intentHandles = new Set<ProjectionHandle<ReturnType<typeof paidVideoIntent.stateSchema.parse>>>()
+  const operatorIntent = () => intentHandles.values().next().value
+  if (config.requireVideoIntent) ctx.inject(['sessionProjections'], async (scope) => {
+    const handle = await scope.sessionProjections.register(paidVideoIntent)
+    scope.fiber.assertActive()
+    scope.on('session/event', (session, event) => {
+      if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
+      const current = handle.stateOf(session)
+      if (current.messageId === event.data.id) captureEpisodeContext(ledger.root, session.id, current)
+    })
+    scope.effect(() => {
+      intentHandles.add(handle)
+      return () => { intentHandles.delete(handle) }
+    })
+  })
+  const videoIntentFor = (agent?: Agent, confirmed?: ConfirmedVideoPreviews) => config.requireVideoIntent
+    ? (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed) : undefined
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
   const episodeUi = EpisodeUiConfig.parse({ episodePollIntervalMs: config.episodePollIntervalMs })
@@ -1387,6 +1410,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '缺少数字 materialAssetId 时只从唯一匹配的正式主体素材读取父资产；映射不明则提示人工核对，绝不把 asset-... 用作数字父资产 ID。'
       + '按精确模型 ID 解析当前目录；不支持、匹配不唯一或超过该模型时长上限时拒绝，不自动换模型，'
       + '同步完成后的预览准备仅在 <project_dir>/video_tasks/ 原子写一份 *.storyboard-native.prepared.json，不创建任务、不收费；'
+      + (config.requireVideoIntent
+        ? 'video_submission_scope 是本会话对该冻结预览的当前制作范围核对。旧会话曾称未授权或准备要求用户补短口令时，先以原路径和原键调用 check_video_scope。'
+          + 'covered 时沿原键对账并按现有预算和素材规则继续；not_covered 时保留预览。此检查不提交、不代表订单或预算已通过。'
+        : '')
       + 'submit_video 的 idempotency_key 必须等于该 preview 自带的 idempotencyKey（指纹），'
       + 'PUT 前做远端任务全量双快照对账，确认无冲突后最多执行一次 PUT /aigc/storyboard（isGenerate=1），'
       + '随后第二次快照回读每个子项的 assetId/materialName/imageUrl 与顺序；'
@@ -1408,12 +1435,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     parameters: {
       method: { type: 'string', required: true,
         enum: ['list', 'get', 'create', 'create_batch', 'save', 'edit_preview', 'edit_batch_preview', 'edit_apply', 'generate', 'select_assets', 'prepare_video', 'submit_video',
-          'submit_video_batch', 'reconcile_video', 'erase_subtitle', 'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'],
+          'submit_video_batch', ...(config.requireVideoIntent ? ['check_video_scope'] : []),
+          'reconcile_video', 'erase_subtitle', 'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'],
         description: 'list=按 script_id 分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；'
           + 'save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费，不生成）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；'
           + 'select_assets=写入选定资产（免费，强制 isGenerate=0）；'
           + 'prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；'
           + 'submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；'
+          + (config.requireVideoIntent
+            ? 'check_video_scope=只读核对当前会话对原冻结预览的制作范围，传原 preview_path 和 idempotency_key 或 video_previews 列表；' : '')
           + 'reconcile_video=按project_dir和原idempotency_key只读恢复已有意图，缺证据保持unknown，绝不新建key或重发生成PUT；'
           + 'delete_preview=检查删除目标；delete_apply=按检查结果删除卡（不可恢复）；'
           + 'erase_subtitle=去字幕（按实时目录计价、异步）；audio_preview=预览原卡音频引用替换；audio_apply=应用并真实回读（免费，不新建、不生成）；'
@@ -1492,6 +1522,52 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         ? service?.selectionFor(agent.session) ?? undefined
         : undefined
       return await guarded('jubian_storyboard', async (input) => {
+        const warnings = new Set<string>()
+        let confirmed: ConfirmedVideoPreviews | undefined
+        const intent = operatorIntent()
+        const inspectScopes = async (items: NonNullable<MethodArgs['video_previews']>) => {
+          const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems)
+          return await Promise.all(frozen.map(async (pack, index) => {
+            const target = paymentTarget(pack.preview_path, pack.preview, need(items[index], 'video_previews').preview_path)
+            const identity = { idempotency_key: pack.idempotency_key, script_id: target.scriptId,
+              storyboard_id: pack.preview.storyboardId, episode: target.episode }
+            if (!intent || !agent) return { ...identity, status: 'unavailable',
+              reason: '当前宿主或调用方没有可核对的会话制作授权。' }
+            try {
+              await assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, undefined, false)
+              return { ...identity, status: 'covered' }
+            } catch (error) {
+              if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
+                return { ...identity, status: 'not_covered', reason: error.detail }
+              }
+              return { ...identity, status: 'unavailable', reason: '读取本地制作授权证据失败。请保留原预览并重查。' }
+            }
+          }))
+        }
+        if (input.method === 'check_video_scope') {
+          if (input.video_previews && (input.preview_path !== undefined || input.idempotency_key !== undefined)) {
+            throw new JubianError('INVALID_ARGUMENT', '请提供单个原预览与原键，或提供 video_previews 列表。')
+          }
+          const items = input.video_previews ?? [{ preview_path: need(input.preview_path, 'preview_path'),
+            idempotency_key: requireKey(input.idempotency_key) }]
+          return { items: await inspectScopes(items), put_sent: false }
+        }
+        const current = agent && intent?.stateOf(agent.session)
+        if (current?.clarify && !current.grant && agent && !historyReadOnly
+          && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) {
+          const method = input.method === 'generate' ? await resolveGenerateMethod(ledger, input) : input.method
+          if (method === 'submit_video' || method === 'submit_video_batch') {
+            const items = method === 'submit_video_batch' ? input.video_previews :
+              [{ preview_path: await resolvePreviewPath(input), idempotency_key: requireKey(input.idempotency_key) }]
+            const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems)
+            const targets = []
+            for (const pack of frozen) {
+              if (!await ledger.find(pack.idempotency_key)) targets.push(paymentTarget(pack.preview_path, pack.preview))
+            }
+            confirmed = await confirmImplicitVideoTargets(ctx, intent, agent, targets, exec.signal)
+          }
+        }
+        const assertVideoIntent = videoIntentFor(agent, confirmed)
         let dispatchSignal = exec.signal
         const sessionDirectory = agent && ctx.get('workingDirectory')?.get(agent.session)
         const creationWorkspaceDir = input.method === 'create' || input.method === 'create_batch' ? sessionDirectory : undefined
@@ -1499,15 +1575,32 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           const result = await storyboardMethod(client, ledger, input, {
             naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir,
             sessionDirectory,
+            onVideoPrepared: preparedVideoRecorder(ctx, intent, agent, ledger.root, warnings),
             projectInventoryLimits: projectShare,
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
+            ...(assertVideoIntent ? { assertVideoIntent } : {}),
             ...(selectionVideoModel ? { selectionVideoModel } : {}),
             ...(agent ? { cardReads: { store: cardReads, reader: agent.session.id } } : {}),
           })
           // Only this Host's successful watch enrollment may issue these identities.
           const { generation_watch_id: _watchId, generation_watch_group_exchange_id: _groupId, ...safe } = result
+          if (config.requireVideoIntent && (input.method === 'prepare_video' || result.canonical_method === 'prepare_video')) {
+            try {
+              const pair = { preview_path: String(safe.preview_path), idempotency_key: String(safe.idempotencyKey) }
+              const [scope] = await inspectScopes([pair])
+              safe.video_submission_scope = scope
+            } catch {
+              safe.video_submission_scope = { status: 'unavailable', reason: '无法核实刚保存的预览。请用原路径与原键调用 check_video_scope。' }
+            }
+          }
+          if (warnings.size) {
+            if (Array.isArray(safe.warnings)) for (const existing of safe.warnings) {
+              if (typeof existing === 'string') warnings.add(existing)
+            }
+            safe.warnings = [...warnings]
+          }
           return safe
         }
         if (historyReadOnly || !config.generationWatch || !agent) return await dispatch()
@@ -1538,7 +1631,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           try {
             dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
             captured.lease.assertCurrent()
-            await assertNewNativeDispatchAllowed(ledger, packs)
+            await assertNewNativeDispatchAllowed(ledger, packs, assertVideoIntent)
             captured.lease.assertCurrent()
             const enrollment = await watch.enroll(agent.session.id, packs, undefined, captured.binding)
             return { captured, enrollment }
@@ -1718,11 +1811,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         })()
       // A user message ends only the image readback wait; the accepted paid request keeps generating.
       using release = releaseOnUserMessage(ctx, exec.agent)
-      return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources, episodeDownloads,
-        signal: exec.signal, release: release.signal, naming,
-        ...(historicalVideoSourceVerification && input.method === 'sources'
-          ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
-        ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })
+      const assertVideoIntent = videoIntentFor(exec.agent)
+      return await videoMethod(client, ledger, input, { ...(assertVideoIntent ? { assertVideoIntent,
+        retryProjectDir: exec.agent && ctx.get('workingDirectory')?.get(exec.agent.session) } : {}), image: image(), imageBatch, imageReferenceScan, videoSources, episodeDownloads,
+      signal: exec.signal, release: release.signal, naming,
+      ...(historicalVideoSourceVerification && input.method === 'sources'
+        ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
+      ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })
     })(args),
   }))
 

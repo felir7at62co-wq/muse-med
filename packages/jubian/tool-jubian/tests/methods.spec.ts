@@ -1861,6 +1861,26 @@ describe('jubian_video', () => {
     expect(await ledger.records()).toEqual([])
   })
 
+  it.each([[1, 'EP14-P3', { episode: 14, pack: 3 }], [null, null, { episode: null }]] as const)(
+    'checks scoped video authorization on a new type %s retry and only replays an already authorized retry', async (taskType, taskName, logical) => {
+      await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708 }))
+      const { client, calls } = stubClient(request => request.path.includes('sub/list')
+        ? { rows: [{ id: 99, taskStatus: 'failed' }] }
+        : { id: 42, scriptId: 2708, episodeCount: 9, taskType, taskName, taskStatus: 'failed', realCost: '0.0' })
+      const args = { method: 'retry', task_id: 42, idempotency_key: 'operator-retry' }
+      const assertVideoIntent = vi.fn(async () => { throw new Error('preview only') })
+      const deps = { retryProjectDir: root, assertVideoIntent }
+      await expect(videoMethod(client, ledger, args, deps)).rejects.toThrow('preview only')
+      expect(assertVideoIntent).toHaveBeenCalledWith({ projectDir: root, scriptId: 2708, ...logical, retryId: 42 })
+      expect(await ledger.records()).toEqual([])
+      expect(calls.filter(call => call.path.includes('/retry/'))).toHaveLength(0)
+      assertVideoIntent.mockImplementation(async () => undefined as never)
+      await expect(videoMethod(client, ledger, args, deps)).resolves.toMatchObject({ outcome: 'accepted' })
+      assertVideoIntent.mockImplementation(async () => { throw new Error('preview only') })
+      await expect(videoMethod(client, ledger, args, deps)).resolves.toMatchObject({ replayed: true })
+      expect(calls.filter(call => call.path.includes('/retry/'))).toHaveLength(1)
+    })
+
   it('retries a terminal failed task with no result or real charge once', async () => {
     const { client, calls } = stubClient(request => request.path.includes('sub/list')
       ? { rows: [{ id: 99, taskStatus: 'failed' }] } : { id: 42, taskStatus: 'failed', realCost: '0.0' })
