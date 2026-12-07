@@ -242,6 +242,87 @@ export interface VideoPaymentTarget {
   retryId?: number
 }
 
+/**
+ * Explain an unrecognized compound repair without changing its payment scope.
+ * @param ctx - Host carrying the current operator and any delegated parent.
+ * @param projection - Original operator intent, not model-authored approval.
+ * @param agent - Calling conversation.
+ * @param target - Identity read from the supplied validated preview.
+ * @returns Observed request/preview fields and conditions still requiring evidence, or no specialized explanation.
+ */
+export function compoundRepairScopeFeedback(ctx: Context, projection: IntentReader | undefined,
+  agent: Agent | undefined, target: VideoPaymentTarget) {
+  if (!agent || !projection || !target.key || !target.storyboardId) return
+  for (const actor of operatorScopes(ctx, agent)) {
+    const state = projection.stateOf(actor.session)
+    if (state.grant || !state.human || !state.cwd || pendingOperator(actor)
+      || !sameVideoProjectDirectory(state.cwd, target.projectDir)) continue
+    const message = actor.session.deriveMessages().find(item => item.role === 'user'
+      && item.source.kind === 'user' && item.id === state.messageId)
+    if (!message) continue
+    const [part, extra] = message.content.filter(block => block.type === 'text')
+    if (!part || extra) continue
+    const text = productionText(part.text), end = text.search(/[。\n]/u)
+    if (end < 0) continue
+    const requested = command(text.slice(0, end))
+    const body = text.slice(end + 1).replace(/```[\s\S]*?(?:```|$)|"[^"]*(?:"|$)|'[^']*(?:'|$)|“[^”]*(?:”|$)|‘[^’]*(?:’|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|\x60[^\x60]*(?:\x60|$)/gu, ' ')
+    if (requested?.kind !== 'episodes' || requested.first !== requested.last || requested.pack === null
+      || /[?？]|示例|举例|引用|假设|如果|取消|撤销|撤回|暂停|暂缓|等我确认|只预览|仅预览/u.test(body)
+      || /(?:不要|不得|禁止|先别|先不)[^。\n]{0,8}(?:提交|生成|下单|付款|付费)/u.test(body)
+      || /(?:生成|制作|提交)第/u.test(body)) continue
+    const cards = [...new Set([...body.matchAll(/分镜卡\s*#?(\d+)/gu)].map(item => Number(item[1])))]
+    const card = cards[0]
+    if (cards.length !== 1 || card === undefined || !Number.isSafeInteger(card) || card < 1
+      || !/(?:仅|只)提交(?:生成)?分镜卡/u.test(body)
+      || new RegExp('第\\s*0*' + String(requested.first) + '\\s*集(?:第\\s*' + String(requested.pack)
+        + '\\s*镜)?\\s*(?:全部|仅|只)?只读', 'u').test(body)) continue
+    const clauses = body.split(/[,，。;；\n]/u).map(clause => clause.trim())
+    const groupedNumbers = /\d\s*[,，]\s*\d/u.test(body)
+    const budgetClauses = clauses.filter(clause => /^(?:核对|确保|保证|要求)?第\s*\d+\s*集(?:的)?(?:总额|总成本|总费用|总预算)/u.test(clause))
+    if (budgetClauses.length > 1) continue
+    const budgetClause = budgetClauses[0]
+    const money = '(?:[¥￥]\\s*(\\d+(?:\\.\\d{1,2})?)(?:元)?|(\\d+(?:\\.\\d{1,2})?)\\s*元)'
+    const budget = budgetClause === undefined ? null : new RegExp('^(?:核对|确保|保证|要求)?第\\s*(\\d+)\\s*集(?:的)?'
+      + '(?:总额|总成本|总费用|总预算)(?:在|不超过|上限(?:为|是)?)\\s*' + money + '(?:以内|内)?$', 'u').exec(budgetClause)
+    if (budget && Number(budget[1]) !== requested.first) continue
+    const submitClause = clauses.find(clause => /^(?:仅|只)提交(?:生成)?分镜卡/u.test(clause))
+    const approximate = submitClause === undefined || /美元|美金|欧元|日元|港币|\b(?:USD|EUR|JPY|HKD)\b/iu.test(submitClause)
+      ? null : new RegExp('约\\s*' + money + '(?![\\d.万亿千百角分元]|[,，]\\s*\\d|[A-Za-z])', 'u').exec(submitClause)
+    const amount = (first: string | undefined, second: string | undefined) => {
+      const value = first ?? second
+      if (value === undefined) return
+      const [whole, fraction = ''] = value.split('.')
+      return Number.isSafeInteger(Number(whole) * 100 + Number(fraction.padEnd(2, '0'))) ? value : undefined
+    }
+    const approximateCny = groupedNumbers ? undefined : amount(approximate?.[1], approximate?.[2])
+    const totalCny = groupedNumbers ? undefined : amount(budget?.[2], budget?.[3])
+    const matches = target.episode === requested.first && target.pack === requested.pack && target.storyboardId === card
+    return {
+      kind: 'compound_repair_needs_review' as const, grants_approval: false,
+      requested: { episode: requested.first, pack: requested.pack, storyboard_id: card,
+        ...(approximateCny === undefined ? {} : { approximate_cost_cny: approximateCny }),
+        ...(totalCny === undefined ? {} : { episode_total_limit_cny: totalCny }) },
+      supplied_preview: { script_id: target.scriptId, episode: target.episode, pack: target.pack ?? null,
+        storyboard_id: target.storyboardId, idempotency_key: target.key,
+        matches_requested_target: matches },
+      required_evidence: [...(matches ? [] : ['requested_target_match']), 'original_preview_and_compound_scope_approval',
+        ...(budgetClause === undefined ? [] : ['episode_total_cost_basis'])],
+      confirmation: { kind: 'native_exact_preview_question' as const, status: 'not_requested' as const },
+    }
+  }
+}
+
+function compoundRepairExplanation(feedback: NonNullable<ReturnType<typeof compoundRepairScopeFeedback>>): string {
+  const request = feedback.requested
+  return `已识别第${request.episode}集第${request.pack}镜、分镜卡${request.storyboard_id}，已保留传入的冻结预览。`
+    + (feedback.supplied_preview.matches_requested_target ? '' : '传入预览的卡或集镜与原话不一致，须先核实目标。')
+    + '完整返工指令尚未与这一个原预览键建立原生批准，不能据此放行新付款。'
+    + (request.episode_total_limit_cny !== undefined
+      ? `本次范围检查也未证明该集全部费用在${request.episode_total_limit_cny}元内；基础视频额度不能替代整集全部费用。`
+      : feedback.required_evidence.includes('episode_total_cost_basis') ? '该集预算条件的金额、币种及费用口径尚未核实。' : '')
+    + '仍需核对卡、集镜、原预览及适用预算，并取得与这一预览绑定的原生选项答复。当前未请求、未签发该确认，保持未授权；不要重建预览或换键重发。'
+}
+
 const pendingOperator = (agent: Agent) =>
   [...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(input => input.source.kind === 'user')
 
@@ -382,6 +463,8 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
   const missingStart = agent && projection?.stateOf(agent.session).episodeCount
   if (missingStart != null) throw new JubianError('INVALID_ARGUMENT',
     `本次只做 ${missingStart} 集，尚未指定从哪一集开始。请在此项目会话告知“从第几集开始”；收到起点后按这个数量连续制作。已保留预览。`)
+  const feedback = compoundRepairScopeFeedback(ctx, projection, agent, target)
+  if (feedback) throw new JubianError('INVALID_ARGUMENT', compoundRepairExplanation(feedback))
   throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务的制作指令，保留已有预览。只绑卡、改卡、预览或查原单就到此。用户要制作时，可在该项目会话直接说“生成第17集”“生成第17集第2镜”“提交分镜卡123”或“无人值守生成整部剧”；重试指定原单可说“重试任务123”。同一范围内无需逐包确认。')
 }
 

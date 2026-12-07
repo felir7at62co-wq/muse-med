@@ -30,7 +30,7 @@ import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { readMediaPostprocess } from './mediakit.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { assertPaidVideoIntent, captureEpisodeContext, confirmImplicitVideoTargets, paidVideoIntent,
+import { assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets, paidVideoIntent,
   preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -1461,7 +1461,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
               return { ...identity, status: 'covered' }
             } catch (error) {
               if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
-                return { ...identity, status: 'not_covered', reason: error.detail }
+                const feedback = compoundRepairScopeFeedback(ctx, intent, agent, target)
+                return { ...identity, status: 'not_covered', reason: error.detail,
+                  ...(feedback === undefined ? {} : { scope_feedback: feedback }) }
               }
               return { ...identity, status: 'unavailable', reason: '读取本地制作授权证据失败。请保留原预览并重查。' }
             }
