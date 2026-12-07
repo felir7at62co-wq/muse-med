@@ -100,6 +100,20 @@ it.each([
   expect(f.gateway.submitMediaPostprocess).not.toHaveBeenCalled()
 })
 
+it('keeps a local ledger failure out of provider rejection and sends nothing before reservation', async () => {
+  const f = await fixture()
+  const failure = Object.assign(new Error('Cannot write the local reservation'), { code: 'EIO' })
+  vi.spyOn(f.ledger, 'beginChecked').mockRejectedValueOnce(failure)
+
+  await expect(f.run('local-error')).rejects.toBe(failure)
+  expect(await f.ledger.find('local-error')).toBeUndefined()
+  expect(f.writes).toHaveLength(0)
+  expect(f.gateway.submitMediaPostprocess).not.toHaveBeenCalled()
+
+  await expect(f.run('local-error')).resolves.toMatchObject({ accepted_task_id: '601', erase_model_id: yudian.modelId })
+  expect(f.writes.map(write => write.modelId)).toEqual([yudian.modelId])
+})
+
 it('dispatches an 18-second source in Yudian, Jubian Volcengine, gateway order without resending a pending operation', async () => {
   const f = await fixture()
   const first = await f.run('one')
