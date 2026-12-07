@@ -46,7 +46,7 @@ export interface ScreenplayFacts {
 }
 
 const CAST_LINE = /^(?:人物|出场人物)\s*[:：]\s*(.*)$/u
-const SCENE_TIME = /(?:(日夜待核)|日|夜|晨|昏|白天|夜晚|清晨|早晨|傍晚|黄昏|凌晨|上午|中午|下午|午后)\s*[/／]?\s*(?:内|外)/u
+const SCENE_TIME = /(?:(日夜待核)|(日|夜|晨|昏|白天|夜晚|清晨|早晨|傍晚|黄昏|凌晨|上午|中午|下午|午后))\s*[/／]?\s*(?:内|外)/u
 const PLACEHOLDER_SPEAKER = /^(?:某人|某男|某女|男主|女主|男主角|女主角|主角|未知|unknown|说话人\s*\d*|speaker\s*[_-]?\d*)$/iu
 const NON_CAST_LABELS = new Set(['旁白', '字幕', '字卡', '画外音', '屏幕', '画面字幕'])
 
@@ -92,6 +92,9 @@ function assessEpisode(lines: readonly string[], range: { episode: number; start
       const time = SCENE_TIME.exec(description)
       if (time === null) errors.add(`第${number}行场次「${plain}」缺少日/夜与内/外，应写成「${range.episode}-1 地点 日 内」；来源没有直接交代时按画面和前后场次写日或夜，依据记入核对单。`)
       else if (time[1] !== undefined) warnings.add(`第${number}行场次「${plain}」写着日夜待核；按画面和前后场次写日或夜，依据记入核对单。`)
+      else if (time[2] !== undefined && time[2] !== '日' && time[2] !== '夜') {
+        warnings.add(`第${number}行场次「${plain}」写着「${time[2]}」；场次行日夜只取「日」或「夜」，按画面光线归成其一，原来的说法记入核对单。`)
+      }
       scenes.push({ line: number, description, cast: undefined, awaitingCast: true, actions: 0 })
       lastBody = { line: number, hookOnly: false }
       continue
