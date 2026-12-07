@@ -7,7 +7,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import { afterAll, expect, it, onTestFinished, vi } from 'vitest'
-import { assertPaidVideoIntent, captureEpisodeContext, confirmImplicitVideoTargets, paidVideoIntent,
+import { assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets, paidVideoIntent,
   preparedVideoRecorder, type VideoPaymentTarget } from '../src/video-intent.ts'
 
 type State = ReturnType<typeof paidVideoIntent.stateSchema.parse>
@@ -41,6 +41,117 @@ async function ledger() {
   return folder
 }
 const ctx = new Context()
+
+const repair = '生成第8集第2镜。用已冻结的修音预览，仅提交分镜卡123这一笔约¥13的返工，核对第8集总额在¥100内。'
+  + '受理后复验「指定对白」原声。其他镜头和第9–15集只读，复用原单。'
+function repairOperator(parts: string[]) {
+  const owner = agentFixture('repair-feedback')
+  const event = owner.session.append('user/message', createUserMessage({ source: { kind: 'user' },
+    content: parts.map(text => ({ type: 'text', text })) }), { surfaceOp: 'append' })
+  return { owner, current: paidVideoIntent.apply(blank(directory), event) }
+}
+
+it('explains observed repair fields while keeping compound payment and all confirmation evidence ungranted', async () => {
+  const { owner, current } = repairOperator([repair])
+  const read = (target = board) => compoundRepairScopeFeedback(ctx, projection(current), owner, target)
+  expect(current).toMatchObject({ grant: null, clarify: false })
+  expect(read()).toMatchObject({ kind: 'compound_repair_needs_review', grants_approval: false,
+    requested: { episode: 8, pack: 2, storyboard_id: 123, approximate_cost_cny: '13', episode_total_limit_cny: '100' },
+    supplied_preview: { matches_requested_target: true, idempotency_key: 'p2' },
+    confirmation: { status: 'not_requested' } })
+  const withoutPack = { ...board }
+  delete withoutPack.pack
+  for (const target of [{ ...board, storyboardId: 124 }, { ...board, episode: 9 }, { ...board, pack: 3 }, withoutPack]) {
+    const feedback = read(target)
+    expect(feedback).toMatchObject({ supplied_preview: { matches_requested_target: false } })
+    expect(feedback?.required_evidence).toContain('requested_target_match')
+  }
+  const root = await ledger()
+  await expect(assertPaidVideoIntent(ctx, projection(current), owner, board, root)).rejects.toThrow('第8集第2镜')
+  const ask = vi.fn(), host = new Context()
+  host.provide('userQuestions', { ask })
+  await expect(confirmImplicitVideoTargets(host, projection(current), owner, [board], new AbortController().signal))
+    .resolves.toBeUndefined()
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('keeps compound submit errors specific for mismatched previews and unresolved budget language', async () => {
+  for (const [text, target, explanation] of [
+    [repair, { ...board, pack: 3 }, '与原话不一致'],
+    ['生成第8集第2镜。仅提交分镜卡123。核对第8集总额在100美元内。', board, '币种及费用口径尚未核实'],
+    ['生成第8集第2镜。仅提交分镜卡123。', board, '当前未请求、未签发该确认'],
+  ] as const) {
+    const { owner, current } = repairOperator([text])
+    await expect(assertPaidVideoIntent(ctx, projection(current), owner, target, await ledger())).rejects.toThrow(explanation)
+    expect(current).toMatchObject({ grant: null, clarify: false })
+  }
+})
+
+it.each([
+  ['约13美元', '第8集总额在100美元内'], ['约¥13万', '第8集总额在¥100万内'],
+  ['约¥13.001', '第8集总额在¥100.005内'], ['约¥99999999999999999999', '第8集总额在¥99999999999999999999内'],
+  ['约¥13USD', '第8集总额在¥100USD内'],
+  ['约¥1,300', '第8集总额在¥2,000内'], ['约¥1 ,300', '第8集总额上限¥2 ,000'],
+])('does not invent CNY values for unsupported repair amounts %s / %s', (approximate, budget) => {
+  const { owner, current } = repairOperator([`生成第8集第2镜。仅提交分镜卡123这一笔${approximate}的返工，核对${budget}。`])
+  const feedback = compoundRepairScopeFeedback(ctx, projection(current), owner, board)
+  expect(feedback).toBeDefined()
+  expect(feedback?.requested).not.toHaveProperty('approximate_cost_cny')
+  expect(feedback?.requested).not.toHaveProperty('episode_total_limit_cny')
+  expect(feedback?.required_evidence).toContain('episode_total_cost_basis')
+  expect(current.grant).toBeNull()
+})
+
+it('reads only direct CNY conditions and never treats quoted acceptance dialogue as a budget', () => {
+  const { owner, current } = repairOperator(['生成第8集第2镜。只提交分镜卡123这一笔约13元的返工，核对第8集总额在100元以内。'
+    + '复验「约999元」和“第8集总额在¥900内”这两句原声。'])
+  expect(compoundRepairScopeFeedback(ctx, projection(current), owner, board)?.requested)
+    .toMatchObject({ approximate_cost_cny: '13', episode_total_limit_cny: '100' })
+  const quoted = repairOperator(['生成第8集第2镜。仅提交分镜卡123。复验「约13元」和“第8集总额在¥100内”这两句原声。'])
+  const feedback = compoundRepairScopeFeedback(ctx, projection(quoted.current), quoted.owner, board)
+  expect(feedback?.requested).not.toHaveProperty('approximate_cost_cny')
+  expect(feedback?.requested).not.toHaveProperty('episode_total_limit_cny')
+  expect(feedback?.required_evidence).toEqual(['original_preview_and_compound_scope_approval'])
+})
+
+it.each([
+  '请分析这条引用：生成第8集第2镜。仅提交分镜卡123。', '生成第8集第2镜。仅提交分镜卡123，可以吗？',
+  '生成第8集第2镜。仅提交分镜卡123。取消提交。', '生成第8集第2镜。仅提交分镜卡123。只预览。',
+  '生成第8集第2镜。仅提交分镜卡123。不要生成。', '生成第8集第2镜。仅提交分镜卡123。第8集只读。',
+  '生成第8集第2镜。仅提交分镜卡123。也生成第9集。', '生成第8集第2镜。仅提交分镜卡123和分镜卡124。',
+  '生成第8集第2镜。仅提交分镜卡123。核对第9集总额在¥100内。',
+])('does not offer a specialized compound confirmation for a question, cancellation or conflict: %s', async (text) => {
+  const { owner, current } = repairOperator([text])
+  expect(compoundRepairScopeFeedback(ctx, projection(current), owner, board)).toBeUndefined()
+  expect(current.grant).toBeNull()
+  await expect(assertPaidVideoIntent(ctx, projection(current), owner, board, await ledger())).rejects.toThrow('没有覆盖')
+})
+
+it('keeps missing message, owner, preview and project evidence on the existing denial path', () => {
+  const { owner, current } = repairOperator([repair])
+  expect(compoundRepairScopeFeedback(ctx, undefined, owner, board)).toBeUndefined()
+  expect(compoundRepairScopeFeedback(ctx, projection(current), undefined, board)).toBeUndefined()
+  const withoutKey = { ...board }, withoutCard = { ...board }
+  delete withoutKey.key
+  delete withoutCard.storyboardId
+  for (const target of [withoutKey, withoutCard, { ...board, projectDir: tmpdir() }]) {
+    expect(compoundRepairScopeFeedback(ctx, projection(current), owner, target)).toBeUndefined()
+  }
+  for (const change of [{ cwd: null }, { human: false }, { messageId: 'not-in-session' }]) {
+    expect(compoundRepairScopeFeedback(ctx, projection({ ...current, ...change }), owner, board)).toBeUndefined()
+  }
+  const split = repairOperator([repair, 'another text block'])
+  expect(compoundRepairScopeFeedback(ctx, projection(split.current), split.owner, board)).toBeUndefined()
+  const pending = agentFixture('pending-repair', undefined, undefined, 'user')
+  expect(compoundRepairScopeFeedback(ctx, projection(current), pending, board)).toBeUndefined()
+  for (const text of ['生成第8集第2镜', '提交分镜卡123。仅提交分镜卡123。', '生成第8至9集。仅提交分镜卡123。',
+    '生成第8集。仅提交分镜卡123。', '修复预览', '生成第8集第2镜。没有指定卡。',
+    '生成第8集第2镜。仅提交分镜卡0。', '生成第8集第2镜。仅提交分镜卡999999999999999999999。',
+    '生成第8集第2镜。查看分镜卡123。', '生成第8集第2镜。仅提交分镜卡123。核对第8集总额在¥100内，核对第8集总额在¥90内。']) {
+    const other = repairOperator([text])
+    expect(compoundRepairScopeFeedback(ctx, projection(other.current), other.owner, board), text).toBeUndefined()
+  }
+})
 
 it('recognizes affirmative final-script delivery briefs and keeps preparations, examples and competing scopes unpaid', async () => {
   const start = '请从主会话派发一个无人值守制作任务，把《测试剧》第十集从定稿做到可交付。'
